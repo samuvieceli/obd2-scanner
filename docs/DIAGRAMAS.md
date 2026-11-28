@@ -230,7 +230,7 @@ flowchart LR
     subgraph telas["Telas (src/views/)"]
         connection["Conexão<br/>+ teste do adaptador"]
         dashboard["Painel ao vivo"]
-        findings["Quadro Interpretação<br/>dos dados<br/>views/findings.ts"]
+        findings["Quadro Interpretação<br/>dos dados: indícios e<br/>causas possíveis<br/>views/findings.ts"]
         refueldlg["Janela Abasteci<br/>views/refuel-dialog.ts"]
         safetydlg["Aviso de segurança<br/>ao abrir o programa<br/>views/safety.ts"]
         hud["HUD"]

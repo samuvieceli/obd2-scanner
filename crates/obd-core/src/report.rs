@@ -58,6 +58,11 @@ pub struct TripFinding {
     pub last_s: f64,
     /// Roughly how many seconds it was present.
     pub seconds: u32,
+    /// Possible causes and clues at that same moment (see [`Finding`]).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub causes: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub clues: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -229,6 +234,8 @@ pub fn trip_findings(s: &Session) -> Vec<TripFinding> {
                     if f.severity > x.severity {
                         x.severity = f.severity;
                         x.values = f.values;
+                        x.causes = f.causes;
+                        x.clues = f.clues;
                     }
                 }
                 None => seen.push(TripFinding {
@@ -238,6 +245,8 @@ pub fn trip_findings(s: &Session) -> Vec<TripFinding> {
                     first_s: t_s,
                     last_s: t_s,
                     seconds: 1,
+                    causes: f.causes,
+                    clues: f.clues,
                 }),
             }
         }

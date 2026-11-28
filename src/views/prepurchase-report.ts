@@ -3,7 +3,7 @@
 import { getLang, t } from "../i18n";
 import { escapeHtml as e } from "../ui";
 import { SECTIONS, missingKeyItems, type CheckItem, type Light, type SavedCheck } from "../prepurchase";
-import { findingText } from "./findings";
+import { findingLine } from "./findings";
 
 /** Text of an item with its numbers formatted. */
 export function itemText(i: CheckItem): string {
@@ -12,7 +12,7 @@ export function itemText(i: CheckItem): string {
 
 /** The codes, monitors or findings behind an item, as readable lines. */
 export function itemDetails(i: CheckItem, dtcText: Record<string, string> = {}): string[] {
-  if (i.findings?.length) return i.findings.map(findingText);
+  if (i.findings?.length) return i.findings.map(findingLine);
   if (!i.codes?.length) return [];
   if (i.id === "readiness") return i.codes.map((k) => t(`monitors.${k}.name`));
   if (["permanent", "stored", "pending", "new_codes"].includes(i.id)) return i.codes.map((c) => (dtcText[c] ? `${c} — ${dtcText[c]}` : c));

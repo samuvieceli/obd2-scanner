@@ -251,6 +251,11 @@ export interface Finding {
   id: string;
   severity: Severity;
   values: Record<string, number>;
+  /** Possible causes, most likely first (`causes.<id>` texts). Two or more:
+   * the readings cannot tell them apart, and the screen says so. */
+  causes?: string[];
+  /** What the other readings say about the causes (`clues.<id>` texts). */
+  clues?: string[];
 }
 
 export interface LogEvent {
@@ -303,7 +308,7 @@ export interface RecordingReport {
   automatic: boolean;
   diagnostics: DiagnosticSnapshot[];
   stats: { key: string; unit: string; min: number; avg: number; max: number; count: number }[];
-  findings: { id: string; severity: Severity; values: Record<string, number>; first_s: number; last_s: number; seconds: number }[];
+  findings: (Finding & { first_s: number; last_s: number; seconds: number })[];
   charts: { key: string; unit: string; t: number[]; v: number[] }[];
 }
 

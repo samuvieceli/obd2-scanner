@@ -24,6 +24,12 @@
 //! - **Hold.** Mixture, idle and catalyst findings are kept while the engine
 //!   runs but their conditions are briefly not met (accelerating, braking):
 //!   the last valid verdict stays on screen instead of vanishing.
+//!
+//! Most findings have more than one possible cause. They carry the list,
+//! most likely first ([`Finding::causes`]), and the UI says the cause cannot
+//! be pinned down. The base order is how often each cause shows up; what the
+//! other readings show ([`Finding::clues`]: lean only at idle, one bank only,
+//! overheating while stopped...) moves causes up or down, never drops one.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
@@ -43,6 +49,15 @@ pub struct Finding {
     pub id: String,
     pub severity: Severity,
     pub values: BTreeMap<String, f64>,
+    /// Possible causes, most likely first (`causes.<id>` in the UI). With
+    /// two or more, the readings cannot tell them apart and the UI says so:
+    /// the order is the usual frequency, adjusted by the [`clues`](Self::clues).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub causes: Vec<String>,
+    /// What the other readings say about the causes and why the order
+    /// changed (`clues.<id>` in the UI), e.g. "only at idle".
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub clues: Vec<String>,
 }
 
 fn finding(id: &str, severity: Severity, values: &[(&str, f64)]) -> Finding {
@@ -51,13 +66,55 @@ fn finding(id: &str, severity: Severity, values: &[(&str, f64)]) -> Finding {
         severity,
         values: values
             .iter()
-            .map(|(k, v)| (k.to_string(), (v * 10.0).round() / 10.0))
+            .map(|(k, v)| (k.to_string(), round1(*v)))
             .collect(),
+        causes: Vec::new(),
+        clues: Vec::new(),
+    }
+}
+
+fn round1(v: f64) -> f64 {
+    (v * 10.0).round() / 10.0
+}
+
+impl Finding {
+    /// Sets the possible causes, most likely first.
+    fn because(mut self, causes: &[&str]) -> Self {
+        self.causes = causes.iter().map(|c| c.to_string()).collect();
+        self
+    }
+
+    /// Adds a clue and moves `first` (in that order) to the top of the
+    /// causes, adding the ones not listed yet.
+    fn clue(mut self, clue: &str, first: &[&str]) -> Self {
+        self.clues.push(clue.into());
+        self.causes.retain(|c| !first.contains(&c.as_str()));
+        let mut causes: Vec<String> = first.iter().map(|c| c.to_string()).collect();
+        causes.append(&mut self.causes);
+        self.causes = causes;
+        self
+    }
+
+    /// Moves causes to the end of the list (less likely after a clue).
+    fn demote(mut self, last: &[&str]) -> Self {
+        let (mut back, mut front): (Vec<String>, Vec<String>) = self
+            .causes
+            .drain(..)
+            .partition(|c| last.contains(&c.as_str()));
+        front.append(&mut back);
+        self.causes = front;
+        self
+    }
+
+    /// Adds a value used by a clue text.
+    fn with(mut self, key: &str, value: f64) -> Self {
+        self.values.insert(key.into(), round1(value));
+        self
     }
 }
 
 /// History kept per parameter, in seconds.
-const WINDOW_S: f64 = 60.0;
+const WINDOW_S: f64 = 120.0;
 /// A value older than this (compared with the newest sample) is ignored.
 pub const STALE_S: f64 = 5.0;
 /// Above this the engine runs; below [`STOPPED_RPM`] it has stopped.
@@ -99,7 +156,18 @@ pub struct Interpreter {
     pre_start: VecDeque<(f64, f64)>,
     /// Lowest voltage seen during the last start we watched.
     crank_min: Option<f64>,
+    /// Last valid mixture correction per bank at warm idle and while
+    /// cruising: (time, total %). Where a correction is worse tells the
+    /// likely cause apart (an air leak weighs more at idle).
+    trim_idle: [Option<(f64, f64)>; 2],
+    trim_cruise: [Option<(f64, f64)>; 2],
 }
+
+/// Mixture corrections at idle and cruise are compared for this long.
+const TRIM_MEMORY_S: f64 = 900.0;
+/// Difference between idle and cruise corrections that counts (points of %).
+const TRIM_SPLIT: f64 = 8.0;
+const BANKS: [&str; 2] = ["b1", "b2"];
 
 impl Interpreter {
     pub fn new() -> Self {
@@ -286,6 +354,7 @@ impl Interpreter {
 
     /// Evaluates every rule with the latest values.
     pub fn evaluate(&mut self) -> Vec<Finding> {
+        self.track_trims();
         let mut out = Vec::new();
         self.coolant_rules(&mut out);
         self.mixture_rules(&mut out);
@@ -293,6 +362,7 @@ impl Interpreter {
         self.idle_rules(&mut out);
         self.air_rules(&mut out);
         self.exhaust_rules(&mut out);
+        self.speed_rules(&mut out);
         if let Some(f) = self.latest("fuel_level")
             && f < 10.0
         {
@@ -303,6 +373,148 @@ impl Interpreter {
         out
     }
 
+    // --- causes and clues -------------------------------------------------
+
+    /// The air sensor this car reports (the lean/rich causes name it).
+    fn air_sensor(&self, rich: bool) -> &'static str {
+        match (
+            rich,
+            self.latest("maf").is_some(),
+            self.latest("intake_map").is_some(),
+        ) {
+            (true, _, _) => "air_sensor_high",
+            (false, true, _) => "maf_dirty",
+            (false, false, true) => "map_sensor",
+            _ => "air_sensor",
+        }
+    }
+
+    /// Overheating causes, ordered by the speed over the last minute
+    /// (clearly driving or clearly stopped).
+    fn overheat_clues(&self, f: Finding) -> Finding {
+        let f = f.because(&[
+            "cool_level",
+            "cool_fan",
+            "cool_thermostat_closed",
+            "cool_pump",
+            "cool_radiator",
+            "cool_head_gasket",
+        ]);
+        match self.window("speed", 60.0) {
+            // Air flows through the radiator: the fan matters little.
+            Some(s) if s.dt >= 30.0 && s.min > 40.0 => {
+                f.clue("overheat_moving", &[]).demote(&["cool_fan"])
+            }
+            Some(s) if s.dt >= 30.0 && s.max < 15.0 => f.clue("overheat_stopped", &["cool_fan"]),
+            _ => f,
+        }
+    }
+
+    /// Recent correction stored by [`Self::track_trims`].
+    fn recent(&self, slot: Option<(f64, f64)>) -> Option<f64> {
+        slot.filter(|(t, _)| self.now - t <= TRIM_MEMORY_S)
+            .map(|(_, v)| v)
+    }
+
+    /// Orders the mixture causes with what the other readings show: where
+    /// the correction is worse (idle or cruise), whether the other bank
+    /// agrees and whether the canister is being purged.
+    fn mixture_clues(&self, f: Finding, i: usize, total: f64, other: Option<f64>) -> Finding {
+        let lean = total > 0.0;
+        let air = self.air_sensor(!lean);
+        let mut f = if lean {
+            f.because(&[
+                "vacuum_leak",
+                "fuel_pressure_low",
+                air,
+                "injectors_clogged",
+                "exhaust_leak_o2",
+                "flex_fuel",
+            ])
+        } else {
+            f.because(&[
+                "injector_leaking",
+                "fuel_pressure_high",
+                "evap_purge",
+                "oil_dilution",
+                air,
+                "o2_biased",
+            ])
+        };
+        if let (Some(idle), Some(cruise)) = (
+            self.recent(self.trim_idle[i]),
+            self.recent(self.trim_cruise[i]),
+        ) {
+            let with = |f: Finding| f.with("idle", idle).with("cruise", cruise);
+            // An air leak adds a fixed amount of air: it weighs more at idle,
+            // when little air comes in. Missing fuel shows more under load.
+            f = match (lean, idle - cruise) {
+                (true, d) if d >= TRIM_SPLIT => with(f).clue("lean_idle_only", &["vacuum_leak"]),
+                (true, d) if -d >= TRIM_SPLIT => with(f).clue(
+                    "lean_under_load",
+                    &["fuel_pressure_low", air, "injectors_clogged"],
+                ),
+                (false, d) if -d >= TRIM_SPLIT => with(f).clue(
+                    "rich_idle_only",
+                    &["evap_purge", "oil_dilution", "injector_leaking"],
+                ),
+                (false, d) if d >= TRIM_SPLIT => {
+                    with(f).clue("rich_under_load", &["fuel_pressure_high", air])
+                }
+                _ => f,
+            };
+        }
+        if let Some(o) = other {
+            let shared = [
+                "fuel_pressure_low",
+                "fuel_pressure_high",
+                "maf_dirty",
+                "map_sensor",
+                "air_sensor",
+                "air_sensor_high",
+                "flex_fuel",
+                "evap_purge",
+                "oil_dilution",
+            ];
+            if o * total > 0.0 && o.abs() >= 8.0 {
+                f = f.clue("both_banks", &[]);
+            } else if o.abs() < 5.0 {
+                f = f.clue("one_bank", &["bank_side"]).demote(&shared);
+            }
+        }
+        if !lean
+            && let Some(p) = self.latest("evap_purge")
+            && p > 20.0
+        {
+            f = f.with("purge", p).clue("purge_active", &["evap_purge"]);
+        }
+        f
+    }
+
+    /// Highest voltage seen with the engine above 1,500 rpm in the last
+    /// two minutes, if the alternator charged then.
+    fn charge_when_revving(&self, key: &str) -> Option<f64> {
+        let rpm = self.history.get("rpm")?;
+        self.history
+            .get(key)?
+            .iter()
+            .filter(|(t, v)| {
+                *v >= 13.3
+                    && rpm
+                        .iter()
+                        .any(|(tr, r)| (tr - t).abs() <= 2.0 && *r > 1500.0)
+            })
+            .map(|(_, v)| *v)
+            .reduce(f64::max)
+    }
+
+    fn lean_now(out: &[Finding]) -> bool {
+        out.iter()
+            .any(|f| f.id.starts_with("mixture_lean") || f.id.starts_with("mixture_very_lean"))
+    }
+
+    // --- rules -------------------------------------------------------------
+
     fn coolant_rules(&self, out: &mut Vec<Finding>) {
         use Severity::*;
         let Some(c) = self.coolant() else {
@@ -311,19 +523,28 @@ impl Interpreter {
         let running = self.running();
         // -40 °C is what an open circuit (unplugged sensor, broken wire) reads.
         if running && self.sustained("coolant_temp", 5.0, |v| v <= -39.0) {
-            out.push(finding("coolant_sensor_open", Warning, &[("value", c)]));
+            out.push(
+                finding("coolant_sensor_open", Warning, &[("value", c)])
+                    .because(&["sensor_wiring", "sensor_faulty"]),
+            );
             return;
         }
-        // The engine is never much colder than the outside air.
+        // The engine is never much colder than the outside air once it has
+        // run a few minutes (right after a start, an outside sensor heated by
+        // the sun can read more than the engine).
         if let Some(a) = self.latest("ambient_temp")
             && running
+            && self.running_for() >= 180.0
             && self.sustained("coolant_temp", 10.0, |v| v < a - 10.0)
         {
-            out.push(finding(
-                "coolant_sensor_implausible",
-                Warning,
-                &[("value", c), ("ambient", a)],
-            ));
+            out.push(
+                finding(
+                    "coolant_sensor_implausible",
+                    Warning,
+                    &[("value", c), ("ambient", a)],
+                )
+                .because(&["sensor_faulty", "sensor_wiring", "ambient_sensor"]),
+            );
         }
         let overheat = self.hyst(
             "coolant_overheat",
@@ -353,17 +574,34 @@ impl Interpreter {
                 c < 80.0,
             );
         if overheat {
-            out.push(finding("coolant_overheat", Critical, &[("value", c)]));
+            out.push(self.overheat_clues(finding("coolant_overheat", Critical, &[("value", c)])));
         } else if high {
-            out.push(finding("coolant_high", Warning, &[("value", c)]));
+            out.push(self.overheat_clues(finding("coolant_high", Warning, &[("value", c)])));
         } else if drops {
-            out.push(finding(
-                "coolant_drops_driving",
-                Warning,
-                &[("value", c), ("peak", self.warm_peak)],
-            ));
+            out.push(
+                finding(
+                    "coolant_drops_driving",
+                    Warning,
+                    &[("value", c), ("peak", self.warm_peak)],
+                )
+                .because(&[
+                    "cool_thermostat_open",
+                    "cool_fan_always_on",
+                    "temp_sensor_low",
+                ]),
+            );
         } else if not_warming {
-            out.push(finding("coolant_low_thermostat", Warning, &[("value", c)]));
+            let mut f = finding("coolant_low_thermostat", Warning, &[("value", c)]).because(&[
+                "cool_thermostat_open",
+                "temp_sensor_low",
+                "cool_fan_always_on",
+            ]);
+            if let Some(a) = self.latest("ambient_temp")
+                && a < 5.0
+            {
+                f = f.with("ambient", a).clue("cold_weather", &["cold_idle"]);
+            }
+            out.push(f);
         } else if running && c < WARM_C {
             out.push(finding("engine_warming_up", Info, &[("value", c)]));
         } else if c >= WARM_C {
@@ -371,20 +609,57 @@ impl Interpreter {
         }
     }
 
-    /// Fuel trims: the short-term trim averaged over 10 s plus the long-term
-    /// trim, in closed loop with a warm engine.
-    fn mixture_rules(&self, out: &mut Vec<Finding>) {
-        use Severity::*;
-        let steady = self.running()
+    /// Warm engine, closed loop, no fuel cut, not at full load: fuel trims
+    /// mean something.
+    fn steady_mixture(&self) -> bool {
+        self.running()
             && self.running_for() >= 60.0
             && self.coolant().is_some_and(|c| c >= WARM_C)
             && self.closed_loop(5.0)
             && !self.fuel_cut(10.0)
-            && self.latest("engine_load").is_none_or(|l| l < 80.0);
-        for bank in ["b1", "b2"] {
+            && self.latest("engine_load").is_none_or(|l| l < 80.0)
+    }
+
+    /// Total correction of a bank: short-term trim averaged over 10 s plus
+    /// the long-term trim (`None` without 8 s of short-term samples).
+    fn bank_total(&self, bank: &str) -> Option<f64> {
+        let s = self.window(&format!("stft_{bank}"), 10.0)?;
+        let l = self.latest(&format!("ltft_{bank}"))?;
+        (s.dt >= 8.0).then_some(s.mean + l)
+    }
+
+    /// Remembers the correction at warm idle and while cruising.
+    fn track_trims(&mut self) {
+        if !self.steady_mixture() {
+            return;
+        }
+        let idle = self.sustained("speed", 10.0, |v| v < 1.0)
+            && self.window("rpm", 10.0).is_some_and(|r| r.max < 1200.0);
+        let cruise = self.window("rpm", 10.0).is_some_and(|r| r.min > 1700.0)
+            && (self.latest("speed").is_none() || self.sustained("speed", 10.0, |v| v > 30.0));
+        for (i, bank) in BANKS.iter().enumerate() {
+            let Some(total) = self.bank_total(bank) else {
+                continue;
+            };
+            if idle {
+                self.trim_idle[i] = Some((self.now, total));
+            }
+            if cruise {
+                self.trim_cruise[i] = Some((self.now, total));
+            }
+        }
+    }
+
+    /// Fuel trims: the short-term trim averaged over 10 s plus the long-term
+    /// trim, in closed loop with a warm engine.
+    fn mixture_rules(&self, out: &mut Vec<Finding>) {
+        use Severity::*;
+        let steady = self.steady_mixture();
+        let totals = BANKS.map(|b| self.bank_total(b));
+        for (i, bank) in BANKS.iter().enumerate() {
             let mixture = |id: &str| {
                 id.starts_with("mixture_")
-                    && (id.ends_with(bank) || (bank == "b1" && id == "mixture_ok"))
+                    && (id.ends_with(bank) || (*bank == "b1" && id == "mixture_ok"))
             };
             let (Some(s), Some(l)) = (
                 self.window(&format!("stft_{bank}"), 10.0),
@@ -401,17 +676,21 @@ impl Interpreter {
             let total = s.mean + l;
             let vals = [("stft", s.mean), ("ltft", l), ("total", total)];
             let id = |what: &str| format!("mixture_{what}_{bank}");
-            if self.hyst(&id("very_lean"), total > 20.0, total > 17.0) {
-                out.push(finding(&id("very_lean"), Warning, &vals));
+            let found = if self.hyst(&id("very_lean"), total > 20.0, total > 17.0) {
+                finding(&id("very_lean"), Warning, &vals)
             } else if self.hyst(&id("lean"), total > 10.0, total > 8.0) {
-                out.push(finding(&id("lean"), Info, &vals));
+                finding(&id("lean"), Info, &vals)
             } else if self.hyst(&id("very_rich"), total < -20.0, total < -17.0) {
-                out.push(finding(&id("very_rich"), Warning, &vals));
+                finding(&id("very_rich"), Warning, &vals)
             } else if self.hyst(&id("rich"), total < -10.0, total < -8.0) {
-                out.push(finding(&id("rich"), Info, &vals));
-            } else if bank == "b1" {
-                out.push(finding("mixture_ok", Ok, &vals));
-            }
+                finding(&id("rich"), Info, &vals)
+            } else {
+                if *bank == "b1" {
+                    out.push(finding("mixture_ok", Ok, &vals));
+                }
+                continue;
+            };
+            out.push(self.mixture_clues(found, i, total, totals[1 - i]));
         }
     }
 
@@ -428,24 +707,53 @@ impl Interpreter {
             if let Some(m) = self.crank_min
                 && m < CRANK_MIN_V
             {
-                out.push(finding("cranking_voltage_low", Warning, &[("value", m)]));
+                out.push(
+                    finding("cranking_voltage_low", Warning, &[("value", m)]).because(&[
+                        "battery_worn",
+                        "battery_discharged",
+                        "cables_ground",
+                        "starter_draw",
+                    ]),
+                );
             }
             // The alternator needs a moment after the start.
             if self.running_for() < 20.0 {
                 return;
             }
-            if self.hyst(
-                "charging_high",
-                self.sustained(key, 10.0, |x| x > 15.0),
-                v > 14.8,
-            ) {
-                out.push(finding("charging_high", Warning, &[("value", v)]));
+            // Cars that recover energy when braking charge above 15 V for a
+            // few seconds on purpose: only a long or very high reading counts.
+            let too_high =
+                self.sustained(key, 10.0, |x| x > 15.5) || self.sustained(key, 30.0, |x| x > 15.0);
+            if self.hyst("charging_high", too_high, v > 14.8) {
+                out.push(
+                    finding("charging_high", Warning, &[("value", v)]).because(&[
+                        "regulator",
+                        "cables_ground",
+                        "voltage_reading",
+                    ]),
+                );
             } else if self.hyst(
                 "charging_low",
                 self.sustained(key, 20.0, |x| x < 12.6),
                 v < 12.9,
             ) {
-                out.push(finding("charging_low", Warning, &[("value", v)]));
+                let mut f = finding("charging_low", Warning, &[("value", v)]);
+                let idle = self.latest("rpm").is_some_and(|r| r < 1100.0);
+                f = match (idle, self.charge_when_revving(key)) {
+                    (true, Some(rev)) => f
+                        .because(&["alternator", "belt", "cables_ground", "voltage_reading"])
+                        .with("rev", rev)
+                        .clue("charges_revving", &["electric_load", "belt"]),
+                    (true, None) => f.because(&[
+                        "alternator",
+                        "belt",
+                        "electric_load",
+                        "cables_ground",
+                        "voltage_reading",
+                    ]),
+                    _ => f.because(&["alternator", "belt", "cables_ground", "voltage_reading"]),
+                };
+                out.push(f);
             } else if self.sustained(key, 30.0, |x| x < 13.2) {
                 // Many recent cars lower the alternator voltage on purpose
                 // ("smart charging") when the battery is full.
@@ -459,9 +767,19 @@ impl Interpreter {
                 self.sustained(key, 5.0, |x| x < 12.0),
                 v < 12.2,
             ) {
-                out.push(finding("battery_low", Warning, &[("value", v)]));
+                out.push(finding("battery_low", Warning, &[("value", v)]).because(&[
+                    "battery_discharged",
+                    "battery_worn",
+                    "parasitic_drain",
+                    "ignition_loads",
+                    "voltage_reading",
+                ]));
             } else if v < 12.4 {
-                out.push(finding("battery_partial", Info, &[("value", v)]));
+                out.push(finding("battery_partial", Info, &[("value", v)]).because(&[
+                    "battery_discharged",
+                    "ignition_loads",
+                    "battery_worn",
+                ]));
             } else {
                 out.push(finding("battery_ok", Ok, &[("value", v)]));
             }
@@ -480,12 +798,38 @@ impl Interpreter {
         let Some(rpm) = self.latest("rpm") else {
             return;
         };
+        // A lean mixture at the same time points to an air leak.
+        let lean = Self::lean_now(out);
+        let leak = |f: Finding| {
+            if lean {
+                f.clue("with_lean", &["vacuum_leak"])
+            } else {
+                f
+            }
+        };
+        let mut found = Vec::new();
         if self.hyst(
             "idle_high",
             self.sustained("rpm", 10.0, |r| r > 1150.0),
             rpm > 1050.0,
         ) {
-            out.push(finding("idle_high", Info, &[("value", rpm)]));
+            found.push(leak(
+                finding("idle_high", Info, &[("value", rpm)]).because(&[
+                    "ac_on",
+                    "vacuum_leak",
+                    "throttle_dirty",
+                ]),
+            ));
+        } else if self.hyst(
+            "idle_low",
+            self.sustained("rpm", 10.0, |r| r < 500.0),
+            rpm < 550.0,
+        ) {
+            found.push(finding("idle_low", Info, &[("value", rpm)]).because(&[
+                "throttle_dirty",
+                "misfire",
+                "fuel_pressure_low",
+            ]));
         }
         // Irregular idle: the RPM keeps jumping, sample after sample. A single
         // step (A/C compressor, cooling fan) does not count.
@@ -499,7 +843,14 @@ impl Interpreter {
                 (lo.min(*v), hi.max(*v))
             });
             if hi - lo > 250.0 && jumps * 2 >= s.len() - 1 {
-                out.push(finding("idle_unstable", Info, &[("min", lo), ("max", hi)]));
+                found.push(leak(
+                    finding("idle_unstable", Info, &[("min", lo), ("max", hi)]).because(&[
+                        "misfire",
+                        "vacuum_leak",
+                        "throttle_dirty",
+                        "egr_open",
+                    ]),
+                ));
             }
         }
         // Weak vacuum at idle (manifold pressure close to the outside one).
@@ -510,30 +861,44 @@ impl Interpreter {
                 map.dt >= 12.0 && self.sustained("intake_map", 15.0, |m| m > 0.7 * baro),
                 map.mean > 0.65 * baro,
             ) {
-                out.push(finding(
-                    "idle_vacuum_low",
-                    Info,
-                    &[("value", map.mean), ("baro", baro)],
+                found.push(leak(
+                    finding(
+                        "idle_vacuum_low",
+                        Info,
+                        &[("value", map.mean), ("baro", baro)],
+                    )
+                    .because(&[
+                        "vacuum_leak",
+                        "timing_off",
+                        "compression_low",
+                        "map_sensor",
+                        "exhaust_restricted",
+                    ]),
                 ));
             }
         }
+        out.append(&mut found);
     }
 
     fn air_rules(&self, out: &mut Vec<Finding>) {
         use Severity::*;
         let running = self.running();
         let ambient = self.latest("ambient_temp");
-        // With the engine stopped and the ignition on, the manifold is at
-        // outside pressure: both sensors must agree.
+        // With the engine stopped for a while and the ignition on, the
+        // manifold is at outside pressure: both sensors must agree.
         if let (Some(map), Some(baro)) = (self.latest("intake_map"), self.latest("baro_pressure"))
             && self.engine_off()
+            && self.sustained("rpm", 10.0, |r| r < 50.0)
             && self.sustained("intake_map", 5.0, |m| (m - baro).abs() > 10.0)
         {
-            out.push(finding(
-                "map_baro_mismatch",
-                Warning,
-                &[("map", map), ("baro", baro)],
-            ));
+            out.push(
+                finding(
+                    "map_baro_mismatch",
+                    Warning,
+                    &[("map", map), ("baro", baro)],
+                )
+                .because(&["map_sensor", "sensor_wiring"]),
+            );
         }
         // Air meter reading (almost) nothing with the engine running.
         if let Some(maf) = self.latest("maf")
@@ -542,24 +907,37 @@ impl Interpreter {
             && self.sustained("rpm", 5.0, |r| r > 600.0)
             && self.sustained("maf", 5.0, |m| m < 0.5)
         {
-            out.push(finding("maf_no_signal", Warning, &[("value", maf)]));
+            out.push(
+                finding("maf_no_signal", Warning, &[("value", maf)]).because(&[
+                    "sensor_wiring",
+                    "sensor_power",
+                    "sensor_faulty",
+                ]),
+            );
         }
         let Some(iat) = self.latest("intake_temp") else {
             return;
         };
         if running && self.sustained("intake_temp", 5.0, |v| v <= -39.0) {
-            out.push(finding("intake_sensor_open", Warning, &[("value", iat)]));
+            out.push(
+                finding("intake_sensor_open", Warning, &[("value", iat)])
+                    .because(&["sensor_wiring", "sensor_faulty"]),
+            );
             return;
         }
         if let Some(a) = ambient
             && running
+            && self.running_for() >= 180.0
             && self.sustained("intake_temp", 10.0, |v| v < a - 15.0)
         {
-            out.push(finding(
-                "intake_sensor_implausible",
-                Info,
-                &[("value", iat), ("ambient", a)],
-            ));
+            out.push(
+                finding(
+                    "intake_sensor_implausible",
+                    Info,
+                    &[("value", iat), ("ambient", a)],
+                )
+                .because(&["sensor_faulty", "ambient_sensor", "sensor_wiring"]),
+            );
         }
         // Hot intake air is normal when stopped (heat soak); not while driving.
         let (enter, stay) = match ambient {
@@ -574,20 +952,38 @@ impl Interpreter {
                 iat > stay,
             )
         {
-            out.push(finding("intake_hot", Info, &[("value", iat)]));
+            out.push(finding("intake_hot", Info, &[("value", iat)]).because(&[
+                "hot_air_intake",
+                "intercooler",
+                "sensor_faulty",
+            ]));
         }
     }
 
     fn exhaust_rules(&self, out: &mut Vec<Finding>) {
         use Severity::*;
+        // Often a value the computer calculates, not measures: around 900 °C
+        // under long heavy load can be normal; damage starts near 1,000 °C.
         if let Some(cat) = self.latest("catalyst_temp_b1s1")
             && self.hyst(
                 "catalyst_overheat",
-                self.sustained("catalyst_temp_b1s1", 5.0, |v| v > 900.0),
-                cat > 880.0,
+                self.sustained("catalyst_temp_b1s1", 10.0, |v| v > 950.0),
+                cat > 920.0,
             )
         {
-            out.push(finding("catalyst_overheat", Warning, &[("value", cat)]));
+            let mut f = finding("catalyst_overheat", Warning, &[("value", cat)]).because(&[
+                "misfire",
+                "rich_mixture",
+                "heavy_load",
+            ]);
+            if let Some(load) = self.window("engine_load", 30.0)
+                && load.mean > 70.0
+            {
+                f = f
+                    .with("load", load.mean)
+                    .clue("heavy_load", &["heavy_load"]);
+            }
+            out.push(f);
         }
         let running = self.running();
         let warm = self.coolant().is_some_and(|c| c >= WARM_C);
@@ -597,25 +993,37 @@ impl Interpreter {
             .any(|k| self.latest(k).is_some());
         let base = running && warm && !wideband && self.closed_loop(10.0);
         // Upstream O2 sensor should switch between lean (<0.3 V) and rich
-        // (>0.6 V). Not during fuel cut (it reads lean on purpose).
-        if let Some(up) = self.window("o2_b1s1", 10.0)
+        // (>0.6 V). Not during fuel cut (it reads lean on purpose). 20 s, so
+        // a sensor switching at the same pace as the readings cannot look
+        // flat by chance.
+        if let Some(up) = self.window("o2_b1s1", 20.0)
             && base
-            && !self.fuel_cut(10.0)
-            && up.dt >= 8.0
+            && !self.fuel_cut(20.0)
+            && up.dt >= 16.0
             && up.max - up.min < 0.3
         {
-            out.push(finding(
+            let f = finding(
                 "o2_not_switching",
                 Warning,
-                &[("min", up.min), ("max", up.max)],
-            ));
+                &[("min", up.min), ("max", up.max), ("mean", up.mean)],
+            );
+            // Where it is stuck tells the likely cause.
+            out.push(if up.mean < 0.3 {
+                f.because(&["real_lean", "exhaust_leak_o2", "o2_worn"])
+                    .clue("o2_stuck_lean", &[])
+            } else if up.mean > 0.6 {
+                f.because(&["real_rich", "o2_contaminated", "o2_worn"])
+                    .clue("o2_stuck_rich", &[])
+            } else {
+                f.because(&["o2_heater", "o2_worn", "sensor_wiring"])
+                    .clue("o2_stuck_mid", &[])
+            });
         }
         // Downstream sensor switching almost as often as the upstream one =
         // the catalyst no longer stores oxygen. Only at steady speed with a
         // hot catalyst: speed changes and fuel cuts move both sensors.
-        let steady = base
-            && self.running_for() >= 300.0
-            && self.coolant().is_some_and(|c| c >= HOT_C)
+        let hot = base && self.running_for() >= 300.0 && self.coolant().is_some_and(|c| c >= HOT_C);
+        let steady = hot
             && !self.fuel_cut(20.0)
             && self
                 .window("rpm", 20.0)
@@ -641,14 +1049,62 @@ impl Interpreter {
                 && down.max - down.min > 0.4
                 && down_n as f64 >= 0.7 * up_n as f64
             {
-                out.push(finding(
-                    "catalyst_efficiency_suspect",
-                    Warning,
-                    &[("up", up_n as f64), ("down", down_n as f64)],
-                ));
+                out.push(
+                    finding(
+                        "catalyst_efficiency_suspect",
+                        Warning,
+                        &[("up", up_n as f64), ("down", down_n as f64)],
+                    )
+                    .because(&[
+                        "catalyst_worn",
+                        "exhaust_leak_rear",
+                        "rear_o2",
+                    ]),
+                );
             }
         } else if running {
             self.hold(out, |id| id == "catalyst_efficiency_suspect");
+        }
+        // Rear sensor stuck lean for a minute while the front one switches
+        // normally: after the catalyst the average mixture is not lean, so
+        // outside air (a leak) or the sensor itself is the suspect. After a
+        // fuel cut the catalyst is full of oxygen for a while: none may
+        // have happened in the last 100 s.
+        if hot
+            && !self.fuel_cut(100.0)
+            && !Self::lean_now(out)
+            && let (Some(up), Some(down)) = (self.window("o2_b1s1", 20.0), self.latest("o2_b1s2"))
+            && up.dt >= 16.0
+            && up.max - up.min > 0.5
+            && self.hyst(
+                "o2_rear_stuck_lean",
+                self.sustained("o2_b1s2", 60.0, |v| v < 0.2),
+                down < 0.3,
+            )
+        {
+            out.push(
+                finding("o2_rear_stuck_lean", Info, &[("value", down)]).because(&[
+                    "exhaust_leak_rear",
+                    "rear_o2",
+                    "sensor_wiring",
+                ]),
+            );
+        }
+    }
+
+    /// Engine working hard for half a minute while the car reports 0 km/h:
+    /// the car is moving, the speed signal is missing.
+    fn speed_rules(&self, out: &mut Vec<Finding>) {
+        if self.running()
+            && self.sustained("speed", 30.0, |v| v < 1.0)
+            && self.sustained("rpm", 30.0, |r| r > 1800.0)
+            && self.sustained("engine_load", 30.0, |l| l > 40.0)
+        {
+            out.push(finding("speed_no_signal", Severity::Info, &[]).because(&[
+                "speed_sensor",
+                "abs_module",
+                "sensor_wiring",
+            ]));
         }
     }
 }
@@ -1101,15 +1557,10 @@ mod tests {
     #[test]
     fn map_vs_baro_with_engine_off() {
         let mut i = Interpreter::new();
-        assert!(has(
-            &feed(
-                &mut i,
-                0,
-                8,
-                &[("rpm", 0.0), ("intake_map", 80.0), ("baro_pressure", 95.0)]
-            ),
-            "map_baro_mismatch"
-        ));
+        let off = [("rpm", 0.0), ("intake_map", 80.0), ("baro_pressure", 95.0)];
+        // Right after the engine stops the manifold may still hold vacuum.
+        assert!(!has(&feed(&mut i, 0, 8, &off), "map_baro_mismatch"));
+        assert!(has(&feed(&mut i, 8, 5, &off), "map_baro_mismatch"));
         let mut i = Interpreter::new();
         assert!(!has(
             &feed(
@@ -1197,7 +1648,20 @@ mod tests {
     #[test]
     fn flat_o2_sensor() {
         let mut i = Interpreter::new();
-        assert!(has(
+        let f = feed(&mut i, 0, 22, &with(&WARM_IDLE, &[("o2_b1s1", 0.45)]));
+        let o2 = f.iter().find(|f| f.id == "o2_not_switching").expect("flat");
+        // Stuck in the middle: a cold or disconnected sensor first.
+        assert_eq!(o2.clues, ["o2_stuck_mid"]);
+        assert_eq!(o2.causes[0], "o2_heater");
+        // Stuck lean: the mixture may really be lean.
+        let mut i = Interpreter::new();
+        let f = feed(&mut i, 0, 22, &with(&WARM_IDLE, &[("o2_b1s1", 0.1)]));
+        let o2 = f.iter().find(|f| f.id == "o2_not_switching").expect("flat");
+        assert_eq!(o2.clues, ["o2_stuck_lean"]);
+        assert_eq!(o2.causes[0], "real_lean");
+        // 10 s flat is not enough (could be the reading pace).
+        let mut i = Interpreter::new();
+        assert!(!has(
             &feed(&mut i, 0, 11, &with(&WARM_IDLE, &[("o2_b1s1", 0.45)])),
             "o2_not_switching"
         ));
@@ -1210,11 +1674,11 @@ mod tests {
             &WARM_IDLE,
             &[("rpm", 2200.0), ("engine_load", 5.0), ("o2_b1s1", 0.08)],
         );
-        assert!(!has(&feed(&mut i, 0, 11, &cut), "o2_not_switching"));
+        assert!(!has(&feed(&mut i, 0, 22, &cut), "o2_not_switching"));
         // Open loop: the computer is not using the sensor.
         let mut i = Interpreter::new();
         let open = with(&WARM_IDLE, &[("closed_loop_b1", 0.0), ("o2_b1s1", 0.8)]);
-        assert!(!has(&feed(&mut i, 0, 11, &open), "o2_not_switching"));
+        assert!(!has(&feed(&mut i, 0, 22, &open), "o2_not_switching"));
     }
 
     fn cruise_with_o2(down_switches: bool) -> Vec<Finding> {
@@ -1243,13 +1707,443 @@ mod tests {
     #[test]
     fn catalyst_temperature() {
         let mut i = Interpreter::new();
+        // Around 900 °C can be normal under heavy load (often a calculated
+        // value): only above 950 °C for 10 s.
         assert!(!has(
-            &feed(&mut i, 0, 3, &[("catalyst_temp_b1s1", 950.0)]),
+            &feed(&mut i, 0, 20, &[("catalyst_temp_b1s1", 920.0)]),
             "catalyst_overheat"
         ));
+        let mut i = Interpreter::new();
+        assert!(!has(
+            &feed(&mut i, 0, 5, &[("catalyst_temp_b1s1", 980.0)]),
+            "catalyst_overheat"
+        ));
+        let f = feed(&mut i, 5, 7, &[("catalyst_temp_b1s1", 980.0)]);
+        let c = f.iter().find(|f| f.id == "catalyst_overheat").expect("hot");
+        assert_eq!(c.causes[0], "misfire");
+        // Long full load: the load comes first.
+        let mut i = Interpreter::new();
+        let f = feed(
+            &mut i,
+            0,
+            35,
+            &[("catalyst_temp_b1s1", 980.0), ("engine_load", 85.0)],
+        );
+        let c = f.iter().find(|f| f.id == "catalyst_overheat").expect("hot");
+        assert_eq!(c.causes[0], "heavy_load");
+        assert_eq!(c.clues, ["heavy_load"]);
+    }
+
+    // --- causes and clues ------------------------------------------------------
+
+    fn get<'a>(f: &'a [Finding], id: &str) -> &'a Finding {
+        f.iter()
+            .find(|f| f.id == id)
+            .unwrap_or_else(|| panic!("{id} missing in {:?}", ids(f)))
+    }
+
+    const CRUISE: [(&str, f64); 3] = [("rpm", 2500.0), ("speed", 90.0), ("engine_load", 40.0)];
+
+    /// Idle, then cruise, then idle again, with the given trims (STFT, LTFT)
+    /// at idle and at cruise. Returns the findings at the end.
+    fn idle_cruise_idle(idle: (f64, f64), cruise: (f64, f64)) -> Vec<Finding> {
+        let at_idle = with(&WARM_IDLE, &[("stft_b1", idle.0), ("ltft_b1", idle.1)]);
+        let cruising = with(
+            &with(&WARM_IDLE, &CRUISE),
+            &[("stft_b1", cruise.0), ("ltft_b1", cruise.1)],
+        );
+        let mut i = Interpreter::new();
+        feed(&mut i, 0, 15, &at_idle);
+        feed(&mut i, 15, 15, &cruising);
+        feed(&mut i, 30, 15, &at_idle)
+    }
+
+    #[test]
+    fn lean_only_at_idle_points_to_an_air_leak() {
+        let f = idle_cruise_idle((6.0, 8.0), (0.0, 2.0));
+        let m = get(&f, "mixture_lean_b1");
+        assert_eq!(m.clues, ["lean_idle_only"]);
+        assert_eq!(m.causes[0], "vacuum_leak");
+        assert_eq!((m.values["idle"], m.values["cruise"]), (14.0, 2.0));
+        // Several causes stay listed: the readings cannot pin one down.
+        assert!(m.causes.len() >= 3);
+    }
+
+    #[test]
+    fn lean_under_load_points_to_fuel_delivery() {
+        let mut i = Interpreter::new();
+        let at_idle = with(&WARM_IDLE, &[("stft_b1", 0.0), ("ltft_b1", 2.0)]);
+        let cruising = with(
+            &with(&WARM_IDLE, &CRUISE),
+            &[("stft_b1", 6.0), ("ltft_b1", 10.0)],
+        );
+        feed(&mut i, 0, 15, &at_idle);
+        let f = feed(&mut i, 15, 15, &cruising);
+        let m = get(&f, "mixture_lean_b1");
+        assert_eq!(m.clues, ["lean_under_load"]);
+        // No MAF or MAP on screen: the air sensor is named in general.
+        assert_eq!(m.causes[..2], ["fuel_pressure_low", "air_sensor"]);
+    }
+
+    #[test]
+    fn lean_everywhere_keeps_the_usual_order() {
+        let f = idle_cruise_idle((6.0, 8.0), (6.0, 8.0));
+        let m = get(&f, "mixture_lean_b1");
+        assert!(m.clues.is_empty());
+        assert_eq!(m.causes[0], "vacuum_leak");
+        // A car with a MAF names it.
+        let mut i = Interpreter::new();
+        let f = feed(
+            &mut i,
+            0,
+            12,
+            &with(
+                &WARM_IDLE,
+                &[("stft_b1", 6.0), ("ltft_b1", 8.0), ("maf", 3.0)],
+            ),
+        );
+        assert!(
+            get(&f, "mixture_lean_b1")
+                .causes
+                .contains(&"maf_dirty".into())
+        );
+    }
+
+    #[test]
+    fn rich_only_at_idle_points_to_vapors() {
+        let f = idle_cruise_idle((-8.0, -6.0), (0.0, -2.0));
+        let m = get(&f, "mixture_rich_b1");
+        assert_eq!(m.clues, ["rich_idle_only"]);
+        assert_eq!(m.causes[0], "evap_purge");
+    }
+
+    #[test]
+    fn one_bank_or_both() {
+        let one = with(
+            &WARM_IDLE,
+            &[
+                ("stft_b1", 6.0),
+                ("ltft_b1", 8.0),
+                ("stft_b2", 0.0),
+                ("ltft_b2", 1.0),
+            ],
+        );
+        let mut i = Interpreter::new();
+        let f = feed(&mut i, 0, 12, &one);
+        let m = get(&f, "mixture_lean_b1");
+        assert_eq!(m.clues, ["one_bank"]);
+        assert_eq!(m.causes[0], "bank_side");
+        // Shared causes go to the end.
+        assert_eq!(m.causes.last().unwrap(), "flex_fuel");
+        assert!(!has(&f, "mixture_lean_b2"));
+
+        let both = with(
+            &WARM_IDLE,
+            &[
+                ("stft_b1", 6.0),
+                ("ltft_b1", 8.0),
+                ("stft_b2", 5.0),
+                ("ltft_b2", 7.0),
+            ],
+        );
+        let mut i = Interpreter::new();
+        let f = feed(&mut i, 0, 12, &both);
+        for id in ["mixture_lean_b1", "mixture_lean_b2"] {
+            let m = get(&f, id);
+            assert_eq!(m.clues, ["both_banks"]);
+            assert!(!m.causes.contains(&"bank_side".into()));
+        }
+    }
+
+    #[test]
+    fn rich_while_purging_the_canister() {
+        let mut i = Interpreter::new();
+        let f = feed(
+            &mut i,
+            0,
+            12,
+            &with(
+                &WARM_IDLE,
+                &[("stft_b1", -8.0), ("ltft_b1", -5.0), ("evap_purge", 45.0)],
+            ),
+        );
+        let m = get(&f, "mixture_rich_b1");
+        assert_eq!(m.clues, ["purge_active"]);
+        assert_eq!(m.causes[0], "evap_purge");
+        assert_eq!(m.values["purge"], 45.0);
+    }
+
+    #[test]
+    fn overheating_causes_depend_on_speed() {
+        let mut i = Interpreter::new();
+        let f = feed(&mut i, 0, 40, &with(&WARM_IDLE, &[("coolant_temp", 116.0)]));
+        let c = get(&f, "coolant_overheat");
+        assert_eq!(c.clues, ["overheat_stopped"]);
+        assert_eq!(c.causes[0], "cool_fan");
+
+        let mut i = Interpreter::new();
+        let driving = with(&with(&WARM_IDLE, &CRUISE), &[("coolant_temp", 116.0)]);
+        let c = feed(&mut i, 0, 40, &driving);
+        let c = get(&c, "coolant_overheat");
+        assert_eq!(c.clues, ["overheat_moving"]);
+        assert_eq!(c.causes[0], "cool_level");
+        assert_eq!(c.causes.last().unwrap(), "cool_fan");
+
+        // Without speed: the usual order, no clue.
+        let mut i = Interpreter::new();
+        let c = feed(&mut i, 0, 10, &[("coolant_temp", 116.0)]);
+        let c = get(&c, "coolant_overheat");
+        assert!(c.clues.is_empty());
+        assert_eq!(c.causes.len(), 6);
+    }
+
+    #[test]
+    fn thermostat_in_cold_weather() {
+        let mut i = Interpreter::new();
+        let f = feed(
+            &mut i,
+            0,
+            40,
+            &with(
+                &WARM_IDLE,
+                &[("coolant_temp", 60.0), ("ambient_temp", -2.0)],
+            ),
+        );
+        let c = get(&f, "coolant_low_thermostat");
+        assert_eq!(c.clues, ["cold_weather"]);
+        assert_eq!(c.causes[0], "cold_idle");
+    }
+
+    #[test]
+    fn sensor_compared_with_outside_air_only_after_a_few_minutes() {
+        // Sunny parking lot: the bumper sensor reads more than the engine.
+        let mut i = Interpreter::new();
+        let f = feed(
+            &mut i,
+            0,
+            15,
+            &with(
+                &WARM_IDLE,
+                &[
+                    ("coolant_temp", 25.0),
+                    ("ambient_temp", 45.0),
+                    ("intake_temp", 26.0),
+                    ("run_time", 40.0),
+                ],
+            ),
+        );
+        assert!(!has(&f, "coolant_sensor_implausible"));
+        assert!(!has(&f, "intake_sensor_implausible"));
+    }
+
+    #[test]
+    fn low_charging_at_idle_that_charges_when_revving() {
+        let mut i = Interpreter::new();
+        feed(
+            &mut i,
+            0,
+            25,
+            &with(&WARM_IDLE, &[("rpm", 2000.0), ("battery_voltage", 13.9)]),
+        );
+        let f = feed(
+            &mut i,
+            25,
+            30,
+            &with(&WARM_IDLE, &[("battery_voltage", 12.3)]),
+        );
+        let c = get(&f, "charging_low");
+        assert_eq!(c.clues, ["charges_revving"]);
+        assert_eq!(c.causes[0], "electric_load");
+        assert_eq!(c.values["rev"], 13.9);
+        // Low everywhere: alternator first.
+        let mut i = Interpreter::new();
+        let f = feed(
+            &mut i,
+            0,
+            30,
+            &with(&WARM_IDLE, &[("battery_voltage", 12.3)]),
+        );
+        let c = get(&f, "charging_low");
+        assert!(c.clues.is_empty());
+        assert_eq!(c.causes[0], "alternator");
+        assert!(c.causes.contains(&"voltage_reading".into()));
+    }
+
+    #[test]
+    fn brief_high_charge_when_braking_is_normal() {
+        let mut i = Interpreter::new();
+        let f = feed(
+            &mut i,
+            0,
+            40,
+            &with(&WARM_IDLE, &[("battery_voltage", 14.2)]),
+        );
+        assert!(has(&f, "charging_ok"));
+        // Energy recovery: 15.2 V for 15 s.
+        let f = feed(
+            &mut i,
+            40,
+            15,
+            &with(&WARM_IDLE, &[("battery_voltage", 15.2)]),
+        );
+        assert!(!has(&f, "charging_high"), "{:?}", ids(&f));
+        // ...but half a minute is too long.
+        let f = feed(
+            &mut i,
+            55,
+            20,
+            &with(&WARM_IDLE, &[("battery_voltage", 15.2)]),
+        );
+        assert!(has(&f, "charging_high"));
+        // Very high: 10 s are enough.
+        let mut i = Interpreter::new();
+        feed(
+            &mut i,
+            0,
+            25,
+            &with(&WARM_IDLE, &[("battery_voltage", 14.2)]),
+        );
+        let f = feed(
+            &mut i,
+            25,
+            12,
+            &with(&WARM_IDLE, &[("battery_voltage", 15.8)]),
+        );
+        assert!(has(&f, "charging_high"));
+    }
+
+    #[test]
+    fn idle_with_lean_mixture_suspects_an_air_leak() {
+        let mut i = Interpreter::new();
+        let f = feed(
+            &mut i,
+            0,
+            15,
+            &with(
+                &WARM_IDLE,
+                &[("rpm", 1250.0), ("stft_b1", 6.0), ("ltft_b1", 8.0)],
+            ),
+        );
+        let c = get(&f, "idle_high");
+        assert_eq!(c.clues, ["with_lean"]);
+        assert_eq!(c.causes[0], "vacuum_leak");
+        // Without the lean mixture the A/C comes first.
+        let mut i = Interpreter::new();
+        let f = feed(&mut i, 0, 15, &with(&WARM_IDLE, &[("rpm", 1250.0)]));
+        assert_eq!(get(&f, "idle_high").causes[0], "ac_on");
+    }
+
+    #[test]
+    fn very_low_idle() {
+        let mut i = Interpreter::new();
         assert!(has(
-            &feed(&mut i, 3, 4, &[("catalyst_temp_b1s1", 950.0)]),
-            "catalyst_overheat"
+            &feed(&mut i, 0, 15, &with(&WARM_IDLE, &[("rpm", 470.0)])),
+            "idle_low"
         ));
+        let mut i = Interpreter::new();
+        assert!(!has(
+            &feed(&mut i, 0, 15, &with(&WARM_IDLE, &[("rpm", 650.0)])),
+            "idle_low"
+        ));
+    }
+
+    fn cruise_with_rear(rear: f64) -> Vec<Finding> {
+        let cruise = with(&WARM_IDLE, &CRUISE);
+        let mut i = Interpreter::new();
+        let mut last = Vec::new();
+        for n in 0..90 {
+            let up = if n % 2 == 0 { 0.1 } else { 0.8 };
+            for (k, v) in with(&cruise, &[("o2_b1s1", up), ("o2_b1s2", rear)]) {
+                i.push(k, n as f64, v);
+            }
+            last = i.evaluate();
+        }
+        last
+    }
+
+    #[test]
+    fn rear_oxygen_sensor_stuck_lean() {
+        let f = cruise_with_rear(0.08);
+        assert_eq!(get(&f, "o2_rear_stuck_lean").causes[0], "exhaust_leak_rear");
+        assert!(!has(&cruise_with_rear(0.65), "o2_rear_stuck_lean"));
+        // Right after a fuel cut the catalyst is full of oxygen: no claim.
+        let mut i = Interpreter::new();
+        let cruise = with(&WARM_IDLE, &CRUISE);
+        let cut = with(&cruise, &[("engine_load", 5.0)]);
+        let mut last = Vec::new();
+        for n in 0..90 {
+            let up = if n % 2 == 0 { 0.1 } else { 0.8 };
+            let base = if n < 20 { &cut } else { &cruise };
+            for (k, v) in with(base, &[("o2_b1s1", up), ("o2_b1s2", 0.08)]) {
+                i.push(k, n as f64, v);
+            }
+            last = i.evaluate();
+        }
+        assert!(!has(&last, "o2_rear_stuck_lean"));
+    }
+
+    #[test]
+    fn speed_signal_missing() {
+        let pulling = with(
+            &WARM_IDLE,
+            &[("rpm", 2500.0), ("engine_load", 55.0), ("speed", 0.0)],
+        );
+        let mut i = Interpreter::new();
+        assert!(has(&feed(&mut i, 0, 35, &pulling), "speed_no_signal"));
+        // Revving in neutral: low load.
+        let mut i = Interpreter::new();
+        let revving = with(&pulling, &[("engine_load", 22.0)]);
+        assert!(!has(&feed(&mut i, 0, 35, &revving), "speed_no_signal"));
+    }
+
+    #[test]
+    fn causes_are_left_out_of_json_when_empty() {
+        let f = finding("coolant_ok", Severity::Ok, &[("value", 90.0)]);
+        let json = serde_json::to_string(&f).unwrap();
+        assert!(!json.contains("causes") && !json.contains("clues"));
+        // Old saved findings (without the fields) still load.
+        let back: Finding =
+            serde_json::from_str(r#"{"id":"x","severity":"info","values":{}}"#).unwrap();
+        assert!(back.causes.is_empty());
+    }
+
+    #[test]
+    fn demo_car_drive_has_no_false_alarms_and_explains_its_air_leak() {
+        // The simulator's car has a small air leak (lean at idle only) and a
+        // tired catalyst, which only shows at a steady speed: its
+        // stop-and-go cycle never has one. 20 minutes of it, read at 1 Hz:
+        // nothing worse than information, and the leak's clue.
+        let mut i = Interpreter::new();
+        let mut clues = Vec::new();
+        for n in 0..1200 {
+            let e = crate::simulator::engine_at(n as f64);
+            let t = n as f64;
+            for (k, v) in [
+                ("rpm", e.rpm),
+                ("speed", e.speed),
+                ("engine_load", e.load),
+                ("throttle", e.throttle),
+                ("coolant_temp", e.coolant),
+                ("intake_temp", e.intake_temp),
+                ("maf", e.maf),
+                ("intake_map", e.map),
+                ("stft_b1", e.stft),
+                ("ltft_b1", e.ltft),
+                ("o2_b1s1", e.o2_up),
+                ("o2_b1s2", e.o2_down),
+                ("catalyst_temp_b1s1", e.catalyst_temp),
+                ("module_voltage", e.module_voltage),
+                ("run_time", e.run_time),
+            ] {
+                i.push(k, t, v);
+            }
+            let f = i.evaluate();
+            let serious: Vec<_> = f.iter().filter(|f| f.severity > Severity::Info).collect();
+            assert!(serious.is_empty(), "t={n}: {serious:?}");
+            if let Some(m) = f.iter().find(|f| f.id == "mixture_lean_b1") {
+                clues.extend(m.clues.clone());
+            }
+        }
+        assert!(clues.iter().any(|c| c == "lean_idle_only"), "{clues:?}");
     }
 }

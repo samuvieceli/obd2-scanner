@@ -206,24 +206,41 @@ Para evitar alarme falso, cada regra:
 - só usa parâmetros que o carro informa e que estão no painel agora (um valor sem atualização há mais de 5 s é ignorado);
 - só vale nas condições certas: mistura e sondas com motor quente, em malha fechada e fora do corte de combustível na desaceleração; marcha lenta com motor quente, carro parado e pé fora do acelerador; carga do alternador só 20 s depois da partida;
 - precisa se repetir por alguns segundos antes de aparecer (uma leitura estranha sozinha não conta);
-- some só quando o valor volta com folga (por exemplo, a mistura pobre aparece acima de +10% e some abaixo de +8%), para não ficar piscando.
+- some só quando o valor volta com folga (por exemplo, a mistura pobre aparece acima de +10% e some abaixo de +8%), para não ficar piscando;
+- compara sensores entre si só depois de 3 min de motor ligado (o sensor de temperatura externa, no para-choque, esquenta no sol e engana logo depois da partida).
+
+### Causas possíveis (hipóteses)
+
+Quase todo indício pode ter mais de uma causa. Por isso, embaixo dele aparece **Causa incerta: N hipóteses**: clique para ver a lista, **da mais provável para a menos provável**, cada uma com o que verificar. Quando há mais de uma, o programa avisa que **não dá para cravar a causa só com esses dados**; a ordem é só a frequência com que cada causa costuma aparecer, ajustada pelo que os outros parâmetros mostram. Esses ajustes aparecem como pistas acima da lista, por exemplo:
+
+- **Mistura pobre só em marcha lenta** (e normal andando): sobe a entrada falsa de ar. **Pobre que piora andando:** sobe a falta de combustível (bomba, filtro) e o sensor de ar.
+- **Mistura rica só em marcha lenta:** sobem cânister, combustível no óleo e bico pingando. **Rica com o cânister sendo purgado:** pode ser normal em dia quente ou com tanque cheio.
+- **Um banco só** (motor em V): a causa deve estar daquele lado. **Os dois bancos iguais:** algo que eles compartilham.
+- **Superaquecimento parado** no trânsito: a ventoinha é a primeira suspeita. **Andando**, com vento no radiador: nível, válvula termostática e bomba.
+- **Tensão baixa em marcha lenta que sobe acelerando:** alternador cansado ou muito consumo, mais que alternador morto.
+- **Marcha lenta alta ou irregular junto com mistura pobre:** reforça a entrada falsa de ar.
+- **Sonda lambda parada:** parada em pobre, em rico ou no meio (sonda fria) aponta causas diferentes.
+
+Nos indícios de bateria e alternador sempre aparece também o **erro de medida**: o adaptador mede no conector OBD e alguns clones erram alguns décimos de volt; confirme com um multímetro nos polos da bateria. Os relatórios (gravação e pré-compra) trazem as mesmas hipóteses.
 
 | Indício | Quando aparece | Parâmetros usados |
 | --- | --- | --- |
 | Superaquecimento | 115 °C ou mais por 5 s (crítico); 108 °C ou mais por 10 s (atenção). Até 105 °C é normal em muitos carros parados no trânsito. | Temp. motor |
 | Válvula termostática aberta | Abaixo de 70 °C depois de 15 min ligado, ou temperatura que cai abaixo de 75 °C andando acima de 40 km/h depois de ter passado de 85 °C. | Temp. motor, velocidade, tempo ligado |
-| Sensor de temperatura com defeito | Marca −40 °C (fio solto) ou fica 10 °C abaixo da temperatura externa com o motor ligado. | Temp. motor, temp. ambiente |
-| Sensor de temperatura do ar com defeito | Marca −40 °C (fio solto) ou fica 15 °C abaixo da temperatura externa com o motor ligado. | Temp. do ar, temp. ambiente |
+| Sensor de temperatura com defeito | Marca −40 °C (fio solto) ou fica 10 °C abaixo da temperatura externa com o motor ligado há 3 min. | Temp. motor, temp. ambiente |
+| Sensor de temperatura do ar com defeito | Marca −40 °C (fio solto) ou fica 15 °C abaixo da temperatura externa com o motor ligado há 3 min. | Temp. do ar, temp. ambiente |
 | Mistura pobre ou rica | Correção total (média do curto prazo em 10 s + longo prazo) acima de ±10% (informação) ou ±20% (atenção), com motor quente há pelo menos 1 min e em malha fechada. Em carro flex, logo após trocar de combustível pode ser só o aprendizado. | STFT, LTFT, malha, rotação, carga |
-| Bateria e alternador | Motor desligado: abaixo de 12,0 V (fraca) ou de 12,4 V (parcial). Na partida: queda abaixo de 9,6 V. Motor ligado: abaixo de 12,6 V por 20 s (não carrega), 12,6–13,2 V (pode ser carga inteligente), acima de 15,0 V por 10 s (regulador). Sem a rotação no painel não há avaliação, porque não dá para saber se o motor está ligado. | Tensão, rotação |
-| Marcha lenta alta ou irregular | Motor quente e carro parado: acima de 1.150 rpm por 10 s, ou rotação pulando para cima e para baixo (mais de 250 rpm) em 15 s. Um degrau só, como o do ar-condicionado ligando, não conta. | Rotação, velocidade, borboleta |
+| Bateria e alternador | Motor desligado: abaixo de 12,0 V (fraca) ou de 12,4 V (parcial). Na partida: queda abaixo de 9,6 V. Motor ligado: abaixo de 12,6 V por 20 s (não carrega), 12,6–13,2 V (pode ser carga inteligente), acima de 15,0 V por 30 s ou de 15,5 V por 10 s (regulador; carros que recuperam energia na frenagem passam de 15 V por alguns segundos de propósito). Sem a rotação no painel não há avaliação, porque não dá para saber se o motor está ligado. | Tensão, rotação |
+| Marcha lenta alta, baixa ou irregular | Motor quente e carro parado: acima de 1.150 rpm ou abaixo de 500 rpm por 10 s, ou rotação pulando para cima e para baixo (mais de 250 rpm) em 15 s. Um degrau só, como o do ar-condicionado ligando, não conta. | Rotação, velocidade, borboleta |
 | Vácuo fraco em marcha lenta | Pressão do coletor acima de 70% da externa por 15 s. | MAP, pressão barométrica |
-| Sensor MAP incoerente | Motor desligado e MAP diferente da pressão externa em mais de 10 kPa. | MAP, pressão barométrica |
+| Sensor MAP incoerente | Motor desligado há 10 s e MAP diferente da pressão externa em mais de 10 kPa. | MAP, pressão barométrica |
 | Sensor MAF sem sinal | Menos de 0,5 g/s com o motor acima de 600 rpm. | MAF, rotação |
 | Ar de admissão quente | Andando acima de 40 km/h por 30 s e ar 30 °C acima do externo (ou acima de 65 °C sem temp. externa). Parado, ar quente é normal. | Temp. do ar, temp. ambiente, velocidade |
-| Sonda lambda parada | Sonda dianteira variando menos de 0,3 V em 10 s, motor quente, malha fechada. | Sonda B1S1 |
+| Sonda lambda parada | Sonda dianteira variando menos de 0,3 V em 20 s, motor quente, malha fechada. | Sonda B1S1 |
 | Catalisador fraco | Rotação estável, motor quente há 5 min: a sonda traseira cruza o meio da escala pelo menos 70% das vezes que a dianteira. | Sondas B1S1 e B1S2 |
-| Catalisador muito quente | Acima de 900 °C por 5 s. | Temp. do catalisador |
+| Sonda traseira parada em pobre | Abaixo de 0,2 V por 1 min enquanto a dianteira oscila normal, motor quente há 5 min e sem corte de combustível nos últimos 100 s (depois do corte o catalisador fica cheio de oxigênio por um tempo). | Sondas B1S1 e B1S2 |
+| Catalisador muito quente | Acima de 950 °C por 10 s. Perto de 900 °C pode ser normal com carga alta por muito tempo, e em muitos carros esse valor é calculado pela central. | Temp. do catalisador |
+| Sem sinal de velocidade | Motor acima de 1.800 rpm e com carga acima de 40% por 30 s, mas velocidade 0 km/h. Acelerar parado em ponto morto dá carga baixa e não conta. | Velocidade, rotação, carga |
 
 Quando a regra deixa de valer por um instante (uma acelerada, uma freada), o último resultado de mistura, marcha lenta e catalisador continua na tela enquanto o motor estiver ligado.
 
@@ -250,6 +267,8 @@ Acima da tabela, **O que os testes indicam** resume os padrões conhecidos, semp
 | Falha de combustão em vários cilindros | Vários cilindros acima desses números. Aponta algo comum: combustível, pressão, entrada de ar, bobina única. |
 | Catalisador reprovado / perto do limite | Teste do catalisador reprovado, ou aprovado a menos de 10% do limite superior (só quando o limite começa em zero). |
 | Sonda lambda ou aquecedor reprovado | Algum teste daquela sonda ou do aquecedor dela fora dos limites. |
+
+Como no painel, cada indício traz as **causas possíveis**, da mais provável para a menos provável. Se a central também contou falhas de combustão, o catalisador reprovado põe a **falha de combustão em primeiro lugar**: ela danifica o catalisador e precisa ser resolvida antes de trocá-lo.
 
 Valores sem escala conhecida (marcados com *) não entram nessas conclusões.
 
