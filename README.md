@@ -29,7 +29,9 @@ Open-source OBD2 scanner for Windows and ELM327 adapters. *(English summary at t
 
 ## Baixar e instalar (Windows 10 e 11)
 
-**[⬇ Baixar a versão mais recente](https://github.com/samuvieceli/obd2-scanner/releases/latest)**: na página que abrir, clique em `OBD2-Scanner-...-Windows-instalador.exe` (em *Assets*) e execute o arquivo baixado. O Windows pode avisar que o programa é de um editor desconhecido (o instalador ainda não é assinado digitalmente): clique em **Mais informações → Executar assim mesmo**.
+**[⬇ Baixar a versão mais recente](https://github.com/samuvieceli/obd2-scanner/releases)**: na página que abrir, clique em `OBD2-Scanner-...-Windows-instalador.exe` (em *Assets*) e execute o arquivo baixado. O Windows pode avisar que o programa é de um editor desconhecido (o instalador ainda não é assinado digitalmente): clique em **Mais informações → Executar assim mesmo**.
+
+> **Versão beta (0.9):** a primeira versão pública ainda está em teste. Ela foi testada com o carro virtual do modo demonstração, mas ainda não num carro de verdade. Erros encontrados podem ser contados em [Issues](https://github.com/samuvieceli/obd2-scanner/issues).
 
 **Sem instalar (versão portátil):** baixe `OBD2-Scanner-...-Windows-portatil.zip`, descompacte numa pasta (pode ser um pendrive) e abra `OBD2-Scanner.exe`. As configurações ficam na pasta `OBD2-Scanner-dados`, ao lado do programa. Precisa do Microsoft Edge WebView2, que já vem no Windows 10 e 11; se faltar, o programa avisa e mostra onde baixar.
 
@@ -90,5 +92,5 @@ It shows live data as cards or dials with
 explanations, automatic interpretation (also from Mode 06 results), alerts, a trip computer with independent Trip A/B and fuel-pump calibration, automatic performance tests (0–100, 100–0, 40–80, 80–120 km/h, one at a time), guided tests (battery and alternator, O2 sensors and catalytic converter, fuel trim map) and a head-up display; charts of any supported parameter with presets; trouble codes (read/clear,
 freeze frame, 10 brand tables); Mode 06 test results; readiness monitors; VIN decoding; an AT terminal; recording (sensors plus trouble codes, readiness and Mode 06),
 playback and export to CSV/JSON/PNG plus an on-demand printable report built from a recording. UI in Brazilian Portuguese, US English (mph, °F, mpg) and European English (British spelling, km/h, °C, L/100 km), switching units with the language, with 8 themes.
-Download the Windows installer from [Releases](https://github.com/samuvieceli/obd2-scanner/releases/latest), or the portable zip (`...-Windows-portatil.zip`) to run without installing; it keeps its settings in a folder next to the program.
+Download the Windows installer from [Releases](https://github.com/samuvieceli/obd2-scanner/releases) (the first one, 0.9, is a beta not yet tested on a real car), or the portable zip (`...-Windows-portatil.zip`) to run without installing; it keeps its settings in a folder next to the program.
 See `docs/ARQUITETURA.md` (Portuguese) for the design.

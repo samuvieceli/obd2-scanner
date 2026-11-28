@@ -28,7 +28,9 @@ Open-source OBD2 scanner for Windows, made for **ELM327** adapters (genuine ones
 
 ## Download and install (Windows 10 and 11)
 
-**[⬇ Download the latest version](https://github.com/samuvieceli/obd2-scanner/releases/latest)**: on the page that opens, click `OBD2-Scanner-...-Windows-instalador.exe` (under *Assets*) and run the downloaded file. Windows may warn that the program is from an unknown publisher (the installer is not digitally signed yet): click **More info → Run anyway**.
+**[⬇ Download the latest version](https://github.com/samuvieceli/obd2-scanner/releases)**: on the page that opens, click `OBD2-Scanner-...-Windows-instalador.exe` (under *Assets*) and run the downloaded file. Windows may warn that the program is from an unknown publisher (the installer is not digitally signed yet): click **More info → Run anyway**.
+
+> **Beta version (0.9):** the first public version is still being tested. It was tested with the virtual car of the demo mode, but not on a real car yet. Bugs can be reported in [Issues](https://github.com/samuvieceli/obd2-scanner/issues).
 
 **Without installing (portable version):** download `OBD2-Scanner-...-Windows-portatil.zip`, unzip it into a folder (it can be a USB stick) and open `OBD2-Scanner.exe`. The settings are kept in the `OBD2-Scanner-dados` folder next to the program. It needs Microsoft Edge WebView2, which already comes with Windows 10 and 11; if it is missing, the program tells you and shows where to download it.
 
