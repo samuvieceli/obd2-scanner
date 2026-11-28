@@ -748,24 +748,27 @@ async fn recording_report(
 ) -> CmdResult<obd_core::report::RecordingReport> {
     let last = match path {
         Some(_) => None,
-        None => Some(
-            state
-                .recorder
-                .lock()
-                .unwrap()
-                .last
-                .clone()
-                .ok_or_else(|| CmdError::other("no_recording", "nothing recorded yet"))?,
-        ),
+        None => Some(last_recording(&state)?),
     };
     blocking(move || {
         let session = match (last, path) {
             (Some(s), _) => s,
-            (None, path) => read_session(&path.unwrap_or_default())?,
+            (None, path) => Arc::new(read_session(&path.unwrap_or_default())?),
         };
         Ok(obd_core::report::RecordingReport::from_session(&session))
     })
     .await
+}
+
+/// The last recording (shared, not copied).
+fn last_recording(state: &State<'_, AppState>) -> CmdResult<Arc<Session>> {
+    state
+        .recorder
+        .lock()
+        .unwrap()
+        .last
+        .clone()
+        .ok_or_else(|| CmdError::other("no_recording", "nothing recorded yet"))
 }
 
 /// Frames of a recording interrupted last time (program closed or crashed
@@ -783,13 +786,8 @@ fn get_recording_status(state: State<'_, AppState>) -> RecordingStatus {
 /// Saves the last recording. `format`: `csv`, `csv_br` or `json`.
 #[tauri::command]
 async fn export_session(state: State<'_, AppState>, format: String, path: String) -> CmdResult<()> {
-    let session = state
-        .recorder
-        .lock()
-        .unwrap()
-        .last
-        .clone()
-        .ok_or_else(|| CmdError::other("no_recording", "nothing recorded yet"))?;
+    let session = last_recording(&state)?;
+    let path = writable(&path, &["csv", "json", "txt"])?;
     blocking(move || {
         let text = match format.as_str() {
             "csv" => session.to_csv(CsvStyle::Standard),
@@ -798,7 +796,7 @@ async fn export_session(state: State<'_, AppState>, format: String, path: String
             "json" => session.to_json(),
             other => return Err(CmdError::other("format", format!("unknown format {other}"))),
         };
-        std::fs::write(&path, text).map_err(|e| CmdError::other("io", e))
+        std::fs::write(&path, text).map_err(|e| CmdError::other("file", e))
     })
     .await
 }
@@ -810,8 +808,8 @@ async fn load_session(path: String) -> CmdResult<Session> {
 }
 
 fn read_session(path: &str) -> CmdResult<Session> {
-    let text = std::fs::read_to_string(path).map_err(|e| CmdError::other("io", e))?;
-    Session::from_json(&text).map_err(|e| CmdError::other("parse", e))
+    let text = std::fs::read_to_string(path).map_err(|e| CmdError::other("file", e))?;
+    Session::from_json(&text).map_err(|e| CmdError::other("file_damaged", e))
 }
 
 /// Interprets a window of recorded frames (used while replaying a recording,
@@ -828,16 +826,36 @@ fn interpret_frames(frames: Vec<obd_core::session::Frame>) -> Vec<obd_core::inte
     interpreter.evaluate()
 }
 
-/// Saves bytes produced by the UI (PNG charts, reports).
-#[tauri::command]
-async fn save_file(path: String, data: Vec<u8>) -> CmdResult<()> {
-    blocking(move || std::fs::write(&path, data).map_err(|e| CmdError::other("io", e))).await
+/// A path the window may write to: the file the user picked in a save
+/// dialog, with one of the extensions the program saves. The window cannot
+/// write programs, scripts or settings anywhere, even if a bug in a screen
+/// were abused to try.
+fn writable(path: &str, extensions: &[&str]) -> CmdResult<std::path::PathBuf> {
+    let p = std::path::PathBuf::from(path);
+    let ok = p.is_absolute()
+        && p.file_name().is_some()
+        && p.extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| extensions.iter().any(|x| e.eq_ignore_ascii_case(x)));
+    if ok {
+        Ok(p)
+    } else {
+        Err(CmdError::other("file_type", format!("cannot save {path}")))
+    }
 }
 
-/// Saves text produced by the UI (HTML report).
+/// Saves bytes produced by the UI (PNG charts and images of the screens).
+#[tauri::command]
+async fn save_file(path: String, data: Vec<u8>) -> CmdResult<()> {
+    let path = writable(&path, &["png", "jpg", "jpeg", "pdf"])?;
+    blocking(move || std::fs::write(&path, data).map_err(|e| CmdError::other("file", e))).await
+}
+
+/// Saves text produced by the UI (HTML report, trip CSV).
 #[tauri::command]
 async fn save_text(path: String, text: String) -> CmdResult<()> {
-    blocking(move || std::fs::write(&path, text).map_err(|e| CmdError::other("io", e))).await
+    let path = writable(&path, &["html", "htm", "csv", "json", "txt"])?;
+    blocking(move || std::fs::write(&path, text).map_err(|e| CmdError::other("file", e))).await
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -930,4 +948,24 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running the application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn window_writes_only_the_file_types_it_saves() {
+        let dir = std::env::temp_dir();
+        let ok =
+            |name: &str, ext: &[&str]| writable(&dir.join(name).to_string_lossy(), ext).is_ok();
+        assert!(ok("relatorio.html", &["html"]));
+        assert!(ok("GRAFICO.PNG", &["png"]));
+        // Programs, scripts, settings and names without a type are refused.
+        for bad in ["virus.exe", "start.bat", "x.ps1", "prefs", "a.csv.lnk"] {
+            assert!(!ok(bad, &["csv", "html", "png"]), "{bad}");
+        }
+        // Only a full path, as the save window gives.
+        assert!(writable("relatorio.html", &["html"]).is_err());
+    }
 }

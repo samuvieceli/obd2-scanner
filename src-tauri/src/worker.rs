@@ -514,7 +514,9 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
             match result {
                 Ok(got) => {
                     for key in &group.keys {
-                        if let Some((_, v)) = got.iter().find(|(k, _)| k == key) {
+                        // A value that is not a number (a garbled answer
+                        // decoded as NaN) counts as a failed read.
+                        if let Some((_, v)) = got.iter().find(|(k, v)| k == key && v.is_finite()) {
                             ctx.failures.remove(key);
                             values.insert(key.clone(), *v);
                         } else {

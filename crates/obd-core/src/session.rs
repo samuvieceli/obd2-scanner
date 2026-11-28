@@ -1,6 +1,7 @@
 //! Recording of live data and export to CSV / JSON.
 
 use std::collections::{BTreeMap, HashSet};
+use std::fmt::Write as _;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -32,20 +33,44 @@ pub struct Values {
 /// not shared (only memory, never correctness, depends on this).
 const MAX_SHARED_KEY_SETS: usize = 4096;
 
+/// Most distinct parameter names the program keeps. The catalog and the
+/// manufacturer tables have a few thousand; the cap only stops a damaged or
+/// hostile file with millions of made-up names from eating memory (each
+/// name is kept for the whole run).
+const MAX_NAMES: usize = 20_000;
+
+/// Longest parameter name accepted from a file (the longest real one is
+/// about 30 characters).
+pub const MAX_NAME_LEN: usize = 64;
+
+/// Whether `name` looks like a parameter name (`rpm`, `mfr_208_vss_6a8`):
+/// ASCII letters, digits and `_`, at most [`MAX_NAME_LEN`] long. Anything
+/// else in a file (spaces, quotes, `=` that a spreadsheet would run as a
+/// formula) is not a parameter and is skipped when the file is opened.
+pub fn is_param_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_NAME_LEN
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
 /// The one shared copy of a parameter name. Names come from the PID
-/// catalog and from opened files, so the set stays small.
-fn intern(name: &str) -> &'static str {
+/// catalog and from opened files, so the set stays small; `None` once
+/// [`MAX_NAMES`] different names were seen.
+fn intern(name: &str) -> Option<&'static str> {
     static NAMES: OnceLock<Mutex<HashSet<&'static str>>> = OnceLock::new();
     let mut names = NAMES
         .get_or_init(Default::default)
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     if let Some(n) = names.get(name) {
-        return n;
+        return Some(n);
+    }
+    if names.len() >= MAX_NAMES {
+        return None;
     }
     let n: &'static str = Box::leak(name.to_owned().into_boxed_str());
     names.insert(n);
-    n
+    Some(n)
 }
 
 /// The shared copy of a sorted list of names.
@@ -109,9 +134,12 @@ impl std::ops::Index<&str> for Values {
 impl<K: AsRef<str>> FromIterator<(K, f64)> for Values {
     fn from_iter<I: IntoIterator<Item = (K, f64)>>(iter: I) -> Self {
         // Sorted by name, one entry per name (the last one wins, as in a map).
+        // A value that is not a number (NaN, infinite) is not a reading: JSON
+        // could not even write it back.
         let map: BTreeMap<&'static str, f64> = iter
             .into_iter()
-            .map(|(k, v)| (intern(k.as_ref()), v))
+            .filter(|(_, v)| v.is_finite())
+            .filter_map(|(k, v)| Some((intern(k.as_ref())?, v)))
             .collect();
         let (keys, vals): (Vec<_>, Vec<_>) = map.into_iter().unzip();
         Values {
@@ -134,9 +162,14 @@ impl Serialize for Values {
 }
 
 impl<'de> Deserialize<'de> for Values {
+    /// Reads `{"rpm": 812.5, ...}`, skipping what is not a reading: a name
+    /// that is not a parameter name ([`is_param_name`]) and an empty value
+    /// (`null`, which is how JSON writes a number that is not finite).
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        Ok(BTreeMap::<String, f64>::deserialize(d)?
+        Ok(BTreeMap::<String, Option<f64>>::deserialize(d)?
             .into_iter()
+            .filter_map(|(k, v)| Some((k, v?)))
+            .filter(|(k, _)| is_param_name(k))
             .collect())
     }
 }
@@ -170,6 +203,56 @@ pub struct Session {
     /// (see [`crate::blackbox`]), false for one the user started.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub automatic: bool,
+}
+
+/// The few facts a list of recordings shows (start, car, faults, length),
+/// read from a recording file without keeping its readings in memory:
+/// listing 30 automatic recordings stays quick however long they are.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct Summary {
+    #[serde(default)]
+    pub started_at_unix_ms: u64,
+    #[serde(default)]
+    pub vehicle: VehicleIdentity,
+    #[serde(default)]
+    pub events: Vec<Event>,
+    /// Time of the last frame; the frames themselves are skipped.
+    #[serde(default, rename = "frames", deserialize_with = "last_frame_time")]
+    last_t_ms: u64,
+}
+
+impl Summary {
+    pub fn from_json(text: &str) -> Result<Self, serde_json::Error> {
+        serde_json::from_str(text)
+    }
+
+    pub fn duration_s(&self) -> f64 {
+        self.last_t_ms as f64 / 1000.0
+    }
+}
+
+/// Goes through the list of frames keeping only the time of the last one.
+fn last_frame_time<'de, D: Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
+    /// A frame with only its time: the values are skipped unread.
+    #[derive(Deserialize)]
+    struct Time {
+        t_ms: u64,
+    }
+    struct Last;
+    impl<'de> serde::de::Visitor<'de> for Last {
+        type Value = u64;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("a list of frames")
+        }
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<u64, A::Error> {
+            let mut last = 0;
+            while let Some(Time { t_ms }) = seq.next_element()? {
+                last = t_ms;
+            }
+            Ok(last)
+        }
+    }
+    d.deserialize_seq(Last)
 }
 
 /// Something the program noticed during a recording.
@@ -228,23 +311,31 @@ impl Session {
 
     /// Columns present in the frames, in catalog order.
     fn columns(&self) -> Vec<(String, String)> {
-        let mut present: Vec<String> = Vec::new();
+        // Frames share their list of names, so each distinct list is looked
+        // at once (a long recording has hundreds of thousands of frames and
+        // usually a handful of lists).
+        let mut seen: Vec<&Arc<[&'static str]>> = Vec::new();
+        let mut present: Vec<&'static str> = Vec::new();
         for f in &self.frames {
+            if seen.iter().any(|k| Arc::ptr_eq(k, &f.values.keys)) {
+                continue;
+            }
+            seen.push(&f.values.keys);
             for k in f.values.keys() {
-                if !present.iter().any(|p| p == k) {
-                    present.push(k.to_string());
+                if !present.contains(&k) {
+                    present.push(k);
                 }
             }
         }
         let mut cols: Vec<(String, String)> = self
             .pids
             .iter()
-            .filter(|p| present.contains(&p.key))
+            .filter(|p| present.contains(&p.key.as_str()))
             .map(|p| (p.key.clone(), p.unit.clone()))
             .collect();
         for k in present {
-            if !cols.iter().any(|(c, _)| *c == k) {
-                cols.push((k, String::new()));
+            if !cols.iter().any(|(c, _)| c == k) {
+                cols.push((k.to_string(), String::new()));
             }
         }
         cols
@@ -256,30 +347,42 @@ impl Session {
             CsvStyle::Standard => (',', '.'),
             CsvStyle::ExcelBr => (';', ','),
         };
-        let fmt = |v: f64| {
-            let s = format!("{v}");
-            if dec == ',' { s.replace('.', ",") } else { s }
+        // Numbers are written straight into the text (no temporary string
+        // per cell: a day of recording has millions of cells).
+        let num = |out: &mut String, v: f64| {
+            let from = out.len();
+            let _ = write!(out, "{v}");
+            if dec == ','
+                && let Some(p) = out[from..].find('.')
+            {
+                out.replace_range(from + p..from + p + 1, ",");
+            }
         };
         let cols = self.columns();
-        // A mark goes on the first row at or after its time.
-        let marked: Vec<usize> = self
-            .marks
-            .iter()
-            .map(|m| {
-                self.frames
-                    .iter()
-                    .position(|f| f.t_ms >= *m)
-                    .unwrap_or(self.frames.len().saturating_sub(1))
-            })
-            .collect();
-        let mut out = String::new();
+        // A mark goes on the first row at or after its time (frames are in
+        // time order); `marked[i]` = number of marks on row `i`.
+        let mut marked = vec![
+            0usize;
+            if self.marks.is_empty() {
+                0
+            } else {
+                self.frames.len()
+            }
+        ];
+        for m in &self.marks {
+            let i = self.frames.partition_point(|f| f.t_ms < *m);
+            if let Some(n) = marked.get_mut(i.min(self.frames.len().saturating_sub(1))) {
+                *n += 1;
+            }
+        }
+        let mut out = String::with_capacity(self.frames.len() * (cols.len() + 1) * 8);
         out.push_str("time_s");
         for (key, unit) in &cols {
             out.push(sep);
             if unit.is_empty() {
                 out.push_str(key);
             } else {
-                out.push_str(&format!("{key} ({unit})"));
+                let _ = write!(out, "{key} ({unit})");
             }
         }
         if !self.marks.is_empty() {
@@ -288,18 +391,17 @@ impl Session {
         }
         out.push_str("\r\n");
         for (i, f) in self.frames.iter().enumerate() {
-            out.push_str(&fmt(f.t_ms as f64 / 1000.0));
+            num(&mut out, f.t_ms as f64 / 1000.0);
             for (key, _) in &cols {
                 out.push(sep);
                 if let Some(v) = f.values.get(key) {
-                    out.push_str(&fmt(*v));
+                    num(&mut out, *v);
                 }
             }
             if !self.marks.is_empty() {
                 out.push(sep);
-                let n = marked.iter().filter(|m| **m == i).count();
-                if n > 0 {
-                    out.push_str(&n.to_string());
+                if marked[i] > 0 {
+                    let _ = write!(out, "{}", marked[i]);
                 }
             }
             out.push_str("\r\n");
@@ -307,8 +409,11 @@ impl Session {
         out
     }
 
+    /// The recording as compact JSON (no indentation: a long recording is
+    /// about a quarter smaller than the indented form and is written
+    /// faster).
     pub fn to_json(&self) -> String {
-        serde_json::to_string_pretty(self).unwrap_or_else(|_| "{}".into())
+        serde_json::to_string(self).unwrap_or_else(|_| "{}".into())
     }
 
     pub fn from_json(text: &str) -> Result<Self, serde_json::Error> {
@@ -374,6 +479,62 @@ mod tests {
         let old = r#"{"format_version":1,"app_version":"","started_at_unix_ms":0,"adapter":"","protocol":"","vehicle":{},"pids":[],"frames":[]}"#;
         let old = Session::from_json(old).unwrap();
         assert!(old.marks.is_empty() && old.diagnostics.is_empty());
+    }
+
+    #[test]
+    fn summary_skips_the_readings() {
+        let mut s = sample();
+        s.started_at_unix_ms = 42;
+        s.vehicle.vin = Some("9BWZZZ377VT004251".into());
+        s.events.push(Event {
+            t_ms: 900,
+            kind: "dtc_stored".into(),
+            code: "P0301".into(),
+        });
+        let sum = Summary::from_json(&s.to_json()).unwrap();
+        assert_eq!(sum.started_at_unix_ms, 42);
+        assert_eq!(sum.vehicle.vin.as_deref(), Some("9BWZZZ377VT004251"));
+        assert_eq!(sum.events, s.events);
+        assert_eq!(sum.duration_s(), s.duration_s());
+        assert_eq!(
+            Summary::from_json(r#"{"frames":[]}"#).unwrap().duration_s(),
+            0.0
+        );
+    }
+
+    #[test]
+    fn opened_files_keep_only_real_readings() {
+        // `null` (how JSON writes NaN), made-up names and formulas a
+        // spreadsheet would run are not readings.
+        let json =
+            r#"{"t_ms":1,"values":{"rpm":800,"maf":null,"=cmd|' /C calc'!A0":1,"bad name":2}}"#;
+        let f: Frame = serde_json::from_str(json).unwrap();
+        assert_eq!(f.values.iter().collect::<Vec<_>>(), vec![("rpm", &800.0)]);
+        // Values that are not numbers never enter a frame, so a saved file
+        // can always be opened again.
+        let v: Values = [("rpm", f64::NAN), ("speed", f64::INFINITY), ("maf", 3.5)].into();
+        assert_eq!(v.iter().collect::<Vec<_>>(), vec![("maf", &3.5)]);
+        let mut s = sample();
+        s.frames.push(Frame {
+            t_ms: 2000,
+            values: v,
+        });
+        assert_eq!(Session::from_json(&s.to_json()).unwrap().frames, s.frames);
+        // Every parameter the program reads survives a save and reopen.
+        assert!(crate::pid::catalog().iter().all(|p| is_param_name(&p.key)));
+        assert!(is_param_name("mfr_208_vss_6a8"));
+        assert!(!is_param_name(&"a".repeat(MAX_NAME_LEN + 1)));
+        assert!(!is_param_name(""));
+    }
+
+    #[test]
+    fn csv_marks_after_the_last_frame_go_on_the_last_row() {
+        let mut s = sample();
+        s.marks.extend([0, 5000, 9000]);
+        let csv = s.to_csv(CsvStyle::ExcelBr);
+        let lines: Vec<&str> = csv.lines().collect();
+        assert_eq!(lines[1], "0;812,5;0;1");
+        assert_eq!(lines[2], "1,25;1500;;2");
     }
 
     #[test]

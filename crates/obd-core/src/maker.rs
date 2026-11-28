@@ -397,6 +397,30 @@ mod tests {
     }
 
     #[test]
+    fn catalog_data_is_well_formed() {
+        // A bad entry would make `read` fail or panic on the car (an odd
+        // identifier is cut in the middle of a byte).
+        let hex = |t: &str| !t.is_empty() && t.bytes().all(|b| b.is_ascii_hexdigit());
+        for m in &catalog().models {
+            for c in &m.commands {
+                let at = format!("{} {}", m.id, c.id);
+                assert!(hex(&c.id) && c.id.len() % 2 == 0, "{at}");
+                assert!(hex(&c.hdr), "{at}");
+                assert!(c.rax.as_deref().is_none_or(hex), "{at}");
+                for sig in &c.signals {
+                    assert!((1..=64).contains(&sig.len), "{at} {}", sig.key);
+                    assert!(
+                        sig.factor.is_finite() && sig.add.is_finite(),
+                        "{at} {}",
+                        sig.key
+                    );
+                    assert!(crate::session::is_param_name(&sig.key), "{}", sig.key);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn bit_extraction() {
         // Peugeot 208 engine speed: 62 D4 00 | 02 EC -> 748 rpm (OBDb test).
         assert_eq!(bits(&[0x02, 0xEC], 0, 16, false), Some(748));

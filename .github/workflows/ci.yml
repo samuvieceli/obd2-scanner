@@ -73,6 +73,9 @@ jobs:
       - run: npm ci
       - run: cargo test -p obd-core --all-features
       - run: npm run tauri build
+      # Testes do app (gravação, caixa-preta, arquivos): precisam do WebView2,
+      # que só o Windows tem pronto, e da pasta dist/ que o build acima cria.
+      - run: cargo test -p obd2-scanner --lib
       - uses: actions/upload-artifact@v4
         with:
           name: obd2-scanner-windows-instalador

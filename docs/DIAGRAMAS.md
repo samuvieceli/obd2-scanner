@@ -277,6 +277,7 @@ flowchart LR
         jlive["journey-live.ts<br/>grava a viagem<br/>(1 amostra por segundo)"]
         janalyze["journey.ts<br/>análise: onde o combustível<br/>foi gasto, faixas de velocidade,<br/>jeito de dirigir, dicas"]
         jstore["journey-store.ts<br/>viagens salvas (IndexedDB)"]
+        storage["storage.ts<br/>lê e grava o localStorage,<br/>conferindo o formato"]
         jreport["views/journey-report.ts<br/>números da tela, relatório,<br/>CSV e cartão de imagem"]
         precheck["precheck.ts<br/>checagem antes da estrada:<br/>códigos, luz, bateria/alternador,<br/>temperatura"]
         search["search.ts + views/search.ts<br/>busca Ctrl+F / Ctrl+K"]
@@ -326,6 +327,7 @@ flowchart LR
     telas --> api
     telas --> i18n
     units & prefs --> upresets
+    drives & store --> storage
     trip & alerts --> prefs
     dashboard --> cost
     cost --> prefs
@@ -572,6 +574,23 @@ flowchart LR
     mk -- não --> win[("Pasta do usuário<br/>no Windows")]
 ```
 
+### Dados conferidos na entrada e na saída
+
+Tudo o que o programa lê de volta é conferido antes de chegar às telas, e ele só grava onde você mandou:
+
+```mermaid
+flowchart LR
+    open(["Gravação JSON aberta<br/>(sua ou de outra pessoa)"]) --> chk1{"Nome de parâmetro<br/>válido e número de<br/>verdade?"}
+    chk1 -- sim --> prog["Telas, gráficos<br/>e relatório"]
+    chk1 -- não --> skip["Ignorado<br/>(o resto abre normal)"]
+    mem[("Memória do programa<br/>(localStorage)")] --> chk2{"storage.ts:<br/>formato certo?"}
+    chk2 -- sim --> prog
+    chk2 -- não --> def["Valor padrão<br/>(só o item com defeito<br/>sai da lista)"]
+    save(["Salvar arquivo"]) --> chk3{"Tipo oferecido na<br/>janela de salvar?<br/>(.csv .json .html .png...)"}
+    chk3 -- sim --> disk[("Arquivo")]
+    chk3 -- não --> refuse["Recusado"]
+```
+
 Nada é enviado para a internet.
 
 ---
@@ -587,7 +606,7 @@ flowchart LR
         core["cargo test<br/>(motor + simulador)"] --> ts["npm run typecheck<br/>+ npm test"]
     end
     subgraph windows["Windows"]
-        wtest["cargo test"] --> build["npm run tauri build"] --> nsis["Instalador .exe e<br/>versão portátil em Artifacts"]
+        wtest["cargo test"] --> build["npm run tauri build"] --> apptest["cargo test do app<br/>(gravação, caixa-preta,<br/>arquivos)"] --> nsis["Instalador .exe e<br/>versão portátil em Artifacts"]
     end
     tag["Tag de versão<br/>(v1.0.0)"] --> rel
     subgraph rel["Release (release.yml, Windows)"]
