@@ -35,6 +35,7 @@ export function mount(root: HTMLElement) {
   page.append(h("h1", null, t("docs.title")), h("p", { class: "lead" }, t("docs.intro")));
   page.append(h("div", { class: "docs-layout" }, side, body));
 
+  let opened = false;
   const show = (id: string, anchor?: string) => {
     current = docById(id, getLang()) ? id : "home";
     clear(side);
@@ -53,7 +54,10 @@ export function mount(root: HTMLElement) {
     if (doc) renderDoc(body, doc, show, offs);
     else renderHome(body, show);
     if (anchor) scrollToAnchor(body, anchor);
-    else body.scrollIntoView({ block: "nearest" });
+    // Another document chosen further down: bring its start into view. Not
+    // when the screen opens, or the title would scroll out of sight.
+    else if (opened) body.scrollIntoView({ block: "nearest" });
+    opened = true;
   };
 
   const want = pending;

@@ -30,7 +30,8 @@
 //! `ATSIMOFF` stops the engine (ignition still on: RPM and speed 0, needed to
 //! clear codes; battery at rest, about 12.5 V) and `ATSIMON` starts it again
 //! (1.2 s of cranking at about 10.3 V first, for the battery test).
-//! `ATSIMREV` holds the parked engine at about 2500 rpm (guided tests) and
+//! `ATSIMREV` holds the parked engine at about 2500 rpm (guided tests),
+//! `ATSIMIDLE` leaves it parked at idle (pre-purchase check) and
 //! `ATSIMDRIVE` goes back to the driving cycle. `ATSIMDTC` adds a new
 //! confirmed code (P0302) and turns the check-engine light on, to try the
 //! black box ([`crate::blackbox`]).
@@ -177,8 +178,9 @@ pub struct Simulator {
     engine_off: bool,
     /// `ATSIMON` after `ATSIMOFF`: when the starter began turning.
     cranked_at: Option<Instant>,
-    /// `ATSIMREV`: parked, engine held at about 2500 rpm.
-    rev: bool,
+    /// Parked with the engine held at this speed: about 2500 rpm after
+    /// `ATSIMREV`, idle after `ATSIMIDLE`; `None` = driving cycle.
+    parked_rpm: Option<f64>,
 }
 
 const SUPPORTED: &[u8] = &[
@@ -211,6 +213,9 @@ impl Simulator {
                 intake_temp: 34.0,
                 stft: 7.8,
                 ltft: 6.3,
+                maf: 28.0,
+                map: 78.0,
+                timing: 14.5,
                 ..Default::default()
             }),
             distance_since_clear: 1543,
@@ -223,18 +228,19 @@ impl Simulator {
             header: "7DF".into(),
             engine_off: false,
             cranked_at: None,
-            rev: false,
+            parked_rpm: None,
         }
     }
 
     /// Engine values now (stopped engine: no RPM, speed, air flow or load).
     fn engine(&self) -> EngineState {
         let mut e = engine_at(self.now());
-        if self.rev && !self.engine_off {
-            e.rpm = 2500.0 + (self.now() * 3.1).sin() * 15.0;
+        if let Some(held) = self.parked_rpm.filter(|_| !self.engine_off) {
+            let revving = held > 1500.0;
+            e.rpm = held + (self.now() * 3.1).sin() * 15.0;
             e.speed = 0.0;
-            e.load = 24.0;
-            e.throttle = 9.0;
+            e.load = if revving { 24.0 } else { 19.0 };
+            e.throttle = if revving { 9.0 } else { 3.5 };
             e.maf = e.rpm * e.load / 100.0 * 0.0166 + 0.4;
         }
         let cranking = self
@@ -495,8 +501,12 @@ impl Simulator {
                 };
                 ok()
             }
-            "SIMREV" | "SIMDRIVE" => {
-                self.rev = at == "SIMREV";
+            "SIMREV" | "SIMIDLE" | "SIMDRIVE" => {
+                self.parked_rpm = match at {
+                    "SIMREV" => Some(2500.0),
+                    "SIMIDLE" => Some(820.0),
+                    _ => None,
+                };
                 ok()
             }
             // A new fault, for trying the black box: misfire on cylinder 2,
@@ -926,5 +936,18 @@ mod tests {
         assert!(crank.module_voltage < 11.0 && crank.rpm > 0.0);
         sim.cranked_at = Instant::now().checked_sub(Duration::from_secs(2));
         assert!(sim.engine().module_voltage > 13.5);
+    }
+
+    #[test]
+    fn parked_idle_stays_still_at_low_rpm() {
+        let mut sim = Simulator::new(SimulatorOptions {
+            time_scale: 1.0,
+            ..Default::default()
+        });
+        assert_eq!(sim.handle("ATSIMIDLE"), vec!["OK".to_string()]);
+        let e = sim.engine();
+        assert!(e.speed == 0.0 && (700.0..950.0).contains(&e.rpm));
+        sim.handle("ATSIMDRIVE");
+        assert!(sim.parked_rpm.is_none());
     }
 }

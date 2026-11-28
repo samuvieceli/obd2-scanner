@@ -36,8 +36,13 @@ import { diagnosticsSaved } from "../recording-diagnostics";
 import { busy, button, clear, errorText, fmtValue, h, infoTip, notConnected, toast, unitOf } from "../ui";
 import { focusPolling } from "./guided";
 import { toggleRecording } from "./dashboard";
+import { ask } from "@tauri-apps/plugin-dialog";
 import { openReport } from "./sessions";
 import { buildPrepurchaseHtml, itemDetails, itemText } from "./prepurchase-report";
+
+/** Yes/no question in the program's own dialog (a browser confirm() would block the window). */
+const confirmAsk = (message: string) =>
+  ask(message, { title: t("prepurchase.title"), kind: "warning", okLabel: t("common.yes"), cancelLabel: t("common.no") });
 
 type Step = "info" | "off" | "idle" | "drive" | "result";
 const STEPS: Step[] = ["info", "off", "idle", "drive", "result"];
@@ -47,7 +52,7 @@ export const IDLE_S = 180;
 const IDLE_MIN_S = 60;
 
 const COUNTERS = ["distance_mil", "time_with_mil", "warmups_since_clear", "distance_since_clear", "time_since_clear", "odometer"];
-const IDLE_KEYS = ["rpm", "coolant_temp", "stft_b1", "ltft_b1", "stft_b2", "ltft_b2", "closed_loop_b1"];
+const IDLE_KEYS = ["rpm", "speed", "coolant_temp", "stft_b1", "ltft_b1", "stft_b2", "ltft_b2", "closed_loop_b1"];
 
 interface Run {
   id: string;
@@ -285,8 +290,8 @@ function historyCard(draw: () => void): HTMLElement {
                   viewing = c;
                   draw();
                 }, "ghost"),
-                button(t("prepurchase.history.delete"), () => {
-                  if (!confirm(t("prepurchase.history.deleteConfirm", { name: c.name || fmtDate(c.at) }))) return;
+                button(t("prepurchase.history.delete"), async () => {
+                  if (!(await confirmAsk(t("prepurchase.history.deleteConfirm", { name: c.name || fmtDate(c.at) })))) return;
                   deleteCheck(c.id);
                   draw();
                 }, "ghost"),
@@ -329,8 +334,8 @@ function stepView(page: HTMLElement, r: Run, draw: () => void): (() => void) | v
   const footer = h(
     "div",
     { class: "actions pp-cancel" },
-    button(t("prepurchase.cancel"), () => {
-      if (r.step !== "result" && !confirm(t("prepurchase.cancelConfirm"))) return;
+    button(t("prepurchase.cancel"), async () => {
+      if (r.step !== "result" && !(await confirmAsk(t("prepurchase.cancelConfirm")))) return;
       run = null;
       draw();
     }, "ghost"),
@@ -433,10 +438,10 @@ function infoStep(box: HTMLElement, r: Run, go: Go) {
 
 const isDemo = () => !!state.adapter?.transport.startsWith("Demo");
 
-async function demoCommand(cmd: "ATSIMOFF" | "ATSIMON") {
+async function demoCommand(cmd: "ATSIMOFF" | "ATSIMON" | "ATSIMIDLE" | "ATSIMDRIVE") {
   try {
     await api.sendRaw(cmd, 1000);
-    state.demoEngineOff = cmd === "ATSIMOFF";
+    if (cmd === "ATSIMOFF" || cmd === "ATSIMON") state.demoEngineOff = cmd === "ATSIMOFF";
   } catch (e) {
     toast(errorText(e), "error");
   }
@@ -538,8 +543,8 @@ function offStep(box: HTMLElement, r: Run, go: Go) {
         "div",
         { class: "actions" },
         button(t("prepurchase.back"), () => go("info", "off"), "ghost"),
-        button(t("prepurchase.next"), () => {
-          if (!r.data.dtcs && !r.data.counters && !confirm(t("prepurchase.off.skipConfirm"))) return;
+        button(t("prepurchase.next"), async () => {
+          if (!r.data.dtcs && !r.data.counters && !(await confirmAsk(t("prepurchase.off.skipConfirm")))) return;
           go("idle");
         }, "primary"),
       ),
@@ -673,6 +678,7 @@ function idleStep(box: HTMLElement, r: Run, go: Go): () => void {
     if (phase === "idle") {
       idle.push(tS, {
         rpm,
+        speed: freshValue("speed"),
         coolant: freshValue("coolant_temp") ?? state.latest.coolant_temp,
         stft1: freshValue("stft_b1"),
         ltft1: freshValue("ltft_b1"),
@@ -721,10 +727,13 @@ function idleStep(box: HTMLElement, r: Run, go: Go): () => void {
   );
   render();
   void polling.set(keys());
+  // Demo: the virtual car stops driving around and idles in the parking lot.
+  if (isDemo()) void demoCommand("ATSIMIDLE");
   const offs = [on("frame", onFrame), on("frame", onDropped), on("findings", onFindings), on("link", onLink)];
   return () => {
     offs.forEach((f) => f());
     if (!finished) polling.restore();
+    if (isDemo()) void demoCommand("ATSIMDRIVE");
   };
 }
 

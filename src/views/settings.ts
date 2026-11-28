@@ -73,8 +73,12 @@ function profilesSection(offs: (() => void)[]): HTMLElement {
           max,
           value: String(value),
           onchange: (e: Event) => {
-            const v = Number((e.target as HTMLInputElement).value);
-            if (Number.isFinite(v) && v >= min && v <= max) set(v);
+            const input = e.target as HTMLInputElement;
+            const v = Number(input.value);
+            if (input.value.trim() !== "" && Number.isFinite(v) && v >= min && v <= max) return set(v);
+            // Not saved: show the value that stays, and say why.
+            input.value = String(value);
+            toast(t("common.outOfRange", { min, max }), "error");
           },
         }),
       );
@@ -316,7 +320,11 @@ function pricesSection(offs: (() => void)[]): HTMLElement {
             onchange: (e: Event) => {
               const raw = (e.target as HTMLInputElement).value.replace(",", ".");
               const v = raw === "" ? null : Number(raw) * perVolume;
-              if (v !== null && !(Number.isFinite(v) && v >= 0 && v <= 100)) return;
+              if (v !== null && !(Number.isFinite(v) && v >= 0 && v <= 100)) {
+                (e.target as HTMLInputElement).value = cur ? String(Math.round((cur / perVolume) * 1000) / 1000) : "";
+                toast(t("common.outOfRange", { min: 0, max: Math.round(100 / perVolume) }), "error");
+                return;
+              }
               savePrefs({ fuelPrices: { ...prefs().fuelPrices, [k]: v } });
               emit("trip");
             },

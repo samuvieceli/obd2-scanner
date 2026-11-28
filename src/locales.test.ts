@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import ptBR from "./locales/pt-BR";
 import enUS from "./locales/en-US";
 import enGB, { british } from "./locales/en-GB";
+import { setLang, t } from "./i18n";
 
 type Tree = { [k: string]: string | Tree };
 function flat(node: Tree, prefix = "", out: Record<string, string> = {}): Record<string, string> {
@@ -23,6 +24,34 @@ describe("translations", () => {
       expect(Object.keys(other).sort()).toEqual(Object.keys(pt).sort());
       for (const k of Object.keys(pt)) expect(`${k}: ${placeholders(other[k])}`).toBe(`${k}: ${placeholders(pt[k])}`);
     }
+  });
+
+  it("English (Europe) keeps the shape of American English: lists stay lists", () => {
+    // A list turned into an object broke the Glossary and the search in en-GB.
+    const shape = (n: unknown): unknown =>
+      Array.isArray(n) ? n.map(shape) : n && typeof n === "object" ? Object.fromEntries(Object.entries(n).map(([k, v]) => [k, shape(v)])) : typeof n;
+    expect(shape(enGB)).toEqual(shape(enUS));
+    expect(Array.isArray(enGB.terms)).toBe(true);
+    expect(enGB.terms.length).toBe(enUS.terms.length);
+  });
+
+  it("picks the singular word for one and the plural for any other number", () => {
+    setLang("pt-BR");
+    expect(t("sessions.last", { frames: 1, duration: "1 s" })).toBe("Última gravação: 1 leitura, 1 s");
+    expect(t("sessions.last", { frames: 0, duration: "0 s" })).toBe("Última gravação: 0 leituras, 0 s");
+    expect(t("sessions.last", { frames: 1200, duration: "2 min" })).toBe("Última gravação: 1.200 leituras, 2 min");
+    setLang("en-US");
+    expect(t("sessions.last", { frames: 1, duration: "1 s" })).toBe("Last recording: 1 reading, 1 s");
+    setLang("pt-BR");
+  });
+
+  it("plural choices name a placeholder of the same text and have two words", () => {
+    for (const [lang, texts] of [["pt-BR", pt], ["en-US", us], ["en-GB", gb]] as const)
+      for (const [k, v] of Object.entries(texts))
+        for (const m of v.matchAll(/\{(\w+)\|([^}]*)\}/g)) {
+          expect(`${lang} ${k}: ${m[2].split("|").length}`).toBe(`${lang} ${k}: 2`);
+          expect(v, `${lang} ${k}`).toContain(`{${m[1]}}`);
+        }
   });
 
   it("Brazilian Portuguese avoids European Portuguese words", () => {

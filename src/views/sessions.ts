@@ -27,7 +27,7 @@ export function mount(root: HTMLElement) {
     // Starting also turns reading on, or the recording would stay empty.
     if (await busy(recBtn, async () => (await toggleRecording(), true))) state.recoveredFrames = null;
     renderStatus();
-  }, "primary");
+  }, "primary", { "data-rec": "" });
 
   const renderStatus = () => {
     clear(statusBox);

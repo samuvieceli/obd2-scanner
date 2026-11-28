@@ -9,7 +9,7 @@ import type { PerfTestId } from "./perf";
 import type { Prices } from "./cost";
 import type { UnitPrefs } from "./units";
 import { emit } from "./store";
-import { getLang, t } from "./i18n";
+import { getLang, LANGS, t, type Lang } from "./i18n";
 import { LANG_FUELS, LANG_UNITS, UNIT_PRESETS } from "./unit-presets";
 
 import { equivalentFuel, isFuelRegion, migrateFuel, type FuelRegion, type FuelType } from "./fuels";
@@ -168,6 +168,19 @@ export function saveProfile(change: Partial<Profile>, id = profile().id) {
  */
 export function setFuelRegion(region: FuelRegion) {
   savePrefs({ fuelRegion: region, profiles: prefs().profiles.map((p) => ({ ...p, fuel: equivalentFuel(p.fuel, region) })) });
+}
+
+/**
+ * A name the program gave ("Meu carro", "Carro 2") in the language `to`;
+ * a name the user typed stays as it is.
+ */
+export function relabelProfileName(name: string, from: Lang, to: Lang): string {
+  const texts = (l: Lang) => LANGS.find((x) => x.id === l)!.messages.profiles;
+  const [a, b] = [texts(from), texts(to)];
+  if (name === a.defaultName) return b.defaultName;
+  const [before, after] = a.newName.split("{n}");
+  const n = name.startsWith(before) && name.endsWith(after) ? name.slice(before.length, name.length - after.length) : "";
+  return /^\d+$/.test(n) ? b.newName.replace("{n}", n) : name;
 }
 
 /** Makes `id` the active profile and tells every screen. */

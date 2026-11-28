@@ -122,6 +122,8 @@ describe("pre-purchase check", () => {
     const d = healthy();
     d.counters!.distance_mil = 128;
     expect(light(d, "mil_distance")).toMatchObject({ light: "warn", values: { km: 128, hours: 0 } });
+    delete d.counters!.time_with_mil;
+    expect(light(d, "mil_distance")).toMatchObject({ light: "warn", text: "warnKm" });
   });
 
   it("a permanent code without the stored code means it was erased, not repaired", () => {
@@ -224,6 +226,14 @@ describe("idle collector", () => {
     c.push(0, { rpm: 800, coolant: 50, stft1: 10, ltft1: 10 });
     c.push(1, { rpm: 800, coolant: 85, stft1: 1, ltft1: 1 });
     expect(c.result(1).trimB1).toBe(2);
+  });
+
+  it("leaves out the mixture while the car moves", () => {
+    const c = new IdleCollector();
+    c.push(0, { rpm: 2400, speed: 60, coolant: 90, stft1: 15, ltft1: 15, closedLoop: 1 });
+    c.push(1, { rpm: 820, speed: 0, coolant: 90, stft1: 1, ltft1: 2, closedLoop: 1 });
+    expect(c.result(1).trimB1).toBe(3);
+    expect(c.result(1).trimSamples).toBe(1);
   });
 });
 

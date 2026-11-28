@@ -26,7 +26,7 @@ const WORDS: [RegExp, string][] = [
   [/\bgray(ed)?\b/g, "grey$1"],
   [/\b([Tt])ire(s?)\b/g, "$1yre$2"],
   [/\bcatalog\b/g, "catalogue"],
-  [/\blicense\b/g, "licence"],
+  [/\b([Ll])icense(s?)\b/g, "$1icence$2"],
   [/\bparking brake set\b/g, "handbrake on"],
   [/\bhighway\b/g, "motorway"],
   [/\bpassing\b/g, "overtaking"],
@@ -38,18 +38,23 @@ export function british(text: string): string {
   return WORDS.reduce((s, [re, to]) => s.replace(re, to), text);
 }
 
-type Tree = { [k: string]: string | Tree };
+type Tree = { [k: string]: Node };
+type Node = string | number | boolean | null | Node[] | Tree;
 
-function mapTree(node: Tree, f: (s: string) => string): Tree {
-  const out: Tree = {};
-  for (const [k, v] of Object.entries(node)) out[k] = typeof v === "string" ? f(v) : mapTree(v, f);
-  return out;
+/** Applies `f` to every text, keeping lists as lists (the Glossary terms are one). */
+function mapTree<T extends Node>(node: T, f: (s: string) => string): T {
+  if (typeof node === "string") return f(node) as T;
+  if (Array.isArray(node)) return node.map((x) => mapTree(x, f)) as T;
+  if (node && typeof node === "object") return Object.fromEntries(Object.entries(node).map(([k, v]) => [k, mapTree(v, f)])) as T;
+  return node;
 }
 
-/** Deep merge: `extra` replaces single texts of `base`. */
+const isTree = (n: Node | undefined): n is Tree => !!n && typeof n === "object" && !Array.isArray(n);
+
+/** Deep merge: `extra` replaces single texts (or whole lists) of `base`. */
 function merge(base: Tree, extra: Tree): Tree {
   const out: Tree = { ...base };
-  for (const [k, v] of Object.entries(extra)) out[k] = typeof v === "string" ? v : merge((base[k] as Tree) ?? {}, v);
+  for (const [k, v] of Object.entries(extra)) out[k] = isTree(v) ? merge(isTree(base[k]) ? base[k] : {}, v) : v;
   return out;
 }
 

@@ -70,15 +70,18 @@ fn runtime() -> Result<Runtime> {
         .map_err(err)
 }
 
+/// The computer's Bluetooth radio. Failing here means Bluetooth is off or
+/// missing (`ble_unavailable`), not that the OBD adapter is far away.
 async fn first_adapter() -> Result<Adapter> {
-    let manager = Manager::new().await.map_err(err)?;
+    let unavailable = |e: &dyn std::fmt::Display| ObdError::Port("ble_unavailable", e.to_string());
+    let manager = Manager::new().await.map_err(|e| unavailable(&e))?;
     manager
         .adapters()
         .await
-        .map_err(err)?
+        .map_err(|e| unavailable(&e))?
         .into_iter()
         .next()
-        .ok_or_else(|| err("no Bluetooth adapter found on this computer"))
+        .ok_or_else(|| unavailable(&"no Bluetooth adapter found on this computer"))
 }
 
 fn looks_like_obd(name: &str) -> bool {
