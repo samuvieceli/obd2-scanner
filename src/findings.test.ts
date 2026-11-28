@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest";
 import rules from "../crates/obd-core/src/interpret.rs?raw";
 import hints from "./mode06hints.ts?raw";
+import patterns from "./dtcpatterns.ts?raw";
 import ptBR from "./locales/pt-BR";
 import enUS from "./locales/en-US";
 import enGB from "./locales/en-GB";
@@ -11,7 +12,7 @@ import { findingCauses, findingLine, findingText } from "./views/findings";
 import type { Finding } from "./api";
 
 // Rule code only (the Rust tests use made-up ids too).
-const code = rules.slice(0, rules.indexOf("#[cfg(test)]")) + hints;
+const code = rules.slice(0, rules.indexOf("#[cfg(test)]")) + hints + patterns;
 const all = (re: RegExp, text = code) => [...text.matchAll(re)].map((m) => m[1]);
 const quoted = (lists: string[]) => lists.flatMap((l) => all(/"(\w+)"/g, l));
 
@@ -21,6 +22,7 @@ const findingIds = new Set([
   ...all(/id: `(\w+)_b\$\{bank\}`/g),
   ...all(/id\("(\w+)"\)/g).map((w) => `mixture_${w}`),
   "mixture_ok",
+  ...all(/pattern\("(\w+)"/g, patterns).map((w) => `dtc_${w}`),
 ]);
 const causeIds = new Set([
   ...quoted(all(/because\(&\[([^\]]*)\]/g)),
@@ -29,8 +31,10 @@ const causeIds = new Set([
   ...quoted([...hints.matchAll(/\? \[("[^\]]*)\] : \[("[^\]]*)\]/g)].flatMap((m) => [m[1], m[2]])),
   ...quoted(all(/clue\(\s*"\w+",\s*&\[([^\]]*)\]/g)),
   ...all(/=> "(\w+)",/g),
+  // Cause lists in the code patterns (codes are upper case).
+  ...quoted(all(/(?<!clues: )\[("[a-z_0-9]+"[^\]]*)\]/g, patterns)),
 ]);
-const clueIds = new Set([...all(/clue\(\s*"(\w+)"/g), ...all(/clues: \["(\w+)"\]/g)]);
+const clueIds = new Set([...all(/clue\(\s*"(\w+)"/g), ...all(/clues: \["(\w+)"\]/g), ...all(/clue\(\{.*?\}, "(\w+)"/g, patterns)]);
 
 describe("finding texts", () => {
   it("found the ids in the rules", () => {

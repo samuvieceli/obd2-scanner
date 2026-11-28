@@ -272,6 +272,24 @@ As on the dashboard, each hint carries its **possible causes**, most likely firs
 
 Values with no known scale (marked with *) do not enter these conclusions.
 
+## 7a. What the codes suggest together
+
+Each trouble code already comes with its description. Some **combinations** say more than each code alone; when they show up, the **Trouble codes** screen shows the **What the codes suggest together** box, with the possible causes in order (as in the dashboard hints). They also go into **Copy image** and the recording report.
+
+| Combination | What it suggests |
+| --- | --- |
+| P0171 + P0174 (lean on both banks) or P0172 + P0175 (rich on both) | Something both sides share: air leak, air sensor, fuel pressure. With a MAF code too, the MAF moves up the list. |
+| Lean mixture + misfire | The lean mixture can cause the misfires: fix the mixture before replacing plugs or coils. |
+| P0300 or misfire on several cylinders | Something the cylinders share (fuel, air leak, shared coil, timing). With a timing code too, timing moves up the list. |
+| Misfire on one cylinder only | That cylinder's parts: plug, coil, injector, compression. |
+| Catalyst (P0420/P0430) + misfire, mixture or O2 sensor | Those faults damage or imitate the converter: fix them before replacing the converter. |
+| Two or more sensors with "circuit high/low" (MAP, temperature, throttle, pedal, MAF...) | Sensors rarely fail together: suspect the 5 V supply they share (one shorted sensor pulls down the others), the ground or the harness. |
+| Two or more U (communication) codes | Low voltage, a recently disconnected battery, network wiring or a module's power, before every module being faulty. |
+| P0562/P0563 (system voltage) + others | Abnormal voltage makes modules log codes with no real fault: fix the electrical side, clear and see which come back. |
+| P0016/P0017/P0018/P0019, two or more | More than one camshaft out of step: chain or belt. Avoid driving until checked. |
+| P0128 + a coolant sensor code | The sensor may be the cause, not the thermostat. |
+| Heaters of two or more O2 sensors | The fuse or relay they share. |
+
 ## 8. Recording, playing back and generating the report
 
 **Record:** click **Record** on the Live dashboard (the same button becomes **Stop recording**) or **Start recording** on the **Recordings & reports** screen. If reading is stopped or paused, it starts together with the recording. If you pause reading in the middle, the recording has no data until you resume (the Recordings & reports screen warns you). The recording keeps the parameters being read (those of the Dashboard and the extra ones chosen in the Charts) and, along with them, a diagnostic reading at the start and another at the end (see *What the recording keeps*, under **Exported files**). While recording, **Mark event** (or the **Space** key) marks the moment of a jolt or noise.

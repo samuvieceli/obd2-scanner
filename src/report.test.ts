@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { t } from "./i18n";
 import type { RecordingReport } from "./api";
 import { buildReportHtml, clock } from "./views/report";
 
@@ -53,8 +54,11 @@ describe("diagnostic report from a recording", () => {
     );
     expect(html).toContain("P0300");
     expect(html).toContain("P0171");
-    // P0300 was there at the start: listed once in the start list only.
-    expect(html.split("P0300").length - 1).toBe(1);
+    // P0300 was there at the start: listed once in the code lists only...
+    const [lists, combined] = html.split(t("findings.dtcPatterns"));
+    expect(lists.split("P0300").length - 1).toBe(1);
+    // ...and the start and end codes are judged together: lean + misfire.
+    expect(combined).toContain("P0171, P0300");
   });
 
   it("escapes text from the file", () => {

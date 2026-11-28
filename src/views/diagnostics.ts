@@ -3,9 +3,10 @@ import { ask } from "@tauri-apps/plugin-dialog";
 import { api, type DtcInfo, type TestResult } from "../api";
 import { fmtNum, getLang, pidText, t } from "../i18n";
 import { emit, on, state } from "../store";
+import { dtcPatterns } from "../dtcpatterns";
 import { mode06Hints } from "../mode06hints";
 import { copyCard, drawCard, type Line } from "../share";
-import { findingList } from "./findings";
+import { findingLine, findingList } from "./findings";
 import { makerInfoAdvice, needsMakerInfo } from "../dtcadvice";
 import { busy, button, clear, errorText, fmtValue, h, infoTip, notConnected, pidTip, section, toast, unitOf } from "../ui";
 
@@ -106,6 +107,8 @@ export function mount(root: HTMLElement) {
   }
 
   const lists = h("div", { class: "dtc-columns" });
+  // What the codes say together (only when a known combination is there).
+  const patternsBox = h("div");
   const freezeBox = h("div");
 
   const renderLists = () => {
@@ -127,6 +130,9 @@ export function mount(root: HTMLElement) {
       col(t("dtc.pending"), t("dtc.pendingDesc"), r?.pending),
       col(t("dtc.permanent"), t("dtc.permanentDesc"), r?.permanent),
     );
+    clear(patternsBox);
+    const patterns = dtcPatterns(r);
+    if (patterns.length) patternsBox.append(section(t("findings.dtcPatterns"), findingList(patterns), h("p", { class: "muted small" }, t("dashboard.findingsDisclaimer"))));
   };
 
   const renderFreeze = () => {
@@ -168,6 +174,11 @@ export function mount(root: HTMLElement) {
     block(t("dtc.stored"), r.stored);
     block(t("dtc.pending"), r.pending);
     if (r.permanent.length) block(t("dtc.permanent"), r.permanent);
+    const patterns = dtcPatterns(r);
+    if (patterns.length) {
+      lines.push({ text: t("findings.dtcPatterns"), bold: true, gap: true });
+      for (const p of patterns) lines.push({ text: findingLine(p) });
+    }
     const f = state.freeze;
     if (f?.dtc) {
       lines.push({ text: `${t("dtc.freezeFrame")} (${f.dtc.code})`, bold: true, gap: true });
@@ -291,6 +302,7 @@ export function mount(root: HTMLElement) {
   page.append(
     h("div", { class: "toolbar" }, readBtn, clearBtn, shareBtn),
     lists,
+    patternsBox,
     section(t("dtc.freezeFrame"), h("p", { class: "muted small" }, t("dtc.freezeFrameDesc")), ffBtn, freezeBox),
     section(
       t("mode06.title"),

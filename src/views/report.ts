@@ -4,6 +4,7 @@
 // of each parameter, findings, charts of the main parameters).
 import { fmtNum, getLang, msgs, pidText, t } from "../i18n";
 import { escapeHtml as e, displayValue, fmtValue, unitOf } from "../ui";
+import { dtcPatterns } from "../dtcpatterns";
 import { findingCausesHtml, findingText } from "./findings";
 import { fmtTest, monitorName, testName } from "./diagnostics";
 import type { DiagnosticSnapshot, DtcInfo, RecordingReport } from "../api";
@@ -74,6 +75,18 @@ export function buildReportHtml(r: RecordingReport, name?: string): string {
       (items.length ? dtcList(items) : `<p>${e(t("dtc.noCodes"))}</p>`);
     parts.push(list(t("dtc.stored"), startDtcs.stored), list(t("dtc.pending"), startDtcs.pending), list(t("dtc.permanent"), startDtcs.permanent));
   } else parts.push(notSaved);
+  // What the codes say together (start and end codes combined).
+  const codeReports = [startDtcs, endDtcs].filter((x) => x !== undefined);
+  const patterns = dtcPatterns(
+    codeReports.length
+      ? { stored: codeReports.flatMap((x) => x.stored), pending: codeReports.flatMap((x) => x.pending), permanent: codeReports.flatMap((x) => x.permanent) }
+      : null,
+  );
+  if (patterns.length) {
+    parts.push(
+      `<h3>${e(t("findings.dtcPatterns"))}</h3><ul>${patterns.map((f) => `<li class="sev-${f.severity}">${e(findingText(f))}${findingCausesHtml(f)}</li>`).join("")}</ul>`,
+    );
+  }
   // Carmaker's own codes with no reliable description: tell where to look.
   const makerCodes = [
     ...new Set(

@@ -256,6 +256,8 @@ export interface Finding {
   causes?: string[];
   /** What the other readings say about the causes (`clues.<id>` texts). */
   clues?: string[];
+  /** Trouble codes behind a finding about codes (`{codes}` in its text). */
+  codes?: string[];
 }
 
 export interface LogEvent {
