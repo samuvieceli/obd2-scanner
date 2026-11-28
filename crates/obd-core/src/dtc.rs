@@ -11,9 +11,15 @@
 //!   (github.com/foerbsnavi/OBDex, data CC0-1.0). Their Portuguese texts were
 //!   written for this project; hybrid/electric charging codes (P0Axx-P0Fxx,
 //!   P2Axx-P2Fxx) are still English only.
+//!   The newer SAE body codes B3A00-B3A5B come from DTC Database
+//!   (github.com/Wal33D/dtc-database, MIT), with Portuguese texts written
+//!   for this project (`tools/dtc_database_import.py`).
 //! * `data/dtc_brands.json`: manufacturer-specific codes per brand (English),
 //!   imported from Libre Diagnostic
-//!   (github.com/Libre-Diagnosctic/libre-automotive-diagnostic, AGPL-3.0).
+//!   (github.com/Libre-Diagnosctic/libre-automotive-diagnostic, AGPL-3.0),
+//!   plus the Chevrolet (GM) table and extra codes for Volkswagen, Ford,
+//!   Honda, Kia, Mazda, Nissan and Toyota from DTC Database (MIT). Texts
+//!   already in the tables were kept.
 //!
 //! Codes in neither file still get a description of the affected system,
 //! derived from the code structure (SAE J2012).
@@ -119,9 +125,10 @@ fn brand_db() -> &'static BrandDb {
 }
 
 /// Brands with a manufacturer-specific table.
-pub const BRANDS: [&str; 10] = [
+pub const BRANDS: [&str; 11] = [
     "audi",
     "bmw",
+    "chevrolet",
     "ford",
     "honda",
     "hyundai",
@@ -388,6 +395,14 @@ mod tests {
     }
 
     #[test]
+    fn newer_body_codes_from_dtc_database() {
+        let d = describe("B3A0F", "pt-BR");
+        assert!(d.known && d.generic && d.translated);
+        assert!(d.description.contains("condensador"));
+        assert!(describe("B3A0F", "en-GB").description.contains("Condenser"));
+    }
+
+    #[test]
     fn brand_specific_codes() {
         assert_eq!(
             brand_from_manufacturer("Volkswagen (Brasil)"),
@@ -398,6 +413,22 @@ mod tests {
         let d = describe_for("P1259", "en-US", Some("honda"));
         assert_eq!(d.brand.as_deref(), Some("honda"));
         assert!(d.description.contains("VTEC"));
+        // Chevrolet table (GM list from DTC Database, MIT), picked by the
+        // name the VIN decoder gives Brazilian Chevrolets.
+        assert_eq!(
+            brand_from_manufacturer("Chevrolet / GM (Brasil)"),
+            Some("chevrolet")
+        );
+        let d = describe_for("P1345", "pt-BR", Some("chevrolet"));
+        assert_eq!(d.brand.as_deref(), Some("chevrolet"));
+        assert!(d.known && !d.translated);
+        assert!(d.description.contains("CKP/CMP"));
+        // A text that was already in a table is kept (Honda P1705).
+        assert!(
+            describe_for("P1705", "en-US", Some("honda"))
+                .description
+                .contains("Automatic Transaxle")
+        );
         // Generic codes never use the brand table.
         assert!(
             describe_for("P0301", "en-US", Some("honda"))

@@ -43,7 +43,7 @@ No need to pair in Windows. Choose **Bluetooth LE**: the search starts by itself
 3. Connect: it should show the ELM327 version and the car's protocol.
 4. Leave the live dashboard open for 1 to 2 minutes: the values should update without freezing.
 5. Switch the adapter off and on again (or move away): the program should warn you and reconnect.
-6. Read the trouble codes (DTC) and disconnect. If a manufacturer-specific code that the program does not know appears (common in Fiat, Chevrolet, Renault, Peugeot/Citroën and Jeep), a notice explains where to look for its meaning: a search with make and model, the service manual, the dealership or a brand workshop.
+6. Read the trouble codes (DTC) and disconnect. If a manufacturer-specific code that the program does not know appears (common in Fiat, Renault, Peugeot/Citroën and Jeep), a notice explains where to look for its meaning: a search with make and model, the service manual, the dealership or a brand workshop.
 
 ## 3. USB adapter
 

@@ -2007,6 +2007,374 @@
 "en": "Body Control Module Internal Fault",
 "pt": "Falha interna do módulo de controle da carroceria (BCM): falha"
 },
+"B3A00": {
+"en": "A/C Refrigerant Distribution Valve Actuator C Stuck/Open",
+"pt": "Atuador C da válvula de distribuição do gás refrigerante do ar-condicionado: travado aberto"
+},
+"B3A01": {
+"en": "A/C Refrigerant Distribution Valve Actuator C Control Circuit/Open",
+"pt": "Atuador C da válvula de distribuição do gás refrigerante do ar-condicionado: circuito de controle aberto"
+},
+"B3A02": {
+"en": "A/C Refrigerant Distribution Valve Actuator C Control Circuit Low",
+"pt": "Atuador C da válvula de distribuição do gás refrigerante do ar-condicionado: circuito de controle com sinal baixo"
+},
+"B3A03": {
+"en": "A/C Refrigerant Distribution Valve Actuator C Control Circuit High",
+"pt": "Atuador C da válvula de distribuição do gás refrigerante do ar-condicionado: circuito de controle com sinal alto"
+},
+"B3A04": {
+"en": "A/C Refrigerant Distribution Valve C Control Circuit Driver Current/Temperature Too High",
+"pt": "Atuador C da válvula de distribuição do gás refrigerante do ar-condicionado: corrente ou temperatura do estágio de acionamento muito alta"
+},
+"B3A05": {
+"en": "A/C Refrigerant Distribution Valve Actuator D Stuck/Open",
+"pt": "Atuador D da válvula de distribuição do gás refrigerante do ar-condicionado: travado aberto"
+},
+"B3A06": {
+"en": "A/C Refrigerant Distribution Valve Actuator D Control Circuit/Open",
+"pt": "Atuador D da válvula de distribuição do gás refrigerante do ar-condicionado: circuito de controle aberto"
+},
+"B3A07": {
+"en": "A/C Refrigerant Distribution Valve Actuator D Control Circuit Low",
+"pt": "Atuador D da válvula de distribuição do gás refrigerante do ar-condicionado: circuito de controle com sinal baixo"
+},
+"B3A08": {
+"en": "A/C Refrigerant Distribution Valve Actuator D Control Circuit High",
+"pt": "Atuador D da válvula de distribuição do gás refrigerante do ar-condicionado: circuito de controle com sinal alto"
+},
+"B3A09": {
+"en": "A/C Refrigerant Distribution Valve D Control Circuit Driver Current/Temperature Too High",
+"pt": "Atuador D da válvula de distribuição do gás refrigerante do ar-condicionado: corrente ou temperatura do estágio de acionamento muito alta"
+},
+"B3A0A": {
+"en": "A/C Refrigerant Expansion Valve Actuator Stuck/Open",
+"pt": "Atuador da válvula de expansão do ar-condicionado: travado aberto"
+},
+"B3A0B": {
+"en": "A/C Refrigerant Expansion Valve Actuator Control Circuit/Open",
+"pt": "Atuador da válvula de expansão do ar-condicionado: circuito de controle aberto"
+},
+"B3A0C": {
+"en": "A/C Refrigerant Expansion Valve Actuator Control Circuit Low",
+"pt": "Atuador da válvula de expansão do ar-condicionado: circuito de controle com sinal baixo"
+},
+"B3A0D": {
+"en": "A/C Refrigerant Expansion Valve Actuator Control Circuit High",
+"pt": "Atuador da válvula de expansão do ar-condicionado: circuito de controle com sinal alto"
+},
+"B3A0E": {
+"en": "A/C Refrigerant Expansion Valve Actuator Control Circuit Driver Current/Temperature Too High",
+"pt": "Atuador da válvula de expansão do ar-condicionado: corrente ou temperatura do estágio de acionamento muito alta"
+},
+"B3A0F": {
+"en": "A/C Condenser Efficiency Below Threshold",
+"pt": "Eficiência do condensador do ar-condicionado abaixo do limite"
+},
+"B3A10": {
+"en": "A/C Condenser Efficiency Above Threshold",
+"pt": "Eficiência do condensador do ar-condicionado acima do limite"
+},
+"B3A11": {
+"en": "A/C Refrigerant Expansion Valve Actuator Control Circuit Performance",
+"pt": "Atuador da válvula de expansão do ar-condicionado: desempenho do circuito de controle"
+},
+"B3A12": {
+"en": "A/C Refrigerant Expansion Valve Actuator Temperature Range/Performance",
+"pt": "Atuador da válvula de expansão do ar-condicionado: temperatura fora da faixa/desempenho"
+},
+"B3A13": {
+"en": "A/C Refrigerant Distribution Valve A Actuator Control Circuit Performance",
+"pt": "Atuador A da válvula de distribuição do gás refrigerante do ar-condicionado: desempenho do circuito de controle"
+},
+"B3A14": {
+"en": "A/C Refrigerant Distribution Valve A Actuator Temperature Range/Performance",
+"pt": "Atuador A da válvula de distribuição do gás refrigerante do ar-condicionado: temperatura fora da faixa/desempenho"
+},
+"B3A15": {
+"en": "A/C Refrigerant Distribution Valve B Actuator Control Circuit Performance",
+"pt": "Atuador B da válvula de distribuição do gás refrigerante do ar-condicionado: desempenho do circuito de controle"
+},
+"B3A16": {
+"en": "A/C Refrigerant Distribution Valve B Actuator Temperature Range/Performance",
+"pt": "Atuador B da válvula de distribuição do gás refrigerante do ar-condicionado: temperatura fora da faixa/desempenho"
+},
+"B3A17": {
+"en": "A/C Refrigerant Distribution Valve C Actuator Control Circuit Performance",
+"pt": "Atuador C da válvula de distribuição do gás refrigerante do ar-condicionado: desempenho do circuito de controle"
+},
+"B3A18": {
+"en": "A/C Refrigerant Distribution Valve C Actuator Temperature Range/Performance",
+"pt": "Atuador C da válvula de distribuição do gás refrigerante do ar-condicionado: temperatura fora da faixa/desempenho"
+},
+"B3A19": {
+"en": "A/C Refrigerant Distribution Valve D Actuator Control Circuit Performance",
+"pt": "Atuador D da válvula de distribuição do gás refrigerante do ar-condicionado: desempenho do circuito de controle"
+},
+"B3A1A": {
+"en": "A/C Refrigerant Distribution Valve D Actuator Temperature Range/Performance",
+"pt": "Atuador D da válvula de distribuição do gás refrigerante do ar-condicionado: temperatura fora da faixa/desempenho"
+},
+"B3A1B": {
+"en": "A/C System Pressure - Too High",
+"pt": "Pressão do sistema de ar-condicionado muito alta"
+},
+"B3A1C": {
+"en": "A/C System Temperature - Too High",
+"pt": "Temperatura do sistema de ar-condicionado muito alta"
+},
+"B3A1D": {
+"en": "Battery Charger B",
+"pt": "Carregador da bateria B (carro elétrico/híbrido)"
+},
+"B3A1E": {
+"en": "Battery Charger A Ground Performance",
+"pt": "Carregador da bateria A (carro elétrico/híbrido): desempenho do aterramento"
+},
+"B3A1F": {
+"en": "Battery Charger B Ground Performance",
+"pt": "Carregador da bateria B (carro elétrico/híbrido): desempenho do aterramento"
+},
+"B3A20": {
+"en": "Active Aerodynamic Feature Control Module A",
+"pt": "Módulo de controle A da aerodinâmica ativa (defletores/aletas móveis): falha"
+},
+"B3A21": {
+"en": "Active Aerodynamic Feature Control Module B",
+"pt": "Módulo de controle B da aerodinâmica ativa (defletores/aletas móveis): falha"
+},
+"B3A22": {
+"en": "Active Aerodynamic Feature Control Module C",
+"pt": "Módulo de controle C da aerodinâmica ativa (defletores/aletas móveis): falha"
+},
+"B3A23": {
+"en": "Active Aerodynamic Feature Control Module D",
+"pt": "Módulo de controle D da aerodinâmica ativa (defletores/aletas móveis): falha"
+},
+"B3A24": {
+"en": "Active Aerodynamic Feature Control Module A Power Mode Circuit High Voltage",
+"pt": "Módulo de controle A da aerodinâmica ativa (defletores/aletas móveis): circuito de modo de energia com tensão alta"
+},
+"B3A25": {
+"en": "Active Aerodynamic Feature Control Module A Power Mode Circuit Low Voltage",
+"pt": "Módulo de controle A da aerodinâmica ativa (defletores/aletas móveis): circuito de modo de energia com tensão baixa"
+},
+"B3A26": {
+"en": "Active Aerodynamic Feature Control Module A Power Mode Circuit/Open",
+"pt": "Módulo de controle A da aerodinâmica ativa (defletores/aletas móveis): circuito de modo de energia aberto"
+},
+"B3A27": {
+"en": "Active Aerodynamic Feature Control Module A Power Mode Circuit Performance",
+"pt": "Módulo de controle A da aerodinâmica ativa (defletores/aletas móveis): desempenho do circuito de modo de energia"
+},
+"B3A28": {
+"en": "Active Aerodynamic Feature Control Module B Power Mode Circuit High Voltage",
+"pt": "Módulo de controle B da aerodinâmica ativa (defletores/aletas móveis): circuito de modo de energia com tensão alta"
+},
+"B3A29": {
+"en": "Active Aerodynamic Feature Control Module B Power Mode Circuit Low Voltage",
+"pt": "Módulo de controle B da aerodinâmica ativa (defletores/aletas móveis): circuito de modo de energia com tensão baixa"
+},
+"B3A2A": {
+"en": "Active Aerodynamic Feature Control Module B Power Mode Circuit/Open",
+"pt": "Módulo de controle B da aerodinâmica ativa (defletores/aletas móveis): circuito de modo de energia aberto"
+},
+"B3A2B": {
+"en": "Active Aerodynamic Feature Control Module B Power Mode Circuit Performance",
+"pt": "Módulo de controle B da aerodinâmica ativa (defletores/aletas móveis): desempenho do circuito de modo de energia"
+},
+"B3A2C": {
+"en": "Active Aerodynamic Feature Control Module C Power Mode Circuit High Voltage",
+"pt": "Módulo de controle C da aerodinâmica ativa (defletores/aletas móveis): circuito de modo de energia com tensão alta"
+},
+"B3A2D": {
+"en": "Active Aerodynamic Feature Control Module C Power Mode Circuit Low Voltage",
+"pt": "Módulo de controle C da aerodinâmica ativa (defletores/aletas móveis): circuito de modo de energia com tensão baixa"
+},
+"B3A2E": {
+"en": "Active Aerodynamic Feature Control Module C Power Mode Circuit/Open",
+"pt": "Módulo de controle C da aerodinâmica ativa (defletores/aletas móveis): circuito de modo de energia aberto"
+},
+"B3A2F": {
+"en": "Active Aerodynamic Feature Control Module C Power Mode Circuit Performance",
+"pt": "Módulo de controle C da aerodinâmica ativa (defletores/aletas móveis): desempenho do circuito de modo de energia"
+},
+"B3A30": {
+"en": "Active Aerodynamic Feature Control Module D Power Mode Circuit High Voltage",
+"pt": "Módulo de controle D da aerodinâmica ativa (defletores/aletas móveis): circuito de modo de energia com tensão alta"
+},
+"B3A31": {
+"en": "Active Aerodynamic Feature Control Module D Power Mode Circuit Low Voltage",
+"pt": "Módulo de controle D da aerodinâmica ativa (defletores/aletas móveis): circuito de modo de energia com tensão baixa"
+},
+"B3A32": {
+"en": "Active Aerodynamic Feature Control Module D Power Mode Circuit/Open",
+"pt": "Módulo de controle D da aerodinâmica ativa (defletores/aletas móveis): circuito de modo de energia aberto"
+},
+"B3A33": {
+"en": "Active Aerodynamic Feature Control Module D Power Mode Circuit Performance",
+"pt": "Módulo de controle D da aerodinâmica ativa (defletores/aletas móveis): desempenho do circuito de modo de energia"
+},
+"B3A34": {
+"en": "Active Aerodynamic Feature A Actuator Position Sensor Not Learned",
+"pt": "Atuador da aerodinâmica ativa A: sensor de posição não aprendido (falta calibração)"
+},
+"B3A35": {
+"en": "Active Aerodynamic Feature A Actuator Performance",
+"pt": "Atuador da aerodinâmica ativa A: desempenho"
+},
+"B3A36": {
+"en": "Active Aerodynamic Feature A Actuator Temperature Not Plausible",
+"pt": "Atuador da aerodinâmica ativa A: temperatura não plausível"
+},
+"B3A37": {
+"en": "Active Aerodynamic Feature A Actuator Temperature Too High",
+"pt": "Atuador da aerodinâmica ativa A: temperatura muito alta"
+},
+"B3A38": {
+"en": "Active Aerodynamic Feature A Actuator Temperature Too Low",
+"pt": "Atuador da aerodinâmica ativa A: temperatura muito baixa"
+},
+"B3A39": {
+"en": "Active Aerodynamic Feature A Position Not Plausible",
+"pt": "Aerodinâmica ativa A: posição não plausível"
+},
+"B3A3A": {
+"en": "Active Aerodynamic Feature A Position Sensor 1 Circuit High Voltage",
+"pt": "Aerodinâmica ativa A: circuito do sensor de posição 1 com tensão alta"
+},
+"B3A3B": {
+"en": "Active Aerodynamic Feature A Position Sensor 1 Circuit Low Voltage",
+"pt": "Aerodinâmica ativa A: circuito do sensor de posição 1 com tensão baixa"
+},
+"B3A3C": {
+"en": "Active Aerodynamic Feature A Position Sensor 2 Circuit High Voltage",
+"pt": "Aerodinâmica ativa A: circuito do sensor de posição 2 com tensão alta"
+},
+"B3A3D": {
+"en": "Active Aerodynamic Feature A Position Sensor 2 Circuit Low Voltage",
+"pt": "Aerodinâmica ativa A: circuito do sensor de posição 2 com tensão baixa"
+},
+"B3A3E": {
+"en": "Active Aerodynamic Feature B Actuator Performance",
+"pt": "Atuador da aerodinâmica ativa B: desempenho"
+},
+"B3A3F": {
+"en": "Active Aerodynamic Feature B Actuator Position Sensor Not Learned",
+"pt": "Atuador da aerodinâmica ativa B: sensor de posição não aprendido (falta calibração)"
+},
+"B3A40": {
+"en": "Active Aerodynamic Feature B Actuator Temperature Not Plausible",
+"pt": "Atuador da aerodinâmica ativa B: temperatura não plausível"
+},
+"B3A41": {
+"en": "Active Aerodynamic Feature B Actuator Temperature Too High",
+"pt": "Atuador da aerodinâmica ativa B: temperatura muito alta"
+},
+"B3A42": {
+"en": "Active Aerodynamic Feature B Actuator Temperature Too Low",
+"pt": "Atuador da aerodinâmica ativa B: temperatura muito baixa"
+},
+"B3A43": {
+"en": "Active Aerodynamic Feature B Position Not Plausible",
+"pt": "Aerodinâmica ativa B: posição não plausível"
+},
+"B3A44": {
+"en": "Active Aerodynamic Feature B Position Sensor 1 Circuit High Voltage",
+"pt": "Aerodinâmica ativa B: circuito do sensor de posição 1 com tensão alta"
+},
+"B3A45": {
+"en": "Active Aerodynamic Feature B Position Sensor 1 Circuit Low Voltage",
+"pt": "Aerodinâmica ativa B: circuito do sensor de posição 1 com tensão baixa"
+},
+"B3A46": {
+"en": "Active Aerodynamic Feature B Position Sensor 2 Circuit High Voltage",
+"pt": "Aerodinâmica ativa B: circuito do sensor de posição 2 com tensão alta"
+},
+"B3A47": {
+"en": "Active Aerodynamic Feature B Position Sensor 2 Circuit Low Voltage",
+"pt": "Aerodinâmica ativa B: circuito do sensor de posição 2 com tensão baixa"
+},
+"B3A48": {
+"en": "Active Aerodynamic Feature C Actuator Performance",
+"pt": "Atuador da aerodinâmica ativa C: desempenho"
+},
+"B3A49": {
+"en": "Active Aerodynamic Feature C Actuator Position Sensor Not Learned",
+"pt": "Atuador da aerodinâmica ativa C: sensor de posição não aprendido (falta calibração)"
+},
+"B3A4A": {
+"en": "Active Aerodynamic Feature C Actuator Temperature Not Plausible",
+"pt": "Atuador da aerodinâmica ativa C: temperatura não plausível"
+},
+"B3A4B": {
+"en": "Active Aerodynamic Feature C Actuator Temperature Too High",
+"pt": "Atuador da aerodinâmica ativa C: temperatura muito alta"
+},
+"B3A4C": {
+"en": "Active Aerodynamic Feature C Actuator Temperature Too Low",
+"pt": "Atuador da aerodinâmica ativa C: temperatura muito baixa"
+},
+"B3A4D": {
+"en": "Active Aerodynamic Feature C Position Not Plausible",
+"pt": "Aerodinâmica ativa C: posição não plausível"
+},
+"B3A4E": {
+"en": "Active Aerodynamic Feature C Position Sensor 1 Circuit High Voltage",
+"pt": "Aerodinâmica ativa C: circuito do sensor de posição 1 com tensão alta"
+},
+"B3A4F": {
+"en": "Active Aerodynamic Feature C Position Sensor 1 Circuit Low Voltage",
+"pt": "Aerodinâmica ativa C: circuito do sensor de posição 1 com tensão baixa"
+},
+"B3A50": {
+"en": "Active Aerodynamic Feature C Position Sensor 2 Circuit High Voltage",
+"pt": "Aerodinâmica ativa C: circuito do sensor de posição 2 com tensão alta"
+},
+"B3A51": {
+"en": "Active Aerodynamic Feature C Position Sensor 2 Circuit Low Voltage",
+"pt": "Aerodinâmica ativa C: circuito do sensor de posição 2 com tensão baixa"
+},
+"B3A52": {
+"en": "Active Aerodynamic Feature D Actuator Performance",
+"pt": "Atuador da aerodinâmica ativa D: desempenho"
+},
+"B3A53": {
+"en": "Active Aerodynamic Feature D Actuator Position Sensor Not Learned",
+"pt": "Atuador da aerodinâmica ativa D: sensor de posição não aprendido (falta calibração)"
+},
+"B3A54": {
+"en": "Active Aerodynamic Feature D Actuator Temperature Not Plausible",
+"pt": "Atuador da aerodinâmica ativa D: temperatura não plausível"
+},
+"B3A55": {
+"en": "Active Aerodynamic Feature D Actuator Temperature Too High",
+"pt": "Atuador da aerodinâmica ativa D: temperatura muito alta"
+},
+"B3A56": {
+"en": "Active Aerodynamic Feature D Actuator Temperature Too Low",
+"pt": "Atuador da aerodinâmica ativa D: temperatura muito baixa"
+},
+"B3A57": {
+"en": "Active Aerodynamic Feature D Position Not Plausible",
+"pt": "Aerodinâmica ativa D: posição não plausível"
+},
+"B3A58": {
+"en": "Active Aerodynamic Feature D Position Sensor 1 Circuit High Voltage",
+"pt": "Aerodinâmica ativa D: circuito do sensor de posição 1 com tensão alta"
+},
+"B3A59": {
+"en": "Active Aerodynamic Feature D Position Sensor 1 Circuit Low Voltage",
+"pt": "Aerodinâmica ativa D: circuito do sensor de posição 1 com tensão baixa"
+},
+"B3A5A": {
+"en": "Active Aerodynamic Feature D Position Sensor 2 Circuit High Voltage",
+"pt": "Aerodinâmica ativa D: circuito do sensor de posição 2 com tensão alta"
+},
+"B3A5B": {
+"en": "Active Aerodynamic Feature D Position Sensor 2 Circuit Low Voltage",
+"pt": "Aerodinâmica ativa D: circuito do sensor de posição 2 com tensão baixa"
+},
 "C0001": {
 "en": "TCSControl Channel A Valve 1",
 "pt": "Válvula 1 do canal A do controle de tração"

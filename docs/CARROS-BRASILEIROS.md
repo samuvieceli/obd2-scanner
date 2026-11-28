@@ -11,12 +11,16 @@ carros vendidos no Brasil. Tudo aqui é só leitura: o programa nunca grava nada
 | U0, U3 (rede entre módulos) | Genéricos SAE | cerca de 1.230 | todos |
 | B0 (carroceria: airbag, conforto) | Genéricos SAE | cerca de 500 | todos |
 | C0 (chassi: freio, ABS, direção) | Genéricos SAE | cerca de 750 | todos |
-| P1, B1, C1, U1 (do fabricante) | Cada marca define o seu | tabelas de 10 marcas (Audi, BMW, Ford, Honda, Hyundai, Kia, Mazda, Nissan, Toyota, Volkswagen) | não (inglês) |
+| P1, B1, C1, U1 (do fabricante) | Cada marca define o seu | tabelas de 11 marcas (Audi, BMW, Chevrolet, Ford, Honda, Hyundai, Kia, Mazda, Nissan, Toyota, Volkswagen) | não (inglês) |
 
-Total: cerca de 9.840 códigos genéricos. Um código que não está na base ainda mostra o sistema afetado (motor, freio,
+Total: cerca de 9.930 códigos genéricos. Um código que não está na base ainda mostra o sistema afetado (motor, freio,
 rede...), deduzido da estrutura do código.
 
-**Lacuna conhecida:** não encontramos tabela aberta e confiável de códigos próprios de Fiat, Chevrolet/GM, Renault,
+**Chevrolet:** a tabela própria vem da lista da GM americana (DTC Database, licença MIT). Muitos Chevrolet vendidos
+no Brasil usam centrais da GM com os mesmos códigos, mas alguns modelos podem usar outro significado; por isso o
+programa mostra a etiqueta "Tabela CHEVROLET" ao lado do texto, para lembrar de onde ele veio.
+
+**Lacuna conhecida:** não encontramos tabela aberta e confiável de códigos próprios de Fiat, Renault,
 Peugeot/Citroën e Jeep. Carros dessas marcas mostram o significado genérico (que vale para todos). Nos códigos
 próprios sem descrição confiável, a tela **Códigos de falha** e o relatório mostram o sistema afetado e um aviso: o
 programa não sabe o significado exato, então vale pesquisar o código junto com a marca e o modelo, consultar o

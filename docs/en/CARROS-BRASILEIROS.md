@@ -11,12 +11,16 @@ cars sold in Brazil. Everything here is read-only: the program never writes anyt
 | U0, U3 (network between modules) | SAE generic | about 1,230 | all |
 | B0 (body: airbag, comfort) | SAE generic | about 500 | all |
 | C0 (chassis: brakes, ABS, steering) | SAE generic | about 750 | all |
-| P1, B1, C1, U1 (manufacturer) | Each brand defines its own | tables for 10 brands (Audi, BMW, Ford, Honda, Hyundai, Kia, Mazda, Nissan, Toyota, Volkswagen) | no (English) |
+| P1, B1, C1, U1 (manufacturer) | Each brand defines its own | tables for 11 brands (Audi, BMW, Chevrolet, Ford, Honda, Hyundai, Kia, Mazda, Nissan, Toyota, Volkswagen) | no (English) |
 
-Total: about 9,840 generic codes. A code that is not in the database still shows the affected system (engine, brakes,
+Total: about 9,930 generic codes. A code that is not in the database still shows the affected system (engine, brakes,
 network...), deduced from the structure of the code.
 
-**Known gap:** we found no open, reliable table of manufacturer-specific codes for Fiat, Chevrolet/GM, Renault,
+**Chevrolet:** the manufacturer table comes from the US GM list (DTC Database, MIT license). Many Chevrolets sold
+in Brazil use GM control units with the same codes, but some models may use a different meaning; that is why the
+program shows the "CHEVROLET table" label next to the text, as a reminder of where it came from.
+
+**Known gap:** we found no open, reliable table of manufacturer-specific codes for Fiat, Renault,
 Peugeot/Citroën and Jeep. Cars of these brands show the generic meaning (which holds for all of them). For
 manufacturer-specific codes without a reliable description, the **Trouble codes** screen and the report show the
 affected system and a warning: the program does not know the exact meaning, so it is worth searching the code
