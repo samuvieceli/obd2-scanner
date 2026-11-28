@@ -5,6 +5,9 @@
 # How to release: update the version in package.json, src-tauri/tauri.conf.json
 # and Cargo.toml, write docs/release-notes/vX.Y.Z.md, merge to main, then
 # push the tag:  git tag v1.0.0 && git push origin v1.0.0
+# A tag with a dash (v0.9.0-beta) becomes a pre-release: GitHub marks it as
+# a test version and does not offer it as the "latest" one. The .msi needs a
+# plain number, set in tauri.conf.json → bundle.windows.wix.version.
 name: Release
 
 on:
@@ -59,7 +62,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           V="${GITHUB_REF_NAME#v}"
+          PRE=""
+          case "${GITHUB_REF_NAME}" in *-*) PRE="--prerelease" ;; esac
           gh release create "${GITHUB_REF_NAME}" dist-release/* \
-            --draft \
+            --draft ${PRE} \
             --title "OBD2 Scanner ${V}" \
             --notes-file "docs/release-notes/${GITHUB_REF_NAME}.md"

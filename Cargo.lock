@@ -2479,7 +2479,7 @@ dependencies = [
 
 [[package]]
 name = "obd-core"
-version = "1.0.0"
+version = "0.9.0-beta"
 dependencies = [
  "btleplug",
  "futures",
@@ -2494,7 +2494,7 @@ dependencies = [
 
 [[package]]
 name = "obd2-scanner"
-version = "1.0.0"
+version = "0.9.0-beta"
 dependencies = [
  "obd-core",
  "serde",
