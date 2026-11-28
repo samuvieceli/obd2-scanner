@@ -28,6 +28,7 @@
 import type { DtcReport, Finding, Readiness, Severity, TestResult } from "./api";
 import { gradeCharge, gradeCrank, gradeRest } from "./battery";
 import { mode06Hints } from "./mode06hints";
+import { isFiniteNumber, isRecord, readList, writeJson } from "./storage";
 
 export type Light = "ok" | "warn" | "bad" | "unknown";
 
@@ -426,29 +427,25 @@ export interface SavedCheck {
 export const MAX_CHECKS = 30;
 const KEY = "prepurchaseChecks";
 
-export function loadChecks(store: Pick<Storage, "getItem"> = localStorage): SavedCheck[] {
-  try {
-    const v: unknown = JSON.parse(store.getItem(KEY) ?? "[]");
-    return Array.isArray(v) ? (v as SavedCheck[]) : [];
-  } catch {
-    return [];
-  }
+function isCheck(v: unknown): v is SavedCheck {
+  return isRecord(v) && typeof v.id === "string" && isFiniteNumber(v.at) && Array.isArray(v.items);
 }
 
-function writeChecks(list: SavedCheck[], store: Pick<Storage, "setItem">) {
-  try {
-    store.setItem(KEY, JSON.stringify(list.slice(-MAX_CHECKS)));
-  } catch {
-    /* storage full or blocked: kept for this session only */
-  }
+export function loadChecks(store?: Pick<Storage, "getItem">): SavedCheck[] {
+  return readList(KEY, isCheck, store);
+}
+
+function writeChecks(list: SavedCheck[], store?: Pick<Storage, "setItem">) {
+  // Storage full or blocked: kept for this session only.
+  writeJson(KEY, list.slice(-MAX_CHECKS), store);
 }
 
 /** Adds or replaces (same id) a check; the newest MAX_CHECKS are kept. */
-export function saveCheck(c: SavedCheck, store: Pick<Storage, "getItem" | "setItem"> = localStorage) {
+export function saveCheck(c: SavedCheck, store?: Pick<Storage, "getItem" | "setItem">) {
   writeChecks([...loadChecks(store).filter((x) => x.id !== c.id), c], store);
 }
 
-export function deleteCheck(id: string, store: Pick<Storage, "getItem" | "setItem"> = localStorage) {
+export function deleteCheck(id: string, store?: Pick<Storage, "getItem" | "setItem">) {
   writeChecks(loadChecks(store).filter((x) => x.id !== id), store);
 }
 

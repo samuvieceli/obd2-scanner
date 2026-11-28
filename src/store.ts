@@ -19,6 +19,7 @@ import type {
   TestResult,
   VehicleInfo,
 } from "./api";
+import { isStringArray, readJson, writeJson } from "./storage";
 
 export type Topic = "maker" | "connection" | "frame" | "findings" | "log" | "recording" | "live-keys" | "session" | "playback" | "trip" | "seek" | "alerts" | "profile" | "link" | "units" | "dtcs" | "journey" | "blackbox";
 
@@ -66,12 +67,7 @@ export const ESSENTIAL_KEYS = [
 ];
 
 function loadKeys(name = "liveKeys"): string[] | null {
-  try {
-    const v = localStorage.getItem(name);
-    return v ? (JSON.parse(v) as string[]) : null;
-  } catch {
-    return null;
-  }
+  return readJson<string[] | null>(name, isStringArray, null);
 }
 
 export const state = {
@@ -181,11 +177,7 @@ export function displayKeys(): string[] {
 
 export function setLiveKeys(keys: string[]) {
   state.liveKeys = keys;
-  try {
-    localStorage.setItem("liveKeys", JSON.stringify(keys));
-  } catch {
-    /* ignore */
-  }
+  writeJson("liveKeys", keys);
   emit("live-keys");
 }
 

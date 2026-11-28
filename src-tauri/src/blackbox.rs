@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use obd_core::blackbox::{BlackBox, Clip};
-use obd_core::session::{Event, Session};
+use obd_core::session::{Event, Session, Summary};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -223,7 +223,9 @@ pub fn list(dir: &Path) -> Vec<AutoRecording> {
         .into_iter()
         .filter_map(|(name, bytes)| {
             let path = dir.join(&name);
-            let s = Session::from_json(&std::fs::read_to_string(&path).ok()?).ok()?;
+            // Only the header and the frame times are read: the readings
+            // are skipped, so the list opens quickly.
+            let s = Summary::from_json(&std::fs::read_to_string(&path).ok()?).ok()?;
             Some(AutoRecording {
                 pinned: keep.contains(&name),
                 path: path.to_string_lossy().into_owned(),
@@ -253,7 +255,7 @@ fn dir_of(state: &State<'_, AppState>) -> CmdResult<PathBuf> {
         .unwrap()
         .dir
         .clone()
-        .ok_or_else(|| CmdError::other("io", "no data folder"))
+        .ok_or_else(|| CmdError::other("file", "no data folder"))
 }
 
 /// Turns the black box on or off and sets the language of the saved codes.
@@ -329,13 +331,13 @@ pub fn pin_auto_recording(state: State<'_, AppState>, name: String, pinned: bool
     } else {
         names.remove(&name);
     }
-    save_pinned(&dir, &names).map_err(|e| CmdError::other("io", e))
+    save_pinned(&dir, &names).map_err(|e| CmdError::other("file", e))
 }
 
 #[tauri::command]
 pub fn delete_auto_recording(state: State<'_, AppState>, name: String) -> CmdResult<()> {
     let dir = dir_of(&state)?;
-    std::fs::remove_file(file_in(&dir, &name)?).map_err(|e| CmdError::other("io", e))?;
+    std::fs::remove_file(file_in(&dir, &name)?).map_err(|e| CmdError::other("file", e))?;
     let mut names = pinned(&dir);
     if names.remove(&name) {
         let _ = save_pinned(&dir, &names);
@@ -347,7 +349,7 @@ pub fn delete_auto_recording(state: State<'_, AppState>, name: String) -> CmdRes
 #[tauri::command]
 pub fn auto_recordings_dir(state: State<'_, AppState>) -> CmdResult<String> {
     let dir = dir_of(&state)?;
-    std::fs::create_dir_all(&dir).map_err(|e| CmdError::other("io", e))?;
+    std::fs::create_dir_all(&dir).map_err(|e| CmdError::other("file", e))?;
     Ok(dir.to_string_lossy().into_owned())
 }
 

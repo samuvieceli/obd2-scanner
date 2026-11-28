@@ -4,6 +4,7 @@
 // Pure logic plus browser storage, no DOM. Each car (profile) keeps its own
 // drives; the newest MAX_DRIVES of all cars together are stored.
 import { FUELS, type FuelType } from "./fuels";
+import { isFiniteNumber, isRecord, readList, writeJson } from "./storage";
 import type { DriveSummary } from "./summary";
 
 export const MAX_DRIVES = 100;
@@ -72,21 +73,23 @@ export function compareByFuel(drives: StoredDrive[]): GroupStats[] {
     .filter((g) => g.drives > 0);
 }
 
+/** Entries every screen relies on; a damaged one is left out. */
+function isDrive(v: unknown): v is StoredDrive {
+  return (
+    isRecord(v) &&
+    typeof v.profileId === "string" &&
+    [v.endedAt, v.runningS, v.distanceKm, v.fuelL].every(isFiniteNumber) &&
+    Array.isArray(v.alerts)
+  );
+}
+
 export function loadDrives(): StoredDrive[] {
-  try {
-    const v: unknown = JSON.parse(localStorage.getItem(KEY) ?? "[]");
-    return Array.isArray(v) ? (v as StoredDrive[]) : [];
-  } catch {
-    return [];
-  }
+  return readList(KEY, isDrive);
 }
 
 function saveDrives(list: StoredDrive[]) {
-  try {
-    localStorage.setItem(KEY, JSON.stringify(list.slice(-MAX_DRIVES)));
-  } catch {
-    /* storage full or blocked: kept for this session only */
-  }
+  // Storage full or blocked: kept for this session only.
+  writeJson(KEY, list.slice(-MAX_DRIVES));
 }
 
 export function addDrive(d: StoredDrive) {

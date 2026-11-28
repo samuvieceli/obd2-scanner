@@ -8,6 +8,7 @@ import { PERF_TESTS, PerfDetector, chosenTest, type PerfResult, type PerfTestId 
 import { button, clear, errorText, h, leaveOnDisconnect, notConnected, toast } from "../ui";
 import { FIRST_PROFILE, profile, saveProfile } from "../prefs";
 import { displayUnit, toDisplay } from "../units";
+import { isFiniteNumber, isRecord, readList, writeJson } from "../storage";
 
 const MAX_HISTORY = 300;
 
@@ -23,20 +24,16 @@ function fmtDistance(m: number): string {
   return displayUnit("km") === "mi" ? `${fmtNum(m * 3.28084, 0)} ft` : `${fmtNum(m, 1)} m`;
 }
 
+function isResult(v: unknown): v is PerfResult {
+  return isRecord(v) && typeof v.test === "string" && isFiniteNumber(v.timeS) && isFiniteNumber(v.at);
+}
+
 function loadHistory(): PerfResult[] {
-  try {
-    return JSON.parse(localStorage.getItem("perfResults") ?? "[]") as PerfResult[];
-  } catch {
-    return [];
-  }
+  return readList("perfResults", isResult);
 }
 
 function saveHistory(list: PerfResult[]) {
-  try {
-    localStorage.setItem("perfResults", JSON.stringify(list.slice(-MAX_HISTORY)));
-  } catch {
-    /* kept for this session only */
-  }
+  writeJson("perfResults", list.slice(-MAX_HISTORY));
 }
 
 export function mount(root: HTMLElement) {

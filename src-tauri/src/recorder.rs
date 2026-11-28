@@ -14,6 +14,7 @@
 use std::fs::File;
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use obd_core::session::{Event, Frame, Session, Snapshot};
@@ -51,8 +52,11 @@ struct Backup {
 #[derive(Default)]
 pub struct Recorder {
     active: Option<(Instant, Session)>,
-    /// Last finished (or recovered) recording, kept for export.
-    pub last: Option<Session>,
+    /// Last finished (or recovered) recording, kept for export. Shared
+    /// (`Arc`) so exporting or reporting a long recording hands out the same
+    /// copy instead of duplicating hundreds of megabytes while the live
+    /// reading waits for this recorder.
+    pub last: Option<Arc<Session>>,
     /// Folder of the safety copy; `None` = no copy (tests, folder missing).
     backup_dir: Option<PathBuf>,
     backup: Option<Backup>,
@@ -147,7 +151,7 @@ impl Recorder {
         self.active
             .as_ref()
             .map(|(_, s)| s)
-            .or(self.last.as_ref())
+            .or(self.last.as_deref())
             .map(|s| s.events.as_slice())
             .unwrap_or_default()
     }
@@ -173,6 +177,8 @@ impl Recorder {
         }
         match self.last.as_mut() {
             Some(s) if s.started_at_unix_ms == started_at_unix_ms => {
+                // Copied only if an export is reading it right now.
+                let s = Arc::make_mut(s);
                 snap.t_ms = s.frames.last().map(|f| f.t_ms).unwrap_or(0);
                 s.diagnostics.push(snap);
                 true
@@ -186,7 +192,7 @@ impl Recorder {
         self.active
             .as_ref()
             .map(|(_, s)| s)
-            .or(self.last.as_ref())
+            .or(self.last.as_deref())
             .map(|s| s.started_at_unix_ms)
     }
 
@@ -203,9 +209,9 @@ impl Recorder {
             if let Some(mut b) = self.backup.take() {
                 let _ = writeln!(b.file, "{END_LINE}").and_then(|_| flush(&mut b));
             }
-            self.last = Some(s);
+            self.last = Some(Arc::new(s));
         }
-        self.last.as_ref()
+        self.last.as_deref()
     }
 
     pub fn frame_count(&self) -> usize {
@@ -226,7 +232,7 @@ impl Recorder {
             let _ = writeln!(f, "\n{END_LINE}").and_then(|_| f.sync_data());
         }
         let frames = session.frames.len();
-        self.last = Some(session);
+        self.last = Some(Arc::new(session));
         Some(frames)
     }
 }
@@ -275,13 +281,14 @@ struct DiagnosticsLineIn {
 }
 
 /// The session in a safety copy without its end line and with at least one
-/// frame. A last line cut in half by the crash is skipped.
+/// frame. A last line cut in half by the crash is skipped; if the file is
+/// damaged further on (unreadable text), everything before that is kept.
 fn read_interrupted(path: &Path) -> Option<Session> {
     let mut lines = BufReader::new(File::open(path).ok()?).lines();
     let mut session: Session = serde_json::from_str(&lines.next()?.ok()?).ok()?;
     session.frames.clear();
     for line in lines {
-        let line = line.ok()?;
+        let Ok(line) = line else { break };
         if line.trim() == END_LINE {
             return None;
         }
@@ -357,6 +364,26 @@ mod tests {
         assert!(s.diagnostics[0].dtcs.is_some());
         // Offered only once.
         assert_eq!(Recorder::with_backup(dir.clone()).recover(), None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn damaged_copy_keeps_what_came_before() {
+        let dir = folder("damaged");
+        let mut r = Recorder::with_backup(dir.clone());
+        r.start(Session::default());
+        r.push(frame(800.0));
+        drop(r);
+        // Bytes that are not text (a disk that lost power mid-write).
+        let mut f = std::fs::OpenOptions::new()
+            .append(true)
+            .open(dir.join(BACKUP_FILE))
+            .unwrap();
+        f.write_all(&[0xFF, 0xFE, b'\n']).unwrap();
+        f.write_all(b"{\"t_ms\":5,\"values\":{\"rpm\":900}}\n")
+            .unwrap();
+        let mut next = Recorder::with_backup(dir.clone());
+        assert_eq!(next.recover(), Some(1));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
