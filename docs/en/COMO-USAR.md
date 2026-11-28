@@ -206,24 +206,41 @@ To avoid false alarms, each rule:
 - only uses parameters that the car reports and that are on the dashboard right now (a value not updated for more than 5 s is ignored);
 - only applies in the right conditions: mixture and sensors with a warm engine, in closed loop and outside the fuel cut on deceleration; idle with a warm engine, the car stopped and the foot off the accelerator; alternator charging only 20 s after starting;
 - has to repeat for a few seconds before it appears (one odd reading on its own does not count);
-- goes away only when the value comes back with some margin (for example, a lean mixture appears above +10% and goes away below +8%), so it does not flicker.
+- goes away only when the value comes back with some margin (for example, a lean mixture appears above +10% and goes away below +8%), so it does not flicker;
+- compares sensors with each other only after the engine has run for 3 min (the outside-temperature sensor, in the bumper, heats up in the sun and misleads right after starting).
+
+### Possible causes (hypotheses)
+
+Almost every hint can have more than one cause. So below it there is **Uncertain cause: N hypotheses**: click to see the list, **most likely first**, each with what to check. When there is more than one, the program warns that **these readings cannot pin down the cause**; the order is just how often each cause usually shows up, adjusted by what the other parameters show. These adjustments appear as clues above the list, for example:
+
+- **Lean mixture only at idle** (and normal while driving): a vacuum leak moves up. **Lean that gets worse while driving:** a fuel shortage (pump, filter) and the air sensor move up.
+- **Rich mixture only at idle:** canister, fuel in the oil and a dripping injector move up. **Rich while the canister is being purged:** may be normal on a hot day or with a full tank.
+- **Only one bank** (V engines): the cause is likely on that side. **Both banks the same:** something they share.
+- **Overheating while stopped** in traffic: the fan is the first suspect. **While driving**, with air through the radiator: coolant level, thermostat and pump.
+- **Low voltage at idle that rises when revving:** a tired alternator or too much load, rather than a dead alternator.
+- **High or rough idle together with a lean mixture:** supports a vacuum leak.
+- **Stuck lambda sensor:** stuck lean, rich or in the middle (cold sensor) points to different causes.
+
+Battery and alternator hints always include **measurement error** too: the adapter measures at the OBD socket and some clones are off by a few tenths of a volt; confirm with a multimeter on the battery posts. The reports (recording and pre-purchase) carry the same hypotheses.
 
 | Hint | When it appears | Parameters used |
 | --- | --- | --- |
 | Overheating | 115 °C or more for 5 s (critical); 108 °C or more for 10 s (attention). Up to 105 °C is normal in many cars stopped in traffic. | Engine temp. |
 | Thermostat stuck open | Below 70 °C after 15 min running, or a temperature that drops below 75 °C while driving above 40 km/h after having passed 85 °C. | Engine temp., speed, run time |
-| Faulty temperature sensor | Reads −40 °C (loose wire) or stays 10 °C below the outside temperature with the engine on. | Engine temp., ambient temp. |
-| Faulty air temperature sensor | Reads −40 °C (loose wire) or stays 15 °C below the outside temperature with the engine on. | Air temp., ambient temp. |
+| Faulty temperature sensor | Reads −40 °C (loose wire) or stays 10 °C below the outside temperature with the engine on for 3 min. | Engine temp., ambient temp. |
+| Faulty air temperature sensor | Reads −40 °C (loose wire) or stays 15 °C below the outside temperature with the engine on for 3 min. | Air temp., ambient temp. |
 | Lean or rich mixture | Total correction (10 s average of the short term + long term) above ±10% (information) or ±20% (attention), with the engine warm for at least 1 min and in closed loop. On a flex car, right after changing fuel it may be just the learning. | STFT, LTFT, loop, RPM, load |
-| Battery and alternator | Engine off: below 12.0 V (weak) or 12.4 V (partial). At starting: a drop below 9.6 V. Engine on: below 12.6 V for 20 s (not charging), 12.6–13.2 V (may be smart charging), above 15.0 V for 10 s (regulator). Without the RPM on the dashboard there is no evaluation, because it cannot be known whether the engine is running. | Voltage, RPM |
-| High or rough idle | Warm engine and car stopped: above 1,150 rpm for 10 s, or RPM jumping up and down (more than 250 rpm) within 15 s. A single step, like the A/C switching on, does not count. | RPM, speed, throttle |
+| Battery and alternator | Engine off: below 12.0 V (weak) or 12.4 V (partial). At starting: a drop below 9.6 V. Engine on: below 12.6 V for 20 s (not charging), 12.6–13.2 V (may be smart charging), above 15.0 V for 30 s or 15.5 V for 10 s (regulator; cars that recover energy when braking go above 15 V for a few seconds on purpose). Without the RPM on the dashboard there is no evaluation, because it cannot be known whether the engine is running. | Voltage, RPM |
+| High, low or rough idle | Warm engine and car stopped: above 1,150 rpm or below 500 rpm for 10 s, or RPM jumping up and down (more than 250 rpm) within 15 s. A single step, like the A/C switching on, does not count. | RPM, speed, throttle |
 | Weak vacuum at idle | Manifold pressure above 70% of the outside pressure for 15 s. | MAP, barometric pressure |
-| Inconsistent MAP sensor | Engine off and MAP differs from the outside pressure by more than 10 kPa. | MAP, barometric pressure |
+| Inconsistent MAP sensor | Engine off for 10 s and MAP differs from the outside pressure by more than 10 kPa. | MAP, barometric pressure |
 | MAF sensor with no signal | Less than 0.5 g/s with the engine above 600 rpm. | MAF, RPM |
 | Hot intake air | Driving above 40 km/h for 30 s and air 30 °C above the outside (or above 65 °C with no outside temp.). Stopped, hot air is normal. | Air temp., ambient temp., speed |
-| Stuck lambda sensor | Front sensor varying less than 0.3 V in 10 s, warm engine, closed loop. | Sensor B1S1 |
+| Stuck lambda sensor | Front sensor varying less than 0.3 V in 20 s, warm engine, closed loop. | Sensor B1S1 |
 | Weak catalytic converter | Steady RPM, engine warm for 5 min: the rear sensor crosses the middle of the scale at least 70% as often as the front one. | Sensors B1S1 and B1S2 |
-| Catalytic converter too hot | Above 900 °C for 5 s. | Catalyst temp. |
+| Rear sensor stuck lean | Below 0.2 V for 1 min while the front one switches normally, engine warm for 5 min and no fuel cut in the last 100 s (after a cut the converter stays full of oxygen for a while). | Sensors B1S1 and B1S2 |
+| Catalytic converter too hot | Above 950 °C for 10 s. Around 900 °C can be normal under long heavy load, and on many cars this value is calculated by the control unit. | Catalyst temp. |
+| No speed signal | Engine above 1,800 rpm with load above 40% for 30 s, but speed 0 km/h. Revving in neutral gives a low load and does not count. | Speed, RPM, load |
 
 When the rule stops applying for a moment (a burst of acceleration, braking), the last result for mixture, idle and catalytic converter stays on the screen while the engine is running.
 
@@ -250,6 +267,8 @@ Above the table, **What the tests suggest** sums up the known patterns, always a
 | Misfire in several cylinders | Several cylinders above those numbers. Points to something common: fuel, pressure, air intake, a single coil. |
 | Catalytic converter failed / near the limit | Catalyst test failed, or passed within 10% of the upper limit (only when the limit starts at zero). |
 | Lambda sensor or heater failed | Some test of that sensor or of its heater outside the limits. |
+
+As on the dashboard, each hint carries its **possible causes**, most likely first. If the control unit also counted misfires, a failed catalytic converter puts **misfire first**: it damages the converter and must be fixed before replacing it.
 
 Values with no known scale (marked with *) do not enter these conclusions.
 

@@ -4,7 +4,7 @@
 // of each parameter, findings, charts of the main parameters).
 import { fmtNum, getLang, msgs, pidText, t } from "../i18n";
 import { escapeHtml as e, displayValue, fmtValue, unitOf } from "../ui";
-import { findingText } from "./findings";
+import { findingCausesHtml, findingText } from "./findings";
 import { fmtTest, monitorName, testName } from "./diagnostics";
 import type { DiagnosticSnapshot, DtcInfo, RecordingReport } from "../api";
 import { makerInfoAdvice, needsMakerInfo } from "../dtcadvice";
@@ -144,7 +144,7 @@ export function buildReportHtml(r: RecordingReport, name?: string): string {
           (f) =>
             `<li class="sev-${f.severity}">${e(findingText(f))} <span class="muted">(${e(
               t("report.findingWhen", { at: clock(f.first_s), seconds: fmtNum(f.seconds, 0) }),
-            )})</span></li>`,
+            )})</span>${findingCausesHtml(f)}</li>`,
         )
         .join("")}</ul><p class="muted">${e(t("dashboard.findingsDisclaimer"))}</p>`,
     );

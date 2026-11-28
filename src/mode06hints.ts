@@ -15,6 +15,11 @@
 //   Only limits starting at 0 are judged for "near the limit", because with
 //   other limits we cannot tell which side is the bad one.
 // - Front O2 sensor or its heater with a failed test.
+//
+// Each hint lists its possible causes, most likely first (see
+// views/findings.ts): a misfire counted together with a failed catalyst
+// test moves "misfire" to the top of the catalyst's causes, because misfires
+// damage the catalyst and must be fixed first.
 import type { Finding, TestResult } from "./api";
 
 /** Misfire counts that start to matter (average of 10 cycles / last cycle). */
@@ -50,19 +55,26 @@ function misfireHints(list: TestResult[]): Finding[] {
     const [n, c] = bad[0];
     const others = [...cyl].filter(([k]) => k !== n).map(([, o]) => score(o));
     const mean = others.reduce((a, b) => a + b, 0) / others.length;
-    if (score(c) >= STANDOUT * mean) return [{ id: "misfire_cylinder", severity: "warning", values: values(n, c) }];
+    if (score(c) >= STANDOUT * mean)
+      return [{ id: "misfire_cylinder", severity: "warning", values: values(n, c), causes: ["spark_plug", "ignition_coil", "injector_cyl", "compression_cyl"] }];
   }
   // Several cylinders (or one barely ahead of the others).
   const count = [...cyl.values()].filter((c) => score(c) >= 0.5).length;
-  return [{ id: "misfire_multiple", severity: "warning", values: { count } }];
+  return [{ id: "misfire_multiple", severity: "warning", values: { count }, causes: ["fuel_quality", "vacuum_leak", "coil_pack", "timing_off"] }];
 }
 
-function catalystHints(list: TestResult[]): Finding[] {
+function catalystHints(list: TestResult[], misfires: boolean): Finding[] {
   const out: Finding[] = [];
   for (const bank of [1, 2]) {
     const tests = list.filter((r) => r.group === "catalyst" && r.index === bank && r.scaled);
     if (tests.some((r) => !r.passed)) {
-      out.push({ id: `catalyst_test_failed_b${bank}`, severity: "warning", values: {} });
+      const causes = ["catalyst_worn", "misfire", "rich_mixture", "exhaust_leak_rear", "rear_o2"];
+      out.push({
+        id: `catalyst_test_failed_b${bank}`,
+        severity: "warning",
+        values: {},
+        ...(misfires ? { causes: ["misfire", ...causes.filter((c) => c !== "misfire")], clues: ["misfire_damage"] } : { causes }),
+      });
     } else if (tests.some((r) => r.min === 0 && r.max > 0 && (r.max - r.value) / r.max < NEAR_LIMIT)) {
       out.push({ id: `catalyst_near_limit_b${bank}`, severity: "info", values: {} });
     }
@@ -79,6 +91,7 @@ function o2Hints(list: TestResult[]): Finding[] {
         id: group === "o2_sensor" ? "o2_test_failed" : "o2_heater_test_failed",
         severity: "warning",
         values: { bank: Math.floor((index - 1) / 4) + 1, sensor: ((index - 1) % 4) + 1 },
+        causes: group === "o2_sensor" ? ["o2_worn", "exhaust_leak_o2", "sensor_wiring"] : ["o2_heater", "heater_fuse", "sensor_wiring"],
       });
     }
   }
@@ -87,5 +100,6 @@ function o2Hints(list: TestResult[]): Finding[] {
 
 /** Hints for a list of Mode 06 results, most important first. */
 export function mode06Hints(list: TestResult[]): Finding[] {
-  return [...misfireHints(list), ...catalystHints(list), ...o2Hints(list)];
+  const misfires = misfireHints(list);
+  return [...misfires, ...catalystHints(list, misfires.length > 0), ...o2Hints(list)];
 }

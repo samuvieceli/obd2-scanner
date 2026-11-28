@@ -230,7 +230,7 @@ flowchart LR
     subgraph telas["Screens (src/views/)"]
         connection["Connection<br/>+ adapter test"]
         dashboard["Live dashboard"]
-        findings["Data interpretation<br/>box<br/>views/findings.ts"]
+        findings["Data interpretation<br/>box: hints and<br/>possible causes<br/>views/findings.ts"]
         refueldlg["Refueled window<br/>views/refuel-dialog.ts"]
         safetydlg["Safety notice<br/>when the program opens<br/>views/safety.ts"]
         hud["HUD"]

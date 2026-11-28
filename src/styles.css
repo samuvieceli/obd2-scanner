@@ -255,6 +255,10 @@ details.advanced, details.help { margin: 6px 0 14px; padding: 8px 12px; backgrou
 .findings-card { position: sticky; top: 0; }
 .findings { list-style: none; padding: 0; margin: 0 0 12px; display: flex; flex-direction: column; gap: 8px; }
 .finding { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 8px; background: var(--surface-2); font-size: 0.9rem; line-height: 1.4; }
+.finding-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.finding-causes summary { font-weight: 600; font-size: 0.85rem; padding: 2px 0; color: var(--muted); }
+.finding-causes ol { margin: 4px 0 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
+.finding-causes p { margin: 4px 0 0; }
 .sev-dot { width: 10px; height: 10px; border-radius: 50%; margin-top: 5px; flex-shrink: 0; background: var(--muted); }
 .sev-ok .sev-dot { background: var(--ok); }
 .sev-info .sev-dot { background: var(--info); }

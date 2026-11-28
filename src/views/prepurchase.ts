@@ -776,7 +776,7 @@ function driveStep(box: HTMLElement, r: Run, go: Go): () => void {
     const coolant = rep.stats.find((s) => s.key === "coolant_temp");
     r.data.drive = {
       seconds: Math.round(rep.duration_s),
-      findings: rep.findings.map((f) => ({ id: f.id, severity: f.severity, values: f.values })),
+      findings: rep.findings.map((f) => ({ id: f.id, severity: f.severity, values: f.values, causes: f.causes, clues: f.clues })),
       maxCoolant: coolant?.max,
     };
     if (end?.dtcs) {
