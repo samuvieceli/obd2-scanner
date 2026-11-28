@@ -1534,7 +1534,7 @@ const ptBR = {
       paper: { name: "Papel", desc: "Claro com tons suaves, cansa menos a vista." },
     },
     about: "Sobre",
-    aboutText: "Programa de código aberto (licença GPL-3.0). Fórmulas e ideias baseadas em SAE J1979 e nos projetos abertos pyOBD (GPL-2.0+), AndrOBD (GPL-3.0), ELMduino (MIT), Libre Diagnostic (AGPL-3.0), obdium (GPL-3.0) e o3DIAG (MIT). Detalhes em Documentação → Fontes e licenças.",
+    aboutText: "Programa de código aberto (licença GPL-3.0). Fórmulas e ideias baseadas em SAE J1979 e nos projetos abertos pyOBD (GPL-2.0+), AndrOBD (GPL-3.0), ELMduino (MIT), Libre Diagnostic (AGPL-3.0), obdium (GPL-3.0), o3DIAG (MIT) e DTC Database (MIT). Detalhes em Documentação → Fontes e licenças.",
     openDocs: "Documentação, fontes e licenças",
     version: "Versão {version}",
     portableShort: "portátil",

@@ -1,5 +1,5 @@
 // Advice for manufacturer-specific trouble codes that have no reliable
-// description in the program (e.g. Fiat, Chevrolet, Renault, Peugeot/Citroën
+// description in the program (e.g. Fiat, Renault, Peugeot/Citroën
 // and Jeep P1xxx codes: no open, trustworthy list exists).
 import type { DtcInfo } from "./api";
 import { t } from "./i18n";

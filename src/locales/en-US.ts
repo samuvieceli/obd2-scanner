@@ -1536,7 +1536,7 @@ const enUS: Messages = {
       paper: { name: "Paper", desc: "Soft light tones, easier on the eyes." },
     },
     about: "About",
-    aboutText: "Open-source software (GPL-3.0 license). Formulas and ideas based on SAE J1979 and on the open projects pyOBD (GPL-2.0+), AndrOBD (GPL-3.0), ELMduino (MIT), Libre Diagnostic (AGPL-3.0), obdium (GPL-3.0) and o3DIAG (MIT). Details in Documentation → Sources and licenses.",
+    aboutText: "Open-source software (GPL-3.0 license). Formulas and ideas based on SAE J1979 and on the open projects pyOBD (GPL-2.0+), AndrOBD (GPL-3.0), ELMduino (MIT), Libre Diagnostic (AGPL-3.0), obdium (GPL-3.0), o3DIAG (MIT) and DTC Database (MIT). Details in Documentation → Sources and licenses.",
     openDocs: "Documentation, sources and licenses",
     version: "Version {version}",
     portableShort: "portable",
