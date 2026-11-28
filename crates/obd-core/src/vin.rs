@@ -462,6 +462,7 @@ mod tests {
             |vin: &str| brand_from_manufacturer(&decode_vin(vin, 2026).manufacturer.unwrap());
         assert_eq!(table("9BW111111LK000001"), Some("volkswagen"));
         assert_eq!(table("99A111111LK000001"), Some("audi"));
+        assert_eq!(table("9BG111111LK000001"), Some("chevrolet"));
         // Groups that build several brands must not pick one table.
         assert_eq!(table("95P111111LK000001"), None);
         assert_eq!(table("953111111LK000001"), None);

@@ -19,7 +19,7 @@ Open-source OBD2 scanner for Windows and ELM327 adapters. *(English summary at t
 - **Head-up display (HUD)**: até 4 valores enormes em fundo preto, em tela cheia, com opção espelhada para refletir no para-brisa.
 - **Interpretação automática** dos dados, sempre como indício e com o que verificar (superaquecimento, válvula termostática, sensores de temperatura do motor e do ar, MAP e MAF incoerentes, mistura pobre/rica, bateria, partida e alternador, marcha lenta alta ou irregular, vácuo fraco, sonda lambda, catalisador), com confirmação por tempo para evitar alarme falso. Os testes da central (Modo 06) também viram indícios: falha de combustão por cilindro, catalisador e sondas.
 - **Gráficos** em tempo real, sincronizados, de qualquer parâmetro que o carro informa (e do consumo calculado), com predefinições (mistura, temperaturas, elétrica, consumo, aceleração, turbo) e exportação para imagem PNG.
-- **Códigos de falha**: confirmados, pendentes e permanentes, com descrição em português e tabelas de 10 marcas; apagar códigos; quadro congelado; consulta de qualquer código.
+- **Códigos de falha**: confirmados, pendentes e permanentes, com descrição em português e tabelas de 11 marcas; apagar códigos; quadro congelado; consulta de qualquer código.
 - **Testes da central (Modo 06)**: resultados dos autotestes (sondas, catalisador, falhas de combustão...) com aprovado/reprovado, para achar problemas antes da luz de injeção acender.
 - **Veículo e prontidão**: chassi (VIN) decodificado, monitores de prontidão, luz de injeção e **lista das centrais** que respondem (motor, câmbio...) com número da peça e versão do software.
 - **Teste de compatibilidade do adaptador**: descobre a versão real do ELM327 (clones costumam anunciar mais do que fazem).
@@ -76,6 +76,7 @@ Licença **GPL-3.0-or-later**. Fórmulas conforme SAE J1979 / ISO 15031-5. Parte
 - [OBDb](https://github.com/OBDb) (CC BY-SA 4.0): parâmetros do fabricante (Modo 21/22) de 8 modelos (`crates/obd-core/data/maker_params.json`, que continua sob CC BY-SA 4.0).
 - [ELMduino](https://github.com/PowerBroker2/ELMduino) (MIT): ideia da leitura rápida (vários parâmetros por pedido).
 - [Libre Diagnostic](https://github.com/Libre-Diagnosctic/libre-automotive-diagnostic) (AGPL-3.0): tabelas de códigos específicos de 10 marcas.
+- [DTC Database](https://github.com/Wal33D/dtc-database) (MIT): tabela da Chevrolet (GM), códigos a mais para 7 marcas e códigos de carroceria B3Axx.
 - [DDT4ALL](https://github.com/cedricp/ddt4all) (GPL-3.0): ideia do teste de versão real do adaptador e da busca de centrais.
 - [obdium](https://github.com/provrb/obdium) (GPL-3.0) e [o3DIAG](https://github.com/openw3rk-DEVELOP/o3DIAG) (MIT): referência de ideias.
 
