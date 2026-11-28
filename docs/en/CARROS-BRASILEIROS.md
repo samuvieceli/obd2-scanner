@@ -13,7 +13,17 @@ cars sold in Brazil. Everything here is read-only: the program never writes anyt
 | C0 (chassis: brakes, ABS, steering) | SAE generic | about 750 | all |
 | P1, B1, C1, U1 (manufacturer) | Each brand defines its own | tables for 11 brands (Audi, BMW, Chevrolet, Ford, Honda, Hyundai, Kia, Mazda, Nissan, Toyota, Volkswagen) | no (English) |
 
-Total: about 9,930 generic codes. A code that is not in the database still shows the affected system (engine, brakes,
+Total: about 9,930 generic codes (the table numbers are approximate; the Documentation screen shows the exact count).
+
+**November 2026 review** (`tools/dtc_review.py`, checked against OBDex): about 630 codes fixed. English texts
+that said "reserved" for codes that have a meaning today got the current title (U0116, P268A...); codes that
+differ only by bank or sensor got the bank and sensor in the text (P0031 to P0064...); wrong translations were
+rewritten (camshaft written as crankshaft in P0342 to P0394, pressure control solenoid written as shift solenoid
+in P0775 to P0779...). In about 140 body and chassis codes (B0xxx, C0xxx) the sources disagree on the meaning (an
+old generic list and the newer SAE list): the program shows both and warns that the meaning varies by carmaker,
+instead of picking one without being sure. Six codes that were copies of another were removed: the program says
+it has no description instead of showing a wrong one. Automated tests stop the two languages from telling
+different stories again. A code that is not in the database still shows the affected system (engine, brakes,
 network...), deduced from the structure of the code.
 
 **Chevrolet:** the manufacturer table comes from the US GM list (DTC Database, MIT license). Many Chevrolets sold

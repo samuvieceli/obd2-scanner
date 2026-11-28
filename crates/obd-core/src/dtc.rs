@@ -14,6 +14,9 @@
 //!   The newer SAE body codes B3A00-B3A5B come from DTC Database
 //!   (github.com/Wal33D/dtc-database, MIT), with Portuguese texts written
 //!   for this project (`tools/dtc_database_import.py`).
+//!   Reviewed in 2026-11 against OBDex (`tools/dtc_review.py`): English
+//!   "reserved" texts updated, bank/sensor added, wrong Portuguese fixed and,
+//!   for body/chassis codes whose sources disagree, both meanings shown.
 //! * `data/dtc_brands.json`: manufacturer-specific codes per brand (English),
 //!   imported from Libre Diagnostic
 //!   (github.com/Libre-Diagnosctic/libre-automotive-diagnostic, AGPL-3.0),
@@ -105,7 +108,18 @@ pub struct DtcInfo {
     pub translated: bool,
 }
 
-type Db = HashMap<String, HashMap<String, String>>;
+/// One code of the generic table: English always, Brazilian Portuguese when
+/// written. Unknown fields are refused, so a typo in the data file (`"pt-BR"`
+/// instead of `"pt"`) fails the tests instead of silently losing the text.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Entry {
+    en: String,
+    pt: Option<String>,
+}
+
+type Db = HashMap<String, Entry>;
+/// Brand → code → English text.
 type BrandDb = HashMap<String, HashMap<String, String>>;
 
 fn db() -> &'static Db {
@@ -152,14 +166,14 @@ fn is_pt(lang: &str) -> bool {
 
 /// Generic codes: second char 0 (and 2 for P, 3 for P3400-P3999 partially).
 fn is_generic(code: &str) -> bool {
-    let c: Vec<char> = code.chars().collect();
+    let c = code.as_bytes();
     match (c.first(), c.get(1)) {
-        (Some('P'), Some('0' | '2')) => true,
-        (Some('P'), Some('3')) => c.get(2).is_some_and(|&d| d >= '4'),
-        (Some('U'), Some('0' | '3')) => true,
+        (Some(b'P'), Some(b'0' | b'2')) => true,
+        (Some(b'P'), Some(b'3')) => c.get(2).is_some_and(|&d| d >= b'4'),
+        (Some(b'U'), Some(b'0' | b'3')) => true,
         // B3xxx and C3xxx are reserved for SAE (generic) codes too.
-        (Some('B' | 'C'), Some('3')) => true,
-        (Some(_), Some('0')) => true,
+        (Some(b'B' | b'C'), Some(b'3')) => true,
+        (Some(_), Some(b'0')) => true,
         _ => false,
     }
 }
@@ -238,7 +252,7 @@ pub fn stats() -> DtcStats {
     let main = db();
     DtcStats {
         codes: main.len(),
-        translated_pt: main.values().filter(|e| e.contains_key("pt")).count(),
+        translated_pt: main.values().filter(|e| e.pt.is_some()).count(),
         brands: BRANDS
             .iter()
             .map(|b| ((*b).to_string(), brand_db().get(*b).map_or(0, HashMap::len)))
@@ -272,8 +286,12 @@ pub fn describe_for(code: &str, lang: &str, brand: Option<&str>) -> DtcInfo {
     if found.is_none()
         && let Some(entry) = db().get(&code_up)
     {
-        let wanted = entry.get(if pt { "pt" } else { "en" });
-        found = wanted.or_else(|| entry.get("en")).cloned();
+        let wanted = if pt {
+            entry.pt.as_ref()
+        } else {
+            Some(&entry.en)
+        };
+        found = Some(wanted.unwrap_or(&entry.en).clone());
         translated = wanted.is_some();
     }
     let (description, known) = match found {
@@ -389,8 +407,8 @@ mod tests {
         );
         // Every entry has English text; a Portuguese text, when present, is not empty.
         for (code, entry) in db() {
-            assert!(entry.get("en").is_some_and(|t| !t.is_empty()), "{code}");
-            assert!(entry.get("pt").is_none_or(|t| !t.is_empty()), "{code}");
+            assert!(!entry.en.is_empty(), "{code}");
+            assert!(entry.pt.as_ref().is_none_or(|t| !t.is_empty()), "{code}");
         }
     }
 
@@ -400,6 +418,89 @@ mod tests {
         assert!(d.known && d.generic && d.translated);
         assert!(d.description.contains("condensador"));
         assert!(describe("B3A0F", "en-GB").description.contains("Condenser"));
+    }
+
+    /// Checks that keep the two languages telling the same story (see
+    /// `tools/dtc_review.py`, which fixed the cases found in 2026-11).
+    #[test]
+    fn languages_agree_and_codes_are_well_formed() {
+        let words = |t: &str| {
+            let mut w: Vec<String> = t
+                .split(|c: char| !c.is_ascii_alphanumeric())
+                .filter(|w| !w.is_empty())
+                .map(str::to_ascii_lowercase)
+                .collect();
+            w.sort();
+            w
+        };
+        let reserved = |t: &str| t.to_lowercase().contains("reserv");
+        let mut by_pt: HashMap<&str, (&str, &str)> = HashMap::new();
+        for (code, e) in db() {
+            // P0301, U0100...: letter, 0-3, three hex digits, upper case.
+            let c = code.as_bytes();
+            assert!(
+                c.len() == 5
+                    && b"PCBU".contains(&c[0])
+                    && (b'0'..=b'3').contains(&c[1])
+                    && c[2..]
+                        .iter()
+                        .all(|b| b.is_ascii_digit() || (b'A'..=b'F').contains(b)),
+                "{code}"
+            );
+            assert_eq!(e.en.trim(), e.en, "{code}");
+            let Some(pt) = e.pt.as_deref() else { continue };
+            assert_eq!(pt.trim(), pt, "{code}");
+            // "Reserved" in one language only means the two texts came from
+            // different lists.
+            assert_eq!(reserved(&e.en), reserved(pt), "{code}");
+            // The same Portuguese for two codes whose English differs means
+            // one of them is wrong (or loses the bank, sensor, letter...).
+            if let Some((other, en)) = by_pt.insert(pt, (code, &e.en)) {
+                assert_eq!(words(en), words(&e.en), "{other} and {code}: {pt}");
+            }
+        }
+        for (brand, table) in brand_db() {
+            assert!(BRANDS.contains(&brand.as_str()), "{brand}");
+            for (code, text) in table {
+                // Brand tables hold only the carmaker's own codes.
+                assert!(!is_generic(code), "{brand} {code}");
+                assert!(!text.trim().is_empty(), "{brand} {code}");
+            }
+        }
+    }
+
+    #[test]
+    fn wrong_texts_fixed_in_the_review() {
+        // Camshaft, not crankshaft.
+        assert!(
+            describe("P0365", "pt-BR")
+                .description
+                .contains("comando de válvulas")
+        );
+        // Pressure control solenoid, not shift solenoid.
+        assert!(
+            describe("P0775", "pt-BR")
+                .description
+                .contains("controle de pressão")
+        );
+        // Codes defined by SAE after the old list called them "reserved".
+        assert!(
+            describe("U0116", "en-US")
+                .description
+                .contains("Coolant Temperature")
+        );
+        // Bank and sensor in English too.
+        assert!(
+            describe("P0051", "en-US")
+                .description
+                .contains("Bank 2 Sensor 1")
+        );
+        // Body/chassis codes the sources disagree on show both meanings.
+        let d = describe("B0106", "pt-BR");
+        assert!(d.description.contains("varia conforme a montadora"));
+        assert!(d.description.contains("airbag do passageiro"));
+        // A copy of another code's text was removed: honest "no description".
+        assert!(!describe("C0261", "pt-BR").known);
     }
 
     #[test]

@@ -93,7 +93,7 @@ Running: `cargo test -p obd-core --all-features` (core; a `cargo test` without `
 - **A parameter (PID):** a line in `PIDS` (`pid.rs`) + texts in `src/locales/*.ts` (`pids`).
 - **A model with manufacturer parameters:** clone the model's repository from OBDb, add it to `MODELS` (`tools/obdb_import.py`), run the script and translate the names it lists in `tools/obdb_names_missing.txt` (into `tools/obdb_names_pt.tsv`).
 - **Trouble codes from DTC Database:** clone `github.com/Wal33D/dtc-database` and run `tools/dtc_database_import.py dtc-database/data/dtc_codes.db`. The script only adds missing codes (it never replaces an existing text) and explains at the top what is left out and why.
-- **A trouble code:** an entry in `dtc_descriptions.json`.
+- **A trouble code:** an entry in `dtc_descriptions.json` (`en` always, `pt` when there is one; any other field is refused). The `languages_agree_and_codes_are_well_formed` test (`dtc.rs`) checks the code format and that both languages say the same thing; batch fixes live in `tools/dtc_review.py`.
 - **Something the interface keeps from one run to the next:** use `readJson`/`readList`/`writeJson` from `storage.ts`, with a function that checks the shape; big data (thousands of rows) goes to IndexedDB, as in `journey-store.ts`.
 - **A document for the Documentation screen:** the file in `docs/` and its English copy in `docs/en/` (same name), a line in `DOCS` (`src/docs.ts`) and a title/description in `docs.list` (`src/locales/pt-BR.ts` and `en-US.ts`).
 - **A theme:** a `:root[data-theme="name"]` block in `styles.css`, preview colors in `THEME_SWATCH` (`theme.ts`) and name/description in `settings.themes`.
