@@ -80,7 +80,10 @@ export function setTextFilter(f: TextFilter | null) {
 /** Texts that must keep the metric units they name (unit names, test names). */
 const KEEP_UNITS = /^(units\.|perf\.intro$)/;
 
-/** `t("connection.title")`, `t("common.saved", { path })`. Missing keys return the key. */
+/**
+ * `t("connection.title")`, `t("common.saved", { path })`. Missing keys return
+ * the key. `{n|one|other}` picks the singular or plural word for `n`.
+ */
 export function t(path: string, params?: Params): string {
   let node: unknown = msgs();
   for (const part of path.split(".")) {
@@ -93,6 +96,10 @@ export function t(path: string, params?: Params): string {
   let text = typeof node === "string" ? node : path;
   if (filter && !KEEP_UNITS.test(path)) text = filter(text, params);
   if (params) {
+    // "{n|leitura|leituras}": the word for one, or for any other number.
+    text = text.replace(/\{(\w+)\|([^|}]*)\|([^}]*)\}/g, (all, k: string, one: string, many: string) =>
+      k in params ? (Math.abs(Number(params[k])) === 1 ? one : many) : all,
+    );
     for (const [k, v] of Object.entries(params)) {
       text = text.split(`{${k}}`).join(typeof v === "number" ? fmtNum(v) : v);
     }

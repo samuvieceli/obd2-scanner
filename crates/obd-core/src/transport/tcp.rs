@@ -13,14 +13,18 @@ pub struct TcpTransport {
 }
 
 impl TcpTransport {
+    /// Fails with `wifi_unreachable` when nothing answers at that address:
+    /// usually the computer is not on the adapter's Wi-Fi network.
     pub fn connect(host: &str, port: u16, timeout: Duration) -> Result<Self> {
+        let unreachable = |e: &dyn std::fmt::Display| {
+            ObdError::Port("wifi_unreachable", format!("{host}:{port}: {e}"))
+        };
         let addr = (host, port)
             .to_socket_addrs()
-            .map_err(|e| ObdError::Connection(format!("{host}:{port}: {e}")))?
+            .map_err(|e| unreachable(&e))?
             .next()
-            .ok_or_else(|| ObdError::Connection(format!("{host}:{port}: address not found")))?;
-        let stream = TcpStream::connect_timeout(&addr, timeout)
-            .map_err(|e| ObdError::Connection(format!("{host}:{port}: {e}")))?;
+            .ok_or_else(|| unreachable(&"address not found"))?;
+        let stream = TcpStream::connect_timeout(&addr, timeout).map_err(|e| unreachable(&e))?;
         stream.set_nodelay(true)?;
         Ok(Self {
             stream,

@@ -5,7 +5,7 @@
 // Conversion happens only when a value is displayed or typed by the user, so
 // changing units never changes stored data.
 import { fmtNum, getLang, setLang, setTextFilter, type Lang, type Params } from "./i18n";
-import { prefs, savePrefs, setFuelRegion } from "./prefs";
+import { prefs, relabelProfileName, savePrefs, setFuelRegion } from "./prefs";
 import { emit } from "./store";
 import { LANG_FUELS, LANG_UNITS, UNIT_PRESETS } from "./unit-presets";
 
@@ -50,7 +50,11 @@ export function saveUnits(change: Partial<UnitPrefs>) {
  * region can still be adjusted afterwards in Settings. Every screen is redrawn at once.
  */
 export function changeLanguage(lang: Lang) {
-  savePrefs({ units: { ...UNIT_PRESETS[LANG_UNITS[lang]] } });
+  const from = getLang();
+  savePrefs({
+    units: { ...UNIT_PRESETS[LANG_UNITS[lang]] },
+    profiles: prefs().profiles.map((p) => ({ ...p, name: relabelProfileName(p.name, from, lang) })),
+  });
   setFuelRegion(LANG_FUELS[lang]);
   setLang(lang);
   emit("units");

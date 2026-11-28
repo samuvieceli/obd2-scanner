@@ -121,7 +121,7 @@ The **Pre-purchase check** screen helps you look at a used car before buying it.
 
 1. **Car details**: a nickname, the VIN from the document and the mileage on the dashboard. All optional, but the VIN and the mileage allow two important checks.
 2. **Engine off** (ignition on): the program reads the VIN stored in the control unit, the codes (confirmed, pending and permanent), the readiness self-tests, the counters since the last code clearing, the km driven with the check engine light on, the odometer (when the car reports it), the battery at rest and the VIN stored in each control unit.
-3. **Start and idle**: start the engine when the program asks and leave it idling for 3 minutes. It measures the voltage drop at starting, the alternator, the fuel mixture and the automatic interpretation alerts; at the end, it reads the control unit tests (Mode 06) and the codes again.
+3. **Start and idle**: start the engine when the program asks and leave it idling for 3 minutes. It measures the voltage drop at starting, the alternator, the fuel mixture and the automatic interpretation alerts; at the end, it reads the control unit tests (Mode 06) and the codes again. Moments with the car moving are left out of the mixture. In demo mode, the virtual car stays parked at idle during this step.
 4. **Test drive** (optional): the program records the drive and analyzes the recording like any other. Whoever drives does not touch the computer.
 5. **Result**: each item explained, **Report (PDF)** and the check saved in the history. At the top of the screen, tick two or three cars to compare side by side.
 

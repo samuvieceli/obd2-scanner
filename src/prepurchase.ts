@@ -205,7 +205,9 @@ function milDistance(d: CheckData): CheckItem {
     km: km === undefined ? "—" : Math.round(km),
     hours: minutes === undefined ? "—" : Math.round(minutes / 6) / 10,
   };
-  return (km ?? 0) > 0 || (minutes ?? 0) > 0 ? item("mil_distance", "history", "warn", values) : item("mil_distance", "history", "ok", values);
+  if (!((km ?? 0) > 0 || (minutes ?? 0) > 0)) return item("mil_distance", "history", "ok", values);
+  // Name only what the car counts: "128 km", not "128 km (— h)".
+  return item("mil_distance", "history", "warn", values, km === undefined ? "warnTime" : minutes === undefined ? "warnKm" : "warn");
 }
 
 const codesOf = (list: { code: string }[]) => [...new Set(list.map((c) => c.code))];
@@ -370,10 +372,12 @@ export class IdleCollector {
   findings: Finding[] = [];
 
   /** One live frame (t in seconds). `closedLoop` undefined = car does not say. */
-  push(t: number, v: { rpm?: number; coolant?: number; stft1?: number; ltft1?: number; stft2?: number; ltft2?: number; closedLoop?: number }) {
+  push(t: number, v: { rpm?: number; speed?: number; coolant?: number; stft1?: number; ltft1?: number; stft2?: number; ltft2?: number; closedLoop?: number }) {
     if (v.rpm === undefined || v.rpm < 400) return;
     this.start ??= t;
     if (v.coolant !== undefined) this.maxCoolant = Math.max(this.maxCoolant ?? -Infinity, v.coolant);
+    // The mixture is judged at idle: not while the car is moving.
+    if (v.speed !== undefined && v.speed > 3) return;
     // Open loop (cold engine) ignores the oxygen sensor: trims mean nothing.
     if (v.closedLoop !== undefined && v.closedLoop < 0.5) return;
     if (v.closedLoop === undefined && (v.coolant === undefined || v.coolant < 70)) return;

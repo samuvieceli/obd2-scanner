@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { changeLanguage, consumption, convertUnitsIn, displayUnit, fromDisplay, saveUnits, toDisplay, UNIT_PRESETS, units } from "./units";
 import { getLang, langFor, pidText, setLang, t } from "./i18n";
+import { prefs, relabelProfileName, savePrefs } from "./prefs";
 
 describe("units", () => {
   it("leaves metric values untouched by default", () => {
@@ -73,6 +74,17 @@ describe("language and units", () => {
     expect(getLang()).toBe("en-GB");
     changeLanguage("pt-BR");
     expect(units()).toEqual(UNIT_PRESETS.br);
+  });
+
+  it("names the program gave follow the language; typed names stay", () => {
+    expect(relabelProfileName("My car", "en-US", "pt-BR")).toBe("Meu carro");
+    expect(relabelProfileName("Carro 3", "pt-BR", "en-GB")).toBe("Car 3");
+    expect(relabelProfileName("Gol do Zé", "pt-BR", "en-US")).toBe("Gol do Zé");
+    expect(relabelProfileName("Carro velho", "pt-BR", "en-US")).toBe("Carro velho");
+    changeLanguage("en-US");
+    savePrefs({ profiles: prefs().profiles.map((p, i) => (i === 0 ? { ...p, name: "My car" } : p)) });
+    changeLanguage("pt-BR");
+    expect(prefs().profiles[0].name).toBe("Meu carro");
   });
 
   it("picks a language from the system locale", () => {

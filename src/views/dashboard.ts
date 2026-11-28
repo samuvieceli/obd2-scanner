@@ -146,7 +146,7 @@ export function mount(root: HTMLElement) {
   const recBtn = button("", async () => {
     await busy(recBtn, toggleRecording);
     renderToolbar();
-  }, "secondary");
+  }, "secondary", { "data-rec": "" });
   // Black box: keep the last minutes now (the driver felt something odd).
   const lastBtn = button(t("blackbox.saveLast"), () => void saveLastMinutes(), "ghost", { title: t("blackbox.saveLastHelp") });
   const chooseBtn = button(t("dashboard.choose"), () => {

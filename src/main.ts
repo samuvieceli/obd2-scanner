@@ -287,6 +287,9 @@ function renderView() {
   clear(content);
   renderNav();
   const route = ROUTES.find((r) => r.id === currentRoute())!;
+  // A new screen starts at its top, not where the last one was scrolled to
+  // (layout() restores the position itself after a language change).
+  content.scrollTop = 0;
   cleanup = route.view.mount(content);
   content.focus({ preventScroll: true });
 }
@@ -459,10 +462,13 @@ async function boot() {
   });
   window.addEventListener("themechange", renderDayNight);
   // Space marks an event while recording (not while typing or on a button).
+  // The record button keeps the focus after a click: there Space must mark
+  // too, or the first mark would stop the recording.
   document.addEventListener("keydown", (e) => {
     if (e.code !== "Space" || e.repeat || !state.recording.recording) return;
     const el = e.target as HTMLElement | null;
-    if (el && el.closest("input, textarea, select, button, [contenteditable]")) return;
+    if (el && el.closest("input, textarea, select, [contenteditable]")) return;
+    if (el?.closest("button, a") && !el.closest("[data-rec]")) return;
     e.preventDefault();
     void markEvent();
   });
