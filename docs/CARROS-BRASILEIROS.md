@@ -13,7 +13,17 @@ carros vendidos no Brasil. Tudo aqui é só leitura: o programa nunca grava nada
 | C0 (chassi: freio, ABS, direção) | Genéricos SAE | cerca de 750 | todos |
 | P1, B1, C1, U1 (do fabricante) | Cada marca define o seu | tabelas de 11 marcas (Audi, BMW, Chevrolet, Ford, Honda, Hyundai, Kia, Mazda, Nissan, Toyota, Volkswagen) | não (inglês) |
 
-Total: cerca de 9.930 códigos genéricos. Um código que não está na base ainda mostra o sistema afetado (motor, freio,
+Total: cerca de 9.930 códigos genéricos (os números da tabela são aproximados; a tela Documentação mostra a contagem exata).
+
+**Revisão de novembro de 2026** (`tools/dtc_review.py`, conferida com o OBDex): cerca de 630 códigos corrigidos.
+Textos em inglês que diziam "reservado" para códigos que hoje têm significado ganharam o título atual (U0116,
+P268A...); códigos que só diferem pelo banco ou sensor ganharam o banco e o sensor no texto (P0031 a P0064...);
+traduções erradas foram reescritas (comando de válvulas escrito como virabrequim em P0342 a P0394, solenoide de
+pressão escrito como solenoide de mudança em P0775 a P0779...). Em cerca de 140 códigos de carroceria e chassi
+(B0xxx, C0xxx) as fontes discordam do significado (uma lista genérica antiga e a lista SAE mais nova): o programa
+mostra os dois e avisa que o significado varia conforme a montadora, em vez de escolher um sem ter certeza. Seis
+códigos que eram cópia de outro foram retirados: o programa diz que não tem a descrição, em vez de mostrar uma
+errada. Testes automáticos impedem que os dois idiomas voltem a contar histórias diferentes. Um código que não está na base ainda mostra o sistema afetado (motor, freio,
 rede...), deduzido da estrutura do código.
 
 **Chevrolet:** a tabela própria vem da lista da GM americana (DTC Database, licença MIT). Muitos Chevrolet vendidos
