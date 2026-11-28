@@ -261,6 +261,7 @@ flowchart LR
         ppreport["views/prepurchase-report.ts<br/>pre-purchase report"]
         m06hints["mode06hints.ts<br/>hints from the control unit<br/>tests (Mode 06)"]
         dtcadvice["dtcadvice.ts<br/>notice for a carmaker code<br/>with no reliable description"]
+        dtcpat["dtcpatterns.ts<br/>what the codes<br/>suggest together"]
         makerts["maker.ts + views/maker-picker.ts<br/>car model and manufacturer<br/>parameters on the Dashboard"]
         alerts["alerts.ts<br/>alerts and beep"]
         playback["playback.ts<br/>playback"]
@@ -291,9 +292,11 @@ flowchart LR
     end
     dashboard --> gauge & trip & alerts & presets & warmup & findings & makerts
     diagnostics --> dtcadvice
+    diagnostics --> dtcpat
     settings --> safetydlg
     safetydlg --> safety
     reportview --> dtcadvice
+    reportview --> dtcpat
     trip --> refuel
     dashboard --> refueldlg
     refueldlg --> refuel

@@ -272,6 +272,24 @@ Como no painel, cada indício traz as **causas possíveis**, da mais provável p
 
 Valores sem escala conhecida (marcados com *) não entram nessas conclusões.
 
+## 7a. O que os códigos indicam juntos
+
+Cada código de falha já vem com a descrição. Algumas **combinações** dizem mais que cada código sozinho; quando aparecem, a tela **Códigos de falha** mostra o quadro **O que os códigos indicam juntos**, com as causas possíveis em ordem (como nos indícios do painel). Elas também entram no **Copiar imagem** e no relatório da gravação.
+
+| Combinação | O que indica |
+| --- | --- |
+| P0171 + P0174 (pobre nos dois bancos) ou P0172 + P0175 (rica nos dois) | Algo comum aos dois lados: entrada de ar, sensor de ar, pressão de combustível. Com código do MAF junto, o MAF sobe na lista. |
+| Mistura pobre + falha de combustão | A mistura pobre pode causar as falhas: resolva a mistura antes de trocar velas ou bobinas. |
+| P0300 ou falha em vários cilindros | Algo que os cilindros compartilham (combustível, entrada de ar, bobina única, sincronismo). Com código de sincronismo junto, ele sobe na lista. |
+| Falha em um cilindro só | Peças daquele cilindro: vela, bobina, bico, compressão. |
+| Catalisador (P0420/P0430) + falha, mistura ou sonda | Esses defeitos estragam ou imitam o catalisador: resolva-os antes de trocar o catalisador. |
+| Dois ou mais sensores com "circuito alto/baixo" (MAP, temperatura, borboleta, pedal, MAF...) | É raro vários sensores quebrarem juntos: suspeite da alimentação de 5 V que eles dividem (um sensor em curto derruba os outros), do terra ou do chicote. |
+| Dois ou mais códigos U (comunicação) | Tensão baixa, bateria desligada há pouco, fiação da rede ou alimentação de um módulo, antes de cada módulo com defeito. |
+| P0562/P0563 (tensão do sistema) + outros | Tensão fora do normal faz módulos registrarem códigos sem defeito real: resolva a parte elétrica, apague e veja quais voltam. |
+| P0016/P0017/P0018/P0019, dois ou mais | Mais de um comando fora de sincronia: corrente ou correia. Evite rodar até verificar. |
+| P0128 + código do sensor de temperatura | O sensor pode ser a causa, não a válvula termostática. |
+| Aquecedores de duas ou mais sondas | Fusível ou relé que eles compartilham. |
+
 ## 8. Gravar, reproduzir e gerar o relatório
 
 **Gravar:** clique em **Gravar** no Painel ao vivo (o mesmo botão vira **Parar gravação**) ou em **Iniciar gravação** na tela **Gravações e relatórios**. Se a leitura estiver parada ou pausada, ela começa junto com a gravação. Se você pausar a leitura no meio, a gravação fica sem dados até retomar (a tela Gravações e relatórios avisa). A gravação guarda os parâmetros que estão sendo lidos (os do Painel e os escolhidos a mais nos Gráficos) e, junto, uma leitura de diagnóstico no começo e outra no fim (veja *O que a gravação guarda*, em **Arquivos exportados**). Enquanto grava, **Marcar evento** (ou a tecla **Espaço**) marca o momento de um tranco ou barulho.

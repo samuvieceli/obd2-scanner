@@ -14,6 +14,7 @@ function split(f: Finding): { id: string; params: Record<string, string | number
   const m = /^(.*)_b([12])$/.exec(f.id);
   const params: Record<string, string | number> = { ...f.values };
   if (m) params.bank = m[2];
+  if (f.codes) params.codes = f.codes.join(", ");
   return { id: m ? m[1] : f.id, params };
 }
 
