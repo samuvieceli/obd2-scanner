@@ -1025,6 +1025,7 @@ const ptBR = {
     monitor: "Monitor do catalisador: {state}",
     sinceClearKm: "{km} km desde que os códigos foram apagados",
     sinceClearWarmups: "{n} {n|aquecimento|aquecimentos} do motor desde que os códigos foram apagados",
+    monitorIncompleteOld: "O autoteste do catalisador está incompleto, mas os códigos não foram apagados há pouco ({km} km). O carro talvez não tenha rodado do jeito que a central precisa para testar (por exemplo, alguns minutos de estrada em velocidade constante).",
     recentClear: "Os códigos foram apagados há pouco tempo. Um defeito de catalisador (P0420) pode estar escondido até a central terminar os próprios testes.",
     mode06: "Os testes da própria central (Códigos de falha → Modo 06) e o monitor do catalisador são mais confiáveis que este gráfico.",
     demo: {

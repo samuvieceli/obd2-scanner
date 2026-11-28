@@ -1027,6 +1027,7 @@ const enUS: Messages = {
     monitor: "Catalyst monitor: {state}",
     sinceClearKm: "{km} km since the codes were cleared",
     sinceClearWarmups: "{n} engine {n|warm-up|warm-ups} since the codes were cleared",
+    monitorIncompleteOld: "The catalyst self-test is incomplete, but the codes were not cleared lately ({km} km). The car may not have been driven the way the computer needs to run the test (for example, a few minutes on the road at a steady speed).",
     recentClear: "The codes were cleared recently. A converter fault (P0420) may be hidden until the engine computer finishes its own tests.",
     mode06: "The engine computer's own tests (Trouble codes → Mode 06) and the catalyst monitor are more reliable than this chart.",
     demo: {

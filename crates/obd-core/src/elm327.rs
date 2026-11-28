@@ -397,7 +397,12 @@ impl Elm327 {
             self.info.protocol_number = lines.first().cloned().unwrap_or_default();
         }
         if let Ok(lines) = self.command("ATDP") {
-            self.info.protocol = lines.first().cloned().unwrap_or_default();
+            // A "?" means the clone does not know ATDP: say nothing instead.
+            self.info.protocol = lines
+                .first()
+                .filter(|l| l.as_str() != "?")
+                .cloned()
+                .unwrap_or_default();
         }
         // Some clones answer "?" or a description to ATDPN: work the number
         // out from the ATDP text, or CAN cars would be treated as older ones.

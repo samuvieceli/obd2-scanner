@@ -387,8 +387,12 @@ function o2Panel(box: HTMLElement): () => void {
     if (clearInfo.distance_since_clear !== undefined) items.push(h("li", null, t("o2test.sinceClearKm", { km: fmtNum(clearInfo.distance_since_clear, 0) })));
     if (clearInfo.warmups_since_clear !== undefined) items.push(h("li", null, t("o2test.sinceClearWarmups", { n: fmtNum(clearInfo.warmups_since_clear, 0) })));
     historyEl.append(items.length ? h("ul", null, ...items) : h("p", { class: "muted" }, t(live ? "common.loading" : "o2test.historyLive")));
-    const recent = catalystMonitor === "incomplete" || (clearInfo.distance_since_clear !== undefined && clearInfo.distance_since_clear < 100);
+    // The distance tells best whether the codes were cleared lately; an
+    // incomplete monitor alone also happens long after a clear.
+    const km = clearInfo.distance_since_clear;
+    const recent = km !== undefined ? km < 100 : catalystMonitor === "incomplete";
     if (recent) historyEl.append(h("div", { class: "alert alert-warning" }, h("p", null, t("o2test.recentClear"))));
+    else if (catalystMonitor === "incomplete") historyEl.append(h("p", { class: "muted small" }, t("o2test.monitorIncompleteOld", { km: fmtNum(km ?? 0, 0) })));
     historyEl.append(h("p", { class: "muted small" }, t("o2test.mode06")));
   };
 

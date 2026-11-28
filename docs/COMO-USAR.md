@@ -121,7 +121,7 @@ A tela **Checagem pré-compra** ajuda a olhar um carro usado antes de comprar. E
 
 1. **Dados do carro**: um apelido, o chassi (VIN) do documento e a quilometragem do painel. Tudo opcional, mas o chassi e a quilometragem permitem duas conferências importantes.
 2. **Motor desligado** (ignição ligada): o programa lê o chassi gravado na central, os códigos (confirmados, pendentes e permanentes), os autotestes de prontidão, os contadores desde a última limpeza de códigos, os km rodados com a luz de injeção acesa, o hodômetro (quando o carro informa), a bateria em repouso e o chassi gravado em cada central.
-3. **Partida e marcha lenta**: dê a partida quando o programa pedir e deixe 3 minutos em marcha lenta. Ele mede a queda de tensão na partida, o alternador, a mistura de combustível e os alertas da interpretação automática; no fim, lê os testes da central (Modo 06) e os códigos de novo.
+3. **Partida e marcha lenta**: dê a partida quando o programa pedir e deixe 3 minutos em marcha lenta. Ele mede a queda de tensão na partida, o alternador, a mistura de combustível e os alertas da interpretação automática; no fim, lê os testes da central (Modo 06) e os códigos de novo. Momentos com o carro andando ficam fora da conta da mistura. No modo de demonstração, o carro virtual fica parado em marcha lenta durante esta etapa.
 4. **Volta de teste** (opcional): o programa grava a volta e analisa a gravação como qualquer outra. Quem dirige não mexe no computador.
 5. **Resultado**: cada item explicado, **Relatório (PDF)** e a checagem salva no histórico. No início da tela, marque dois ou três carros para comparar lado a lado.
 
