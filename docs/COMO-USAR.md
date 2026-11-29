@@ -384,6 +384,7 @@ O que fica anotado: cada comando enviado ao adaptador e cada resposta, com o tem
 - **Privacidade:** usa a chave de privacidade de **Configurações → IA**. Em **Privado** (padrão), o chassi (também quando ele vem em código dentro da resposta do adaptador), a placa, o nome do perfil, o seu usuário do Windows e o final do endereço Bluetooth ficam escondidos.
 - **Espaço:** cerca de 5 MB por hora de uso; até 50 MB por sessão e 200 MB no total (as sessões mais antigas saem primeiro).
 - Continua ligado quando o programa reabre e **desliga sozinho depois de 7 dias**.
+- **Direto no Claude Desktop:** com o acesso da IA ligado ([13d](#13d-ia-claude-desktop)), marque **Deixar o Claude Desktop ler as sessões de depuração**. Aí basta perguntar, por exemplo: "veja a última sessão de depuração e me diga por que a conexão caiu". Cada consulta aparece no registro de acessos.
 
 ## 14. Só leitura (segurança)
 

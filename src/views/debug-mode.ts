@@ -125,6 +125,31 @@ export function debugSection(): HTMLElement {
       h("p", { class: "muted small" }, s.privacy === "full" ? t("debug.privacyFull") : t("debug.privacyPrivate")),
     );
 
+    // The AI access reads the sessions too, when the owner allows it.
+    if (s.aiEnabled) {
+      body.append(
+        h(
+          "label",
+          { class: "check" },
+          h("input", {
+            type: "checkbox",
+            checked: s.aiDebugSessions,
+            onchange: (e: Event) => {
+              const on = (e.target as HTMLInputElement).checked;
+              void api
+                .aiSetDebugSessions(on)
+                .catch((err) => toast(errorText(err), "error"))
+                .then(() => apply(api.debugStatus()));
+            },
+          }),
+          h("span", null, t("debug.shareAi")),
+          infoTip(t("debug.shareAiHelp")),
+        ),
+      );
+    } else {
+      body.append(h("p", { class: "muted small" }, t("debug.shareAiOff")));
+    }
+
     const exportBtn = button(t("debug.export"), () => void exportZip(exportBtn), "primary");
     exportBtn.disabled = !chosen.size;
     const folderBtn = button(t("debug.openFolder"), () =>

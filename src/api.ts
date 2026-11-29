@@ -231,6 +231,8 @@ export interface AiConfig {
   /** "private": no VIN, profile name or location; "full": everything. */
   privacy: "private" | "full";
   warning_accepted: boolean;
+  /** Claude Desktop may also read the debug mode sessions. */
+  debug_sessions: boolean;
 }
 
 /** A recording copied (encrypted) into the AI folder. */
@@ -280,6 +282,10 @@ export interface DebugStatus {
   folder: string;
   /** Privacy switch of Settings → AI, which the diary follows. */
   privacy: "private" | "full";
+  /** AI access is on (Settings → AI). */
+  aiEnabled: boolean;
+  /** Claude Desktop may read the debug sessions. */
+  aiDebugSessions: boolean;
 }
 
 /** One question the AI asked. */
@@ -464,6 +470,7 @@ export const api = {
   aiClearLog: () => invoke<void>("ai_clear_log"),
   aiSetupClaude: () => invoke<AiStatus>("ai_setup_claude"),
   debugStatus: () => invoke<DebugStatus>("debug_status"),
+  aiSetDebugSessions: (on: boolean) => invoke<void>("ai_set_debug_sessions", { on }),
   debugSet: (enabled: boolean) => invoke<DebugStatus>("debug_set", { enabled }),
   debugExport: (ids: string[], path: string) => invoke<number>("debug_export", { ids, path }),
   /** One session, or (no id) every one but the session being written. */

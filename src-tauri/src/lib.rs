@@ -1073,6 +1073,7 @@ pub fn run() {
             ai::ai_log,
             ai::ai_clear_log,
             ai::ai_setup_claude,
+            ai::ai_set_debug_sessions,
             debug::debug_status,
             debug::debug_set,
             debug::debug_events,

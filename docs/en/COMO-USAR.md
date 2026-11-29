@@ -384,6 +384,7 @@ What is written down: every command sent to the adapter and every answer, with h
 - **Privacy:** it uses the privacy switch of **Settings → AI**. In **Private** (default), the VIN (also when it comes coded inside the adapter's answer), the plate, the profile name, your Windows user name and the end of the Bluetooth address are hidden.
 - **Space:** about 5 MB per hour of use; up to 50 MB per session and 200 MB in all (the oldest sessions go first).
 - It stays on when the program is reopened and **turns itself off after 7 days**.
+- **Straight in Claude Desktop:** with AI access on ([13d](#13d-ai-claude-desktop)), check **Let Claude Desktop read the debug sessions**. Then just ask, for example: "look at the last debug session and tell me why the connection dropped". Each query shows in the access log.
 
 ## 14. Read-only (safety)
 

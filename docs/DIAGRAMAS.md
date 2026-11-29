@@ -590,7 +590,7 @@ flowchart LR
     rec["Gravação feita<br/>ou automática de falha<br/>ou arquivo adicionado"] -- "acesso ligado" --> enc["Criptografa<br/>(chave guardada<br/>pelo Windows)"]
     enc --> folder[("Pasta ia/<br/>cópias + lista<br/>até 500 MB")]
     cfg["Configurações → IA:<br/>ligado? marcadas ou todas?<br/>Privado ou Tudo?"] --> server
-    claude(["Claude Desktop"]) -- "pergunta<br/>(sem rede)" --> server["OBD2 Scanner --mcp<br/>3 perguntas só de leitura"]
+    claude(["Claude Desktop"]) -- "pergunta<br/>(sem rede)" --> server["OBD2 Scanner --mcp<br/>6 perguntas só de leitura<br/>(3 de gravações, 3 de depuração)"]
     folder --> server
     server --> filter{"Filtro de<br/>privacidade"}
     filter -- "resposta" --> claude
@@ -611,6 +611,8 @@ flowchart LR
     w --> files[("depuracao/&lt;sessão&gt;/<br/>sessao.json + eventos-001.jsonl...<br/>5 MB por arquivo, 50 MB por sessão,<br/>200 MB no total")]
     files --> zip["Exportar .zip<br/>(LEIA-ME para a IA + resumo)"]
     zip --> ai(["IA que você escolher"])
+    files -- "se você liberar<br/>(acesso da IA ligado)" --> mcp["OBD2 Scanner --mcp<br/>sessões, resumo, eventos"]
+    mcp --> claude(["Claude Desktop"])
 ```
 
 ### Dados conferidos na entrada e na saída
