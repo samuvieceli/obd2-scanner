@@ -181,11 +181,14 @@ pub(crate) async fn ai_status(state: State<'_, AppState>) -> CmdResult<AiStatus>
 #[tauri::command]
 pub(crate) async fn ai_set_config(
     state: State<'_, AppState>,
-    config: Config,
+    mut config: Config,
 ) -> CmdResult<AiStatus> {
     let dir = folder(&state)?;
     blocking(move || {
         let _w = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+        // Changed only in Settings → Debug mode: a screen showing an older
+        // copy of the settings must not undo it.
+        config.debug_sessions = Config::load(&dir).debug_sessions;
         if config.enabled {
             if !config.warning_accepted {
                 return Err(CmdError::other("ai_warning", "warning not accepted"));
@@ -195,6 +198,19 @@ pub(crate) async fn ai_set_config(
         config.save(&dir).map_err(store_error)?;
         crate::debug::privacy_changed(config.privacy);
         status(&dir)
+    })
+    .await
+}
+
+/// Lets the AI also read the debug mode sessions (Settings → Debug mode).
+#[tauri::command]
+pub(crate) async fn ai_set_debug_sessions(state: State<'_, AppState>, on: bool) -> CmdResult<()> {
+    let dir = folder(&state)?;
+    blocking(move || {
+        let _w = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut config = Config::load(&dir);
+        config.debug_sessions = on;
+        config.save(&dir).map_err(store_error)
     })
     .await
 }

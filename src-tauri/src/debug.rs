@@ -208,11 +208,16 @@ pub(crate) struct DebugStatus {
     folder: String,
     /// Privacy switch in force (from Settings → AI).
     privacy: Privacy,
+    /// AI access is on (Settings → AI).
+    ai_enabled: bool,
+    /// The AI may read the sessions too.
+    ai_debug_sessions: bool,
 }
 
 fn status(root: &Path, ai_dir: Option<&Path>) -> DebugStatus {
     let cfg = DebugConfig::load(root);
     let sessions = read::list(root);
+    let ai = ai_dir.map(Config::load).unwrap_or_default();
     DebugStatus {
         enabled: cfg.enabled,
         since_unix_ms: cfg.since_unix_ms,
@@ -222,7 +227,9 @@ fn status(root: &Path, ai_dir: Option<&Path>) -> DebugStatus {
         total_bytes: sessions.iter().map(|s| s.bytes).sum(),
         sessions,
         folder: root.display().to_string(),
-        privacy: privacy(ai_dir),
+        privacy: ai.privacy,
+        ai_enabled: ai.enabled,
+        ai_debug_sessions: ai.debug_sessions,
     }
 }
 

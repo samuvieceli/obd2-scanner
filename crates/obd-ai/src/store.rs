@@ -59,6 +59,8 @@ pub struct Config {
     pub privacy: Privacy,
     /// The user confirmed the warning about the limits of the encryption.
     pub warning_accepted: bool,
+    /// The AI may also read the debug mode sessions (Settings → Debug mode).
+    pub debug_sessions: bool,
 }
 
 impl Config {
@@ -648,6 +650,7 @@ pub(crate) mod tests {
             scope: Scope::All,
             privacy: Privacy::Full,
             warning_accepted: true,
+            debug_sessions: true,
         };
         cfg.save(&d).unwrap();
         assert_eq!(Config::load(&d), cfg);

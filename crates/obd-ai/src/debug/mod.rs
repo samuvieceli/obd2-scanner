@@ -26,10 +26,13 @@
 //!   files (5 MB a file, 50 MB a session, 200 MB in all).
 //! - [`read`]: list of sessions, their events and a summary.
 //! - [`export`]: one `.zip` with a read-me for the AI.
+//! - [`tools`]: the three read-only questions of the AI (Claude Desktop),
+//!   when the owner allowed it.
 
 pub mod export;
 pub mod read;
 pub mod redact;
+pub mod tools;
 pub mod writer;
 
 use std::path::Path;

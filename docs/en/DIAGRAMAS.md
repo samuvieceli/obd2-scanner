@@ -590,7 +590,7 @@ flowchart LR
     rec["Recording made<br/>or automatic fault one<br/>or added file"] -- "access on" --> enc["Encrypts<br/>(key kept<br/>by Windows)"]
     enc --> folder[("ia/ folder<br/>copies + list<br/>up to 500 MB")]
     cfg["Settings → AI:<br/>on? marked or all?<br/>Private or Everything?"] --> server
-    claude(["Claude Desktop"]) -- "question<br/>(no network)" --> server["OBD2 Scanner --mcp<br/>3 read-only questions"]
+    claude(["Claude Desktop"]) -- "question<br/>(no network)" --> server["OBD2 Scanner --mcp<br/>6 read-only questions<br/>(3 on recordings, 3 on debug)"]
     folder --> server
     server --> filter{"Privacy<br/>filter"}
     filter -- "answer" --> claude
@@ -611,6 +611,8 @@ flowchart LR
     w --> files[("depuracao/&lt;session&gt;/<br/>sessao.json + eventos-001.jsonl...<br/>5 MB per file, 50 MB per session,<br/>200 MB in all")]
     files --> zip["Export .zip<br/>(read-me for the AI + summary)"]
     zip --> ai(["AI of your choice"])
+    files -- "if you allow it<br/>(AI access on)" --> mcp["OBD2 Scanner --mcp<br/>sessions, summary, events"]
+    mcp --> claude(["Claude Desktop"])
 ```
 
 ### Data checked on the way in and out
