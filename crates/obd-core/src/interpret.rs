@@ -407,8 +407,14 @@ impl Interpreter {
         self.air_rules(&mut out);
         self.exhaust_rules(&mut out);
         self.speed_rules(&mut out);
+        // Fuel sloshes in corners and on slopes: low for 10 s, and it stays
+        // on until the level is clearly back up (refuelled).
         if let Some(f) = self.latest("fuel_level")
-            && f < 10.0
+            && self.hyst(
+                "fuel_low",
+                self.sustained("fuel_level", 10.0, |v| v < 10.0),
+                f < 12.0,
+            )
         {
             out.push(finding("fuel_low", Severity::Info, &[("value", f)]));
         }
@@ -1256,6 +1262,21 @@ mod tests {
         let mut i = Interpreter::new();
         i.push("coolant_temp", 0.0, 120.0);
         assert!(!has(&i.evaluate(), "coolant_overheat"));
+    }
+
+    #[test]
+    fn low_fuel_needs_ten_seconds_and_ignores_sloshing() {
+        let mut i = Interpreter::new();
+        // A corner: the level dips for a few seconds only.
+        feed(&mut i, 0, 20, &[("fuel_level", 30.0)]);
+        assert!(!has(&feed(&mut i, 20, 3, &[("fuel_level", 8.0)]), "fuel_low"));
+        assert!(!has(&feed(&mut i, 23, 5, &[("fuel_level", 30.0)]), "fuel_low"));
+        // Really low: on after 10 s, kept while just below 12 %.
+        assert!(!has(&feed(&mut i, 28, 8, &[("fuel_level", 8.0)]), "fuel_low"));
+        assert!(has(&feed(&mut i, 36, 4, &[("fuel_level", 8.0)]), "fuel_low"));
+        assert!(has(&feed(&mut i, 40, 3, &[("fuel_level", 11.0)]), "fuel_low"));
+        // Refuelled: off.
+        assert!(!has(&feed(&mut i, 43, 3, &[("fuel_level", 60.0)]), "fuel_low"));
     }
 
     // --- coolant ---------------------------------------------------------

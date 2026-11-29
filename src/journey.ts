@@ -123,6 +123,8 @@ export interface JourneyAnalysis {
   cold: Bucket;
   coolantStart?: number;
   maxCoolant?: number;
+  /** Longest stretch, in seconds, with the coolant at or above HOT_C. */
+  hotS?: number;
   /** Average total fuel trim (short + long term) with a warm engine in closed loop. */
   trimAvg?: number;
   ltftAvg?: number;
@@ -184,6 +186,10 @@ const percentile = (xs: number[], p: number) => {
   return s[Math.min(s.length - 1, Math.floor(p * s.length))];
 };
 
+/** Coolant this hot, for HOT_MIN_S seconds or more, gives the "hot" tip. */
+const HOT_C = 108;
+const HOT_MIN_S = 5;
+
 export function analyze(log: JourneyLog, opts: AnalyzeOptions = {}): JourneyAnalysis {
   const rows = log.rows;
   const vals = rows.map((r) => rowValues(log, r));
@@ -230,12 +236,21 @@ export function analyze(log: JourneyLog, opts: AnalyzeOptions = {}): JourneyAnal
   let trimSum = 0;
   let ltftSum = 0;
   let ltftN = 0;
+  let hotSince: number | undefined;
 
   for (let i = 0; i < rows.length; i++) {
     const v = vals[i];
     const lph = lphAt(i);
     if (a.coolantStart === undefined && v.coolant_temp !== undefined) a.coolantStart = v.coolant_temp;
-    if (v.coolant_temp !== undefined) a.maxCoolant = Math.max(a.maxCoolant ?? -Infinity, v.coolant_temp);
+    if (v.coolant_temp !== undefined) {
+      a.maxCoolant = Math.max(a.maxCoolant ?? -Infinity, v.coolant_temp);
+      // P4: one odd reading is not overheating; count how long it lasts.
+      const t = rows[i][0] ?? 0;
+      if (v.coolant_temp >= HOT_C) {
+        hotSince ??= t;
+        a.hotS = Math.max(a.hotS ?? 0, t - hotSince);
+      } else hotSince = undefined;
+    }
     const running = v.rpm !== undefined ? v.rpm >= RUNNING_RPM : lph !== undefined && lph > 0.05;
     if (running && firstRunT === undefined) firstRunT = rows[i][0] ?? 0;
     if (
@@ -407,7 +422,7 @@ export function tipsFor(a: JourneyAnalysis): Tip[] {
       params: { pct: round(Math.abs(a.trimAvg)) },
     });
 
-  if (a.maxCoolant !== undefined && a.maxCoolant >= 108) tips.push({ id: "hot", level: "warn", params: { c: round(a.maxCoolant) } });
+  if (a.maxCoolant !== undefined && (a.hotS ?? 0) >= HOT_MIN_S) tips.push({ id: "hot", level: "warn", params: { c: round(a.maxCoolant) } });
 
   return tips;
 }
