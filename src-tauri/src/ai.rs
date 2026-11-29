@@ -26,6 +26,11 @@ use crate::{AppState, CmdError, CmdResult, blocking};
 /// it until it closes and returns the exit code; `None` for a normal start.
 pub fn server_mode() -> Option<i32> {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    // Started by the uninstaller just before it deletes the program.
+    if args.len() == 1 && args[0] == "--remove-claude" {
+        remove_from_all_claude();
+        return Some(0);
+    }
     if args.first().is_none_or(|a| a != "--mcp") {
         return None;
     }
@@ -397,6 +402,61 @@ fn add_to_claude(file: &Path, entry: &Value) -> CmdResult<()> {
         })
 }
 
+/// The same path written two ways (`C:/x.exe`, `c:\\X.EXE`) is the same file
+/// on Windows.
+fn same_path(a: &str, b: &str) -> bool {
+    let norm = |p: &str| p.replace('/', "\\").to_lowercase();
+    norm(a) == norm(b)
+}
+
+/// Takes this program's entry out of Claude Desktop's settings, only when it
+/// points to `exe` (an entry of another copy of the program stays). The other
+/// entries are kept. Returns whether the file changed; a file that cannot be
+/// read as JSON is not touched.
+fn remove_from_claude(file: &Path, exe: &str) -> bool {
+    let Ok(bytes) = std::fs::read(file) else {
+        return false;
+    };
+    let Ok(mut v) = parse_settings(&bytes) else {
+        return false;
+    };
+    let Some(servers) = v.get_mut("mcpServers").and_then(Value::as_object_mut) else {
+        return false;
+    };
+    let ours = servers
+        .get(SERVER_NAME)
+        .and_then(|e| e["command"].as_str())
+        .is_some_and(|c| same_path(c, exe));
+    if !ours {
+        return false;
+    }
+    servers.remove(SERVER_NAME);
+    let Ok(text) = serde_json::to_vec_pretty(&v) else {
+        return false;
+    };
+    // Whole file or nothing, like when adding.
+    let tmp = file.with_extension("json.tmp");
+    let done = std::fs::write(&tmp, text)
+        .and_then(|_| std::fs::rename(&tmp, file))
+        .is_ok();
+    if !done {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    done
+}
+
+/// Uninstall clean-up (`--remove-claude`): so Claude Desktop does not keep
+/// pointing to a program that no longer exists. Never fails loudly.
+fn remove_from_all_claude() {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let exe = exe.display().to_string();
+    for f in claude_settings_files() {
+        remove_from_claude(&f, &exe);
+    }
+}
+
 /// Writes the entry in every Claude Desktop settings file found. Error
 /// `ai_claude_missing` when Claude Desktop does not seem installed.
 #[tauri::command]
@@ -439,6 +499,38 @@ mod tests {
         assert_eq!(folder_arg(&args(&["--dir", r"\\servidor\ia"])), None);
         assert_eq!(folder_arg(&args(&["--dir"])), None);
         assert_eq!(folder_arg(&args(&["--dir", full, "--extra"])), None);
+    }
+
+    #[test]
+    fn removing_the_claude_entry_keeps_the_rest() {
+        let d = std::env::temp_dir().join(format!("obd-ai-remove-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let f = d.join("claude_desktop_config.json");
+        let exe = r"C:\Users\a\AppData\Local\OBD2 Scanner\obd2-scanner.exe";
+        let write = |cmd: &str| {
+            let text = json!({"theme":"dark","mcpServers":{
+                "other":{"command":"o"},
+                SERVER_NAME:{"command":cmd,"args":["--mcp"]}}});
+            std::fs::write(&f, text.to_string()).unwrap();
+        };
+        // An entry of another copy of the program stays.
+        write(r"D:\portable\OBD2-Scanner.exe");
+        assert!(!remove_from_claude(&f, exe));
+        assert!(read_json(&f).unwrap()["mcpServers"][SERVER_NAME].is_object());
+        // Our entry goes (slashes and letter case do not matter); the rest stays.
+        write("c:/users/a/appdata/local/obd2 scanner/OBD2-SCANNER.exe");
+        assert!(remove_from_claude(&f, exe));
+        let v = read_json(&f).unwrap();
+        assert!(v["mcpServers"][SERVER_NAME].is_null());
+        assert_eq!(v["mcpServers"]["other"]["command"], "o");
+        assert_eq!(v["theme"], "dark");
+        // Nothing left to remove, damaged or missing files: no change, no error.
+        assert!(!remove_from_claude(&f, exe));
+        std::fs::write(&f, "not json").unwrap();
+        assert!(!remove_from_claude(&f, exe));
+        assert!(!remove_from_claude(&d.join("missing.json"), exe));
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

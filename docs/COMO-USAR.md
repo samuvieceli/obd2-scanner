@@ -402,7 +402,13 @@ O arquivo `OBD2-Scanner-...-Windows-portatil.zip` traz o programa pronto para us
 
 Enquanto o arquivo `portable.txt` estiver ao lado do programa, as configurações, perfis e resultados ficam na pasta `OBD2-Scanner-dados`, ali mesmo; em **Configurações → Sobre** aparece o caminho. Apague o `portable.txt` para usar a pasta normal do Windows. As gravações e relatórios continuam sendo salvos onde você escolher.
 
-Diferenças em relação ao instalador: não aparece no menu Iniciar (crie um atalho se quiser) e não há desinstalação, basta apagar a pasta. O programa precisa do **Microsoft Edge WebView2**, que já vem no Windows 10 e 11; o instalador o coloca sozinho quando falta, a versão portátil apenas avisa e mostra o link para baixar. Se a pasta não permitir gravação (por exemplo, dentro de "Arquivos de Programas"), o programa usa a pasta normal do Windows.
+Diferenças em relação ao instalador: não aparece no menu Iniciar (crie um atalho se quiser) e não há desinstalação, basta apagar a pasta (antes, se você usou **Configurar o Claude Desktop**, rode `OBD2-Scanner.exe --remove-claude` num terminal dentro da pasta, para tirar a entrada das configurações do Claude Desktop). O programa precisa do **Microsoft Edge WebView2**, que já vem no Windows 10 e 11; o instalador o coloca sozinho quando falta, a versão portátil apenas avisa e mostra o link para baixar. Se a pasta não permitir gravação (por exemplo, dentro de "Arquivos de Programas"), o programa usa a pasta normal do Windows.
+
+## Desinstalar
+
+Em **Configurações do Windows → Aplicativos**, escolha **OBD2 Scanner → Desinstalar**. O desinstalador remove o programa, os atalhos e as entradas do registro e também **tira a entrada do programa das configurações do Claude Desktop** (se você usou **Configurar o Claude Desktop**), para ele não ficar apontando para um programa que não existe mais.
+
+Há uma caixa **"Excluir os dados do aplicativo"**, desmarcada por padrão. Marcada, apaga as cópias de segurança das gravações, as cópias criptografadas da IA e a chave delas, e as configurações guardadas pelo programa. Suas gravações e relatórios salvos por você em outras pastas **nunca** são apagados. Na versão portátil basta apagar a pasta.
 
 ## Problemas comuns
 

@@ -27,9 +27,13 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis", "msi"],
+    "targets": ["nsis"],
     "category": "Utility",
     "shortDescription": "OBD2 / ELM327 diagnostic scanner",
+    "longDescription": "Open-source OBD2 scanner for ELM327 adapters: live data, trouble codes, charts and reports. Read-only toward the car.",
+    "publisher": "samuvieceli",
+    "copyright": "Copyright (C) OBD2 Scanner contributors. GPL-3.0-or-later.",
+    "homepage": "https://github.com/samuvieceli/obd2-scanner",
     "licenseFile": "../LICENSE",
     "icon": [
       "icons/32x32.png",
@@ -39,12 +43,13 @@
       "icons/icon.ico"
     ],
     "windows": {
-      "wix": {
-        "version": "0.9.0"
-      },
+      "webviewInstallMode": { "type": "downloadBootstrapper", "silent": true },
       "nsis": {
         "languages": ["PortugueseBR", "English"],
-        "displayLanguageSelector": true
+        "displayLanguageSelector": true,
+        "installMode": "currentUser",
+        "compression": "lzma",
+        "installerHooks": "windows/installer-hooks.nsh"
       }
     }
   }

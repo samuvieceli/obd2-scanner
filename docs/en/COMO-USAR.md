@@ -402,7 +402,13 @@ The file `OBD2-Scanner-...-Windows-portatil.zip` brings the program ready to use
 
 As long as the `portable.txt` file is next to the program, the settings, profiles and results stay in the `OBD2-Scanner-dados` folder, right there; under **Settings → About** the path appears. Delete `portable.txt` to use the normal Windows folder. Recordings and reports are still saved wherever you choose.
 
-Differences from the installer: it does not appear in the Start menu (create a shortcut if you like) and there is no uninstall, just delete the folder. The program needs **Microsoft Edge WebView2**, which already comes with Windows 10 and 11; the installer adds it by itself when it is missing, the portable version only warns and shows the link to download it. If the folder does not allow writing (for example, inside "Program Files"), the program uses the normal Windows folder.
+Differences from the installer: it does not appear in the Start menu (create a shortcut if you like) and there is no uninstall, just delete the folder (first, if you used **Set up Claude Desktop**, run `OBD2-Scanner.exe --remove-claude` in a terminal inside the folder, to take the entry out of Claude Desktop's settings). The program needs **Microsoft Edge WebView2**, which already comes with Windows 10 and 11; the installer adds it by itself when it is missing, the portable version only warns and shows the link to download it. If the folder does not allow writing (for example, inside "Program Files"), the program uses the normal Windows folder.
+
+## Uninstalling
+
+In **Windows Settings → Apps**, choose **OBD2 Scanner → Uninstall**. The uninstaller removes the program, the shortcuts and the registry entries, and also **takes the program's entry out of Claude Desktop's settings** (if you used **Set up Claude Desktop**), so it does not keep pointing to a program that no longer exists.
+
+There is a **"Delete the application data"** box, unticked by default. Ticked, it deletes the safety copies of recordings, the encrypted AI copies and their key, and the settings the program keeps. Recordings and reports you saved yourself in other folders are **never** deleted. For the portable version just delete the folder.
 
 ## Common problems
 
