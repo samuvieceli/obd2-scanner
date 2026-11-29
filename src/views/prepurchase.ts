@@ -691,7 +691,7 @@ function idleStep(box: HTMLElement, r: Run, go: Go): () => void {
     render();
   };
   const onDropped = () => {
-    if (state.lastDropped.includes(vKey) && vKey === "battery_voltage" && isSupported("module_voltage")) {
+    if (state.lastDeferred.includes(vKey) && vKey === "battery_voltage" && isSupported("module_voltage")) {
       vKey = "module_voltage";
       void polling.set(keys());
     }

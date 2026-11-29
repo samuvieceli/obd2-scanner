@@ -243,7 +243,7 @@ function batteryPanel(box: HTMLElement): () => void {
     render();
   };
   const onDropped = () => {
-    if (state.lastDropped.includes(vKey) && vKey === "battery_voltage" && isSupported("module_voltage")) {
+    if (state.lastDeferred.includes(vKey) && vKey === "battery_voltage" && isSupported("module_voltage")) {
       vKey = "module_voltage";
       void polling.set(keysFor());
     }
@@ -454,7 +454,7 @@ function o2Panel(box: HTMLElement): () => void {
       const v = fresh(k);
       if (v !== undefined) clearInfo[k] = v;
     }
-    if (clearKeys.length && clearKeys.every((k) => clearInfo[k] !== undefined || state.lastDropped.includes(k))) {
+    if (clearKeys.length && clearKeys.every((k) => clearInfo[k] !== undefined || state.lastDeferred.includes(k))) {
       clearKeys = [];
       renderHistory();
       if (live) void polling.set(keys());

@@ -429,6 +429,20 @@ stateDiagram-v2
     Pausado --> [*]: Desconectar
 ```
 
+### Quando um parâmetro para de responder
+
+```mermaid
+flowchart LR
+    support{"Suporte anunciado<br/>ou observado?"}
+    read["Pedido de leitura"] --> ok{"Amostra válida?"}
+    ok -->|Sim| show["Exibe valor recebido"]
+    ok -->|Não| missing["Sem leitura<br/>lacuna no gráfico"]
+    missing -->|Três falhas do parâmetro| support
+    support -->|Sim| retry["Nova tentativa espaçada"]
+    support -->|Ainda não| manual["Aguarda retomar a leitura"]
+    retry & manual --> read
+```
+
 ### Testes de desempenho: uma prova por vez
 
 Na tela **Testes de desempenho** só a prova marcada em **Fazer esta prova** mede; as outras ficam apagadas. `perf.ts` acompanha a velocidade e reconhece sozinho o começo e o fim. A retomada (40–80, 80–120) só vale partindo de velocidade constante, como numa ultrapassagem de verdade.

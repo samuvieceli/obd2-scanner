@@ -6,7 +6,7 @@ import { t } from "../i18n";
 import { chooseMakerModel, makerExperimental, makerModels, makerOffered, makerYear, setMakerExperimental, suggestedModels } from "../maker";
 import { profile } from "../prefs";
 import { normalize } from "../search";
-import { adapterIsCan, isLiveAvailable, state } from "../store";
+import { adapterIsCan, isLiveAvailable, state, supportStatus } from "../store";
 import { h } from "../ui";
 
 /** Re-rendered by the dashboard picker; `apply` saves the live keys. */
@@ -86,7 +86,9 @@ export function makerPicker(query: string, apply: (keys: string[]) => void): HTM
             }),
             h("span", null, p.name),
             p.verified ? "" : h("span", { class: "badge badge-warn" }, t("maker.badge")),
-            available ? "" : h("span", { class: "badge" }, t("dashboard.unavailable")),
+            state.adapter && supportStatus(p.key) !== "supported"
+              ? h("span", { class: "badge" }, t(available ? "dashboard.unconfirmed" : "dashboard.unavailable"))
+              : "",
           );
         }),
       ),

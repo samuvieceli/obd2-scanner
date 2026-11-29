@@ -41,7 +41,7 @@ function emitUpTo(p: Playback, ms: number, rate: number) {
   const frames = p.session.frames;
   while (p.idx < frames.length && frames[p.idx].t_ms <= ms) {
     const f = frames[p.idx++];
-    pushFrame({ t_ms: f.t_ms, values: f.values, dropped: [], rate_hz: rate });
+    pushFrame({ t_ms: f.t_ms, values: f.values, missing: [], deferred: [], rate_hz: rate });
   }
 }
 

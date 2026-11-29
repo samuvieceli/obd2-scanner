@@ -429,6 +429,20 @@ stateDiagram-v2
     Paused --> [*]: Disconnect
 ```
 
+### When a parameter stops responding
+
+```mermaid
+flowchart LR
+    support{"Reported or<br/>observed support?"}
+    read["Reading request"] --> ok{"Valid sample?"}
+    ok -->|Yes| show["Show the received value"]
+    ok -->|No| missing["No reading<br/>chart gap"]
+    missing -->|Three failures for this parameter| support
+    support -->|Yes| retry["Wait before retrying"]
+    support -->|Still unconfirmed| manual["Wait for reading to resume"]
+    retry & manual --> read
+```
+
 ### Performance tests: one test at a time
 
 On the **Performance tests** screen only the test ticked in **Do this test** measures; the others are grayed out. `perf.ts` follows the speed and recognizes the start and end by itself. The rolling test (40–80, 80–120) only counts when starting from a steady speed, like in a real passing maneuver.

@@ -25,7 +25,7 @@ export type Topic = "maker" | "connection" | "frame" | "findings" | "log" | "rec
 
 export interface Series {
   t: number[];
-  v: number[];
+  v: (number | null)[];
 }
 
 const MAX_POINTS = 6000;
@@ -84,7 +84,7 @@ export const state = {
   liveKeys: savedLiveKeys ?? [...DEFAULT_KEYS],
   selectedKeys: loadKeys("selectedPanelKeys") ?? savedLiveKeys ?? [...DEFAULT_KEYS],
   selectedPanelActive: readJson("selectedPanelActive", (value): value is boolean => typeof value === "boolean", false),
-  unavailableLiveKeys: new Set<string>(),
+  answeredLiveKeys: new Set<string>(),
   /** Parameters chosen on the Charts screen; null = follow the dashboard. */
   chartKeys: loadKeys("chartKeys"),
   polling: false,
@@ -116,8 +116,8 @@ export const state = {
   portableData: null as string | null,
   /** Frames of a recording recovered at start-up (interrupted last time). */
   recoveredFrames: null as number | null,
-  /** Parameters the car stopped answering in the newest live frame. */
-  lastDropped: [] as string[],
+  /** Parameters that reached the failure limit in the newest live frame. */
+  lastDeferred: [] as string[],
   /** A trip of the "Viagem" screen is being recorded (see journey-live.ts). */
   journeyActive: false,
   /** Parameters read only for a moment (the pre-trip check). */
@@ -170,19 +170,29 @@ export function adapterIsCan(): boolean {
   return ["6", "7", "8", "9"].includes((state.adapter?.protocol_number ?? "").replace(/^A/, ""));
 }
 
-/** Keys the connected vehicle supports (battery voltage is read from the adapter). */
-export function isSupported(key: string): boolean {
-  if (state.playback) return state.playback.keys.includes(key);
-  if (key === "battery_voltage") return true;
-  if (isMakerKey(key)) return state.maker.has(key) && adapterIsCan();
+export function supportStatus(key: string): "supported" | "unsupported" | "unconfirmed" {
+  if (state.playback) return state.playback.keys.includes(key) ? "supported" : "unsupported";
+  if (key === "battery_voltage") return "supported";
+  if (isMakerKey(key)) {
+    if (!state.maker.has(key) || !adapterIsCan()) return "unsupported";
+    return state.answeredLiveKeys.has(key) ? "supported" : "unconfirmed";
+  }
   const m = meta(key);
-  return !!m && !!state.adapter && state.adapter.supported_pids.includes(m.pid)
-    && !state.adapter.unsupported_pid_keys?.includes(key);
+  const a = state.adapter;
+  if (!m || !a || a.unsupported_pid_keys?.includes(key)) return "unsupported";
+  const unconfirmed = a.unconfirmed_pid_keys?.includes(key)
+    || (!a.supported_pids.includes(m.pid) && a.unconfirmed_pid_from != null && m.pid >= a.unconfirmed_pid_from);
+  if (unconfirmed) return state.answeredLiveKeys.has(key) ? "supported" : "unconfirmed";
+  return a.supported_pids.includes(m.pid) ? "supported" : "unsupported";
 }
 
-/** A parameter the current session can still read. */
+export function isSupported(key: string): boolean {
+  return supportStatus(key) === "supported";
+}
+
+/** An explicitly selected parameter can be tried while support is unconfirmed. */
 export function isLiveAvailable(key: string): boolean {
-  return isSupported(key) && !state.unavailableLiveKeys.has(key);
+  return supportStatus(key) !== "unsupported";
 }
 
 /** True when live values are available: a connection or a replayed recording. */
@@ -190,9 +200,13 @@ export function hasLiveSource(): boolean {
   return state.connection === "connected" || !!state.playback;
 }
 
+function selectedLiveKeys(): string[] {
+  return state.liveKeys.filter(state.selectedPanelActive ? isLiveAvailable : isSupported);
+}
+
 /** Keys shown on the dashboard and HUD right now. */
 export function displayKeys(): string[] {
-  return state.playback ? state.playback.keys : state.liveKeys.filter(isLiveAvailable);
+  return state.playback ? state.playback.keys : selectedLiveKeys();
 }
 
 export function setLiveKeys(keys: string[]) {
@@ -229,22 +243,25 @@ export function setChartKeys(keys: string[] | null) {
  * the black box on, the essential parameters.
  */
 export function readKeys(): string[] {
-  const out = state.liveKeys.filter(isLiveAvailable);
+  const out = selectedLiveKeys();
   for (const k of state.chartKeys ?? []) {
-    const add = isCalc(k) ? (calcInputs(k, isSupported) ?? []) : isSupported(k) ? [k] : [];
+    const add = isCalc(k) ? (calcInputs(k, isSupported) ?? []) : isLiveAvailable(k) ? [k] : [];
     for (const a of add) if (!out.includes(a)) out.push(a);
   }
   if (state.journeyActive) for (const a of journeyInputs(isSupported)) if (!out.includes(a)) out.push(a);
   for (const a of state.extraKeys) if (isSupported(a) && !out.includes(a)) out.push(a);
   if (state.blackbox && !state.playback) for (const a of ESSENTIAL_KEYS) if (isSupported(a) && !out.includes(a)) out.push(a);
-  return out.filter((key) => !state.unavailableLiveKeys.has(key));
+  return out;
 }
 
 /** Adds values computed by the app (see calc.ts) to the history at time `t` (s). */
 export function pushCalculated(t: number, values: Record<string, number | undefined>) {
   for (const [k, v] of Object.entries(values)) {
-    if (v === undefined || !Number.isFinite(v)) continue;
-    addPoint(k, t, v);
+    if (v === undefined || !Number.isFinite(v)) {
+      if (!state.playback) addGap(k, t);
+    } else {
+      addPoint(k, t, v);
+    }
   }
 }
 
@@ -259,6 +276,16 @@ function addPoint(k: string, t: number, v: number) {
     s = { t: [], v: [] };
     state.history.set(k, s);
   }
+  appendPoint(s, t, v);
+}
+
+function addGap(key: string, t: number) {
+  delete state.latest[key];
+  const s = state.history.get(key);
+  if (s && s.v.at(-1) !== null) appendPoint(s, t, null);
+}
+
+function appendPoint(s: Series, t: number, v: number | null) {
   s.t.push(t);
   s.v.push(v);
   if (s.t.length > MAX_POINTS) {
@@ -270,10 +297,30 @@ function addPoint(k: string, t: number, v: number) {
 export function pushFrame(f: LiveFrame) {
   const t = f.t_ms / 1000;
   state.lastFrameT = t;
-  for (const [k, v] of Object.entries(f.values)) addPoint(k, t, v);
+  for (const key of f.missing) addGap(key, t);
+  let supportChanged = false;
+  const adapter = state.adapter;
+  const hasUnknownPids = adapter?.unconfirmed_pid_from != null || !!adapter?.unconfirmed_pid_keys?.length;
+  for (const [key, value] of Object.entries(f.values)) {
+    if (!state.playback && (hasUnknownPids || isMakerKey(key)) && Number.isFinite(value)
+        && supportStatus(key) === "unconfirmed") {
+      state.answeredLiveKeys.add(key);
+      supportChanged = true;
+    }
+    addPoint(key, t, value);
+  }
   state.rateHz = f.rate_hz;
-  state.lastDropped = f.dropped;
+  state.lastDeferred = f.deferred;
   emit("frame");
+  if (supportChanged) emit("live-keys");
+}
+
+export function invalidateLiveReadings() {
+  if (state.playback || state.lastFrameT === undefined) return;
+  const t = state.lastFrameT + 0.0001;
+  for (const key of Object.keys(state.latest)) addGap(key, t);
+  state.rateHz = 0;
+  state.lastDeferred = [];
 }
 
 /**
@@ -288,7 +335,8 @@ export function recentValues(maxAgeS = 3): Record<string, number> {
   if (now === undefined) return out;
   for (const [k, s] of state.history) {
     const n = s.t.length;
-    if (n && s.t[n - 1] >= now - maxAgeS) out[k] = s.v[n - 1];
+    const value = s.v[n - 1];
+    if (n && value != null && s.t[n - 1] >= now - maxAgeS) out[k] = value;
   }
   return out;
 }
@@ -299,7 +347,7 @@ export function recentValues(maxAgeS = 3): Record<string, number> {
  * shown as if it were live. Replays show their own values.
  */
 export function shownValue(key: string): number | undefined {
-  if (!state.playback && (state.connection !== "connected" || !state.polling)) return undefined;
+  if (!state.playback && (state.connection !== "connected" || !state.polling || state.link)) return undefined;
   return state.latest[key];
 }
 
@@ -307,7 +355,7 @@ export function shownValue(key: string): number | undefined {
 export function freshValue(key: string): number | undefined {
   const s = state.history.get(key);
   if (!s || !s.t.length || s.t[s.t.length - 1] !== state.lastFrameT) return undefined;
-  return s.v[s.v.length - 1];
+  return s.v[s.v.length - 1] ?? undefined;
 }
 
 export function pushLog(e: LogEvent) {
@@ -317,7 +365,8 @@ export function pushLog(e: LogEvent) {
 }
 
 export function resetLiveData() {
-  state.lastDropped = [];
+  state.answeredLiveKeys.clear();
+  state.lastDeferred = [];
   state.latest = {};
   state.lastFrameT = undefined;
   state.minmax = {};

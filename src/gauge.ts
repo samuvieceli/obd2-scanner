@@ -82,15 +82,18 @@ export function makeGauge(key: string, minIn: number, maxIn: number): { svg: SVG
   // Symmetric ranges like −25…+25 % fill from zero, others from the minimum.
   const symmetric = min < 0 && max > 0 && Math.abs(min + max) < 0.2 * (max - min);
   const origin = START + SWEEP * (symmetric ? frac(0) : 0);
-  let shown = min;
   const set = (v: number | undefined) => {
-    const f = v === undefined ? 0 : frac(v);
-    const ang = START + SWEEP * f;
+    needle.style.visibility = v === undefined ? "hidden" : "";
+    if (v === undefined) {
+      fill.setAttribute("d", "");
+      svg.classList.remove("in-red");
+      return;
+    }
+    const ang = START + SWEEP * frac(v);
     needle.style.transform = `rotate(${ang.toFixed(2)}deg)`;
     const [a, b] = ang >= origin ? [origin, ang] : [ang, origin];
     fill.setAttribute("d", b - a > 0.5 ? arc(a, b, R) : "");
-    shown = v ?? min;
-    svg.classList.toggle("in-red", red !== undefined && shown >= red);
+    svg.classList.toggle("in-red", red !== undefined && v >= red);
   };
   set(undefined);
   return { svg, set };

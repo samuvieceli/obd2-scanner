@@ -127,6 +127,48 @@ fn clone_with_echo_no_ok_and_searching() {
 }
 
 #[test]
+fn incomplete_bitmap_keeps_the_following_pid_support_unconfirmed() {
+    let t = ScriptedTransport::new()
+        // Speed is advertised and the continuation bit is set.
+        .expect("0100", "41 00 00 08 00 01\r>")
+        .expect("ATDPN", "A6\r>")
+        .expect("ATDP", "AUTO, ISO 15765-4 (CAN 11/500)\r>")
+        .expect("0120", "41 20 FF\r>")
+        .expect("010D", "41 0D 00\r>");
+    let mut elm = Elm327::new(Box::new(t), fast_config());
+    elm.connect_vehicle().unwrap();
+
+    assert_eq!(elm.info.pid_support(0x0D, "speed"), Some(true));
+    assert_eq!(elm.info.pid_support(0x0C, "rpm"), Some(false));
+    assert_eq!(elm.info.pid_support(0x21, "distance_with_mil"), None);
+    assert_eq!(elm.info.pid_support(0x5C, "oil_temp"), None);
+    assert_eq!(elm.read_pid(0x0D).unwrap().value, 0.0);
+}
+
+#[test]
+fn missing_field_probe_keeps_only_flagged_fields_unconfirmed() {
+    let t = ScriptedTransport::new()
+        .expect("0100", "41 00 00 00 00 01\r>")
+        .expect("ATDPN", "A6\r>")
+        .expect("ATDP", "AUTO, ISO 15765-4 (CAN 11/500)\r>")
+        .expect("0120", "41 20 00 00 00 01\r>")
+        .expect("0140", "41 40 00 00 00 01\r>")
+        .expect("0160", "41 60 00 00 40 00\r>")
+        .expect("0172", "NO DATA\r>");
+    let mut elm = Elm327::new(Box::new(t), fast_config());
+    elm.connect_vehicle().unwrap();
+
+    assert_eq!(elm.info.pid_support(0x72, "wastegate_a"), None);
+    assert_eq!(elm.info.pid_support(0x72, "wastegate_cmd_a"), None);
+    assert!(
+        !elm.info
+            .unsupported_pid_keys
+            .iter()
+            .any(|k| k == "wastegate_a")
+    );
+}
+
+#[test]
 fn ignition_off_reports_unable_to_connect() {
     let t = ScriptedTransport::new()
         .expect("ATZ", "\r\rELM327 v1.5\r\r>")

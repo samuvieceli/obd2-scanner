@@ -435,7 +435,6 @@ export function mount(root: HTMLElement) {
     emit("connection");
     const res = await busy(btn, () => api.connect(target, form.config, form.quirky, prefs().autoReconnect));
     if (res) {
-      state.unavailableLiveKeys.clear();
       resetLiveData();
       state.demoEngineOff = false;
       state.readingPaused = false;

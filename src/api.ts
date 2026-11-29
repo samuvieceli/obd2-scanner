@@ -73,6 +73,8 @@ export interface AdapterInfo {
   transport: string;
   supported_pids: number[];
   unsupported_pid_keys?: string[];
+  unconfirmed_pid_from?: number | null;
+  unconfirmed_pid_keys?: string[];
   unsupported_at: string[];
   likely_clone: boolean;
 }
@@ -306,7 +308,8 @@ export interface AiAccess {
 export interface LiveFrame {
   t_ms: number;
   values: Record<string, number>;
-  dropped: string[];
+  missing: string[];
+  deferred: string[];
   rate_hz: number;
 }
 
