@@ -1,0 +1,340 @@
+//! Debug mode, on the program side (see `obd_ai::debug` for the diary).
+//!
+//! When the user turns it on, the program notes in the diary [`DIARY`]:
+//! the conversation with the adapter (from the ELM327 logger), opening the
+//! adapter and the state of the link (`worker.rs`), the speed of the
+//! readings, crashes (panic hook), and what the screens send through
+//! [`debug_events`] (screens, buttons, errors). Nothing extra is asked of
+//! the car or the adapter.
+//!
+//! It stays on across restarts (to catch problems at start-up) and turns
+//! itself off after `obd_ai::debug::AUTO_OFF_DAYS` days.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use obd_ai::debug::read::{self, SessionEntry};
+use obd_ai::debug::writer::{Recorder, Status};
+use obd_ai::debug::{self, Cat, DebugConfig, Dir};
+use obd_ai::{Config, Privacy};
+use obd_core::elm327::LogDirection;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use tauri::{AppHandle, Manager, State};
+
+use crate::{AppState, CmdError, CmdResult, PortableData, blocking};
+
+/// The diary of this run of the program.
+pub static DIARY: Recorder = Recorder::new();
+
+/// Debug mode was found past its time at start-up and turned off: the
+/// settings screen tells the user once.
+static AUTO_TURNED_OFF: AtomicBool = AtomicBool::new(false);
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+/// A line of the conversation with the adapter.
+pub fn elm(dir: LogDirection, text: &str) {
+    let dir = match dir {
+        LogDirection::Tx => Dir::Tx,
+        LogDirection::Rx => Dir::Rx,
+        LogDirection::Info => Dir::Info,
+    };
+    DIARY.record(Cat::Elm, Some(dir), text, None);
+}
+
+/// Opening the adapter, state of the link.
+pub fn link(text: &str, data: Option<Value>) {
+    DIARY.record(Cat::Link, None, text, data);
+}
+
+/// An error worth looking at.
+pub fn error(text: &str, data: Option<Value>) {
+    DIARY.record(Cat::Error, None, text, data);
+}
+
+/// Speed of the readings.
+pub fn perf(text: &str, data: Value) {
+    DIARY.record(Cat::Perf, None, text, Some(data));
+}
+
+/// Whether the diary is being written (to skip building costly details).
+pub fn on() -> bool {
+    DIARY.is_on()
+}
+
+/// The privacy switch of the AI access, which the diary follows.
+fn privacy(ai_dir: Option<&Path>) -> Privacy {
+    ai_dir.map(|d| Config::load(d).privacy).unwrap_or_default()
+}
+
+/// The switch changed in Settings → AI.
+pub fn privacy_changed(p: Privacy) {
+    DIARY.set_privacy(p);
+}
+
+/// Versions and system, for `sessao.json`.
+fn session_info(app: &AppHandle) -> Value {
+    let portable = app.state::<PortableData>().0.clone();
+    json!({
+        "app_version": env!("CARGO_PKG_VERSION"),
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "windows": windows_version(),
+        "webview2": tauri::webview_version().ok(),
+        "portable": portable.is_some(),
+        "data_folder": portable.or_else(|| app.path().app_local_data_dir().ok()).map(|p| p.display().to_string()),
+        "program": std::env::current_exe().ok().map(|p| p.display().to_string()),
+    })
+}
+
+/// Windows edition, version and build, read from the registry.
+#[cfg(windows)]
+fn windows_version() -> Option<String> {
+    use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
+    let key: Vec<u16> = "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\0"
+        .encode_utf16()
+        .collect();
+    let get = |name: &str| -> Option<String> {
+        let name: Vec<u16> = format!("{name}\0").encode_utf16().collect();
+        let mut buf = [0u16; 128];
+        let mut bytes = (buf.len() * 2) as u32;
+        // SAFETY: all pointers point to live buffers of the given sizes.
+        let r = unsafe {
+            RegGetValueW(
+                HKEY_LOCAL_MACHINE,
+                key.as_ptr(),
+                name.as_ptr(),
+                RRF_RT_REG_SZ,
+                std::ptr::null_mut(),
+                buf.as_mut_ptr().cast(),
+                &mut bytes,
+            )
+        };
+        let chars = (bytes as usize / 2).min(buf.len());
+        (r == 0).then(|| {
+            String::from_utf16_lossy(&buf[..chars])
+                .trim_end_matches('\0')
+                .to_owned()
+        })
+    };
+    let parts: Vec<String> = ["ProductName", "DisplayVersion", "CurrentBuild"]
+        .iter()
+        .filter_map(|n| get(n))
+        .collect();
+    (!parts.is_empty()).then(|| parts.join(" / "))
+}
+
+#[cfg(not(windows))]
+fn windows_version() -> Option<String> {
+    None
+}
+
+/// Notes crashes, with where they happened, before the program ends.
+pub fn install_panic_hook() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if DIARY.is_on() {
+            let trace = std::backtrace::Backtrace::force_capture().to_string();
+            let thread = std::thread::current().name().unwrap_or("?").to_owned();
+            DIARY.record(
+                Cat::Error,
+                None,
+                &format!("crash: {info}"),
+                Some(json!({ "thread": thread, "backtrace": trace })),
+            );
+            DIARY.flush(Duration::from_secs(1));
+        }
+        previous(info);
+    }));
+}
+
+/// At start-up: opens a session when debug mode is on, or turns it off when
+/// its days are over.
+pub fn start_if_on(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let Some(root) = state.debug_dir.lock().unwrap().clone() else {
+        return;
+    };
+    let ai_dir = state.ai_dir.lock().unwrap().clone();
+    let mut cfg = DebugConfig::load(&root);
+    if cfg.active(now_ms()) {
+        let _ = DIARY.start(&root, privacy(ai_dir.as_deref()), session_info(app));
+    } else if cfg.enabled {
+        cfg.enabled = false;
+        let _ = cfg.save(&root);
+        AUTO_TURNED_OFF.store(true, Ordering::Relaxed);
+    }
+}
+
+/// End of the program: everything written, files closed.
+pub fn stop() {
+    DIARY.stop();
+}
+
+fn folder(state: &AppState) -> CmdResult<PathBuf> {
+    state
+        .debug_dir
+        .lock()
+        .unwrap()
+        .clone()
+        .ok_or_else(|| CmdError::other("debug_folder", "no data folder"))
+}
+
+fn io_error(e: obd_ai::Error) -> CmdError {
+    match e {
+        obd_ai::Error::NotFound => CmdError::other("debug_not_found", e),
+        e => CmdError::other("debug_folder", e),
+    }
+}
+
+/// What the settings screen shows.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct DebugStatus {
+    enabled: bool,
+    since_unix_ms: u64,
+    auto_off_unix_ms: u64,
+    /// Turned off by itself at this start (shown once).
+    auto_turned_off: bool,
+    writer: Status,
+    sessions: Vec<SessionEntry>,
+    total_bytes: u64,
+    folder: String,
+    /// Privacy switch in force (from Settings → AI).
+    privacy: Privacy,
+}
+
+fn status(root: &Path, ai_dir: Option<&Path>) -> DebugStatus {
+    let cfg = DebugConfig::load(root);
+    let sessions = read::list(root);
+    DebugStatus {
+        enabled: cfg.enabled,
+        since_unix_ms: cfg.since_unix_ms,
+        auto_off_unix_ms: cfg.auto_off_at(),
+        auto_turned_off: AUTO_TURNED_OFF.swap(false, Ordering::Relaxed),
+        writer: DIARY.status(),
+        total_bytes: sessions.iter().map(|s| s.bytes).sum(),
+        sessions,
+        folder: root.display().to_string(),
+        privacy: privacy(ai_dir),
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn debug_status(state: State<'_, AppState>) -> CmdResult<DebugStatus> {
+    let root = folder(&state)?;
+    let ai_dir = state.ai_dir.lock().unwrap().clone();
+    blocking(move || Ok(status(&root, ai_dir.as_deref()))).await
+}
+
+/// Turns debug mode on (a session starts at once) or off (the session ends;
+/// the files stay until deleted).
+#[tauri::command]
+pub(crate) async fn debug_set(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> CmdResult<DebugStatus> {
+    let root = folder(&state)?;
+    let ai_dir = state.ai_dir.lock().unwrap().clone();
+    blocking(move || {
+        let cfg = DebugConfig {
+            enabled,
+            since_unix_ms: if enabled { now_ms() } else { 0 },
+        };
+        cfg.save(&root).map_err(io_error)?;
+        if enabled {
+            DIARY
+                .start(&root, privacy(ai_dir.as_deref()), session_info(&app))
+                .map_err(io_error)?;
+        } else {
+            DIARY.stop();
+        }
+        Ok(status(&root, ai_dir.as_deref()))
+    })
+    .await
+}
+
+/// An event from the screens.
+#[derive(Deserialize)]
+pub(crate) struct UiEvent {
+    /// `ui`, `error`, `config` or `perf`.
+    cat: String,
+    text: String,
+    #[serde(default)]
+    data: Option<Value>,
+}
+
+/// Most events taken from one call of the screens.
+const MAX_UI_BATCH: usize = 500;
+
+/// Screens opened, buttons pressed, errors of the screens. Sent in groups
+/// about once a second, only while debug mode is on.
+#[tauri::command]
+pub(crate) fn debug_events(events: Vec<UiEvent>) {
+    for e in events.into_iter().take(MAX_UI_BATCH) {
+        let cat = match e.cat.as_str() {
+            "error" => Cat::Error,
+            "config" => Cat::Config,
+            "perf" => Cat::Perf,
+            _ => Cat::Ui,
+        };
+        DIARY.record(cat, None, &e.text, e.data);
+    }
+}
+
+/// Settings of the screens (language, units, theme...) and the names to
+/// hide (profile names, plates). Sent at start and when they change.
+#[tauri::command]
+pub(crate) fn debug_context(settings: Value, secrets: Vec<String>) {
+    for s in secrets.iter().take(100) {
+        DIARY.add_name(s);
+    }
+    DIARY.learn(settings.clone());
+    DIARY.record(Cat::Config, None, "settings", Some(settings));
+}
+
+/// Writes the chosen sessions as one `.zip` for the AI; returns its size.
+#[tauri::command]
+pub(crate) async fn debug_export(
+    state: State<'_, AppState>,
+    ids: Vec<String>,
+    path: String,
+) -> CmdResult<u64> {
+    let root = folder(&state)?;
+    let ai_dir = state.ai_dir.lock().unwrap().clone();
+    let dest = crate::writable(&path, &["zip"])?;
+    blocking(move || {
+        DIARY.flush(Duration::from_secs(3));
+        debug::export::export_zip(&root, &ids, privacy(ai_dir.as_deref()), &dest).map_err(io_error)
+    })
+    .await
+}
+
+/// Deletes one session, or every one but the session being written.
+#[tauri::command]
+pub(crate) async fn debug_delete(
+    state: State<'_, AppState>,
+    id: Option<String>,
+) -> CmdResult<DebugStatus> {
+    let root = folder(&state)?;
+    let ai_dir = state.ai_dir.lock().unwrap().clone();
+    blocking(move || {
+        let current = DIARY.status().session;
+        match id {
+            Some(id) if Some(&id) == current.as_ref() => {
+                return Err(CmdError::other("debug_in_use", "session being written"));
+            }
+            Some(id) => read::delete(&root, &id).map_err(io_error)?,
+            None => read::delete_all(&root, current.as_deref()).map_err(io_error)?,
+        }
+        Ok(status(&root, ai_dir.as_deref()))
+    })
+    .await
+}

@@ -14,6 +14,8 @@
 //! - [`store`]: the folder itself: settings, list of recordings, files.
 //! - [`privacy`]: what the AI may see.
 //! - [`log`]: the list of what the AI asked for, which the user can read.
+//! - [`debug`]: the debug mode diary (adapter traffic, errors, screens),
+//!   exported as a `.zip` or read by the AI, through the same privacy switch.
 //!
 //! Honest limit, also told to the user before turning it on: the encryption
 //! protects the files at rest (a copied folder, a stolen disk, a cloud
@@ -22,6 +24,7 @@
 //! has already left the computer.
 
 pub mod crypto;
+pub mod debug;
 pub mod log;
 pub mod mcp;
 pub mod privacy;

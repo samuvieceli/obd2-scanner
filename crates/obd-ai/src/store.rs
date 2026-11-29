@@ -381,7 +381,7 @@ pub(crate) fn now_ms() -> u64 {
 
 /// Writes a whole file or nothing: a temporary file, forced to the disk
 /// (a power cut cannot leave an empty index), then renamed over the old one.
-fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
+pub(crate) fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
     use std::io::Write as _;
     let tmp = path.with_extension("tmp");
     let written = std::fs::File::create(&tmp).and_then(|mut f| {

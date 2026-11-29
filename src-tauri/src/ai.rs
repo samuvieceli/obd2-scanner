@@ -193,6 +193,7 @@ pub(crate) async fn ai_set_config(
             Store::open(&dir, &SystemProtector).map_err(store_error)?;
         }
         config.save(&dir).map_err(store_error)?;
+        crate::debug::privacy_changed(config.privacy);
         status(&dir)
     })
     .await

@@ -1,0 +1,418 @@
+//! Reading the debug sessions: list, events in order, summary.
+//!
+//! Everything that leaves the program (export, AI) goes through
+//! [`filtered`], which runs the privacy filter again with the switch as it
+//! is now, so a session written in Full mode is still hidden in Private.
+
+use std::collections::{BTreeMap, HashMap};
+use std::fs::File;
+use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
+
+use serde::Serialize;
+use serde_json::{Value, json};
+
+use super::redact::Redactor;
+use super::{Cat, Dir, Event, INFO_FILE, valid_session};
+use crate::privacy::Privacy;
+use crate::{Error, Result};
+
+/// One session, as listed on the settings screen and to the AI.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SessionEntry {
+    pub id: String,
+    pub started_at_unix_ms: u64,
+    /// Size of its files.
+    pub bytes: u64,
+    /// Version of the program that wrote it.
+    pub app_version: String,
+}
+
+fn dir_size(dir: &Path) -> u64 {
+    std::fs::read_dir(dir)
+        .map(|it| {
+            it.filter_map(|f| f.ok()?.metadata().ok())
+                .filter(|m| m.is_file())
+                .map(|m| m.len())
+                .sum()
+        })
+        .unwrap_or(0)
+}
+
+/// Session folders in `root` and their size, in no order.
+pub fn sessions_on_disk(root: &Path) -> Vec<(String, u64)> {
+    let Ok(it) = std::fs::read_dir(root) else {
+        return Vec::new();
+    };
+    it.filter_map(|e| {
+        let e = e.ok()?;
+        let name = e.file_name().into_string().ok()?;
+        (valid_session(&name) && e.file_type().ok()?.is_dir()).then(|| {
+            let size = dir_size(&e.path());
+            (name, size)
+        })
+    })
+    .collect()
+}
+
+/// The details written when the session started (`sessao.json`).
+pub fn info(root: &Path, id: &str) -> Result<Value> {
+    let dir = session_dir(root, id)?;
+    Ok(std::fs::read(dir.join(INFO_FILE))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_else(|| json!({})))
+}
+
+/// The sessions, newest first.
+pub fn list(root: &Path) -> Vec<SessionEntry> {
+    let mut out: Vec<SessionEntry> = sessions_on_disk(root)
+        .into_iter()
+        .map(|(id, bytes)| {
+            let i = info(root, &id).unwrap_or_default();
+            SessionEntry {
+                started_at_unix_ms: i["started_at_unix_ms"].as_u64().unwrap_or(0),
+                app_version: i["app_version"].as_str().unwrap_or("").to_owned(),
+                id,
+                bytes,
+            }
+        })
+        .collect();
+    out.sort_by(|a, b| b.id.cmp(&a.id));
+    out
+}
+
+/// The folder of session `id`, refusing names that are not sessions.
+pub fn session_dir(root: &Path, id: &str) -> Result<PathBuf> {
+    let dir = root.join(id);
+    if valid_session(id) && dir.is_dir() {
+        Ok(dir)
+    } else {
+        Err(Error::NotFound)
+    }
+}
+
+/// Event files of a session, in order (`eventos-001.jsonl`, ...).
+pub fn event_files(dir: &Path) -> Vec<PathBuf> {
+    let mut files: Vec<(u32, PathBuf)> = std::fs::read_dir(dir)
+        .map(|it| {
+            it.filter_map(|e| {
+                let e = e.ok()?;
+                let name = e.file_name().into_string().ok()?;
+                let n = name
+                    .strip_prefix("eventos-")?
+                    .strip_suffix(".jsonl")?
+                    .parse()
+                    .ok()?;
+                Some((n, e.path()))
+            })
+            .collect()
+        })
+        .unwrap_or_default();
+    files.sort();
+    files.into_iter().map(|f| f.1).collect()
+}
+
+/// The events of a session as written (no new filtering). A damaged or
+/// half-written line is skipped.
+pub fn events(root: &Path, id: &str) -> impl Iterator<Item = Event> {
+    let files = session_dir(root, id)
+        .map(|d| event_files(&d))
+        .unwrap_or_default();
+    files.into_iter().flat_map(|path| {
+        File::open(path)
+            .ok()
+            .map(|f| BufReader::new(f).lines())
+            .into_iter()
+            .flatten()
+            .map_while(std::result::Result::ok)
+            .filter_map(|l| serde_json::from_str::<Event>(&l).ok())
+    })
+}
+
+/// The session's details and events with the privacy filter applied now.
+pub fn filtered(
+    root: &Path,
+    id: &str,
+    privacy: Privacy,
+) -> Result<(Value, impl Iterator<Item = Event>)> {
+    let mut info = info(root, id)?;
+    let mut r = Redactor::new(privacy);
+    r.learn(&info);
+    r.value(&mut info);
+    let it = events(root, id).map(move |mut e| {
+        r.event(&mut e);
+        e
+    });
+    Ok((info, it))
+}
+
+/// Answers of the adapter that tell what went wrong.
+const ADAPTER_MESSAGES: &[&str] = &[
+    "NO DATA",
+    "?",
+    "STOPPED",
+    "CAN ERROR",
+    "BUFFER FULL",
+    "BUS BUSY",
+    "BUS ERROR",
+    "DATA ERROR",
+    "FB ERROR",
+    "UNABLE TO CONNECT",
+    "BUS INIT",
+    "LV RESET",
+    "ACT ALERT",
+    "ERR",
+];
+
+/// One event in a short line, for the context around an error.
+pub fn short(e: &Event) -> String {
+    let dir = match e.dir {
+        Some(Dir::Tx) => " >",
+        Some(Dir::Rx) => " <",
+        Some(Dir::Info) => " #",
+        None => "",
+    };
+    let cat = serde_json::to_value(e.cat)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .unwrap_or_default();
+    let mut line = format!("{} {cat}{dir} {}", e.ms, e.text.replace('\n', " | "));
+    if let Some(d) = e.dur_ms {
+        line.push_str(&format!(" ({d} ms)"));
+    }
+    line
+}
+
+/// Numbers and first clues of a session, for the AI to start from.
+pub fn summary(root: &Path, id: &str, privacy: Privacy) -> Result<Value> {
+    let (info, events) = filtered(root, id, privacy)?;
+    let mut count = 0u64;
+    let mut last_ms = 0u64;
+    let mut by_cat: BTreeMap<String, u64> = BTreeMap::new();
+    let mut durations: Vec<u64> = Vec::new();
+    let mut commands = 0u64;
+    let mut messages: BTreeMap<&str, u64> = BTreeMap::new();
+    let mut errors: Vec<(String, u64, String, u64)> = Vec::new();
+    let mut error_index: HashMap<String, usize> = HashMap::new();
+    let mut link: Vec<String> = Vec::new();
+    let mut screens: Vec<String> = Vec::new();
+    let mut recent: std::collections::VecDeque<String> = std::collections::VecDeque::new();
+    let mut first_error: Option<(Event, Vec<String>, Vec<String>)> = None;
+    let mut notes: Vec<String> = Vec::new();
+
+    for e in events {
+        count += 1;
+        last_ms = last_ms.max(e.ms);
+        let cat = serde_json::to_value(e.cat)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_default();
+        *by_cat.entry(cat).or_default() += 1;
+        match (e.cat, e.dir) {
+            (Cat::Elm, Some(Dir::Tx)) => commands += 1,
+            (Cat::Elm, Some(Dir::Rx)) => {
+                if let Some(d) = e.dur_ms {
+                    durations.push(d);
+                }
+                let upper = e.text.to_ascii_uppercase();
+                for m in ADAPTER_MESSAGES {
+                    let hit = if *m == "?" {
+                        upper.lines().any(|l| l.trim() == "?")
+                    } else {
+                        upper.contains(m)
+                    };
+                    if hit {
+                        *messages.entry(m).or_default() += 1;
+                    }
+                }
+            }
+            (Cat::Link, _) if link.len() < 100 => link.push(format!("{} {}", e.t, e.text)),
+            (Cat::Ui, _) if e.text.starts_with("screen ") => {
+                screens.push(e.text.clone());
+                if screens.len() > 30 {
+                    screens.remove(0);
+                }
+            }
+            (Cat::System, _) if e.text.starts_with("older part") => notes.push(e.text.clone()),
+            _ => {}
+        }
+        if let Some((_, _, after)) = first_error.as_mut()
+            && after.len() < 10
+        {
+            after.push(short(&e));
+        }
+        if e.cat == Cat::Error {
+            let key: String = e.text.chars().take(200).collect();
+            match error_index.get(&key) {
+                Some(&i) => errors[i].1 += 1,
+                None if errors.len() < 50 => {
+                    error_index.insert(key.clone(), errors.len());
+                    errors.push((key, 1, e.t.clone(), e.ms));
+                }
+                None => {}
+            }
+            if first_error.is_none() {
+                first_error = Some((e.clone(), recent.iter().cloned().collect(), Vec::new()));
+            }
+        }
+        recent.push_back(short(&e));
+        if recent.len() > 20 {
+            recent.pop_front();
+        }
+    }
+    durations.sort_unstable();
+    let pct = |p: f64| -> Option<u64> {
+        (!durations.is_empty())
+            .then(|| durations[((durations.len() - 1) as f64 * p).round() as usize])
+    };
+    let avg =
+        (!durations.is_empty()).then(|| durations.iter().sum::<u64>() / durations.len() as u64);
+    Ok(json!({
+        "session": id,
+        "details": info,
+        "length_s": last_ms / 1000,
+        "events": count,
+        "by_category": by_cat,
+        "adapter": {
+            "commands": commands,
+            "answers_timed": durations.len(),
+            "answer_ms_average": avg,
+            "answer_ms_median": pct(0.5),
+            "answer_ms_p95": pct(0.95),
+            "answer_ms_max": durations.last(),
+            "answers_over_1s": durations.iter().filter(|d| **d > 1000).count(),
+            "adapter_messages": messages,
+        },
+        "link_changes": link,
+        "errors": errors.iter().map(|(text, n, t, ms)| json!({"text": text, "count": n, "first_at": t, "first_ms": ms})).collect::<Vec<_>>(),
+        "first_error": first_error.map(|(e, before, after)| json!({
+            "at": e.t,
+            "ms": e.ms,
+            "text": e.text,
+            "data": e.data,
+            "before": before,
+            "after": after,
+        })),
+        "last_screens": screens,
+        "notes": notes,
+    }))
+}
+
+/// Deletes one session.
+pub fn delete(root: &Path, id: &str) -> Result<()> {
+    let dir = session_dir(root, id)?;
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+/// Deletes every session except `keep` (the one being written).
+pub fn delete_all(root: &Path, keep: Option<&str>) -> Result<()> {
+    for (id, _) in sessions_on_disk(root) {
+        if Some(id.as_str()) != keep {
+            std::fs::remove_dir_all(root.join(&id))?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::debug::writer::Recorder;
+    use std::time::Duration;
+
+    pub(crate) const VIN: &str = "9BWZZZ377VT004251";
+
+    /// A short session like a failed Bluetooth connection, written in Full
+    /// mode (so the VIN is on disk).
+    pub(crate) fn sample(tag: &str) -> (PathBuf, String) {
+        let root =
+            std::env::temp_dir().join(format!("obd-debug-read-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let rec = Recorder::new();
+        let id = rec
+            .start(
+                &root,
+                Privacy::Full,
+                json!({"app_version": "0.9.0-beta", "settings": {"profile": "Carro do Samuel"}}),
+            )
+            .unwrap();
+        rec.record(Cat::Ui, None, "screen connection", None);
+        rec.record(Cat::Link, None, "opening COM5 @ 38400", None);
+        rec.record(Cat::Elm, Some(Dir::Tx), "ATZ", None);
+        rec.record(Cat::Elm, Some(Dir::Rx), "ELM327 v1.5", None);
+        rec.record(Cat::Elm, Some(Dir::Tx), "0902", None);
+        let b: Vec<String> = VIN.bytes().map(|b| format!("{b:02X}")).collect();
+        rec.record(
+            Cat::Elm,
+            Some(Dir::Rx),
+            &format!(
+                "014\n0: 49 02 01 {}\n1: {}\n2: {}",
+                b[..3].join(" "),
+                b[3..10].join(" "),
+                b[10..].join(" ")
+            ),
+            None,
+        );
+        rec.record(Cat::Elm, Some(Dir::Tx), "010C", None);
+        rec.record(Cat::Elm, Some(Dir::Rx), "NO DATA", None);
+        rec.record(Cat::Error, None, "timeout reading rpm", None);
+        rec.record(Cat::Error, None, "timeout reading rpm", None);
+        rec.record(Cat::Link, None, "reconnecting", None);
+        rec.flush(Duration::from_secs(5));
+        rec.stop();
+        (root, id)
+    }
+
+    #[test]
+    fn list_events_and_summary() {
+        let (root, id) = sample("summary");
+        let l = list(&root);
+        assert_eq!(l.len(), 1);
+        assert_eq!(l[0].id, id);
+        assert_eq!(l[0].app_version, "0.9.0-beta");
+        assert!(l[0].bytes > 0 && l[0].started_at_unix_ms > 0);
+
+        let s = summary(&root, &id, Privacy::Private).unwrap();
+        let text = s.to_string();
+        assert!(!text.contains("Samuel"), "{text}");
+        assert_eq!(s["adapter"]["commands"], 3);
+        assert_eq!(s["adapter"]["adapter_messages"]["NO DATA"], 1);
+        assert_eq!(s["errors"][0]["count"], 2);
+        assert_eq!(s["first_error"]["text"], "timeout reading rpm");
+        assert!(
+            s["first_error"]["before"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|l| l.as_str().unwrap().contains("NO DATA"))
+        );
+        assert_eq!(s["link_changes"].as_array().unwrap().len(), 2);
+
+        // Written in Full, read in Private: the VIN bytes are hidden now.
+        let (_, ev) = filtered(&root, &id, Privacy::Private).unwrap();
+        let rx: Vec<Event> = ev.filter(|e| e.dir == Some(Dir::Rx)).collect();
+        assert!(rx[1].text.contains("49 02 01 ** ** **"), "{}", rx[1].text);
+        let (_, ev) = filtered(&root, &id, Privacy::Full).unwrap();
+        assert!(
+            ev.filter(|e| e.dir == Some(Dir::Rx))
+                .nth(1)
+                .unwrap()
+                .text
+                .contains("39 42 57")
+        );
+    }
+
+    #[test]
+    fn only_session_names_are_read_or_deleted() {
+        let (root, id) = sample("names");
+        assert!(matches!(info(&root, "../x"), Err(Error::NotFound)));
+        assert!(delete(&root, "..").is_err());
+        assert_eq!(events(&root, "nope").count(), 0);
+        delete_all(&root, Some(&id)).unwrap();
+        assert_eq!(list(&root).len(), 1);
+        delete(&root, &id).unwrap();
+        assert!(list(&root).is_empty());
+    }
+}
