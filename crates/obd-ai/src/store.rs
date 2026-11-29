@@ -1,0 +1,562 @@
+//! The AI folder (`ia`, inside the program's data folder).
+//!
+//! ```text
+//! ia/
+//!   config.json        settings (on/off, which recordings, privacy): not secret
+//!   chave.bin          the key, locked by Windows for this user
+//!   indice.bin         list of the recordings (encrypted)
+//!   gravacoes/<id>.bin one recording each (encrypted)
+//!   acessos.jsonl      what the AI asked for (see crate::log)
+//! ```
+//!
+//! Only the program adds, marks or removes recordings. The query server
+//! only reads, so it opens the folder with [`Store::open_existing`], which
+//! never creates a key or a file. Every write goes to a temporary file that
+//! then replaces the old one, so a reader never sees half a file.
+//!
+//! The copy holds the recording as it was saved (with the VIN): the privacy
+//! filter runs when the AI asks, so changing the switch takes effect at
+//! once, without copying everything again.
+
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use obd_core::session::Session;
+use serde::{Deserialize, Serialize};
+
+use crate::crypto::{Key, KeyProtector};
+use crate::privacy::Privacy;
+use crate::{Error, Result};
+
+const CONFIG_FILE: &str = "config.json";
+const KEY_FILE: &str = "chave.bin";
+const INDEX_FILE: &str = "indice.bin";
+const RECORDINGS_DIR: &str = "gravacoes";
+/// Name of the AI folder inside the program's data folder.
+pub const DIR: &str = "ia";
+/// Most space the copies may take; past it the oldest recordings that are
+/// not marked are dropped (marked ones are never dropped by this limit).
+pub const MAX_BYTES: u64 = 500 * 1024 * 1024;
+
+/// Which recordings the AI may read.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Scope {
+    /// Only the ones the user marked (default).
+    #[default]
+    Marked,
+    /// Every recording in the folder.
+    All,
+}
+
+/// The settings, kept in plain text so the query server can read them on
+/// every question (turning access off takes effect at the next question).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    pub enabled: bool,
+    pub scope: Scope,
+    pub privacy: Privacy,
+    /// The user confirmed the warning about the limits of the encryption.
+    pub warning_accepted: bool,
+}
+
+impl Config {
+    /// The settings in folder `dir`; the defaults (off, marked, private)
+    /// when missing or damaged.
+    pub fn load(dir: &Path) -> Self {
+        std::fs::read(dir.join(CONFIG_FILE))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self, dir: &Path) -> Result<()> {
+        std::fs::create_dir_all(dir)?;
+        write_atomic(&dir.join(CONFIG_FILE), &serde_json::to_vec_pretty(self)?)
+    }
+}
+
+/// Where a recording came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Source {
+    /// A recording the user made.
+    Recording,
+    /// A recording the black box saved by itself around a fault.
+    Automatic,
+    /// A file the user added by hand.
+    Imported,
+}
+
+/// One recording of the folder.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Entry {
+    /// Random id (32 hex digits), also the file name.
+    pub id: String,
+    /// Name shown in the program (may hold the profile name: hidden from the
+    /// AI in Private mode).
+    #[serde(default)]
+    pub label: String,
+    pub source: Source,
+    pub added_at_unix_ms: u64,
+    pub started_at_unix_ms: u64,
+    pub duration_s: f64,
+    pub frames: usize,
+    /// The user allowed the AI to read it (used in [`Scope::Marked`]).
+    pub marked: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vin: Option<String>,
+    /// Size of the encrypted file.
+    pub bytes: u64,
+}
+
+/// The open folder: the key and where things are.
+pub struct Store {
+    dir: PathBuf,
+    key: Key,
+}
+
+impl Store {
+    /// Opens the folder, creating it and its key the first time. Fails with
+    /// [`Error::KeyUnreadable`] when the key belongs to another Windows user
+    /// or computer: then [`Store::reset`] starts over.
+    pub fn open(dir: &Path, protector: &dyn KeyProtector) -> Result<Self> {
+        std::fs::create_dir_all(dir.join(RECORDINGS_DIR))?;
+        let key_path = dir.join(KEY_FILE);
+        let key = if key_path.exists() {
+            read_key(&key_path, protector)?
+        } else {
+            let key = Key::random()?;
+            write_atomic(&key_path, &protector.protect(key.bytes())?)?;
+            key
+        };
+        Ok(Self {
+            dir: dir.to_owned(),
+            key,
+        })
+    }
+
+    /// Opens a folder the program already created, changing nothing on
+    /// disk (for the query server). [`Error::Disabled`] when there is none.
+    pub fn open_existing(dir: &Path, protector: &dyn KeyProtector) -> Result<Self> {
+        let key_path = dir.join(KEY_FILE);
+        if !key_path.is_file() {
+            return Err(Error::Disabled);
+        }
+        Ok(Self {
+            dir: dir.to_owned(),
+            key: read_key(&key_path, protector)?,
+        })
+    }
+
+    /// Deletes the key, the list and every copy (the settings and the log
+    /// stay). The next [`Store::open`] makes a new key.
+    pub fn reset(dir: &Path) -> Result<()> {
+        for name in [KEY_FILE, INDEX_FILE] {
+            remove_if_present(&dir.join(name))?;
+        }
+        match std::fs::remove_dir_all(dir.join(RECORDINGS_DIR)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+            _ => Ok(()),
+        }
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// Every recording of the folder, oldest first.
+    pub fn list(&self) -> Result<Vec<Entry>> {
+        let path = self.dir.join(INDEX_FILE);
+        let file = match std::fs::read(&path) {
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(e.into()),
+        };
+        let plain = self.key.open(INDEX_FILE, &file)?;
+        Ok(serde_json::from_slice(&plain)?)
+    }
+
+    /// The recordings the AI may read with these settings (none when off).
+    pub fn visible(&self, config: &Config) -> Result<Vec<Entry>> {
+        if !config.enabled {
+            return Ok(Vec::new());
+        }
+        let mut list = self.list()?;
+        list.retain(|e| config.scope == Scope::All || e.marked);
+        Ok(list)
+    }
+
+    fn save_list(&self, list: &[Entry]) -> Result<()> {
+        let plain = zeroize::Zeroizing::new(serde_json::to_vec(list)?);
+        write_atomic(
+            &self.dir.join(INDEX_FILE),
+            &self.key.seal(INDEX_FILE, &plain)?,
+        )
+    }
+
+    /// Copies a recording into the folder. The same recording (same start,
+    /// car and length) is kept once; adding it again with `marked` marks it.
+    pub fn add(
+        &self,
+        session: &Session,
+        label: &str,
+        source: Source,
+        marked: bool,
+    ) -> Result<Entry> {
+        let mut list = self.list()?;
+        let vin = session.vehicle.vin.clone().filter(|v| !v.trim().is_empty());
+        let same = |e: &Entry| {
+            e.started_at_unix_ms == session.started_at_unix_ms
+                && e.frames == session.frames.len()
+                && e.vin == vin
+        };
+        if let Some(e) = list.iter_mut().find(|e| same(e)) {
+            if marked && !e.marked {
+                e.marked = true;
+                let e = e.clone();
+                self.save_list(&list)?;
+                return Ok(e);
+            }
+            return Ok(e.clone());
+        }
+        let id = new_id()?;
+        let file_name = format!("{id}.bin");
+        let plain = zeroize::Zeroizing::new(serde_json::to_vec(session)?);
+        let sealed = self.key.seal(&file_name, &plain)?;
+        write_atomic(&self.recording_path(&id)?, &sealed)?;
+        let entry = Entry {
+            id,
+            label: label.chars().take(120).collect(),
+            source,
+            added_at_unix_ms: now_ms(),
+            started_at_unix_ms: session.started_at_unix_ms,
+            duration_s: session
+                .frames
+                .last()
+                .map_or(0.0, |f| f.t_ms as f64 / 1000.0),
+            frames: session.frames.len(),
+            marked,
+            vin,
+            bytes: sealed.len() as u64,
+        };
+        list.push(entry.clone());
+        self.prune(&mut list, MAX_BYTES)?;
+        self.save_list(&list)?;
+        Ok(entry)
+    }
+
+    /// Drops the oldest unmarked copies until the folder fits `max_bytes`.
+    fn prune(&self, list: &mut Vec<Entry>, max_bytes: u64) -> Result<()> {
+        let mut total: u64 = list.iter().map(|e| e.bytes).sum();
+        while total > max_bytes {
+            let Some(i) = list
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| !e.marked)
+                .min_by_key(|(_, e)| e.added_at_unix_ms)
+                .map(|(i, _)| i)
+            else {
+                break;
+            };
+            let e = list.remove(i);
+            total -= e.bytes;
+            remove_if_present(&self.recording_path(&e.id)?)?;
+        }
+        Ok(())
+    }
+
+    /// Marks or unmarks a recording for the AI.
+    pub fn set_marked(&self, id: &str, marked: bool) -> Result<()> {
+        let mut list = self.list()?;
+        let e = list
+            .iter_mut()
+            .find(|e| e.id == id)
+            .ok_or(Error::NotFound)?;
+        e.marked = marked;
+        self.save_list(&list)
+    }
+
+    /// Removes a recording from the folder (the original file is untouched).
+    pub fn remove(&self, id: &str) -> Result<()> {
+        let mut list = self.list()?;
+        let before = list.len();
+        list.retain(|e| e.id != id);
+        if list.len() == before {
+            return Err(Error::NotFound);
+        }
+        self.save_list(&list)?;
+        remove_if_present(&self.recording_path(id)?)
+    }
+
+    /// Reads a recording back. Only ids of the list are accepted.
+    pub fn load(&self, id: &str) -> Result<Session> {
+        if !self.list()?.iter().any(|e| e.id == id) {
+            return Err(Error::NotFound);
+        }
+        let path = self.recording_path(id)?;
+        let file = std::fs::read(path)?;
+        let plain = self.key.open(&format!("{id}.bin"), &file)?;
+        Ok(serde_json::from_slice(&plain)?)
+    }
+
+    /// The file of a recording; only well-formed ids, so no id can point
+    /// outside the folder (`..\\..\\x`).
+    fn recording_path(&self, id: &str) -> Result<PathBuf> {
+        if valid_id(id) {
+            Ok(self.dir.join(RECORDINGS_DIR).join(format!("{id}.bin")))
+        } else {
+            Err(Error::NotFound)
+        }
+    }
+}
+
+fn read_key(path: &Path, protector: &dyn KeyProtector) -> Result<Key> {
+    let blob = std::fs::read(path)?;
+    let plain = protector
+        .unprotect(&blob)
+        .map_err(|_| Error::KeyUnreadable)?;
+    Key::from_bytes(&plain)
+}
+
+/// 32 lower-case hex digits.
+pub fn valid_id(id: &str) -> bool {
+    id.len() == 32 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn new_id() -> Result<String> {
+    let mut b = [0u8; 16];
+    getrandom::fill(&mut b).map_err(|_| Error::Random)?;
+    Ok(b.iter().map(|x| format!("{x:02x}")).collect())
+}
+
+pub(crate) fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, data)?;
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+fn remove_if_present(path: &Path) -> Result<()> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+        _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::crypto::SystemProtector;
+    use obd_core::session::Frame;
+
+    pub fn folder(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("obd-ai-store-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        d
+    }
+
+    pub fn session(start: u64, vin: &str) -> Session {
+        let mut s: Session = serde_json::from_value(serde_json::json!({
+            "format_version": 1, "app_version": "test", "started_at_unix_ms": start,
+            "adapter": "ELM327 v1.5", "protocol": "ISO 15765-4 CAN",
+            "vehicle": {"vin": vin, "calibration_id": null, "ecu_name": null},
+            "pids": [], "frames": []
+        }))
+        .unwrap();
+        s.frames = (0..10)
+            .map(|i| Frame {
+                t_ms: i * 500,
+                values: [("rpm", 800.0 + i as f64), ("coolant_temp", 90.0)].into(),
+            })
+            .collect();
+        s
+    }
+
+    /// A protector that cannot open anything (another Windows user).
+    struct Stranger;
+    impl KeyProtector for Stranger {
+        fn protect(&self, key: &[u8]) -> Result<Vec<u8>> {
+            Ok(key.to_vec())
+        }
+        fn unprotect(&self, _: &[u8]) -> Result<zeroize::Zeroizing<Vec<u8>>> {
+            Err(Error::KeyUnreadable)
+        }
+    }
+
+    #[test]
+    fn recordings_go_in_encrypted_and_come_back_whole() {
+        let d = folder("roundtrip");
+        let store = Store::open(&d, &SystemProtector).unwrap();
+        let s = session(1_764_000_000_000, "9BWZZZ377VT004251");
+        let e = store.add(&s, "Meu Gol", Source::Recording, false).unwrap();
+        assert!(valid_id(&e.id));
+        assert_eq!(e.frames, 10);
+        assert_eq!(
+            serde_json::to_value(store.load(&e.id).unwrap()).unwrap(),
+            serde_json::to_value(&s).unwrap()
+        );
+        // Nothing readable on disk: no VIN, no name, no parameter.
+        for entry in walk(&d) {
+            if entry.ends_with("config.json") {
+                continue;
+            }
+            let bytes = std::fs::read(&entry).unwrap();
+            for secret in [&b"9BWZZZ"[..], b"Meu Gol", b"coolant_temp"] {
+                assert!(
+                    !bytes.windows(secret.len()).any(|w| w == secret),
+                    "{entry:?}"
+                );
+            }
+        }
+        // Reopening (the query server) finds the same list.
+        let again = Store::open_existing(&d, &SystemProtector).unwrap();
+        assert_eq!(again.list().unwrap(), vec![e]);
+    }
+
+    fn walk(d: &Path) -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        for e in std::fs::read_dir(d).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                out.extend(walk(&p));
+            } else {
+                out.push(p);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn same_recording_is_kept_once_and_can_be_marked() {
+        let d = folder("dedup");
+        let store = Store::open(&d, &SystemProtector).unwrap();
+        let s = session(1, "9BWZZZ377VT004251");
+        let a = store.add(&s, "", Source::Automatic, false).unwrap();
+        let b = store.add(&s, "", Source::Imported, true).unwrap();
+        assert_eq!(a.id, b.id);
+        assert!(b.marked);
+        assert_eq!(store.list().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn scope_and_switch_decide_what_is_visible() {
+        let d = folder("scope");
+        let store = Store::open(&d, &SystemProtector).unwrap();
+        let marked = store
+            .add(&session(1, ""), "", Source::Recording, true)
+            .unwrap();
+        store
+            .add(&session(2, ""), "", Source::Recording, false)
+            .unwrap();
+        let mut cfg = Config::default();
+        assert!(store.visible(&cfg).unwrap().is_empty(), "off by default");
+        cfg.enabled = true;
+        assert_eq!(store.visible(&cfg).unwrap(), vec![marked.clone()]);
+        cfg.scope = Scope::All;
+        assert_eq!(store.visible(&cfg).unwrap().len(), 2);
+        store.set_marked(&marked.id, false).unwrap();
+        cfg.scope = Scope::Marked;
+        assert!(store.visible(&cfg).unwrap().is_empty());
+    }
+
+    #[test]
+    fn ids_outside_the_list_are_refused() {
+        let d = folder("ids");
+        let store = Store::open(&d, &SystemProtector).unwrap();
+        for bad in [
+            "../chave",
+            "..\\..\\x",
+            "",
+            "ABCDEF00112233445566778899aabbcc",
+            "0123456789abcdef0123456789abcdef",
+        ] {
+            assert!(matches!(store.load(bad), Err(Error::NotFound)), "{bad}");
+            assert!(store.remove(bad).is_err());
+        }
+    }
+
+    #[test]
+    fn removed_recordings_leave_no_file() {
+        let d = folder("remove");
+        let store = Store::open(&d, &SystemProtector).unwrap();
+        let e = store
+            .add(&session(1, ""), "", Source::Recording, true)
+            .unwrap();
+        store.remove(&e.id).unwrap();
+        assert!(store.list().unwrap().is_empty());
+        assert_eq!(
+            std::fs::read_dir(d.join(RECORDINGS_DIR)).unwrap().count(),
+            0
+        );
+    }
+
+    #[test]
+    fn oldest_unmarked_copies_go_first_when_full() {
+        let d = folder("prune");
+        let store = Store::open(&d, &SystemProtector).unwrap();
+        let keep = store
+            .add(&session(1, ""), "", Source::Recording, true)
+            .unwrap();
+        let old = store
+            .add(&session(2, ""), "", Source::Recording, false)
+            .unwrap();
+        let new = store
+            .add(&session(3, ""), "", Source::Recording, false)
+            .unwrap();
+        let mut list = store.list().unwrap();
+        store.prune(&mut list, keep.bytes + new.bytes).unwrap();
+        let ids: Vec<_> = list.iter().map(|e| e.id.clone()).collect();
+        assert_eq!(ids, [keep.id, new.id]);
+        assert!(!store.recording_path(&old.id).unwrap().exists());
+    }
+
+    #[test]
+    fn key_of_another_user_is_reported_and_reset_starts_over() {
+        let d = folder("stranger");
+        Store::open(&d, &SystemProtector)
+            .unwrap()
+            .add(&session(1, ""), "", Source::Recording, true)
+            .unwrap();
+        assert!(matches!(
+            Store::open(&d, &Stranger),
+            Err(Error::KeyUnreadable)
+        ));
+        Store::reset(&d).unwrap();
+        let fresh = Store::open(&d, &Stranger).unwrap();
+        assert!(fresh.list().unwrap().is_empty());
+    }
+
+    #[test]
+    fn server_never_creates_the_folder() {
+        let d = folder("server");
+        assert!(matches!(
+            Store::open_existing(&d, &SystemProtector),
+            Err(Error::Disabled)
+        ));
+        assert!(!d.exists());
+    }
+
+    #[test]
+    fn settings_default_to_off_marked_private() {
+        let d = folder("config");
+        assert_eq!(Config::load(&d), Config::default());
+        let cfg = Config {
+            enabled: true,
+            scope: Scope::All,
+            privacy: Privacy::Full,
+            warning_accepted: true,
+        };
+        cfg.save(&d).unwrap();
+        assert_eq!(Config::load(&d), cfg);
+        std::fs::write(d.join(CONFIG_FILE), b"{damaged").unwrap();
+        assert_eq!(Config::load(&d), Config::default());
+    }
+}

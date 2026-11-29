@@ -49,6 +49,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: sudo apt-get update && sudo apt-get install -y libudev-dev libdbus-1-dev pkg-config
       - run: cargo test -p obd-core --all-features
+      # Acesso da IA: pasta criptografada, filtro de privacidade, registro
+      - run: cargo test -p obd-ai
       - uses: actions/setup-node@v7
         with:
           node-version: 26
@@ -72,6 +74,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: cargo test -p obd-core --all-features
+      # No Windows a chave é guardada pelo DPAPI de verdade
+      - run: cargo test -p obd-ai
       - run: npm run tauri build
       # Testes do app (gravação, caixa-preta, arquivos): precisam do WebView2,
       # que só o Windows tem pronto, e da pasta dist/ que o build acima cria.
