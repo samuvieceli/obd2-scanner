@@ -22,10 +22,10 @@ Open-source OBD2 scanner for Windows and ELM327 adapters. *(English summary at t
 - **Códigos de falha**: confirmados, pendentes e permanentes, com descrição em português e tabelas de 11 marcas; apagar códigos; quadro congelado; consulta de qualquer código.
 - **Testes da central (Modo 06)**: resultados dos autotestes (sondas, catalisador, falhas de combustão...) com aprovado/reprovado, para achar problemas antes da luz de injeção acender.
 - **Veículo e prontidão**: chassi (VIN) decodificado, monitores de prontidão, luz de injeção e **lista das centrais** que respondem (motor, câmbio...) com número da peça e versão do software.
-- **Teste de compatibilidade do adaptador**: descobre a versão real do ELM327 (clones costumam anunciar mais do que fazem).
+- **Testar compatibilidade do adaptador**: descobre a versão real do ELM327 (clones costumam anunciar mais do que fazem).
 - **Terminal AT** para comandos diretos ao adaptador.
 - **Gravações e relatórios**: a gravação guarda os sensores e também os códigos de falha, a prontidão e o Modo 06 (lidos no começo e no fim). Exporta CSV (inclusive no formato do Excel brasileiro) e JSON, **reproduz gravações** como se fosse ao vivo, com marcas de evento, e gera, quando você pede, um relatório de diagnóstico a partir da gravação (códigos, prontidão, indícios do trajeto, gráficos e mínimo/média/máximo), para imprimir ou salvar como PDF.
-- Interface em **português (Brasil)**, **inglês (EUA)** e **inglês (Europa)**, cada um com as suas unidades (trocar o idioma troca as unidades na hora), 8 temas (automático, escuro, claro, noturno vermelho, alto contraste, oficina, terminal e papel) **glossário** com todos os termos e tela **Documentação** com o manual, as regras do projeto, os diagramas, os dados do programa e as licenças, tudo sem internet e no idioma escolhido.
+- Interface em **português (Brasil)**, **inglês (EUA)** e **inglês (Europa)**, cada um com as suas unidades (trocar o idioma troca as unidades na hora), 8 temas (automático, escuro, claro, noturno vermelho, alto contraste, oficina, terminal e papel), **glossário** com todos os termos e tela **Documentação** com o manual, as regras do projeto, os diagramas, os dados do programa e as licenças, tudo sem internet e no idioma escolhido.
 
 ## Baixar e instalar (Windows 10 e 11)
 

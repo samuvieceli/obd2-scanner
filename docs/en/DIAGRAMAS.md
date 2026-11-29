@@ -217,7 +217,7 @@ stateDiagram-v2
 
 If the adapter is USB and Windows changes the COM number after unplugging and plugging the cable, the reconnection finds the same adapter on the new port by the USB serial number.
 
-With the adapter idle (no live reading), a silent `ATRV` every 10 s notices the drop early. In demo mode each failure can be provoked (Connection → "Simulate faulty clone adapter").
+With the adapter idle (no live reading), a silent `ATRV` every 10 s notices the drop early. In demo mode each failure can be provoked (Connection → "Simulate clone adapter failures").
 
 ---
 
