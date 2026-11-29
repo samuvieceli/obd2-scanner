@@ -66,6 +66,8 @@ export const WINDOW_S = 20;
 const LO = 0.35;
 const HI = 0.55;
 const LOW_RATE_HZ = 4;
+/** Fewer front-sensor readings than this in the window: no verdict. */
+const MIN_SAMPLES = 10;
 /** Readings this far apart (s) mean the adapter stalled: start the window again. */
 export const MAX_GAP_S = 2.5;
 
@@ -110,6 +112,10 @@ export function judge(pre: Trace, post: Trace | undefined, wide: boolean, rateHz
   let catalyst: Verdict;
   if (sensor?.grade === "bad") {
     catalyst = { grade: "warn", id: "cat_unknown" };
+  } else if (post.amp < 0.05 && post.mean >= LO && post.mean <= HI) {
+    // Dead still around 0.45 V: what an unplugged or cold sensor reads (the
+    // computer's bias voltage), not a working catalyst.
+    catalyst = { grade: "warn", id: "post_flat" };
   } else if (post.amp < 0.25) {
     catalyst = post.mean < 0.2 ? { grade: "warn", id: "post_low" } : { grade: "ok", id: "cat_ok" };
   } else if (wide ? post.crossPer10s >= 3 && post.amp >= 0.4 : post.crossPer10s >= 0.6 * pre.crossPer10s && post.amp >= 0.4) {
@@ -165,7 +171,10 @@ export class O2Test {
     const rateHz = pres.length / secs;
     const pre = trace(pres, secs, !this.wide);
     const post = this.hasPost && posts.length ? trace(posts, secs, true) : undefined;
-    this.result = { pre, post, rateHz, lowRate: rateHz < LOW_RATE_HZ, ...judge(pre, post, this.wide, rateHz) };
+    // The front sensor hardly answered: no reading is not a dead sensor.
+    const verdict: Pick<O2Result, "sensor" | "catalyst"> =
+      pres.length < MIN_SAMPLES ? { sensor: { grade: "warn", id: "pre_no_data" } } : judge(pre, post, this.wide, rateHz);
+    this.result = { pre, post, rateHz, lowRate: rateHz < LOW_RATE_HZ, ...verdict };
     this.phase = "done";
     this.win = [];
   }

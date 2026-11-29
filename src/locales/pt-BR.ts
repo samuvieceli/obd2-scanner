@@ -642,6 +642,10 @@ const ptBR = {
         title: "Vermelho: há problemas",
         text: "As centrais mostram defeitos ou sinais de que algo foi escondido. Leve a um mecânico antes de qualquer decisão, use isso para negociar ou procure outro carro.",
       },
+      partial: {
+        title: "Incompleto: nada de errado no que foi lido",
+        text: "Nada de errado apareceu, mas boa parte da checagem não foi feita ou o carro não informou (veja os itens \"Não verificado\"). Não dá para dizer que o carro está bem: repita as etapas que faltaram (motor ligado e volta de teste) e faça a vistoria cautelar.",
+      },
       unknown: {
         title: "Sem resultado",
         text: "O carro não respondeu às leituras. Confira a conexão e tente de novo, ou faça a checagem com outro adaptador.",
@@ -780,6 +784,8 @@ const ptBR = {
         help: "Quando alguém apaga os códigos de falha (ou desliga a bateria), a central zera estes contadores. Valores baixos mostram que isso aconteceu há pouco tempo.",
         ok: "Os códigos não foram apagados recentemente: {km} km, {warmups} aquecimentos e {hours} h de motor desde a última limpeza.",
         warn: "Os códigos foram apagados (ou a bateria desligada) há pouco tempo: só {km} km, {warmups} aquecimentos e {hours} h de motor desde então. Pode ser inocente (troca de bateria), mas pergunte ao vendedor.",
+        prepared: "Os códigos foram apagados há pouco tempo ({km} km, {warmups} aquecimentos e {hours} h de motor desde então) e vários autotestes ainda não terminaram. É o sinal típico de carro \"preparado\" para a venda: alguém pode ter apagado defeitos. Pode ter outra explicação (bateria trocada), mas peça ao vendedor para explicar e leve a um mecânico.",
+        okPartial: "Pelo que o carro informou ({km} km, {warmups} aquecimentos e {hours} h de motor desde a última limpeza), os códigos não foram apagados recentemente. O carro informa só parte destes contadores, então a conferência é parcial.",
         notSupported: "Não verificado: o carro não informa há quanto tempo os códigos foram apagados.",
       },
       readiness: {
@@ -814,6 +820,7 @@ const ptBR = {
         ok: "Nenhum código de falha confirmado.",
         bad: "{n} {n|código de falha confirmado|códigos de falha confirmados}. Veja o que cada um significa e peça orçamento antes de negociar.",
         milOnly: "A luz de injeção está acesa sem código genérico. Pode ser um código próprio da montadora: leve a um scanner da marca.",
+        countOnly: "A central diz que guarda {n} {n|código|códigos}, mas não foi possível listá-{n|lo|los}. Pode ser código próprio da montadora: leve a um scanner da marca.",
         notRead: "Não verificado: os códigos não foram lidos.",
       },
       pending: {
@@ -849,6 +856,7 @@ const ptBR = {
         bad: "A tensão caiu até {v} V: bateria fraca, pode falhar em dias frios.",
         notRead: "Não verificado: a partida não foi feita com a checagem aberta.",
         missed: "Não medido: o motor já estava ligado ou a queda foi rápida demais para o adaptador.",
+        fewSamples: "A menor tensão lida foi {v} V, mas o adaptador pegou poucas leituras durante a partida e a queda real pode ter sido maior. Repita a partida para confirmar.",
       },
       charging: {
         title: "Alternador (carga)",
@@ -1008,6 +1016,7 @@ const ptBR = {
       pre_ok: "Oscilando normalmente entre pobre e rico.",
       pre_slow: "Oscilou pouco. Pode ser sonda lenta (envelhecida), mas confirme no Modo 06.",
       pre_unclear_rate: "Oscilou pouco, mas o adaptador leu devagar demais para ter certeza.",
+      pre_no_data: "A sonda quase não respondeu durante o teste (poucas leituras). Sem leitura não dá para avaliar: confira se ela está na lista de parâmetros e repita.",
       pre_stuck_lean: "Parada em pobre (tensão baixa). Pode ser entrada falsa de ar, falta de combustível ou sonda com defeito.",
       pre_stuck_rich: "Parada em rico (tensão alta). Pode ser excesso de combustível ou sonda com defeito.",
       pre_stuck_mid: "Quase parada no meio. Indica sonda sem resposta (defeito ou sem aquecimento).",
@@ -1016,6 +1025,7 @@ const ptBR = {
       cat_unclear: "Resultado no meio do caminho. Repita com o motor bem quente; se continuar, observe o Modo 06.",
       cat_unknown: "Não dá para avaliar o catalisador enquanto a sonda da frente não estiver oscilando.",
       post_low: "A sonda de trás ficou baixa e parada. Pode ser vazamento no escapamento ou sonda com defeito, não necessariamente o catalisador.",
+      post_flat: "A sonda de trás ficou parada perto de 0,45 V, valor típico de sonda desligada, fria ou sem sinal. Assim não dá para avaliar o catalisador: confira a sonda e o conector.",
     },
     crossings: "{n} trocas a cada 10 s",
     swing: "variação de {v} {unit}",

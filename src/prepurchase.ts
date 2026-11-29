@@ -126,7 +126,20 @@ const VIN_RE = /^[A-HJ-NPR-Z0-9]{17}$/;
 /** VIN in upper case without spaces or dashes; null when it cannot be one. */
 export function normalizeVin(text: string): string | null {
   const v = text.toUpperCase().replace(/[\s-]/g, "");
-  return VIN_RE.test(v) ? v : null;
+  // 17 times the same character (all zeros, all F...) is what a unit with no
+  // VIN stored answers: no VIN, not a different car.
+  return VIN_RE.test(v) && !/^(.)\1{16}$/.test(v) ? v : null;
+}
+
+/** Both code lists joined (a code seen in either read). */
+export function mergeDtcReports(a: DtcReport, b: DtcReport): DtcReport {
+  const join = (x: DtcReport["stored"], y: DtcReport["stored"]) => [...x, ...y.filter((c) => !x.some((d) => d.code === c.code))];
+  return {
+    stored: join(a.stored, b.stored),
+    pending: join(a.pending, b.pending),
+    permanent: join(a.permanent, b.permanent),
+    permanentSupported: a.permanentSupported !== false || b.permanentSupported !== false,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -153,8 +166,10 @@ function unitVins(d: CheckData): CheckItem {
   if (!d.units) return item("unit_vins", "identity", "unknown", {}, "notScanned");
   const withVin = d.units.filter((u) => u.vin);
   if (withVin.length < 2) return item("unit_vins", "identity", "unknown", { units: d.units.length }, "few");
-  const reference = (d.ecuVin && normalizeVin(d.ecuVin)) ?? (withVin.find((u) => u.role === "engine") ?? withVin[0]).vin;
-  const odd = withVin.filter((u) => u.vin !== reference);
+  // Compared the same way as typed VINs (case, spaces): only a different VIN counts.
+  const norm = (v: string | null) => (v ? (normalizeVin(v) ?? v.trim().toUpperCase()) : v);
+  const reference = (d.ecuVin && normalizeVin(d.ecuVin)) ?? norm((withVin.find((u) => u.role === "engine") ?? withVin[0]).vin);
+  const odd = withVin.filter((u) => norm(u.vin) !== reference);
   return odd.length
     ? item("unit_vins", "identity", "warn", { n: odd.length, total: withVin.length }, "warn", odd.map((u) => `${u.address}: ${u.vin}`))
     : item("unit_vins", "identity", "ok", { total: withVin.length });
@@ -162,7 +177,8 @@ function unitVins(d: CheckData): CheckItem {
 
 function odometer(d: CheckData): CheckItem {
   const odo = d.counters?.odometer;
-  if (odo === undefined) return item("odometer", "identity", "unknown", {}, "notSupported");
+  // 0 is what a unit that does not keep the odometer answers.
+  if (odo === undefined || odo <= 0) return item("odometer", "identity", "unknown", {}, "notSupported");
   if (d.dashKm === undefined) return item("odometer", "identity", "unknown", { odo: Math.round(odo) }, "noDash");
   const diff = Math.abs(odo - d.dashKm);
   const allowed = Math.max(ODO_TOLERANCE_KM, d.dashKm * ODO_TOLERANCE_SHARE);
@@ -183,7 +199,14 @@ function recentClear(d: CheckData): CheckItem {
     hours: minutes === undefined ? "—" : Math.round(minutes / 6) / 10,
   };
   const recent = (km !== undefined && km < RECENT_KM) || (warmups !== undefined && warmups < RECENT_WARMUPS) || (minutes !== undefined && minutes < RECENT_MINUTES);
-  return item("recent_clear", "history", recent ? "warn" : "ok", values);
+  // Cleared recently AND monitors still not done: the classic "prepared"
+  // car (codes erased just before the sale). Still a hint, but a strong one.
+  const incomplete = d.readiness?.monitors.filter((m) => m.state === "incomplete").length ?? 0;
+  if (recent && incomplete >= INCOMPLETE_WARN) return item("recent_clear", "history", "bad", values, "prepared");
+  if (recent) return item("recent_clear", "history", "warn", values);
+  // Only one counter answered: say what was seen, not "not cleared recently".
+  const known = [km, warmups, minutes].filter((x) => x !== undefined).length;
+  return item("recent_clear", "history", "ok", values, known < 2 ? "okPartial" : "ok");
 }
 
 function readiness(d: CheckData): CheckItem {
@@ -212,13 +235,17 @@ function milDistance(d: CheckData): CheckItem {
 
 const codesOf = (list: { code: string }[]) => [...new Set(list.map((c) => c.code))];
 
+/** Codes read with the engine off, or the later read when that one failed. */
+const firstCodes = (d: CheckData) => d.dtcs ?? d.dtcsAfter;
+
 function permanent(d: CheckData): CheckItem {
-  if (!d.dtcs) return item("permanent", "history", "unknown", {}, "notRead");
+  const dtcs = firstCodes(d);
+  if (!dtcs) return item("permanent", "history", "unknown", {}, "notRead");
   // "None" from a car that does not report them is "not checked", not "ok".
-  if (d.dtcs.permanentSupported === false) return item("permanent", "history", "unknown", {}, "notSupported");
-  const perm = codesOf(d.dtcs.permanent);
+  if (dtcs.permanentSupported === false) return item("permanent", "history", "unknown", {}, "notSupported");
+  const perm = codesOf(dtcs.permanent);
   if (!perm.length) return item("permanent", "history", "ok");
-  const stored = new Set(codesOf(d.dtcs.stored));
+  const stored = new Set(codesOf(dtcs.stored));
   // Permanent codes not among the stored ones: erased but not repaired.
   const erased = perm.filter((c) => !stored.has(c));
   return erased.length
@@ -227,17 +254,21 @@ function permanent(d: CheckData): CheckItem {
 }
 
 function storedCodes(d: CheckData): CheckItem {
-  if (!d.dtcs) return item("stored", "codes", "unknown", {}, "notRead");
-  const stored = codesOf(d.dtcs.stored);
+  const dtcs = firstCodes(d);
+  if (!dtcs) return item("stored", "codes", "unknown", {}, "notRead");
+  const stored = codesOf(dtcs.stored);
   if (stored.length) return item("stored", "codes", "bad", { n: stored.length }, "bad", stored);
   // Light on without a generic code: usually a carmaker's own code.
   if (d.readiness?.mil_on) return item("stored", "codes", "warn", {}, "milOnly");
+  // The unit says it holds codes, but none could be listed.
+  if ((d.readiness?.dtc_count ?? 0) > 0) return item("stored", "codes", "warn", { n: d.readiness!.dtc_count }, "countOnly");
   return item("stored", "codes", "ok");
 }
 
 function pendingCodes(d: CheckData): CheckItem {
-  if (!d.dtcs) return item("pending", "codes", "unknown", {}, "notRead");
-  const pending = codesOf(d.dtcs.pending);
+  const dtcs = firstCodes(d);
+  if (!dtcs) return item("pending", "codes", "unknown", {}, "notRead");
+  const pending = codesOf(dtcs.pending);
   return pending.length ? item("pending", "codes", "warn", { n: pending.length }, "warn", pending) : item("pending", "codes", "ok");
 }
 
@@ -265,6 +296,9 @@ function crank(d: CheckData): CheckItem {
   if (d.crank === undefined) return item("crank", "electrical", "unknown", {}, "notRead");
   if (d.crank === null) return item("crank", "electrical", "unknown", {}, "missed");
   const r = gradeCrank(d.crank.volts, d.crank.samples);
+  // Two or three readings during the start may miss the real lowest point:
+  // a good-looking value proves little, a bad one still counts.
+  if (r.note === "few_samples" && r.grade === "ok") return item("crank", "electrical", "unknown", { v: volts(d.crank.volts) }, "fewSamples");
   return item("crank", "electrical", fromGrade(r.grade), { v: volts(d.crank.volts) });
 }
 
@@ -291,7 +325,8 @@ function trims(d: CheckData): CheckItem {
 /** Mode 06 hints for one subject: misfire, catalyst or O2 sensors. */
 function mode06Item(d: CheckData, id: "misfire" | "catalyst" | "o2", groups: string[], prefix: string): CheckItem {
   const list = d.mode06;
-  if (!list?.length || !list.some((r) => groups.includes(r.group))) return item(id, "engine", "unknown", {}, "notSupported");
+  // Results the program cannot scale (unknown unit) cannot pass either.
+  if (!list?.length || !list.some((r) => groups.includes(r.group) && r.scaled)) return item(id, "engine", "unknown", {}, "notSupported");
   const hints = mode06Hints(list).filter((f) => f.id.startsWith(prefix));
   if (!hints.length) return item(id, "engine", "ok");
   const light: Light = hints.some((f) => f.severity === "warning" || f.severity === "critical") ? "warn" : "ok";
@@ -345,8 +380,25 @@ export function overall(items: CheckItem[]): Light {
   return worst(items.map((i) => i.light));
 }
 
-/** Items that matter most and could not be checked (said in the summary). */
-export const KEY_ITEMS = ["vin_match", "odometer", "recent_clear", "stored", "permanent"];
+/**
+ * Items that matter most and could not be checked (said in the summary). The
+ * odometer is left out: most cars do not report it, so it would always show.
+ */
+export const KEY_ITEMS = ["vin_match", "recent_clear", "readiness", "stored", "pending", "permanent", "idle_findings"];
+/** Fewer items checked than this: a green result says too little. */
+const MIN_KNOWN = 10;
+
+/**
+ * Text of the summary: the light, or "partial" when it is green but much
+ * was not checked (an old car that reports little, steps skipped). Green
+ * must never read "nothing wrong" when most was not looked at.
+ */
+export function summaryKey(items: CheckItem[]): Light | "partial" {
+  const l = overall(items);
+  if (l !== "ok") return l;
+  const known = items.filter((i) => i.light !== "unknown").length;
+  return missingKeyItems(items).length || known < MIN_KNOWN ? "partial" : "ok";
+}
 
 export function missingKeyItems(items: CheckItem[]): string[] {
   return items.filter((i) => KEY_ITEMS.includes(i.id) && i.light === "unknown").map((i) => i.id);

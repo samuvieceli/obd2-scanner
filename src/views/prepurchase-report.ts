@@ -2,7 +2,7 @@
 // report window) with the car's light, every item and what to do next.
 import { getLang, t } from "../i18n";
 import { escapeHtml as e } from "../ui";
-import { SECTIONS, missingKeyItems, type CheckItem, type Light, type SavedCheck } from "../prepurchase";
+import { SECTIONS, missingKeyItems, summaryKey, type CheckItem, type Light, type SavedCheck } from "../prepurchase";
 import { findingLine } from "./findings";
 
 /** Text of an item with its numbers formatted. */
@@ -33,8 +33,10 @@ export function buildPrepurchaseHtml(c: SavedCheck, appVersion = ""): string {
   parts.push(`<table>${rows.map(([k, v]) => `<tr><th>${e(k)}</th><td>${e(v)}</td></tr>`).join("")}</table>`);
 
   const missing = missingKeyItems(c.items);
+  const key = c.light === "ok" ? summaryKey(c.items) : c.light;
+  const color = COLOR[key === "partial" ? "unknown" : key];
   parts.push(
-    `<div class="summary" style="border-color:${COLOR[c.light]}"><span class="dot" style="background:${COLOR[c.light]}"></span><div><h2 style="color:${COLOR[c.light]}">${e(t(`prepurchase.overall.${c.light}.title`))}</h2><p>${e(t(`prepurchase.overall.${c.light}.text`))}</p>${
+    `<div class="summary" style="border-color:${color}"><span class="dot" style="background:${color}"></span><div><h2 style="color:${color}">${e(t(`prepurchase.overall.${key}.title`))}</h2><p>${e(t(`prepurchase.overall.${key}.text`))}</p>${
       missing.length ? `<p class="muted">${e(t("prepurchase.missing", { items: missing.map((id) => t(`prepurchase.items.${id}.title`)).join(", ") }))}</p>` : ""
     }</div></div>`,
   );

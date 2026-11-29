@@ -644,6 +644,10 @@ const enUS: Messages = {
         title: "Red: there are problems",
         text: "The computers show faults or signs that something was hidden. Take it to a mechanic before deciding, use this to negotiate, or look for another car.",
       },
+      partial: {
+        title: "Incomplete: nothing wrong in what was read",
+        text: "Nothing wrong showed up, but much of the check was not done or the car did not report it (see the \"Not checked\" items). This does not say the car is fine: repeat the missing steps (engine running and test drive) and get a pre-purchase inspection.",
+      },
       unknown: {
         title: "No result",
         text: "The car did not answer the reads. Check the connection and try again, or run the check with another adapter.",
@@ -782,6 +786,8 @@ const enUS: Messages = {
         help: "When someone clears the trouble codes (or disconnects the battery), the computer resets these counters. Low values show it happened not long ago.",
         ok: "The codes were not cleared recently: {km} km, {warmups} warm-ups and {hours} h of engine time since the last clearing.",
         warn: "The codes were cleared (or the battery disconnected) not long ago: only {km} km, {warmups} warm-ups and {hours} h of engine time since. It may be innocent (new battery), but ask the seller.",
+        prepared: "The codes were cleared not long ago ({km} km, {warmups} warm-ups and {hours} h of engine time since) and several self-tests have not finished yet. That is the typical sign of a car \"prepared\" for sale: someone may have erased faults. There may be another explanation (new battery), but ask the seller to explain and take it to a mechanic.",
+        okPartial: "From what the car reports ({km} km, {warmups} warm-ups and {hours} h of engine time since the last clearing), the codes were not cleared recently. The car reports only some of these counters, so this check is partial.",
         notSupported: "Not checked: the car does not report how long ago the codes were cleared.",
       },
       readiness: {
@@ -816,6 +822,7 @@ const enUS: Messages = {
         ok: "No confirmed trouble codes.",
         bad: "{n} confirmed trouble {n|code|codes}. See what each means and get a repair quote before negotiating.",
         milOnly: "The check engine light is on without a generic code. It may be a carmaker's own code: use a scanner for that brand.",
+        countOnly: "The computer says it holds {n} {n|code|codes}, but {n|it|they} could not be listed. It may be a carmaker's own code: use a scanner for that brand.",
         notRead: "Not checked: the codes were not read.",
       },
       pending: {
@@ -851,6 +858,7 @@ const enUS: Messages = {
         bad: "The voltage dropped to {v} V: weak battery, it may fail on cold days.",
         notRead: "Not checked: the engine was not started with the check open.",
         missed: "Not measured: the engine was already running, or the dip was too quick for the adapter.",
+        fewSamples: "The lowest voltage read was {v} V, but the adapter caught few readings during the start and the real dip may have been deeper. Repeat the start to confirm.",
       },
       charging: {
         title: "Alternator (charging)",
@@ -1010,6 +1018,7 @@ const enUS: Messages = {
       pre_ok: "Switching normally between lean and rich.",
       pre_slow: "Switched little. It may be a slow (aged) sensor, but confirm in Mode 06.",
       pre_unclear_rate: "Switched little, but the adapter read too slowly to be sure.",
+      pre_no_data: "The sensor hardly answered during the test (few readings). Without readings it cannot be judged: check that it is on the parameter list and repeat.",
       pre_stuck_lean: "Stuck lean (low voltage). It may be an air leak, lack of fuel or a faulty sensor.",
       pre_stuck_rich: "Stuck rich (high voltage). It may be too much fuel or a faulty sensor.",
       pre_stuck_mid: "Almost still in the middle. Points to a sensor that does not respond (faulty or not heated).",
@@ -1018,6 +1027,7 @@ const enUS: Messages = {
       cat_unclear: "Result in between. Repeat with a fully hot engine; if it stays, watch Mode 06.",
       cat_unknown: "The converter cannot be judged while the front sensor is not switching.",
       post_low: "The rear sensor stayed low and still. It may be an exhaust leak or a faulty sensor, not necessarily the converter.",
+      post_flat: "The rear sensor stayed still near 0.45 V, the typical value of an unplugged, cold or dead sensor. So the converter cannot be judged: check the sensor and its connector.",
     },
     crossings: "{n} switches every 10 s",
     swing: "swing of {v} {unit}",
