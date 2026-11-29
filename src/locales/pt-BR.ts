@@ -1291,6 +1291,7 @@ const ptBR = {
     state: { complete: "Completo", incomplete: "Incompleto", not_supported: "Não suportado" },
   },
   terminal: {
+    restoreFailed: "Não foi possível reconfigurar o adaptador ao sair do Terminal (o carro pode estar desligado). Os dados ao vivo ficam parados até você reconectar ou usar \"Tentar de novo\" com a ignição ligada.",
     readOnly: "Só leitura: comandos que gravam no carro ou no adaptador são recusados. Ao sair desta tela, o programa reconfigura o adaptador se algum comando tiver mudado a configuração dele (ATZ, ATH1, ATSH...).",
     quickHelp: {
       ATI: "Versão do adaptador",

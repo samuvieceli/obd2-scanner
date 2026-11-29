@@ -2,7 +2,7 @@
 import { api } from "../api";
 import { t } from "../i18n";
 import { on, state } from "../store";
-import { button, errorText, h, notConnected } from "../ui";
+import { button, errorText, h, notConnected, toast } from "../ui";
 
 const history: string[] = [];
 const output: { kind: "tx" | "rx" | "err"; text: string }[] = [];
@@ -106,6 +106,8 @@ export function mount(root: HTMLElement) {
     if (queued) cancelAnimationFrame(queued);
     // Commands like ATZ, ATH1 or ATSH change how the adapter answers; the
     // live dashboard expects the program's own setup, so put it back.
-    if (state.connection === "connected") api.restoreAdapter().catch(() => undefined);
+    if (state.connection === "connected") {
+      api.restoreAdapter().catch(() => toast(t("terminal.restoreFailed"), "error"));
+    }
   };
 }

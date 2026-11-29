@@ -167,10 +167,12 @@ const AT_READ_ONLY: &[&str] = &[
 
 /// True when an allowed terminal command may leave the adapter set up
 /// differently from what the program expects (see [`AT_READ_ONLY`]).
+/// The demo car's `ATSIM...` buttons (simulated faults) only exist in the
+/// virtual adapter and change nothing in its setup, so they do not count.
 pub fn changes_adapter_setup(cmd: &str) -> bool {
     normalize(cmd)
         .strip_prefix("AT")
-        .is_some_and(|at| !AT_READ_ONLY.contains(&at))
+        .is_some_and(|at| !AT_READ_ONLY.contains(&at) && !at.starts_with("SIM"))
 }
 
 #[cfg(test)]
@@ -185,7 +187,8 @@ mod tests {
             assert!(changes_adapter_setup(c), "{c}");
         }
         for c in [
-            "ATI", "ATRV", "at dp", "ATDPN", "ATPPS", "0100", "03", "0902",
+            "ATI", "ATRV", "at dp", "ATDPN", "ATPPS", "0100", "03", "0902", "ATSIMHANG",
+            "at sim misfire",
         ] {
             assert!(!changes_adapter_setup(c), "{c}");
         }

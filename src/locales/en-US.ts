@@ -1293,6 +1293,7 @@ const enUS: Messages = {
     state: { complete: "Complete", incomplete: "Incomplete", not_supported: "Not supported" },
   },
   terminal: {
+    restoreFailed: "The adapter could not be set up again when leaving the Terminal (the car may be off). Live data stays paused until you reconnect or use \"Try again\" with the ignition on.",
     readOnly: "Read-only: commands that write to the car or the adapter are refused. When you leave this screen, the program sets the adapter up again if a command changed its setup (ATZ, ATH1, ATSH...).",
     quickHelp: {
       ATI: "Adapter version",
