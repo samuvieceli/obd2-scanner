@@ -83,7 +83,7 @@ As 10 regras que mais importam. O resto do arquivo explica cada regra com detalh
 | T4 | **Decisões grandes viram notificação**, com explicação para leigo, mesmo quando o dono do projeto está ausente. O resto segue sozinho. |
 | T5 | **Trabalho interrompido (por exemplo, por limite de uso) é retomado sozinho**, parando só para decisões importantes. |
 | T17 | **Propostas prontas para o dono e para outra IA:** toda proposta de função nova ou de revisão de código traz (1) um resumo em linguagem simples para leigo, com opções e a recomendada, esperando aprovação antes de mexer no código, e (2) um bloco técnico organizado e autocontido, pronto para copiar e enviar a outra IA para segunda opinião. |
-| T18 | **Trabalho em turnos entre IAs:** nunca duas IAs editam a mesma pasta ou *branch* ao mesmo tempo. Cada tarefa roda em *branch* separada (via Pull Request) e só entra na `main` com todas as verificações automáticas (CI) aprovadas sem erros. A aprovação do dono vale para a função ou a proposta (T1, T2), não para cada Pull Request. | Evita que uma IA desfaça o trabalho da outra. |
+| T18 | **Trabalho em turnos entre IAs:** nunca duas IAs editam a mesma pasta ou *branch* ao mesmo tempo. Cada tarefa roda em *branch* separada (via Pull Request) e só entra na `main` com todas as verificações automáticas (CI) aprovadas sem erros. A aprovação do dono vale para a função ou a proposta (T1, T2), não para cada Pull Request. Isso evita que uma IA desfaça o trabalho da outra. |
 
 ### 2.2 Qualidade
 
@@ -132,7 +132,7 @@ Nem toda regra é vigiada por um robô. Esta tabela diz o que está realmente ga
 | P3, P4, P5, P10, P11, P14 | **Revisão** |
 | P6, P7, P8 | **Teste** do simulador e **Revisão** |
 | P9 | **CI** (`check-rules`: `index.html` sem recursos externos) |
-| P12, P13 | **Teste** (`docs.test.ts`, textos nos idiomas) e **CI** (termos de Portugal) |
+| P12, P13 | **Teste** (`locales.test.ts`: textos nos idiomas; `docs.test.ts`: documentos) e **CI** (termos de Portugal) |
 | P15 | **Teste** |
 | P16, P17 | **Revisão** |
 | P18, P19 | **Teste** (Rust e interface) e **Revisão** |

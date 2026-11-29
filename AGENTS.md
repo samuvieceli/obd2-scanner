@@ -36,7 +36,7 @@ Este repositório segue integralmente as regras descritas em [docs/REGRAS-DO-PRO
 - Núcleo Rust (roda em qualquer sistema): `cargo test -p obd-core --all-features`
 - Interface: `npm ci`, depois `npm run typecheck` e `npm test` (um arquivo só: `npx vitest run src/docs.test.ts`)
 - Rodar a interface no navegador: `npm run dev`; programa completo: `npm run tauri dev`
-- Pastas: `crates/obd-core` (núcleo sem interface), `crates/obd-ai` (acesso da IA), `src-tauri` (app Tauri em Rust), `src` (interface em TypeScript), `src/locales` (textos), `docs` e `docs/en` (documentação nos dois idiomas), `tools` (scripts de importação de dados)
+- Pastas: `crates/obd-core` (núcleo sem interface), `crates/obd-ai` (acesso da IA), `src-tauri` (app Tauri em Rust), `src` (interface em TypeScript), `src/locales` (textos), `docs` e `docs/en` (documentação nos dois idiomas), `tools` (scripts de importação de dados e o verificador `check-rules.mjs`)
 - Mapa de componentes: [docs/ARQUITETURA.md](docs/ARQUITETURA.md) e [docs/DIAGRAMAS.md](docs/DIAGRAMAS.md)
 - Mudou só documentação? Rode `npx vitest run src/docs.test.ts` antes de abrir o PR.
 
@@ -45,4 +45,4 @@ Este repositório segue integralmente as regras descritas em [docs/REGRAS-DO-PRO
 - Núcleo Rust: `cargo test -p obd-core --all-features` e `cargo test -p obd-ai`
 - Interface TypeScript: `npm run typecheck` e `npm test`
 - Regras do projeto: `node tools/check-rules.mjs`
-- Windows: testes e, na `main`, instalador `.exe` e versão portátil (`npm run tauri build`)
+- Windows: `cargo test -p obd-core --all-features`, `cargo test -p obd-ai` e `cargo test -p obd2-scanner --lib`; na `main`, também o instalador `.exe` e a versão portátil (`npm run tauri build`). PR só de documentação pula o Windows.

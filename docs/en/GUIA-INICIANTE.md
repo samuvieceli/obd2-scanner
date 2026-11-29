@@ -120,11 +120,13 @@ In the VS Code terminal:
 | `npm run typecheck` | Typing mistakes in the interface code. | seconds |
 | `npm test` | The interface calculations: performance tests, guided tests, consumption, Trip A/B, refueling calibration, report, units and more. | seconds |
 | `cargo test -p obd-core --all-features` | The "engine": formulas, trouble codes, automatic interpretation, report, simulator, clone adapters. | 1 to 3 min the first time |
+| `cargo test -p obd-ai` | AI access: encryption, privacy filter, access log, debug sessions. | seconds to 1 min |
+| `node tools/check-rules.mjs` | The project's mechanical rules (T22): English copy of the documents, Portugal-only terms, no `.msi`, nothing loaded from the internet. | seconds |
 | `npm run tauri build` | Builds the installer in `target\release\bundle\nsis\`. | 5 to 10 min |
 
 If everything finishes without the word `error` (in red), it is fine.
 
-You also don't need to run all of this every time: **on every push, GitHub runs the tests by itself** and builds the installer. See it in the repository's **Actions** tab. A green tick ✓ means it passed, and the installer is under **Artifacts**, at the bottom of the run's page (together with the portable version, which runs without installing).
+You also don't need to run all of this every time: **on every push, GitHub runs the tests by itself**. See it in the repository's **Actions** tab. A green tick ✓ means it passed. When the change goes into `main`, it also builds the installer: it is under **Artifacts**, at the bottom of the run's page (together with the portable version, which runs without installing). A pull request that is still open does not get an installer.
 
 ---
 
@@ -146,8 +148,8 @@ You also don't need to run all of this every time: **on every push, GitHub runs 
 
 1. You ask for the change in the project chat.
 2. Claude makes the changes on a branch, runs the tests and opens (or updates) a **pull request**.
-3. You open the PR on GitHub, look at the **Files changed** tab (what changed) and download the installer built by the CI to test it.
-4. If it looks good, click **Merge pull request** and then **Confirm merge**.
+3. If the change is a feature you already approved, a confirmed bug fix or a data expansion, Claude does the **merge** by itself as soon as CI passes (T2). You can look at the **Files changed** tab (what changed) whenever you like.
+4. After the merge, the installer from `main` is under **Actions → Artifacts** for you to test.
 5. In VS Code, go back to the `main` branch and click **Sync** to be up to date.
 
 **Golden rule:** always click **Sync** before you start changing things and after you commit. That way you and Claude are always on the same version.
