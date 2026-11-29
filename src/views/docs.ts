@@ -73,8 +73,10 @@ function scrollToAnchor(body: HTMLElement, id: string) {
   requestAnimationFrame(() => el.scrollIntoView({ block: "start" }));
 }
 
+/** Opens a web link in the user's browser (only http/https/mailto). */
 function external(url: string) {
-  openUrl(url).catch(() => window.open(url, "_blank", "noopener"));
+  if (!/^(https?:|mailto:)/i.test(url)) return;
+  openUrl(url).catch(() => undefined);
 }
 
 function renderDoc(body: HTMLElement, doc: Doc, show: (id: string, anchor?: string) => void, offs: (() => void)[]) {

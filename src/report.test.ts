@@ -43,6 +43,11 @@ describe("diagnostic report from a recording", () => {
     expect(html).toMatch(/1[.,]?650/);
   });
 
+  it("a damaged recording file still gives a report", () => {
+    const bad = [null, 5, { vehicle: 5 }, { vehicle: {} }, { dtcs: { stored: [null] } }, { readiness: { monitors: [null] } }, { freeze: { values: [null, 1] } }];
+    expect(() => buildReportHtml(report({ diagnostics: bad as unknown as RecordingReport["diagnostics"] }))).not.toThrow();
+  });
+
   it("shows codes read at the start and those that appeared by the end", () => {
     const html = buildReportHtml(
       report({

@@ -185,6 +185,9 @@ pub struct Elm327 {
     addressing_ready: bool,
 }
 
+/// Longest answer accepted from the adapter (a full ECU scan is a few KB).
+const MAX_REPLY_BYTES: usize = 64 * 1024;
+
 /// Longest wait for the answer to a clear-codes request.
 const CLEAR_TIMEOUT_MS: u64 = 8_000;
 
@@ -266,8 +269,15 @@ impl Elm327 {
             let r = self.transport.read(&mut buf, deadline - now);
             let n = self.io(r)?;
             out.extend_from_slice(&buf[..n]);
-            if out.contains(&b'>') {
+            // Only the new bytes are searched for the prompt.
+            if buf[..n].contains(&b'>') {
                 break;
+            }
+            // No real answer is this long: a broken or hostile adapter
+            // streaming text without end must not fill memory.
+            if out.len() > MAX_REPLY_BYTES {
+                self.log(LogDirection::Info, "answer too long, ignored");
+                return Err(ObdError::Parse("reply too long".into()));
             }
         }
         let text = String::from_utf8_lossy(&out).to_string();

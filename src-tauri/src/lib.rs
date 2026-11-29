@@ -820,7 +820,20 @@ async fn load_session(path: String) -> CmdResult<Session> {
     blocking(move || read_session(&path)).await
 }
 
+/// Biggest recording file opened (about 20 h of a busy recording): a bigger
+/// one would freeze the window and use gigabytes of memory.
+const MAX_RECORDING_BYTES: u64 = 500 * 1024 * 1024;
+
 fn read_session(path: &str) -> CmdResult<Session> {
+    let size = std::fs::metadata(path)
+        .map_err(|e| CmdError::other("file", e))?
+        .len();
+    if size > MAX_RECORDING_BYTES {
+        return Err(CmdError::other(
+            "file",
+            format!("{} MB (limit 500 MB)", size / 1024 / 1024),
+        ));
+    }
     let text = std::fs::read_to_string(path).map_err(|e| CmdError::other("file", e))?;
     Session::from_json(&text).map_err(|e| CmdError::other("file_damaged", e))
 }
@@ -850,7 +863,17 @@ async fn interpret_frames(
 /// were abused to try.
 fn writable(path: &str, extensions: &[&str]) -> CmdResult<std::path::PathBuf> {
     let p = std::path::PathBuf::from(path);
+    // Network paths (\\server\share) are refused: on Windows, opening one
+    // can hand the user's login to that server. The portable-mode marker is
+    // not a file the window may overwrite.
+    let network = path.starts_with("\\\\") || path.starts_with("//");
+    let marker = p
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.eq_ignore_ascii_case(portable::MARKER));
     let ok = p.is_absolute()
+        && !network
+        && !marker
         && p.file_name().is_some()
         && p.extension()
             .and_then(|e| e.to_str())
@@ -985,5 +1008,7 @@ mod tests {
         }
         // Only a full path, as the save window gives.
         assert!(writable("relatorio.html", &["html"]).is_err());
+        assert!(writable(r"\\servidor\pasta\x.html", &["html"]).is_err());
+        assert!(!ok("portable.txt", &["txt"]));
     }
 }
