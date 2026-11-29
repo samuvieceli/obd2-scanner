@@ -581,6 +581,22 @@ flowchart LR
     mk -- não --> win[("Pasta do usuário<br/>no Windows")]
 ```
 
+### Acesso da IA (Claude Desktop)
+
+Desligado por padrão. Ligado em **Configurações → IA**, o programa guarda uma cópia **criptografada** das gravações numa pasta `ia` (a chave fica com o Windows, sem senha). O Claude Desktop abre o próprio programa num modo sem janela (`--mcp`) e faz perguntas só de leitura pela entrada e saída do programa, sem nenhuma porta de rede. Antes de cada resposta sair, o filtro de privacidade tira o chassi (VIN), o nome do perfil e a localização no modo **Privado**. Nenhuma pergunta grava, apaga ou fala com o carro.
+
+```mermaid
+flowchart LR
+    rec["Gravação feita<br/>ou automática de falha<br/>ou arquivo adicionado"] -- "acesso ligado" --> enc["Criptografa<br/>(chave guardada<br/>pelo Windows)"]
+    enc --> folder[("Pasta ia/<br/>cópias + lista<br/>até 500 MB")]
+    cfg["Configurações → IA:<br/>ligado? marcadas ou todas?<br/>Privado ou Tudo?"] --> server
+    claude(["Claude Desktop"]) -- "pergunta<br/>(sem rede)" --> server["OBD2 Scanner --mcp<br/>3 perguntas só de leitura"]
+    folder --> server
+    server --> filter{"Filtro de<br/>privacidade"}
+    filter -- "resposta" --> claude
+    server --> log[("Registro<br/>de acessos")]
+```
+
 ### Dados conferidos na entrada e na saída
 
 Tudo o que o programa lê de volta é conferido antes de chegar às telas, e ele só grava onde você mandou:

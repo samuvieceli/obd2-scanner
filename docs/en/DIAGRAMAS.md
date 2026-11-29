@@ -581,6 +581,22 @@ flowchart LR
     mk -- no --> win[("User folder<br/>in Windows")]
 ```
 
+### AI access (Claude Desktop)
+
+Off by default. When turned on in **Settings → AI**, the program keeps an **encrypted** copy of the recordings in an `ia` folder (Windows keeps the key, no password). Claude Desktop starts the program itself in a mode without a window (`--mcp`) and asks read-only questions through the program's input and output, with no network port. Before each answer leaves, the privacy filter removes the VIN, the profile name and the location in **Private** mode. No question writes, deletes or talks to the car.
+
+```mermaid
+flowchart LR
+    rec["Recording made<br/>or automatic fault one<br/>or added file"] -- "access on" --> enc["Encrypts<br/>(key kept<br/>by Windows)"]
+    enc --> folder[("ia/ folder<br/>copies + list<br/>up to 500 MB")]
+    cfg["Settings → AI:<br/>on? marked or all?<br/>Private or Everything?"] --> server
+    claude(["Claude Desktop"]) -- "question<br/>(no network)" --> server["OBD2 Scanner --mcp<br/>3 read-only questions"]
+    folder --> server
+    server --> filter{"Privacy<br/>filter"}
+    filter -- "answer" --> claude
+    server --> log[("Access<br/>log")]
+```
+
 ### Data checked on the way in and out
 
 Everything the program reads back is checked before it reaches the screens, and it only writes where you told it to:

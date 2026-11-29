@@ -1,0 +1,237 @@
+// Settings → "IA (Claude Desktop)": lets Claude Desktop read the recordings.
+//
+// Off by default. Turning it on shows the warning about what the encryption
+// does not protect, then the program keeps an encrypted copy of the
+// recordings that the AI may read (only the marked ones, or all) through
+// the read-only query server (src-tauri/src/ai.rs, crates/obd-ai). The
+// privacy switch decides what leaves the computer: "private" removes the
+// VIN, the profile name and any location; "full" sends everything.
+import { ask, open } from "@tauri-apps/plugin-dialog";
+import { api, type AiAccess, type AiConfig, type AiRecording, type AiStatus } from "../api";
+import { fmtNum, getLang, t } from "../i18n";
+import { busy, button, clear, errorText, h, infoTip, section, toast } from "../ui";
+
+const warn = (message: string, okLabel: string) =>
+  ask(message, { title: t("ai.title"), kind: "warning", okLabel, cancelLabel: t("common.cancel") });
+
+const when = (ms: number) => new Date(ms).toLocaleString(getLang(), { dateStyle: "short", timeStyle: "short" });
+
+export function aiSection(): HTMLElement {
+  const body = h("div", { class: "ai-access" });
+  let st: AiStatus | null = null;
+  let log: AiAccess[] | null = null;
+
+  const apply = async (p: Promise<AiStatus>) => {
+    try {
+      st = await p;
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+    render();
+  };
+
+  const setConfig = (change: Partial<AiConfig>) => st && apply(api.aiSetConfig({ ...st.config, ...change }));
+
+  async function toggle(on: boolean) {
+    if (!st) return;
+    if (!on) return setConfig({ enabled: false });
+    // The warning is shown every time access is turned on.
+    if (await warn(t("ai.warning"), t("ai.warningAccept"))) {
+      await setConfig({ enabled: true, warning_accepted: true });
+    } else {
+      render();
+    }
+  }
+
+  async function chooseScope(scope: AiConfig["scope"]) {
+    if (scope === "all" && !(await warn(t("ai.allConfirm"), t("ai.allAccept")))) return render();
+    await setConfig({ scope });
+  }
+
+  async function choosePrivacy(privacy: AiConfig["privacy"]) {
+    if (privacy === "full" && !(await warn(t("ai.fullConfirm"), t("ai.fullAccept")))) return render();
+    await setConfig({ privacy });
+  }
+
+  const radio = <T extends string>(name: string, value: T, current: T, label: string, help: string, pick: (v: T) => void) =>
+    h(
+      "label",
+      { class: "check" },
+      h("input", { type: "radio", name, checked: value === current, onchange: () => pick(value) }),
+      h("span", null, label),
+      infoTip(help),
+    );
+
+  function recordingRow(r: AiRecording, all: boolean): HTMLElement {
+    const mins = r.duration_s / 60;
+    return h(
+      "li",
+      { class: "row ai-rec" },
+      h(
+        "label",
+        { class: "check grow" },
+        h("input", {
+          type: "checkbox",
+          checked: all || r.marked,
+          disabled: all,
+          title: all ? t("ai.allShared") : t("ai.markHelp"),
+          onchange: (e: Event) => void apply(api.aiSetMarked(r.id, (e.target as HTMLInputElement).checked)),
+        }),
+        h(
+          "span",
+          null,
+          when(r.started_at_unix_ms),
+          " · ",
+          t("ai.minutes", { n: fmtNum(mins, mins < 10 ? 1 : 0) }),
+          " · ",
+          h("span", { class: "muted" }, r.label || t(`ai.source.${r.source}`)),
+        ),
+      ),
+      button(t("ai.remove"), () => void apply(api.aiRemove(r.id)), "ghost", { title: t("ai.removeHelp") }),
+    );
+  }
+
+  function claudeBlock(s: AiStatus): HTMLElement {
+    const setup = button(t("ai.claudeSetup"), () =>
+      void busy(setup, async () => {
+        try {
+          st = await api.aiSetupClaude();
+          toast(t("ai.claudeDone"), "ok");
+        } catch (e) {
+          toast(errorText(e), "error");
+        }
+        render();
+      }),
+    "primary");
+    const copy = button(t("ai.claudeCopy"), () =>
+      void navigator.clipboard.writeText(s.claudeSnippet).then(
+        () => toast(t("ai.claudeCopied"), "ok"),
+        () => toast(t("ai.claudeCopyFailed"), "error"),
+      ),
+    );
+    return h(
+      "div",
+      { class: "ai-claude" },
+      h("h3", null, t("ai.claudeTitle")),
+      h("p", { class: s.claudeConfigured ? "ok-text" : "muted small" }, s.claudeConfigured ? t("ai.claudeReady") : t("ai.claudeHelp")),
+      h("div", { class: "row" }, setup, copy),
+    );
+  }
+
+  function recordingsBlock(s: AiStatus): HTMLElement {
+    const all = s.config.scope === "all";
+    const add = button(t("ai.addFile"), async () => {
+      const path = await open({ multiple: false, filters: [{ name: "JSON", extensions: ["json"] }] });
+      if (typeof path === "string") await busy(add, () => apply(api.aiAddFile(path)));
+    });
+    const auto = button(t("ai.importAuto"), () =>
+      void busy(auto, async () => {
+        try {
+          const n = await api.aiImportAutomatic();
+          toast(t("ai.imported", { n }), "ok");
+        } catch (e) {
+          toast(errorText(e), "error");
+        }
+        await apply(api.aiStatus());
+      }),
+    );
+    return h(
+      "div",
+      null,
+      h("h3", null, t("ai.recordingsTitle")),
+      h("p", { class: "muted small" }, all ? t("ai.recordingsAll") : t("ai.recordingsMarked")),
+      h("div", { class: "row" }, add, auto),
+      s.recordings.length
+        ? h("ul", { class: "plain-list" }, s.recordings.map((r) => recordingRow(r, all)))
+        : h("p", { class: "muted small" }, t("ai.noRecordings")),
+    );
+  }
+
+  function logBlock(): HTMLElement {
+    const box = h("div");
+    const show = button(log ? t("ai.logHide") : t("ai.logShow"), async () => {
+      log = log ? null : await api.aiLog().catch(() => []);
+      render();
+    });
+    box.append(h("h3", null, t("ai.logTitle")), h("p", { class: "muted small" }, t("ai.logHelp")), h("div", { class: "row" }, show));
+    if (log) {
+      box.append(
+        log.length
+          ? h(
+              "ul",
+              { class: "plain-list small" },
+              log.map((a) =>
+                h(
+                  "li",
+                  { class: a.ok ? "" : "muted" },
+                  when(a.t_unix_ms),
+                  " · ",
+                  t(`ai.tools.${a.tool}`).startsWith("ai.tools.") ? a.tool : t(`ai.tools.${a.tool}`),
+                  a.ok ? "" : ` · ${t("ai.refused")}`,
+                ),
+              ),
+            )
+          : h("p", { class: "muted small" }, t("ai.logEmpty")),
+        button(t("ai.logClear"), async () => {
+          await api.aiClearLog().catch((e) => toast(errorText(e), "error"));
+          log = [];
+          render();
+        }, "ghost"),
+      );
+    }
+    return box;
+  }
+
+  function render() {
+    clear(body);
+    if (!st) {
+      body.append(h("p", { class: "muted small" }, t("ai.loading")));
+      return;
+    }
+    const s = st;
+    const c = s.config;
+    const reset = button(t("ai.reset"), async () => {
+      if (await warn(t("ai.resetConfirm"), t("ai.reset"))) await apply(api.aiReset());
+    }, "danger");
+    if (s.keyLost) {
+      body.append(h("p", { class: "warn-text" }, t("ai.keyLost")), reset);
+      return;
+    }
+    body.append(
+      h(
+        "label",
+        { class: "check" },
+        h("input", { type: "checkbox", checked: c.enabled, onchange: (e: Event) => void toggle((e.target as HTMLInputElement).checked) }),
+        h("strong", null, t("ai.enable")),
+        infoTip(t("ai.enableHelp")),
+      ),
+    );
+    if (c.enabled) {
+      body.append(
+        h(
+          "fieldset",
+          { class: "plain" },
+          h("legend", null, t("ai.scopeTitle")),
+          radio("ai-scope", "marked", c.scope, t("ai.scopeMarked"), t("ai.scopeMarkedHelp"), chooseScope),
+          radio("ai-scope", "all", c.scope, t("ai.scopeAll"), t("ai.scopeAllHelp"), chooseScope),
+        ),
+        h(
+          "fieldset",
+          { class: "plain" },
+          h("legend", null, t("ai.privacyTitle")),
+          radio("ai-privacy", "private", c.privacy, t("ai.privacyPrivate"), t("ai.privacyPrivateHelp"), choosePrivacy),
+          radio("ai-privacy", "full", c.privacy, t("ai.privacyFull"), t("ai.privacyFullHelp"), choosePrivacy),
+        ),
+        claudeBlock(s),
+        recordingsBlock(s),
+        logBlock(),
+      );
+    }
+    body.append(h("p", { class: "muted small" }, t("ai.limits")));
+    if (c.enabled || s.recordings.length) body.append(reset);
+  }
+
+  render();
+  void apply(api.aiStatus());
+  return section(t("ai.title"), h("p", { class: "muted small" }, t("ai.intro")), body);
+}
