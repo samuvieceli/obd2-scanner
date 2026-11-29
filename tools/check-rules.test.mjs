@@ -10,6 +10,8 @@ describe("verificador de regras", () => {
     expect(ptPtTerms("x", "Abra o ficheiro no ecrã")).toHaveLength(1);
     expect(ptPtTerms("x", "Nada de \"ecrã\" nem \"ficheiro\"")).toEqual([]);
     expect(ptPtTerms("x", "roído por rato e o arquivo")).toEqual([]);
+    expect(ptPtTerms("x", "Não consegue aceder ao registo")).toHaveLength(1);
+    expect(ptPtTerms("x", "o registro de acessos")).toEqual([]);
   });
   it("P9: acha recurso externo, aceita local e links normais", () => {
     expect(externalResources("i", '<script src="https://cdn.x/a.js"></script>')).toHaveLength(1);
@@ -20,6 +22,8 @@ describe("verificador de regras", () => {
     expect(msiTargets("c", '"targets": ["nsis", "msi"]')).toHaveLength(1);
     expect(msiTargets("c", '"targets": ["nsis"]')).toEqual([]);
     expect(msiTargets("w", "# no .msi for now")).toEqual([]);
+    expect(msiTargets("c", '"targets": "all"')).toHaveLength(1);
+    expect(msiTargets("src-tauri/tauri.conf.json", '{"bundle": {"active": true}}')).toHaveLength(1);
   });
   it("cita regra inexistente", () => {
     const rules = "| P1 | a |\n| T2 | b |";
@@ -41,6 +45,9 @@ describe("verificador de regras", () => {
     expect(elmWriteInUi("a.ts", 'send("ATPP 01 SV 00")')).toHaveLength(1);
     expect(elmWriteInUi("a.ts", 'send("ATZ")')).toEqual([]);
     expect(elmWriteInUi("a.ts", 'const refused = ["ATPP"]; // recusados')).toEqual([]);
+    // A palavra "recusado" em outra linha não libera o arquivo inteiro.
+    expect(elmWriteInUi("a.ts", '// comandos recusados ficam no Rust\nsend("ATBRT 20")')).toHaveLength(1);
+    expect(elmWriteInUi("a.ts", 'send("AT@3 abc")')).toHaveLength(1);
   });
   it("regras pt e en iguais", () => {
     expect(ruleIdsMatch("| P1 | a |\n| T2 | b |", "| P1 | a |\n| T2 | b |")).toEqual([]);
@@ -54,10 +61,10 @@ describe("verificador de regras", () => {
     expect(whoChecksCovers("| P1 | a |")).toHaveLength(1);
   });
   it("P2 bate com o código", () => {
-    const row = "| P2 | recusados (`ATPP`, `ATCV`, `ATSD`, `ATBRD`) |";
-    expect(p2CommandsInCode(row, "ATPP ATCV ATSD ATBRD")).toEqual([]);
-    expect(p2CommandsInCode(row, "ATPP ATCV ATSD")).toHaveLength(1);
-    expect(p2CommandsInCode("| P2 | `ATPP` |", "ATPP")).toHaveLength(3);
+    const row = "| P2 | recusados (`ATPP`, `ATCV`, `ATSD`, `ATBRD`, `ATBRT`, `AT@3`) |";
+    expect(p2CommandsInCode(row, "ATPP ATCV ATSD ATBRD ATBRT AT@3")).toEqual([]);
+    expect(p2CommandsInCode(row, "ATPP ATCV ATSD ATBRT AT@3")).toHaveLength(1);
+    expect(p2CommandsInCode("| P2 | `ATPP` |", "ATPP")).toHaveLength(5);
   });
   it("checklist do PR", () => {
     expect(pullRequestChecklist("## Checklist (T22)\n- [x] Li `AGENTS.md` e")).toEqual([]);

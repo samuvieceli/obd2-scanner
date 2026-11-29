@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+    # "edited": corrigir o checklist no texto do PR roda a verificação de novo (T22).
+    types: [opened, synchronize, reopened, edited]
   workflow_dispatch:
 
 # Cancela execuções antigas do mesmo PR para economizar minutos
