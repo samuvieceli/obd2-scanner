@@ -2581,6 +2581,7 @@ dependencies = [
 name = "obd2-scanner"
 version = "0.9.0-beta"
 dependencies = [
+ "obd-ai",
  "obd-core",
  "serde",
  "serde_json",
