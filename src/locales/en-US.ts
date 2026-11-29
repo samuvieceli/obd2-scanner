@@ -2215,6 +2215,13 @@ const enUS: Messages = {
     { term: "MAF sensor (mass air flow)", desc: "Measures how many grams of air per second enter the engine. Not every car has one: many use only MAP." },
     { term: "Smart charging", desc: "Many recent cars lower the alternator voltage (12.6–13.2 V) when the battery is full, to save fuel. So a slightly low voltage with the engine running is not always a fault." },
     { term: "Deceleration fuel cut-off", desc: "Lifting off the throttle with a gear engaged makes the computer cut injection. At that moment the O2 sensor reads \"lean\" and fuel trims mean nothing: the program ignores those moments." },
+    { term: "Control unit (ECU)", desc: "Electronic module that controls a part of the car: engine, transmission, ABS brakes, airbag. Through OBD the program talks to the engine and transmission control units (and the hybrid system); the others use each manufacturer's own addresses." },
+    { term: "Mode 06 (control unit tests)", desc: "Results of the self-tests the control unit runs on parts such as the catalytic converter, oxygen sensors and cylinders, with the measured value and the accepted limits. A failed test can point to the fault before a trouble code shows up." },
+    { term: "Readiness monitors", desc: "The control unit's self-tests of the emission systems. They become incomplete after clearing the codes or disconnecting the battery and go back to complete after a few days of driving." },
+    { term: "Calibration ID (CVN)", desc: "Identification of the software in the engine control unit (Calibration ID) and the number that checks it was not changed (CVN). Useful to know the software version." },
+    { term: "Black box", desc: "Program feature that keeps the last 2 minutes of reading and saves by itself the minutes before and after a new trouble code shows up or the check engine light turns on." },
+    { term: "HUD (head-up display)", desc: "Screen with large mirrored numbers to reflect on the windshield at night." },
+    { term: "Debug mode", desc: "A diary of what the program does inside (commands to the adapter, answers, errors), so an AI can find the cause of connection problems. Off by default." },
   ],
   safety: {
     title: "Before you start: safety",
