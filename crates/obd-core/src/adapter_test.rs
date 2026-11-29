@@ -150,7 +150,12 @@ pub fn test_adapter(elm: &mut Elm327) -> Result<AdapterReport> {
                 }
             }
             Err(crate::ObdError::Timeout) => ProbeResult::NoAnswer,
-            Err(e) => return Err(e),
+            Err(e) => {
+                // Earlier probes may have changed settings: put them back
+                // (best effort) before giving up, as P2 asks.
+                let _ = elm.reconfigure();
+                return Err(e);
+            }
         };
         probes.push(Probe {
             version,

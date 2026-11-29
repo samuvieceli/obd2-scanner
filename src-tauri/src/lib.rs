@@ -456,6 +456,12 @@ fn reopener(mut req: ConnectRequest, found: &AdapterInfo, app: AppHandle) -> wor
 /// Tries to reach the vehicle again (e.g. after turning the ignition on).
 #[tauri::command]
 async fn retry_vehicle(state: State<'_, AppState>) -> CmdResult<AdapterInfo> {
+    // Leaving the terminal could not put the adapter's setup back (car off):
+    // do it now, so live reading does not stay paused (see restore_adapter).
+    if state.terminal_changed_setup.load(Ordering::Relaxed) {
+        on_worker(&state, |elm| elm.reconfigure()).await?;
+        state.terminal_changed_setup.store(false, Ordering::Relaxed);
+    }
     let info = on_worker(&state, |elm| elm.connect_vehicle().cloned()).await?;
     *state.adapter.lock().unwrap() = Some(info.clone());
     Ok(info)
@@ -724,8 +730,8 @@ async fn restore_adapter(state: State<'_, AppState>) -> CmdResult<bool> {
         return Ok(false);
     }
     on_worker(&state, |elm| elm.reconfigure()).await?;
-    // Cleared only once the setup is back: a failed attempt is retried and
-    // live reading stays paused meanwhile (see the worker).
+    // Cleared only once the setup is back: live reading stays paused
+    // meanwhile (see the worker); "try again" on the car retries it.
     state.terminal_changed_setup.store(false, Ordering::Relaxed);
     Ok(true)
 }
