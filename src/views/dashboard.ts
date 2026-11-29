@@ -21,7 +21,7 @@ import { TRIP_IDS, average, averageSpeed, type TripId } from "../trips";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { lastDrive, showSummary } from "./drive-summary";
 import { CURRENCY, tripCost } from "../cost";
-import { flexPair, type FuelId } from "../fuels";
+import { flexPair, isDieselFuel, type FuelId } from "../fuels";
 import { normalize } from "../search";
 import { prefs, profile, saveProfile } from "../prefs";
 import { saveDiagnostics } from "../recording-diagnostics";
@@ -390,7 +390,7 @@ export function mount(root: HTMLElement) {
     const cal = calibrationMethod();
     const f = fillTracker();
     const filling = f && f.method === cal ? f : null;
-    const key = `${cal}|${filling?.since ?? ""}|${cal ? calibratedFills(cal) : 0}|${missing.join()}|${!!state.playback}|${lastDrive?.endedAt ?? ""}|${noPrice}|${flexBlind}|${getLang()}|${m.a.running}|${m.b.running}|${profile().id}`;
+    const key = `${cal}|${filling?.since ?? ""}|${cal ? calibratedFills(cal) : 0}|${missing.join()}|${!!state.playback}|${lastDrive?.endedAt ?? ""}|${noPrice}|${flexBlind}|${getLang()}|${m.a.running}|${m.b.running}|${profile().id}|${profile().fuel}`;
     if (key === actionsFor) return;
     actionsFor = key;
     clear(tripActions);
@@ -402,6 +402,9 @@ export function mount(root: HTMLElement) {
           api.setLive(readKeys(), state.polling).catch((e) => toast(errorText(e), "error"));
         }, "ghost"),
       );
+    }
+    if (isDieselFuel(profile().fuel) && !!state.adapter && !isSupported("fuel_rate")) {
+      tripActions.append(h("p", { class: "muted small" }, t("trip.dieselNoRate")));
     }
     if (flexBlind) {
       const pair = flexPair(prefs().fuelRegion);

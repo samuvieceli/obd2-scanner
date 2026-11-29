@@ -8,7 +8,7 @@
 // Ethanol content from PID 52 is used for flex cars when available.
 import { emit, isSupported, on, pushCalculated, recentValues, state } from "./store";
 import { prefs, profile, saveProfile } from "./prefs";
-import { fuelProps as propsOf, type FuelProps } from "./fuels";
+import { fuelProps as propsOf, isDieselFuel, type FuelProps } from "./fuels";
 import { advanceFill, closeFill, detectMethod, loadFill, saveFill, startFill, type FillResult, type FillTracker } from "./refuel";
 import { advance, loadMeters, MAX_STEP_S, resetMeter, saveMeters, type TripId, type TripMeters } from "./trips";
 import { SpeedFilter } from "./speedcheck";
@@ -40,6 +40,8 @@ export function correction(method: "maf" | "map"): number {
 
 /** Fuel flow in L/h before the correction, with the calculation used. */
 function baseFlow(v: Record<string, number>): { lph: number; method: "maf" | "map" } | undefined {
+  // Diesel: the air flow says nothing about the fuel (see isDieselFuel).
+  if (isDieselFuel(profile().fuel)) return undefined;
   const b = baseAir(v);
   if (!b) return undefined;
   const { afr, density } = fuelProps();
@@ -59,9 +61,16 @@ export function fuelFlow(v: Record<string, number>): number | undefined {
   return b && b.lph * correction(b.method);
 }
 
+/** Above this the instant economy is a coasting artefact, not a number to show. */
+const MAX_INSTANT_KMPL = 100;
+
 /** Instant economy in km/L: only when moving and burning fuel. */
 function economy(lph: number | undefined, speed: number | undefined): number | undefined {
-  return lph !== undefined && speed !== undefined && speed > 3 && lph > 0.05 ? speed / lph : undefined;
+  if (lph === undefined || speed === undefined || speed <= 3 || lph <= 0.05) return undefined;
+  // Slowing down with the fuel cut gives 150, 1,000 km/L...: shown as "—"
+  // (the chart would be flattened by it).
+  const e = speed / lph;
+  return e <= MAX_INSTANT_KMPL ? e : undefined;
 }
 
 /** Calculated parameters (calc.ts) for one set of car values. */
@@ -233,7 +242,7 @@ function onFrame() {
   const base = v.fuel_rate === undefined ? baseFlow(v) : undefined;
   const lph = v.fuel_rate ?? (base && base.lph * correction(base.method));
   trip.lph = lph;
-  trip.source = v.fuel_rate !== undefined ? "pid" : v.maf !== undefined ? "maf" : lph !== undefined ? "map" : null;
+  trip.source = v.fuel_rate !== undefined ? "pid" : lph === undefined ? null : v.maf !== undefined ? "maf" : "map";
   const speed = speedFilter.push(t, v.speed);
   trip.kmpl = economy(lph, speed);
   // Kept like a car value so the Charts screen can draw it.

@@ -442,6 +442,7 @@ const enUS: Messages = {
     title: "Trip computer",
     help: "Fuel use and trip data calculated by the program from the sensors (fuel rate, MAF or MAP). It is an estimate, usually within 5% to 15%. Set the fuel and engine size in Settings for better accuracy.",
     needs: "To calculate fuel use, add to the dashboard: {names}.",
+    dieselNoRate: "Diesel engine: consumption can only be shown when the car reports the fuel rate, and this one does not. A diesel runs with much more air than the fuel needs, so working it out from the air flow (MAF or MAP) would be off by half or more.",
     flexUnknown: "This car does not report the ethanol share over OBD2, so consumption is calculated as if it were gasoline. Tell what is in the tank (you can change it later in Settings):",
     addKeys: "Add parameters",
     instant: "Fuel use now",

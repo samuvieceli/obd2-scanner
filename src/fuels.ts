@@ -199,6 +199,15 @@ export function fuelProps(fuel: FuelType, ethanolPercent: number | undefined, re
   return fuel === "auto" ? flexProps(ethanolPercent, region) : FUELS[fuel];
 }
 
+/**
+ * Diesel-type fuels. A diesel engine runs with much more air than the fuel
+ * needs (lambda 1.5 to 4), so fuel cannot be worked out from the air flow:
+ * only the fuel rate the car reports (PID 5E) is usable.
+ */
+export function isDieselFuel(fuel: FuelType): boolean {
+  return fuel !== "auto" && ["diesel", "biodiesel", "hvo"].includes(FUELS[fuel].slot);
+}
+
 /** Saved profiles of older versions used other names. */
 export function migrateFuel(fuel: string | undefined): FuelType {
   if (fuel === "gasoline_e27") return "gasoline";

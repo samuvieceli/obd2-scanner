@@ -325,15 +325,23 @@ pub fn wmi_count() -> usize {
 /// Decodes a VIN. `current_year` is used to resolve the model year cycle.
 pub fn decode_vin(vin: &str, current_year: u16) -> VinInfo {
     let vin: String = vin.trim().to_ascii_uppercase();
+    // 17 times the same character (all zeros, all F) is what a unit with no
+    // VIN stored answers: not a real VIN, so no maker or country either.
+    let placeholder = vin.chars().all(|c| Some(c) == vin.chars().next());
     let valid_format = vin.len() == 17
+        && !placeholder
         && vin
             .chars()
             .all(|c| c.is_ascii_alphanumeric() && !matches!(c, 'I' | 'O' | 'Q'));
-    let wmi = vin.chars().take(3).collect::<String>();
+    let wmi = if placeholder {
+        String::new()
+    } else {
+        vin.chars().take(3).collect::<String>()
+    };
     let (region, country) = region_country(&wmi);
     let manufacturer = WMI
         .iter()
-        .filter(|(prefix, _)| wmi.starts_with(prefix))
+        .filter(|(prefix, _)| !wmi.is_empty() && wmi.starts_with(prefix))
         .max_by_key(|(prefix, _)| prefix.len())
         .map(|(_, name)| name.to_string());
     // Position 9 is a check digit only where the law requires it (North
@@ -483,6 +491,14 @@ mod tests {
     fn rejects_bad_format() {
         let v = decode_vin("ABC", 2026);
         assert!(!v.valid_format);
+        for junk in [
+            "00000000000000000",
+            "FFFFFFFFFFFFFFFFF",
+            "11111111111111111",
+        ] {
+            let v = decode_vin(junk, 2026);
+            assert!(!v.valid_format && v.manufacturer.is_none(), "{junk}");
+        }
         assert_eq!(v.check_digit_ok, None);
     }
 

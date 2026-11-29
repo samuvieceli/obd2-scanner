@@ -440,6 +440,7 @@ const ptBR = {
     title: "Computador de bordo",
     help: "Consumo e viagem calculados pelo programa a partir dos sensores (vazão de combustível, MAF ou MAP). É uma estimativa: a margem costuma ficar entre 5% e 15%. Ajuste o combustível e a cilindrada em Configurações para melhorar a precisão.",
     needs: "Para calcular o consumo, inclua no painel: {names}.",
+    dieselNoRate: "Motor diesel: o consumo só pode ser mostrado quando o carro informa a vazão de combustível, e este não informa. O diesel trabalha com muito mais ar do que o combustível precisa, então a conta pelo ar (MAF ou MAP) erraria pela metade ou mais.",
     flexUnknown: "Este carro não informa o percentual de etanol pelo OBD2, então o consumo é calculado como se fosse gasolina. Diga o que está no tanque (dá para mudar depois em Configurações):",
     addKeys: "Incluir parâmetros",
     instant: "Consumo agora",
