@@ -34,7 +34,14 @@ pub struct Access {
 pub fn append(dir: &Path, access: &Access) -> Result<()> {
     let path = dir.join(FILE);
     if std::fs::metadata(&path).is_ok_and(|m| m.len() >= MAX_BYTES) {
-        std::fs::rename(&path, dir.join(OLD_FILE))?;
+        // Another process may have just rotated it, or the old file may be
+        // locked (antivirus): the line is still written, never dropped.
+        if std::fs::rename(&path, dir.join(OLD_FILE)).is_err()
+            && std::fs::metadata(&path).is_ok_and(|m| m.len() >= 2 * MAX_BYTES)
+        {
+            // Cannot rotate and the file keeps growing: start it over.
+            let _ = std::fs::write(&path, b"");
+        }
     }
     let mut line = serde_json::to_string(access)?;
     line.push('\n');

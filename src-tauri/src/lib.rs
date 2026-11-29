@@ -757,7 +757,18 @@ async fn add_recording_diagnostics(
     started_at: u64,
     snapshot: obd_core::session::Snapshot,
 ) -> CmdResult<bool> {
-    Ok(state.recorder.lock().unwrap().attach(started_at, snapshot))
+    let mut r = state.recorder.lock().unwrap();
+    let attached = r.attach(started_at, snapshot);
+    // Reads that finished after the recording stopped (codes at the end)
+    // also reach the AI's copy.
+    if attached
+        && !r.is_recording()
+        && let Some(session) = r.last.clone()
+    {
+        let dir = state.ai_dir.lock().unwrap().clone();
+        ai::copy_if_enabled(dir, session, obd_ai::store::Source::Recording);
+    }
+    Ok(attached)
 }
 
 /// Summary for the diagnostic report: of the recording saved at `path`, or

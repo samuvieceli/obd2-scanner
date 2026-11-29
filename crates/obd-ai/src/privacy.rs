@@ -30,19 +30,25 @@ pub enum Privacy {
     Full,
 }
 
-/// Keys dropped in Private mode, compared without case. `serial` and
-/// `plant_code` are parts of the VIN (decoded VIN info); the rest is
-/// location, kept here so a future GPS track cannot leak by mistake.
-const SENSITIVE_KEYS: &[&str] = &[
+/// Words that make a key sensitive in Private mode, wherever they appear in
+/// the key (`vin`, `vehicle_vin`, `vinNumber`, `ecu_serial`, `profileName`,
+/// `latitude_deg`...). Keys are cut into words at `_`, `-`, spaces and
+/// lower-to-upper case changes, so `driving` or `provincial` do not match.
+/// `serial` and `plant` are parts of the VIN (decoded VIN info); the
+/// location words are here so a future GPS track cannot leak by mistake.
+const SENSITIVE_WORDS: &[&str] = &[
     "vin",
     "vins",
     "serial",
-    "plant_code",
+    "plant",
+    "chassi",
+    "chassis",
     "plate",
     "placa",
     "profile",
-    "profile_name",
     "owner",
+    "proprietario",
+    "nome",
     "latitude",
     "longitude",
     "lat",
@@ -54,12 +60,43 @@ const SENSITIVE_KEYS: &[&str] = &[
     "track",
 ];
 
-/// Shortest secret searched in the texts: a 2-letter profile name ("Eu")
-/// would otherwise blank half of the words.
-const MIN_SECRET_LEN: usize = 4;
+/// Shortest name hidden in the texts: a 2-letter profile name ("Eu") would
+/// otherwise blank half of the words. Counted in letters and digits.
+const MIN_NAME_LEN: usize = 4;
+/// Shortest piece of a VIN hidden in the texts.
+const MIN_VIN_PART: usize = 6;
 
-fn sensitive_key(key: &str) -> bool {
-    SENSITIVE_KEYS.iter().any(|k| k.eq_ignore_ascii_case(key))
+/// The words of a key, lower case: `vehicleIdentificationNumber` →
+/// `vehicle`, `identification`, `number`.
+fn key_words(key: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut cur = String::new();
+    let mut prev_lower = false;
+    for c in key.chars() {
+        if !c.is_alphanumeric() {
+            if !cur.is_empty() {
+                words.push(std::mem::take(&mut cur));
+            }
+            prev_lower = false;
+            continue;
+        }
+        if c.is_uppercase() && prev_lower && !cur.is_empty() {
+            words.push(std::mem::take(&mut cur));
+        }
+        prev_lower = c.is_lowercase() || c.is_ascii_digit();
+        cur.extend(c.to_lowercase());
+    }
+    if !cur.is_empty() {
+        words.push(cur);
+    }
+    words
+}
+
+/// Whether a key (or the `key` of an identity entry) names a private fact.
+pub fn sensitive_key(key: &str) -> bool {
+    let words = key_words(key);
+    words.iter().any(|w| SENSITIVE_WORDS.contains(&w.as_str()))
+        || (words.iter().any(|w| w == "identification") && words.iter().any(|w| w == "number"))
 }
 
 /// Make, model year and country decoded from the VIN: what Private still
@@ -86,17 +123,41 @@ impl VehicleSummary {
     }
 }
 
+/// A text to hide, kept as its letters and digits in lower case, so it is
+/// found whatever the case, accents kept, and whatever spaces or dashes
+/// were put between its characters ("9BW ZZZ 377...", "Carro  do  João").
+#[derive(PartialEq)]
+struct Secret {
+    chars: Vec<char>,
+    /// Names must be whole words ("Load" does not hide "engine_load");
+    /// VINs are hidden even glued to other text ("VIN9BW...").
+    whole_word: bool,
+}
+
+/// Letters and digits of `text` in lower case, with the byte range each came
+/// from.
+fn fold(text: &str) -> Vec<(char, usize, usize)> {
+    text.char_indices()
+        .filter(|(_, c)| c.is_alphanumeric())
+        .map(|(i, c)| (c.to_lowercase().next().unwrap_or(c), i, i + c.len_utf8()))
+        .collect()
+}
+
+fn folded(text: &str) -> Vec<char> {
+    fold(text).into_iter().map(|(c, _, _)| c).collect()
+}
+
 /// The filter for one answer to the AI.
 pub struct Filter {
     privacy: Privacy,
-    /// Upper-case texts to hide wherever they appear.
-    secrets: Vec<String>,
+    secrets: Vec<Secret>,
 }
 
 impl Filter {
-    /// `secrets`: texts known to be private (VINs, the profile name). The
-    /// VINs inside the data itself are found by [`Filter::learn`].
-    pub fn new<I, S>(privacy: Privacy, secrets: I) -> Self
+    /// `names`: texts known to be private as whole words (profile name,
+    /// names of the recordings). VINs go in with [`Filter::add_vin`], and
+    /// those inside the data are found by [`Filter::learn`].
+    pub fn new<I, S>(privacy: Privacy, names: I) -> Self
     where
         I: IntoIterator<Item = S>,
         S: AsRef<str>,
@@ -105,8 +166,8 @@ impl Filter {
             privacy,
             secrets: Vec::new(),
         };
-        for s in secrets {
-            f.add_secret(s.as_ref());
+        for n in names {
+            f.add(n.as_ref(), true, MIN_NAME_LEN);
         }
         f
     }
@@ -115,36 +176,62 @@ impl Filter {
         self.privacy
     }
 
-    fn add_secret(&mut self, s: &str) {
-        let s = s.trim().to_ascii_uppercase();
-        if s.chars().count() >= MIN_SECRET_LEN && !self.secrets.contains(&s) {
-            self.secrets.push(s);
+    fn add(&mut self, text: &str, whole_word: bool, min: usize) {
+        let chars = folded(text);
+        if chars.len() < min {
+            return;
+        }
+        let secret = Secret { chars, whole_word };
+        if !self.secrets.contains(&secret) {
+            self.secrets.push(secret);
         }
     }
 
-    /// Adds as secrets the texts kept under sensitive keys in `v` (e.g. the
-    /// VIN of each control unit), so they are also hidden where they show
-    /// up in other texts. Call before [`Filter::apply`].
+    /// A chassis number to hide anywhere, also its last 8 characters (the
+    /// part that tells one car from another).
+    pub fn add_vin(&mut self, vin: &str) {
+        self.add(vin, false, MIN_VIN_PART);
+        let chars = folded(vin);
+        if chars.len() >= 17 {
+            let tail: String = chars[chars.len() - 8..].iter().collect();
+            self.add(&tail, false, MIN_VIN_PART);
+        }
+    }
+
+    /// Learns the texts kept under sensitive keys in `v` (e.g. the VIN of
+    /// each control unit, its serial part), so they are also hidden where
+    /// they show up in other texts. Call before [`Filter::apply`].
     pub fn learn(&mut self, v: &Value) {
         match v {
             Value::Object(map) => {
                 for (k, x) in map {
-                    if sensitive_key(k)
-                        && let Value::String(s) = x
-                    {
-                        self.add_secret(s);
+                    // A group under a sensitive key (`vinInfo`) is read
+                    // field by field below: its make and year are not secret.
+                    if sensitive_key(k) && !x.is_object() {
+                        self.learn_all(x);
                     }
                     self.learn(x);
                 }
                 // {"key": "vin", "value": "9BW..."} (identity lists).
-                if let (Some(Value::String(k)), Some(Value::String(s))) =
-                    (map.get("key"), map.get("value"))
-                    && sensitive_id(k)
+                if let (Some(Value::String(k)), Some(x)) = (map.get("key"), map.get("value"))
+                    && sensitive_key(k)
                 {
-                    self.add_secret(s);
+                    self.learn_all(x);
                 }
             }
             Value::Array(items) => items.iter().for_each(|x| self.learn(x)),
+            _ => {}
+        }
+    }
+
+    /// Every text under a sensitive key, also inside lists and numbers.
+    fn learn_all(&mut self, v: &Value) {
+        match v {
+            Value::String(s) if folded(s).len() >= 17 => self.add_vin(s),
+            Value::String(s) => self.add(s, true, MIN_VIN_PART),
+            Value::Number(n) => self.add(&n.to_string(), true, MIN_VIN_PART),
+            Value::Array(items) => items.iter().for_each(|x| self.learn_all(x)),
+            Value::Object(_) => self.learn(v),
             _ => {}
         }
     }
@@ -157,14 +244,20 @@ impl Filter {
         match v {
             Value::Object(map) => {
                 let old = std::mem::take(map);
-                let id_pair = matches!(old.get("key"), Some(Value::String(k)) if sensitive_id(k));
+                let id_pair = matches!(old.get("key"), Some(Value::String(k)) if sensitive_key(k));
                 let mut out = Map::new();
                 for (k, mut x) in old {
-                    if sensitive_key(&k) || (id_pair && k == "value") {
+                    // A sensitive key with a value is dropped; one holding a
+                    // group (`vinInfo`) is opened and its private parts go,
+                    // so make and year inside it stay.
+                    if (sensitive_key(&k) && !x.is_object()) || (id_pair && k == "value") {
                         continue;
                     }
                     self.apply(&mut x);
-                    out.insert(self.text(&k), x);
+                    // Keys are names from the program (parameters, fields):
+                    // only a VIN is looked for in them, never a name, so a
+                    // recording called "Load" cannot rename `engine_load`.
+                    out.insert(self.hide(&k, false), x);
                 }
                 *map = out;
             }
@@ -176,44 +269,68 @@ impl Filter {
 
     /// `s` with the secrets and anything shaped like a VIN replaced.
     pub fn text(&self, s: &str) -> String {
+        self.hide(s, true)
+    }
+
+    fn hide(&self, s: &str, names: bool) -> String {
         if self.privacy == Privacy::Full {
             return s.to_owned();
         }
-        let mut out = s.to_owned();
-        for secret in &self.secrets {
-            out = replace_ignoring_case(&out, secret, HIDDEN);
+        let f = fold(s);
+        let mut ranges: Vec<(usize, usize)> = Vec::new();
+        for secret in self.secrets.iter().filter(|x| names || !x.whole_word) {
+            let n = secret.chars.len();
+            if n == 0 || f.len() < n {
+                continue;
+            }
+            for i in 0..=f.len() - n {
+                if f[i..i + n]
+                    .iter()
+                    .map(|x| x.0)
+                    .eq(secret.chars.iter().copied())
+                {
+                    let (start, end) = (f[i].1, f[i + n - 1].2);
+                    if secret.whole_word && !word_edges(s, start, end) {
+                        continue;
+                    }
+                    ranges.push((start, end));
+                }
+            }
         }
+        let out = if ranges.is_empty() {
+            s.to_owned()
+        } else {
+            cut(s, ranges)
+        };
         hide_vin_shapes(&out)
     }
 }
 
-/// An identity entry (`{"key": ..., "value": ...}`) whose value is private.
-fn sensitive_id(key: &str) -> bool {
-    let k = key.to_ascii_lowercase();
-    k.contains("vin") || k.contains("serial")
+/// Whether `s[start..end]` is not glued to other letters, digits or `_`.
+fn word_edges(s: &str, start: usize, end: usize) -> bool {
+    // `_` joins words in parameter names (`engine_load`).
+    let joins = |c: char| c.is_alphanumeric() || c == '_';
+    let before = s[..start].chars().next_back().is_none_or(|c| !joins(c));
+    let after = s[end..].chars().next().is_none_or(|c| !joins(c));
+    before && after
 }
 
-/// `text` with every `needle` (ASCII upper case) replaced, ignoring case.
-fn replace_ignoring_case(text: &str, needle: &str, with: &str) -> String {
-    if needle.is_empty() {
-        return text.to_owned();
-    }
-    let upper = text.to_uppercase();
-    // Upper-casing can change byte lengths outside ASCII; then match exactly.
-    if upper.len() != text.len() {
-        return text.replace(needle, with);
-    }
-    let mut out = String::with_capacity(text.len());
+/// `s` with each byte range (merged when they overlap) replaced by [`HIDDEN`].
+fn cut(s: &str, mut ranges: Vec<(usize, usize)>) -> String {
+    ranges.sort_unstable();
+    let mut out = String::with_capacity(s.len());
     let mut last = 0;
-    for (i, _) in upper.match_indices(needle) {
-        if i < last {
+    for (start, end) in ranges {
+        if end <= last {
             continue;
         }
-        out.push_str(&text[last..i]);
-        out.push_str(with);
-        last = i + needle.len();
+        if start >= last {
+            out.push_str(&s[last..start]);
+            out.push_str(HIDDEN);
+        }
+        last = end;
     }
-    out.push_str(&text[last..]);
+    out.push_str(&s[last..]);
     out
 }
 
@@ -278,6 +395,7 @@ mod tests {
     fn filtered(privacy: Privacy) -> Value {
         let mut v = sample();
         let mut f = Filter::new(privacy, ["Carro do Samuel"]);
+        f.add_vin(VIN);
         f.learn(&v);
         f.apply(&mut v);
         v
@@ -335,6 +453,64 @@ mod tests {
         ] {
             assert_eq!(f.text(keep), keep);
         }
+    }
+
+    #[test]
+    fn names_with_accents_and_spaced_vins_are_found() {
+        let mut f = Filter::new(Privacy::Private, ["Carro do João"]);
+        f.add_vin(VIN);
+        assert_eq!(f.text("carro  DO joão andou"), "[oculto] andou");
+        assert_eq!(f.text("chassi 9bw zzz 377-vt-004251."), "chassi [oculto].");
+        assert_eq!(f.text("VIN9BWZZZ377VT004251"), "VIN[oculto]");
+        assert_eq!(f.text("final VT004251"), "final [oculto]");
+    }
+
+    #[test]
+    fn names_hide_whole_words_only_and_never_keys() {
+        let mut v = serde_json::json!({"engine_load": 1, "events": [{"code": "engine_load"}, {"code": "Load"}]});
+        let f = Filter::new(Privacy::Private, ["Load"]);
+        f.apply(&mut v);
+        assert_eq!(v["engine_load"], 1);
+        assert_eq!(v["events"][0]["code"], "engine_load");
+        assert_eq!(v["events"][1]["code"], "[oculto]");
+    }
+
+    #[test]
+    fn key_names_are_read_by_words() {
+        for k in [
+            "vin",
+            "VIN",
+            "vehicle_vin",
+            "vinNumber",
+            "ecu_serial",
+            "profileName",
+            "latitude_deg",
+            "gpsFix",
+            "vehicleIdentificationNumber",
+            "chassi",
+        ] {
+            assert!(sensitive_key(k), "{k}");
+        }
+        for k in [
+            "driving",
+            "provincial",
+            "rpm",
+            "lateral_accel",
+            "ecu_name",
+            "calibration_id",
+            "engine_load",
+        ] {
+            assert!(!sensitive_key(k), "{k}");
+        }
+    }
+
+    #[test]
+    fn values_under_sensitive_keys_are_learned_even_in_lists() {
+        let mut v = serde_json::json!({"vins": ["9BWAA05U5BP012345"], "note": "9bwaa05u5bp012345"});
+        let mut f = Filter::new(Privacy::Private, Vec::<String>::new());
+        f.learn(&v);
+        f.apply(&mut v);
+        assert!(!v.to_string().to_lowercase().contains("9bwaa05u5bp012345"));
     }
 
     #[test]

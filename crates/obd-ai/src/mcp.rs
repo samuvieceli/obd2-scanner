@@ -92,18 +92,30 @@ impl<'a> Server<'a> {
         let Some(obj) = msg.as_object() else {
             return Some(error(Value::Null, -32600, "expected one JSON-RPC object"));
         };
-        let method = obj.get("method").and_then(Value::as_str);
         let id = obj.get("id").cloned();
+        let method = obj.get("method");
         let (Some(method), Some(id)) = (method, id) else {
             // Notifications (initialized, cancelled...) and stray replies.
             return None;
+        };
+        let Some(method) = method.as_str() else {
+            return Some(error(id, -32600, "method must be a string"));
         };
         let params = obj.get("params").cloned().unwrap_or(Value::Null);
         Some(match method {
             "initialize" => ok(id, initialize(&params)),
             "ping" => ok(id, json!({})),
             "tools/list" => ok(id, json!({"tools": tool_list()})),
-            "tools/call" => ok(id, self.call(&params)),
+            "tools/call" => {
+                let tool = params.get("name").and_then(Value::as_str).unwrap_or("");
+                if !tool_list()
+                    .as_array()
+                    .is_some_and(|t| t.iter().any(|x| x["name"] == tool))
+                {
+                    return Some(error(id, -32602, "unknown tool"));
+                }
+                ok(id, self.call(&params))
+            }
             _ => error(id, -32601, "method not found"),
         })
     }
@@ -270,6 +282,25 @@ mod tests {
         }
         assert_eq!(out[2]["result"], json!({}));
         assert_eq!(out[3]["error"]["code"], -32601);
+    }
+
+    #[test]
+    fn unknown_tools_and_bad_methods_are_protocol_errors() {
+        let d = folder("mcp-unknown");
+        let out = run(
+            &d,
+            &[
+                req(
+                    1,
+                    "tools/call",
+                    json!({"name": "delete_recording", "arguments": {}}),
+                ),
+                json!({"jsonrpc": "2.0", "id": 2, "method": 7}),
+            ],
+        );
+        assert_eq!(out[0]["error"]["code"], -32602);
+        assert_eq!(out[1]["error"]["code"], -32600);
+        assert!(log::read(&d, 10).is_empty(), "nothing was called");
     }
 
     #[test]

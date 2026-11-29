@@ -124,12 +124,13 @@ impl Store {
     pub fn open(dir: &Path, protector: &dyn KeyProtector) -> Result<Self> {
         std::fs::create_dir_all(dir.join(RECORDINGS_DIR))?;
         let key_path = dir.join(KEY_FILE);
-        let key = if key_path.exists() {
-            read_key(&key_path, protector)?
-        } else {
-            let key = Key::random()?;
-            write_atomic(&key_path, &protector.protect(key.bytes())?)?;
-            key
+        // Only a file that is really missing gets a new key: a file that
+        // cannot be read right now (antivirus, access denied) is never
+        // replaced, or every copy made with it would be lost.
+        let key = match std::fs::metadata(&key_path) {
+            Ok(_) => read_key(&key_path, protector)?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => create_key(&key_path, protector)?,
+            Err(e) => return Err(e.into()),
         };
         Ok(Self {
             dir: dir.to_owned(),
@@ -197,7 +198,8 @@ impl Store {
     }
 
     /// Copies a recording into the folder. The same recording (same start,
-    /// car and length) is kept once; adding it again with `marked` marks it.
+    /// car and length) is kept once: adding it again refreshes the copy
+    /// (diagnostic reads saved after it stopped) and, with `marked`, marks it.
     pub fn add(
         &self,
         session: &Session,
@@ -207,19 +209,26 @@ impl Store {
     ) -> Result<Entry> {
         let mut list = self.list()?;
         let vin = session.vehicle.vin.clone().filter(|v| !v.trim().is_empty());
+        let duration_s = session
+            .frames
+            .last()
+            .map_or(0.0, |f| f.t_ms as f64 / 1000.0);
         let same = |e: &Entry| {
             e.started_at_unix_ms == session.started_at_unix_ms
                 && e.frames == session.frames.len()
                 && e.vin == vin
+                && e.duration_s == duration_s
         };
         if let Some(e) = list.iter_mut().find(|e| same(e)) {
-            if marked && !e.marked {
-                e.marked = true;
-                let e = e.clone();
-                self.save_list(&list)?;
-                return Ok(e);
-            }
-            return Ok(e.clone());
+            let file_name = format!("{}.bin", e.id);
+            let plain = zeroize::Zeroizing::new(serde_json::to_vec(session)?);
+            let sealed = self.key.seal(&file_name, &plain)?;
+            write_atomic(&self.recording_path(&e.id)?, &sealed)?;
+            e.bytes = sealed.len() as u64;
+            e.marked |= marked;
+            let e = e.clone();
+            self.save_list(&list)?;
+            return Ok(e);
         }
         let id = new_id()?;
         let file_name = format!("{id}.bin");
@@ -232,39 +241,21 @@ impl Store {
             source,
             added_at_unix_ms: now_ms(),
             started_at_unix_ms: session.started_at_unix_ms,
-            duration_s: session
-                .frames
-                .last()
-                .map_or(0.0, |f| f.t_ms as f64 / 1000.0),
+            duration_s,
             frames: session.frames.len(),
             marked,
             vin,
             bytes: sealed.len() as u64,
         };
         list.push(entry.clone());
-        self.prune(&mut list, MAX_BYTES)?;
+        let dropped = prune(&mut list, MAX_BYTES, &entry.id);
+        // The list first, then the files: a reader never finds an entry
+        // whose file is already gone.
         self.save_list(&list)?;
-        Ok(entry)
-    }
-
-    /// Drops the oldest unmarked copies until the folder fits `max_bytes`.
-    fn prune(&self, list: &mut Vec<Entry>, max_bytes: u64) -> Result<()> {
-        let mut total: u64 = list.iter().map(|e| e.bytes).sum();
-        while total > max_bytes {
-            let Some(i) = list
-                .iter()
-                .enumerate()
-                .filter(|(_, e)| !e.marked)
-                .min_by_key(|(_, e)| e.added_at_unix_ms)
-                .map(|(i, _)| i)
-            else {
-                break;
-            };
-            let e = list.remove(i);
-            total -= e.bytes;
-            remove_if_present(&self.recording_path(&e.id)?)?;
+        for e in dropped {
+            let _ = remove_if_present(&self.recording_path(&e.id)?);
         }
-        Ok(())
+        Ok(entry)
     }
 
     /// Marks or unmarks a recording for the AI.
@@ -296,7 +287,10 @@ impl Store {
             return Err(Error::NotFound);
         }
         let path = self.recording_path(id)?;
-        let file = std::fs::read(path)?;
+        let file = match std::fs::read(path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(Error::NotFound),
+            other => other?,
+        };
         let plain = self.key.open(&format!("{id}.bin"), &file)?;
         Ok(serde_json::from_slice(&plain)?)
     }
@@ -312,12 +306,60 @@ impl Store {
     }
 }
 
+/// Writes a new key, only if there is still none: when two copies of the
+/// program start at the same time, the second one uses the first one's key.
+fn create_key(path: &Path, protector: &dyn KeyProtector) -> Result<Key> {
+    use std::io::Write as _;
+    let key = Key::random()?;
+    let blob = protector.protect(key.bytes())?;
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+    {
+        Ok(mut f) => {
+            let written = f.write_all(&blob).and_then(|_| f.sync_all());
+            if let Err(e) = written {
+                drop(f);
+                let _ = std::fs::remove_file(path);
+                return Err(e.into());
+            }
+            Ok(key)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => read_key(path, protector),
+        Err(e) => Err(e.into()),
+    }
+}
+
 fn read_key(path: &Path, protector: &dyn KeyProtector) -> Result<Key> {
     let blob = std::fs::read(path)?;
     let plain = protector
         .unprotect(&blob)
         .map_err(|_| Error::KeyUnreadable)?;
     Key::from_bytes(&plain)
+}
+
+/// Takes out of `list` the oldest unmarked copies until it fits
+/// `max_bytes`, never `keep` (the one just added). Returns what was taken
+/// out; the caller deletes their files after saving the list.
+fn prune(list: &mut Vec<Entry>, max_bytes: u64, keep: &str) -> Vec<Entry> {
+    let mut total: u64 = list.iter().map(|e| e.bytes).sum();
+    let mut dropped = Vec::new();
+    while total > max_bytes {
+        let Some(i) = list
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| !e.marked && e.id != keep)
+            .min_by_key(|(_, e)| e.added_at_unix_ms)
+            .map(|(i, _)| i)
+        else {
+            break;
+        };
+        let e = list.remove(i);
+        total -= e.bytes;
+        dropped.push(e);
+    }
+    dropped
 }
 
 /// 32 lower-case hex digits.
@@ -337,10 +379,19 @@ pub(crate) fn now_ms() -> u64 {
         .map_or(0, |d| d.as_millis() as u64)
 }
 
+/// Writes a whole file or nothing: a temporary file, forced to the disk
+/// (a power cut cannot leave an empty index), then renamed over the old one.
 fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
+    use std::io::Write as _;
     let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, data)?;
-    std::fs::rename(&tmp, path)?;
+    let written = std::fs::File::create(&tmp).and_then(|mut f| {
+        f.write_all(data)?;
+        f.sync_all()
+    });
+    if let Err(e) = written.and_then(|_| std::fs::rename(&tmp, path)) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e.into());
+    }
     Ok(())
 }
 
@@ -448,6 +499,12 @@ pub(crate) mod tests {
         assert_eq!(a.id, b.id);
         assert!(b.marked);
         assert_eq!(store.list().unwrap().len(), 1);
+        // Reads saved after the recording stopped reach the copy.
+        let mut later = s.clone();
+        later.diagnostics.push(Default::default());
+        let c = store.add(&later, "", Source::Recording, false).unwrap();
+        assert!(c.marked, "adding again never unmarks");
+        assert_eq!(store.load(&a.id).unwrap().diagnostics.len(), 1);
     }
 
     #[test]
@@ -516,10 +573,44 @@ pub(crate) mod tests {
             .add(&session(3, ""), "", Source::Recording, false)
             .unwrap();
         let mut list = store.list().unwrap();
-        store.prune(&mut list, keep.bytes + new.bytes).unwrap();
+        let dropped = prune(&mut list, keep.bytes + new.bytes, "");
         let ids: Vec<_> = list.iter().map(|e| e.id.clone()).collect();
-        assert_eq!(ids, [keep.id, new.id]);
-        assert!(!store.recording_path(&old.id).unwrap().exists());
+        assert_eq!(ids, [keep.id.clone(), new.id.clone()]);
+        assert_eq!(dropped[0].id, old.id);
+        // The copy just added is never the one dropped, even when it is the
+        // only unmarked one (the folder full of marked recordings).
+        let mut list = store.list().unwrap();
+        list.retain(|e| e.id != old.id);
+        let dropped = prune(&mut list, 0, &new.id);
+        assert!(dropped.is_empty());
+    }
+
+    #[test]
+    fn add_drops_old_files_after_saving_the_list() {
+        let d = folder("prune-files");
+        let store = Store::open(&d, &SystemProtector).unwrap();
+        let old = store
+            .add(&session(1, ""), "", Source::Recording, false)
+            .unwrap();
+        // A tiny limit: adding a second one drops the first, file included.
+        let mut list = store.list().unwrap();
+        let dropped = prune(&mut list, 1, "x");
+        assert_eq!(dropped.len(), 1);
+        assert!(
+            store.recording_path(&old.id).unwrap().exists(),
+            "prune alone deletes no file"
+        );
+    }
+
+    #[test]
+    fn unreadable_key_is_never_replaced() {
+        let d = folder("keep-key");
+        Store::open(&d, &SystemProtector).unwrap();
+        let before = std::fs::read(d.join(KEY_FILE)).unwrap();
+        // A key file that exists is read, never overwritten, even when it
+        // cannot be opened.
+        assert!(Store::open(&d, &Stranger).is_err());
+        assert_eq!(std::fs::read(d.join(KEY_FILE)).unwrap(), before);
     }
 
     #[test]

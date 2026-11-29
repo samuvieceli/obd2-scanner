@@ -43,7 +43,7 @@ impl Key {
     }
 
     fn cipher(&self) -> XChaCha20Poly1305 {
-        XChaCha20Poly1305::new(&(*self.0).into())
+        XChaCha20Poly1305::new_from_slice(self.0.as_ref()).expect("32-byte key")
     }
 
     /// Locks `data`; `name` (the file name) must be the same to open it.
@@ -152,6 +152,8 @@ mod dpapi {
     /// SAFETY: `out` must have been filled by a successful DPAPI call.
     unsafe fn take(out: CRYPT_INTEGER_BLOB) -> Vec<u8> {
         let v = unsafe { std::slice::from_raw_parts(out.pbData, out.cbData as usize) }.to_vec();
+        // The plain key must not stay in memory Windows hands back.
+        unsafe { std::ptr::write_bytes(out.pbData, 0, out.cbData as usize) };
         unsafe { LocalFree(out.pbData.cast()) };
         v
     }
