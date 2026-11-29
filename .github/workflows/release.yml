@@ -6,8 +6,8 @@
 # and Cargo.toml, write docs/release-notes/vX.Y.Z.md, merge to main, then
 # push the tag:  git tag v1.0.0 && git push origin v1.0.0
 # A tag with a dash (v0.9.0-beta) becomes a pre-release: GitHub marks it as
-# a test version and does not offer it as the "latest" one. The .msi needs a
-# plain number, set in tauri.conf.json → bundle.windows.wix.version.
+# a test version and does not offer it as the "latest" one. Only the .exe
+# installer and the portable .zip are published (no .msi for now).
 #
 # Without pushing a tag: Actions → Release → "Run workflow" on main builds the
 # version written in tauri.conf.json (v + version). The draft then points at
@@ -56,7 +56,6 @@ jobs:
           V="${TAG#v}"
           mkdir dist-release
           cp target/release/bundle/nsis/*.exe "dist-release/OBD2-Scanner-${V}-Windows-instalador.exe"
-          cp target/release/bundle/msi/*.msi "dist-release/OBD2-Scanner-${V}-Windows.msi"
           mkdir portable
           cp target/release/obd2-scanner.exe portable/OBD2-Scanner.exe
           cp packaging/portable.txt LICENSE portable/

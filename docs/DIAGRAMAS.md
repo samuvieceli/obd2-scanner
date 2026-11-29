@@ -633,7 +633,7 @@ flowchart LR
     end
     tag["Tag de versão<br/>(v1.0.0)"] --> rel
     subgraph rel["Release (release.yml, Windows)"]
-        rtest["testes"] --> rbuild["instalador .exe, .msi<br/>e portátil .zip"] --> draft["Rascunho em Releases<br/>+ notas pt-BR / en-US"]
+        rtest["testes"] --> rbuild["instalador .exe<br/>e portátil .zip"] --> draft["Rascunho em Releases<br/>+ notas pt-BR / en-US"]
     end
     draft --> pub(["Você clica em<br/>Publish release"])
 ```

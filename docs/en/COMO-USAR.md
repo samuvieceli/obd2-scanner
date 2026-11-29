@@ -406,7 +406,7 @@ Differences from the installer: it does not appear in the Start menu (create a s
 
 ## Uninstalling
 
-In **Windows Settings → Apps** (or the `.msi` through Control Panel), choose **OBD2 Scanner → Uninstall**. The uninstaller removes the program, the shortcuts and the registry entries, and also **takes the program's entry out of Claude Desktop's settings** (if you used **Set up Claude Desktop**), so it does not keep pointing to a program that no longer exists.
+In **Windows Settings → Apps**, choose **OBD2 Scanner → Uninstall**. The uninstaller removes the program, the shortcuts and the registry entries, and also **takes the program's entry out of Claude Desktop's settings** (if you used **Set up Claude Desktop**), so it does not keep pointing to a program that no longer exists.
 
 There is a **"Delete the application data"** box, unticked by default. Ticked, it deletes the safety copies of recordings, the encrypted AI copies and their key, and the settings the program keeps. Recordings and reports you saved yourself in other folders are **never** deleted. For the portable version just delete the folder.
 

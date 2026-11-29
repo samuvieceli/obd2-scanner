@@ -406,7 +406,7 @@ Diferenças em relação ao instalador: não aparece no menu Iniciar (crie um at
 
 ## Desinstalar
 
-Em **Configurações do Windows → Aplicativos** (ou o `.msi` pelo Painel de Controle), escolha **OBD2 Scanner → Desinstalar**. O desinstalador remove o programa, os atalhos e as entradas do registro e também **tira a entrada do programa das configurações do Claude Desktop** (se você usou **Configurar o Claude Desktop**), para ele não ficar apontando para um programa que não existe mais.
+Em **Configurações do Windows → Aplicativos**, escolha **OBD2 Scanner → Desinstalar**. O desinstalador remove o programa, os atalhos e as entradas do registro e também **tira a entrada do programa das configurações do Claude Desktop** (se você usou **Configurar o Claude Desktop**), para ele não ficar apontando para um programa que não existe mais.
 
 Há uma caixa **"Excluir os dados do aplicativo"**, desmarcada por padrão. Marcada, apaga as cópias de segurança das gravações, as cópias criptografadas da IA e a chave delas, e as configurações guardadas pelo programa. Suas gravações e relatórios salvos por você em outras pastas **nunca** são apagados. Na versão portátil basta apagar a pasta.
 
