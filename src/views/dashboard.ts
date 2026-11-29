@@ -1,7 +1,7 @@
 // Live dashboard: value cards for the selected parameters + interpretation.
 import { api } from "../api";
 import { pidText, t } from "../i18n";
-import { DEFAULT_KEYS, displayKeys, emit, hasLiveSource, isSupported, on, readKeys, setLiveKeys, state } from "../store";
+import { DEFAULT_KEYS, displayKeys, emit, hasLiveSource, isSupported, meta, on, readKeys, setLiveKeys, state } from "../store";
 import { warmBadge, busy, button, clear, displayValue, errorText, fmtValue, h, infoTip, notConnected, pidTip, toast, unitOf } from "../ui";
 import type { Category } from "../api";
 import { findingList } from "./findings";
@@ -319,7 +319,7 @@ export function mount(root: HTMLElement) {
       const txt = pidText(key);
       const value = h("span", { class: "value" });
       if (style === "gauges") {
-        const m = state.catalog.find((x) => x.key === key);
+        const m = meta(key); // catalog or manufacturer range
         const g = makeGauge(key, displayValue(key, m?.min ?? 0), displayValue(key, m?.max ?? (key === "battery_voltage" ? 16 : 100)));
         g.svg.setAttribute("aria-label", txt.name);
         const range = h("span", { class: "range" });
@@ -357,10 +357,10 @@ export function mount(root: HTMLElement) {
       c.value.textContent = fmtValue(key, v);
       const mm = state.minmax[key];
       c.range.textContent = mm ? `${t("dashboard.min")} ${fmtValue(key, mm[0])} · ${t("dashboard.max")} ${fmtValue(key, mm[1])}` : "";
-      const m = state.catalog.find((x) => x.key === key);
+      const m = meta(key);
       const lo = m?.min ?? 0;
       const hi = m?.max ?? (key === "battery_voltage" ? 16 : 100);
-      const pct = v === undefined ? 0 : Math.max(0, Math.min(100, ((v - lo) / (hi - lo)) * 100));
+      const pct = v === undefined || hi <= lo ? 0 : Math.max(0, Math.min(100, ((v - lo) / (hi - lo)) * 100));
       if (c.bar) c.bar.style.width = `${pct}%`;
       c.gauge?.(v === undefined ? undefined : displayValue(key, v));
       c.el.classList.toggle("alarm", activeAlerts.has(key));

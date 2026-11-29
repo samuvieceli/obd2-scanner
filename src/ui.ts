@@ -56,11 +56,18 @@ export function errorText(e: unknown): string {
 
 let toastBox: HTMLElement | null = null;
 
+/** Messages shown at the same time; older ones make room. */
+const MAX_TOASTS = 4;
+
 export function toast(message: string, kind: "info" | "ok" | "error" = "info") {
   if (!toastBox) {
     toastBox = h("div", { class: "toasts", role: "status", "aria-live": "polite" });
     document.body.append(toastBox);
   }
+  // The same text already on screen is not stacked again (a value going in
+  // and out of its alert range), and at most a few are kept.
+  if ([...toastBox.children].some((c) => c.textContent === message && !c.classList.contains("hide"))) return;
+  while (toastBox.childElementCount >= MAX_TOASTS) toastBox.firstElementChild?.remove();
   const el = h("div", { class: `toast toast-${kind}` }, message);
   toastBox.append(el);
   setTimeout(() => el.classList.add("hide"), kind === "error" ? 7000 : 4000);

@@ -327,7 +327,7 @@ pub fn decode_vin(vin: &str, current_year: u16) -> VinInfo {
     let vin: String = vin.trim().to_ascii_uppercase();
     // 17 times the same character (all zeros, all F) is what a unit with no
     // VIN stored answers: not a real VIN, so no maker or country either.
-    let placeholder = vin.chars().all(|c| Some(c) == vin.chars().next());
+    let placeholder = vin.chars().all(|c| vin.starts_with(c));
     let valid_format = vin.len() == 17
         && !placeholder
         && vin

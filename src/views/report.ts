@@ -26,9 +26,24 @@ function newest<K extends keyof DiagnosticSnapshot>(list: DiagnosticSnapshot[], 
   return null;
 }
 
+/**
+ * The saved reads come from the file as they are: one from an older version
+ * (no permanent codes) or an edited file may lack a list. Each part keeps
+ * only the shape the report uses, or is dropped ("not read").
+ */
+function cleanSnapshot(s: DiagnosticSnapshot): DiagnosticSnapshot {
+  const list = <T>(x: T[] | undefined): T[] => (Array.isArray(x) ? x : []);
+  const out: DiagnosticSnapshot = { ...s };
+  if (s.dtcs) out.dtcs = { ...s.dtcs, stored: list(s.dtcs.stored), pending: list(s.dtcs.pending), permanent: list(s.dtcs.permanent) };
+  if (s.freeze) out.freeze = { ...s.freeze, values: list(s.freeze.values) };
+  if (s.readiness) out.readiness = { ...s.readiness, monitors: list(s.readiness.monitors) };
+  if (s.mode06) out.mode06 = list(s.mode06).filter((x) => x && [x.value, x.min, x.max, x.mid].every((n) => typeof n === "number"));
+  return out;
+}
+
 export function buildReportHtml(r: RecordingReport, name?: string): string {
   const lang = getLang();
-  const diag = r.diagnostics;
+  const diag = (r.diagnostics ?? []).map(cleanSnapshot);
   const first = diag[0] ?? {};
   const parts: string[] = [];
   // Recordings from earlier versions (or reads the car did not answer).
@@ -240,9 +255,15 @@ export function seriesSvg(
   /** Shaded spans in seconds: "cut" (left out, grey) or "sel" (selected). */
   shades: { from: number; to: number; kind: "cut" | "sel" }[] = [],
 ): string {
-  let lo = Math.min(...vals);
-  let hi = Math.max(...vals);
-  if (!vals.length) lo = hi = 0;
+  // A loop, not Math.min(...vals): a long trip has too many points to spread.
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const v of vals) {
+    if (!Number.isFinite(v)) continue;
+    if (v < lo) lo = v;
+    if (v > hi) hi = v;
+  }
+  if (lo > hi) lo = hi = 0;
   if (hi - lo < 1e-9) {
     lo -= 1;
     hi += 1;

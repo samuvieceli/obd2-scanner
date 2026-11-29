@@ -795,8 +795,9 @@ async fn export_session(state: State<'_, AppState>, format: String, path: String
     let path = writable(&path, &["csv", "json", "txt"])?;
     blocking(move || {
         let text = match format.as_str() {
-            "csv" => session.to_csv(CsvStyle::Standard),
-            // UTF-8 BOM so Excel shows accents and units (°C) correctly.
+            // UTF-8 BOM so Excel shows accents and units (°C) correctly
+            // (other programs ignore it).
+            "csv" => format!("\u{FEFF}{}", session.to_csv(CsvStyle::Standard)),
             "csv_br" => format!("\u{FEFF}{}", session.to_csv(CsvStyle::ExcelBr)),
             "json" => session.to_json(),
             other => return Err(CmdError::other("format", format!("unknown format {other}"))),

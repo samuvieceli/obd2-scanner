@@ -219,6 +219,8 @@ export function pushCalculated(t: number, values: Record<string, number | undefi
 }
 
 function addPoint(k: string, t: number, v: number) {
+  // A damaged recording may hold null or NaN: skipped, like a missing value.
+  if (typeof v !== "number" || !Number.isFinite(v)) return;
   state.latest[k] = v;
   const mm = state.minmax[k];
   state.minmax[k] = mm ? [Math.min(mm[0], v), Math.max(mm[1], v)] : [v, v];
@@ -259,6 +261,16 @@ export function recentValues(maxAgeS = 3): Record<string, number> {
     if (n && s.t[n - 1] >= now - maxAgeS) out[k] = s.v[n - 1];
   }
   return out;
+}
+
+/**
+ * Value to show on the big displays (HUD, mini window): undefined once the
+ * reading stopped (link lost, reading paused), so an old speed is never
+ * shown as if it were live. Replays show their own values.
+ */
+export function shownValue(key: string): number | undefined {
+  if (!state.playback && (state.connection !== "connected" || !state.polling)) return undefined;
+  return state.latest[key];
 }
 
 /** Value of `key` only if it came in the latest frame (not an old reading). */

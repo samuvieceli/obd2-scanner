@@ -289,6 +289,7 @@ flowchart LR
         i18n["i18n.ts + locales/<br/>texts pt-BR, en-US and en-GB<br/>(English Europe)"]
         upresets["unit-presets.ts<br/>units of each language"]
         docsmod["docs.ts<br/>embedded documents<br/>(README and docs/*.md,<br/>in each language)"]
+        speedcheck["speedcheck.ts<br/>drops impossible speed<br/>readings (e.g. 255 km/h<br/>for one reading)"]
     end
     dashboard --> gauge & trip & alerts & presets & warmup & findings & makerts
     diagnostics --> dtcadvice
@@ -298,6 +299,7 @@ flowchart LR
     reportview --> dtcadvice
     reportview --> dtcpat
     trip --> refuel
+    perf & trip & summary & janalyze --> speedcheck
     dashboard --> refueldlg
     refueldlg --> refuel
     charts -- "chosen parameters<br/>are also read" --> store

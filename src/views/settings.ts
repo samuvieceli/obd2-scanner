@@ -344,7 +344,9 @@ function alertsSection(offs: (() => void)[]): HTMLElement {
     clear(list);
     const rules = profile().alerts;
     const update = (i: number, change: Partial<AlertRule>) => {
-      const next = rules.map((r, j) => (j === i ? { ...r, ...change } : r));
+      // From the saved rules, not the ones drawn: two edits in a row (the
+      // upper then the lower limit) must both be kept.
+      const next = profile().alerts.map((r, j) => (j === i ? { ...r, ...change } : r));
       saveProfile({ alerts: next });
     };
     // Limits are stored in metric units and shown in the user's units.
