@@ -91,16 +91,27 @@ fn folder(state: &AppState) -> CmdResult<PathBuf> {
 /// the user made, or one the black box saved). Off the calling thread; a
 /// failure only means the AI will not see that recording.
 pub fn copy_if_enabled(dir: Option<PathBuf>, session: Arc<Session>, source: Source) {
+    if dir.is_some() && !session.frames.is_empty() {
+        std::thread::spawn(move || copy_now(dir, &session, source));
+    }
+}
+
+/// The same, on the calling thread (already a background one). Access is
+/// checked again under the lock, so a copy waiting while the user pressed
+/// "Apagar tudo da IA" is not written afterwards; and only an existing
+/// folder is used, never a new key.
+pub fn copy_now(dir: Option<PathBuf>, session: &Session, source: Source) {
     let Some(dir) = dir else { return };
-    if !Config::load(&dir).enabled || session.frames.is_empty() {
+    if session.frames.is_empty() {
         return;
     }
-    std::thread::spawn(move || {
-        let _w = WRITE.lock().unwrap_or_else(|e| e.into_inner());
-        if let Ok(store) = Store::open(&dir, &SystemProtector) {
-            let _ = store.add(&session, "", source, false);
-        }
-    });
+    let _w = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+    if !Config::load(&dir).enabled {
+        return;
+    }
+    if let Ok(store) = Store::open_existing(&dir, &SystemProtector) {
+        let _ = store.add(session, "", source, false);
+    }
 }
 
 /// What the settings screen shows.
@@ -181,6 +192,15 @@ pub(crate) async fn ai_set_config(
     .await
 }
 
+/// Adding recordings by hand only while access is on.
+fn enabled(dir: &Path) -> CmdResult<()> {
+    if Config::load(dir).enabled {
+        Ok(())
+    } else {
+        Err(CmdError::other("ai_off", "AI access is off"))
+    }
+}
+
 fn with_store<T>(dir: &Path, f: impl FnOnce(&Store) -> obd_ai::Result<T>) -> CmdResult<T> {
     let _w = WRITE.lock().unwrap_or_else(|e| e.into_inner());
     let store = Store::open(dir, &SystemProtector).map_err(store_error)?;
@@ -192,6 +212,7 @@ fn with_store<T>(dir: &Path, f: impl FnOnce(&Store) -> obd_ai::Result<T>) -> Cmd
 pub(crate) async fn ai_add_file(state: State<'_, AppState>, path: String) -> CmdResult<AiStatus> {
     let dir = folder(&state)?;
     blocking(move || {
+        enabled(&dir)?;
         let session = crate::read_session(&path)?;
         let label = Path::new(&path)
             .file_stem()
@@ -204,7 +225,7 @@ pub(crate) async fn ai_add_file(state: State<'_, AppState>, path: String) -> Cmd
 }
 
 /// Copies the black box recordings into the folder (not marked). Returns
-/// how many there were.
+/// how many were new.
 #[tauri::command]
 pub(crate) async fn ai_import_automatic(state: State<'_, AppState>) -> CmdResult<usize> {
     let dir = folder(&state)?;
@@ -225,14 +246,23 @@ pub(crate) async fn ai_import_automatic(state: State<'_, AppState>) -> CmdResult
                     .collect()
             })
             .unwrap_or_default();
-        let mut n = 0;
+        enabled(&dir)?;
+        let before = with_store(&dir, |s| s.list())?.len();
+        let mut failed = None;
         for p in files {
-            if let Ok(session) = crate::read_session(&p.to_string_lossy()) {
-                with_store(&dir, |s| s.add(&session, "", Source::Automatic, false))?;
-                n += 1;
+            // A damaged file is skipped; the others still go in.
+            if let Ok(session) = crate::read_session(&p.to_string_lossy())
+                && let Err(e) = with_store(&dir, |s| s.add(&session, "", Source::Automatic, false))
+            {
+                failed = Some(e);
             }
         }
-        Ok(n)
+        let after = with_store(&dir, |s| s.list())?.len();
+        match failed {
+            Some(e) if after == before => Err(e),
+            // Only the ones that were not in the folder yet.
+            _ => Ok(after.saturating_sub(before)),
+        }
     })
     .await
 }
@@ -314,7 +344,17 @@ fn claude_settings_files() -> Vec<PathBuf> {
 }
 
 fn read_json(path: &Path) -> Option<Value> {
-    serde_json::from_slice(&std::fs::read(path).ok()?).ok()
+    parse_settings(&std::fs::read(path).ok()?).ok()
+}
+
+/// Claude Desktop's settings as JSON. A file saved by Notepad may start
+/// with a byte-order mark, and an empty file means no settings yet.
+fn parse_settings(bytes: &[u8]) -> serde_json::Result<Value> {
+    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    if bytes.iter().all(u8::is_ascii_whitespace) {
+        return Ok(json!({}));
+    }
+    serde_json::from_slice(bytes)
 }
 
 /// Adds this program to Claude Desktop's settings (only when the user
@@ -323,10 +363,13 @@ fn read_json(path: &Path) -> Option<Value> {
 fn add_to_claude(file: &Path, entry: &Value) -> CmdResult<()> {
     let mut v = if file.exists() {
         let text = std::fs::read(file).map_err(|e| CmdError::other("ai_claude", e))?;
-        let v: Value =
-            serde_json::from_slice(&text).map_err(|e| CmdError::other("ai_claude_damaged", e))?;
-        std::fs::write(file.with_extension("json.bak"), &text)
-            .map_err(|e| CmdError::other("ai_claude", e))?;
+        let v = parse_settings(&text).map_err(|e| CmdError::other("ai_claude_damaged", e))?;
+        // The backup keeps the file as it was before the first change:
+        // pressing the button again does not overwrite it.
+        let backup = file.with_extension("json.bak");
+        if !backup.exists() {
+            std::fs::write(&backup, &text).map_err(|e| CmdError::other("ai_claude", e))?;
+        }
         v
     } else {
         json!({})
@@ -343,7 +386,14 @@ fn add_to_claude(file: &Path, entry: &Value) -> CmdResult<()> {
     };
     servers.insert(SERVER_NAME.into(), entry.clone());
     let text = serde_json::to_vec_pretty(&v).map_err(|e| CmdError::other("ai_claude", e))?;
-    std::fs::write(file, text).map_err(|e| CmdError::other("ai_claude", e))
+    // Whole file or nothing: Claude Desktop never reads half a file.
+    let tmp = file.with_extension("json.tmp");
+    std::fs::write(&tmp, text)
+        .and_then(|_| std::fs::rename(&tmp, file))
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            CmdError::other("ai_claude", e)
+        })
 }
 
 /// Writes the entry in every Claude Desktop settings file found. Error
@@ -412,6 +462,17 @@ mod tests {
         assert_eq!(v["mcpServers"]["other"]["command"], "o");
         assert_eq!(v["mcpServers"][SERVER_NAME], entry);
         assert!(f.with_extension("json.bak").exists());
+        // Pressing again keeps the first backup.
+        add_to_claude(&f, &entry).unwrap();
+        let bak = std::fs::read_to_string(f.with_extension("json.bak")).unwrap();
+        assert!(!bak.contains(SERVER_NAME), "{bak}");
+        // Notepad's byte-order mark and an empty file are fine.
+        std::fs::write(&f, b"\xEF\xBB\xBF{\"theme\":\"light\"}").unwrap();
+        add_to_claude(&f, &entry).unwrap();
+        assert_eq!(read_json(&f).unwrap()["theme"], "light");
+        std::fs::write(&f, b"  ").unwrap();
+        add_to_claude(&f, &entry).unwrap();
+        assert_eq!(read_json(&f).unwrap()["mcpServers"][SERVER_NAME], entry);
         // A damaged file is not touched.
         std::fs::write(&f, "{oops").unwrap();
         assert!(add_to_claude(&f, &entry).is_err());

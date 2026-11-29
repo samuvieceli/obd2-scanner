@@ -64,6 +64,12 @@ export function aiSection(): HTMLElement {
 
   function recordingRow(r: AiRecording, all: boolean): HTMLElement {
     const mins = r.duration_s / 60;
+    // One change at a time per row: a fast second click would race the first.
+    const once = (e: Event, action: () => Promise<AiStatus>) => {
+      const row = (e.target as HTMLElement).closest("li");
+      row?.querySelectorAll<HTMLInputElement | HTMLButtonElement>("input, button").forEach((x) => (x.disabled = true));
+      void apply(action());
+    };
     return h(
       "li",
       { class: "row ai-rec" },
@@ -75,7 +81,7 @@ export function aiSection(): HTMLElement {
           checked: all || r.marked,
           disabled: all,
           title: all ? t("ai.allShared") : t("ai.markHelp"),
-          onchange: (e: Event) => void apply(api.aiSetMarked(r.id, (e.target as HTMLInputElement).checked)),
+          onchange: (e: Event) => once(e, () => api.aiSetMarked(r.id, (e.target as HTMLInputElement).checked)),
         }),
         h(
           "span",
@@ -87,7 +93,7 @@ export function aiSection(): HTMLElement {
           h("span", { class: "muted" }, r.label || t(`ai.source.${r.source}`)),
         ),
       ),
-      button(t("ai.remove"), () => void apply(api.aiRemove(r.id)), "ghost", { title: t("ai.removeHelp") }),
+      button(t("ai.remove"), (e) => once(e, () => api.aiRemove(r.id)), "ghost", { title: t("ai.removeHelp") }),
     );
   }
 

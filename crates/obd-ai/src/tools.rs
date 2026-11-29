@@ -51,12 +51,10 @@ pub fn call(
         .iter()
         .filter(|e| cfg.scope == crate::Scope::All || e.marked)
         .collect();
-    let mut filter = Filter::new(
-        cfg.privacy,
-        entries
-            .iter()
-            .flat_map(|e| [e.label.as_str(), e.vin.as_deref().unwrap_or("")]),
-    );
+    let mut filter = Filter::new(cfg.privacy, entries.iter().map(|e| e.label.as_str()));
+    for vin in entries.iter().filter_map(|e| e.vin.as_deref()) {
+        filter.add_vin(vin);
+    }
     let mut answer = match tool {
         "list_recordings" => list_recordings(&visible, cfg.privacy),
         "get_recording" => {
@@ -201,17 +199,20 @@ fn get_recording(entry: &Entry, s: &Session) -> Value {
         .into_iter()
         .map(|(k, mut vals)| {
             let n = vals.len();
-            let mean = vals.iter().sum::<f64>() / n as f64;
-            vals.sort_by(f64::total_cmp);
-            let p95 = vals[((n as f64 * 0.95).ceil() as usize).clamp(1, n) - 1];
+            let mean = vals.iter().map(|v| v / n as f64).sum::<f64>();
+            let min = vals.iter().copied().fold(f64::INFINITY, f64::min);
+            let max = vals.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            // Only the 95th value is needed: no full sort of long recordings.
+            let rank = ((n as f64 * 0.95).ceil() as usize).clamp(1, n) - 1;
+            let p95 = *vals.select_nth_unstable_by(rank, f64::total_cmp).1;
             json!({
                 "key": k,
                 "unit": units.get(k).copied().unwrap_or(""),
                 "samples": n,
-                "min": round(vals[0], 3),
+                "min": round(min, 3),
                 "mean": round(mean, 3),
                 "p95": round(p95, 3),
-                "max": round(vals[n - 1], 3),
+                "max": round(max, 3),
             })
         })
         .collect();
@@ -246,26 +247,33 @@ fn get_recording(entry: &Entry, s: &Session) -> Value {
 
 fn get_series(s: &Session, args: &Value) -> std::result::Result<Value, ToolError> {
     let bad = |m: &str| ToolError::Bad(BadArgs(m.into()));
-    let keys: Vec<&str> = args
+    let list = args
         .get("keys")
         .and_then(Value::as_array)
-        .ok_or_else(|| bad("missing argument: keys (list of parameter keys)"))?
-        .iter()
-        .filter_map(Value::as_str)
-        .collect();
-    if keys.is_empty() || keys.len() > MAX_SERIES_KEYS {
-        return Err(bad("keys: give 1 to 8 parameter keys"));
+        .ok_or_else(|| bad("missing argument: keys (list of parameter keys)"))?;
+    let keys: Vec<&str> = list.iter().filter_map(Value::as_str).collect();
+    if keys.len() != list.len() || keys.is_empty() || keys.len() > MAX_SERIES_KEYS {
+        return Err(bad("keys: give 1 to 8 parameter keys as text"));
     }
-    let from = args.get("from_s").and_then(Value::as_f64).unwrap_or(0.0);
-    let to = args
-        .get("to_s")
-        .and_then(Value::as_f64)
-        .unwrap_or(f64::INFINITY);
-    let points = args
-        .get("max_points")
-        .and_then(Value::as_u64)
-        .map_or(DEFAULT_POINTS, |p| p as usize)
-        .clamp(2, MAX_POINTS);
+    let number = |name: &str, default: f64| match args.get(name) {
+        None | Some(Value::Null) => Ok(default),
+        Some(v) => v
+            .as_f64()
+            .filter(|x| x.is_finite() && *x >= 0.0)
+            .ok_or_else(|| bad(&format!("{name}: give seconds from the start (0 or more)"))),
+    };
+    let from = number("from_s", 0.0)?;
+    let to = number("to_s", f64::INFINITY)?;
+    if from > to {
+        return Err(bad("from_s must not be after to_s"));
+    }
+    let points = match args.get("max_points") {
+        None | Some(Value::Null) => DEFAULT_POINTS,
+        Some(v) => match v.as_u64() {
+            Some(p) if (2..=MAX_POINTS as u64).contains(&p) => p as usize,
+            _ => return Err(bad("max_points: give a whole number from 2 to 3000")),
+        },
+    };
     let frames: Vec<_> = s
         .frames
         .iter()
@@ -275,7 +283,16 @@ fn get_series(s: &Session, args: &Value) -> std::result::Result<Value, ToolError
         })
         .collect();
     let step = frames.len().div_ceil(points).max(1);
-    let picked: Vec<_> = frames.iter().step_by(step).collect();
+    let mut picked: Vec<_> = frames.iter().step_by(step).collect();
+    // The last frame always goes in, so the series reaches the end.
+    if let Some(last) = frames.last()
+        && picked.last().is_none_or(|p| !std::ptr::eq(**p, *last))
+    {
+        if picked.len() >= points {
+            picked.pop();
+        }
+        picked.push(last);
+    }
     let mut series = Map::new();
     for k in &keys {
         let col: Vec<Value> = picked
@@ -301,6 +318,7 @@ fn get_series(s: &Session, args: &Value) -> std::result::Result<Value, ToolError
         "units": units,
         "thinned": step > 1,
         "every_nth_frame": step,
+        "keys_not_in_recording": keys.iter().filter(|k| !s.frames.iter().any(|f| f.values.get(k).is_some())).collect::<Vec<_>>(),
     }))
 }
 
@@ -463,6 +481,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(s["t_s"].as_array().unwrap().len(), 2);
+        assert_eq!(s["t_s"][1], 4.5, "the last frame is kept");
+        assert_eq!(s["keys_not_in_recording"], json!(["nope"]));
         assert_eq!(s["series"]["rpm"][0], 800.0);
         assert_eq!(s["series"]["nope"][0], Value::Null);
         assert_eq!(s["thinned"], true);
@@ -485,5 +505,17 @@ mod tests {
             .is_err()
         );
         assert!(call(&store, &cfg, "get_series", &json!({"id": shared.id})).is_err());
+        for bad in [
+            json!({"keys": ["rpm"], "from_s": 5, "to_s": 1}),
+            json!({"keys": ["rpm"], "from_s": "3"}),
+            json!({"keys": ["rpm"], "from_s": -1}),
+            json!({"keys": ["rpm"], "max_points": -5}),
+            json!({"keys": ["rpm"], "max_points": 99999}),
+            json!({"keys": ["rpm", 7]}),
+        ] {
+            let mut args = bad.clone();
+            args["id"] = json!(shared.id);
+            assert!(call(&store, &cfg, "get_series", &args).is_err(), "{bad}");
+        }
     }
 }

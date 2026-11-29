@@ -96,14 +96,11 @@ pub fn save_clip(app: &AppHandle, clip: Clip, now_ms: u64, dir: Option<PathBuf>)
     let session = clip.into_session(template);
     let ai_dir = app.state::<AppState>().ai_dir.lock().unwrap().clone();
     std::thread::spawn(move || {
-        crate::ai::copy_if_enabled(
-            ai_dir,
-            std::sync::Arc::new(session.clone()),
-            obd_ai::store::Source::Automatic,
-        );
         let saved = dir
             .ok_or_else(|| std::io::Error::other("no data folder"))
             .and_then(|d| save(&d, &session).inspect(|_| prune(&d)));
+        // Already on a background thread: no second thread, no copy.
+        crate::ai::copy_now(ai_dir, &session, obd_ai::store::Source::Automatic);
         let news = match saved {
             Ok(path) => BlackBoxNews {
                 state: "saved",
