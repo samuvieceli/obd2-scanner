@@ -291,6 +291,18 @@ Each trouble code already comes with its description. Some **combinations** say 
 | P0128 + a coolant sensor code | The sensor may be the cause, not the thermostat. |
 | Heaters of two or more O2 sensors | The fuse or relay they share. |
 
+## 7b. Reading and clearing trouble codes
+
+On the **Trouble codes** screen, click **Read codes**. They show up in three lists:
+
+- **Confirmed**: faults the control unit confirmed; they usually turn on the check engine light.
+- **Pending**: detected once; they become confirmed if the problem happens again.
+- **Permanent**: they only go away by themselves after the control unit confirms the repair; they cannot be cleared.
+
+Each code comes with its description. A manufacturer's own codes without a reliable source show no invented description, but a hint on where to look it up. **Read freeze frame** shows the values from the moment the fault happened (engine speed, temperature, speed...). In **Look up a code** you type any code (e.g. P0301) to see what it means, even without a car. **Copy image** builds a card with the codes to send by WhatsApp.
+
+**Clear codes** asks for confirmation and only works with the engine off and the ignition on (see [§14](#14-read-only-safety)). Clear only after the repair: it also clears the freeze frame and resets the readiness monitors.
+
 ## 8. Recording, playing back and generating the report
 
 **Record:** click **Record** on the Live dashboard (the same button becomes **Stop recording**) or **Start recording** on the **Recordings & reports** screen. If reading is stopped or paused, it starts together with the recording. If you pause reading in the middle, the recording has no data until you resume (the Recordings & reports screen warns you). The recording keeps the parameters being read (those of the Dashboard and the extra ones chosen in the Charts) and, along with them, a diagnostic reading at the start and another at the end (see *What the recording keeps*, under **Exported files**). While recording, **Mark event** (or the **Space** key) marks the moment of a jolt or noise.
@@ -385,6 +397,18 @@ What is written down: every command sent to the adapter and every answer, with h
 - **Space:** about 5 MB per hour of use; up to 50 MB per session and 200 MB in all (the oldest sessions go first).
 - It stays on when the program is reopened and **turns itself off after 7 days**.
 - **Straight in Claude Desktop:** with AI access on ([13d](#13d-ai-claude-desktop)), check **Let Claude Desktop read the debug sessions**. Then just ask, for example: "look at the last debug session and tell me why the connection dropped". Each query shows in the access log.
+
+## 13f. Vehicle and readiness
+
+On the **Vehicle & readiness** screen, **Read information** shows the VIN and what it tells (manufacturer, country, model year), the adapter, the protocol, the battery voltage and what is in [§13a](#13a-obd-standard-fuel-and-vin). **Read readiness** shows the **check engine light** (on or off), how many confirmed codes there are and the **readiness monitors**: the self-tests the control unit runs on the emission systems (catalytic converter, oxygen sensors, EGR...). They become **incomplete** after the codes are cleared or the battery is disconnected, and go back to **complete** after a few days of normal driving. Vehicle inspections usually require them to be complete; when buying a used car, many incomplete ones may mean the codes were cleared recently.
+
+## 13g. AT terminal
+
+For advanced users: the **AT terminal** screen sends commands straight to the adapter (e.g. `ATRV` for the voltage, `010C` for the engine speed) and shows the raw answer. **Quick commands** has the most useful ones. Pause live reading to see only your commands. Commands that would write to the car or to the adapter's memory are refused with an explanation. If a command changes the adapter's setup (e.g. `ATZ`, `ATH1`, `ATSH`), live reading waits, and when you leave the screen the program sets the adapter up again; if it cannot (car off), it warns you, and **Try again** on the Connection screen does it again.
+
+## 13h. Glossary
+
+The **Glossary** screen explains each parameter (what it is, unit and typical values), the technical terms and the readiness monitors. Type in the search box to filter. The same short explanation shows up when you hover over a value on the Dashboard and other screens.
 
 ## 14. Read-only (safety)
 

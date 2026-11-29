@@ -291,6 +291,18 @@ Cada código de falha já vem com a descrição. Algumas **combinações** dizem
 | P0128 + código do sensor de temperatura | O sensor pode ser a causa, não a válvula termostática. |
 | Aquecedores de duas ou mais sondas | Fusível ou relé que eles compartilham. |
 
+## 7b. Ler e apagar códigos de falha
+
+Na tela **Códigos de falha**, clique em **Ler códigos**. Eles aparecem em três listas:
+
+- **Confirmados**: falhas que a central confirmou; normalmente acendem a luz de injeção.
+- **Pendentes**: detectados uma vez; viram confirmados se o problema se repetir.
+- **Permanentes**: só somem sozinhos depois que a central confirma o reparo; não podem ser apagados.
+
+Cada código vem com a descrição em português. Códigos próprios de uma montadora sem fonte confiável aparecem sem descrição inventada, com uma orientação de onde pesquisar. **Ler quadro congelado** mostra os valores do momento em que a falha aconteceu (giro, temperatura, velocidade...). Em **Consultar um código** você digita qualquer código (ex.: P0301) para ver o significado, mesmo sem carro. **Copiar imagem** monta um cartão com os códigos para mandar por WhatsApp.
+
+**Apagar códigos** pede confirmação e só funciona com o motor desligado e a ignição ligada (veja o [§14](#14-só-leitura-segurança)). Apague só depois do reparo: isso também apaga o quadro congelado e zera os monitores de prontidão.
+
 ## 8. Gravar, reproduzir e gerar o relatório
 
 **Gravar:** clique em **Gravar** no Painel ao vivo (o mesmo botão vira **Parar gravação**) ou em **Iniciar gravação** na tela **Gravações e relatórios**. Se a leitura estiver parada ou pausada, ela começa junto com a gravação. Se você pausar a leitura no meio, a gravação fica sem dados até retomar (a tela Gravações e relatórios avisa). A gravação guarda os parâmetros que estão sendo lidos (os do Painel e os escolhidos a mais nos Gráficos) e, junto, uma leitura de diagnóstico no começo e outra no fim (veja *O que a gravação guarda*, em **Arquivos exportados**). Enquanto grava, **Marcar evento** (ou a tecla **Espaço**) marca o momento de um tranco ou barulho.
@@ -385,6 +397,18 @@ O que fica anotado: cada comando enviado ao adaptador e cada resposta, com o tem
 - **Espaço:** cerca de 5 MB por hora de uso; até 50 MB por sessão e 200 MB no total (as sessões mais antigas saem primeiro).
 - Continua ligado quando o programa reabre e **desliga sozinho depois de 7 dias**.
 - **Direto no Claude Desktop:** com o acesso da IA ligado ([13d](#13d-ia-claude-desktop)), marque **Deixar o Claude Desktop ler as sessões de depuração**. Aí basta perguntar, por exemplo: "veja a última sessão de depuração e me diga por que a conexão caiu". Cada consulta aparece no registro de acessos.
+
+## 13f. Veículo e prontidão
+
+Na tela **Veículo e prontidão**, **Ler informações** mostra o chassi (VIN) e o que ele diz (fabricante, país, ano-modelo), o adaptador, o protocolo, a tensão da bateria e o que está no [§13a](#13a-norma-obd-combustível-e-chassi). **Ler prontidão** mostra a **luz de injeção** (acesa ou apagada), quantos códigos confirmados há e os **monitores de prontidão**: os autotestes que a central faz nos sistemas de emissão (catalisador, sondas, EGR...). Eles ficam **incompletos** depois que os códigos são apagados ou a bateria é desligada, e voltam a **completo** após alguns dias de uso normal. Inspeções veiculares costumam exigir que estejam completos; na compra de um usado, muitos incompletos podem indicar códigos apagados há pouco.
+
+## 13g. Terminal AT
+
+Para usuários avançados: a tela **Terminal AT** envia comandos direto ao adaptador (ex.: `ATRV` para a tensão, `010C` para a rotação) e mostra a resposta crua. Os **comandos rápidos** têm os mais úteis. Pause a leitura ao vivo para ver só os seus comandos. Comandos que gravariam no carro ou na memória do adaptador são recusados com uma explicação. Se algum comando mudar a configuração do adaptador (ex.: `ATZ`, `ATH1`, `ATSH`), a leitura ao vivo espera, e ao sair da tela o programa reconfigura o adaptador; se não conseguir (carro desligado), avisa, e **Tentar de novo** na tela Conexão refaz.
+
+## 13h. Glossário
+
+A tela **Glossário** explica cada parâmetro (o que é, unidade e valores típicos), os termos técnicos e os monitores de prontidão. Digite na busca para filtrar. A mesma explicação curta aparece ao passar o mouse sobre um valor no Painel e nas outras telas.
 
 ## 14. Só leitura (segurança)
 

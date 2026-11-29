@@ -2213,6 +2213,13 @@ const ptBR = {
     { term: "Sensor MAF (fluxo de ar)", desc: "Mede quantos gramas de ar por segundo entram no motor. Nem todo carro tem: muitos usam só o MAP." },
     { term: "Carga inteligente do alternador", desc: "Em muitos carros recentes a central baixa a tensão do alternador (12,6–13,2 V) quando a bateria está cheia, para economizar combustível. Por isso tensão um pouco baixa com o motor ligado nem sempre é defeito." },
     { term: "Corte de combustível na desaceleração", desc: "Ao tirar o pé do acelerador com marcha engatada, a central corta a injeção. Nesse momento a sonda lambda marca \"pobre\" e a correção de combustível não vale: o programa ignora esses instantes." },
+    { term: "Central (ECU)", desc: "Módulo eletrônico que controla uma parte do carro: motor, câmbio, freios ABS, airbag. Pelo OBD o programa conversa com as centrais de motor e câmbio (e do sistema híbrido); as outras usam endereços próprios de cada fabricante." },
+    { term: "Modo 06 (testes da central)", desc: "Resultados dos autotestes que a central faz em peças como catalisador, sondas e cilindros, com o valor medido e os limites aceitos. Um teste reprovado pode apontar o defeito antes de aparecer um código de falha." },
+    { term: "Monitores de prontidão", desc: "Autotestes da central nos sistemas de emissão. Ficam incompletos depois de apagar os códigos ou desligar a bateria e voltam a completos após alguns dias de uso." },
+    { term: "ID de calibração (CVN)", desc: "Identificação do programa gravado na central do motor (Calibration ID) e o número que confere se ele não foi alterado (CVN). Útil para saber a versão do software." },
+    { term: "Caixa-preta", desc: "Função do programa que guarda os últimos 2 minutos da leitura e salva sozinha os minutos antes e depois de aparecer um código novo ou a luz de injeção acender." },
+    { term: "HUD (head-up display)", desc: "Tela com números grandes e espelhados para refletir no para-brisa à noite." },
+    { term: "Modo depuração", desc: "Diário do que o programa faz por dentro (comandos ao adaptador, respostas, erros), para uma IA achar a causa de problemas de conexão. Vem desligado." },
   ],
   safety: {
     title: "Antes de usar: segurança",

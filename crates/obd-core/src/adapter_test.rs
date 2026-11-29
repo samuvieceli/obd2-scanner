@@ -6,7 +6,8 @@
 //! Idea from DDT4ALL's `elm_checker` (GPL-3.0); the command list here keeps
 //! only commands that read something or change a setting that `ATZ` resets.
 //! Commands that write to the adapter's memory (`ATPP`, `ATCV`, `ATSD`,
-//! `ATSP` with save, `ATBRD`, `ATLP`) are never sent.
+//! `ATBRD`, `ATLP`) are never sent. `ATSP` (the adapter keeps the protocol)
+//! is the one allowed exception, see rule P2; the probes do not use it.
 
 use serde::Serialize;
 
