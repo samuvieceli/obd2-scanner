@@ -7,7 +7,7 @@ Há dois tipos de regra:
 - **Regras do produto**: o que o programa faz, nunca faz e como ele se apresenta para quem usa.
 - **Regras de trabalho**: como o projeto é desenvolvido, decidido, testado e publicado.
 
-> Quando uma regra mudar, mude este arquivo no mesmo commit. Ele aparece dentro do programa, em **Documentação → Regras do projeto**.
+> Quando uma regra mudar, mude este arquivo no mesmo commit (e a cópia em inglês, `docs/en/REGRAS-DO-PROJETO.md`). Ele aparece dentro do programa, em **Documentação → Regras do projeto**.
 
 ---
 

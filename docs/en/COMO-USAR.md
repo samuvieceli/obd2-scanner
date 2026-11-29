@@ -15,7 +15,7 @@ The **First steps** box at the top of the Connection screen sums up this path, w
 
 **Search:** press **Ctrl+F** (or **Ctrl+K**, or the **Search** button at the top) on any screen and type part of a name: a screen ("charts"), a parameter ("temperature", "sensor"), a glossary term ("closed loop") or a trouble code ("P0301"). Accents don't matter. Use ↑ ↓ and **Enter** to open; **Esc** closes. Parameters and terms open in the Glossary; codes open the lookup on the Trouble codes screen, even with no car connected; sections of the manuals open on the Documentation screen.
 
-The option *Simulate a faulty clone adapter* imitates a cheap adapter that answers in a messy way. It is for testing.
+The option *Simulate a quirky clone adapter (for testing)* imitates a cheap adapter that answers in a messy way. It is for testing.
 
 ### When reading starts and how to pause
 
@@ -258,7 +258,7 @@ With a recording open, the list shows the parameters that exist in it, plus thos
 
 ## 7. Control unit tests (Mode 06)
 
-Under **Trouble codes → Control unit tests**, click **Read tests**. Each line is a self-test of the control unit with the measured value and the accepted limits. A **failed** test usually points to the faulty component even before a trouble code appears. Available on cars with a CAN network (most from 2008–2010 on).
+Under **Trouble codes → On-board test results**, click **Read tests**. Each line is a self-test of the control unit with the measured value and the accepted limits. A **failed** test usually points to the faulty component even before a trouble code appears. Available on cars with a CAN network (most from 2008–2010 on).
 
 Above the table, **What the tests suggest** sums up the known patterns, always as a hint:
 
@@ -295,7 +295,7 @@ Each trouble code already comes with its description. Some **combinations** say 
 
 **Record:** click **Record** on the Live dashboard (the same button becomes **Stop recording**) or **Start recording** on the **Recordings & reports** screen. If reading is stopped or paused, it starts together with the recording. If you pause reading in the middle, the recording has no data until you resume (the Recordings & reports screen warns you). The recording keeps the parameters being read (those of the Dashboard and the extra ones chosen in the Charts) and, along with them, a diagnostic reading at the start and another at the end (see *What the recording keeps*, under **Exported files**). While recording, **Mark event** (or the **Space** key) marks the moment of a jolt or noise.
 
-**Play back:** in **Recordings & reports → Play recording**, choose a JSON file saved earlier. The dashboard, the HUD, the charts and the interpretation show the recording as if live, with pause, speed (up to 8×) and a position bar at the top. **Close recording** goes back to normal. To see the whole recording at once in the charts, use **View on charts**.
+**Play back:** in **Recordings & reports → Replay recording**, choose a JSON file saved earlier. The dashboard, the HUD, the charts and the interpretation show the recording as if live, with pause, speed (up to 8×) and a position bar at the top. **Close recording** goes back to normal. To see the whole recording at once in the charts, use **View on charts**.
 
 **Black box (automatic fault recording):** while reading is on, the program keeps the last 2 minutes in memory. If a new trouble code shows up (pending or confirmed) or the check-engine light turns on, it saves the **2 minutes before and the 2 minutes after** by itself, with the codes and the freeze frame the control unit stored. To notice the fault, every 5 seconds it asks the control unit whether the light turned on and, every 30 seconds, reads the pending codes (which often show up before the light). Codes the car already had when you connected do not trigger anything. Another fault within the next 2 minutes stretches the same recording (up to 10 minutes). Besides the parameters on the screen, the black box always reads about 10 essential sensors (engine speed, speed, temperature, load, throttle, fuel trims, MAP or MAF, intake air, timing and battery); reading *all* sensors would make updates far too slow on an ELM327. Automatic recordings are in **Recordings and reports → Black box**, where you can play them back, view them on the charts, generate the report, **pin** them (never deleted) or delete them. The 30 newest are kept (up to 200 MB). The **Save last 2 min** button (on the Live dashboard and on that screen) keeps the last minutes right away, when you feel something odd. If you are already recording, nothing is asked while you drive: the fault becomes a mark in your recording and the automatic recording is saved too; when you stop, a notice says what was detected. Turn it on and off in **Settings → Black box**, where you can also record when an alert goes off (at most once every 10 minutes per parameter). In demo mode, **Create new fault** (under *Simulate clone adapter failures*) makes the virtual car log code P0302 so you can try it.
 
@@ -329,7 +329,7 @@ With the **Reconnect automatically if the connection drops** option on (on the C
 
 ## 13. Adapter test and the car's control units
 
-- **Adapter compatibility test** (**Connection** screen, with the adapter connected): finds out up to which ELM327 version the adapter really works. Clones often say "v2.1" and work like v1.3. It only uses commands that read something or that a restart undoes; nothing is written to the adapter.
+- **Test adapter compatibility** (**Connection** screen, with the adapter connected): finds out up to which ELM327 version the adapter really works. Clones often say "v2.1" and work like v1.3. It only uses commands that read something or that a restart undoes; nothing is written to the adapter.
 - **Electronic control units** (**Vehicle & readiness** screen): lists the control units that answer through OBD (engine, transmission, hybrid system) and reads the identification of each (name, part number, supplier, software version), when the car reports it. Read-only. ABS, airbag and body use addresses specific to each manufacturer and do not appear.
 
 ## 13a. OBD standard, fuel and VIN
@@ -378,7 +378,7 @@ If the adapter answers but the car does not (ignition off), the program warns yo
 
 **If none of this helps:** unplug the adapter from the OBD socket for 10 seconds and plug it back in (this switches the adapter off and on, which is the only way to unfreeze some clones). If it freezes often: under **Advanced options**, turn off **fast reading** and increase the wait time per command; read fewer parameters at once; and, if possible, switch to an adapter with an original chip (or a good-quality clone, such as OBDLink, Vgate iCar Pro or Veepeak).
 
-In **demo mode**, the Connection screen has **Simulate faulty clone adapter**: buttons that make the virtual adapter freeze, restart, hang or lose Bluetooth, so you can see the recovery working.
+In **demo mode**, the Connection screen has **Simulate clone adapter failures**: buttons that make the virtual adapter freeze, restart, hang or lose Bluetooth, so you can see the recovery working.
 
 ## Portable version (no install)
 
@@ -418,7 +418,7 @@ While recording, the program also keeps a **safety copy** on the disk, updated a
 - **Copy image** (**Trouble codes** and **Charts** screens): builds a light card with the car, the date, the codes (and the freeze frame, if read) or the charts with minimum and maximum, and copies it to the clipboard. Paste with **Ctrl+V** into WhatsApp, Telegram or e-mail to send to a mechanic. If Windows does not accept the copy, the image is saved as a PNG.
 - **CSV for Excel (Portuguese/European)**: separator `;` and decimal comma. Opens with a double click in Brazilian Excel.
 - **Standard CSV**: separator `,` and decimal point.
-- **JSON**: the complete recording, it can be reopened in the program (**Recordings & reports → Play recording** or **View on charts**).
+- **JSON**: the complete recording, it can be reopened in the program (**Recordings & reports → Replay recording** or **View on charts**).
 - **PNG**: an image of the charts.
 - **Diagnostic report**: made from a recording, only when you ask. Under **Recordings & reports → Diagnostic report**, choose **Report of the last recording** or **Report of a saved recording…** (a JSON). The report opens on screen, with the buttons *Print / save as PDF* (choose "Microsoft Print to PDF") and *Save report (HTML)*. It brings the vehicle and adapter data, the trouble codes read at the start (and those that appeared until the end), the freeze frame, readiness, Mode 06, the hints found over the whole trip (with the moment they appeared), charts of the main parameters with the marked events and a table with the minimum, average and maximum of each parameter. Recordings made in old versions also work, but without codes, readiness and Mode 06.
 
