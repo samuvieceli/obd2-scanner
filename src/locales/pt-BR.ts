@@ -1853,7 +1853,7 @@ const ptBR = {
     engine_running: "O motor está ligado ou o carro está andando. Desligue o motor, deixe só a ignição ligada e tente de novo.",
     blocked_adapter_memory: "Comando bloqueado: ele grava na memória permanente do adaptador, muda a velocidade da conexão, faz o adaptador dormir ou enviar mensagens ao carro sozinho.",
     blocked_clear_codes: "Para apagar códigos, use o botão Apagar códigos na tela Códigos de falha: ele pede confirmação e confere se o motor está desligado.",
-    blocked_write: "Comando bloqueado: o programa só lê dados do carro e não envia pedidos que gravam, testam peças ou reiniciam centrais.",
+    blocked_write: "Comando bloqueado: o programa só lê dados do carro e não envia pedidos que gravam, testam peças ou reiniciam centrais, nem endereça módulos que não são de diagnóstico.",
     blocked_unknown: "Comando bloqueado: use um comando AT ou um pedido em hexadecimal de leitura (por exemplo 010C).",
     adapter_reset: "O adaptador reiniciou sozinho (queda de tensão ou travamento) e perdeu as configurações.",
     io: "Erro de comunicação com o adaptador.",

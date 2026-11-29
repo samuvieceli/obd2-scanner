@@ -81,18 +81,19 @@ export async function markEvent() {
 /** Big "mark event" button, shown only while recording. */
 export function markButton(): HTMLButtonElement {
   const b = button(t("marks.button"), () => void markEvent(), "danger", { title: t("marks.help") });
-  let shown = false;
-  const sync = () => {
-    // Stop listening once the screen that showed the button is gone.
-    if (b.isConnected) shown = true;
-    else if (shown) return off();
-    b.hidden = !state.recording.recording;
-    b.textContent = state.recording.marks ? `${t("marks.button")} (${state.recording.marks})` : t("marks.button");
-  };
-  const off = on("recording", sync);
-  sync();
+  b.classList.add("mark-btn");
+  syncMark(b);
   return b;
 }
+
+function syncMark(b: HTMLButtonElement) {
+  b.hidden = !state.recording.recording;
+  b.textContent = state.recording.marks ? `${t("marks.button")} (${state.recording.marks})` : t("marks.button");
+}
+
+// One listener for every mark button on screen: a listener per button kept
+// each visited screen alive after leaving it (nothing removed it).
+on("recording", () => document.querySelectorAll<HTMLButtonElement>(".mark-btn").forEach(syncMark));
 
 export function mount(root: HTMLElement) {
   const page = h("div", { class: "page" });

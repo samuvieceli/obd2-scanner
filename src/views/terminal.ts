@@ -91,9 +91,19 @@ export function mount(root: HTMLElement) {
   if (state.polling) page.append(h("p", { class: "muted small" }, t("terminal.pauseNote")));
   render();
   input.focus();
-  const off = on("log", () => showAll && render());
+  // At most one redraw per screen refresh: live traffic can bring hundreds
+  // of lines a second, and each redraw rebuilds the whole text.
+  let queued = 0;
+  const off = on("log", () => {
+    if (!showAll || queued) return;
+    queued = requestAnimationFrame(() => {
+      queued = 0;
+      render();
+    });
+  });
   return () => {
     off();
+    if (queued) cancelAnimationFrame(queued);
     // Commands like ATZ, ATH1 or ATSH change how the adapter answers; the
     // live dashboard expects the program's own setup, so put it back.
     if (state.connection === "connected") api.restoreAdapter().catch(() => undefined);
