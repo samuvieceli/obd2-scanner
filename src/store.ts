@@ -152,6 +152,15 @@ export function meta(key: string): PidMeta | undefined {
 export const isMakerKey = (key: string) => key.startsWith("mfr_");
 
 /** CAN protocols (6-9): the only ones manufacturer parameters are read on. */
+/**
+ * The virtual car (Connection → Demo). Nothing it produces may become the
+ * history of a real car: trip meters, saved drives and trips, pump
+ * calibration, the VIN of a profile, the black box and the AI copies all skip it.
+ */
+export function isDemo(): boolean {
+  return !!state.adapter?.transport.startsWith("Demo");
+}
+
 export function adapterIsCan(): boolean {
   return ["6", "7", "8", "9"].includes((state.adapter?.protocol_number ?? "").replace(/^A/, ""));
 }

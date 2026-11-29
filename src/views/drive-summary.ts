@@ -7,7 +7,7 @@ import { fmtNum, getLang, pidText, t } from "../i18n";
 import { prefs, profile } from "../prefs";
 import { addDrive } from "../drives";
 import { copyCard, drawCard, type Line } from "../share";
-import { emit, on, recentValues, state } from "../store";
+import { emit, isDemo, on, recentValues, state } from "../store";
 import { Drive, type DriveSummary } from "../summary";
 import { fuelFlow } from "../trip";
 import { isSeeking } from "../playback";
@@ -99,8 +99,8 @@ export function showSummary(s: DriveSummary) {
 function finished(s: DriveSummary | undefined) {
   if (!s) return;
   lastDrive = s;
-  // Real drives go to the trip history; replays of recordings do not.
-  if (!state.playback) {
+  // Real drives go to the trip history; replays of recordings and the virtual car do not.
+  if (!state.playback && !isDemo()) {
     const p = profile();
     const cost = tripCost(s.fuelL, p.fuel, state.latest.ethanol_percent, prefs().fuelPrices, prefs().fuelRegion).cost;
     addDrive({ ...s, profileId: p.id, fuel: p.fuel, ethanolPercent: state.latest.ethanol_percent, cost });

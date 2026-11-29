@@ -90,6 +90,8 @@ function news(n: BlackBoxNews) {
     toast(t(n.inRecording ? "blackbox.faultInRecording" : "blackbox.fault", { what }), "error");
   } else if (n.state === "saved") {
     toast(t("blackbox.saved", { what }), "ok");
+  } else if (n.state === "demo") {
+    toast(t("demoMode.blackbox"), "info");
   } else {
     toast(t("blackbox.saveFailed"), "error");
   }

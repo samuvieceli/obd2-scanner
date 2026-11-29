@@ -102,7 +102,8 @@ pub fn copy_if_enabled(dir: Option<PathBuf>, session: Arc<Session>, source: Sour
 /// folder is used, never a new key.
 pub fn copy_now(dir: Option<PathBuf>, session: &Session, source: Source) {
     let Some(dir) = dir else { return };
-    if session.frames.is_empty() {
+    // Never hand the AI the virtual car's data as if it were a real car's.
+    if session.frames.is_empty() || session.is_demo() {
         return;
     }
     let _w = WRITE.lock().unwrap_or_else(|e| e.into_inner());
