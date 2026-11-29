@@ -58,7 +58,8 @@ impl Years {
     /// Same rule as OBDb's own tools (`Filter.matches`).
     fn matches(&self, year: u16) -> bool {
         let range = match (self.from, self.to) {
-            (Some(f), Some(t)) if f < t => (f..=t).contains(&year),
+            // A single year (from == to) is that year only, not every year.
+            (Some(f), Some(t)) if f <= t => (f..=t).contains(&year),
             (Some(f), Some(t)) => year >= f || year <= t,
             (None, Some(t)) => year <= t,
             (Some(f), None) => year >= f,
@@ -342,10 +343,9 @@ fn decode(s: &Signal, data: &[u8]) -> Option<f64> {
     } else {
         raw as i64
     };
-    let mut v = raw as f64 * s.factor + s.add;
-    if s.max > s.min {
-        v = v.clamp(s.min, s.max);
-    }
+    // min/max are only the gauge range: a value outside it is shown as it
+    // is (clamping made a garbage or real out-of-range reading look normal).
+    let v = raw as f64 * s.factor + s.add;
     if s.nullmin.is_some_and(|n| v <= n + f64::EPSILON)
         || s.nullmax.is_some_and(|n| v >= n - f64::EPSILON)
     {

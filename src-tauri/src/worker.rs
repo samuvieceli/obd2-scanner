@@ -455,8 +455,18 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
         // battery voltage, or (fast mode on CAN) up to 6 PIDs at once.
         let mut values = HashMap::new();
         let mut dropped = Vec::new();
+        // Keys the car refused this cycle: blamed only when other keys did
+        // answer (a car that refuses everything is asleep or the ignition is
+        // off, which is no reason to drop the parameters for good).
+        let mut refused: Vec<String> = Vec::new();
         let multi = ctx.multi_ok && link.elm.config.multi_pid && link.elm.info.is_can();
-        for group in request_groups(&ctx.live, multi) {
+        let groups = request_groups(&ctx.live, multi);
+        if groups.is_empty() {
+            // Nothing this program can read among the keys: wait, don't spin.
+            std::thread::sleep(Duration::from_millis(250));
+            continue;
+        }
+        for group in groups {
             // Serve pending UI requests between reads.
             while let Ok(m) = rx.try_recv() {
                 if !apply(m, link, rx, &mut ctx) {
@@ -520,18 +530,21 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
                             ctx.failures.remove(key);
                             values.insert(key.clone(), *v);
                         } else {
-                            count_failure(&mut ctx.failures, &mut dropped, key);
+                            refused.push(key.clone());
                         }
                     }
                 }
                 // Silence and link problems are the health check's business:
-                // do not blame the parameters for them.
+                // do not blame the parameters for them. "UNABLE TO CONNECT"
+                // means the car stopped talking (ignition off), not this key.
                 Err(e) if Outcome::of_error(&e) != Outcome::Answered && !maker_silent => {}
-                Err(_) => {
-                    for key in &group.keys {
-                        count_failure(&mut ctx.failures, &mut dropped, key);
-                    }
-                }
+                Err(ObdError::UnableToConnect) => {}
+                Err(_) => refused.extend(group.keys.iter().cloned()),
+            }
+        }
+        if !values.is_empty() {
+            for key in &refused {
+                count_failure(&mut ctx.failures, &mut dropped, key);
             }
         }
         if !dropped.is_empty() {
@@ -745,7 +758,7 @@ impl FaultChecks {
         let state = app.state::<crate::AppState>();
         let lang = state.blackbox.lock().unwrap().lang.clone();
         let brand = crate::brand_of(state.identity.lock().unwrap().vin.as_deref());
-        let permanent = link.elm.read_permanent_dtcs().unwrap_or_default();
+        let permanent = link.elm.read_permanent_dtcs_checked().ok().flatten();
         let confirmed = faults.iter().any(|f| f.kind != "dtc_pending");
         let freeze = if confirmed {
             crate::freeze_frame(&mut link.elm, &lang, brand).ok()
@@ -754,7 +767,11 @@ impl FaultChecks {
         };
         let snap = Snapshot {
             dtcs: serde_json::to_value(crate::describe_codes(
-                &stored, &pending, &permanent, &lang, brand,
+                &stored,
+                &pending,
+                permanent.as_deref(),
+                &lang,
+                brand,
             ))
             .ok(),
             freeze: freeze.and_then(|f| serde_json::to_value(f).ok()),

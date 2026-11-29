@@ -492,3 +492,40 @@ fn black_box_notices_a_new_code() {
     );
     assert!(w.codes(&s, &p).is_empty());
 }
+
+#[test]
+fn several_units_and_refusals_do_not_hide_the_engine_unit() {
+    // ISO 9141-2 car with two units: the first answers zeros.
+    let t = ScriptedTransport::new()
+        .expect("ATZ", "ELM327 v1.4b\r\r>")
+        .expect("ATI", "ELM327 v1.4b\r\r>")
+        .expect("0100", "41 00 BE 1F A8 13\r41 00 80 00 00 00\r\r>")
+        .expect("ATDPN", "A3\r\r>")
+        .expect("ATDP", "AUTO, ISO 9141-2\r\r>")
+        .expect("0120", "NO DATA\r\r>")
+        // Readiness: light on and 2 codes in the second unit.
+        .expect("0101", "41 01 00 00 00 00\r41 01 82 07 65 01\r\r>")
+        // Mode 07 refused, mode 0A not supported: stored codes still shown.
+        .expect("03", "43 01 33 02 20 00 00\r\r>")
+        .expect("07", "7F 07 11\r\r>")
+        .expect("0A", "NO DATA\r\r>")
+        // Clear: gearbox says 0 rpm first, the engine turns.
+        .expect("010C", "41 0C 00 00\r41 0C 0F A0\r\r>");
+    let mut elm = Elm327::new(Box::new(t), fast_config());
+    elm.initialize().unwrap();
+    let r = elm.read_readiness().unwrap();
+    assert!(r.mil_on);
+    assert_eq!(r.dtc_count, 2);
+    assert!(
+        r.monitors
+            .iter()
+            .any(|m| m.state != MonitorState::NotSupported)
+    );
+    assert_eq!(elm.read_stored_dtcs().unwrap().len(), 2);
+    assert!(elm.read_pending_dtcs().unwrap().is_empty());
+    assert_eq!(elm.read_permanent_dtcs_checked().unwrap(), None);
+    assert!(matches!(
+        elm.clear_dtcs(),
+        Err(ObdError::Refused("engine_running"))
+    ));
+}

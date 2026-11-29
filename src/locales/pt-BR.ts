@@ -806,6 +806,7 @@ const ptBR = {
         erased: "{n} {n|código permanente|códigos permanentes} sem o código normal correspondente: os códigos foram apagados, mas o defeito continua. Sinal forte de problema escondido.",
         warn: "{n} {n|código permanente|códigos permanentes}: o defeito é atual (também aparece nos códigos confirmados).",
         notRead: "Não verificado: os códigos não foram lidos.",
+        notSupported: "Não verificado: este carro não informa códigos permanentes (comum em carros mais antigos). Sem eles, códigos apagados recentemente ficam mais difíceis de notar.",
       },
       stored: {
         title: "Códigos confirmados",
@@ -1836,9 +1837,10 @@ const ptBR = {
     maker: "Do fabricante",
   },
   errors: {
+    maker_needs_can: "Os parâmetros da montadora só podem ser lidos em carros com protocolo CAN (a maioria dos carros de 2008 em diante).",
     engine_unknown: "O carro não respondeu ao giro nem à velocidade, então não dá para confirmar que o motor está desligado. Gire a chave até a ignição ligada (luzes do painel acesas, motor parado) e tente de novo.",
     engine_running: "O motor está ligado ou o carro está andando. Desligue o motor, deixe só a ignição ligada e tente de novo.",
-    blocked_adapter_memory: "Comando bloqueado: ele grava na memória permanente do adaptador ou muda a velocidade da conexão.",
+    blocked_adapter_memory: "Comando bloqueado: ele grava na memória permanente do adaptador, muda a velocidade da conexão, faz o adaptador dormir ou enviar mensagens ao carro sozinho.",
     blocked_clear_codes: "Para apagar códigos, use o botão Apagar códigos na tela Códigos de falha: ele pede confirmação e confere se o motor está desligado.",
     blocked_write: "Comando bloqueado: o programa só lê dados do carro e não envia pedidos que gravam, testam peças ou reiniciam centrais.",
     blocked_unknown: "Comando bloqueado: use um comando AT ou um pedido em hexadecimal de leitura (por exemplo 010C).",

@@ -432,13 +432,17 @@ pub(crate) struct DtcReport {
     stored: Vec<DtcInfo>,
     pending: Vec<DtcInfo>,
     permanent: Vec<DtcInfo>,
+    /// False when the car does not answer mode 0A: "no permanent codes"
+    /// then means "not checked", not "none".
+    #[serde(rename = "permanentSupported")]
+    permanent_supported: bool,
 }
 
 /// The code lists described in the user's language.
 pub(crate) fn describe_codes(
     stored: &[obd_core::dtc::Dtc],
     pending: &[obd_core::dtc::Dtc],
-    permanent: &[obd_core::dtc::Dtc],
+    permanent: Option<&[obd_core::dtc::Dtc]>,
     lang: &str,
     brand: Option<&'static str>,
 ) -> DtcReport {
@@ -450,7 +454,8 @@ pub(crate) fn describe_codes(
     DtcReport {
         stored: d(stored),
         pending: d(pending),
-        permanent: d(permanent),
+        permanent: d(permanent.unwrap_or_default()),
+        permanent_supported: permanent.is_some(),
     }
 }
 
@@ -463,7 +468,7 @@ async fn read_dtcs(state: State<'_, AppState>, lang: String) -> CmdResult<DtcRep
         Ok(describe_codes(
             &elm.read_stored_dtcs()?,
             &elm.read_pending_dtcs()?,
-            &elm.read_permanent_dtcs()?,
+            elm.read_permanent_dtcs_checked()?.as_deref(),
             &lang,
             brand,
         ))

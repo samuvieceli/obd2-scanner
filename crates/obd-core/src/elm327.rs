@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::dtc::{Dtc, decode_dtc_response};
 use crate::pid::{PIDS, PidValue, decode_supported};
-use crate::readiness::{Readiness, decode_readiness};
+use crate::readiness::{MonitorState, Readiness, decode_readiness};
 use crate::response::{
     assemble_can_with_headers, assemble_messages, check_errors, clean_lines, filter_responses,
     has_interleaved_frames,
@@ -530,6 +530,9 @@ impl Elm327 {
                 Err(e) => last = e,
             }
         }
+        // Back to automatic search, so "Try again" (ignition now on) does not
+        // start on the last protocol of the list.
+        let _ = self.at_optional("ATSP0");
         Err(last)
     }
 
@@ -702,6 +705,12 @@ impl Elm327 {
     pub fn battery_voltage(&mut self) -> Result<f64> {
         let lines = self.command("ATRV")?;
         let text = lines.first().ok_or(ObdError::NoData)?;
+        // A clone without ATRV answers "?" (or NO DATA): not a damaged answer.
+        match text.trim() {
+            "?" => return Err(ObdError::UnknownCommand),
+            t if t.eq_ignore_ascii_case("NO DATA") => return Err(ObdError::NoData),
+            _ => {}
+        }
         text.trim()
             .trim_end_matches(['V', 'v'])
             .trim()
@@ -711,6 +720,11 @@ impl Elm327 {
     }
 
     fn read_dtc_mode(&mut self, mode: u8) -> Result<Vec<Dtc>> {
+        Ok(self.read_dtc_mode_answered(mode)?.unwrap_or_default())
+    }
+
+    /// The codes of one mode, or `None` when no unit answered (NO DATA).
+    fn read_dtc_mode_answered(&mut self, mode: u8) -> Result<Option<Vec<Dtc>>> {
         match self.request(mode, &[]) {
             Ok(msgs) => {
                 let can = self.info.is_can();
@@ -722,9 +736,9 @@ impl Elm327 {
                         }
                     }
                 }
-                Ok(out)
+                Ok(Some(out))
             }
-            Err(ObdError::NoData) => Ok(Vec::new()),
+            Err(ObdError::NoData) => Ok(None),
             Err(e) => Err(e),
         }
     }
@@ -734,15 +748,27 @@ impl Elm327 {
         self.read_dtc_mode(0x03)
     }
 
-    /// Pending trouble codes, mode 07.
+    /// Pending trouble codes, mode 07. A unit that refuses the service has
+    /// none to show: that must not hide the stored codes read with it.
     pub fn read_pending_dtcs(&mut self) -> Result<Vec<Dtc>> {
-        self.read_dtc_mode(0x07)
+        match self.read_dtc_mode(0x07) {
+            Err(ObdError::UnknownCommand) | Err(ObdError::NegativeResponse(_)) => Ok(Vec::new()),
+            r => r,
+        }
     }
 
     /// Permanent trouble codes, mode 0A (not every car supports it).
     pub fn read_permanent_dtcs(&mut self) -> Result<Vec<Dtc>> {
-        match self.read_dtc_mode(0x0A) {
-            Err(ObdError::UnknownCommand) | Err(ObdError::NegativeResponse(_)) => Ok(Vec::new()),
+        Ok(self.read_permanent_dtcs_checked()?.unwrap_or_default())
+    }
+
+    /// Like [`Self::read_permanent_dtcs`], but `None` when the car does not
+    /// support mode 0A. A unit that supports it answers even with no codes
+    /// (`4A 00`), so silence or a refusal means "not supported", which is
+    /// not the same as "no permanent codes".
+    pub fn read_permanent_dtcs_checked(&mut self) -> Result<Option<Vec<Dtc>>> {
+        match self.read_dtc_mode_answered(0x0A) {
+            Err(ObdError::UnknownCommand | ObdError::NegativeResponse(_)) => Ok(None),
             r => r,
         }
     }
@@ -774,7 +800,7 @@ impl Elm327 {
     /// alone could be a car idling at a traffic light. Without one the state
     /// is unknown: [`ObdError::Refused`]`("engine_unknown")`, never "stopped".
     pub fn engine_running(&mut self) -> Result<bool> {
-        let rpm = match self.read_pid(0x0C) {
+        let rpm = match self.read_pid_max(0x0C) {
             Ok(v) => Some(v.value),
             Err(ObdError::NoData | ObdError::NegativeResponse(_)) => None,
             Err(e) => return Err(e),
@@ -782,7 +808,7 @@ impl Elm327 {
         if rpm.is_some_and(|r| r >= 50.0) {
             return Ok(true);
         }
-        match self.read_pid(0x0D) {
+        match self.read_pid_max(0x0D) {
             Ok(v) if v.value > 0.0 => return Ok(true),
             Ok(_) | Err(ObdError::NoData | ObdError::NegativeResponse(_)) => {}
             Err(e) => return Err(e),
@@ -794,10 +820,53 @@ impl Elm327 {
         }
     }
 
-    /// Monitor status since DTCs cleared (mode 01 PID 01).
+    /// One PID as the highest value among all units that answer (the
+    /// engine unit may not be the first to answer: a gearbox saying RPM 0
+    /// must not hide an engine that turns).
+    fn read_pid_max(&mut self, pid: u8) -> Result<PidValue> {
+        let def = PIDS
+            .iter()
+            .find(|d| d.pid == pid)
+            .ok_or_else(|| ObdError::Parse(format!("PID {pid:02X} not in catalog")))?;
+        let msgs = self.request(0x01, &[pid])?;
+        let mut best: Option<PidValue> = None;
+        let mut last = Err(ObdError::NoData);
+        for m in &msgs {
+            match def.decode_value(&m[2..]) {
+                Ok(v) if best.as_ref().is_none_or(|b| v.value > b.value) => best = Some(v),
+                Ok(_) => {}
+                Err(e) => last = Err(e),
+            }
+        }
+        best.map_or(last, Ok)
+    }
+
+    /// Monitor status since DTCs cleared (mode 01 PID 01). With several
+    /// units answering, the monitors come from the one that supports the
+    /// most (the engine unit); the light is on when any unit says so, and
+    /// the code count adds up every unit's own count.
     pub fn read_readiness(&mut self) -> Result<Readiness> {
         let msgs = self.request(0x01, &[0x01])?;
-        decode_readiness(&msgs[0][2..])
+        let all: Vec<Readiness> = msgs
+            .iter()
+            .filter_map(|m| decode_readiness(&m[2..]).ok())
+            .collect();
+        let supported = |r: &Readiness| {
+            r.monitors
+                .iter()
+                .filter(|m| m.state != MonitorState::NotSupported)
+                .count()
+        };
+        let Some(best) = all.iter().max_by_key(|r| supported(r)) else {
+            return decode_readiness(&msgs[0][2..]);
+        };
+        let mut out = best.clone();
+        out.mil_on = all.iter().any(|r| r.mil_on);
+        out.dtc_count = all
+            .iter()
+            .fold(0u8, |n, r| n.saturating_add(r.dtc_count))
+            .min(127);
+        Ok(out)
     }
 
     /// Mode 06: on-board test results (CAN vehicles only). Returns every
@@ -812,7 +881,13 @@ impl Elm327 {
         let mut mids = Vec::new();
         let mut base = 0u8;
         loop {
-            let msgs = self.request(0x06, &[base])?;
+            let msgs = match self.request(0x06, &[base]) {
+                Ok(m) => m,
+                // A clone that announced one more range than the car has:
+                // keep the monitors already found.
+                Err(ObdError::NoData | ObdError::NegativeResponse(_)) if !mids.is_empty() => break,
+                Err(e) => return Err(e),
+            };
             let mut more = false;
             for m in &msgs {
                 if m.len() < 6 {

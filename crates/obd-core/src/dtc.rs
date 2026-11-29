@@ -78,15 +78,30 @@ pub fn encode_dtc(code: &str) -> Option<[u8; 2]> {
 /// Decodes the payload of a mode 03/07/0A answer (without the `43` byte).
 /// On CAN the first byte is the number of codes; other protocols pad with `00 00`.
 pub fn decode_dtc_response(payload: &[u8], can: bool) -> Vec<Dtc> {
-    let mut data = payload;
-    // On CAN the count byte is always there (some clones add a padding byte,
-    // so the length can be even too); elsewhere an odd length means one.
-    if can || data.len() % 2 == 1 {
-        data = &data[1.min(data.len())..];
+    let pairs = |d: &[u8], max: usize| -> Vec<Dtc> {
+        d.chunks_exact(2)
+            .take(max)
+            .filter_map(|c| decode_dtc(c[0], c[1]))
+            .collect()
+    };
+    let Some((&count, rest)) = payload.split_first() else {
+        return Vec::new();
+    };
+    if can {
+        // The count byte says how many codes follow: padding bytes some
+        // clones add after them are not read as codes.
+        return pairs(rest, count as usize);
     }
-    data.chunks_exact(2)
-        .filter_map(|c| decode_dtc(c[0], c[1]))
-        .collect()
+    if payload.len() % 2 == 1 {
+        // Odd length: a count byte only when it matches what follows;
+        // otherwise the answer was cut and the last half code is dropped
+        // (shifting the pairs would invent codes the car never sent).
+        if count as usize * 2 == rest.len() {
+            return pairs(rest, usize::MAX);
+        }
+        return pairs(&payload[..payload.len() - 1], usize::MAX);
+    }
+    pairs(payload, usize::MAX)
 }
 
 /// Description shown to the user.
@@ -366,6 +381,18 @@ mod tests {
             vec![Dtc("P0133".into())]
         );
         assert!(decode_dtc_response(&[0x00], true).is_empty());
+        let codes = |v: Vec<Dtc>| v.iter().map(|d| d.0.clone()).collect::<Vec<_>>();
+        // Cut answer (not CAN): the last half code is dropped, pairs stay aligned.
+        assert_eq!(
+            codes(decode_dtc_response(&[0x01, 0x33, 0x02, 0x20, 0x03], false)),
+            ["P0133", "P0220"]
+        );
+        // CAN: the count byte decides, padding after the codes is not read.
+        assert_eq!(
+            codes(decode_dtc_response(&[0x01, 0x01, 0x33, 0x02, 0x20], true)),
+            ["P0133"]
+        );
+        assert!(decode_dtc_response(&[], true).is_empty());
     }
 
     #[test]

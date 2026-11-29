@@ -106,6 +106,8 @@ fn convert(uas_id: u8, raw: u16) -> (f64, &'static str, bool) {
 pub fn decode_records(payload: &[u8]) -> Vec<TestResult> {
     payload
         .chunks_exact(9)
+        // MID 0 / TID 0 is padding after the last record, not a test.
+        .filter(|r| r[0] != 0 || r[1] != 0)
         .map(|r| {
             let word = |i: usize| u16::from_be_bytes([r[i], r[i + 1]]);
             let (value, unit, scaled) = convert(r[2], word(3));

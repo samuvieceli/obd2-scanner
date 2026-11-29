@@ -214,6 +214,8 @@ const codesOf = (list: { code: string }[]) => [...new Set(list.map((c) => c.code
 
 function permanent(d: CheckData): CheckItem {
   if (!d.dtcs) return item("permanent", "history", "unknown", {}, "notRead");
+  // "None" from a car that does not report them is "not checked", not "ok".
+  if (d.dtcs.permanentSupported === false) return item("permanent", "history", "unknown", {}, "notSupported");
   const perm = codesOf(d.dtcs.permanent);
   if (!perm.length) return item("permanent", "history", "ok");
   const stored = new Set(codesOf(d.dtcs.stored));

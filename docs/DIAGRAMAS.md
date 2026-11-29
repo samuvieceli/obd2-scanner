@@ -178,7 +178,7 @@ O programa só lê o carro. O Terminal AT é o único lugar onde se digita um co
 flowchart TB
     typed["Comando digitado<br/>no Terminal AT"] --> chk{"safety.rs"}
     chk -- "AT comum (ATI, ATRV, ATSP...)<br/>ou leitura (01, 02, 03, 06, 09, 22...)" --> send["Vai ao adaptador"]
-    chk -- "grava no adaptador ou abre brecha<br/>(ATPP, ATSD, ATCV, ATBRD, ATCAF0)" --> no1["Recusado"]
+    chk -- "grava no adaptador ou abre brecha<br/>(ATPP, ATSD, ATCV, ATBRD, AT@3, ATWM, ATLP, ATCAF0)" --> no1["Recusado"]
     chk -- "apagar códigos (04, 14)" --> no2["Recusado: use o botão<br/>Apagar códigos"]
     chk -- "grava, testa peças ou reinicia<br/>central (2E, 31, 27, 11, 08...)" --> no3["Recusado"]
     btn["Botão Apagar códigos"] --> confirm["Confirmação"] --> eng{"Pergunta ao carro agora:<br/>giro e velocidade"}

@@ -808,6 +808,7 @@ const enUS: Messages = {
         erased: "{n} permanent {n|code|codes} without the matching normal code: the codes were cleared, but the fault is still there. A strong sign of a hidden problem.",
         warn: "{n} permanent {n|code|codes}: the fault is current (it also shows among the confirmed codes).",
         notRead: "Not checked: the codes were not read.",
+        notSupported: "Not checked: this car does not report permanent codes (common on older cars). Without them, recently cleared codes are harder to spot.",
       },
       stored: {
         title: "Confirmed codes",
@@ -1838,9 +1839,10 @@ const enUS: Messages = {
     maker: "From the carmaker",
   },
   errors: {
+    maker_needs_can: "Manufacturer parameters can only be read on cars that use the CAN protocol (most cars from 2008 on).",
     engine_unknown: "The car answered neither RPM nor speed, so the engine cannot be confirmed off. Turn the key to ignition on (dashboard lights on, engine stopped) and try again.",
     engine_running: "The engine is running or the car is moving. Stop the engine, leave only the ignition on and try again.",
-    blocked_adapter_memory: "Command blocked: it writes to the adapter's permanent memory or changes the connection speed.",
+    blocked_adapter_memory: "Command blocked: it writes to the adapter's permanent memory, changes the connection speed, puts the adapter to sleep or makes it send messages to the car on its own.",
     blocked_clear_codes: "To clear codes, use the Clear codes button on the Trouble codes screen: it asks for confirmation and checks that the engine is off.",
     blocked_write: "Command blocked: the program only reads car data and never sends requests that write, test parts or reset control units.",
     blocked_unknown: "Command blocked: use an AT command or a hexadecimal read request (e.g. 010C).",
