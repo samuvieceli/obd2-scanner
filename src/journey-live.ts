@@ -8,7 +8,7 @@ import { averageOf, fuelPerRow, journeyInputs, MAX_STEP_S, SAMPLE_EVERY_S, type 
 import { deleteJourney, listJourneys, loadLog, saveJourney, type JourneyMeta } from "./journey-store";
 import { profile } from "./prefs";
 import { calibratedFills, fuelFlow } from "./trip";
-import { emit, isSupported, on, readKeys, recentValues, state } from "./store";
+import { emit, isDemo, isSupported, on, readKeys, recentValues, state } from "./store";
 
 const SAVE_EVERY_MS = 30_000;
 /** A trip left open longer than this without new samples is closed when the program opens. */
@@ -130,7 +130,8 @@ export function activeTotals() {
 }
 
 function onFrame() {
-  if (!active || state.playback || state.connection !== "connected") return;
+  // A real-car trip left running stops sampling while the virtual car is on (P18).
+  if (!active || state.playback || state.connection !== "connected" || isDemo()) return;
   // Monotonic clock for the pacing: a system clock set back would stop sampling.
   const tick = performance.now();
   if (tick - lastSampleMs < SAMPLE_EVERY_S * 1000 * 0.95) return;

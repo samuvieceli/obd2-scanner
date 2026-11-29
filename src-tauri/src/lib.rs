@@ -464,13 +464,16 @@ async fn retry_vehicle(state: State<'_, AppState>) -> CmdResult<AdapterInfo> {
 #[tauri::command]
 async fn disconnect(state: State<'_, AppState>) -> CmdResult<()> {
     let old = state.worker.lock().unwrap().take();
-    *state.adapter.lock().unwrap() = None;
-    *state.identity.lock().unwrap() = VehicleIdentity::default();
+    // Stop the worker first: closing it saves the black box clip, which needs
+    // the adapter and car still known (a demo clip must stay unsaved, P18).
     blocking(move || {
         drop(old);
         Ok(())
     })
-    .await
+    .await?;
+    *state.adapter.lock().unwrap() = None;
+    *state.identity.lock().unwrap() = VehicleIdentity::default();
+    Ok(())
 }
 
 #[tauri::command]

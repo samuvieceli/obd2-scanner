@@ -322,10 +322,12 @@ pub(crate) async fn ai_reset(state: State<'_, AppState>) -> CmdResult<AiStatus> 
     let dir = folder(&state)?;
     blocking(move || {
         let _w = WRITE.lock().unwrap_or_else(|e| e.into_inner());
-        let mut cfg = Config::load(&dir);
-        cfg.enabled = false;
-        cfg.save(&dir).map_err(store_error)?;
+        // "Delete everything" (P19): back to the defaults (off, marked,
+        // private, no debug sessions), so turning access on again asks every
+        // confirmation again, and the access log goes too.
+        Config::default().save(&dir).map_err(store_error)?;
         Store::reset(&dir).map_err(store_error)?;
+        obd_ai::log::clear(&dir).map_err(store_error)?;
         status(&dir)
     })
     .await

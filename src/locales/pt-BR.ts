@@ -1375,7 +1375,7 @@ const ptBR = {
     },
     limits: "A pasta da IA guarda no máximo 500 MB; passando disso, as cópias não marcadas mais antigas saem primeiro.",
     reset: "Apagar tudo da IA",
-    resetConfirm: "Desligar o acesso e apagar todas as cópias guardadas para a IA e a chave? As gravações originais não são apagadas.",
+    resetConfirm: "Desligar o acesso, apagar todas as cópias guardadas para a IA, a chave e o registro de acessos, e voltar as opções ao padrão (Privado)? As gravações originais não são apagadas.",
     keyLost: "A pasta da IA foi criada em outra conta do Windows ou em outro computador e não pode ser aberta aqui. Apague-a para começar de novo (as gravações originais continuam onde estão).",
   },
   debug: {
