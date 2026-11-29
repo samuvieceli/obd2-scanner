@@ -70,6 +70,13 @@ jobs:
           V="${TAG#v}"
           PRE=""
           case "${TAG}" in *-*) PRE="--prerelease" ;; esac
+          # Montar de novo a mesma versão substitui o rascunho anterior (só rascunhos;
+          # uma versão já publicada nunca é apagada aqui).
+          for ID in $(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+              --jq ".[] | select(.draft and .tag_name == \"${TAG}\") | .id"); do
+            echo "Removendo rascunho antigo ${ID} de ${TAG}"
+            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/${ID}"
+          done
           gh release create "${TAG}" dist-release/* \
             --draft ${PRE} --target "${GITHUB_SHA}" \
             --title "OBD2 Scanner ${V}" \
