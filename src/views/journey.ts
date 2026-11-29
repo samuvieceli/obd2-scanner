@@ -12,7 +12,7 @@ import { active, activeTotals, endJourney, startJourney } from "../journey-live"
 import { deleteJourney, listJourneys, loadLog, saveJourney, type JourneyMeta } from "../journey-store";
 import { prefs, profile } from "../prefs";
 import { copyCard, drawCard } from "../share";
-import { emit, isSupported, on, readKeys, recentValues, state } from "../store";
+import { emit, isDemo, isSupported, on, readKeys, recentValues, state } from "../store";
 import { calibratedFills, fuelFlow } from "../trip";
 import { busy, button, clear, displayValue, errorText, fmtValue, h, infoTip, section, timestampForFile, toast, unitOf } from "../ui";
 import { driveHistorySection, distanceText, economyText, moneyText, volumeText } from "./drive-history";
@@ -195,7 +195,7 @@ export function mount(root: HTMLElement) {
     const startBtn = button(t("journey.start"), async () => {
       await busy(startBtn, () => startJourney());
       renderNow();
-    }, "primary", { class: "btn btn-primary btn-lg", disabled: !connected || !!state.playback });
+    }, "primary", { class: "btn btn-primary btn-lg", disabled: !connected || !!state.playback || isDemo() });
     const checkBox = h("div");
     if (lastCheck && !checking) checkBox.append(checkView(lastCheck));
     const checkBtn = button(checking ? t("journey.check.running") : t("journey.check.button"), async () => {
@@ -212,6 +212,7 @@ export function mount(root: HTMLElement) {
     }, "secondary", { title: t("journey.check.help"), disabled: checking || !connected || !!state.playback });
     nowBox.append(
       h("p", null, t("journey.startHelp")),
+      isDemo() ? h("p", { class: "muted small" }, t("demoMode.journey")) : "",
       h("div", { class: "row wrap" }, startBtn, checkBtn),
       checkBox,
       !connected ? h("p", { class: "muted small" }, t("journey.needConnection"), " ", h("a", { href: "#/connection" }, t("common.goToConnection"))) : "",

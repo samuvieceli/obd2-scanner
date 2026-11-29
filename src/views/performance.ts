@@ -3,7 +3,7 @@
 import { ask } from "@tauri-apps/plugin-dialog";
 import { api } from "../api";
 import { fmtNum, getLang, t } from "../i18n";
-import { freshValue, hasLiveSource, on, readKeys, state } from "../store";
+import { freshValue, hasLiveSource, isDemo, on, readKeys, state } from "../store";
 import { PERF_TESTS, PerfDetector, chosenTest, type PerfResult, type PerfTestId } from "../perf";
 import { button, clear, errorText, h, leaveOnDisconnect, notConnected, toast } from "../ui";
 import { FIRST_PROFILE, profile, saveProfile } from "../prefs";
@@ -214,8 +214,8 @@ export function mount(root: HTMLElement) {
     rateEl.textContent = t(rate >= 8 ? "perf.rateGood" : rate >= 4 ? "perf.rateOk" : "perf.rateLow", { rate: fmtNum(rate, 1) });
     if (v === undefined || tS === undefined) return;
     const done = detector.push(tS, v).map((r) => ({ ...r, profileId: me.id }));
-    // A replayed recording shows its times but does not enter this car's history.
-    if (done.length && state.playback) {
+    // A replayed recording or the virtual car shows its times but does not enter this car's history.
+    if (done.length && (state.playback || isDemo())) {
       for (const r of done) {
         const def = PERF_TESTS.find((d) => d.id === r.test)!;
         toast(t("perf.done", { test: testLabel(def.from, def.to), time: fmtTime(r.timeS) }), "info");

@@ -126,6 +126,13 @@ const ptBR = {
     col: { fuel: "Combustível", drives: "Viagens", distance: "Distância", economy: "Consumo médio", idle: "Tempo parado", maxCoolant: "Temp. máxima", month: "Mês", fuelUsed: "Combustível gasto", cost: "Custo" },
     group: { gasoline: "Gasolina", ethanol: "Etanol", mixed: "Mistura (flex)", other: "Não informado" },
   },
+  /** Demonstration mode (virtual car): nothing of it is kept as the car's history. */
+  demoMode: {
+    blackbox: "Modo demonstração: a caixa-preta não grava arquivos com dados do carro virtual.",
+    prepurchase: "Modo demonstração: este resultado não foi guardado no histórico.",
+    journey: "No modo demonstração a viagem não pode ser guardada. Conecte-se a um carro de verdade para gravar viagens.",
+    note: "Modo demonstração: viagens, hodômetros parciais, calibração do consumo, perfil do veículo, caixa-preta e acesso da IA não guardam nada deste carro virtual.",
+  },
   journey: {
     title: "Viagem",
     intro: "Analise só um trecho: aperte Iniciar viagem ao sair e Encerrar ao chegar. O programa guarda o que importa para o consumo, uma vez por segundo, e mostra quanto a viagem custou, onde o combustível foi gasto e o que dá para melhorar.",
@@ -1656,8 +1663,8 @@ const ptBR = {
       dropHelp: "A conexão cai, como quando o Bluetooth sai de alcance.",
       dropDone: "Conexão derrubada. O programa vai reconectar sozinho.",
       dtc: "Criar falha nova",
-      dtcHelp: "O carro virtual registra um código novo (P0302, falha de ignição no cilindro 2) e acende a luz de injeção. Serve para testar a caixa-preta.",
-      dtcDone: "Código P0302 criado. Em até 5 segundos a caixa-preta percebe a falha.",
+      dtcHelp: "O carro virtual registra um código novo (P0302, falha de ignição no cilindro 2) e acende a luz de injeção. Serve para ver o aviso de falha da caixa-preta.",
+      dtcDone: "Código P0302 criado. Em até 5 segundos a caixa-preta percebe a falha, mas no modo demonstração ela não grava arquivo.",
     },
   },
   profiles: {

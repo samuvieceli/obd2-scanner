@@ -195,7 +195,7 @@ export interface AutoEvent {
 /** News of the black box (`blackbox` event). */
 export interface BlackBoxNews {
   /** fault: collecting the minutes after it; saved / save_failed: the file. */
-  state: "fault" | "saved" | "save_failed";
+  state: "fault" | "saved" | "save_failed" | "demo";
   events: AutoEvent[];
   /** The faults were also marked in the user's own recording. */
   inRecording: boolean;

@@ -13,7 +13,7 @@
 // ../prepurchase.ts; this file gathers the reads and draws the screen.
 import { api, type DtcInfo, type FreezeFrame } from "../api";
 import { fmtNum, getLang, pidText, t } from "../i18n";
-import { freshValue, isSupported, on, state } from "../store";
+import { freshValue, isDemo, isSupported, on, state } from "../store";
 import { BatteryTest } from "../battery";
 import {
   IdleCollector,
@@ -438,8 +438,6 @@ function infoStep(box: HTMLElement, r: Run, go: Go) {
 
 // 2. Engine off --------------------------------------------------------------
 
-const isDemo = () => !!state.adapter?.transport.startsWith("Demo");
-
 async function demoCommand(cmd: "ATSIMOFF" | "ATSIMON" | "ATSIMIDLE" | "ATSIMDRIVE") {
   try {
     await api.sendRaw(cmd, 1000);
@@ -841,10 +839,12 @@ function resultStep(box: HTMLElement, r: Run, draw: () => void) {
     items,
     dtcText: r.dtcText,
   };
-  saveCheck(saved);
+  // The virtual car's result is shown but never enters the history.
+  const demo = isDemo();
+  if (!demo) saveCheck(saved);
   r.done.add("result");
   box.append(
-    h("p", { class: "muted small" }, t("prepurchase.result.saved")),
+    h("p", { class: "muted small" }, t(demo ? "demoMode.prepurchase" : "prepurchase.result.saved")),
     h(
       "div",
       { class: "actions" },

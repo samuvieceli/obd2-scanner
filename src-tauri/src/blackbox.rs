@@ -71,7 +71,8 @@ impl BlackBoxState {
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct BlackBoxNews {
-    /// `fault` (collecting the minutes after it), `saved` or `save_failed`.
+    /// `fault` (collecting the minutes after it), `saved`, `save_failed` or
+    /// `demo` (virtual car: nothing was saved).
     pub state: &'static str,
     pub events: Vec<Event>,
     /// True when the faults were also marked in the user's own recording.
@@ -95,6 +96,20 @@ pub fn save_clip(app: &AppHandle, clip: Clip, now_ms: u64, dir: Option<PathBuf>)
     let events = clip.events.clone();
     let session = clip.into_session(template);
     let ai_dir = app.state::<AppState>().ai_dir.lock().unwrap().clone();
+    // Demo mode: the black box notices faults but keeps no file, so the virtual
+    // car never fills the 30-file list or pushes out a real car's recordings.
+    if session.is_demo() {
+        let _ = app.emit(
+            "blackbox",
+            BlackBoxNews {
+                state: "demo",
+                events,
+                in_recording: false,
+                name: None,
+            },
+        );
+        return;
+    }
     std::thread::spawn(move || {
         let saved = dir
             .ok_or_else(|| std::io::Error::other("no data folder"))

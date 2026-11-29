@@ -6,7 +6,7 @@
 // 3. "speed-density" for cars with a MAP sensor and no MAF (very common in
 //    Brazil): air mass = rpm × displacement × efficiency × pressure / (R × T).
 // Ethanol content from PID 52 is used for flex cars when available.
-import { emit, isSupported, on, pushCalculated, recentValues, state } from "./store";
+import { emit, isDemo, isSupported, on, pushCalculated, recentValues, state } from "./store";
 import { prefs, profile, saveProfile } from "./prefs";
 import { fuelProps as propsOf, isDieselFuel, type FuelProps } from "./fuels";
 import { advanceFill, closeFill, detectMethod, loadFill, saveFill, startFill, type FillResult, type FillTracker } from "./refuel";
@@ -105,10 +105,15 @@ const speedFilter = new SpeedFilter();
 let metersFor = "";
 let tripMeters: TripMeters | null = null;
 let lastSave = 0;
+/** Trip A/B of the virtual car (memory only, forgotten when the program closes). */
+let demoMeters: TripMeters | null = null;
+const EMPTY_STORE = { getItem: () => null };
 const SAVE_EVERY_MS = 10_000;
 
 /** Trip A and B of the active vehicle profile. */
 export function meters(): TripMeters {
+  // The virtual car counts on a throwaway meter: never saved, never added to the real one.
+  if (isDemo()) return (demoMeters ??= loadMeters("\0demo", EMPTY_STORE));
   const id = profile().id;
   if (!tripMeters || metersFor !== id) {
     if (tripMeters) saveMeters(metersFor, tripMeters);
@@ -122,9 +127,17 @@ export function meters(): TripMeters {
 
 let fillFor = "";
 let fill: FillTracker | null = null;
+let demoFill: FillTracker | null = null;
+
+function setFill(f: FillTracker | null) {
+  if (isDemo()) demoFill = f;
+  else fill = f;
+}
 
 /** The running pump calibration of the active profile, if any. */
 export function fillTracker(): FillTracker | null {
+  // Pump calibration of the virtual car is memory only too.
+  if (isDemo()) return demoFill;
   const id = profile().id;
   if (fillFor !== id) {
     if (fillFor) saveFill(fillFor, fill);
@@ -145,14 +158,14 @@ export function startFillTracker() {
   const method = calibrationMethod();
   if (!method) return;
   fillTracker();
-  fill = startFill(method);
+  setFill(startFill(method));
   persist();
   emit("trip");
 }
 
 export function cancelFill() {
   fillTracker();
-  fill = null;
+  setFill(null);
   persist();
   emit("trip");
 }
@@ -171,9 +184,10 @@ export function finishFill(pumpL: number): FillResult | null {
     if (f.method === "map") change.volumetricEff = Math.round(next * 1000) / 1000;
     else change.mafFactor = Math.round(next * 1000) / 1000;
   }
-  saveProfile(change);
+  // The virtual car shows the result but never changes the profile's calibration.
+  if (!isDemo()) saveProfile(change);
   // The tank is full again: the next comparison starts here.
-  fill = startFill(f.method);
+  setFill(startFill(f.method));
   persist();
   emit("profile");
   return result;
@@ -186,6 +200,7 @@ export function calibratedFills(method: "maf" | "map"): number {
 
 /** "Restaurar padrão": back to the default correction, forgetting the fills. */
 export function resetCalibration(method: "maf" | "map") {
+  if (isDemo()) return;
   const p = profile();
   saveProfile({ ...(method === "map" ? { volumetricEff: 0.85 } : { mafFactor: 1 }), fills: p.fills.filter((r) => r.method !== method) });
   emit("profile");
@@ -193,7 +208,7 @@ export function resetCalibration(method: "maf" | "map") {
 
 /** Learns which calculation the connected car allows (shown in its profile). */
 function learnMethod() {
-  if (state.connection !== "connected" || !state.adapter || state.playback) return;
+  if (state.connection !== "connected" || !state.adapter || state.playback || isDemo()) return;
   const method = detectMethod(isSupported);
   if (method && method !== profile().fuelMethod) {
     saveProfile({ fuelMethod: method });

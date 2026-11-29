@@ -128,6 +128,13 @@ const enUS: Messages = {
     col: { fuel: "Fuel", drives: "Drives", distance: "Distance", economy: "Average economy", idle: "Idle time", maxCoolant: "Max. temp.", month: "Month", fuelUsed: "Fuel used", cost: "Cost" },
     group: { gasoline: "Gasoline", ethanol: "Ethanol", mixed: "Blend (flex)", other: "Not reported" },
   },
+  /** Demonstration mode (virtual car): nothing of it is kept as the car's history. */
+  demoMode: {
+    blackbox: "Demo mode: the black box does not save files with the virtual car's data.",
+    prepurchase: "Demo mode: this result was not kept in the history.",
+    journey: "Trips cannot be saved in demo mode. Connect to a real car to record trips.",
+    note: "Demo mode: trips, trip meters, fuel calibration, the vehicle profile, the black box and AI access keep nothing from this virtual car.",
+  },
   journey: {
     title: "Trip",
     intro: "Analyze just one stretch: press Start trip when you leave and End when you arrive. The program keeps what matters for fuel use, once per second, and shows what the trip cost, where the fuel went and what can be improved.",
@@ -1658,8 +1665,8 @@ const enUS: Messages = {
       dropHelp: "The connection drops, as when Bluetooth goes out of range.",
       dropDone: "Connection dropped. The program will reconnect by itself.",
       dtc: "Create new fault",
-      dtcHelp: "The virtual car logs a new code (P0302, cylinder 2 misfire) and turns the check-engine light on. Useful to try the black box.",
-      dtcDone: "Code P0302 created. Within 5 seconds the black box notices the fault.",
+      dtcHelp: "The virtual car logs a new code (P0302, cylinder 2 misfire) and turns the check-engine light on. Useful to see the black box's fault notice.",
+      dtcDone: "Code P0302 created. Within 5 seconds the black box notices the fault, but in demo mode it does not save a file.",
     },
   },
   profiles: {

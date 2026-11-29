@@ -2,14 +2,15 @@
 import { stopPlayback } from "../playback";
 import { api, type AdapterReport, type BleDevice, type ConnectionTarget, type ElmConfig, type PortInfo } from "../api";
 import { t } from "../i18n";
-import { emit, on, resetLiveData, state } from "../store";
+import { emit, isDemo, on, resetLiveData, state } from "../store";
 import { busy, button, clear, errorText, h, infoTip, section, toast } from "../ui";
 import { matchVin, prefs, savePrefs } from "../prefs";
 import { loadMaker } from "../maker";
 
 /** Picks the vehicle profile of the connected car and says so. */
 export function reportVin(vin: string | null) {
-  if (!vin) return;
+  // The virtual car's VIN must not be learned by (or switch) a real profile.
+  if (!vin || isDemo()) return;
   const m = matchVin(vin);
   if (m.kind === "switched") toast(t("profiles.switched", { name: m.profile.name }), "ok");
   else if (m.kind === "learned") toast(t("profiles.learned", { name: m.profile.name }), "info");
@@ -559,6 +560,7 @@ export function mount(root: HTMLElement) {
       { class: "help" },
       h("summary", null, t("link.demoTitle")),
       h("p", { class: "small muted" }, t("link.demoIntro")),
+      h("p", { class: "small muted" }, t("demoMode.note")),
       h(
         "div",
         { class: "row wrap" },

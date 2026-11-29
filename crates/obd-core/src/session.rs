@@ -302,6 +302,12 @@ pub enum CsvStyle {
 }
 
 impl Session {
+    /// Recorded from the virtual car (Connection → Demo), not a real one.
+    /// The adapter text reads "<version> (Demo)" or "<version> (Demo (clone))".
+    pub fn is_demo(&self) -> bool {
+        self.adapter.contains("(Demo")
+    }
+
     pub fn duration_s(&self) -> f64 {
         self.frames
             .last()
@@ -425,6 +431,24 @@ impl Session {
 mod tests {
     use super::*;
     use crate::pid::find_by_key;
+
+    #[test]
+    fn demo_sessions_are_recognised_by_the_adapter_text() {
+        // Same text as `session_template` builds: "<version> (<transport>)".
+        for (adapter, demo) in [
+            ("ELM327 v1.5 (Demo)", true),
+            ("ELM327 v1.5 (Demo (clone))", true),
+            ("ELM327 v2.1 (COM3 @ 38400)", false),
+            ("OBDII Demo Device (BLE)", false),
+            ("", false),
+        ] {
+            let s = Session {
+                adapter: adapter.into(),
+                ..Default::default()
+            };
+            assert_eq!(s.is_demo(), demo, "{adapter}");
+        }
+    }
 
     fn sample() -> Session {
         let mut s = Session {
