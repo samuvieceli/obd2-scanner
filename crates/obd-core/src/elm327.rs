@@ -390,6 +390,7 @@ impl Elm327 {
             let st = format!("ATST{}", self.config.elm_timeout_hex);
             self.at_optional(&st)?;
         }
+        // The adapter keeps the protocol set here; allowed by rule P2.
         let sp = format!("ATSP{}", self.config.protocol);
         self.at_optional(&sp)?;
         Ok(())

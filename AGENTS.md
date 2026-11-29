@@ -21,7 +21,7 @@ Este repositório segue integralmente as regras descritas em [docs/REGRAS-DO-PRO
 ## Regras críticas (resumo; o texto completo e o "por quê" estão em docs/REGRAS-DO-PROJETO.md)
 
 - **P1 — Só leitura:** nunca gravar ou alterar configurações nas centrais do veículo (sem codificação, reset de módulo ou teste de atuadores). Única ação permitida: apagar códigos de falha, somente com motor e carro parados.
-- **P2 — Adaptador ELM327 imutável:** comandos que gravam na memória do adaptador (`ATPP`, `ATCV`, `ATSD`, `ATBRD` e semelhantes) são recusados; configurações temporárias devem ser restauradas ao terminar.
+- **P2 — Adaptador ELM327 imutável:** comandos que gravam na memória do adaptador (`ATPP`, `ATCV`, `ATSD`, `ATBRD` e semelhantes) são recusados; configurações temporárias devem ser restauradas ao terminar. Exceção: `ATSP` (escolher o protocolo) é permitido.
 - **P4 / P5 — Diagnósticos honestos:** interpretações são indícios, nunca sentenças; dados não conferidos ou códigos sem fonte confiável devem ser marcados como experimentais/sem descrição inventada.
 - **P9 — 100% offline:** o aplicativo não deve carregar recursos da internet (sem CDNs, fontes ou scripts externos).
 - **P12 / P13 — Idiomas e português do Brasil:** textos novos em `pt-BR` e `en-US` (com `en-GB` derivado de `en-US`), unidades métricas nos textos-fonte, e português do Brasil natural (sem termos de Portugal como "ecrã", "ficheiro" ou "utilizador").
