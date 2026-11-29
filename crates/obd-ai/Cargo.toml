@@ -18,6 +18,8 @@ chacha20poly1305 = { version = "0.11", features = ["zeroize"] }
 getrandom = "0.4"
 # Wipes the key from memory when it is dropped (MIT / Apache-2.0).
 zeroize = "1.9"
+# Debug package (.zip) for the AI, deflate only (MIT).
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [target.'cfg(windows)'.dependencies]
 # DPAPI: Windows keeps the key, tied to the user's login.

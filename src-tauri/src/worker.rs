@@ -180,6 +180,7 @@ impl Link {
     }
 
     fn emit(&self, s: LinkStatus) {
+        note_link(&s);
         let _ = self.app.emit("link-status", s);
     }
 
@@ -244,6 +245,7 @@ impl Link {
         self.generation += 1;
         self.elm.close();
         let Some(reopen) = self.reopen.as_mut() else {
+            crate::debug::error("connection lost", serde_json::to_value(&last).ok());
             let _ = self.app.emit("connection-lost", last);
             return Flow::Stop;
         };
@@ -252,16 +254,15 @@ impl Link {
         while started.elapsed() < health::RECONNECT_GIVE_UP {
             attempt += 1;
             let wait = health::reconnect_delay(attempt);
-            let _ = self.app.emit(
-                "link-status",
-                LinkStatus {
-                    state: "reconnecting",
-                    attempt,
-                    next_in_s: wait.as_secs(),
-                    adapter: None,
-                    error: Some(last.clone()),
-                },
-            );
+            let status = LinkStatus {
+                state: "reconnecting",
+                attempt,
+                next_in_s: wait.as_secs(),
+                adapter: None,
+                error: Some(last.clone()),
+            };
+            note_link(&status);
+            let _ = self.app.emit("link-status", status);
             // Wait, still listening to the UI. Jobs are dropped: their
             // callers get "not connected" at once instead of waiting.
             let until = Instant::now() + wait;
@@ -295,6 +296,10 @@ impl Link {
                 Err(e) => last = e,
             }
         }
+        crate::debug::error(
+            "connection lost, gave up reconnecting",
+            serde_json::to_value(&last).ok(),
+        );
         let _ = self.app.emit("connection-lost", last);
         Flow::Stop
     }
@@ -422,6 +427,9 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
     let mut interpreter = Interpreter::new();
     let mut last_findings = Instant::now() - Duration::from_secs(10);
     let mut last_cycle = Instant::now();
+    // Debug mode: speed of the readings, every 10 s.
+    let mut last_perf = Instant::now();
+    let mut perf_cycles: u32 = 0;
     let mut last_traffic = Instant::now();
 
     loop {
@@ -603,6 +611,29 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
             r.push(frame.clone());
         }
         let watching = feed_blackbox(&link.app, frame);
+        if crate::debug::on() {
+            perf_cycles += 1;
+            if !dropped.is_empty() {
+                crate::debug::perf(
+                    "parameters stopped answering, removed from polling",
+                    serde_json::json!({ "dropped": dropped }),
+                );
+            }
+            if last_perf.elapsed() >= Duration::from_secs(10) {
+                let secs = last_perf.elapsed().as_secs_f64();
+                crate::debug::perf(
+                    "polling",
+                    serde_json::json!({
+                        "cycles_per_s": (f64::from(perf_cycles) / secs * 10.0).round() / 10.0,
+                        "parameters": ctx.live.len(),
+                        "answered": values.len(),
+                        "multi_pid": ctx.multi_ok,
+                    }),
+                );
+                last_perf = Instant::now();
+                perf_cycles = 0;
+            }
+        }
         let _ = link.app.emit(
             "live-frame",
             LiveFrame {
@@ -619,6 +650,13 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
         if watching && let Flow::Stop = checks.run(link, rx, &mut ctx, recorder) {
             return;
         }
+    }
+}
+
+/// Notes a change of the link in the debug diary.
+fn note_link(s: &LinkStatus) {
+    if crate::debug::on() {
+        crate::debug::link(&format!("link {}", s.state), serde_json::to_value(s).ok());
     }
 }
 

@@ -6,6 +6,7 @@
 
 pub mod ai;
 mod blackbox;
+mod debug;
 mod portable;
 mod recorder;
 mod worker;
@@ -72,6 +73,8 @@ struct AppState {
     terminal_changed_setup: AtomicBool,
     /// Folder of the copies the AI may read (see ai.rs); `None` = no data folder.
     ai_dir: Mutex<Option<std::path::PathBuf>>,
+    /// Folder of the debug mode diary (see debug.rs); `None` = no data folder.
+    debug_dir: Mutex<Option<std::path::PathBuf>>,
 }
 
 /// Runs blocking work off the async runtime.
@@ -146,14 +149,34 @@ fn keep_awake(on: bool) {
 /// can take a while on a PC with many Bluetooth or virtual ports.
 #[tauri::command]
 async fn list_ports() -> CmdResult<Vec<PortInfo>> {
-    blocking(|| Ok(obd_core::transport::serial::list_ports())).await
+    blocking(|| {
+        let ports = obd_core::transport::serial::list_ports();
+        if debug::on() {
+            debug::link("ports found", serde_json::to_value(&ports).ok());
+        }
+        Ok(ports)
+    })
+    .await
 }
 
 /// Scans for Bluetooth LE devices for a few seconds.
 #[tauri::command]
 async fn scan_ble(seconds: Option<u64>) -> CmdResult<Vec<obd_core::transport::ble::BleDevice>> {
     let secs = seconds.unwrap_or(5).clamp(2, 20);
-    blocking(move || Ok(obd_core::transport::ble::scan(Duration::from_secs(secs))?)).await
+    blocking(move || {
+        let found = obd_core::transport::ble::scan(Duration::from_secs(secs));
+        if debug::on() {
+            match &found {
+                Ok(list) => debug::link(
+                    "Bluetooth LE devices found",
+                    serde_json::to_value(list).ok(),
+                ),
+                Err(e) => debug::error(&format!("Bluetooth LE scan failed: {e}"), None),
+            }
+        }
+        Ok(found?)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -207,7 +230,11 @@ pub(crate) fn brand_of(vin: Option<&str>) -> Option<&'static str> {
 
 /// VIN known from an earlier read, or read now (cheap, once per connection).
 fn ensure_vin(elm: &mut Elm327, known: Option<String>) -> Option<String> {
-    known.or_else(|| elm.read_vehicle_identity().vin)
+    let vin = known.or_else(|| elm.read_vehicle_identity().vin);
+    if let Some(v) = &vin {
+        debug::DIARY.add_vin(v);
+    }
+    vin
 }
 
 #[derive(Deserialize, Clone)]
@@ -241,6 +268,7 @@ struct LogEvent {
 fn make_logger(app: &AppHandle) -> obd_core::elm327::Logger {
     let app = app.clone();
     Box::new(move |dir, text| {
+        debug::elm(dir, text);
         let _ = app.emit(
             "elm-log",
             LogEvent {
@@ -254,6 +282,14 @@ fn make_logger(app: &AppHandle) -> obd_core::elm327::Logger {
 /// Opens the transport and configures the adapter (trying several baud rates
 /// on serial ports when `baud_rate` is 0).
 fn open_adapter(req: &ConnectRequest, app: &AppHandle) -> CmdResult<Elm327> {
+    if debug::on() {
+        debug::link(
+            "opening adapter",
+            Some(
+                serde_json::json!({ "target": req.target, "config": req.config, "auto_reconnect": req.auto_reconnect }),
+            ),
+        );
+    }
     let setup = |t: Box<dyn Transport>| -> Result<Elm327, ObdError> {
         let mut elm = Elm327::new(t, req.config.clone());
         elm.set_logger(make_logger(app));
@@ -279,6 +315,7 @@ fn open_adapter(req: &ConnectRequest, app: &AppHandle) -> CmdResult<Elm327> {
         }
         ConnectionTarget::Serial { port, baud_rate } => {
             let log = |rate: u32| {
+                debug::link(&format!("serial {port} @ {rate} baud"), None);
                 let _ = app.emit(
                     "elm-log",
                     LogEvent {
@@ -343,13 +380,26 @@ async fn connect(
 
     let app2 = app.clone();
     let req = request.clone();
-    let (elm, vehicle_error) = blocking(move || {
+    let opened = blocking(move || {
         let mut elm = open_adapter(&req, &app2)?;
         let vehicle_error = elm.connect_vehicle().err().map(CmdError::from);
         Ok((elm, vehicle_error))
     })
-    .await?;
+    .await;
+    let (elm, vehicle_error) = match opened {
+        Ok(x) => x,
+        Err(e) => {
+            debug::error("connection failed", serde_json::to_value(&e).ok());
+            return Err(e);
+        }
+    };
     let adapter = elm.info.clone();
+    if debug::on() {
+        debug::link(
+            "connected",
+            Some(serde_json::json!({ "adapter": adapter, "vehicle_error": vehicle_error })),
+        );
+    }
     let reopen = request
         .auto_reconnect
         .then(|| reopener(request, &adapter, app.clone()));
@@ -619,6 +669,9 @@ async fn read_vehicle_info(state: State<'_, AppState>) -> CmdResult<VehicleInfo>
         Ok((elm.info.clone(), identity, elm.battery_voltage().ok()))
     })
     .await?;
+    if let Some(v) = &identity.vin {
+        debug::DIARY.add_vin(v);
+    }
     *state.identity.lock().unwrap() = identity.clone();
     let vin_info = identity
         .vin
@@ -926,6 +979,7 @@ pub fn run() {
         return;
     }
     let portable_data = portable::data_dir();
+    debug::install_panic_hook();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -952,10 +1006,12 @@ pub fn run() {
                 let state = app.state::<AppState>();
                 state.blackbox.lock().unwrap().dir = Some(dir.join(blackbox::DIR));
                 *state.ai_dir.lock().unwrap() = Some(dir.join(obd_ai::store::DIR));
+                *state.debug_dir.lock().unwrap() = Some(dir.join(obd_ai::debug::DIR));
                 let mut recorder = Recorder::with_backup(dir);
                 *state.recovered.lock().unwrap() = recorder.recover();
                 *state.recorder.lock().unwrap() = recorder;
             }
+            debug::start_if_on(app.handle());
             let mut window = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?;
             if let Some(dir) = portable_data {
                 window = window.data_directory(dir);
@@ -1017,9 +1073,21 @@ pub fn run() {
             ai::ai_log,
             ai::ai_clear_log,
             ai::ai_setup_claude,
+            debug::debug_status,
+            debug::debug_set,
+            debug::debug_events,
+            debug::debug_context,
+            debug::debug_export,
+            debug::debug_delete,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running the application");
+        .build(tauri::generate_context!())
+        .expect("error while running the application")
+        .run(|_, event| {
+            // Closing: the debug diary is written to the end.
+            if let tauri::RunEvent::Exit = event {
+                debug::stop();
+            }
+        });
 }
 
 #[cfg(test)]

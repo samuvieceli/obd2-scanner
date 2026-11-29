@@ -328,7 +328,7 @@ fn round(v: f64, digits: i32) -> f64 {
 }
 
 /// (year, month, day, seconds of the day) of a UTC time.
-fn civil_from_ms(ms: u64) -> (i64, u32, u32, u64) {
+pub(crate) fn civil_from_ms(ms: u64) -> (i64, u32, u32, u64) {
     let secs = ms / 1000;
     let days = (secs / 86_400) as i64;
     // Howard Hinnant's days-to-civil algorithm.
