@@ -10,13 +10,14 @@
 //!   About 6,250 newer codes (SAE J2012 2016+ titles) come from OBDex
 //!   (github.com/foerbsnavi/OBDex, data CC0-1.0). Their Portuguese texts were
 //!   written for this project; hybrid/electric charging codes (P0Axx-P0Fxx,
-//!   P2Axx-P2Fxx) are still English only.
+//!   P2Axx-P2Fxx) also have Portuguese since 2026-11.
 //!   The newer SAE body codes B3A00-B3A5B come from DTC Database
 //!   (github.com/Wal33D/dtc-database, MIT), with Portuguese texts written
 //!   for this project (`tools/dtc_database_import.py`).
 //!   Reviewed in 2026-11 against OBDex (`tools/dtc_review.py`): English
 //!   "reserved" texts updated, bank/sensor added, wrong Portuguese fixed and,
 //!   for body/chassis codes whose sources disagree, both meanings shown.
+//! * `data/dtc_brands_pt.json`: Portuguese text of every code of `dtc_brands.json` (same shape).
 //! * `data/dtc_brands.json`: manufacturer-specific codes per brand (English),
 //!   imported from Libre Diagnostic
 //!   (github.com/Libre-Diagnosctic/libre-automotive-diagnostic, AGPL-3.0),
@@ -134,7 +135,7 @@ struct Entry {
 }
 
 type Db = HashMap<String, Entry>;
-/// Brand → code → English text.
+/// Brand → code → text (English, or Portuguese in `dtc_brands_pt.json`).
 type BrandDb = HashMap<String, HashMap<String, String>>;
 
 fn db() -> &'static Db {
@@ -150,6 +151,14 @@ fn brand_db() -> &'static BrandDb {
     DB.get_or_init(|| {
         serde_json::from_str(include_str!("../data/dtc_brands.json"))
             .expect("valid brand DTC database")
+    })
+}
+
+fn brand_db_pt() -> &'static BrandDb {
+    static DB: OnceLock<BrandDb> = OnceLock::new();
+    DB.get_or_init(|| {
+        serde_json::from_str(include_str!("../data/dtc_brands_pt.json"))
+            .expect("valid Portuguese brand DTC database")
     })
 }
 
@@ -294,9 +303,14 @@ pub fn describe_for(code: &str, lang: &str, brand: Option<&str>) -> DtcInfo {
         && let Some(b) = brand
         && let Some(text) = brand_db().get(b).and_then(|t| t.get(&code_up))
     {
-        found = Some(text.clone());
+        let pt_text = if pt {
+            brand_db_pt().get(b).and_then(|t| t.get(&code_up))
+        } else {
+            None
+        };
+        found = Some(pt_text.unwrap_or(text).clone());
         used_brand = Some(b.to_string());
-        translated = !pt;
+        translated = !pt || pt_text.is_some();
     }
     if found.is_none()
         && let Some(entry) = db().get(&code_up)
@@ -349,6 +363,23 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn brand_tables_have_portuguese_for_every_code() {
+        for (brand, codes) in brand_db() {
+            let pt = brand_db_pt().get(brand).expect(brand);
+            for code in codes.keys() {
+                let text = pt.get(code).unwrap_or_else(|| panic!("{brand} {code}"));
+                assert!(!text.trim().is_empty(), "{brand} {code}");
+            }
+            assert_eq!(pt.len(), codes.len(), "{brand}");
+        }
+    }
+
+    #[test]
+    fn every_generic_code_has_portuguese() {
+        assert!(db().iter().all(|(_, e)| e.pt.is_some()), "missing pt");
+    }
 
     #[test]
     fn decodes_codes() {
@@ -408,12 +439,16 @@ mod tests {
     }
 
     #[test]
-    fn english_fallback_for_untranslated_codes() {
-        // P0D27 (electric car charger) is in the imported English list but
-        // not translated yet.
+    fn hybrid_ev_codes_are_translated() {
+        // P0D27 (electric car charger) used to be English only.
         let d = describe("P0D27", "pt-BR");
-        assert!(d.known && !d.translated);
-        assert!(d.description.contains("Battery Charger"));
+        assert!(d.known && d.translated);
+        assert!(!d.description.contains("Battery Charger"));
+        assert!(
+            describe("P0D27", "en-US")
+                .description
+                .contains("Battery Charger")
+        );
         // P0001 got its Portuguese text from AndrOBD.
         assert!(describe("P0001", "pt-BR").translated);
     }
@@ -549,8 +584,13 @@ mod tests {
         );
         let d = describe_for("P1345", "pt-BR", Some("chevrolet"));
         assert_eq!(d.brand.as_deref(), Some("chevrolet"));
-        assert!(d.known && !d.translated);
-        assert!(d.description.contains("CKP/CMP"));
+        assert!(d.known && d.translated);
+        assert!(!d.description.is_empty());
+        assert!(
+            describe_for("P1345", "en-US", Some("chevrolet"))
+                .description
+                .contains("CKP/CMP")
+        );
         // A text that was already in a table is kept (Honda P1705).
         assert!(
             describe_for("P1705", "en-US", Some("honda"))

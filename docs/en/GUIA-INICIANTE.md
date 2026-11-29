@@ -36,12 +36,12 @@ Map of the folders:
 | `src/maker.ts` | The manufacturer parameters (pilot, data from OBDb). |
 | `src/perf.ts` | The performance tests (0–100, rolling acceleration, braking). |
 | `src/recording-diagnostics.ts` and `src/views/report.ts` | What the recording reads from the car (codes, readiness, Mode 06) and the diagnostic report. |
-| `src/docs.ts` and `src/views/docs.ts` | The **Documentation** screen, which shows the documents in the chosen language. |
 | `crates/obd-core/src/interpret.rs` and `src/mode06hints.ts` | The rules of the automatic interpretation (hints) of live data and of the control unit tests (Mode 06). |
 | `crates/obd-core/` | The "engine": talks to the ELM327 adapter, sensor formulas, trouble codes, simulator. |
 | `crates/obd-core/data/` | Descriptions of the trouble codes (JSON files). |
 | `src-tauri/` | The "shell" of the program for Windows (window, installer, icons). |
 | `docs/` | Documentation in Brazilian Portuguese (this guide, how to use, architecture, credits). The **visual map with diagrams** of all the components is in `docs/DIAGRAMAS.md`. The English versions are in `docs/en/`. |
+| `src/docs.ts` and `src/views/docs.ts` | The **Documentation** screen, which shows the documents in the chosen language. |
 | `.github/workflows/ci.yml` | GitHub's automatic check, which tests and builds the installer on every change. |
 
 ---
