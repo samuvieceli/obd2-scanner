@@ -37,8 +37,14 @@ impl SerialTransport {
 impl Transport for SerialTransport {
     fn write_all(&mut self, data: &[u8]) -> Result<()> {
         self.port.write_all(data)?;
-        self.port.flush()?;
         Ok(())
+    }
+
+    fn write_all_with_timeout(&mut self, data: &[u8], timeout: Duration) -> Result<()> {
+        self.port
+            .set_timeout(timeout.max(Duration::from_millis(1)))
+            .map_err(|e| ObdError::Connection(e.to_string()))?;
+        self.write_all(data)
     }
 
     fn read(&mut self, buf: &mut [u8], timeout: Duration) -> Result<usize> {

@@ -213,18 +213,18 @@ Adaptadores clones às vezes travam, reiniciam sozinhos numa queda de tensão (n
 ```mermaid
 stateDiagram-v2
     [*] --> Normal
-    Normal --> Normal: resposta válida ou "NO DATA"
-    Normal --> Suspeito: silêncio, STOPPED,<br/>BUFFER FULL, lixo
-    Suspeito --> Normal: voltou a responder
-    Suspeito --> Recuperando: 3 pedidos seguidos sem resposta
-    Normal --> Recuperando: adaptador reiniciou sozinho<br/>(apareceu "ELM327 v..." ou "LV RESET")
-    Recuperando --> Normal: ATI responde, ATZ + configuração,<br/>mesmo protocolo de antes
-    Recuperando --> CarroCalado: adaptador ok,<br/>carro não responde
-    CarroCalado --> Normal: tenta de novo em 5 s
-    Recuperando --> Reconectando: adaptador não responde nem ao ATI
-    Normal --> Reconectando: porta caiu<br/>(Bluetooth fora de alcance, cabo)
-    Reconectando --> Normal: porta reaberta<br/>(espera 1, 2, 3, 5, 8, 10, 10... s;<br/>USB: também na COM nova)
-    Reconectando --> Desconectado: 3 minutos sem sucesso<br/>ou você clicou em "Parar"
+    Normal --> AguardandoVeiculo: três ciclos OBD sem amostra
+    Normal --> VerificandoAdaptador: reinício ou falha persistente
+    VerificandoAdaptador --> Normal: central confirmou resposta válida
+    VerificandoAdaptador --> AguardandoVeiculo: adaptador responde
+    AguardandoVeiculo --> AguardandoVeiculo: nova consulta após cinco segundos com leitura ativa
+    AguardandoVeiculo --> Normal: resposta OBD válida
+    VerificandoAdaptador --> Reconectando: adaptador inacessível
+    Normal --> Reconectando: transporte caiu
+    AguardandoVeiculo --> Reconectando: transporte caiu
+    Reconectando --> AguardandoVeiculo: porta reaberta, central sem resposta
+    Reconectando --> Normal: porta reaberta e resposta OBD válida
+    Reconectando --> Desconectado: prazo de três minutos ou cancelamento
     Desconectado --> [*]
 ```
 

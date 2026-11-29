@@ -23,6 +23,12 @@ pub trait Transport: Send {
     /// Send all bytes.
     fn write_all(&mut self, data: &[u8]) -> Result<()>;
 
+    /// Send using at most the remaining command time where the transport can
+    /// set a write deadline.
+    fn write_all_with_timeout(&mut self, data: &[u8], _timeout: Duration) -> Result<()> {
+        self.write_all(data)
+    }
+
     /// Read whatever is available, waiting at most `timeout`.
     /// Returns `Ok(0)` when nothing arrived in time (this is not an error).
     fn read(&mut self, buf: &mut [u8], timeout: Duration) -> Result<usize>;

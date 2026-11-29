@@ -213,18 +213,18 @@ Clone adapters sometimes freeze, restart by themselves on a voltage drop (when t
 ```mermaid
 stateDiagram-v2
     [*] --> Normal
-    Normal --> Normal: valid answer or "NO DATA"
-    Normal --> Suspicious: silence, STOPPED,<br/>BUFFER FULL, garbage
-    Suspicious --> Normal: answering again
-    Suspicious --> Recovering: 3 requests in a row with no answer
-    Normal --> Recovering: adapter restarted by itself<br/>("ELM327 v..." or "LV RESET" appeared)
-    Recovering --> Normal: ATI answers, ATZ + configuration,<br/>same protocol as before
-    Recovering --> CarSilent: adapter ok,<br/>car does not answer
-    CarSilent --> Normal: tries again in 5 s
-    Recovering --> Reconnecting: adapter does not even answer ATI
-    Normal --> Reconnecting: port dropped<br/>(Bluetooth out of range, cable)
-    Reconnecting --> Normal: port reopened<br/>(waits 1, 2, 3, 5, 8, 10, 10... s;<br/>USB: also on the new COM)
-    Reconnecting --> Disconnected: 3 minutes without success<br/>or you clicked "Stop"
+    Normal --> WaitingForVehicle: three OBD cycles without a sample
+    Normal --> CheckingAdapter: restart or persistent failure
+    CheckingAdapter --> Normal: valid control unit reply
+    CheckingAdapter --> WaitingForVehicle: adapter responds
+    WaitingForVehicle --> WaitingForVehicle: retry after five seconds while reading is active
+    WaitingForVehicle --> Normal: valid OBD reply
+    CheckingAdapter --> Reconnecting: adapter unreachable
+    Normal --> Reconnecting: transport lost
+    WaitingForVehicle --> Reconnecting: transport lost
+    Reconnecting --> WaitingForVehicle: port reopened, no control unit reply
+    Reconnecting --> Normal: port reopened and valid OBD reply
+    Reconnecting --> Disconnected: three-minute deadline or cancellation
     Disconnected --> [*]
 ```
 

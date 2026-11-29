@@ -6,6 +6,8 @@
 //! * Commands that a clone does not support (`?`) are skipped during setup.
 //! * A raw traffic log callback feeds the AT terminal in the UI.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -195,6 +197,10 @@ pub struct Addressing {
 }
 
 pub struct Elm327 {
+    vehicle_contacts: u64,
+    restore_headers: bool,
+    deadline: Option<Instant>,
+    cancelled: Option<Arc<AtomicBool>>,
     transport: Box<dyn Transport>,
     pub config: ElmConfig,
     pub info: AdapterInfo,
@@ -222,6 +228,10 @@ impl Elm327 {
             ..Default::default()
         };
         Self {
+            vehicle_contacts: 0,
+            restore_headers: false,
+            deadline: None,
+            cancelled: None,
             transport,
             config,
             info,
@@ -230,6 +240,28 @@ impl Elm327 {
             addressing: None,
             addressing_ready: true,
         }
+    }
+
+    pub fn set_deadline(&mut self, deadline: Option<Instant>) {
+        self.deadline = deadline;
+    }
+
+    pub fn set_cancellation(&mut self, cancelled: Arc<AtomicBool>) {
+        self.cancelled = Some(cancelled);
+    }
+
+    fn remaining(&self, deadline: Instant) -> Result<Duration> {
+        if self
+            .cancelled
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::Relaxed))
+        {
+            return Err(ObdError::NotConnected);
+        }
+        deadline
+            .checked_duration_since(Instant::now())
+            .filter(|left| !left.is_zero())
+            .ok_or(ObdError::Timeout)
     }
 
     /// True once the transport has failed: the port must be opened again.
@@ -250,7 +282,14 @@ impl Elm327 {
         let logger = self.logger.take();
         let r = self.raw_command("ATRV", Duration::from_millis(1_500));
         self.logger = logger;
-        r.map(|_| ())
+        let raw = r?;
+        if clean_lines(&raw, "ATRV")
+            .iter()
+            .any(|line| is_reset_banner(line))
+        {
+            return Err(ObdError::AdapterReset);
+        }
+        Ok(())
     }
 
     /// Notes transport failures so the worker can reconnect.
@@ -276,33 +315,46 @@ impl Elm327 {
 
     /// Sends a command and returns the raw text up to the `>` prompt.
     pub fn raw_command(&mut self, cmd: &str, timeout: Duration) -> Result<String> {
+        let deadline = Instant::now() + timeout;
+        let deadline = self.deadline.map_or(deadline, |limit| deadline.min(limit));
+        self.remaining(deadline)?;
         let r = self.transport.clear_input();
         self.io(r)?;
+        let remaining = self.remaining(deadline)?;
         self.log(LogDirection::Tx, cmd);
-        let r = self.transport.write_all(format!("{cmd}\r").as_bytes());
+        let r = self
+            .transport
+            .write_all_with_timeout(format!("{cmd}\r").as_bytes(), remaining);
         self.io(r)?;
 
-        let deadline = Instant::now() + timeout;
         let mut out: Vec<u8> = Vec::new();
         let mut buf = [0u8; 512];
         loop {
-            let now = Instant::now();
-            if now >= deadline {
-                break;
-            }
-            let r = self.transport.read(&mut buf, deadline - now);
+            let remaining = match self.remaining(deadline) {
+                Ok(left) => left,
+                Err(ObdError::Timeout) => break,
+                Err(error) => return Err(error),
+            };
+            let slice = if self.cancelled.is_some() {
+                remaining.min(Duration::from_millis(150))
+            } else {
+                remaining
+            };
+            let r = self.transport.read(&mut buf, slice);
             let n = self.io(r)?;
             out.extend_from_slice(&buf[..n]);
-            // Only the new bytes are searched for the prompt.
-            if buf[..n].contains(&b'>') {
-                break;
-            }
             // No real answer is this long: a broken or hostile adapter
             // streaming text without end must not fill memory.
             if out.len() > MAX_REPLY_BYTES {
                 self.log(LogDirection::Info, "answer too long, ignored");
                 return Err(ObdError::Parse("reply too long".into()));
             }
+            if buf[..n].contains(&b'>') {
+                break;
+            }
+        }
+        if let Some(limit) = self.deadline {
+            self.remaining(limit)?;
         }
         let text = String::from_utf8_lossy(&out).to_string();
         let shown = text.replace('\0', "").replace('\r', "\n");
@@ -392,6 +444,7 @@ impl Elm327 {
         // A reset also clears any manufacturer addressing.
         self.addressing = None;
         self.addressing_ready = true;
+        self.restore_headers = false;
         if let Some(v) = lines
             .iter()
             .find(|l| l.to_ascii_uppercase().contains("ELM"))
@@ -423,16 +476,39 @@ impl Elm327 {
     /// Step 2: talk to the vehicle (ignition must be on), detect the protocol
     /// and read the supported PIDs.
     pub fn connect_vehicle(&mut self) -> Result<&AdapterInfo> {
+        self.discover_vehicle(self.config.search_timeout_ms, true)
+    }
+
+    /// Checks the current protocol without a full search after an interruption.
+    pub fn reconnect_vehicle(&mut self) -> Result<&AdapterInfo> {
+        // A freshly reopened K-line adapter can still need bus initialization.
+        let timeout = self
+            .config
+            .command_timeout_ms
+            .max(self.config.search_timeout_ms.min(5_000));
+        self.discover_vehicle(timeout, false)
+    }
+
+    fn discover_vehicle(&mut self, timeout_ms: u64, search: bool) -> Result<&AdapterInfo> {
         self.standard_addressing()?;
-        let first = match self.first_contact(self.config.search_timeout_ms) {
+        let first = match self.first_contact(timeout_ms) {
             Ok(f) => f,
-            Err(e) if self.config.protocol == "0" && Self::worth_retrying(&e) => {
-                self.try_protocols_one_by_one().map_err(|_| e)?
+            Err(e) if search && self.config.protocol == "0" && Self::worth_retrying(&e) => {
+                match self.try_protocols_one_by_one() {
+                    Ok(first) => first,
+                    Err(error) if self.link_lost() => return Err(error),
+                    Err(_) => return Err(e),
+                }
             }
             Err(e) => return Err(e),
         };
         let mut supported = Vec::new();
-        let mut unconfirmed_pid_from = first.iter().all(|m| m.len() < 6).then_some(1);
+        if first.iter().all(|message| message.len() < 6) {
+            return Err(ObdError::Parse(
+                "incomplete vehicle support response".into(),
+            ));
+        }
+        let mut unconfirmed_pid_from = None;
         for m in first.iter().filter(|m| m.len() >= 6) {
             supported.extend(decode_supported(0x00, &m[2..]));
         }
@@ -501,10 +577,14 @@ impl Elm327 {
                 }
             }
         }
+        if let Some(limit) = self.deadline {
+            self.remaining(limit)?;
+        }
         self.info.unsupported_pid_keys = unsupported_pid_keys;
         self.info.unconfirmed_pid_from = unconfirmed_pid_from;
         self.info.unconfirmed_pid_keys = unconfirmed_pid_keys;
         self.info.supported_pids = supported;
+        self.vehicle_contacts = self.vehicle_contacts.wrapping_add(1);
         self.log(
             LogDirection::Info,
             &format!(
@@ -516,59 +596,50 @@ impl Elm327 {
         Ok(&self.info)
     }
 
-    /// Brings a frozen or rebooted adapter back without closing the port:
-    ///
-    /// 1. checks that the adapter still answers at all (`ATI`, twice);
-    /// 2. resets it (`ATZ`) and sends the settings again;
-    /// 3. talks to the car on the protocol found before (no slow search).
-    ///
-    /// Errors: [`ObdError::Connection`] when the adapter stays silent (the
-    /// port must be reopened, or the adapter unplugged and plugged back);
-    /// a vehicle error (`UNABLE TO CONNECT`, `NO DATA`) when the adapter is
-    /// fine but the car stopped answering (ignition off).
-    pub fn recover(&mut self) -> Result<()> {
-        self.log(LogDirection::Info, "adapter not responding, recovering");
-        let mut alive = false;
+    /// Successful support discovery count, including explicit retry jobs.
+    pub fn vehicle_contacts(&self) -> u64 {
+        self.vehicle_contacts
+    }
+
+    /// Checks whether the adapter still answers even if the bus is silent.
+    pub fn verify_adapter(&mut self) -> Result<()> {
         for wait_ms in [1_000, 2_000] {
-            if let Ok(raw) = self.raw_command("ATI", Duration::from_millis(wait_ms))
-                && (raw.contains('>') || raw.to_ascii_uppercase().contains("ELM"))
-            {
-                alive = true;
-                break;
-            }
-            if self.link_lost {
-                break;
+            match self.raw_command("ATI", Duration::from_millis(wait_ms)) {
+                Ok(raw) if raw.contains('>') || raw.to_ascii_uppercase().contains("ELM") => {
+                    return Ok(());
+                }
+                Err(error) if self.link_lost() => return Err(error),
+                _ => {}
             }
         }
-        if !alive {
-            return Err(ObdError::Connection("the adapter stopped answering".into()));
+        Err(ObdError::Connection("the adapter stopped answering".into()))
+    }
+
+    /// Restores adapter settings, using the already known protocol.
+    pub fn reset_adapter(&mut self) -> Result<()> {
+        let mut protocol = self.info.protocol_number.trim_start_matches('A').to_owned();
+        if protocol.is_empty() {
+            return self.setup_adapter();
         }
-        let result = self.reconfigure();
-        if result.is_ok() {
-            self.log(LogDirection::Info, "adapter recovered");
-        }
+        std::mem::swap(&mut protocol, &mut self.config.protocol);
+        let result = self.setup_adapter();
+        self.config.protocol = protocol;
         result
     }
 
-    /// Resets the adapter (`ATZ`), sends the settings again and, if a car
-    /// was connected, talks to it on the protocol found before (no slow
-    /// search). Used after a recovery and after tests that change settings.
+    /// Brings a frozen or rebooted adapter back without closing the port.
+    pub fn recover(&mut self) -> Result<()> {
+        self.verify_adapter()?;
+        self.reconfigure()
+    }
+
+    /// Restores settings after a tool changed them, then checks the known vehicle.
     pub fn reconfigure(&mut self) -> Result<()> {
-        let user_protocol = self.config.protocol.clone();
-        let known = self
-            .info
-            .protocol_number
-            .trim_start_matches('A')
-            .to_string();
-        if !known.is_empty() {
-            self.config.protocol = known.clone();
+        self.reset_adapter()?;
+        if !self.info.protocol_number.is_empty() {
+            self.reconnect_vehicle()?;
         }
-        let mut result = self.setup_adapter();
-        if result.is_ok() && !known.is_empty() {
-            result = self.connect_vehicle().map(|_| ());
-        }
-        self.config.protocol = user_protocol;
-        result
+        Ok(())
     }
 
     /// First OBD request (`0100`): the adapter searches the protocol, which can
@@ -576,6 +647,9 @@ impl Elm327 {
     fn first_contact(&mut self, timeout_ms: u64) -> Result<Vec<Vec<u8>>> {
         let raw = self.raw_command("0100", Duration::from_millis(timeout_ms))?;
         let lines = clean_lines(&raw, "0100");
+        if lines.iter().any(|line| is_reset_banner(line)) {
+            return Err(ObdError::AdapterReset);
+        }
         check_errors(&lines)?;
         filter_responses(assemble_messages(&lines), 0x01, &[0x00])
     }
@@ -604,6 +678,7 @@ impl Elm327 {
             }
             match self.first_contact(per_try) {
                 Ok(f) => return Ok(f),
+                Err(e) if self.link_lost() => return Err(e),
                 Err(e) => last = e,
             }
         }
@@ -626,25 +701,37 @@ impl Elm327 {
         for b in data {
             cmd.push_str(&format!("{b:02X}"));
         }
-        let lines = self.command_with_retry(&cmd)?;
-        let messages = if self.info.is_can() && has_interleaved_frames(&lines) {
+        let messages = self.reply_messages(&cmd)?;
+        // Mode 02 echoes the PID but the frame number is part of the answer.
+        let echo_len = if mode == 0x02 { 1 } else { data.len() };
+        filter_responses(messages, mode, &data[..echo_len.min(data.len())])
+    }
+
+    fn restore_standard_headers(&mut self) -> Result<()> {
+        if self.restore_headers {
+            self.at_required("ATH0")?;
+            self.restore_headers = false;
+        }
+        Ok(())
+    }
+
+    fn reply_messages(&mut self, cmd: &str) -> Result<Vec<Vec<u8>>> {
+        self.restore_standard_headers()?;
+        let lines = self.command_with_retry(cmd)?;
+        if self.info.is_can() && has_interleaved_frames(&lines) {
             self.log(
                 LogDirection::Info,
                 &format!("{cmd}: long answers from several units mixed, asking again with headers"),
             );
-            self.command("ATH1")?;
-            let headed = self.command_with_retry(&cmd);
-            // Back to the normal setup whatever happened.
-            let restored = self.command("ATH0");
-            let messages = assemble_can_with_headers(&headed?);
-            restored?;
-            messages
+            self.restore_headers = true;
+            let headed = self
+                .at_required("ATH1")
+                .and_then(|_| self.command_with_retry(cmd));
+            self.restore_standard_headers()?;
+            Ok(assemble_can_with_headers(&headed?))
         } else {
-            assemble_messages(&lines)
-        };
-        // Mode 02 echoes the PID but the frame number is part of the answer.
-        let echo_len = if mode == 0x02 { 1 } else { data.len() };
-        filter_responses(messages, mode, &data[..echo_len.min(data.len())])
+            Ok(assemble_messages(&lines))
+        }
     }
 
     /// Manufacturer request (service 0x21 or 0x22 only: both only read) to
@@ -690,6 +777,7 @@ impl Elm327 {
     /// (header 7DF or DB33F1, no receive filter, automatic flow control).
     /// Does nothing when it was never changed.
     pub fn standard_addressing(&mut self) -> Result<()> {
+        self.restore_standard_headers()?;
         // Forgotten only once every command went through: a failed restore
         // is tried again before the next request.
         let Some(previous) = self.addressing.clone() else {
@@ -729,29 +817,33 @@ impl Elm327 {
         for p in pids {
             cmd.push_str(&format!("{p:02X}"));
         }
-        let lines = self.command_with_retry(&cmd)?;
-        let mut out: Vec<(String, f64)> = Vec::new();
-        let mut seen: Vec<u8> = Vec::new();
-        for m in assemble_messages(&lines) {
+        let mut out = Vec::new();
+        let mut seen = Vec::new();
+        'messages: for m in self.reply_messages(&cmd)? {
             if m.first() != Some(&0x41) {
                 continue;
             }
-            let mut i = 1;
-            while i < m.len() {
-                let pid = m[i];
-                let Some(first) = PIDS.iter().find(|d| d.pid == pid) else {
+            let mut readings = Vec::new();
+            let mut decoded = Vec::new();
+            let mut rest = &m[1..];
+            while let Some((&pid, data)) = rest.split_first() {
+                if pid == 0 && data.iter().all(|byte| *byte == 0) {
                     break;
+                }
+                let Some(first) = PIDS.iter().find(|d| d.pid == pid && pids.contains(&pid)) else {
+                    continue 'messages;
                 };
-                if !pids.contains(&pid) || i + 1 + first.bytes > m.len() {
-                    break;
+                let Some((data, tail)) = data.split_at_checked(first.bytes) else {
+                    continue 'messages;
+                };
+                if !seen.contains(&pid) && !decoded.contains(&pid) {
+                    Self::append_pid_values(pid, data, &mut readings)?;
+                    decoded.push(pid);
                 }
-                if !seen.contains(&pid) {
-                    seen.push(pid);
-                    let data = &m[i + 1..i + 1 + first.bytes];
-                    Self::append_pid_values(pid, data, &mut out)?;
-                }
-                i += 1 + first.bytes;
+                rest = tail;
             }
+            seen.extend(decoded);
+            out.extend(readings);
         }
         if out.is_empty() {
             return Err(ObdError::NoData);

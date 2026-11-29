@@ -169,6 +169,45 @@ fn missing_field_probe_keeps_only_flagged_fields_unconfirmed() {
 }
 
 #[test]
+fn known_protocol_retries_find_the_vehicle_after_the_ignition_returns() {
+    let t = ScriptedTransport::new()
+        .expect("0100", "NO DATA\r>")
+        .expect("0100", "41 00 00 08\r>")
+        .expect("0100", "41 00 00 08 00 00\r>")
+        .expect("ATDPN", "6\r>")
+        .expect("ATDP", "ISO 15765-4 (CAN 11/500)\r>")
+        .expect("010D", "41 0D 00\r>");
+    let mut elm = Elm327::new(Box::new(t), fast_config());
+    assert!(matches!(elm.reconnect_vehicle(), Err(ObdError::NoData)));
+    assert!(matches!(elm.reconnect_vehicle(), Err(ObdError::Parse(_))));
+    assert_eq!(elm.vehicle_contacts(), 0);
+    assert_eq!(
+        elm.reconnect_vehicle().unwrap().pid_support(0x0D, "speed"),
+        Some(true)
+    );
+    assert_eq!(elm.vehicle_contacts(), 1);
+    assert_eq!(
+        elm.read_pid_values(0x0D).unwrap(),
+        [("speed".to_owned(), 0.0)]
+    );
+}
+
+#[test]
+fn expired_or_cancelled_attempt_sends_no_command() {
+    use std::sync::{Arc, atomic::AtomicBool};
+    use std::time::Instant;
+    let mut elm = Elm327::new(Box::new(ScriptedTransport::new()), fast_config());
+    elm.set_deadline(Some(Instant::now()));
+    assert!(matches!(elm.reconnect_vehicle(), Err(ObdError::Timeout)));
+    elm.set_deadline(None);
+    elm.set_cancellation(Arc::new(AtomicBool::new(true)));
+    assert!(matches!(
+        elm.reconnect_vehicle(),
+        Err(ObdError::NotConnected)
+    ));
+}
+
+#[test]
 fn ignition_off_reports_unable_to_connect() {
     let t = ScriptedTransport::new()
         .expect("ATZ", "\r\rELM327 v1.5\r\r>")
@@ -236,6 +275,24 @@ fn multi_pid_request_against_simulator() {
         .unwrap();
     let keys: Vec<&str> = values.iter().map(|v| v.0.as_str()).collect();
     assert_eq!(keys, vec!["rpm", "speed", "coolant_temp", "o2_b1s1", "maf"]);
+}
+
+#[test]
+fn truncated_messages_cannot_be_read_as_zero() {
+    let t = ScriptedTransport::new()
+        .expect("010D", "00A\r0: 41 0D 00 00 00 00\r>")
+        .expect("010D0C", "41 0D 00 0C 01\r>")
+        .expect("010D", "41 0D 00\r");
+    let mut elm = Elm327::new(Box::new(t), fast_config());
+    assert!(matches!(elm.read_pid_values(0x0D), Err(ObdError::NoData)));
+    assert!(matches!(
+        elm.read_pids_multi(&[0x0D, 0x0C]),
+        Err(ObdError::NoData)
+    ));
+    assert_eq!(
+        elm.read_pid_values(0x0D).unwrap(),
+        [("speed".to_owned(), 0.0)]
+    );
 }
 
 #[test]

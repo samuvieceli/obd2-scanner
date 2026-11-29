@@ -72,6 +72,9 @@ describe("selected dashboard parameters", () => {
 
     pushFrame({ t_ms: 300, values: { wastegate_cmd_a: 0, unknown: 5 }, missing: [], deferred: [], rate_hz: 10 });
     expect(shownValue("wastegate_cmd_a")).toBe(0);
+    state.vehicleError = { code: "unable_to_connect", message: "" };
+    expect(shownValue("wastegate_cmd_a")).toBeUndefined();
+    state.vehicleError = null;
     expect(recentValues()).toEqual({ wastegate_cmd_a: 0, unknown: 5 });
     expect(state.history.get("wastegate_cmd_a")?.v).toEqual([12, null, 0]);
     expect(supportStatus("unknown")).toBe("supported");

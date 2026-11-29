@@ -129,55 +129,74 @@ pub fn parse_hex_line(l: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
-/// Turns cleaned lines into complete messages, joining CAN multi-frame answers.
-/// Lines that are not hex data are ignored.
-pub fn assemble_messages(lines: &[String]) -> Vec<Vec<u8>> {
-    let mut messages: Vec<Vec<u8>> = Vec::new();
-    // Multi-frame message being assembled: (declared length, bytes).
-    let mut multi: Option<(usize, Vec<u8>)> = None;
+struct CanMessage {
+    length: usize,
+    bytes: Vec<u8>,
+    next: u8,
+    valid: bool,
+}
 
-    let flush = |multi: &mut Option<(usize, Vec<u8>)>, messages: &mut Vec<Vec<u8>>| {
-        if let Some((len, mut bytes)) = multi.take() {
-            if len > 0 && bytes.len() > len {
-                bytes.truncate(len); // remove padding of the last frame
-            }
-            if !bytes.is_empty() {
-                messages.push(bytes);
-            }
+impl CanMessage {
+    fn new(length: usize, bytes: Vec<u8>, next: u8) -> Self {
+        Self {
+            length,
+            bytes,
+            next,
+            valid: length != 0,
         }
-    };
+    }
+
+    fn complete(&self) -> bool {
+        self.valid && self.bytes.len() >= self.length
+    }
+
+    fn append(&mut self, index: u8, bytes: &[u8]) {
+        if index != self.next || bytes.is_empty() {
+            self.valid = false;
+        }
+        if self.valid && !self.complete() {
+            self.bytes.extend_from_slice(bytes);
+            self.next = (index + 1) & 0x0F;
+        }
+    }
+
+    fn finish(mut self) -> Option<Vec<u8>> {
+        if !self.complete() {
+            return None;
+        }
+        self.bytes.truncate(self.length);
+        Some(self.bytes)
+    }
+}
+
+/// Turns cleaned lines into complete messages, joining CAN multi-frame answers.
+/// Numbered sequences require the length line to detect a missing final frame.
+pub fn assemble_messages(lines: &[String]) -> Vec<Vec<u8>> {
+    let mut messages = Vec::new();
+    let mut multi: Option<CanMessage> = None;
 
     for line in lines {
         let compacted = compact(line);
-        // A 3-hex-digit line announces the length of an ISO-TP message.
-        if compacted.len() == 3 && compacted.chars().all(|c| c.is_ascii_hexdigit()) {
-            flush(&mut multi, &mut messages);
-            let len = usize::from_str_radix(&compacted, 16).unwrap_or(0);
-            multi = Some((len, Vec::new()));
-            continue;
-        }
-        if let Some((idx, rest)) = split_frame_index(line) {
-            if let Some(bytes) = parse_hex_line(rest) {
-                // Frame numbers wrap from F to 0 after 16 frames: a "0:" is
-                // a new message only when the current one is complete.
-                if idx == 0
-                    && multi
-                        .as_ref()
-                        .is_some_and(|(len, b)| !b.is_empty() && (*len == 0 || b.len() >= *len))
-                {
-                    // A new frame 0 without length line: new message.
-                    flush(&mut multi, &mut messages);
+        if compacted.len() == 3
+            && let Ok(len) = usize::from_str_radix(&compacted, 16)
+        {
+            multi = Some(CanMessage::new(len, Vec::new(), 0));
+        } else if let Some((index, rest)) = split_frame_index(line) {
+            if let Some(message) = &mut multi {
+                if let Some(bytes) = parse_hex_line(rest) {
+                    message.append(index, &bytes);
+                } else {
+                    message.valid = false;
                 }
-                multi.get_or_insert((0, Vec::new())).1.extend(bytes);
+                if message.complete() {
+                    messages.extend(multi.take().and_then(CanMessage::finish));
+                }
             }
-            continue;
-        }
-        if let Some(bytes) = parse_hex_line(line) {
-            flush(&mut multi, &mut messages);
+        } else if let Some(bytes) = parse_hex_line(line) {
+            multi = None;
             messages.push(bytes);
         }
     }
-    flush(&mut multi, &mut messages);
     messages
 }
 
@@ -211,48 +230,49 @@ pub fn has_interleaved_frames(lines: &[String]) -> bool {
 /// interleaved; each unit's message is assembled on its own. Returned in the
 /// order the units first answered.
 pub fn assemble_can_with_headers(lines: &[String]) -> Vec<Vec<u8>> {
-    // sender → (declared length, bytes)
-    let mut by_unit: Vec<(String, usize, Vec<u8>)> = Vec::new();
+    let mut by_unit: Vec<(String, CanMessage)> = Vec::new();
     for line in lines {
-        let tokens: Vec<&str> = line.split_whitespace().collect();
-        let Some(first) = tokens.first() else {
+        let line = compact(line);
+        // The three hex digits of an 11-bit identifier make the compact
+        // line odd-length; a 29-bit identifier uses eight digits.
+        let header_len = if line.len().is_multiple_of(2) { 8 } else { 3 };
+        let Some((unit, payload)) = line.split_at_checked(header_len) else {
             continue;
         };
-        let (unit, data) = if first.len() == 3 {
-            (
-                first.to_ascii_uppercase(),
-                parse_hex_line(&tokens[1..].join(" ")),
-            )
-        } else {
-            match parse_hex_line(&tokens.join(" ")) {
-                Some(b) if b.len() > 4 => (
-                    b[..4].iter().map(|x| format!("{x:02X}")).collect(),
-                    Some(b[4..].to_vec()),
-                ),
-                _ => continue,
-            }
+        let Ok(id) = u32::from_str_radix(unit, 16) else {
+            continue;
         };
-        let Some(data) = data else { continue };
+        if id > if header_len == 3 { 0x7FF } else { 0x1FFFFFFF } {
+            continue;
+        }
+        let Some(data) = parse_hex_line(payload) else {
+            continue;
+        };
+        let unit = unit.to_owned();
         let Some(&pci) = data.first() else { continue };
+        let previous = by_unit.iter_mut().rev().find(|(sender, _)| *sender == unit);
         match pci >> 4 {
-            0 => {
-                let len = (pci & 0x0F) as usize;
-                if let Some(b) = data.get(1..1 + len) {
-                    by_unit.push((unit, len, b.to_vec()));
+            0 | 1 => {
+                if let Some((_, message)) = previous
+                    && !message.complete()
+                {
+                    message.valid = false;
+                }
+                if pci >> 4 == 0 {
+                    let length = (pci & 0x0F) as usize;
+                    if let Some(bytes) = data.get(1..1 + length) {
+                        by_unit.push((unit, CanMessage::new(length, bytes.to_vec(), 0)));
+                    }
+                } else if let Some(&low) = data.get(1) {
+                    let length = (((pci & 0x0F) as usize) << 8) | usize::from(low);
+                    by_unit.push((unit, CanMessage::new(length, data[2..].to_vec(), 1)));
                 }
             }
-            1 => {
-                let len = (((pci & 0x0F) as usize) << 8) | *data.get(1).unwrap_or(&0) as usize;
-                by_unit.push((unit, len, data.get(2..).unwrap_or(&[]).to_vec()));
-            }
             2 => {
-                if let Some((_, len, bytes)) = by_unit
-                    .iter_mut()
-                    .rev()
-                    .find(|(u, len, b)| *u == unit && b.len() < *len)
+                if let Some((_, message)) = previous
+                    && !message.complete()
                 {
-                    bytes.extend(&data[1..]);
-                    bytes.truncate(*len);
+                    message.append(pci & 0x0F, &data[1..]);
                 }
             }
             _ => {}
@@ -260,8 +280,7 @@ pub fn assemble_can_with_headers(lines: &[String]) -> Vec<Vec<u8>> {
     }
     by_unit
         .into_iter()
-        .filter(|(_, _, b)| !b.is_empty())
-        .map(|(_, _, b)| b)
+        .filter_map(|(_, m)| m.finish())
         .collect()
 }
 
@@ -402,6 +421,33 @@ mod tests {
                 vec![0x43, 0x04, 0x07, 0x00, 0x07, 0x01, 0x07, 0x02, 0x07, 0x03],
                 vec![0x43, 0x01, 0x00],
             ]
+        );
+    }
+
+    #[test]
+    fn incomplete_and_out_of_sequence_messages_do_not_hide_other_units() {
+        let without_headers = lines(&[
+            "00A",
+            "0: 41 0D 00 00 00 00",
+            "009",
+            "0: 41 0D 00 00 00 00",
+            "2: 00 00 00",
+            "41 0D 32",
+        ]);
+        assert_eq!(
+            assemble_messages(&without_headers),
+            [vec![0x41, 0x0D, 0x32]]
+        );
+
+        let with_headers = lines(&[
+            "7E8 10 08 41 0D 12 34 56 78",
+            "7E8 22 AA BB",
+            "7E9 10 08 41 0D 00 AA BB CC",
+            "7EA03410D00",
+        ]);
+        assert_eq!(
+            assemble_can_with_headers(&with_headers),
+            [vec![0x41, 0x0D, 0]]
         );
     }
 

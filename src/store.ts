@@ -347,7 +347,7 @@ export function recentValues(maxAgeS = 3): Record<string, number> {
  * shown as if it were live. Replays show their own values.
  */
 export function shownValue(key: string): number | undefined {
-  if (!state.playback && (state.connection !== "connected" || !state.polling || state.link)) return undefined;
+  if (!state.playback && (state.connection !== "connected" || !state.polling || state.link || state.vehicleError)) return undefined;
   return state.latest[key];
 }
 

@@ -13,7 +13,7 @@ mod worker;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use obd_core::ObdError;
 use obd_core::dtc::{self, DtcInfo, DtcStats, brand_from_manufacturer, describe_for};
@@ -281,7 +281,24 @@ fn make_logger(app: &AppHandle) -> obd_core::elm327::Logger {
 
 /// Opens the transport and configures the adapter (trying several baud rates
 /// on serial ports when `baud_rate` is 0).
-fn open_adapter(req: &ConnectRequest, app: &AppHandle) -> CmdResult<Elm327> {
+fn open_adapter(
+    req: &ConnectRequest,
+    app: &AppHandle,
+    attempt: Option<(Instant, Arc<AtomicBool>)>,
+) -> CmdResult<Elm327> {
+    let remaining = |max: Duration| -> Result<Duration, ObdError> {
+        let Some((deadline, cancelled)) = &attempt else {
+            return Ok(max);
+        };
+        if cancelled.load(Ordering::Relaxed) {
+            return Err(ObdError::NotConnected);
+        }
+        deadline
+            .checked_duration_since(Instant::now())
+            .filter(|left| !left.is_zero())
+            .map(|left| left.min(max))
+            .ok_or(ObdError::Timeout)
+    };
     if debug::on() {
         debug::link(
             "opening adapter",
@@ -293,7 +310,12 @@ fn open_adapter(req: &ConnectRequest, app: &AppHandle) -> CmdResult<Elm327> {
     let setup = |t: Box<dyn Transport>| -> Result<Elm327, ObdError> {
         let mut elm = Elm327::new(t, req.config.clone());
         elm.set_logger(make_logger(app));
+        if let Some((deadline, cancelled)) = &attempt {
+            elm.set_deadline(Some(*deadline));
+            elm.set_cancellation(cancelled.clone());
+        }
         elm.setup_adapter()?;
+        remaining(Duration::MAX)?;
         Ok(elm)
     };
     match &req.target {
@@ -306,11 +328,16 @@ fn open_adapter(req: &ConnectRequest, app: &AppHandle) -> CmdResult<Elm327> {
             Ok(setup(Box::new(sim))?)
         }
         ConnectionTarget::Tcp { host, port } => {
-            let t = TcpTransport::connect(host, *port, Duration::from_secs(5))?;
+            let t = TcpTransport::connect(host, *port, remaining(Duration::from_secs(5))?)?;
             Ok(setup(Box::new(t))?)
         }
         ConnectionTarget::Ble { id, name } => {
-            let t = obd_core::transport::ble::BleTransport::open(id, name)?;
+            let t = obd_core::transport::ble::BleTransport::open_with_timeout(
+                id,
+                name,
+                remaining(Duration::from_secs(15))?,
+                attempt.as_ref().map(|(_, flag)| flag.as_ref()),
+            )?;
             Ok(setup(Box::new(t))?)
         }
         ConnectionTarget::Serial { port, baud_rate } => {
@@ -330,6 +357,7 @@ fn open_adapter(req: &ConnectRequest, app: &AppHandle) -> CmdResult<Elm327> {
                     ObdError::Timeout | ObdError::UnknownCommand | ObdError::Parse(_)
                 )
             };
+            remaining(Duration::MAX)?;
             if *baud_rate != 0 {
                 log(*baud_rate);
                 let t = obd_core::transport::serial::SerialTransport::open(port, *baud_rate)?;
@@ -350,6 +378,7 @@ fn open_adapter(req: &ConnectRequest, app: &AppHandle) -> CmdResult<Elm327> {
                 return Err(last.into());
             }
             for &rate in &COMMON_BAUD_RATES[1..] {
+                remaining(Duration::MAX)?;
                 log(rate);
                 let t = obd_core::transport::serial::SerialTransport::open(port, rate)?;
                 match setup(Box::new(t)) {
@@ -381,8 +410,11 @@ async fn connect(
     let app2 = app.clone();
     let req = request.clone();
     let opened = blocking(move || {
-        let mut elm = open_adapter(&req, &app2)?;
+        let mut elm = open_adapter(&req, &app2, None)?;
         let vehicle_error = elm.connect_vehicle().err().map(CmdError::from);
+        if elm.link_lost() {
+            return Err(vehicle_error.unwrap_or_else(|| CmdError::from(ObdError::NotConnected)));
+        }
         Ok((elm, vehicle_error))
     })
     .await;
@@ -405,7 +437,13 @@ async fn connect(
         .then(|| reopener(request, &adapter, app.clone()));
     *state.adapter.lock().unwrap() = Some(adapter.clone());
     *state.identity.lock().unwrap() = VehicleIdentity::default();
-    *state.worker.lock().unwrap() = Some(Worker::spawn(elm, app, state.recorder.clone(), reopen));
+    *state.worker.lock().unwrap() = Some(Worker::spawn(
+        elm,
+        vehicle_error.is_none(),
+        app,
+        state.recorder.clone(),
+        reopen,
+    ));
     Ok(ConnectResult {
         adapter,
         vehicle_error,
@@ -436,8 +474,12 @@ fn reopener(mut req: ConnectRequest, found: &AdapterInfo, app: AppHandle) -> wor
         ConnectionTarget::Serial { port, .. } => obd_core::transport::serial::usb_identity(port),
         _ => None,
     };
-    Box::new(move || {
-        let first = open_adapter(&req, &app);
+    Box::new(move |deadline, cancelled, previous| {
+        let last_protocol = previous.protocol_number.trim_start_matches('A');
+        if !last_protocol.is_empty() {
+            req.config.protocol = last_protocol.to_owned();
+        }
+        let first = open_adapter(&req, &app, Some((deadline, cancelled.clone())));
         let (Err(_), Some(id), ConnectionTarget::Serial { port, .. }) =
             (&first, &usb, &mut req.target)
         else {
@@ -446,7 +488,7 @@ fn reopener(mut req: ConnectRequest, found: &AdapterInfo, app: AppHandle) -> wor
         match obd_core::transport::serial::find_usb_port(id) {
             Some(moved) if !moved.eq_ignore_ascii_case(port) => {
                 *port = moved;
-                open_adapter(&req, &app)
+                open_adapter(&req, &app, Some((deadline, cancelled)))
             }
             _ => first,
         }
