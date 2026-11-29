@@ -214,7 +214,13 @@ export function mount(root: HTMLElement) {
     rateEl.textContent = t(rate >= 8 ? "perf.rateGood" : rate >= 4 ? "perf.rateOk" : "perf.rateLow", { rate: fmtNum(rate, 1) });
     if (v === undefined || tS === undefined) return;
     const done = detector.push(tS, v).map((r) => ({ ...r, profileId: me.id }));
-    if (done.length) {
+    // A replayed recording shows its times but does not enter this car's history.
+    if (done.length && state.playback) {
+      for (const r of done) {
+        const def = PERF_TESTS.find((d) => d.id === r.test)!;
+        toast(t("perf.done", { test: testLabel(def.from, def.to), time: fmtTime(r.timeS) }), "info");
+      }
+    } else if (done.length) {
       history = [...history, ...done].slice(-MAX_HISTORY);
       store();
       for (const r of done) {

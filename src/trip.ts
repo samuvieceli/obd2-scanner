@@ -10,7 +10,8 @@ import { emit, isSupported, on, pushCalculated, recentValues, state } from "./st
 import { prefs, profile, saveProfile } from "./prefs";
 import { fuelProps as propsOf, type FuelProps } from "./fuels";
 import { advanceFill, closeFill, detectMethod, loadFill, saveFill, startFill, type FillResult, type FillTracker } from "./refuel";
-import { advance, loadMeters, resetMeter, saveMeters, type TripId, type TripMeters } from "./trips";
+import { advance, loadMeters, MAX_STEP_S, resetMeter, saveMeters, type TripId, type TripMeters } from "./trips";
+import { SpeedFilter } from "./speedcheck";
 
 /** Air/fuel ratio and density of the fuel in the tank (see fuels.ts). */
 function fuelProps(): FuelProps {
@@ -87,6 +88,8 @@ export interface Trip {
 export const trip: Trip = { timeS: 0, distanceKm: 0, fuelL: 0, source: null };
 
 let lastT: number | null = null;
+/** Drops single garbage speed readings before they add distance. */
+const speedFilter = new SpeedFilter();
 
 // --- Trip A / Trip B (saved per vehicle profile) -----------------------------
 
@@ -215,6 +218,7 @@ export function resetTrip() {
   trip.kmpl = undefined;
   trip.source = null;
   lastT = null;
+  speedFilter.reset();
   emit("trip");
 }
 
@@ -230,12 +234,12 @@ function onFrame() {
   const lph = v.fuel_rate ?? (base && base.lph * correction(base.method));
   trip.lph = lph;
   trip.source = v.fuel_rate !== undefined ? "pid" : v.maf !== undefined ? "maf" : lph !== undefined ? "map" : null;
-  const speed = v.speed;
+  const speed = speedFilter.push(t, v.speed);
   trip.kmpl = economy(lph, speed);
   // Kept like a car value so the Charts screen can draw it.
   pushCalculated(t, { calc_fuel_flow: lph, calc_economy: trip.kmpl });
   if (state.playback) {
-    if (dt > 0 && dt < 5) {
+    if (dt > 0 && dt <= MAX_STEP_S) {
       trip.timeS += dt;
       if (speed !== undefined) trip.distanceKm += (speed * dt) / 3600;
       if (lph !== undefined) trip.fuelL += (lph * dt) / 3600;
@@ -256,6 +260,7 @@ export function initTrip() {
     learnMethod();
     if (state.connection !== "connected") {
       lastT = null;
+      speedFilter.reset();
       persist();
     }
   });

@@ -27,14 +27,14 @@ export function newMeter(now = Date.now()): TripMeter {
 }
 
 /** Longest step counted (s): a longer gap means data was missing. */
-export const MAX_STEP_S = 5;
+export const MAX_STEP_S = 10;
 
 /**
  * Adds one step of `dt` seconds at `speed` km/h and `lph` L/h (each may be
  * unknown) to every running meter.
  */
 export function advance(meters: TripMeters, dt: number, speed?: number, lph?: number) {
-  if (!(dt > 0 && dt < MAX_STEP_S)) return;
+  if (!(dt > 0 && dt <= MAX_STEP_S)) return;
   for (const id of TRIP_IDS) {
     const m = meters[id];
     if (!m.running) continue;

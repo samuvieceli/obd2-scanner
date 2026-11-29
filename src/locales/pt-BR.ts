@@ -170,6 +170,8 @@ const ptBR = {
     tipsTitle: "O que a viagem mostra",
     noTips: "Nada fora do comum nesta viagem.",
     setPrices: "Informe o preço do combustível em Configurações para ver o custo.",
+    gapNote: "{min} min sem dados (conexão perdida ou programa fechado) ficaram fora das contas.",
+    fuelPartial: "Em {pct}% da distância o consumo não foi lido; o km/L usa só o trecho com leitura, e o total de litros e o custo ficam abaixo do real.",
     splitTitle: "Onde o combustível foi gasto",
     splitHelp: "Parado: motor ligado sem andar (trânsito, semáforo, esquentando o motor). Parado, o consumo é contado em litros por hora.",
     split: {

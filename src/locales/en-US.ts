@@ -172,6 +172,8 @@ const enUS: Messages = {
     tipsTitle: "What the trip shows",
     noTips: "Nothing out of the ordinary on this trip.",
     setPrices: "Enter the fuel price in Settings to see the cost.",
+    gapNote: "{min} min without data (link lost or program closed) are left out of the totals.",
+    fuelPartial: "Fuel use was not read for {pct}% of the distance; the economy only uses the part with readings, and total liters and cost are lower than real.",
     splitTitle: "Where the fuel went",
     splitHelp: "Stopped: engine running without moving (traffic, lights, warming up). While stopped, fuel use is shown per hour.",
     split: {

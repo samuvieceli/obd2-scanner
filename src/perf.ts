@@ -28,6 +28,8 @@
 // acceleration, or rises > 3 km/h during braking), stops progressing for
 // 3 s, or takes longer than `MAX_RUN_S`. Distance is integrated from speed (trapezoid rule).
 
+import { SpeedFilter } from "./speedcheck";
+
 export type PerfTestId = "0-100" | "100-0" | "40-80" | "80-120";
 
 export interface PerfTestDef {
@@ -118,6 +120,8 @@ function crossing(t0: number, v0: number, t1: number, v1: number, level: number)
 
 export class PerfDetector {
   private last: { t: number; v: number } | null = null;
+  /** Drops single garbage speeds (a 255 km/h sample would "finish" a 0–100). */
+  private filter = new SpeedFilter();
   private stillSince: number | null = null;
   /** Speed trend of the previous step (km/h per s), to tell accelerating from cruising. */
   private trend = 0;
@@ -131,6 +135,7 @@ export class PerfDetector {
 
   reset() {
     this.last = null;
+    this.filter.reset();
     this.stillSince = null;
     this.trend = 0;
     this.runs.clear();
@@ -166,7 +171,9 @@ export class PerfDetector {
   }
 
   /** Feeds one speed sample; returns the runs that finished with it. */
-  push(t: number, v: number): PerfResult[] {
+  push(t: number, raw: number): PerfResult[] {
+    const v = this.filter.push(t, raw);
+    if (v === undefined) return [];
     const prev = this.last;
     this.last = { t, v };
     const done: PerfResult[] = [];

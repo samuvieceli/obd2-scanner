@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Drive, MIN_DRIVE_S } from "./summary";
+import { Drive, MIN_DRIVE_S, STOP_HOLD_S } from "./summary";
 
 function drive(d: Drive, seconds: number, v: Record<string, number>, lph?: number) {
   let out;
@@ -15,15 +15,16 @@ describe("post-trip summary", () => {
     drive(d, 120, { rpm: 2500, speed: 60, coolant_temp: 92, battery_voltage: 13.9 }, 6);
     d.noteAlert("coolant_temp");
     d.noteAlert("coolant_temp");
-    expect(drive(d, 2, { rpm: 0, speed: 0 })).toBeUndefined();
+    expect(drive(d, STOP_HOLD_S - 1, { rpm: 0, speed: 0 })).toBeUndefined();
     const s = drive(d, 2, { rpm: 0, speed: 0 })!;
     expect(s.reason).toBe("engine_off");
     expect(s.runningS).toBe(180);
     expect(s.idleS).toBe(60);
-    expect(s.movingS).toBe(120);
-    expect(s.distanceKm).toBeCloseTo(2, 5);
+    expect(s.movingS).toBe(119); // the dropped first moving sample
+    // 0 → 60 km/h in one second is impossible: that first sample is dropped.
+    expect(s.distanceKm).toBeCloseTo(2, 1);
     expect(s.fuelL).toBeCloseTo(0.01 + 0.2, 5);
-    expect(s.avgMovingKmh).toBeCloseTo(60, 5);
+    expect(s.avgMovingKmh).toBeCloseTo(60, 0);
     expect(s.maxRpm).toBe(2500);
     expect(s.maxCoolant).toBe(92);
     expect(s.minBatteryRunning).toBe(13.9);
@@ -36,8 +37,22 @@ describe("post-trip summary", () => {
     expect(drive(d, 10, { rpm: 0 })).toBeUndefined();
     expect(d.started).toBe(false);
     drive(d, MIN_DRIVE_S - 10, { rpm: 800, speed: 0 });
-    expect(drive(d, 5, { rpm: 0 })).toBeUndefined();
+    expect(drive(d, STOP_HOLD_S + 5, { rpm: 0 })).toBeUndefined();
     expect(d.started).toBe(false);
+  });
+
+  it("keeps one drive through start-stop pauses and ignores a garbage speed", () => {
+    const d = new Drive();
+    let out;
+    for (let c = 0; c < 10; c++) {
+      out = drive(d, 150, { rpm: 1500, speed: 40 }, 3) ?? out;
+      out = drive(d, 8, { rpm: 0, speed: 0 }) ?? out;
+    }
+    d.push(1, { rpm: 1500, speed: 255 }); // one bad reading
+    expect(out).toBeUndefined();
+    const s = d.finish("disconnected")!;
+    expect(s.runningS).toBe(1501);
+    expect(s.maxSpeed).toBe(40);
   });
 
   it("ignores gaps and missing RPM, and ends on disconnect", () => {

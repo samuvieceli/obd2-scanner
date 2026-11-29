@@ -166,12 +166,16 @@ export function mount(root: HTMLElement) {
       const since = new Date(active.meta.startedAt).toLocaleString(getLang(), { dateStyle: "short", timeStyle: "short" });
       liveEl = h("div");
       const endBtn = button(t("journey.end"), async () => {
-        const id = await busy(endBtn, () => endJourney());
-        if (id) {
-          openId = id;
-          toast(t("journey.saved"), "ok");
-        } else if (id === null) toast(t("journey.tooShort"), "info");
+        const ended = await busy(endBtn, () => endJourney());
         renderNow();
+        if (ended?.saved) {
+          openId = ended.meta.id;
+          toast(t("journey.saved"), "ok");
+        } else if (ended) {
+          // Not on disk (storage full or blocked): show it from memory.
+          toast(t("journey.storageFailed"), "error");
+          return void renderMain(ended.meta, ended.log);
+        } else if (ended === null) toast(t("journey.tooShort"), "info");
         void renderMain();
       }, "danger", { class: "btn btn-danger btn-lg" });
       nowBox.append(
@@ -396,7 +400,16 @@ export function mount(root: HTMLElement) {
       h(
         "div",
         { class: "two-col" },
-        section(t("journey.mainTitle"), kv(mainRows(m, a)), cost?.cost === undefined && a.fuelL !== undefined ? h("p", { class: "muted small" }, t("journey.setPrices")) : ""),
+        section(
+          t("journey.mainTitle"),
+          kv(mainRows(m, a)),
+          cost?.cost === undefined && a.fuelL !== undefined ? h("p", { class: "muted small" }, t("journey.setPrices")) : "",
+          // How much of the trip the numbers really cover.
+          a.gapS >= 60 ? h("p", { class: "muted small" }, t("journey.gapNote", { min: Math.round(a.gapS / 60) })) : "",
+          a.fuelL !== undefined && a.distanceKm >= 1 && a.fuelKm < a.distanceKm * 0.95
+            ? h("p", { class: "muted small" }, t("journey.fuelPartial", { pct: Math.round((1 - a.fuelKm / a.distanceKm) * 100) }))
+            : "",
+        ),
         section(
           t("journey.tipsTitle"),
           a.tips.length
