@@ -8,6 +8,7 @@ import { freshValue, hasLiveSource, isSupported, on, readKeys, state } from "../
 import { BatteryTest, overall, type BatteryResult, type Grade, type Reading } from "../battery";
 import { LOAD_BINS, MIN_SAMPLES, RPM_BINS, TrimMap, gradeTrim, type Pattern } from "../trims";
 import { O2Test, RPM_RANGE, WARM_C, WINDOW_S, type O2Result, type Verdict } from "../o2test";
+import { RECENT_KM } from "../prepurchase";
 import { cssVar } from "../theme";
 import { button, clear, errorText, fmtValue, h, infoTip, leaveOnDisconnect, notConnected, toast, unitOf } from "../ui";
 
@@ -390,7 +391,8 @@ function o2Panel(box: HTMLElement): () => void {
     // The distance tells best whether the codes were cleared lately; an
     // incomplete monitor alone also happens long after a clear.
     const km = clearInfo.distance_since_clear;
-    const recent = km !== undefined ? km < 100 : catalystMonitor === "incomplete";
+    // Same limit as the pre-purchase check, so both screens agree.
+    const recent = km !== undefined ? km < RECENT_KM : catalystMonitor === "incomplete";
     if (recent) historyEl.append(h("div", { class: "alert alert-warning" }, h("p", null, t("o2test.recentClear"))));
     else if (catalystMonitor === "incomplete") historyEl.append(h("p", { class: "muted small" }, t("o2test.monitorIncompleteOld", { km: fmtNum(km ?? 0, 0) })));
     historyEl.append(h("p", { class: "muted small" }, t("o2test.mode06")));

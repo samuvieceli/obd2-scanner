@@ -11,6 +11,7 @@ import {
   normalizeVin,
   overall,
   saveCheck,
+  summaryKey,
   type CheckData,
   type SavedCheck,
 } from "./prepurchase";
@@ -187,7 +188,7 @@ describe("pre-purchase check", () => {
     expect(overall([])).toBe("unknown");
     const items = evaluate({});
     expect(overall(items)).toBe("unknown");
-    expect(missingKeyItems(items)).toEqual(["vin_match", "odometer", "recent_clear", "permanent", "stored"]);
+    expect(missingKeyItems(items)).toEqual(["vin_match", "recent_clear", "readiness", "permanent", "stored", "pending", "idle_findings"]);
   });
 
   it("merging findings keeps the strongest of each", () => {
@@ -261,5 +262,32 @@ describe("saved checks", () => {
 
   it("broken storage gives an empty list", () => {
     expect(loadChecks({ getItem: () => "{oops" })).toEqual([]);
+  });
+
+  it("review: does not call a car green on little data, and keeps the evidence", () => {
+    const byId = (d: CheckData) => Object.fromEntries(evaluate(d).map((i) => [i.id, i]));
+    // Old car: only codes and readiness read. Nothing wrong, but "partial".
+    const old = evaluate({ dtcs: { ...report(), permanentSupported: false }, readiness: ready() });
+    expect(overall(old)).toBe("ok");
+    expect(summaryKey(old)).toBe("partial");
+    expect(summaryKey(evaluate(healthy()))).toBe("ok");
+    // Mode 0A not supported: permanent codes "not checked", never green.
+    expect(byId({ dtcs: { ...report(), permanentSupported: false } }).permanent.light).toBe("unknown");
+    // Cleared yesterday with monitors not done: red "prepared".
+    const prepared = byId({ readiness: ready(["catalyst", "evap_system", "o2_sensor", "o2_heater"]), counters: { distance_since_clear: 12, warmups_since_clear: 2, time_since_clear: 25 } });
+    expect(prepared.recent_clear).toMatchObject({ light: "bad", text: "prepared" });
+    // First read failed, the later one found a code: it is shown.
+    expect(byId({ dtcsAfter: report(["P0301"]) }).stored.light).toBe("bad");
+    // The unit counts codes it could not list.
+    expect(byId({ dtcs: report(), readiness: { ...ready(), dtc_count: 2 } }).stored).toMatchObject({ light: "warn", text: "countOnly" });
+    // A start sampled twice proves little.
+    expect(byId({ crank: { volts: 10.9, samples: 2 } }).crank).toMatchObject({ light: "unknown", text: "fewSamples" });
+    // Odometer 0 = not reported; all-zero VIN = no VIN; case does not make a unit "swapped".
+    expect(byId({ counters: { odometer: 0 }, dashKm: 80_000 }).odometer.light).toBe("unknown");
+    expect(normalizeVin("00000000000000000")).toBeNull();
+    expect(byId({ ecuVin: VIN, units: [{ address: "7E8", role: "engine", vin: VIN.toLowerCase() }, { address: "7E9", role: "gearbox", vin: `${VIN} ` }] }).unit_vins.light).toBe("ok");
+    // Mode 06 results that could not be scaled say nothing.
+    const unscaled = [{ group: "catalyst", index: 1, mid: 0x21, tid: 0x80, uas_id: 0xfe, value: 1, min: 0, max: 0, unit: "", scaled: false, passed: false, test: null }] as unknown as TestResult[];
+    expect(byId({ mode06: unscaled }).catalyst.light).toBe("unknown");
   });
 });

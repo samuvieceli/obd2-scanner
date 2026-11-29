@@ -32,5 +32,7 @@ describe("pre-trip check", () => {
     expect(overall(items)).toBe("bad");
     expect(overall(evaluate({ codes: { stored: 0, pending: 0, permanent: 0 } }))).toBe("ok");
     expect(overall([])).toBe("unknown");
+    // Codes unreadable: never "all fine".
+    expect(overall(evaluate({ rpm: 900, voltage: 14, coolant: 90 }))).toBe("warn");
   });
 });

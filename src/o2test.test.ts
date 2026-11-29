@@ -73,4 +73,13 @@ describe("o2 and catalyst test", () => {
     expect(o.result!.sensor).toBeUndefined();
     expect(o.result!.catalyst!.id).toBe("cat_ok");
   });
+
+  it("no front readings or a dead rear sensor give no verdict, not a bad one", () => {
+    const o = new O2Test(false, true);
+    for (let i = 0; i <= 250; i++) o.push(i / 10, { rpm: 2500, coolant: 90, post: 0.7 });
+    expect(o.result!.sensor).toEqual({ grade: "warn", id: "pre_no_data" });
+    expect(o.result!.catalyst).toBeUndefined();
+    expect(run(() => 0.45).result!.catalyst!.id).toBe("post_flat");
+  });
 });
+

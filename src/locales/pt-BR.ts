@@ -170,6 +170,8 @@ const ptBR = {
     tipsTitle: "O que a viagem mostra",
     noTips: "Nada fora do comum nesta viagem.",
     setPrices: "Informe o preço do combustível em Configurações para ver o custo.",
+    gapNote: "{min} min sem dados (conexão perdida ou programa fechado) ficaram fora das contas.",
+    fuelPartial: "Em {pct}% da distância o consumo não foi lido; o km/L usa só o trecho com leitura, e o total de litros e o custo ficam abaixo do real.",
     splitTitle: "Onde o combustível foi gasto",
     splitHelp: "Parado: motor ligado sem andar (trânsito, semáforo, esquentando o motor). Parado, o consumo é contado em litros por hora.",
     split: {
@@ -438,6 +440,7 @@ const ptBR = {
     title: "Computador de bordo",
     help: "Consumo e viagem calculados pelo programa a partir dos sensores (vazão de combustível, MAF ou MAP). É uma estimativa: a margem costuma ficar entre 5% e 15%. Ajuste o combustível e a cilindrada em Configurações para melhorar a precisão.",
     needs: "Para calcular o consumo, inclua no painel: {names}.",
+    dieselNoRate: "Motor diesel: o consumo só pode ser mostrado quando o carro informa a vazão de combustível, e este não informa. O diesel trabalha com muito mais ar do que o combustível precisa, então a conta pelo ar (MAF ou MAP) erraria pela metade ou mais.",
     flexUnknown: "Este carro não informa o percentual de etanol pelo OBD2, então o consumo é calculado como se fosse gasolina. Diga o que está no tanque (dá para mudar depois em Configurações):",
     addKeys: "Incluir parâmetros",
     instant: "Consumo agora",
@@ -640,6 +643,10 @@ const ptBR = {
         title: "Vermelho: há problemas",
         text: "As centrais mostram defeitos ou sinais de que algo foi escondido. Leve a um mecânico antes de qualquer decisão, use isso para negociar ou procure outro carro.",
       },
+      partial: {
+        title: "Incompleto: nada de errado no que foi lido",
+        text: "Nada de errado apareceu, mas boa parte da checagem não foi feita ou o carro não informou (veja os itens \"Não verificado\"). Não dá para dizer que o carro está bem: repita as etapas que faltaram (motor ligado e volta de teste) e faça a vistoria cautelar.",
+      },
       unknown: {
         title: "Sem resultado",
         text: "O carro não respondeu às leituras. Confira a conexão e tente de novo, ou faça a checagem com outro adaptador.",
@@ -778,6 +785,8 @@ const ptBR = {
         help: "Quando alguém apaga os códigos de falha (ou desliga a bateria), a central zera estes contadores. Valores baixos mostram que isso aconteceu há pouco tempo.",
         ok: "Os códigos não foram apagados recentemente: {km} km, {warmups} aquecimentos e {hours} h de motor desde a última limpeza.",
         warn: "Os códigos foram apagados (ou a bateria desligada) há pouco tempo: só {km} km, {warmups} aquecimentos e {hours} h de motor desde então. Pode ser inocente (troca de bateria), mas pergunte ao vendedor.",
+        prepared: "Os códigos foram apagados há pouco tempo ({km} km, {warmups} aquecimentos e {hours} h de motor desde então) e vários autotestes ainda não terminaram. É o sinal típico de carro \"preparado\" para a venda: alguém pode ter apagado defeitos. Pode ter outra explicação (bateria trocada), mas peça ao vendedor para explicar e leve a um mecânico.",
+        okPartial: "Pelo que o carro informou ({km} km, {warmups} aquecimentos e {hours} h de motor desde a última limpeza), os códigos não foram apagados recentemente. O carro informa só parte destes contadores, então a conferência é parcial.",
         notSupported: "Não verificado: o carro não informa há quanto tempo os códigos foram apagados.",
       },
       readiness: {
@@ -804,6 +813,7 @@ const ptBR = {
         erased: "{n} {n|código permanente|códigos permanentes} sem o código normal correspondente: os códigos foram apagados, mas o defeito continua. Sinal forte de problema escondido.",
         warn: "{n} {n|código permanente|códigos permanentes}: o defeito é atual (também aparece nos códigos confirmados).",
         notRead: "Não verificado: os códigos não foram lidos.",
+        notSupported: "Não verificado: este carro não informa códigos permanentes (comum em carros mais antigos). Sem eles, códigos apagados recentemente ficam mais difíceis de notar.",
       },
       stored: {
         title: "Códigos confirmados",
@@ -811,6 +821,7 @@ const ptBR = {
         ok: "Nenhum código de falha confirmado.",
         bad: "{n} {n|código de falha confirmado|códigos de falha confirmados}. Veja o que cada um significa e peça orçamento antes de negociar.",
         milOnly: "A luz de injeção está acesa sem código genérico. Pode ser um código próprio da montadora: leve a um scanner da marca.",
+        countOnly: "A central diz que guarda {n} {n|código|códigos}, mas não foi possível listá-{n|lo|los}. Pode ser código próprio da montadora: leve a um scanner da marca.",
         notRead: "Não verificado: os códigos não foram lidos.",
       },
       pending: {
@@ -846,6 +857,7 @@ const ptBR = {
         bad: "A tensão caiu até {v} V: bateria fraca, pode falhar em dias frios.",
         notRead: "Não verificado: a partida não foi feita com a checagem aberta.",
         missed: "Não medido: o motor já estava ligado ou a queda foi rápida demais para o adaptador.",
+        fewSamples: "A menor tensão lida foi {v} V, mas o adaptador pegou poucas leituras durante a partida e a queda real pode ter sido maior. Repita a partida para confirmar.",
       },
       charging: {
         title: "Alternador (carga)",
@@ -1005,6 +1017,7 @@ const ptBR = {
       pre_ok: "Oscilando normalmente entre pobre e rico.",
       pre_slow: "Oscilou pouco. Pode ser sonda lenta (envelhecida), mas confirme no Modo 06.",
       pre_unclear_rate: "Oscilou pouco, mas o adaptador leu devagar demais para ter certeza.",
+      pre_no_data: "A sonda quase não respondeu durante o teste (poucas leituras). Sem leitura não dá para avaliar: confira se ela está na lista de parâmetros e repita.",
       pre_stuck_lean: "Parada em pobre (tensão baixa). Pode ser entrada falsa de ar, falta de combustível ou sonda com defeito.",
       pre_stuck_rich: "Parada em rico (tensão alta). Pode ser excesso de combustível ou sonda com defeito.",
       pre_stuck_mid: "Quase parada no meio. Indica sonda sem resposta (defeito ou sem aquecimento).",
@@ -1013,6 +1026,7 @@ const ptBR = {
       cat_unclear: "Resultado no meio do caminho. Repita com o motor bem quente; se continuar, observe o Modo 06.",
       cat_unknown: "Não dá para avaliar o catalisador enquanto a sonda da frente não estiver oscilando.",
       post_low: "A sonda de trás ficou baixa e parada. Pode ser vazamento no escapamento ou sonda com defeito, não necessariamente o catalisador.",
+      post_flat: "A sonda de trás ficou parada perto de 0,45 V, valor típico de sonda desligada, fria ou sem sinal. Assim não dá para avaliar o catalisador: confira a sonda e o conector.",
     },
     crossings: "{n} trocas a cada 10 s",
     swing: "variação de {v} {unit}",
@@ -1834,9 +1848,10 @@ const ptBR = {
     maker: "Do fabricante",
   },
   errors: {
+    maker_needs_can: "Os parâmetros da montadora só podem ser lidos em carros com protocolo CAN (a maioria dos carros de 2008 em diante).",
     engine_unknown: "O carro não respondeu ao giro nem à velocidade, então não dá para confirmar que o motor está desligado. Gire a chave até a ignição ligada (luzes do painel acesas, motor parado) e tente de novo.",
     engine_running: "O motor está ligado ou o carro está andando. Desligue o motor, deixe só a ignição ligada e tente de novo.",
-    blocked_adapter_memory: "Comando bloqueado: ele grava na memória permanente do adaptador ou muda a velocidade da conexão.",
+    blocked_adapter_memory: "Comando bloqueado: ele grava na memória permanente do adaptador, muda a velocidade da conexão, faz o adaptador dormir ou enviar mensagens ao carro sozinho.",
     blocked_clear_codes: "Para apagar códigos, use o botão Apagar códigos na tela Códigos de falha: ele pede confirmação e confere se o motor está desligado.",
     blocked_write: "Comando bloqueado: o programa só lê dados do carro e não envia pedidos que gravam, testam peças ou reiniciam centrais.",
     blocked_unknown: "Comando bloqueado: use um comando AT ou um pedido em hexadecimal de leitura (por exemplo 010C).",
@@ -1870,6 +1885,7 @@ const ptBR = {
     coolant_low_thermostat: "O motor não aquece: {value} °C depois de 15 min ligado (o normal é passar de 80 °C).",
     coolant_drops_driving: "A temperatura do motor cai com o carro andando: {value} °C, depois de ter chegado a {peak} °C.",
     coolant_sensor_open: "O sensor de temperatura do motor marca {value} °C, valor típico de circuito aberto (fio solto ou sensor desligado). Assim a central usa um valor fixo e a ventoinha pode ficar ligada direto.",
+    coolant_sensor_short: "O sensor de temperatura do motor marca {value} °C, mais do que a água do motor consegue chegar (ela ferveria antes). É típico de sensor ou fio em curto, não de superaquecimento real. Confira com o marcador do painel; a ventoinha pode ficar ligada direto.",
     coolant_sensor_implausible: "O sensor de temperatura do motor marca {value} °C, bem abaixo do ar externo ({ambient} °C), com o motor ligado há minutos. Um dos dois sensores está errado; se for o do motor, a central pode enriquecer a mistura e a ventoinha pode falhar.",
     engine_warming_up: "Motor aquecendo ({value} °C). Mistura, marcha lenta e carga só são avaliadas com o motor quente.",
     coolant_ok: "Temperatura do motor normal ({value} °C).",

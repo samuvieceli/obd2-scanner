@@ -6,7 +6,7 @@
 // (development) the window calls fail and only the compact layout is shown.
 import { getCurrentWindow, LogicalSize, PhysicalPosition, PhysicalSize } from "@tauri-apps/api/window";
 import { pidText, t } from "../i18n";
-import { on, state } from "../store";
+import { on, shownValue, state } from "../store";
 import { clear, fmtValue, h, unitOf, warmBadge } from "../ui";
 import { startPolling } from "./dashboard";
 import { initialKeys } from "./hud";
@@ -90,7 +90,7 @@ export async function enterMini() {
     update();
   };
   const update = () => {
-    for (const [k, el] of cells) el.textContent = fmtValue(k, state.latest[k]);
+    for (const [k, el] of cells) el.textContent = fmtValue(k, shownValue(k));
     warmBadge(warm, state);
   };
   root = h(
@@ -114,6 +114,7 @@ export async function enterMini() {
     on("frame", () => {
       if (!raf) raf = requestAnimationFrame(() => ((raf = 0), update()));
     }),
+    on("connection", () => update()),
     () => cancelAnimationFrame(raf),
   ];
   // The box is only useful with values coming in.

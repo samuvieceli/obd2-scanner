@@ -107,6 +107,8 @@ export interface DtcReport {
   stored: DtcInfo[];
   pending: DtcInfo[];
   permanent: DtcInfo[];
+  /** False when the car does not answer mode 0A (missing in old recordings). */
+  permanentSupported?: boolean;
 }
 
 export interface FreezeFrame {

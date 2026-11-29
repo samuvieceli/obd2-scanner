@@ -22,7 +22,9 @@ import {
   deleteCheck,
   evaluate,
   loadChecks,
+  mergeDtcReports,
   missingKeyItems,
+  summaryKey,
   normalizeVin,
   overall,
   saveCheck,
@@ -151,12 +153,12 @@ function itemList(items: CheckItem[], dtcText: Record<string, string>): HTMLElem
 }
 
 function summaryCard(items: CheckItem[]): HTMLElement {
-  const l = overall(items);
+  const l = summaryKey(items);
   const missing = missingKeyItems(items);
   const counts = (["bad", "warn", "ok", "unknown"] as Light[]).map((x) => [x, items.filter((i) => i.light === x).length] as const);
   return h(
     "section",
-    { class: `card pp-summary pp-${l}` },
+    { class: `card pp-summary pp-${l === "partial" ? "unknown" : l}` },
     h("div", { class: "pp-light", "aria-hidden": "true" }, h("span", { class: "red" }), h("span", { class: "yellow" }), h("span", { class: "green" })),
     h(
       "div",
@@ -476,7 +478,7 @@ function offStep(box: HTMLElement, r: Run, go: Go) {
     clear(resultEl);
     const d = r.data;
     const counters = await attempt("counters", () => api.readPids([...COUNTERS, "rpm"]), (v) => t("prepurchase.off.countersFound", { n: Object.keys(v).filter((k) => k !== "rpm").length }));
-    d.counters = counters ? Object.fromEntries(Object.entries(counters).filter(([k]) => k !== "rpm")) : undefined;
+    d.counters = counters ? Object.fromEntries(Object.entries(counters).filter(([k]) => k !== "rpm")) : d.counters;
     d.engineWasRunning = (counters?.rpm ?? 0) > 300;
     const vehicle = await attempt("vehicle", api.readVehicleInfo, (v) => v.identity.vin ?? t("prepurchase.off.noVin"));
     if (vehicle) {
@@ -789,10 +791,17 @@ function driveStep(box: HTMLElement, r: Run, go: Go): () => void {
       maxCoolant: coolant?.max,
     };
     if (end?.dtcs) {
-      r.data.dtcsAfter = end.dtcs;
+      // Joined with the read after idling: a code seen then still counts.
+      r.data.dtcsAfter = r.data.dtcsAfter ? mergeDtcReports(r.data.dtcsAfter, end.dtcs) : end.dtcs;
       rememberCodes(r, [...end.dtcs.stored, ...end.dtcs.pending, ...end.dtcs.permanent]);
     }
-    if (end?.readiness) r.data.readiness = end.readiness;
+    // The engine-off monitors are the evidence of recently cleared codes:
+    // a drive completes some of them, which must not hide that. Only the
+    // light and the code count are taken from the new read.
+    if (end?.readiness) {
+      const first = r.data.readiness;
+      r.data.readiness = first ? { ...first, mil_on: first.mil_on || end.readiness.mil_on, dtc_count: Math.max(first.dtc_count, end.readiness.dtc_count) } : end.readiness;
+    }
     go("result", "drive");
   };
 

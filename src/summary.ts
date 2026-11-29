@@ -6,12 +6,20 @@
 // the engine stops (RPM below 400 for a few seconds) or the connection ends,
 // `finish()` returns the summary if the drive was long enough to matter.
 
+import { SpeedFilter } from "./speedcheck";
+
 /** Engine counts as running above this RPM. */
 export const RUNNING_RPM = 400;
 /** Moving above this speed (km/h); below it the car is stopped. */
 export const MOVING_KMH = 3;
-/** Seconds the engine must stay below RUNNING_RPM to count as stopped. */
-export const STOP_HOLD_S = 3;
+/**
+ * Seconds the engine must stay below RUNNING_RPM to count as stopped. Long
+ * enough that start-stop and hybrid cars, which shut the engine at every
+ * traffic light, keep one drive instead of many.
+ */
+export const STOP_HOLD_S = 60;
+/** A longer gap between frames means data was missing (same as the trip log). */
+export const MAX_STEP_S = 10;
 /** A drive shorter than this (seconds of running engine) is not summarized. */
 export const MIN_DRIVE_S = 120;
 
@@ -42,6 +50,9 @@ const min = (a: number | undefined, b: number | undefined) => (b === undefined ?
 export class Drive {
   private s = Drive.empty();
   private stoppedFor = 0;
+  /** Counted seconds since the start (for the speed check). */
+  private t = 0;
+  private speed = new SpeedFilter();
   /** The engine was seen running in this drive. */
   started = false;
 
@@ -62,6 +73,7 @@ export class Drive {
 
   reset() {
     this.s = Drive.empty();
+    this.speed.reset();
     this.stoppedFor = 0;
     this.started = false;
   }
@@ -79,7 +91,9 @@ export class Drive {
   push(dt: number, v: Record<string, number>, lph?: number, now = Date.now()): DriveSummary | undefined {
     const rpm = v.rpm;
     const running = rpm !== undefined && rpm >= RUNNING_RPM;
-    const step = dt > 0 && dt < 5 ? dt : 0;
+    const step = dt > 0 && dt <= MAX_STEP_S ? dt : 0;
+    this.t += step;
+    const speed = this.speed.push(this.t, v.speed);
     if (!running) {
       if (!this.started) return undefined;
       if (rpm !== undefined) this.stoppedFor += step;
@@ -90,7 +104,6 @@ export class Drive {
     this.stoppedFor = 0;
     const s = this.s;
     s.runningS += step;
-    const speed = v.speed;
     if (speed !== undefined && speed > MOVING_KMH) s.movingS += step;
     else if (speed !== undefined) s.idleS += step;
     if (speed !== undefined) s.distanceKm += (speed * step) / 3600;

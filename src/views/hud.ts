@@ -2,7 +2,7 @@
 // driving. "Mirror" flips the image so it reads correctly when the phone or
 // tablet lies on the dashboard and reflects on the windshield.
 import { pidText, t } from "../i18n";
-import { displayKeys, hasLiveSource, on, state } from "../store";
+import { displayKeys, hasLiveSource, on, shownValue, state } from "../store";
 import { warmBadge, button, clear, fmtValue, h, notConnected, toast, errorText, unitOf } from "../ui";
 import { autoStartReading, markButton, readingLabel, startPolling } from "./dashboard";
 import { enterMini } from "./mini";
@@ -33,7 +33,9 @@ export function initialKeys(): string[] {
   const avail = available();
   let saved: string[] = [];
   try {
-    saved = JSON.parse(load("hudKeys") ?? "[]") as string[];
+    const v: unknown = JSON.parse(load("hudKeys") ?? "[]");
+    // A damaged setting must not leave the HUD blank.
+    saved = Array.isArray(v) ? v.filter((k): k is string => typeof k === "string") : [];
   } catch {
     saved = [];
   }
@@ -150,7 +152,7 @@ export function mount(root: HTMLElement) {
   };
 
   const update = () => {
-    for (const [k, el] of cells) el.textContent = fmtValue(k, state.latest[k]);
+    for (const [k, el] of cells) el.textContent = fmtValue(k, shownValue(k));
     warmBadge(warmEl, state);
   };
 
@@ -180,7 +182,10 @@ export function mount(root: HTMLElement) {
       renderChips();
       renderScreen();
     }),
-    on("connection", renderToolbar),
+    on("connection", () => {
+      renderToolbar();
+      update();
+    }),
   ];
   void autoStartReading();
   return () => {

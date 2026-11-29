@@ -254,7 +254,10 @@ pub fn trip_findings(s: &Session) -> Vec<TripFinding> {
     for f in &s.frames {
         if f.t_ms >= next_eval {
             collect(interpreter.evaluate(), next_eval as f64 / 1000.0, &mut seen);
-            next_eval = (f.t_ms / EVALUATE_EVERY_MS + 1) * EVALUATE_EVERY_MS;
+            // Saturating: a damaged file with a huge time must not overflow.
+            next_eval = (f.t_ms / EVALUATE_EVERY_MS)
+                .saturating_add(1)
+                .saturating_mul(EVALUATE_EVERY_MS);
         }
         let t = f.t_ms as f64 / 1000.0;
         for (k, v) in &f.values {

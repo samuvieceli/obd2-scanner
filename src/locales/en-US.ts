@@ -172,6 +172,8 @@ const enUS: Messages = {
     tipsTitle: "What the trip shows",
     noTips: "Nothing out of the ordinary on this trip.",
     setPrices: "Enter the fuel price in Settings to see the cost.",
+    gapNote: "{min} min without data (link lost or program closed) are left out of the totals.",
+    fuelPartial: "Fuel use was not read for {pct}% of the distance; the economy only uses the part with readings, and total liters and cost are lower than real.",
     splitTitle: "Where the fuel went",
     splitHelp: "Stopped: engine running without moving (traffic, lights, warming up). While stopped, fuel use is shown per hour.",
     split: {
@@ -440,6 +442,7 @@ const enUS: Messages = {
     title: "Trip computer",
     help: "Fuel use and trip data calculated by the program from the sensors (fuel rate, MAF or MAP). It is an estimate, usually within 5% to 15%. Set the fuel and engine size in Settings for better accuracy.",
     needs: "To calculate fuel use, add to the dashboard: {names}.",
+    dieselNoRate: "Diesel engine: consumption can only be shown when the car reports the fuel rate, and this one does not. A diesel runs with much more air than the fuel needs, so working it out from the air flow (MAF or MAP) would be off by half or more.",
     flexUnknown: "This car does not report the ethanol share over OBD2, so consumption is calculated as if it were gasoline. Tell what is in the tank (you can change it later in Settings):",
     addKeys: "Add parameters",
     instant: "Fuel use now",
@@ -642,6 +645,10 @@ const enUS: Messages = {
         title: "Red: there are problems",
         text: "The computers show faults or signs that something was hidden. Take it to a mechanic before deciding, use this to negotiate, or look for another car.",
       },
+      partial: {
+        title: "Incomplete: nothing wrong in what was read",
+        text: "Nothing wrong showed up, but much of the check was not done or the car did not report it (see the \"Not checked\" items). This does not say the car is fine: repeat the missing steps (engine running and test drive) and get a pre-purchase inspection.",
+      },
       unknown: {
         title: "No result",
         text: "The car did not answer the reads. Check the connection and try again, or run the check with another adapter.",
@@ -780,6 +787,8 @@ const enUS: Messages = {
         help: "When someone clears the trouble codes (or disconnects the battery), the computer resets these counters. Low values show it happened not long ago.",
         ok: "The codes were not cleared recently: {km} km, {warmups} warm-ups and {hours} h of engine time since the last clearing.",
         warn: "The codes were cleared (or the battery disconnected) not long ago: only {km} km, {warmups} warm-ups and {hours} h of engine time since. It may be innocent (new battery), but ask the seller.",
+        prepared: "The codes were cleared not long ago ({km} km, {warmups} warm-ups and {hours} h of engine time since) and several self-tests have not finished yet. That is the typical sign of a car \"prepared\" for sale: someone may have erased faults. There may be another explanation (new battery), but ask the seller to explain and take it to a mechanic.",
+        okPartial: "From what the car reports ({km} km, {warmups} warm-ups and {hours} h of engine time since the last clearing), the codes were not cleared recently. The car reports only some of these counters, so this check is partial.",
         notSupported: "Not checked: the car does not report how long ago the codes were cleared.",
       },
       readiness: {
@@ -806,6 +815,7 @@ const enUS: Messages = {
         erased: "{n} permanent {n|code|codes} without the matching normal code: the codes were cleared, but the fault is still there. A strong sign of a hidden problem.",
         warn: "{n} permanent {n|code|codes}: the fault is current (it also shows among the confirmed codes).",
         notRead: "Not checked: the codes were not read.",
+        notSupported: "Not checked: this car does not report permanent codes (common on older cars). Without them, recently cleared codes are harder to spot.",
       },
       stored: {
         title: "Confirmed codes",
@@ -813,6 +823,7 @@ const enUS: Messages = {
         ok: "No confirmed trouble codes.",
         bad: "{n} confirmed trouble {n|code|codes}. See what each means and get a repair quote before negotiating.",
         milOnly: "The check engine light is on without a generic code. It may be a carmaker's own code: use a scanner for that brand.",
+        countOnly: "The computer says it holds {n} {n|code|codes}, but {n|it|they} could not be listed. It may be a carmaker's own code: use a scanner for that brand.",
         notRead: "Not checked: the codes were not read.",
       },
       pending: {
@@ -848,6 +859,7 @@ const enUS: Messages = {
         bad: "The voltage dropped to {v} V: weak battery, it may fail on cold days.",
         notRead: "Not checked: the engine was not started with the check open.",
         missed: "Not measured: the engine was already running, or the dip was too quick for the adapter.",
+        fewSamples: "The lowest voltage read was {v} V, but the adapter caught few readings during the start and the real dip may have been deeper. Repeat the start to confirm.",
       },
       charging: {
         title: "Alternator (charging)",
@@ -1007,6 +1019,7 @@ const enUS: Messages = {
       pre_ok: "Switching normally between lean and rich.",
       pre_slow: "Switched little. It may be a slow (aged) sensor, but confirm in Mode 06.",
       pre_unclear_rate: "Switched little, but the adapter read too slowly to be sure.",
+      pre_no_data: "The sensor hardly answered during the test (few readings). Without readings it cannot be judged: check that it is on the parameter list and repeat.",
       pre_stuck_lean: "Stuck lean (low voltage). It may be an air leak, lack of fuel or a faulty sensor.",
       pre_stuck_rich: "Stuck rich (high voltage). It may be too much fuel or a faulty sensor.",
       pre_stuck_mid: "Almost still in the middle. Points to a sensor that does not respond (faulty or not heated).",
@@ -1015,6 +1028,7 @@ const enUS: Messages = {
       cat_unclear: "Result in between. Repeat with a fully hot engine; if it stays, watch Mode 06.",
       cat_unknown: "The converter cannot be judged while the front sensor is not switching.",
       post_low: "The rear sensor stayed low and still. It may be an exhaust leak or a faulty sensor, not necessarily the converter.",
+      post_flat: "The rear sensor stayed still near 0.45 V, the typical value of an unplugged, cold or dead sensor. So the converter cannot be judged: check the sensor and its connector.",
     },
     crossings: "{n} switches every 10 s",
     swing: "swing of {v} {unit}",
@@ -1836,9 +1850,10 @@ const enUS: Messages = {
     maker: "From the carmaker",
   },
   errors: {
+    maker_needs_can: "Manufacturer parameters can only be read on cars that use the CAN protocol (most cars from 2008 on).",
     engine_unknown: "The car answered neither RPM nor speed, so the engine cannot be confirmed off. Turn the key to ignition on (dashboard lights on, engine stopped) and try again.",
     engine_running: "The engine is running or the car is moving. Stop the engine, leave only the ignition on and try again.",
-    blocked_adapter_memory: "Command blocked: it writes to the adapter's permanent memory or changes the connection speed.",
+    blocked_adapter_memory: "Command blocked: it writes to the adapter's permanent memory, changes the connection speed, puts the adapter to sleep or makes it send messages to the car on its own.",
     blocked_clear_codes: "To clear codes, use the Clear codes button on the Trouble codes screen: it asks for confirmation and checks that the engine is off.",
     blocked_write: "Command blocked: the program only reads car data and never sends requests that write, test parts or reset control units.",
     blocked_unknown: "Command blocked: use an AT command or a hexadecimal read request (e.g. 010C).",
@@ -1872,6 +1887,7 @@ const enUS: Messages = {
     coolant_low_thermostat: "The engine does not warm up: {value} °C after 15 min running (it normally goes above 80 °C).",
     coolant_drops_driving: "Engine temperature drops while driving: {value} °C, after having reached {peak} °C.",
     coolant_sensor_open: "The coolant temperature sensor reads {value} °C, the typical value of an open circuit (loose wire or unplugged sensor). The computer then uses a fixed value and the fan may run all the time.",
+    coolant_sensor_short: "The coolant temperature sensor reads {value} °C, hotter than engine coolant can get (it would boil first). That is typical of a shorted sensor or wire, not a real overheat. Compare with the dashboard gauge; the fan may run all the time.",
     coolant_sensor_implausible: "The coolant temperature sensor reads {value} °C, well below the outside air ({ambient} °C), with the engine running for minutes. One of the two sensors is wrong; if it is the engine's, the computer may richen the mixture and the fan may fail.",
     engine_warming_up: "Engine warming up ({value} °C). Mixture, idle and charging are only judged with a warm engine.",
     coolant_ok: "Normal engine temperature ({value} °C).",

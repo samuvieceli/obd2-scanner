@@ -8,8 +8,11 @@
 //! - AT commands are allowed, except those that write to the adapter's own
 //!   permanent memory or cut the link: `ATPP xx SV/ON/OFF` (`ATPPS` only
 //!   lists them and stays allowed), `ATSD` (save data byte), `ATCV`
-//!   (voltage calibration), `ATBRD`/`ATBRT` (baud rate change), plus `ATCAF0`,
-//!   which would let a raw CAN frame hide a write behind a read service.
+//!   (voltage calibration), `ATBRD`/`ATBRT` (baud rate change), `AT@3`
+//!   (device ID, written once for good), `ATLP` (sleep), plus `ATCAF0`,
+//!   which would let a raw CAN frame hide a write behind a read service, and
+//!   `ATWM` (a message the adapter repeats to the car on its own).
+//! - An empty line is refused: the ELM327 would repeat the last command.
 //! - The line is sent exactly as checked ([`normalize`]): no spaces, line
 //!   breaks or invisible characters, so it cannot carry a second command.
 //! - Car requests are allowed only for services that read: OBD modes 01, 02,
@@ -64,13 +67,18 @@ pub fn normalize(cmd: &str) -> String {
 pub fn check_terminal_command(cmd: &str) -> Result<(), Blocked> {
     let c = normalize(cmd);
     if c.is_empty() {
-        return Ok(());
+        // An empty line makes the ELM327 repeat its last command, which may
+        // have been the clear-codes request of the Trouble codes screen.
+        return Err(Blocked::Unknown);
     }
     if let Some(at) = c.strip_prefix("AT") {
         // CAF0 turns CAN auto-formatting off: the first data byte typed is
         // then the frame length, so a write could pass as a mode 01-0A read.
+        // @3 stores the device ID for good; WM sets a message the adapter
+        // repeats to the car by itself (a way around the read-only list);
+        // LP puts the adapter to sleep (it stops answering).
         let writes = (at.starts_with("PP") && at != "PPS")
-            || ["SD", "CV", "BRD", "BRT", "CAF0"]
+            || ["SD", "CV", "BRD", "BRT", "CAF0", "@3", "WM", "LP"]
                 .iter()
                 .any(|p| at.starts_with(p));
         return if writes {
@@ -138,9 +146,20 @@ mod tests {
             "0902",
             "22F190",
             "19 02 FF",
-            "",
         ] {
             assert_eq!(check_terminal_command(cmd), Ok(()), "{cmd}");
+        }
+    }
+
+    #[test]
+    fn empty_lines_are_refused() {
+        // Would make the adapter repeat its last command.
+        for cmd in ["", "   ", "\u{200b}", "é", "\r\n"] {
+            assert_eq!(
+                check_terminal_command(cmd),
+                Err(Blocked::Unknown),
+                "{cmd:?}"
+            );
         }
     }
 
@@ -154,6 +173,9 @@ mod tests {
             "ATCV1250",
             "AT BRD 23",
             "ATBRT",
+            "AT@3 ABCDEFGHIJKL",
+            "ATWM 2E F1 90 00",
+            "ATLP",
         ] {
             assert_eq!(
                 check_terminal_command(cmd),

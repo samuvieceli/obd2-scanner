@@ -178,7 +178,7 @@ The program only reads the car. The AT terminal is the only place where a free c
 flowchart TB
     typed["Command typed<br/>in the AT terminal"] --> chk{"safety.rs"}
     chk -- "plain AT (ATI, ATRV, ATSP...)<br/>or reading (01, 02, 03, 06, 09, 22...)" --> send["Goes to the adapter"]
-    chk -- "writes to the adapter or opens a loophole<br/>(ATPP, ATSD, ATCV, ATBRD, ATCAF0)" --> no1["Refused"]
+    chk -- "writes to the adapter or opens a loophole<br/>(ATPP, ATSD, ATCV, ATBRD, AT@3, ATWM, ATLP, ATCAF0)" --> no1["Refused"]
     chk -- "clear codes (04, 14)" --> no2["Refused: use the<br/>Clear codes button"]
     chk -- "writes, tests parts or restarts a<br/>control unit (2E, 31, 27, 11, 08...)" --> no3["Refused"]
     btn["Clear codes button"] --> confirm["Confirmation"] --> eng{"Asks the car now:<br/>RPM and speed"}
@@ -289,6 +289,7 @@ flowchart LR
         i18n["i18n.ts + locales/<br/>texts pt-BR, en-US and en-GB<br/>(English Europe)"]
         upresets["unit-presets.ts<br/>units of each language"]
         docsmod["docs.ts<br/>embedded documents<br/>(README and docs/*.md,<br/>in each language)"]
+        speedcheck["speedcheck.ts<br/>drops impossible speed<br/>readings (e.g. 255 km/h<br/>for one reading)"]
     end
     dashboard --> gauge & trip & alerts & presets & warmup & findings & makerts
     diagnostics --> dtcadvice
@@ -298,6 +299,7 @@ flowchart LR
     reportview --> dtcadvice
     reportview --> dtcpat
     trip --> refuel
+    perf & trip & summary & janalyze --> speedcheck
     dashboard --> refueldlg
     refueldlg --> refuel
     charts -- "chosen parameters<br/>are also read" --> store

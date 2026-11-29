@@ -178,7 +178,7 @@ O programa só lê o carro. O Terminal AT é o único lugar onde se digita um co
 flowchart TB
     typed["Comando digitado<br/>no Terminal AT"] --> chk{"safety.rs"}
     chk -- "AT comum (ATI, ATRV, ATSP...)<br/>ou leitura (01, 02, 03, 06, 09, 22...)" --> send["Vai ao adaptador"]
-    chk -- "grava no adaptador ou abre brecha<br/>(ATPP, ATSD, ATCV, ATBRD, ATCAF0)" --> no1["Recusado"]
+    chk -- "grava no adaptador ou abre brecha<br/>(ATPP, ATSD, ATCV, ATBRD, AT@3, ATWM, ATLP, ATCAF0)" --> no1["Recusado"]
     chk -- "apagar códigos (04, 14)" --> no2["Recusado: use o botão<br/>Apagar códigos"]
     chk -- "grava, testa peças ou reinicia<br/>central (2E, 31, 27, 11, 08...)" --> no3["Recusado"]
     btn["Botão Apagar códigos"] --> confirm["Confirmação"] --> eng{"Pergunta ao carro agora:<br/>giro e velocidade"}
@@ -289,6 +289,7 @@ flowchart LR
         i18n["i18n.ts + locales/<br/>textos pt-BR, en-US e en-GB<br/>(English Europe)"]
         upresets["unit-presets.ts<br/>unidades de cada idioma"]
         docsmod["docs.ts<br/>documentos embutidos<br/>(README e docs/*.md,<br/>em cada idioma)"]
+        speedcheck["speedcheck.ts<br/>descarta leitura de velocidade<br/>impossível (ex.: 255 km/h<br/>por uma leitura)"]
     end
     dashboard --> gauge & trip & alerts & presets & warmup & findings & makerts
     diagnostics --> dtcadvice
@@ -298,6 +299,7 @@ flowchart LR
     reportview --> dtcadvice
     reportview --> dtcpat
     trip --> refuel
+    perf & trip & summary & janalyze --> speedcheck
     dashboard --> refueldlg
     refueldlg --> refuel
     charts -- "parâmetros escolhidos<br/>também são lidos" --> store

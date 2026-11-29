@@ -16,6 +16,16 @@ import { equivalentFuel, isFuelRegion, migrateFuel, type FuelRegion, type FuelTy
 import type { FillResult, FuelMethod } from "./refuel";
 export type { FuelType };
 
+const isLimit = (v: unknown) => v === null || (typeof v === "number" && Number.isFinite(v));
+function isAlertRule(v: unknown): v is AlertRule {
+  const r = v as AlertRule;
+  return !!r && typeof r === "object" && typeof r.key === "string" && isLimit(r.below) && isLimit(r.above) && typeof r.enabled === "boolean";
+}
+function isFill(v: unknown): v is FillResult {
+  const f = v as FillResult;
+  return !!f && typeof f === "object" && (f.method === "maf" || f.method === "map") && typeof f.used === "boolean" && [f.at, f.distanceKm, f.pumpL, f.calcL, f.estimate].every((x) => typeof x === "number" && Number.isFinite(x));
+}
+
 export interface AlertRule {
   key: string;
   /** Alert when the value goes below this (null = no lower limit). Metric units. */
@@ -112,8 +122,10 @@ function load(): Prefs {
     return {
       ...merged,
       fuel: migrateFuel(merged.fuel),
-      alerts: Array.isArray(merged.alerts) ? merged.alerts : base.alerts,
-      fills: Array.isArray(merged.fills) ? merged.fills : [],
+      // Entries checked one by one: one damaged rule or fill must not break
+      // the screens that list them (Settings would open blank).
+      alerts: Array.isArray(merged.alerts) ? merged.alerts.filter(isAlertRule) : base.alerts,
+      fills: Array.isArray(merged.fills) ? merged.fills.filter(isFill) : [],
       mafFactor: Number.isFinite(merged.mafFactor) && merged.mafFactor > 0 ? merged.mafFactor : 1,
     };
   });

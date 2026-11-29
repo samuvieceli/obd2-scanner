@@ -49,7 +49,8 @@ async function capture(moment: "start" | "end", startedAt: number) {
     snap.mode06 = await attempt(api.readMode06);
     if (snap.mode06) state.mode06 = snap.mode06;
   }
-  if (Object.keys(snap).length) await attempt(() => api.addRecordingDiagnostics(startedAt, snap));
+  // Failed reads leave their part undefined: save only when something was read.
+  if (Object.values(snap).some((v) => v !== undefined)) await attempt(() => api.addRecordingDiagnostics(startedAt, snap));
 }
 
 /** Starts saving the reads for `moment` in the background. */

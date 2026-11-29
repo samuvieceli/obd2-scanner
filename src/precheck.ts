@@ -59,9 +59,15 @@ export function evaluate(x: CheckInput): CheckItem[] {
   return items;
 }
 
-/** The worst status of all items, ignoring what could not be read. */
+/**
+ * The worst status of all items, ignoring what could not be read, except
+ * the codes: "all fine" needs them read, otherwise it says "attention".
+ */
 export function overall(items: CheckItem[]): CheckStatus {
   const order: CheckStatus[] = ["bad", "warn", "ok"];
-  for (const s of order) if (items.some((i) => i.status === s)) return s;
+  for (const s of order) {
+    if (!items.some((i) => i.status === s)) continue;
+    return s === "ok" && items.some((i) => i.id === "codes" && i.status === "unknown") ? "warn" : s;
+  }
   return "unknown";
 }

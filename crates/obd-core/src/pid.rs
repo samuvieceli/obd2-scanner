@@ -664,8 +664,10 @@ pub fn decode_supported(base: u8, bitmap: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     for (i, byte) in bitmap.iter().take(4).enumerate() {
         for bit in 0..8 {
-            if byte & (0x80 >> bit) != 0 {
-                out.push(base + (i as u8) * 8 + bit + 1);
+            // Past 0xFF (bitmap of range E0) there is no PID: skipped.
+            let pid = base.checked_add((i as u8) * 8 + bit + 1);
+            if let (true, Some(pid)) = (byte & (0x80 >> bit) != 0, pid) {
+                out.push(pid);
             }
         }
     }

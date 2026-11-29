@@ -9,6 +9,10 @@ import { alertTriggered } from "./blackbox";
 
 /** Keys currently outside their limits. */
 export const activeAlerts = new Set<string>();
+/** Consecutive readings outside the limits, per key: one odd reading is not an alert. */
+const outCount = new Map<string, number>();
+/** Readings in a row that must be outside the limits. */
+const CONFIRM = 2;
 
 let audio: AudioContext | null = null;
 
@@ -55,7 +59,9 @@ function check() {
     const margin = Math.max(Math.abs(rule.above ?? rule.below ?? 0) * 0.02, 0.1);
     const back =
       (rule.above === null || v < rule.above - margin) && (rule.below === null || v > rule.below + margin);
-    if (out && !activeAlerts.has(rule.key)) {
+    const seen = out ? (outCount.get(rule.key) ?? 0) + 1 : 0;
+    outCount.set(rule.key, seen);
+    if (out && seen >= CONFIRM && !activeAlerts.has(rule.key)) {
       activeAlerts.add(rule.key);
       changed = true;
       // A jump in a replay passes over old values: no toast or beep for them.
