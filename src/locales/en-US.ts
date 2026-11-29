@@ -1876,6 +1876,7 @@ const enUS: Messages = {
     coolant_low_thermostat: "The engine does not warm up: {value} °C after 15 min running (it normally goes above 80 °C).",
     coolant_drops_driving: "Engine temperature drops while driving: {value} °C, after having reached {peak} °C.",
     coolant_sensor_open: "The coolant temperature sensor reads {value} °C, the typical value of an open circuit (loose wire or unplugged sensor). The computer then uses a fixed value and the fan may run all the time.",
+    coolant_sensor_short: "The coolant temperature sensor reads {value} °C, hotter than engine coolant can get (it would boil first). That is typical of a shorted sensor or wire, not a real overheat. Compare with the dashboard gauge; the fan may run all the time.",
     coolant_sensor_implausible: "The coolant temperature sensor reads {value} °C, well below the outside air ({ambient} °C), with the engine running for minutes. One of the two sensors is wrong; if it is the engine's, the computer may richen the mixture and the fan may fail.",
     engine_warming_up: "Engine warming up ({value} °C). Mixture, idle and charging are only judged with a warm engine.",
     coolant_ok: "Normal engine temperature ({value} °C).",

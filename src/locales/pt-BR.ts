@@ -1874,6 +1874,7 @@ const ptBR = {
     coolant_low_thermostat: "O motor não aquece: {value} °C depois de 15 min ligado (o normal é passar de 80 °C).",
     coolant_drops_driving: "A temperatura do motor cai com o carro andando: {value} °C, depois de ter chegado a {peak} °C.",
     coolant_sensor_open: "O sensor de temperatura do motor marca {value} °C, valor típico de circuito aberto (fio solto ou sensor desligado). Assim a central usa um valor fixo e a ventoinha pode ficar ligada direto.",
+    coolant_sensor_short: "O sensor de temperatura do motor marca {value} °C, mais do que a água do motor consegue chegar (ela ferveria antes). É típico de sensor ou fio em curto, não de superaquecimento real. Confira com o marcador do painel; a ventoinha pode ficar ligada direto.",
     coolant_sensor_implausible: "O sensor de temperatura do motor marca {value} °C, bem abaixo do ar externo ({ambient} °C), com o motor ligado há minutos. Um dos dois sensores está errado; se for o do motor, a central pode enriquecer a mistura e a ventoinha pode falhar.",
     engine_warming_up: "Motor aquecendo ({value} °C). Mistura, marcha lenta e carga só são avaliadas com o motor quente.",
     coolant_ok: "Temperatura do motor normal ({value} °C).",

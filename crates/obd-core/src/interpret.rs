@@ -23,7 +23,8 @@
 //!   around the threshold.
 //! - **Hold.** Mixture, idle and catalyst findings are kept while the engine
 //!   runs but their conditions are briefly not met (accelerating, braking):
-//!   the last valid verdict stays on screen instead of vanishing.
+//!   the last valid verdict stays on screen instead of vanishing, for at
+//!   most a minute (idle ones only while the car is stopped).
 //!
 //! Most findings have more than one possible cause. They carry the list,
 //! most likely first ([`Finding::causes`]), and the UI says the cause cannot
@@ -117,6 +118,9 @@ impl Finding {
 const WINDOW_S: f64 = 120.0;
 /// A value older than this (compared with the newest sample) is ignored.
 pub const STALE_S: f64 = 5.0;
+/// With a slow adapter (many parameters on a clone, one round every 6 s) the
+/// limit grows with the usual time between readings, up to this.
+const STALE_MAX_S: f64 = 15.0;
 /// Above this the engine runs; below [`STOPPED_RPM`] it has stopped.
 const RUNNING_RPM: f64 = 400.0;
 const STOPPED_RPM: f64 = 300.0;
@@ -144,6 +148,10 @@ struct Stats {
 #[derive(Default)]
 pub struct Interpreter {
     history: HashMap<String, VecDeque<(f64, f64)>>,
+    /// When each finding was last confirmed by its rule (not just held).
+    confirmed_at: HashMap<String, f64>,
+    /// Findings kept by [`Self::hold`] in the evaluation under way.
+    held_now: std::cell::RefCell<Vec<String>>,
     /// Newest sample time.
     now: f64,
     /// Findings of the previous evaluation (hysteresis and hold).
@@ -162,6 +170,10 @@ pub struct Interpreter {
     trim_idle: [Option<(f64, f64)>; 2],
     trim_cruise: [Option<(f64, f64)>; 2],
 }
+
+/// A held finding (see "Hold") disappears this long after its rule last
+/// confirmed it: a verdict from minutes ago is no longer news.
+const HOLD_MAX_S: f64 = 60.0;
 
 /// Mixture corrections at idle and cruise are compared for this long.
 const TRIM_MEMORY_S: f64 = 900.0;
@@ -226,12 +238,36 @@ impl Interpreter {
         }
     }
 
+    /// How old a value of `key` may be and still count: [`STALE_S`], or
+    /// 2.5 times the usual gap between its readings when the adapter is
+    /// slower than that (otherwise a slow adapter would silence every rule,
+    /// including overheating).
+    fn stale_limit(&self, key: &str) -> f64 {
+        let Some(h) = self.history.get(key) else {
+            return STALE_S;
+        };
+        let mut gaps: Vec<f64> = h
+            .iter()
+            .rev()
+            .take(11)
+            .collect::<Vec<_>>()
+            .windows(2)
+            .map(|w| w[0].0 - w[1].0)
+            .collect();
+        if gaps.len() < 3 {
+            return STALE_S;
+        }
+        gaps.sort_by(f64::total_cmp);
+        (gaps[gaps.len() / 2] * 2.5).clamp(STALE_S, STALE_MAX_S)
+    }
+
     /// Latest value, if fresh.
     fn latest(&self, key: &str) -> Option<f64> {
+        let limit = self.stale_limit(key);
         self.history
             .get(key)
             .and_then(|h| h.back())
-            .filter(|(t, _)| self.now - t <= STALE_S)
+            .filter(|(t, _)| self.now - t <= limit)
             .map(|(_, v)| *v)
     }
 
@@ -281,7 +317,8 @@ impl Interpreter {
         if s.len() < 2 || s[0].0 > from + secs * 0.1 {
             return false;
         }
-        s.windows(2).all(|w| w[1].0 - w[0].0 <= STALE_S) && s.iter().all(|(_, v)| pred(*v))
+        let limit = self.stale_limit(key);
+        s.windows(2).all(|w| w[1].0 - w[0].0 <= limit) && s.iter().all(|(_, v)| pred(*v))
     }
 
     fn was(&self, id: &str) -> bool {
@@ -293,11 +330,17 @@ impl Interpreter {
         if self.was(id) { stay } else { enter }
     }
 
-    /// Keeps the previous findings matching `pred` (see "Hold" above).
+    /// Keeps the previous findings matching `pred` (see "Hold" above), for
+    /// at most [`HOLD_MAX_S`] after their rule last confirmed them.
     fn hold(&self, out: &mut Vec<Finding>, pred: impl Fn(&str) -> bool) {
         for f in &self.prev {
-            if pred(&f.id) && !out.iter().any(|o| o.id == f.id) {
+            let recent = self
+                .confirmed_at
+                .get(&f.id)
+                .is_some_and(|t| self.now - t <= HOLD_MAX_S);
+            if pred(&f.id) && recent && !out.iter().any(|o| o.id == f.id) {
                 out.push(f.clone());
+                self.held_now.borrow_mut().push(f.id.clone());
             }
         }
     }
@@ -355,6 +398,7 @@ impl Interpreter {
     /// Evaluates every rule with the latest values.
     pub fn evaluate(&mut self) -> Vec<Finding> {
         self.track_trims();
+        self.held_now.borrow_mut().clear();
         let mut out = Vec::new();
         self.coolant_rules(&mut out);
         self.mixture_rules(&mut out);
@@ -369,6 +413,14 @@ impl Interpreter {
             out.push(finding("fuel_low", Severity::Info, &[("value", f)]));
         }
         out.sort_by_key(|f| std::cmp::Reverse(f.severity));
+        let held = self.held_now.take();
+        self.confirmed_at
+            .retain(|id, _| out.iter().any(|f| &f.id == id));
+        for f in &out {
+            if !held.contains(&f.id) {
+                self.confirmed_at.insert(f.id.clone(), self.now);
+            }
+        }
         self.prev = out.clone();
         out
     }
@@ -529,6 +581,15 @@ impl Interpreter {
             );
             return;
         }
+        // Liquid coolant never gets this hot (it boils first): a reading like
+        // this is a shorted sensor or wire, not an engine to stop at once.
+        if self.sustained("coolant_temp", 5.0, |v| v >= 140.0) {
+            out.push(
+                finding("coolant_sensor_short", Warning, &[("value", c)])
+                    .because(&["sensor_wiring", "sensor_faulty"]),
+            );
+            return;
+        }
         // The engine is never much colder than the outside air once it has
         // run a few minutes (right after a start, an outside sensor heated by
         // the sun can read more than the engine).
@@ -546,16 +607,21 @@ impl Interpreter {
                 .because(&["sensor_faulty", "sensor_wiring", "ambient_sensor"]),
             );
         }
-        let overheat = self.hyst(
-            "coolant_overheat",
-            self.sustained("coolant_temp", 5.0, |v| v >= 115.0),
-            c >= 112.0,
-        );
-        let high = self.hyst(
-            "coolant_high",
-            self.sustained("coolant_temp", 10.0, |v| v >= 108.0),
-            c >= 105.0,
-        );
+        // With the engine off the temperature climbs for a while (no pump,
+        // no fan: "heat soak"); that is normal and nothing to switch off.
+        let stopped = self.engine_off();
+        let overheat = !stopped
+            && self.hyst(
+                "coolant_overheat",
+                self.sustained("coolant_temp", 5.0, |v| v >= 115.0),
+                c >= 112.0,
+            );
+        let high = !stopped
+            && self.hyst(
+                "coolant_high",
+                self.sustained("coolant_temp", 10.0, |v| v >= 108.0),
+                c >= 105.0,
+            );
         // Stuck-open thermostat: never warms up, or cools down while driving
         // (the radiator gets the coolant all the time).
         let not_warming = running
@@ -604,7 +670,9 @@ impl Interpreter {
             out.push(f);
         } else if running && c < WARM_C {
             out.push(finding("engine_warming_up", Info, &[("value", c)]));
-        } else if c >= WARM_C {
+        } else if (WARM_C..105.0).contains(&c) {
+            // Never "normal" at 105 °C or more, even while the overheating
+            // rule is still confirming it (or the engine just stopped).
             out.push(finding("coolant_ok", Ok, &[("value", c)]));
         }
     }
@@ -761,7 +829,9 @@ impl Interpreter {
             } else if v >= 13.2 {
                 out.push(finding("charging_ok", Ok, &[("value", v)]));
             }
-        } else if self.engine_off() {
+        } else if self.engine_off() && self.sustained("rpm", 30.0, |r| r < 50.0) {
+            // Judged after 30 s off: a start-stop pause at a traffic light
+            // (the battery feeds everything for a few seconds) is no verdict.
             if self.hyst(
                 "battery_low",
                 self.sustained(key, 5.0, |x| x < 12.0),
@@ -788,7 +858,9 @@ impl Interpreter {
 
     fn idle_rules(&self, out: &mut Vec<Finding>) {
         use Severity::*;
-        let held = |id: &str| id.starts_with("idle_");
+        // Idle verdicts are not kept once the car drives off.
+        let moving = self.latest("speed").is_some_and(|v| v > 5.0);
+        let held = |id: &str| id.starts_with("idle_") && !moving;
         if !self.idling() {
             if self.running() {
                 self.hold(out, held);
@@ -854,7 +926,13 @@ impl Interpreter {
             }
         }
         // Weak vacuum at idle (manifold pressure close to the outside one).
-        if let Some(map) = self.window("intake_map", 15.0) {
+        // Only petrol/ethanol engines have it: a diesel has no throttle, so
+        // its manifold is always near outside pressure (or boosted). Fuel
+        // trims or a narrow-band oxygen sensor show a spark-ignition engine.
+        let spark = ["stft_b1", "stft_b2", "o2_b1s1", "o2_b2s1"]
+            .iter()
+            .any(|k| self.latest(k).is_some());
+        if spark && let Some(map) = self.window("intake_map", 15.0) {
             let baro = self.latest("baro_pressure").unwrap_or(101.0);
             if self.hyst(
                 "idle_vacuum_low",
@@ -888,8 +966,9 @@ impl Interpreter {
         // manifold is at outside pressure: both sensors must agree.
         if let (Some(map), Some(baro)) = (self.latest("intake_map"), self.latest("baro_pressure"))
             && self.engine_off()
-            && self.sustained("rpm", 10.0, |r| r < 50.0)
-            && self.sustained("intake_map", 5.0, |m| (m - baro).abs() > 10.0)
+            // A tight engine keeps vacuum for tens of seconds after it stops.
+            && self.sustained("rpm", 60.0, |r| r < 50.0)
+            && self.sustained("intake_map", 10.0, |m| (m - baro).abs() > 10.0)
         {
             out.push(
                 finding(
@@ -1444,14 +1523,61 @@ mod tests {
     }
 
     #[test]
+    fn coolant_slow_adapter_short_and_heat_soak() {
+        // Slow adapter: one reading every 6 s still confirms an overheat,
+        // and 120 °C is never "normal".
+        let mut i = Interpreter::new();
+        let mut last = Vec::new();
+        for n in 0..20 {
+            i.push("rpm", n as f64 * 6.0, 900.0);
+            i.push("coolant_temp", n as f64 * 6.0, 120.0);
+            last = i.evaluate();
+        }
+        assert!(has(&last, "coolant_overheat"), "{:?}", ids(&last));
+        assert!(!has(&last, "coolant_ok"));
+        // Shorted sensor: 215 °C is a wiring fault, not an engine to stop.
+        let mut i = Interpreter::new();
+        let f = feed(&mut i, 0, 10, &[("rpm", 900.0), ("coolant_temp", 215.0)]);
+        assert!(has(&f, "coolant_sensor_short") && !has(&f, "coolant_overheat"));
+        // Engine off, temperature rising a little: no warning, no "normal".
+        let mut i = Interpreter::new();
+        let f = feed(&mut i, 0, 30, &[("rpm", 0.0), ("coolant_temp", 112.0)]);
+        assert!(
+            f.iter().all(|f| !f.id.starts_with("coolant")),
+            "{:?}",
+            ids(&f)
+        );
+    }
+
+    #[test]
+    fn held_verdicts_expire() {
+        let mut i = Interpreter::new();
+        feed(&mut i, 0, 30, &with(&WARM_IDLE, &[("rpm", 1300.0)]));
+        // Drives off: the idle verdict does not follow the car down the road.
+        let f = feed(
+            &mut i,
+            30,
+            5,
+            &with(&WARM_IDLE, &[("rpm", 2300.0), ("speed", 80.0)]),
+        );
+        assert!(
+            !f.iter().any(|f| f.id.starts_with("idle_")),
+            "{:?}",
+            ids(&f)
+        );
+    }
+
+    #[test]
     fn battery_with_engine_off() {
         let off = |v: f64| [("rpm", 0.0), ("battery_voltage", v)];
         let mut i = Interpreter::new();
-        assert!(has(&feed(&mut i, 0, 8, &off(11.8)), "battery_low"));
+        // A start-stop pause (engine off for a few seconds) is no verdict.
+        assert!(feed(&mut i, 0, 8, &off(11.8)).is_empty());
+        assert!(has(&feed(&mut i, 8, 30, &off(11.8)), "battery_low"));
         let mut i = Interpreter::new();
-        assert!(has(&feed(&mut i, 0, 8, &off(12.3)), "battery_partial"));
+        assert!(has(&feed(&mut i, 0, 35, &off(12.3)), "battery_partial"));
         let mut i = Interpreter::new();
-        assert!(has(&feed(&mut i, 0, 8, &off(12.6)), "battery_ok"));
+        assert!(has(&feed(&mut i, 0, 35, &off(12.6)), "battery_ok"));
         // Without RPM we cannot tell whether the engine runs: no verdict.
         let mut i = Interpreter::new();
         assert!(feed(&mut i, 0, 8, &[("battery_voltage", 11.8)]).is_empty());
@@ -1539,9 +1665,28 @@ mod tests {
             &mut i,
             0,
             20,
-            &with(&WARM_IDLE, &[("intake_map", 75.0), ("baro_pressure", 95.0)]),
+            &with(
+                &WARM_IDLE,
+                &[
+                    ("intake_map", 75.0),
+                    ("baro_pressure", 95.0),
+                    ("stft_b1", 1.0),
+                ],
+            ),
         );
         assert!(has(&f, "idle_vacuum_low"));
+        // A diesel (no fuel trims, no narrow-band sensor) has no vacuum at all.
+        let mut i = Interpreter::new();
+        let f = feed(
+            &mut i,
+            0,
+            20,
+            &with(
+                &WARM_IDLE,
+                &[("intake_map", 101.0), ("baro_pressure", 100.0)],
+            ),
+        );
+        assert!(!has(&f, "idle_vacuum_low"));
         let mut i = Interpreter::new();
         let f = feed(
             &mut i,
@@ -1559,8 +1704,8 @@ mod tests {
         let mut i = Interpreter::new();
         let off = [("rpm", 0.0), ("intake_map", 80.0), ("baro_pressure", 95.0)];
         // Right after the engine stops the manifold may still hold vacuum.
-        assert!(!has(&feed(&mut i, 0, 8, &off), "map_baro_mismatch"));
-        assert!(has(&feed(&mut i, 8, 5, &off), "map_baro_mismatch"));
+        assert!(!has(&feed(&mut i, 0, 50, &off), "map_baro_mismatch"));
+        assert!(has(&feed(&mut i, 50, 15, &off), "map_baro_mismatch"));
         let mut i = Interpreter::new();
         assert!(!has(
             &feed(

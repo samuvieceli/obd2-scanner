@@ -403,6 +403,14 @@ async function boot() {
     state.findings = list;
     emit("findings");
   });
+  // Reading paused or link lost: the findings would be about old values
+  // (an overheat from minutes ago shown as if current). They come back with
+  // the next readings.
+  on("connection", () => {
+    if (state.playback || (state.connection === "connected" && state.polling) || !state.findings.length) return;
+    state.findings = [];
+    emit("findings");
+  });
   await events.log(pushLog);
   await events.linkStatus((s) => {
     if (s.state === "recovered" || s.state === "reconnected") {
