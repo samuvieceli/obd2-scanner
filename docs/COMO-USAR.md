@@ -356,6 +356,19 @@ A tela **Documentação** (no menu, logo abaixo do Glossário) reúne, sem preci
 
 Todos os documentos existem nos três idiomas do programa e aparecem no idioma escolhido em **Configurações → Aparência e idioma** (o inglês da Europa usa a grafia britânica). Use **Ir para a seção…** para pular dentro de um documento. Diagramas largos aparecem encolhidos: clique para ver no tamanho real e de novo para encolher. Também dá para chegar aqui por **Configurações → Sobre → Documentação, fontes e licenças**.
 
+## 13d. IA (Claude Desktop)
+
+Em **Configurações → IA (Claude Desktop)** você pode deixar o **Claude Desktop** ler as suas gravações para explicar defeitos, comparar viagens e achar padrões. Vem **desligado**.
+
+1. Marque **Permitir que o Claude Desktop leia minhas gravações** e leia o aviso. Em resumo: as cópias ficam **criptografadas** no disco, mas isso **não protege de programas que rodam na sua conta do Windows**, e o que a IA lê vai para os servidores da empresa dela. Mantenha o Windows e o antivírus atualizados e use senha na sua conta.
+2. Escolha **quais gravações**: só as que você marcar (padrão) ou todas.
+3. Escolha a **privacidade**: **Privado** (padrão) esconde o chassi (VIN), o nome do perfil e qualquer localização; datas, marca e ano continuam. **Tudo liberado** mostra tudo.
+4. Clique em **Configurar o Claude Desktop**, feche e abra o Claude Desktop e pergunte, por exemplo: "analise minha última gravação".
+
+Com o acesso ligado, as gravações que você fizer e as automáticas de falha entram sozinhas na lista (sem marca). Também dá para **adicionar um arquivo** de gravação ou **copiar as gravações automáticas** que já existem. **Tirar** remove só a cópia da IA; a gravação original fica. O **registro de acessos** mostra cada consulta da IA. **Apagar tudo da IA** desliga o acesso e apaga as cópias e a chave.
+
+A IA só consegue **ler**: não apaga, não muda configurações e não manda nenhum comando ao carro. As conclusões dela são indícios, como as do próprio programa: confirme no carro.
+
 ## 14. Só leitura (segurança)
 
 O programa nunca grava nada nas centrais do carro. Os parâmetros do fabricante também só leem (serviços 21 e 22). No **Terminal AT**, comandos que gravariam no carro ou na memória do adaptador são recusados com uma explicação. **Apagar códigos** só funciona com o motor desligado e a ignição ligada: o programa pergunta ao carro o giro e a velocidade antes de apagar e recusa se o carro não responder (chave só em acessórios). Depois de apagar, ele lê os códigos de novo e avisa se algum voltou, sinal de que o defeito continua. Códigos *permanentes* só somem sozinhos, depois de alguns ciclos de uso sem o defeito. No modo demonstração, use **Desligar motor** em *Simular falhas* (tela Conexão).

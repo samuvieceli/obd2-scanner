@@ -7,10 +7,20 @@
 //! network port, no connection to the car.
 
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use obd_ai::crypto::SystemProtector;
+use obd_ai::log::Access;
 use obd_ai::mcp::Server;
+use obd_ai::store::Source;
+use obd_ai::{Config, Entry, Error, Store};
+use obd_core::session::Session;
+use serde::Serialize;
+use serde_json::{Value, json};
+use tauri::State;
+
+use crate::{AppState, CmdError, CmdResult, blocking};
 
 /// When the program was started by the AI (`--mcp --dir <folder>`), answers
 /// it until it closes and returns the exit code; `None` for a normal start.
@@ -25,10 +35,12 @@ pub fn server_mode() -> Option<i32> {
     };
     let stdin = std::io::stdin().lock();
     let stdout = std::io::stdout().lock();
-    Some(match Server::new(&dir, &SystemProtector).serve(stdin, stdout) {
-        Ok(()) => 0,
-        Err(_) => 1,
-    })
+    Some(
+        match Server::new(&dir, &SystemProtector).serve(stdin, stdout) {
+            Ok(()) => 0,
+            Err(_) => 1,
+        },
+    )
 }
 
 /// The folder after `--dir`: only a full local path (no `\\server\share`).
@@ -44,6 +56,318 @@ fn folder_arg(rest: &[OsString]) -> Option<PathBuf> {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Program side: the settings screen and the copies of the recordings.
+// ---------------------------------------------------------------------------
+
+/// Only one change to the AI folder at a time (the list is read, changed
+/// and written back).
+static WRITE: Mutex<()> = Mutex::new(());
+
+/// Name of the entry in Claude Desktop's settings.
+const SERVER_NAME: &str = "obd2-scanner";
+
+fn store_error(e: Error) -> CmdError {
+    let code = match e {
+        Error::KeyUnreadable => "ai_key",
+        Error::NotFound => "ai_not_found",
+        Error::Damaged => "ai_damaged",
+        _ => "ai_folder",
+    };
+    CmdError::other(code, e)
+}
+
+/// The AI folder, or an error when the program has no data folder.
+fn folder(state: &AppState) -> CmdResult<PathBuf> {
+    state
+        .ai_dir
+        .lock()
+        .unwrap()
+        .clone()
+        .ok_or_else(|| CmdError::other("ai_folder", "no data folder"))
+}
+
+/// Copies a recording into the AI folder when access is on (a recording
+/// the user made, or one the black box saved). Off the calling thread; a
+/// failure only means the AI will not see that recording.
+pub fn copy_if_enabled(dir: Option<PathBuf>, session: Arc<Session>, source: Source) {
+    let Some(dir) = dir else { return };
+    if !Config::load(&dir).enabled || session.frames.is_empty() {
+        return;
+    }
+    std::thread::spawn(move || {
+        let _w = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Ok(store) = Store::open(&dir, &SystemProtector) {
+            let _ = store.add(&session, "", source, false);
+        }
+    });
+}
+
+/// What the settings screen shows.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AiStatus {
+    config: Config,
+    recordings: Vec<Entry>,
+    /// The key of the folder cannot be opened on this Windows account.
+    key_lost: bool,
+    folder: String,
+    /// Text to paste in Claude Desktop's settings.
+    claude_snippet: String,
+    /// Claude Desktop settings files that already list this program.
+    claude_configured: bool,
+}
+
+fn status(dir: &Path) -> CmdResult<AiStatus> {
+    let config = Config::load(dir);
+    let (recordings, key_lost) = if dir.join("chave.bin").exists() {
+        match Store::open_existing(dir, &SystemProtector).and_then(|s| s.list()) {
+            Ok(list) => (list, false),
+            Err(Error::KeyUnreadable) => (Vec::new(), true),
+            Err(e) => return Err(store_error(e)),
+        }
+    } else {
+        (Vec::new(), false)
+    };
+    let entry = server_entry(dir)?;
+    let claude_configured = claude_settings_files()
+        .iter()
+        .any(|p| read_json(p).is_some_and(|v| v["mcpServers"][SERVER_NAME] == entry));
+    Ok(AiStatus {
+        config,
+        recordings: recordings.into_iter().rev().collect(),
+        key_lost,
+        folder: dir.display().to_string(),
+        claude_snippet: serde_json::to_string_pretty(&json!({"mcpServers": {SERVER_NAME: entry}}))
+            .unwrap_or_default(),
+        claude_configured,
+    })
+}
+
+/// How Claude Desktop starts the query server: this program with `--mcp`.
+fn server_entry(dir: &Path) -> CmdResult<Value> {
+    let exe = std::env::current_exe().map_err(|e| CmdError::other("ai_folder", e))?;
+    Ok(json!({
+        "command": exe.display().to_string(),
+        "args": ["--mcp", "--dir", dir.display().to_string()],
+    }))
+}
+
+#[tauri::command]
+pub(crate) async fn ai_status(state: State<'_, AppState>) -> CmdResult<AiStatus> {
+    let dir = folder(&state)?;
+    blocking(move || status(&dir)).await
+}
+
+/// Saves the settings. Turning access on needs the warning accepted and
+/// creates the folder and its key.
+#[tauri::command]
+pub(crate) async fn ai_set_config(
+    state: State<'_, AppState>,
+    config: Config,
+) -> CmdResult<AiStatus> {
+    let dir = folder(&state)?;
+    blocking(move || {
+        let _w = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+        if config.enabled {
+            if !config.warning_accepted {
+                return Err(CmdError::other("ai_warning", "warning not accepted"));
+            }
+            Store::open(&dir, &SystemProtector).map_err(store_error)?;
+        }
+        config.save(&dir).map_err(store_error)?;
+        status(&dir)
+    })
+    .await
+}
+
+fn with_store<T>(dir: &Path, f: impl FnOnce(&Store) -> obd_ai::Result<T>) -> CmdResult<T> {
+    let _w = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+    let store = Store::open(dir, &SystemProtector).map_err(store_error)?;
+    f(&store).map_err(store_error)
+}
+
+/// Adds a recording file (JSON) the user picked, marked for the AI.
+#[tauri::command]
+pub(crate) async fn ai_add_file(state: State<'_, AppState>, path: String) -> CmdResult<AiStatus> {
+    let dir = folder(&state)?;
+    blocking(move || {
+        let session = crate::read_session(&path)?;
+        let label = Path::new(&path)
+            .file_stem()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        with_store(&dir, |s| s.add(&session, &label, Source::Imported, true))?;
+        status(&dir)
+    })
+    .await
+}
+
+/// Copies the black box recordings into the folder (not marked). Returns
+/// how many there were.
+#[tauri::command]
+pub(crate) async fn ai_import_automatic(state: State<'_, AppState>) -> CmdResult<usize> {
+    let dir = folder(&state)?;
+    let auto_dir = state.blackbox.lock().unwrap().dir.clone();
+    blocking(move || {
+        let Some(auto_dir) = auto_dir else {
+            return Ok(0);
+        };
+        let files: Vec<PathBuf> = std::fs::read_dir(&auto_dir)
+            .map(|rd| {
+                rd.flatten()
+                    .map(|e| e.path())
+                    .filter(|p| {
+                        p.extension().is_some_and(|x| x == "json")
+                            && p.file_name()
+                                .is_some_and(|n| n.to_string_lossy().starts_with("falha-"))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut n = 0;
+        for p in files {
+            if let Ok(session) = crate::read_session(&p.to_string_lossy()) {
+                with_store(&dir, |s| s.add(&session, "", Source::Automatic, false))?;
+                n += 1;
+            }
+        }
+        Ok(n)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn ai_set_marked(
+    state: State<'_, AppState>,
+    id: String,
+    marked: bool,
+) -> CmdResult<AiStatus> {
+    let dir = folder(&state)?;
+    blocking(move || {
+        with_store(&dir, |s| s.set_marked(&id, marked))?;
+        status(&dir)
+    })
+    .await
+}
+
+/// Removes one copy (the original recording stays where it was).
+#[tauri::command]
+pub(crate) async fn ai_remove(state: State<'_, AppState>, id: String) -> CmdResult<AiStatus> {
+    let dir = folder(&state)?;
+    blocking(move || {
+        with_store(&dir, |s| s.remove(&id))?;
+        status(&dir)
+    })
+    .await
+}
+
+/// Turns access off and deletes every copy and the key (also the way out
+/// when the key belongs to another Windows account).
+#[tauri::command]
+pub(crate) async fn ai_reset(state: State<'_, AppState>) -> CmdResult<AiStatus> {
+    let dir = folder(&state)?;
+    blocking(move || {
+        let _w = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut cfg = Config::load(&dir);
+        cfg.enabled = false;
+        cfg.save(&dir).map_err(store_error)?;
+        Store::reset(&dir).map_err(store_error)?;
+        status(&dir)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn ai_log(state: State<'_, AppState>) -> CmdResult<Vec<Access>> {
+    let dir = folder(&state)?;
+    blocking(move || Ok(obd_ai::log::read(&dir, 200))).await
+}
+
+#[tauri::command]
+pub(crate) async fn ai_clear_log(state: State<'_, AppState>) -> CmdResult<()> {
+    let dir = folder(&state)?;
+    blocking(move || obd_ai::log::clear(&dir).map_err(store_error)).await
+}
+
+/// Where Claude Desktop keeps its settings on Windows: the classic install
+/// (`%APPDATA%\Claude`) and the Microsoft Store one (inside its package
+/// folder). Only folders that exist (Claude Desktop installed).
+fn claude_settings_files() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        dirs.push(PathBuf::from(appdata).join("Claude"));
+    }
+    if let Some(local) = std::env::var_os("LOCALAPPDATA")
+        && let Ok(rd) = std::fs::read_dir(PathBuf::from(local).join("Packages"))
+    {
+        for e in rd.flatten() {
+            if e.file_name().to_string_lossy().starts_with("Claude_") {
+                dirs.push(e.path().join("LocalCache").join("Roaming").join("Claude"));
+            }
+        }
+    }
+    dirs.into_iter()
+        .filter(|d| d.is_dir())
+        .map(|d| d.join("claude_desktop_config.json"))
+        .collect()
+}
+
+fn read_json(path: &Path) -> Option<Value> {
+    serde_json::from_slice(&std::fs::read(path).ok()?).ok()
+}
+
+/// Adds this program to Claude Desktop's settings (only when the user
+/// presses the button). The other entries are kept; the old file is kept
+/// as `.bak`. A file that is not valid JSON is not touched.
+fn add_to_claude(file: &Path, entry: &Value) -> CmdResult<()> {
+    let mut v = if file.exists() {
+        let text = std::fs::read(file).map_err(|e| CmdError::other("ai_claude", e))?;
+        let v: Value =
+            serde_json::from_slice(&text).map_err(|e| CmdError::other("ai_claude_damaged", e))?;
+        std::fs::write(file.with_extension("json.bak"), &text)
+            .map_err(|e| CmdError::other("ai_claude", e))?;
+        v
+    } else {
+        json!({})
+    };
+    let Some(root) = v.as_object_mut() else {
+        return Err(CmdError::other("ai_claude_damaged", "not an object"));
+    };
+    let servers = root.entry("mcpServers").or_insert_with(|| json!({}));
+    let Some(servers) = servers.as_object_mut() else {
+        return Err(CmdError::other(
+            "ai_claude_damaged",
+            "mcpServers is not an object",
+        ));
+    };
+    servers.insert(SERVER_NAME.into(), entry.clone());
+    let text = serde_json::to_vec_pretty(&v).map_err(|e| CmdError::other("ai_claude", e))?;
+    std::fs::write(file, text).map_err(|e| CmdError::other("ai_claude", e))
+}
+
+/// Writes the entry in every Claude Desktop settings file found. Error
+/// `ai_claude_missing` when Claude Desktop does not seem installed.
+#[tauri::command]
+pub(crate) async fn ai_setup_claude(state: State<'_, AppState>) -> CmdResult<AiStatus> {
+    let dir = folder(&state)?;
+    blocking(move || {
+        let files = claude_settings_files();
+        if files.is_empty() {
+            return Err(CmdError::other(
+                "ai_claude_missing",
+                "Claude Desktop not found",
+            ));
+        }
+        let entry = server_entry(&dir)?;
+        for f in &files {
+            add_to_claude(f, &entry)?;
+        }
+        status(&dir)
+    })
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -56,10 +380,41 @@ mod tests {
     fn folder_must_be_a_full_local_path() {
         let full = std::env::temp_dir().join("ia");
         let full = full.to_str().unwrap();
-        assert_eq!(folder_arg(&args(&["--dir", full])), Some(PathBuf::from(full)));
+        assert_eq!(
+            folder_arg(&args(&["--dir", full])),
+            Some(PathBuf::from(full))
+        );
         assert_eq!(folder_arg(&args(&["--dir", "ia"])), None);
         assert_eq!(folder_arg(&args(&["--dir", r"\\servidor\ia"])), None);
         assert_eq!(folder_arg(&args(&["--dir"])), None);
         assert_eq!(folder_arg(&args(&["--dir", full, "--extra"])), None);
+    }
+
+    #[test]
+    fn claude_settings_keep_other_entries() {
+        let d = std::env::temp_dir().join(format!("obd-ai-claude-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let f = d.join("claude_desktop_config.json");
+        let entry = json!({"command": "C:/x.exe", "args": ["--mcp"]});
+        // No file yet.
+        add_to_claude(&f, &entry).unwrap();
+        assert_eq!(read_json(&f).unwrap()["mcpServers"][SERVER_NAME], entry);
+        // Other servers and settings stay; a backup is kept.
+        std::fs::write(
+            &f,
+            r#"{"theme":"dark","mcpServers":{"other":{"command":"o"}}}"#,
+        )
+        .unwrap();
+        add_to_claude(&f, &entry).unwrap();
+        let v = read_json(&f).unwrap();
+        assert_eq!(v["theme"], "dark");
+        assert_eq!(v["mcpServers"]["other"]["command"], "o");
+        assert_eq!(v["mcpServers"][SERVER_NAME], entry);
+        assert!(f.with_extension("json.bak").exists());
+        // A damaged file is not touched.
+        std::fs::write(&f, "{oops").unwrap();
+        assert!(add_to_claude(&f, &entry).is_err());
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "{oops");
     }
 }

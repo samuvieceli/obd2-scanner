@@ -4,6 +4,7 @@ import { openSafetyNotice } from "./safety";
 import { emit, on, state } from "../store";
 import { applyTheme, getTheme, THEME_SWATCH, THEMES, type Theme } from "../theme";
 import { baseUnitOf, button, clear, h, infoTip, section, toast, unitOf } from "../ui";
+import { aiSection } from "./ai-access";
 import { DEFAULT_ALERTS, newProfile, prefs, profile, savePrefs, saveProfile, setActiveProfile, setFuelRegion, type AlertRule, type FuelType, type Profile } from "../prefs";
 import { calibratedFills, resetCalibration } from "../trip";
 import { changeLanguage, displayUnit, fromDisplay, saveUnits, toDisplay, UNIT_CHOICES, UNIT_PRESETS, units, type UnitPrefs } from "../units";
@@ -507,6 +508,7 @@ export function mount(root: HTMLElement) {
     pricesSection(offs),
     alertsSection(offs),
     blackboxSection(),
+    aiSection(),
     section(
       t("settings.about"),
       h("p", null, h("strong", null, t("app.name")), " — ", t("settings.version", { version: state.appVersion })),

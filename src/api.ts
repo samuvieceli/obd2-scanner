@@ -214,6 +214,49 @@ export interface AutoRecording {
   bytes: number;
 }
 
+/** Settings of the AI access (Settings → AI, see src-tauri/src/ai.rs). */
+export interface AiConfig {
+  enabled: boolean;
+  /** "marked": only the recordings the user marked; "all": every one. */
+  scope: "marked" | "all";
+  /** "private": no VIN, profile name or location; "full": everything. */
+  privacy: "private" | "full";
+  warning_accepted: boolean;
+}
+
+/** A recording copied (encrypted) into the AI folder. */
+export interface AiRecording {
+  id: string;
+  label: string;
+  source: "recording" | "automatic" | "imported";
+  added_at_unix_ms: number;
+  started_at_unix_ms: number;
+  duration_s: number;
+  frames: number;
+  marked: boolean;
+  vin?: string;
+  bytes: number;
+}
+
+export interface AiStatus {
+  config: AiConfig;
+  /** Newest first. */
+  recordings: AiRecording[];
+  /** The folder's key belongs to another Windows account: reset needed. */
+  keyLost: boolean;
+  folder: string;
+  claudeSnippet: string;
+  claudeConfigured: boolean;
+}
+
+/** One question the AI asked. */
+export interface AiAccess {
+  t_unix_ms: number;
+  tool: string;
+  recording?: string;
+  ok: boolean;
+}
+
 export interface LiveFrame {
   t_ms: number;
   values: Record<string, number>;
@@ -377,6 +420,16 @@ export const api = {
   pinAutoRecording: (name: string, pinned: boolean) => invoke<void>("pin_auto_recording", { name, pinned }),
   deleteAutoRecording: (name: string) => invoke<void>("delete_auto_recording", { name }),
   autoRecordingsDir: () => invoke<string>("auto_recordings_dir"),
+  aiStatus: () => invoke<AiStatus>("ai_status"),
+  aiSetConfig: (config: AiConfig) => invoke<AiStatus>("ai_set_config", { config }),
+  aiAddFile: (path: string) => invoke<AiStatus>("ai_add_file", { path }),
+  aiImportAutomatic: () => invoke<number>("ai_import_automatic"),
+  aiSetMarked: (id: string, marked: boolean) => invoke<AiStatus>("ai_set_marked", { id, marked }),
+  aiRemove: (id: string) => invoke<AiStatus>("ai_remove", { id }),
+  aiReset: () => invoke<AiStatus>("ai_reset"),
+  aiLog: () => invoke<AiAccess[]>("ai_log"),
+  aiClearLog: () => invoke<void>("ai_clear_log"),
+  aiSetupClaude: () => invoke<AiStatus>("ai_setup_claude"),
 };
 
 export const events = {

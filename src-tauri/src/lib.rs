@@ -70,10 +70,12 @@ struct AppState {
     /// The AT terminal sent a command that may have changed the adapter's
     /// setup (headers, protocol, reset...): set it up again on leaving.
     terminal_changed_setup: AtomicBool,
+    /// Folder of the copies the AI may read (see ai.rs); `None` = no data folder.
+    ai_dir: Mutex<Option<std::path::PathBuf>>,
 }
 
 /// Runs blocking work off the async runtime.
-async fn blocking<T: Send + 'static>(
+pub(crate) async fn blocking<T: Send + 'static>(
     f: impl FnOnce() -> CmdResult<T> + Send + 'static,
 ) -> CmdResult<T> {
     tauri::async_runtime::spawn_blocking(f)
@@ -737,7 +739,13 @@ async fn add_mark(state: State<'_, AppState>) -> CmdResult<RecordingStatus> {
 #[tauri::command]
 async fn stop_recording(state: State<'_, AppState>) -> CmdResult<RecordingStatus> {
     let mut r = state.recorder.lock().unwrap();
+    let was_recording = r.is_recording();
     r.stop();
+    if was_recording && let Some(session) = r.last.clone() {
+        // A copy for the AI, when its access is on (encrypted, see ai.rs).
+        let dir = state.ai_dir.lock().unwrap().clone();
+        ai::copy_if_enabled(dir, session, obd_ai::store::Source::Recording);
+    }
     Ok(recording_status(&r))
 }
 
@@ -825,7 +833,7 @@ async fn load_session(path: String) -> CmdResult<Session> {
 /// one would freeze the window and use gigabytes of memory.
 const MAX_RECORDING_BYTES: u64 = 500 * 1024 * 1024;
 
-fn read_session(path: &str) -> CmdResult<Session> {
+pub(crate) fn read_session(path: &str) -> CmdResult<Session> {
     let size = std::fs::metadata(path)
         .map_err(|e| CmdError::other("file", e))?
         .len();
@@ -932,6 +940,7 @@ pub fn run() {
             if let Some(dir) = data_dir {
                 let state = app.state::<AppState>();
                 state.blackbox.lock().unwrap().dir = Some(dir.join(blackbox::DIR));
+                *state.ai_dir.lock().unwrap() = Some(dir.join(obd_ai::store::DIR));
                 let mut recorder = Recorder::with_backup(dir);
                 *state.recovered.lock().unwrap() = recorder.recover();
                 *state.recorder.lock().unwrap() = recorder;
@@ -987,6 +996,16 @@ pub fn run() {
             blackbox::pin_auto_recording,
             blackbox::delete_auto_recording,
             blackbox::auto_recordings_dir,
+            ai::ai_status,
+            ai::ai_set_config,
+            ai::ai_add_file,
+            ai::ai_import_automatic,
+            ai::ai_set_marked,
+            ai::ai_remove,
+            ai::ai_reset,
+            ai::ai_log,
+            ai::ai_clear_log,
+            ai::ai_setup_claude,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the application");

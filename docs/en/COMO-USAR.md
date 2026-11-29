@@ -356,6 +356,19 @@ The **Documentation** screen (in the menu, just below the Glossary) gathers, wit
 
 All the documents are available in the three languages of the program: they appear in the language chosen under **Settings → Appearance and language** (English (Europe) uses British spelling). Use **Go to section…** to jump inside a document. Wide diagrams appear shrunk: click to see them at real size and again to shrink them. You can also get here through **Settings → About → Documentation, sources and licenses**.
 
+## 13d. AI (Claude Desktop)
+
+In **Settings → AI (Claude Desktop)** you can let **Claude Desktop** read your recordings to explain faults, compare drives and find patterns. It is **off** by default.
+
+1. Check **Allow Claude Desktop to read my recordings** and read the warning. In short: the copies are **encrypted** on disk, but this **does not protect against programs running under your Windows account**, and what the AI reads goes to the AI company's servers. Keep Windows and your antivirus up to date and use a password on your account.
+2. Choose **which recordings**: only the ones you mark (default) or all.
+3. Choose the **privacy**: **Private** (default) hides the VIN, the profile name and any location; dates, make and model year stay. **Everything** shows it all.
+4. Click **Set up Claude Desktop**, close and reopen Claude Desktop and ask, for example: "analyze my last recording".
+
+With access on, the recordings you make and the automatic fault recordings are added to the list by themselves (unchecked). You can also **add a recording file** or **copy the automatic recordings** that already exist. **Remove** deletes only the AI's copy; the original recording stays. The **access log** shows each query from the AI. **Delete everything for the AI** turns access off and deletes the copies and the key.
+
+The AI can only **read**: it cannot delete, change settings or send any command to the car. Its conclusions are hints, like the program's own: confirm them on the car.
+
 ## 14. Read-only (safety)
 
 The program never writes anything to the car's control units. The manufacturer parameters also only read (services 21 and 22). In the **AT terminal**, commands that would write to the car or to the adapter's memory are refused with an explanation. **Clear codes** only works with the engine off and the ignition on: the program asks the car for RPM and speed before clearing and refuses if the car does not answer (key only on accessories). After clearing, it reads the codes again and warns if any came back, a sign that the fault is still there. *Permanent* codes only go away by themselves, after some usage cycles without the fault. In demo mode, use **Stop engine** under *Simulate faults* (Connection screen).
