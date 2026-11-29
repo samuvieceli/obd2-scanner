@@ -34,6 +34,13 @@ describe("code patterns", () => {
     expect(m.codes).toEqual(["P0101", "P0171", "P0174"]);
   });
 
+  it("rich on both banks, but not on one bank only", () => {
+    const f = one("dtc_rich_both", "P0172", "P0175");
+    expect(f.codes).toEqual(["P0172", "P0175"]);
+    expect(f.causes?.[0]).toBe("fuel_pressure_high");
+    expect(ids("P0172")).toEqual([]);
+  });
+
   it("codes from stored, pending and permanent count together, once", () => {
     const f = dtcPatterns(report(["P0171"], ["P0174"], ["P0171"]));
     expect(f.map((x) => x.id)).toEqual(["dtc_lean_both"]);
