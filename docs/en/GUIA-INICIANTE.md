@@ -160,7 +160,7 @@ GitHub's **Releases** page is where anyone downloads the installer. A new versio
 
 1. The new version number is written in three files (`package.json`, `src-tauri/tauri.conf.json` and `Cargo.toml`, in the `version` field) and the news goes in `docs/release-notes/vX.Y.Z.md` (Portuguese and English in the same file). A test version has a dash, like `0.9.0-beta`: it comes out as a **pre-release**. You can ask Claude in the chat: "prepare version 1.1".
 2. Merge the PR into `main`.
-3. Create the version's **tag** (a label in the history, for example `v1.0.0`). You can ask Claude: "you can create the tag v1.0.0". Another way, without a tag: in the **Actions** tab, **Release** workflow, the **Run workflow** button on `main`; the tag is created when you publish the draft.
+3. Create the version's **tag** (a label in the history, for example `v1.0.0`). You can ask Claude: "you can create the tag v1.0.0". Another way, without a tag: in the **Actions** tab, **Release** workflow, the **Run workflow** button on `main`; the tag is created when you publish the draft. Running it again before publishing replaces the old draft with the new one.
 4. GitHub builds the installer and the portable version (.zip) by itself (about 10 minutes, **Actions** tab, **Release** workflow) and creates a **draft** of the release. A draft is not visible to anyone yet.
 5. Open **Releases** in the repository, click the draft, check the text and the files and click **Publish release**. Done: the version shows up behind the "Download the latest version" link in the README.
 
