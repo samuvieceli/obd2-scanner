@@ -72,6 +72,12 @@ jobs:
       - run: npm test
       # Regras mecânicas do projeto (T22): cópia em inglês, termos de Portugal, .msi, recursos externos...
       - run: node tools/check-rules.mjs
+      # T22: em Pull Requests o texto precisa trazer o checklist preenchido (pula bots de dependências)
+      - name: Conferir checklist do Pull Request
+        if: github.event_name == 'pull_request' && github.actor != 'dependabot[bot]'
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: node tools/check-rules.mjs
 
   windows-installer:
     name: ${{ github.event_name == 'pull_request' && 'Testes no Windows' || 'Instalador Windows' }}

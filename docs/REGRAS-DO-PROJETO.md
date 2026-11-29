@@ -11,6 +11,23 @@ Há dois tipos de regra:
 
 ---
 
+## Os essenciais (leia estes primeiro)
+
+As 10 regras que mais importam. O resto do arquivo explica cada regra com detalhes.
+
+1. **Só leitura no carro e no adaptador** (P1, P2): nada é gravado nas centrais nem na memória do ELM327; a única ação é apagar códigos, com motor parado.
+2. **Diagnóstico é indício, não sentença** (P4, P5): dado duvidoso é marcado como experimental.
+3. **Funciona sem internet** (P9) e **a privacidade vem em primeiro lugar** (P18, P19): o modo demonstração não deixa rastro e o acesso da IA começa desligado.
+4. **Português do Brasil e inglês, com documentação nos dois** (P12, P13, T19).
+5. **Função nova só com aprovação do dono** (T1, T17); aprovada, entra na `main` quando o CI passar (T2, T18).
+6. **Uma IA por vez em cada branch**, mudanças pequenas, uma por assunto (T10, T18).
+7. **Toda regra de cálculo tem teste**, inclusive o caso em que não deve disparar (T8).
+8. **Diagramas e manuais atualizados no mesmo commit** (T11, T12).
+9. **Fonte e licença citadas** para tudo que vem de outros projetos (P16, P17).
+10. **Instalador só `.exe` e `.zip` portátil** (T20); **1.0.0 só quando o dono pedir** (T15).
+
+---
+
 ## Parte 1. Regras do produto
 
 ### 1.1 Segurança do carro e de quem usa
@@ -101,7 +118,33 @@ Há dois tipos de regra:
 | # | Regra | Por quê |
 | --- | --- | --- |
 | T21 | **IAs leem as regras antes de trabalhar:** `AGENTS.md` é a fonte única para agentes; `CLAUDE.md`, `GEMINI.md`, `.github/copilot-instructions.md` e `.cursor/rules/` só apontam para ele e para este arquivo, sem copiar regras. | Evita regras duplicadas que ficam desatualizadas. |
-| T22 | **O CI confere as regras mecânicas.** O verificador `tools/check-rules.mjs` roda em todo Pull Request e bloqueia: documento sem cópia em inglês, termos de Portugal, instalador `.msi`, recurso carregado da internet, regra citada que não existe, comando de gravação do adaptador na interface e arquivos de IA sem o apontamento para `AGENTS.md`. Todo Pull Request traz o checklist de `.github/pull_request_template.md`. | Regra que o computador confere não depende da memória da IA. |
+| T22 | **O CI confere as regras mecânicas.** O verificador `tools/check-rules.mjs` roda em todo Pull Request e bloqueia: documento sem cópia em inglês, termos de Portugal, instalador `.msi`, recurso carregado da internet, regra citada que não existe, comando de gravação do adaptador na interface e arquivos de IA sem o apontamento para `AGENTS.md`. Todo Pull Request traz o checklist de `.github/pull_request_template.md` e o CI bloqueia o PR em que ele falte ou em que o item "Li AGENTS.md" não esteja marcado. O verificador também confere que as regras em português e em inglês são as mesmas, que cada uma está na tabela "Quem confere cada regra" e que os comandos citados em P2 existem em `safety.rs`. | Regra que o computador confere não depende da memória da IA. |
+
+---
+
+## Quem confere cada regra
+
+Nem toda regra é vigiada por um robô. Esta tabela diz o que está realmente garantido (**CI** = o robô do GitHub bloqueia o PR; **Teste** = um teste automático falha; **Revisão** = alguém precisa olhar; **Dono** = decisão sua).
+
+| Regras | Quem confere |
+| --- | --- |
+| P1, P2 | **Teste** (`crates/obd-core/src/safety.rs` recusa os comandos) e **CI** (`check-rules`: interface não envia comandos de gravação) |
+| P3, P4, P5, P10, P11, P14 | **Revisão** |
+| P6, P7, P8 | **Teste** do simulador e **Revisão** |
+| P9 | **CI** (`check-rules`: `index.html` sem recursos externos) |
+| P12, P13 | **Teste** (`docs.test.ts`, textos nos idiomas) e **CI** (termos de Portugal) |
+| P15 | **Teste** |
+| P16, P17 | **Revisão** |
+| P18, P19 | **Teste** (Rust e interface) e **Revisão** |
+| T1, T2, T3, T4, T5, T15, T16, T17 | **Dono** |
+| T6, T7, T9, T10, T13, T14 | **Revisão** |
+| T8 | **Revisão** (cada PR traz o teste) |
+| T11, T12 | **Revisão** e checklist do PR |
+| T18 | **CI** (o merge só acontece com o CI aprovado) |
+| T19 | **CI** (`check-rules`) e **Teste** (`docs.test.ts`) |
+| T20 | **CI** (`check-rules`: sem `.msi`) |
+| T21 | **CI** (`check-rules`: arquivos de apontamento existem) |
+| T22 | **CI** (o PR precisa do checklist preenchido) |
 
 ---
 

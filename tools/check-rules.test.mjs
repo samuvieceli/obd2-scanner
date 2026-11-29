@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentsLength, elmWriteInUi, externalResources, missingEnglishCopies, msiTargets, pointerFiles, ptPtTerms, runAll, unknownRuleCodes } from "./check-rules.mjs";
+import { p2CommandsInCode, pullRequestChecklist, ruleIdsMatch, whoChecksCovers, agentsLength, elmWriteInUi, externalResources, missingEnglishCopies, msiTargets, pointerFiles, ptPtTerms, runAll, unknownRuleCodes } from "./check-rules.mjs";
 
 describe("verificador de regras", () => {
   it("T19: acha documento sem cópia em inglês, e não reclama quando há", () => {
@@ -41,6 +41,29 @@ describe("verificador de regras", () => {
     expect(elmWriteInUi("a.ts", 'send("ATPP 01 SV 00")')).toHaveLength(1);
     expect(elmWriteInUi("a.ts", 'send("ATZ")')).toEqual([]);
     expect(elmWriteInUi("a.ts", 'const refused = ["ATPP"]; // recusados')).toEqual([]);
+  });
+  it("regras pt e en iguais", () => {
+    expect(ruleIdsMatch("| P1 | a |\n| T2 | b |", "| P1 | a |\n| T2 | b |")).toEqual([]);
+    expect(ruleIdsMatch("| P1 | a |\n| T2 | b |", "| P1 | a |")).toHaveLength(1);
+  });
+  it("tabela quem confere", () => {
+    const base = "| P1 | a |\n| T2 | b |\n## Quem confere cada regra\n| P1, T2 | CI |";
+    expect(whoChecksCovers(base)).toEqual([]);
+    expect(whoChecksCovers(base.replace("P1, T2", "P1"))).toHaveLength(1);
+    expect(whoChecksCovers(base.replace("P1, T2", "P1, T2, T9"))).toHaveLength(1);
+    expect(whoChecksCovers("| P1 | a |")).toHaveLength(1);
+  });
+  it("P2 bate com o código", () => {
+    const row = "| P2 | recusados (`ATPP`, `ATCV`, `ATSD`, `ATBRD`) |";
+    expect(p2CommandsInCode(row, "ATPP ATCV ATSD ATBRD")).toEqual([]);
+    expect(p2CommandsInCode(row, "ATPP ATCV ATSD")).toHaveLength(1);
+    expect(p2CommandsInCode("| P2 | `ATPP` |", "ATPP")).toHaveLength(3);
+  });
+  it("checklist do PR", () => {
+    expect(pullRequestChecklist("## Checklist (T22)\n- [x] Li `AGENTS.md` e")).toEqual([]);
+    expect(pullRequestChecklist("## Checklist (T22)\n- [ ] Li `AGENTS.md` e")).toHaveLength(1);
+    expect(pullRequestChecklist("sem lista")).toHaveLength(1);
+    expect(pullRequestChecklist(null)).toHaveLength(1);
   });
   it("o repositório de verdade passa", () => {
     expect(runAll(process.cwd())).toEqual([]);

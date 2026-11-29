@@ -82,6 +82,45 @@ export function elmWriteInUi(name, text) {
   return out;
 }
 
+
+const ruleIds = (text) => [...text.matchAll(/^\|\s*([PT]\d+)\s*\|/gm)].map((m) => m[1]);
+
+/** As cópias pt e en das regras têm exatamente as mesmas regras (T19). */
+export function ruleIdsMatch(ptText, enText) {
+  const pt = new Set(ruleIds(ptText)), en = new Set(ruleIds(enText));
+  return [...pt].filter((x) => !en.has(x)).map((x) => `${x} só existe na versão em português das regras (T19)`)
+    .concat([...en].filter((x) => !pt.has(x)).map((x) => `${x} só existe na versão em inglês das regras (T19)`));
+}
+
+/** Toda regra aparece na tabela "Quem confere cada regra" (e só regras que existem). */
+export function whoChecksCovers(rulesText) {
+  const defined = ruleIds(rulesText);
+  const i = rulesText.search(/^## (Quem confere cada regra|Who checks each rule)/m);
+  if (i < 0) return ["REGRAS-DO-PROJETO.md não tem a tabela \"Quem confere cada regra\" (T22)"];
+  const table = rulesText.slice(i);
+  const cited = new Set([...table.matchAll(/\b([PT]\d{1,2})\b/g)].map((m) => m[1]));
+  const out = defined.filter((r) => !cited.has(r)).map((r) => `${r} não está na tabela "Quem confere cada regra"`);
+  for (const r of cited) if (!defined.includes(r)) out.push(`a tabela "Quem confere" cita ${r}, que não existe`);
+  return out;
+}
+
+/** P2: os comandos listados na regra precisam ser mesmo recusados pelo código (safety.rs). */
+export function p2CommandsInCode(rulesText, safetyRs) {
+  const row = rulesText.split("\n").find((l) => l.startsWith("| P2 |")) ?? "";
+  const listed = [...row.matchAll(/`(AT[A-Z@0-9]+)`/g)].map((m) => m[1]);
+  const out = listed.filter((c) => !safetyRs.includes(c)).map((c) => `P2 cita ${c}, mas safety.rs não o menciona`);
+  for (const c of ELM_WRITE_COMMANDS) if (!listed.includes(c)) out.push(`P2 não lista ${c}`);
+  return out;
+}
+
+/** T22: o texto do Pull Request precisa trazer o checklist, com ao menos o item "li as regras" marcado. */
+export function pullRequestChecklist(body) {
+  const b = body ?? "";
+  if (!/Checklist \(T22\)/.test(b)) return ["O texto do PR não tem a seção \"Checklist (T22)\": use o modelo de .github/pull_request_template.md"];
+  if (!/- \[[xX]\] Li `?AGENTS\.md/.test(b)) return ["No checklist do PR, marque o item \"Li AGENTS.md e docs/REGRAS-DO-PROJETO.md\" (T22)"];
+  return [];
+}
+
 function walk(dir, ext, base = dir) {
   if (!existsSync(dir)) return [];
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
@@ -105,6 +144,10 @@ export function runAll(root) {
   problems.push(...agentsLength(agents));
   for (const [n, t] of [["AGENTS.md", agents], ["CLAUDE.md", r("CLAUDE.md") ?? ""]]) problems.push(...unknownRuleCodes(n, t, rules));
   problems.push(...pointerFiles(r));
+  const rulesEn = r("docs/en/REGRAS-DO-PROJETO.md") ?? "";
+  problems.push(...ruleIdsMatch(rules, rulesEn), ...whoChecksCovers(rules), ...whoChecksCovers(rulesEn));
+  problems.push(...p2CommandsInCode(rules, r("crates/obd-core/src/safety.rs") ?? ""), ...p2CommandsInCode(rulesEn, r("crates/obd-core/src/safety.rs") ?? ""));
+  if (process.env.PR_BODY !== undefined) problems.push(...pullRequestChecklist(process.env.PR_BODY));
   for (const f of walk(join(root, "src"), [".ts"])) if (!f.endsWith(".test.ts")) problems.push(...elmWriteInUi(f.replace(root + "/", ""), readFileSync(f, "utf8")));
   return problems;
 }

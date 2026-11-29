@@ -11,6 +11,23 @@ There are two kinds of rule:
 
 ---
 
+## The essentials (read these first)
+
+The 10 rules that matter most. The rest of the file explains each rule in detail.
+
+1. **Read-only toward the car and the adapter** (P1, P2): nothing is written to the control units or to the ELM327's memory; the only action is clearing codes, with the engine off.
+2. **A diagnosis is a hint, not a verdict** (P4, P5): doubtful data is marked as experimental.
+3. **Works without internet** (P9) and **privacy comes first** (P18, P19): demo mode leaves no trace and AI access starts off.
+4. **Brazilian Portuguese and English, with documentation in both** (P12, P13, T19).
+5. **A new feature only with the owner's approval** (T1, T17); once approved, it goes into `main` when CI passes (T2, T18).
+6. **One AI at a time on each branch**, small changes, one per subject (T10, T18).
+7. **Every calculation rule has a test**, including the case where it must not fire (T8).
+8. **Diagrams and manuals updated in the same commit** (T11, T12).
+9. **Source and license cited** for everything that comes from other projects (P16, P17).
+10. **Installer only `.exe` and portable `.zip`** (T20); **1.0.0 only when the owner asks** (T15).
+
+---
+
 ## Part 1. Product rules
 
 ### 1.1 Safety of the car and of the people using it
@@ -101,7 +118,33 @@ There are two kinds of rule:
 | # | Rule | Why |
 | --- | --- | --- |
 | T21 | **AIs read the rules before working:** `AGENTS.md` is the single source for agents; `CLAUDE.md`, `GEMINI.md`, `.github/copilot-instructions.md` and `.cursor/rules/` only point to it and to this file, without copying rules. | Avoids duplicated rules that go out of date. |
-| T22 | **CI checks the mechanical rules.** The `tools/check-rules.mjs` checker runs on every Pull Request and blocks: a document without an English copy, Portugal-only terms, a `.msi` installer, a resource loaded from the internet, a cited rule that does not exist, an adapter-writing command in the interface, and AI files that do not point to `AGENTS.md`. Every Pull Request carries the checklist from `.github/pull_request_template.md`. | A rule the computer checks does not depend on the AI's memory. |
+| T22 | **CI checks the mechanical rules.** The `tools/check-rules.mjs` checker runs on every Pull Request and blocks: a document without an English copy, Portugal-only terms, a `.msi` installer, a resource loaded from the internet, a cited rule that does not exist, an adapter-writing command in the interface, and AI files that do not point to `AGENTS.md`. Every Pull Request carries the checklist from `.github/pull_request_template.md`, and CI blocks a PR where it is missing or where the "Li AGENTS.md" item is not ticked. The checker also confirms that the Portuguese and English rules are the same, that each one is in the "Who checks each rule" table, and that the commands cited in P2 exist in `safety.rs`. | A rule the computer checks does not depend on the AI's memory. |
+
+---
+
+## Who checks each rule
+
+Not every rule is watched by a robot. This table says what is really guaranteed (**CI** = the GitHub robot blocks the PR; **Test** = an automated test fails; **Review** = someone has to look; **Owner** = your decision).
+
+| Rules | Who checks |
+| --- | --- |
+| P1, P2 | **Test** (`crates/obd-core/src/safety.rs` refuses the commands) and **CI** (`check-rules`: the interface sends no write commands) |
+| P3, P4, P5, P10, P11, P14 | **Review** |
+| P6, P7, P8 | Simulator **test** and **Review** |
+| P9 | **CI** (`check-rules`: `index.html` has no external resources) |
+| P12, P13 | **Test** (`docs.test.ts`, texts in the languages) and **CI** (Portugal-only terms) |
+| P15 | **Test** |
+| P16, P17 | **Review** |
+| P18, P19 | **Test** (Rust and interface) and **Review** |
+| T1, T2, T3, T4, T5, T15, T16, T17 | **Owner** |
+| T6, T7, T9, T10, T13, T14 | **Review** |
+| T8 | **Review** (every PR brings its test) |
+| T11, T12 | **Review** and the PR checklist |
+| T18 | **CI** (merge only happens with CI passing) |
+| T19 | **CI** (`check-rules`) and **Test** (`docs.test.ts`) |
+| T20 | **CI** (`check-rules`: no `.msi`) |
+| T21 | **CI** (`check-rules`: the pointer files exist) |
+| T22 | **CI** (the PR needs the filled-in checklist) |
 
 ---
 
