@@ -96,6 +96,7 @@ There are two kinds of rule:
 | T16 | **Publishing in two steps:** the `vX.Y.Z` tag produces a draft of the download page with the notes from `docs/release-notes/`; the project owner checks it and clicks "Publish release". |
 | T20 | **Windows installer: only `.exe` (installer) and portable `.zip`.** The `.msi` format was dropped. | Fewer files, less confusion for people downloading. |
 | T21 | **AIs read the rules before working:** `AGENTS.md` is the single source for agents; `CLAUDE.md`, `GEMINI.md`, `.github/copilot-instructions.md` and `.cursor/rules/` only point to it and to this file, without copying rules. | Avoids duplicated rules that go out of date. |
+| T22 | **CI checks the mechanical rules.** The `tools/check-rules.mjs` checker runs on every Pull Request and blocks: a document without an English copy, Portugal-only terms, a `.msi` installer, a resource loaded from the internet, a cited rule that does not exist, an adapter-writing command in the interface, and AI files that do not point to `AGENTS.md`. Every Pull Request carries the checklist from `.github/pull_request_template.md`. | A rule the computer checks does not depend on the AI's memory. |
 
 ---
 

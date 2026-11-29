@@ -96,6 +96,7 @@ Há dois tipos de regra:
 | T16 | **Publicação em duas etapas:** a etiqueta `vX.Y.Z` gera um rascunho da página de download com as notas de `docs/release-notes/`; o dono do projeto confere e clica em "Publish release". |
 | T20 | **Instalador do Windows: só `.exe` (instalador) e `.zip` portátil.** O formato `.msi` foi abandonado. | Menos arquivos, menos confusão para quem baixa. |
 | T21 | **IAs leem as regras antes de trabalhar:** `AGENTS.md` é a fonte única para agentes; `CLAUDE.md`, `GEMINI.md`, `.github/copilot-instructions.md` e `.cursor/rules/` só apontam para ele e para este arquivo, sem copiar regras. | Evita regras duplicadas que ficam desatualizadas. |
+| T22 | **O CI confere as regras mecânicas.** O verificador `tools/check-rules.mjs` roda em todo Pull Request e bloqueia: documento sem cópia em inglês, termos de Portugal, instalador `.msi`, recurso carregado da internet, regra citada que não existe, comando de gravação do adaptador na interface e arquivos de IA sem o apontamento para `AGENTS.md`. Todo Pull Request traz o checklist de `.github/pull_request_template.md`. | Regra que o computador confere não depende da memória da IA. |
 
 ---
 

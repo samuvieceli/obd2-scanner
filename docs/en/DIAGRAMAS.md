@@ -626,7 +626,7 @@ On every push to GitHub, two GitHub computers test the program and build the ins
 flowchart LR
     push["Commit sent<br/>(push)"] --> linux & windows
     subgraph linux["Linux"]
-        core["cargo test<br/>(engine + simulator)"] --> ts["npm run typecheck<br/>+ npm test"]
+        core["cargo test<br/>(engine + simulator)"] --> ts["npm run typecheck<br/>+ npm test"] --> rules["check-rules.mjs<br/>(project rules)"]
     end
     subgraph windows["Windows"]
         wtest["cargo test"] --> build["npm run tauri build"] --> apptest["app cargo test<br/>(recording, black box,<br/>files)"] --> nsis["Installer .exe and<br/>portable version in Artifacts"]

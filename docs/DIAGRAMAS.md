@@ -626,7 +626,7 @@ A cada envio para o GitHub, dois computadores do GitHub testam o programa e mont
 flowchart LR
     push["Commit enviado<br/>(push)"] --> linux & windows
     subgraph linux["Linux"]
-        core["cargo test<br/>(motor + simulador)"] --> ts["npm run typecheck<br/>+ npm test"]
+        core["cargo test<br/>(motor + simulador)"] --> ts["npm run typecheck<br/>+ npm test"] --> rules["check-rules.mjs<br/>(regras do projeto)"]
     end
     subgraph windows["Windows"]
         wtest["cargo test"] --> build["npm run tauri build"] --> apptest["cargo test do app<br/>(gravação, caixa-preta,<br/>arquivos)"] --> nsis["Instalador .exe e<br/>versão portátil em Artifacts"]

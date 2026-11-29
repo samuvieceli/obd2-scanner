@@ -1,6 +1,6 @@
 # Instruções para Agentes de IA (`AGENTS.md`)
 
-Este repositório segue integralmente as regras descritas em [docs/REGRAS-DO-PROJETO.md](docs/REGRAS-DO-PROJETO.md) (**P1–P19** e **T1–T21**). Leia esse arquivo e [docs/ARQUITETURA.md](docs/ARQUITETURA.md) antes de propor ou alterar qualquer código. **Este arquivo é a fonte única para agentes de IA**; `CLAUDE.md`, `GEMINI.md`, `.github/copilot-instructions.md` e `.cursor/rules/` apenas apontam para cá (T21), sem copiar regras.
+Este repositório segue integralmente as regras descritas em [docs/REGRAS-DO-PROJETO.md](docs/REGRAS-DO-PROJETO.md) (**P1–P19** e **T1–T22**). Leia esse arquivo e [docs/ARQUITETURA.md](docs/ARQUITETURA.md) antes de propor ou alterar qualquer código. Veja também [docs/DECISOES-RECENTES.md](docs/DECISOES-RECENTES.md) (decisões do dono que valem agora). **Este arquivo é a fonte única para agentes de IA**; `CLAUDE.md`, `GEMINI.md`, `.github/copilot-instructions.md` e `.cursor/rules/` apenas apontam para cá (T21), sem copiar regras.
 
 ## Fluxo obrigatório de trabalho (combinado com o dono do projeto)
 
@@ -39,6 +39,8 @@ Este repositório segue integralmente as regras descritas em [docs/REGRAS-DO-PRO
 - Pastas: `crates/obd-core` (núcleo sem interface), `crates/obd-ai` (acesso da IA), `src-tauri` (app Tauri em Rust), `src` (interface em TypeScript), `src/locales` (textos), `docs` e `docs/en` (documentação nos dois idiomas), `tools` (scripts de importação de dados)
 - Mapa de componentes: [docs/ARQUITETURA.md](docs/ARQUITETURA.md) e [docs/DIAGRAMAS.md](docs/DIAGRAMAS.md)
 - Mudou só documentação? Rode `npx vitest run src/docs.test.ts` antes de abrir o PR.
+
+- **T22 — O CI confere regras mecânicas** (`node tools/check-rules.mjs`) e todo PR segue o checklist de `.github/pull_request_template.md`. Rode o verificador antes de abrir o PR.
 
 ## Verificações do projeto (CI em `.github/workflows/ci.yml`)
 
