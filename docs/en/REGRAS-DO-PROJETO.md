@@ -22,6 +22,8 @@ There are two kinds of rule:
 | P3 | **Safety notice on opening.** Before using the program, the person reads and accepts the notice (do not use while driving, performance tests only on a closed area, results are hints, secure the adapter and cables, no warranty). If the text changes in an important way, the notice shows again for everyone. | To protect the people who use it and make the program's limits clear. |
 | P4 | **A diagnosis is a hint, not a verdict.** Every automatic interpretation says what was seen and what to check, with time confirmation to avoid false alarms. | A generic OBD2 scanner does not see everything; the last word belongs to a mechanic. |
 | P5 | **Unverified data is marked as experimental** (or hidden behind an "experimental" option). Manufacturer-specific codes with no reliable source show that warning instead of an invented text. | Better to say "I don't know" than to give wrong information. |
+| P18 | **Demo mode leaves no trace.** The virtual car saves nothing: no black box, trips, calibration, profile or AI access. | Data from a fake car must never mix with data from the real car. |
+| P19 | **Privacy in AI access.** Access is optional, off by default, runs only on the user's computer and defaults to **Private** (hides the VIN, the profile name and any location). Everything is logged and the user can delete it. | The car's data and the person's data belong to them. |
 
 ### 1.2 Platform and connection
 
@@ -92,6 +94,8 @@ There are two kinds of rule:
 | --- | --- |
 | T15 | **Version 1.0.0 is only published when the project owner asks**, after testing it in their own car. |
 | T16 | **Publishing in two steps:** the `vX.Y.Z` tag produces a draft of the download page with the notes from `docs/release-notes/`; the project owner checks it and clicks "Publish release". |
+| T20 | **Windows installer: only `.exe` (installer) and portable `.zip`.** The `.msi` format was dropped. | Fewer files, less confusion for people downloading. |
+| T21 | **AIs read the rules before working:** `AGENTS.md` is the single source for agents; `CLAUDE.md`, `GEMINI.md`, `.github/copilot-instructions.md` and `.cursor/rules/` only point to it and to this file, without copying rules. | Avoids duplicated rules that go out of date. |
 
 ---
 
