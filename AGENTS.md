@@ -31,6 +31,15 @@ Este repositório segue integralmente as regras descritas em [docs/REGRAS-DO-PRO
 - **P19 — Privacidade da IA:** acesso opcional, desligado por padrão, só local, padrão "Privado" (esconde VIN, perfil e localização).
 - **T20 — Instalador:** só `.exe` e `.zip` portátil (sem `.msi`).
 
+## Comandos prontos e mapa do código (para começar mais rápido)
+
+- Núcleo Rust (roda em qualquer sistema): `cargo test -p obd-core --all-features`
+- Interface: `npm ci`, depois `npm run typecheck` e `npm test` (um arquivo só: `npx vitest run src/docs.test.ts`)
+- Rodar a interface no navegador: `npm run dev`; programa completo: `npm run tauri dev`
+- Pastas: `crates/obd-core` (núcleo sem interface), `crates/obd-ai` (acesso da IA), `src-tauri` (app Tauri em Rust), `src` (interface em TypeScript), `src/locales` (textos), `docs` e `docs/en` (documentação nos dois idiomas), `tools` (scripts de importação de dados)
+- Mapa de componentes: [docs/ARQUITETURA.md](docs/ARQUITETURA.md) e [docs/DIAGRAMAS.md](docs/DIAGRAMAS.md)
+- Mudou só documentação? Rode `npx vitest run src/docs.test.ts` antes de abrir o PR.
+
 ## Verificações do projeto (CI em `.github/workflows/ci.yml`)
 
 - Núcleo Rust: `cargo test -p obd-core --all-features`
