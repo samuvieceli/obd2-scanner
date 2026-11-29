@@ -22,6 +22,8 @@ Há dois tipos de regra:
 | P3 | **Aviso de segurança ao abrir.** Antes de usar, a pessoa lê e aceita o aviso (não usar dirigindo, testes de desempenho só em área fechada, resultados são indícios, prender bem adaptador e cabos, sem garantia). Se o texto mudar de forma importante, o aviso aparece de novo para todos. | Proteger quem usa e deixar claros os limites do programa. |
 | P4 | **Diagnóstico é indício, não sentença.** Toda interpretação automática diz o que foi visto e o que verificar, com confirmação por tempo para evitar alarme falso. | Um scanner OBD2 genérico não vê tudo; a palavra final é de um mecânico. |
 | P5 | **Dados não conferidos ficam marcados como experimentais** (ou escondidos atrás de uma opção "experimental"). Códigos próprios de montadora sem fonte confiável mostram esse aviso em vez de um texto inventado. | Melhor dizer "não sei" do que dar uma informação errada. |
+| P18 | **Modo demonstração não deixa rastro.** O carro virtual não grava nada: nem caixa-preta, viagens, calibração, perfil ou acesso da IA. | Dados de um carro de mentira não podem se misturar com os do carro real. |
+| P19 | **Privacidade no acesso da IA.** O acesso é opcional, vem desligado, roda só no computador do usuário e o padrão é **Privado** (esconde chassi/VIN, nome do perfil e localização). Tudo fica registrado e pode ser apagado pelo usuário. | Os dados do carro e da pessoa são dela. |
 
 ### 1.2 Plataforma e conexão
 
@@ -92,6 +94,8 @@ Há dois tipos de regra:
 | --- | --- |
 | T15 | **A versão 1.0.0 só é publicada quando o dono do projeto pedir**, depois de testar no carro dele. |
 | T16 | **Publicação em duas etapas:** a etiqueta `vX.Y.Z` gera um rascunho da página de download com as notas de `docs/release-notes/`; o dono do projeto confere e clica em "Publish release". |
+| T20 | **Instalador do Windows: só `.exe` (instalador) e `.zip` portátil.** O formato `.msi` foi abandonado. | Menos arquivos, menos confusão para quem baixa. |
+| T21 | **IAs leem as regras antes de trabalhar:** `AGENTS.md` é a fonte única para agentes; `CLAUDE.md`, `GEMINI.md`, `.github/copilot-instructions.md` e `.cursor/rules/` só apontam para ele e para este arquivo, sem copiar regras. | Evita regras duplicadas que ficam desatualizadas. |
 
 ---
 
