@@ -1377,7 +1377,7 @@ const enUS: Messages = {
     },
     limits: "The AI folder holds at most 500 MB; past that, the oldest unchecked copies go first.",
     reset: "Delete everything for the AI",
-    resetConfirm: "Turn access off and delete every copy kept for the AI and its key? The original recordings are not deleted.",
+    resetConfirm: "Turn access off, delete every copy kept for the AI, its key and the access log, and put the options back to the defaults (Private)? The original recordings are not deleted.",
     keyLost: "The AI folder was created under another Windows account or on another computer and cannot be opened here. Delete it to start over (the original recordings stay where they are).",
   },
   debug: {
