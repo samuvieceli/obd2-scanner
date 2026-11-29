@@ -67,6 +67,9 @@ pub struct AdapterInfo {
     pub transport: String,
     /// PIDs of mode 01 supported by the ECU.
     pub supported_pids: Vec<u8>,
+    /// Fields absent in a valid response to a supported multi-field PID.
+    #[serde(default)]
+    pub unsupported_pid_keys: Vec<String>,
     /// AT commands this adapter rejected (`?`) or ignored during setup.
     pub unsupported_at: Vec<String>,
     /// Version string typical of clones (v1.5, v2.1, v2.2 were never sold
@@ -446,6 +449,32 @@ impl Elm327 {
         }
         supported.sort_unstable();
         supported.dedup();
+        let mut unsupported_pid_keys = Vec::new();
+        for pid in [0x70, 0x72] {
+            if !supported.contains(&pid) {
+                continue;
+            }
+            let Some(def) = crate::pid::find(pid) else {
+                continue;
+            };
+            let messages = match self.request(0x01, &[pid]) {
+                Ok(messages) => messages,
+                Err(error) if self.link_lost() => return Err(error),
+                Err(_) => continue,
+            };
+            if let Some(data) = messages
+                .iter()
+                .map(|m| &m[2..])
+                .find(|data| data.len() >= def.bytes)
+            {
+                unsupported_pid_keys.extend(
+                    crate::pid::defs_for(pid)
+                        .filter(|field| !field.supports_data(data))
+                        .map(|field| field.key.to_owned()),
+                );
+            }
+        }
+        self.info.unsupported_pid_keys = unsupported_pid_keys;
         self.info.supported_pids = supported;
         self.log(
             LogDirection::Info,
@@ -690,9 +719,7 @@ impl Elm327 {
                 if !seen.contains(&pid) {
                     seen.push(pid);
                     let data = &m[i + 1..i + 1 + first.bytes];
-                    for def in crate::pid::defs_for(pid) {
-                        out.push((def.key.to_string(), def.decode_value(data)?.value));
-                    }
+                    Self::append_pid_values(pid, data, &mut out)?;
                 }
                 i += 1 + first.bytes;
             }
@@ -705,16 +732,35 @@ impl Elm327 {
 
     /// Reads one PID and returns every key it carries.
     pub fn read_pid_values(&mut self, pid: u8) -> Result<Vec<(String, f64)>> {
+        let def = crate::pid::find(pid)
+            .ok_or_else(|| ObdError::Parse(format!("PID {pid:02X} not in catalog")))?;
         let msgs = self.request(0x01, &[pid])?;
-        let data = &msgs[0][2..];
         let mut out = Vec::new();
-        for def in crate::pid::defs_for(pid) {
-            out.push((def.key.to_string(), def.decode_value(data)?.value));
-        }
+        let data = if def.support_mask == 0 {
+            &msgs[0][2..]
+        } else {
+            // Keep the commanded and actual readings from the same ECU.
+            msgs.iter()
+                .map(|m| &m[2..])
+                .find(|data| data.len() >= def.bytes)
+                .ok_or_else(|| ObdError::Parse(format!("PID {pid:02X}: incomplete response")))?
+        };
+        Self::append_pid_values(pid, data, &mut out)?;
         if out.is_empty() {
-            return Err(ObdError::Parse(format!("PID {pid:02X} not in catalog")));
+            return Err(ObdError::NoData);
         }
         Ok(out)
+    }
+
+    fn append_pid_values(pid: u8, data: &[u8], out: &mut Vec<(String, f64)>) -> Result<()> {
+        for def in crate::pid::defs_for(pid) {
+            match def.decode_value(data) {
+                Ok(reading) => out.push((def.key.to_owned(), reading.value)),
+                Err(ObdError::NoData) => (),
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
     }
 
     /// Reads one live PID (mode 01).

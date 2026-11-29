@@ -2,6 +2,7 @@
 
 | Source | License | What was reused | Where it is |
 | --- | --- | --- | --- |
+| [SAE J1979-DA (October 2011, tables B92 and B94)](https://zpost.com/forums/attachment.php?attachmentid=1460101&d=1468796937&s=792c484ee079d2d205539aa7012025a7) and [Ford technical summary (p. 6)](https://www.fordservicecontent.com/Ford_Content/catalog/motorcraft/OBD_System_Operation_Update.pdf#page=6) | Technical references, with no text or code copied | Scales and availability of boost and wastegate fields, and the driving cycles used by misfire counters | `pid.rs`, `elm327.rs`, `src/locales/` |
 | [pyOBD](https://github.com/alexfare/pyobd) (Donour Sizemore, Secons Ltd., Jure Poljsak, FareBrothers) | GPL-2.0-or-later | English descriptions of ~1,900 generic codes (`obd2_codes.py`) | `crates/obd-core/data/dtc_descriptions.json` (entries with `en` only) |
 | pyOBD / [python-OBD](https://github.com/brendan-w/python-OBD) | GPL-2.0-or-later | The idea of the fast baud rate probe (`\x7F\x7F\r`) and of trying protocols one by one (`ATTP`) | `transport/serial.rs` (`probe_baud_rate`), `elm327.rs` (`try_protocols_one_by_one`), rewritten in Rust |
 | [Libre Diagnostic](https://github.com/Libre-Diagnosctic/libre-automotive-diagnostic) | AGPL-3.0 | Manufacturer-specific code tables by brand (Audi, BMW, Ford, Honda, Hyundai, Kia, Mazda, Nissan, Toyota, Volkswagen) | `crates/obd-core/data/dtc_brands.json` |

@@ -1,7 +1,7 @@
 // Live dashboard: value cards for the selected parameters + interpretation.
 import { api } from "../api";
 import { pidText, t } from "../i18n";
-import { DEFAULT_KEYS, displayKeys, emit, hasLiveSource, isSupported, meta, on, readKeys, setLiveKeys, state } from "../store";
+import { DEFAULT_KEYS, displayKeys, emit, hasLiveSource, isLiveAvailable, isSupported, meta, on, readKeys, setDashboardPanel, setLiveKeys, state } from "../store";
 import { warmBadge, busy, button, clear, displayValue, errorText, fmtValue, h, infoTip, notConnected, pidTip, toast, unitOf } from "../ui";
 import type { Category } from "../api";
 import { findingList } from "./findings";
@@ -152,7 +152,7 @@ export function mount(root: HTMLElement) {
   const lastBtn = button(t("blackbox.saveLast"), () => void saveLastMinutes(), "ghost", { title: t("blackbox.saveLastHelp") });
   const chooseBtn = button(t("dashboard.choose"), () => {
     picker.hidden = !picker.hidden;
-    if (!picker.hidden) renderPicker();
+    if (!picker.hidden) renderPicker(true);
   }, "ghost");
 
   const renderToolbar = () => {
@@ -166,20 +166,22 @@ export function mount(root: HTMLElement) {
   // Picker filter: kept while the picker is open and re-rendered.
   let query = "";
   let showUnsupported = false;
-  const renderPicker = () => {
+  const canChoose = (key: string) => !state.adapter || isLiveAvailable(key);
+  const applyPanel = async (keys: string[], selected: boolean) => {
+    setDashboardPanel(keys, selected);
+    if (state.connection !== "connected") return;
+    try {
+      await api.setLive(readKeys(), state.polling);
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  };
+  let refreshPicker: () => void = () => undefined;
+  const renderPicker = (focus = false) => {
     clear(picker);
     const list = h("div");
     const makerBox = h("div", { class: "maker-box" });
-    const apply = async (keys: string[]) => {
-      setLiveKeys(keys);
-      try {
-        await api.setLive(readKeys(), state.polling);
-      } catch (e) {
-        toast(errorText(e), "error");
-      }
-      renderList();
-      renderCards();
-    };
+    const apply = (keys: string[]) => void applyPanel(keys, true);
     // With a car connected, what it cannot answer is hidden unless asked for.
     const connected = !!state.adapter && !state.playback;
     const renderList = () => {
@@ -187,13 +189,14 @@ export function mount(root: HTMLElement) {
       const words = normalize(query).split(/\s+/).filter(Boolean);
       const matches = (key: string, pid: number) => {
         const p = pidText(key);
-        const text = normalize(`${p.name} ${p.short} ${key} ${pid.toString(16).padStart(2, "0")}`);
+        const hex = pid.toString(16).padStart(2, "0");
+        const text = normalize(`${p.name} ${p.short} ${p.desc} ${key} ${hex} 0x${hex} 01${hex}`);
         return words.every((w) => text.includes(w));
       };
       let shown = 0;
       for (const cat of CATEGORY_ORDER) {
         const items = state.catalog.filter(
-          (m) => m.category === cat && matches(m.key, m.pid) && (!connected || showUnsupported || isSupported(m.key) || state.liveKeys.includes(m.key)),
+          (m) => m.category === cat && matches(m.key, m.pid) && (showUnsupported || canChoose(m.key) || state.liveKeys.includes(m.key)),
         );
         if (!items.length) continue;
         shown += items.length;
@@ -203,14 +206,15 @@ export function mount(root: HTMLElement) {
             null,
             h("legend", null, t(`categories.${cat}`)),
             items.map((m) => {
-              const supported = isSupported(m.key);
+              const supported = canChoose(m.key);
+              const checked = state.liveKeys.includes(m.key);
               return h(
                 "label",
-                { class: `check ${supported ? "" : "disabled"}`, title: supported ? pidText(m.key).desc : t("dashboard.notSupported") },
+                { class: `check ${supported || checked ? "" : "disabled"}`, title: pidText(m.key).desc },
                 h("input", {
                   type: "checkbox",
-                  disabled: !supported,
-                  checked: state.liveKeys.includes(m.key),
+                  disabled: !supported && !checked,
+                  checked,
                   onchange: (e: Event) => {
                     const checked = (e.target as HTMLInputElement).checked;
                     const keys = checked ? [...state.liveKeys, m.key] : state.liveKeys.filter((k) => k !== m.key);
@@ -218,13 +222,14 @@ export function mount(root: HTMLElement) {
                   },
                 }),
                 h("span", null, pidText(m.key).name),
+                supported ? "" : h("span", { class: "badge" }, t("dashboard.unavailable")),
               );
             }),
           ),
         );
       }
       if (!shown) list.append(h("p", { class: "muted small" }, t("dashboard.pickerNone")));
-      makerBox.replaceChildren(makerPicker(query, (keys) => void apply(keys)));
+      makerBox.replaceChildren(makerPicker(query, apply));
     };
     const search = h("input", {
       type: "search",
@@ -242,8 +247,8 @@ export function mount(root: HTMLElement) {
         "div",
         { class: "row" },
         h("p", { class: "muted small grow" }, t("dashboard.chooseHelp")),
-        button(t("dashboard.selectDefault"), () => apply(DEFAULT_KEYS.filter(isSupported)), "ghost"),
-        button(t("dashboard.selectAll"), () => apply(state.catalog.map((m) => m.key).filter(isSupported)), "ghost"),
+        button(t("dashboard.selectDefault"), () => apply(DEFAULT_KEYS.filter(canChoose)), "ghost"),
+        button(t("dashboard.selectAll"), () => apply(state.catalog.map((m) => m.key).filter(canChoose)), "ghost"),
         button(t("dashboard.selectNone"), () => apply([]), "ghost"),
       ),
       h(
@@ -269,8 +274,11 @@ export function mount(root: HTMLElement) {
       list,
       makerBox,
     );
+    refreshPicker = () => {
+      if (!picker.hidden) renderList();
+    };
     renderList();
-    search.focus();
+    if (focus) search.focus();
   };
 
   // Ready-made layouts: one click replaces the chosen parameters.
@@ -278,9 +286,10 @@ export function mount(root: HTMLElement) {
   const renderPresets = () => {
     clear(presetRow);
     const all = state.catalog.map((m) => m.key);
-    const active = matchPreset(state.liveKeys, isSupported, all);
+    const active = state.selectedPanelActive ? "selected" : matchPreset(state.liveKeys, canChoose, all);
     presetRow.append(h("span", { class: "muted small" }, t("dashboard.presets")));
-    for (const id of Object.keys(PRESETS) as PresetId[]) {
+    const ids = ["selected", ...Object.keys(PRESETS) as PresetId[]] as const;
+    for (const id of ids) {
       presetRow.append(
         h(
           "button",
@@ -290,15 +299,12 @@ export function mount(root: HTMLElement) {
             "aria-pressed": String(id === active),
             title: t(`dashboard.preset.${id}.help`),
             onclick: async () => {
-              // Clicking the active preset again unselects it: back to everything.
-              const keys = presetKeys(presetAfterClick(id, active), isSupported, all);
-              setLiveKeys(keys);
-              try {
-                await api.setLive(readKeys(), state.polling);
-              } catch (e) {
-                toast(errorText(e), "error");
+              if (id === "selected") {
+                await applyPanel(state.selectedKeys, true);
+                return;
               }
-              if (!picker.hidden) renderPicker();
+              const keys = presetKeys(presetAfterClick(id, active === "selected" ? undefined : active), canChoose, all);
+              await applyPanel(keys, false);
             },
           },
           t(`dashboard.preset.${id}.name`),
@@ -399,7 +405,8 @@ export function mount(root: HTMLElement) {
       tripActions.append(
         button(t("trip.addKeys"), () => {
           const keys = [...state.liveKeys, ...missing];
-          setLiveKeys(keys);
+          if (state.selectedPanelActive) setDashboardPanel(keys, true);
+          else setLiveKeys(keys);
           api.setLive(readKeys(), state.polling).catch((e) => toast(errorText(e), "error"));
         }, "ghost"),
       );
@@ -578,7 +585,7 @@ export function mount(root: HTMLElement) {
   };
 
   // First visit after connecting: keep only what this car supports.
-  if (!state.playback && state.adapter && state.liveKeys.every((k) => !isSupported(k) || k === "battery_voltage")) {
+  if (!state.selectedPanelActive && !state.playback && state.adapter && state.liveKeys.every((k) => !isSupported(k) || k === "battery_voltage")) {
     setLiveKeys(DEFAULT_KEYS.filter(isSupported));
   }
 
@@ -621,12 +628,18 @@ export function mount(root: HTMLElement) {
     on("live-keys", renderTrip),
     on("live-keys", renderCards),
     on("live-keys", renderPresets),
+    on("live-keys", () => refreshPicker()),
     on("maker", () => {
       renderCards();
-      if (!picker.hidden) renderPicker();
+      refreshPicker();
     }),
     on("recording", renderToolbar),
-    on("connection", renderToolbar),
+    on("connection", () => {
+      renderToolbar();
+      renderCards();
+      renderPresets();
+      if (!picker.hidden) renderPicker();
+    }),
     on("blackbox", renderToolbar),
   ];
   void autoStartReading();

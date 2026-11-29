@@ -2,6 +2,7 @@
 
 | Origem | Licença | O que foi aproveitado | Onde está |
 | --- | --- | --- | --- |
+| [SAE J1979-DA (outubro de 2011, tabelas B92 e B94)](https://zpost.com/forums/attachment.php?attachmentid=1460101&d=1468796937&s=792c484ee079d2d205539aa7012025a7) e [resumo técnico da Ford (pág. 6)](https://www.fordservicecontent.com/Ford_Content/catalog/motorcraft/OBD_System_Operation_Update.pdf#page=6) | Consulta técnica, sem texto ou código copiado | Escalas e disponibilidade dos campos de turbo e wastegate, e significado dos períodos dos contadores de falha de combustão | `pid.rs`, `elm327.rs`, `src/locales/` |
 | [pyOBD](https://github.com/alexfare/pyobd) (Donour Sizemore, Secons Ltd., Jure Poljsak, FareBrothers) | GPL-2.0-or-later | Descrições em inglês de ~1.900 códigos genéricos (`obd2_codes.py`) | `crates/obd-core/data/dtc_descriptions.json` (entradas só com `en`) |
 | pyOBD / [python-OBD](https://github.com/brendan-w/python-OBD) | GPL-2.0-or-later | Ideia da sonda rápida de baud rate (`\x7F\x7F\r`) e da tentativa de protocolos um por um (`ATTP`) | `transport/serial.rs` (`probe_baud_rate`), `elm327.rs` (`try_protocols_one_by_one`), reescritos em Rust |
 | [Libre Diagnostic](https://github.com/Libre-Diagnosctic/libre-automotive-diagnostic) | AGPL-3.0 | Tabelas de códigos específicos por marca (Audi, BMW, Ford, Honda, Hyundai, Kia, Mazda, Nissan, Toyota, Volkswagen) | `crates/obd-core/data/dtc_brands.json` |

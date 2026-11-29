@@ -66,9 +66,11 @@ export const ESSENTIAL_KEYS = [
   "battery_voltage",
 ];
 
-function loadKeys(name = "liveKeys"): string[] | null {
+function loadKeys(name: string): string[] | null {
   return readJson<string[] | null>(name, isStringArray, null);
 }
+
+const savedLiveKeys = loadKeys("liveKeys");
 
 export const state = {
   connection: "disconnected" as "disconnected" | "connecting" | "connected",
@@ -79,7 +81,10 @@ export const state = {
   catalog: [] as PidMeta[],
   /** Manufacturer parameters of the car model chosen in the profile (maker.ts). */
   maker: new Map<string, MakerParam>(),
-  liveKeys: loadKeys() ?? [...DEFAULT_KEYS],
+  liveKeys: savedLiveKeys ?? [...DEFAULT_KEYS],
+  selectedKeys: loadKeys("selectedPanelKeys") ?? savedLiveKeys ?? [...DEFAULT_KEYS],
+  selectedPanelActive: readJson("selectedPanelActive", (value): value is boolean => typeof value === "boolean", false),
+  unavailableLiveKeys: new Set<string>(),
   /** Parameters chosen on the Charts screen; null = follow the dashboard. */
   chartKeys: loadKeys("chartKeys"),
   polling: false,
@@ -171,7 +176,13 @@ export function isSupported(key: string): boolean {
   if (key === "battery_voltage") return true;
   if (isMakerKey(key)) return state.maker.has(key) && adapterIsCan();
   const m = meta(key);
-  return !!m && !!state.adapter && state.adapter.supported_pids.includes(m.pid);
+  return !!m && !!state.adapter && state.adapter.supported_pids.includes(m.pid)
+    && !state.adapter.unsupported_pid_keys?.includes(key);
+}
+
+/** A parameter the current session can still read. */
+export function isLiveAvailable(key: string): boolean {
+  return isSupported(key) && !state.unavailableLiveKeys.has(key);
 }
 
 /** True when live values are available: a connection or a replayed recording. */
@@ -181,13 +192,23 @@ export function hasLiveSource(): boolean {
 
 /** Keys shown on the dashboard and HUD right now. */
 export function displayKeys(): string[] {
-  return state.playback ? state.playback.keys : state.liveKeys.filter(isSupported);
+  return state.playback ? state.playback.keys : state.liveKeys.filter(isLiveAvailable);
 }
 
 export function setLiveKeys(keys: string[]) {
   state.liveKeys = keys;
   writeJson("liveKeys", keys);
   emit("live-keys");
+}
+
+/** Save manual edits separately so ready-made panels can be used temporarily. */
+export function setDashboardPanel(keys: string[], selected: boolean) {
+  if (selected) state.selectedKeys = keys;
+  // Persist the migrated selection before the first preset overwrites liveKeys.
+  writeJson("selectedPanelKeys", state.selectedKeys);
+  state.selectedPanelActive = selected;
+  writeJson("selectedPanelActive", selected);
+  setLiveKeys(keys);
 }
 
 /** Keeps the chart choice and makes sure those parameters are read too. */
@@ -208,7 +229,7 @@ export function setChartKeys(keys: string[] | null) {
  * the black box on, the essential parameters.
  */
 export function readKeys(): string[] {
-  const out = [...state.liveKeys];
+  const out = state.liveKeys.filter(isLiveAvailable);
   for (const k of state.chartKeys ?? []) {
     const add = isCalc(k) ? (calcInputs(k, isSupported) ?? []) : isSupported(k) ? [k] : [];
     for (const a of add) if (!out.includes(a)) out.push(a);
@@ -216,7 +237,7 @@ export function readKeys(): string[] {
   if (state.journeyActive) for (const a of journeyInputs(isSupported)) if (!out.includes(a)) out.push(a);
   for (const a of state.extraKeys) if (isSupported(a) && !out.includes(a)) out.push(a);
   if (state.blackbox && !state.playback) for (const a of ESSENTIAL_KEYS) if (isSupported(a) && !out.includes(a)) out.push(a);
-  return out;
+  return out.filter((key) => !state.unavailableLiveKeys.has(key));
 }
 
 /** Adds values computed by the app (see calc.ts) to the history at time `t` (s). */
@@ -296,6 +317,7 @@ export function pushLog(e: LogEvent) {
 }
 
 export function resetLiveData() {
+  state.lastDropped = [];
   state.latest = {};
   state.lastFrameT = undefined;
   state.minmax = {};

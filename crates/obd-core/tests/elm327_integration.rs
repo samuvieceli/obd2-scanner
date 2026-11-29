@@ -212,6 +212,57 @@ fn multi_pid_parses_real_can_answer() {
 }
 
 #[test]
+fn turbo_fields_are_discovered_and_read_in_a_group() {
+    let mut elm = demo(false);
+    for key in ["wastegate_cmd_b", "wastegate_b"] {
+        assert!(elm.info.unsupported_pid_keys.iter().any(|k| k == key));
+    }
+    let values = elm.read_pids_multi(&[0x70, 0x72, 0x0C]).unwrap();
+    let keys: Vec<_> = values.iter().map(|(key, _)| key.as_str()).collect();
+    assert_eq!(
+        keys,
+        [
+            "boost_pressure_cmd_a",
+            "boost_pressure_a",
+            "wastegate_cmd_a",
+            "wastegate_a",
+            "rpm"
+        ]
+    );
+}
+
+#[test]
+fn turbo_readings_distinguish_missing_fields_valid_zero_and_short_answers() {
+    let transport = ScriptedTransport::new()
+        .expect(
+            "0170",
+            "00C\r0: 41 70 02 FF FF 0C\r1: 80 00 00 00 00 00 00\r\r>",
+        )
+        .expect("0172", "41 72 05 00 FF 80 FF\r\r>")
+        .expect("0172", "41 72 01 00\r\r>")
+        .expect("0172", "41 72 00 FF FF FF FF\r\r>")
+        .expect("0172", "41 72 01 80 00 00 00\r41 72 02 00 FF 00 00\r\r>");
+    let mut elm = Elm327::new(Box::new(transport), fast_config());
+    assert_eq!(
+        elm.read_pid_values(0x70).unwrap(),
+        [("boost_pressure_a".into(), 100.0)]
+    );
+    assert_eq!(
+        elm.read_pid_values(0x72).unwrap(),
+        [
+            ("wastegate_cmd_a".into(), 0.0),
+            ("wastegate_cmd_b".into(), 50.196)
+        ]
+    );
+    assert!(matches!(elm.read_pid_values(0x72), Err(ObdError::Parse(_))));
+    assert!(matches!(elm.read_pid_values(0x72), Err(ObdError::NoData)));
+    assert_eq!(
+        elm.read_pid_values(0x72).unwrap(),
+        [("wastegate_cmd_a".into(), 50.196)]
+    );
+}
+
+#[test]
 fn reads_high_range_pids_and_odometer() {
     let mut elm = demo(false);
     assert!(

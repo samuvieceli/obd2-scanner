@@ -6,7 +6,7 @@ import { t } from "../i18n";
 import { chooseMakerModel, makerExperimental, makerModels, makerOffered, makerYear, setMakerExperimental, suggestedModels } from "../maker";
 import { profile } from "../prefs";
 import { normalize } from "../search";
-import { adapterIsCan, state } from "../store";
+import { adapterIsCan, isLiveAvailable, state } from "../store";
 import { h } from "../ui";
 
 /** Re-rendered by the dashboard picker; `apply` saves the live keys. */
@@ -69,13 +69,16 @@ export function makerPicker(query: string, apply: (keys: string[]) => void): HTM
         "fieldset",
         null,
         h("legend", null, legend.startsWith("maker.") ? group : legend),
-        items.map((p) =>
-          h(
+        items.map((p) => {
+          const checked = state.liveKeys.includes(p.key);
+          const available = !state.adapter || isLiveAvailable(p.key);
+          return h(
             "label",
-            { class: "check", title: t(p.verified ? "maker.tipVerified" : "maker.tipExperimental") },
+            { class: `check ${available || checked ? "" : "disabled"}`, title: t(p.verified ? "maker.tipVerified" : "maker.tipExperimental") },
             h("input", {
               type: "checkbox",
-              checked: state.liveKeys.includes(p.key),
+              checked,
+              disabled: !available && !checked,
               onchange: (e: Event) => {
                 const on_ = (e.target as HTMLInputElement).checked;
                 apply(on_ ? [...state.liveKeys, p.key] : state.liveKeys.filter((k) => k !== p.key));
@@ -83,8 +86,9 @@ export function makerPicker(query: string, apply: (keys: string[]) => void): HTM
             }),
             h("span", null, p.name),
             p.verified ? "" : h("span", { class: "badge badge-warn" }, t("maker.badge")),
-          ),
-        ),
+            available ? "" : h("span", { class: "badge" }, t("dashboard.unavailable")),
+          );
+        }),
       ),
     );
   }

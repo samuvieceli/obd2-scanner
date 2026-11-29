@@ -399,7 +399,7 @@ async function boot() {
     pushFrame(f);
     if (f.dropped.length) {
       const names = f.dropped.join(", ");
-      state.liveKeys = state.liveKeys.filter((k) => !f.dropped.includes(k));
+      for (const key of f.dropped) state.unavailableLiveKeys.add(key);
       if (state.chartKeys) setChartKeys(state.chartKeys.filter((k) => !f.dropped.includes(k)));
       emit("live-keys");
       toast(t("dashboard.dropped", { names }), "info");

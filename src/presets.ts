@@ -10,13 +10,15 @@ export type PresetId = "full" | "daily" | "trip" | "injection" | "turbo";
 type Entry = string | string[];
 
 const CONSUMPTION: Entry[] = [["fuel_rate", "maf", "intake_map"], "intake_temp"];
+const TURBO: Entry[] = [["boost_pressure_a", "intake_map"], "boost_pressure_cmd_a", "baro_pressure",
+  "wastegate_cmd_a", "wastegate_a", "wastegate_cmd_b", "wastegate_b"];
 
 export const PRESETS: Record<PresetId, Entry[]> = {
   full: [],
   daily: ["speed", "rpm", "coolant_temp", "battery_voltage", "fuel_level", ...CONSUMPTION],
   trip: ["speed", "fuel_level", "engine_load", "coolant_temp", "rpm", ...CONSUMPTION],
   injection: ["stft_b1", "ltft_b1", ["o2_b1s1", "lambda_b1s1", "wb_lambda_s1"], "o2_b1s2", "timing_advance", ["intake_map", "maf"], "rpm", "engine_load", "coolant_temp"],
-  turbo: [["boost_pressure_a", "intake_map"], "intake_temp", "timing_advance", "throttle", "rpm", "engine_load", "speed"],
+  turbo: [...TURBO, "intake_temp", "timing_advance", "throttle", "rpm", "engine_load", "speed"],
 };
 
 /** The parameters of a preset this car supports (`all`: every known key, for "full"). */
@@ -58,7 +60,7 @@ export const CHART_PRESETS: Record<ChartPresetId, Entry[]> = {
   electrical: ["battery_voltage", "module_voltage", "rpm"],
   consumption: ["calc_fuel_flow", "calc_economy", "speed", "rpm", "engine_load"],
   acceleration: ["speed", "rpm", "throttle", ["accel_pedal_d", "relative_pedal"], "engine_load", "timing_advance"],
-  turbo: [["boost_pressure_a", "intake_map"], "boost_pressure_cmd_a", "intake_temp", "timing_advance", "throttle", "rpm"],
+  turbo: [...TURBO, "intake_temp", "timing_advance", "throttle", "rpm"],
 };
 
 /** The parameters of chart preset `id` available here (`dashboard`: null = follow it). */

@@ -186,7 +186,7 @@ pub struct Simulator {
 const SUPPORTED: &[u8] = &[
     0x01, 0x03, 0x04, 0x05, 0x06, 0x07, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x14, 0x15, 0x1C,
     0x1F, 0x20, 0x21, 0x2F, 0x30, 0x31, 0x33, 0x3C, 0x40, 0x42, 0x44, 0x46, 0x49, 0x4E, 0x51, 0x52,
-    0x5C, 0x5E, 0x60, 0x80, 0xA0, 0xA6,
+    0x5C, 0x5E, 0x60, 0x70, 0x72, 0x80, 0xA0, 0xA6,
 ];
 
 impl Simulator {
@@ -436,6 +436,20 @@ impl Simulator {
             0x52 => vec![pct(27.0)],
             0x5C => vec![u8c(e.oil_temp + 40.0)],
             0x5E => u16c(e.maf * 0.33 * 20.0),
+            // One simulated turbo. The B fields are present in the packet but unsupported.
+            0x70 => {
+                let boost = (e.load - 30.0).max(0.0);
+                let mut data = vec![0x03];
+                data.extend(u16c((101.0 + boost) * 32.0));
+                data.extend(u16c((101.0 + boost * 0.94) * 32.0));
+                data.resize(10, 0);
+                data
+            }
+            0x72 => {
+                let target = (100.0 - e.load * 1.5).max(0.0);
+                let actual = (100.0 - e.load * 1.4).max(0.0);
+                vec![0x03, pct(target), pct(actual), 0, 0]
+            }
             0x4E => u16c(if self.cleared {
                 e.run_time / 60.0
             } else {

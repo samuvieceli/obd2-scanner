@@ -38,6 +38,8 @@ pub struct PidDef {
     pub offset: usize,
     /// Bytes used by the formula, starting at `offset`.
     pub len: usize,
+    /// Field availability bits in the first data byte, or zero for ordinary PIDs.
+    pub(crate) support_mask: u8,
     pub category: PidCategory,
     pub formula: fn(&[u8]) -> f64,
 }
@@ -61,8 +63,20 @@ pub struct PidValue {
 }
 
 impl PidDef {
+    pub(crate) fn supports_data(&self, data: &[u8]) -> bool {
+        self.support_mask == 0
+            || data
+                .first()
+                .is_some_and(|flags| flags & self.support_mask != 0)
+    }
+
     pub fn decode_value(&self, data: &[u8]) -> Result<PidValue> {
-        let need = self.offset + self.len;
+        let end = self.offset + self.len;
+        let need = if self.support_mask == 0 {
+            end
+        } else {
+            self.bytes
+        };
         if data.len() < need {
             return Err(ObdError::Parse(format!(
                 "PID {:02X}: expected {} bytes, got {}",
@@ -71,7 +85,10 @@ impl PidDef {
                 data.len()
             )));
         }
-        let value = (self.formula)(&data[self.offset..need]);
+        if !self.supports_data(data) {
+            return Err(ObdError::NoData);
+        }
+        let value = (self.formula)(&data[self.offset..end]);
         Ok(PidValue {
             pid: self.pid,
             value: (value * 1000.0).round() / 1000.0,
@@ -122,6 +139,7 @@ macro_rules! pid {
             bytes: $bytes,
             offset: 0,
             len: $bytes,
+            support_mask: 0,
             category: $cat,
             formula: $f,
         }
@@ -132,6 +150,14 @@ macro_rules! pid {
 /// `offset` using `len` bytes. Mostly from SAE J1979 2008+ PIDs; list
 /// cross-checked with AndrOBD's pids.csv (GPL-3.0).
 macro_rules! pidx {
+    ($pid:expr, $key:expr, $unit:expr, $min:expr, $max:expr, $total:expr, $offset:expr, $len:expr, $cat:expr, $f:expr, $mask:expr) => {
+        PidDef {
+            support_mask: $mask,
+            ..pidx!(
+                $pid, $key, $unit, $min, $max, $total, $offset, $len, $cat, $f
+            )
+        }
+    };
     ($pid:expr, $key:expr, $unit:expr, $min:expr, $max:expr, $total:expr, $offset:expr, $len:expr, $cat:expr, $f:expr) => {
         PidDef {
             pid: $pid,
@@ -142,6 +168,7 @@ macro_rules! pidx {
             bytes: $total,
             offset: $offset,
             len: $len,
+            support_mask: 0,
             category: $cat,
             formula: $f,
         }
@@ -559,7 +586,8 @@ pub static PIDS: &[PidDef] = &[
         1,
         2,
         Air,
-        |d| ab(d) / 32.0
+        |d| ab(d) / 32.0,
+        0x01
     ),
     pidx!(
         0x70,
@@ -571,7 +599,60 @@ pub static PIDS: &[PidDef] = &[
         3,
         2,
         Air,
-        |d| ab(d) / 32.0
+        |d| ab(d) / 32.0,
+        0x02
+    ),
+    pidx!(
+        0x72,
+        "wastegate_cmd_a",
+        "%",
+        0.0,
+        100.0,
+        5,
+        1,
+        1,
+        Air,
+        percent,
+        0x01
+    ),
+    pidx!(
+        0x72,
+        "wastegate_a",
+        "%",
+        0.0,
+        100.0,
+        5,
+        2,
+        1,
+        Air,
+        percent,
+        0x02
+    ),
+    pidx!(
+        0x72,
+        "wastegate_cmd_b",
+        "%",
+        0.0,
+        100.0,
+        5,
+        3,
+        1,
+        Air,
+        percent,
+        0x04
+    ),
+    pidx!(
+        0x72,
+        "wastegate_b",
+        "%",
+        0.0,
+        100.0,
+        5,
+        4,
+        1,
+        Air,
+        percent,
+        0x08
     ),
     pidx!(
         0x73,
