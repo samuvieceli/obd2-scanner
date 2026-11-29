@@ -20,6 +20,7 @@ import { initSafety } from "./views/safety";
 import { SPEEDS, seek, setSpeed, stopPlayback, togglePlay } from "./playback";
 import { fmtNum } from "./i18n";
 import { loadMaker } from "./maker";
+import { debugOn, initDebug, onDebugChange, sendContext } from "./debuglog";
 
 import * as connection from "./views/connection";
 import * as dashboard from "./views/dashboard";
@@ -131,6 +132,12 @@ function renderStatus() {
   }
   if (state.recording.recording) {
     statusEl.append(h("span", { class: "pill pill-rec" }, h("span", { class: "dot" }), t("status.recording")));
+  }
+  // Debug mode writes everything down: always visible, so it is not forgotten on.
+  if (debugOn()) {
+    statusEl.append(
+      h("a", { class: "pill pill-warn", href: "#/settings", title: t("status.debugHelp") }, h("span", { class: "dot" }), t("status.debug")),
+    );
   }
 }
 
@@ -461,6 +468,8 @@ async function boot() {
     }
   });
   on("recording", renderStatus);
+  // Settings of the new profile or language for the debug diary.
+  sendContext();
   let lastRate = 0;
   on("frame", () => {
     if (Math.abs(lastRate - state.rateHz) >= 0.5) {
@@ -485,6 +494,8 @@ async function boot() {
     void diagnostics.relocalizeDtcs();
   });
   window.addEventListener("hashchange", renderView);
+  onDebugChange(renderStatus);
+  await initDebug();
   layout();
   // Safety notice on top of everything until the user confirms it.
   initSafety();

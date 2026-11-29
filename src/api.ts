@@ -1,6 +1,15 @@
 // Typed bridge to the Rust backend (src-tauri/src/lib.rs).
-import { invoke } from "@tauri-apps/api/core";
+import { invoke as tauriInvoke, type InvokeArgs } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { debugEvent } from "./debuglog";
+
+/** Calls Rust; a failed command is also noted in the debug diary (when on). */
+function invoke<T>(cmd: string, args?: InvokeArgs): Promise<T> {
+  return tauriInvoke<T>(cmd, args).catch((e: unknown) => {
+    debugEvent("error", `command ${cmd} failed`, { error: e });
+    throw e;
+  });
+}
 
 export interface CmdError {
   code: string;
@@ -249,6 +258,30 @@ export interface AiStatus {
   claudeConfigured: boolean;
 }
 
+/** A debug session (one start of the program with debug mode on). */
+export interface DebugSession {
+  id: string;
+  started_at_unix_ms: number;
+  bytes: number;
+  app_version: string;
+}
+
+/** Debug mode (Settings → Debug mode, see src-tauri/src/debug.rs). */
+export interface DebugStatus {
+  enabled: boolean;
+  sinceUnixMs: number;
+  autoOffUnixMs: number;
+  /** It turned itself off at this start (its days were over). */
+  autoTurnedOff: boolean;
+  writer: { session: string | null; failed: boolean; dropped: number };
+  /** Newest first. */
+  sessions: DebugSession[];
+  totalBytes: number;
+  folder: string;
+  /** Privacy switch of Settings → AI, which the diary follows. */
+  privacy: "private" | "full";
+}
+
 /** One question the AI asked. */
 export interface AiAccess {
   t_unix_ms: number;
@@ -430,6 +463,11 @@ export const api = {
   aiLog: () => invoke<AiAccess[]>("ai_log"),
   aiClearLog: () => invoke<void>("ai_clear_log"),
   aiSetupClaude: () => invoke<AiStatus>("ai_setup_claude"),
+  debugStatus: () => invoke<DebugStatus>("debug_status"),
+  debugSet: (enabled: boolean) => invoke<DebugStatus>("debug_set", { enabled }),
+  debugExport: (ids: string[], path: string) => invoke<number>("debug_export", { ids, path }),
+  /** One session, or (no id) every one but the session being written. */
+  debugDelete: (id?: string) => invoke<DebugStatus>("debug_delete", { id: id ?? null }),
 };
 
 export const events = {

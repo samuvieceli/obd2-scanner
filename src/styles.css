@@ -665,3 +665,4 @@ body.mini-mode > :not(.mini) { display: none !important; }
 .ai-access fieldset.plain legend { font-weight: 600; margin-bottom: 4px; }
 .ai-access h3 { margin: 16px 0 4px; font-size: 1rem; }
 .ai-access .ai-rec { align-items: center; gap: 8px; }
+a.pill { text-decoration: none; color: inherit; }
