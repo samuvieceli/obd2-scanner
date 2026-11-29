@@ -147,17 +147,28 @@ pub fn save(dir: &Path, s: &Session) -> std::io::Result<PathBuf> {
 }
 
 fn pinned(dir: &Path) -> BTreeSet<String> {
-    std::fs::read_to_string(dir.join(PINNED_FILE))
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default()
+    read_pinned(dir).unwrap_or_default()
+}
+
+/// The pinned names; `None` when the list exists but cannot be read (locked
+/// by an antivirus, damaged): then nothing may be deleted, it could be pinned.
+fn read_pinned(dir: &Path) -> Option<BTreeSet<String>> {
+    match std::fs::read_to_string(dir.join(PINNED_FILE)) {
+        Ok(t) => serde_json::from_str(&t).ok(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(BTreeSet::new()),
+        Err(_) => None,
+    }
 }
 
 fn save_pinned(dir: &Path, names: &BTreeSet<String>) -> std::io::Result<()> {
+    // Written beside it first, so a crash never leaves half a list.
+    let path = dir.join(PINNED_FILE);
+    let tmp = path.with_extension("tmp");
     std::fs::write(
-        dir.join(PINNED_FILE),
+        &tmp,
         serde_json::to_string(names).unwrap_or_else(|_| "[]".into()),
-    )
+    )?;
+    std::fs::rename(&tmp, &path)
 }
 
 /// The recording files, newest first, with their size.
@@ -189,7 +200,9 @@ fn files(dir: &Path) -> Vec<(String, u64)> {
 /// Deletes the oldest files past the limits. Pinned files are never
 /// deleted and do not count.
 pub fn prune(dir: &Path) {
-    let keep = pinned(dir);
+    let Some(keep) = read_pinned(dir) else {
+        return;
+    };
     let (mut count, mut bytes) = (0usize, 0u64);
     for (name, size) in files(dir) {
         if keep.contains(&name) {
@@ -395,6 +408,19 @@ mod tests {
         // Only files of the folder can be touched.
         assert!(file_in(&dir, "../outro.json").is_err());
         assert!(file_in(&dir, &oldest).is_ok());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn damaged_pin_list_deletes_nothing() {
+        let dir = folder("damaged-pins");
+        for i in 0..KEEP_FILES as u64 + 3 {
+            save(&dir, &session(1_000 + i, "P0301")).unwrap();
+        }
+        // Half-written list (power lost while saving it).
+        std::fs::write(dir.join(PINNED_FILE), "[\"falha-10").unwrap();
+        prune(&dir);
+        assert_eq!(files(&dir).len(), KEEP_FILES + 3);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

@@ -72,6 +72,11 @@ impl Recorder {
     }
 
     pub fn start(&mut self, template: Session) {
+        // Already recording (double click, two windows): keep that recording
+        // and its safety copy instead of starting over.
+        if self.active.is_some() {
+            return;
+        }
         let mut s = template;
         s.started_at_unix_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -209,7 +214,11 @@ impl Recorder {
             if let Some(mut b) = self.backup.take() {
                 let _ = writeln!(b.file, "{END_LINE}").and_then(|_| flush(&mut b));
             }
-            self.last = Some(Arc::new(s));
+            // An empty recording (stopped at once, link lost) must not
+            // replace the previous one, which may not be exported yet.
+            if !s.frames.is_empty() || self.last.is_none() {
+                self.last = Some(Arc::new(s));
+            }
         }
         self.last.as_deref()
     }
@@ -365,6 +374,26 @@ mod tests {
         // Offered only once.
         assert_eq!(Recorder::with_backup(dir.clone()).recover(), None);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn empty_recording_keeps_the_previous_one() {
+        let mut r = Recorder::default();
+        r.start(Session::default());
+        r.push(frame(800.0));
+        r.push(frame(900.0));
+        r.stop();
+        // Started again and stopped at once (or the link dropped).
+        r.start(Session::default());
+        r.start(Session::default()); // a second start keeps the first
+        r.push(frame(1000.0));
+        r.start(Session::default());
+        assert_eq!(r.frame_count(), 1);
+        r.stop();
+        assert_eq!(r.last.as_ref().unwrap().frames.len(), 1);
+        r.start(Session::default());
+        r.stop();
+        assert_eq!(r.last.as_ref().unwrap().frames.len(), 1);
     }
 
     #[test]
