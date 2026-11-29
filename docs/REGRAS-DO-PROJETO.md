@@ -18,12 +18,12 @@ Há dois tipos de regra:
 | # | Regra | Por quê |
 | --- | --- | --- |
 | P1 | **Só leitura.** O programa lê o carro e nunca grava nada nas centrais (sem codificação, configuração, reset de módulo, teste de atuadores). A única ação permitida é **apagar códigos de falha**, e só com o motor parado e o carro parado. | Uma escrita errada pode travar uma central e deixar o carro parado. |
-| P2 | **O adaptador também não é alterado de forma permanente.** Comandos que gravam na memória do ELM327 (`ATPP`, `ATCV`, `ATSD`, `ATBRD`) são recusados, e toda ferramenta que muda alguma configuração temporária devolve o adaptador como estava. | Clones baratos podem ficar inutilizáveis. |
+| P2 | **O adaptador também não é alterado de forma permanente.** Comandos que gravam na memória do ELM327 (`ATPP`, `ATCV`, `ATSD`, `ATBRD` e semelhantes, como `ATBRT` e `AT@3`) são recusados, e toda ferramenta que muda alguma configuração temporária devolve o adaptador como estava. | Clones baratos podem ficar inutilizáveis. |
 | P3 | **Aviso de segurança ao abrir.** Antes de usar, a pessoa lê e aceita o aviso (não usar dirigindo, testes de desempenho só em área fechada, resultados são indícios, prender bem adaptador e cabos, sem garantia). Se o texto mudar de forma importante, o aviso aparece de novo para todos. | Proteger quem usa e deixar claros os limites do programa. |
 | P4 | **Diagnóstico é indício, não sentença.** Toda interpretação automática diz o que foi visto e o que verificar, com confirmação por tempo para evitar alarme falso. | Um scanner OBD2 genérico não vê tudo; a palavra final é de um mecânico. |
 | P5 | **Dados não conferidos ficam marcados como experimentais** (ou escondidos atrás de uma opção "experimental"). Códigos próprios de montadora sem fonte confiável mostram esse aviso em vez de um texto inventado. | Melhor dizer "não sei" do que dar uma informação errada. |
 | P18 | **Modo demonstração não deixa rastro.** O carro virtual não grava nada: nem caixa-preta, viagens, calibração, perfil ou acesso da IA. | Dados de um carro de mentira não podem se misturar com os do carro real. |
-| P19 | **Privacidade no acesso da IA.** O acesso é opcional, vem desligado, roda só no computador do usuário e o padrão é **Privado** (esconde chassi/VIN, nome do perfil e localização). Tudo fica registrado e pode ser apagado pelo usuário. | Os dados do carro e da pessoa são dela. |
+| P19 | **Privacidade no acesso da IA.** O acesso é opcional e vem **desligado**. As cópias ficam criptografadas no computador, mas o que a IA lê vai para os servidores da empresa dela, e isso é dito claramente antes de ligar. O padrão é **Privado** (esconde chassi/VIN, nome do perfil e localização). Cada consulta fica no registro de acessos e o usuário pode apagar tudo. A IA só lê: nunca manda comando ao carro. | Os dados do carro e da pessoa são dela, e ela precisa saber para onde eles vão. |
 
 ### 1.2 Plataforma e conexão
 
@@ -66,7 +66,7 @@ Há dois tipos de regra:
 | T4 | **Decisões grandes viram notificação**, com explicação para leigo, mesmo quando o dono do projeto está ausente. O resto segue sozinho. |
 | T5 | **Trabalho interrompido (por exemplo, por limite de uso) é retomado sozinho**, parando só para decisões importantes. |
 | T17 | **Propostas prontas para o dono e para outra IA:** toda proposta de função nova ou de revisão de código traz (1) um resumo em linguagem simples para leigo, com opções e a recomendada, esperando aprovação antes de mexer no código, e (2) um bloco técnico organizado e autocontido, pronto para copiar e enviar a outra IA para segunda opinião. |
-| T18 | **Trabalho em turnos entre IAs:** nunca duas IAs editam a mesma pasta ou *branch* ao mesmo tempo. Cada tarefa roda em *branch* separada (via Pull Request) e só entra na `main` após aprovação do dono do projeto e com todas as verificações automáticas (CI) aprovadas sem erros. |
+| T18 | **Trabalho em turnos entre IAs:** nunca duas IAs editam a mesma pasta ou *branch* ao mesmo tempo. Cada tarefa roda em *branch* separada (via Pull Request) e só entra na `main` com todas as verificações automáticas (CI) aprovadas sem erros. A aprovação do dono vale para a função ou a proposta (T1, T2), não para cada Pull Request. | Evita que uma IA desfaça o trabalho da outra. |
 
 ### 2.2 Qualidade
 
@@ -94,7 +94,12 @@ Há dois tipos de regra:
 | --- | --- |
 | T15 | **A versão 1.0.0 só é publicada quando o dono do projeto pedir**, depois de testar no carro dele. |
 | T16 | **Publicação em duas etapas:** a etiqueta `vX.Y.Z` gera um rascunho da página de download com as notas de `docs/release-notes/`; o dono do projeto confere e clica em "Publish release". |
-| T20 | **Instalador do Windows: só `.exe` (instalador) e `.zip` portátil.** O formato `.msi` foi abandonado. | Menos arquivos, menos confusão para quem baixa. |
+| T20 | **Instalador do Windows: só `.exe` (instalador) e `.zip` portátil.** O formato `.msi` foi abandonado. |
+
+### 2.5 Agentes de IA
+
+| # | Regra | Por quê |
+| --- | --- | --- |
 | T21 | **IAs leem as regras antes de trabalhar:** `AGENTS.md` é a fonte única para agentes; `CLAUDE.md`, `GEMINI.md`, `.github/copilot-instructions.md` e `.cursor/rules/` só apontam para ele e para este arquivo, sem copiar regras. | Evita regras duplicadas que ficam desatualizadas. |
 | T22 | **O CI confere as regras mecânicas.** O verificador `tools/check-rules.mjs` roda em todo Pull Request e bloqueia: documento sem cópia em inglês, termos de Portugal, instalador `.msi`, recurso carregado da internet, regra citada que não existe, comando de gravação do adaptador na interface e arquivos de IA sem o apontamento para `AGENTS.md`. Todo Pull Request traz o checklist de `.github/pull_request_template.md`. | Regra que o computador confere não depende da memória da IA. |
 
