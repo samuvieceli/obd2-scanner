@@ -22,4 +22,14 @@ describe("safety notice", () => {
       }
     }
   });
+
+  // P3: when the notice's text changes, everyone sees it again only if
+  // SAFETY_VERSION goes up. This fingerprint makes the change visible: if
+  // it fails, decide whether the change is important (then raise
+  // SAFETY_VERSION) and write down the new fingerprint below.
+  it("text changes are noticed (raise SAFETY_VERSION if important)", () => {
+    let h = 0x811c9dc5;
+    for (const c of JSON.stringify(ptBR.safety.items)) h = Math.imul(h ^ c.codePointAt(0)!, 0x01000193) >>> 0;
+    expect(`v${SAFETY_VERSION}:${h.toString(16)}`).toBe("v1:fc327298");
+  });
 });

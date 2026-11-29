@@ -55,7 +55,9 @@ describe("translations", () => {
   });
 
   it("Brazilian Portuguese avoids European Portuguese words", () => {
-    const pt_PT = /\b(ecrã|ficheiro|utilizador|telemóvel|registo|travão|embraiagem|motor de arranque|gasóleo|contacto|definições|guardar como)\b/i;
+    // \b does not see "ã" or "ó" as letters: use Unicode letter boundaries.
+    const pt_PT = /(?<!\p{L})(ecrã|ficheiro|utilizador|telemóvel|registo|travão|embraiagem|motor de arranque|gasóleo|contacto|definições|guardar como|actualizar|palavra-passe|aceder)(?!\p{L})/iu;
+    expect("o ecrã está").toMatch(pt_PT);
     for (const [k, v] of Object.entries(pt)) expect(v, k).not.toMatch(pt_PT);
   });
 
@@ -69,5 +71,7 @@ describe("translations", () => {
     for (const [k, v] of Object.entries(gb)) expect(v, k).not.toMatch(usWords);
     expect(british("Engine size (liters)")).toBe("Engine size (litres)");
     expect(british("The check engine light usually turns on too.")).toBe("The engine warning light usually turns on too.");
+    expect(british("Normalized air mass; recognize it")).toBe("Normalised air mass; recognise it");
+    expect(british("Tire Pressure Sensor Center")).toBe("Tyre Pressure Sensor Centre");
   });
 });
