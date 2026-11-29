@@ -1,7 +1,7 @@
 // Live dashboard: value cards for the selected parameters + interpretation.
 import { api } from "../api";
 import { pidText, t } from "../i18n";
-import { DEFAULT_KEYS, displayKeys, emit, hasLiveSource, isLiveAvailable, isSupported, meta, on, readKeys, setDashboardPanel, setLiveKeys, state } from "../store";
+import { DEFAULT_KEYS, displayKeys, emit, hasLiveSource, invalidateLiveReadings, isLiveAvailable, isSupported, meta, on, readKeys, setDashboardPanel, setLiveKeys, shownValue, state, supportStatus } from "../store";
 import { warmBadge, busy, button, clear, displayValue, errorText, fmtValue, h, infoTip, notConnected, pidTip, toast, unitOf } from "../ui";
 import type { Category } from "../api";
 import { findingList } from "./findings";
@@ -34,6 +34,7 @@ export async function startPolling(on_: boolean) {
   await api.setLive(readKeys(), on_);
   state.polling = on_;
   state.readingPaused = !on_;
+  if (!on_) invalidateLiveReadings();
   emit("connection");
 }
 
@@ -167,6 +168,7 @@ export function mount(root: HTMLElement) {
   let query = "";
   let showUnsupported = false;
   const canChoose = (key: string) => !state.adapter || isLiveAvailable(key);
+  const confirmed = (key: string) => !state.adapter || isSupported(key);
   const applyPanel = async (keys: string[], selected: boolean) => {
     setDashboardPanel(keys, selected);
     if (state.connection !== "connected") return;
@@ -222,7 +224,9 @@ export function mount(root: HTMLElement) {
                   },
                 }),
                 h("span", null, pidText(m.key).name),
-                supported ? "" : h("span", { class: "badge" }, t("dashboard.unavailable")),
+                connected && !confirmed(m.key)
+                  ? h("span", { class: "badge" }, t(supported ? "dashboard.unconfirmed" : "dashboard.unavailable"))
+                  : "",
               );
             }),
           ),
@@ -247,8 +251,8 @@ export function mount(root: HTMLElement) {
         "div",
         { class: "row" },
         h("p", { class: "muted small grow" }, t("dashboard.chooseHelp")),
-        button(t("dashboard.selectDefault"), () => apply(DEFAULT_KEYS.filter(canChoose)), "ghost"),
-        button(t("dashboard.selectAll"), () => apply(state.catalog.map((m) => m.key).filter(canChoose)), "ghost"),
+        button(t("dashboard.selectDefault"), () => apply(DEFAULT_KEYS.filter(confirmed)), "ghost"),
+        button(t("dashboard.selectAll"), () => apply(state.catalog.map((m) => m.key).filter(confirmed)), "ghost"),
         button(t("dashboard.selectNone"), () => apply([]), "ghost"),
       ),
       h(
@@ -286,7 +290,7 @@ export function mount(root: HTMLElement) {
   const renderPresets = () => {
     clear(presetRow);
     const all = state.catalog.map((m) => m.key);
-    const active = state.selectedPanelActive ? "selected" : matchPreset(state.liveKeys, canChoose, all);
+    const active = state.selectedPanelActive ? "selected" : matchPreset(state.liveKeys, confirmed, all);
     presetRow.append(h("span", { class: "muted small" }, t("dashboard.presets")));
     const ids = ["selected", ...Object.keys(PRESETS) as PresetId[]] as const;
     for (const id of ids) {
@@ -303,7 +307,7 @@ export function mount(root: HTMLElement) {
                 await applyPanel(state.selectedKeys, true);
                 return;
               }
-              const keys = presetKeys(presetAfterClick(id, active === "selected" ? undefined : active), canChoose, all);
+              const keys = presetKeys(presetAfterClick(id, active === "selected" ? undefined : active), confirmed, all);
               await applyPanel(keys, false);
             },
           },
@@ -360,10 +364,16 @@ export function mount(root: HTMLElement) {
 
   const updateValues = () => {
     for (const [key, c] of cards) {
-      const v = state.latest[key];
+      const v = shownValue(key);
+      const hint = v === undefined && state.polling && !state.playback
+        ? t(supportStatus(key) === "unconfirmed" ? "dashboard.unconfirmed" : "dashboard.noReading")
+        : "";
       c.value.textContent = fmtValue(key, v);
+      c.value.title = hint;
+      if (hint) c.value.setAttribute("aria-label", hint);
+      else c.value.removeAttribute("aria-label");
       const mm = state.minmax[key];
-      c.range.textContent = mm ? `${t("dashboard.min")} ${fmtValue(key, mm[0])} · ${t("dashboard.max")} ${fmtValue(key, mm[1])}` : "";
+      c.range.textContent = hint || (mm ? `${t("dashboard.min")} ${fmtValue(key, mm[0])} · ${t("dashboard.max")} ${fmtValue(key, mm[1])}` : "");
       const m = meta(key);
       const lo = m?.min ?? 0;
       const hi = m?.max ?? (key === "battery_voltage" ? 16 : 100);

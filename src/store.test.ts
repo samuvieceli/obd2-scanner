@@ -41,20 +41,39 @@ describe("selected dashboard parameters", () => {
 
   it("keeps unavailable choices saved without requesting them from the car", async () => {
     localSettings();
-    const { state, setDashboardPanel, readKeys } = await import("./store");
+    const { state, setDashboardPanel, setChartKeys, readKeys, displayKeys, pushFrame, shownValue, recentValues, supportStatus } =
+      await import("./store");
     state.adapter = {
       version: "ELM327", protocol: "CAN", protocol_number: "6", transport: "test", likely_clone: false,
       supported_pids: [0x72], unsupported_at: [], unsupported_pid_keys: ["wastegate_b"],
+      unconfirmed_pid_from: 0x81,
     };
     state.catalog = ["wastegate_a", "wastegate_cmd_a", "wastegate_b"].map((key) => ({
       key, pid: 0x72, unit: "%", min: 0, max: 100, category: "air",
     }));
+    state.catalog.push({ key: "unknown", pid: 0x85, unit: "%", min: 0, max: 100, category: "air" });
     state.blackbox = false;
-    setDashboardPanel(["wastegate_a", "wastegate_cmd_a", "wastegate_b"], true);
-    state.unavailableLiveKeys.add("wastegate_cmd_a");
-    expect(readKeys()).toEqual(["wastegate_a"]);
-    expect(state.selectedKeys).toEqual(["wastegate_a", "wastegate_cmd_a", "wastegate_b"]);
-    state.unavailableLiveKeys.clear();
-    expect(readKeys()).toEqual(["wastegate_a", "wastegate_cmd_a"]);
+    state.connection = "connected";
+    state.polling = true;
+    const selected = ["wastegate_a", "wastegate_cmd_a", "wastegate_b", "unknown"];
+    setDashboardPanel(selected, true);
+    setChartKeys(["wastegate_cmd_a"]);
+    expect(supportStatus("unknown")).toBe("unconfirmed");
+    expect(supportStatus("wastegate_b")).toBe("unsupported");
+    expect(readKeys()).toEqual(["wastegate_a", "wastegate_cmd_a", "unknown"]);
+
+    pushFrame({ t_ms: 100, values: { wastegate_cmd_a: 12 }, missing: [], deferred: [], rate_hz: 10 });
+    pushFrame({ t_ms: 200, values: {}, missing: ["wastegate_cmd_a"], deferred: ["wastegate_cmd_a"], rate_hz: 10 });
+    expect(shownValue("wastegate_cmd_a")).toBeUndefined();
+    expect(recentValues()).toEqual({});
+    expect(displayKeys()).toContain("wastegate_cmd_a");
+    expect(state.selectedKeys).toEqual(selected);
+    expect(state.chartKeys).toEqual(["wastegate_cmd_a"]);
+
+    pushFrame({ t_ms: 300, values: { wastegate_cmd_a: 0, unknown: 5 }, missing: [], deferred: [], rate_hz: 10 });
+    expect(shownValue("wastegate_cmd_a")).toBe(0);
+    expect(recentValues()).toEqual({ wastegate_cmd_a: 0, unknown: 5 });
+    expect(state.history.get("wastegate_cmd_a")?.v).toEqual([12, null, 0]);
+    expect(supportStatus("unknown")).toBe("supported");
   });
 });

@@ -3,7 +3,7 @@ import uPlot from "uplot";
 import { save } from "@tauri-apps/plugin-dialog";
 import { api } from "../api";
 import { pidText, t } from "../i18n";
-import { hasLiveSource, isLiveAvailable, isMakerKey, isSupported, on, readKeys, setChartKeys, state, type Series } from "../store";
+import { hasLiveSource, isLiveAvailable, isMakerKey, isSupported, on, readKeys, setChartKeys, state, supportStatus, type Series } from "../store";
 import { CALC_KEYS, calcInputs, isCalc } from "../calc";
 import { calcValues } from "../trip";
 import { CHART_PRESETS, chartPresetKeys, matchChartPreset, type ChartPresetId } from "../presets";
@@ -100,7 +100,7 @@ export function mount(root: HTMLElement) {
     const avail = available();
     const sel = stored();
     if (sel) return sel.filter(has);
-    if (live()) return state.liveKeys.filter((k) => has(k) || state.history.has(k));
+    if (live()) return state.liveKeys.filter((k) => (state.selectedPanelActive ? has(k) : isSupported(k)) || state.history.has(k));
     return avail.slice(0, 4);
   };
 
@@ -208,6 +208,9 @@ export function mount(root: HTMLElement) {
                 onchange: (e: Event) => choose((e.target as HTMLInputElement).checked ? [...sel, k] : sel.filter((x) => x !== k)),
               }),
               h("span", null, pidText(k).name),
+              live() && state.adapter && supportStatus(k) === "unconfirmed"
+                ? h("span", { class: "badge" }, t("dashboard.unconfirmed"))
+                : "",
             ),
           ),
         ),
@@ -283,6 +286,7 @@ export function mount(root: HTMLElement) {
             stroke: color,
             width: 2,
             fill: color + "22",
+            spanGaps: false,
             points: { show: false },
             value: (_u, v) => (v == null ? "—" : `${fmtNum(v, decimalsFor(key))} ${unit}`),
           },
@@ -297,7 +301,7 @@ export function mount(root: HTMLElement) {
   const dataFor = (key: string): uPlot.AlignedData => {
     const s = source().get(key);
     if (!s || !s.t.length) return [[], []];
-    const shown = (v: number[]) => v.map((x) => displayValue(key, x));
+    const shown = (v: Series["v"]) => v.map((x) => x === null ? null : displayValue(key, x));
     if (!windowS || viewing) return [s.t.slice(), shown(s.v)];
     // Same time window for every chart, even when one value comes slower.
     const end = Math.max(state.lastFrameT ?? 0, s.t[s.t.length - 1]);

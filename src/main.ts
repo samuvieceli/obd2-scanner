@@ -4,7 +4,7 @@ import "./styles.css";
 
 import { api, events, isTauri } from "./api";
 import { getLang, LANGS, onLangChange, t, type Lang } from "./i18n";
-import { emit, on, pushFrame, pushLog, setChartKeys, state } from "./store";
+import { emit, invalidateLiveReadings, on, pushFrame, pushLog, state } from "./store";
 import { clear, h, installTooltips, toast, errorText } from "./ui";
 import { applyTheme, getTheme, type Theme } from "./theme";
 import { prefs, setActiveProfile } from "./prefs";
@@ -397,13 +397,6 @@ async function boot() {
   await events.liveFrame((f) => {
     if (state.playback) return;
     pushFrame(f);
-    if (f.dropped.length) {
-      const names = f.dropped.join(", ");
-      for (const key of f.dropped) state.unavailableLiveKeys.add(key);
-      if (state.chartKeys) setChartKeys(state.chartKeys.filter((k) => !f.dropped.includes(k)));
-      emit("live-keys");
-      toast(t("dashboard.dropped", { names }), "info");
-    }
   });
   await events.findings((list) => {
     if (state.playback) return;
@@ -420,6 +413,8 @@ async function boot() {
   });
   await events.log(pushLog);
   await events.linkStatus((s) => {
+    invalidateLiveReadings();
+    if (s.state === "reconnected") state.answeredLiveKeys.clear();
     if (s.state === "recovered" || s.state === "reconnected") {
       state.link = null;
       if (s.adapter) state.adapter = s.adapter;
@@ -435,6 +430,7 @@ async function boot() {
     emit("connection");
   });
   await events.connectionLost((e) => {
+    invalidateLiveReadings();
     state.connection = "disconnected";
     state.polling = false;
     state.adapter = null;

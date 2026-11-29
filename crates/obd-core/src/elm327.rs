@@ -70,6 +70,12 @@ pub struct AdapterInfo {
     /// Fields absent in a valid response to a supported multi-field PID.
     #[serde(default)]
     pub unsupported_pid_keys: Vec<String>,
+    /// First PID whose support could not be checked because a bitmap was missing.
+    #[serde(default)]
+    pub unconfirmed_pid_from: Option<u8>,
+    /// Fields whose availability flags could not be read at connection time.
+    #[serde(default)]
+    pub unconfirmed_pid_keys: Vec<String>,
     /// AT commands this adapter rejected (`?`) or ignored during setup.
     pub unsupported_at: Vec<String>,
     /// Version string typical of clones (v1.5, v2.1, v2.2 were never sold
@@ -123,6 +129,21 @@ fn protocol_from_description(d: &str) -> Option<&'static str> {
 }
 
 impl AdapterInfo {
+    /// A missing bitmap or field probe leaves support unconfirmed.
+    pub fn pid_support(&self, pid: u8, key: &str) -> Option<bool> {
+        if self.unsupported_pid_keys.iter().any(|k| k == key) {
+            Some(false)
+        } else if self.unconfirmed_pid_keys.iter().any(|k| k == key) {
+            None
+        } else if self.supported_pids.contains(&pid) {
+            Some(true)
+        } else if self.unconfirmed_pid_from.is_some_and(|first| pid >= first) {
+            None
+        } else {
+            Some(false)
+        }
+    }
+
     /// CAN protocols (6-9, also when prefixed with `A` for "automatic").
     pub fn is_can(&self) -> bool {
         let n = self.protocol_number.trim_start_matches('A');
@@ -411,7 +432,8 @@ impl Elm327 {
             Err(e) => return Err(e),
         };
         let mut supported = Vec::new();
-        for m in &first {
+        let mut unconfirmed_pid_from = first.iter().all(|m| m.len() < 6).then_some(1);
+        for m in first.iter().filter(|m| m.len() >= 6) {
             supported.extend(decode_supported(0x00, &m[2..]));
         }
 
@@ -436,20 +458,25 @@ impl Elm327 {
 
         // Ranges 0x20, 0x40... are only valid if the previous range says so.
         let mut base = 0x00u8;
-        while supported.contains(&(base + 0x20)) && base < 0xC0 {
+        while base < 0xE0 && supported.contains(&(base + 0x20)) {
             base += 0x20;
             match self.request(0x01, &[base]) {
-                Ok(msgs) => {
-                    for m in &msgs {
+                Ok(msgs) if msgs.iter().any(|m| m.len() >= 6) => {
+                    for m in msgs.iter().filter(|m| m.len() >= 6) {
                         supported.extend(decode_supported(base, &m[2..]));
                     }
                 }
-                Err(_) => break,
+                Err(error) if self.link_lost() => return Err(error),
+                _ => {
+                    unconfirmed_pid_from = Some(base + 1);
+                    break;
+                }
             }
         }
         supported.sort_unstable();
         supported.dedup();
         let mut unsupported_pid_keys = Vec::new();
+        let mut unconfirmed_pid_keys = Vec::new();
         for pid in [0x70, 0x72] {
             if !supported.contains(&pid) {
                 continue;
@@ -457,24 +484,26 @@ impl Elm327 {
             let Some(def) = crate::pid::find(pid) else {
                 continue;
             };
-            let messages = match self.request(0x01, &[pid]) {
-                Ok(messages) => messages,
+            let data = match self.request(0x01, &[pid]) {
+                Ok(messages) => messages
+                    .into_iter()
+                    .find(|message| message.len() >= 2 + def.bytes),
                 Err(error) if self.link_lost() => return Err(error),
-                Err(_) => continue,
+                Err(_) => None,
             };
-            if let Some(data) = messages
-                .iter()
-                .map(|m| &m[2..])
-                .find(|data| data.len() >= def.bytes)
-            {
-                unsupported_pid_keys.extend(
-                    crate::pid::defs_for(pid)
-                        .filter(|field| !field.supports_data(data))
-                        .map(|field| field.key.to_owned()),
-                );
+            for field in crate::pid::defs_for(pid) {
+                if let Some(message) = &data {
+                    if !field.supports_data(&message[2..]) {
+                        unsupported_pid_keys.push(field.key.to_owned());
+                    }
+                } else if field.support_mask != 0 {
+                    unconfirmed_pid_keys.push(field.key.to_owned());
+                }
             }
         }
         self.info.unsupported_pid_keys = unsupported_pid_keys;
+        self.info.unconfirmed_pid_from = unconfirmed_pid_from;
+        self.info.unconfirmed_pid_keys = unconfirmed_pid_keys;
         self.info.supported_pids = supported;
         self.log(
             LogDirection::Info,

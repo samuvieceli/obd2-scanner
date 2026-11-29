@@ -148,6 +148,8 @@ struct Stats {
 #[derive(Default)]
 pub struct Interpreter {
     history: HashMap<String, VecDeque<(f64, f64)>>,
+    /// Selected parameters omitted from the latest live read.
+    missing: std::collections::HashSet<String>,
     /// When each finding was last confirmed by its rule (not just held).
     confirmed_at: HashMap<String, f64>,
     /// Findings kept by [`Self::hold`] in the evaluation under way.
@@ -186,9 +188,21 @@ impl Interpreter {
         Self::default()
     }
 
+    /// A live read with no sample invalidates the current value, while
+    /// retaining real observations for history-based diagnosis.
+    pub fn mark_missing(&mut self, t: f64, keys: &[String]) {
+        self.now = self.now.max(t);
+        for key in keys {
+            if self.history.contains_key(key) && !self.missing.contains(key) {
+                self.missing.insert(key.clone());
+            }
+        }
+    }
+
     /// Adds a sample (`t` in seconds).
     pub fn push(&mut self, key: &str, t: f64, value: f64) {
         self.now = self.now.max(t);
+        self.missing.remove(key);
         let h = self.history.entry(key.to_string()).or_default();
         h.push_back((t, value));
         while h.front().is_some_and(|(ts, _)| t - ts > WINDOW_S) {
@@ -263,6 +277,9 @@ impl Interpreter {
 
     /// Latest value, if fresh.
     fn latest(&self, key: &str) -> Option<f64> {
+        if self.missing.contains(key) {
+            return None;
+        }
         let limit = self.stale_limit(key);
         self.history
             .get(key)
@@ -1243,6 +1260,16 @@ mod tests {
     }
 
     // --- general behaviour ---------------------------------------------
+
+    #[test]
+    fn missing_live_value_is_unavailable_until_a_real_sample_returns() {
+        let mut interpreter = Interpreter::new();
+        interpreter.push("speed", 0.0, 20.0);
+        interpreter.mark_missing(0.1, &["speed".to_owned()]);
+        assert_eq!(interpreter.latest("speed"), None);
+        interpreter.push("speed", 0.2, 0.0);
+        assert_eq!(interpreter.latest("speed"), Some(0.0));
+    }
 
     #[test]
     fn stale_values_are_ignored() {

@@ -13,7 +13,7 @@
 //!
 //! Every change is announced to the UI with a `link-status` event.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
@@ -56,8 +56,10 @@ pub struct Worker {
 pub struct LiveFrame {
     pub t_ms: u64,
     pub values: HashMap<String, f64>,
-    /// Parameters the vehicle stopped answering (removed from polling).
-    pub dropped: Vec<String>,
+    /// Selected parameters without a valid sample in this cycle.
+    pub missing: Vec<String>,
+    /// Parameters that reached the failure limit in this cycle.
+    pub deferred: Vec<String>,
     /// Polling cycles per second.
     pub rate_hz: f64,
 }
@@ -77,6 +79,8 @@ pub struct LinkStatus {
 }
 
 const MAX_FAILURES: u32 = 3;
+const RETRY_INTERVAL: Duration = Duration::from_secs(10);
+const RETRY_SPACING: Duration = Duration::from_secs(2);
 /// Idle "are you there?" interval.
 const PING_EVERY: Duration = Duration::from_secs(10);
 /// Pause after the car stopped answering (ignition off), before trying again.
@@ -271,10 +275,9 @@ impl Link {
                     Ok(Msg::Stop) | Err(RecvTimeoutError::Disconnected) => return Flow::Stop,
                     Ok(Msg::Run(job)) => drop(job),
                     Ok(Msg::SetLive(keys)) => {
-                        ctx.live = keys;
-                        ctx.failures.clear();
+                        ctx.set_live(keys);
                     }
-                    Ok(Msg::Polling(on)) => ctx.polling = on,
+                    Ok(Msg::Polling(on)) => ctx.set_polling(on),
                     Err(RecvTimeoutError::Timeout) => break,
                 }
             }
@@ -284,6 +287,8 @@ impl Link {
                     // Ignition may be off: the adapter link is what matters here.
                     let vehicle_error = self.elm.connect_vehicle().err().map(CmdError::from);
                     self.health.reset();
+                    ctx.failures.clear();
+                    ctx.observed.clear();
                     self.publish_adapter();
                     self.emit(LinkStatus {
                         attempt,
@@ -319,13 +324,68 @@ const EMPTY_BACKOFF_MAX: Duration = Duration::from_secs(5);
 struct Ctx {
     live: Vec<String>,
     polling: bool,
-    failures: HashMap<String, u32>,
+    failures: HashMap<String, ReadFailures>,
+    observed: HashSet<String>,
+    next_probe: Instant,
     multi_ok: bool,
     /// Polling cycles in a row where nothing answered.
     empty_cycles: u32,
     /// Grouped requests that got no answer in a row; one silence can be a
     /// glitch, so grouping is turned off only after a few.
     multi_silent: u32,
+}
+
+#[derive(Default)]
+struct ReadFailures {
+    count: u32,
+    retry_at: Option<Instant>,
+}
+
+impl ReadFailures {
+    fn record(&mut self, confirmed: bool, now: Instant) -> bool {
+        self.count = self.count.saturating_add(1);
+        if self.count >= MAX_FAILURES {
+            self.retry_at = confirmed.then_some(now + RETRY_INTERVAL);
+        }
+        self.count == MAX_FAILURES
+    }
+}
+
+impl Ctx {
+    fn new(now: Instant) -> Self {
+        Self {
+            live: Vec::new(),
+            polling: false,
+            failures: HashMap::new(),
+            observed: HashSet::new(),
+            next_probe: now,
+            multi_ok: true,
+            multi_silent: 0,
+            empty_cycles: 0,
+        }
+    }
+
+    fn set_live(&mut self, keys: Vec<String>) {
+        self.failures.retain(|key, _| keys.contains(key));
+        self.live = keys;
+    }
+
+    fn set_polling(&mut self, on: bool) {
+        if on && !self.polling {
+            self.failures.clear();
+        }
+        self.polling = on;
+    }
+}
+
+fn key_support(info: &AdapterInfo, key: &str) -> Option<bool> {
+    if key == BATTERY_VOLTAGE_KEY {
+        None
+    } else if maker::request_of(key).is_some() {
+        if info.is_can() { None } else { Some(false) }
+    } else {
+        pid::find_by_key(key).map_or(Some(false), |def| info.pid_support(def.pid, key))
+    }
 }
 
 /// One request of a polling cycle: the PIDs asked (empty = adapter battery
@@ -379,12 +439,42 @@ fn request_groups(live: &[String], multi: bool) -> Vec<Group> {
     groups
 }
 
-fn count_failure(failures: &mut HashMap<String, u32>, dropped: &mut Vec<String>, key: &str) {
-    let n = failures.entry(key.to_string()).or_insert(0);
-    *n += 1;
-    if *n >= MAX_FAILURES && !dropped.iter().any(|d| d == key) {
-        dropped.push(key.to_string());
+/// Ordinary reads stay grouped. An overdue probe runs separately, so a
+/// missing PID in a grouped response gets another chance on its own.
+fn polling_groups(ctx: &mut Ctx, keys: &[String], multi: bool, now: Instant) -> Vec<Group> {
+    let mut normal = Vec::new();
+    let mut overdue = Vec::new();
+    for key in keys {
+        match ctx.failures.get(key) {
+            Some(f) if f.count >= MAX_FAILURES => {
+                if let Some(at) = f.retry_at.filter(|at| *at <= now) {
+                    overdue.push((at, key));
+                }
+            }
+            _ => normal.push(key.clone()),
+        }
     }
+    let mut groups = request_groups(&normal, multi);
+    if now >= ctx.next_probe {
+        overdue.sort_by_key(|(at, _)| *at);
+        let keys: Vec<_> = overdue.into_iter().map(|(_, key)| key.clone()).collect();
+        let mut probes = request_groups(&keys, false);
+        // Grouping orders battery/OBD/manufacturer reads, so explicitly take
+        // the request containing the oldest due key.
+        if let Some(first) = keys.first()
+            && let Some(i) = probes.iter().position(|g| g.keys.contains(first))
+        {
+            let probe = probes.swap_remove(i);
+            for key in &probe.keys {
+                if let Some(failures) = ctx.failures.get_mut(key) {
+                    failures.retry_at = Some(now + RETRY_INTERVAL);
+                }
+            }
+            groups.push(probe);
+            ctx.next_probe = now + RETRY_SPACING;
+        }
+    }
+    groups
 }
 
 /// Applies one message; returns false when the worker must stop.
@@ -397,11 +487,8 @@ fn apply(msg: Msg, link: &mut Link, rx: &Receiver<Msg>, ctx: &mut Ctx) -> bool {
                 return matches!(link.act(Action::Reconnect, rx, ctx), Flow::Go);
             }
         }
-        Msg::SetLive(keys) => {
-            ctx.live = keys;
-            ctx.failures.clear();
-        }
-        Msg::Polling(on) => ctx.polling = on,
+        Msg::SetLive(keys) => ctx.set_live(keys),
+        Msg::Polling(on) => ctx.set_polling(on),
         Msg::Stop => return false,
     }
     true
@@ -416,14 +503,7 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
         .unwrap()
         .restart(start);
     let mut checks = FaultChecks::new();
-    let mut ctx = Ctx {
-        live: Vec::new(),
-        polling: false,
-        failures: HashMap::new(),
-        multi_ok: true,
-        multi_silent: 0,
-        empty_cycles: 0,
-    };
+    let mut ctx = Ctx::new(start);
     let mut interpreter = Interpreter::new();
     let mut last_findings = Instant::now() - Duration::from_secs(10);
     let mut last_cycle = Instant::now();
@@ -432,7 +512,7 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
     let mut perf_cycles: u32 = 0;
     let mut last_traffic = Instant::now();
 
-    loop {
+    'cycles: loop {
         let paused = link.paused_until.is_some_and(|t| Instant::now() < t);
         // A terminal command changed the adapter's setup (header, filter,
         // protocol): values read now could come from the wrong unit, so
@@ -475,23 +555,26 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
             }
             continue;
         }
-        last_traffic = Instant::now();
-
-        // One polling cycle. Requests are groups of keys: one PID, the
-        // battery voltage, or (fast mode on CAN) up to 6 PIDs at once.
-        let mut values = HashMap::new();
-        let mut dropped = Vec::new();
-        // Keys the car refused this cycle: blamed only when other keys did
-        // answer (a car that refuses everything is asleep or the ignition is
-        // off, which is no reason to drop the parameters for good).
-        let mut refused: Vec<String> = Vec::new();
+        let keys: Vec<_> = ctx
+            .live
+            .iter()
+            .filter(|key| key_support(&link.elm.info, key) != Some(false))
+            .cloned()
+            .collect();
         let multi = ctx.multi_ok && link.elm.config.multi_pid && link.elm.info.is_can();
-        let groups = request_groups(&ctx.live, multi);
+        let groups = polling_groups(&mut ctx, &keys, multi, Instant::now());
         if groups.is_empty() {
-            // Nothing this program can read among the keys: wait, don't spin.
-            std::thread::sleep(Duration::from_millis(250));
+            // Wait for the next deferred probe while servicing UI jobs and
+            // the same heartbeat used when regular polling is idle.
+            link.paused_until = Some(Instant::now() + Duration::from_millis(250));
             continue;
         }
+        last_traffic = Instant::now();
+
+        let mut values = HashMap::new();
+        let mut deferred = Vec::new();
+        let mut refused = Vec::new();
+        let cycle_generation = link.generation;
         for group in groups {
             // Serve pending UI requests between reads.
             while let Ok(m) = rx.try_recv() {
@@ -499,8 +582,12 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
                     return;
                 }
             }
-            if !ctx.polling {
-                break;
+            if !ctx.polling || link.generation != cycle_generation {
+                continue 'cycles;
+            }
+            // A queued change may have removed keys while this batch waited.
+            if !group.keys.iter().all(|key| ctx.live.contains(key)) {
+                continue;
             }
             let elm = &mut link.elm;
             let result: Result<Vec<(String, f64)>, ObdError> = match (group.maker, &group.pids[..])
@@ -537,7 +624,6 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
                     }
                 },
             };
-            let generation = link.generation;
             // A manufacturer request to a unit this car does not have (wrong
             // model chosen) goes unanswered: that is the parameter's
             // failure, not a sign of a frozen adapter.
@@ -547,8 +633,8 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
                 return;
             }
             // After a recovery or a reconnection, start a fresh cycle.
-            if link.generation != generation {
-                break;
+            if link.generation != cycle_generation {
+                continue 'cycles;
             }
             match result {
                 Ok(got) => {
@@ -557,29 +643,57 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
                         // decoded as NaN) counts as a failed read.
                         if let Some((_, v)) = got.iter().find(|(k, v)| k == key && v.is_finite()) {
                             ctx.failures.remove(key);
+                            if !ctx.observed.contains(key) {
+                                ctx.observed.insert(key.clone());
+                            }
                             values.insert(key.clone(), *v);
                         } else {
                             refused.push(key.clone());
                         }
                     }
                 }
-                // Silence and link problems are the health check's business:
-                // do not blame the parameters for them. "UNABLE TO CONNECT"
-                // means the car stopped talking (ignition off), not this key.
-                Err(e) if Outcome::of_error(&e) != Outcome::Answered && !maker_silent => {}
+                // "UNABLE TO CONNECT" is about the whole vehicle. Other
+                // failures count only under the conditions below, after the
+                // link health check has had a chance to handle them.
                 Err(ObdError::UnableToConnect) => {}
-                Err(_) => refused.extend(group.keys.iter().cloned()),
+                Err(e)
+                    if matches!(
+                        Outcome::of_error(&e),
+                        Outcome::Answered | Outcome::Suspicious
+                    ) =>
+                {
+                    refused.extend(group.keys.iter().cloned());
+                }
+                Err(_) => {}
             }
         }
-        if !values.is_empty() {
-            for key in &refused {
-                count_failure(&mut ctx.failures, &mut dropped, key);
+        values.retain(|key, _| ctx.live.contains(key));
+        let now = Instant::now();
+        for key in refused {
+            if !ctx.live.contains(&key) {
+                continue;
+            }
+            let support = key_support(&link.elm.info, &key);
+            let observed = ctx.observed.contains(&key);
+            let confirmed = support == Some(true) || observed;
+            // If nothing answered, leave established OBD parameters to the
+            // usual quiet-vehicle backoff. A probe that already runs slowly
+            // must move its deadline even if it was the only request.
+            let failures = ctx.failures.entry(key.clone()).or_default();
+            if (!values.is_empty()
+                || support.is_none()
+                || observed
+                || failures.count >= MAX_FAILURES)
+                && failures.record(confirmed, now)
+            {
+                deferred.push(key);
             }
         }
-        if !dropped.is_empty() {
-            ctx.live.retain(|k| !dropped.contains(k));
-        }
-        if values.is_empty() && dropped.is_empty() {
+        let missing: Vec<_> = keys
+            .into_iter()
+            .filter(|key| ctx.live.contains(key) && !values.contains_key(key))
+            .collect();
+        if values.is_empty() {
             // Nothing answered (car asleep, ignition off): don't hammer the
             // adapter with back-to-back requests that return at once.
             // After a few such cycles, wait longer and longer (up to 5 s)
@@ -592,31 +706,36 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
                 Duration::from_millis(EMPTY_CYCLE_MS).saturating_sub(last_cycle.elapsed())
             };
             link.paused_until = Some(Instant::now() + wait);
-            last_cycle = Instant::now();
-            continue;
+        } else {
+            ctx.empty_cycles = 0;
         }
-        ctx.empty_cycles = 0;
         let t_ms = start.elapsed().as_millis() as u64;
         let t_s = t_ms as f64 / 1000.0;
+        interpreter.mark_missing(t_s, &missing);
         for (k, v) in &values {
             interpreter.push(k, t_s, *v);
         }
         let rate_hz = 1.0 / last_cycle.elapsed().as_secs_f64().max(0.001);
         last_cycle = Instant::now();
-        let frame = Frame {
-            t_ms,
-            values: values.clone().into_iter().collect(),
+        let watching = if values.is_empty() {
+            tick_blackbox(&link.app);
+            false
+        } else {
+            let frame = Frame {
+                t_ms,
+                values: values.clone().into_iter().collect(),
+            };
+            if let Ok(mut r) = recorder.lock() {
+                r.push(frame.clone());
+            }
+            feed_blackbox(&link.app, frame)
         };
-        if let Ok(mut r) = recorder.lock() {
-            r.push(frame.clone());
-        }
-        let watching = feed_blackbox(&link.app, frame);
         if crate::debug::on() {
             perf_cycles += 1;
-            if !dropped.is_empty() {
+            if !deferred.is_empty() {
                 crate::debug::perf(
-                    "parameters stopped answering, removed from polling",
-                    serde_json::json!({ "dropped": dropped }),
+                    "parameters reached the live reading failure limit",
+                    serde_json::json!({ "deferred": deferred }),
                 );
             }
             if last_perf.elapsed() >= Duration::from_secs(10) {
@@ -639,7 +758,8 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
             LiveFrame {
                 t_ms,
                 values,
-                dropped,
+                missing,
+                deferred,
                 rate_hz: (rate_hz * 10.0).round() / 10.0,
             },
         );
@@ -884,5 +1004,68 @@ impl FaultChecks {
             },
         );
         Flow::Go
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deferred_requests_are_probed_individually_and_take_turns() {
+        let now = Instant::now();
+        let mut ctx = Ctx::new(now);
+        let keys = vec![
+            "rpm".into(),
+            "speed".into(),
+            "coolant_temp".into(),
+            "throttle".into(),
+        ];
+        ctx.set_live(keys.clone());
+        for key in &keys[1..3] {
+            let state = ctx.failures.entry(key.clone()).or_default();
+            assert!(!state.record(true, now));
+            assert!(!state.record(true, now));
+            assert!(state.record(true, now));
+        }
+        let normal = polling_groups(&mut ctx, &keys, true, now);
+        assert_eq!(normal.len(), 1);
+        assert_eq!(normal[0].pids, [0x0C, 0x11]);
+
+        let retry = now + RETRY_INTERVAL;
+        let first = polling_groups(&mut ctx, &keys, true, retry);
+        assert_eq!(first.len(), 2);
+        assert_eq!(first[1].pids, [0x0D]);
+        assert_eq!(polling_groups(&mut ctx, &keys, true, retry).len(), 1);
+
+        // A valid response removes the failed-read state.
+        ctx.failures.remove("speed");
+        let second = polling_groups(&mut ctx, &keys, true, retry + RETRY_SPACING);
+        assert_eq!(second.len(), 2);
+        assert_eq!(second[0].pids, [0x0C, 0x0D, 0x11]);
+        assert_eq!(second[1].pids, [0x05]);
+    }
+
+    #[test]
+    fn unconfirmed_requests_stop_until_an_explicit_retry() {
+        let now = Instant::now();
+        let mut ctx = Ctx::new(now);
+        let keys = vec!["speed".to_owned()];
+        ctx.set_live(keys.clone());
+        ctx.set_polling(true);
+        let state = ctx.failures.entry("speed".into()).or_default();
+        for _ in 0..MAX_FAILURES {
+            state.record(false, now);
+        }
+        ctx.set_live(keys.clone());
+        let later = now + RETRY_INTERVAL;
+        assert!(polling_groups(&mut ctx, &keys, false, later).is_empty());
+
+        ctx.set_polling(false);
+        ctx.set_polling(true);
+        assert_eq!(
+            polling_groups(&mut ctx, &keys, false, later)[0].pids,
+            [0x0D]
+        );
     }
 }
