@@ -4,6 +4,7 @@
 //! `invoke("name", {...})` (see `src/api.ts`). Long operations run on a
 //! blocking thread so the window never freezes.
 
+pub mod ai;
 mod blackbox;
 mod portable;
 mod recorder;

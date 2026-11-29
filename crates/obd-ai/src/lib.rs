@@ -23,8 +23,10 @@
 
 pub mod crypto;
 pub mod log;
+pub mod mcp;
 pub mod privacy;
 pub mod store;
+pub mod tools;
 
 pub use privacy::Privacy;
 pub use store::{Config, Entry, Scope, Store};

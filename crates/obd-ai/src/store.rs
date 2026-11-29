@@ -357,8 +357,12 @@ pub(crate) mod tests {
     use crate::crypto::SystemProtector;
     use obd_core::session::Frame;
 
+    /// A fresh empty folder for one test. The counter keeps two tests that
+    /// run at the same time apart even when they pick the same tag.
     pub fn folder(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("obd-ai-store-{tag}-{}", std::process::id()));
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let d = std::env::temp_dir().join(format!("obd-ai-store-{tag}-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         d
     }
