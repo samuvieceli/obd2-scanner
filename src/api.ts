@@ -2,6 +2,7 @@
 import { invoke as tauriInvoke, type InvokeArgs } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { debugEvent } from "./debuglog";
+import { british } from "./locales/en-GB";
 
 /** Calls Rust; a failed command is also noted in the debug diary (when on). */
 function invoke<T>(cmd: string, args?: InvokeArgs): Promise<T> {
@@ -111,6 +112,11 @@ export interface DtcInfo {
   brand: string | null;
   translated: boolean;
 }
+
+/** The Rust side only knows Portuguese and (American) English: texts asked
+ *  for in en-GB get the British spelling here, like the rest of the screens. */
+const gb = (lang: string) => (text: string) => (lang === "en-GB" ? british(text) : text);
+const gbDtc = (fix: (s: string) => string) => (d: DtcInfo): DtcInfo => ({ ...d, description: fix(d.description) });
 
 export interface DtcReport {
   stored: DtcInfo[];
@@ -414,17 +420,25 @@ export const api = {
   scanBle: (seconds?: number) => invoke<BleDevice[]>("scan_ble", { seconds }),
   pidCatalog: () => invoke<PidMeta[]>("pid_catalog"),
   makerModels: () => invoke<MakerModel[]>("maker_models"),
-  makerParams: (model: string, year: number | null, lang: string) => invoke<MakerParam[]>("maker_params", { model, year, lang }),
+  makerParams: (model: string, year: number | null, lang: string) =>
+    invoke<MakerParam[]>("maker_params", { model, year, lang }).then((ps) =>
+      ps.map((p) => ({ ...p, name: gb(lang)(p.name) })),
+    ),
   dataInfo: () => invoke<DataInfo>("data_info"),
-  describeDtc: (code: string, lang: string) => invoke<DtcInfo>("describe_dtc", { code, lang }),
+  describeDtc: (code: string, lang: string) => invoke<DtcInfo>("describe_dtc", { code, lang }).then(gbDtc(gb(lang))),
   connect: (target: ConnectionTarget, config: ElmConfig, demoQuirky: boolean, autoReconnect: boolean) =>
     invoke<ConnectResult>("connect", { request: { target, config, demoQuirky, autoReconnect } }),
   retryVehicle: () => invoke<AdapterInfo>("retry_vehicle"),
   disconnect: () => invoke<void>("disconnect"),
   setLive: (keys: string[], polling: boolean) => invoke<void>("set_live", { keys, polling }),
-  readDtcs: (lang: string) => invoke<DtcReport>("read_dtcs", { lang }),
+  readDtcs: (lang: string) =>
+    invoke<DtcReport>("read_dtcs", { lang }).then((r) => {
+      const fix = gbDtc(gb(lang));
+      return { ...r, stored: r.stored.map(fix), pending: r.pending.map(fix), permanent: r.permanent.map(fix) };
+    }),
   clearDtcs: () => invoke<void>("clear_dtcs"),
-  readFreezeFrame: (lang: string) => invoke<FreezeFrame>("read_freeze_frame", { lang }),
+  readFreezeFrame: (lang: string) =>
+    invoke<FreezeFrame>("read_freeze_frame", { lang }).then((f) => ({ ...f, dtc: f.dtc && gbDtc(gb(lang))(f.dtc) })),
   readReadiness: () => invoke<Readiness>("read_readiness"),
   readMode06: () => invoke<TestResult[]>("read_mode06"),
   /** Reads these parameters once; those the car lacks are left out. */

@@ -30,7 +30,7 @@ const WORDS: [RegExp, string][] = [
   [/\bparking brake set\b/g, "handbrake on"],
   [/\bhighway\b/g, "motorway"],
   [/\bpassing\b/g, "overtaking"],
-  [/\b(recogni|standardi|normali|harmoni|speciali|organi|minimi|maximi|summari|customi|prioriti|optimi)z(e|ed|es|ing|ation)\b/g, "$1s$2"],
+  [/\b([Rr]ecogni|[Ss]tandardi|[Nn]ormali|[Hh]armoni|[Ss]peciali|[Oo]rgani|[Mm]inimi|[Mm]aximi|[Ss]ummari|[Cc]ustomi|[Pp]rioriti|[Oo]ptimi)z(e|ed|es|ing|ation)\b/g, "$1s$2"],
   [/\b([Aa])nalyz(e|ed|es|ing)\b/g, "$1nalys$2"],
 ];
 

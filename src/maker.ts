@@ -6,6 +6,7 @@
 // confirmed on a real car are "experimental" and hidden unless asked for.
 import { api, isTauri, type MakerModel, type MakerParam } from "./api";
 import { getLang, onLangChange, setExtraPidTexts, t } from "./i18n";
+import { british } from "./locales/en-GB";
 import { profile, saveProfile } from "./prefs";
 import { emit, isMakerKey, on, readKeys, setLiveKeys, state } from "./store";
 
@@ -79,7 +80,9 @@ export function stateLabel(key: string, v: number): string | null {
   const s = state.maker.get(key)?.states?.find((x) => x.raw === Math.round(v));
   if (!s) return state.maker.get(key)?.states ? String(v) : null;
   if (s.word) return t(`maker.word.${s.word}`);
-  return (getLang() === "pt-BR" ? s.pt : s.en) ?? String(v);
+  const lang = getLang();
+  const text = lang === "pt-BR" ? s.pt : s.en;
+  return text === undefined ? String(v) : lang === "en-GB" ? british(text) : text;
 }
 
 setExtraPidTexts((key) => {
