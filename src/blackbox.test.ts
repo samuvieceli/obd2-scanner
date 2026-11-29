@@ -4,9 +4,11 @@ const calls: string[] = [];
 vi.mock("./api", () => ({
   api: { blackboxAlert: async (key: string) => (calls.push(key), true) },
   events: { blackbox: async () => () => undefined },
+  isTauri: () => false,
 }));
 
 import { ALERT_COOLDOWN_MS, alertTriggered, eventLabel, eventsText } from "./blackbox";
+import { setLang } from "./i18n";
 import { savePrefs } from "./prefs";
 import { ESSENTIAL_KEYS, readKeys, state } from "./store";
 
@@ -19,6 +21,7 @@ describe("black box", () => {
   });
 
   it("names each kind of event in plain words", () => {
+    setLang("en-US");
     expect(eventLabel({ t_ms: 0, kind: "dtc_stored", code: "P0301" })).toBe("Code P0301 (confirmed)");
     expect(eventLabel({ t_ms: 0, kind: "dtc_pending", code: "P0171" })).toBe("Code P0171 (pending)");
     expect(eventLabel({ t_ms: 0, kind: "mil" })).toBe("Check-engine light turned on");
@@ -40,13 +43,14 @@ describe("black box", () => {
   });
 
   it("adds the essential parameters the car supports to the reading", () => {
-    state.adapter = { supported_pids: [0x0c, 0x05] } as never;
+    state.adapter = { supported_pids: [0x0c, 0x0d, 0x05] } as never;
     state.catalog = [
       { pid: 0x0c, key: "rpm", unit: "rpm", min: 0, max: 8000, category: "engine" },
+      { pid: 0x0d, key: "speed", unit: "km/h", min: 0, max: 255, category: "vehicle" },
       { pid: 0x05, key: "coolant_temp", unit: "°C", min: -40, max: 215, category: "temperature" },
       { pid: 0x10, key: "maf", unit: "g/s", min: 0, max: 300, category: "air" },
     ];
-    state.liveKeys = ["speed"];
+    state.liveKeys = ["speed", "maf"];
     state.chartKeys = null;
     const keys = readKeys();
     expect(keys).toEqual(expect.arrayContaining(["speed", "rpm", "coolant_temp", "battery_voltage"]));

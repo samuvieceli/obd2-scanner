@@ -3,7 +3,7 @@ import uPlot from "uplot";
 import { save } from "@tauri-apps/plugin-dialog";
 import { api } from "../api";
 import { pidText, t } from "../i18n";
-import { hasLiveSource, isMakerKey, isSupported, on, readKeys, setChartKeys, state, type Series } from "../store";
+import { hasLiveSource, isLiveAvailable, isMakerKey, isSupported, on, readKeys, setChartKeys, state, type Series } from "../store";
 import { CALC_KEYS, calcInputs, isCalc } from "../calc";
 import { calcValues } from "../trip";
 import { CHART_PRESETS, chartPresetKeys, matchChartPreset, type ChartPresetId } from "../presets";
@@ -81,7 +81,7 @@ export function mount(root: HTMLElement) {
     if (isCalc(key)) return calcInputs(key, has) !== null;
     // Before connecting anything known can be chosen; it is read once supported.
     if (live() && !state.adapter) return key === "battery_voltage" || state.catalog.some((m) => m.key === key);
-    return isSupported(key);
+    return live() ? isLiveAvailable(key) : isSupported(key);
   };
   // Manufacturer parameters: those of the chosen car model (see maker.ts).
   const allKeys = () => [...state.catalog.map((m) => m.key), ...(state.catalog.some((m) => m.key === "battery_voltage") ? [] : ["battery_voltage"]), ...CALC_KEYS, ...[...state.maker.values()].filter(makerOffered).map((p) => p.key)];

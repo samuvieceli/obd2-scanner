@@ -283,6 +283,7 @@ flowchart LR
         gauge["gauge.ts<br/>dials"]
         theme["theme.ts<br/>themes and day/night button"]
         presets["presets.ts<br/>ready-made layouts and<br/>chart presets"]
+        selected["store.ts<br/>last manual selection<br/>and available parameters"]
         calc["calc.ts<br/>calculated parameters<br/>(consumption L/h and km/L)"]
         share["share.ts<br/>'Copy image' card"]
         warmup["warmup.ts<br/>engine cold / ready"]
@@ -305,6 +306,7 @@ flowchart LR
         speedcheck["speedcheck.ts<br/>drops impossible speed<br/>readings (e.g. 255 km/h<br/>for one reading)"]
     end
     dashboard --> gauge & trip & alerts & presets & warmup & findings & makerts
+    dashboard --> selected
     diagnostics --> dtcadvice
     diagnostics --> dtcpat
     settings --> safetydlg

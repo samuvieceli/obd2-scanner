@@ -35,4 +35,14 @@ describe("chart presets", () => {
     expect(matchChartPreset(null, () => true)).toBe("dashboard");
     expect(matchChartPreset(["rpm", "ltft_b1", "stft_b1", "lambda_b1s1", "intake_map"], (k) => has.has(k))).toBe("mixture");
   });
+
+  it("compares turbo commands and readings in both views, with MAP as a fallback", () => {
+    const supported = new Set(["intake_map", "boost_pressure_cmd_a", "baro_pressure", "wastegate_cmd_a"]);
+    const has = (key: string) => supported.has(key);
+    const expected = ["intake_map", "boost_pressure_cmd_a", "baro_pressure", "wastegate_cmd_a"];
+    expect(presetKeys("turbo", has)).toEqual(expected);
+    expect(chartPresetKeys("turbo", has)).toEqual(expected);
+    supported.add("boost_pressure_a");
+    expect(chartPresetKeys("turbo", has)).toEqual(["boost_pressure_a", ...expected.slice(1)]);
+  });
 });

@@ -72,6 +72,7 @@ export interface AdapterInfo {
   protocol_number: string;
   transport: string;
   supported_pids: number[];
+  unsupported_pid_keys?: string[];
   unsupported_at: string[];
   likely_clone: boolean;
 }

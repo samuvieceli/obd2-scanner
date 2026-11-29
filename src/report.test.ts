@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { t } from "./i18n";
+import { setLang, t } from "./i18n";
 import type { RecordingReport } from "./api";
 import { buildReportHtml, clock } from "./views/report";
 
@@ -72,6 +72,7 @@ describe("diagnostic report from a recording", () => {
   });
 
   it("an automatic recording lists its faults and the freeze frame read at the fault", () => {
+    setLang("en-US");
     const html = buildReportHtml(
       report({
         automatic: true,

@@ -31,6 +31,8 @@
 
 ## Main decisions
 
+- **Dashboard parameters.** `pid.rs` provides the OBD-II parameter catalog. For PIDs `0x70` and `0x72`, `elm327.rs` checks which fields are available on connection and the decoder skips unsupported fields while reading. `store.ts` saves the last manual selection separately from the active layout and uses the current car's support to decide which parameters to read.
+
 - **Core separate from the interface.** `obd-core` does not depend on Tauri: it can be tested with `cargo test -p obd-core --all-features` on any system, without the graphics libraries Tauri asks for, and reused (command line, another app).
 - **One `Transport` interface for all connections.** It only moves bytes (`write_all`, `read` with a timeout). BLE (`btleplug`, asynchronous) has a small internal Tokio runtime and exposes the same blocking interface; it picks the write characteristic and the notification characteristic by itself (services FFF0, FFE0, 18F0 or any other with those properties). It sits behind the core's `ble` feature.
 - **The simulator is a transport.** Demo mode receives the same text commands as a real ELM327 and answers the same way, so it tests the whole program. With `quirky` it imitates clones (an echo that won't turn off, `SEARCHING...`, null bytes, refused AT commands).
