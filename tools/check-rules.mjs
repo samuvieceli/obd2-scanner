@@ -7,10 +7,10 @@ import { fileURLToPath } from "node:url";
 
 // Termos de Portugal que não devem aparecer no português do Brasil (P13).
 // ("rato" fica de fora: no Brasil também é o animal.)
-export const PT_PT_TERMS = ["ecrã", "ecrãs", "ficheiro", "ficheiros", "utilizador", "utilizadores", "telemóvel", "autocarro"];
+export const PT_PT_TERMS = ["ecrã", "ecrãs", "ficheiro", "ficheiros", "utilizador", "utilizadores", "telemóvel", "autocarro", "registo", "registos", "actualizar", "palavra-passe", "aceder"];
 
 // Comandos que gravam na memória do adaptador (P2).
-export const ELM_WRITE_COMMANDS = ["ATPP", "ATCV", "ATSD", "ATBRD"];
+export const ELM_WRITE_COMMANDS = ["ATPP", "ATCV", "ATSD", "ATBRD", "ATBRT", "AT@3"];
 
 /** T19: todo documento de docs/ tem cópia em docs/en/ com o mesmo nome. */
 export function missingEnglishCopies(ptDocs, enDocs) {
@@ -41,7 +41,9 @@ export function externalResources(name, html) {
 /** T20: o instalador .msi foi abandonado. */
 export function msiTargets(name, text) {
   const out = [];
-  if (/"targets"\s*:\s*\[[^\]]*"(msi|all)"/i.test(text)) out.push(`${name} gera instalador .msi (T20)`);
+  if (/"targets"\s*:\s*(\[[^\]]*)?"(msi|all)"/i.test(text)) out.push(`${name} gera instalador .msi (T20)`);
+  // Sem "targets", o Tauri gera todos os formatos do Windows, inclusive .msi.
+  if (name.endsWith("tauri.conf.json") && !/"targets"\s*:/.test(text)) out.push(`${name} não diz "targets": o padrão do Tauri inclui .msi (T20)`);
   if (/\bmsi:\s*true|--bundles[^\n]*\bmsi\b/i.test(text)) out.push(`${name} pede build .msi (T20)`);
   return out;
 }
@@ -78,7 +80,9 @@ export function pointerFiles(read) {
 /** P2: comandos de gravação do adaptador só podem aparecer em arquivos de Rust ou de documentação. */
 export function elmWriteInUi(name, text) {
   const out = [];
-  for (const c of ELM_WRITE_COMMANDS) if (new RegExp(`["'\`]${c}\\b`).test(text) && !/refus|recus|blocked|forbidden|deny/i.test(text)) out.push(`${name} envia ${c}, que grava no adaptador (P2)`);
+  // A exceção vale só para a linha que fala da recusa, não para o arquivo inteiro.
+  const lines = text.split("\n").filter((l) => !/refus|recus|blocked|forbidden|deny/i.test(l));
+  for (const c of ELM_WRITE_COMMANDS) if (lines.some((l) => new RegExp(`["'\`]${c.replace("@", "\\@")}(?![A-Z0-9])`, "i").test(l))) out.push(`${name} envia ${c}, que grava no adaptador (P2)`);
   return out;
 }
 
