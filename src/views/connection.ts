@@ -495,7 +495,7 @@ export function mount(root: HTMLElement) {
         }
       }, "primary");
       card.append(
-        h("div", { class: "alert alert-warning" }, h("p", null, t("connection.vehicleNoResponse")), h("p", { class: "small muted" }, errorText(state.vehicleError)), h("p", { class: "small" }, t("connection.kLineHint")), retry),
+        h("div", { class: "alert alert-warning" }, h("p", null, t(state.polling ? "connection.vehicleWaiting" : "connection.vehicleNoResponse")), h("p", { class: "small muted" }, errorText(state.vehicleError)), h("p", { class: "small" }, t("connection.kLineHint")), retry),
       );
     }
     const disc = button(t("common.disconnect"), async () => {
@@ -605,7 +605,7 @@ export function mount(root: HTMLElement) {
   // Redraw only when the connection really changes: reading on/off and link
   // banners also announce "connection", and a redraw would close the open
   // sections (adapter test, demo faults, log) under the user's mouse.
-  const shownFor = () => `${state.connection}|${state.adapter?.transport ?? ""}|${state.adapter?.supported_pids.length ?? 0}|${!!state.vehicleError}`;
+  const shownFor = () => `${state.connection}|${state.adapter?.transport ?? ""}|${state.adapter?.supported_pids.length ?? 0}|${!!state.vehicleError}|${state.polling}`;
   let shown = shownFor();
   const onConnection = () => {
     if (shownFor() === shown) return;

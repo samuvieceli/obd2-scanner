@@ -342,6 +342,8 @@ Under **Settings → Units**, choose a preset (**Brazil**, **Europe**, **USA**, 
 
 With the **Reconnect automatically if the connection drops** option on (on the Connection screen and in Settings; it comes on), the program comes back by itself when Bluetooth goes out of range, the cable comes loose or the adapter freezes. A yellow bar at the top shows the attempt and the time until the next one. It tries for up to 3 minutes, with waits of 1, 2, 3, 5, 8 and then 10 seconds, and keeps the parameter list and the recording in progress. **Stop and disconnect** cancels. On a USB adapter, if Windows gives another COM number after unplugging and plugging the cable, the program finds the same adapter on the new port (by the USB serial number; on clones without a serial number, only when there is a single adapter of that type plugged in).
 
+If **Adapter connected · waiting for the vehicle** appears, the adapter answered and the control unit is still out of reach. Turn on the ignition. While live reading is active, the app checks the known protocol at five-second intervals and resumes the dashboard and recording when it receives a valid response. On the Connection screen, **Try again** runs that check immediately. A communication failure leaves a gap in live charts.
+
 ## 13. Adapter test and the car's control units
 
 - **Test adapter compatibility** (**Connection** screen, with the adapter connected): finds out up to which ELM327 version the adapter really works. Clones often say "v2.1" and work like v1.3. It only uses commands that read something or that a restart undoes; nothing is written to the adapter.

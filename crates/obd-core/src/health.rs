@@ -11,7 +11,7 @@
 //! range, adapter unplugged). The recovery steps live in
 //! [`crate::elm327::Elm327::recover`] and in the app's connection worker.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::ObdError;
 
@@ -110,6 +110,30 @@ impl LinkHealth {
     }
 }
 
+/// Tracks OBD availability independently of adapter commands such as ATRV.
+#[derive(Default)]
+pub struct VehicleHealth {
+    missed_cycles: u8,
+    last_reply: Option<Instant>,
+}
+
+impl VehicleHealth {
+    pub fn record_cycle(&mut self, attempted: bool, answered: bool, now: Instant) -> bool {
+        if answered {
+            self.missed_cycles = 0;
+            self.last_reply = Some(now);
+        } else if attempted {
+            self.missed_cycles = self.missed_cycles.saturating_add(1);
+        }
+        self.missed_cycles >= 3
+    }
+
+    pub fn since_reply(&self, now: Instant) -> Option<Duration> {
+        self.last_reply
+            .map(|last| now.saturating_duration_since(last))
+    }
+}
+
 /// Wait before reconnection attempt `attempt` (1-based): quick at first,
 /// then every 10 s so a Bluetooth adapter has time to come back.
 pub fn reconnect_delay(attempt: u32) -> Duration {
@@ -166,6 +190,27 @@ mod tests {
             Outcome::of_error(&ObdError::Connection("x".into())),
             Outcome::LinkLost
         );
+    }
+
+    #[test]
+    fn adapter_responses_do_not_mask_missing_vehicle_responses() {
+        let mut adapter = LinkHealth::new();
+        let mut vehicle = VehicleHealth::default();
+        let now = Instant::now();
+        assert!(!vehicle.record_cycle(true, true, now));
+        for missed in 1..=3 {
+            assert_eq!(adapter.record(Outcome::Answered), Action::Continue); // ATRV
+            let then = now + Duration::from_secs(missed);
+            assert_eq!(vehicle.record_cycle(true, false, then), missed == 3);
+        }
+        assert_eq!(
+            vehicle.since_reply(now + Duration::from_secs(3)),
+            Some(Duration::from_secs(3))
+        );
+        assert!(!vehicle.record_cycle(true, true, now + Duration::from_secs(4)));
+        for _ in 0..5 {
+            assert!(!vehicle.record_cycle(false, false, now));
+        }
     }
 
     #[test]

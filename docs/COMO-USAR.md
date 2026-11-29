@@ -342,6 +342,8 @@ Em **Configurações → Unidades**, escolha um padrão (**Brasil**, **Europa**,
 
 Com a opção **Reconectar automaticamente se a conexão cair** ligada (na tela Conexão e em Configurações; vem ligada), o programa volta sozinho quando o Bluetooth sai de alcance, o cabo solta ou o adaptador trava. Uma faixa amarela no topo mostra a tentativa e o tempo até a próxima. Ele tenta por até 3 minutos, com esperas de 1, 2, 3, 5, 8 e depois 10 segundos, e mantém a lista de parâmetros e a gravação em andamento. **Parar e desconectar** cancela. Num adaptador USB, se o Windows der outro número de COM depois de tirar e pôr o cabo, o programa acha o mesmo adaptador na porta nova (pelo número de série do USB; em clones sem número de série, só quando há um único adaptador daquele tipo ligado).
 
+Se aparecer **Adaptador conectado · aguardando o veículo**, o adaptador respondeu, mas a central ainda está sem comunicação. Ligue a ignição. Com a leitura ativa, o programa consulta o protocolo conhecido em intervalos de cinco segundos e retoma o painel e a gravação quando recebe uma resposta válida. Na tela Conexão, **Tentar de novo** antecipa essa consulta. Uma falha na comunicação deixa uma lacuna nos gráficos ao vivo.
+
 ## 13. Teste do adaptador e centrais do carro
 
 - **Testar compatibilidade do adaptador** (tela **Conexão**, com o adaptador conectado): descobre até qual versão do ELM327 o adaptador funciona de verdade. Clones costumam dizer "v2.1" e funcionar como v1.3. Só usa comandos que leem algo ou que o reinício desfaz; nada é gravado no adaptador.

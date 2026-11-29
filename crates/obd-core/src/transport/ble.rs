@@ -206,8 +206,17 @@ pub struct BleTransport {
 impl BleTransport {
     /// Connects to the device with this `id` (from [`scan`]).
     pub fn open(id: &str, name: &str) -> Result<Self> {
+        Self::open_with_timeout(id, name, Duration::from_secs(15), None)
+    }
+
+    pub fn open_with_timeout(
+        id: &str,
+        name: &str,
+        timeout: Duration,
+        cancelled: Option<&std::sync::atomic::AtomicBool>,
+    ) -> Result<Self> {
         let rt = runtime()?;
-        let (peripheral, write_char, notify_char, stream) = rt.block_on(async {
+        let opening = async {
             let adapter = first_adapter().await?;
             adapter
                 .start_scan(ScanFilter::default())
@@ -246,6 +255,25 @@ impl BleTransport {
             let stream = peripheral.notifications().await.map_err(err)?;
             peripheral.subscribe(&n).await.map_err(err)?;
             Ok::<_, ObdError>((peripheral, w, n, stream))
+        };
+        let (peripheral, write_char, notify_char, stream) = rt.block_on(async {
+            let mut opening = std::pin::pin!(opening);
+            let deadline = Instant::now() + timeout;
+            loop {
+                if cancelled.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed)) {
+                    break Err(ObdError::NotConnected);
+                }
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    break Err(err("adapter connection timed out"));
+                }
+                match tokio::time::timeout(remaining.min(Duration::from_millis(100)), &mut opening)
+                    .await
+                {
+                    Ok(result) => break result,
+                    Err(_) => continue,
+                }
+            }
         })?;
 
         let (tx, rx) = mpsc::channel();
@@ -280,30 +308,35 @@ impl BleTransport {
 
 impl Transport for BleTransport {
     fn write_all(&mut self, data: &[u8]) -> Result<()> {
-        for chunk in data.chunks(CHUNK) {
-            let sent = self.rt.block_on(self.peripheral.write(
-                &self.write_char,
-                chunk,
-                self.write_type,
-            ));
-            if let Err(e) = sent {
-                // Some adapters announce "write without response" but only
-                // accept the confirmed kind (seen on Windows): switch once.
-                let can_confirm = self.write_type == WriteType::WithoutResponse
-                    && self.write_char.properties.contains(CharPropFlags::WRITE);
-                if !can_confirm {
-                    return Err(err(e));
-                }
-                self.write_type = WriteType::WithResponse;
-                self.rt
-                    .block_on(
+        self.write_all_with_timeout(data, Duration::from_secs(2))
+    }
+
+    fn write_all_with_timeout(&mut self, data: &[u8], timeout: Duration) -> Result<()> {
+        self.rt.block_on(async {
+            tokio::time::timeout(timeout, async {
+                for chunk in data.chunks(CHUNK) {
+                    if let Err(e) = self
+                        .peripheral
+                        .write(&self.write_char, chunk, self.write_type)
+                        .await
+                    {
+                        if self.write_type != WriteType::WithoutResponse
+                            || !self.write_char.properties.contains(CharPropFlags::WRITE)
+                        {
+                            return Err(err(e));
+                        }
+                        self.write_type = WriteType::WithResponse;
                         self.peripheral
-                            .write(&self.write_char, chunk, self.write_type),
-                    )
-                    .map_err(err)?;
-            }
-        }
-        Ok(())
+                            .write(&self.write_char, chunk, self.write_type)
+                            .await
+                            .map_err(err)?;
+                    }
+                }
+                Ok(())
+            })
+            .await
+            .map_err(|_| err("adapter write timed out"))?
+        })
     }
 
     fn read(&mut self, buf: &mut [u8], timeout: Duration) -> Result<usize> {
@@ -325,13 +358,14 @@ impl Transport for BleTransport {
     /// Drops the answers already received, without waiting for more.
     fn clear_input(&mut self) -> Result<()> {
         self.pending.clear();
-        loop {
+        for _ in 0..64 {
             match self.rx.try_recv() {
                 Ok(_) => {}
                 Err(TryRecvError::Empty) => return Ok(()),
                 Err(TryRecvError::Disconnected) => return Err(err("the adapter disconnected")),
             }
         }
+        Err(err("too much pending adapter data"))
     }
 
     fn describe(&self) -> String {
@@ -341,7 +375,9 @@ impl Transport for BleTransport {
 
 impl Drop for BleTransport {
     fn drop(&mut self) {
-        let _ = self.rt.block_on(self.peripheral.disconnect());
+        let _ = self.rt.block_on(async {
+            tokio::time::timeout(Duration::from_millis(250), self.peripheral.disconnect()).await
+        });
     }
 }
 

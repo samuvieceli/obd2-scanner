@@ -4,7 +4,7 @@ import "./styles.css";
 
 import { api, events, isTauri } from "./api";
 import { getLang, LANGS, onLangChange, t, type Lang } from "./i18n";
-import { emit, invalidateLiveReadings, on, pushFrame, pushLog, state } from "./store";
+import { emit, invalidateLiveReadings, on, pushFrame, pushLog, readKeys, state } from "./store";
 import { clear, h, installTooltips, toast, errorText } from "./ui";
 import { applyTheme, getTheme, type Theme } from "./theme";
 import { prefs, setActiveProfile } from "./prefs";
@@ -116,7 +116,7 @@ function renderStatus() {
     cls = "wait";
   } else if (state.connection === "connected") {
     if (state.vehicleError) {
-      label = t("status.adapterOnly");
+      label = t(state.polling ? "status.waitingVehicle" : "status.adapterOnly");
       cls = "warn";
     } else {
       label = state.polling ? t("status.polling") : t("status.connected");
@@ -407,7 +407,7 @@ async function boot() {
   // (an overheat from minutes ago shown as if current). They come back with
   // the next readings.
   on("connection", () => {
-    if (state.playback || (state.connection === "connected" && state.polling) || !state.findings.length) return;
+    if (state.playback || (state.connection === "connected" && state.polling && !state.link && !state.vehicleError) || !state.findings.length) return;
     state.findings = [];
     emit("findings");
   });
@@ -416,12 +416,17 @@ async function boot() {
     invalidateLiveReadings();
     if (s.state === "reconnected") state.answeredLiveKeys.clear();
     if (s.state === "recovered" || s.state === "reconnected") {
+      const hadSupportList = (state.adapter?.supported_pids.length ?? 0) > 0;
       state.link = null;
       if (s.adapter) state.adapter = s.adapter;
-      if (s.state === "reconnected") state.vehicleError = s.error;
+      state.vehicleError = null;
+      if (!hadSupportList && state.polling) {
+        void api.setLive(readKeys(), true).catch((error) => toast(errorText(error), "error"));
+      }
       toast(t(`link.${s.state}`), "ok");
     } else if (s.state === "vehicle_silent") {
       state.link = null;
+      state.vehicleError = s.error;
       toast(t("link.vehicle_silent"), "info");
     } else {
       state.link = s;
@@ -435,6 +440,7 @@ async function boot() {
     state.polling = false;
     state.adapter = null;
     state.link = null;
+    state.vehicleError = null;
     emit("link");
     emit("connection");
     toast(`${errorText(e)} ${t("link.lostHelp")}`, "error");

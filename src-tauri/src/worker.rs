@@ -14,7 +14,7 @@
 //! Every change is announced to the UI with a `link-status` event.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 use obd_core::ObdError;
 use obd_core::blackbox::FaultWatch;
 use obd_core::elm327::{AdapterInfo, Elm327};
-use obd_core::health::{self, Action, LinkHealth, Outcome};
+use obd_core::health::{self, Action, LinkHealth, Outcome, VehicleHealth};
 use obd_core::interpret::Interpreter;
 use obd_core::maker;
 use obd_core::pid::{self, BATTERY_VOLTAGE_KEY};
@@ -35,7 +35,8 @@ use crate::CmdError;
 use crate::recorder::Recorder;
 
 /// Opens the same adapter again (same port, same settings).
-pub type Reopen = Box<dyn FnMut() -> Result<Elm327, CmdError> + Send>;
+pub type Reopen =
+    Box<dyn FnMut(Instant, Arc<AtomicBool>, &AdapterInfo) -> Result<Elm327, CmdError> + Send>;
 
 type Job = Box<dyn FnOnce(&mut Elm327) + Send>;
 
@@ -47,6 +48,7 @@ enum Msg {
 }
 
 pub struct Worker {
+    cancelled: Arc<AtomicBool>,
     tx: Sender<Msg>,
     handle: Option<JoinHandle<()>>,
 }
@@ -89,12 +91,18 @@ const VEHICLE_SILENT_PAUSE: Duration = Duration::from_secs(5);
 impl Worker {
     /// `reopen` enables automatic reconnection.
     pub fn spawn(
-        elm: Elm327,
+        mut elm: Elm327,
+        vehicle_ready: bool,
         app: AppHandle,
         recorder: Arc<Mutex<Recorder>>,
         reopen: Option<Reopen>,
     ) -> Self {
         let (tx, rx) = mpsc::channel::<Msg>();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let stop = cancelled.clone();
+        elm.set_cancellation(stop.clone());
+        let mut vehicle = VehicleHealth::default();
+        vehicle.record_cycle(vehicle_ready, vehicle_ready, Instant::now());
         let handle = std::thread::Builder::new()
             .name("obd-worker".into())
             .spawn(move || {
@@ -103,6 +111,11 @@ impl Worker {
                     app,
                     reopen,
                     health: LinkHealth::new(),
+                    vehicle,
+                    first_sample_after_recovery: None,
+                    waiting: (!vehicle_ready)
+                        .then(|| VehicleWait::new("recovered", Instant::now())),
+                    cancelled: stop,
                     paused_until: None,
                     generation: 0,
                 };
@@ -113,6 +126,7 @@ impl Worker {
             })
             .expect("spawn worker thread");
         Self {
+            cancelled,
             tx,
             handle: Some(handle),
         }
@@ -139,6 +153,7 @@ impl Worker {
 
 impl Drop for Worker {
     fn drop(&mut self) {
+        self.cancelled.store(true, Ordering::Relaxed);
         let _ = self.tx.send(Msg::Stop);
         if let Some(h) = self.handle.take() {
             let _ = h.join();
@@ -159,11 +174,31 @@ struct Link {
     app: AppHandle,
     reopen: Option<Reopen>,
     health: LinkHealth,
+    vehicle: VehicleHealth,
+    first_sample_after_recovery: Option<Instant>,
+    waiting: Option<VehicleWait>,
+    cancelled: Arc<AtomicBool>,
     /// No polling until then (the car stopped answering).
     paused_until: Option<Instant>,
     /// Counts recoveries and reconnections, so a polling cycle can tell
     /// that the adapter was reset under it.
     generation: u64,
+}
+
+struct VehicleWait {
+    started: Instant,
+    next: Instant,
+    recovered_state: &'static str,
+}
+
+impl VehicleWait {
+    fn new(recovered_state: &'static str, now: Instant) -> Self {
+        Self {
+            started: now,
+            next: now + VEHICLE_SILENT_PAUSE,
+            recovered_state,
+        }
+    }
 }
 
 /// Answer of [`Link::act`]: keep going or stop the worker.
@@ -194,112 +229,231 @@ impl Link {
         *state.adapter.lock().unwrap() = Some(self.elm.info.clone());
     }
 
-    /// Records the outcome of a request and reacts to it.
-    fn observe<T>(&mut self, r: &Result<T, ObdError>, rx: &Receiver<Msg>, ctx: &mut Ctx) -> Flow {
-        let mut outcome = Outcome::of(r);
-        if self.elm.link_lost() {
-            outcome = Outcome::LinkLost;
+    fn wait_for_vehicle(&mut self, error: ObdError, recovered_state: &'static str) {
+        self.generation += 1;
+        self.paused_until = None;
+        let now = Instant::now();
+        if crate::debug::on() {
+            crate::debug::perf(
+                "vehicle stopped responding",
+                serde_json::json!({
+                    "since_last_reply_ms": self.vehicle.since_reply(now).map(|d| d.as_millis()),
+                    "reason": error.code(),
+                }),
+            );
         }
-        let action = self.health.record(outcome);
-        self.act(action, rx, ctx)
+        self.waiting = Some(VehicleWait::new(recovered_state, now));
+        self.emit(LinkStatus {
+            next_in_s: VEHICLE_SILENT_PAUSE.as_secs(),
+            error: Some(error.into()),
+            ..self.status("vehicle_silent")
+        });
     }
 
-    fn act(&mut self, action: Action, rx: &Receiver<Msg>, ctx: &mut Ctx) -> Flow {
-        match action {
+    fn vehicle_back(&mut self, ctx: &mut Ctx, state: &'static str, attempt: u32) {
+        let now = Instant::now();
+        if let Some(wait) = self.waiting.take()
+            && crate::debug::on()
+        {
+            crate::debug::perf(
+                "vehicle answered again",
+                serde_json::json!({
+                    "wait_ms": now.saturating_duration_since(wait.started).as_millis(),
+                }),
+            );
+        }
+        self.generation += 1;
+        self.paused_until = None;
+        self.health.reset();
+        self.vehicle.record_cycle(true, true, now);
+        self.first_sample_after_recovery = Some(now);
+        ctx.failures.clear();
+        ctx.empty_cycles = 0;
+        self.publish_adapter();
+        self.emit(LinkStatus {
+            attempt,
+            adapter: Some(self.elm.info.clone()),
+            ..self.status(state)
+        });
+    }
+
+    /// Records transport health. ECU silence is tracked separately by cycle.
+    fn observe<T>(&mut self, r: &Result<T, ObdError>, rx: &Receiver<Msg>, ctx: &mut Ctx) -> Flow {
+        if self.cancelled.load(Ordering::Relaxed) {
+            return Flow::Stop;
+        }
+        let outcome = if self.elm.link_lost() {
+            Outcome::LinkLost
+        } else if matches!(r, Err(ObdError::Bus(_) | ObdError::Parse(_))) {
+            // A reported bus error or malformed payload is still traffic
+            // from the adapter, even when no ECU sample can be used.
+            Outcome::Answered
+        } else {
+            Outcome::of(r)
+        };
+        match self.health.record(outcome) {
             Action::Continue => Flow::Go,
-            Action::Recover => self.recover(rx, ctx),
+            Action::Recover => self.recover(rx, ctx, outcome == Outcome::AdapterReset),
             Action::Reconnect => self.reconnect(rx, ctx, None),
         }
     }
 
-    /// Resets a frozen adapter; reconnects if it stays silent.
-    fn recover(&mut self, rx: &Receiver<Msg>, ctx: &mut Ctx) -> Flow {
+    fn recover(&mut self, rx: &Receiver<Msg>, ctx: &mut Ctx, adapter_restarted: bool) -> Flow {
         self.generation += 1;
         self.emit(self.status("recovering"));
-        match self.elm.recover() {
-            Ok(()) => {
-                self.health.reset();
-                self.publish_adapter();
-                self.emit(LinkStatus {
-                    adapter: Some(self.elm.info.clone()),
-                    ..self.status("recovered")
-                });
-                Flow::Go
+        if let Err(error) = self.elm.verify_adapter() {
+            return self.reconnect(rx, ctx, Some(error.into()));
+        }
+        // A live adapter can report a quiet bus. Reset only if it rebooted
+        // or a known read times out despite the adapter answering ATI.
+        let contact = if adapter_restarted {
+            Err(ObdError::AdapterReset)
+        } else {
+            self.elm.reconnect_vehicle().map(|_| ())
+        };
+        let result = match contact {
+            Err(ObdError::Timeout | ObdError::AdapterReset) => {
+                self.elm.reset_adapter().and_then(|_| {
+                    self.app
+                        .state::<crate::AppState>()
+                        .terminal_changed_setup
+                        .store(false, Ordering::Relaxed);
+                    self.elm.reconnect_vehicle().map(|_| ())
+                })
             }
-            Err(e) if is_fatal(&e) => self.reconnect(rx, ctx, Some(e.into())),
-            Err(e) => {
-                // The adapter is fine, the car is not answering (ignition off?).
-                // The adapter answered, so its failure count starts over.
-                self.health.reset();
-                self.paused_until = Some(Instant::now() + VEHICLE_SILENT_PAUSE);
-                self.emit(LinkStatus {
-                    error: Some(e.into()),
-                    ..self.status("vehicle_silent")
-                });
-                Flow::Go
+            other => other,
+        };
+        self.health.reset();
+        match result {
+            Ok(()) => self.vehicle_back(ctx, "recovered", 0),
+            Err(error) if is_fatal(&error) || self.elm.link_lost() => {
+                return self.reconnect(rx, ctx, Some(error.into()));
+            }
+            Err(error) => self.wait_for_vehicle(error, "recovered"),
+        }
+        Flow::Go
+    }
+
+    fn probe_waiting_vehicle(&mut self, rx: &Receiver<Msg>, ctx: &mut Ctx) -> Flow {
+        let Some(wait) = &mut self.waiting else {
+            return Flow::Go;
+        };
+        wait.next = Instant::now() + VEHICLE_SILENT_PAUSE;
+        let state = wait.recovered_state;
+        match self.elm.reconnect_vehicle().map(|_| ()) {
+            Ok(()) => self.vehicle_back(ctx, state, 0),
+            Err(error) if is_fatal(&error) || self.elm.link_lost() => {
+                return self.reconnect(rx, ctx, Some(error.into()));
+            }
+            Err(error) => {
+                if let Flow::Stop = self.observe(&Err::<(), _>(error), rx, ctx) {
+                    return Flow::Stop;
+                }
             }
         }
+        if let Some(wait) = &mut self.waiting {
+            wait.next = Instant::now() + VEHICLE_SILENT_PAUSE;
+        }
+        Flow::Go
     }
 
     /// Closes the port and opens it again, with growing pauses, until it
     /// works, the user disconnects or [`health::RECONNECT_GIVE_UP`] passes.
     fn reconnect(&mut self, rx: &Receiver<Msg>, ctx: &mut Ctx, cause: Option<CmdError>) -> Flow {
+        if self.cancelled.load(Ordering::Relaxed) {
+            return Flow::Stop;
+        }
+        let deadline = Instant::now() + health::RECONNECT_GIVE_UP;
         let mut last =
             cause.unwrap_or_else(|| CmdError::from(ObdError::Connection("link lost".into())));
         self.generation += 1;
         self.elm.close();
-        let Some(reopen) = self.reopen.as_mut() else {
+        if self.reopen.is_none() {
             crate::debug::error("connection lost", serde_json::to_value(&last).ok());
             let _ = self.app.emit("connection-lost", last);
             return Flow::Stop;
-        };
-        let started = Instant::now();
+        }
+        let previous = self.elm.info.clone();
         let mut attempt = 0;
-        while started.elapsed() < health::RECONNECT_GIVE_UP {
+        while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
             attempt += 1;
-            let wait = health::reconnect_delay(attempt);
-            let status = LinkStatus {
-                state: "reconnecting",
+            let wait = health::reconnect_delay(attempt).min(remaining);
+            self.emit(LinkStatus {
                 attempt,
                 next_in_s: wait.as_secs(),
-                adapter: None,
                 error: Some(last.clone()),
-            };
-            note_link(&status);
-            let _ = self.app.emit("link-status", status);
-            // Wait, still listening to the UI. Jobs are dropped: their
-            // callers get "not connected" at once instead of waiting.
+                ..self.status("reconnecting")
+            });
             let until = Instant::now() + wait;
             while let Some(left) = until.checked_duration_since(Instant::now()) {
                 match rx.recv_timeout(left) {
                     Ok(Msg::Stop) | Err(RecvTimeoutError::Disconnected) => return Flow::Stop,
                     Ok(Msg::Run(job)) => drop(job),
-                    Ok(Msg::SetLive(keys)) => {
-                        ctx.set_live(keys);
-                    }
+                    Ok(Msg::SetLive(keys)) => ctx.set_live(keys),
                     Ok(Msg::Polling(on)) => ctx.set_polling(on),
                     Err(RecvTimeoutError::Timeout) => break,
                 }
             }
-            match reopen() {
-                Ok(elm) => {
-                    self.elm = elm;
-                    // Ignition may be off: the adapter link is what matters here.
-                    let vehicle_error = self.elm.connect_vehicle().err().map(CmdError::from);
-                    self.health.reset();
-                    ctx.failures.clear();
-                    ctx.observed.clear();
-                    self.publish_adapter();
-                    self.emit(LinkStatus {
-                        attempt,
-                        adapter: Some(self.elm.info.clone()),
-                        error: vehicle_error,
-                        ..self.status("reconnected")
-                    });
-                    return Flow::Go;
-                }
-                Err(e) => last = e,
+            if self.cancelled.load(Ordering::Relaxed) {
+                return Flow::Stop;
             }
+            if Instant::now() >= deadline {
+                break;
+            }
+            let mut elm =
+                match self.reopen.as_mut().unwrap()(deadline, self.cancelled.clone(), &previous) {
+                    Ok(elm) => elm,
+                    Err(error) => {
+                        last = error;
+                        continue;
+                    }
+                };
+            let result = elm.reconnect_vehicle().map(|_| ());
+            if self.cancelled.load(Ordering::Relaxed) {
+                return Flow::Stop;
+            }
+            if Instant::now() >= deadline {
+                break;
+            }
+            match result {
+                Err(error)
+                    if is_fatal(&error)
+                        || elm.link_lost()
+                        || matches!(error, ObdError::AdapterReset) =>
+                {
+                    last = error.into();
+                    continue;
+                }
+                Err(ObdError::Timeout) => {
+                    if let Err(error) = elm.verify_adapter() {
+                        last = error.into();
+                        continue;
+                    }
+                }
+                _ => {}
+            }
+            if Instant::now() >= deadline {
+                break;
+            }
+            elm.set_deadline(None);
+            self.elm = elm;
+            self.app
+                .state::<crate::AppState>()
+                .terminal_changed_setup
+                .store(false, Ordering::Relaxed);
+            self.health.reset();
+            ctx.observed.clear();
+            match result {
+                Ok(()) => self.vehicle_back(ctx, "reconnected", attempt),
+                Err(error) => {
+                    self.publish_adapter();
+                    self.wait_for_vehicle(error, "reconnected");
+                }
+            }
+            return Flow::Go;
+        }
+        if self.cancelled.load(Ordering::Relaxed) {
+            return Flow::Stop;
         }
         crate::debug::error(
             "connection lost, gave up reconnecting",
@@ -481,10 +635,19 @@ fn polling_groups(ctx: &mut Ctx, keys: &[String], multi: bool, now: Instant) -> 
 fn apply(msg: Msg, link: &mut Link, rx: &Receiver<Msg>, ctx: &mut Ctx) -> bool {
     match msg {
         Msg::Run(job) => {
+            let contacts = link.elm.vehicle_contacts();
             job(&mut link.elm);
+            if link.cancelled.load(Ordering::Relaxed) {
+                return false;
+            }
             // A command from a screen may be the first to notice a lost link.
             if link.elm.link_lost() {
-                return matches!(link.act(Action::Reconnect, rx, ctx), Flow::Go);
+                return matches!(link.reconnect(rx, ctx, None), Flow::Go);
+            }
+            if link.elm.vehicle_contacts() != contacts
+                && let Some(wait) = &link.waiting
+            {
+                link.vehicle_back(ctx, wait.recovered_state, 0);
             }
         }
         Msg::SetLive(keys) => ctx.set_live(keys),
@@ -511,8 +674,16 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
     let mut last_perf = Instant::now();
     let mut perf_cycles: u32 = 0;
     let mut last_traffic = Instant::now();
+    let mut interpreter_generation = link.generation;
 
     'cycles: loop {
+        if link.cancelled.load(Ordering::Relaxed) {
+            return;
+        }
+        if interpreter_generation != link.generation {
+            interpreter = Interpreter::new();
+            interpreter_generation = link.generation;
+        }
         let paused = link.paused_until.is_some_and(|t| Instant::now() < t);
         // A terminal command changed the adapter's setup (header, filter,
         // protocol): values read now could come from the wrong unit, so
@@ -522,9 +693,19 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
             .state::<crate::AppState>()
             .terminal_changed_setup
             .load(Ordering::Relaxed);
-        let active = ctx.polling && !ctx.live.is_empty() && !paused && !terminal_setup;
+        let active = ctx.polling
+            && !ctx.live.is_empty()
+            && !paused
+            && !terminal_setup
+            && link.waiting.is_none();
+        let probe_due = !terminal_setup
+            && ctx.polling
+            && link
+                .waiting
+                .as_ref()
+                .is_some_and(|wait| Instant::now() >= wait.next);
         // Wait for work when idle, only peek while polling.
-        let first = if active {
+        let first = if active || probe_due {
             match rx.try_recv() {
                 Ok(m) => Some(m),
                 Err(TryRecvError::Empty) => None,
@@ -540,6 +721,13 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
         if let Some(m) = first {
             last_traffic = Instant::now();
             if !apply(m, link, rx, &mut ctx) {
+                return;
+            }
+            continue;
+        }
+        if probe_due {
+            last_traffic = Instant::now();
+            if let Flow::Stop = link.probe_waiting_vehicle(rx, &mut ctx) {
                 return;
             }
             continue;
@@ -574,6 +762,9 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
         let mut values = HashMap::new();
         let mut deferred = Vec::new();
         let mut refused = Vec::new();
+        let mut vehicle_attempted = false;
+        let mut vehicle_answered = false;
+        let mut attempted_grouped = false;
         let cycle_generation = link.generation;
         for group in groups {
             // Serve pending UI requests between reads.
@@ -589,6 +780,7 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
             if !group.keys.iter().all(|key| ctx.live.contains(key)) {
                 continue;
             }
+            attempted_grouped |= group.pids.len() > 1;
             let elm = &mut link.elm;
             let result: Result<Vec<(String, f64)>, ObdError> = match (group.maker, &group.pids[..])
             {
@@ -624,12 +816,17 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
                     }
                 },
             };
+            vehicle_attempted |= !group.pids.is_empty()
+                || (group.maker.is_some()
+                    && group.keys.iter().any(|key| ctx.observed.contains(key)));
             // A manufacturer request to a unit this car does not have (wrong
             // model chosen) goes unanswered: that is the parameter's
             // failure, not a sign of a frozen adapter.
             let maker_silent = group.maker.is_some()
                 && matches!(&result, Err(e) if Outcome::of_error(e) == Outcome::Suspicious);
-            if !maker_silent && let Flow::Stop = link.observe(&result, rx, &mut ctx) {
+            if (!maker_silent || link.elm.link_lost())
+                && let Flow::Stop = link.observe(&result, rx, &mut ctx)
+            {
                 return;
             }
             // After a recovery or a reconnection, start a fresh cycle.
@@ -642,6 +839,7 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
                         // A value that is not a number (a garbled answer
                         // decoded as NaN) counts as a failed read.
                         if let Some((_, v)) = got.iter().find(|(k, v)| k == key && v.is_finite()) {
+                            vehicle_answered |= key != BATTERY_VOLTAGE_KEY;
                             ctx.failures.remove(key);
                             if !ctx.observed.contains(key) {
                                 ctx.observed.insert(key.clone());
@@ -667,8 +865,32 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
                 Err(_) => {}
             }
         }
-        values.retain(|key, _| ctx.live.contains(key));
         let now = Instant::now();
+        if link
+            .vehicle
+            .record_cycle(vehicle_attempted, vehicle_answered, now)
+        {
+            if attempted_grouped && ctx.multi_ok {
+                // A clone can refuse the whole batch with NO DATA while
+                // the same PIDs work individually.
+                ctx.multi_ok = false;
+                continue;
+            }
+            link.wait_for_vehicle(ObdError::UnableToConnect, "recovered");
+            continue;
+        }
+        if vehicle_answered
+            && let Some(confirmed) = link.first_sample_after_recovery.take()
+            && crate::debug::on()
+        {
+            crate::debug::perf(
+                "first live vehicle sample after recovery",
+                serde_json::json!({
+                    "elapsed_ms": now.saturating_duration_since(confirmed).as_millis(),
+                }),
+            );
+        }
+        values.retain(|key, _| ctx.live.contains(key));
         for key in refused {
             if !ctx.live.contains(&key) {
                 continue;
