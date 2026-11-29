@@ -597,6 +597,22 @@ flowchart LR
     server --> log[("Access<br/>log")]
 ```
 
+### Debug mode (diary for the AI)
+
+Off by default. When turned on in **Settings → Debug mode**, each time the program opens a **session** starts in the `depuracao/` folder. Whoever writes something down does not wait for the disk: each part of the program hands the event to a queue, and a separate worker filters it (privacy), measures how long each adapter answer took and writes once a second. No new command goes to the car.
+
+```mermaid
+flowchart LR
+    elm["Conversation with the adapter<br/>(sent / answer)"] --> q
+    link["Connection: ports, Bluetooth,<br/>drops, reconnections"] --> q
+    err["Errors and crashes"] --> q
+    ui["Screens, buttons,<br/>settings"] --> q
+    q["Queue<br/>(never blocks the program)"] --> w["Writer:<br/>privacy filter<br/>+ answer time"]
+    w --> files[("depuracao/&lt;session&gt;/<br/>sessao.json + eventos-001.jsonl...<br/>5 MB per file, 50 MB per session,<br/>200 MB in all")]
+    files --> zip["Export .zip<br/>(read-me for the AI + summary)"]
+    zip --> ai(["AI of your choice"])
+```
+
 ### Data checked on the way in and out
 
 Everything the program reads back is checked before it reaches the screens, and it only writes where you told it to:

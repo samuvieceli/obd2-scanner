@@ -1,0 +1,175 @@
+// Debug mode, screen side (the diary itself is written in Rust, see
+// src-tauri/src/debug.rs and crates/obd-ai/src/debug).
+//
+// While debug mode is on, the screens add to the diary: which screen was
+// opened, which button was pressed (its label, never what was typed in a
+// field), errors of the screens and failed commands, and a snapshot of the
+// settings. Events are sent in groups about once a second. Profile names
+// and chassis numbers are sent apart as "secrets", so the Rust privacy
+// filter hides them wherever they show up.
+import { invoke } from "@tauri-apps/api/core";
+import { getLang } from "./i18n";
+import { prefs, type Prefs } from "./prefs";
+
+export type DebugCat = "ui" | "error" | "config" | "perf";
+
+interface DebugEvent {
+  cat: DebugCat;
+  text: string;
+  data?: unknown;
+}
+
+/** Most events waiting to be sent (a burst of errors must not fill memory). */
+const MAX_QUEUE = 2000;
+const SEND_EVERY_MS = 1000;
+/** Longest label of a button kept. */
+const MAX_LABEL = 60;
+
+let on = false;
+let queue: DebugEvent[] = [];
+let timer: ReturnType<typeof setInterval> | null = null;
+let hooked = false;
+const listeners = new Set<() => void>();
+
+/** Whether the diary is being written. */
+export function debugOn(): boolean {
+  return on;
+}
+
+/** Called when debug mode is turned on or off (status bar badge). */
+export function onDebugChange(f: () => void): () => void {
+  listeners.add(f);
+  return () => listeners.delete(f);
+}
+
+/** Notes one event (nothing when debug mode is off). */
+export function debugEvent(cat: DebugCat, text: string, data?: unknown) {
+  if (!on) return;
+  if (queue.length >= MAX_QUEUE) queue.shift();
+  queue.push(data === undefined ? { cat, text } : { cat, text, data });
+}
+
+function send() {
+  if (!queue.length) return;
+  const events = queue;
+  queue = [];
+  invoke("debug_events", { events }).catch(() => {
+    /* the diary is best effort */
+  });
+}
+
+/**
+ * The settings worth knowing when debugging, without names or chassis
+ * numbers: profiles keep only what changes how the car is read.
+ */
+export function settingsSnapshot(p: Prefs, extra: Record<string, unknown> = {}): Record<string, unknown> {
+  const { profiles, activeProfile: _active, fuelPrices: _prices, ...rest } = p;
+  return {
+    ...rest,
+    vehicles: profiles.map((x) => ({
+      active: x.id === p.activeProfile,
+      fuel: x.fuel,
+      displacementL: x.displacementL,
+      volumetricEff: x.volumetricEff,
+      fuelMethod: x.fuelMethod,
+      mafFactor: x.mafFactor,
+      calibrations: x.fills.length,
+      alerts: x.alerts.filter((a) => a.enabled).map((a) => a.key),
+      makerModel: x.makerModel ?? null,
+      makerExperimental: !!x.makerExperimental,
+      hasVin: !!x.vin,
+    })),
+    ...extra,
+  };
+}
+
+/** Names and chassis numbers the diary must hide. */
+export function secretsOf(p: Prefs): string[] {
+  return p.profiles.flatMap((x) => [x.name, x.vin ?? ""]).filter((s) => s.trim().length > 0);
+}
+
+/** Sends the settings snapshot (at start and after a change of settings). */
+export function sendContext() {
+  if (!on) return;
+  const p = prefs();
+  let theme: string | null = null;
+  let storageKeys: string[] = [];
+  try {
+    theme = localStorage.getItem("theme");
+    storageKeys = Object.keys(localStorage).sort();
+  } catch {
+    /* storage blocked */
+  }
+  const settings = settingsSnapshot(p, {
+    lang: getLang(),
+    theme,
+    screen: { width: window.innerWidth, height: window.innerHeight, scale: window.devicePixelRatio },
+    userAgent: navigator.userAgent,
+    storageKeys,
+  });
+  invoke("debug_context", { settings, secrets: secretsOf(p) }).catch(() => {});
+}
+
+function label(el: HTMLElement): string {
+  const text = (el.getAttribute("aria-label") || el.textContent || el.getAttribute("title") || "").replace(/\s+/g, " ").trim();
+  return text.length > MAX_LABEL ? `${text.slice(0, MAX_LABEL)}…` : text;
+}
+
+/** Listens to screens, buttons and errors once (the hooks check `on`). */
+function hook() {
+  if (hooked) return;
+  hooked = true;
+  window.addEventListener("hashchange", () => debugEvent("ui", `screen ${location.hash.replace(/^#\//, "") || "connection"}`));
+  document.addEventListener(
+    "click",
+    (e) => {
+      const el = (e.target as HTMLElement | null)?.closest<HTMLElement>("button, a, [role=button], input[type=checkbox], input[type=radio], select");
+      if (!el) return;
+      const kind = el.tagName.toLowerCase();
+      const checked = el instanceof HTMLInputElement ? { checked: el.checked } : undefined;
+      debugEvent("ui", `click ${kind}: ${label(el) || el.getAttribute("name") || "?"}`, checked);
+    },
+    true,
+  );
+  window.addEventListener("error", (e) =>
+    debugEvent("error", `screen error: ${e.message}`, { source: e.filename, line: e.lineno, column: e.colno, stack: e.error?.stack }),
+  );
+  window.addEventListener("unhandledrejection", (e) => {
+    const r = e.reason as { message?: string; stack?: string; code?: string } | undefined;
+    debugEvent("error", `unhandled promise: ${r?.message ?? r?.code ?? String(e.reason)}`, { reason: e.reason, stack: r?.stack });
+  });
+  const original = console.error.bind(console);
+  console.error = (...args: unknown[]) => {
+    debugEvent("error", `console.error: ${args.map((a) => (a instanceof Error ? a.message : String(a))).join(" ")}`, {
+      stack: args.find((a): a is Error => a instanceof Error)?.stack,
+    });
+    original(...args);
+  };
+}
+
+/** Turns the screen side of the diary on or off. */
+export function setDebugOn(value: boolean) {
+  if (value === on) return;
+  on = value;
+  if (on) {
+    hook();
+    timer ??= setInterval(send, SEND_EVERY_MS);
+    debugEvent("ui", `screen ${location.hash.replace(/^#\//, "") || "connection"}`);
+    sendContext();
+  } else {
+    if (timer) clearInterval(timer);
+    timer = null;
+    queue = [];
+  }
+  listeners.forEach((f) => f());
+}
+
+/** At start-up: is the diary already being written (debug mode left on)? */
+export async function initDebug() {
+  try {
+    const st = await invoke<{ writer: { session: string | null } }>("debug_status");
+    setDebugOn(!!st.writer.session);
+  } catch {
+    /* no data folder: debug mode unavailable */
+  }
+}

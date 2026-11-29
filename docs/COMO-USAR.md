@@ -369,6 +369,22 @@ Com o acesso ligado, as gravações que você fizer e as automáticas de falha e
 
 A IA só consegue **ler**: não apaga, não muda configurações e não manda nenhum comando ao carro. As conclusões dela são indícios, como as do próprio programa: confirme no carro.
 
+## 13e. Modo depuração (para achar falhas com uma IA)
+
+Em **Configurações → Modo depuração** você liga um "diário" que anota tudo o que o programa faz por dentro. Serve para quando algo der errado, por exemplo no primeiro teste com um adaptador novo: o adaptador não conecta, a conexão cai ou um sensor não aparece. Vem **desligado**.
+
+1. Marque **Ligar o modo depuração** e confirme o aviso.
+2. Use o programa normalmente: conecte, leia, grave. No topo da tela aparece **Depuração ligada** enquanto ele estiver anotando.
+3. Volte a **Configurações → Modo depuração**, escolha a sessão (uma para cada vez que o programa abriu) e clique em **Exportar pacote para IA (.zip)**.
+4. Anexe o arquivo .zip na conversa com a IA (Claude, ChatGPT...) e conte o que aconteceu. O pacote traz um arquivo **LEIA-ME-IA.md** que explica à IA o que é cada coisa.
+
+O que fica anotado: cada comando enviado ao adaptador e cada resposta, com o tempo que levou; portas e aparelhos Bluetooth encontrados; quedas e reconexões; erros e travamentos; telas abertas e botões apertados (nunca o que você digita); configurações; versões do programa, do Windows e do WebView2; leituras por segundo.
+
+- **Não manda nada a mais ao carro nem ao adaptador**: ele só anota o que já acontece.
+- **Privacidade:** usa a chave de privacidade de **Configurações → IA**. Em **Privado** (padrão), o chassi (também quando ele vem em código dentro da resposta do adaptador), a placa, o nome do perfil, o seu usuário do Windows e o final do endereço Bluetooth ficam escondidos.
+- **Espaço:** cerca de 5 MB por hora de uso; até 50 MB por sessão e 200 MB no total (as sessões mais antigas saem primeiro).
+- Continua ligado quando o programa reabre e **desliga sozinho depois de 7 dias**.
+
 ## 14. Só leitura (segurança)
 
 O programa nunca grava nada nas centrais do carro. Os parâmetros do fabricante também só leem (serviços 21 e 22). No **Terminal AT**, comandos que gravariam no carro ou na memória do adaptador são recusados com uma explicação. **Apagar códigos** só funciona com o motor desligado e a ignição ligada: o programa pergunta ao carro o giro e a velocidade antes de apagar e recusa se o carro não responder (chave só em acessórios). Depois de apagar, ele lê os códigos de novo e avisa se algum voltou, sinal de que o defeito continua. Códigos *permanentes* só somem sozinhos, depois de alguns ciclos de uso sem o defeito. No modo demonstração, use **Desligar motor** em *Simular falhas* (tela Conexão).

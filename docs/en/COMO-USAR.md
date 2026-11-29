@@ -369,6 +369,22 @@ With access on, the recordings you make and the automatic fault recordings are a
 
 The AI can only **read**: it cannot delete, change settings or send any command to the car. Its conclusions are hints, like the program's own: confirm them on the car.
 
+## 13e. Debug mode (to find faults with an AI)
+
+In **Settings → Debug mode** you turn on a "diary" that writes down everything the program does inside. It is for when something goes wrong, for example on the first test with a new adapter: the adapter will not connect, the connection drops or a sensor is missing. It is **off** by default.
+
+1. Check **Turn debug mode on** and confirm the warning.
+2. Use the program as usual: connect, read, record. **Debug mode on** shows at the top of the screen while it is writing.
+3. Go back to **Settings → Debug mode**, choose the session (one for each time the program was opened) and click **Export package for AI (.zip)**.
+4. Attach the .zip file to the chat with the AI (Claude, ChatGPT...) and tell it what happened. The package has a **LEIA-ME-IA.md** file that explains each part to the AI.
+
+What is written down: every command sent to the adapter and every answer, with how long it took; ports and Bluetooth devices found; drops and reconnections; errors and crashes; screens opened and buttons pressed (never what you type); settings; versions of the program, Windows and WebView2; readings per second.
+
+- **Nothing extra is sent to the car or the adapter**: it only writes down what already happens.
+- **Privacy:** it uses the privacy switch of **Settings → AI**. In **Private** (default), the VIN (also when it comes coded inside the adapter's answer), the plate, the profile name, your Windows user name and the end of the Bluetooth address are hidden.
+- **Space:** about 5 MB per hour of use; up to 50 MB per session and 200 MB in all (the oldest sessions go first).
+- It stays on when the program is reopened and **turns itself off after 7 days**.
+
 ## 14. Read-only (safety)
 
 The program never writes anything to the car's control units. The manufacturer parameters also only read (services 21 and 22). In the **AT terminal**, commands that would write to the car or to the adapter's memory are refused with an explanation. **Clear codes** only works with the engine off and the ignition on: the program asks the car for RPM and speed before clearing and refuses if the car does not answer (key only on accessories). After clearing, it reads the codes again and warns if any came back, a sign that the fault is still there. *Permanent* codes only go away by themselves, after some usage cycles without the fault. In demo mode, use **Stop engine** under *Simulate faults* (Connection screen).

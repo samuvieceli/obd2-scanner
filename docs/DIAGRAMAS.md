@@ -597,6 +597,22 @@ flowchart LR
     server --> log[("Registro<br/>de acessos")]
 ```
 
+### Modo depuração (diário para a IA)
+
+Desligado por padrão. Ligado em **Configurações → Modo depuração**, cada vez que o programa abre nasce uma **sessão** na pasta `depuracao/`. Quem anota não espera o disco: cada parte do programa entrega o acontecimento a uma fila, e uma linha de trabalho separada filtra (privacidade), mede o tempo de cada resposta do adaptador e grava uma vez por segundo. Nenhum comando novo vai ao carro.
+
+```mermaid
+flowchart LR
+    elm["Conversa com o adaptador<br/>(enviado / resposta)"] --> q
+    link["Conexão: portas, Bluetooth,<br/>quedas, reconexões"] --> q
+    err["Erros e travamentos"] --> q
+    ui["Telas, botões,<br/>configurações"] --> q
+    q["Fila<br/>(não trava o programa)"] --> w["Gravador:<br/>filtro de privacidade<br/>+ tempo de resposta"]
+    w --> files[("depuracao/&lt;sessão&gt;/<br/>sessao.json + eventos-001.jsonl...<br/>5 MB por arquivo, 50 MB por sessão,<br/>200 MB no total")]
+    files --> zip["Exportar .zip<br/>(LEIA-ME para a IA + resumo)"]
+    zip --> ai(["IA que você escolher"])
+```
+
 ### Dados conferidos na entrada e na saída
 
 Tudo o que o programa lê de volta é conferido antes de chegar às telas, e ele só grava onde você mandou:
