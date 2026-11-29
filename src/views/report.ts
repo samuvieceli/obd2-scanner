@@ -32,18 +32,22 @@ function newest<K extends keyof DiagnosticSnapshot>(list: DiagnosticSnapshot[], 
  * only the shape the report uses, or is dropped ("not read").
  */
 function cleanSnapshot(s: DiagnosticSnapshot): DiagnosticSnapshot {
-  const list = <T>(x: T[] | undefined): T[] => (Array.isArray(x) ? x : []);
+  const isObj = (x: unknown): x is object => !!x && typeof x === "object" && !Array.isArray(x);
+  const list = <T>(x: T[] | undefined): T[] => (Array.isArray(x) ? x.filter(isObj) : []);
   const out: DiagnosticSnapshot = { ...s };
-  if (s.dtcs) out.dtcs = { ...s.dtcs, stored: list(s.dtcs.stored), pending: list(s.dtcs.pending), permanent: list(s.dtcs.permanent) };
-  if (s.freeze) out.freeze = { ...s.freeze, values: list(s.freeze.values) };
-  if (s.readiness) out.readiness = { ...s.readiness, monitors: list(s.readiness.monitors) };
+  for (const k of ["vehicle", "dtcs", "freeze", "readiness"] as const) if (s[k] != null && !isObj(s[k])) delete out[k];
+  if (out.vehicle && !isObj(out.vehicle.identity)) out.vehicle = { ...out.vehicle, identity: {} as NonNullable<DiagnosticSnapshot["vehicle"]>["identity"] };
+  if (out.vehicle && out.vehicle.vinInfo != null && !isObj(out.vehicle.vinInfo)) out.vehicle = { ...out.vehicle, vinInfo: null };
+  if (out.dtcs) out.dtcs = { ...out.dtcs, stored: list(out.dtcs.stored), pending: list(out.dtcs.pending), permanent: list(out.dtcs.permanent) };
+  if (out.freeze) out.freeze = { ...out.freeze, values: list(out.freeze.values) };
+  if (out.readiness) out.readiness = { ...out.readiness, monitors: list(out.readiness.monitors) };
   if (s.mode06) out.mode06 = list(s.mode06).filter((x) => x && [x.value, x.min, x.max, x.mid].every((n) => typeof n === "number"));
   return out;
 }
 
 export function buildReportHtml(r: RecordingReport, name?: string): string {
   const lang = getLang();
-  const diag = (r.diagnostics ?? []).map(cleanSnapshot);
+  const diag = (Array.isArray(r.diagnostics) ? r.diagnostics : []).filter((d) => d && typeof d === "object").map(cleanSnapshot);
   const first = diag[0] ?? {};
   const parts: string[] = [];
   // Recordings from earlier versions (or reads the car did not answer).

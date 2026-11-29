@@ -100,7 +100,7 @@ pub fn request_header(address: &str) -> Option<String> {
             let id = u16::from_str_radix(address, 16).ok()?;
             Some(format!("{:03X}", id.checked_sub(8)?))
         }
-        8 => Some(format!("DA{}F1", &address[6..8])),
+        8 => Some(format!("DA{}F1", address.get(6..8)?)),
         _ => None,
     }
 }

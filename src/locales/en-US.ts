@@ -1855,7 +1855,7 @@ const enUS: Messages = {
     engine_running: "The engine is running or the car is moving. Stop the engine, leave only the ignition on and try again.",
     blocked_adapter_memory: "Command blocked: it writes to the adapter's permanent memory, changes the connection speed, puts the adapter to sleep or makes it send messages to the car on its own.",
     blocked_clear_codes: "To clear codes, use the Clear codes button on the Trouble codes screen: it asks for confirmation and checks that the engine is off.",
-    blocked_write: "Command blocked: the program only reads car data and never sends requests that write, test parts or reset control units.",
+    blocked_write: "Command blocked: the program only reads car data and never sends requests that write, test parts or reset control units, nor addresses modules that are not for diagnosis.",
     blocked_unknown: "Command blocked: use an AT command or a hexadecimal read request (e.g. 010C).",
     adapter_reset: "The adapter restarted by itself (voltage dip or crash) and lost its settings.",
     io: "Communication error with the adapter.",

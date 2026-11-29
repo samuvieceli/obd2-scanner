@@ -14,6 +14,7 @@
 //! Every change is announced to the UI with a `link-status` event.
 
 use std::collections::HashMap;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -302,6 +303,12 @@ impl Link {
 /// Grouped requests without an answer, in a row, before falling back to one
 /// PID per request.
 const MULTI_SILENT_LIMIT: u32 = 3;
+/// Shortest polling cycle when nothing answers (no busy loop on a quiet car).
+const EMPTY_CYCLE_MS: u64 = 200;
+/// Quiet cycles in a row before the pause between them grows.
+const EMPTY_CYCLES_BEFORE_BACKOFF: u32 = 3;
+/// Longest pause between cycles while nothing answers.
+const EMPTY_BACKOFF_MAX: Duration = Duration::from_secs(5);
 
 /// Polling settings changed by UI messages.
 struct Ctx {
@@ -309,6 +316,8 @@ struct Ctx {
     polling: bool,
     failures: HashMap<String, u32>,
     multi_ok: bool,
+    /// Polling cycles in a row where nothing answered.
+    empty_cycles: u32,
     /// Grouped requests that got no answer in a row; one silence can be a
     /// glitch, so grouping is turned off only after a few.
     multi_silent: u32,
@@ -408,6 +417,7 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
         failures: HashMap::new(),
         multi_ok: true,
         multi_silent: 0,
+        empty_cycles: 0,
     };
     let mut interpreter = Interpreter::new();
     let mut last_findings = Instant::now() - Duration::from_secs(10);
@@ -416,7 +426,15 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
 
     loop {
         let paused = link.paused_until.is_some_and(|t| Instant::now() < t);
-        let active = ctx.polling && !ctx.live.is_empty() && !paused;
+        // A terminal command changed the adapter's setup (header, filter,
+        // protocol): values read now could come from the wrong unit, so
+        // live reading waits until leaving the terminal puts it back.
+        let terminal_setup = link
+            .app
+            .state::<crate::AppState>()
+            .terminal_changed_setup
+            .load(Ordering::Relaxed);
+        let active = ctx.polling && !ctx.live.is_empty() && !paused && !terminal_setup;
         // Wait for work when idle, only peek while polling.
         let first = if active {
             match rx.try_recv() {
@@ -488,7 +506,10 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
                     // Car or adapter does not cope with grouped requests
                     // (refusal, silence or garbage): one PID per request for
                     // the rest of this session. Silence still counts for the
-                    // health check below.
+                    // health check below. "NO DATA" or "UNABLE TO CONNECT"
+                    // is no refusal of grouping (none of the group's PIDs
+                    // answered, or the ignition is off): keep grouping.
+                    Err(e) if matches!(e, ObdError::NoData | ObdError::UnableToConnect) => Err(e),
                     Err(e) if Outcome::of_error(&e) != Outcome::LinkLost => {
                         if Outcome::of_error(&e) == Outcome::Answered {
                             ctx.multi_ok = false;
@@ -551,8 +572,22 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
             ctx.live.retain(|k| !dropped.contains(k));
         }
         if values.is_empty() && dropped.is_empty() {
+            // Nothing answered (car asleep, ignition off): don't hammer the
+            // adapter with back-to-back requests that return at once.
+            // After a few such cycles, wait longer and longer (up to 5 s)
+            // so a parked car's network can go back to sleep.
+            ctx.empty_cycles = ctx.empty_cycles.saturating_add(1);
+            let wait = if ctx.empty_cycles > EMPTY_CYCLES_BEFORE_BACKOFF {
+                Duration::from_millis((ctx.empty_cycles - EMPTY_CYCLES_BEFORE_BACKOFF) as u64 * 500)
+                    .min(EMPTY_BACKOFF_MAX)
+            } else {
+                Duration::from_millis(EMPTY_CYCLE_MS).saturating_sub(last_cycle.elapsed())
+            };
+            link.paused_until = Some(Instant::now() + wait);
+            last_cycle = Instant::now();
             continue;
         }
+        ctx.empty_cycles = 0;
         let t_ms = start.elapsed().as_millis() as u64;
         let t_s = t_ms as f64 / 1000.0;
         for (k, v) in &values {

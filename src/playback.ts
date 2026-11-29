@@ -132,13 +132,19 @@ export function setSpeed(speed: number) {
 export function seek(ms: number) {
   const p = state.playback;
   if (!p) return;
-  const keepFindings = state.findings;
-  resetLiveData();
-  state.findings = keepFindings;
-  p.idx = 0;
-  p.posMs = Math.max(0, Math.min(p.durationMs, ms));
-  // Totals (trip, fuel trim map, drive summary) are rebuilt from the start.
-  emit("seek");
+  const target = Math.max(0, Math.min(p.durationMs, ms));
+  // Forward: carry on from where playback is (same result as replaying
+  // from the start, without re-sending hours of frames).
+  const forward = target >= p.posMs;
+  p.posMs = target;
+  if (!forward) {
+    const keepFindings = state.findings;
+    resetLiveData();
+    state.findings = keepFindings;
+    p.idx = 0;
+    // Totals (trip, fuel trim map, drive summary) are rebuilt from the start.
+    emit("seek");
+  }
   seeking = true;
   try {
     emitUpTo(p, p.posMs, rateOf(p.session));

@@ -181,15 +181,17 @@ flowchart TB
     chk -- "grava no adaptador ou abre brecha<br/>(ATPP, ATSD, ATCV, ATBRD, AT@3, ATWM, ATLP, ATCAF0)" --> no1["Recusado"]
     chk -- "apagar códigos (04, 14)" --> no2["Recusado: use o botão<br/>Apagar códigos"]
     chk -- "grava, testa peças ou reinicia<br/>central (2E, 31, 27, 11, 08...)" --> no3["Recusado"]
+    chk -- "cabeçalho fora de diagnóstico, adaptador enviando sozinho<br/>(ATSH 2A0, ATFCSH, ATRTR, ATCP...) ou dois AT colados" --> no6["Recusado"]
     btn["Botão Apagar códigos"] --> confirm["Confirmação"] --> eng{"Pergunta ao carro agora:<br/>giro e velocidade"}
     eng -- "motor parado" --> clear["Envia 04"] --> reread["Lê os códigos de novo<br/>e mostra se sumiram"]
     eng -- "motor girando<br/>ou carro andando" --> no4["Recusado: desligue o motor"]
     eng -- "carro não respondeu" --> no5["Recusado: ligue a ignição"]
     send -- "AT que muda a configuração<br/>(ATZ, ATH1, ATSH...)" --> mark["Anota: configuração mudou"]
+    mark -- "enquanto isso" --> pause["Leitura ao vivo pausada"]
     mark -- "ao sair do Terminal" --> restore["Reconfigura o adaptador<br/>como o programa espera"]
 ```
 
-Comandos como `ATZ` (reiniciar) ou `ATH1` (mostrar cabeçalhos) mudam o jeito como o adaptador responde, e o painel ao vivo não entenderia as respostas. Por isso, ao sair do Terminal, o programa reconfigura o adaptador do mesmo jeito que faz depois de uma reconexão, no protocolo já encontrado e sem busca lenta.
+Comandos como `ATZ` (reiniciar) ou `ATH1` (mostrar cabeçalhos) mudam o jeito como o adaptador responde, e o painel ao vivo não entenderia as respostas. Por isso, enquanto a configuração estiver mudada, a leitura ao vivo fica pausada (os valores poderiam vir de outra central), e ao sair do Terminal o programa reconfigura o adaptador do mesmo jeito que faz depois de uma reconexão, no protocolo já encontrado e sem busca lenta. O cabeçalho (`ATSH`) só aceita endereços de diagnóstico: outro endereço poderia chegar a um módulo que entende os bytes como uma ordem (porta, luzes, painel).
 
 ---
 

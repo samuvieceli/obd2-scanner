@@ -22,14 +22,15 @@ use obd_core::session::{Event, Frame, Session, Snapshot};
 /// Adds the unit and range of the manufacturer parameters the recording
 /// holds: they are not in the standard catalog copied at the start.
 fn describe_maker_keys(s: &mut Session) {
-    let mut keys: Vec<&str> = s
+    // A set, not a list of every frame's keys: hours of recording would
+    // otherwise build and sort millions of entries while the recorder is
+    // locked.
+    let keys: std::collections::BTreeSet<&str> = s
         .frames
         .iter()
         .flat_map(|f| f.values.keys())
         .filter(|k| k.starts_with(obd_core::maker::KEY_PREFIX))
         .collect();
-    keys.sort_unstable();
-    keys.dedup();
     let metas: Vec<_> = keys
         .into_iter()
         .filter(|k| !s.pids.iter().any(|p| p.key == *k))
