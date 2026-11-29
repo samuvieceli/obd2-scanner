@@ -21,7 +21,7 @@
 | [Mermaid](https://github.com/mermaid-js/mermaid) | MIT | Drawing of the diagrams on the Documentation screen | npm dependency |
 
 The GPL-2.0-or-later, AGPL-3.0 and CC BY-SA 4.0 licenses are compatible (CC BY-SA 4.0 can be incorporated into a GPLv3 work); CC0 is public domain; MIT is compatible with the GPL. The GPL-2.0-or-later and AGPL-3.0 licenses are compatible with this project's GPL-3.0-or-later (GPLv3, section 13).
-The ~150 Portuguese descriptions of the most common codes were written for this project; the other Portuguese ones come from AndrOBD.
+The ~150 Portuguese descriptions of the most common codes were written for this project; the other Portuguese ones for generic codes come from AndrOBD. The Portuguese texts of the manufacturer-specific codes (`crates/obd-core/data/dtc_brands_pt.json`, ~2,800 texts) were translated for this project from `dtc_brands.json`; as a derivative work, they follow the licenses of the source tables (AGPL-3.0 from Libre Diagnostic and MIT from DTC Database).
 
 **Sources evaluated and not used:** [Automotive-9/dtc-codes](https://github.com/Automotive-9/dtc-codes) and [GhostTypes/dtc-codes](https://gitlab.com/GhostTypes/dtc-codes) (the same database, one a copy of the other) have no license at all and describe themselves as proprietary codes; without a license, the law does not allow copying. Besides, many texts (for example, the Fiat ones) look like machine translation with errors.
 

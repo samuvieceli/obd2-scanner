@@ -10,7 +10,7 @@ Sumário: [1. Visão geral](#1-visão-geral) · [2. Do carro até a tela](#2-do-
 
 ## 1. Visão geral
 
-O programa tem três andares. Embaixo, o **motor** (Rust) sabe conversar com o adaptador e entender as respostas do carro. No meio, a **casca** (Tauri) transforma o motor num programa de Windows e leva as mensagens entre os andares. Em cima, a **interface** (as telas) mostra tudo para você.
+O programa tem três andares. Embaixo, o **motor** (Rust) sabe conversar com o adaptador e entender as respostas do carro. No meio, a **casca** (Tauri) transforma o motor num programa de Windows e leva as mensagens entre os andares. Em cima, a **interface** (as telas) mostra tudo para você. Ao lado, o **acesso da IA** (opcional, desligado por padrão) guarda cópias criptografadas e responde só perguntas de leitura, passando pelo filtro de privacidade.
 
 ```mermaid
 flowchart TB
@@ -25,6 +25,13 @@ flowchart TB
         worker["Trabalhador da conexão<br/>worker.rs"]
         rec["Gravação e marcas de evento<br/>recorder.rs"]
         port["Início, versão portátil<br/>e tela acesa<br/>portable.rs"]
+        aiapp["Acesso da IA, caixa-preta<br/>e modo depuração<br/>ai.rs, blackbox.rs, debug.rs"]
+    end
+    subgraph AI["Acesso da IA: crates/obd-ai/ (Rust, sem porta nem rede)"]
+        aistore["Cópias criptografadas<br/>crypto.rs, store.rs"]
+        aimcp["Perguntas só de leitura<br/>mcp.rs, tools.rs, log.rs"]
+        aipriv["Filtro de privacidade<br/>privacy.rs"]
+        aidebug["Diário de depuração<br/>debug/"]
     end
     subgraph CORE["Motor: crates/obd-core/ (Rust)"]
         elm["Conversa com o ELM327<br/>elm327.rs"]
@@ -47,6 +54,10 @@ flowchart TB
     worker --> health
     elm --> dec
     cmds --> interp
+    cmds --> aiapp
+    aiapp --> aistore & aidebug
+    aimcp --> aistore & aidebug
+    aimcp --> aipriv
     elm --> trans
     trans <--> adapter
     adapter <--> car

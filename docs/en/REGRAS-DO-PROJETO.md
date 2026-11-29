@@ -83,7 +83,7 @@ The 10 rules that matter most. The rest of the file explains each rule in detail
 | T4 | **Big decisions become a notification**, explained for a layperson, even when the project owner is away. The rest carries on by itself. |
 | T5 | **Interrupted work (for example by a usage limit) resumes by itself**, stopping only for important decisions. |
 | T17 | **Proposals ready for the owner and for another AI:** every proposal for a new feature or a code review brings (1) a plain-language summary for a layperson, with options and the recommended one, waiting for approval before touching the code, and (2) an organized, self-contained technical block, ready to copy and send to another AI for a second opinion. |
-| T18 | **Taking turns between AIs:** never two AIs edit the same folder or *branch* at the same time. Each task runs on a separate *branch* (via Pull Request) and only goes into `main` with all the automatic checks (CI) passing without errors. The owner's approval covers the feature or proposal (T1, T2), not each Pull Request. | Prevents one AI from undoing the other's work. |
+| T18 | **Taking turns between AIs:** never two AIs edit the same folder or *branch* at the same time. Each task runs on a separate *branch* (via Pull Request) and only goes into `main` with all the automatic checks (CI) passing without errors. The owner's approval covers the feature or proposal (T1, T2), not each Pull Request. This prevents one AI from undoing the other's work. |
 
 ### 2.2 Quality
 
@@ -132,7 +132,7 @@ Not every rule is watched by a robot. This table says what is really guaranteed 
 | P3, P4, P5, P10, P11, P14 | **Review** |
 | P6, P7, P8 | Simulator **test** and **Review** |
 | P9 | **CI** (`check-rules`: `index.html` has no external resources) |
-| P12, P13 | **Test** (`docs.test.ts`, texts in the languages) and **CI** (Portugal-only terms) |
+| P12, P13 | **Test** (`locales.test.ts`: texts in the languages; `docs.test.ts`: documents) and **CI** (Portugal-only terms) |
 | P15 | **Test** |
 | P16, P17 | **Review** |
 | P18, P19 | **Test** (Rust and interface) and **Review** |

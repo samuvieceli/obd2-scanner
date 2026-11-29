@@ -10,7 +10,7 @@ Contents: [1. Overview](#1-overview) · [2. From the car to the screen](#2-from-
 
 ## 1. Overview
 
-The program has three floors. At the bottom, the **engine** (Rust) knows how to talk to the adapter and understand the car's answers. In the middle, the **shell** (Tauri) turns the engine into a Windows program and carries messages between the floors. On top, the **interface** (the screens) shows everything to you.
+The program has three floors. At the bottom, the **engine** (Rust) knows how to talk to the adapter and understand the car's answers. In the middle, the **shell** (Tauri) turns the engine into a Windows program and carries messages between the floors. On top, the **interface** (the screens) shows everything to you. On the side, the **AI access** (optional, off by default) keeps encrypted copies and answers only read questions, through the privacy filter.
 
 ```mermaid
 flowchart TB
@@ -25,6 +25,13 @@ flowchart TB
         worker["Connection worker<br/>worker.rs"]
         rec["Recording and event marks<br/>recorder.rs"]
         port["Start-up, portable version<br/>and screen kept on<br/>portable.rs"]
+        aiapp["AI access, black box<br/>and debug mode<br/>ai.rs, blackbox.rs, debug.rs"]
+    end
+    subgraph AI["AI access: crates/obd-ai/ (Rust, no port or network)"]
+        aistore["Encrypted copies<br/>crypto.rs, store.rs"]
+        aimcp["Read-only questions<br/>mcp.rs, tools.rs, log.rs"]
+        aipriv["Privacy filter<br/>privacy.rs"]
+        aidebug["Debug diary<br/>debug/"]
     end
     subgraph CORE["Engine: crates/obd-core/ (Rust)"]
         elm["Talking to the ELM327<br/>elm327.rs"]
@@ -47,6 +54,10 @@ flowchart TB
     worker --> health
     elm --> dec
     cmds --> interp
+    cmds --> aiapp
+    aiapp --> aistore & aidebug
+    aimcp --> aistore & aidebug
+    aimcp --> aipriv
     elm --> trans
     trans <--> adapter
     adapter <--> car
