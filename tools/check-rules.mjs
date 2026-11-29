@@ -1,0 +1,162 @@
+// Verificador automático de regras mecânicas do projeto (T21/T22).
+// Roda no CI e à mão: `node tools/check-rules.mjs`. Só lê arquivos; não muda nada.
+// Cada função de verificação é pura (recebe dados, devolve lista de problemas) para ser testada.
+import { readdirSync, readFileSync, existsSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+// Termos de Portugal que não devem aparecer no português do Brasil (P13).
+// ("rato" fica de fora: no Brasil também é o animal.)
+export const PT_PT_TERMS = ["ecrã", "ecrãs", "ficheiro", "ficheiros", "utilizador", "utilizadores", "telemóvel", "autocarro"];
+
+// Comandos que gravam na memória do adaptador (P2).
+export const ELM_WRITE_COMMANDS = ["ATPP", "ATCV", "ATSD", "ATBRD"];
+
+/** T19: todo documento de docs/ tem cópia em docs/en/ com o mesmo nome. */
+export function missingEnglishCopies(ptDocs, enDocs) {
+  const en = new Set(enDocs);
+  return ptDocs.filter((f) => !en.has(f)).map((f) => `docs/${f} não tem cópia em docs/en/${f} (T19)`);
+}
+
+/** P13: termos de Portugal em texto pt-BR. Linhas que explicam a regra (entre aspas ou "nada de") são ignoradas. */
+export function ptPtTerms(name, text) {
+  const out = [];
+  const re = new RegExp(`(?<![\\p{L}])(${PT_PT_TERMS.join("|")})(?![\\p{L}])`, "iu");
+  text.split("\n").forEach((line, i) => {
+    if (/nada de|sem termos|termos de Portugal|"(ecrã|ficheiro|utilizador)"/i.test(line)) return;
+    const m = re.exec(line);
+    if (m) out.push(`${name}:${i + 1} usa "${m[1]}", termo de Portugal (P13)`);
+  });
+  return out;
+}
+
+/** P9: o HTML principal não pode carregar nada da internet. */
+export function externalResources(name, html) {
+  const out = [];
+  const re = /<(?:script|link|img|iframe)\b[^>]*?(?:src|href)\s*=\s*["']?(https?:)?\/\/[^"'\s>]+/gi;
+  for (const m of html.matchAll(re)) out.push(`${name} carrega recurso externo: ${m[0].slice(0, 80)} (P9)`);
+  return out;
+}
+
+/** T20: o instalador .msi foi abandonado. */
+export function msiTargets(name, text) {
+  const out = [];
+  if (/"targets"\s*:\s*\[[^\]]*"(msi|all)"/i.test(text)) out.push(`${name} gera instalador .msi (T20)`);
+  if (/\bmsi:\s*true|--bundles[^\n]*\bmsi\b/i.test(text)) out.push(`${name} pede build .msi (T20)`);
+  return out;
+}
+
+/** Referências a regras (P12, T19...) precisam existir em REGRAS-DO-PROJETO.md. */
+export function unknownRuleCodes(name, text, rulesText) {
+  const defined = new Set([...rulesText.matchAll(/^\|\s*([PT]\d+)\s*\|/gm)].map((m) => m[1]));
+  const out = [];
+  const semIntervalos = text.replace(/\b[PT]\d{1,2}\s*[–-]\s*[PT]?\d{1,2}\b/g, " "); // "P1–P17" é um intervalo, não uma citação solta
+  for (const m of semIntervalos.matchAll(/\b([PT]\d{1,2})\b/g)) {
+    if (!defined.has(m[1])) out.push(`${name} cita a regra ${m[1]}, que não existe em docs/REGRAS-DO-PROJETO.md`);
+  }
+  return [...new Set(out)];
+}
+
+/** AGENTS.md precisa ficar curto (T21): agente que lê tudo gasta menos. */
+export function agentsLength(text, max = 140) {
+  const n = text.split("\n").length;
+  return n > max ? [`AGENTS.md tem ${n} linhas (máximo ${max}); mova detalhes para docs/ e deixe link (T21)`] : [];
+}
+
+/** Arquivos que mandam a IA ler as regras precisam existir e apontar para AGENTS.md (T21). */
+export function pointerFiles(read) {
+  const files = ["CLAUDE.md", "GEMINI.md", ".github/copilot-instructions.md", ".cursor/rules/regras-do-projeto.mdc"];
+  const out = [];
+  for (const f of files) {
+    const t = read(f);
+    if (t == null) out.push(`${f} não existe (T21)`);
+    else if (!t.includes("AGENTS.md") || !t.includes("REGRAS-DO-PROJETO.md")) out.push(`${f} precisa apontar para AGENTS.md e docs/REGRAS-DO-PROJETO.md (T21)`);
+  }
+  return out;
+}
+
+/** P2: comandos de gravação do adaptador só podem aparecer em arquivos de Rust ou de documentação. */
+export function elmWriteInUi(name, text) {
+  const out = [];
+  for (const c of ELM_WRITE_COMMANDS) if (new RegExp(`["'\`]${c}\\b`).test(text) && !/refus|recus|blocked|forbidden|deny/i.test(text)) out.push(`${name} envia ${c}, que grava no adaptador (P2)`);
+  return out;
+}
+
+
+const ruleIds = (text) => [...text.matchAll(/^\|\s*([PT]\d+)\s*\|/gm)].map((m) => m[1]);
+
+/** As cópias pt e en das regras têm exatamente as mesmas regras (T19). */
+export function ruleIdsMatch(ptText, enText) {
+  const pt = new Set(ruleIds(ptText)), en = new Set(ruleIds(enText));
+  return [...pt].filter((x) => !en.has(x)).map((x) => `${x} só existe na versão em português das regras (T19)`)
+    .concat([...en].filter((x) => !pt.has(x)).map((x) => `${x} só existe na versão em inglês das regras (T19)`));
+}
+
+/** Toda regra aparece na tabela "Quem confere cada regra" (e só regras que existem). */
+export function whoChecksCovers(rulesText) {
+  const defined = ruleIds(rulesText);
+  const i = rulesText.search(/^## (Quem confere cada regra|Who checks each rule)/m);
+  if (i < 0) return ["REGRAS-DO-PROJETO.md não tem a tabela \"Quem confere cada regra\" (T22)"];
+  const table = rulesText.slice(i);
+  const cited = new Set([...table.matchAll(/\b([PT]\d{1,2})\b/g)].map((m) => m[1]));
+  const out = defined.filter((r) => !cited.has(r)).map((r) => `${r} não está na tabela "Quem confere cada regra"`);
+  for (const r of cited) if (!defined.includes(r)) out.push(`a tabela "Quem confere" cita ${r}, que não existe`);
+  return out;
+}
+
+/** P2: os comandos listados na regra precisam ser mesmo recusados pelo código (safety.rs). */
+export function p2CommandsInCode(rulesText, safetyRs) {
+  const row = rulesText.split("\n").find((l) => l.startsWith("| P2 |")) ?? "";
+  const listed = [...row.matchAll(/`(AT[A-Z@0-9]+)`/g)].map((m) => m[1]);
+  const out = listed.filter((c) => !safetyRs.includes(c)).map((c) => `P2 cita ${c}, mas safety.rs não o menciona`);
+  for (const c of ELM_WRITE_COMMANDS) if (!listed.includes(c)) out.push(`P2 não lista ${c}`);
+  return out;
+}
+
+/** T22: o texto do Pull Request precisa trazer o checklist, com ao menos o item "li as regras" marcado. */
+export function pullRequestChecklist(body) {
+  const b = body ?? "";
+  if (!/Checklist \(T22\)/.test(b)) return ["O texto do PR não tem a seção \"Checklist (T22)\": use o modelo de .github/pull_request_template.md"];
+  if (!/- \[[xX]\] Li `?AGENTS\.md/.test(b)) return ["No checklist do PR, marque o item \"Li AGENTS.md e docs/REGRAS-DO-PROJETO.md\" (T22)"];
+  return [];
+}
+
+function walk(dir, ext, base = dir) {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+    const p = join(dir, e.name);
+    return e.isDirectory() ? walk(p, ext, base) : ext.some((x) => e.name.endsWith(x)) ? [p] : [];
+  });
+}
+
+export function runAll(root) {
+  const r = (p) => (existsSync(join(root, p)) ? readFileSync(join(root, p), "utf8") : null);
+  const problems = [];
+  const mds = (d) => readdirSync(join(root, d)).filter((f) => f.endsWith(".md"));
+  problems.push(...missingEnglishCopies(mds("docs"), mds("docs/en")));
+  const rules = r("docs/REGRAS-DO-PROJETO.md") ?? "";
+  for (const f of mds("docs")) problems.push(...ptPtTerms(`docs/${f}`, r(`docs/${f}`)));
+  problems.push(...ptPtTerms("README.md", r("README.md") ?? ""));
+  for (const f of walk(join(root, "src/locales"), [".ts"])) if (f.endsWith("pt-BR.ts")) problems.push(...ptPtTerms("src/locales/pt-BR.ts", readFileSync(f, "utf8")));
+  problems.push(...externalResources("index.html", r("index.html") ?? ""));
+  for (const f of ["src-tauri/tauri.conf.json", ".github/workflows/release.yml", ".github/workflows/ci.yml"]) problems.push(...msiTargets(f, r(f) ?? ""));
+  const agents = r("AGENTS.md") ?? "";
+  problems.push(...agentsLength(agents));
+  for (const [n, t] of [["AGENTS.md", agents], ["CLAUDE.md", r("CLAUDE.md") ?? ""]]) problems.push(...unknownRuleCodes(n, t, rules));
+  problems.push(...pointerFiles(r));
+  const rulesEn = r("docs/en/REGRAS-DO-PROJETO.md") ?? "";
+  problems.push(...ruleIdsMatch(rules, rulesEn), ...whoChecksCovers(rules), ...whoChecksCovers(rulesEn));
+  problems.push(...p2CommandsInCode(rules, r("crates/obd-core/src/safety.rs") ?? ""), ...p2CommandsInCode(rulesEn, r("crates/obd-core/src/safety.rs") ?? ""));
+  if (process.env.PR_BODY !== undefined) problems.push(...pullRequestChecklist(process.env.PR_BODY));
+  for (const f of walk(join(root, "src"), [".ts"])) if (!f.endsWith(".test.ts")) problems.push(...elmWriteInUi(f.replace(root + "/", ""), readFileSync(f, "utf8")));
+  return problems;
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const problems = runAll(process.cwd());
+  if (problems.length) {
+    console.error("Regras do projeto quebradas:\n" + problems.map((p) => " - " + p).join("\n"));
+    process.exit(1);
+  }
+  console.log("Regras mecânicas do projeto: tudo certo.");
+}

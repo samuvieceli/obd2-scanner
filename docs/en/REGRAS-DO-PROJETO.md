@@ -11,6 +11,23 @@ There are two kinds of rule:
 
 ---
 
+## The essentials (read these first)
+
+The 10 rules that matter most. The rest of the file explains each rule in detail.
+
+1. **Read-only toward the car and the adapter** (P1, P2): nothing is written to the control units or to the ELM327's memory; the only action is clearing codes, with the engine off.
+2. **A diagnosis is a hint, not a verdict** (P4, P5): doubtful data is marked as experimental.
+3. **Works without internet** (P9) and **privacy comes first** (P18, P19): demo mode leaves no trace and AI access starts off.
+4. **Brazilian Portuguese and English, with documentation in both** (P12, P13, T19).
+5. **A new feature only with the owner's approval** (T1, T17); once approved, it goes into `main` when CI passes (T2, T18).
+6. **One AI at a time on each branch**, small changes, one per subject (T10, T18).
+7. **Every calculation rule has a test**, including the case where it must not fire (T8).
+8. **Diagrams and manuals updated in the same commit** (T11, T12).
+9. **Source and license cited** for everything that comes from other projects (P16, P17).
+10. **Installer only `.exe` and portable `.zip`** (T20); **1.0.0 only when the owner asks** (T15).
+
+---
+
 ## Part 1. Product rules
 
 ### 1.1 Safety of the car and of the people using it
@@ -18,12 +35,12 @@ There are two kinds of rule:
 | # | Rule | Why |
 | --- | --- | --- |
 | P1 | **Read-only.** The program reads the car and never writes anything to the control units (no coding, configuration, module reset or actuator tests). The only action allowed is **clearing trouble codes**, and only with the engine off and the car stopped. | A wrong write can lock a control unit and leave the car undrivable. |
-| P2 | **The adapter is not changed permanently either.** Commands that write to the ELM327's memory (`ATPP`, `ATCV`, `ATSD`, `ATBRD`) are refused, and every tool that changes a temporary setting puts the adapter back as it was. | Cheap clones can become unusable. |
+| P2 | **The adapter is not changed permanently either.** Commands that write to the ELM327's memory (`ATPP`, `ATCV`, `ATSD`, `ATBRD` and similar ones, such as `ATBRT` and `AT@3`) are refused, and every tool that changes a temporary setting puts the adapter back as it was. | Cheap clones can become unusable. |
 | P3 | **Safety notice on opening.** Before using the program, the person reads and accepts the notice (do not use while driving, performance tests only on a closed area, results are hints, secure the adapter and cables, no warranty). If the text changes in an important way, the notice shows again for everyone. | To protect the people who use it and make the program's limits clear. |
 | P4 | **A diagnosis is a hint, not a verdict.** Every automatic interpretation says what was seen and what to check, with time confirmation to avoid false alarms. | A generic OBD2 scanner does not see everything; the last word belongs to a mechanic. |
 | P5 | **Unverified data is marked as experimental** (or hidden behind an "experimental" option). Manufacturer-specific codes with no reliable source show that warning instead of an invented text. | Better to say "I don't know" than to give wrong information. |
 | P18 | **Demo mode leaves no trace.** The virtual car saves nothing: no black box, trips, calibration, profile or AI access. | Data from a fake car must never mix with data from the real car. |
-| P19 | **Privacy in AI access.** Access is optional, off by default, runs only on the user's computer and defaults to **Private** (hides the VIN, the profile name and any location). Everything is logged and the user can delete it. | The car's data and the person's data belong to them. |
+| P19 | **Privacy in AI access.** Access is optional and **off by default**. Copies are encrypted on the computer, but what the AI reads goes to its company's servers, and this is stated clearly before turning it on. The default is **Private** (hides the VIN, the profile name and any location). Every query goes in the access log and the user can delete everything. The AI only reads: it never sends a command to the car. | The car's data and the person's data belong to them, and they must know where it goes. |
 
 ### 1.2 Platform and connection
 
@@ -66,7 +83,7 @@ There are two kinds of rule:
 | T4 | **Big decisions become a notification**, explained for a layperson, even when the project owner is away. The rest carries on by itself. |
 | T5 | **Interrupted work (for example by a usage limit) resumes by itself**, stopping only for important decisions. |
 | T17 | **Proposals ready for the owner and for another AI:** every proposal for a new feature or a code review brings (1) a plain-language summary for a layperson, with options and the recommended one, waiting for approval before touching the code, and (2) an organized, self-contained technical block, ready to copy and send to another AI for a second opinion. |
-| T18 | **Taking turns between AIs:** never two AIs edit the same folder or *branch* at the same time. Each task runs on a separate *branch* (via Pull Request) and only goes into `main` after the project owner's approval and with all the automatic checks (CI) passing without errors. |
+| T18 | **Taking turns between AIs:** never two AIs edit the same folder or *branch* at the same time. Each task runs on a separate *branch* (via Pull Request) and only goes into `main` with all the automatic checks (CI) passing without errors. The owner's approval covers the feature or proposal (T1, T2), not each Pull Request. | Prevents one AI from undoing the other's work. |
 
 ### 2.2 Quality
 
@@ -94,8 +111,40 @@ There are two kinds of rule:
 | --- | --- |
 | T15 | **Version 1.0.0 is only published when the project owner asks**, after testing it in their own car. |
 | T16 | **Publishing in two steps:** the `vX.Y.Z` tag produces a draft of the download page with the notes from `docs/release-notes/`; the project owner checks it and clicks "Publish release". |
-| T20 | **Windows installer: only `.exe` (installer) and portable `.zip`.** The `.msi` format was dropped. | Fewer files, less confusion for people downloading. |
+| T20 | **Windows installer: only `.exe` (installer) and portable `.zip`.** The `.msi` format was dropped. |
+
+### 2.5 AI agents
+
+| # | Rule | Why |
+| --- | --- | --- |
 | T21 | **AIs read the rules before working:** `AGENTS.md` is the single source for agents; `CLAUDE.md`, `GEMINI.md`, `.github/copilot-instructions.md` and `.cursor/rules/` only point to it and to this file, without copying rules. | Avoids duplicated rules that go out of date. |
+| T22 | **CI checks the mechanical rules.** The `tools/check-rules.mjs` checker runs on every Pull Request and blocks: a document without an English copy, Portugal-only terms, a `.msi` installer, a resource loaded from the internet, a cited rule that does not exist, an adapter-writing command in the interface, and AI files that do not point to `AGENTS.md`. Every Pull Request carries the checklist from `.github/pull_request_template.md`, and CI blocks a PR where it is missing or where the "Li AGENTS.md" item is not ticked. The checker also confirms that the Portuguese and English rules are the same, that each one is in the "Who checks each rule" table, and that the commands cited in P2 exist in `safety.rs`. | A rule the computer checks does not depend on the AI's memory. |
+
+---
+
+## Who checks each rule
+
+Not every rule is watched by a robot. This table says what is really guaranteed (**CI** = the GitHub robot blocks the PR; **Test** = an automated test fails; **Review** = someone has to look; **Owner** = your decision).
+
+| Rules | Who checks |
+| --- | --- |
+| P1, P2 | **Test** (`crates/obd-core/src/safety.rs` refuses the commands) and **CI** (`check-rules`: the interface sends no write commands) |
+| P3, P4, P5, P10, P11, P14 | **Review** |
+| P6, P7, P8 | Simulator **test** and **Review** |
+| P9 | **CI** (`check-rules`: `index.html` has no external resources) |
+| P12, P13 | **Test** (`docs.test.ts`, texts in the languages) and **CI** (Portugal-only terms) |
+| P15 | **Test** |
+| P16, P17 | **Review** |
+| P18, P19 | **Test** (Rust and interface) and **Review** |
+| T1, T2, T3, T4, T5, T15, T16, T17 | **Owner** |
+| T6, T7, T9, T10, T13, T14 | **Review** |
+| T8 | **Review** (every PR brings its test) |
+| T11, T12 | **Review** and the PR checklist |
+| T18 | **CI** (merge only happens with CI passing) |
+| T19 | **CI** (`check-rules`) and **Test** (`docs.test.ts`) |
+| T20 | **CI** (`check-rules`: no `.msi`) |
+| T21 | **CI** (`check-rules`: the pointer files exist) |
+| T22 | **CI** (the PR needs the filled-in checklist) |
 
 ---
 

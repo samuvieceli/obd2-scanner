@@ -1,0 +1,71 @@
+import { describe, expect, it } from "vitest";
+import { p2CommandsInCode, pullRequestChecklist, ruleIdsMatch, whoChecksCovers, agentsLength, elmWriteInUi, externalResources, missingEnglishCopies, msiTargets, pointerFiles, ptPtTerms, runAll, unknownRuleCodes } from "./check-rules.mjs";
+
+describe("verificador de regras", () => {
+  it("T19: acha documento sem cópia em inglês, e não reclama quando há", () => {
+    expect(missingEnglishCopies(["A.md", "B.md"], ["A.md"])).toHaveLength(1);
+    expect(missingEnglishCopies(["A.md"], ["A.md"])).toEqual([]);
+  });
+  it("P13: acha termo de Portugal, mas aceita a regra que o cita e palavras parecidas", () => {
+    expect(ptPtTerms("x", "Abra o ficheiro no ecrã")).toHaveLength(1);
+    expect(ptPtTerms("x", "Nada de \"ecrã\" nem \"ficheiro\"")).toEqual([]);
+    expect(ptPtTerms("x", "roído por rato e o arquivo")).toEqual([]);
+  });
+  it("P9: acha recurso externo, aceita local e links normais", () => {
+    expect(externalResources("i", '<script src="https://cdn.x/a.js"></script>')).toHaveLength(1);
+    expect(externalResources("i", '<link href="//fonts.x/a.css">')).toHaveLength(1);
+    expect(externalResources("i", '<script type="module" src="/src/main.ts"></script><a href="https://a.b">x</a>')).toEqual([]);
+  });
+  it("T20: acha .msi, aceita nsis", () => {
+    expect(msiTargets("c", '"targets": ["nsis", "msi"]')).toHaveLength(1);
+    expect(msiTargets("c", '"targets": ["nsis"]')).toEqual([]);
+    expect(msiTargets("w", "# no .msi for now")).toEqual([]);
+  });
+  it("cita regra inexistente", () => {
+    const rules = "| P1 | a |\n| T2 | b |";
+    expect(unknownRuleCodes("a", "ver P1 e T2", rules)).toEqual([]);
+    expect(unknownRuleCodes("a", "ver P99", rules)).toHaveLength(1);
+    expect(unknownRuleCodes("a", "P1–P17 e T1–T18", rules)).toEqual([]);
+  });
+  it("AGENTS.md curto", () => {
+    expect(agentsLength("a\n".repeat(10))).toEqual([]);
+    expect(agentsLength("a\n".repeat(200))).toHaveLength(1);
+  });
+  it("arquivos que apontam para as regras", () => {
+    const ok = "AGENTS.md REGRAS-DO-PROJETO.md";
+    expect(pointerFiles(() => ok)).toEqual([]);
+    expect(pointerFiles((f) => (f === "GEMINI.md" ? null : ok))).toHaveLength(1);
+    expect(pointerFiles(() => "oi")).toHaveLength(4);
+  });
+  it("P2: comando de gravação do adaptador na interface", () => {
+    expect(elmWriteInUi("a.ts", 'send("ATPP 01 SV 00")')).toHaveLength(1);
+    expect(elmWriteInUi("a.ts", 'send("ATZ")')).toEqual([]);
+    expect(elmWriteInUi("a.ts", 'const refused = ["ATPP"]; // recusados')).toEqual([]);
+  });
+  it("regras pt e en iguais", () => {
+    expect(ruleIdsMatch("| P1 | a |\n| T2 | b |", "| P1 | a |\n| T2 | b |")).toEqual([]);
+    expect(ruleIdsMatch("| P1 | a |\n| T2 | b |", "| P1 | a |")).toHaveLength(1);
+  });
+  it("tabela quem confere", () => {
+    const base = "| P1 | a |\n| T2 | b |\n## Quem confere cada regra\n| P1, T2 | CI |";
+    expect(whoChecksCovers(base)).toEqual([]);
+    expect(whoChecksCovers(base.replace("P1, T2", "P1"))).toHaveLength(1);
+    expect(whoChecksCovers(base.replace("P1, T2", "P1, T2, T9"))).toHaveLength(1);
+    expect(whoChecksCovers("| P1 | a |")).toHaveLength(1);
+  });
+  it("P2 bate com o código", () => {
+    const row = "| P2 | recusados (`ATPP`, `ATCV`, `ATSD`, `ATBRD`) |";
+    expect(p2CommandsInCode(row, "ATPP ATCV ATSD ATBRD")).toEqual([]);
+    expect(p2CommandsInCode(row, "ATPP ATCV ATSD")).toHaveLength(1);
+    expect(p2CommandsInCode("| P2 | `ATPP` |", "ATPP")).toHaveLength(3);
+  });
+  it("checklist do PR", () => {
+    expect(pullRequestChecklist("## Checklist (T22)\n- [x] Li `AGENTS.md` e")).toEqual([]);
+    expect(pullRequestChecklist("## Checklist (T22)\n- [ ] Li `AGENTS.md` e")).toHaveLength(1);
+    expect(pullRequestChecklist("sem lista")).toHaveLength(1);
+    expect(pullRequestChecklist(null)).toHaveLength(1);
+  });
+  it("o repositório de verdade passa", () => {
+    expect(runAll(process.cwd())).toEqual([]);
+  });
+});
