@@ -12,6 +12,10 @@
 //!   (device ID, written once for good), `ATLP` (sleep), plus `ATCAF0`,
 //!   which would let a raw CAN frame hide a write behind a read service, and
 //!   `ATWM` (a message the adapter repeats to the car on its own).
+//! - Headers (`ATSH`) only to diagnostic addresses, and no command that
+//!   makes the adapter send bytes of its own (`ATFCSH/SD/SM`, `ATRTR`) or
+//!   changes the identifier frames go out with (`ATPB`, `ATCP`, `ATTA`,
+//!   `ATCEA`). One AT command per line, at most 14 characters.
 //! - An empty line is refused: the ELM327 would repeat the last command.
 //! - The line is sent exactly as checked ([`normalize`]): no spaces, line
 //!   breaks or invisible characters, so it cannot carry a second command.
@@ -72,6 +76,36 @@ pub fn check_terminal_command(cmd: &str) -> Result<(), Blocked> {
         return Err(Blocked::Unknown);
     }
     if let Some(at) = c.strip_prefix("AT") {
+        // One AT command per line: a second "AT" glued on (from a line
+        // break) or an over-long line could run on a clone that only reads
+        // the start or the end. "AT AT0/1/2" (adaptive timing) is the one
+        // command that starts with AT itself.
+        let glued = match at.strip_prefix("AT") {
+            Some(rest) => !matches!(rest, "0" | "1" | "2"),
+            None => at.contains("AT"),
+        };
+        if glued {
+            return Err(Blocked::Unknown);
+        }
+        // Headers: only diagnostic addresses (requests from the tester to
+        // a control unit). Any other CAN identifier could reach a module
+        // that takes the bytes as an order (door, lights, gauges).
+        if let Some(h) = at.strip_prefix("SH") {
+            return if diagnostic_header(h) {
+                Ok(())
+            } else {
+                Err(Blocked::Write)
+            };
+        }
+        // FCSH/FCSD/FCSM: the adapter would send bytes chosen here to the
+        // car by itself; RTR sends a remote frame; PB/CP/TA/CEA change the
+        // identifier or the address that frames go out with.
+        if ["FCS", "RTR", "PB", "CP", "TA", "CEA"]
+            .iter()
+            .any(|p| at.starts_with(p))
+        {
+            return Err(Blocked::Write);
+        }
         // CAF0 turns CAN auto-formatting off: the first data byte typed is
         // then the frame length, so a write could pass as a mode 01-0A read.
         // @3 stores the device ID for good; WM sets a message the adapter
@@ -80,9 +114,11 @@ pub fn check_terminal_command(cmd: &str) -> Result<(), Blocked> {
         let writes = (at.starts_with("PP") && at != "PPS")
             || ["SD", "CV", "BRD", "BRT", "CAF0", "@3", "WM", "LP"]
                 .iter()
-                .any(|p| at.starts_with(p));
+                .any(|p| at.contains(p));
         return if writes {
             Err(Blocked::AdapterMemory)
+        } else if c.len() > MAX_AT_LEN {
+            Err(Blocked::Unknown)
         } else {
             Ok(())
         };
@@ -94,6 +130,31 @@ pub fn check_terminal_command(cmd: &str) -> Result<(), Blocked> {
         Ok(0x04 | 0x14) => Err(Blocked::ClearCodes),
         Ok(s) if READ_SERVICES.contains(&s) => Ok(()),
         _ => Err(Blocked::Write),
+    }
+}
+
+/// Longest AT command the terminal sends ("ATCRA 18DAF110" is 13).
+const MAX_AT_LEN: usize = 14;
+
+/// True for a header that addresses a control unit for diagnosis: 11-bit
+/// CAN 600-7FF, 29-bit CAN 18DA xx F1 / 18DB 33 F1 (also written without
+/// the 18), and the J1850 / KWP 3-byte headers sent by the tester (F1).
+fn diagnostic_header(h: &str) -> bool {
+    if !h.chars().all(|c| c.is_ascii_hexdigit()) {
+        return false;
+    }
+    match h.len() {
+        3 => matches!(h.as_bytes()[0], b'6' | b'7'),
+        6 => {
+            h.ends_with("F1")
+                && [
+                    "DA", "DB", "68", "6C", "61", "81", "82", "83", "C1", "C2", "C3",
+                ]
+                .iter()
+                .any(|p| h.starts_with(p))
+        }
+        8 => (h.starts_with("18DA") || h.starts_with("18DB")) && h.ends_with("F1"),
+        _ => false,
     }
 }
 
@@ -148,6 +209,56 @@ mod tests {
             "19 02 FF",
         ] {
             assert_eq!(check_terminal_command(cmd), Ok(()), "{cmd}");
+        }
+    }
+
+    #[test]
+    fn only_diagnostic_headers_and_no_self_sending() {
+        for cmd in [
+            "ATSH7DF",
+            "ATSH 7E0",
+            "ATSH760",
+            "ATSHDB33F1",
+            "ATSH DA10F1",
+            "ATSH18DA10F1",
+            "ATSH686AF1",
+            "ATSHC133F1",
+            "ATAT1",
+            "ATCRA18DAF110",
+            "ATCAF1",
+        ] {
+            assert_eq!(check_terminal_command(cmd), Ok(()), "{cmd}");
+        }
+        for cmd in [
+            "ATSH 2A0",
+            "ATSH123",
+            "ATSH 18FEF100",
+            "ATSH00AAF1",
+            "ATSH7E03E",
+            "ATSH7E",
+            "ATFCSH7E0",
+            "ATFCSD300000",
+            "ATFCSM1",
+            "ATRTR",
+            "ATPB C001",
+            "ATCP 10",
+            "ATTA F2",
+            "ATCEA 10",
+        ] {
+            assert_eq!(check_terminal_command(cmd), Err(Blocked::Write), "{cmd}");
+        }
+    }
+
+    #[test]
+    fn glued_and_long_lines_are_refused() {
+        for cmd in [
+            "ATI\rATPP0CSV23",
+            "ATZ\nATI",
+            "ATATZ",
+            "ATSP0ATZ",
+            "ATCRA18DAF11000",
+        ] {
+            assert!(check_terminal_command(cmd).is_err(), "{cmd}");
         }
     }
 

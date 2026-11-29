@@ -180,7 +180,13 @@ pub struct Elm327 {
     /// Set while the adapter is addressed to one unit for manufacturer
     /// requests; standard requests put the usual broadcast back first.
     addressing: Option<Addressing>,
+    /// False while the addressing above is only partly set up (a command
+    /// failed): the next request redoes or undoes it instead of trusting it.
+    addressing_ready: bool,
 }
+
+/// Longest wait for the answer to a clear-codes request.
+const CLEAR_TIMEOUT_MS: u64 = 8_000;
 
 impl Elm327 {
     pub fn new(transport: Box<dyn Transport>, config: ElmConfig) -> Self {
@@ -195,6 +201,7 @@ impl Elm327 {
             logger: None,
             link_lost: false,
             addressing: None,
+            addressing_ready: true,
         }
     }
 
@@ -350,6 +357,7 @@ impl Elm327 {
         let lines = clean_lines(&self.raw_command("ATZ", reset)?, "ATZ");
         // A reset also clears any manufacturer addressing.
         self.addressing = None;
+        self.addressing_ready = true;
         if let Some(v) = lines
             .iter()
             .find(|l| l.to_ascii_uppercase().contains("ELM"))
@@ -585,10 +593,12 @@ impl Elm327 {
         if !self.info.is_can() {
             return Err(ObdError::Refused("maker_needs_can"));
         }
-        if self.addressing.as_ref() != Some(to) {
+        if !self.addressing_ready || self.addressing.as_ref() != Some(to) {
             self.standard_addressing()?;
-            // Recorded first, so a failure below is undone next time.
+            // Recorded first and marked unfinished, so a failure below is
+            // undone (back to broadcast) before the next request of any kind.
             self.addressing = Some(to.clone());
+            self.addressing_ready = false;
             self.at_required(&format!("ATSH{}", to.header))?;
             self.at_required(&format!("ATCRA{}", to.receive))?;
             if to.flow_control {
@@ -601,6 +611,7 @@ impl Elm327 {
                 self.at_required("ATFCSD300000")?;
                 self.at_required("ATFCSM1")?;
             }
+            self.addressing_ready = true;
         }
         let msgs = self.request_as_set(service, id)?;
         Ok(msgs[0][1 + id.len()..].to_vec())
@@ -610,9 +621,12 @@ impl Elm327 {
     /// (header 7DF or DB33F1, no receive filter, automatic flow control).
     /// Does nothing when it was never changed.
     pub fn standard_addressing(&mut self) -> Result<()> {
-        let Some(previous) = self.addressing.take() else {
+        // Forgotten only once every command went through: a failed restore
+        // is tried again before the next request.
+        let Some(previous) = self.addressing.clone() else {
             return Ok(());
         };
+        self.addressing_ready = false;
         let header = if previous.header.len() == 6 {
             "DB33F1"
         } else {
@@ -623,6 +637,8 @@ impl Elm327 {
         if previous.flow_control {
             self.command("ATFCSM0")?;
         }
+        self.addressing = None;
+        self.addressing_ready = true;
         Ok(())
     }
 
@@ -781,7 +797,10 @@ impl Elm327 {
         if self.engine_running()? {
             return Err(ObdError::Refused("engine_running"));
         }
-        let lines = self.command("04")?;
+        // Some units take seconds to erase: a short wait would report a
+        // failure for a clear that did happen (and invite a second one).
+        let wait = Duration::from_millis(self.config.command_timeout_ms.max(CLEAR_TIMEOUT_MS));
+        let lines = clean_lines(&self.raw_command("04", wait)?, "04");
         check_errors(&lines)?;
         let msgs = assemble_messages(&lines);
         // Done only when a unit confirms (0x44); a refusal or anything else

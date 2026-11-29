@@ -139,9 +139,11 @@ fn keep_awake(on: bool) {
     portable::keep_awake(on);
 }
 
+/// Async (off the window's thread): listing ports reads the registry and
+/// can take a while on a PC with many Bluetooth or virtual ports.
 #[tauri::command]
-fn list_ports() -> Vec<PortInfo> {
-    obd_core::transport::serial::list_ports()
+async fn list_ports() -> CmdResult<Vec<PortInfo>> {
+    blocking(|| Ok(obd_core::transport::serial::list_ports())).await
 }
 
 /// Scans for Bluetooth LE devices for a few seconds.
@@ -659,10 +661,13 @@ async fn send_raw(
 /// protocol, no slow search). Returns whether anything was done.
 #[tauri::command]
 async fn restore_adapter(state: State<'_, AppState>) -> CmdResult<bool> {
-    if !state.terminal_changed_setup.swap(false, Ordering::Relaxed) {
+    if !state.terminal_changed_setup.load(Ordering::Relaxed) {
         return Ok(false);
     }
     on_worker(&state, |elm| elm.reconfigure()).await?;
+    // Cleared only once the setup is back: a failed attempt is retried and
+    // live reading stays paused meanwhile (see the worker).
+    state.terminal_changed_setup.store(false, Ordering::Relaxed);
     Ok(true)
 }
 
@@ -709,17 +714,19 @@ fn session_template(state: &AppState) -> Session {
     }
 }
 
+// The recording commands are async so they never run on the window's own
+// thread: the recorder may be busy saving to disk (slow drive, antivirus).
 #[tauri::command]
-fn start_recording(state: State<'_, AppState>) -> RecordingStatus {
+async fn start_recording(state: State<'_, AppState>) -> CmdResult<RecordingStatus> {
     let template = session_template(&state);
     let mut r = state.recorder.lock().unwrap();
     r.start(template);
-    recording_status(&r)
+    Ok(recording_status(&r))
 }
 
 /// Marks this moment of the recording (the driver felt a problem).
 #[tauri::command]
-fn add_mark(state: State<'_, AppState>) -> CmdResult<RecordingStatus> {
+async fn add_mark(state: State<'_, AppState>) -> CmdResult<RecordingStatus> {
     let mut r = state.recorder.lock().unwrap();
     r.mark()
         .ok_or_else(|| CmdError::other("not_recording", "no recording in progress"))?;
@@ -727,21 +734,21 @@ fn add_mark(state: State<'_, AppState>) -> CmdResult<RecordingStatus> {
 }
 
 #[tauri::command]
-fn stop_recording(state: State<'_, AppState>) -> RecordingStatus {
+async fn stop_recording(state: State<'_, AppState>) -> CmdResult<RecordingStatus> {
     let mut r = state.recorder.lock().unwrap();
     r.stop();
-    recording_status(&r)
+    Ok(recording_status(&r))
 }
 
 /// Saves diagnostic reads (vehicle, codes, readiness, Mode 06) with the
 /// recording that started at `started_at`. False when it no longer exists.
 #[tauri::command]
-fn add_recording_diagnostics(
+async fn add_recording_diagnostics(
     state: State<'_, AppState>,
     started_at: u64,
     snapshot: obd_core::session::Snapshot,
-) -> bool {
-    state.recorder.lock().unwrap().attach(started_at, snapshot)
+) -> CmdResult<bool> {
+    Ok(state.recorder.lock().unwrap().attach(started_at, snapshot))
 }
 
 /// Summary for the diagnostic report: of the recording saved at `path`, or
@@ -784,8 +791,8 @@ fn recovered_recording(state: State<'_, AppState>) -> Option<usize> {
 }
 
 #[tauri::command]
-fn get_recording_status(state: State<'_, AppState>) -> RecordingStatus {
-    recording_status(&state.recorder.lock().unwrap())
+async fn get_recording_status(state: State<'_, AppState>) -> CmdResult<RecordingStatus> {
+    Ok(recording_status(&state.recorder.lock().unwrap()))
 }
 
 /// Saves the last recording. `format`: `csv`, `csv_br` or `json`.
@@ -821,15 +828,20 @@ fn read_session(path: &str) -> CmdResult<Session> {
 /// Interprets a window of recorded frames (used while replaying a recording,
 /// when there is no live worker computing findings).
 #[tauri::command]
-fn interpret_frames(frames: Vec<obd_core::session::Frame>) -> Vec<obd_core::interpret::Finding> {
-    let mut interpreter = obd_core::interpret::Interpreter::new();
-    for f in &frames {
-        let t = f.t_ms as f64 / 1000.0;
-        for (k, v) in &f.values {
-            interpreter.push(k, t, *v);
+async fn interpret_frames(
+    frames: Vec<obd_core::session::Frame>,
+) -> CmdResult<Vec<obd_core::interpret::Finding>> {
+    blocking(move || {
+        let mut interpreter = obd_core::interpret::Interpreter::new();
+        for f in &frames {
+            let t = f.t_ms as f64 / 1000.0;
+            for (k, v) in &f.values {
+                interpreter.push(k, t, *v);
+            }
         }
-    }
-    interpreter.evaluate()
+        Ok(interpreter.evaluate())
+    })
+    .await
 }
 
 /// A path the window may write to: the file the user picked in a save
