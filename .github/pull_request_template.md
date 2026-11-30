@@ -2,6 +2,10 @@
 
 <!-- Explique em linguagem simples, para quem não programa. -->
 
+## Verificações
+
+<!-- Registre os testes, os resultados e as pendências, se houver. -->
+
 ## Checklist (T22) — marque o que se aplica
 
 - [ ] Li `AGENTS.md` e `docs/REGRAS-DO-PROJETO.md` antes de trabalhar.

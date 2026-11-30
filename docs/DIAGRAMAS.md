@@ -625,8 +625,9 @@ flowchart LR
     claude(["Claude Desktop"]) -- "pergunta<br/>(sem rede)" --> server["OBD2 Scanner --mcp<br/>6 perguntas só de leitura<br/>(3 de gravações, 3 de depuração)"]
     folder --> server
     server --> filter{"Filtro de<br/>privacidade"}
-    filter -- "resposta" --> claude
-    server --> log[("Registro<br/>de acessos")]
+    filter --> log{"Conseguiu registrar<br/>a consulta?"}
+    log -- "sim: dados" --> claude
+    log -- "não: erro" --> claude
 ```
 
 ### Modo depuração (diário para a IA)
@@ -670,20 +671,22 @@ Nada é enviado para a internet.
 
 ## 9. Verificação automática (CI)
 
-A cada envio para o GitHub, dois computadores do GitHub testam o programa e montam o instalador. Uma etiqueta de versão (tag `v1.0.0`) dispara o fluxo de lançamento, que cria um rascunho na página de download; ele só aparece para todos depois que alguém clica em **Publish release**.
+O GitHub verifica os PRs e os commits enviados à `main`. O Windows monta e testa os pacotes na `main` e nos PRs que alteram o empacotamento. Uma tag ou um disparo manual na `main` prepara um rascunho com os pacotes aprovados daquele mesmo commit. O dono publica o rascunho em **Publish release**.
 
 ```mermaid
 flowchart LR
-    push["Commit enviado<br/>(push)"] --> linux & windows
+    push["PR ou commit enviado<br/>à main"] --> linux & windows
     subgraph linux["Linux"]
-        core["cargo test<br/>(motor + simulador)"] --> ts["npm run typecheck<br/>+ npm test"] --> rules["check-rules.mjs<br/>(regras do projeto)"]
+        rules["Regras do projeto<br/>e checklist do PR"] --> core["Testes Rust e<br/>da interface"]
     end
     subgraph windows["Windows"]
-        wtest["cargo test"] --> build["npm run tauri build"] --> apptest["cargo test do app<br/>(gravação, caixa-preta,<br/>arquivos)"] --> nsis["Instalador .exe e<br/>versão portátil em Artifacts"]
+        wtest["Testes no Windows<br/>quando aplicáveis"] --> nsis["Confere .exe e .zip<br/>quando empacota"]
     end
-    tag["Tag de versão<br/>(v1.0.0)"] --> rel
-    subgraph rel["Release (release.yml, Windows)"]
-        rtest["testes"] --> rbuild["instalador .exe<br/>e portátil .zip"] --> draft["Rascunho em Releases<br/>+ notas pt-BR / en-US"]
+    core & nsis --> gate["CI aprovado"]
+    tag["Tag de versão ou<br/>disparo manual na main"] --> rcheck
+    gate -- "CI da main<br/>para o mesmo commit" --> rcheck
+    subgraph rel["Release"]
+        rcheck["Confere origem e<br/>somas dos pacotes"] --> draft["Rascunho em Releases<br/>+ notas pt-BR / en-US"]
     end
     draft --> pub(["Você clica em<br/>Publish release"])
 ```

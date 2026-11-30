@@ -625,8 +625,9 @@ flowchart LR
     claude(["Claude Desktop"]) -- "question<br/>(no network)" --> server["OBD2 Scanner --mcp<br/>6 read-only questions<br/>(3 on recordings, 3 on debug)"]
     folder --> server
     server --> filter{"Privacy<br/>filter"}
-    filter -- "answer" --> claude
-    server --> log[("Access<br/>log")]
+    filter --> log{"Query recorded<br/>in access log?"}
+    log -- "yes: data" --> claude
+    log -- "no: error" --> claude
 ```
 
 ### Debug mode (diary for the AI)
@@ -670,20 +671,22 @@ Nothing is sent to the internet.
 
 ## 9. Automatic checks (CI)
 
-On every push to GitHub, two GitHub computers test the program and build the installer. A version tag (tag `v1.0.0`) triggers the release workflow, which creates a draft on the download page; it only shows to everyone after someone clicks **Publish release**.
+GitHub checks PRs and commits pushed to `main`. Windows builds and checks the packages on `main` and for PRs that change packaging. A tag or a manual run on `main` prepares a draft with the approved packages for that exact commit. The owner publishes the draft with **Publish release**.
 
 ```mermaid
 flowchart LR
-    push["Commit sent<br/>(push)"] --> linux & windows
+    push["PR or commit<br/>pushed to main"] --> linux & windows
     subgraph linux["Linux"]
-        core["cargo test<br/>(engine + simulator)"] --> ts["npm run typecheck<br/>+ npm test"] --> rules["check-rules.mjs<br/>(project rules)"]
+        rules["Project rules<br/>and PR checklist"] --> core["Rust and<br/>interface tests"]
     end
     subgraph windows["Windows"]
-        wtest["cargo test"] --> build["npm run tauri build"] --> apptest["app cargo test<br/>(recording, black box,<br/>files)"] --> nsis["Installer .exe and<br/>portable version in Artifacts"]
+        wtest["Windows tests<br/>when applicable"] --> nsis["Checks .exe and .zip<br/>when packaging"]
     end
-    tag["Version tag<br/>(v1.0.0)"] --> rel
-    subgraph rel["Release (release.yml, Windows)"]
-        rtest["tests"] --> rbuild["installer .exe<br/>and portable .zip"] --> draft["Draft in Releases<br/>+ notes pt-BR / en-US"]
+    core & nsis --> gate["CI aprovado"]
+    tag["Version tag or<br/>manual run on main"] --> rcheck
+    gate -- "main CI run<br/>for the same commit" --> rcheck
+    subgraph rel["Release"]
+        rcheck["Checks provenance<br/>and package hashes"] --> draft["Draft in Releases<br/>+ notes pt-BR / en-US"]
     end
     draft --> pub(["You click<br/>Publish release"])
 ```

@@ -1,17 +1,5 @@
-# Builds the Windows installer for a version tag (e.g. v1.0.0) and creates a
-# DRAFT GitHub Release with it. Nothing is public until someone opens the
-# draft on GitHub and clicks "Publish release".
-#
-# How to release: update the version in package.json, src-tauri/tauri.conf.json
-# and Cargo.toml, write docs/release-notes/vX.Y.Z.md, merge to main, then
-# push the tag:  git tag v1.0.0 && git push origin v1.0.0
-# A tag with a dash (v0.9.0-beta) becomes a pre-release: GitHub marks it as
-# a test version and does not offer it as the "latest" one. Only the .exe
-# installer and the portable .zip are published (no .msi for now).
-#
-# Without pushing a tag: Actions → Release → "Run workflow" on main builds the
-# version written in tauri.conf.json (v + version). The draft then points at
-# that commit, and GitHub creates the tag when the draft is published.
+# A tag ou o disparo manual em main prepara um rascunho usando os pacotes
+# do CI do mesmo commit. O dono publica o rascunho pela página Releases.
 name: Release
 
 on:
@@ -20,63 +8,125 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release-draft
+  cancel-in-progress: false
 
 jobs:
-  windows-release:
-    name: Instalador Windows e rascunho da versão
-    runs-on: windows-latest
+  approved-build:
+    name: Confirmar origem e CI dos pacotes
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      commit_sha: ${{ steps.source.outputs.commit_sha }}
+      tag: ${{ steps.source.outputs.tag }}
+      run_id: ${{ steps.source.outputs.run_id }}
     steps:
       - uses: actions/checkout@v7
-      - name: Conferir versão da tag
-        shell: bash
-        run: |
-          APP=$(node -p "require('./src-tauri/tauri.conf.json').version")
-          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then TAG="v${APP}"; else TAG="${GITHUB_REF_NAME}"; fi
-          echo "TAG=${TAG}" >> "$GITHUB_ENV"
-          if [ "v${APP}" != "${TAG}" ]; then
-            echo "A tag ${TAG} não bate com a versão ${APP} de tauri.conf.json" >&2
-            exit 1
-          fi
-          test -f "docs/release-notes/${TAG}.md" || { echo "Falta docs/release-notes/${TAG}.md" >&2; exit 1; }
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - uses: actions/setup-node@v7
         with:
-          node-version: 26
-          cache: npm
-      - run: npm ci
-      - run: cargo test -p obd-core --all-features
-      - run: npm run typecheck
-      - run: npm test
-      - run: npm run tauri build
-      - name: Nomes simples para os arquivos
-        shell: bash
-        run: |
-          V="${TAG#v}"
-          mkdir dist-release
-          cp target/release/bundle/nsis/*.exe "dist-release/OBD2-Scanner-${V}-Windows-instalador.exe"
-          mkdir portable
-          cp target/release/obd2-scanner.exe portable/OBD2-Scanner.exe
-          cp packaging/portable.txt LICENSE portable/
-          (cd portable && 7z a -tzip "../dist-release/OBD2-Scanner-${V}-Windows-portatil.zip" .)
-          cd dist-release && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
-      - name: Criar rascunho da versão
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Selecionar o CI do commit da versão
+        id: source
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          V="${TAG#v}"
-          PRE=""
-          case "${TAG}" in *-*) PRE="--prerelease" ;; esac
-          # Montar de novo a mesma versão substitui o rascunho anterior (só rascunhos;
-          # uma versão já publicada nunca é apagada aqui).
-          for ID in $(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
-              --jq ".[] | select(.draft and .tag_name == \"${TAG}\") | .id"); do
-            echo "Removendo rascunho antigo ${ID} de ${TAG}"
-            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/${ID}"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" != refs/heads/main ]]; then
+            echo "O disparo manual da versão só é permitido na main." >&2
+            exit 1
+          fi
+          commit=$(git rev-parse HEAD)
+          if ! git merge-base --is-ancestor "$commit" refs/remotes/origin/main; then
+            echo "O commit da versão precisa estar no histórico da main." >&2
+            exit 1
+          fi
+
+          version=$(jq -er '.version | strings' src-tauri/tauri.conf.json)
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]]; then
+            echo "A versão de tauri.conf.json é inválida." >&2
+            exit 1
+          fi
+          tag="v$version"
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" != "refs/tags/$tag" ]]; then
+            echo "A tag precisa corresponder à versão em tauri.conf.json." >&2
+            exit 1
+          fi
+          if git show-ref --verify --quiet "refs/tags/$tag"; then
+            if [[ "$(git rev-parse "refs/tags/$tag^{commit}")" != "$commit" ]]; then
+              echo "A tag $tag já aponta para outro commit." >&2
+              exit 1
+            fi
+          fi
+          test -f "docs/release-notes/$tag.md" || { echo "Falta a nota da versão $tag." >&2; exit 1; }
+
+          runs=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
+            -f event=push -f branch=main -f head_sha="$commit" -f per_page=1)
+          run_id=$(jq -r --arg sha "$commit" '.workflow_runs[0] |
+            select(.event == "push" and .head_branch == "main" and .head_sha == $sha and .conclusion == "success") | .id' <<< "$runs")
+          if [[ ! "$run_id" =~ ^[0-9]+$ ]]; then
+            echo "O CI de push na main precisa estar aprovado para este commit." >&2
+            exit 1
+          fi
+          echo "commit_sha=$commit" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+
+  draft:
+    name: Criar rascunho com os pacotes aprovados
+    runs-on: ubuntu-latest
+    needs: approved-build
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.approved-build.outputs.commit_sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: obd2-scanner-windows-pacotes
+          path: dist-release
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.approved-build.outputs.run_id }}
+      - name: Conferir os pacotes aprovados
+        shell: bash
+        working-directory: dist-release
+        env:
+          TAG: ${{ needs.approved-build.outputs.tag }}
+        run: |
+          version="${TAG#v}"
+          installer="OBD2-Scanner-$version-Windows-instalador.exe"
+          portable="OBD2-Scanner-$version-Windows-portatil.zip"
+          test -s "$installer"
+          test -s "$portable"
+          expected=$(sha256sum "$installer" "$portable")
+          test "$(cat SHA256SUMS.txt)" = "$expected"
+      - name: Atualizar o rascunho da versão
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.approved-build.outputs.tag }}
+          COMMIT: ${{ needs.approved-build.outputs.commit_sha }}
+        run: |
+          version="${TAG#v}"
+          flags=()
+          if [[ "$version" == *-* ]]; then flags+=(--prerelease); fi
+          # Só rascunhos da mesma versão podem ser substituídos.
+          drafts=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq ".[] | select(.draft and .tag_name == \"$TAG\") | .id")
+          for draft in $drafts; do
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/releases/$draft"
           done
-          gh release create "${TAG}" dist-release/* \
-            --draft ${PRE} --target "${GITHUB_SHA}" \
-            --title "OBD2 Scanner ${V}" \
-            --notes-file "docs/release-notes/${TAG}.md"
+          gh release create "$TAG" \
+            "dist-release/OBD2-Scanner-$version-Windows-instalador.exe" \
+            "dist-release/OBD2-Scanner-$version-Windows-portatil.zip" \
+            dist-release/SHA256SUMS.txt \
+            --draft "${flags[@]}" --target "$COMMIT" \
+            --title "OBD2 Scanner $version" \
+            --notes-file "docs/release-notes/$TAG.md"

@@ -42,7 +42,7 @@ Map of the folders:
 | `src-tauri/` | The "shell" of the program for Windows (window, installer, icons). |
 | `docs/` | Documentation in Brazilian Portuguese (this guide, how to use, architecture, credits). The **visual map with diagrams** of all the components is in `docs/DIAGRAMAS.md`. The English versions are in `docs/en/`. |
 | `src/docs.ts` and `src/views/docs.ts` | The **Documentation** screen, which shows the documents in the chosen language. |
-| `.github/workflows/ci.yml` | GitHub's automatic check, which tests and builds the installer on every change. |
+| `.github/workflows/ci.yml` | GitHub tests changes and builds the Windows packages on `main` and for PRs that change packaging. |
 
 ---
 
@@ -147,9 +147,9 @@ You also don't need to run all of this every time: **on every push, GitHub runs 
 ## 9. Working together with Claude
 
 1. You ask for the change in the project chat.
-2. Claude makes the changes on a branch, runs the tests and opens (or updates) a **pull request**.
-3. If the change is a feature you already approved, a confirmed bug fix or a data expansion, Claude does the **merge** by itself as soon as CI passes (T2). You can look at the **Files changed** tab (what changed) whenever you like.
-4. After the merge, the installer from `main` is under **Actions → Artifacts** for you to test.
+2. Claude makes the changes in a separate working directory and branch, runs the tests and opens or updates a **pull request**.
+3. When the change is within an approved request, Claude **merges** after **CI aprovado** passes on the PR (T2, T18). If the request expands the scope, Claude presents the proposal for you to approve. You can check the changes on the **Files changed** tab.
+4. After the merge and the CI run for `main`, the test packages are under **Actions → Artifacts → obd2-scanner-windows-pacotes**.
 5. In VS Code, go back to the `main` branch and click **Sync** to be up to date.
 
 **Golden rule:** always click **Sync** before you start changing things and after you commit. That way you and Claude are always on the same version.
@@ -161,9 +161,9 @@ You also don't need to run all of this every time: **on every push, GitHub runs 
 GitHub's **Releases** page is where anyone downloads the installer. A new version is made like this:
 
 1. The new version number is written in three files (`package.json`, `src-tauri/tauri.conf.json` and `Cargo.toml`, in the `version` field) and the news goes in `docs/release-notes/vX.Y.Z.md` (Portuguese and English in the same file). A test version has a dash, like `0.9.0-beta`: it comes out as a **pre-release**. You can ask Claude in the chat: "prepare version 1.1".
-2. Merge the PR into `main`.
-3. Create the version's **tag** (a label in the history, for example `v1.0.0`). You can ask Claude: "you can create the tag v1.0.0". Another way, without a tag: in the **Actions** tab, **Release** workflow, the **Run workflow** button on `main`; the tag is created when you publish the draft. Running it again before publishing replaces the old draft with the new one.
-4. GitHub builds the installer and the portable version (.zip) by itself (about 10 minutes, **Actions** tab, **Release** workflow) and creates a **draft** of the release. A draft is not visible to anyone yet.
+2. Merge the PR into `main` and wait for **CI aprovado** on that branch's commit.
+3. Create the version **tag** (for example, `v1.0.0`) on the approved commit. Alternatively, open **Actions → Release → Run workflow** with `main` selected. In this case, the tag is created when you publish the draft.
+4. The **Release** workflow checks the commit and reuses the .exe and .zip packages from its successful CI run. If the packages are unavailable, check CI on the **Actions** tab. After verification, the packages are attached to the release draft.
 5. Open **Releases** in the repository, click the draft, check the text and the files and click **Publish release**. Done: the version shows up behind the "Download the latest version" link in the README.
 
 If something in the draft is wrong, just delete it (**Delete** button) and ask for the fix. Nothing has been published.
