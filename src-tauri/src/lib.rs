@@ -8,12 +8,13 @@ pub mod ai;
 mod blackbox;
 mod debug;
 mod files;
+mod history;
 mod portable;
 mod recorder;
 mod worker;
 
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use obd_core::ObdError;
@@ -69,7 +70,9 @@ struct AppState {
     session_load_io: Mutex<()>,
     transfers: Mutex<files::Transfers>,
     recorder: Arc<Mutex<Recorder>>,
-    recording_scope: Mutex<Option<(u64, Arc<AtomicBool>)>>,
+    recording_scope: Mutex<std::collections::VecDeque<(String, Arc<AtomicBool>)>>,
+    history_dir: OnceLock<std::path::PathBuf>,
+    history_io: Mutex<()>,
     /// Last minutes of live data, saved around a fault (see blackbox.rs).
     blackbox: Mutex<blackbox::BlackBoxState>,
     adapter: Mutex<Option<AdapterInfo>>,
@@ -104,21 +107,43 @@ impl AppState {
         self.terminal_changed_setup.store(false, Ordering::Relaxed);
     }
 
-    fn finish_recording(&self, recorder: &mut Recorder) {
-        let was_recording = recorder.is_recording();
-        recorder.stop();
-        if was_recording && let Some(session) = recorder.last.clone() {
-            let dir = self.ai_dir.lock().unwrap().clone();
-            ai::copy_if_enabled(dir, session, obd_ai::store::Source::Recording);
+    fn finish_recording(&self, expected: Option<&str>) -> Option<RecordingStatus> {
+        // Order the initial archive and any late diagnostics, but release the
+        // live recorder before streaming large sessions to disk.
+        let _archive = self.history_io.lock().unwrap();
+        let (mut status, finished) = {
+            let mut recorder = self.recorder.lock().unwrap();
+            let id = recorder.active_id()?.to_owned();
+            if expected.is_some_and(|expected| expected != id) {
+                return None;
+            }
+            recorder.stop();
+            let status = recording_status(&recorder);
+            let finished = recorder
+                .last_capture
+                .as_ref()
+                .filter(|(capture, _, _)| capture.id == id)
+                .and_then(|meta| recorder.last.clone().map(|session| (meta.clone(), session)));
+            (status, finished)
+        };
+        if let Some(((capture, end, duration), session)) = finished {
+            match history::archive_recording(self, &capture, end, duration, &session) {
+                Ok(()) if !session.frames.is_empty() && !session.is_demo() => {
+                    self.recorder.lock().unwrap().clear_backup(&capture.id);
+                }
+                Ok(()) => {}
+                Err(error) => status.history_error = Some(error),
+            }
         }
+        Some(status)
     }
 
     fn stop_active_recording(&self, app: &AppHandle) {
-        let mut recorder = self.recorder.lock().unwrap();
-        self.recording_scope.lock().unwrap().take();
-        if recorder.is_recording() {
-            self.finish_recording(&mut recorder);
-            let _ = app.emit("recording-status", recording_status(&recorder));
+        // A changed link can point to a different vehicle. Only a voluntary
+        // stop can accept outstanding diagnostic reads on the same link.
+        self.recording_scope.lock().unwrap().clear();
+        if let Some(status) = self.finish_recording(None) {
+            let _ = app.emit("recording-status", status);
         }
     }
 }
@@ -511,6 +536,12 @@ async fn connect(
         check_connection_attempt(&cancelled)?;
         elm.set_deadline(None);
         let adapter = elm.info.clone();
+        if matches!(request.target, ConnectionTarget::Demo) {
+            debug::note_history_vehicle(history::HistoryVehicle {
+                demo: true,
+                ..Default::default()
+            });
+        }
         if debug::on() && !matches!(request.target, ConnectionTarget::Demo) {
             debug::link(
                 "connected",
@@ -976,6 +1007,13 @@ struct RecordingStatus {
     /// Identifies the recording in progress (or the last one) when saving
     /// diagnostic reads with it.
     started_at_unix_ms: Option<u64>,
+    active_id: Option<String>,
+    last_id: Option<String>,
+    last_history_vehicle: Option<history::HistoryVehicle>,
+    last_started_at_unix_ms: Option<u64>,
+    last_ended_at_unix_ms: Option<u64>,
+    last_capture_duration_ms: Option<u64>,
+    history_error: Option<CmdError>,
     /// Faults the program noticed during the recording in progress (or the
     /// last one): shown when it stops.
     events: Vec<obd_core::session::Event>,
@@ -989,6 +1027,22 @@ fn recording_status(r: &Recorder) -> RecordingStatus {
         last_frames: r.last.as_ref().map(|s| s.frames.len()).unwrap_or(0),
         last_duration_s: r.last.as_ref().map(|s| s.duration_s()).unwrap_or(0.0),
         started_at_unix_ms: r.started_at(),
+        active_id: r.active_id().map(str::to_owned),
+        last_id: r
+            .last_capture
+            .as_ref()
+            .map(|(capture, _, _)| capture.id.clone()),
+        last_history_vehicle: r
+            .last_capture
+            .as_ref()
+            .map(|(capture, _, _)| capture.vehicle.clone()),
+        last_started_at_unix_ms: r
+            .last_capture
+            .as_ref()
+            .map(|(capture, _, _)| capture.started_at_unix_ms),
+        last_ended_at_unix_ms: r.last_capture.as_ref().map(|(_, end, _)| *end),
+        last_capture_duration_ms: r.last_capture.as_ref().map(|(_, _, duration)| *duration),
+        history_error: None,
         events: r.events().to_vec(),
     }
 }
@@ -1014,6 +1068,7 @@ async fn start_recording(
     app: AppHandle,
     state: State<'_, AppState>,
     connection_id: u64,
+    vehicle: Option<history::HistoryVehicle>,
 ) -> CmdResult<RecordingStatus> {
     let attempt = state.connection_attempt.lock().unwrap().clone();
     blocking(move || {
@@ -1031,9 +1086,16 @@ async fn start_recording(
         }
         let template = session_template(&state);
         let mut r = state.recorder.lock().unwrap();
-        r.start(template);
-        if let Some(started) = r.started_at() {
-            *state.recording_scope.lock().unwrap() = Some((started, attempt));
+        r.start(template, vehicle.unwrap_or_default());
+        if let Some(id) = r.active_id() {
+            let mut scopes = state.recording_scope.lock().unwrap();
+            if !scopes.iter().any(|(known, _)| known == id) {
+                scopes.retain(|(_, attempt)| !attempt.load(Ordering::Relaxed));
+                if scopes.len() >= 32 {
+                    scopes.pop_front();
+                }
+                scopes.push_back((id.to_owned(), attempt));
+            }
         }
         Ok(recording_status(&r))
     })
@@ -1050,41 +1112,52 @@ async fn add_mark(state: State<'_, AppState>) -> CmdResult<RecordingStatus> {
 }
 
 #[tauri::command]
-async fn stop_recording(state: State<'_, AppState>) -> CmdResult<RecordingStatus> {
-    let mut r = state.recorder.lock().unwrap();
-    state.finish_recording(&mut r);
-    Ok(recording_status(&r))
+async fn stop_recording(
+    app: AppHandle,
+    recording_id: Option<String>,
+) -> CmdResult<RecordingStatus> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        Ok(state
+            .finish_recording(recording_id.as_deref())
+            .unwrap_or_else(|| recording_status(&state.recorder.lock().unwrap())))
+    })
+    .await
 }
 
 /// Saves diagnostic reads (vehicle, codes, readiness, Mode 06) with the
-/// recording that started at `started_at`. False when it no longer exists.
+/// recording identified by `id`. False when it no longer exists.
 #[tauri::command]
 async fn add_recording_diagnostics(
-    state: State<'_, AppState>,
-    started_at: u64,
-    snapshot: obd_core::session::Snapshot,
+    app: AppHandle,
+    id: String,
+    mut snapshot: obd_core::session::Snapshot,
 ) -> CmdResult<bool> {
-    let mut r = state.recorder.lock().unwrap();
-    if !state
-        .recording_scope
-        .lock()
-        .unwrap()
-        .as_ref()
-        .is_some_and(|(id, attempt)| *id == started_at && !attempt.load(Ordering::Relaxed))
-    {
-        return Ok(false);
-    }
-    let attached = r.attach(started_at, snapshot);
-    // Reads that finished after the recording stopped (codes at the end)
-    // also reach the AI's copy.
-    if attached
-        && !r.is_recording()
-        && let Some(session) = r.last.clone()
-    {
-        let dir = state.ai_dir.lock().unwrap().clone();
-        ai::copy_if_enabled(dir, session, obd_ai::store::Source::Recording);
-    }
-    Ok(attached)
+    blocking(move || {
+        let state = app.state::<AppState>();
+        let _archive = state.history_io.lock().unwrap();
+        if !state
+            .recording_scope
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(known, attempt)| *known == id && !attempt.load(Ordering::Relaxed))
+        {
+            return Ok(false);
+        }
+        let (attached, is_active, demo) = {
+            let mut r = state.recorder.lock().unwrap();
+            let is_active = r.active_id() == Some(id.as_str());
+            let attached = r.attach(&id, &mut snapshot);
+            let demo = r.last.as_ref().is_some_and(|s| s.is_demo());
+            (attached, is_active, demo)
+        };
+        if is_active || (attached && demo) {
+            return Ok(attached);
+        }
+        Ok(history::append_diagnostics(&state, &id, snapshot, attached)? || attached)
+    })
+    .await
 }
 
 /// Summary for the diagnostic report: of the recording saved at `path`, or
@@ -1124,6 +1197,69 @@ fn last_recording(state: &State<'_, AppState>) -> CmdResult<Arc<Session>> {
         .ok_or_else(|| CmdError::other("no_recording", "nothing recorded yet"))
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CreatedRecordingReport {
+    report: obd_core::report::RecordingReport,
+    history_item: Option<history::HistoryEntry>,
+    history_error: Option<CmdError>,
+}
+
+#[tauri::command]
+async fn create_recording_report(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    path: Option<String>,
+    recording_id: Option<String>,
+) -> CmdResult<CreatedRecordingReport> {
+    let path = path
+        .as_deref()
+        .map(|p| files::read_grant(&state, p, true))
+        .transpose()?;
+    blocking(move || {
+        let state = app.state::<AppState>();
+        let (id, session) = if let Some(path) = path {
+            (None, Arc::new(read_session(&path)?))
+        } else {
+            let last = {
+                let recorder = state.recorder.lock().unwrap();
+                recorder
+                    .last_capture
+                    .as_ref()
+                    .filter(|(capture, _, _)| {
+                        recording_id.as_ref().is_none_or(|id| id == &capture.id)
+                    })
+                    .and_then(|(capture, _, _)| {
+                        recorder
+                            .last
+                            .clone()
+                            .map(|session| (capture.id.clone(), session))
+                    })
+            };
+            if let Some((id, session)) = last {
+                (Some(id), session)
+            } else if let Some(id) = recording_id {
+                let session = history::load_recording(&state, &format!("recording:{id}"))?;
+                (Some(id), Arc::new(session))
+            } else {
+                return Err(CmdError::other("no_recording", "nothing recorded yet"));
+            }
+        };
+        let report = obd_core::report::RecordingReport::from_session(&session);
+        let (history_item, history_error) =
+            match history::archive_report(&state, id.as_deref(), &session) {
+                Ok(item) => (item, None),
+                Err(error) => (None, Some(error)),
+            };
+        Ok(CreatedRecordingReport {
+            report,
+            history_item,
+            history_error,
+        })
+    })
+    .await
+}
+
 /// Frames of a recording interrupted last time (program closed or crashed
 /// while recording), now available for export. Answers only once.
 #[tauri::command]
@@ -1139,8 +1275,29 @@ async fn get_recording_status(state: State<'_, AppState>) -> CmdResult<Recording
 
 /// Saves the last recording. `format`: `csv`, `csv_br` or `json`.
 #[tauri::command]
-async fn export_session(state: State<'_, AppState>, format: String, path: String) -> CmdResult<()> {
-    let session = last_recording(&state)?;
+async fn export_session(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    format: String,
+    path: String,
+    recording_id: Option<String>,
+) -> CmdResult<Option<CmdError>> {
+    let (id, session) = {
+        let r = state.recorder.lock().unwrap();
+        let id = r
+            .last_capture
+            .as_ref()
+            .map(|(capture, _, _)| capture.id.clone());
+        if recording_id.is_some() && id != recording_id {
+            return Err(CmdError::other("no_recording", "recording changed"));
+        }
+        (
+            id,
+            r.last
+                .clone()
+                .ok_or_else(|| CmdError::other("no_recording", "nothing recorded yet"))?,
+        )
+    };
     let extensions = match format.as_str() {
         "csv" | "csv_br" => &["csv"][..],
         "json" => &["json"][..],
@@ -1148,17 +1305,26 @@ async fn export_session(state: State<'_, AppState>, format: String, path: String
     };
     let path = files::write_grant(&state, &path, extensions)?;
     blocking(move || {
-        let text = match format.as_str() {
-            // UTF-8 BOM so Excel shows accents and units (°C) correctly
-            // (other programs ignore it).
-            "csv" => format!("\u{FEFF}{}", session.to_csv(CsvStyle::Standard)),
-            "csv_br" => format!("\u{FEFF}{}", session.to_csv(CsvStyle::ExcelBr)),
-            "json" => session.to_json(),
-            other => return Err(CmdError::other("format", format!("unknown format {other}"))),
-        };
-        std::fs::write(&path, text).map_err(|e| CmdError::other("file", e))
+        write_recording(&session, &format, &path)?;
+        if !session.is_demo()
+            && let Some(id) = id
+        {
+            return Ok(history::keep_exported_recording(&app.state::<AppState>(), &id).err());
+        }
+        Ok(None)
     })
     .await
+}
+
+fn write_recording(session: &Session, format: &str, path: &std::path::Path) -> CmdResult<()> {
+    let text = match format {
+        // UTF-8 BOM so Excel shows accents and units (°C) correctly.
+        "csv" => format!("\u{FEFF}{}", session.to_csv(CsvStyle::Standard)),
+        "csv_br" => format!("\u{FEFF}{}", session.to_csv(CsvStyle::ExcelBr)),
+        "json" => session.to_json(),
+        other => return Err(CmdError::other("format", format!("unknown format {other}"))),
+    };
+    std::fs::write(path, text).map_err(|e| CmdError::other("file", e))
 }
 
 /// Biggest recording file opened (about 20 h of a busy recording): a bigger
@@ -1270,11 +1436,30 @@ pub fn run() {
                 state.blackbox.lock().unwrap().dir = Some(dir.join(blackbox::DIR));
                 *state.ai_dir.lock().unwrap() = Some(dir.join(obd_ai::store::DIR));
                 *state.debug_dir.lock().unwrap() = Some(dir.join(obd_ai::debug::DIR));
+                let _ = state.history_dir.set(dir.join(history::DIR));
                 *state.recorder.lock().unwrap() = Recorder::with_backup(dir);
-                let recorder = state.recorder.clone();
+                let handle = app.handle().clone();
                 *state.recovery.lock().unwrap() = std::thread::Builder::new()
                     .name("recording-recovery".into())
-                    .spawn(move || recorder.lock().unwrap().recover())
+                    .spawn(move || {
+                        let state = handle.state::<AppState>();
+                        let _archive = state.history_io.lock().unwrap();
+                        let (frames, meta, session) = {
+                            let mut recorder = state.recorder.lock().unwrap();
+                            (
+                                recorder.recover()?,
+                                recorder.last_capture.clone()?,
+                                recorder.last.clone()?,
+                            )
+                        };
+                        let (capture, end, duration) = meta;
+                        if history::archive_recording(&state, &capture, end, duration, &session)
+                            .is_ok()
+                        {
+                            state.recorder.lock().unwrap().clear_backup(&capture.id);
+                        }
+                        Some(frames)
+                    })
                     .ok();
             }
             debug::start_if_on(app.handle());
@@ -1318,8 +1503,15 @@ pub fn run() {
             add_mark,
             add_recording_diagnostics,
             recording_report,
+            create_recording_report,
             get_recording_status,
             recovered_recording,
+            history::history_list,
+            history::history_delete,
+            history::history_save,
+            history::history_load_recording,
+            history::history_read_report,
+            history::history_export,
             export_session,
             files::pick_recording,
             files::pick_export,
@@ -1348,6 +1540,7 @@ pub fn run() {
             ai::ai_setup_claude,
             ai::ai_set_debug_sessions,
             debug::debug_status,
+            debug::debug_history_vehicle,
             debug::debug_set,
             debug::debug_events,
             debug::debug_context,
@@ -1356,10 +1549,10 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("error while running the application")
-        .run(|_, event| {
+        .run(|app, event| {
             // Closing: the debug diary is written to the end.
             if let tauri::RunEvent::Exit = event {
-                debug::stop();
+                let _ = debug::stop(&app.state::<AppState>());
             }
         });
 }

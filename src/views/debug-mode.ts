@@ -11,6 +11,8 @@ import { pickExport } from "../file-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { api, type DebugSession, type DebugStatus } from "../api";
 import { debugOn, flushDebugEvents, onDebugChange, pauseDebugEvents, resumeDebugEvents, setDebugOn } from "../debuglog";
+import { currentHistoryVehicle, historyFileName } from "../history";
+import { emit } from "../store";
 import { fmtNum, getLang, t } from "../i18n";
 import { busy, button, clear, errorText, h, infoTip, section, timestampForFile, toast } from "../ui";
 
@@ -18,10 +20,14 @@ const when = (ms: number) => new Date(ms).toLocaleString(getLang(), { dateStyle:
 const megabytes = (bytes: number) => fmtNum(bytes / (1024 * 1024), bytes < 10 * 1024 * 1024 ? 1 : 0);
 
 async function saveZip(ids: string[]) {
-  const path = await pickExport(`depuracao-obd2-${timestampForFile()}.zip`);
+  const item = ids.length === 1
+    ? (await api.historyList().catch(() => [])).find((entry) => entry.id === `debug:${ids[0]}`)
+    : undefined;
+  const path = await pickExport(`${item ? historyFileName(item) : `depuracao-obd2-${timestampForFile()}`}.zip`);
   if (!path) return;
   await flushDebugEvents();
   const bytes = await api.debugExport(ids, path);
+  emit("history");
   toast(t("debug.exported", { size: megabytes(bytes) }), "ok");
 }
 
@@ -34,7 +40,7 @@ async function changeDebugMode(on: boolean) {
       cancelLabel: t("common.cancel"),
     });
     if (!ok) return;
-    const started = await api.debugSet(true);
+    const started = await api.debugSet(true, currentHistoryVehicle());
     setDebugOn(!!started.writer.session);
     return;
   }
@@ -42,8 +48,10 @@ async function changeDebugMode(on: boolean) {
   const current = (await api.debugStatus()).writer.session;
   try {
     await pauseDebugEvents();
-    await api.debugSet(false);
+    const stopped = await api.debugSet(false);
     setDebugOn(false);
+    emit("history");
+    if (stopped.historyError) toast(errorText(stopped.historyError), "error");
   } catch (error) {
     resumeDebugEvents();
     throw error;
@@ -77,6 +85,8 @@ export function debugSection(offs: (() => void)[]): HTMLElement {
     try {
       st = await p;
       if (st.autoTurnedOff) toast(t("debug.autoTurnedOff"), "info");
+      if (st.historyError) toast(errorText(st.historyError), "error");
+      emit("history");
       chosen = new Set([...chosen].filter((id) => st!.sessions.some((s) => s.id === id)));
       if (!chosen.size && st.sessions.length) chosen.add(st.sessions[0].id);
     } catch (e) {

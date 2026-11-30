@@ -777,7 +777,7 @@ function driveStep(box: HTMLElement, r: Run, go: Go): () => void {
   };
 
   const stop = async () => {
-    if (ownRecording()) await toggleRecording();
+    if (ownRecording()) await toggleRecording({ prompt: false });
     driveRecording = null;
     await diagnosticsSaved();
     const rep = await api.recordingReport();

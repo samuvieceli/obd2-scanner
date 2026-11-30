@@ -340,7 +340,7 @@ Em **Configurações** há 8 temas. O **Noturno** (vermelho no preto) não ofusc
 
 ## 10. Vários carros (perfis)
 
-Em **Configurações → Veículos (perfis)**, clique em **Novo veículo** para cada carro e informe nome e combustível. Depois da primeira leitura, o perfil mostra como o consumo desse carro é calculado (vazão de combustível, sensor MAF ou sensor MAP). Só em carros com MAP aparecem a cilindrada e a eficiência volumétrica, porque só ali elas entram na conta (enquanto o carro não foi lido, aparece só a cilindrada). Cada perfil tem os seus próprios alertas e resultados de desempenho. Na primeira conexão, o programa lê o chassi (VIN) do carro e guarda no perfil ativo. Depois disso, ao conectar em qualquer um dos carros, ele **troca de perfil sozinho**. O perfil ativo também pode ser trocado na caixa no canto inferior esquerdo da janela.
+Em **Configurações → Veículos (perfis)**, clique em **Novo veículo** para cada carro e informe nome e combustível. Depois da primeira leitura, o perfil mostra como o consumo desse carro é calculado (vazão de combustível, sensor MAF ou sensor MAP). Só em carros com MAP aparecem a cilindrada e a eficiência volumétrica, porque só ali elas entram na conta (enquanto o carro não foi lido, aparece só a cilindrada). Cada perfil tem os seus próprios alertas e resultados de desempenho. Ao conectar, o programa lê o chassi (VIN) e **ativa sozinho** o perfil correspondente. Para um chassi novo, você pode criar um perfil ou usar o Padrão. O perfil ativo também pode ser trocado na caixa no canto inferior esquerdo da janela.
 
 ## 11. Idioma e unidades
 
@@ -498,7 +498,15 @@ Há uma caixa **"Excluir os dados do aplicativo"**, desmarcada por padrão. Marc
 
 ## Arquivos exportados
 
-Enquanto grava, o programa também guarda uma **cópia de segurança** no disco, atualizada pelo menos a cada minuto, no arquivo `gravacao-em-andamento.jsonl` da pasta de dados (na versão portátil, em `OBD2-Scanner-dados`). Se o programa ou o computador desligar no meio da gravação, na próxima abertura ela volta como "última gravação", pronta para exportar em **Gravações e relatórios**. A próxima gravação substitui essa cópia. Em um disco muito lento ou cheio, o início já salvo fica recuperável e a gravação em memória continua. Escolha os arquivos de importação ou exportação pelo seletor do programa em um disco local.
+Ao parar uma gravação manual, escolha **Salvar** para mantê-la no histórico ou **Agora não** para deixá-la entre os itens recentes. Em seguida o programa oferece **Gerar relatório**. Você pode aceitar mesmo se tiver escolhido **Agora não**.
+
+Em **Configurações → Histórico**, escolha o veículo para recuperar gravações, reabrir relatórios ou exportar sessões de depuração encerradas. O programa guarda até três itens recentes de cada tipo por veículo, além dos que você salvou. **Salvar** mantém o item localmente. Exportar seleciona um arquivo externo e uma exportação concluída também mantém o item no histórico. Na janela do relatório, salve em HTML ou use **Salvar** para manter no histórico antes de imprimir ou salvar em PDF.
+
+O histórico usa o chassi para separar os carros mesmo quando você escolhe **Usar Padrão**. Se um chassi ainda não tiver perfil, você pode criá-lo ao conectar. Se o carro não informar o chassi, selecione um perfil manualmente em **Configurações → Veículos (perfis)**. Se usar o Padrão sem chassi, o item aparece em **Sem identificação**. Cada item exibe início, fim, fuso e duração.
+
+Se uma sessão de depuração passar por mais de um carro identificado, ela fica em **Sem identificação**.
+
+Em um carro real, o programa também guarda uma **cópia de segurança** no disco, atualizada pelo menos a cada minuto, no arquivo `gravacao-em-andamento.jsonl` da pasta de dados (na versão portátil, em `OBD2-Scanner-dados`). Se o programa ou o computador desligar no meio da gravação, na próxima abertura ela volta como "última gravação" e pode ser recuperada pelo histórico. Em um disco muito lento ou cheio, o início já salvo fica recuperável e a gravação em memória continua. O modo Demonstração mantém as gravações na memória. Escolha os arquivos de importação ou exportação pelo seletor do programa em um disco local.
 
 **Marcar evento:** enquanto grava, aperte o botão vermelho **Marcar evento** (no Painel e no HUD) ou a tecla **Espaço** no momento em que notar um tranco, falha ou barulho. Nos **Gráficos** de uma gravação aberta, cada marca aparece como uma linha vermelha tracejada (★1, ★2...) e um botão que aproxima os gráficos daquele momento. Na reprodução, **Próximo marcador** pula para 5 segundos antes do evento. No CSV, a coluna `mark` vale 1 na primeira leitura depois de cada marca.
 

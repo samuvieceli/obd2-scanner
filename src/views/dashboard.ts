@@ -26,6 +26,7 @@ import { CURRENCY, tripCost } from "../cost";
 import { flexPair, isDieselFuel, type FuelId } from "../fuels";
 import { prefs, profile, saveProfile } from "../prefs";
 import { saveDiagnostics } from "../recording-diagnostics";
+import { currentHistoryVehicle, promptAfterRecording } from "../history";
 import { canSaveLastMinutes, recordingStoppedNotice, saveLastMinutes } from "../blackbox";
 import { PRESETS, PROBLEM_IDS, matchPreset, presetAfterClick, presetKeys, problemPanelKeys, type PresetId, type ProblemId } from "../presets";
 
@@ -56,17 +57,22 @@ export function readingLabel(): string {
   return t(state.readingPaused ? "dashboard.resumeReading" : "dashboard.startReading");
 }
 
-export async function toggleRecording() {
+export async function toggleRecording({ prompt = true } = {}) {
   const starting = !state.recording.recording;
   const connectionId = state.connectionId;
-  const recording = starting ? await api.startRecording(connectionId) : await api.stopRecording();
+  const activeId = state.recording.activeId;
+  const recording = starting ? await api.startRecording(connectionId, currentHistoryVehicle()) : await api.stopRecording(activeId);
   if (state.connectionId !== connectionId) return;
   state.recording = recording;
   emit("recording");
   // Codes, readiness and Mode 06 are saved with the recording.
-  saveDiagnostics(starting ? "start" : "end");
+  if (starting) saveDiagnostics("start", recording.activeId);
+  else if (!recording.recording && recording.lastId === activeId) saveDiagnostics("end", activeId);
   if (!starting) recordingStoppedNotice(state.recording.events ?? []);
-  if (!starting && state.recording.lastFrames && !location.hash.startsWith("#/sessions") && !location.hash.startsWith("#/prepurchase")) toast(t("sessions.stoppedHint"), "ok");
+  if (!starting && !recording.recording && recording.lastId === activeId) {
+    emit("history");
+    if (prompt) await promptAfterRecording(recording);
+  }
   // A recording only gets frames while reading: start reading with it.
   if (starting && !state.polling && !state.playback) await startPolling(true);
 }

@@ -340,7 +340,7 @@ In **Settings** there are 8 themes. **Night** (red on black) does not dazzle whe
 
 ## 10. Several cars (profiles)
 
-Under **Settings → Vehicles (profiles)**, click **New vehicle** for each car and enter the name and fuel. After the first reading, the profile shows how this car's consumption is calculated (fuel flow rate, MAF sensor or MAP sensor). The engine size and the volumetric efficiency only appear on cars with MAP, because only there do they enter the calculation (until the car has been read, only the engine size appears). Each profile has its own alerts and performance results. On the first connection, the program reads the car's VIN and stores it in the active profile. After that, when connecting to any of the cars, it **switches profile by itself**. The active profile can also be changed in the box at the bottom left of the window.
+Under **Settings → Vehicles (profiles)**, click **New vehicle** for each car and enter the name and fuel. After the first reading, the profile shows how this car's consumption is calculated (fuel flow rate, MAF sensor or MAP sensor). The engine size and the volumetric efficiency only appear on cars with MAP, because only there do they enter the calculation (until the car has been read, only the engine size appears). Each profile has its own alerts and performance results. When connecting, the program reads the VIN and **automatically activates** the matching profile. For a new VIN, you can create a profile or use Default. The active profile can also be changed in the box at the bottom left of the window.
 
 ## 11. Language and units
 
@@ -498,7 +498,15 @@ There is a **"Delete the application data"** box, unticked by default. Ticked, i
 
 ## Exported files
 
-While recording, the program also keeps a **safety copy** on the disk, updated at least every minute, in the file `gravacao-em-andamento.jsonl` of the data folder (on the portable version, in `OBD2-Scanner-dados`). If the program or the computer shuts down in the middle of the recording, the next time it opens it comes back as the "last recording", ready to export in **Recordings & reports**. The next recording replaces this copy. If the drive is too slow or full, the part already saved remains recoverable and the recording continues in memory. Use the app's picker to choose files on a local drive for import or export.
+When you stop a manual recording, choose **Save** to keep it in history or **Not now** to leave it among the recent items. The program then offers **Generate report**. You can accept even if you chose **Not now**.
+
+In **Settings → History**, choose a vehicle to recover recordings, reopen reports, or export completed debug sessions. The program keeps up to three recent items of each type per vehicle, plus the ones you saved. **Save** keeps the item locally. Export opens a file picker, and a successful export also keeps the item in history. In the report window, save as HTML or use **Save** to keep it in history before printing or saving as PDF.
+
+History uses the VIN to group vehicles separately even when you choose **Use Default**. If a VIN has no profile yet, you can create one when connecting. If the car does not report a VIN, select a profile manually in **Settings → Vehicles (profiles)**. With Default and no VIN, the item appears under **Unidentified**. Each item shows the start, end, time zone, and duration.
+
+If a debug session spans more than one identified vehicle, it appears under **Unidentified**.
+
+For a real car, the program also keeps a **safety copy** on disk, updated at least every minute, in the file `gravacao-em-andamento.jsonl` in the data folder (in the portable version, in `OBD2-Scanner-dados`). If the program or the computer shuts down in the middle of a recording, it returns as the "last recording" on startup and can be recovered from history. If the drive is too slow or full, the part already saved remains recoverable and recording continues in memory. Demo mode keeps recordings in memory. Use the app's picker to choose files on a local drive for import or export.
 
 **Mark event:** while recording, press the red **Mark event** button (on the Dashboard and the HUD) or the **Space** key the moment you notice a jolt, a fault or a noise. In the **Charts** of an open recording, each mark appears as a dashed red line (★1, ★2...) and a button that zooms the charts in on that moment. During playback, **Next marker** jumps to 5 seconds before the event. In the CSV, the `mark` column is 1 on the first reading after each mark.
 

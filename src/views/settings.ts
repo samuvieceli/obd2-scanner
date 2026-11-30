@@ -6,6 +6,7 @@ import { applyTheme, getTheme, THEME_SWATCH, THEMES, type Theme } from "../theme
 import { baseUnitOf, button, clear, h, infoTip, section, toast, unitOf } from "../ui";
 import { aiSection } from "./ai-access";
 import { debugSection } from "./debug-mode";
+import { historySection } from "./history";
 import { DEFAULT_ALERTS, newProfile, prefs, profile, savePrefs, saveProfile, setActiveProfile, setFuelRegion, type AlertRule, type FuelType, type Profile } from "../prefs";
 import { calibratedFills, resetCalibration } from "../trip";
 import { changeLanguage, displayUnit, fromDisplay, saveUnits, toDisplay, UNIT_CHOICES, UNIT_PRESETS, units, type UnitPrefs } from "../units";
@@ -504,6 +505,7 @@ export function mount(root: HTMLElement) {
       h("div", { class: "field" }, h("span", { class: "label" }, t("settings.theme")), theme),
     ),
     profilesSection(offs),
+    historySection(offs),
     unitsSection(),
     connectionSection(),
     pricesSection(offs),

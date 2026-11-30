@@ -11,6 +11,7 @@ import type { UnitPrefs } from "./units";
 import { emit } from "./store";
 import { getLang, LANGS, t, type Lang } from "./i18n";
 import { LANG_FUELS, LANG_UNITS, UNIT_PRESETS } from "./unit-presets";
+import { normalizeVin } from "./vin";
 
 import { equivalentFuel, isFuelRegion, migrateFuel, type FuelRegion, type FuelType } from "./fuels";
 import type { FillResult, FuelMethod } from "./refuel";
@@ -203,21 +204,29 @@ export function setActiveProfile(id: string) {
 }
 
 /** What to tell the user after the connected car's VIN became known. */
-export type VinMatch = { kind: "same" } | { kind: "switched"; profile: Profile } | { kind: "learned"; profile: Profile } | { kind: "other"; profile: Profile };
+export type VinMatch = { kind: "same" } | { kind: "switched"; profile: Profile } | { kind: "unknown" };
 
 /** Picks the profile of the connected car by its VIN. */
 export function matchVin(vin: string): VinMatch {
+  const connected = normalizeVin(vin);
+  if (!connected) return { kind: "unknown" };
   const active = profile();
-  if (active.vin === vin) return { kind: "same" };
-  const owner = prefs().profiles.find((p) => p.vin === vin);
+  const owner = prefs().profiles.find((p) => p.id !== FIRST_PROFILE && normalizeVin(p.vin) === connected);
   if (owner) {
+    if (owner.id === active.id) return { kind: "same" };
     setActiveProfile(owner.id);
     return { kind: "switched", profile: owner };
   }
-  // First connection with this profile: assume it is this car.
-  if (!active.vin) {
-    saveProfile({ vin });
-    return { kind: "learned", profile: active };
+  return { kind: "unknown" };
+}
+
+export function addProfileForVin(vin: string) {
+  const known = prefs().profiles.find((p) => p.id !== FIRST_PROFILE && normalizeVin(p.vin) === vin);
+  if (known) {
+    setActiveProfile(known.id);
+    return;
   }
-  return { kind: "other", profile: active };
+  const created = { ...newProfile(t("profiles.newName", { n: prefs().profiles.length + 1 }), crypto.randomUUID()), vin };
+  savePrefs({ profiles: [...prefs().profiles, created], activeProfile: created.id });
+  emit("profile");
 }

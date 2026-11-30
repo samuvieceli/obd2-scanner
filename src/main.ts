@@ -489,6 +489,8 @@ async function boot() {
   await events.recordingStatus((recording) => {
     state.recording = recording;
     emit("recording");
+    emit("history");
+    if (recording.historyError) toast(errorText(recording.historyError), "error");
   });
 
   initTrip();

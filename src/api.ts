@@ -3,6 +3,7 @@ import { invoke as tauriInvoke, type InvokeArgs } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { debugEvent } from "./debuglog";
 import { british } from "./locales/en-GB";
+import type { HistoryEntry, HistoryVehicle } from "./history";
 
 /** Calls Rust; a failed command is also noted in the debug diary (when on). */
 function invoke<T>(cmd: string, args?: InvokeArgs): Promise<T> {
@@ -204,8 +205,15 @@ export interface RecordingStatus {
   marks: number;
   lastFrames: number;
   lastDurationS: number;
-  /** Identifies the recording in progress (or the last one). */
+  /** Start of the recording in progress (or the last one). */
   startedAtUnixMs: number | null;
+  activeId: string | null;
+  lastId: string | null;
+  lastHistoryVehicle: HistoryVehicle | null;
+  lastStartedAtUnixMs: number | null;
+  lastEndedAtUnixMs: number | null;
+  lastCaptureDurationMs: number | null;
+  historyError: CmdError | null;
   /** Faults the program noticed during it (shown when it stops). */
   events: AutoEvent[];
 }
@@ -288,6 +296,7 @@ export interface DebugSession {
 
 /** Debug mode (Settings → Debug mode, see src-tauri/src/debug.rs). */
 export interface DebugStatus {
+  historyError?: CmdError | null;
   enabled: boolean;
   sinceUnixMs: number;
   autoOffUnixMs: number;
@@ -399,8 +408,8 @@ interface SessionLoad {
   session: Session;
 }
 
-async function loadSession(path: string): Promise<Session> {
-  const { id, frameCount, frameKeys, session } = await invoke<SessionLoad>("load_session", { path });
+async function receiveSession(load: Promise<SessionLoad>): Promise<Session> {
+  const { id, frameCount, frameKeys, session } = await load;
   session.frameKeys = frameKeys;
   if (id === null) return session;
   try {
@@ -496,19 +505,30 @@ export const api = {
   sendRaw: (command: string, timeoutMs?: number) => invoke<string>("send_raw", { command, timeoutMs }),
   /** Sets the adapter up again if the AT terminal changed it; true when it did. */
   restoreAdapter: () => invoke<boolean>("restore_adapter"),
-  startRecording: (connectionId: number) => invoke<RecordingStatus>("start_recording", { connectionId }),
-  stopRecording: () => invoke<RecordingStatus>("stop_recording"),
+  startRecording: (connectionId: number, vehicle: HistoryVehicle) => invoke<RecordingStatus>("start_recording", { connectionId, vehicle }),
+  stopRecording: (recordingId: string | null) => invoke<RecordingStatus>("stop_recording", { recordingId }),
   addMark: () => invoke<RecordingStatus>("add_mark"),
-  addRecordingDiagnostics: (startedAt: number, snapshot: DiagnosticSnapshot) =>
-    invoke<boolean>("add_recording_diagnostics", { startedAt, snapshot }),
+  addRecordingDiagnostics: (id: string, snapshot: DiagnosticSnapshot) =>
+    invoke<boolean>("add_recording_diagnostics", { id, snapshot }),
   /** Report of the recording saved at `path`, or of the last recording. */
   recordingReport: (path?: string) => invoke<RecordingReport>("recording_report", { path: path ?? null }),
   recordingStatus: () => invoke<RecordingStatus>("get_recording_status"),
-  exportSession: (format: "csv" | "csv_br" | "json", path: string) =>
-    invoke<void>("export_session", { format, path }),
+  createRecordingReport: (path?: string, recordingId?: string) =>
+    invoke<{ report: RecordingReport; historyItem: HistoryEntry | null; historyError: CmdError | null }>(
+      "create_recording_report", { path: path ?? null, recordingId: recordingId ?? null },
+    ),
+  exportSession: (format: "csv" | "csv_br" | "json", path: string, recordingId: string | null = null) =>
+    invoke<CmdError | null>("export_session", { format, path, recordingId }),
+  historyList: () => invoke<HistoryEntry[]>("history_list"),
+  historyDelete: (id: string) => invoke<void>("history_delete", { id }),
+  historySave: (id: string) => invoke<HistoryEntry>("history_save", { id }),
+  historyLoadRecording: (id: string) => receiveSession(invoke<SessionLoad>("history_load_recording", { id })),
+  historyReadReport: (id: string) => invoke<RecordingReport>("history_read_report", { id }),
+  historyExport: (id: string, format: "csv" | "csv_br" | "json" | "zip", path: string) =>
+    invoke<void>("history_export", { id, format, path }),
   pickRecording: () => invoke<string | null>("pick_recording"),
   pickExport: (name: string) => invoke<string | null>("pick_export", { name }),
-  loadSession,
+  loadSession: (path: string) => receiveSession(invoke<SessionLoad>("load_session", { path })),
   interpretFrames: (frames: Session["frames"]) => invoke<Finding[]>("interpret_frames", { frames }),
   saveFile: (path: string, data: number[]) => invoke<void>("save_file", { path, data }),
   saveText: (path: string, text: string) => invoke<void>("save_text", { path, text }),
@@ -534,7 +554,8 @@ export const api = {
   aiSetupClaude: () => invoke<AiStatus>("ai_setup_claude"),
   debugStatus: () => invoke<DebugStatus>("debug_status"),
   aiSetDebugSessions: (on: boolean) => invoke<void>("ai_set_debug_sessions", { on }),
-  debugSet: (enabled: boolean) => invoke<DebugStatus>("debug_set", { enabled }),
+  debugSet: (enabled: boolean, vehicle?: HistoryVehicle) => invoke<DebugStatus>("debug_set", { enabled, vehicle }),
+  debugHistoryVehicle: (vehicle: HistoryVehicle) => invoke<void>("debug_history_vehicle", { vehicle }),
   debugExport: (ids: string[], path: string) => invoke<number>("debug_export", { ids, path }),
   /** One session, or (no id) every one but the session being written. */
   debugDelete: (id?: string) => invoke<DebugStatus>("debug_delete", { id: id ?? null }),
