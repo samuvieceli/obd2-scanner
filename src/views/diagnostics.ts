@@ -120,15 +120,15 @@ export function mount(root: HTMLElement) {
         { class: "card" },
         h("h2", null, title, " ", infoTip(desc), items ? h("span", { class: "count" }, String(items.length)) : null),
         !items
-          ? h("p", { class: "muted" }, t("dtc.notRead"))
+          ? h("p", { class: "muted" }, t(r ? "dtc.unavailable" : "dtc.notRead"))
           : items.length
             ? h("ul", { class: "dtc-list" }, items.map(dtcItem))
             : h("p", { class: "ok-text" }, t("dtc.noCodes")),
       );
     lists.append(
-      col(t("dtc.stored"), t("dtc.storedDesc"), r?.stored),
-      col(t("dtc.pending"), t("dtc.pendingDesc"), r?.pending),
-      col(t("dtc.permanent"), t("dtc.permanentDesc"), r?.permanent),
+      col(t("dtc.stored"), t("dtc.storedDesc"), r?.storedAvailable === false ? undefined : r?.stored),
+      col(t("dtc.pending"), t("dtc.pendingDesc"), r?.pendingAvailable === false ? undefined : r?.pending),
+      col(t("dtc.permanent"), t("dtc.permanentDesc"), r?.permanentSupported === false ? undefined : r?.permanent),
     );
     clear(patternsBox);
     const patterns = dtcPatterns(r);
@@ -167,12 +167,12 @@ export function mount(root: HTMLElement) {
       return;
     }
     const lines: Line[] = [];
-    const block = (title: string, items: DtcInfo[]) => {
-      lines.push({ text: `${title}: ${items.length}`, bold: true, gap: true });
+    const block = (title: string, items: DtcInfo[], available?: boolean) => {
+      lines.push({ text: `${title}: ${available === false ? t("dtc.unavailable") : items.length}`, bold: true, gap: true });
       for (const d of items) lines.push({ tag: d.code, text: d.description });
     };
-    block(t("dtc.stored"), r.stored);
-    block(t("dtc.pending"), r.pending);
+    block(t("dtc.stored"), r.stored, r.storedAvailable);
+    block(t("dtc.pending"), r.pending, r.pendingAvailable);
     if (r.permanent.length) block(t("dtc.permanent"), r.permanent);
     const patterns = dtcPatterns(r);
     if (patterns.length) {
@@ -189,18 +189,20 @@ export function mount(root: HTMLElement) {
   }, "ghost", { title: t("share.help") });
 
   const readBtn = button(t("dtc.readCodes"), async () => {
+    const connectionId = state.connectionId;
     const r = await busy(readBtn, () => api.readDtcs(getLang()));
-    if (r) {
+    if (r && connectionId === state.connectionId) {
       state.dtcs = r;
       renderLists();
     }
   }, "primary");
   const clearBtn = button(t("dtc.clearCodes"), async () => {
+    const connectionId = state.connectionId;
     const ok = await ask(t("dtc.clearConfirm"), { title: t("dtc.clearConfirmTitle"), kind: "warning", okLabel: t("dtc.clearCodes"), cancelLabel: t("common.cancel") });
-    if (!ok) return;
+    if (!ok || connectionId !== state.connectionId || state.connection !== "connected") return;
     const res = await busy(clearBtn, async () => {
       try {
-        await api.clearDtcs();
+        await api.clearDtcs(connectionId);
       } catch (e) {
         // Demo: say where the virtual engine is switched off.
         const demo = state.adapter?.transport.startsWith("Demo");
@@ -209,7 +211,7 @@ export function mount(root: HTMLElement) {
       }
       return true;
     });
-    if (res) {
+    if (res && connectionId === state.connectionId) {
       state.dtcs = null;
       state.freeze = null;
       state.mode06 = null;
@@ -218,9 +220,11 @@ export function mount(root: HTMLElement) {
       // Read again to show whether the codes are really gone. Permanent
       // codes stay by design: the ECU erases them after a few clean drives.
       const after = await api.readDtcs(getLang()).catch(() => null);
+      if (connectionId !== state.connectionId) return;
       state.dtcs = after;
       const back = after ? after.stored.length + after.pending.length : 0;
-      toast(!after ? t("dtc.cleared") : back ? t("dtc.clearedSomeBack", { count: back }) : t("dtc.clearedConfirmed"), back ? "info" : "ok");
+      const checked = after && after.storedAvailable !== false && after.pendingAvailable !== false;
+      toast(back ? t("dtc.clearedSomeBack", { count: back }) : checked ? t("dtc.clearedConfirmed") : t("dtc.cleared"), back || !checked ? "info" : "ok");
       renderLists();
       renderFreeze();
       renderMode06();

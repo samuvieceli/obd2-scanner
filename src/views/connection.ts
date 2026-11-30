@@ -2,7 +2,7 @@
 import { stopPlayback } from "../playback";
 import { api, type AdapterReport, type BleDevice, type ConnectionTarget, type ElmConfig, type PortInfo } from "../api";
 import { t } from "../i18n";
-import { emit, isDemo, on, resetLiveData, state } from "../store";
+import { emit, invalidateLiveReadings, isDemo, on, resetLiveData, state } from "../store";
 import { busy, button, clear, errorText, h, infoTip, section, toast } from "../ui";
 import { matchVin, prefs, savePrefs } from "../prefs";
 import { loadMaker } from "../maker";
@@ -78,7 +78,30 @@ function saveForm(f: Form) {
   }
 }
 
-let connectionAttempt = 0;
+export function markDisconnected() {
+  state.connection = "disconnected";
+  state.link = null;
+  state.adapter = null;
+  state.polling = false;
+  state.vehicleError = null;
+  state.vehicle = null;
+  state.ecus = null;
+  invalidateLiveReadings();
+  emit("link");
+  emit("connection");
+}
+
+export async function disconnectCurrent() {
+  const previous = state.connectionId;
+  const attempt = ++state.connectionId;
+  try {
+    await api.disconnect();
+  } catch (error) {
+    if (state.connectionId === attempt) state.connectionId = previous;
+    throw error;
+  }
+  if (state.connectionId === attempt) markDisconnected();
+}
 
 export function mount(root: HTMLElement) {
   const form = loadForm();
@@ -425,11 +448,7 @@ export function mount(root: HTMLElement) {
     if (state.connection === "connecting") {
       connectBtn.textContent = t("status.connecting");
       const cancel = button(t("common.cancel"), async () => {
-        const attempt = ++connectionAttempt;
-        await busy(cancel, () => api.disconnect());
-        if (attempt !== connectionAttempt) return;
-        state.connection = "disconnected";
-        emit("connection");
+        await busy(cancel, disconnectCurrent);
       }, "secondary");
       actions.append(cancel);
     }
@@ -444,15 +463,17 @@ export function mount(root: HTMLElement) {
     else if (form.kind === "tcp") target = { kind: "tcp", host: form.host, port: form.tcpPort };
     else if (form.kind === "ble") target = { kind: "ble", id: form.bleId, name: form.bleName };
     else target = { kind: "demo" };
-    const attempt = ++connectionAttempt;
+    const attempt = ++state.connectionId;
     stopPlayback();
     state.connection = "connecting";
+    state.link = null;
+    emit("link");
     emit("connection");
-    const res = await api.connect(target, form.config, form.quirky, prefs().autoReconnect).catch((error) => {
-      if (attempt === connectionAttempt) toast(errorText(error), "error");
+    const res = await api.connect(target, form.config, form.quirky, prefs().autoReconnect, attempt).catch((error) => {
+      if (attempt === state.connectionId) toast(errorText(error), "error");
       return undefined;
     });
-    if (attempt !== connectionAttempt) return;
+    if (attempt !== state.connectionId) return;
     if (res) {
       resetLiveData();
       state.demoEngineOff = false;
@@ -468,7 +489,7 @@ export function mount(root: HTMLElement) {
         api
           .readVehicleInfo()
           .then((v) => {
-            if (state.connection !== "connected" || state.adapter !== adapter) return;
+            if (state.connection !== "connected" || attempt !== state.connectionId || state.adapter !== adapter) return;
             state.vehicle = v;
             reportVin(v.identity.vin);
             // The model year may change which manufacturer parameters apply.
@@ -477,7 +498,8 @@ export function mount(root: HTMLElement) {
           .catch(() => undefined);
       }
     } else {
-      state.connection = "disconnected";
+      markDisconnected();
+      return;
     }
     emit("connection");
   };
@@ -518,12 +540,7 @@ export function mount(root: HTMLElement) {
       );
     }
     const disc = button(t("common.disconnect"), async () => {
-      await busy(disc, () => api.disconnect());
-      state.connection = "disconnected";
-      state.adapter = null;
-      state.polling = false;
-      state.vehicleError = null;
-      emit("connection");
+      await busy(disc, disconnectCurrent);
     }, "danger");
     card.append(h("div", { class: "actions" }, h("a", { class: "btn btn-primary", href: "#/dashboard" }, t("nav.dashboard")), disc));
     card.append(adapterTestBox());
@@ -608,7 +625,10 @@ export function mount(root: HTMLElement) {
   };
 
   const logBox = h("pre", { class: "log", "aria-live": "off" });
+  let logRaf = 0;
   const renderLog = () => {
+    logRaf = 0;
+    if (!(logBox.parentElement as HTMLDetailsElement | null)?.open) return;
     const lines = state.logs.slice(-200).map((l) => {
       const prefix = l.dir === "tx" ? "→ " : l.dir === "rx" ? "← " : "· ";
       return prefix + l.text.replace(/\n/g, " | ");
@@ -616,10 +636,10 @@ export function mount(root: HTMLElement) {
     logBox.textContent = lines.join("\n");
     logBox.scrollTop = logBox.scrollHeight;
   };
-  const logCard = () => {
-    renderLog();
-    return h("details", { class: "card log-card" }, h("summary", null, t("connection.log")), logBox);
+  const scheduleLog = () => {
+    if (!logRaf && (logBox.parentElement as HTMLDetailsElement | null)?.open) logRaf = requestAnimationFrame(renderLog);
   };
+  const logCard = () => h("details", { class: "card log-card", ontoggle: scheduleLog }, h("summary", null, t("connection.log")), logBox);
 
   // Redraw only when the connection really changes: reading on/off and link
   // banners also announce "connection", and a redraw would close the open
@@ -633,6 +653,9 @@ export function mount(root: HTMLElement) {
   };
   render();
   if (form.kind === "serial") refreshPorts();
-  const offs = [on("connection", onConnection), on("log", renderLog)];
-  return () => offs.forEach((f) => f());
+  const offs = [on("connection", onConnection), on("log", scheduleLog)];
+  return () => {
+    cancelAnimationFrame(logRaf);
+    offs.forEach((f) => f());
+  };
 }

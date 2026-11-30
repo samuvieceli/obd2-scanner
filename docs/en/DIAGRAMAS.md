@@ -577,7 +577,9 @@ flowchart LR
     start(["Start recording"]) --> snap1["Reads: vehicle, codes,<br/>freeze frame,<br/>readiness, Mode 06"]
     start --> frames["Dashboard and chart<br/>parameters, several<br/>times per second"]
     stop(["Stop recording"]) --> snap2["Reads again:<br/>codes and readiness"]
-    snap1 & frames & snap2 --> rec[("Recording<br/>(memory and JSON)")]
+    snap1 & frames & snap2 --> rec[("Recording in memory")]
+    rec --> queue["Limited queue"] --> backup[("JSONL backup")]
+    pick["Local file picker"] --> validate["Rust validates"] --> pages["Batched readings for the window"]
     rec -- "Report button" --> sum["report.rs:<br/>minimum, average, maximum,<br/>hints from the whole trip,<br/>charts"]
     sum --> html["Report<br/>(print / PDF / HTML)"]
     old[("Recording from an old version")] -. "without codes<br/>and readiness" .-> sum
@@ -619,7 +621,7 @@ Off by default. When turned on in **Settings → AI**, the program keeps an **en
 
 ```mermaid
 flowchart LR
-    rec["Recording made<br/>or automatic fault one<br/>or added file"] -- "access on" --> enc["Encrypts<br/>(key kept<br/>by Windows)"]
+    rec["Recording made<br/>or automatic fault one<br/>or added file"] -- "checks access before saving" --> enc["Encrypts<br/>(key kept<br/>by Windows)"]
     enc --> folder[("ia/ folder<br/>copies + list<br/>up to 500 MB")]
     cfg["Settings → AI:<br/>on? marked or all?<br/>Private or Everything?"] --> server
     claude(["Claude Desktop"]) -- "question<br/>(no network)" --> server["OBD2 Scanner --mcp<br/>6 read-only questions<br/>(3 on recordings, 3 on debug)"]
@@ -686,7 +688,7 @@ flowchart LR
     tag["Version tag or<br/>manual run on main"] --> rcheck
     gate -- "main CI run<br/>for the same commit" --> rcheck
     subgraph rel["Release"]
-        rcheck["Checks provenance<br/>and package hashes"] --> draft["Draft in Releases<br/>+ notes pt-BR / en-US"]
+        rcheck["Checks provenance<br/>and package hashes"] --> draft["Job with write access<br/>creates draft and notes"]
     end
     draft --> pub(["You click<br/>Publish release"])
 ```

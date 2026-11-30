@@ -9,7 +9,9 @@
 //! btleplug is asynchronous; this transport owns a small Tokio runtime and
 //! exposes the same blocking [`Transport`] interface as every other backend.
 
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError, TrySendError};
 use std::time::{Duration, Instant};
 
 use btleplug::api::bleuuid::uuid_from_u16;
@@ -23,6 +25,9 @@ use tokio::runtime::Runtime;
 
 use super::Transport;
 use crate::{ObdError, Result};
+
+const NOTIFICATION_LIMIT: usize = 256;
+const NOTIFICATION_BYTES: usize = 512;
 
 /// Services used by popular ELM327 BLE adapters, most common first.
 const KNOWN_SERVICES: [u16; 3] = [0xFFF0, 0xFFE0, 0x18F0];
@@ -199,6 +204,7 @@ pub struct BleTransport {
     write_char: Characteristic,
     write_type: WriteType,
     rx: Receiver<Vec<u8>>,
+    overflow: Arc<AtomicBool>,
     pending: Vec<u8>,
     label: String,
 }
@@ -276,13 +282,24 @@ impl BleTransport {
             }
         })?;
 
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = mpsc::sync_channel(NOTIFICATION_LIMIT);
+        let overflow = Arc::new(AtomicBool::new(false));
+        let notify_overflow = overflow.clone();
         let notify_uuid = notify_char.uuid;
         rt.spawn(async move {
             let mut stream = stream;
             while let Some(n) = stream.next().await {
-                if n.uuid == notify_uuid && tx.send(n.value).is_err() {
-                    break;
+                if n.uuid != notify_uuid {
+                    continue;
+                }
+                if n.value.len() > NOTIFICATION_BYTES {
+                    notify_overflow.store(true, Ordering::Release);
+                    continue;
+                }
+                match tx.try_send(n.value) {
+                    Ok(()) => {}
+                    Err(TrySendError::Full(_)) => notify_overflow.store(true, Ordering::Release),
+                    Err(TrySendError::Disconnected(_)) => break,
                 }
             }
         });
@@ -300,6 +317,7 @@ impl BleTransport {
             write_char,
             write_type,
             rx,
+            overflow,
             pending: Vec::new(),
             label: format!("BLE {}", if name.is_empty() { id } else { name }),
         })
@@ -340,6 +358,9 @@ impl Transport for BleTransport {
     }
 
     fn read(&mut self, buf: &mut [u8], timeout: Duration) -> Result<usize> {
+        if self.overflow.load(Ordering::Acquire) {
+            return Err(err("adapter notification queue overflowed"));
+        }
         if self.pending.is_empty() {
             match self.rx.recv_timeout(timeout) {
                 Ok(v) => self.pending = v,
@@ -348,6 +369,9 @@ impl Transport for BleTransport {
                     return Err(err("the adapter disconnected"));
                 }
             }
+        }
+        if self.overflow.load(Ordering::Acquire) {
+            return Err(err("adapter notification queue overflowed"));
         }
         let n = self.pending.len().min(buf.len());
         buf[..n].copy_from_slice(&self.pending[..n]);
@@ -358,7 +382,8 @@ impl Transport for BleTransport {
     /// Drops the answers already received, without waiting for more.
     fn clear_input(&mut self) -> Result<()> {
         self.pending.clear();
-        for _ in 0..64 {
+        self.overflow.store(false, Ordering::Release);
+        for _ in 0..=NOTIFICATION_LIMIT {
             match self.rx.try_recv() {
                 Ok(_) => {}
                 Err(TryRecvError::Empty) => return Ok(()),

@@ -47,6 +47,7 @@ enum Msg {
 }
 
 pub struct Worker {
+    pub connection_id: u64,
     cancelled: Arc<AtomicBool>,
     tx: Sender<Msg>,
     handle: Option<JoinHandle<()>>,
@@ -55,6 +56,7 @@ pub struct Worker {
 /// Event sent to the UI after every polling cycle.
 #[derive(Serialize, Clone)]
 pub struct LiveFrame {
+    pub connection_id: u64,
     pub t_ms: u64,
     pub values: HashMap<String, f64>,
     /// Selected parameters without a valid sample in this cycle.
@@ -71,6 +73,7 @@ pub struct LiveFrame {
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct LinkStatus {
+    pub connection_id: u64,
     /// `recovering`, `recovered`, `vehicle_silent`, `reconnecting` or `reconnected`.
     pub state: &'static str,
     /// Reconnection attempt number (1-based), 0 otherwise.
@@ -98,6 +101,7 @@ impl Worker {
         recorder: Arc<Mutex<Recorder>>,
         reopen: Option<Reopen>,
         cancelled: Arc<AtomicBool>,
+        connection_id: u64,
     ) -> Self {
         let (tx, rx) = mpsc::channel::<Msg>();
         let stop = cancelled.clone();
@@ -119,6 +123,7 @@ impl Worker {
                     cancelled: stop,
                     paused_until: None,
                     generation: 0,
+                    connection_id,
                 };
                 run_loop(&mut link, &rx, &recorder);
                 // Connection closed: the minutes after a fault collected so
@@ -127,6 +132,7 @@ impl Worker {
             })
             .expect("spawn worker thread");
         Self {
+            connection_id,
             cancelled,
             tx,
             handle: Some(handle),
@@ -182,6 +188,7 @@ struct Link {
     /// Counts recoveries and reconnections, so a polling cycle can tell
     /// that the adapter was reset under it.
     generation: u64,
+    connection_id: u64,
 }
 
 struct VehicleWait {
@@ -209,6 +216,7 @@ enum Flow {
 impl Link {
     fn status(&self, state: &'static str) -> LinkStatus {
         LinkStatus {
+            connection_id: self.connection_id,
             state,
             attempt: 0,
             next_in_s: 0,
@@ -218,8 +226,23 @@ impl Link {
     }
 
     fn emit(&self, s: LinkStatus) {
-        note_link(&s);
+        if !self.elm.info.transport.starts_with("Demo") {
+            note_link(&s);
+        }
         let _ = self.app.emit("link-status", s);
+    }
+
+    fn emit_loss(&self, error: CmdError) {
+        self.cancelled.store(true, Ordering::Relaxed);
+        self.app
+            .state::<crate::AppState>()
+            .stop_active_recording(&self.app);
+        let _ = self.app.emit(
+            "connection-lost",
+            serde_json::json!({
+                "connectionId": self.connection_id, "error": error,
+            }),
+        );
     }
 
     /// New adapter details for later commands (reports, recordings).
@@ -250,6 +273,9 @@ impl Link {
     }
 
     fn vehicle_back(&mut self, ctx: &mut Ctx, state: &'static str, attempt: u32) {
+        if state == "reconnected" {
+            self.verify_recording_vehicle();
+        }
         let now = Instant::now();
         if let Some(wait) = self.waiting.take()
             && crate::debug::on()
@@ -275,6 +301,28 @@ impl Link {
             adapter: Some(self.elm.info.clone()),
             ..self.status(state)
         });
+    }
+
+    fn verify_recording_vehicle(&mut self) {
+        let state = self.app.state::<crate::AppState>();
+        if self.elm.info.transport.starts_with("Demo")
+            || state.recorder.lock().unwrap().frame_count() == 0
+        {
+            return;
+        }
+        let previous_vin = state.identity.lock().unwrap().vin.clone();
+        let current_vin = self.elm.read_vin();
+        let same_vehicle = previous_vin
+            .as_deref()
+            .zip(current_vin.as_deref())
+            .is_some_and(|(previous, current)| previous.eq_ignore_ascii_case(current));
+        if !same_vehicle {
+            state.stop_active_recording(&self.app);
+            *state.identity.lock().unwrap() = obd_core::elm327::VehicleIdentity {
+                vin: current_vin,
+                ..Default::default()
+            };
+        }
     }
 
     /// Records transport health. ECU silence is tracked separately by cycle.
@@ -370,7 +418,7 @@ impl Link {
         self.elm.close();
         if self.reopen.is_none() {
             crate::debug::error("connection lost", serde_json::to_value(&last).ok());
-            let _ = self.app.emit("connection-lost", last);
+            self.emit_loss(last);
             return Flow::Stop;
         }
         let previous = self.elm.info.clone();
@@ -459,7 +507,7 @@ impl Link {
             "connection lost, gave up reconnecting",
             serde_json::to_value(&last).ok(),
         );
-        let _ = self.app.emit("connection-lost", last);
+        self.emit_loss(last);
         Flow::Stop
     }
 }
@@ -1095,6 +1143,7 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
         let _ = link.app.emit(
             "live-frame",
             LiveFrame {
+                connection_id: link.connection_id,
                 t_ms,
                 values,
                 missing,
@@ -1105,7 +1154,12 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
         );
         if last_findings.elapsed() >= Duration::from_secs(1) {
             last_findings = Instant::now();
-            let _ = link.app.emit("findings", interpreter.evaluate());
+            let _ = link.app.emit(
+                "findings",
+                serde_json::json!({
+                    "connectionId": link.connection_id, "list": interpreter.evaluate(),
+                }),
+            );
         }
         if watching && let Flow::Stop = checks.run(link, rx, &mut ctx, recorder) {
             return;
@@ -1300,8 +1354,8 @@ impl FaultChecks {
         };
         let snap = Snapshot {
             dtcs: serde_json::to_value(crate::describe_codes(
-                &stored,
-                &pending,
+                Some(&stored),
+                Some(&pending),
                 permanent.as_deref(),
                 &lang,
                 brand,
@@ -1355,6 +1409,7 @@ mod tests {
     fn live_configuration_is_queued_together_and_rejects_a_stopped_worker() {
         let (tx, rx) = std::sync::mpsc::channel();
         let worker = Worker {
+            connection_id: 1,
             cancelled: Arc::new(AtomicBool::new(false)),
             tx,
             handle: None,

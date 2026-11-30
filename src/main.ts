@@ -201,13 +201,7 @@ function renderLink() {
         type: "button",
         class: "btn btn-ghost btn-sm",
         onclick: async () => {
-          await api.disconnect().catch(() => undefined);
-          state.link = null;
-          state.connection = "disconnected";
-          state.adapter = null;
-          state.polling = false;
-          emit("link");
-          emit("connection");
+          await connection.disconnectCurrent().catch((error) => toast(errorText(error), "error"));
         },
       },
       t("link.stop"),
@@ -386,20 +380,24 @@ async function boot() {
     state.portableData = info.portableData;
     // A recording interrupted last time (program closed or crashed while
     // recording) comes back as the last recording, ready to export.
-    state.recoveredFrames = await api.recoveredRecording().catch(() => null);
-    if (state.recoveredFrames) {
-      state.recording = await api.recordingStatus();
-      toast(t("sessions.recovered", { frames: state.recoveredFrames }), "info");
-    }
+    void api.recoveredRecording().then(async (frames) => {
+      if (!frames) return;
+      const recording = await api.recordingStatus();
+      if (recording.recording || state.recording.recording) return;
+      state.recoveredFrames = frames;
+      state.recording = recording;
+      emit("recording");
+      toast(t("sessions.recovered", { frames }), "info");
+    }).catch(() => undefined);
   } catch (e) {
     toast(errorText(e), "error");
   }
   await events.liveFrame((f) => {
-    if (state.playback) return;
+    if (state.playback || state.connection !== "connected" || f.connection_id !== state.connectionId) return;
     pushFrame(f);
   });
-  await events.findings((list) => {
-    if (state.playback) return;
+  await events.findings(({ connectionId, list }) => {
+    if (state.playback || state.connection !== "connected" || connectionId !== state.connectionId) return;
     state.findings = list;
     emit("findings");
   });
@@ -413,6 +411,7 @@ async function boot() {
   });
   await events.log(pushLog);
   await events.linkStatus((s) => {
+    if (state.connection !== "connected" || s.connectionId !== state.connectionId) return;
     invalidateLiveReadings();
     if (s.state === "reconnected") state.answeredLiveKeys.clear();
     if (s.state === "recovered" || s.state === "reconnected") {
@@ -434,16 +433,15 @@ async function boot() {
     emit("link");
     emit("connection");
   });
-  await events.connectionLost((e) => {
-    invalidateLiveReadings();
-    state.connection = "disconnected";
-    state.polling = false;
-    state.adapter = null;
-    state.link = null;
-    state.vehicleError = null;
-    emit("link");
-    emit("connection");
-    toast(`${errorText(e)} ${t("link.lostHelp")}`, "error");
+  await events.connectionLost(({ connectionId, error }) => {
+    if (connectionId !== state.connectionId) return;
+    ++state.connectionId;
+    connection.markDisconnected();
+    toast(`${errorText(error)} ${t("link.lostHelp")}`, "error");
+  });
+  await events.recordingStatus((recording) => {
+    state.recording = recording;
+    emit("recording");
   });
 
   initTrip();

@@ -6,7 +6,8 @@
 // the read-only query server (src-tauri/src/ai.rs, crates/obd-ai). The
 // privacy switch decides what leaves the computer: "private" removes the
 // VIN, the profile name and any location; "full" sends everything.
-import { ask, open } from "@tauri-apps/plugin-dialog";
+import { ask } from "@tauri-apps/plugin-dialog";
+import { pickRecording } from "../file-dialog";
 import { api, type AiAccess, type AiConfig, type AiRecording, type AiStatus } from "../api";
 import { fmtNum, getLang, t } from "../i18n";
 import { busy, button, clear, errorText, h, infoTip, section, toast } from "../ui";
@@ -127,7 +128,7 @@ export function aiSection(): HTMLElement {
   function recordingsBlock(s: AiStatus): HTMLElement {
     const all = s.config.scope === "all";
     const add = button(t("ai.addFile"), async () => {
-      const path = await open({ multiple: false, filters: [{ name: "JSON", extensions: ["json"] }] });
+      const path = await pickRecording();
       if (typeof path === "string") await busy(add, () => apply(api.aiAddFile(path)));
     });
     const auto = button(t("ai.importAuto"), () =>

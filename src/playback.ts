@@ -6,6 +6,7 @@ import { emit, pushFrame, resetLiveData, state } from "./store";
 
 const TICK_MS = 50;
 const FINDINGS_WINDOW_MS = 60_000;
+const FRAMES_PER_TICK = 256;
 export const SPEEDS = [0.5, 1, 2, 4, 8];
 
 export interface Playback {
@@ -23,6 +24,7 @@ export interface Playback {
 
 let timer = 0;
 let seeking = false;
+let seekFrame = 0;
 
 /** True while a jump re-sends the frames up to the new position. */
 export function isSeeking(): boolean {
@@ -37,12 +39,14 @@ function rateOf(s: Session): number {
   return span > 0 ? Math.round(((n - 1) / span) * 10) / 10 : 0;
 }
 
-function emitUpTo(p: Playback, ms: number, rate: number) {
+function emitUpTo(p: Playback, ms: number, rate: number): boolean {
   const frames = p.session.frames;
-  while (p.idx < frames.length && frames[p.idx].t_ms <= ms) {
+  const stop = Math.min(frames.length, p.idx + FRAMES_PER_TICK);
+  while (p.idx < stop && frames[p.idx].t_ms <= ms) {
     const f = frames[p.idx++];
     pushFrame({ t_ms: f.t_ms, values: f.values, missing: [], deferred: [], rate_hz: rate });
   }
+  return p.idx >= frames.length || frames[p.idx].t_ms > ms;
 }
 
 let findingsSeq = 0;
@@ -51,7 +55,12 @@ async function refreshFindings(p: Playback) {
   const frames = p.session.frames;
   const end = p.idx;
   let start = end;
-  while (start > 0 && frames[end - 1].t_ms - frames[start - 1].t_ms <= FINDINGS_WINDOW_MS) start--;
+  let samples = 0;
+  while (start > 0 && end - start < 4096 && frames[end - 1].t_ms - frames[start - 1].t_ms <= FINDINGS_WINDOW_MS) {
+    samples += Object.keys(frames[start - 1].values).length;
+    if (samples > 65_536) break;
+    start--;
+  }
   const seq = ++findingsSeq;
   try {
     const found = await api.interpretFrames(frames.slice(start, end));
@@ -66,10 +75,10 @@ async function refreshFindings(p: Playback) {
 
 function tick() {
   const p = state.playback;
-  if (!p || !p.playing) return;
+  if (!p || !p.playing || seeking) return;
   p.posMs = Math.min(p.durationMs, p.posMs + TICK_MS * p.speed);
-  emitUpTo(p, p.posMs, rateOf(p.session));
-  if (p.posMs >= p.durationMs) p.playing = false;
+  const caughtUp = emitUpTo(p, p.posMs, rateOf(p.session));
+  if (p.posMs >= p.durationMs && caughtUp) p.playing = false;
   const now = performance.now();
   if (now - lastFindingsAt > 1000 || !p.playing) {
     lastFindingsAt = now;
@@ -82,7 +91,7 @@ export function startPlayback(name: string, session: Session) {
   stopPlayback(false);
   resetLiveData();
   const frames = session.frames;
-  const keys = [...new Set(frames.flatMap((f) => Object.keys(f.values)))];
+  const keys = recordingKeys(session);
   state.playback = {
     name,
     session,
@@ -99,9 +108,19 @@ export function startPlayback(name: string, session: Session) {
   emit("live-keys");
 }
 
+export function recordingKeys(session: Session): string[] {
+  if (session.frameKeys) return session.frameKeys;
+  const keys = new Set<string>();
+  for (const frame of session.frames) for (const key of Object.keys(frame.values)) keys.add(key);
+  return [...keys];
+}
+
 export function stopPlayback(notify = true) {
   if (timer) clearInterval(timer);
   timer = 0;
+  cancelAnimationFrame(seekFrame);
+  seekFrame = 0;
+  seeking = false;
   if (!state.playback) return;
   state.playback = null;
   resetLiveData();
@@ -132,6 +151,8 @@ export function setSpeed(speed: number) {
 export function seek(ms: number) {
   const p = state.playback;
   if (!p) return;
+  cancelAnimationFrame(seekFrame);
+  ++findingsSeq;
   const target = Math.max(0, Math.min(p.durationMs, ms));
   // Forward: carry on from where playback is (same result as replaying
   // from the start, without re-sending hours of frames).
@@ -146,11 +167,18 @@ export function seek(ms: number) {
     emit("seek");
   }
   seeking = true;
-  try {
-    emitUpTo(p, p.posMs, rateOf(p.session));
-  } finally {
+  const rate = rateOf(p.session);
+  const apply = () => {
+    if (state.playback !== p) return;
+    if (!emitUpTo(p, target, rate)) {
+      seekFrame = requestAnimationFrame(apply);
+      return;
+    }
+    seekFrame = 0;
     seeking = false;
-  }
-  void refreshFindings(p);
+    void refreshFindings(p);
+    emit("playback");
+  };
+  seekFrame = requestAnimationFrame(apply);
   emit("playback");
 }

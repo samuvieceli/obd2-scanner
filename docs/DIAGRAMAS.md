@@ -577,7 +577,9 @@ flowchart LR
     start(["Iniciar gravação"]) --> snap1["Lê: veículo, códigos,<br/>quadro congelado,<br/>prontidão, Modo 06"]
     start --> frames["Parâmetros do painel e<br/>dos gráficos, várias<br/>vezes por segundo"]
     stop(["Parar gravação"]) --> snap2["Lê de novo:<br/>códigos e prontidão"]
-    snap1 & frames & snap2 --> rec[("Gravação<br/>(memória e JSON)")]
+    snap1 & frames & snap2 --> rec[("Gravação em memória")]
+    rec --> queue["Fila limitada"] --> backup[("Backup JSONL")]
+    pick["Seletor de arquivo local"] --> validate["Validação no Rust"] --> pages["Leituras em lotes para a janela"]
     rec -- "botão Relatório" --> sum["report.rs:<br/>mínimo, média, máximo,<br/>indícios do trajeto todo,<br/>gráficos"]
     sum --> html["Relatório<br/>(imprimir / PDF / HTML)"]
     old[("Gravação de versão antiga")] -. "sem códigos<br/>e prontidão" .-> sum
@@ -619,7 +621,7 @@ Desligado por padrão. Ligado em **Configurações → IA**, o programa guarda u
 
 ```mermaid
 flowchart LR
-    rec["Gravação feita<br/>ou automática de falha<br/>ou arquivo adicionado"] -- "acesso ligado" --> enc["Criptografa<br/>(chave guardada<br/>pelo Windows)"]
+    rec["Gravação feita<br/>ou automática de falha<br/>ou arquivo adicionado"] -- "confere o acesso antes de salvar" --> enc["Criptografa<br/>(chave guardada<br/>pelo Windows)"]
     enc --> folder[("Pasta ia/<br/>cópias + lista<br/>até 500 MB")]
     cfg["Configurações → IA:<br/>ligado? marcadas ou todas?<br/>Privado ou Tudo?"] --> server
     claude(["Claude Desktop"]) -- "pergunta<br/>(sem rede)" --> server["OBD2 Scanner --mcp<br/>6 perguntas só de leitura<br/>(3 de gravações, 3 de depuração)"]
@@ -686,7 +688,7 @@ flowchart LR
     tag["Tag de versão ou<br/>disparo manual na main"] --> rcheck
     gate -- "CI da main<br/>para o mesmo commit" --> rcheck
     subgraph rel["Release"]
-        rcheck["Confere origem e<br/>somas dos pacotes"] --> draft["Rascunho em Releases<br/>+ notas pt-BR / en-US"]
+        rcheck["Confere origem e<br/>somas dos pacotes"] --> draft["Job com acesso de escrita<br/>cria rascunho e notas"]
     end
     draft --> pub(["Você clica em<br/>Publish release"])
 ```
