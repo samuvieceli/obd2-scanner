@@ -1,0 +1,105 @@
+import { FUEL_IDS, fuelProps, isDieselFuel, isFuelRegion, type FuelRegion, type FuelType } from "./fuels";
+
+export type FuelMethod = "pid" | "maf" | "map";
+
+/** Calculation settings of a recording, independent of the currently selected car. */
+export interface FuelSnapshot {
+  fuel: FuelType;
+  fuelRegion: FuelRegion;
+  displacementL: number;
+  volumetricEff: number;
+  mafFactor: number;
+  mafCalibrated: boolean;
+  mapCalibrated: boolean;
+}
+
+export function validFuelSnapshot(s?: FuelSnapshot | null): s is FuelSnapshot {
+  return !!s && (s.fuel === "auto" || FUEL_IDS.includes(s.fuel)) && isFuelRegion(s.fuelRegion)
+    && [s.displacementL, s.volumetricEff, s.mafFactor].every((v) => Number.isFinite(v) && v > 0)
+    && typeof s.mafCalibrated === "boolean" && typeof s.mapCalibrated === "boolean";
+}
+
+export const FUEL_INPUTS: ReadonlyArray<{ method: FuelMethod; keys: string[] }> = [
+  { method: "pid", keys: ["fuel_rate"] },
+  { method: "maf", keys: ["maf"] },
+  { method: "map", keys: ["rpm", "intake_map", "intake_temp"] },
+];
+
+export function fuelInputs(has: (key: string) => boolean, estimates = true) {
+  return FUEL_INPUTS.find(({ method, keys }) => (estimates || method === "pid") && keys.every(has));
+}
+
+/** Dynamic signals are fresh for 3 s; the fuel mixture is sampled less often. */
+export function valueMaxAge(key: string): number {
+  return key === "ethanol_percent" ? 12 : 3;
+}
+
+export function validFlow(value?: number | null): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+function airFromMap(v: Record<string, number>, displacementL: number): number | undefined {
+  if (!validFlow(v.rpm) || !validFlow(v.intake_map) || v.intake_map === 0 || !Number.isFinite(v.intake_temp) || v.intake_temp <= -273.15) return undefined;
+  const density = (v.intake_map * 1000) / (287.05 * (v.intake_temp + 273.15)); // kg/m³
+  const engineVolume = (v.rpm / 120) * (displacementL / 1000); // m³/s, four-stroke engine
+  return density * engineVolume * 1000;
+}
+
+export interface FuelReading {
+  lph: number;
+  method: FuelMethod | null;
+  /** Estimate before the pump correction, for the active calibration. */
+  baseLph?: number;
+}
+
+/** Actual ECU flow first, then air-based estimates for a known non-diesel fuel. */
+export function fuelReading(v: Record<string, number>, s?: FuelSnapshot): FuelReading | undefined {
+  if (validFlow(v.fuel_rate)) return { lph: v.fuel_rate, method: "pid" };
+  if (v.rpm === 0) return { lph: 0, method: null };
+  if (!s || isDieselFuel(s.fuel)) return undefined;
+  const method = validFlow(v.maf) ? "maf" : "map";
+  const air = method === "maf" ? v.maf : airFromMap(v, s.displacementL);
+  if (air === undefined) return undefined;
+  const ethanol = v.ethanol_percent;
+  const { afr, density } = fuelProps(s.fuel, validFlow(ethanol) && ethanol <= 100 ? ethanol : undefined, s.fuelRegion);
+  const baseLph = ((air / afr) * 3600) / density;
+  const lph = baseLph * (method === "maf" ? s.mafFactor : s.volumetricEff);
+  return validFlow(lph) ? { lph, method, baseLph } : undefined;
+}
+
+/** Instant economy in km/L. At a standstill or during fuel cut display L/h instead. */
+export function instantEconomy(lph: number | undefined, speed: number | undefined): number | undefined {
+  if (!validFlow(lph) || !validFlow(speed) || speed <= 3 || lph <= 0.05) return undefined;
+  const kmpl = speed / lph;
+  return kmpl <= 100 ? kmpl : undefined;
+}
+
+/** Distance and fuel can be measured independently. Economy uses paired readings. */
+export function fuelInterval(dt: number, speed?: number, lph?: number) {
+  const distanceKm = validFlow(speed) ? (speed * dt) / 3600 : 0;
+  const fuelL = validFlow(lph) ? (lph * dt) / 3600 : undefined;
+  const paired = fuelL !== undefined && validFlow(speed);
+  return { distanceKm, fuelL, fuelKm: paired ? distanceKm : 0, economyFuelL: paired ? fuelL : 0, fuelTimeS: fuelL === undefined ? 0 : dt };
+}
+
+/** Sparse frames use the same freshness and explicit missing readings as live data. */
+export function recordingValues() {
+  const seen = new Map<string, { t: number; value: number }>();
+  let previous = -Infinity;
+  return (frame: { t_ms: number; values: Record<string, number>; missing?: string[] }): Record<string, number> => {
+    const t = frame.t_ms / 1000;
+    if (t < previous || t - previous > 10) seen.clear();
+    previous = t;
+    for (const key of frame.missing ?? []) seen.delete(key);
+    for (const [key, value] of Object.entries(frame.values)) {
+      if (Number.isFinite(value)) seen.set(key, { t, value });
+      else seen.delete(key);
+    }
+    const out: Record<string, number> = {};
+    for (const [key, sample] of seen) {
+      if (t - sample.t > valueMaxAge(key)) seen.delete(key);
+      else out[key] = sample.value;
+    }
+    return out;
+  };
+}

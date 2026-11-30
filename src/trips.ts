@@ -7,6 +7,8 @@
 // fuel. Replayed recordings never touch them: a replay has its own
 // temporary trip (see trip.ts).
 
+import { fuelInterval } from "./fuel-calculation";
+
 export type TripId = "a" | "b";
 export const TRIP_IDS: TripId[] = ["a", "b"];
 
@@ -16,6 +18,10 @@ export interface TripMeter {
   timeS: number;
   distanceKm: number;
   fuelL: number;
+  /** Totals from intervals that had both distance and fuel readings. */
+  fuelKm: number;
+  economyFuelL: number;
+  fuelTimeS: number;
   /** When it was last reset (ms since 1970). */
   since: number;
 }
@@ -23,7 +29,7 @@ export interface TripMeter {
 export type TripMeters = Record<TripId, TripMeter>;
 
 export function newMeter(now = Date.now()): TripMeter {
-  return { running: true, timeS: 0, distanceKm: 0, fuelL: 0, since: now };
+  return { running: true, timeS: 0, distanceKm: 0, fuelL: 0, fuelKm: 0, economyFuelL: 0, fuelTimeS: 0, since: now };
 }
 
 /** Longest step counted (s): a longer gap means data was missing. */
@@ -35,12 +41,24 @@ export const MAX_STEP_S = 10;
  */
 export function advance(meters: TripMeters, dt: number, speed?: number, lph?: number) {
   if (!(dt > 0 && dt <= MAX_STEP_S)) return;
+  const step = fuelInterval(dt, speed, lph);
   for (const id of TRIP_IDS) {
     const m = meters[id];
     if (!m.running) continue;
-    m.timeS += dt;
-    if (speed !== undefined) m.distanceKm += (speed * dt) / 3600;
-    if (lph !== undefined) m.fuelL += (lph * dt) / 3600;
+    advanceTotals(m, dt, step);
+  }
+}
+
+type MeterTotals = Pick<TripMeter, "timeS" | "distanceKm" | "fuelL" | "fuelKm" | "economyFuelL" | "fuelTimeS">;
+
+export function advanceTotals(m: MeterTotals, dt: number, step: ReturnType<typeof fuelInterval>) {
+  m.timeS += dt;
+  m.distanceKm += step.distanceKm;
+  m.fuelKm += step.fuelKm;
+  m.economyFuelL += step.economyFuelL;
+  if (step.fuelL !== undefined) {
+    m.fuelL += step.fuelL;
+    m.fuelTimeS += dt;
   }
 }
 
@@ -49,8 +67,8 @@ export function resetMeter(meters: TripMeters, id: TripId, now = Date.now()) {
 }
 
 /** Average consumption in km/L, once there is enough to be meaningful. */
-export function average(m: TripMeter): number | undefined {
-  return m.fuelL > 0.001 && m.distanceKm > 0.1 ? m.distanceKm / m.fuelL : undefined;
+export function average(m: Pick<TripMeter, "fuelKm" | "economyFuelL">): number | undefined {
+  return m.economyFuelL > 0.001 && m.fuelKm > 0.1 ? m.fuelKm / m.economyFuelL : undefined;
 }
 
 /** Minimum counted time (s) before the average speed is shown. */
@@ -75,10 +93,18 @@ function valid(m: unknown): m is TripMeter {
 export function loadMeters(profileId: string, store: Pick<Storage, "getItem"> = localStorage): TripMeters {
   try {
     const raw = JSON.parse(store.getItem(key(profileId)) ?? "null") as Partial<TripMeters> | null;
-    return { a: valid(raw?.a) ? raw.a : newMeter(), b: valid(raw?.b) ? raw.b : newMeter() };
+    return { a: restoreMeter(raw?.a), b: restoreMeter(raw?.b) };
   } catch {
     return { a: newMeter(), b: newMeter() };
   }
+}
+
+function restoreMeter(m: unknown): TripMeter {
+  if (!valid(m)) return newMeter();
+  // Older meters keep their distance, time and liters. Start the paired totals
+  // with known coverage because the old data did not record it.
+  if ([m.fuelKm, m.economyFuelL, m.fuelTimeS].every((n) => Number.isFinite(n) && n >= 0)) return m;
+  return { ...m, fuelKm: 0, economyFuelL: 0, fuelTimeS: 0 };
 }
 
 export function saveMeters(profileId: string, meters: TripMeters, store: Pick<Storage, "setItem"> = localStorage) {

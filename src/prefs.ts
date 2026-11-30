@@ -77,6 +77,8 @@ export interface Prefs {
   blackbox: boolean;
   /** A value outside its alert limits also starts an automatic recording. */
   blackboxAlerts: boolean;
+  /** Live trip computer and its Trip A/B meters. */
+  tripComputer: boolean;
 }
 
 export const DEFAULT_ALERTS: AlertRule[] = [
@@ -139,6 +141,7 @@ function load(): Prefs {
     autoReconnect: stored.autoReconnect ?? true,
     blackbox: stored.blackbox ?? true,
     blackboxAlerts: stored.blackboxAlerts ?? false,
+    tripComputer: stored.tripComputer === true,
     // First run: the units usual for the language the program opened in.
     units: { ...UNIT_PRESETS[LANG_UNITS[getLang()]], ...(stored.units ?? {}) },
     profiles,

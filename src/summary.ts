@@ -7,6 +7,7 @@
 // `finish()` returns the summary if the drive was long enough to matter.
 
 import { SpeedFilter } from "./speedcheck";
+import { fuelInterval } from "./fuel-calculation";
 
 /** Engine counts as running above this RPM. */
 export const RUNNING_RPM = 400;
@@ -31,6 +32,9 @@ export interface DriveSummary {
   idleS: number;
   distanceKm: number;
   fuelL: number;
+  fuelKm?: number;
+  economyFuelL?: number;
+  fuelTimeS?: number;
   /** Mean speed while moving. */
   avgMovingKmh?: number;
   maxSpeed?: number;
@@ -63,6 +67,9 @@ export class Drive {
       idleS: 0,
       distanceKm: 0,
       fuelL: 0,
+      fuelKm: 0,
+      economyFuelL: 0,
+      fuelTimeS: 0,
       maxSpeed: undefined as number | undefined,
       maxRpm: undefined as number | undefined,
       maxCoolant: undefined as number | undefined,
@@ -106,8 +113,14 @@ export class Drive {
     s.runningS += step;
     if (speed !== undefined && speed > MOVING_KMH) s.movingS += step;
     else if (speed !== undefined) s.idleS += step;
-    if (speed !== undefined) s.distanceKm += (speed * step) / 3600;
-    if (lph !== undefined) s.fuelL += (lph * step) / 3600;
+    const measured = fuelInterval(step, speed, lph);
+    s.distanceKm += measured.distanceKm;
+    s.fuelKm += measured.fuelKm;
+    s.economyFuelL += measured.economyFuelL;
+    if (measured.fuelL !== undefined) {
+      s.fuelL += measured.fuelL;
+      s.fuelTimeS += step;
+    }
     s.maxSpeed = max(s.maxSpeed, speed);
     s.maxRpm = max(s.maxRpm, rpm);
     s.maxCoolant = max(s.maxCoolant, v.coolant_temp);

@@ -5,6 +5,9 @@ import { api, type Session } from "../api";
 import { pidText, t } from "../i18n";
 import { confirmedParameterKeys, displayKeys, isLiveAvailable, isMakerKey, isSupported, on, readKeys, setChartKeys, state, vehicleParametersReady, type Series } from "../store";
 import { CALC_KEYS, calcInputs, isCalc } from "../calc";
+import { recordingValues, validFuelSnapshot } from "../fuel-calculation";
+import { isDieselFuel } from "../fuels";
+import { profile } from "../prefs";
 import { calcValues } from "../trip";
 import { CHART_PRESETS, chartPresetKeys, matchChartPreset, type ChartPresetId } from "../presets";
 import { cssVar } from "../theme";
@@ -25,12 +28,18 @@ let windowS = 60;
 /** Choice for a recording (opened or replayed); live data uses state.chartKeys. */
 let recChosen: string[] | null = null;
 
+function allowsEstimates(session: Session): boolean {
+  return validFuelSnapshot(session.fuel_snapshot) && !isDieselFuel(session.fuel_snapshot.fuel);
+}
+
 /** Keep the extremes in each interval so narrow peaks survive downsampling. */
 async function recordedSeries(session: Session, keys: string[], current: () => boolean): Promise<Map<string, Series>> {
   const result = new Map(keys.map((key) => [key, { t: [], v: [] } as Series]));
   const frames = session.frames;
   const stride = Math.max(1, Math.ceil(frames.length / 1500));
   const useDerived = keys.some(isCalc);
+  const valuesAt = recordingValues();
+  const context = validFuelSnapshot(session.fuel_snapshot) ? session.fuel_snapshot : undefined;
   const blocksPerYield = Math.max(1, Math.floor(8192 / stride));
   let blocks = 0;
   for (let start = 0; start < frames.length && current(); start += stride) {
@@ -38,7 +47,7 @@ async function recordedSeries(session: Session, keys: string[], current: () => b
     const bins = keys.map(() => ({ first: undefined, last: undefined, min: undefined, max: undefined } as { first?: Point; last?: Point; min?: Point; max?: Point }));
     for (let i = start; i < Math.min(start + stride, frames.length); i++) {
       const f = frames[i];
-      const calc = useDerived ? calcValues(f.values) : undefined;
+      const calc = useDerived ? calcValues(valuesAt(f), context) : undefined;
       for (let k = 0; k < keys.length; k++) {
         const key = keys[k];
         const v = f.values[key] ?? calc?.[key];
@@ -80,7 +89,7 @@ export function mount(root: HTMLElement) {
   const recording = viewing?.session ?? state.playback?.session;
   const sessionSeries = new Map<string, Series>();
   const sampleKeys = new Set(recording ? recordingKeys(recording) : []);
-  for (const key of CALC_KEYS) if (calcInputs(key, (k) => sampleKeys.has(k))) sampleKeys.add(key);
+  if (recording) for (const key of CALC_KEYS) if (calcInputs(key, (k) => sampleKeys.has(k), allowsEstimates(recording))) sampleKeys.add(key);
   let seriesGeneration = 0;
   const faults = recording ? playbackFaults(recording) : [];
   const faultTimes = new Set(faults.map((e) => e.t_ms));
@@ -129,7 +138,7 @@ export function mount(root: HTMLElement) {
   /** Whether `key` can be charted here: recorded, or answered by the car. */
   const has = (key: string): boolean => {
     if (recording) return sampleKeys.has(key);
-    if (isCalc(key)) return calcInputs(key, has) !== null;
+    if (isCalc(key)) return calcInputs(key, has, !isDieselFuel(profile().fuel)) !== null;
     return live() ? vehicleParametersReady() && isLiveAvailable(key) : isSupported(key);
   };
   const available = () => {

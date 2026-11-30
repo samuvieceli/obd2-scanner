@@ -432,6 +432,7 @@ pub(crate) mod tests {
             .map(|i| Frame {
                 t_ms: i * 500,
                 values: [("rpm", 800.0 + i as f64), ("coolant_temp", 90.0)].into(),
+                missing: Default::default(),
             })
             .collect();
         s

@@ -191,7 +191,10 @@ export function flexPair(region: FuelRegion): { gasoline: FuelId; ethanol: FuelI
  */
 export function flexProps(ethanolPercent: number | undefined, region: FuelRegion = "br"): FuelProps {
   if (ethanolPercent === undefined) return FUELS[flexPair(region).gasoline];
-  return blend(GASOLINE_A, region === "br" ? ETHANOL_HYDRATED : ETHANOL_ANHYDROUS, ethanolPercent);
+  if (region !== "br" || ethanolPercent <= ETHANOL_IN_GASOLINE) return gasoline(ethanolPercent);
+  // Regular Brazilian gasoline already contains anhydrous ethanol. Above its
+  // share, interpolate toward hydrated pump ethanol (about 95% by volume).
+  return blend(FUELS.gasoline, ETHANOL_HYDRATED, ((ethanolPercent - ETHANOL_IN_GASOLINE) * 100) / (95 - ETHANOL_IN_GASOLINE));
 }
 
 /** Fuel properties of a car's setting, in its region. */

@@ -16,6 +16,9 @@ pub struct Frame {
     /// Milliseconds since the start of the recording.
     pub t_ms: u64,
     pub values: Values,
+    /// Parameters queried in this cycle that did not supply a value.
+    #[serde(default, skip_serializing_if = "<[String]>::is_empty")]
+    pub missing: Box<[String]>,
 }
 
 /// The values of one frame, kept small because a long recording holds
@@ -214,8 +217,11 @@ fn deserialize_frames<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Frame>, D::
             let mut keys = HashSet::new();
             let mut samples = 0;
             while let Some(frame) = seq.next_element::<Frame>()? {
-                samples += frame.values.len();
-                if frames.len() >= MAX_SESSION_FRAMES || samples > MAX_SESSION_VALUES {
+                samples += frame.values.len() + frame.missing.len();
+                if frames.len() >= MAX_SESSION_FRAMES
+                    || samples > MAX_SESSION_VALUES
+                    || frame.missing.len() > MAX_SESSION_KEYS
+                {
                     return Err(S::Error::custom("too many readings in one recording"));
                 }
                 if frames.last().is_some_and(|last| last.t_ms > frame.t_ms) {
@@ -235,6 +241,19 @@ fn deserialize_frames<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Frame>, D::
     d.deserialize_seq(Frames)
 }
 
+/// Fuel settings at the start of a recording, without vehicle or profile identity.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FuelSnapshot {
+    pub fuel: String,
+    pub fuel_region: String,
+    pub displacement_l: f64,
+    pub volumetric_eff: f64,
+    pub maf_factor: f64,
+    pub maf_calibrated: bool,
+    pub map_calibrated: bool,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Session {
     /// Format version of the JSON file.
@@ -246,6 +265,8 @@ pub struct Session {
     pub protocol: String,
     pub vehicle: VehicleIdentity,
     pub pids: Vec<PidMeta>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fuel_snapshot: Option<FuelSnapshot>,
     #[serde(deserialize_with = "deserialize_frames")]
     pub frames: Vec<Frame>,
     /// Moments the driver marked during the recording (milliseconds since
@@ -538,10 +559,12 @@ mod tests {
         s.frames.push(Frame {
             t_ms: 0,
             values: [("rpm", 812.5), ("speed", 0.0)].into(),
+            missing: Default::default(),
         });
         s.frames.push(Frame {
             t_ms: 1250,
             values: [("rpm", 1500.0)].into(),
+            missing: ["speed".into()].into(),
         });
         s
     }
@@ -565,6 +588,15 @@ mod tests {
     #[test]
     fn json_roundtrip() {
         let mut s = sample();
+        s.fuel_snapshot = Some(FuelSnapshot {
+            fuel: "auto".into(),
+            fuel_region: "br".into(),
+            displacement_l: 1.6,
+            volumetric_eff: 0.85,
+            maf_factor: 1.0,
+            maf_calibrated: false,
+            map_calibrated: true,
+        });
         s.marks.push(900);
         s.diagnostics.push(Snapshot {
             t_ms: 10,
@@ -573,12 +605,14 @@ mod tests {
         });
         let back = Session::from_json(&s.to_json()).unwrap();
         assert_eq!(back.frames, s.frames);
+        assert_eq!(back.fuel_snapshot, s.fuel_snapshot);
         assert_eq!(back.marks, vec![900]);
         assert_eq!(back.diagnostics, s.diagnostics);
         // Files from older versions have no marks.
         let old = r#"{"format_version":1,"app_version":"","started_at_unix_ms":0,"adapter":"","protocol":"","vehicle":{},"pids":[],"frames":[]}"#;
         let old = Session::from_json(old).unwrap();
         assert!(old.marks.is_empty() && old.diagnostics.is_empty());
+        assert!(old.fuel_snapshot.is_none());
     }
 
     #[test]
@@ -618,6 +652,7 @@ mod tests {
         s.frames.push(Frame {
             t_ms: 2000,
             values: v,
+            missing: Default::default(),
         });
         assert_eq!(Session::from_json(&s.to_json()).unwrap().frames, s.frames);
         // Every parameter the program reads survives a save and reopen.
@@ -653,6 +688,7 @@ mod tests {
         let f = Frame {
             t_ms: 5,
             values: [("speed", 3.0), ("rpm", 800.0)].into(),
+            missing: Default::default(),
         };
         let json = serde_json::to_string(&f).unwrap();
         // Sorted by name, as a map always was.

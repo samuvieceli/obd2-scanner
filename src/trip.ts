@@ -1,35 +1,31 @@
-// Trip computer (fuel use and distance), computed from live values.
-//
-// Fuel flow comes, in order of preference, from:
-// 1. PID 5E (engine fuel rate, L/h) when the car reports it;
-// 2. the MAF sensor (g/s of air) divided by the air/fuel ratio;
-// 3. "speed-density" for cars with a MAP sensor and no MAF (very common in
-//    Brazil): air mass = rpm × displacement × efficiency × pressure / (R × T).
-// Ethanol content from PID 52 is used for flex cars when available.
-import { emit, hasLiveReadings, isDemo, isSupported, on, pushCalculated, recentValues, state } from "./store";
-import { prefs, profile, saveProfile } from "./prefs";
-import { fuelProps as propsOf, isDieselFuel, type FuelProps } from "./fuels";
-import { advanceFill, closeFill, detectMethod, loadFill, saveFill, startFill, type FillResult, type FillTracker } from "./refuel";
-import { advance, loadMeters, MAX_STEP_S, resetMeter, saveMeters, type TripId, type TripMeters } from "./trips";
+// Connects the trip computer and pump calibration to the live readings.
+import { api } from "./api";
+import { isCalc } from "./calc";
+import { fuelInterval, fuelReading, instantEconomy, validFuelSnapshot, type FuelMethod, type FuelSnapshot } from "./fuel-calculation";
+import { emit, hasLiveReadings, isDemo, on, pushCalculated, readKeys, recentFuelValues, state } from "./store";
+import { prefs, profile, savePrefs, saveProfile, type Profile } from "./prefs";
+import { advanceFill, closeFill, loadFill, observeFill, saveFill, startFill, type FillResult, type FillTracker } from "./refuel";
+import { advance, advanceTotals, loadMeters, MAX_STEP_S, resetMeter, saveMeters, type TripId, type TripMeters } from "./trips";
 import { SpeedFilter } from "./speedcheck";
 
-/** Air/fuel ratio and density of the fuel in the tank (see fuels.ts). */
-function fuelProps(): FuelProps {
-  return propsOf(profile().fuel, state.latest.ethanol_percent, prefs().fuelRegion);
-}
+let snapshotFor: Profile | undefined;
+let snapshot: FuelSnapshot | undefined;
 
-/**
- * Air mass flow in g/s, before the pump calibration (refuel.ts): from the MAF
- * sensor, or estimated from MAP with a volumetric efficiency of 100%.
- */
-function baseAir(v: Record<string, number>): { air: number; method: "maf" | "map" } | undefined {
-  if (v.maf !== undefined) return { air: v.maf, method: "maf" };
-  if (v.rpm === undefined || v.intake_map === undefined || v.intake_temp === undefined) return undefined;
+export function captureFuelSnapshot(): FuelSnapshot {
   const p = profile();
-  const tK = v.intake_temp + 273.15;
-  const rho = (v.intake_map * 1000) / (287.05 * tK); // kg/m³
-  const m3PerS = (v.rpm / 120) * (p.displacementL / 1000);
-  return { air: rho * m3PerS * 1000, method: "map" };
+  const fuelRegion = prefs().fuelRegion;
+  if (snapshotFor === p && snapshot?.fuelRegion === fuelRegion) return snapshot;
+  snapshotFor = p;
+  snapshot = {
+    fuel: p.fuel,
+    fuelRegion,
+    displacementL: p.displacementL,
+    volumetricEff: p.volumetricEff,
+    mafFactor: p.mafFactor,
+    mafCalibrated: calibratedFills("maf") > 0,
+    mapCalibrated: calibratedFills("map") > 0,
+  };
+  return snapshot;
 }
 
 /** The correction in use for a calculation: volumetric efficiency or MAF factor. */
@@ -38,45 +34,15 @@ export function correction(method: "maf" | "map"): number {
   return method === "map" ? p.volumetricEff : p.mafFactor;
 }
 
-/** Fuel flow in L/h before the correction, with the calculation used. */
-function baseFlow(v: Record<string, number>): { lph: number; method: "maf" | "map" } | undefined {
-  // Diesel: the air flow says nothing about the fuel (see isDieselFuel).
-  if (isDieselFuel(profile().fuel)) return undefined;
-  const b = baseAir(v);
-  if (!b) return undefined;
-  const { afr, density } = fuelProps();
-  return { lph: ((b.air / afr) * 3600) / density, method: b.method };
-}
-
-/** Air mass flow in g/s from the MAF sensor or estimated from MAP. */
-export function airFlow(v: Record<string, number>): number | undefined {
-  const b = baseAir(v);
-  return b && b.air * correction(b.method);
-}
-
-/** Fuel flow in L/h, or undefined when the needed values are missing. */
-export function fuelFlow(v: Record<string, number>): number | undefined {
-  if (v.fuel_rate !== undefined) return v.fuel_rate;
-  const b = baseFlow(v);
-  return b && b.lph * correction(b.method);
-}
-
-/** Above this the instant economy is a coasting artefact, not a number to show. */
-const MAX_INSTANT_KMPL = 100;
-
-/** Instant economy in km/L: only when moving and burning fuel. */
-function economy(lph: number | undefined, speed: number | undefined): number | undefined {
-  if (lph === undefined || speed === undefined || speed <= 3 || lph <= 0.05) return undefined;
-  // Slowing down with the fuel cut gives 150, 1,000 km/L...: shown as "—"
-  // (the chart would be flattened by it).
-  const e = speed / lph;
-  return e <= MAX_INSTANT_KMPL ? e : undefined;
+export function replayFuelSnapshot(): FuelSnapshot | undefined {
+  const saved = state.playback?.session.fuel_snapshot;
+  return validFuelSnapshot(saved) ? saved : undefined;
 }
 
 /** Calculated parameters (calc.ts) for one set of car values. */
-export function calcValues(v: Record<string, number>): Record<string, number | undefined> {
-  const lph = fuelFlow(v);
-  return { calc_fuel_flow: lph, calc_economy: economy(lph, v.speed) };
+export function calcValues(v: Record<string, number>, context?: FuelSnapshot): Record<string, number | undefined> {
+  const lph = fuelReading(v, context)?.lph;
+  return { calc_fuel_flow: lph, calc_economy: instantEconomy(lph, v.speed) };
 }
 
 export interface Trip {
@@ -84,17 +50,21 @@ export interface Trip {
   timeS: number;
   distanceKm: number;
   fuelL: number;
+  fuelKm: number;
+  economyFuelL: number;
+  fuelTimeS: number;
   /** Instant values. */
   lph?: number;
   kmpl?: number;
-  source: "pid" | "maf" | "map" | null;
+  source: FuelMethod | null;
 }
 
 /**
  * Instant values, plus the totals of a replayed recording (a replay never
  * touches Trip A/B: those count only real driving).
  */
-export const trip: Trip = { timeS: 0, distanceKm: 0, fuelL: 0, source: null };
+const emptyTrip = () => ({ timeS: 0, distanceKm: 0, fuelL: 0, fuelKm: 0, economyFuelL: 0, fuelTimeS: 0, source: null });
+export const trip: Trip = emptyTrip();
 
 let lastT: number | null = null;
 /** Drops single garbage speed readings before they add distance. */
@@ -149,7 +119,7 @@ export function fillTracker(): FillTracker | null {
 
 /** Whether this profile offers the pump calibration, and for which calculation. */
 export function calibrationMethod(): "maf" | "map" | null {
-  const m = profile().fuelMethod;
+  const m = fillTracker()?.method ?? trip.source ?? profile().fuelMethod;
   return m === "maf" || m === "map" ? m : null;
 }
 
@@ -206,13 +176,11 @@ export function resetCalibration(method: "maf" | "map") {
   emit("profile");
 }
 
-/** Learns which calculation the connected car allows (shown in its profile). */
-function learnMethod() {
-  if (state.connection !== "connected" || !state.adapter || state.playback || isDemo()) return;
-  const method = detectMethod(isSupported);
-  if (method && method !== profile().fuelMethod) {
+/** Save the method after observing it; a support bit alone may be wrong. */
+function learnMethod(method: FuelMethod | null) {
+  if (!state.adapter || state.playback || isDemo()) return;
+  if (method && method !== profile().fuelMethod && (method === "pid" || profile().fuelMethod !== "pid")) {
     saveProfile({ fuelMethod: method });
-    emit("profile");
   }
 }
 
@@ -243,57 +211,85 @@ function clearInstantReadings() {
 }
 
 export function resetTrip() {
-  trip.timeS = 0;
-  trip.distanceKm = 0;
-  trip.fuelL = 0;
+  Object.assign(trip, emptyTrip());
   clearInstantReadings();
   emit("trip");
 }
 
+export async function setTripComputer(enabled: boolean) {
+  const previous = prefs().tripComputer;
+  if (enabled === previous) return;
+  if (!state.playback) clearInstantReadings();
+  savePrefs({ tripComputer: enabled });
+  try {
+    if (state.connection === "connected" && !state.playback) await api.setLive(readKeys(), state.polling);
+  } catch (error) {
+    savePrefs({ tripComputer: previous });
+    throw error;
+  } finally {
+    if (!state.playback) clearInstantReadings();
+    persist();
+    emit("trip");
+  }
+}
+
 function onFrame() {
   if (!state.playback && !hasLiveReadings()) return;
+  const computer = prefs().tripComputer;
+  const focused = !state.playback && (state.problemPanel !== null || state.extraKeys.length > 0);
+  const chart = !focused && state.chartKeys?.some(isCalc);
+  if (!state.playback && (focused || !(computer || chart || state.journeyActive))) {
+    if (lastT !== null) clearInstantReadings();
+    return;
+  }
   // Only values still being read: no phantom distance or fuel from a speed
   // or air flow that stopped updating.
-  const v = recentValues();
+  const v = recentFuelValues();
   const t = state.lastFrameT;
   if (t === undefined) return;
   const dt = lastT === null ? 0 : t - lastT;
   lastT = t;
-  const base = v.fuel_rate === undefined ? baseFlow(v) : undefined;
-  const lph = v.fuel_rate ?? (base && base.lph * correction(base.method));
+  const reading = fuelReading(v, state.playback ? replayFuelSnapshot() : captureFuelSnapshot());
+  const lph = reading?.lph;
   trip.lph = lph;
-  trip.source = v.fuel_rate !== undefined ? "pid" : lph === undefined ? null : v.maf !== undefined ? "maf" : "map";
+  trip.source = reading?.method ?? null;
   const speed = speedFilter.push(t, v.speed);
-  trip.kmpl = economy(lph, speed);
+  trip.kmpl = instantEconomy(lph, speed);
   // Kept like a car value so the Charts screen can draw it.
-  pushCalculated(t, { calc_fuel_flow: lph, calc_economy: trip.kmpl });
+  if (computer || chart || state.playback) pushCalculated(t, { calc_fuel_flow: lph, calc_economy: trip.kmpl });
   if (state.playback) {
     if (dt > 0 && dt <= MAX_STEP_S) {
-      trip.timeS += dt;
-      if (speed !== undefined) trip.distanceKm += (speed * dt) / 3600;
-      if (lph !== undefined) trip.fuelL += (lph * dt) / 3600;
+      advanceTotals(trip, dt, fuelInterval(dt, speed, lph));
     }
-  } else {
+  } else if (computer) {
+    learnMethod(trip.source);
     advance(meters(), dt, speed, lph);
     const f = fillTracker();
-    if (f) advanceFill(f, dt, speed, base && base.method === f.method ? base.lph : undefined);
+    if (f) {
+      observeFill(f, Date.now(), v.rpm, speed);
+      advanceFill(f, dt, speed, reading?.method === f.method ? reading.baseLph : reading?.lph === 0 && v.rpm === 0 ? 0 : undefined);
+    }
     if (Date.now() - lastSave > SAVE_EVERY_MS) persist();
   }
 
-  emit("trip");
+  if (computer || state.playback) emit("trip");
 }
 
 export function initTrip() {
   on("frame", onFrame);
+  on("fuel-inputs", () => {
+    if (hasLiveReadings() && !state.playback && !state.problemPanel && !state.extraKeys.length
+        && (prefs().tripComputer || state.journeyActive || state.chartKeys?.some(isCalc))) {
+      void api.setLive(readKeys(), true).catch(() => undefined);
+    }
+  });
   on("connection", () => {
-    learnMethod();
     if (!state.playback && !hasLiveReadings()) clearInstantReadings();
     if (state.connection !== "connected") persist();
   });
   on("profile", () => {
-    learnMethod();
     persist();
-    lastT = null;
+    if (!state.playback) clearInstantReadings();
     emit("trip");
   });
   window.addEventListener("beforeunload", persist);

@@ -17,7 +17,7 @@ function fmtEconomy(kmPerL: number): string {
   const [v, unit] = consumption(kmPerL);
   return `${fmtNum(v, 1)} ${unit}`;
 }
-import { calibratedFills, calibrationMethod, cancelFill, fillTracker, meters, resetTrip, resetTripMeter, setTripRunning, startFillTracker, trip } from "../trip";
+import { calibratedFills, calibrationMethod, cancelFill, captureFuelSnapshot, fillTracker, meters, replayFuelSnapshot, resetTrip, resetTripMeter, setTripComputer, setTripRunning, startFillTracker, trip } from "../trip";
 import { distanceText, openRefuelDialog, volumeText } from "./refuel-dialog";
 import { TRIP_IDS, average, averageSpeed, type TripId } from "../trips";
 import { ask } from "@tauri-apps/plugin-dialog";
@@ -61,7 +61,9 @@ export async function toggleRecording({ prompt = true } = {}) {
   const starting = !state.recording.recording;
   const connectionId = state.connectionId;
   const activeId = state.recording.activeId;
-  const recording = starting ? await api.startRecording(connectionId, currentHistoryVehicle()) : await api.stopRecording(activeId);
+  const recording = starting
+    ? await api.startRecording(connectionId, currentHistoryVehicle(), captureFuelSnapshot())
+    : await api.stopRecording(activeId);
   if (state.connectionId !== connectionId) return;
   state.recording = recording;
   emit("recording");
@@ -512,50 +514,57 @@ export function mount(root: HTMLElement) {
     }
   };
 
-  const tripNeeds = () => {
-    const keys = new Set(state.playback ? state.playback.keys : state.liveKeys);
-    if (keys.has("fuel_rate") || keys.has("maf") || (keys.has("rpm") && keys.has("intake_map") && keys.has("intake_temp")))
-      return keys.has("speed") ? [] : ["speed"];
-    const want = isSupported("maf") ? ["maf"] : ["rpm", "intake_map", "intake_temp"];
-    return [...want, "speed"].filter((k) => !keys.has(k) && isSupported(k));
-  };
   // Numbers are redrawn on every reading; the buttons only when they change,
   // so a click is never lost to a redraw between press and release.
   const tripData = h("div");
   const tripActions = h("div");
   tripBox.append(tripData, tripActions);
   let actionsFor = "";
-  const renderTripActions = (missing: string[]) => {
+  const renderTripActions = () => {
+    const enabled = prefs().tripComputer;
+    const playback = !!state.playback;
+    const toggleButton = () => {
+      const toggle: HTMLButtonElement = button(t(enabled ? "trip.disable" : "trip.enable"), () => busy(toggle, async () => {
+        await setTripComputer(!enabled);
+        renderTrip();
+      }), enabled ? "ghost" : "secondary");
+      return toggle;
+    };
+    const links = () => h("div", { class: "row" },
+      playback ? button(t("trip.reset"), resetTrip, "ghost") : "",
+      lastDrive ? button(t("summary.open"), () => lastDrive && showSummary(lastDrive), "ghost") : "",
+      h("a", { class: "btn btn-ghost", href: "#/performance" }, t("nav.performance")),
+    );
+    if (!enabled && !playback) {
+      const key = `off|${lastDrive?.endedAt ?? ""}|${getLang()}`;
+      if (key === actionsFor) return;
+      actionsFor = key;
+      clear(tripActions);
+      tripActions.append(h("p", { class: "muted small" }, t("trip.disabled")), toggleButton(), links());
+      return;
+    }
     const noPrice = tripCost(1, profile().fuel, state.latest.ethanol_percent, prefs().fuelPrices, prefs().fuelRegion).cost === undefined;
     // Most Brazilian flex cars do not report the ethanol share (PID 52): in
     // "auto" the program would silently assume gasoline and show too low a
     // consumption with ethanol in the tank. Ask instead, with one click.
-    const flexBlind = profile().fuel === "auto" && !!state.adapter && !state.playback && !isSupported("ethanol_percent");
-    const m = meters();
-    const cal = calibrationMethod();
-    const f = fillTracker();
+    const flexBlind = profile().fuel === "auto" && !playback && (trip.source === "maf" || trip.source === "map") && state.latest.ethanol_percent === undefined;
+    const m = playback ? undefined : meters();
+    const cal = playback ? null : calibrationMethod();
+    const f = playback ? null : fillTracker();
     const filling = f && f.method === cal ? f : null;
-    const key = `${cal}|${filling?.since ?? ""}|${cal ? calibratedFills(cal) : 0}|${missing.join()}|${!!state.playback}|${lastDrive?.endedAt ?? ""}|${noPrice}|${flexBlind}|${getLang()}|${m.a.running}|${m.b.running}|${profile().id}|${profile().fuel}`;
+    const key = `${cal}|${filling?.since ?? ""}|${cal ? calibratedFills(cal) : 0}|${playback}|${lastDrive?.endedAt ?? ""}|${noPrice}|${flexBlind}|${getLang()}|${m?.a.running}|${m?.b.running}|${profile().id}|${profile().fuel}`;
     if (key === actionsFor) return;
     actionsFor = key;
     clear(tripActions);
-    if (missing.length && !state.playback) {
-      tripActions.append(
-        button(t("trip.addKeys"), () => {
-          const keys = [...state.liveKeys, ...missing];
-          if (state.selectedPanelActive) setDashboardPanel(keys, true);
-          else setLiveKeys(keys);
-          api.setLive(readKeys(), state.polling).catch((e) => toast(errorText(e), "error"));
-        }, "ghost"),
-      );
-    }
-    if (isDieselFuel(profile().fuel) && !!state.adapter && !isSupported("fuel_rate")) {
+    if (!playback && isDieselFuel(profile().fuel) && !!state.adapter && !isSupported("fuel_rate")) {
       tripActions.append(h("p", { class: "muted small" }, t("trip.dieselNoRate")));
     }
     if (flexBlind) {
       const pair = flexPair(prefs().fuelRegion);
-      const pick = (fuel: FuelId) => () => {
+      const pick = (fuel: FuelId) => async () => {
         saveProfile({ fuel });
+        emit("profile");
+        if (state.connection === "connected") await api.setLive(readKeys(), state.polling).catch((e) => toast(errorText(e), "error"));
         actionsFor = "";
         renderTrip();
       };
@@ -568,10 +577,10 @@ export function mount(root: HTMLElement) {
         ),
       );
     }
-    if (noPrice && !(missing.length && !state.playback)) {
+    if (noPrice && !playback) {
       tripActions.append(h("p", { class: "muted small" }, h("a", { href: "#/settings" }, t("cost.setPrices"))));
     }
-    if (!state.playback) {
+    if (m) {
       const confirmReset = (id: TripId) => async () => {
         const name = t(`trip.meter.${id}`);
         const ok = await ask(t("trip.resetConfirm", { name }), { kind: "warning", okLabel: t("trip.resetMeter"), cancelLabel: t("common.cancel") }).catch(() => true);
@@ -591,15 +600,8 @@ export function mount(root: HTMLElement) {
       }
       if (cal) tripActions.append(calibrationBox(cal, !!filling));
     }
-    tripActions.append(
-      h(
-        "div",
-        { class: "row" },
-        state.playback ? button(t("trip.reset"), resetTrip, "ghost") : "",
-        lastDrive ? button(t("summary.open"), () => lastDrive && showSummary(lastDrive), "ghost") : "",
-        h("a", { class: "btn btn-ghost", href: "#/performance" }, t("nav.performance")),
-      ),
-    );
+    if (!playback) tripActions.append(toggleButton());
+    tripActions.append(links());
   };
   // Pump calibration: "Tanque cheio" then "Abasteci" (see refuel.ts). Shown
   // openly for MAP-only cars, under "Avançado" for cars with a MAF sensor.
@@ -637,14 +639,10 @@ export function mount(root: HTMLElement) {
 
   const renderTrip = () => {
     const tripBox = tripData;
-    clear(tripBox);
-    const missing = tripNeeds();
-    renderTripActions(missing);
+    if (tripBox.hasChildNodes()) clear(tripBox);
+    renderTripActions();
+    if (!state.playback && !prefs().tripComputer) return;
     const row = (label: string, value: string) => h("div", { class: "kv-row" }, h("span", { class: "muted" }, label), h("strong", null, value));
-    if (missing.length && !state.playback) {
-      tripBox.append(h("p", { class: "muted small" }, t("trip.needs", { names: missing.map((k) => pidText(k).short).join(", ") })));
-      return;
-    }
     const receiving = hasLiveReadings();
     let instant = "—";
     if (receiving || state.playback) {
@@ -688,9 +686,9 @@ export function mount(root: HTMLElement) {
             }),
             line(t("trip.distance"), (id) => `${fmtNum(toDisplay("km", m[id].distanceKm), 1)} ${displayUnit("km")}`),
             line(t("trip.avgSpeed"), (id) => speedText(averageSpeed(m[id]))),
-            line(t("trip.fuel"), (id) => `${fmtNum(toDisplay("L", m[id].fuelL), 2)} ${displayUnit("L")}`),
+            line(t("trip.fuel"), (id) => m[id].fuelTimeS || m[id].fuelL > 0 ? volumeText(m[id].fuelL) : "—"),
             line(t("trip.time"), (id) => duration(m[id].timeS)),
-            ...(cost(1) !== undefined ? [line(t("cost.trip"), (id) => money(cost(m[id].fuelL) ?? 0))] : []),
+            ...(cost(1) !== undefined ? [line(t("cost.trip"), (id) => m[id].fuelTimeS || m[id].fuelL > 0 ? money(cost(m[id].fuelL) ?? 0) : "—")] : []),
           ),
         ),
       );
@@ -703,23 +701,26 @@ export function mount(root: HTMLElement) {
       return;
     }
     {
-      const avg = trip.fuelL > 0.001 ? trip.distanceKm / trip.fuelL : undefined;
+      const avg = average(trip);
+      const context = replayFuelSnapshot();
       tripBox.append(
         h("p", { class: "muted small" }, t("trip.replayNote")),
         row(t("trip.instant"), instant),
-        row(t("trip.average"), avg !== undefined && trip.distanceKm > 0.1 ? fmtEconomy(avg) : "—"),
+        row(t("trip.average"), avg !== undefined ? fmtEconomy(avg) : "—"),
         row(t("trip.distance"), `${fmtNum(toDisplay("km", trip.distanceKm), 2)} ${displayUnit("km")}`),
-        row(t("trip.fuel"), `${fmtNum(toDisplay("L", trip.fuelL), 2)} ${displayUnit("L")}`),
+        row(t("trip.fuel"), trip.fuelTimeS ? volumeText(trip.fuelL) : "—"),
         row(t("trip.avgSpeed"), speedText(averageSpeed(trip))),
         row(t("trip.time"), duration(trip.timeS)),
       );
-      const c = tripCost(trip.fuelL, profile().fuel, state.latest.ethanol_percent, prefs().fuelPrices, prefs().fuelRegion);
-      if (c.cost !== undefined) tripBox.append(row(t("cost.trip"), money(c.cost)));
-      if (c.asGasoline !== undefined && c.asEthanol !== undefined && trip.fuelL > 0.01) {
-        const pair = flexPair(prefs().fuelRegion);
+      if (!context) tripBox.append(h("p", { class: "muted small" }, t("trip.noSnapshot")));
+      const c = context && trip.fuelTimeS ? tripCost(trip.fuelL, context.fuel, state.latest.ethanol_percent, prefs().fuelPrices, context.fuelRegion) : undefined;
+      const replayMoney = (v: number) => `${CURRENCY[context!.fuelRegion]} ${fmtNum(v, 2)}`;
+      if (c?.cost !== undefined) tripBox.append(row(t("cost.trip"), replayMoney(c.cost)));
+      if (c?.asGasoline !== undefined && c.asEthanol !== undefined && trip.fuelL > 0.01) {
+        const pair = flexPair(context!.fuelRegion);
         tripBox.append(
-          row(t("cost.asFuel", { fuel: t(`settings.fuelShort.${pair.gasoline}`) }), money(c.asGasoline)),
-          row(t("cost.asFuel", { fuel: t(`settings.fuelShort.${pair.ethanol}`) }), money(c.asEthanol)),
+          row(t("cost.asFuel", { fuel: t(`settings.fuelShort.${pair.gasoline}`) }), replayMoney(c.asGasoline)),
+          row(t("cost.asFuel", { fuel: t(`settings.fuelShort.${pair.ethanol}`) }), replayMoney(c.asEthanol)),
           h("p", { class: "muted small" }, t("cost.breakEven", { pct: fmtNum(c.breakEven * 100, 0), ethanol: t(`settings.fuelShort.${pair.ethanol}`), regular: t(`settings.fuelShort.${pair.gasoline}`) })),
         );
       }

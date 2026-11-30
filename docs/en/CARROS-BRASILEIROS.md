@@ -67,10 +67,11 @@ shortage), L8 from 2025, with average targets per manufacturer until 2029/2031.
 
 - The standard has no "flex" code in PID 51 (fuel type). A flex car can appear as gasoline, ethanol or
   bi-fuel; the **Vehicle** screen shows what the control unit says, with this explanation.
-- The measured ethanol content (PID 52) only exists in some cars; when it exists, it appears on the **Dashboard**.
+- Ethanol content reported by the control unit (PID 52) appears on the **Dashboard** when available. In **automatic flex** mode, the calculation uses that reading. In Brazil, the estimate accounts for anhydrous ethanol in gasoline and hydrous ethanol sold at the pump.
 - The consumption calculation uses Brazil's current blends (gasoline E32, premium E25, hydrous ethanol, diesel B15):
   see `src/fuels.ts`. The list of fuels follows the language (the USA and Europe/UK have their own blends) and the
   percentages need to be checked from time to time.
+- The standard fuel flow reading (`01 5E`) takes priority for fuel use. Manufacturer fuel flow signals in the pilot catalog still need validation before they can be used in the calculation.
 
 ## 5. Live parameters (PIDs)
 

@@ -1,6 +1,9 @@
 // Application state shared by all screens, with a tiny publish/subscribe.
 import { calcInputs, isCalc } from "./calc";
+import { FUEL_INPUTS, fuelInputs, valueMaxAge } from "./fuel-calculation";
+import { isDieselFuel } from "./fuels";
 import { journeyInputs } from "./journey";
+import { prefs, profile } from "./prefs";
 import { problemPanelKeys, type ProblemId } from "./presets";
 import type {
   AdapterInfo,
@@ -22,7 +25,7 @@ import type {
 } from "./api";
 import { isStringArray, readJson, writeJson } from "./storage";
 
-export type Topic = "maker" | "connection" | "frame" | "findings" | "log" | "recording" | "live-keys" | "session" | "playback" | "trip" | "seek" | "alerts" | "profile" | "link" | "units" | "dtcs" | "journey" | "blackbox" | "history";
+export type Topic = "maker" | "connection" | "frame" | "findings" | "log" | "recording" | "live-keys" | "fuel-inputs" | "session" | "playback" | "trip" | "seek" | "alerts" | "profile" | "link" | "units" | "dtcs" | "journey" | "blackbox" | "history";
 
 export interface Series {
   t: number[];
@@ -31,6 +34,8 @@ export interface Series {
 
 const MAX_POINTS = 6000;
 const MAX_LOG = 1500;
+const FLOW_KEYS = new Set(FUEL_INPUTS.flatMap(({ keys }) => keys));
+const deferredFuelKeys = new Set<string>();
 
 export const DEFAULT_KEYS = [
   "rpm",
@@ -284,22 +289,35 @@ export function readKeys(includeJourney = state.journeyActive): string[] {
   if (state.problemPanel && !includeJourney) {
     return state.extraKeys.length ? state.extraKeys.filter(supports) : problemPanelKeys(state.problemPanel, supports);
   }
-  const out = state.liveKeys.filter(state.selectedPanelActive ? available : supports);
+  const out = new Set(state.liveKeys.filter(state.selectedPanelActive ? available : supports));
+  const estimates = !isDieselFuel(profile().fuel);
+  let fuelRequested = prefs().tripComputer || includeJourney;
   for (const k of state.chartKeys ?? []) {
-    const add = isCalc(k) ? (calcInputs(k, supports) ?? []) : available(k) ? [k] : [];
-    for (const a of add) if (!out.includes(a)) out.push(a);
+    const add = isCalc(k) ? (calcInputs(k, supports, estimates) ?? []) : available(k) ? [k] : [];
+    if (isCalc(k) && add.length) fuelRequested = true;
+    for (const a of add) out.add(a);
   }
-  if (includeJourney) for (const a of journeyInputs(supports)) if (!out.includes(a)) out.push(a);
-  for (const a of state.extraKeys) if (supports(a) && !out.includes(a)) out.push(a);
-  if (state.blackbox) for (const a of ESSENTIAL_KEYS) if (supports(a) && !out.includes(a)) out.push(a);
-  return out;
+  if (includeJourney) for (const a of journeyInputs(supports, estimates)) out.add(a);
+  for (const a of state.extraKeys) if (supports(a)) out.add(a);
+  if (state.blackbox) for (const a of ESSENTIAL_KEYS) if (supports(a)) out.add(a);
+  if (fuelRequested) {
+    const flow = fuelInputs(supports, estimates);
+    const fallback = fuelInputs((key) => supports(key) && !deferredFuelKeys.has(key), estimates);
+    for (const key of flow?.keys ?? []) out.add(key);
+    // Keep the preferred source for the worker's slow retry while requesting
+    // one fallback. Stop the extra requests when the preferred source recovers.
+    for (const key of fallback?.keys ?? []) out.add(key);
+    if (prefs().tripComputer && supports("speed")) out.add("speed");
+    if (fallback && fallback.method !== "pid" && profile().fuel === "auto" && supports("ethanol_percent")) out.add("ethanol_percent");
+  }
+  return [...out];
 }
 
 /** Adds values computed by the app (see calc.ts) to the history at time `t` (s). */
 export function pushCalculated(t: number, values: Record<string, number | undefined>) {
   for (const [k, v] of Object.entries(values)) {
     if (v === undefined || !Number.isFinite(v)) {
-      if (!state.playback) addGap(k, t);
+      addGap(k, t);
     } else {
       addPoint(k, t, v);
     }
@@ -337,12 +355,25 @@ function appendPoint(s: Series, t: number, v: number | null) {
 
 export function pushFrame(f: LiveFrame) {
   const t = f.t_ms / 1000;
+  const previous = state.lastFrameT;
+  if (previous !== undefined && t - previous > 10) {
+    for (const key of Object.keys(state.latest)) addGap(key, previous + 0.0001);
+  }
   state.lastFrameT = t;
   for (const key of f.missing) addGap(key, t);
   let supportChanged = false;
   const adapter = state.adapter;
   const hasUnknownPids = adapter?.unconfirmed_pid_from != null || !!adapter?.unconfirmed_pid_keys?.length;
+  let fuelInputsChanged = false;
+  if (!state.playback) {
+    for (const key of f.deferred) {
+      if (!FLOW_KEYS.has(key) || deferredFuelKeys.has(key)) continue;
+      deferredFuelKeys.add(key);
+      fuelInputsChanged = true;
+    }
+  }
   for (const [key, value] of Object.entries(f.values)) {
+    if (!state.playback && Number.isFinite(value) && deferredFuelKeys.delete(key)) fuelInputsChanged = true;
     if (!state.playback && (hasUnknownPids || isMakerKey(key)) && Number.isFinite(value)
         && supportStatus(key) === "unconfirmed") {
       state.answeredLiveKeys.add(key);
@@ -355,6 +386,7 @@ export function pushFrame(f: LiveFrame) {
   state.lastDeferred = f.deferred;
   emit("frame");
   if (supportChanged) emit("live-keys");
+  if (fuelInputsChanged) emit("fuel-inputs");
 }
 
 export function invalidateLiveReadings() {
@@ -372,17 +404,20 @@ export function invalidateLiveReadings() {
  * test or the precise mode reads only a few, or the car stopped answering
  * it) is left out instead of repeating its last reading forever.
  */
-export function recentValues(maxAgeS = 3, afterT = -Infinity): Record<string, number> {
+export function recentValues(maxAgeS: number | ((key: string) => number) = 3, afterT = -Infinity): Record<string, number> {
   const out: Record<string, number> = {};
   const now = state.lastFrameT;
   if (now === undefined) return out;
   for (const [k, s] of state.history) {
     const n = s.t.length;
     const value = s.v[n - 1];
-    if (n && value != null && s.t[n - 1] >= now - maxAgeS && s.t[n - 1] > afterT) out[k] = value;
+    const age = typeof maxAgeS === "function" ? maxAgeS(k) : maxAgeS;
+    if (n && value != null && s.t[n - 1] >= now - age && s.t[n - 1] > afterT) out[k] = value;
   }
   return out;
 }
+
+export const recentFuelValues = (afterT = -Infinity) => recentValues(valueMaxAge, afterT);
 
 /**
  * Value to show on the big displays (HUD, mini window): undefined once the
@@ -421,6 +456,7 @@ export function resetDisplayedReadings() {
 export function resetLiveData() {
   resetDisplayedReadings();
   state.answeredLiveKeys.clear();
+  deferredFuelKeys.clear();
   state.dtcs = null;
   state.freeze = null;
   state.readiness = null;
