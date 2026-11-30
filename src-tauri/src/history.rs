@@ -631,6 +631,7 @@ mod tests {
             frames: vec![Frame {
                 t_ms: 1_000,
                 values: [("rpm", 800.0)].into(),
+                missing: Default::default(),
             }],
             ..Default::default()
         }
