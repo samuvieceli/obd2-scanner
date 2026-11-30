@@ -344,9 +344,13 @@ Under **Settings → Units**, choose a preset (**Brazil**, **Europe**, **USA**, 
 
 ## 12. Automatic reconnection
 
-With the **Reconnect automatically if the connection drops** option on (on the Connection screen and in Settings; it comes on), the program comes back by itself when Bluetooth goes out of range, the cable comes loose or the adapter freezes. A yellow bar at the top shows the attempt and the time until the next one. It tries for up to 3 minutes, with waits of 1, 2, 3, 5, 8 and then 10 seconds, and keeps the parameter list and the recording in progress. **Stop and disconnect** cancels. On a USB adapter, if Windows gives another COM number after unplugging and plugging the cable, the program looks for a port with the same USB serial number as the original adapter. If the adapter has no serial number, choose the port and reconnect manually.
+With **Reconnect automatically if the connection drops** on, the app retries for up to three minutes, with waits of 1, 2, 3, 5, 8 and then 10 seconds. The yellow bar shows the attempt and the time until the next one. The parameter selection and any recording in progress are preserved. **Stop and disconnect** stops reconnection. **Cancel** on the Connection screen interrupts an opening in progress.
+
+For USB and classic Bluetooth, the app verifies the adapter's identity before reopening a COM port. If Windows changes the port number, the app looks for the same USB serial number or Bluetooth address. If that identity is missing or ambiguous, select the port again on the Connection screen.
 
 If **Adapter connected · waiting for the vehicle** appears, the adapter answered and the control unit is still out of reach. Turn on the ignition. While live reading is active, the app checks the known protocol at five-second intervals and resumes the dashboard and recording when it receives a valid response. On the Connection screen, **Try again** runs that check immediately. A communication failure leaves a gap in live charts.
+
+The status bar shows the total number of **valid samples per second**. One CAN request can return several samples. In large selections, RPM and speed get priority, and parameters such as temperature and fuel level are requested less frequently. The rate varies with the adapter, control unit, and selection.
 
 ## 13. Adapter test and the car's control units
 

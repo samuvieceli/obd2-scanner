@@ -127,8 +127,8 @@ function renderStatus() {
   if (state.connection === "connected" && state.adapter) {
     statusEl.append(h("span", { class: "muted small" }, state.adapter.transport));
   }
-  if (state.polling && state.rateHz > 0) {
-    statusEl.append(h("span", { class: "muted small" }, t("status.rate", { rate: state.rateHz })));
+  if (state.polling && state.samplesPerSecond > 0) {
+    statusEl.append(h("span", { class: "muted small" }, t("status.rate", { rate: state.samplesPerSecond })));
   }
   if (state.recording.recording) {
     statusEl.append(h("span", { class: "pill pill-rec" }, h("span", { class: "dot" }), t("status.recording")));
@@ -474,8 +474,8 @@ async function boot() {
   sendContext();
   let lastRate = 0;
   on("frame", () => {
-    if (Math.abs(lastRate - state.rateHz) >= 0.5) {
-      lastRate = state.rateHz;
+    if (lastRate !== state.samplesPerSecond) {
+      lastRate = state.samplesPerSecond;
       renderStatus();
     }
   });

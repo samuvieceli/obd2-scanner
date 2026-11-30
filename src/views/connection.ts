@@ -78,6 +78,8 @@ function saveForm(f: Form) {
   }
 }
 
+let connectionAttempt = 0;
+
 export function mount(root: HTMLElement) {
   const form = loadForm();
   let ports: PortInfo[] = [];
@@ -416,25 +418,41 @@ export function mount(root: HTMLElement) {
       ),
     );
 
-    const connectBtn = button(t("common.connect"), () => doConnect(connectBtn), "primary", { class: "btn btn-primary btn-lg" });
+    const connectBtn = button(t("common.connect"), doConnect, "primary", { class: "btn btn-primary btn-lg" });
     connectBtn.disabled =
       (form.kind === "serial" && !form.port) || (form.kind === "ble" && (!form.bleId || scanning)) || state.connection === "connecting";
-    if (state.connection === "connecting") connectBtn.textContent = t("status.connecting");
-    if (form.kind === "demo") card.prepend(connectBtn);
-    else card.append(h("div", { class: "actions" }, connectBtn));
+    const actions = h("div", { class: "actions" }, connectBtn);
+    if (state.connection === "connecting") {
+      connectBtn.textContent = t("status.connecting");
+      const cancel = button(t("common.cancel"), async () => {
+        const attempt = ++connectionAttempt;
+        await busy(cancel, () => api.disconnect());
+        if (attempt !== connectionAttempt) return;
+        state.connection = "disconnected";
+        emit("connection");
+      }, "secondary");
+      actions.append(cancel);
+    }
+    if (form.kind === "demo") card.prepend(actions);
+    else card.append(actions);
     return card;
   };
 
-  const doConnect = async (btn: HTMLButtonElement) => {
+  const doConnect = async () => {
     let target: ConnectionTarget;
     if (form.kind === "serial") target = { kind: "serial", port: form.port, baud_rate: form.baud };
     else if (form.kind === "tcp") target = { kind: "tcp", host: form.host, port: form.tcpPort };
     else if (form.kind === "ble") target = { kind: "ble", id: form.bleId, name: form.bleName };
     else target = { kind: "demo" };
+    const attempt = ++connectionAttempt;
     stopPlayback();
     state.connection = "connecting";
     emit("connection");
-    const res = await busy(btn, () => api.connect(target, form.config, form.quirky, prefs().autoReconnect));
+    const res = await api.connect(target, form.config, form.quirky, prefs().autoReconnect).catch((error) => {
+      if (attempt === connectionAttempt) toast(errorText(error), "error");
+      return undefined;
+    });
+    if (attempt !== connectionAttempt) return;
     if (res) {
       resetLiveData();
       state.demoEngineOff = false;
@@ -489,7 +507,7 @@ export function mount(root: HTMLElement) {
     if (state.vehicleError) {
       const retry = button(t("connection.retryVehicle"), async () => {
         const info = await busy(retry, () => api.retryVehicle());
-        if (info) {
+        if (info && state.connection === "connected" && state.adapter === a) {
           state.adapter = info;
           state.vehicleError = null;
           emit("connection");

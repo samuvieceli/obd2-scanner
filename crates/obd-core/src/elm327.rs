@@ -37,8 +37,7 @@ pub struct ElmConfig {
     pub protocol: String,
     /// Optional `ATST` value (hex, 4 ms units) to speed up replies. Empty = adapter default.
     pub elm_timeout_hex: String,
-    /// Ask up to 6 PIDs in one request on CAN cars (much faster). Turned off
-    /// automatically for the session if the car or adapter does not cope.
+    /// Ask up to 6 PIDs in one request on CAN cars when the link supports it.
     /// Idea from ELMduino (MIT).
     pub multi_pid: bool,
 }
@@ -52,6 +51,31 @@ impl Default for ElmConfig {
             protocol: "0".into(),
             elm_timeout_hex: String::new(),
             multi_pid: true,
+        }
+    }
+}
+
+impl ElmConfig {
+    pub fn validate(&self) -> Result<()> {
+        let protocol = self.protocol.as_bytes();
+        let valid_protocol = match protocol {
+            [digit] | [b'A', digit] => matches!(digit, b'0'..=b'9' | b'A'..=b'C'),
+            _ => false,
+        };
+        let timeout = self.elm_timeout_hex.as_bytes();
+        let valid_adapter_timeout =
+            timeout.is_empty() || (timeout.len() == 2 && timeout.iter().all(u8::is_ascii_hexdigit));
+        let valid_waits = [
+            self.command_timeout_ms,
+            self.reset_timeout_ms,
+            self.search_timeout_ms,
+        ]
+        .into_iter()
+        .all(|ms| (1..=60_000).contains(&ms));
+        if valid_protocol && valid_adapter_timeout && valid_waits {
+            Ok(())
+        } else {
+            Err(ObdError::Refused("invalid_connection_config"))
         }
     }
 }
@@ -131,6 +155,17 @@ fn protocol_from_description(d: &str) -> Option<&'static str> {
 }
 
 impl AdapterInfo {
+    pub fn known_protocol(&self) -> Option<&str> {
+        let number = self.protocol_number.trim();
+        is_protocol_number(number).then(|| {
+            if number.len() == 2 {
+                &number[1..]
+            } else {
+                number
+            }
+        })
+    }
+
     /// A missing bitmap or field probe leaves support unconfirmed.
     pub fn pid_support(&self, pid: u8, key: &str) -> Option<bool> {
         if self.unsupported_pid_keys.iter().any(|k| k == key) {
@@ -148,8 +183,7 @@ impl AdapterInfo {
 
     /// CAN protocols (6-9, also when prefixed with `A` for "automatic").
     pub fn is_can(&self) -> bool {
-        let n = self.protocol_number.trim_start_matches('A');
-        matches!(n, "6" | "7" | "8" | "9")
+        matches!(self.known_protocol(), Some("6" | "7" | "8" | "9"))
     }
 }
 
@@ -205,6 +239,9 @@ pub struct Elm327 {
     pub config: ElmConfig,
     pub info: AdapterInfo,
     logger: Option<Logger>,
+    /// A command ended without a prompt. Verify the stream before reusing it.
+    needs_sync: bool,
+    last_was_identity: bool,
     /// Set when the transport failed (port closed, Bluetooth dropped).
     link_lost: bool,
     /// Set while the adapter is addressed to one unit for manufacturer
@@ -236,6 +273,8 @@ impl Elm327 {
             config,
             info,
             logger: None,
+            needs_sync: false,
+            last_was_identity: false,
             link_lost: false,
             addressing: None,
             addressing_ready: true,
@@ -315,21 +354,60 @@ impl Elm327 {
 
     /// Sends a command and returns the raw text up to the `>` prompt.
     pub fn raw_command(&mut self, cmd: &str, timeout: Duration) -> Result<String> {
-        let deadline = Instant::now() + timeout;
-        let deadline = self.deadline.map_or(deadline, |limit| deadline.min(limit));
-        self.remaining(deadline)?;
+        if cmd.trim().is_empty() || !cmd.bytes().all(|b| (b' '..=b'~').contains(&b)) {
+            return Err(ObdError::Refused("blocked_unknown"));
+        }
+        self.remaining(self.command_deadline(timeout)?)?;
+        if self.needs_sync {
+            let sync_deadline = self.command_deadline(timeout.min(Duration::from_millis(500)))?;
+            // A delayed ATI reply cannot confirm a fresh ATI. Use a probe
+            // with a different response format when ATI was the last command.
+            let probe = if self.last_was_identity {
+                "ATRV"
+            } else {
+                "ATI"
+            };
+            self.write_command(probe, sync_deadline)?;
+            let confirmation = self.read_reply(sync_deadline, Some(probe))?;
+            self.needs_sync = false;
+            if cmd.eq_ignore_ascii_case(probe) {
+                return Ok(confirmation);
+            }
+        }
+        let deadline = self.command_deadline(timeout)?;
         let r = self.transport.clear_input();
         self.io(r)?;
+        self.write_command(cmd, deadline)?;
+        self.read_reply(deadline, None)
+    }
+
+    fn command_deadline(&self, timeout: Duration) -> Result<Instant> {
+        let deadline = Instant::now()
+            .checked_add(timeout)
+            .ok_or(ObdError::Timeout)?;
+        Ok(self.deadline.map_or(deadline, |limit| deadline.min(limit)))
+    }
+
+    fn write_command(&mut self, cmd: &str, deadline: Instant) -> Result<()> {
         let remaining = self.remaining(deadline)?;
         self.log(LogDirection::Tx, cmd);
+        self.needs_sync = true;
+        self.last_was_identity = cmd
+            .bytes()
+            .filter(|&byte| byte != b' ')
+            .map(|byte| byte.to_ascii_uppercase())
+            .eq(*b"ATI");
         let r = self
             .transport
             .write_all_with_timeout(format!("{cmd}\r").as_bytes(), remaining);
-        self.io(r)?;
+        self.io(r)
+    }
 
+    fn read_reply(&mut self, deadline: Instant, probe: Option<&str>) -> Result<String> {
         let mut out: Vec<u8> = Vec::new();
         let mut buf = [0u8; 512];
-        loop {
+        let mut total = 0;
+        'reply: loop {
             let remaining = match self.remaining(deadline) {
                 Ok(left) => left,
                 Err(ObdError::Timeout) => break,
@@ -342,37 +420,67 @@ impl Elm327 {
             };
             let r = self.transport.read(&mut buf, slice);
             let n = self.io(r)?;
-            out.extend_from_slice(&buf[..n]);
+            total += n;
             // No real answer is this long: a broken or hostile adapter
             // streaming text without end must not fill memory.
-            if out.len() > MAX_REPLY_BYTES {
+            if total > MAX_REPLY_BYTES {
                 self.log(LogDirection::Info, "answer too long, ignored");
                 return Err(ObdError::Parse("reply too long".into()));
             }
-            if buf[..n].contains(&b'>') {
-                break;
+            for part in buf[..n].split_inclusive(|&byte| byte == b'>') {
+                out.extend_from_slice(part);
+                if part.last() == Some(&b'>') {
+                    if probe.is_none_or(|cmd| self.matches_probe(cmd, &out)) {
+                        self.needs_sync = false;
+                        break 'reply;
+                    }
+                    out.clear();
+                }
             }
         }
         if let Some(limit) = self.deadline {
             self.remaining(limit)?;
         }
-        let text = String::from_utf8_lossy(&out).to_string();
+        let prompted = out.ends_with(b">");
+        if !prompted {
+            let last = out.iter().rfind(|&&b| !matches!(b, 0 | b' ' | b'\t'));
+            if !matches!(last, Some(b'\r' | b'\n'))
+                || probe.is_some_and(|cmd| !self.matches_probe(cmd, &out))
+            {
+                return Err(ObdError::Timeout);
+            }
+        }
+        let text = String::from_utf8_lossy(&out).into_owned();
         let shown = text.replace('\0', "").replace('\r', "\n");
         let shown = shown.trim_end_matches(['>', '\n', ' ']).trim().to_string();
         if !shown.is_empty() {
             self.log(LogDirection::Rx, &shown);
         }
-        if !out.contains(&b'>') {
-            if out.is_empty() {
-                return Err(ObdError::Timeout);
-            }
-            // Some clones forget the prompt: keep what we got.
+        if !prompted {
             self.log(
                 LogDirection::Info,
-                "no '>' prompt received, using partial answer",
+                "no '>' prompt received, using complete lines",
             );
         }
         Ok(text)
+    }
+
+    fn matches_probe(&self, cmd: &str, raw: &[u8]) -> bool {
+        clean_lines(&String::from_utf8_lossy(raw), cmd)
+            .iter()
+            .any(|line| {
+                let upper = line.to_ascii_uppercase();
+                if cmd == "ATRV" {
+                    return upper
+                        .strip_suffix('V')
+                        .and_then(|value| value.trim().replace(',', ".").parse::<f64>().ok())
+                        .is_some_and(|value| value.is_finite() && value >= 0.0);
+                }
+                ["ELM", "STN", "OBDLINK", "VLINK"]
+                    .iter()
+                    .any(|prefix| upper.starts_with(prefix))
+                    || line.eq_ignore_ascii_case(&self.info.version)
+            })
     }
 
     /// Sends a command and returns the cleaned response lines.
@@ -384,10 +492,8 @@ impl Elm327 {
 
     /// OBD request with one retry on transient failures common on clones:
     /// a lost answer (timeout), `STOPPED`, `BUFFER FULL` or a bus error.
-    /// After a timeout a harmless `ATI` is sent first: any character
-    /// interrupts an adapter still busy with the previous request and brings
-    /// back the prompt. (A bare CR is avoided: an idle ELM327 would repeat
-    /// the last command.)
+    /// After a timeout, the next exchange first verifies the adapter's reply
+    /// boundary with an adapter query. A bare CR would repeat the last command.
     fn command_with_retry(&mut self, cmd: &str) -> Result<Vec<String>> {
         let attempt = |me: &mut Self| -> Result<Vec<String>> {
             let lines = me.command(cmd)?;
@@ -401,9 +507,6 @@ impl Elm327 {
         match attempt(self) {
             Err(e @ (ObdError::Timeout | ObdError::Bus(_))) => {
                 self.log(LogDirection::Info, &format!("{cmd}: {e}, retrying once"));
-                if matches!(e, ObdError::Timeout) {
-                    let _ = self.raw_command("ATI", Duration::from_millis(500));
-                }
                 attempt(self)
             }
             other => other,
@@ -434,6 +537,7 @@ impl Elm327 {
 
     /// Step 1: reset and configure the adapter. Does not need the car.
     pub fn setup_adapter(&mut self) -> Result<()> {
+        self.config.validate()?;
         self.log(LogDirection::Info, "initializing adapter");
         // Wake-up: some adapters ignore the first command after opening the
         // port. `ATI` is harmless; a bare CR would repeat the last command
@@ -476,11 +580,13 @@ impl Elm327 {
     /// Step 2: talk to the vehicle (ignition must be on), detect the protocol
     /// and read the supported PIDs.
     pub fn connect_vehicle(&mut self) -> Result<&AdapterInfo> {
+        self.config.validate()?;
         self.discover_vehicle(self.config.search_timeout_ms, true)
     }
 
     /// Checks the current protocol without a full search after an interruption.
     pub fn reconnect_vehicle(&mut self) -> Result<&AdapterInfo> {
+        self.config.validate()?;
         // A freshly reopened K-line adapter can still need bus initialization.
         let timeout = self
             .config
@@ -617,10 +723,9 @@ impl Elm327 {
 
     /// Restores adapter settings, using the already known protocol.
     pub fn reset_adapter(&mut self) -> Result<()> {
-        let mut protocol = self.info.protocol_number.trim_start_matches('A').to_owned();
-        if protocol.is_empty() {
+        let Some(mut protocol) = self.info.known_protocol().map(str::to_owned) else {
             return self.setup_adapter();
-        }
+        };
         std::mem::swap(&mut protocol, &mut self.config.protocol);
         let result = self.setup_adapter();
         self.config.protocol = protocol;

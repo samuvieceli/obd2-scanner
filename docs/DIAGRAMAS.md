@@ -79,6 +79,7 @@ sequenceDiagram
     participant W as worker.rs
     participant S as store.ts
     participant V as Telas
+    W->>W: escolhe parâmetros da vez e prioriza as leituras rápidas
     W->>E: ler rotação (PID 0C)
     E->>T: texto "010C"
     T->>A: bytes pela porta / Bluetooth / Wi-Fi
@@ -89,7 +90,7 @@ sequenceDiagram
     E->>E: limpa o texto e aplica a fórmula (1.726 rpm)
     E-->>W: valor
     W->>W: junta os valores do ciclo, grava se estiver gravando
-    W-->>S: evento "live-frame"
+    W-->>S: evento "live-frame" com amostras válidas por segundo
     S-->>V: avisa as telas (painel, HUD, gráficos, consumo, alertas, desempenho)
 ```
 
@@ -212,7 +213,10 @@ Adaptadores clones às vezes travam, reiniciam sozinhos numa queda de tensão (n
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Normal
+    [*] --> Abrindo
+    Abrindo --> Normal: tentativa vigente e central responde
+    Abrindo --> AguardandoVeiculo: tentativa vigente e central sem resposta
+    Abrindo --> Desconectado: cancelamento ou falha ao abrir
     Normal --> AguardandoVeiculo: três ciclos OBD sem amostra
     Normal --> VerificandoAdaptador: reinício ou falha persistente
     VerificandoAdaptador --> Normal: central confirmou resposta válida
@@ -228,7 +232,7 @@ stateDiagram-v2
     Desconectado --> [*]
 ```
 
-Se o adaptador for USB e o Windows mudar o número da COM depois de tirar e pôr o cabo, a reconexão confere o número de série do USB antes de abrir a porta correspondente. Sem número de série, a conexão é manual.
+Na reconexão, o programa localiza a porta pelo número de série do USB ou pelo endereço do Bluetooth clássico. Se a identificação estiver ausente ou for ambígua, é preciso selecionar a porta manualmente.
 
 Com o adaptador parado (sem leitura ao vivo), um `ATRV` silencioso a cada 10 s percebe a queda cedo. No modo demonstração dá para provocar cada falha (Conexão → "Simular falhas de adaptador clone").
 

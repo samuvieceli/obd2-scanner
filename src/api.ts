@@ -311,6 +311,7 @@ export interface LiveFrame {
   missing: string[];
   deferred: string[];
   rate_hz: number;
+  samples_per_s?: number;
 }
 
 export interface AdapterReport {

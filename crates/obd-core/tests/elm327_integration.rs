@@ -296,6 +296,73 @@ fn truncated_messages_cannot_be_read_as_zero() {
 }
 
 #[test]
+fn delayed_data_and_prompt_do_not_finish_the_next_command() {
+    let t = ScriptedTransport::new()
+        .expect("010D", "41 0D 0")
+        .expect("ATI", "0\r>ELM327 v1.4b\r>41 0D 00\r>")
+        .expect("010D", "41 0D 32\r>");
+    let mut elm = Elm327::new(Box::new(t), fast_config());
+    assert_eq!(elm.read_pid(0x0D).unwrap().value, 50.0);
+}
+
+#[test]
+fn an_old_identity_reply_cannot_confirm_a_new_probe() {
+    let t = ScriptedTransport::new()
+        .expect("ATI", "ELM327 v1.4")
+        .expect("ATRV", "b\r>ELM327 v1.4b\r>12.6V\r>")
+        .expect("010D", "41 0D 32\r>");
+    let mut elm = Elm327::new(Box::new(t), fast_config());
+    assert!(matches!(elm.command("ATI"), Err(ObdError::Timeout)));
+    assert_eq!(elm.read_pid(0x0D).unwrap().value, 50.0);
+}
+
+#[test]
+fn complete_lines_from_a_promptless_clone_still_work() {
+    let t = ScriptedTransport::new()
+        .expect("010D", "41 0D 00\r")
+        .expect("ATI", "ELM327 v1.5\r")
+        .expect("010C", "41 0C 0F A0\r");
+    let mut elm = Elm327::new(Box::new(t), fast_config());
+    assert_eq!(elm.read_pid(0x0D).unwrap().value, 0.0);
+    assert_eq!(elm.read_pid(0x0C).unwrap().value, 1000.0);
+}
+
+#[test]
+fn invalid_connection_options_are_rejected_before_any_io() {
+    use obd_core::elm327::LogDirection;
+    use std::sync::{Arc, Mutex};
+
+    for config in [
+        ElmConfig {
+            protocol: "6\r".into(),
+            ..fast_config()
+        },
+        ElmConfig {
+            elm_timeout_hex: "100".into(),
+            ..fast_config()
+        },
+        ElmConfig {
+            command_timeout_ms: u64::MAX,
+            ..fast_config()
+        },
+    ] {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let log = sent.clone();
+        let mut elm = Elm327::new(Box::new(ScriptedTransport::new()), config);
+        elm.set_logger(Box::new(move |direction, text| {
+            if direction == LogDirection::Tx {
+                log.lock().unwrap().push(text.to_owned());
+            }
+        }));
+        assert!(matches!(
+            elm.setup_adapter(),
+            Err(ObdError::Refused("invalid_connection_config"))
+        ));
+        assert!(sent.lock().unwrap().is_empty());
+    }
+}
+
+#[test]
 fn multi_pid_parses_real_can_answer() {
     // Answer to "010C0D05" from a CAN car: one multi-frame message.
     let t = ScriptedTransport::new().expect(
