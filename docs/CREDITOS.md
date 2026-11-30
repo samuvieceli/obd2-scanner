@@ -20,6 +20,7 @@
 | [uPlot](https://github.com/leeoniya/uPlot) | MIT | Biblioteca de gráficos | dependência npm |
 | [marked](https://github.com/markedjs/marked) | MIT | Leitor de Markdown da tela Documentação | dependência npm |
 | [Mermaid](https://github.com/mermaid-js/mermaid) | MIT | Desenho dos diagramas na tela Documentação | dependência npm |
+| [Playwright](https://github.com/microsoft/playwright) | Apache-2.0 | Automação do WebView2 para testar a janela do scanner | dependência de desenvolvimento `playwright-core` |
 
 As licenças GPL-2.0-or-later, AGPL-3.0 e CC BY-SA 4.0 são compatíveis (a CC BY-SA 4.0 pode ser incorporada em obra GPLv3); CC0 é domínio público; a MIT é compatível com a GPL. As licenças GPL-2.0-or-later e AGPL-3.0 são compatíveis com a GPL-3.0-or-later deste projeto (GPLv3, seção 13).
 As ~150 descrições em português dos códigos mais comuns foram escritas para este projeto; as demais em português dos códigos genéricos vêm do AndrOBD. Os textos em português dos códigos próprios de montadora (`crates/obd-core/data/dtc_brands_pt.json`, ~2.800 textos) foram traduzidos para este projeto a partir de `dtc_brands.json`; por serem obra derivada, seguem as licenças das tabelas de origem (AGPL-3.0 do Libre Diagnostic e MIT do DTC Database).

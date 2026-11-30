@@ -122,11 +122,23 @@ In the VS Code terminal:
 | `cargo test -p obd-core --all-features` | The "engine": formulas, trouble codes, automatic interpretation, report, simulator, clone adapters. | 1 to 3 min the first time |
 | `cargo test -p obd-ai` | AI access: encryption, privacy filter, access log, debug sessions. | seconds to 1 min |
 | `node tools/check-rules.mjs` | The project's mechanical rules (T22): English copy of the documents, Portugal-only terms, no `.msi`, nothing loaded from the internet. | seconds |
+| `npm run qa:windows` | Opens a portable copy of the window and checks the notice, readings, codes and connection recovery in Demo mode. | Initial build and a few seconds of testing |
 | `npm run tauri build` | Builds the installer in `target\release\bundle\nsis\`. | 5 to 10 min |
 
 If everything finishes without the word `error` (in red), it is fine.
 
-You also don't need to run all of this every time: **on every push, GitHub runs the tests by itself**. See it in the repository's **Actions** tab. A green tick ✓ means it passed. When the change goes into `main`, it also builds the installer: it is under **Artifacts**, at the bottom of the run's page (together with the portable version, which runs without installing). A pull request that is still open does not get an installer.
+GitHub shows the checks under **Actions**. Documentation-only PRs run the project rules checker, TypeScript and Vitest. PRs that change packaging validate the Windows packages. On `main`, the packages are available under **Artifacts**. Editing the PR description reruns **Checklist do PR** without repeating code tests. If you retarget a PR to `main`, sync its branch or reopen the PR to test against the new base.
+
+### Test the window on Windows
+
+Use `npm run qa:windows` in an interactive Windows session with Node, Rust, the project's dependencies and WebView2. It builds the debug executable with the interface embedded and opens a copy under `target/qa-windows/` with its own data and WebView2 profile. The test uses the Rust simulator through the same window and buttons as the program. `--reuse` uses an executable from the same revision. `--screenshot` keeps a dashboard capture and the test folder. If a test fails, check the path printed in the terminal.
+
+For review by an agent or by yourself, use `npm run qa:windows -- --manual`. The terminal shows the window's process ID and the test data folder and waits until the window closes.
+
+1. Accept the notice in the test copy and confirm the portable folder in **Settings → About**. Use only **Demo** on the **Connection** screen, with AI access and debug mode off.
+2. Connect, check RPM and the sample rate on the **Live dashboard** and read the synthetic codes on **Trouble codes**. When relevant to the change, pause and resume readings, navigate by keyboard and resize the window.
+3. Under **Connection → Simulate clone adapter faults**, choose **Drop Bluetooth** to simulate the virtual transport dropping. Check the reconnection confirmation and new readings. Then disconnect and close the test window.
+4. Record the commit, language, window size and scaling when relevant, steps, expected outcome and observed result in the PR. Attach evidence from the test copy only. Review native dialogs and layout manually.
 
 ---
 
@@ -148,7 +160,7 @@ You also don't need to run all of this every time: **on every push, GitHub runs 
 
 1. You ask for the change in the project chat.
 2. Claude makes the changes in a separate working directory and branch, runs the tests and opens or updates a **pull request**.
-3. When the change is within an approved request, Claude **merges** after **CI aprovado** passes on the PR (T2, T18). If the request expands the scope, Claude presents the proposal for you to approve. You can check the changes on the **Files changed** tab.
+3. When the change is within an approved request, the agent can merge with **CI aprovado** and **Checklist do PR**, including via auto-merge (T2, T18). If the request expands the scope, the agent presents the proposal for you to approve. Check the changes on the **Files changed** tab.
 4. After the merge and the CI run for `main`, the test packages are under **Actions → Artifacts → obd2-scanner-windows-pacotes**.
 5. In VS Code, go back to the `main` branch and click **Sync** to be up to date.
 

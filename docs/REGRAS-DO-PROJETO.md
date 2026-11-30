@@ -83,7 +83,7 @@ As 10 regras que mais importam. O resto do arquivo explica cada regra com detalh
 | T4 | **Decisões grandes viram notificação**, com explicação para leigo, mesmo quando o dono do projeto está ausente. O resto segue sozinho. |
 | T5 | **Retomada de trabalho.** Ao interromper, registre a pasta, a branch, o commit-base, o progresso, as verificações e o próximo passo. Ao retomar, confira alterações novas e continue dentro da autorização existente. Faça commit e push no escopo autorizado. |
 | T17 | **Propostas prontas para o dono e para outra IA.** Uma função nova ou ampliação de escopo exige aprovação antes da implementação. A proposta traz (1) um resumo em linguagem simples, com opções e recomendação, e (2) um bloco técnico autocontido para segunda revisão, com contexto, arquivos, riscos e testes previstos. |
-| T18 | **Edições isoladas e integração por Pull Request.** Cada tarefa com edição usa pasta de trabalho e branch próprias, com um responsável pela escrita. O PR documenta escopo, testes e pendências. O merge na `main` exige **CI aprovado** no GitHub para a versão atual do PR. |
+| T18 | **Edições isoladas e integração por Pull Request.** Cada tarefa com edição usa pasta de trabalho e branch próprias, com um responsável pela escrita. O PR documenta escopo, testes e pendências. O merge na `main` exige **CI aprovado** e **Checklist do PR** para a versão atual do PR, inclusive quando o merge automático está habilitado. |
 
 ### 2.2 Qualidade
 
@@ -141,7 +141,7 @@ Nem toda regra é vigiada por um robô. Esta tabela diz o que está realmente ga
 | T8 | **Revisão** (cada PR traz o teste) |
 | T11, T12 | **Revisão** e checklist do PR |
 | T16 | **CI** (pacotes do commit aprovado) e **Dono** (publicação) |
-| T18 | **GitHub** (proteção da `main` com o status obrigatório **CI aprovado**) e **Revisão** (escopo e isolamento) |
+| T18 | **GitHub** (proteção da `main` com **CI aprovado** e **Checklist do PR** obrigatórios) e **Revisão** (escopo e isolamento) |
 | T19 | **CI** (arquivos e identificadores), **Teste** (`docs.test.ts`, estrutura) e **Revisão** (sentido das traduções) |
 | T20 | **CI** (`check-rules`: sem `.msi`) |
 | T21 | **CI** (`check-rules`: arquivos de apontamento existem) |

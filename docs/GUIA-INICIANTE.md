@@ -122,11 +122,23 @@ No terminal do VS Code:
 | `cargo test -p obd-core --all-features` | O "motor": fórmulas, códigos de falha, interpretação automática, relatório, simulador, adaptadores clones. | 1 a 3 min na primeira vez |
 | `cargo test -p obd-ai` | O acesso da IA: criptografia, filtro de privacidade, registro de acessos, sessões de depuração. | segundos a 1 min |
 | `node tools/check-rules.mjs` | As regras mecânicas do projeto (T22): cópia em inglês dos documentos, termos de Portugal, sem `.msi`, nada carregado da internet. | segundos |
+| `npm run qa:windows` | Abre uma cópia portátil da janela e testa o aviso, as leituras, os códigos e a recuperação da conexão no modo Demonstração. | Compilação inicial e alguns segundos de ensaio |
 | `npm run tauri build` | Gera o instalador em `target\release\bundle\nsis\`. | 5 a 10 min |
 
 Se tudo terminar sem a palavra `error` (em vermelho), está ok.
 
-Você também não precisa rodar tudo isso sempre: **a cada envio, o GitHub roda os testes sozinho**. Veja na aba **Actions** do repositório. Um sinal verde ✓ quer dizer que passou. Quando a mudança entra na `main`, ele também gera o instalador: fica em **Artifacts**, no fim da página da execução (junto com a versão portátil, que roda sem instalar). Num pull request ainda aberto, o instalador não é gerado.
+O GitHub mostra as verificações em **Actions**. PRs só de documentação passam pelo verificador, TypeScript e Vitest. PRs que alteram o empacotamento validam os pacotes Windows. Na `main`, eles ficam disponíveis em **Artifacts**. Editar a descrição do PR roda novamente o **Checklist do PR**, sem repetir os testes de código. Se trocar o destino de um PR para a `main`, sincronize a branch ou reabra o PR para testar a nova base.
+
+### Testar a janela no Windows
+
+Use `npm run qa:windows` numa sessão interativa do Windows, com Node, Rust, as dependências do projeto e o WebView2. O comando compila o executável de depuração com a interface incluída e abre uma cópia em `target/qa-windows/`, com dados e perfil WebView2 próprios. O teste usa o simulador Rust através da mesma janela e dos mesmos botões do programa. `--reuse` reaproveita um executável da mesma revisão. `--screenshot` guarda uma captura do painel e a pasta do ensaio. Em caso de falha, confira o caminho impresso no terminal.
+
+Para revisão por um agente ou por você, use `npm run qa:windows -- --manual`. O terminal mostra o PID da janela e a pasta de dados de teste e espera até a janela fechar.
+
+1. Aceite o aviso da cópia de teste e confirme a pasta portátil em **Configurações → Sobre**. Use só **Demonstração** na tela **Conexão**, com acesso da IA e modo depuração desligados.
+2. Conecte, confira RPM e taxa de amostras no **Painel ao vivo** e leia os códigos sintéticos em **Códigos de falha**. Se a área alterada justificar, pause e retome as leituras, navegue por teclado e redimensione a janela.
+3. Em **Conexão → Simular falhas de adaptador clone**, acione **Cair Bluetooth** para simular a queda do transporte virtual. Confira a confirmação de reconexão e as novas leituras. Depois desconecte e feche a janela de teste.
+4. Registre no PR o commit, idioma, tamanho e escala da janela quando relevantes, passos, resultado esperado e observado. Anexe evidências só da cópia de teste. Para diálogos nativos e avaliação do layout, use a revisão manual.
 
 ---
 
@@ -148,7 +160,7 @@ Você também não precisa rodar tudo isso sempre: **a cada envio, o GitHub roda
 
 1. Você pede a mudança no chat do projeto.
 2. O Claude faz as alterações em uma pasta de trabalho e uma branch próprias, roda os testes e abre ou atualiza um **pull request**.
-3. Quando a mudança faz parte de um pedido aprovado, o Claude faz o **merge** após **CI aprovado** no PR (T2, T18). Se o pedido amplia o escopo, ele apresenta a proposta para você aprovar. Você pode conferir as mudanças na aba **Files changed**.
+3. Quando a mudança faz parte de um pedido aprovado, o agente pode integrar com **CI aprovado** e **Checklist do PR**, inclusive pelo merge automático (T2, T18). Se o pedido amplia o escopo, ele apresenta a proposta para você aprovar. Confira as mudanças na aba **Files changed**.
 4. Depois do merge e do CI da `main`, os pacotes de teste ficam em **Actions → Artifacts → obd2-scanner-windows-pacotes**.
 5. No VS Code, volte para a branch `main` e clique em **Sync** para ficar atualizado.
 

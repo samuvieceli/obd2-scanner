@@ -12,7 +12,7 @@ Este repositório segue integralmente as regras descritas em [docs/REGRAS-DO-PRO
    - Implemente as mudanças, atualize testes (T8), diagramas (`docs/DIAGRAMAS.md`, T11) e manuais (`docs/COMO-USAR.md`, `docs/CARROS-BRASILEIROS.md`, T12) quando aplicável.
    - **Documentação nos três idiomas (T19):** todo documento em `docs/` (e o `README.md`) tem uma cópia em inglês americano em `docs/en/`, com o mesmo nome de arquivo. Mudou um, atualize o outro no mesmo commit. O inglês da Europa (en-GB) não tem arquivos: é o texto americano com a grafia britânica, aplicada pela tela Documentação. As notas da versão (`docs/release-notes/`) trazem o português e o inglês no mesmo arquivo. O teste `src/docs.test.ts` confere que as duas versões têm a mesma estrutura.
    - Registre no PR o escopo, os testes executados, os resultados e as pendências. Para mudanças de segurança do veículo, privacidade ou distribuição, cubra o caminho normal e as recusas e falhas relevantes. Use simuladores e dados sintéticos para os testes dos agentes. Sinalize a validação em carro real que dependa do dono.
-   - Abra o PR, aguarde **CI aprovado** para a versão atual do PR e faça o merge do trabalho autorizado na `main`. Investigue e corrija falhas dentro do escopo. Se uma verificação continuar falhando, registre o bloqueio antes de integrar. A publicação de versões é uma ação do dono (T15, T16).
+   - Abra o PR para a `main` e exija **CI aprovado** e **Checklist do PR** na versão atual. Se o PR for redirecionado para `main`, sincronize a branch ou reabra o PR para executar o CI da nova base. Para trabalho autorizado, integre ou habilite o merge automático sujeito aos mesmos checks. Investigue e corrija falhas dentro do escopo. Se uma verificação continuar falhando, registre o bloqueio. A publicação de versões é uma ação do dono (T15, T16).
 
 ## Regras críticas (resumo; o texto completo e o "por quê" estão em docs/REGRAS-DO-PROJETO.md)
 
@@ -31,14 +31,15 @@ Este repositório segue integralmente as regras descritas em [docs/REGRAS-DO-PRO
 
 - Núcleo Rust (roda em qualquer sistema): `cargo test -p obd-core --all-features`
 - Interface: `npm ci`, depois `npm run typecheck` e `npm test` (um arquivo só: `npx vitest run src/docs.test.ts`)
-- Rodar a interface no navegador: `npm run dev`; programa completo: `npm run tauri dev`
+- Testar a janela real no Windows: `npm run qa:windows`. Para revisão visual, use `npm run qa:windows -- --manual` e confira a pasta portátil em **Configurações → Sobre** antes de usar **Demonstração**. Use `--reuse` quando o executável de depuração já tiver sido compilado para a mesma revisão. O navegador com `npm run dev` fornece os recursos da interface para o Tauri.
 - Pastas: `crates/obd-core` (núcleo sem interface), `crates/obd-ai` (acesso da IA), `src-tauri` (app Tauri em Rust), `src` (interface em TypeScript), `src/locales` (textos), `docs` e `docs/en` (documentação nos dois idiomas), `tools` (scripts de importação de dados e o verificador `check-rules.mjs`)
 - Mapa de componentes: [docs/ARQUITETURA.md](docs/ARQUITETURA.md) e [docs/DIAGRAMAS.md](docs/DIAGRAMAS.md)
-- Mudou só documentação? Rode `npx vitest run src/docs.test.ts` antes de abrir o PR.
+- Para documentação, rode `npm test -- src/docs.test.ts` e o verificador. Para interface, rode `npm run typecheck` e os testes das áreas tocadas, depois use a janela isolada para mudanças de comportamento ou layout. Para OBD ou privacidade, comece pelo teste Rust da regressão e rode a suíte do componente.
+- No PR, registre o commit, os passos, o esperado, o observado e as limitações do ensaio. Para revisão visual, inclua idioma, tamanho da janela e capturas da cópia de teste quando ajudarem a conferir a mudança. O [roteiro Windows](docs/GUIA-INICIANTE.md#testar-a-janela-no-windows) cobre uso comum e queda simulada.
 
 ## Verificações do projeto (CI em `.github/workflows/ci.yml`)
 
 - Núcleo Rust: `cargo test -p obd-core --all-features` e `cargo test -p obd-ai`
 - Interface TypeScript: `npm run typecheck` e `npm test`
 - Regras do projeto: `node tools/check-rules.mjs`
-- Windows: `cargo test -p obd-core --all-features`, `cargo test -p obd-ai` e `cargo test -p obd2-scanner --lib`. O CI também gera e confere o instalador `.exe` e a versão portátil na `main` e nos PRs que mexem no empacotamento. PR só de documentação pula o Windows.
+- Windows: `cargo test -p obd-core --all-features`, `cargo test -p obd-ai` e `cargo test -p obd2-scanner --lib`. O CI também gera e confere o instalador `.exe` e a versão portátil na `main` e nos PRs que mexem no empacotamento. PR só de documentação mantém verificações de regras, TypeScript e Vitest. Editar o texto do PR roda o checklist sem repetir a compilação.
