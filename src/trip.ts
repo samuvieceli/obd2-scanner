@@ -277,19 +277,26 @@ function onFrame() {
 
 export function initTrip() {
   on("frame", onFrame);
-  on("fuel-inputs", () => {
+  const updateFuelPolling = () => {
     if (hasLiveReadings() && !state.playback && !state.problemPanel && !state.extraKeys.length
         && (prefs().tripComputer || state.journeyActive || state.chartKeys?.some(isCalc))) {
       void api.setLive(readKeys(), true).catch(() => undefined);
     }
-  });
+  };
+  on("fuel-inputs", updateFuelPolling);
   on("connection", () => {
     if (!state.playback && !hasLiveReadings()) clearInstantReadings();
     if (state.connection !== "connected") persist();
   });
+  let plannedProfile = { id: profile().id, fuel: profile().fuel };
   on("profile", () => {
     persist();
     if (!state.playback) clearInstantReadings();
+    const { id, fuel } = profile();
+    if (id !== plannedProfile.id || fuel !== plannedProfile.fuel) {
+      plannedProfile = { id, fuel };
+      updateFuelPolling();
+    }
     emit("trip");
   });
   window.addEventListener("beforeunload", persist);

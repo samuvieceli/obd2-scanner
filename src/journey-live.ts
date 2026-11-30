@@ -140,7 +140,7 @@ export async function startJourney(): Promise<void> {
     starting = false;
   }
   const now = Date.now();
-  const keys = journeyInputs(isSupported, !isDieselFuel(fuelSnapshot.fuel));
+  const keys = journeyInputs(isSupported, !isDieselFuel(fuelSnapshot.fuel), fuelSnapshot.fuel === "auto");
   active = {
     meta: {
       id: `j${now.toString(36)}`,
@@ -164,6 +164,7 @@ export async function startJourney(): Promise<void> {
     summary: new JourneyTotals(),
   };
   state.journeyActive = true;
+  state.journeyFuel = { profileId: p.id, fuel: p.fuel };
   setProblemPanel(null);
   state.polling = true;
   state.readingPaused = false;
@@ -198,6 +199,7 @@ export async function endJourney(): Promise<{ meta: JourneyMeta; log: JourneyLog
   }
   active = null;
   state.journeyActive = false;
+  state.journeyFuel = null;
   meta.active = false;
   meta.endedAt = Date.now();
   meta.ethanolPercent = averageOf(log, "ethanol_percent");
@@ -231,7 +233,7 @@ function onFrame() {
   // A parameter the trip needs that was not read when it started (the car
   // answered late): add its column.
   const context: FuelSnapshot = meta.fuelSnapshot ?? captureFuelSnapshot();
-  for (const k of journeyInputs(isSupported, !isDieselFuel(context.fuel))) {
+  for (const k of journeyInputs(isSupported, !isDieselFuel(context.fuel), context.fuel === "auto")) {
     if (log.keys.includes(k)) continue;
     log.keys.push(k);
   }
@@ -282,6 +284,7 @@ export async function initJourney() {
       } else {
         active = { meta: open, log, persisted: true, savedRows: log.rows.length, summary: summarize(log) };
         state.journeyActive = true;
+        state.journeyFuel = { profileId: open.profileId, fuel: open.fuel };
         pauseSampling();
         emit("journey");
       }

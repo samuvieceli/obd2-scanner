@@ -126,7 +126,7 @@ describe("selected dashboard parameters", () => {
   it("requests consumption inputs on demand, shares speed and retries a failed ECU reading with a fallback", async () => {
     localSettings();
     const { state, setDashboardPanel, setChartKeys, setProblemPanel, readKeys, pushFrame } = await import("./store");
-    const { savePrefs } = await import("./prefs");
+    const { profile, savePrefs, saveProfile } = await import("./prefs");
     state.catalog = [
       { key: "speed", pid: 0x0d }, { key: "fuel_rate", pid: 0x5e }, { key: "maf", pid: 0x10 },
       { key: "ethanol_percent", pid: 0x52 }, { key: "coolant_temp", pid: 0x05 },
@@ -151,5 +151,14 @@ describe("selected dashboard parameters", () => {
     expect(readKeys()).toEqual(["speed", "fuel_rate"]);
     setProblemPanel("overheating");
     expect(readKeys()).toEqual(["coolant_temp", "speed"]);
+
+    setProblemPanel(null);
+    state.adapter.supported_pids = state.adapter.supported_pids.filter((pid) => pid !== 0x5e);
+    saveProfile({ fuel: "diesel" });
+    expect(readKeys()).toEqual(["speed"]);
+
+    state.journeyActive = true;
+    state.journeyFuel = { profileId: profile().id, fuel: "auto" };
+    expect(readKeys()).toEqual(["speed", "coolant_temp", "ethanol_percent", "maf"]);
   });
 });

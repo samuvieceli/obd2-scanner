@@ -1,7 +1,7 @@
 // Application state shared by all screens, with a tiny publish/subscribe.
 import { calcInputs, isCalc } from "./calc";
 import { FUEL_INPUTS, fuelInputs, valueMaxAge } from "./fuel-calculation";
-import { isDieselFuel } from "./fuels";
+import { isDieselFuel, type FuelType } from "./fuels";
 import { journeyInputs } from "./journey";
 import { prefs, profile } from "./prefs";
 import { problemPanelKeys, type ProblemId } from "./presets";
@@ -133,6 +133,7 @@ export const state = {
   lastDeferred: [] as string[],
   /** A trip of the "Viagem" screen is being recorded (see journey-live.ts). */
   journeyActive: false,
+  journeyFuel: null as { profileId: string; fuel: FuelType } | null,
   /** Parameters read only for a moment (the pre-trip check). */
   extraKeys: [] as string[],
   /** The black box is on (Settings): it adds ESSENTIAL_KEYS to the reading. */
@@ -283,32 +284,36 @@ export function setChartKeys(keys: string[] | null) {
  * The focus panel replaces the normal polling list. A trip in progress or
  * a pre-trip check needs its own data and takes priority.
  */
-export function readKeys(includeJourney = state.journeyActive): string[] {
+export function readKeys(includeJourney = state.journeyActive && (!state.journeyFuel || state.journeyFuel.profileId === profile().id)): string[] {
   const supports = (key: string) => vehicleSupportStatus(key) === "supported";
   const available = (key: string) => vehicleSupportStatus(key) !== "unsupported";
   if (state.problemPanel && !includeJourney) {
     return state.extraKeys.length ? state.extraKeys.filter(supports) : problemPanelKeys(state.problemPanel, supports);
   }
   const out = new Set(state.liveKeys.filter(state.selectedPanelActive ? available : supports));
-  const estimates = !isDieselFuel(profile().fuel);
-  let fuelRequested = prefs().tripComputer || includeJourney;
+  const fuel = profile().fuel;
+  const journeyFuel = state.journeyFuel?.fuel ?? fuel;
+  const estimates = !isDieselFuel(fuel);
+  let liveFuelRequested = prefs().tripComputer;
   for (const k of state.chartKeys ?? []) {
     const add = isCalc(k) ? (calcInputs(k, supports, estimates) ?? []) : available(k) ? [k] : [];
-    if (isCalc(k) && add.length) fuelRequested = true;
+    if (isCalc(k) && add.length) liveFuelRequested = true;
     for (const a of add) out.add(a);
   }
-  if (includeJourney) for (const a of journeyInputs(supports, estimates)) out.add(a);
+  if (includeJourney) for (const a of journeyInputs(supports, !isDieselFuel(journeyFuel), journeyFuel === "auto")) out.add(a);
   for (const a of state.extraKeys) if (supports(a)) out.add(a);
   if (state.blackbox) for (const a of ESSENTIAL_KEYS) if (supports(a)) out.add(a);
-  if (fuelRequested) {
-    const flow = fuelInputs(supports, estimates);
-    const fallback = fuelInputs((key) => supports(key) && !deferredFuelKeys.has(key), estimates);
+  if (liveFuelRequested || includeJourney) {
+    const useAir = (liveFuelRequested && estimates) || (includeJourney && !isDieselFuel(journeyFuel));
+    const useEthanol = (liveFuelRequested && fuel === "auto") || (includeJourney && journeyFuel === "auto");
+    const flow = fuelInputs(supports, useAir);
+    const fallback = fuelInputs((key) => supports(key) && !deferredFuelKeys.has(key), useAir);
     for (const key of flow?.keys ?? []) out.add(key);
     // Keep the preferred source for the worker's slow retry while requesting
     // one fallback. Stop the extra requests when the preferred source recovers.
     for (const key of fallback?.keys ?? []) out.add(key);
     if (prefs().tripComputer && supports("speed")) out.add("speed");
-    if (fallback && fallback.method !== "pid" && profile().fuel === "auto" && supports("ethanol_percent")) out.add("ethanol_percent");
+    if (fallback && fallback.method !== "pid" && useEthanol && supports("ethanol_percent")) out.add("ethanol_percent");
   }
   return [...out];
 }

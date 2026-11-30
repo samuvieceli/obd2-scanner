@@ -182,7 +182,10 @@ function profilesSection(offs: (() => void)[]): HTMLElement {
         h("span", null, t("settings.fuel")),
         h(
           "select",
-          { onchange: (e: Event) => saveProfile({ fuel: (e.target as HTMLSelectElement).value as FuelType }) },
+          { onchange: (e: Event) => {
+            saveProfile({ fuel: (e.target as HTMLSelectElement).value as FuelType });
+            emit("profile");
+          } },
           fuelChoices(p.fuel).map((f) => h("option", { value: f, selected: f === p.fuel }, t(`settings.fuels.${f}`))),
         ),
       ),

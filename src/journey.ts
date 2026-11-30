@@ -15,8 +15,8 @@ import { fuelInputs, fuelInterval, recordingValues, validFlow } from "./fuel-cal
 export const JOURNEY_KEYS = ["speed", "rpm", "engine_load", "throttle", "coolant_temp", "stft_b1", "ltft_b1", "closed_loop_b1", "ethanol_percent"];
 
 /** Everything the adapter must read during a trip, among what the car has. */
-export function journeyInputs(has: (key: string) => boolean, estimates = true): string[] {
-  const out = JOURNEY_KEYS.filter(has);
+export function journeyInputs(has: (key: string) => boolean, estimates = true, measureEthanol = true): string[] {
+  const out = JOURNEY_KEYS.filter((key) => (measureEthanol || key !== "ethanol_percent") && has(key));
   const flow = fuelInputs(has, estimates)?.keys ?? [];
   for (const k of flow) if (!out.includes(k)) out.push(k);
   return out;

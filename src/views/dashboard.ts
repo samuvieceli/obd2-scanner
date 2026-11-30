@@ -561,10 +561,9 @@ export function mount(root: HTMLElement) {
     }
     if (flexBlind) {
       const pair = flexPair(prefs().fuelRegion);
-      const pick = (fuel: FuelId) => async () => {
+      const pick = (fuel: FuelId) => () => {
         saveProfile({ fuel });
         emit("profile");
-        if (state.connection === "connected") await api.setLive(readKeys(), state.polling).catch((e) => toast(errorText(e), "error"));
         actionsFor = "";
         renderTrip();
       };

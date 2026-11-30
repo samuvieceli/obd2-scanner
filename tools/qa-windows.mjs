@@ -66,6 +66,15 @@ async function smoke(page, run, data) {
   await rate.waitFor();
   await rpm.waitFor();
   console.log("Demonstração conectada e RPM recebido pela interface.");
+  const enableTrip = button("Ativar computador de bordo");
+  const disableTrip = button("Desativar computador de bordo");
+  await enableTrip.waitFor();
+  assert.equal(await page.getByText("Consumo agora", { exact: true }).count(), 0);
+  await enableTrip.click();
+  await disableTrip.waitFor();
+  await page.getByText("Consumo agora", { exact: true }).waitFor();
+  await page.getByRole("columnheader", { name: /Trip A/ }).waitFor();
+  console.log("Computador de bordo desligado por padrão e Trip A/B disponíveis após ativar.");
   if (options.screenshot) await page.screenshot({ path: join(run, "painel.png") });
 
   const boost = "Pressão de sobrealimentação medida – A";
@@ -119,6 +128,8 @@ async function smoke(page, run, data) {
   await open("Painel ao vivo");
   await button("Sair da busca de problemas").click();
   await rpm.waitFor();
+  await disableTrip.click();
+  await enableTrip.waitFor();
   assert.equal(await button("Visão geral").getAttribute("aria-pressed"), "true");
   await open("Gráficos");
   assert.equal(await button("Elétrica").getAttribute("aria-pressed"), "true");
