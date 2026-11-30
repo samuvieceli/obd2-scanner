@@ -3,13 +3,19 @@
 // The chosen ones join the live parameters like any other (cards, charts,
 // recordings). Data and rules: ../maker.ts.
 import { pidText, t } from "../i18n";
-import { chooseMakerModel, makerExperimental, makerModels, makerOffered, makerYear, setMakerExperimental, suggestedModels } from "../maker";
+import { chooseMakerModel, makerExperimental, makerModels, makerOffered, makerYear, setMakerExperimental, suggestedModels, unconfirmedMakerGroups } from "../maker";
 import { profile } from "../prefs";
-import { adapterIsCan, isLiveAvailable, state, supportStatus } from "../store";
-import { h, pidMatches, pidPickerText } from "../ui";
+import { adapterIsCan, isLiveAvailable, isSupported, state, supportStatus } from "../store";
+import { button, h, pidMatches, pidPickerText } from "../ui";
 
 /** Re-rendered by the dashboard picker; `apply` saves the live keys. */
-export function makerPicker(query: string, apply: (keys: string[]) => void): HTMLElement {
+export function makerPicker(
+  query: string,
+  apply: (keys: string[]) => void,
+  showUnconfirmed: boolean,
+  check: () => void,
+  checking: { done: number; total: number } | null,
+): HTMLElement {
   const box = h("div", { class: "maker-picker" });
   const models = makerModels();
   if (!models.length) return box;
@@ -42,7 +48,10 @@ export function makerPicker(query: string, apply: (keys: string[]) => void): HTM
     if (year === null || !required.includes(year)) return box;
   }
 
-  if (state.adapter && !state.playback && !adapterIsCan()) box.append(h("p", { class: "maker-warn small" }, t("maker.needsCan")));
+  if (!adapterIsCan()) {
+    box.append(h("p", { class: "maker-warn small" }, t("maker.needsCan")));
+    return box;
+  }
   box.append(
     h(
       "label",
@@ -58,10 +67,19 @@ export function makerPicker(query: string, apply: (keys: string[]) => void): HTM
     // The model year decides which requests apply and what is confirmed.
     h("p", { class: "muted small" }, year ? t("maker.year", { year: String(year) }) : t("maker.yearUnknown")),
   );
+  if (checking || unconfirmedMakerGroups([...state.maker.values()]).length) {
+    box.append(
+      h("div", { class: "row" },
+        button(t(checking ? "common.cancel" : "dashboard.pickerCheckMaker"), check, "secondary"),
+        checking ? h("span", { class: "muted small", role: "status", "data-maker-check": "" }, t("dashboard.pickerCheckProgress", checking)) : "",
+      ),
+    );
+  }
 
   // Grouped like OBDb groups them; filtered by the picker's search box.
   const params = [...state.maker.values()].filter(
-    (p) => (makerOffered(p) || state.liveKeys.includes(p.key)) && pidMatches(p.key, query),
+    (p) => (isSupported(p.key) || state.liveKeys.includes(p.key) || showUnconfirmed && makerOffered(p))
+      && pidMatches(p.key, query),
   );
   const groups = new Map<string, typeof params>();
   for (const p of params) groups.set(p.group, [...(groups.get(p.group) ?? []), p]);
@@ -75,7 +93,7 @@ export function makerPicker(query: string, apply: (keys: string[]) => void): HTM
         h("legend", null, legend.startsWith("maker.") ? group : legend),
         items.map((p) => {
           const checked = state.liveKeys.includes(p.key);
-          const available = !state.adapter || isLiveAvailable(p.key);
+          const available = isLiveAvailable(p.key);
           return h(
             "label",
             { class: `check ${available || checked ? "" : "disabled"}`, title: [pidText(p.key).desc, pidText(p.key).note].filter(Boolean).join("\n") },

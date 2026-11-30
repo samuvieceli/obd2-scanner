@@ -172,7 +172,8 @@ Besides the standard parameters, which hold for any car, some models have the ca
 
 ```mermaid
 flowchart LR
-    pick["Dashboard: Choose parameters<br/>→ the car's model<br/>(the VIN suggests the brand)"] --> list["The model's list<br/>verified + (optional)<br/>experimental"]
+    pick["Dashboard: Choose parameters<br/>→ Live mode → car model<br/>(the VIN suggests the brand)"] --> list["Check the model's list<br/>one group per request"]
+    pick --> modes["Modes 02, 06 and 09<br/>read on demand"]
     list --> keys["Ticked parameters<br/>enter the live reading"]
     list --> glossary["Search and Glossary<br/>service, identifier, CAN address and bit position"]
     keys --> worker["worker.rs: at the end of each cycle,<br/>one request per group"]

@@ -744,6 +744,35 @@ async fn read_freeze_frame(state: State<'_, AppState>, lang: String) -> CmdResul
     .await
 }
 
+/// A manual catalogue read uses the frame's own support bitmap. Background
+/// captures keep the small list so they can resume live polling promptly.
+#[tauri::command]
+async fn read_freeze_parameters(
+    state: State<'_, AppState>,
+    lang: String,
+    connection_id: u64,
+) -> CmdResult<FreezeFrame> {
+    let known_vin = state.identity.lock().unwrap().vin.clone();
+    on_worker_for(&state, Some(connection_id), move |elm| {
+        let brand = brand_of(known_vin.as_deref());
+        let dtc = match elm.read_freeze_frame_dtc() {
+            Ok(dtc) => dtc.map(|dtc| describe_for(&dtc.0, &lang, brand)),
+            Err(ObdError::NoData) => None,
+            Err(err) => return Err(err),
+        };
+        let values = if dtc.is_some() {
+            elm.read_freeze_frame_values(&FREEZE_PIDS)?
+                .into_iter()
+                .map(|(key, value)| FreezeValue { key, value })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        Ok(FreezeFrame { dtc, values })
+    })
+    .await
+}
+
 #[tauri::command]
 async fn read_readiness(state: State<'_, AppState>) -> CmdResult<Readiness> {
     on_worker(&state, |elm| elm.read_readiness()).await
@@ -783,8 +812,51 @@ async fn read_pids(
 
 /// Mode 06 on-board test results.
 #[tauri::command]
-async fn read_mode06(state: State<'_, AppState>) -> CmdResult<Vec<obd_core::mode06::TestResult>> {
-    on_worker(&state, |elm| elm.read_mode06()).await
+async fn read_mode06(
+    state: State<'_, AppState>,
+    connection_id: Option<u64>,
+) -> CmdResult<Vec<obd_core::mode06::TestResult>> {
+    on_worker_for(&state, connection_id, Elm327::read_mode06).await
+}
+
+#[tauri::command]
+async fn read_vehicle_parameters(
+    state: State<'_, AppState>,
+    connection_id: u64,
+) -> CmdResult<Vec<(u8, String)>> {
+    on_worker_for(&state, Some(connection_id), Elm327::read_vehicle_items).await
+}
+
+/// One known request at a time, so the worker can service live readings
+/// between probes. No caller-supplied address, mode or identifier is accepted.
+#[tauri::command]
+async fn check_maker_parameters(
+    state: State<'_, AppState>,
+    connection_id: u64,
+    keys: Vec<String>,
+) -> CmdResult<Vec<String>> {
+    use obd_core::maker;
+    let Some(request) = keys.first().and_then(|key| maker::request_of(key)) else {
+        return Err(ObdError::NoData.into());
+    };
+    if keys
+        .iter()
+        .any(|key| maker::request_of(key) != Some(request))
+    {
+        return Err(ObdError::Refused("blocked_write").into());
+    }
+    on_worker_for(&state, Some(connection_id), move |elm| {
+        let result = maker::read(elm, request, &keys);
+        elm.standard_addressing()?;
+        match result {
+            Ok(values) => Ok(values.into_iter().map(|(key, _)| key).collect()),
+            Err(ObdError::NoData | ObdError::NegativeResponse(_) | ObdError::UnknownCommand) => {
+                Ok(Vec::new())
+            }
+            Err(err) => Err(err),
+        }
+    })
+    .await
 }
 
 /// Tries AT commands of each ELM327 version to find the adapter's real level.
@@ -1230,8 +1302,11 @@ pub fn run() {
             read_dtcs,
             clear_dtcs,
             read_freeze_frame,
+            read_freeze_parameters,
             read_readiness,
             read_mode06,
+            read_vehicle_parameters,
+            check_maker_parameters,
             read_pids,
             test_adapter,
             scan_ecus,
