@@ -71,13 +71,30 @@ describe("chart presets", () => {
     expect(matchChartPreset(["rpm", "ltft_b1", "stft_b1", "lambda_b1s1", "intake_map"], (k) => has.has(k))).toBe("mixture");
   });
 
-  it("compares turbo commands and readings in both views, with MAP as a fallback", () => {
+  it("keeps boost and manifold pressure as separate readings in both views", () => {
     const supported = new Set(["intake_map", "boost_pressure_cmd_a", "baro_pressure", "wastegate_cmd_a"]);
     const has = (key: string) => supported.has(key);
     const expected = ["intake_map", "boost_pressure_cmd_a", "baro_pressure", "wastegate_cmd_a"];
     expect(presetKeys("turbo", has)).toEqual(expected);
     expect(chartPresetKeys("turbo", has)).toEqual(expected);
     supported.add("boost_pressure_a");
+    expect(presetKeys("turbo", has)).toEqual(["boost_pressure_a", ...expected]);
+    expect(chartPresetKeys("turbo", has)).toEqual(["boost_pressure_a", ...expected]);
+    supported.delete("intake_map");
+    expect(presetKeys("turbo", has)).toEqual(["boost_pressure_a", ...expected.slice(1)]);
     expect(chartPresetKeys("turbo", has)).toEqual(["boost_pressure_a", ...expected.slice(1)]);
+  });
+
+  it("includes ethanol content and supply pressure only where available", () => {
+    const supported = new Set(["stft_b1", "rpm", "fuel_rail_pressure", "ethanol_percent"]);
+    const has = (key: string) => supported.has(key);
+    expect(presetKeys("injection", has)).toEqual(["stft_b1", "ethanol_percent", "fuel_rail_pressure", "rpm"]);
+    expect(chartPresetKeys("mixture", has)).toEqual(["stft_b1", "ethanol_percent", "rpm"]);
+    supported.delete("ethanol_percent");
+    supported.add("fuel_pressure");
+    expect(presetKeys("injection", has)).toEqual(["stft_b1", "fuel_pressure", "fuel_rail_pressure", "rpm"]);
+    expect(chartPresetKeys("mixture", has)).toEqual(["stft_b1", "fuel_pressure", "rpm"]);
+    supported.delete("fuel_rail_pressure");
+    expect(presetKeys("injection", has)).toEqual(["stft_b1", "fuel_pressure", "rpm"]);
   });
 });

@@ -116,6 +116,27 @@ Cautions:
   of it unverified; they may be added later.
 - OBDb asks anyone launching a product with this data to tell them first (support@clutch.engineering).
 
+### Onix, Onix Plus and Tracker 1.0 Turbo Flex
+
+The workshop guides studied cover the **2020–2021 Onix Plus 1.0 Turbo** with port fuel injection and the
+**Bosch/GMPT-E64** controller. The Simplo manual also lists the E64 for the 2020–2024 Onix and Onix Plus
+1.0 turbo and for the 2021–2024 Tracker 1.0 turbo. Model year, engine and controller version help identify the application.
+
+- **Turbo:** on the Onix Plus studied, one sensor monitors pressure at the intercooler outlet, before the throttle.
+  MAP measures pressure in the intake manifold, after the throttle. Compare them as separate readings in
+  **Intake and turbo** on the Dashboard and **Turbo** in Charts. The standard MAP PID is `010B`.
+  To get manifold pressure relative to the atmosphere, subtract barometric pressure (`0133`) from MAP.
+  Compare commanded and actual pressure for the same channel of PID `0170` where available.
+- **Injection:** the ethanol content sensor sends a signal to the engine controller and the fuel system has a
+  supply pressure sensor. **Fuel and injection** on the Dashboard and **Mixture (fuel)** in Charts show ethanol content
+  (`0152`) and fuel supply pressure (`010A`) when the car reports each reading over OBD-II.
+- **Connection:** these Onix and Tracker generations use CAN FD for advanced diagnostics. Standard readings
+  shown by an ELM327 confirm communication for those readings. Access to additional modules and signals depends
+  on the interface and protocol. The workshop guides describe sensors and circuits. The app's catalog has no
+  validated manufacturer PIDs for the E64 yet.
+
+See [Sources and licenses](CREDITOS.md) for the workshop guides and references on vehicle coverage and connection.
+
 ## 6. Sources
 
 | Source | License | Use |
