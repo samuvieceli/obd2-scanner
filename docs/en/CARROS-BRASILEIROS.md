@@ -98,8 +98,9 @@ the models sold here with most of the data confirmed on real cars:
 | Mitsubishi L200 Triton | 200 | 126 |
 
 How it works: in **Live dashboard → Choose parameters → Manufacturer parameters**, choose the model (the VIN
-suggests the brand). The parameters verified for the car's model year appear; the others only with **Show experimental
-parameters**, with a label. It only works on cars with the CAN protocol. The decoder was checked against the
+suggests the brand). **Check manufacturer parameters** queries the groups defined for that model. The ones that respond
+appear in the main list. **Show experimental parameters** includes groups marked experimental in the catalog in
+the check. It only works on cars with the CAN protocol. The decoder was checked against the
 roughly 46 thousand responses recorded in OBDb's own tests.
 
 For the RAV4 Hybrid XA50, the catalog requires model year 2023 or 2025 from the VIN. It includes engine oil pressure, individual wheel speeds and readings from the traction and 12 V batteries. See [Sources and licenses](CREDITOS.md) for the vehicles and captures.

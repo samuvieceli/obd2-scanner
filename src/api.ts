@@ -60,6 +60,7 @@ export interface MakerParam {
   service: number;
   identifier: string;
   header: string;
+  request_group: number;
   bit: number;
   description?: string;
   /** OBDb group: Engine, Transmission, Battery... */
@@ -481,7 +482,12 @@ export const api = {
   readFreezeFrame: (lang: string) =>
     invoke<FreezeFrame>("read_freeze_frame", { lang }).then((f) => ({ ...f, dtc: f.dtc && gbDtc(gb(lang))(f.dtc) })),
   readReadiness: () => invoke<Readiness>("read_readiness"),
-  readMode06: () => invoke<TestResult[]>("read_mode06"),
+  readFreezeParameters: (lang: string, connectionId: number) =>
+    invoke<FreezeFrame>("read_freeze_parameters", { lang, connectionId }),
+  readMode06: (connectionId?: number) => invoke<TestResult[]>("read_mode06", { connectionId }),
+  readVehicleParameters: (connectionId: number) => invoke<[number, string][]>("read_vehicle_parameters", { connectionId }),
+  checkMakerParameters: (connectionId: number, keys: string[]) =>
+    invoke<string[]>("check_maker_parameters", { connectionId, keys }),
   /** Reads these parameters once; those the car lacks are left out. */
   readPids: (keys: string[]) => invoke<Record<string, number>>("read_pids", { keys }),
   testAdapter: () => invoke<AdapterReport>("test_adapter"),

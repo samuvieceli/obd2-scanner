@@ -1,11 +1,13 @@
 // Live dashboard: value cards for the selected parameters + interpretation.
 import { api } from "../api";
 import { pidText, t } from "../i18n";
-import { DEFAULT_KEYS, displayKeys, emit, hasLiveReadings, hasLiveSource, invalidateLiveReadings, isLiveAvailable, isSupported, meta, on, readKeys, setDashboardPanel, setLiveKeys, setProblemPanel, shownValue, state, supportStatus } from "../store";
+import { confirmedParameterKeys, DEFAULT_KEYS, displayKeys, emit, hasLiveReadings, hasLiveSource, invalidateLiveReadings, isLiveAvailable, isSupported, meta, on, readKeys, setDashboardPanel, setLiveKeys, setProblemPanel, shownValue, state, supportStatus, vehicleParametersReady } from "../store";
 import { warmBadge, busy, button, clear, displayValue, errorText, fmtValue, h, infoTip, notConnected, pidMatches, pidPickerText, pidTip, toast, unitOf } from "../ui";
 import type { Category } from "../api";
 import { findingList } from "./findings";
 import { makerPicker } from "./maker-picker";
+import { checkMakerSupport } from "../maker";
+import { diagnosticParameterMode, PARAMETER_MODES, type ParameterMode } from "./parameter-modes";
 import { makeGauge } from "../gauge";
 import { activeAlerts } from "../alerts";
 import { fmtNum, getLang } from "../i18n";
@@ -156,6 +158,7 @@ export function mount(root: HTMLElement) {
   const chooseBtn = button(t("dashboard.choose"), () => {
     picker.hidden = !picker.hidden;
     if (!picker.hidden) renderPicker(true);
+    else makerProbe?.abort();
   }, "ghost");
 
   const renderToolbar = () => {
@@ -168,10 +171,12 @@ export function mount(root: HTMLElement) {
 
   // Picker filter: kept while the picker is open and re-rendered.
   let query = "";
-  let showUnsupported = false;
+  let showUnconfirmed = false;
+  let parameterMode: ParameterMode = "live";
+  let makerProbe: AbortController | null = null;
+  let checkProgress: { done: number; total: number } | null = null;
   let problemOpen = state.problemPanel !== null;
   let changingProblem = false;
-  const canChoose = (key: string) => !state.adapter || isLiveAvailable(key);
   const confirmed = (key: string) => !state.adapter || isSupported(key);
   const applyPanel = async (keys: string[], selected: boolean) => {
     if (changingProblem) return;
@@ -187,17 +192,65 @@ export function mount(root: HTMLElement) {
   let refreshPicker: () => void = () => undefined;
   const renderPicker = (focus = false) => {
     clear(picker);
+    if (!vehicleParametersReady()) {
+      refreshPicker = () => undefined;
+      picker.append(h("p", { class: "muted", role: "status" }, t("dashboard.pickerWaiting")));
+      return;
+    }
+    picker.append(h("div", { class: "chips row", role: "group", "aria-label": t("dashboard.choose") },
+      PARAMETER_MODES.map((mode) => h("button", {
+        type: "button",
+        class: `chip ${parameterMode === mode ? "on" : ""}`,
+        "data-parameter-mode": mode,
+        "aria-pressed": String(parameterMode === mode),
+        onclick: () => {
+          if (parameterMode === mode) return;
+          makerProbe?.abort();
+          parameterMode = mode;
+          renderPicker();
+          picker.querySelector<HTMLButtonElement>(`[data-parameter-mode="${mode}"]`)?.focus();
+        },
+      }, t(`dashboard.pickerModes.${mode}`))),
+    ));
+    if (parameterMode !== "live") {
+      refreshPicker = () => undefined;
+      picker.append(diagnosticParameterMode(parameterMode));
+      return;
+    }
     const list = h("div", { class: "pid-picker-list" });
     const makerBox = h("div", { class: "maker-box" });
     const apply = (keys: string[]) => void applyPanel(keys, true);
-    // With a car connected, what it cannot answer is hidden unless asked for.
-    const connected = !!state.adapter && !state.playback;
+    const check = async () => {
+      if (makerProbe) {
+        makerProbe.abort();
+        return;
+      }
+      const probe = new AbortController();
+      makerProbe = probe;
+      checkProgress = { done: 0, total: 0 };
+      refreshPicker();
+      try {
+        await checkMakerSupport(probe.signal, (done, total) => {
+          checkProgress = { done, total };
+          const status = picker.querySelector("[data-maker-check]");
+          if (status) status.textContent = t("dashboard.pickerCheckProgress", checkProgress);
+        });
+      } catch (error) {
+        if (!probe.signal.aborted && vehicleParametersReady()) toast(errorText(error), "error");
+      } finally {
+        makerProbe = null;
+        checkProgress = null;
+        refreshPicker();
+      }
+    };
     const renderList = () => {
       clear(list);
       let shown = 0;
       for (const cat of CATEGORY_ORDER) {
-        const items = state.catalog.filter(
-          (m) => m.category === cat && pidMatches(m.key, query) && (showUnsupported || canChoose(m.key) || state.liveKeys.includes(m.key)),
+        const keys = state.catalog.filter((m) => m.category === cat).map((m) => m.key);
+        if (cat === "electrical" && !keys.includes("battery_voltage")) keys.push("battery_voltage");
+        const items = keys.filter(
+          (key) => pidMatches(key, query) && (isSupported(key) || showUnconfirmed && (isLiveAvailable(key) || state.liveKeys.includes(key))),
         );
         if (!items.length) continue;
         shown += items.length;
@@ -206,24 +259,24 @@ export function mount(root: HTMLElement) {
             "fieldset",
             null,
             h("legend", null, t(`categories.${cat}`)),
-            items.map((m) => {
-              const supported = canChoose(m.key);
-              const checked = state.liveKeys.includes(m.key);
+            items.map((key) => {
+              const supported = isLiveAvailable(key);
+              const checked = state.liveKeys.includes(key);
               return h(
                 "label",
-                { class: `check ${supported || checked ? "" : "disabled"}`, title: pidText(m.key).desc },
+                { class: `check ${supported || checked ? "" : "disabled"}`, title: pidText(key).desc },
                 h("input", {
                   type: "checkbox",
                   disabled: !supported && !checked,
                   checked,
                   onchange: (e: Event) => {
                     const checked = (e.target as HTMLInputElement).checked;
-                    const keys = checked ? [...state.liveKeys, m.key] : state.liveKeys.filter((k) => k !== m.key);
+                    const keys = checked ? [...state.liveKeys, key] : state.liveKeys.filter((k) => k !== key);
                     void apply(keys);
                   },
                 }),
-                pidPickerText(m.key),
-                connected && !confirmed(m.key)
+                pidPickerText(key),
+                !isSupported(key)
                   ? h("span", { class: "badge" }, t(supported ? "dashboard.unconfirmed" : "dashboard.unavailable"))
                   : "",
               );
@@ -231,7 +284,7 @@ export function mount(root: HTMLElement) {
           ),
         );
       }
-      const maker = makerPicker(query, apply);
+      const maker = makerPicker(query, apply, showUnconfirmed, check, checkProgress);
       if (!shown && !maker.querySelector("fieldset")) list.append(h("p", { class: "muted small" }, t("dashboard.pickerNone")));
       makerBox.replaceChildren(maker);
     };
@@ -252,28 +305,25 @@ export function mount(root: HTMLElement) {
         { class: "row" },
         h("p", { class: "muted small grow" }, t("dashboard.chooseHelp")),
         button(t("dashboard.selectDefault"), () => apply(DEFAULT_KEYS.filter(confirmed)), "ghost"),
-        button(t("dashboard.selectAll"), () => apply(state.catalog.map((m) => m.key).filter(confirmed)), "ghost"),
+        button(t("dashboard.selectAll"), () => apply(confirmedParameterKeys()), "ghost"),
         button(t("dashboard.selectNone"), () => apply([]), "ghost"),
       ),
       h(
         "div",
         { class: "row" },
         search,
-        connected
-          ? h(
-              "label",
-              { class: "check" },
-              h("input", {
-                type: "checkbox",
-                checked: showUnsupported,
-                onchange: (e: Event) => {
-                  showUnsupported = (e.target as HTMLInputElement).checked;
-                  renderList();
-                },
-              }),
-              h("span", null, t("dashboard.pickerShowAll")),
-            )
-          : "",
+        h("label",
+          { class: "check" },
+          h("input", {
+            type: "checkbox",
+            checked: showUnconfirmed,
+            onchange: (e: Event) => {
+              showUnconfirmed = (e.target as HTMLInputElement).checked;
+              renderList();
+            },
+          }),
+          h("span", null, t("dashboard.pickerShowAll")),
+        ),
       ),
       list,
       makerBox,
@@ -755,6 +805,7 @@ export function mount(root: HTMLElement) {
   ];
   void autoStartReading();
   return () => {
+    makerProbe?.abort();
     offs.forEach((f) => f());
     cancelAnimationFrame(raf);
   };

@@ -50,6 +50,11 @@ async function smoke(page, run, data) {
     "A janela não confirmou a pasta portátil do teste: " + data);
   console.log("Aviso inicial e pasta portátil confirmados.");
 
+  await open("Gráficos");
+  await page.getByRole("button", { name: /Escolher parâmetros/ }).click();
+  await page.getByText("Aguardando resposta do veículo.", { exact: true }).waitFor();
+  assert.equal(await page.locator(".picker input[type=checkbox]").count(), 0);
+
   await open("Conexão");
   const demo = page.getByRole("radio", { name: /^Demonstração/ });
   assert.equal(await demo.getAttribute("aria-checked"), "true", "O teste só pode conectar em Demonstração.");
@@ -79,6 +84,21 @@ async function smoke(page, run, data) {
   await button("Injeção e combustível").click();
   await ethanol.locator(".value").filter({ hasText: /\d/ }).waitFor();
   console.log("Pressões de turbo e coletor em painéis e gráficos e teor de etanol na injeção conferidos.");
+
+  await button("Escolher parâmetros").click();
+  assert.ok(await page.locator(".picker input[type=checkbox]").count() > 0);
+  await button("Quadro congelado (02)").click();
+  await button("Ler").click();
+  await page.locator(".parameter-mode").getByText(/P0301/).waitFor();
+  await button("Monitores (06)").click();
+  await button("Ler").click();
+  await page.locator(".parameter-mode tbody tr").first().waitFor();
+  await button("Identificação (09)").click();
+  await button("Ler").click();
+  await page.locator(".parameter-mode").getByText("SIMCAL-0001", { exact: true }).waitFor();
+  await button("Ao vivo (01)").click();
+  await button("Escolher parâmetros").click();
+  console.log("Seletor antes da conexão e modos 01, 02, 06 e 09 conferidos.");
 
   await button("Visão geral").click();
   await open("Gráficos");

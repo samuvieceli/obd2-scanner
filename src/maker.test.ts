@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { makerOffered, stateLabel } from "./maker";
+import { makerOffered, stateLabel, unconfirmedMakerGroups } from "./maker";
 import { pidText, setLang } from "./i18n";
 import { pidCode, pidDetails, pidMatches } from "./ui";
-import { state } from "./store";
+import { confirmedParameterKeys, state } from "./store";
 import type { MakerParam } from "./api";
 
 const param = (over: Partial<MakerParam>): MakerParam => ({
@@ -11,6 +11,7 @@ const param = (over: Partial<MakerParam>): MakerParam => ({
   service: 0x22,
   identifier: "1074",
   header: "700",
+  request_group: 0,
   bit: 0,
   group: "Engine",
   unit: "",
@@ -42,6 +43,31 @@ describe("manufacturer parameters", () => {
   it("offers experimental parameters only when asked", () => {
     expect(makerOffered(param({ verified: true }))).toBe(true);
     expect(makerOffered(param({ verified: false }))).toBe(false);
+  });
+
+  it("lists only this car's confirmed keys and groups remaining catalogue checks", () => {
+    const keys = ["mfr_confirmed", "mfr_one", "mfr_two", "mfr_other", "mfr_experimental"];
+    const params = keys.map((key, i) => param({ key, request_group: i < 3 ? 1 : 2, verified: i < 4 }));
+    state.catalog = [
+      { pid: 0x0C, key: "rpm", unit: "rpm", min: 0, max: 8000, category: "engine" },
+      { pid: 0x77, key: "unknown", unit: "", min: 0, max: 1, category: "engine" },
+    ];
+    state.maker = new Map(params.map((p) => [p.key, p]));
+    state.connection = "connected";
+    state.adapter = {
+      version: "ELM327", protocol: "CAN", protocol_number: "6", transport: "test", likely_clone: false,
+      supported_pids: [0x0C], unconfirmed_pid_from: 0x61, unsupported_at: [],
+    };
+    state.answeredLiveKeys = new Set(["mfr_confirmed"]);
+    expect(confirmedParameterKeys()).toEqual(["battery_voltage", "rpm", "mfr_confirmed"]);
+    expect(unconfirmedMakerGroups(params)).toEqual([["mfr_one", "mfr_two"], ["mfr_other"]]);
+
+    state.vehicleError = { code: "unable_to_connect", message: "" };
+    expect(confirmedParameterKeys()).toEqual([]);
+    state.vehicleError = null;
+    state.connection = "disconnected";
+    state.adapter = null;
+    state.answeredLiveKeys.clear();
   });
 
   it("keeps manufacturer explanations and request identifiers searchable", () => {

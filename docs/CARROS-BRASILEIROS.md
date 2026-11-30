@@ -98,8 +98,9 @@ modelos vendidos aqui com a maior parte dos dados confirmada em carros de verdad
 | Mitsubishi L200 Triton | 200 | 126 |
 
 Como funciona: em **Painel ao vivo → Escolher parâmetros → Parâmetros do fabricante**, escolha o modelo (o chassi
-sugere a marca). Os parâmetros conferidos para o ano-modelo do carro aparecem; os outros só com **Mostrar parâmetros
-experimentais**, com uma etiqueta. Só funciona em carros com protocolo CAN. O decodificador foi conferido contra as
+sugere a marca). **Verificar parâmetros da montadora** consulta os grupos definidos para o modelo. Os que respondem
+entram na lista principal. A opção **Mostrar parâmetros experimentais** inclui na verificação os grupos marcados no
+catálogo como experimentais. Só funciona em carros com protocolo CAN. O decodificador foi conferido contra as
 cerca de 46 mil respostas gravadas nos testes do próprio OBDb.
 
 No RAV4 Hybrid XA50, o catálogo pede o ano-modelo 2023 ou 2025 pelo chassi. A seleção inclui pressão do óleo do motor, velocidade de cada roda e leituras das baterias de tração e de 12 V. Consulte os veículos e as capturas em [Fontes e licenças](CREDITOS.md).
