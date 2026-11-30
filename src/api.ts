@@ -470,7 +470,7 @@ export const api = {
   /** Black box on or off, and the language of the codes it saves. */
   setBlackbox: (enabled: boolean, lang: string) => invoke<void>("set_blackbox", { enabled, lang }),
   /** Keeps the last 2 minutes now: "saved", or "added" to a fault being recorded. */
-  blackboxSaveNow: () => invoke<"saved" | "added">("blackbox_save_now"),
+  blackboxSaveNow: () => invoke<"saved" | "added" | "demo">("blackbox_save_now"),
   /** A value left its alert limits (alerts used as a black box trigger). */
   blackboxAlert: (key: string) => invoke<boolean>("blackbox_alert", { key }),
   listAutoRecordings: () => invoke<AutoRecording[]>("list_auto_recordings"),

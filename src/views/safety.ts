@@ -6,10 +6,11 @@ import { changeLanguage } from "../units";
 import { button, h } from "../ui";
 import { acceptSafety, SAFETY_ITEMS, safetyPending } from "../safety";
 
-let open: HTMLElement | null = null;
+let open: HTMLDialogElement | null = null;
 let openReview = false;
 
 function close() {
+  open?.close();
   open?.remove();
   open = null;
 }
@@ -38,36 +39,38 @@ export function openSafetyNotice(review = false) {
     close();
   }, "primary");
   const box = h(
-    "div",
+    "dialog",
     {
-      class: "overlay",
-      role: "dialog",
-      "aria-modal": "true",
+      class: "card sheet safety-sheet",
       "aria-labelledby": "safety-title",
-      onclick: (e: Event) => review && e.target === box && close(),
-      onkeydown: (e: KeyboardEvent) => review && e.key === "Escape" && close(),
+      oncancel: (e: Event) => {
+        e.preventDefault();
+        if (review) close();
+      },
+      onclick: (e: MouseEvent) => {
+        if (!review || e.target !== box) return;
+        const { left, right, top, bottom } = box.getBoundingClientRect();
+        if (e.clientX < left || e.clientX >= right || e.clientY < top || e.clientY >= bottom) close();
+      },
     },
+    h("div", { class: "row safety-head" }, h("h2", { id: "safety-title", class: "grow" }, t("safety.title")), lang),
+    h("p", { class: "muted" }, t("safety.intro")),
+    h(
+      "ol",
+      { class: "safety-list" },
+      SAFETY_ITEMS.map((id) => h("li", null, h("strong", null, t(`safety.items.${id}.title`)), " ", t(`safety.items.${id}.text`))),
+    ),
     h(
       "div",
-      { class: "card sheet safety-sheet" },
-      h("div", { class: "row safety-head" }, h("h2", { id: "safety-title", class: "grow" }, t("safety.title")), lang),
-      h("p", { class: "muted" }, t("safety.intro")),
-      h(
-        "ol",
-        { class: "safety-list" },
-        SAFETY_ITEMS.map((id) => h("li", null, h("strong", null, t(`safety.items.${id}.title`)), " ", t(`safety.items.${id}.text`))),
-      ),
-      h(
-        "div",
-        { class: "row" },
-        ok,
-        review ? null : button(t("safety.decline"), () => void getCurrentWindow().close().catch(() => undefined), "ghost"),
-      ),
-      review ? null : h("p", { class: "muted small" }, t("safety.reviewHint")),
+      { class: "row wrap" },
+      ok,
+      review ? null : button(t("safety.decline"), () => void getCurrentWindow().close().catch(() => undefined), "ghost"),
     ),
+    review ? null : h("p", { class: "muted small" }, t("safety.reviewHint")),
   );
   document.body.append(box);
   open = box;
+  box.showModal();
   ok.focus();
 }
 

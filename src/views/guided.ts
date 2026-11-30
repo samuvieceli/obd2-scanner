@@ -144,10 +144,11 @@ function batteryPanel(box: HTMLElement): () => void {
     order.forEach((step, i) => {
       const state_ = i < idx ? "done" : i === idx ? "current" : "todo";
       const body: (HTMLElement | string | null)[] = [h("h3", null, t(`battery.steps.${step}.title`))];
+      const demoCharge = step === "charge" && isDemo();
       if (state_ === "current") {
-        const sub = step === "charge" ? `battery.steps.charge.${st.charge}` : `battery.steps.${step}.do`;
+        const sub = demoCharge ? `battery.demo.${st.charge}` : step === "charge" ? `battery.steps.charge.${st.charge}` : `battery.steps.${step}.do`;
         body.push(h("p", null, t(sub)));
-        if (st.hold) body.push(h("p", { class: "warn-text small" }, t(`battery.hold.${st.hold}`)));
+        if (st.hold && !demoCharge) body.push(h("p", { class: "warn-text small" }, t(`battery.hold.${st.hold}`)));
         if (st.progress > 0) body.push(h("progress", { max: 1, value: st.progress }));
       }
       if (step === "rest") body.push(readingLine(r.rest, "rest"));
@@ -158,6 +159,9 @@ function batteryPanel(box: HTMLElement): () => void {
       if (step === "charge") {
         if (r.idle) body.push(h("p", { class: "muted small" }, t("battery.atIdle")), readingLine(r.idle, "charge"));
         if (r.loaded) body.push(h("p", { class: "muted small" }, t("battery.atLoad")), readingLine(r.loaded, "charge"));
+        if (!demoCharge && (r.loaded || (state_ === "current" && st.charge === "loaded"))) {
+          body.push(h("p", { class: "muted small" }, t("battery.headlightsNote")));
+        }
       }
       stepsEl.append(h("li", { class: `guided-step ${state_}` }, ...body));
     });

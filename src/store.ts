@@ -200,6 +200,11 @@ export function hasLiveSource(): boolean {
   return state.connection === "connected" || !!state.playback;
 }
 
+/** True while the connected vehicle is able to send live readings. */
+export function hasLiveReadings(): boolean {
+  return state.connection === "connected" && state.polling && !state.link && !state.vehicleError;
+}
+
 function selectedLiveKeys(): string[] {
   return state.liveKeys.filter(state.selectedPanelActive ? isLiveAvailable : isSupported);
 }
@@ -347,7 +352,7 @@ export function recentValues(maxAgeS = 3, afterT = -Infinity): Record<string, nu
  * shown as if it were live. Replays show their own values.
  */
 export function shownValue(key: string): number | undefined {
-  if (!state.playback && (state.connection !== "connected" || !state.polling || state.link || state.vehicleError)) return undefined;
+  if (!state.playback && !hasLiveReadings()) return undefined;
   return state.latest[key];
 }
 

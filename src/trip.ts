@@ -6,7 +6,7 @@
 // 3. "speed-density" for cars with a MAP sensor and no MAF (very common in
 //    Brazil): air mass = rpm × displacement × efficiency × pressure / (R × T).
 // Ethanol content from PID 52 is used for flex cars when available.
-import { emit, isDemo, isSupported, on, pushCalculated, recentValues, state } from "./store";
+import { emit, hasLiveReadings, isDemo, isSupported, on, pushCalculated, recentValues, state } from "./store";
 import { prefs, profile, saveProfile } from "./prefs";
 import { fuelProps as propsOf, isDieselFuel, type FuelProps } from "./fuels";
 import { advanceFill, closeFill, detectMethod, loadFill, saveFill, startFill, type FillResult, type FillTracker } from "./refuel";
@@ -234,19 +234,24 @@ export function resetTripMeter(id: TripId) {
   emit("trip");
 }
 
-export function resetTrip() {
-  trip.timeS = 0;
-  trip.distanceKm = 0;
-  trip.fuelL = 0;
+function clearInstantReadings() {
   trip.lph = undefined;
   trip.kmpl = undefined;
   trip.source = null;
   lastT = null;
   speedFilter.reset();
+}
+
+export function resetTrip() {
+  trip.timeS = 0;
+  trip.distanceKm = 0;
+  trip.fuelL = 0;
+  clearInstantReadings();
   emit("trip");
 }
 
 function onFrame() {
+  if (!state.playback && !hasLiveReadings()) return;
   // Only values still being read: no phantom distance or fuel from a speed
   // or air flow that stopped updating.
   const v = recentValues();
@@ -282,11 +287,8 @@ export function initTrip() {
   on("frame", onFrame);
   on("connection", () => {
     learnMethod();
-    if (state.connection !== "connected") {
-      lastT = null;
-      speedFilter.reset();
-      persist();
-    }
+    if (!state.playback && !hasLiveReadings()) clearInstantReadings();
+    if (state.connection !== "connected") persist();
   });
   on("profile", () => {
     learnMethod();

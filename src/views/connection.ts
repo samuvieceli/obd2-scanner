@@ -90,13 +90,13 @@ export function mount(root: HTMLElement) {
 
   const render = () => {
     clear(page);
-    page.append(h("h1", null, t("connection.title")), h("p", { class: "lead" }, t("connection.intro")), firstSteps());
+    page.append(h("h1", null, t("connection.title")), h("p", { class: "lead" }, t("connection.intro")));
     if (state.connection === "connected") {
       page.append(connectedCard());
     } else {
       page.append(typePicker(), formCard());
     }
-    page.append(logCard());
+    page.append(firstSteps(), logCard());
   };
 
   /** Short "first steps" card, until the user hides it. */
@@ -420,7 +420,8 @@ export function mount(root: HTMLElement) {
     connectBtn.disabled =
       (form.kind === "serial" && !form.port) || (form.kind === "ble" && (!form.bleId || scanning)) || state.connection === "connecting";
     if (state.connection === "connecting") connectBtn.textContent = t("status.connecting");
-    card.append(h("div", { class: "actions" }, connectBtn));
+    if (form.kind === "demo") card.prepend(connectBtn);
+    else card.append(h("div", { class: "actions" }, connectBtn));
     return card;
   };
 
