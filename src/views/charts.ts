@@ -558,6 +558,7 @@ export function mount(root: HTMLElement) {
       if (!raf) raf = requestAnimationFrame(() => ((raf = 0), refresh()));
     }),
     on("live-keys", renderAll),
+    on("maker", renderAll),
     // Connecting tells which parameters the car answers.
     on("connection", () => {
       if (selected().join() !== [...plots.keys()].join()) {
