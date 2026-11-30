@@ -30,23 +30,30 @@ async function attempt<T>(read: () => Promise<T>): Promise<T | undefined> {
   }
 }
 
-async function capture(moment: "start" | "end", startedAt: number) {
+async function capture(moment: "start" | "end", startedAt: number, connectionId: number) {
+  const current = () => state.connection === "connected" && state.connectionId === connectionId;
+  if (!current()) return;
   const lang = getLang();
   const snap: DiagnosticSnapshot = {};
   if (moment === "start") {
     snap.vehicle = await attempt(api.readVehicleInfo);
+    if (!current()) return;
     if (snap.vehicle) state.vehicle = snap.vehicle;
   }
   snap.dtcs = await attempt(() => api.readDtcs(lang));
+  if (!current()) return;
   if (snap.dtcs) state.dtcs = snap.dtcs;
   if (moment === "start") {
     snap.freeze = await attempt(() => api.readFreezeFrame(lang));
+    if (!current()) return;
     if (snap.freeze) state.freeze = snap.freeze;
   }
   snap.readiness = await attempt(api.readReadiness);
+  if (!current()) return;
   if (snap.readiness) state.readiness = snap.readiness;
   if (moment === "start") {
     snap.mode06 = await attempt(api.readMode06);
+    if (!current()) return;
     if (snap.mode06) state.mode06 = snap.mode06;
   }
   // Failed reads leave their part undefined: save only when something was read.
@@ -56,12 +63,13 @@ async function capture(moment: "start" | "end", startedAt: number) {
 /** Starts saving the reads for `moment` in the background. */
 export function saveDiagnostics(moment: "start" | "end") {
   const startedAt = state.recording.startedAtUnixMs;
+  const connectionId = state.connectionId;
   if (startedAt == null || state.connection !== "connected" || state.playback) return;
   // One after the other: the start reads finish before the end ones.
   running++;
   emit("recording");
   pending = pending
-    .then(() => capture(moment, startedAt))
+    .then(() => capture(moment, startedAt, connectionId))
     .finally(() => {
       running--;
       emit("recording");

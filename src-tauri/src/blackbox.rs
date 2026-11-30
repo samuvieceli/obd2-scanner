@@ -13,6 +13,7 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use obd_core::blackbox::{BlackBox, Clip};
@@ -26,6 +27,7 @@ use crate::{AppState, CmdError, CmdResult};
 pub const DIR: &str = "gravacoes-automaticas";
 /// List of pinned files (never deleted by the limit), inside [`DIR`].
 const PINNED_FILE: &str = "fixadas.json";
+static RETENTION: Mutex<()> = Mutex::new(());
 pub const KEEP_FILES: usize = 30;
 pub const KEEP_BYTES: u64 = 200 * 1024 * 1024;
 
@@ -96,6 +98,7 @@ pub fn save_clip(app: &AppHandle, clip: Clip, now_ms: u64, dir: Option<PathBuf>)
     let events = clip.events.clone();
     let session = clip.into_session(template);
     let ai_dir = app.state::<AppState>().ai_dir.lock().unwrap().clone();
+    let consent = crate::ai::consent_generation();
     // Demo mode: the black box notices faults but keeps no file, so the virtual
     // car never fills the 30-file list or pushes out a real car's recordings.
     if session.is_demo() {
@@ -115,7 +118,7 @@ pub fn save_clip(app: &AppHandle, clip: Clip, now_ms: u64, dir: Option<PathBuf>)
             .ok_or_else(|| std::io::Error::other("no data folder"))
             .and_then(|d| save(&d, &session).inspect(|_| prune(&d)));
         // Already on a background thread: no second thread, no copy.
-        crate::ai::copy_now(ai_dir, &session, obd_ai::store::Source::Automatic);
+        crate::ai::copy_now(ai_dir, &session, obd_ai::store::Source::Automatic, consent);
         let news = match saved {
             Ok(path) => BlackBoxNews {
                 state: "saved",
@@ -218,6 +221,7 @@ fn files(dir: &Path) -> Vec<(String, u64)> {
 /// Deletes the oldest files past the limits. Pinned files are never
 /// deleted and do not count.
 pub fn prune(dir: &Path) {
+    let _retention = RETENTION.lock().unwrap_or_else(|e| e.into_inner());
     let Some(keep) = read_pinned(dir) else {
         return;
     };
@@ -364,25 +368,41 @@ pub async fn list_auto_recordings(state: State<'_, AppState>) -> CmdResult<Vec<A
 #[tauri::command]
 pub fn pin_auto_recording(state: State<'_, AppState>, name: String, pinned: bool) -> CmdResult<()> {
     let dir = dir_of(&state)?;
-    file_in(&dir, &name)?;
-    let mut names = self::pinned(&dir);
+    update_pin(&dir, name, pinned)
+}
+
+fn update_pin(dir: &Path, name: String, pinned: bool) -> CmdResult<()> {
+    let _retention = RETENTION.lock().unwrap_or_else(|e| e.into_inner());
+    file_in(dir, &name)?;
+    let mut names = read_pinned(dir)
+        .ok_or_else(|| CmdError::other("file", "unreadable pinned recordings index"))?;
     if pinned {
         names.insert(name);
     } else {
         names.remove(&name);
     }
-    save_pinned(&dir, &names).map_err(|e| CmdError::other("file", e))
+    save_pinned(dir, &names).map_err(|e| CmdError::other("file", e))
 }
 
 #[tauri::command]
 pub fn delete_auto_recording(state: State<'_, AppState>, name: String) -> CmdResult<()> {
     let dir = dir_of(&state)?;
+    let _retention = RETENTION.lock().unwrap_or_else(|e| e.into_inner());
     std::fs::remove_file(file_in(&dir, &name)?).map_err(|e| CmdError::other("file", e))?;
-    let mut names = pinned(&dir);
-    if names.remove(&name) {
+    if let Some(mut names) = read_pinned(&dir)
+        && names.remove(&name)
+    {
         let _ = save_pinned(&dir, &names);
     }
     Ok(())
+}
+
+pub(crate) fn owns_recording(dir: &Path, path: &Path) -> bool {
+    path.parent() == Some(dir)
+        && path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|name| name.starts_with("falha-") && name.ends_with(".json"))
 }
 
 /// The folder, created if needed, to show it in the file manager.

@@ -89,10 +89,11 @@ export function buildReportHtml(r: RecordingReport, name?: string): string {
   const startDtcs = first.dtcs;
   const endDtcs = diag.length > 1 ? diag[diag.length - 1].dtcs : undefined;
   if (startDtcs) {
-    const list = (title: string, items: DtcInfo[]) =>
-      `<h3>${e(title)} (${items.length})</h3>` +
+    const list = (title: string, items: DtcInfo[], available?: boolean) => available === false
+      ? `<h3>${e(title)}</h3><p>${e(t("dtc.unavailable"))}</p>`
+      : `<h3>${e(title)} (${items.length})</h3>` +
       (items.length ? dtcList(items) : `<p>${e(t("dtc.noCodes"))}</p>`);
-    parts.push(list(t("dtc.stored"), startDtcs.stored), list(t("dtc.pending"), startDtcs.pending), list(t("dtc.permanent"), startDtcs.permanent));
+    parts.push(list(t("dtc.stored"), startDtcs.stored, startDtcs.storedAvailable), list(t("dtc.pending"), startDtcs.pending, startDtcs.pendingAvailable), list(t("dtc.permanent"), startDtcs.permanent, startDtcs.permanentSupported));
   } else parts.push(notSaved);
   // What the codes say together (start and end codes combined).
   const codeReports = [startDtcs, endDtcs].filter((x) => x !== undefined);
@@ -122,7 +123,7 @@ export function buildReportHtml(r: RecordingReport, name?: string): string {
     const fresh = [...endDtcs.stored, ...endDtcs.pending, ...endDtcs.permanent].filter((d) => !before.has(d.code) && !seen.has(d.code) && seen.add(d.code));
     parts.push(
       `<h3>${e(t("report.newCodes"))}</h3>`,
-      fresh.length ? `<p class="sev-warning">${e(t("report.newCodesFound"))}</p>${dtcList(fresh)}` : `<p>${e(t("report.noNewCodes"))}</p>`,
+      fresh.length ? `<p class="sev-warning">${e(t("report.newCodesFound"))}</p>${dtcList(fresh)}` : `<p>${e(t(endDtcs.storedAvailable === false || endDtcs.pendingAvailable === false ? "dtc.unavailable" : "report.noNewCodes"))}</p>`,
     );
   }
 

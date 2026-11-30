@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex, OnceLock};
 
+use serde::de::{Error as _, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::elm327::VehicleIdentity;
@@ -25,7 +26,7 @@ pub struct Frame {
 /// In files it is still a JSON object: `{"rpm": 812.5, "speed": 0}`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Values {
-    keys: Arc<[&'static str]>,
+    keys: Arc<[Arc<str>]>,
     vals: Box<[f64]>,
 }
 
@@ -33,11 +34,13 @@ pub struct Values {
 /// not shared (only memory, never correctness, depends on this).
 const MAX_SHARED_KEY_SETS: usize = 4096;
 
-/// Most distinct parameter names the program keeps. The catalog and the
-/// manufacturer tables have a few thousand; the cap only stops a damaged or
-/// hostile file with millions of made-up names from eating memory (each
-/// name is kept for the whole run).
+/// Most distinct parameter names kept for reuse. Names past this cap still
+/// belong to their frames and are released when those frames are dropped.
 const MAX_NAMES: usize = 20_000;
+const MAX_FRAME_VALUES: usize = 512;
+const MAX_SESSION_FRAMES: usize = 1_500_000;
+const MAX_SESSION_VALUES: usize = 10_000_000;
+const MAX_SESSION_KEYS: usize = 2048;
 
 /// Longest parameter name accepted from a file (the longest real one is
 /// about 30 characters).
@@ -54,28 +57,26 @@ pub fn is_param_name(name: &str) -> bool {
 }
 
 /// The one shared copy of a parameter name. Names come from the PID
-/// catalog and from opened files, so the set stays small; `None` once
-/// [`MAX_NAMES`] different names were seen.
-fn intern(name: &str) -> Option<&'static str> {
-    static NAMES: OnceLock<Mutex<HashSet<&'static str>>> = OnceLock::new();
+/// catalog and from opened files.
+fn intern(name: &str) -> Arc<str> {
+    static NAMES: OnceLock<Mutex<HashSet<Arc<str>>>> = OnceLock::new();
     let mut names = NAMES
         .get_or_init(Default::default)
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     if let Some(n) = names.get(name) {
-        return Some(n);
+        return n.clone();
     }
-    if names.len() >= MAX_NAMES {
-        return None;
+    let n: Arc<str> = Arc::from(name);
+    if names.len() < MAX_NAMES {
+        names.insert(n.clone());
     }
-    let n: &'static str = Box::leak(name.to_owned().into_boxed_str());
-    names.insert(n);
-    Some(n)
+    n
 }
 
 /// The shared copy of a sorted list of names.
-fn shared_keys(keys: Vec<&'static str>) -> Arc<[&'static str]> {
-    static SETS: OnceLock<Mutex<HashSet<Arc<[&'static str]>>>> = OnceLock::new();
+fn shared_keys(keys: Vec<Arc<str>>) -> Arc<[Arc<str>]> {
+    static SETS: OnceLock<Mutex<HashSet<Arc<[Arc<str>]>>>> = OnceLock::new();
     let mut sets = SETS
         .get_or_init(Default::default)
         .lock()
@@ -83,7 +84,7 @@ fn shared_keys(keys: Vec<&'static str>) -> Arc<[&'static str]> {
     if let Some(k) = sets.get(keys.as_slice()) {
         return k.clone();
     }
-    let k: Arc<[&'static str]> = keys.into();
+    let k: Arc<[Arc<str>]> = keys.into();
     if sets.len() < MAX_SHARED_KEY_SETS {
         sets.insert(k.clone());
     }
@@ -92,15 +93,18 @@ fn shared_keys(keys: Vec<&'static str>) -> Arc<[&'static str]> {
 
 impl Values {
     pub fn get(&self, key: &str) -> Option<&f64> {
-        self.keys.binary_search(&key).ok().map(|i| &self.vals[i])
+        self.keys
+            .binary_search_by(|candidate| candidate.as_ref().cmp(key))
+            .ok()
+            .map(|i| &self.vals[i])
     }
 
-    pub fn keys(&self) -> impl Iterator<Item = &'static str> + '_ {
-        self.keys.iter().copied()
+    pub fn keys(&self) -> impl Iterator<Item = &str> + '_ {
+        self.keys.iter().map(AsRef::as_ref)
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = (&'static str, &f64)> {
-        self.keys.iter().copied().zip(self.vals.iter())
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &f64)> {
+        self.keys().zip(self.vals.iter())
     }
 
     pub fn len(&self) -> usize {
@@ -113,13 +117,16 @@ impl Values {
 }
 
 impl<'a> IntoIterator for &'a Values {
-    type Item = (&'static str, &'a f64);
+    type Item = (&'a str, &'a f64);
     type IntoIter = std::iter::Zip<
-        std::iter::Copied<std::slice::Iter<'a, &'static str>>,
+        std::iter::Map<std::slice::Iter<'a, Arc<str>>, fn(&Arc<str>) -> &str>,
         std::slice::Iter<'a, f64>,
     >;
     fn into_iter(self) -> Self::IntoIter {
-        self.keys.iter().copied().zip(self.vals.iter())
+        self.keys
+            .iter()
+            .map(AsRef::as_ref as fn(&Arc<str>) -> &str)
+            .zip(self.vals.iter())
     }
 }
 
@@ -136,10 +143,10 @@ impl<K: AsRef<str>> FromIterator<(K, f64)> for Values {
         // Sorted by name, one entry per name (the last one wins, as in a map).
         // A value that is not a number (NaN, infinite) is not a reading: JSON
         // could not even write it back.
-        let map: BTreeMap<&'static str, f64> = iter
+        let map: BTreeMap<Arc<str>, f64> = iter
             .into_iter()
             .filter(|(_, v)| v.is_finite())
-            .filter_map(|(k, v)| Some((intern(k.as_ref())?, v)))
+            .map(|(k, v)| (intern(k.as_ref()), v))
             .collect();
         let (keys, vals): (Vec<_>, Vec<_>) = map.into_iter().unzip();
         Values {
@@ -166,12 +173,66 @@ impl<'de> Deserialize<'de> for Values {
     /// that is not a parameter name ([`is_param_name`]) and an empty value
     /// (`null`, which is how JSON writes a number that is not finite).
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        Ok(BTreeMap::<String, Option<f64>>::deserialize(d)?
-            .into_iter()
-            .filter_map(|(k, v)| Some((k, v?)))
-            .filter(|(k, _)| is_param_name(k))
-            .collect())
+        struct FrameValues;
+        impl<'de> Visitor<'de> for FrameValues {
+            type Value = Values;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a bounded object of parameter readings")
+            }
+            fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<Values, M::Error> {
+                let mut entries = BTreeMap::new();
+                let mut count = 0;
+                while let Some((name, value)) = map.next_entry::<String, Option<f64>>()? {
+                    count += 1;
+                    if count > MAX_FRAME_VALUES {
+                        return Err(M::Error::custom("too many parameters in one frame"));
+                    }
+                    if is_param_name(&name) {
+                        entries.insert(name, value);
+                    }
+                }
+                Ok(entries
+                    .into_iter()
+                    .filter_map(|(name, value)| value.map(|v| (name, v)))
+                    .collect())
+            }
+        }
+        d.deserialize_map(FrameValues)
     }
+}
+
+fn deserialize_frames<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Frame>, D::Error> {
+    struct Frames;
+    impl<'de> Visitor<'de> for Frames {
+        type Value = Vec<Frame>;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a bounded sequence of frames in time order")
+        }
+        fn visit_seq<S: SeqAccess<'de>>(self, mut seq: S) -> Result<Vec<Frame>, S::Error> {
+            let mut frames: Vec<Frame> = Vec::new();
+            let mut sets = HashSet::new();
+            let mut keys = HashSet::new();
+            let mut samples = 0;
+            while let Some(frame) = seq.next_element::<Frame>()? {
+                samples += frame.values.len();
+                if frames.len() >= MAX_SESSION_FRAMES || samples > MAX_SESSION_VALUES {
+                    return Err(S::Error::custom("too many readings in one recording"));
+                }
+                if frames.last().is_some_and(|last| last.t_ms > frame.t_ms) {
+                    return Err(S::Error::custom("recording frames are out of time order"));
+                }
+                if sets.len() >= MAX_SHARED_KEY_SETS || sets.insert(frame.values.keys.as_ptr()) {
+                    keys.extend(frame.values.keys.iter().cloned());
+                    if keys.len() > MAX_SESSION_KEYS {
+                        return Err(S::Error::custom("too many different recording parameters"));
+                    }
+                }
+                frames.push(frame);
+            }
+            Ok(frames)
+        }
+    }
+    d.deserialize_seq(Frames)
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -185,6 +246,7 @@ pub struct Session {
     pub protocol: String,
     pub vehicle: VehicleIdentity,
     pub pids: Vec<PidMeta>,
+    #[serde(deserialize_with = "deserialize_frames")]
     pub frames: Vec<Frame>,
     /// Moments the driver marked during the recording (milliseconds since
     /// the start), e.g. "the engine stumbled here". Missing in older files.
@@ -315,24 +377,29 @@ impl Session {
             .unwrap_or(0.0)
     }
 
-    /// Columns present in the frames, in catalog order.
-    fn columns(&self) -> Vec<(String, String)> {
+    pub fn reading_keys(&self) -> Vec<&str> {
         // Frames share their list of names, so each distinct list is looked
         // at once (a long recording has hundreds of thousands of frames and
         // usually a handful of lists).
-        let mut seen: Vec<&Arc<[&'static str]>> = Vec::new();
-        let mut present: Vec<&'static str> = Vec::new();
+        let mut seen = HashSet::new();
+        let mut unique = HashSet::new();
+        let mut present = Vec::new();
         for f in &self.frames {
-            if seen.iter().any(|k| Arc::ptr_eq(k, &f.values.keys)) {
+            if !seen.insert(f.values.keys.as_ptr()) {
                 continue;
             }
-            seen.push(&f.values.keys);
             for k in f.values.keys() {
-                if !present.contains(&k) {
+                if unique.insert(k) {
                     present.push(k);
                 }
             }
         }
+        present
+    }
+
+    /// Columns present in the frames, in catalog order.
+    fn columns(&self) -> Vec<(String, String)> {
+        let present = self.reading_keys();
         let mut cols: Vec<(String, String)> = self
             .pids
             .iter()
@@ -431,6 +498,15 @@ impl Session {
 mod tests {
     use super::*;
     use crate::pid::find_by_key;
+
+    #[test]
+    fn frames_have_a_structural_limit_independent_of_file_size() {
+        let many_values: BTreeMap<_, _> = (0..=MAX_FRAME_VALUES)
+            .map(|i| (format!("value{i}"), i))
+            .collect();
+        let frame = serde_json::json!({ "t_ms": 0, "values": many_values });
+        assert!(serde_json::from_value::<Frame>(frame).is_err());
+    }
 
     #[test]
     fn demo_sessions_are_recognised_by_the_adapter_text() {

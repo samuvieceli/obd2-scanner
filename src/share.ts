@@ -2,10 +2,9 @@
 // facts, ready to paste (Ctrl+V) in WhatsApp, Telegram or an e-mail. Always
 // light background with dark text, whatever the app theme, so it reads well
 // in any chat. If the clipboard refuses an image, the card is saved as PNG.
-import { save } from "@tauri-apps/plugin-dialog";
-import { api } from "./api";
+import { pickExport } from "./file-dialog";
+import { api, type Session } from "./api";
 import { getLang, t } from "./i18n";
-import { profile } from "./prefs";
 import { state } from "./store";
 import { errorText, timestampForFile, toast } from "./ui";
 
@@ -27,14 +26,10 @@ const GREY = "#6b7280";
 const ACCENT = "#0e7490";
 const TAG = "#b45309";
 
-/** "Meu carro · Volkswagen 2024 · 9BW…" */
-export function vehicleLine(): string {
+/** Generic vehicle details approved for a shared picture. */
+function vehicleLine(): string {
   const v = state.vehicle?.vinInfo;
-  const parts = [profile().name];
-  if (v?.manufacturer) parts.push(v.model_year ? `${v.manufacturer} ${v.model_year}` : v.manufacturer);
-  const vin = state.vehicle?.identity.vin;
-  if (vin) parts.push(`VIN ${vin}`);
-  return parts.join(" · ");
+  return v?.manufacturer ? [v.manufacturer, v.model_year].filter(Boolean).join(" ") : "";
 }
 
 function wrap(ctx: CanvasRenderingContext2D, text: string, width: number): string[] {
@@ -52,7 +47,7 @@ function wrap(ctx: CanvasRenderingContext2D, text: string, width: number): strin
 }
 
 /** Draws the card: title, vehicle and date, lines, then an optional picture. */
-export function drawCard(title: string, lines: Line[], picture?: HTMLCanvasElement): HTMLCanvasElement {
+export function drawCard(title: string, lines: Line[], picture?: HTMLCanvasElement, recording: Pick<Session, "started_at_unix_ms"> | undefined = state.playback?.session): HTMLCanvasElement {
   const font = (size: number, bold = false) => `${bold ? "700 " : ""}${size}px "Segoe UI", system-ui, sans-serif`;
   const measure = document.createElement("canvas").getContext("2d")!;
   // First pass: layout.
@@ -67,8 +62,8 @@ export function drawCard(title: string, lines: Line[], picture?: HTMLCanvasEleme
     }
   };
   add(title, 44, INK, true);
-  add(vehicleLine(), 26, GREY);
-  add(new Date().toLocaleString(getLang(), { dateStyle: "long", timeStyle: "short" }), 26, GREY);
+  if (!recording && state.connection === "connected") add(vehicleLine(), 26, GREY);
+  add(new Date(recording?.started_at_unix_ms ?? Date.now()).toLocaleString(getLang(), { dateStyle: "long", timeStyle: "short" }), 26, GREY);
   y += 16;
   for (const l of lines) {
     if (l.gap) y += 18;
@@ -118,7 +113,7 @@ export async function copyCard(card: HTMLCanvasElement, fileName: string) {
   } catch {
     /* fall back to a file */
   }
-  const path = await save({ defaultPath: `${fileName}-${timestampForFile()}.png`, filters: [{ name: "PNG", extensions: ["png"] }] });
+  const path = await pickExport(`${fileName}-${timestampForFile()}.png`);
   if (!path) return;
   try {
     await api.saveFile(path, Array.from(new Uint8Array(await blob.arrayBuffer())));

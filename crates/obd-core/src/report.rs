@@ -154,8 +154,8 @@ type Totals = (f64, f64, f64, usize);
 type Point = (f64, f64);
 
 /// Totals per parameter, in catalog order (unknown names last).
-fn stats(s: &Session) -> Vec<(&'static str, Totals)> {
-    let mut acc: BTreeMap<&'static str, Totals> = BTreeMap::new();
+fn stats(s: &Session) -> Vec<(&str, Totals)> {
+    let mut acc: BTreeMap<&str, Totals> = BTreeMap::new();
     for f in &s.frames {
         for (k, v) in &f.values {
             if !v.is_finite() {

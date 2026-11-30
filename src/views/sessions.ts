@@ -1,5 +1,6 @@
 // Recording, export (CSV/JSON), opening recordings and the diagnostic report.
-import { ask, open, save } from "@tauri-apps/plugin-dialog";
+import { ask } from "@tauri-apps/plugin-dialog";
+import { pickExport, pickRecording } from "../file-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { api, type AutoRecording, type Session } from "../api";
 import { fmtNum, getLang, t } from "../i18n";
@@ -48,10 +49,7 @@ export function mount(root: HTMLElement) {
 
   const doExport = async (format: "csv" | "csv_br" | "json") => {
     const ext = format === "json" ? "json" : "csv";
-    const path = await save({
-      defaultPath: `obd2-gravacao-${timestampForFile()}.${ext}`,
-      filters: [{ name: ext.toUpperCase(), extensions: [ext] }],
-    });
+    const path = await pickExport(`obd2-gravacao-${timestampForFile()}.${ext}`);
     if (!path) return;
     try {
       await api.exportSession(format, path);
@@ -73,8 +71,8 @@ export function mount(root: HTMLElement) {
   const exportBtns = opts.map((o) => o.b);
 
   const pick = async () => {
-    const path = await open({ multiple: false, filters: [{ name: "JSON", extensions: ["json"] }] });
-    if (!path || Array.isArray(path)) return null;
+    const path = await pickRecording();
+    if (!path) return null;
     try {
       return { name: path.split(/[\\/]/).pop() ?? path, session: await api.loadSession(path) };
     } catch (e) {
@@ -101,8 +99,8 @@ export function mount(root: HTMLElement) {
   };
   const lastReportBtn = button(t("sessions.reportLast"), () => busy(lastReportBtn, () => showReport()), "primary");
   const fileReportBtn = button(t("sessions.reportFile"), async () => {
-    const path = await open({ multiple: false, filters: [{ name: "JSON", extensions: ["json"] }] });
-    if (!path || Array.isArray(path)) return;
+    const path = await pickRecording();
+    if (!path) return;
     await busy(fileReportBtn, () => showReport(path, path.split(/[\\/]/).pop()));
   }, "secondary");
 
@@ -270,7 +268,7 @@ async function replay(name: string, session: Session) {
 
 /** Shows a report over the screen, with print (PDF) and save (HTML). */
 export function openReport(html: string, fileName = "obd2-relatorio") {
-  const frame = h("iframe", { class: "report-frame", title: t("sessions.reportTitle") });
+  const frame = h("iframe", { class: "report-frame", title: t("sessions.reportTitle"), sandbox: "allow-same-origin allow-modals" });
   const close = () => {
     overlay.remove();
     document.removeEventListener("keydown", onKey);
@@ -283,7 +281,7 @@ export function openReport(html: string, fileName = "obd2-relatorio") {
     frame.contentWindow?.print();
   };
   const saveHtml = async () => {
-    const path = await save({ defaultPath: `${fileName}-${timestampForFile()}.html`, filters: [{ name: "HTML", extensions: ["html"] }] });
+    const path = await pickExport(`${fileName}-${timestampForFile()}.html`);
     if (!path) return;
     try {
       await api.saveText(path, html);

@@ -57,7 +57,10 @@ export function readingLabel(): string {
 
 export async function toggleRecording() {
   const starting = !state.recording.recording;
-  state.recording = starting ? await api.startRecording() : await api.stopRecording();
+  const connectionId = state.connectionId;
+  const recording = starting ? await api.startRecording(connectionId) : await api.stopRecording();
+  if (state.connectionId !== connectionId) return;
+  state.recording = recording;
   emit("recording");
   // Codes, readiness and Mode 06 are saved with the recording.
   saveDiagnostics(starting ? "start" : "end");

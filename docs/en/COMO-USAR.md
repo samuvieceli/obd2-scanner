@@ -308,11 +308,15 @@ On the **Trouble codes** screen, click **Read codes**. They show up in three lis
 
 Each code comes with its description. A manufacturer's own codes without a reliable source show no invented description, but a hint on where to look it up. **Read freeze frame** shows the values from the moment the fault happened (engine speed, temperature, speed...). In **Look up a code** you type any code (e.g. P0301) to see what it means, even without a car. **Copy image** builds a card with the codes to send by WhatsApp.
 
+If the control unit does not answer, the list is unavailable. The app only confirms a list is empty after a valid follow-up read.
+
 **Clear codes** asks for confirmation and only works with the car stationary, the engine off, and the ignition on (see [§14](#14-read-only-safety)). Clear only after the repair: it also clears the freeze frame and resets the readiness monitors.
 
 ## 8. Recording, playing back and generating the report
 
 **Record:** click **Record** on the Live dashboard (the same button becomes **Stop recording**) or **Start recording** on the **Recordings & reports** screen. If reading is stopped or paused, it starts together with the recording. If you pause reading in the middle, the recording has no data until you resume (the Recordings & reports screen warns you). The recording keeps the parameters being read (those of the Dashboard and the extra ones chosen in the Charts) and, along with them, a diagnostic reading at the start and another at the end (see *What the recording keeps*, under **Exported files**). While recording, **Mark event** (or the **Space** key) marks the moment of a jolt or noise.
+
+Disconnecting, switching cars or running out of reconnection attempts ends the recording and leaves it ready to export. The app resumes a recording after reopening the adapter only if it can confirm the same car by VIN.
 
 **Play back:** in **Recordings & reports → Replay recording**, choose a JSON file saved earlier. The dashboard, the HUD, the charts and the interpretation show the recording as if live, with pause, speed (up to 8×) and a position bar at the top. **Close recording** goes back to normal. To see the whole recording at once in the charts, use **View on charts**.
 
@@ -344,7 +348,7 @@ Under **Settings → Units**, choose a preset (**Brazil**, **Europe**, **USA**, 
 
 ## 12. Automatic reconnection
 
-With **Reconnect automatically if the connection drops** on, the app retries for up to three minutes, with waits of 1, 2, 3, 5, 8 and then 10 seconds. The yellow bar shows the attempt and the time until the next one. The parameter selection and any recording in progress are preserved. **Stop and disconnect** stops reconnection. **Cancel** on the Connection screen interrupts an opening in progress.
+With **Reconnect automatically if the connection drops** on, the app retries for up to three minutes, with waits of 1, 2, 3, 5, 8 and then 10 seconds. The yellow bar shows the attempt and the time until the next one. The parameter selection is preserved. A recording only resumes after the same car is confirmed by VIN. **Stop and disconnect** stops reconnection. **Cancel** on the Connection screen interrupts an opening in progress.
 
 For USB and classic Bluetooth, the app verifies the adapter's identity before reopening a COM port. If Windows changes the port number, the app looks for the same USB serial number or Bluetooth address. If that identity is missing or ambiguous, select the port again on the Connection screen.
 
@@ -390,7 +394,7 @@ In **Settings → AI (Claude Desktop)** you can let **Claude Desktop** read your
 3. Choose the **privacy**: **Private** (default) hides the VIN, the profile name and any location; dates, make and model year stay. **Everything** shows it all.
 4. Click **Set up Claude Desktop**, close and reopen Claude Desktop and ask, for example: "analyze my last recording".
 
-With access on, the recordings you make and the automatic fault recordings are added to the list by themselves (unchecked). You can also **add a recording file** or **copy the automatic recordings** that already exist. **Remove** deletes only the AI's copy; the original recording stays. The **access log** shows queries from the AI. If the program cannot record a query, Claude Desktop receives an error and the data stays on the computer. **Delete everything for the AI** turns access off, deletes the copies, the key and the access log, and puts the options back to the defaults (Private).
+With access on, the recordings you make and the automatic fault recordings are added to the list by themselves (unchecked). You can also **add a recording file** or **copy the automatic recordings** that already exist. **Remove** deletes only the AI's copy; the original recording stays. The **access log** shows queries from the AI. If the program cannot record a query, Claude Desktop receives an error and the data stays on the computer. **Delete everything for the AI** turns access off, deletes the copies, the key and the access log, and switches the options and the active diary back to Private. Imports started before the reset are canceled.
 
 The AI can only **read**: it cannot delete, change settings or send any command to the car. Its conclusions are hints, like the program's own: confirm them on the car.
 
@@ -484,11 +488,11 @@ There is a **"Delete the application data"** box, unticked by default. Ticked, i
 
 ## Exported files
 
-While recording, the program also keeps a **safety copy** on the disk, updated at least every minute, in the file `gravacao-em-andamento.jsonl` of the data folder (on the portable version, in `OBD2-Scanner-dados`). If the program or the computer shuts down in the middle of the recording, the next time it opens it comes back as the "last recording", ready to export in **Recordings & reports**. The next recording replaces this copy.
+While recording, the program also keeps a **safety copy** on the disk, updated at least every minute, in the file `gravacao-em-andamento.jsonl` of the data folder (on the portable version, in `OBD2-Scanner-dados`). If the program or the computer shuts down in the middle of the recording, the next time it opens it comes back as the "last recording", ready to export in **Recordings & reports**. The next recording replaces this copy. If the drive is too slow or full, the part already saved remains recoverable and the recording continues in memory. Use the app's picker to choose files on a local drive for import or export.
 
 **Mark event:** while recording, press the red **Mark event** button (on the Dashboard and the HUD) or the **Space** key the moment you notice a jolt, a fault or a noise. In the **Charts** of an open recording, each mark appears as a dashed red line (★1, ★2...) and a button that zooms the charts in on that moment. During playback, **Next marker** jumps to 5 seconds before the event. In the CSV, the `mark` column is 1 on the first reading after each mark.
 
-- **Copy image** (**Trouble codes** and **Charts** screens): builds a light card with the car, the date, the codes (and the freeze frame, if read) or the charts with minimum and maximum, and copies it to the clipboard. Paste with **Ctrl+V** into WhatsApp, Telegram or e-mail to send to a mechanic. If Windows does not accept the copy, the image is saved as a PNG.
+- **Copy image** (**Trouble codes** and **Charts** screens): builds a light card with the date, the codes (and the freeze frame, if read) or the charts with minimum and maximum, and copies it to the clipboard. The card omits the VIN and profile name. Sharing a recording uses its original date. Paste with **Ctrl+V** into WhatsApp, Telegram or e-mail to send to a mechanic. If Windows does not accept the copy, the image is saved as a PNG.
 - **CSV for Excel (Portuguese/European)**: separator `;` and decimal comma. Opens with a double click in Brazilian Excel.
 - **Standard CSV**: separator `,` and decimal point.
 - **JSON**: the complete recording, it can be reopened in the program (**Recordings & reports → Replay recording** or **View on charts**).

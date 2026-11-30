@@ -7,11 +7,12 @@
 pub mod ai;
 mod blackbox;
 mod debug;
+mod files;
 mod portable;
 mod recorder;
 mod worker;
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -64,13 +65,17 @@ struct AppState {
     worker: Mutex<Option<Worker>>,
     connection_attempt: Mutex<Arc<AtomicBool>>,
     connection_io: Mutex<()>,
+    file_grants: Mutex<files::FileGrants>,
+    session_load_io: Mutex<()>,
+    transfers: Mutex<files::Transfers>,
     recorder: Arc<Mutex<Recorder>>,
+    recording_scope: Mutex<Option<(u64, Arc<AtomicBool>)>>,
     /// Last minutes of live data, saved around a fault (see blackbox.rs).
     blackbox: Mutex<blackbox::BlackBoxState>,
     adapter: Mutex<Option<AdapterInfo>>,
     identity: Mutex<VehicleIdentity>,
     /// Frames of a recording recovered at start-up, shown once to the user.
-    recovered: Mutex<Option<usize>>,
+    recovery: Mutex<Option<std::thread::JoinHandle<Option<usize>>>>,
     /// The AT terminal sent a command that may have changed the adapter's
     /// setup (headers, protocol, reset...): set it up again on leaving.
     terminal_changed_setup: AtomicBool,
@@ -89,13 +94,32 @@ impl AppState {
         next
     }
 
-    fn close_connection(&self) {
+    fn close_connection(&self, app: &AppHandle) {
         let old = self.worker.lock().unwrap().take();
         // Joining saves the final black box clip with the old adapter and car.
         drop(old);
+        self.stop_active_recording(app);
         *self.adapter.lock().unwrap() = None;
         *self.identity.lock().unwrap() = VehicleIdentity::default();
         self.terminal_changed_setup.store(false, Ordering::Relaxed);
+    }
+
+    fn finish_recording(&self, recorder: &mut Recorder) {
+        let was_recording = recorder.is_recording();
+        recorder.stop();
+        if was_recording && let Some(session) = recorder.last.clone() {
+            let dir = self.ai_dir.lock().unwrap().clone();
+            ai::copy_if_enabled(dir, session, obd_ai::store::Source::Recording);
+        }
+    }
+
+    fn stop_active_recording(&self, app: &AppHandle) {
+        let mut recorder = self.recorder.lock().unwrap();
+        self.recording_scope.lock().unwrap().take();
+        if recorder.is_recording() {
+            self.finish_recording(&mut recorder);
+            let _ = app.emit("recording-status", recording_status(&recorder));
+        }
     }
 }
 
@@ -122,28 +146,61 @@ where
     T: Send + 'static,
     F: FnOnce(&mut Elm327) -> Result<T, ObdError> + Send + 'static,
 {
-    let tx = {
+    on_worker_for(state, None, f).await
+}
+
+async fn on_worker_for<T, F>(
+    state: &State<'_, AppState>,
+    connection_id: Option<u64>,
+    f: F,
+) -> CmdResult<T>
+where
+    T: Send + 'static,
+    F: FnOnce(&mut Elm327) -> Result<T, ObdError> + Send + 'static,
+{
+    const QUEUED: u8 = 0;
+    const RUNNING: u8 = 1;
+    const EXPIRED: u8 = 2;
+    let deadline = Instant::now() + Duration::from_secs(90);
+    let phase = Arc::new(AtomicU8::new(QUEUED));
+    let rx = {
         let guard = state.worker.lock().unwrap();
-        let w = guard.as_ref().ok_or(ObdError::NotConnected)?;
+        let w = guard
+            .as_ref()
+            .filter(|worker| connection_id.is_none_or(|id| worker.connection_id == id))
+            .ok_or(ObdError::NotConnected)?;
         // Hand the job over now; wait for the answer without holding the lock.
         let (tx, rx) = std::sync::mpsc::channel();
-        let job_tx = tx.clone();
-        let _ = w.call_async(move |elm| {
-            let _ = job_tx.send(f(elm));
-        });
-        drop(tx);
+        let job_phase = phase.clone();
+        w.call_async(move |elm| {
+            if Instant::now() >= deadline
+                || job_phase
+                    .compare_exchange(QUEUED, RUNNING, Ordering::Relaxed, Ordering::Relaxed)
+                    .is_err()
+            {
+                let _ = tx.send(Err(ObdError::Timeout));
+                return;
+            }
+            let _ = tx.send(f(elm));
+        })?;
         rx
     };
     blocking(move || {
-        tx.recv_timeout(Duration::from_secs(90))
-            .map_err(|e| {
-                CmdError::from(match e {
-                    // The job was dropped: the link is down and being reopened.
-                    std::sync::mpsc::RecvTimeoutError::Disconnected => ObdError::NotConnected,
-                    std::sync::mpsc::RecvTimeoutError::Timeout => ObdError::Timeout,
-                })
-            })?
-            .map_err(CmdError::from)
+        use std::sync::mpsc::RecvTimeoutError;
+        let result = match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            Ok(result) => result,
+            Err(RecvTimeoutError::Disconnected) => Err(ObdError::NotConnected),
+            Err(RecvTimeoutError::Timeout) => {
+                match phase.compare_exchange(QUEUED, EXPIRED, Ordering::Relaxed, Ordering::Relaxed)
+                {
+                    Ok(_) => Err(ObdError::Timeout),
+                    // An operation already on the wire can still succeed. Wait
+                    // for its actual result, especially when clearing codes.
+                    Err(_) => rx.recv().unwrap_or(Err(ObdError::NotConnected)),
+                }
+            }
+        };
+        result.map_err(CmdError::from)
     })
     .await
 }
@@ -260,8 +317,10 @@ pub(crate) fn brand_of(vin: Option<&str>) -> Option<&'static str> {
 
 /// VIN known from an earlier read, or read now (cheap, once per connection).
 fn ensure_vin(elm: &mut Elm327, known: Option<String>) -> Option<String> {
-    let vin = known.or_else(|| elm.read_vehicle_identity().vin);
-    if let Some(v) = &vin {
+    let vin = known.or_else(|| elm.read_vin());
+    if let Some(v) = &vin
+        && !elm.info.transport.starts_with("Demo")
+    {
         debug::DIARY.add_vin(v);
     }
     vin
@@ -271,6 +330,7 @@ fn ensure_vin(elm: &mut Elm327, known: Option<String>) -> Option<String> {
 #[serde(rename_all = "camelCase")]
 struct ConnectRequest {
     target: ConnectionTarget,
+    connection_id: u64,
     #[serde(default)]
     config: ElmConfig,
     /// Demo only: imitate a quirky clone adapter.
@@ -295,10 +355,12 @@ struct LogEvent {
     text: String,
 }
 
-fn make_logger(app: &AppHandle) -> obd_core::elm327::Logger {
+fn make_logger(app: &AppHandle, record_wire: bool) -> obd_core::elm327::Logger {
     let app = app.clone();
     Box::new(move |dir, text| {
-        debug::elm(dir, text);
+        if record_wire {
+            debug::elm(dir, text);
+        }
         let _ = app.emit(
             "elm-log",
             LogEvent {
@@ -325,7 +387,7 @@ fn open_adapter(
             .map(|left| left.min(max))
             .ok_or(ObdError::Timeout)
     };
-    if debug::on() {
+    if debug::on() && !matches!(req.target, ConnectionTarget::Demo) {
         debug::link(
             "opening adapter",
             Some(
@@ -335,7 +397,10 @@ fn open_adapter(
     }
     let setup = |t: Box<dyn Transport>| -> Result<Elm327, ObdError> {
         let mut elm = Elm327::new(t, req.config.clone());
-        elm.set_logger(make_logger(app));
+        elm.set_logger(make_logger(
+            app,
+            !matches!(req.target, ConnectionTarget::Demo),
+        ));
         elm.set_deadline(Some(deadline));
         elm.set_cancellation(cancelled.clone());
         elm.setup_adapter()?;
@@ -428,7 +493,7 @@ async fn connect(
         let state = app.state::<AppState>();
         let _io = state.connection_io.lock().unwrap();
         check_connection_attempt(&cancelled)?;
-        state.close_connection();
+        state.close_connection(&app);
         check_connection_attempt(&cancelled)?;
         let deadline = Instant::now() + Duration::from_secs(120);
         let serial = match &request.target {
@@ -446,12 +511,13 @@ async fn connect(
         check_connection_attempt(&cancelled)?;
         elm.set_deadline(None);
         let adapter = elm.info.clone();
-        if debug::on() {
+        if debug::on() && !matches!(request.target, ConnectionTarget::Demo) {
             debug::link(
                 "connected",
                 Some(serde_json::json!({ "adapter": adapter, "vehicle_error": vehicle_error })),
             );
         }
+        let connection_id = request.connection_id;
         let reopen = (request.auto_reconnect
             && (serial.is_some() || !matches!(request.target, ConnectionTarget::Serial { .. })))
         .then(|| reopener(request, &adapter, app.clone(), serial));
@@ -463,6 +529,7 @@ async fn connect(
             state.recorder.clone(),
             reopen,
             cancelled,
+            connection_id,
         ));
         Ok(ConnectResult {
             adapter,
@@ -539,7 +606,7 @@ async fn disconnect(app: AppHandle, state: State<'_, AppState>) -> CmdResult<()>
         let state = app.state::<AppState>();
         let _io = state.connection_io.lock().unwrap();
         if !cancelled.load(Ordering::Relaxed) {
-            state.close_connection();
+            state.close_connection(&app);
         }
         Ok(())
     })
@@ -555,20 +622,22 @@ fn set_live(state: State<'_, AppState>, keys: Vec<String>, polling: bool) -> Cmd
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct DtcReport {
     stored: Vec<DtcInfo>,
     pending: Vec<DtcInfo>,
     permanent: Vec<DtcInfo>,
     /// False when the car does not answer mode 0A: "no permanent codes"
     /// then means "not checked", not "none".
-    #[serde(rename = "permanentSupported")]
     permanent_supported: bool,
+    stored_available: bool,
+    pending_available: bool,
 }
 
 /// The code lists described in the user's language.
 pub(crate) fn describe_codes(
-    stored: &[obd_core::dtc::Dtc],
-    pending: &[obd_core::dtc::Dtc],
+    stored: Option<&[obd_core::dtc::Dtc]>,
+    pending: Option<&[obd_core::dtc::Dtc]>,
     permanent: Option<&[obd_core::dtc::Dtc]>,
     lang: &str,
     brand: Option<&'static str>,
@@ -579,10 +648,12 @@ pub(crate) fn describe_codes(
             .collect::<Vec<_>>()
     };
     DtcReport {
-        stored: d(stored),
-        pending: d(pending),
+        stored: d(stored.unwrap_or_default()),
+        pending: d(pending.unwrap_or_default()),
         permanent: d(permanent.unwrap_or_default()),
         permanent_supported: permanent.is_some(),
+        stored_available: stored.is_some(),
+        pending_available: pending.is_some(),
     }
 }
 
@@ -593,8 +664,8 @@ async fn read_dtcs(state: State<'_, AppState>, lang: String) -> CmdResult<DtcRep
         let vin = ensure_vin(elm, known_vin);
         let brand = brand_of(vin.as_deref());
         Ok(describe_codes(
-            &elm.read_stored_dtcs()?,
-            &elm.read_pending_dtcs()?,
+            elm.read_stored_dtcs_checked()?.as_deref(),
+            elm.read_pending_dtcs_checked()?.as_deref(),
             elm.read_permanent_dtcs_checked()?.as_deref(),
             &lang,
             brand,
@@ -604,8 +675,22 @@ async fn read_dtcs(state: State<'_, AppState>, lang: String) -> CmdResult<DtcRep
 }
 
 #[tauri::command]
-async fn clear_dtcs(state: State<'_, AppState>) -> CmdResult<()> {
-    on_worker(&state, |elm| elm.clear_dtcs()).await
+async fn clear_dtcs(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    connection_id: u64,
+) -> CmdResult<()> {
+    on_worker_for(&state, Some(connection_id), move |elm| {
+        if app
+            .state::<AppState>()
+            .terminal_changed_setup
+            .load(Ordering::Relaxed)
+        {
+            return Err(ObdError::Refused("engine_unknown"));
+        }
+        elm.clear_dtcs()
+    })
+    .await
 }
 
 #[derive(Serialize)]
@@ -807,7 +892,7 @@ async fn restore_adapter(app: AppHandle, state: State<'_, AppState>) -> CmdResul
     .await
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 struct RecordingStatus {
     recording: bool,
@@ -853,11 +938,34 @@ fn session_template(state: &AppState) -> Session {
 // The recording commands are async so they never run on the window's own
 // thread: the recorder may be busy saving to disk (slow drive, antivirus).
 #[tauri::command]
-async fn start_recording(state: State<'_, AppState>) -> CmdResult<RecordingStatus> {
-    let template = session_template(&state);
-    let mut r = state.recorder.lock().unwrap();
-    r.start(template);
-    Ok(recording_status(&r))
+async fn start_recording(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    connection_id: u64,
+) -> CmdResult<RecordingStatus> {
+    let attempt = state.connection_attempt.lock().unwrap().clone();
+    blocking(move || {
+        let state = app.state::<AppState>();
+        let _io = state.connection_io.lock().unwrap();
+        check_connection_attempt(&attempt)?;
+        if state
+            .worker
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_none_or(|worker| worker.connection_id != connection_id)
+        {
+            return Err(ObdError::NotConnected.into());
+        }
+        let template = session_template(&state);
+        let mut r = state.recorder.lock().unwrap();
+        r.start(template);
+        if let Some(started) = r.started_at() {
+            *state.recording_scope.lock().unwrap() = Some((started, attempt));
+        }
+        Ok(recording_status(&r))
+    })
+    .await
 }
 
 /// Marks this moment of the recording (the driver felt a problem).
@@ -872,13 +980,7 @@ async fn add_mark(state: State<'_, AppState>) -> CmdResult<RecordingStatus> {
 #[tauri::command]
 async fn stop_recording(state: State<'_, AppState>) -> CmdResult<RecordingStatus> {
     let mut r = state.recorder.lock().unwrap();
-    let was_recording = r.is_recording();
-    r.stop();
-    if was_recording && let Some(session) = r.last.clone() {
-        // A copy for the AI, when its access is on (encrypted, see ai.rs).
-        let dir = state.ai_dir.lock().unwrap().clone();
-        ai::copy_if_enabled(dir, session, obd_ai::store::Source::Recording);
-    }
+    state.finish_recording(&mut r);
     Ok(recording_status(&r))
 }
 
@@ -891,6 +993,15 @@ async fn add_recording_diagnostics(
     snapshot: obd_core::session::Snapshot,
 ) -> CmdResult<bool> {
     let mut r = state.recorder.lock().unwrap();
+    if !state
+        .recording_scope
+        .lock()
+        .unwrap()
+        .as_ref()
+        .is_some_and(|(id, attempt)| *id == started_at && !attempt.load(Ordering::Relaxed))
+    {
+        return Ok(false);
+    }
     let attached = r.attach(started_at, snapshot);
     // Reads that finished after the recording stopped (codes at the end)
     // also reach the AI's copy.
@@ -911,6 +1022,10 @@ async fn recording_report(
     state: State<'_, AppState>,
     path: Option<String>,
 ) -> CmdResult<obd_core::report::RecordingReport> {
+    let path = path
+        .as_deref()
+        .map(|p| files::read_grant(&state, p, true))
+        .transpose()?;
     let last = match path {
         Some(_) => None,
         None => Some(last_recording(&state)?),
@@ -918,7 +1033,8 @@ async fn recording_report(
     blocking(move || {
         let session = match (last, path) {
             (Some(s), _) => s,
-            (None, path) => Arc::new(read_session(&path.unwrap_or_default())?),
+            (None, Some(path)) => Arc::new(read_session(&path)?),
+            (None, None) => return Err(CmdError::other("no_recording", "nothing recorded yet")),
         };
         Ok(obd_core::report::RecordingReport::from_session(&session))
     })
@@ -939,8 +1055,9 @@ fn last_recording(state: &State<'_, AppState>) -> CmdResult<Arc<Session>> {
 /// Frames of a recording interrupted last time (program closed or crashed
 /// while recording), now available for export. Answers only once.
 #[tauri::command]
-fn recovered_recording(state: State<'_, AppState>) -> Option<usize> {
-    state.recovered.lock().unwrap().take()
+async fn recovered_recording(state: State<'_, AppState>) -> CmdResult<Option<usize>> {
+    let task = state.recovery.lock().unwrap().take();
+    blocking(move || Ok(task.and_then(|task| task.join().ok().flatten()))).await
 }
 
 #[tauri::command]
@@ -952,7 +1069,12 @@ async fn get_recording_status(state: State<'_, AppState>) -> CmdResult<Recording
 #[tauri::command]
 async fn export_session(state: State<'_, AppState>, format: String, path: String) -> CmdResult<()> {
     let session = last_recording(&state)?;
-    let path = writable(&path, &["csv", "json", "txt"])?;
+    let extensions = match format.as_str() {
+        "csv" | "csv_br" => &["csv"][..],
+        "json" => &["json"][..],
+        _ => return Err(CmdError::other("format", "unknown export format")),
+    };
+    let path = files::write_grant(&state, &path, extensions)?;
     blocking(move || {
         let text = match format.as_str() {
             // UTF-8 BOM so Excel shows accents and units (°C) correctly
@@ -967,28 +1089,39 @@ async fn export_session(state: State<'_, AppState>, format: String, path: String
     .await
 }
 
-/// Opens a recording saved as JSON so it can be viewed again.
-#[tauri::command]
-async fn load_session(path: String) -> CmdResult<Session> {
-    blocking(move || read_session(&path)).await
-}
-
 /// Biggest recording file opened (about 20 h of a busy recording): a bigger
 /// one would freeze the window and use gigabytes of memory.
 const MAX_RECORDING_BYTES: u64 = 500 * 1024 * 1024;
 
-pub(crate) fn read_session(path: &str) -> CmdResult<Session> {
-    let size = std::fs::metadata(path)
-        .map_err(|e| CmdError::other("file", e))?
-        .len();
+pub(crate) fn read_session(path: &std::path::Path) -> CmdResult<Session> {
+    use std::io::Read;
+    let text = path
+        .to_str()
+        .ok_or_else(|| CmdError::other("file_type", "unreadable file name"))?;
+    let path = files::local_file(text, &["json"])?;
+    files::verify_target(&path, false)?;
+    let file = std::fs::File::open(path).map_err(|e| CmdError::other("file", e))?;
+    let metadata = file.metadata().map_err(|e| CmdError::other("file", e))?;
+    if !metadata.is_file() {
+        return Err(CmdError::other(
+            "file_type",
+            "recording must be a regular file",
+        ));
+    }
+    let size = metadata.len();
     if size > MAX_RECORDING_BYTES {
         return Err(CmdError::other(
             "file",
             format!("{} MB (limit 500 MB)", size / 1024 / 1024),
         ));
     }
-    let text = std::fs::read_to_string(path).map_err(|e| CmdError::other("file", e))?;
-    Session::from_json(&text).map_err(|e| CmdError::other("file_damaged", e))
+    let mut reader = std::io::BufReader::new(file.take(MAX_RECORDING_BYTES + 1));
+    let result =
+        serde_json::from_reader(&mut reader).map_err(|e| CmdError::other("file_damaged", e))?;
+    if reader.get_ref().limit() == 0 {
+        return Err(CmdError::other("file", "recording exceeds 500 MB"));
+    }
+    Ok(result)
 }
 
 /// Interprets a window of recorded frames (used while replaying a recording,
@@ -997,6 +1130,12 @@ pub(crate) fn read_session(path: &str) -> CmdResult<Session> {
 async fn interpret_frames(
     frames: Vec<obd_core::session::Frame>,
 ) -> CmdResult<Vec<obd_core::interpret::Finding>> {
+    if frames.len() > 4096 || frames.iter().map(|f| f.values.len()).sum::<usize>() > 65_536 {
+        return Err(CmdError::other(
+            "file",
+            "too many readings in the interpretation window",
+        ));
+    }
     blocking(move || {
         let mut interpreter = obd_core::interpret::Interpreter::new();
         for f in &frames {
@@ -1010,45 +1149,17 @@ async fn interpret_frames(
     .await
 }
 
-/// A path the window may write to: the file the user picked in a save
-/// dialog, with one of the extensions the program saves. The window cannot
-/// write programs, scripts or settings anywhere, even if a bug in a screen
-/// were abused to try.
-fn writable(path: &str, extensions: &[&str]) -> CmdResult<std::path::PathBuf> {
-    let p = std::path::PathBuf::from(path);
-    // Network paths (\\server\share) are refused: on Windows, opening one
-    // can hand the user's login to that server. The portable-mode marker is
-    // not a file the window may overwrite.
-    let network = path.starts_with("\\\\") || path.starts_with("//");
-    let marker = p
-        .file_name()
-        .and_then(|n| n.to_str())
-        .is_some_and(|n| n.eq_ignore_ascii_case(portable::MARKER));
-    let ok = p.is_absolute()
-        && !network
-        && !marker
-        && p.file_name().is_some()
-        && p.extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| extensions.iter().any(|x| e.eq_ignore_ascii_case(x)));
-    if ok {
-        Ok(p)
-    } else {
-        Err(CmdError::other("file_type", format!("cannot save {path}")))
-    }
-}
-
 /// Saves bytes produced by the UI (PNG charts and images of the screens).
 #[tauri::command]
-async fn save_file(path: String, data: Vec<u8>) -> CmdResult<()> {
-    let path = writable(&path, &["png", "jpg", "jpeg", "pdf"])?;
+async fn save_file(state: State<'_, AppState>, path: String, data: Vec<u8>) -> CmdResult<()> {
+    let path = files::write_grant(&state, &path, &["png"])?;
     blocking(move || std::fs::write(&path, data).map_err(|e| CmdError::other("file", e))).await
 }
 
 /// Saves text produced by the UI (HTML report, trip CSV).
 #[tauri::command]
-async fn save_text(path: String, text: String) -> CmdResult<()> {
-    let path = writable(&path, &["html", "htm", "csv", "json", "txt"])?;
+async fn save_text(state: State<'_, AppState>, path: String, text: String) -> CmdResult<()> {
+    let path = files::write_grant(&state, &path, &["html", "csv"])?;
     blocking(move || std::fs::write(&path, text).map_err(|e| CmdError::other("file", e))).await
 }
 
@@ -1087,9 +1198,12 @@ pub fn run() {
                 state.blackbox.lock().unwrap().dir = Some(dir.join(blackbox::DIR));
                 *state.ai_dir.lock().unwrap() = Some(dir.join(obd_ai::store::DIR));
                 *state.debug_dir.lock().unwrap() = Some(dir.join(obd_ai::debug::DIR));
-                let mut recorder = Recorder::with_backup(dir);
-                *state.recovered.lock().unwrap() = recorder.recover();
-                *state.recorder.lock().unwrap() = recorder;
+                *state.recorder.lock().unwrap() = Recorder::with_backup(dir);
+                let recorder = state.recorder.clone();
+                *state.recovery.lock().unwrap() = std::thread::Builder::new()
+                    .name("recording-recovery".into())
+                    .spawn(move || recorder.lock().unwrap().recover())
+                    .ok();
             }
             debug::start_if_on(app.handle());
             let mut window = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?;
@@ -1132,7 +1246,11 @@ pub fn run() {
             get_recording_status,
             recovered_recording,
             export_session,
-            load_session,
+            files::pick_recording,
+            files::pick_export,
+            files::load_session,
+            files::session_page,
+            files::cancel_session_load,
             interpret_frames,
             save_file,
             save_text,
@@ -1196,8 +1314,9 @@ mod tests {
     #[test]
     fn window_writes_only_the_file_types_it_saves() {
         let dir = std::env::temp_dir();
-        let ok =
-            |name: &str, ext: &[&str]| writable(&dir.join(name).to_string_lossy(), ext).is_ok();
+        let ok = |name: &str, ext: &[&str]| {
+            files::local_file(&dir.join(name).to_string_lossy(), ext).is_ok()
+        };
         assert!(ok("relatorio.html", &["html"]));
         assert!(ok("GRAFICO.PNG", &["png"]));
         // Programs, scripts, settings and names without a type are refused.
@@ -1205,8 +1324,8 @@ mod tests {
             assert!(!ok(bad, &["csv", "html", "png"]), "{bad}");
         }
         // Only a full path, as the save window gives.
-        assert!(writable("relatorio.html", &["html"]).is_err());
-        assert!(writable(r"\\servidor\pasta\x.html", &["html"]).is_err());
+        assert!(files::local_file("relatorio.html", &["html"]).is_err());
+        assert!(files::local_file(r"\\servidor\pasta\x.html", &["html"]).is_err());
         assert!(!ok("portable.txt", &["txt"]));
     }
 }

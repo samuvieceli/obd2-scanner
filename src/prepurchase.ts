@@ -139,6 +139,8 @@ export function mergeDtcReports(a: DtcReport, b: DtcReport): DtcReport {
     pending: join(a.pending, b.pending),
     permanent: join(a.permanent, b.permanent),
     permanentSupported: a.permanentSupported !== false || b.permanentSupported !== false,
+    storedAvailable: a.storedAvailable !== false || b.storedAvailable !== false,
+    pendingAvailable: a.pendingAvailable !== false || b.pendingAvailable !== false,
   };
 }
 
@@ -245,6 +247,7 @@ function permanent(d: CheckData): CheckItem {
   if (dtcs.permanentSupported === false) return item("permanent", "history", "unknown", {}, "notSupported");
   const perm = codesOf(dtcs.permanent);
   if (!perm.length) return item("permanent", "history", "ok");
+  if (dtcs.storedAvailable === false) return item("permanent", "history", "warn", { n: perm.length }, "warn", perm);
   const stored = new Set(codesOf(dtcs.stored));
   // Permanent codes not among the stored ones: erased but not repaired.
   const erased = perm.filter((c) => !stored.has(c));
@@ -262,12 +265,13 @@ function storedCodes(d: CheckData): CheckItem {
   if (d.readiness?.mil_on) return item("stored", "codes", "warn", {}, "milOnly");
   // The unit says it holds codes, but none could be listed.
   if ((d.readiness?.dtc_count ?? 0) > 0) return item("stored", "codes", "warn", { n: d.readiness!.dtc_count }, "countOnly");
+  if (dtcs.storedAvailable === false) return item("stored", "codes", "unknown", {}, "notRead");
   return item("stored", "codes", "ok");
 }
 
 function pendingCodes(d: CheckData): CheckItem {
   const dtcs = firstCodes(d);
-  if (!dtcs) return item("pending", "codes", "unknown", {}, "notRead");
+  if (!dtcs || dtcs.pendingAvailable === false) return item("pending", "codes", "unknown", {}, "notRead");
   const pending = codesOf(dtcs.pending);
   return pending.length ? item("pending", "codes", "warn", { n: pending.length }, "warn", pending) : item("pending", "codes", "ok");
 }
@@ -279,6 +283,7 @@ function newCodes(d: CheckData): CheckItem {
   const other = codesOf([...d.dtcsAfter.pending, ...d.dtcsAfter.permanent]).filter((c) => !before.has(c) && !stored.includes(c));
   if (stored.length) return item("new_codes", "codes", "bad", { n: stored.length + other.length }, "bad", [...stored, ...other]);
   if (other.length) return item("new_codes", "codes", "warn", { n: other.length }, "warn", other);
+  if (d.dtcsAfter.storedAvailable === false || d.dtcsAfter.pendingAvailable === false) return item("new_codes", "codes", "unknown", {}, "notRead");
   return item("new_codes", "codes", "ok");
 }
 

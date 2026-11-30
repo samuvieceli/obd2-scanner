@@ -8,6 +8,7 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use obd_ai::crypto::SystemProtector;
@@ -68,6 +69,7 @@ fn folder_arg(rest: &[OsString]) -> Option<PathBuf> {
 /// Only one change to the AI folder at a time (the list is read, changed
 /// and written back).
 static WRITE: Mutex<()> = Mutex::new(());
+static CONSENT_GENERATION: AtomicU64 = AtomicU64::new(0);
 
 /// Name of the entry in Claude Desktop's settings.
 const SERVER_NAME: &str = "obd2-scanner";
@@ -97,22 +99,27 @@ fn folder(state: &AppState) -> CmdResult<PathBuf> {
 /// failure only means the AI will not see that recording.
 pub fn copy_if_enabled(dir: Option<PathBuf>, session: Arc<Session>, source: Source) {
     if dir.is_some() && !session.frames.is_empty() {
-        std::thread::spawn(move || copy_now(dir, &session, source));
+        let generation = consent_generation();
+        std::thread::spawn(move || copy_now(dir, &session, source, generation));
     }
+}
+
+pub fn consent_generation() -> u64 {
+    CONSENT_GENERATION.load(Ordering::Acquire)
 }
 
 /// The same, on the calling thread (already a background one). Access is
 /// checked again under the lock, so a copy waiting while the user pressed
 /// "Apagar tudo da IA" is not written afterwards; and only an existing
 /// folder is used, never a new key.
-pub fn copy_now(dir: Option<PathBuf>, session: &Session, source: Source) {
+pub fn copy_now(dir: Option<PathBuf>, session: &Session, source: Source, generation: u64) {
     let Some(dir) = dir else { return };
     // Never hand the AI the virtual car's data as if it were a real car's.
     if session.frames.is_empty() || session.is_demo() {
         return;
     }
     let _w = WRITE.lock().unwrap_or_else(|e| e.into_inner());
-    if !Config::load(&dir).enabled {
+    if check_consent(&dir, generation).is_err() {
         return;
     }
     if let Ok(store) = Store::open_existing(&dir, &SystemProtector) {
@@ -188,7 +195,8 @@ pub(crate) async fn ai_set_config(
         let _w = WRITE.lock().unwrap_or_else(|e| e.into_inner());
         // Changed only in Settings → Debug mode: a screen showing an older
         // copy of the settings must not undo it.
-        config.debug_sessions = Config::load(&dir).debug_sessions;
+        let previous = Config::load(&dir);
+        config.debug_sessions = previous.debug_sessions;
         if config.enabled {
             if !config.warning_accepted {
                 return Err(CmdError::other("ai_warning", "warning not accepted"));
@@ -196,6 +204,9 @@ pub(crate) async fn ai_set_config(
             Store::open(&dir, &SystemProtector).map_err(store_error)?;
         }
         config.save(&dir).map_err(store_error)?;
+        if config.enabled != previous.enabled {
+            CONSENT_GENERATION.fetch_add(1, Ordering::Release);
+        }
         crate::debug::privacy_changed(config.privacy);
         status(&dir)
     })
@@ -226,22 +237,55 @@ fn enabled(dir: &Path) -> CmdResult<()> {
 
 fn with_store<T>(dir: &Path, f: impl FnOnce(&Store) -> obd_ai::Result<T>) -> CmdResult<T> {
     let _w = WRITE.lock().unwrap_or_else(|e| e.into_inner());
-    let store = Store::open(dir, &SystemProtector).map_err(store_error)?;
+    let store = Store::open_existing(dir, &SystemProtector).map_err(store_error)?;
     f(&store).map_err(store_error)
+}
+
+fn check_consent(dir: &Path, generation: u64) -> CmdResult<()> {
+    if generation != consent_generation() {
+        return Err(CmdError::other("ai_off", "AI access changed"));
+    }
+    enabled(dir)
+}
+
+fn copy_import(
+    dir: &Path,
+    generation: u64,
+    session: &Session,
+    label: &str,
+    source: Source,
+) -> CmdResult<()> {
+    let _w = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+    check_consent(dir, generation)?;
+    let store = Store::open_existing(dir, &SystemProtector).map_err(store_error)?;
+    if session.is_demo() && matches!(source, Source::Imported) {
+        return Err(CmdError::other(
+            "ai_demo",
+            "demo recordings stay out of the AI folder",
+        ));
+    }
+    if !session.is_demo() {
+        store
+            .add(session, label, source, matches!(source, Source::Imported))
+            .map_err(store_error)?;
+    }
+    Ok(())
 }
 
 /// Adds a recording file (JSON) the user picked, marked for the AI.
 #[tauri::command]
 pub(crate) async fn ai_add_file(state: State<'_, AppState>, path: String) -> CmdResult<AiStatus> {
     let dir = folder(&state)?;
+    let path = crate::files::read_grant(&state, &path, false)?;
+    let generation = consent_generation();
     blocking(move || {
-        enabled(&dir)?;
+        check_consent(&dir, generation)?;
         let session = crate::read_session(&path)?;
-        let label = Path::new(&path)
+        let label = path
             .file_stem()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        with_store(&dir, |s| s.add(&session, &label, Source::Imported, true))?;
+        copy_import(&dir, generation, &session, &label, Source::Imported)?;
         status(&dir)
     })
     .await
@@ -252,6 +296,7 @@ pub(crate) async fn ai_add_file(state: State<'_, AppState>, path: String) -> Cmd
 #[tauri::command]
 pub(crate) async fn ai_import_automatic(state: State<'_, AppState>) -> CmdResult<usize> {
     let dir = folder(&state)?;
+    let generation = consent_generation();
     let auto_dir = state.blackbox.lock().unwrap().dir.clone();
     blocking(move || {
         let Some(auto_dir) = auto_dir else {
@@ -269,17 +314,18 @@ pub(crate) async fn ai_import_automatic(state: State<'_, AppState>) -> CmdResult
                     .collect()
             })
             .unwrap_or_default();
-        enabled(&dir)?;
+        check_consent(&dir, generation)?;
         let before = with_store(&dir, |s| s.list())?.len();
         let mut failed = None;
         for p in files {
             // A damaged file is skipped; the others still go in.
-            if let Ok(session) = crate::read_session(&p.to_string_lossy())
-                && let Err(e) = with_store(&dir, |s| s.add(&session, "", Source::Automatic, false))
+            if let Ok(session) = crate::read_session(&p)
+                && let Err(e) = copy_import(&dir, generation, &session, "", Source::Automatic)
             {
                 failed = Some(e);
             }
         }
+        check_consent(&dir, generation)?;
         let after = with_store(&dir, |s| s.list())?.len();
         match failed {
             Some(e) if after == before => Err(e),
@@ -325,7 +371,10 @@ pub(crate) async fn ai_reset(state: State<'_, AppState>) -> CmdResult<AiStatus> 
         // "Delete everything" (P19): back to the defaults (off, marked,
         // private, no debug sessions), so turning access on again asks every
         // confirmation again, and the access log goes too.
-        Config::default().save(&dir).map_err(store_error)?;
+        let config = Config::default();
+        config.save(&dir).map_err(store_error)?;
+        CONSENT_GENERATION.fetch_add(1, Ordering::Release);
+        crate::debug::privacy_changed(config.privacy);
         Store::reset(&dir).map_err(store_error)?;
         obd_ai::log::clear(&dir).map_err(store_error)?;
         status(&dir)

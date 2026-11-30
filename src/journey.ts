@@ -160,18 +160,21 @@ function economyOf(b: Bucket, minKm = 0.5) {
  * when unknown.
  */
 export function fuelPerRow(log: JourneyLog): (number | undefined)[] {
-  let last: { t: number; lph: number } | undefined;
+  const sample = fuelSampler();
   const breaks = new Set(log.breaks);
-  return log.rows.map((r, i) => {
-    if (breaks.has(i)) last = undefined;
-    const x = r[1];
-    const t = r[0] ?? 0;
+  return log.rows.map((row, i) => sample(row[0] ?? 0, row[1], breaks.has(i)));
+}
+
+export function fuelSampler(): (t: number, flow: number | null | undefined, newSegment: boolean) => number | undefined {
+  let last: { t: number; lph: number } | undefined;
+  return (t, x, newSegment) => {
+    if (newSegment) last = undefined;
     if (x !== null && x !== undefined && Number.isFinite(x)) {
       last = { t, lph: Math.max(0, x) };
       return last.lph;
     }
     return last && t >= last.t && t - last.t <= FUEL_HOLD_S ? last.lph : undefined;
-  });
+  };
 }
 
 /** Reads row `r` of a log as a value map (missing values left out). */

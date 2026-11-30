@@ -476,6 +476,10 @@ impl Elm327 {
                         .and_then(|value| value.trim().replace(',', ".").parse::<f64>().ok())
                         .is_some_and(|value| value.is_finite() && value >= 0.0);
                 }
+                if cmd == "ATDPN" {
+                    return matches!(upper.as_bytes(), [b'0'..=b'9' | b'A'..=b'C'])
+                        || matches!(upper.as_bytes(), [b'A', b'0'..=b'9' | b'A'..=b'C']);
+                }
                 ["ELM", "STN", "OBDLINK", "VLINK"]
                     .iter()
                     .any(|prefix| upper.starts_with(prefix))
@@ -543,8 +547,26 @@ impl Elm327 {
         // port. `ATI` is harmless; a bare CR would repeat the last command
         // the adapter received (possibly from another program).
         let _ = self.raw_command("ATI", Duration::from_millis(300));
+        if self.needs_sync {
+            // Protocol number has a distinct shape from the wake-up banner.
+            // Voltage is optional and may be absent on a working clone.
+            let deadline = self.command_deadline(Duration::from_millis(500))?;
+            self.write_command("ATDPN", deadline)?;
+            self.read_reply(deadline, Some("ATDPN"))?;
+            self.needs_sync = false;
+        }
         let reset = Duration::from_millis(self.config.reset_timeout_ms);
         let lines = clean_lines(&self.raw_command("ATZ", reset)?, "ATZ");
+        if !lines.is_empty() {
+            check_errors(&lines)?;
+        }
+        if (self.addressing.is_some() || self.restore_headers)
+            && !lines
+                .iter()
+                .any(|line| is_reset_banner(line) || line.eq_ignore_ascii_case("OK"))
+        {
+            return Err(ObdError::NoData);
+        }
         // A reset also clears any manufacturer addressing.
         self.addressing = None;
         self.addressing_ready = true;
@@ -801,7 +823,7 @@ impl Elm327 {
     }
 
     /// [`Self::request`] with the addressing as it is now.
-    fn request_as_set(&mut self, mode: u8, data: &[u8]) -> Result<Vec<Vec<u8>>> {
+    pub(crate) fn request_as_set(&mut self, mode: u8, data: &[u8]) -> Result<Vec<Vec<u8>>> {
         let mut cmd = format!("{mode:02X}");
         for b in data {
             cmd.push_str(&format!("{b:02X}"));
@@ -814,7 +836,7 @@ impl Elm327 {
 
     fn restore_standard_headers(&mut self) -> Result<()> {
         if self.restore_headers {
-            self.at_required("ATH0")?;
+            self.at_confirmed("ATH0")?;
             self.restore_headers = false;
         }
         Ok(())
@@ -854,14 +876,20 @@ impl Elm327 {
         if !self.info.is_can() {
             return Err(ObdError::Refused("maker_needs_can"));
         }
+        self.select_address(to)?;
+        let msgs = self.request_as_set(service, id)?;
+        Ok(msgs[0][1 + id.len()..].to_vec())
+    }
+
+    pub(crate) fn select_address(&mut self, to: &Addressing) -> Result<()> {
         if !self.addressing_ready || self.addressing.as_ref() != Some(to) {
             self.standard_addressing()?;
             // Recorded first and marked unfinished, so a failure below is
             // undone (back to broadcast) before the next request of any kind.
             self.addressing = Some(to.clone());
             self.addressing_ready = false;
-            self.at_required(&format!("ATSH{}", to.header))?;
-            self.at_required(&format!("ATCRA{}", to.receive))?;
+            self.at_confirmed(&format!("ATSH{}", to.header))?;
+            self.at_confirmed(&format!("ATCRA{}", to.receive))?;
             if to.flow_control {
                 let full = if to.header.len() == 6 {
                     format!("18{}", to.header)
@@ -874,14 +902,31 @@ impl Elm327 {
             }
             self.addressing_ready = true;
         }
-        let msgs = self.request_as_set(service, id)?;
-        Ok(msgs[0][1 + id.len()..].to_vec())
+        Ok(())
+    }
+
+    pub(crate) fn begin_headed_read(&mut self) -> Result<()> {
+        self.standard_addressing()?;
+        self.restore_headers = true;
+        self.at_confirmed("ATH1")
     }
 
     /// Puts back the usual broadcast addressing after manufacturer requests
     /// (header 7DF or DB33F1, no receive filter, automatic flow control).
     /// Does nothing when it was never changed.
     pub fn standard_addressing(&mut self) -> Result<()> {
+        match self.restore_addressing() {
+            Err(ObdError::UnknownCommand | ObdError::NoData) => {
+                // Some clones reject a filter command even when a reset can
+                // restore the factory addressing. Keep the pending state until
+                // the reset has answered.
+                self.reconfigure()
+            }
+            result => result,
+        }
+    }
+
+    fn restore_addressing(&mut self) -> Result<()> {
         self.restore_standard_headers()?;
         // Forgotten only once every command went through: a failed restore
         // is tried again before the next request.
@@ -889,15 +934,15 @@ impl Elm327 {
             return Ok(());
         };
         self.addressing_ready = false;
-        let header = if previous.header.len() == 6 {
+        let header = if previous.header.len() >= 6 {
             "DB33F1"
         } else {
             "7DF"
         };
-        self.command(&format!("ATSH{header}"))?;
-        self.command("ATCRA")?;
+        self.at_confirmed(&format!("ATSH{header}"))?;
+        self.at_confirmed("ATCRA")?;
         if previous.flow_control {
-            self.command("ATFCSM0")?;
+            self.at_confirmed("ATFCSM0")?;
         }
         self.addressing = None;
         self.addressing_ready = true;
@@ -910,6 +955,16 @@ impl Elm327 {
             return Err(ObdError::UnknownCommand);
         }
         Ok(())
+    }
+
+    fn at_confirmed(&mut self, cmd: &str) -> Result<()> {
+        let lines = self.command(cmd)?;
+        check_errors(&lines)?;
+        if lines.iter().any(|line| line.eq_ignore_ascii_case("OK")) {
+            Ok(())
+        } else {
+            Err(ObdError::NoData)
+        }
     }
 
     /// Reads several mode 01 PIDs in one request (CAN allows up to 6).
@@ -1028,14 +1083,25 @@ impl Elm327 {
             Ok(msgs) => {
                 let can = self.info.is_can();
                 let mut out = Vec::new();
+                let mut answered = false;
                 for m in msgs {
-                    for d in decode_dtc_response(&m[1..], can) {
+                    let data = &m[1..];
+                    if can
+                        && data
+                            .first()
+                            .is_none_or(|&count| 1 + usize::from(count) * 2 > data.len())
+                        || !can && data.len() < 2
+                    {
+                        continue;
+                    }
+                    answered = true;
+                    for d in decode_dtc_response(data, can) {
                         if !out.contains(&d) {
                             out.push(d);
                         }
                     }
                 }
-                Ok(Some(out))
+                Ok(answered.then_some(out))
             }
             Err(ObdError::NoData) => Ok(None),
             Err(e) => Err(e),
@@ -1047,11 +1113,19 @@ impl Elm327 {
         self.read_dtc_mode(0x03)
     }
 
+    pub fn read_stored_dtcs_checked(&mut self) -> Result<Option<Vec<Dtc>>> {
+        self.read_dtc_mode_answered(0x03)
+    }
+
     /// Pending trouble codes, mode 07. A unit that refuses the service has
     /// none to show: that must not hide the stored codes read with it.
     pub fn read_pending_dtcs(&mut self) -> Result<Vec<Dtc>> {
-        match self.read_dtc_mode(0x07) {
-            Err(ObdError::UnknownCommand) | Err(ObdError::NegativeResponse(_)) => Ok(Vec::new()),
+        Ok(self.read_pending_dtcs_checked()?.unwrap_or_default())
+    }
+
+    pub fn read_pending_dtcs_checked(&mut self) -> Result<Option<Vec<Dtc>>> {
+        match self.read_dtc_mode_answered(0x07) {
+            Err(ObdError::UnknownCommand | ObdError::NegativeResponse(_)) => Ok(None),
             r => r,
         }
     }
@@ -1131,15 +1205,13 @@ impl Elm327 {
             .ok_or_else(|| ObdError::Parse(format!("PID {pid:02X} not in catalog")))?;
         let msgs = self.request(0x01, &[pid])?;
         let mut best: Option<PidValue> = None;
-        let mut last = Err(ObdError::NoData);
         for m in &msgs {
-            match def.decode_value(&m[2..]) {
-                Ok(v) if best.as_ref().is_none_or(|b| v.value > b.value) => best = Some(v),
-                Ok(_) => {}
-                Err(e) => last = Err(e),
+            let value = def.decode_value(&m[2..])?;
+            if best.as_ref().is_none_or(|b| value.value > b.value) {
+                best = Some(value);
             }
         }
-        best.map_or(last, Ok)
+        best.ok_or(ObdError::NoData)
     }
 
     /// Monitor status since DTCs cleared (mode 01 PID 01). With several
@@ -1251,6 +1323,13 @@ impl Elm327 {
         last
     }
 
+    pub fn read_vin(&mut self) -> Option<String> {
+        let can = self.info.is_can();
+        let messages = self.request(0x09, &[0x02]).ok()?;
+        assemble_mode09_string(&messages, can)
+            .filter(|vin| vin.len() == 17 && vin.bytes().all(|b| b.is_ascii_alphanumeric()))
+    }
+
     /// VIN, calibration ID and ECU name (mode 09). Missing items stay `None`.
     pub fn read_vehicle_identity(&mut self) -> VehicleIdentity {
         let can = self.info.is_can();
@@ -1265,7 +1344,7 @@ impl Elm327 {
             msgs.iter().find_map(|m| m.get(2).copied())
         };
         VehicleIdentity {
-            vin: read(self, 0x02),
+            vin: self.read_vin(),
             calibration_id: read(self, 0x04),
             ecu_name: read(self, 0x0A),
             obd_standard: byte(self, 0x1C),
