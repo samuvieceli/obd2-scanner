@@ -74,8 +74,8 @@ shortage), L8 from 2025, with average targets per manufacturer until 2029/2031.
 
 ## 5. Live parameters (PIDs)
 
-The catalog has about 80 Mode 01 parameters (SAE J1979 standard), which covers what gasoline, flex and diesel cars
-usually answer.
+The catalog has more than 120 Mode 01 readings (SAE J1979 standard), including additional temperature, turbocharger,
+particulate filter, diesel exhaust fluid and traction battery channels. The dashboard uses the vehicle's support flags.
 
 ### Manufacturer parameters (pilot)
 
@@ -91,6 +91,7 @@ the models sold here with most of the data confirmed on real cars:
 | Honda Civic | 227 | 204 |
 | Toyota Yaris | 701 | 517 |
 | Toyota Corolla | 1,031 | 577 (includes the hybrid) |
+| Toyota RAV4 Hybrid XA50 (A25A-FXS) | 9 | 9 (2023 and 2025 samples) |
 | Ford Ranger | 215 | 153 (not verified for 2005 to 2018, another generation) |
 | Mitsubishi L200 Triton | 200 | 126 |
 
@@ -98,6 +99,8 @@ How it works: in **Live dashboard → Choose parameters → Manufacturer paramet
 suggests the brand). The parameters verified for the car's model year appear; the others only with **Show experimental
 parameters**, with a label. It only works on cars with the CAN protocol. The decoder was checked against the
 roughly 46 thousand responses recorded in OBDb's own tests.
+
+For the RAV4 Hybrid XA50, the catalog requires model year 2023 or 2025 from the VIN. It includes engine oil pressure, individual wheel speeds and readings from the traction and 12 V batteries. See [Sources and licenses](CREDITOS.md) for the vehicles and captures.
 
 Cautions:
 

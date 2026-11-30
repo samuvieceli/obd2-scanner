@@ -7,9 +7,8 @@ import { isLiveAvailable, isMakerKey, isSupported, on, readKeys, setChartKeys, s
 import { CALC_KEYS, calcInputs, isCalc } from "../calc";
 import { calcValues } from "../trip";
 import { CHART_PRESETS, chartPresetKeys, matchChartPreset, type ChartPresetId } from "../presets";
-import { normalize } from "../search";
 import { cssVar } from "../theme";
-import { busy, button, clear, decimalsFor, displayValue, errorText, h, timestampForFile, toast, unitOf } from "../ui";
+import { busy, button, clear, decimalsFor, displayValue, errorText, h, pidMatches, pidPickerText, pidTip, timestampForFile, toast, unitOf } from "../ui";
 import { fmtNum } from "../i18n";
 import { copyCard, drawCard } from "../share";
 import { makerOffered } from "../maker";
@@ -207,18 +206,11 @@ export function mount(root: HTMLElement) {
 
   // Full list by category with a search box, like the dashboard's picker.
   let query = "";
-  const pickerList = h("div");
+  const pickerList = h("div", { class: "pid-picker-list" });
   const renderPickerList = () => {
     clear(pickerList);
     const sel = selected();
-    const words = normalize(query).split(/\s+/).filter(Boolean);
-    const matches = (key: string) => {
-      const p = pidText(key);
-      const pid = state.catalog.find((m) => m.key === key)?.pid;
-      const text = normalize(`${p.name} ${p.short} ${key} ${pid === undefined ? "" : pid.toString(16).padStart(2, "0")}`);
-      return words.every((w) => text.includes(w));
-    };
-    const avail = available().filter(matches);
+    const avail = available().filter((key) => pidMatches(key, query));
     const category = (k: string) =>
       isCalc(k) ? "calculated" : k === "battery_voltage" ? "electrical" : isMakerKey(k) ? "maker" : (state.catalog.find((m) => m.key === k)?.category ?? "vehicle");
     let shown = 0;
@@ -240,7 +232,7 @@ export function mount(root: HTMLElement) {
                 checked: sel.includes(k),
                 onchange: (e: Event) => choose((e.target as HTMLInputElement).checked ? [...sel, k] : sel.filter((x) => x !== k)),
               }),
-              h("span", null, pidText(k).name),
+              pidPickerText(k),
               live() && state.adapter && supportStatus(k) === "unconfirmed"
                 ? h("span", { class: "badge" }, t("dashboard.unconfirmed"))
                 : "",
@@ -293,7 +285,7 @@ export function mount(root: HTMLElement) {
       const color = cssVar(PALETTE[i % PALETTE.length]) || "#22d3ee";
       const unit = unitOf(key);
       const wrap = h("div", { class: "chart-card" });
-      const title = h("div", { class: "chart-title" }, h("strong", null, pidText(key).name), h("span", { class: "muted" }, unit ? ` (${unit})` : ""));
+      const title = h("div", { class: "chart-title" }, h("strong", null, pidText(key).name), h("span", { class: "muted" }, unit ? ` (${unit})` : ""), pidTip(key));
       wrap.append(title);
       chartBox.append(wrap);
       const axisColor = cssVar("--muted");

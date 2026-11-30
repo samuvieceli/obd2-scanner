@@ -169,6 +169,27 @@ fn missing_field_probe_keeps_only_flagged_fields_unconfirmed() {
 }
 
 #[test]
+fn advertised_multi_field_pid_can_support_only_its_second_field() {
+    let t = ScriptedTransport::new()
+        .expect("0100", "41 00 00 00 00 01\r>")
+        .expect("ATDPN", "A6\r>")
+        .expect("ATDP", "AUTO, ISO 15765-4 (CAN 11/500)\r>")
+        .expect("0120", "41 20 00 00 00 01\r>")
+        .expect("0140", "41 40 00 00 00 01\r>")
+        .expect("0160", "41 60 02 00 00 00\r>")
+        .expect("0167", "41 67 02 00 7B\r>")
+        .expect("0167", "41 67 02 00 7C\r>");
+    let mut elm = Elm327::new(Box::new(t), fast_config());
+    elm.connect_vehicle().unwrap();
+    assert_eq!(elm.info.pid_support(0x67, "coolant_temp_1"), Some(false));
+    assert_eq!(elm.info.pid_support(0x67, "coolant_temp_2"), Some(true));
+    assert_eq!(
+        elm.read_pid_values(0x67).unwrap(),
+        [("coolant_temp_2".into(), 84.0)]
+    );
+}
+
+#[test]
 fn known_protocol_retries_find_the_vehicle_after_the_ignition_returns() {
     let t = ScriptedTransport::new()
         .expect("0100", "NO DATA\r>")
@@ -413,7 +434,12 @@ fn multi_pid_parses_real_can_answer() {
 #[test]
 fn turbo_fields_are_discovered_and_read_in_a_group() {
     let mut elm = demo(false);
-    for key in ["wastegate_cmd_b", "wastegate_b"] {
+    for key in [
+        "boost_pressure_cmd_b",
+        "boost_pressure_b",
+        "wastegate_cmd_b",
+        "wastegate_b",
+    ] {
         assert!(elm.info.unsupported_pid_keys.iter().any(|k| k == key));
     }
     let values = elm.read_pids_multi(&[0x70, 0x72, 0x0C]).unwrap();

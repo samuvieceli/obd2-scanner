@@ -113,6 +113,8 @@ export function fmtNum(v: number, decimals?: number): string {
 }
 
 export interface PidText {
+  aliases?: string;
+  note?: string;
   name: string;
   short: string;
   desc: string;

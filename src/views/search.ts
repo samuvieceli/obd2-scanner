@@ -2,10 +2,11 @@
 // top bar. Finds screens, parameters (PIDs), glossary terms, readiness
 // monitors and trouble codes; Enter or a click opens the right screen.
 import { api } from "../api";
-import { getLang, msgs, pidText, t } from "../i18n";
+import { getLang, msgs, t } from "../i18n";
+import { makerOffered } from "../maker";
 import { isDtcCode, search, type Entry, type Kind } from "../search";
 import { state } from "../store";
-import { clear, h } from "../ui";
+import { clear, h, pidEntry } from "../ui";
 import { openDtcLookup } from "./diagnostics";
 import { openGlossary } from "./glossary";
 import { openDocs } from "./docs";
@@ -16,9 +17,9 @@ let screens: string[] = [];
 
 function entries(): Entry[] {
   const out: Entry[] = screens.map((id) => ({ kind: "screen" as Kind, id, title: t(`nav.${id}`) }));
-  for (const m of state.catalog) {
-    const p = pidText(m.key);
-    out.push({ kind: "pid", id: m.key, title: p.name, alias: p.short, detail: p.desc });
+  for (const { key } of state.catalog) out.push(pidEntry(key));
+  for (const p of state.maker.values()) {
+    if (makerOffered(p) || state.liveKeys.includes(p.key)) out.push(pidEntry(p.key));
   }
   for (const x of msgs().terms) out.push({ kind: "term", id: x.term, title: x.term, detail: x.desc });
   for (const [id, m] of Object.entries(msgs().monitors)) out.push({ kind: "monitor", id, title: m.name, detail: m.desc });

@@ -61,7 +61,7 @@ describe("units in texts", () => {
     expect(t("o2test.sinceClearKm", { km: 100 })).toBe("62 mi since the codes were cleared");
     expect(t("units.names.L/100km")).toBe("L/100 km");
     expect(t("perf.intro")).toContain("0–100");
-    expect(pidText("coolant_temp").typical).toBe("185–221 °F when warm");
+    expect(pidText("coolant_temp").typical).toBe("185–221 °F when warm, depending on the vehicle");
   });
 });
 

@@ -74,8 +74,8 @@ peças), L8 a partir de 2025, com metas médias por fabricante até 2029/2031.
 
 ## 5. Parâmetros ao vivo (PIDs)
 
-O catálogo tem cerca de 80 parâmetros do Modo 01 (padrão SAE J1979), o que cobre o que carros a gasolina, flex e
-diesel costumam responder.
+O catálogo tem mais de 120 leituras do Modo 01 (padrão SAE J1979), incluindo canais adicionais de temperatura,
+turbo, filtro de partículas, ARLA 32 e bateria de tração. O painel usa a indicação de suporte do veículo.
 
 ### Parâmetros do fabricante (piloto)
 
@@ -91,6 +91,7 @@ modelos vendidos aqui com a maior parte dos dados confirmada em carros de verdad
 | Honda Civic | 227 | 204 |
 | Toyota Yaris | 701 | 517 |
 | Toyota Corolla | 1.031 | 577 (inclui o híbrido) |
+| Toyota RAV4 Hybrid XA50 (A25A-FXS) | 9 | 9 (amostras de 2023 e 2025) |
 | Ford Ranger | 215 | 153 (não conferidos para 2005 a 2018, outra geração) |
 | Mitsubishi L200 Triton | 200 | 126 |
 
@@ -98,6 +99,8 @@ Como funciona: em **Painel ao vivo → Escolher parâmetros → Parâmetros do f
 sugere a marca). Os parâmetros conferidos para o ano-modelo do carro aparecem; os outros só com **Mostrar parâmetros
 experimentais**, com uma etiqueta. Só funciona em carros com protocolo CAN. O decodificador foi conferido contra as
 cerca de 46 mil respostas gravadas nos testes do próprio OBDb.
+
+No RAV4 Hybrid XA50, o catálogo pede o ano-modelo 2023 ou 2025 pelo chassi. A seleção inclui pressão do óleo do motor, velocidade de cada roda e leituras das baterias de tração e de 12 V. Consulte os veículos e as capturas em [Fontes e licenças](CREDITOS.md).
 
 Cuidados:
 

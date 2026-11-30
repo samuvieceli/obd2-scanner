@@ -1,7 +1,9 @@
 // Glossary: every parameter, readiness monitor and technical term explained.
 import { msgs, pidText, t } from "../i18n";
-import { state } from "../store";
-import { clear, h, section, unitOf } from "../ui";
+import { makerOffered } from "../maker";
+import { normalize } from "../search";
+import { on, state } from "../store";
+import { clear, h, pidDetails, pidMatches, section } from "../ui";
 import type { Category } from "../api";
 
 /** Set by the global search: text to put in the search box, entry to scroll to. */
@@ -22,44 +24,41 @@ export function mount(root: HTMLElement) {
   const search = h("input", { type: "search", placeholder: t("common.search"), "aria-label": t("common.search"), class: "grow" });
   page.append(h("h1", null, t("glossary.title")), h("p", { class: "lead" }, t("glossary.intro")), h("div", { class: "row" }, search), body);
 
-  const match = (q: string, ...texts: string[]) => !q || texts.some((x) => x.toLowerCase().includes(q));
+  const match = (q: string, ...texts: string[]) => !q || texts.some((x) => normalize(x).includes(q));
+
+  const pidList = (keys: string[]) => h("dl", { class: "glossary" }, keys.flatMap((key) => {
+    const p = pidText(key);
+    const details = [p.short === p.name ? "" : p.short, pidDetails(key)].filter(Boolean).join(" · ");
+    return [
+      h("dt", { id: `pid-${key}` }, p.name, details ? h("span", { class: "muted small" }, ` · ${details}`) : null),
+      h("dd", null, p.desc, p.typical && p.typical !== "—" ? h("span", { class: "typical" }, `${t("glossary.typical")}: ${p.typical}`) : null,
+        p.note ? h("div", { class: "muted small" }, p.note) : null),
+    ];
+  }));
 
   const render = () => {
     clear(body);
-    const q = search.value.trim().toLowerCase();
+    const q = normalize(search.value);
 
     const terms = msgs().terms.filter((x) => match(q, x.term, x.desc));
     if (terms.length) {
       body.append(section(t("glossary.terms"), h("dl", { class: "glossary" }, terms.flatMap((x) => [h("dt", null, x.term), h("dd", null, x.desc)]))));
     }
 
-    const catalog = [...state.catalog];
     const pidSection = section(t("glossary.parameters"));
     let anyPid = false;
     for (const cat of CATS) {
-      const items = catalog.filter((m) => m.category === cat).filter((m) => {
-        const p = pidText(m.key);
-        return match(q, p.name, p.short, p.desc, m.key);
-      });
+      const items = state.catalog.filter((m) => m.category === cat && pidMatches(m.key, q));
       if (!items.length) continue;
       anyPid = true;
       pidSection.append(
         h("h3", null, t(`categories.${cat}`)),
-        h(
-          "dl",
-          { class: "glossary" },
-          items.flatMap((m) => {
-            const p = pidText(m.key);
-            const unit = unitOf(m.key);
-            return [
-              h("dt", { id: `pid-${m.key}` }, p.name, h("span", { class: "muted small" }, ` · ${p.short}${unit ? ` · ${unit}` : ""}${m.pid ? ` · PID ${m.pid.toString(16).toUpperCase().padStart(2, "0")}` : ""}`)),
-              h("dd", null, p.desc, p.typical && p.typical !== "—" ? h("span", { class: "typical" }, `${t("glossary.typical")}: ${p.typical}`) : null),
-            ];
-          }),
-        ),
+        pidList(items.map((m) => m.key)),
       );
     }
     if (anyPid) body.append(pidSection);
+    const maker = [...state.maker.values()].filter((p) => (makerOffered(p) || state.liveKeys.includes(p.key)) && pidMatches(p.key, q));
+    if (maker.length) body.append(section(t("categories.maker"), pidList(maker.map((p) => p.key))));
 
     const mons = Object.entries(msgs().monitors).filter(([, m]) => match(q, m.name, m.desc));
     if (mons.length) {
@@ -78,4 +77,5 @@ export function mount(root: HTMLElement) {
       requestAnimationFrame(() => el.scrollIntoView({ block: "center" }));
     }
   }
+  return on("maker", render);
 }

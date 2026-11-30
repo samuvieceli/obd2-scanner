@@ -13,6 +13,8 @@ import { emit, isMakerKey, on, readKeys, setLiveKeys, state } from "./store";
 let models: MakerModel[] = [];
 /** model|year|language of the parameters in state.maker. */
 let loadedFor = "";
+let pending: { key: string; task: Promise<void> } | undefined;
+let loadVersion = 0;
 
 export function makerModels(): MakerModel[] {
   return models;
@@ -41,28 +43,52 @@ export function makerOffered(p: MakerParam): boolean {
 
 /** Loads the parameters of the profile's model (again when the model, the
  *  model year or the language changed). */
-export async function loadMaker(): Promise<void> {
-  if (!isTauri()) return;
-  try {
-    if (!models.length) models = await api.makerModels();
-    const id = profile().makerModel ?? null;
-    const year = makerYear();
-    const lang = getLang();
-    const wanted = `${id}|${year}|${lang}`;
-    if (wanted === loadedFor) return;
-    loadedFor = wanted;
-    const params = id ? await api.makerParams(id, year, lang) : [];
-    state.maker = new Map(params.map((p) => [p.key, p]));
-  } catch (e) {
-    console.error(e);
+export function loadMaker(): Promise<void> {
+  if (!isTauri()) return Promise.resolve();
+  const id = profile().makerModel ?? null;
+  const year = makerYear();
+  const lang = getLang();
+  const wanted = `${id}|${year}|${lang}`;
+  if (pending?.key === wanted) return pending.task;
+  if (!pending && wanted === loadedFor) return Promise.resolve();
+  const version = ++loadVersion;
+  const scope = `${id}|${year}|`;
+  const hadParams = state.maker.size > 0;
+  if (!loadedFor.startsWith(scope)) {
+    loadedFor = "";
     state.maker = new Map();
+    emit("maker");
+    if (hadParams && state.polling && state.connection === "connected") {
+      void api.setLive(readKeys(), true).catch(() => undefined);
+    }
   }
-  emit("maker");
+  const task = Promise.resolve().then(async () => {
+    try {
+      if (!models.length) models = await api.makerModels();
+      const params = id ? await api.makerParams(id, year, lang) : [];
+      if (version !== loadVersion) return;
+      loadedFor = wanted;
+      state.maker = new Map(params.map((p) => [p.key, p]));
+      if (params.length && state.polling && state.connection === "connected") {
+        await api.setLive(readKeys(), true).catch(() => undefined);
+      }
+    } catch (e) {
+      console.error(e);
+    } finally {
+      if (version === loadVersion) {
+        pending = undefined;
+        emit("maker");
+      }
+    }
+  });
+  pending = { key: wanted, task };
+  return task;
 }
 
 export async function chooseMakerModel(id: string | null) {
   saveProfile({ makerModel: id });
   await loadMaker();
+  if ((profile().makerModel ?? null) !== id) return;
   // Parameters of the previous model are not read any more.
   const keys = state.liveKeys.filter((k) => !isMakerKey(k) || state.maker.has(k));
   if (keys.length === state.liveKeys.length) return;
@@ -88,8 +114,12 @@ export function stateLabel(key: string, v: number): string | null {
 setExtraPidTexts((key) => {
   const p = state.maker.get(key);
   if (!p) return undefined;
-  const desc = t(p.verified ? "maker.tipVerified" : "maker.tipExperimental");
-  return { name: p.name, short: p.name, desc, typical: "" };
+  const note = t(p.verified ? "maker.tipVerified" : "maker.tipExperimental");
+  const group = t(`maker.group.${p.group}`);
+  const desc = p.description ?? t(p.states ? "maker.stateDescription" : "maker.readingDescription", {
+    group: group.startsWith("maker.") ? p.group : group,
+  });
+  return { name: p.name, short: p.name, desc, note, typical: "" };
 });
 
 on("profile", () => void loadMaker());
