@@ -31,7 +31,7 @@
 
 ## Main decisions
 
-- **Dashboard parameters.** `pid.rs` provides the OBD-II parameter catalog. For PIDs `0x70` and `0x72`, `elm327.rs` checks which fields are available on connection and the decoder skips unsupported fields while reading. `store.ts` saves the last manual selection separately from the active layout and uses the current car's support to decide which parameters to read.
+- **Dashboard parameters.** `pid.rs` provides the catalog and identifies PIDs with per-field support flags. `elm327.rs` checks those flags on connection and the decoder skips unsupported fields while reading. `store.ts` saves the manual selection and uses the current vehicle's support to decide which parameters to read. `ui.ts` shares identifiers and descriptions across the pickers, Glossary and search.
 
 - **Core separate from the interface.** `obd-core` does not depend on Tauri: it can be tested with `cargo test -p obd-core --all-features` on any system, without the graphics libraries Tauri asks for, and reused (command line, another app).
 - **Live availability.** `elm327.rs` identifies the first range with a missing or incomplete bitmap and the fields whose support remains unconfirmed. `worker.rs` preserves the selection and spaces out probes for reported or previously observed parameters after three isolated failures. Unconfirmed parameters stop being requested until reading resumes or they are removed and reselected. `LiveFrame` flags keys without a sample, which clears the current value and leaves a chart gap while preserving the history of valid samples.

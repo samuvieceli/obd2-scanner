@@ -15,6 +15,8 @@ export interface Entry {
   title: string;
   /** Short words also searched as part of the title (e.g. "RPM", "STFT"). */
   alias?: string;
+  /** Additional lookup terms, such as the request code or a former label. */
+  keywords?: string;
   /** Longer text, searched with less weight. */
   detail?: string;
 }
@@ -36,7 +38,7 @@ export function isDtcCode(q: string): boolean {
 export function score(query: string, e: Entry): number {
   const words = normalize(query).split(/\s+/).filter(Boolean);
   if (!words.length) return 0;
-  const head = normalize(`${e.title} ${e.alias ?? ""} ${e.id}`);
+  const head = normalize(`${e.title} ${e.alias ?? ""} ${e.id} ${e.keywords ?? ""}`);
   const body = normalize(e.detail ?? "");
   let s = 0;
   for (const w of words) {

@@ -60,6 +60,11 @@ function merge(base: Tree, extra: Tree): Tree {
 
 /** Texts whose wording (not only spelling) differs from American English. */
 const OVERRIDES: Tree = {
+  pids: {
+    def_concentration: { name: "AdBlue concentration", short: "AdBlue concentration", aliases: "DEF urea SCR" },
+    def_temperature: { name: "AdBlue temperature", short: "AdBlue temp", aliases: "DEF SCR" },
+    def_level: { name: "AdBlue tank level", short: "AdBlue level", aliases: "DEF SCR" },
+  },
   cost: {
     pricePlaceholder: "e.g. 1.79",
   },

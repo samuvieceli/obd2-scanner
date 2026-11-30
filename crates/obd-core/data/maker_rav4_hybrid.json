@@ -1,0 +1,192 @@
+{
+  "source": "https://github.com/OBDb/Toyota-RAV4-Hybrid/blob/main/signalsets/v3/default.json",
+  "source_blob": "f25f239e9b26ac517d06449699fcde7ea3dbeaca",
+  "license": "CC BY-SA 4.0",
+  "id": "toyota-rav4-hybrid-xa50",
+  "make": "Toyota",
+  "model": "RAV4 Hybrid XA50 (A25A-FXS)",
+  "required_years": {
+    "years": [
+      2023,
+      2025
+    ]
+  },
+  "commands": [
+    {
+      "hdr": "700",
+      "rax": "708",
+      "svc": 34,
+      "id": "1074",
+      "signals": [
+        {
+          "key": "mfr_rav4hybrid_eop",
+          "name": "Engine oil pressure",
+          "name_pt": "Pressão do óleo do motor",
+          "description": "Pressure in the engine oil circuit as reported by the engine ECU.",
+          "description_pt": "Pressão no circuito de lubrificação informada pela central do motor.",
+          "group": "Engine",
+          "unit": "kPa",
+          "bix": 0,
+          "len": 16,
+          "factor": 0.078125,
+          "add": 0,
+          "min": 0,
+          "max": 1000
+        }
+      ]
+    },
+    {
+      "hdr": "7D2",
+      "rax": "7DA",
+      "svc": 34,
+      "id": "1075",
+      "signals": [
+        {
+          "key": "mfr_rav4hybrid_fr_wheel_vss",
+          "name": "Front right wheel speed",
+          "name_pt": "Velocidade da roda dianteira direita",
+          "description": "Speed of the front right wheel as reported by the hybrid control ECU.",
+          "description_pt": "Velocidade da roda dianteira direita informada pelo módulo híbrido.",
+          "group": "Movement",
+          "unit": "km/h",
+          "bix": 0,
+          "len": 16,
+          "factor": 0.01,
+          "add": -327.68,
+          "min": -327.68,
+          "max": 327.67
+        },
+        {
+          "key": "mfr_rav4hybrid_fl_wheel_vss",
+          "name": "Front left wheel speed",
+          "name_pt": "Velocidade da roda dianteira esquerda",
+          "description": "Speed of the front left wheel as reported by the hybrid control ECU.",
+          "description_pt": "Velocidade da roda dianteira esquerda informada pelo módulo híbrido.",
+          "group": "Movement",
+          "unit": "km/h",
+          "bix": 16,
+          "len": 16,
+          "factor": 0.01,
+          "add": -327.68,
+          "min": -327.68,
+          "max": 327.67
+        },
+        {
+          "key": "mfr_rav4hybrid_rr_wheel_vss",
+          "name": "Rear right wheel speed",
+          "name_pt": "Velocidade da roda traseira direita",
+          "description": "Speed of the rear right wheel as reported by the hybrid control ECU.",
+          "description_pt": "Velocidade da roda traseira direita informada pelo módulo híbrido.",
+          "group": "Movement",
+          "unit": "km/h",
+          "bix": 32,
+          "len": 16,
+          "factor": 0.01,
+          "add": -327.68,
+          "min": -327.68,
+          "max": 327.67
+        },
+        {
+          "key": "mfr_rav4hybrid_rl_wheel_vss",
+          "name": "Rear left wheel speed",
+          "name_pt": "Velocidade da roda traseira esquerda",
+          "description": "Speed of the rear left wheel as reported by the hybrid control ECU.",
+          "description_pt": "Velocidade da roda traseira esquerda informada pelo módulo híbrido.",
+          "group": "Movement",
+          "unit": "km/h",
+          "bix": 48,
+          "len": 16,
+          "factor": 0.01,
+          "add": -327.68,
+          "min": -327.68,
+          "max": 327.67
+        }
+      ]
+    },
+    {
+      "hdr": "7D2",
+      "rax": "7DA",
+      "svc": 34,
+      "id": "15F7",
+      "signals": [
+        {
+          "key": "mfr_rav4hybrid_12v_c",
+          "name": "12 V battery current",
+          "name_pt": "Corrente da bateria de 12 V",
+          "description": "Current reported for the auxiliary 12 V battery circuit.",
+          "description_pt": "Corrente informada no circuito da bateria auxiliar de 12 V.",
+          "group": "Battery",
+          "unit": "A",
+          "bix": 0,
+          "len": 16,
+          "factor": 0.0038147,
+          "add": -125,
+          "min": -125,
+          "max": 124
+        }
+      ]
+    },
+    {
+      "hdr": "7D2",
+      "rax": "7DA",
+      "svc": 34,
+      "id": "15F8",
+      "signals": [
+        {
+          "key": "mfr_rav4hybrid_12v_t",
+          "name": "12 V battery temperature",
+          "name_pt": "Temperatura da bateria de 12 V",
+          "description": "Auxiliary battery temperature as reported by the hybrid control ECU.",
+          "description_pt": "Temperatura da bateria auxiliar informada pelo módulo híbrido.",
+          "group": "Battery",
+          "unit": "°C",
+          "bix": 0,
+          "len": 16,
+          "factor": 0.1,
+          "add": -40,
+          "min": -40,
+          "max": 6513.5
+        }
+      ]
+    },
+    {
+      "hdr": "7D2",
+      "rax": "7DA",
+      "svc": 34,
+      "id": "1F9A",
+      "signals": [
+        {
+          "key": "mfr_rav4hybrid_hvbat_v",
+          "name": "Traction battery voltage",
+          "name_pt": "Tensão da bateria de tração",
+          "description": "Voltage across the high-voltage battery pack supplying the hybrid drive.",
+          "description_pt": "Tensão do conjunto da bateria de alta tensão que alimenta a tração híbrida.",
+          "group": "Battery",
+          "unit": "V",
+          "bix": 16,
+          "len": 16,
+          "factor": 0.015625,
+          "add": 0,
+          "min": 0,
+          "max": 1023
+        },
+        {
+          "key": "mfr_rav4hybrid_hvbat_c",
+          "name": "Traction battery current",
+          "name_pt": "Corrente da bateria de tração",
+          "description": "Charge or discharge current of the high-voltage battery pack.",
+          "description_pt": "Corrente de carga ou descarga do conjunto da bateria de alta tensão.",
+          "group": "Battery",
+          "unit": "A",
+          "bix": 32,
+          "len": 16,
+          "sign": true,
+          "factor": 0.1,
+          "add": 0,
+          "min": -3276.8,
+          "max": 3276.7
+        }
+      ]
+    }
+  ]
+}

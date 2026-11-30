@@ -249,9 +249,14 @@ details.advanced, details.help { margin: 6px 0 14px; padding: 8px 12px; backgrou
 .range { font-size: 0.75rem; color: var(--muted); font-variant-numeric: tabular-nums; }
 .picker { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 18px; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 6px 16px; }
 .picker > .row { grid-column: 1 / -1; align-items: center; }
+.picker > .pid-picker-list { grid-column: 1 / -1; }
+.pid-picker-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr)); gap: 6px 16px; }
+.pid-picker-list fieldset { min-width: 0; }
 .picker[hidden] { display: none; }
 .picker fieldset { border: none; padding: 0; margin: 0 0 8px; }
 .picker legend { font-weight: 700; font-size: 0.8rem; text-transform: uppercase; color: var(--accent); margin-bottom: 4px; }
+.pid-picker-text { min-width: 0; overflow-wrap: anywhere; }
+.pid-picker-text small { display: block; font-variant-numeric: tabular-nums; }
 .findings-card { position: sticky; top: 0; }
 .findings { list-style: none; padding: 0; margin: 0 0 12px; display: flex; flex-direction: column; gap: 8px; }
 .finding { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 8px; background: var(--surface-2); font-size: 0.9rem; line-height: 1.4; }
@@ -534,8 +539,7 @@ body.mini-mode > :not(.mini) { display: none !important; }
 .picker > .maker-box { grid-column: 1 / -1; border-top: 1px solid var(--border); padding-top: 10px; }
 .maker-picker h3 { margin: 0 0 4px; font-size: 1rem; }
 .maker-picker select { max-width: 100%; }
-.maker-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 6px 16px; }
-.maker-list .badge { margin-left: 6px; }
+.maker-list .badge { margin-left: 4px; }
 .maker-warn { color: var(--warn); font-weight: 600; }
 
 /* Trip analysis ("Viagem") */

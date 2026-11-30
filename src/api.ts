@@ -42,6 +42,7 @@ export interface MakerModel {
   params: number;
   /** Parameters confirmed on a real car in some model year. */
   verified: number;
+  required_years?: number[];
 }
 
 /** A named raw value: `word` is on/off/yes/no, otherwise `en`/`pt` name it. */
@@ -56,6 +57,11 @@ export interface MakerState {
 export interface MakerParam {
   key: string;
   name: string;
+  service: number;
+  identifier: string;
+  header: string;
+  bit: number;
+  description?: string;
   /** OBDb group: Engine, Transmission, Battery... */
   group: string;
   unit: string;
@@ -457,7 +463,7 @@ export const api = {
   makerModels: () => invoke<MakerModel[]>("maker_models"),
   makerParams: (model: string, year: number | null, lang: string) =>
     invoke<MakerParam[]>("maker_params", { model, year, lang }).then((ps) =>
-      ps.map((p) => ({ ...p, name: gb(lang)(p.name) })),
+      ps.map((p) => ({ ...p, name: gb(lang)(p.name), description: p.description && gb(lang)(p.description) })),
     ),
   dataInfo: () => invoke<DataInfo>("data_info"),
   describeDtc: (code: string, lang: string) => invoke<DtcInfo>("describe_dtc", { code, lang }).then(gbDtc(gb(lang))),

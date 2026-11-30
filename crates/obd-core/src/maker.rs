@@ -38,6 +38,8 @@ struct Model {
     make: String,
     model: String,
     commands: Vec<Command>,
+    /// A curated model is offered only for years confirmed by the sources.
+    required_years: Option<Years>,
     /// Model years described by other OBDb files (another generation of
     /// the car): the data here is not confirmed for them.
     #[serde(default)]
@@ -96,6 +98,8 @@ struct Signal {
     key: String,
     name: String,
     name_pt: String,
+    description: Option<String>,
+    description_pt: Option<String>,
     group: String,
     unit: String,
     /// First bit, counted from the most significant bit of the first data
@@ -122,6 +126,100 @@ fn one() -> f64 {
     1.0
 }
 
+impl Signal {
+    fn name_for(&self, pt: bool) -> String {
+        // The upstream Civic file gives both fields the same label. Their bit
+        // positions are documented, but the meaning of the second is ambiguous.
+        if matches!(
+            self.key.as_str(),
+            "mfr_civic_cell_max_soc" | "mfr_civic_cell_min_soc"
+        ) {
+            let field = if self.bix == 584 { 1 } else { 2 };
+            return if pt {
+                format!("Estado de carga das células da bateria de tração – campo {field}")
+            } else {
+                format!("Traction battery cell state of charge – field {field}")
+            };
+        }
+
+        if pt {
+            let name = self
+                .name_pt
+                .replace(" na lenta,", " em marcha lenta,")
+                .replace(" de ar secundário 2 ", " de ar secundário ");
+            if name.starts_with("Ciclo ")
+                && self.unit == "%"
+                && self.name.to_ascii_lowercase().contains("duty")
+            {
+                name.replacen("Ciclo ", "Ciclo de trabalho ", 1)
+            } else {
+                name
+            }
+        } else {
+            self.name
+                .replace(",,", ",")
+                .replace("monitor_avail", "monitor available")
+                .replace("monitor_incmpl", "monitor incomplete")
+                .replace("2nd air monitor", "Secondary air monitor")
+                .replace("O2S heater monitor", "O2 sensor heater monitor")
+                .replace("O2S monitor", "O2 sensor monitor")
+                .replace("12V battery", "12 V battery")
+                .replace("motor DUTY", "motor duty cycle")
+        }
+    }
+
+    fn description_for(&self, pt: bool) -> Option<String> {
+        let from_data = if pt {
+            &self.description_pt
+        } else {
+            &self.description
+        };
+        if from_data.is_some() {
+            return from_data.clone();
+        }
+        let (pt_text, en_text) = match self.name.as_str() {
+            "Engine oil temperature" => (
+                "Temperatura do óleo lubrificante informada pela central do motor.",
+                "Engine lubricating oil temperature as reported by the ECU.",
+            ),
+            "Engine oil pressure" => (
+                "Pressão do óleo no circuito de lubrificação do motor.",
+                "Oil pressure in the engine lubrication circuit.",
+            ),
+            "Transmission fluid temperature" => (
+                "Temperatura do fluido do câmbio informada pela central.",
+                "Transmission fluid temperature reported by the control unit.",
+            ),
+            "Current gear" => (
+                "Marcha engatada conforme o estado informado pela central.",
+                "Gear engaged as reported by the control unit.",
+            ),
+            "A/F heater duty bank 1 sensor 1" => (
+                "Ciclo de trabalho do aquecedor da sonda de relação ar-combustível do banco 1, sensor 1.",
+                "Heater duty cycle for the bank 1, sensor 1 air–fuel ratio sensor.",
+            ),
+            "Diesel particulate filter differential pressure" => (
+                "Diferença entre as pressões antes e depois do filtro de partículas. Varia com o fluxo de gases.",
+                "Pressure drop across the diesel particulate filter. It varies with exhaust flow.",
+            ),
+            "Fuel rail pressure" => (
+                "Pressão no rail que alimenta os bicos injetores.",
+                "Pressure in the rail that supplies the fuel injectors.",
+            ),
+            "High voltage battery cells, max state of charge"
+                if self.key.starts_with("mfr_civic_cell_") =>
+            {
+                (
+                    "Canal de estado de carga das células da bateria de tração. Os dois campos têm o mesmo nome na base de origem. Use o bit para distinguir as leituras.",
+                    "Traction battery cell state-of-charge channel. The source labels both fields alike. Use the bit position to distinguish the readings.",
+                )
+            }
+            _ => return None,
+        };
+        Some(if pt { pt_text } else { en_text }.into())
+    }
+}
+
 /// A named raw value (on/off, a gear...). `word` is a fixed meaning the UI
 /// translates (`on`, `off`, `yes`, `no`); otherwise `en`/`pt` name it.
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -138,8 +236,13 @@ pub struct State {
 fn catalog() -> &'static Catalog {
     static DB: OnceLock<Catalog> = OnceLock::new();
     DB.get_or_init(|| {
-        serde_json::from_str(include_str!("../data/maker_params.json"))
-            .expect("maker_params.json is valid")
+        let mut catalog: Catalog = serde_json::from_str(include_str!("../data/maker_params.json"))
+            .expect("maker_params.json is valid");
+        catalog.models.push(
+            serde_json::from_str(include_str!("../data/maker_rav4_hybrid.json"))
+                .expect("maker_rav4_hybrid.json is valid"),
+        );
+        catalog
     })
 }
 
@@ -168,6 +271,8 @@ pub struct ModelInfo {
     pub params: usize,
     /// Parameters confirmed on a real car in some model year.
     pub verified: usize,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub required_years: Vec<u16>,
 }
 
 pub fn models() -> Vec<ModelInfo> {
@@ -185,6 +290,10 @@ pub fn models() -> Vec<ModelInfo> {
                 .filter(|c| !c.dbg)
                 .map(|c| c.signals.len())
                 .sum(),
+            required_years: m
+                .required_years
+                .as_ref()
+                .map_or_else(Vec::new, |f| f.years.clone()),
         })
         .collect()
 }
@@ -194,6 +303,12 @@ pub fn models() -> Vec<ModelInfo> {
 pub struct MakerParam {
     pub key: String,
     pub name: String,
+    pub service: u8,
+    pub identifier: String,
+    pub header: String,
+    pub bit: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     /// OBDb group (`Engine`, `Transmission`, `Battery`...); the UI names it.
     pub group: String,
     pub unit: String,
@@ -212,6 +327,13 @@ pub fn params(model_id: &str, year: Option<u16>, lang: &str) -> Vec<MakerParam> 
     let Some(model) = catalog().models.iter().find(|m| m.id == model_id) else {
         return Vec::new();
     };
+    if model
+        .required_years
+        .as_ref()
+        .is_some_and(|years| !year.is_some_and(|y| years.matches(y)))
+    {
+        return Vec::new();
+    }
     let pt = lang.starts_with("pt");
     let other_generation = year.is_some_and(|y| {
         model
@@ -235,11 +357,16 @@ pub fn params(model_id: &str, year: Option<u16>, lang: &str) -> Vec<MakerParam> 
         for s in &cmd.signals {
             out.push(MakerParam {
                 key: s.key.clone(),
-                name: if pt {
-                    s.name_pt.clone()
+                service: cmd.svc,
+                identifier: cmd.id.clone(),
+                header: if cmd.hdr.len() == 4 {
+                    format!("18{}F1", cmd.hdr)
                 } else {
-                    s.name.clone()
+                    cmd.hdr.clone()
                 },
+                bit: s.bix,
+                name: s.name_for(pt),
+                description: s.description_for(pt),
                 group: s.group.clone(),
                 unit: s.unit.clone(),
                 min: s.min,
@@ -438,6 +565,56 @@ mod tests {
         assert_eq!(decode(speed, &[0x00, 0x00]), Some(0.0));
     }
 
+    #[test]
+    fn rav4_readings_require_a_confirmed_model_year() {
+        let model = "toyota-rav4-hybrid-xa50";
+        assert!(params(model, None, "pt-BR").is_empty());
+        assert!(params(model, Some(2024), "pt-BR").is_empty());
+        for year in [2023, 2025] {
+            let readings = params(model, Some(year), "pt-BR");
+            assert_eq!(readings.len(), 9);
+            assert!(
+                readings
+                    .iter()
+                    .all(|p| p.verified && p.description.is_some() && p.service == 0x22)
+            );
+            let voltage = readings
+                .iter()
+                .find(|p| p.key == "mfr_rav4hybrid_hvbat_v")
+                .unwrap();
+            assert_eq!(voltage.name, "Tensão da bateria de tração");
+            assert_eq!(
+                (
+                    voltage.header.as_str(),
+                    voltage.identifier.as_str(),
+                    voltage.bit
+                ),
+                ("7D2", "1F9A", 16)
+            );
+        }
+    }
+
+    #[test]
+    fn rav4_readings_use_documented_offsets_and_scales() {
+        let check = |key, payload: &[u8]| decode(find(key).unwrap().0, payload);
+        assert_eq!(check("mfr_rav4hybrid_eop", &[0x05, 0x00]), Some(100.0));
+        assert_eq!(check("mfr_rav4hybrid_12v_c", &[0x71, 0xDA]), Some(-13.817));
+        assert_eq!(check("mfr_rav4hybrid_12v_t", &[0x02, 0x3B]), Some(17.1));
+        let wheels = [0x80, 0xFF, 0x80, 0xEE, 0x80, 0xDD, 0x80, 0xCC];
+        for (key, v) in [
+            ("mfr_rav4hybrid_fr_wheel_vss", 2.55),
+            ("mfr_rav4hybrid_fl_wheel_vss", 2.38),
+            ("mfr_rav4hybrid_rr_wheel_vss", 2.21),
+            ("mfr_rav4hybrid_rl_wheel_vss", 2.04),
+        ] {
+            assert_eq!(check(key, &wheels), Some(v));
+        }
+        let hv = [0, 0, 0x3C, 0xC0, 0xFF, 0x85];
+        assert_eq!(check("mfr_rav4hybrid_hvbat_v", &hv), Some(243.0));
+        assert_eq!(check("mfr_rav4hybrid_hvbat_c", &hv), Some(-12.3));
+        assert_eq!(check("mfr_rav4hybrid_hvbat_c", &hv[..4]), None);
+    }
+
     /// Checks the decoder against every answer recorded in OBDb's own tests.
     /// Run with `OBDB_CASES=cases.json cargo test -- --ignored`, where the
     /// file is a list of `{key, data (hex after the echo), expected}`.
@@ -489,6 +666,8 @@ mod tests {
             key: String::new(),
             name: String::new(),
             name_pt: String::new(),
+            description: None,
+            description_pt: None,
             group: String::new(),
             unit: "°C".into(),
             bix: 0,

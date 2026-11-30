@@ -174,6 +174,7 @@ Besides the standard parameters, which hold for any car, some models have the ca
 flowchart LR
     pick["Dashboard: Choose parameters<br/>→ the car's model<br/>(the VIN suggests the brand)"] --> list["The model's list<br/>verified + (optional)<br/>experimental"]
     list --> keys["Ticked parameters<br/>enter the live reading"]
+    list --> glossary["Search and Glossary<br/>service, identifier, CAN address and bit position"]
     keys --> worker["worker.rs: at the end of each cycle,<br/>one request per group"]
     worker --> addr["ATSH + ATCRA<br/>(one control unit's address)"] --> ask["21 xx or 22 xxxx<br/>(read-only)"] --> dec["maker.rs decodes<br/>(bits, scale, unit)"]
     dec --> screen["Cards, charts<br/>and recordings"]

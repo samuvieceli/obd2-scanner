@@ -2,7 +2,7 @@
 import { api } from "../api";
 import { pidText, t } from "../i18n";
 import { DEFAULT_KEYS, displayKeys, emit, hasLiveReadings, hasLiveSource, invalidateLiveReadings, isLiveAvailable, isSupported, meta, on, readKeys, setDashboardPanel, setLiveKeys, shownValue, state, supportStatus } from "../store";
-import { warmBadge, busy, button, clear, displayValue, errorText, fmtValue, h, infoTip, notConnected, pidTip, toast, unitOf } from "../ui";
+import { warmBadge, busy, button, clear, displayValue, errorText, fmtValue, h, infoTip, notConnected, pidMatches, pidPickerText, pidTip, toast, unitOf } from "../ui";
 import type { Category } from "../api";
 import { findingList } from "./findings";
 import { makerPicker } from "./maker-picker";
@@ -22,7 +22,6 @@ import { ask } from "@tauri-apps/plugin-dialog";
 import { lastDrive, showSummary } from "./drive-summary";
 import { CURRENCY, tripCost } from "../cost";
 import { flexPair, isDieselFuel, type FuelId } from "../fuels";
-import { normalize } from "../search";
 import { prefs, profile, saveProfile } from "../prefs";
 import { saveDiagnostics } from "../recording-diagnostics";
 import { canSaveLastMinutes, recordingStoppedNotice, saveLastMinutes } from "../blackbox";
@@ -184,24 +183,17 @@ export function mount(root: HTMLElement) {
   let refreshPicker: () => void = () => undefined;
   const renderPicker = (focus = false) => {
     clear(picker);
-    const list = h("div");
+    const list = h("div", { class: "pid-picker-list" });
     const makerBox = h("div", { class: "maker-box" });
     const apply = (keys: string[]) => void applyPanel(keys, true);
     // With a car connected, what it cannot answer is hidden unless asked for.
     const connected = !!state.adapter && !state.playback;
     const renderList = () => {
       clear(list);
-      const words = normalize(query).split(/\s+/).filter(Boolean);
-      const matches = (key: string, pid: number) => {
-        const p = pidText(key);
-        const hex = pid.toString(16).padStart(2, "0");
-        const text = normalize(`${p.name} ${p.short} ${p.desc} ${key} ${hex} 0x${hex} 01${hex}`);
-        return words.every((w) => text.includes(w));
-      };
       let shown = 0;
       for (const cat of CATEGORY_ORDER) {
         const items = state.catalog.filter(
-          (m) => m.category === cat && matches(m.key, m.pid) && (showUnsupported || canChoose(m.key) || state.liveKeys.includes(m.key)),
+          (m) => m.category === cat && pidMatches(m.key, query) && (showUnsupported || canChoose(m.key) || state.liveKeys.includes(m.key)),
         );
         if (!items.length) continue;
         shown += items.length;
@@ -226,7 +218,7 @@ export function mount(root: HTMLElement) {
                     void apply(keys);
                   },
                 }),
-                h("span", null, pidText(m.key).name),
+                pidPickerText(m.key),
                 connected && !confirmed(m.key)
                   ? h("span", { class: "badge" }, t(supported ? "dashboard.unconfirmed" : "dashboard.unavailable"))
                   : "",
@@ -235,8 +227,9 @@ export function mount(root: HTMLElement) {
           ),
         );
       }
-      if (!shown) list.append(h("p", { class: "muted small" }, t("dashboard.pickerNone")));
-      makerBox.replaceChildren(makerPicker(query, apply));
+      const maker = makerPicker(query, apply);
+      if (!shown && !maker.querySelector("fieldset")) list.append(h("p", { class: "muted small" }, t("dashboard.pickerNone")));
+      makerBox.replaceChildren(maker);
     };
     const search = h("input", {
       type: "search",

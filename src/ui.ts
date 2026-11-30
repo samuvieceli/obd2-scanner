@@ -4,6 +4,7 @@ import { fmtNum, pidText, t } from "./i18n";
 import type { CmdError } from "./api";
 import { meta, on, state } from "./store";
 import { stateLabel } from "./maker";
+import { score, type Entry } from "./search";
 import { CALC_UNITS } from "./calc";
 import { displayUnit, extraDecimals, toDisplay } from "./units";
 
@@ -146,7 +147,43 @@ export function infoTip(text: string): HTMLElement {
 export function pidTip(key: string): HTMLElement {
   const p = pidText(key);
   const typical = p.typical && p.typical !== "—" ? `\n${t("glossary.typical")}: ${p.typical}` : "";
-  return infoTip(`${p.desc}${typical}`);
+  const meta = pidDetails(key);
+  return infoTip([p.name, meta, p.desc + typical, p.note].filter(Boolean).join("\n"));
+}
+
+export function pidCode(key: string): string {
+  const maker = state.maker.get(key);
+  if (maker) return `${maker.service.toString(16).toUpperCase()} ${maker.identifier}`;
+  if (key === "battery_voltage") return "ATRV";
+  const pid = meta(key)?.pid;
+  return pid ? `PID 0x${pid.toString(16).toUpperCase().padStart(2, "0")}` : "";
+}
+
+export function pidDetails(key: string): string {
+  const maker = state.maker.get(key);
+  return [pidCode(key), maker && `CAN ${maker.header} · ${t("maker.bit", { position: maker.bit })}`, unitOf(key)].filter(Boolean).join(" · ");
+}
+
+export function pidEntry(key: string): Entry {
+  const p = pidText(key);
+  const code = pidCode(key);
+  const maker = state.maker.get(key);
+  const standard = code.startsWith("PID 0x");
+  const hex = standard ? code.slice(-2) : "";
+  const command = standard ? `01${hex}` : code.replace(" ", "");
+  return {
+    kind: "pid", id: key, title: p.name, alias: [p.short === p.name ? "" : p.short, code].filter(Boolean).join(" · "),
+    detail: p.desc, keywords: [command, maker && `CAN ${maker.header}`, p.aliases, standard ? `01 ${hex}` : ""].filter(Boolean).join(" "),
+  };
+}
+
+export function pidMatches(key: string, query: string): boolean {
+  return !query.trim() || score(query, pidEntry(key)) > 0;
+}
+
+export function pidPickerText(key: string): HTMLElement {
+  const details = pidDetails(key);
+  return h("span", { class: "pid-picker-text" }, pidText(key).name, details ? h("small", { class: "muted" }, details) : null);
 }
 
 /** Metric unit of a parameter, as decoded from the car. */
@@ -173,6 +210,7 @@ export function decimalsFor(key: string): number {
   if (key === "rpm" || key === "speed" || key === "run_time") d = 0;
   else if (unit === "V") d = key.startsWith("o2_") ? 3 : 2;
   else if (unit === "λ") d = 3;
+  else if (key.startsWith("dpf_pressure_") || key.startsWith("exhaust_pressure_")) d = 2;
   else if (unit === "°C" || unit === "kPa" || unit === "km" || unit === "min" || unit === "") d = 0;
   return d + extraDecimals(unit);
 }

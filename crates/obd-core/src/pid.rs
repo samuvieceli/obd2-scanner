@@ -1,7 +1,7 @@
 //! Catalog of mode 01 PIDs (live data) with SAE J1979 formulas.
 //!
 //! Names and explanations are not here: the UI translates them from the `key`
-//! (see `src/i18n/*.json`). Formulas follow SAE J1979 / ISO 15031-5 and were
+//! (see `src/locales/`). Formulas follow SAE J1979 / ISO 15031-5 and were
 //! cross-checked with the open-source project provrb/obdium (GPL-3.0).
 
 use serde::{Deserialize, Serialize};
@@ -187,8 +187,8 @@ fn temp_wide(d: &[u8]) -> f64 {
 
 /// Live-data PIDs supported by the app.
 pub static PIDS: &[PidDef] = &[
-    // Fuel system status, bank 1: 1 = closed loop (the computer corrects the
-    // mixture with the O2 sensor; bit 2 or bit 16 of A), 0 = open loop (cold
+    // Fuel system status, system 1: 1 = closed loop (the computer corrects the
+    // mixture with the O2 sensor; masks 0x02 or 0x10), 0 = open loop (cold
     // engine, full load, slowing down, fault).
     pidx!(0x03, "closed_loop_b1", "", 0.0, 1.0, 2, 0, 1, Fuel, |d| {
         if a(d) as u8 & 0x12 != 0 { 1.0 } else { 0.0 }
@@ -538,8 +538,19 @@ pub static PIDS: &[PidDef] = &[
         torque_pct
     ),
     pid!(0x63, "torque_reference", "Nm", 0.0, 1000.0, 2, Engine, ab),
-    pidx!(0x66, "maf_a", "g/s", 0.0, 300.0, 5, 1, 2, Air, |d| ab(d)
-        / 32.0),
+    pidx!(
+        0x66,
+        "maf_a",
+        "g/s",
+        0.0,
+        300.0,
+        5,
+        1,
+        2,
+        Air,
+        |d| ab(d) / 32.0,
+        0x01
+    ),
     pidx!(
         0x67,
         "coolant_temp_1",
@@ -550,7 +561,8 @@ pub static PIDS: &[PidDef] = &[
         1,
         1,
         Temperature,
-        temp
+        temp,
+        0x01
     ),
     pidx!(
         0x68,
@@ -562,7 +574,8 @@ pub static PIDS: &[PidDef] = &[
         1,
         1,
         Temperature,
-        temp
+        temp,
+        0x01
     ),
     pidx!(
         0x6F,
@@ -571,10 +584,24 @@ pub static PIDS: &[PidDef] = &[
         0.0,
         255.0,
         3,
-        1,
-        1,
+        0,
+        2,
         Air,
-        a
+        |d| d[1] as f64 * if d[0] & 0x04 != 0 { 8.0 } else { 1.0 },
+        0x05
+    ),
+    pidx!(
+        0x6F,
+        "turbo_inlet_pressure_b",
+        "kPa",
+        0.0,
+        255.0,
+        3,
+        0,
+        3,
+        Air,
+        |d| d[2] as f64 * if d[0] & 0x08 != 0 { 8.0 } else { 1.0 },
+        0x0A
     ),
     pidx!(
         0x70,
@@ -664,7 +691,8 @@ pub static PIDS: &[PidDef] = &[
         1,
         2,
         Emissions,
-        |d| ab(d) / 100.0
+        |d| ab(d) / 100.0,
+        0x01
     ),
     pidx!(
         0x74,
@@ -676,10 +704,11 @@ pub static PIDS: &[PidDef] = &[
         1,
         2,
         Air,
-        |d| ab(d) * 10.0
+        |d| ab(d) * 10.0,
+        0x01
     ),
     pidx!(
-        0x78, "egt_b1s1", "°C", -40.0, 1000.0, 9, 1, 2, Emissions, temp_wide
+        0x78, "egt_b1s1", "°C", -40.0, 1000.0, 9, 1, 2, Emissions, temp_wide, 0x01
     ),
     pidx!(
         0x7A,
@@ -691,7 +720,8 @@ pub static PIDS: &[PidDef] = &[
         1,
         2,
         Emissions,
-        |d| signed16(d) / 100.0
+        |d| signed16(d) / 100.0,
+        0x01
     ),
     pidx!(
         0x7C,
@@ -703,11 +733,366 @@ pub static PIDS: &[PidDef] = &[
         1,
         2,
         Emissions,
-        temp_wide
+        temp_wide,
+        0x01
     ),
     pid!(0xA6, "odometer", "km", 0.0, 2_000_000.0, 4, Vehicle, |d| {
         u32::from_be_bytes([d[0], d[1], d[2], d[3]]) as f64 / 10.0
     }),
+    // Additional scalar readings and fields verified against the SAE J1979 data tables.
+    pid!(
+        0x54,
+        "evap_vapor_pressure_extended",
+        "Pa",
+        -32768.0,
+        32767.0,
+        2,
+        Emissions,
+        signed16
+    ),
+    pidx!(
+        0x66,
+        "maf_b",
+        "g/s",
+        0.0,
+        300.0,
+        5,
+        3,
+        2,
+        Air,
+        |d| ab(d) / 32.0,
+        0x02
+    ),
+    pidx!(
+        0x67,
+        "coolant_temp_2",
+        "°C",
+        -40.0,
+        130.0,
+        3,
+        2,
+        1,
+        Temperature,
+        temp,
+        0x02
+    ),
+    pidx!(
+        0x68,
+        "intake_temp_b1s2",
+        "°C",
+        -40.0,
+        130.0,
+        7,
+        2,
+        1,
+        Temperature,
+        temp,
+        0x02
+    ),
+    pidx!(
+        0x68,
+        "intake_temp_b1s3",
+        "°C",
+        -40.0,
+        130.0,
+        7,
+        3,
+        1,
+        Temperature,
+        temp,
+        0x04
+    ),
+    pidx!(
+        0x68,
+        "intake_temp_b2s1",
+        "°C",
+        -40.0,
+        130.0,
+        7,
+        4,
+        1,
+        Temperature,
+        temp,
+        0x08
+    ),
+    pidx!(
+        0x68,
+        "intake_temp_b2s2",
+        "°C",
+        -40.0,
+        130.0,
+        7,
+        5,
+        1,
+        Temperature,
+        temp,
+        0x10
+    ),
+    pidx!(
+        0x68,
+        "intake_temp_b2s3",
+        "°C",
+        -40.0,
+        130.0,
+        7,
+        6,
+        1,
+        Temperature,
+        temp,
+        0x20
+    ),
+    pidx!(
+        0x70,
+        "boost_pressure_cmd_b",
+        "kPa",
+        0.0,
+        300.0,
+        10,
+        5,
+        2,
+        Air,
+        |d| ab(d) / 32.0,
+        0x08
+    ),
+    pidx!(
+        0x70,
+        "boost_pressure_b",
+        "kPa",
+        0.0,
+        300.0,
+        10,
+        7,
+        2,
+        Air,
+        |d| ab(d) / 32.0,
+        0x10
+    ),
+    pidx!(
+        0x73,
+        "exhaust_pressure_b2",
+        "kPa",
+        0.0,
+        655.0,
+        5,
+        3,
+        2,
+        Emissions,
+        |d| ab(d) / 100.0,
+        0x02
+    ),
+    pidx!(
+        0x74,
+        "turbo_rpm_b",
+        "rpm",
+        0.0,
+        250000.0,
+        5,
+        3,
+        2,
+        Air,
+        |d| ab(d) * 10.0,
+        0x02
+    ),
+    pidx!(
+        0x78, "egt_b1s2", "°C", -40.0, 1000.0, 9, 3, 2, Emissions, temp_wide, 0x02
+    ),
+    pidx!(
+        0x78, "egt_b1s3", "°C", -40.0, 1000.0, 9, 5, 2, Emissions, temp_wide, 0x04
+    ),
+    pidx!(
+        0x78, "egt_b1s4", "°C", -40.0, 1000.0, 9, 7, 2, Emissions, temp_wide, 0x08
+    ),
+    pidx!(
+        0x79, "egt_b2s1", "°C", -40.0, 1000.0, 9, 1, 2, Emissions, temp_wide, 0x01
+    ),
+    pidx!(
+        0x79, "egt_b2s2", "°C", -40.0, 1000.0, 9, 3, 2, Emissions, temp_wide, 0x02
+    ),
+    pidx!(
+        0x79, "egt_b2s3", "°C", -40.0, 1000.0, 9, 5, 2, Emissions, temp_wide, 0x04
+    ),
+    pidx!(
+        0x79, "egt_b2s4", "°C", -40.0, 1000.0, 9, 7, 2, Emissions, temp_wide, 0x08
+    ),
+    pidx!(
+        0x7A,
+        "dpf_pressure_in_b1",
+        "kPa",
+        0.0,
+        655.0,
+        7,
+        3,
+        2,
+        Emissions,
+        |d| ab(d) / 100.0,
+        0x02
+    ),
+    pidx!(
+        0x7A,
+        "dpf_pressure_out_b1",
+        "kPa",
+        0.0,
+        655.0,
+        7,
+        5,
+        2,
+        Emissions,
+        |d| ab(d) / 100.0,
+        0x04
+    ),
+    pidx!(
+        0x7B,
+        "dpf_pressure_delta_b2",
+        "kPa",
+        -327.0,
+        327.0,
+        7,
+        1,
+        2,
+        Emissions,
+        |d| signed16(d) / 100.0,
+        0x01
+    ),
+    pidx!(
+        0x7B,
+        "dpf_pressure_in_b2",
+        "kPa",
+        0.0,
+        655.0,
+        7,
+        3,
+        2,
+        Emissions,
+        |d| ab(d) / 100.0,
+        0x02
+    ),
+    pidx!(
+        0x7B,
+        "dpf_pressure_out_b2",
+        "kPa",
+        0.0,
+        655.0,
+        7,
+        5,
+        2,
+        Emissions,
+        |d| ab(d) / 100.0,
+        0x04
+    ),
+    pidx!(
+        0x7C,
+        "dpf_temp_out_b1",
+        "°C",
+        -40.0,
+        1000.0,
+        9,
+        3,
+        2,
+        Emissions,
+        temp_wide,
+        0x02
+    ),
+    pidx!(
+        0x7C,
+        "dpf_temp_in_b2",
+        "°C",
+        -40.0,
+        1000.0,
+        9,
+        5,
+        2,
+        Emissions,
+        temp_wide,
+        0x04
+    ),
+    pidx!(
+        0x7C,
+        "dpf_temp_out_b2",
+        "°C",
+        -40.0,
+        1000.0,
+        9,
+        7,
+        2,
+        Emissions,
+        temp_wide,
+        0x08
+    ),
+    pid!(
+        0x8E,
+        "friction_torque",
+        "%",
+        -125.0,
+        130.0,
+        1,
+        Engine,
+        torque_pct
+    ),
+    pidx!(
+        0x9A,
+        "traction_battery_voltage",
+        "V",
+        0.0,
+        1000.0,
+        6,
+        2,
+        2,
+        Electrical,
+        |d| ab(d) / 64.0,
+        0x02
+    ),
+    pidx!(
+        0x9A,
+        "traction_battery_current",
+        "A",
+        -350.0,
+        350.0,
+        6,
+        4,
+        2,
+        Electrical,
+        |d| signed16(d) / 10.0,
+        0x04
+    ),
+    pidx!(
+        0x9B,
+        "def_concentration",
+        "%",
+        0.0,
+        100.0,
+        4,
+        1,
+        1,
+        Emissions,
+        |d| a(d) / 4.0,
+        0x02
+    ),
+    pidx!(
+        0x9B,
+        "def_temperature",
+        "°C",
+        -40.0,
+        90.0,
+        4,
+        2,
+        1,
+        Emissions,
+        temp,
+        0x04
+    ),
+    pidx!(
+        0x9B,
+        "def_level",
+        "%",
+        0.0,
+        100.0,
+        4,
+        3,
+        1,
+        Emissions,
+        percent,
+        0x08
+    ),
 ];
 
 /// Every key reported by one PID (most PIDs have a single one).
@@ -801,6 +1186,74 @@ mod tests {
         assert_eq!(decode("closed_loop_b1", &[0x02, 0x00]), 1.0);
         assert_eq!(decode("closed_loop_b1", &[0x10, 0x00]), 1.0);
         assert_eq!(decode("closed_loop_b1", &[0x04, 0x00]), 0.0);
+    }
+
+    #[test]
+    fn additional_pid_scales_and_field_flags() {
+        assert_eq!(
+            decode("evap_vapor_pressure_extended", &[0xFC, 0x18]),
+            -1000.0
+        );
+        assert_eq!(decode("friction_torque", &[0x80]), 3.0);
+        assert_eq!(decode("maf_b", &[2, 0xFF, 0xFF, 1, 0x90]), 12.5);
+        assert_eq!(decode("coolant_temp_2", &[2, 0xFF, 0x7B]), 83.0);
+        assert_eq!(decode("intake_temp_b2s3", &[0x20, 0, 0, 0, 0, 0, 65]), 25.0);
+        assert_eq!(decode("turbo_inlet_pressure_a", &[1, 100, 0]), 100.0);
+        assert_eq!(decode("turbo_inlet_pressure_a", &[4, 100, 0]), 800.0);
+        assert_eq!(decode("turbo_inlet_pressure_b", &[2, 0, 25]), 25.0);
+        assert_eq!(decode("turbo_inlet_pressure_b", &[8, 0, 25]), 200.0);
+        assert_eq!(
+            decode(
+                "boost_pressure_cmd_b",
+                &[0x08, 0, 0, 0, 0, 0x0F, 0xA0, 0, 0, 0]
+            ),
+            125.0
+        );
+        assert_eq!(
+            decode("boost_pressure_b", &[0x10, 0, 0, 0, 0, 0, 0, 0x0C, 0x80, 0]),
+            100.0
+        );
+        assert_eq!(decode("exhaust_pressure_b2", &[2, 0, 0, 0x27, 0x10]), 100.0);
+        assert_eq!(decode("turbo_rpm_b", &[2, 0, 0, 0x27, 0x10]), 100_000.0);
+        assert_eq!(
+            decode("egt_b2s4", &[8, 0, 0, 0, 0, 0, 0, 0x11, 0x94]),
+            410.0
+        );
+        assert_eq!(
+            decode("dpf_pressure_delta_b2", &[1, 0xFF, 0x9C, 0, 0, 0, 0]),
+            -1.0
+        );
+        assert_eq!(
+            decode("dpf_pressure_out_b2", &[4, 0, 0, 0, 0, 0xFF, 0x9C]),
+            654.36
+        );
+        assert_eq!(
+            decode("dpf_temp_out_b2", &[8, 0, 0, 0, 0, 0, 0, 0x11, 0x94]),
+            410.0
+        );
+        assert_eq!(
+            decode("traction_battery_voltage", &[6, 0, 0x60, 0, 0xFF, 0x85]),
+            384.0
+        );
+        assert_eq!(
+            decode("traction_battery_current", &[6, 0, 0x60, 0, 0xFF, 0x85]),
+            -12.3
+        );
+        assert_eq!(decode("def_concentration", &[0x0E, 130, 65, 255]), 32.5);
+        assert_eq!(decode("def_temperature", &[0x0E, 130, 65, 255]), 25.0);
+        assert_eq!(decode("def_level", &[0x0E, 130, 65, 255]), 100.0);
+        assert!(matches!(
+            find_by_key("maf_a")
+                .unwrap()
+                .decode_value(&[2, 0xFF, 0xFF, 1, 0x90]),
+            Err(ObdError::NoData)
+        ));
+        assert!(matches!(
+            find_by_key("def_level")
+                .unwrap()
+                .decode_value(&[8, 130, 65]),
+            Err(ObdError::Parse(_))
+        ));
     }
 
     #[test]

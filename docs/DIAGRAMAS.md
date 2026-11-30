@@ -174,6 +174,7 @@ Além dos parâmetros padrão, que valem para qualquer carro, alguns modelos tê
 flowchart LR
     pick["Painel: Escolher parâmetros<br/>→ modelo do carro<br/>(o chassi sugere a marca)"] --> list["Lista do modelo<br/>conferidos + (opcional)<br/>experimentais"]
     list --> keys["Parâmetros marcados<br/>entram na leitura ao vivo"]
+    list --> glossary["Busca e Glossário<br/>serviço, identificador, endereço CAN e bit"]
     keys --> worker["worker.rs: no fim de cada ciclo,<br/>um pedido por grupo"]
     worker --> addr["ATSH + ATCRA<br/>(endereço de uma central)"] --> ask["21 xx ou 22 xxxx<br/>(só leitura)"] --> dec["maker.rs decodifica<br/>(bits, escala, unidade)"]
     dec --> screen["Cartões, gráficos<br/>e gravações"]

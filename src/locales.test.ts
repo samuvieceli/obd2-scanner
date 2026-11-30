@@ -3,6 +3,7 @@ import ptBR from "./locales/pt-BR";
 import enUS from "./locales/en-US";
 import enGB, { british } from "./locales/en-GB";
 import { setLang, t } from "./i18n";
+import pidSource from "../crates/obd-core/src/pid.rs?raw";
 
 type Tree = { [k: string]: string | Tree };
 function flat(node: Tree, prefix = "", out: Record<string, string> = {}): Record<string, string> {
@@ -19,6 +20,20 @@ const gb = flat(enGB as unknown as Tree);
 const placeholders = (s: string) => (s.match(/\{\w+\}/g) ?? []).sort().join();
 
 describe("translations", () => {
+  it("gives every live parameter a name and description", () => {
+    const catalog = pidSource.split("pub static PIDS:")[1].split("/// Every key")[0];
+    const keys = [...catalog.matchAll(/\bpid[x]?\!\(\s*0x[0-9A-F]+,\s*"(\w+)"/g)].map((m) => m[1]);
+    expect(keys.length).toBeGreaterThan(100);
+    for (const messages of [ptBR, enUS, enGB]) {
+      expect(Object.keys(messages.pids).sort()).toEqual([...keys, "battery_voltage", "calc_economy", "calc_fuel_flow"].sort());
+      for (const [key, p] of Object.entries(messages.pids)) {
+        expect(p.name.trim(), key).not.toBe("");
+        expect(p.short.trim(), key).not.toBe("");
+        expect(p.desc.trim(), key).not.toBe("");
+      }
+    }
+  });
+
   it("every language has every text, with the same placeholders", () => {
     for (const other of [us, gb]) {
       expect(Object.keys(other).sort()).toEqual(Object.keys(pt).sort());

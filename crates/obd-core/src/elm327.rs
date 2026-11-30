@@ -681,13 +681,13 @@ impl Elm327 {
         supported.dedup();
         let mut unsupported_pid_keys = Vec::new();
         let mut unconfirmed_pid_keys = Vec::new();
-        for pid in [0x70, 0x72] {
-            if !supported.contains(&pid) {
-                continue;
-            }
+        for &pid in &supported {
             let Some(def) = crate::pid::find(pid) else {
                 continue;
             };
+            if def.support_mask == 0 {
+                continue;
+            }
             let data = match self.request(0x01, &[pid]) {
                 Ok(messages) => messages
                     .into_iter()
@@ -1020,7 +1020,7 @@ impl Elm327 {
         let data = if def.support_mask == 0 {
             &msgs[0][2..]
         } else {
-            // Keep the commanded and actual readings from the same ECU.
+            // Use the same complete ECU response as field discovery.
             msgs.iter()
                 .map(|m| &m[2..])
                 .find(|data| data.len() >= def.bytes)
