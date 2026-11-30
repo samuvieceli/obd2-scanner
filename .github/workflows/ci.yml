@@ -4,8 +4,9 @@ on:
   push:
     branches: [main]
   pull_request:
-    # "edited" também cobre troca de branch-base. A edição de texto só roda o checklist.
-    types: [opened, synchronize, reopened, edited]
+    branches: [main]
+    # Edições rodam em pr-checklist.yml. Um CI pulado pode substituir o resultado obrigatório.
+    types: [opened, synchronize, reopened]
   workflow_dispatch:
 
 permissions:
@@ -13,13 +14,12 @@ permissions:
 
 # Cancela execuções antigas do mesmo PR para economizar minutos
 concurrency:
-  group: ci-${{ github.ref }}-${{ github.event.action == 'edited' && !github.event.changes.base.ref.from && 'metadata' || 'code' }}
+  group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   changes:
     name: Verificar o que mudou
-    if: github.event.action != 'edited' || github.event.changes.base.ref.from
     runs-on: ubuntu-latest
     outputs:
       docs_only: ${{ steps.paths.outputs.docs_only }}
@@ -139,11 +139,10 @@ jobs:
           if-no-files-found: error
 
   required:
-    # O job pulado numa edição de texto não pode satisfazer o check obrigatório.
-    name: ${{ (github.event.action != 'edited' || github.event.changes.base.ref.from) && 'CI aprovado' || 'Edição sem mudança de código' }}
+    name: CI aprovado
     runs-on: ubuntu-latest
     needs: [changes, core-tests, windows-installer]
-    if: ${{ always() && (github.event.action != 'edited' || github.event.changes.base.ref.from) }}
+    if: ${{ always() }}
     env:
       CHANGES: ${{ needs.changes.result }}
       CORE: ${{ needs.core-tests.result }}

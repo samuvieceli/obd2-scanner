@@ -127,7 +127,7 @@ In the VS Code terminal:
 
 If everything finishes without the word `error` (in red), it is fine.
 
-GitHub shows the checks under **Actions**. Documentation-only PRs run the project rules checker, TypeScript and Vitest. PRs that change packaging validate the Windows packages. On `main`, the packages are available under **Artifacts**. Editing the PR description reruns **Checklist do PR** without repeating code tests.
+GitHub shows the checks under **Actions**. Documentation-only PRs run the project rules checker, TypeScript and Vitest. PRs that change packaging validate the Windows packages. On `main`, the packages are available under **Artifacts**. Editing the PR description reruns **Checklist do PR** without repeating code tests. If you retarget a PR to `main`, sync its branch or reopen the PR to test against the new base.
 
 ### Test the window on Windows
 

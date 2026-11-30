@@ -127,7 +127,7 @@ No terminal do VS Code:
 
 Se tudo terminar sem a palavra `error` (em vermelho), está ok.
 
-O GitHub mostra as verificações em **Actions**. PRs só de documentação passam pelo verificador, TypeScript e Vitest. PRs que alteram o empacotamento validam os pacotes Windows. Na `main`, eles ficam disponíveis em **Artifacts**. Editar a descrição do PR roda novamente o **Checklist do PR**, sem repetir os testes de código.
+O GitHub mostra as verificações em **Actions**. PRs só de documentação passam pelo verificador, TypeScript e Vitest. PRs que alteram o empacotamento validam os pacotes Windows. Na `main`, eles ficam disponíveis em **Artifacts**. Editar a descrição do PR roda novamente o **Checklist do PR**, sem repetir os testes de código. Se trocar o destino de um PR para a `main`, sincronize a branch ou reabra o PR para testar a nova base.
 
 ### Testar a janela no Windows
 
