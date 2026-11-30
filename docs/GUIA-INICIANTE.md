@@ -42,7 +42,7 @@ Mapa das pastas:
 | `src-tauri/` | A "casca" do programa para Windows (janela, instalador, ícones). |
 | `docs/` | Documentação (este guia, como usar, arquitetura, créditos). O **mapa visual com diagramas** de todos os componentes está em `docs/DIAGRAMAS.md`. As versões em inglês estão em `docs/en/`. |
 | `src/docs.ts` e `src/views/docs.ts` | A tela **Documentação**, que mostra os documentos no idioma escolhido. |
-| `.github/workflows/ci.yml` | A verificação automática do GitHub, que testa e gera o instalador a cada mudança. |
+| `.github/workflows/ci.yml` | O GitHub testa as mudanças e monta os pacotes Windows na `main` e nos PRs que alteram o empacotamento. |
 
 ---
 
@@ -147,9 +147,9 @@ Você também não precisa rodar tudo isso sempre: **a cada envio, o GitHub roda
 ## 9. Trabalhando junto com o Claude
 
 1. Você pede a mudança no chat do projeto.
-2. O Claude faz as alterações numa branch, roda os testes e abre (ou atualiza) um **pull request**.
-3. Se a mudança é uma função que você já aprovou, uma correção de erro confirmado ou ampliação de dados, o Claude faz o **merge** sozinho assim que o CI passar (T2). Você pode olhar a aba **Files changed** (o que mudou) quando quiser.
-4. Depois do merge, o instalador da `main` fica em **Actions → Artifacts** para você testar.
+2. O Claude faz as alterações em uma pasta de trabalho e uma branch próprias, roda os testes e abre ou atualiza um **pull request**.
+3. Quando a mudança faz parte de um pedido aprovado, o Claude faz o **merge** após **CI aprovado** no PR (T2, T18). Se o pedido amplia o escopo, ele apresenta a proposta para você aprovar. Você pode conferir as mudanças na aba **Files changed**.
+4. Depois do merge e do CI da `main`, os pacotes de teste ficam em **Actions → Artifacts → obd2-scanner-windows-pacotes**.
 5. No VS Code, volte para a branch `main` e clique em **Sync** para ficar atualizado.
 
 **Regra de ouro:** sempre clique em **Sync** antes de começar a mexer e depois de fazer commit. Assim, você e o Claude estão sempre na mesma versão.
@@ -161,9 +161,9 @@ Você também não precisa rodar tudo isso sempre: **a cada envio, o GitHub roda
 A página **Releases** do GitHub é onde qualquer pessoa baixa o instalador. Uma versão nova é feita assim:
 
 1. A versão nova fica escrita em três arquivos (`package.json`, `src-tauri/tauri.conf.json` e `Cargo.toml`, no campo `version`) e as novidades ficam em `docs/release-notes/vX.Y.Z.md` (português e inglês no mesmo arquivo). Uma versão de teste leva um hífen, como `0.9.0-beta`: ela sai como **pré-lançamento** (pre-release). Pode pedir ao Claude no chat: "prepare a versão 1.1".
-2. Faça o merge do PR na `main`.
-3. Crie a **tag** da versão (uma etiqueta no histórico, por exemplo `v1.0.0`). Pode pedir ao Claude: "pode criar a tag v1.0.0". Outro jeito, sem tag: na aba **Actions**, fluxo **Release**, botão **Run workflow** na `main`; a tag é criada quando você publicar o rascunho. Rodar de novo antes de publicar troca o rascunho antigo pelo novo.
-4. O GitHub monta o instalador e a versão portátil (.zip) sozinho (uns 10 minutos, aba **Actions**, fluxo **Release**) e cria um **rascunho** da versão. Rascunho ainda não aparece para ninguém.
+2. Faça o merge do PR na `main` e aguarde **CI aprovado** no commit dessa branch.
+3. Crie a **tag** da versão (por exemplo, `v1.0.0`) no commit aprovado. Outra opção é abrir **Actions → Release → Run workflow**, com a `main` selecionada. Nesse caminho, a tag é criada quando você publica o rascunho.
+4. O fluxo **Release** confere o commit e reaproveita os pacotes .exe e .zip da execução aprovada do CI. Se os pacotes não estiverem disponíveis, confira o CI na aba **Actions**. Depois de verificados, os pacotes entram no rascunho da versão.
 5. Abra **Releases** no repositório, clique no rascunho, confira o texto e os arquivos e clique em **Publish release**. Pronto: a versão aparece no link "Baixar a versão mais recente" do README.
 
 Se algo estiver errado no rascunho, é só apagar (botão **Delete**) e pedir a correção. Nada foi publicado.

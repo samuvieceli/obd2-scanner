@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
 import { p2CommandsInCode, pullRequestChecklist, ruleIdsMatch, whoChecksCovers, agentsLength, elmWriteInUi, externalResources, missingEnglishCopies, msiTargets, pointerFiles, ptPtTerms, runAll, unknownRuleCodes } from "./check-rules.mjs";
 
 describe("verificador de regras", () => {
@@ -49,7 +50,7 @@ describe("verificador de regras", () => {
     expect(elmWriteInUi("a.ts", '// comandos recusados ficam no Rust\nsend("ATBRT 20")')).toHaveLength(1);
     expect(elmWriteInUi("a.ts", 'send("AT@3 abc")')).toHaveLength(1);
   });
-  it("regras pt e en iguais", () => {
+  it("identificadores de regras iguais em pt e en", () => {
     expect(ruleIdsMatch("| P1 | a |\n| T2 | b |", "| P1 | a |\n| T2 | b |")).toEqual([]);
     expect(ruleIdsMatch("| P1 | a |\n| T2 | b |", "| P1 | a |")).toHaveLength(1);
   });
@@ -67,10 +68,17 @@ describe("verificador de regras", () => {
     expect(p2CommandsInCode("| P2 | `ATPP` |", "ATPP")).toHaveLength(5);
   });
   it("checklist do PR", () => {
-    expect(pullRequestChecklist("## Checklist (T22)\n- [x] Li `AGENTS.md` e")).toEqual([]);
-    expect(pullRequestChecklist("## Checklist (T22)\n- [ ] Li `AGENTS.md` e")).toHaveLength(1);
-    expect(pullRequestChecklist("sem lista")).toHaveLength(1);
-    expect(pullRequestChecklist(null)).toHaveLength(1);
+    const template = readFileSync(".github/pull_request_template.md", "utf8");
+    const complete = template.replace("- [ ] Li ", "- [X] Li ");
+    const lastItem = complete.split(/\r?\n/).filter((line) => line.startsWith("- [ ] ")).at(-1);
+    expect(pullRequestChecklist(complete, template)).toEqual([]);
+    expect(pullRequestChecklist(template, template)).toHaveLength(1);
+    expect(pullRequestChecklist(complete.replace(lastItem, ""), template)).toHaveLength(1);
+    expect(pullRequestChecklist(complete.replace(lastItem, "<!-- " + lastItem + " -->"), template)).toHaveLength(1);
+    expect(pullRequestChecklist(complete.replace(lastItem, "## Outro assunto\n" + lastItem), template)).toHaveLength(1);
+    expect(pullRequestChecklist("~~~md\n" + complete + "\n~~~", template)).toHaveLength(1);
+    expect(pullRequestChecklist(null, template)).toHaveLength(1);
+    expect(pullRequestChecklist(complete, null)).toHaveLength(1);
   });
   it("o repositório de verdade passa", () => {
     expect(runAll(process.cwd())).toEqual([]);

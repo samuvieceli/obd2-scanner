@@ -390,7 +390,7 @@ Em **Configurações → IA (Claude Desktop)** você pode deixar o **Claude Desk
 3. Escolha a **privacidade**: **Privado** (padrão) esconde o chassi (VIN), o nome do perfil e qualquer localização; datas, marca e ano continuam. **Tudo liberado** mostra tudo.
 4. Clique em **Configurar o Claude Desktop**, feche e abra o Claude Desktop e pergunte, por exemplo: "analise minha última gravação".
 
-Com o acesso ligado, as gravações que você fizer e as automáticas de falha entram sozinhas na lista (sem marca). Também dá para **adicionar um arquivo** de gravação ou **copiar as gravações automáticas** que já existem. **Remover** tira só a cópia da IA; a gravação original fica. O **registro de acessos** mostra cada consulta da IA. **Apagar tudo da IA** desliga o acesso, apaga as cópias, a chave e o registro de acessos, e volta as opções ao padrão (Privado).
+Com o acesso ligado, as gravações que você fizer e as automáticas de falha entram sozinhas na lista (sem marca). Também dá para **adicionar um arquivo** de gravação ou **copiar as gravações automáticas** que já existem. **Remover** tira só a cópia da IA; a gravação original fica. O **registro de acessos** mostra as consultas da IA. Se o programa não conseguir registrar uma consulta, o Claude Desktop recebe um erro e os dados ficam no computador. **Apagar tudo da IA** desliga o acesso, apaga as cópias, a chave e o registro de acessos, e volta as opções ao padrão (Privado).
 
 A IA só consegue **ler**: não apaga, não muda configurações e não manda nenhum comando ao carro. As conclusões dela são indícios, como as do próprio programa: confirme no carro.
 

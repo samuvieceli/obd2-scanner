@@ -8,53 +8,73 @@ on:
     types: [opened, synchronize, reopened, edited]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 # Cancela execuções antigas do mesmo PR para economizar minutos
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Passo rápido (~10 s): descobre se o PR mexeu só em documentação.
-  # Assim o teste do Windows começa já, em paralelo com o do Linux,
-  # sem esperar o Linux terminar.
   changes:
     name: Verificar o que mudou
     runs-on: ubuntu-latest
     outputs:
       docs_only: ${{ steps.paths.outputs.docs_only }}
+      package_windows: ${{ steps.paths.outputs.package_windows }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          persist-credentials: false
 
-      - name: Detectar se PR é só documentação
+      - name: Selecionar verificações do Windows
         id: paths
         shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            BASE=${{ github.event.pull_request.base.sha }}
-            HEAD=${{ github.event.pull_request.head.sha }}
-            CHANGED=$(git diff --name-only "$BASE" "$HEAD")
-            echo "Arquivos alterados:"
-            echo "$CHANGED"
-            NON_DOCS=$(echo "$CHANGED" | grep -Ev '^(AGENTS\.md|README\.md|LICENSE|docs/|\.github/ISSUE_TEMPLATE/|packaging/)' || true)
-            if [ -z "$NON_DOCS" ]; then
-              echo "docs_only=true" >> "$GITHUB_OUTPUT"
-              echo "✅ Apenas documentação — testes do Windows serão pulados"
-            else
-              echo "docs_only=false" >> "$GITHUB_OUTPUT"
-              echo "⚙️ Código alterado — testes do Windows serão executados"
-            fi
-          else
-            echo "docs_only=false" >> "$GITHUB_OUTPUT"
-            echo "Push para main — Windows sempre executado"
+          docs_only=false
+          package_windows=true
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            docs_only=true
+            package_windows=false
+            # Compara o merge que será testado e inclui caminhos removidos por renomeação.
+            git diff --name-only --no-renames -z "$BASE" HEAD > "$RUNNER_TEMP/ci-paths"
+            while IFS= read -r -d '' path; do
+              case "$path" in
+                AGENTS.md|README.md|CLAUDE.md|GEMINI.md|docs/*|.cursor/rules/*|.github/copilot-instructions.md|.github/ISSUE_TEMPLATE/*) ;;
+                *) docs_only=false ;;
+              esac
+              case "$path" in
+                packaging/*|LICENSE|tools/package-windows.ps1|.github/workflows/*|Cargo.toml|Cargo.lock|package.json|package-lock.json|vite.config.*|src-tauri/*.json|src-tauri/Cargo.toml|src-tauri/build.rs|src-tauri/windows/*|src-tauri/icons/*)
+                  package_windows=true ;;
+              esac
+            done < "$RUNNER_TEMP/ci-paths"
           fi
+          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
+          echo "package_windows=$package_windows" >> "$GITHUB_OUTPUT"
 
   core-tests:
     name: Testes do núcleo (Linux)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+      - name: Conferir regras do projeto
+        if: github.event_name != 'pull_request'
+        run: node tools/check-rules.mjs
+      - name: Conferir regras do projeto e checklist
+        if: github.event_name == 'pull_request'
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: node tools/check-rules.mjs
 
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
@@ -65,21 +85,9 @@ jobs:
       - run: cargo test -p obd-core --all-features
       # Acesso da IA: pasta criptografada, filtro de privacidade, registro
       - run: cargo test -p obd-ai
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 26
-          cache: npm
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
-      # Regras mecânicas do projeto (T22): cópia em inglês, termos de Portugal, .msi, recursos externos...
-      - run: node tools/check-rules.mjs
-      # T22: em Pull Requests o texto precisa trazer o checklist preenchido (pula bots de dependências)
-      - name: Conferir checklist do Pull Request
-        if: github.event_name == 'pull_request' && github.actor != 'dependabot[bot]'
-        env:
-          PR_BODY: ${{ github.event.pull_request.body }}
-        run: node tools/check-rules.mjs
 
   windows-installer:
     name: ${{ github.event_name == 'pull_request' && 'Testes no Windows' || 'Instalador Windows' }}
@@ -88,6 +96,8 @@ jobs:
     if: needs.changes.outputs.docs_only != 'true'
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -101,37 +111,48 @@ jobs:
       # No Windows a chave é guardada pelo DPAPI de verdade
       - run: cargo test -p obd-ai
 
-      # Em PR: só gera a interface (dist/), que os testes do app precisam.
-      # Pula a compilação "release" (LTO, ~2 min) e o empacotamento do instalador.
-      - name: Gerar interface (somente PR)
-        if: github.event_name == 'pull_request'
+      - name: Gerar interface para os testes do app
+        if: needs.changes.outputs.package_windows == 'false'
         run: npm run build
-      # Na main (e manualmente): instalador completo, como antes.
-      - name: Gerar instalador (main)
-        if: github.event_name != 'pull_request'
+      - name: Gerar instalador
+        if: needs.changes.outputs.package_windows == 'true'
         run: npm run tauri build
 
       # Testes do app (gravação, caixa-preta, arquivos): precisam do WebView2,
       # que só o Windows tem pronto, e da pasta dist/ criada acima.
       - run: cargo test -p obd2-scanner --lib
 
+      - name: Montar e conferir os pacotes Windows
+        if: needs.changes.outputs.package_windows == 'true'
+        shell: pwsh
+        run: ./tools/package-windows.ps1
       - uses: actions/upload-artifact@v4
         if: github.event_name != 'pull_request'
         with:
-          name: obd2-scanner-windows-instalador
-          path: |
-            target/release/bundle/nsis/*.exe
+          name: obd2-scanner-windows-pacotes
+          path: target/dist-release/
           if-no-files-found: error
-      - name: Montar versão portátil
-        if: github.event_name != 'pull_request'
+
+  required:
+    name: CI aprovado
+    runs-on: ubuntu-latest
+    needs: [changes, core-tests, windows-installer]
+    if: ${{ always() }}
+    env:
+      CHANGES: ${{ needs.changes.result }}
+      CORE: ${{ needs.core-tests.result }}
+      WINDOWS: ${{ needs.windows-installer.result }}
+      DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
+    steps:
+      - name: Exigir sucesso das verificações aplicáveis
         shell: bash
         run: |
-          mkdir -p portable
-          cp target/release/obd2-scanner.exe portable/OBD2-Scanner.exe
-          cp packaging/portable.txt LICENSE portable/
-      - uses: actions/upload-artifact@v4
-        if: github.event_name != 'pull_request'
-        with:
-          name: obd2-scanner-windows-portatil
-          path: portable/
-          if-no-files-found: error
+          if [[ "$CHANGES" != success || "$CORE" != success ]]; then
+            echo "Classificação de arquivos e verificações Linux precisam passar." >&2
+            exit 1
+          fi
+          if [[ "$WINDOWS" == success || ("$DOCS_ONLY" == true && "$WINDOWS" == skipped) ]]; then
+            exit 0
+          fi
+          echo "Resultado do Windows inesperado: $WINDOWS (somente documentação: $DOCS_ONLY)." >&2
+          exit 1

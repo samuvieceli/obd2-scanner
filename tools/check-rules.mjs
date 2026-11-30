@@ -89,7 +89,7 @@ export function elmWriteInUi(name, text) {
 
 const ruleIds = (text) => [...text.matchAll(/^\|\s*([PT]\d+)\s*\|/gm)].map((m) => m[1]);
 
-/** As cópias pt e en das regras têm exatamente as mesmas regras (T19). */
+/** As cópias pt e en das regras têm os mesmos identificadores (T19). */
 export function ruleIdsMatch(ptText, enText) {
   const pt = new Set(ruleIds(ptText)), en = new Set(ruleIds(enText));
   return [...pt].filter((x) => !en.has(x)).map((x) => `${x} só existe na versão em português das regras (T19)`)
@@ -117,12 +117,46 @@ export function p2CommandsInCode(rulesText, safetyRs) {
   return out;
 }
 
-/** T22: o texto do Pull Request precisa trazer o checklist, com ao menos o item "li as regras" marcado. */
-export function pullRequestChecklist(body) {
-  const b = body ?? "";
-  if (!/Checklist \(T22\)/.test(b)) return ["O texto do PR não tem a seção \"Checklist (T22)\": use o modelo de .github/pull_request_template.md"];
-  if (!/- \[[xX]\] Li `?AGENTS\.md/.test(b)) return ["No checklist do PR, marque o item \"Li AGENTS.md e docs/REGRAS-DO-PROJETO.md\" (T22)"];
-  return [];
+function checklistSection(markdown) {
+  const text = (markdown ?? "").replace(/<!--[\s\S]*?(?:-->|$)/g, "");
+  let items = null;
+  let fence = null;
+  for (const line of text.split(/\r?\n/)) {
+    const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (marker) {
+      const [, marks, rest] = marker;
+      if (!fence) fence = marks;
+      else if (marks[0] === fence[0] && marks.length >= fence.length && !rest.trim()) fence = null;
+      continue;
+    }
+    if (fence) continue;
+    if (!items) {
+      if (/^##[ \t]+Checklist \(T22\)(?:[ \t]|$)/.test(line)) items = [];
+      continue;
+    }
+    if (/^#{1,2}[ \t]/.test(line)) break;
+    const item = /^- \[([ xX])\] (.+)$/.exec(line.trimEnd());
+    if (item) items.push({ text: item[2], checked: item[1] !== " " });
+  }
+  return items;
+}
+
+/** T22: confira todos os itens do modelo e exija que a leitura esteja marcada. */
+export function pullRequestChecklist(body, template) {
+  const expected = checklistSection(template);
+  if (!expected?.length || !expected[0].text.startsWith("Li ")) {
+    return ["O modelo de PR precisa da seção \"Checklist (T22)\" com a leitura das regras no primeiro item"];
+  }
+  const submitted = checklistSection(body);
+  if (!submitted) return ["O texto do PR não tem a seção \"Checklist (T22)\": use o modelo de .github/pull_request_template.md"];
+
+  const problems = [];
+  for (const [index, item] of expected.entries()) {
+    const matches = submitted.filter((entry) => entry.text === item.text);
+    if (matches.length !== 1) problems.push("Inclua uma vez no checklist do PR: " + item.text);
+    else if (index === 0 && !matches[0].checked) problems.push("Marque a leitura das regras no checklist do PR (T22)");
+  }
+  return problems;
 }
 
 function walk(dir, ext, base = dir) {
@@ -151,7 +185,9 @@ export function runAll(root) {
   const rulesEn = r("docs/en/REGRAS-DO-PROJETO.md") ?? "";
   problems.push(...ruleIdsMatch(rules, rulesEn), ...whoChecksCovers(rules), ...whoChecksCovers(rulesEn));
   problems.push(...p2CommandsInCode(rules, r("crates/obd-core/src/safety.rs") ?? ""), ...p2CommandsInCode(rulesEn, r("crates/obd-core/src/safety.rs") ?? ""));
-  if (process.env.PR_BODY !== undefined) problems.push(...pullRequestChecklist(process.env.PR_BODY));
+  if (process.env.PR_BODY !== undefined) {
+    problems.push(...pullRequestChecklist(process.env.PR_BODY, r(".github/pull_request_template.md")));
+  }
   for (const f of walk(join(root, "src"), [".ts"])) if (!f.endsWith(".test.ts")) problems.push(...elmWriteInUi(f.replace(root + "/", ""), readFileSync(f, "utf8")));
   return problems;
 }

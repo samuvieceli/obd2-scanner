@@ -151,7 +151,7 @@ impl<'a> Server<'a> {
             .get("id")
             .and_then(Value::as_str)
             .filter(|id| crate::store::valid_id(id) || crate::debug::valid_session(id));
-        let _ = log::append(
+        let logged = log::append(
             &self.dir,
             &Access {
                 t_unix_ms: now_ms(),
@@ -161,9 +161,13 @@ impl<'a> Server<'a> {
             },
         );
         match result {
-            Ok(v) => {
+            Ok(v) if logged.is_ok() => {
                 json!({"content": [{"type": "text", "text": v.to_string()}], "isError": false})
             }
+            Ok(_) => json!({
+                "content": [{"type": "text", "text": "Could not write the access log. No data was shared."}],
+                "isError": true
+            }),
             Err(e) => json!({"content": [{"type": "text", "text": e.message()}], "isError": true}),
         }
     }
@@ -390,6 +394,47 @@ mod tests {
         let logged = log::read(&d, 10);
         assert_eq!(logged.len(), 2);
         assert!(logged[0].ok && !logged[1].ok);
+        assert_eq!(logged[0].recording.as_deref(), Some(e.id.as_str()));
+    }
+
+    #[test]
+    fn a_failed_access_log_withholds_the_recording() {
+        let d = folder("mcp-log-error");
+        let store = Store::open(&d, &SystemProtector).unwrap();
+        let e = store
+            .add(&session(1, ""), "", Source::Recording, true)
+            .unwrap();
+        Config {
+            enabled: true,
+            ..Config::default()
+        }
+        .save(&d)
+        .unwrap();
+        // A directory at the log path makes opening it for append fail on Windows and Unix.
+        let log_path = d.join(log::FILE);
+        std::fs::create_dir(&log_path).unwrap();
+        let call = |id| {
+            req(
+                id,
+                "tools/call",
+                json!({"name": "get_recording", "arguments": {"id": e.id}}),
+            )
+        };
+        let out = run(&d, &[call(1)]);
+        assert_eq!(
+            out[0]["result"],
+            json!({
+                "content": [{"type": "text", "text": "Could not write the access log. No data was shared."}],
+                "isError": true
+            })
+        );
+
+        std::fs::remove_dir(&log_path).unwrap();
+        let out = run(&d, &[call(2)]);
+        assert_eq!(out[0]["result"]["isError"], false);
+        let logged = log::read(&d, 10);
+        assert_eq!(logged.len(), 1);
+        assert!(logged[0].ok);
         assert_eq!(logged[0].recording.as_deref(), Some(e.id.as_str()));
     }
 

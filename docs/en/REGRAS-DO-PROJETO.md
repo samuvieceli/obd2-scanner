@@ -40,7 +40,7 @@ The 10 rules that matter most. The rest of the file explains each rule in detail
 | P4 | **A diagnosis is a hint, not a verdict.** Every automatic interpretation says what was seen and what to check, with time confirmation to avoid false alarms. | A generic OBD2 scanner does not see everything; the last word belongs to a mechanic. |
 | P5 | **Unverified data is marked as experimental** (or hidden behind an "experimental" option). Manufacturer-specific codes with no reliable source show that warning instead of an invented text. | Better to say "I don't know" than to give wrong information. |
 | P18 | **Demo mode leaves no trace.** The virtual car saves nothing: no black box, trips, calibration, profile or AI access. | Data from a fake car must never mix with data from the real car. |
-| P19 | **Privacy in AI access.** Access is optional and **off by default**. Copies are encrypted on the computer, but what the AI reads goes to its company's servers, and this is stated clearly before turning it on. The default is **Private** (hides the VIN, the profile name and any location). Every query goes in the access log and the user can delete everything. The AI only reads: it never sends a command to the car. | The car's data and the person's data belong to them, and they must know where it goes. |
+| P19 | **Privacy in AI access.** Access is optional and **off by default**. Copies are encrypted on the computer, but what the AI reads goes to its company's servers, and this is stated clearly before turning it on. The default is **Private** (hides the VIN, the profile name and any location). The program must record a query in the access log before returning its data. The user can delete everything. The AI only reads and never sends a command to the car. | The car's data and the person's data belong to them, and they must know where it goes. |
 
 ### 1.2 Platform and connection
 
@@ -78,12 +78,12 @@ The 10 rules that matter most. The rest of the file explains each rule in detail
 | # | Rule |
 | --- | --- |
 | T1 | **A new feature only with the project owner's approval.** Proposals arrive explained in plain language, with the options and the recommended one. |
-| T2 | **Approved means it goes in.** An approved feature goes into the main version (`main`) as soon as the automatic check (CI) passes, with no further confirmation. The same goes for data expansions and fixes of confirmed bugs. |
-| T3 | **Reviews made by another AI:** each point is checked against the code. Confirmed real bugs are fixed directly (they go in when the CI passes) and only a summary is sent; what was not confirmed is explained. A new feature suggested in a review still needs approval. |
+| T2 | **Authorized work continues through merge.** Features, data expansions and fixes within the approved scope go into `main` through the T18 workflow. Approval covers the entire scope. |
+| T3 | **Read-only audit.** Check each finding against the code and report the result. Reviewers can work in parallel. A confirmed fix can proceed when it is within the authorized work. A proposal that expands the scope follows T17. |
 | T4 | **Big decisions become a notification**, explained for a layperson, even when the project owner is away. The rest carries on by itself. |
-| T5 | **Interrupted work (for example by a usage limit) resumes by itself**, stopping only for important decisions. |
-| T17 | **Proposals ready for the owner and for another AI:** every proposal for a new feature or a code review brings (1) a plain-language summary for a layperson, with options and the recommended one, waiting for approval before touching the code, and (2) an organized, self-contained technical block, ready to copy and send to another AI for a second opinion. |
-| T18 | **Taking turns between AIs:** never two AIs edit the same folder or *branch* at the same time. Each task runs on a separate *branch* (via Pull Request) and only goes into `main` with all the automatic checks (CI) passing without errors. The owner's approval covers the feature or proposal (T1, T2), not each Pull Request. This prevents one AI from undoing the other's work. |
+| T5 | **Resuming work.** When pausing, record the working directory, branch, base commit, progress, checks and next step. When resuming, check for new changes and continue within the existing authorization. Commit and push within the authorized scope. |
+| T17 | **Proposals ready for the owner and another AI.** A new feature or scope expansion requires approval before implementation. The proposal includes (1) a plain-language summary with options and a recommendation and (2) a self-contained technical section for a second review, with context, files, risks and planned tests. |
+| T18 | **Isolated edits and integration by Pull Request.** Each task that changes files gets its own working directory and branch, with one writer responsible. The PR documents scope, tests and outstanding work. Merging into `main` requires **CI aprovado** on GitHub for the current version of the PR. |
 
 ### 2.2 Quality
 
@@ -92,7 +92,7 @@ The 10 rules that matter most. The rest of the file explains each rule in detail
 | T6 | **Modern, fast and solid technology:** Rust + Tauri 2 in the program, TypeScript in the interface, stable and up-to-date dependencies. |
 | T7 | **Code that explains itself:** organized, short and with comments that say why, so it works as documentation. |
 | T8 | **Every calculation or diagnosis rule has a test**, including cases where it must **not** fire. |
-| T9 | **After each big stage, a full review:** general and screen bugs, comparison with other scanners, testing as a layperson and as an advanced user. |
+| T9 | **Checks proportional to risk.** For vehicle safety, privacy or distribution changes, test normal use and relevant refusals and failures. Agents use simulators and synthetic data. Flag any real-car validation that depends on the owner. After major stages, look for general and screen issues, compare with other scanners and test as a beginner and as an advanced user. |
 | T10 | **Small changes, one per subject** (one change request per topic), to make them easier to review and undo. |
 
 ### 2.3 Documentation
@@ -110,7 +110,7 @@ The 10 rules that matter most. The rest of the file explains each rule in detail
 | # | Rule |
 | --- | --- |
 | T15 | **Version 1.0.0 is only published when the project owner asks**, after testing it in their own car. |
-| T16 | **Publishing in two steps:** the `vX.Y.Z` tag produces a draft of the download page with the notes from `docs/release-notes/`; the project owner checks it and clicks "Publish release". |
+| T16 | **Publishing in two steps.** The `vX.Y.Z` tag or a manual run on `main` prepares a draft with the notes from `docs/release-notes/`. The workflow uses the installer and portable ZIP from the successful CI run for that commit on `main`. The project owner checks it and clicks "Publish release". |
 | T20 | **Windows installer: only `.exe` (installer) and portable `.zip`.** The `.msi` format was dropped. |
 
 ### 2.5 AI agents
@@ -118,7 +118,7 @@ The 10 rules that matter most. The rest of the file explains each rule in detail
 | # | Rule | Why |
 | --- | --- | --- |
 | T21 | **AIs read the rules before working:** `AGENTS.md` is the single source for agents; `CLAUDE.md`, `GEMINI.md`, `.github/copilot-instructions.md` and `.cursor/rules/` only point to it and to this file, without copying rules. | Avoids duplicated rules that go out of date. |
-| T22 | **CI checks the mechanical rules.** The `tools/check-rules.mjs` checker runs on every Pull Request and blocks: a document without an English copy, Portugal-only terms, a `.msi` installer, a resource loaded from the internet, a cited rule that does not exist, an adapter-writing command in the interface, and AI files that do not point to `AGENTS.md`. Every Pull Request carries the checklist from `.github/pull_request_template.md`, and CI blocks a PR where it is missing or where the "Li AGENTS.md" item is not ticked. The checker also confirms that the Portuguese and English rules are the same, that each one is in the "Who checks each rule" table, and that the commands cited in P2 exist in `safety.rs`. | A rule the computer checks does not depend on the AI's memory. |
+| T22 | **CI checks the mechanical rules.** The `tools/check-rules.mjs` checker covers document copies, Portugal-only terms, installer configuration, external resources in `index.html`, references to rules, adapter-writing commands in the interface and files that point to `AGENTS.md`. Every PR includes all items from `.github/pull_request_template.md`, with reading checked and the remaining items ticked as applicable. The checker compares rule identifiers in both languages, coverage of the table below and whether the commands cited in P2 are mentioned in `safety.rs`. The reviewer checks that both language versions mean the same thing. | A rule the computer checks does not depend on the AI's memory. |
 
 ---
 
@@ -136,15 +136,16 @@ Not every rule is watched by a robot. This table says what is really guaranteed 
 | P15 | **Test** |
 | P16, P17 | **Review** |
 | P18, P19 | **Test** (Rust and interface) and **Review** |
-| T1, T2, T3, T4, T5, T15, T16, T17 | **Owner** |
-| T6, T7, T9, T10, T13, T14 | **Review** |
+| T1, T4, T15, T17 | **Owner** |
+| T2, T3, T5, T6, T7, T9, T10, T13, T14 | **Review** |
 | T8 | **Review** (every PR brings its test) |
 | T11, T12 | **Review** and the PR checklist |
-| T18 | **CI** (merge only happens with CI passing) |
-| T19 | **CI** (`check-rules`) and **Test** (`docs.test.ts`) |
+| T16 | **CI** (packages from the approved commit) and **Owner** (publication) |
+| T18 | **GitHub** (protection for `main` with **CI aprovado** required) and **Review** (scope and isolation) |
+| T19 | **CI** (files and identifiers), **Test** (`docs.test.ts`, structure) and **Review** (meaning of translations) |
 | T20 | **CI** (`check-rules`: no `.msi`) |
 | T21 | **CI** (`check-rules`: the pointer files exist) |
-| T22 | **CI** (the PR needs the filled-in checklist) |
+| T22 | **CI** (template items present and reading checked) and **Review** (applicable items and evidence) |
 
 ---
 

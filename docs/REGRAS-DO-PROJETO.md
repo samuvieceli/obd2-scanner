@@ -40,7 +40,7 @@ As 10 regras que mais importam. O resto do arquivo explica cada regra com detalh
 | P4 | **Diagnóstico é indício, não sentença.** Toda interpretação automática diz o que foi visto e o que verificar, com confirmação por tempo para evitar alarme falso. | Um scanner OBD2 genérico não vê tudo; a palavra final é de um mecânico. |
 | P5 | **Dados não conferidos ficam marcados como experimentais** (ou escondidos atrás de uma opção "experimental"). Códigos próprios de montadora sem fonte confiável mostram esse aviso em vez de um texto inventado. | Melhor dizer "não sei" do que dar uma informação errada. |
 | P18 | **Modo demonstração não deixa rastro.** O carro virtual não grava nada: nem caixa-preta, viagens, calibração, perfil ou acesso da IA. | Dados de um carro de mentira não podem se misturar com os do carro real. |
-| P19 | **Privacidade no acesso da IA.** O acesso é opcional e vem **desligado**. As cópias ficam criptografadas no computador, mas o que a IA lê vai para os servidores da empresa dela, e isso é dito claramente antes de ligar. O padrão é **Privado** (esconde chassi/VIN, nome do perfil e localização). Cada consulta fica no registro de acessos e o usuário pode apagar tudo. A IA só lê: nunca manda comando ao carro. | Os dados do carro e da pessoa são dela, e ela precisa saber para onde eles vão. |
+| P19 | **Privacidade no acesso da IA.** O acesso é opcional e vem **desligado**. As cópias ficam criptografadas no computador, mas o que a IA lê vai para os servidores da empresa dela, e isso é dito claramente antes de ligar. O padrão é **Privado** (esconde chassi/VIN, nome do perfil e localização). Para liberar os dados de uma consulta, o programa precisa gravá-la no registro de acessos. O usuário pode apagar tudo. A IA só lê e nunca manda comando ao carro. | Os dados do carro e da pessoa são dela, e ela precisa saber para onde eles vão. |
 
 ### 1.2 Plataforma e conexão
 
@@ -78,12 +78,12 @@ As 10 regras que mais importam. O resto do arquivo explica cada regra com detalh
 | # | Regra |
 | --- | --- |
 | T1 | **Função nova só com aprovação do dono do projeto.** Propostas chegam explicadas em linguagem simples, com as opções e a recomendada. |
-| T2 | **Aprovou, entra no programa.** Uma função aprovada vai para a versão principal (`main`) assim que a verificação automática (CI) passar, sem nova confirmação. O mesmo vale para ampliação de dados e correção de erros confirmados. |
-| T3 | **Revisões feitas por outra IA:** cada apontamento é conferido no código. Erros reais confirmados são corrigidos direto (entram quando o CI passar) e só um resumo é enviado; o que não se confirmou é explicado. Função nova sugerida numa revisão ainda precisa de aprovação. |
+| T2 | **O trabalho autorizado segue até a integração.** Funções, ampliação de dados e correções no escopo aprovado entram na `main` pelo fluxo T18. A aprovação vale por todo o escopo. |
+| T3 | **Auditoria em modo de leitura.** Confira cada apontamento no código e reporte o resultado. Revisores podem trabalhar em paralelo. Uma correção confirmada segue se estiver dentro do trabalho autorizado. Uma proposta que amplie o escopo segue T17. |
 | T4 | **Decisões grandes viram notificação**, com explicação para leigo, mesmo quando o dono do projeto está ausente. O resto segue sozinho. |
-| T5 | **Trabalho interrompido (por exemplo, por limite de uso) é retomado sozinho**, parando só para decisões importantes. |
-| T17 | **Propostas prontas para o dono e para outra IA:** toda proposta de função nova ou de revisão de código traz (1) um resumo em linguagem simples para leigo, com opções e a recomendada, esperando aprovação antes de mexer no código, e (2) um bloco técnico organizado e autocontido, pronto para copiar e enviar a outra IA para segunda opinião. |
-| T18 | **Trabalho em turnos entre IAs:** nunca duas IAs editam a mesma pasta ou *branch* ao mesmo tempo. Cada tarefa roda em *branch* separada (via Pull Request) e só entra na `main` com todas as verificações automáticas (CI) aprovadas sem erros. A aprovação do dono vale para a função ou a proposta (T1, T2), não para cada Pull Request. Isso evita que uma IA desfaça o trabalho da outra. |
+| T5 | **Retomada de trabalho.** Ao interromper, registre a pasta, a branch, o commit-base, o progresso, as verificações e o próximo passo. Ao retomar, confira alterações novas e continue dentro da autorização existente. Faça commit e push no escopo autorizado. |
+| T17 | **Propostas prontas para o dono e para outra IA.** Uma função nova ou ampliação de escopo exige aprovação antes da implementação. A proposta traz (1) um resumo em linguagem simples, com opções e recomendação, e (2) um bloco técnico autocontido para segunda revisão, com contexto, arquivos, riscos e testes previstos. |
+| T18 | **Edições isoladas e integração por Pull Request.** Cada tarefa com edição usa pasta de trabalho e branch próprias, com um responsável pela escrita. O PR documenta escopo, testes e pendências. O merge na `main` exige **CI aprovado** no GitHub para a versão atual do PR. |
 
 ### 2.2 Qualidade
 
@@ -92,7 +92,7 @@ As 10 regras que mais importam. O resto do arquivo explica cada regra com detalh
 | T6 | **Tecnologia moderna, rápida e sólida:** Rust + Tauri 2 no programa, TypeScript na interface, dependências estáveis e atualizadas. |
 | T7 | **Código que se explica:** organizado, curto e com comentários que dizem o porquê, para servir de documentação. |
 | T8 | **Toda regra de cálculo ou diagnóstico tem teste**, incluindo casos em que ela **não** deve disparar. |
-| T9 | **Depois de cada etapa grande, revisão completa:** erros gerais e de tela, comparação com outros scanners, teste como usuário leigo e como usuário avançado. |
+| T9 | **Verificações proporcionais ao risco.** Em mudanças de segurança do veículo, privacidade ou distribuição, teste o uso normal e as recusas e falhas relevantes. Agentes usam simuladores e dados sintéticos. Indique quando a validação em carro real depende do dono. Após etapas grandes, revise erros gerais e de tela, compare com outros scanners e teste como usuário leigo e avançado. |
 | T10 | **Mudanças pequenas, uma por assunto** (um pedido de alteração por tema), para facilitar revisar e desfazer. |
 
 ### 2.3 Documentação
@@ -110,7 +110,7 @@ As 10 regras que mais importam. O resto do arquivo explica cada regra com detalh
 | # | Regra |
 | --- | --- |
 | T15 | **A versão 1.0.0 só é publicada quando o dono do projeto pedir**, depois de testar no carro dele. |
-| T16 | **Publicação em duas etapas:** a etiqueta `vX.Y.Z` gera um rascunho da página de download com as notas de `docs/release-notes/`; o dono do projeto confere e clica em "Publish release". |
+| T16 | **Publicação em duas etapas.** A etiqueta `vX.Y.Z` ou o disparo manual na `main` prepara um rascunho com as notas de `docs/release-notes/`. O fluxo usa o instalador e o ZIP portátil do CI aprovado para aquele commit da `main`. O dono do projeto confere e clica em "Publish release". |
 | T20 | **Instalador do Windows: só `.exe` (instalador) e `.zip` portátil.** O formato `.msi` foi abandonado. |
 
 ### 2.5 Agentes de IA
@@ -118,7 +118,7 @@ As 10 regras que mais importam. O resto do arquivo explica cada regra com detalh
 | # | Regra | Por quê |
 | --- | --- | --- |
 | T21 | **IAs leem as regras antes de trabalhar:** `AGENTS.md` é a fonte única para agentes; `CLAUDE.md`, `GEMINI.md`, `.github/copilot-instructions.md` e `.cursor/rules/` só apontam para ele e para este arquivo, sem copiar regras. | Evita regras duplicadas que ficam desatualizadas. |
-| T22 | **O CI confere as regras mecânicas.** O verificador `tools/check-rules.mjs` roda em todo Pull Request e bloqueia: documento sem cópia em inglês, termos de Portugal, instalador `.msi`, recurso carregado da internet, regra citada que não existe, comando de gravação do adaptador na interface e arquivos de IA sem o apontamento para `AGENTS.md`. Todo Pull Request traz o checklist de `.github/pull_request_template.md` e o CI bloqueia o PR em que ele falte ou em que o item "Li AGENTS.md" não esteja marcado. O verificador também confere que as regras em português e em inglês são as mesmas, que cada uma está na tabela "Quem confere cada regra" e que os comandos citados em P2 existem em `safety.rs`. | Regra que o computador confere não depende da memória da IA. |
+| T22 | **O CI confere as regras mecânicas.** O verificador `tools/check-rules.mjs` confere cópias de documentos, termos de Portugal, configuração do instalador, recursos externos no `index.html`, referências a regras, comandos de gravação do adaptador na interface e arquivos que apontam para `AGENTS.md`. Todo PR traz todos os itens do modelo `.github/pull_request_template.md`, com a leitura marcada e os demais itens marcados conforme se aplicam. O verificador confere os identificadores das regras nos dois idiomas, a cobertura da tabela abaixo e se os comandos citados em P2 são mencionados em `safety.rs`. O revisor confere se os textos têm o mesmo sentido nos dois idiomas. | Regra que o computador confere não depende da memória da IA. |
 
 ---
 
@@ -136,15 +136,16 @@ Nem toda regra é vigiada por um robô. Esta tabela diz o que está realmente ga
 | P15 | **Teste** |
 | P16, P17 | **Revisão** |
 | P18, P19 | **Teste** (Rust e interface) e **Revisão** |
-| T1, T2, T3, T4, T5, T15, T16, T17 | **Dono** |
-| T6, T7, T9, T10, T13, T14 | **Revisão** |
+| T1, T4, T15, T17 | **Dono** |
+| T2, T3, T5, T6, T7, T9, T10, T13, T14 | **Revisão** |
 | T8 | **Revisão** (cada PR traz o teste) |
 | T11, T12 | **Revisão** e checklist do PR |
-| T18 | **CI** (o merge só acontece com o CI aprovado) |
-| T19 | **CI** (`check-rules`) e **Teste** (`docs.test.ts`) |
+| T16 | **CI** (pacotes do commit aprovado) e **Dono** (publicação) |
+| T18 | **GitHub** (proteção da `main` com o status obrigatório **CI aprovado**) e **Revisão** (escopo e isolamento) |
+| T19 | **CI** (arquivos e identificadores), **Teste** (`docs.test.ts`, estrutura) e **Revisão** (sentido das traduções) |
 | T20 | **CI** (`check-rules`: sem `.msi`) |
 | T21 | **CI** (`check-rules`: arquivos de apontamento existem) |
-| T22 | **CI** (o PR precisa do checklist preenchido) |
+| T22 | **CI** (itens do modelo presentes e leitura marcada) e **Revisão** (itens aplicáveis e evidências) |
 
 ---
 
