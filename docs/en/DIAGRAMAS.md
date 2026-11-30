@@ -419,11 +419,12 @@ Connecting does not turn reading on. It starts when you open the Live dashboard 
 stateDiagram-v2
     [*] --> Connected: Connect
     Connected --> Reading: open Live dashboard or HUD
+    Connected --> Reading: Start reading in Charts
     Connected --> Reading: Record, Mini window,<br/>guided or performance test
     Reading --> Reading: change screen<br/>(charts and trips carry on)
     Reading --> Paused: "Pause reading" button
     Paused --> Paused: open Dashboard or HUD<br/>(does not turn back on by itself)
-    Paused --> Reading: "Resume reading",<br/>Record or Mini window
+    Paused --> Reading: "Resume reading" in Dashboard, HUD or Charts,<br/>Record or Mini window
     Paused --> Reading: guided or performance test<br/>(goes back to Paused on leaving)
     Reading --> [*]: Disconnect
     Paused --> [*]: Disconnect

@@ -1,7 +1,7 @@
 // Live dashboard: value cards for the selected parameters + interpretation.
 import { api } from "../api";
 import { pidText, t } from "../i18n";
-import { DEFAULT_KEYS, displayKeys, emit, hasLiveSource, invalidateLiveReadings, isLiveAvailable, isSupported, meta, on, readKeys, setDashboardPanel, setLiveKeys, shownValue, state, supportStatus } from "../store";
+import { DEFAULT_KEYS, displayKeys, emit, hasLiveReadings, hasLiveSource, invalidateLiveReadings, isLiveAvailable, isSupported, meta, on, readKeys, setDashboardPanel, setLiveKeys, shownValue, state, supportStatus } from "../store";
 import { warmBadge, busy, button, clear, displayValue, errorText, fmtValue, h, infoTip, notConnected, pidTip, toast, unitOf } from "../ui";
 import type { Category } from "../api";
 import { findingList } from "./findings";
@@ -25,7 +25,7 @@ import { flexPair, isDieselFuel, type FuelId } from "../fuels";
 import { normalize } from "../search";
 import { prefs, profile, saveProfile } from "../prefs";
 import { saveDiagnostics } from "../recording-diagnostics";
-import { recordingStoppedNotice, saveLastMinutes } from "../blackbox";
+import { canSaveLastMinutes, recordingStoppedNotice, saveLastMinutes } from "../blackbox";
 import { PRESETS, matchPreset, presetAfterClick, presetKeys, type PresetId } from "../presets";
 
 const CATEGORY_ORDER: Category[] = ["engine", "fuel", "air", "temperature", "emissions", "electrical", "vehicle"];
@@ -161,7 +161,7 @@ export function mount(root: HTMLElement) {
     pollBtn.className = `btn ${state.polling ? "btn-secondary" : "btn-primary"}`;
     recBtn.textContent = state.recording.recording ? t("dashboard.stopRecord") : t("dashboard.record");
     recBtn.className = `btn ${state.recording.recording ? "btn-danger" : "btn-secondary"}`;
-    lastBtn.hidden = !state.blackbox || !state.polling;
+    lastBtn.hidden = !canSaveLastMinutes();
   };
 
   // Picker filter: kept while the picker is open and re-rendered.
@@ -517,7 +517,12 @@ export function mount(root: HTMLElement) {
       tripBox.append(h("p", { class: "muted small" }, t("trip.needs", { names: missing.map((k) => pidText(k).short).join(", ") })));
       return;
     }
-    const instant = trip.kmpl !== undefined ? fmtEconomy(trip.kmpl) : trip.lph !== undefined ? `${fmtNum(toDisplay("L/h", trip.lph), 2)} ${displayUnit("L/h")}` : "—";
+    const receiving = hasLiveReadings();
+    let instant = "—";
+    if (receiving || state.playback) {
+      if (trip.kmpl !== undefined) instant = fmtEconomy(trip.kmpl);
+      else if (trip.lph !== undefined) instant = `${fmtNum(toDisplay("L/h", trip.lph), 2)} ${displayUnit("L/h")}`;
+    }
     const money = (v: number) => `${CURRENCY[prefs().fuelRegion]} ${fmtNum(v, 2)}`;
     const duration = (s: number) => {
       const hrs = Math.floor(s / 3600);
@@ -531,6 +536,11 @@ export function mount(root: HTMLElement) {
       const cost = (fuelL: number) => tripCost(fuelL, profile().fuel, state.latest.ethanol_percent, prefs().fuelPrices, prefs().fuelRegion).cost;
       const line = (label: string, f: (id: TripId) => string) =>
         h("tr", null, h("th", null, label), ...TRIP_IDS.map((id) => h("td", { class: "num" }, f(id))));
+      const meterHead = (id: TripId) => {
+        const counting = m[id].running && receiving;
+        const label = counting ? "trip.counting" : m[id].running ? "trip.waiting" : "trip.paused";
+        return h("th", { class: "num" }, t(`trip.meter.${id}`), h("br"), h("span", { class: counting ? "small ok-text" : "small muted" }, t(label)));
+      };
       tripBox.append(
         row(t("trip.instant"), instant),
         h(
@@ -539,7 +549,7 @@ export function mount(root: HTMLElement) {
           h(
             "thead",
             null,
-            h("tr", null, h("th", null, ""), ...TRIP_IDS.map((id) => h("th", { class: "num" }, t(`trip.meter.${id}`), h("br"), h("span", { class: `muted small ${m[id].running ? "ok-text" : ""}` }, t(m[id].running ? "trip.counting" : "trip.paused"))))),
+            h("tr", null, h("th", null, ""), TRIP_IDS.map(meterHead)),
           ),
           h(
             "tbody",
@@ -561,14 +571,14 @@ export function mount(root: HTMLElement) {
         tripBox.append(
           h("p", { class: "muted small" }, t("refuel.progress", { dist: distanceText(f.distanceKm), vol: volumeText(f.baseL * (f.method === "map" ? profile().volumetricEff : profile().mafFactor)) })),
         );
-      if (trip.source) tripBox.append(h("p", { class: "muted small" }, t(`trip.source.${trip.source}`)));
+      if (receiving && trip.source) tripBox.append(h("p", { class: "muted small" }, t(`trip.source.${trip.source}`)));
       return;
     }
     {
       const avg = trip.fuelL > 0.001 ? trip.distanceKm / trip.fuelL : undefined;
       tripBox.append(
         h("p", { class: "muted small" }, t("trip.replayNote")),
-        row(t("trip.instant"), trip.kmpl !== undefined ? fmtEconomy(trip.kmpl) : trip.lph !== undefined ? `${fmtNum(toDisplay("L/h", trip.lph), 2)} ${displayUnit("L/h")}` : "—"),
+        row(t("trip.instant"), instant),
         row(t("trip.average"), avg !== undefined && trip.distanceKm > 0.1 ? fmtEconomy(avg) : "—"),
         row(t("trip.distance"), `${fmtNum(toDisplay("km", trip.distanceKm), 2)} ${displayUnit("km")}`),
         row(t("trip.fuel"), `${fmtNum(toDisplay("L", trip.fuelL), 2)} ${displayUnit("L")}`),
@@ -648,6 +658,7 @@ export function mount(root: HTMLElement) {
       renderToolbar();
       renderCards();
       renderPresets();
+      renderTrip();
       if (!picker.hidden) renderPicker();
     }),
     on("blackbox", renderToolbar),

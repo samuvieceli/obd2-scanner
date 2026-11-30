@@ -419,11 +419,12 @@ Conectar não liga a leitura. Ela começa ao abrir o Painel ao vivo ou o HUD e c
 stateDiagram-v2
     [*] --> Conectado: Conectar
     Conectado --> Lendo: abrir Painel ao vivo ou HUD
+    Conectado --> Lendo: Iniciar leitura nos Gráficos
     Conectado --> Lendo: Gravar, Mini janela,<br/>teste guiado ou de desempenho
     Lendo --> Lendo: trocar de tela<br/>(gráficos e trips seguem)
     Lendo --> Pausado: botão "Pausar leitura"
     Pausado --> Pausado: abrir Painel ou HUD<br/>(não religa sozinho)
-    Pausado --> Lendo: "Retomar leitura",<br/>Gravar ou Mini janela
+    Pausado --> Lendo: "Retomar leitura" no Painel, HUD ou Gráficos,<br/>Gravar ou Mini janela
     Pausado --> Lendo: teste guiado ou de desempenho<br/>(volta a Pausado ao sair)
     Lendo --> [*]: Desconectar
     Pausado --> [*]: Desconectar

@@ -3,13 +3,13 @@ import { ask, open, save } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { api, type AutoRecording, type Session } from "../api";
 import { fmtNum, getLang, t } from "../i18n";
-import { emit, on, readKeys, state } from "../store";
+import { emit, isDemo, on, readKeys, state } from "../store";
 import { busy, button, clear, errorText, h, section, timestampForFile, toast } from "../ui";
 import { startPlayback } from "../playback";
 import { buildReportHtml } from "./report";
 import { diagnosticsSaved, savingDiagnostics } from "../recording-diagnostics";
 import { toggleRecording } from "./dashboard";
-import { eventsText, saveLastMinutes } from "../blackbox";
+import { canSaveLastMinutes, eventsText, saveLastMinutes } from "../blackbox";
 
 function duration(s: number): string {
   const m = Math.floor(s / 60);
@@ -109,7 +109,14 @@ export function mount(root: HTMLElement) {
   // Black box: recordings saved by themselves around a fault.
   const autoList = h("div", { class: "auto-list" });
   const autoState = h("p", { class: "muted small" });
-  const lastBtn = button(t("blackbox.saveLast"), () => busy(lastBtn, saveLastMinutes), "secondary", { title: t("blackbox.saveLastHelp") });
+  const lastBtn = button(t("blackbox.saveLast"), async () => {
+    await busy(lastBtn, saveLastMinutes);
+    renderAutoStatus();
+  }, "secondary", { title: t("blackbox.saveLastHelp") });
+  const renderAutoStatus = () => {
+    autoState.textContent = t(isDemo() ? "demoMode.blackbox" : state.blackbox ? "blackbox.on" : "blackbox.off");
+    lastBtn.disabled = lastBtn.classList.contains("busy") || !canSaveLastMinutes();
+  };
   const folderBtn = button(t("blackbox.openFolder"), async () => {
     try {
       await revealItemInDir(await api.autoRecordingsDir());
@@ -171,8 +178,7 @@ export function mount(root: HTMLElement) {
   };
   let autoSeq = 0;
   const renderAuto = async () => {
-    autoState.textContent = state.blackbox ? t("blackbox.on") : t("blackbox.off");
-    lastBtn.disabled = !state.blackbox || !state.polling;
+    renderAutoStatus();
     const seq = ++autoSeq;
     let list: AutoRecording[] = [];
     try {
@@ -232,7 +238,7 @@ export function mount(root: HTMLElement) {
     on("recording", renderStatus),
     on("connection", () => {
       renderStatus();
-      lastBtn.disabled = !state.blackbox || !state.polling;
+      renderAutoStatus();
     }),
     on("blackbox", () => void renderAuto()),
   ];

@@ -3,16 +3,17 @@ import uPlot from "uplot";
 import { save } from "@tauri-apps/plugin-dialog";
 import { api } from "../api";
 import { pidText, t } from "../i18n";
-import { hasLiveSource, isLiveAvailable, isMakerKey, isSupported, on, readKeys, setChartKeys, state, supportStatus, type Series } from "../store";
+import { isLiveAvailable, isMakerKey, isSupported, on, readKeys, setChartKeys, state, supportStatus, type Series } from "../store";
 import { CALC_KEYS, calcInputs, isCalc } from "../calc";
 import { calcValues } from "../trip";
 import { CHART_PRESETS, chartPresetKeys, matchChartPreset, type ChartPresetId } from "../presets";
 import { normalize } from "../search";
 import { cssVar } from "../theme";
-import { button, clear, decimalsFor, displayValue, errorText, h, timestampForFile, toast, unitOf } from "../ui";
+import { busy, button, clear, decimalsFor, displayValue, errorText, h, timestampForFile, toast, unitOf } from "../ui";
 import { fmtNum } from "../i18n";
 import { copyCard, drawCard } from "../share";
 import { makerOffered } from "../maker";
+import { readingLabel, startPolling } from "./dashboard";
 
 const PALETTE = ["--c1", "--c2", "--c3", "--c4", "--c5", "--c6"];
 const WINDOWS = [30, 60, 300, 900, 0]; // seconds, 0 = all
@@ -250,6 +251,7 @@ export function mount(root: HTMLElement) {
     const sel = selected();
     if (!sel.length) {
       chartBox.append(h("p", { class: "muted" }, t("charts.empty")));
+      syncControls();
       return;
     }
     const width = Math.max(320, chartBox.clientWidth || root.clientWidth - 48);
@@ -296,6 +298,7 @@ export function mount(root: HTMLElement) {
       sync.sub(plot);
       plots.set(key, plot);
     });
+    syncControls();
   };
 
   const dataFor = (key: string): uPlot.AlignedData => {
@@ -312,13 +315,15 @@ export function mount(root: HTMLElement) {
 
   const refresh = () => {
     // An opened recording does not change; redrawing would undo the zoom.
-    if (paused || viewing) return;
-    plots.forEach((p, key) => p.setData(dataFor(key)));
+    if (!paused && !viewing) plots.forEach((p, key) => p.setData(dataFor(key)));
+    syncControls();
   };
+
+  const hasSamples = () => [...plots.values()].some((p) => p.data[1].some((value) => value != null));
 
   /** All visible charts stacked in one picture, each with its title. */
   const composeCharts = (): HTMLCanvasElement | null => {
-    if (!plots.size) return null;
+    if (!hasSamples()) return null;
     const canvases = [...plots.entries()].map(([k, p]) => ({ key: k, canvas: p.root.querySelector("canvas") as HTMLCanvasElement }));
     const scale = window.devicePixelRatio || 1;
     const titleH = 28 * scale;
@@ -391,19 +396,50 @@ export function mount(root: HTMLElement) {
     paused = !paused;
     pauseBtn.textContent = paused ? t("charts.resume") : t("charts.pause");
     refresh();
-  }, "ghost");
+  }, "ghost", { disabled: true });
+  const copyBtn = button(t("share.copy"), copyPng, "secondary", { title: t("share.help"), disabled: true });
+  const exportBtn = button(t("charts.exportPng"), exportPng, "ghost", { disabled: true });
+  const heading = h("h1", { tabIndex: -1 }, t("charts.title"));
+  const readingBtn = button("", async () => {
+    await busy(readingBtn, () => startPolling(true));
+    syncControls();
+    if (readingBtn.hidden) heading.focus({ preventScroll: true });
+  }, "primary");
+  const connectLink = h("a", { class: "btn btn-primary", href: "#/connection" }, t("common.goToConnection"));
+  const readingText = h("p", { role: "status" });
+  const readingBanner = h("div", { class: "alert", hidden: true }, readingText, readingBtn, connectLink);
+
+  const syncControls = () => {
+    const data = hasSamples();
+    pauseBtn.disabled = !paused && !data;
+    copyBtn.disabled = !data;
+    exportBtn.disabled = !data;
+
+    const connected = state.connection === "connected";
+    let hint = "";
+    if (live()) {
+      if (!connected) hint = t("charts.connectToRead");
+      else if (!state.polling) hint = t(data ? "charts.historyOnly" : "charts.readingOff");
+      else if (!data && plots.size) hint = t("charts.waitingData");
+    }
+    if (readingText.textContent !== hint) readingText.textContent = hint;
+    readingBanner.hidden = !hint;
+    connectLink.hidden = connected;
+    readingBtn.hidden = !connected || state.polling;
+    if (!readingBtn.disabled) readingBtn.textContent = readingLabel();
+  };
 
   const head = h(
     "div",
     { class: "page-head" },
-    h("h1", null, t("charts.title")),
+    heading,
     h(
       "div",
       { class: "toolbar" },
       h("label", { class: "inline" }, h("span", null, t("charts.window")), windowSel),
       viewing ? null : pauseBtn,
-      button(t("share.copy"), copyPng, "secondary", { title: t("share.help") }),
-      button(t("charts.exportPng"), exportPng, "ghost"),
+      copyBtn,
+      exportBtn,
     ),
   );
   page.append(head);
@@ -420,9 +456,7 @@ export function mount(root: HTMLElement) {
         }, "ghost"),
       ),
     );
-  } else if (!hasLiveSource() && !state.history.size) {
-    page.append(h("p", { class: "muted" }, t("charts.empty")));
-  }
+  } else if (live()) page.append(readingBanner);
   page.append(presetRow, h("div", { class: "field" }, h("span", { class: "label" }, t("charts.params")), chips), picker);
   if (marks.length) {
     // Jump chips: zoom all charts to 30 s around each marked event.
@@ -466,7 +500,7 @@ export function mount(root: HTMLElement) {
   page.append(chartBox);
   renderPresets();
   renderChips();
-  requestAnimationFrame(buildPlots);
+  const initialBuild = requestAnimationFrame(buildPlots);
 
   let raf = 0;
   const ro = new ResizeObserver(() => {
@@ -489,15 +523,21 @@ export function mount(root: HTMLElement) {
     on("live-keys", renderAll),
     // Connecting tells which parameters the car answers.
     on("connection", () => {
+      if (selected().join() !== [...plots.keys()].join()) {
+        renderAll();
+        return;
+      }
       renderPresets();
       renderChips();
       if (!picker.hidden) renderPickerList();
+      refresh();
     }),
   ];
   return () => {
     offs.forEach((f) => f());
     ro.disconnect();
     window.removeEventListener("themechange", onTheme);
+    cancelAnimationFrame(initialBuild);
     cancelAnimationFrame(raf);
     plots.forEach((p) => p.destroy());
   };

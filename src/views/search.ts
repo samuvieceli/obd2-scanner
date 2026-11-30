@@ -187,7 +187,7 @@ export function initSearch(routeIds: string[]) {
     if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
     if (e.key.toLowerCase() !== "f" && e.key.toLowerCase() !== "k") return;
     e.preventDefault();
-    if (document.body.classList.contains("mini-mode")) return;
+    if (document.body.classList.contains("mini-mode") || document.querySelector("dialog:modal")) return;
     openSearch();
   });
 }

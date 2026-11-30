@@ -8,7 +8,7 @@
 import { api, events, type AutoEvent, type BlackBoxNews } from "./api";
 import { getLang, pidText, t } from "./i18n";
 import { prefs, savePrefs } from "./prefs";
-import { emit, on, readKeys, state } from "./store";
+import { emit, isDemo, on, readKeys, state } from "./store";
 import { errorText, toast } from "./ui";
 
 export { ESSENTIAL_KEYS } from "./store";
@@ -64,11 +64,17 @@ export async function setBlackboxEnabled(on_: boolean) {
   emit("blackbox");
 }
 
+export function canSaveLastMinutes(): boolean {
+  return state.blackbox && state.polling && state.connection === "connected" && !state.playback && !isDemo();
+}
+
 /** "Save the last 2 minutes" button. */
 export async function saveLastMinutes() {
+  if (!canSaveLastMinutes()) return;
   try {
     const r = await api.blackboxSaveNow();
-    toast(t(r === "added" ? "blackbox.addedToFault" : "blackbox.savingNow"), "ok");
+    if (r === "demo") toast(t("demoMode.blackbox"), "info");
+    else toast(t(r === "added" ? "blackbox.addedToFault" : "blackbox.savingNow"), "ok");
   } catch (e) {
     toast(errorText(e), "error");
   }

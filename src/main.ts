@@ -485,6 +485,7 @@ async function boot() {
   // too, or the first mark would stop the recording.
   document.addEventListener("keydown", (e) => {
     if (e.code !== "Space" || e.repeat || !state.recording.recording) return;
+    if (document.querySelector("dialog:modal")) return;
     const el = e.target as HTMLElement | null;
     if (el && el.closest("input, textarea, select, [contenteditable]")) return;
     if (el?.closest("button, a") && !el.closest("[data-rec]")) return;

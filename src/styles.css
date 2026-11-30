@@ -485,7 +485,9 @@ details.advanced, details.help { margin: 6px 0 14px; padding: 8px 12px; backgrou
 .sheet h2 { margin: 0; }
 
 /* Safety notice at start (views/safety.ts). */
-.safety-sheet { width: min(640px, 100%); display: flex; flex-direction: column; gap: 10px; }
+.safety-sheet { width: min(640px, calc(100% - 32px)); color: var(--text); }
+.safety-sheet[open] { display: flex; flex-direction: column; gap: 10px; }
+.safety-sheet::backdrop { background: rgb(0 0 0 / 0.45); }
 .safety-head { align-items: center; flex-wrap: wrap; }
 .safety-list { margin: 0; padding-left: 22px; display: grid; gap: 8px; line-height: 1.45; }
 
