@@ -384,7 +384,6 @@ pub(crate) fn append_diagnostics(
     Ok(true)
 }
 
-#[allow(dead_code)] // Used by the saved-history synchronizer.
 pub(crate) fn saved_items(state: &AppState) -> CmdResult<Vec<HistoryEntry>> {
     let _archive = state.history_io.lock().unwrap();
     Ok(list(&root(state)?)?
@@ -398,7 +397,6 @@ pub(crate) fn load_recording(state: &AppState, id: &str) -> CmdResult<Session> {
     load_from(&root(state)?, id)
 }
 
-#[allow(dead_code)] // Used by the saved-history synchronizer.
 pub(crate) fn saved_debug_source(state: &AppState, id: &str) -> CmdResult<(PathBuf, String)> {
     let _archive = state.history_io.lock().unwrap();
     let root = root(state)?;
@@ -524,9 +522,17 @@ pub(crate) async fn history_list(state: State<'_, AppState>) -> CmdResult<Vec<Hi
 pub(crate) async fn history_delete(app: AppHandle, id: String) -> CmdResult<()> {
     blocking(move || {
         let state = app.state::<AppState>();
-        let _archive = state.history_io.lock().unwrap();
-        let root = root(&state)?;
-        remove_item(&root, &entry(&root, &id)?)
+        let saved = {
+            let _archive = state.history_io.lock().unwrap();
+            let root = root(&state)?;
+            let item = entry(&root, &id)?;
+            remove_item(&root, &item)?;
+            item.saved
+        };
+        if saved {
+            crate::ai::withdraw_saved(&state, &id)?;
+        }
+        Ok(())
     })
     .await
 }
@@ -535,8 +541,12 @@ pub(crate) async fn history_delete(app: AppHandle, id: String) -> CmdResult<()> 
 pub(crate) async fn history_save(app: AppHandle, id: String) -> CmdResult<HistoryEntry> {
     blocking(move || {
         let state = app.state::<AppState>();
-        let _archive = state.history_io.lock().unwrap();
-        mark_saved(&root(&state)?, &id)
+        let item = {
+            let _archive = state.history_io.lock().unwrap();
+            mark_saved(&root(&state)?, &id)?
+        };
+        crate::ai::schedule_saved_sync(app.clone());
+        Ok(item)
     })
     .await
 }
@@ -603,6 +613,8 @@ pub(crate) async fn history_export(
             crate::write_recording(&load_from(&root, &id)?, &format, &path)?;
         }
         mark_saved(&root, &id)?;
+        drop(_archive);
+        crate::ai::schedule_saved_sync(app.clone());
         Ok(())
     })
     .await

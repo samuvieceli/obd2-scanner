@@ -1431,7 +1431,11 @@ impl FaultChecks {
                 tauri::async_runtime::spawn_blocking(move || {
                     let state = app.state::<crate::AppState>();
                     let _archive = state.history_io.lock().unwrap();
-                    let _ = crate::history::append_diagnostics(&state, &id, snap, true);
+                    let archived = crate::history::append_diagnostics(&state, &id, snap, true);
+                    drop(_archive);
+                    if archived.is_ok_and(|stored| stored) {
+                        crate::ai::schedule_saved_sync(app.clone());
+                    }
                 });
             }
         }

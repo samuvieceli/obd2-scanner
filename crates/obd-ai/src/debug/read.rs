@@ -50,6 +50,11 @@ impl DebugCapture {
             redactor.add_vin(vin);
         }
         redactor.learn(&self.info);
+        if privacy == Privacy::Private {
+            for data in self.events.iter().filter_map(|event| event.data.as_ref()) {
+                redactor.learn(data);
+            }
+        }
         redactor.value(&mut self.info);
         for event in &mut self.events {
             redactor.event(event);
