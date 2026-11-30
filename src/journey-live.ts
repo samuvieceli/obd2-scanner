@@ -8,7 +8,7 @@ import { averageOf, fuelSampler, journeyInputs, MAX_STEP_S, RUNNING_RPM, SAMPLE_
 import { deleteJourney, listJourneys, loadLog, saveJourney, saveJourneyBatch, type JourneyMeta } from "./journey-store";
 import { profile } from "./prefs";
 import { calibratedFills, fuelFlow } from "./trip";
-import { emit, isDemo, isSupported, on, readKeys, recentValues, state } from "./store";
+import { emit, isDemo, isSupported, on, readKeys, recentValues, setProblemPanel, state } from "./store";
 
 const SAVE_EVERY_MS = 30_000;
 /** A trip left open longer than this without new samples is closed when the program opens. */
@@ -148,6 +148,7 @@ export async function startJourney(): Promise<void> {
     summary: new JourneyTotals(),
   };
   state.journeyActive = true;
+  setProblemPanel(null);
   state.polling = true;
   state.readingPaused = false;
   lastSampleMs = -Infinity;

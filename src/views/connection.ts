@@ -2,7 +2,7 @@
 import { stopPlayback } from "../playback";
 import { api, type AdapterReport, type BleDevice, type ConnectionTarget, type ElmConfig, type PortInfo } from "../api";
 import { t } from "../i18n";
-import { emit, invalidateLiveReadings, isDemo, on, resetLiveData, state } from "../store";
+import { emit, invalidateLiveReadings, isDemo, on, resetLiveData, setProblemPanel, state } from "../store";
 import { busy, button, clear, errorText, h, infoTip, section, toast } from "../ui";
 import { matchVin, prefs, savePrefs } from "../prefs";
 import { loadMaker } from "../maker";
@@ -86,6 +86,7 @@ export function markDisconnected() {
   state.vehicleError = null;
   state.vehicle = null;
   state.ecus = null;
+  setProblemPanel(null);
   invalidateLiveReadings();
   emit("link");
   emit("connection");
@@ -475,6 +476,7 @@ export function mount(root: HTMLElement) {
     });
     if (attempt !== state.connectionId) return;
     if (res) {
+      setProblemPanel(null);
       resetLiveData();
       state.demoEngineOff = false;
       state.readingPaused = false;

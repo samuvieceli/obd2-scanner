@@ -39,6 +39,49 @@ describe("selected dashboard parameters", () => {
     expect(next.state.liveKeys).toEqual([]);
   });
 
+  it("requests only confirmed problem signals and restores the previous readings when focus ends", async () => {
+    localSettings();
+    const { state, setDashboardPanel, setChartKeys, setProblemPanel, readKeys, displayKeys } = await import("./store");
+    state.adapter = {
+      version: "ELM327", protocol: "CAN", protocol_number: "6", transport: "test", likely_clone: false,
+      supported_pids: [0x05, 0x0c, 0x0d, 0x42], unsupported_at: [], unconfirmed_pid_from: 0x41,
+    };
+    state.catalog = [
+      { key: "coolant_temp", pid: 0x05 },
+      { key: "rpm", pid: 0x0c },
+      { key: "speed", pid: 0x0d },
+      { key: "module_voltage", pid: 0x42 },
+      { key: "oil_temp", pid: 0x5c },
+    ].map((entry) => ({ ...entry, unit: "", min: 0, max: 100, category: "engine" as const }));
+    state.connection = "connected";
+    setDashboardPanel(["rpm"], true);
+    setDashboardPanel(["speed"], false);
+    setChartKeys(["module_voltage"]);
+    const normal = readKeys();
+    expect(normal).toContain("battery_voltage");
+    expect(normal).toContain("module_voltage");
+
+    setProblemPanel("overheating");
+    expect(displayKeys()).toEqual(["coolant_temp", "speed"]);
+    expect(readKeys()).toEqual(displayKeys());
+    expect(readKeys(true)).toContain("rpm");
+    state.extraKeys = ["rpm", "battery_voltage"];
+    expect(readKeys()).toEqual(state.extraKeys);
+    state.extraKeys = [];
+    expect(readKeys()).toEqual(["coolant_temp", "speed"]);
+
+    setProblemPanel(null);
+    expect(displayKeys()).toEqual(["speed"]);
+    expect(readKeys()).toEqual(normal);
+    expect(state.selectedKeys).toEqual(["rpm"]);
+    expect(state.chartKeys).toEqual(["module_voltage"]);
+
+    setProblemPanel("overheating");
+    setDashboardPanel(["rpm"], true);
+    expect(state.problemPanel).toBeNull();
+    expect(displayKeys()).toEqual(["rpm"]);
+  });
+
   it("keeps unavailable choices saved without requesting them from the car", async () => {
     localSettings();
     const { state, setDashboardPanel, setChartKeys, readKeys, displayKeys, pushFrame, shownValue, recentValues, supportStatus } =

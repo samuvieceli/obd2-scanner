@@ -419,7 +419,7 @@ async function boot() {
       state.link = null;
       if (s.adapter) state.adapter = s.adapter;
       state.vehicleError = null;
-      if (!hadSupportList && state.polling) {
+      if ((!hadSupportList || state.problemPanel) && state.polling) {
         void api.setLive(readKeys(), true).catch((error) => toast(errorText(error), "error"));
       }
       toast(t(`link.${s.state}`), "ok");

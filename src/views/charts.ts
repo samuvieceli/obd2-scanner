@@ -3,7 +3,7 @@ import uPlot from "uplot";
 import { pickExport } from "../file-dialog";
 import { api, type Session } from "../api";
 import { pidText, t } from "../i18n";
-import { isLiveAvailable, isMakerKey, isSupported, on, readKeys, setChartKeys, state, supportStatus, type Series } from "../store";
+import { displayKeys, isLiveAvailable, isMakerKey, isSupported, on, readKeys, setChartKeys, state, supportStatus, type Series } from "../store";
 import { CALC_KEYS, calcInputs, isCalc } from "../calc";
 import { calcValues } from "../trip";
 import { CHART_PRESETS, chartPresetKeys, matchChartPreset, type ChartPresetId } from "../presets";
@@ -107,6 +107,7 @@ export function mount(root: HTMLElement) {
     ctx.restore();
   };
   const live = () => !viewing && !state.playback;
+  const focused = () => live() && state.problemPanel !== null;
   /** Whether `key` can be charted here: recorded, or answered by the car. */
   const has = (key: string): boolean => {
     if (viewing) return sampleKeys.has(key);
@@ -129,6 +130,7 @@ export function mount(root: HTMLElement) {
   /** The stored choice: null follows the dashboard (live) or shows the first four (recording). */
   const stored = () => (live() ? state.chartKeys : recChosen);
   const selected = (): string[] => {
+    if (focused()) return displayKeys();
     const avail = available();
     const sel = stored();
     if (sel) return sel.filter(has);
@@ -146,6 +148,8 @@ export function mount(root: HTMLElement) {
   };
 
   const renderPresets = () => {
+    presetRow.hidden = focused();
+    if (presetRow.hidden) return;
     clear(presetRow);
     presetRow.append(h("span", { class: "muted small" }, t("charts.presets")));
     const active = matchChartPreset(stored(), has);
@@ -171,6 +175,11 @@ export function mount(root: HTMLElement) {
 
   const renderChips = () => {
     clear(chips);
+    if (focused()) {
+      picker.hidden = true;
+      chips.append(h("a", { href: "#/dashboard" }, t("charts.problemPanel")));
+      return;
+    }
     const sel = selected();
     for (const k of sel) {
       chips.append(

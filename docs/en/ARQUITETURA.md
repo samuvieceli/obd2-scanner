@@ -32,6 +32,7 @@
 ## Main decisions
 
 - **Dashboard parameters.** `pid.rs` provides the catalog and identifies PIDs with per-field support flags. `elm327.rs` checks those flags on connection and the decoder skips unsupported fields while reading. `store.ts` saves the manual selection and uses the current vehicle's support to decide which parameters to read. `ui.ts` shares identifiers and descriptions across the pickers, Glossary and search.
+- **Troubleshooting.** `presets.ts` defines each panel's essential signals, alternatives, and context signals. During troubleshooting, `store.ts` uses this list for live polling, leaving out the extra chart and black box parameters. The problem selection lasts until the user exits troubleshooting, switches panels, starts a trip, or disconnects.
 
 - **Core separate from the interface.** `obd-core` does not depend on Tauri: it can be tested with `cargo test -p obd-core --all-features` on any system, without the graphics libraries Tauri asks for, and reused (command line, another app).
 - **Live availability.** `elm327.rs` identifies the first range with a missing or incomplete bitmap and the fields whose support remains unconfirmed. `worker.rs` preserves the selection and spaces out probes for reported or previously observed parameters after three isolated failures. Unconfirmed parameters stop being requested until reading resumes or they are removed and reselected. `LiveFrame` flags keys without a sample, which clears the current value and leaves a chart gap while preserving the history of valid samples.

@@ -5,32 +5,46 @@
 // "Full" shows everything the car supports; clicking the active preset again
 // goes back to it.
 
-export type PresetId = "full" | "daily" | "trip" | "injection" | "turbo";
+export type PresetId = "full" | "daily" | "engine" | "injection" | "turbo" | "cooling" | "electrical" | "emissions" | "trip";
 
-type Entry = string | string[];
+type Entry = string | readonly string[];
 
 const CONSUMPTION: Entry[] = [["fuel_rate", "maf", "intake_map"], "intake_temp"];
+const COOLANT = ["coolant_temp", "coolant_temp_1"];
+const FUEL_PRESSURE = ["fuel_rail_pressure_abs", "fuel_rail_pressure", "fuel_rail_pressure_rel", "fuel_pressure"];
+const FRONT_O2_B1 = ["lambda_b1s1", "wb_lambda_s1", "o2_b1s1"];
+const REAR_O2_B1 = ["lambda_b1s2", "wb_lambda_s2", "o2_b1s2"];
 const TURBO: Entry[] = [["boost_pressure_a", "intake_map"], "boost_pressure_cmd_a", "baro_pressure",
   "wastegate_cmd_a", "wastegate_a", "wastegate_cmd_b", "wastegate_b"];
 
 export const PRESETS: Record<PresetId, Entry[]> = {
   full: [],
   daily: ["speed", "rpm", "coolant_temp", "battery_voltage", "fuel_level", ...CONSUMPTION],
+  engine: ["rpm", "engine_load", "timing_advance", "throttle", ["accel_pedal_d", "relative_pedal"], COOLANT, "speed"],
+  injection: ["stft_b1", "ltft_b1", "stft_b2", "ltft_b2", FUEL_PRESSURE, FRONT_O2_B1, ["maf", "intake_map"], "rpm", "engine_load"],
+  turbo: [...TURBO, "boost_pressure_b", "boost_pressure_cmd_b", ["maf", "maf_a"], ["intake_temp", "intake_temp_b1s1"], "throttle", "rpm", "engine_load"],
+  cooling: [COOLANT, "coolant_temp_2", "oil_temp", "ambient_temp", "rpm", "speed"],
+  electrical: ["battery_voltage", "module_voltage", "rpm"],
+  emissions: [FRONT_O2_B1, REAR_O2_B1, "o2_b2s1", "o2_b2s2", "catalyst_temp_b1s1", "catalyst_temp_b2s1", "egr_commanded", "egr_error",
+    "dpf_pressure_delta_b1", "dpf_pressure_delta_b2", "dpf_temp_in_b1", "dpf_temp_in_b2", "def_level"],
   trip: ["speed", "fuel_level", "engine_load", "coolant_temp", "rpm", ...CONSUMPTION],
-  injection: ["stft_b1", "ltft_b1", ["o2_b1s1", "lambda_b1s1", "wb_lambda_s1"], "o2_b1s2", "timing_advance", ["intake_map", "maf"], "rpm", "engine_load", "coolant_temp"],
-  turbo: [...TURBO, "intake_temp", "timing_advance", "throttle", "rpm", "engine_load", "speed"],
 };
+
+function supportedKey(entry: Entry, supported: (key: string) => boolean): string | undefined {
+  return typeof entry === "string" ? (supported(entry) ? entry : undefined) : entry.find(supported);
+}
+
+function supportedKeys(entries: readonly Entry[], supported: (key: string) => boolean): string[] {
+  const keys = entries.map((entry) => supportedKey(entry, supported)).filter((key) => key !== undefined);
+  return [...new Set(keys)];
+}
 
 /** The parameters of a preset this car supports (`all`: every known key, for "full"). */
 export function presetKeys(id: PresetId, supported: (key: string) => boolean, all: string[] = []): string[] {
   if (id === "full") return all.filter(supported);
-  const out: string[] = [];
-  for (const e of PRESETS[id]) {
-    const k = Array.isArray(e) ? e.find(supported) : supported(e) ? e : undefined;
-    if (k && !out.includes(k)) out.push(k);
-  }
+  const out = supportedKeys(PRESETS[id], supported);
   // Intake temperature only helps consumption when it is computed from MAP.
-  if (id !== "turbo" && out.includes("intake_temp") && !out.includes("intake_map")) out.splice(out.indexOf("intake_temp"), 1);
+  if ((id === "daily" || id === "trip") && !out.includes("intake_map")) return out.filter((key) => key !== "intake_temp");
   return out;
 }
 
@@ -45,6 +59,34 @@ export function matchPreset(keys: string[], supported: (key: string) => boolean,
 /** What a click on preset `id` selects: the active one again goes back to "full". */
 export function presetAfterClick(id: PresetId, active: PresetId | undefined): PresetId {
   return id === active ? "full" : id;
+}
+
+interface ProblemPanel {
+  required: readonly Entry[];
+  context?: readonly Entry[];
+}
+
+// Keep each symptom to a short set of live signals. Offer a panel only when
+// the car confirms every required signal or one of its listed alternatives.
+export const PROBLEM_PANELS = {
+  roughRunning: { required: ["rpm", ["engine_load", "intake_map"]], context: ["timing_advance", FRONT_O2_B1] },
+  roughIdle: { required: ["rpm", ["stft_b1", "stft_b2"]], context: ["stft_b2", "ltft_b1", "ltft_b2", ["intake_map", "maf"]] },
+  fuelMixture: { required: [["stft_b1", "stft_b2"]], context: ["ltft_b1", "stft_b2", "ltft_b2", FRONT_O2_B1, FUEL_PRESSURE, "rpm"] },
+  powerLoss: { required: ["rpm", ["engine_load", "intake_map"]], context: ["throttle", ["boost_pressure_a", ...FUEL_PRESSURE, "maf", "intake_map"]] },
+  overheating: { required: [COOLANT], context: ["oil_temp", "speed"] },
+  charging: { required: [["battery_voltage", "module_voltage"]], context: ["module_voltage", "rpm"] },
+  catalystB1: { required: [FRONT_O2_B1, REAR_O2_B1], context: [COOLANT, "rpm"] },
+  catalystB2: { required: ["o2_b2s1", "o2_b2s2"], context: [COOLANT, "rpm"] },
+  particulateFilter: { required: [["dpf_pressure_delta_b1", "dpf_pressure_delta_b2"]], context: ["dpf_pressure_delta_b2", "rpm", ["maf", "maf_a"]] },
+} satisfies Record<string, ProblemPanel>;
+
+export type ProblemId = keyof typeof PROBLEM_PANELS;
+export const PROBLEM_IDS = Object.keys(PROBLEM_PANELS) as ProblemId[];
+
+export function problemPanelKeys(id: ProblemId, supported: (key: string) => boolean): string[] {
+  const { required, context }: ProblemPanel = PROBLEM_PANELS[id];
+  const keys = supportedKeys(required, supported);
+  return keys.length < required.length ? [] : [...new Set([...keys, ...supportedKeys(context ?? [], supported)])];
 }
 
 // --- Charts ------------------------------------------------------------------
@@ -66,12 +108,7 @@ export const CHART_PRESETS: Record<ChartPresetId, Entry[]> = {
 /** The parameters of chart preset `id` available here (`dashboard`: null = follow it). */
 export function chartPresetKeys(id: ChartPresetId, available: (key: string) => boolean): string[] | null {
   if (id === "dashboard") return null;
-  const out: string[] = [];
-  for (const e of CHART_PRESETS[id]) {
-    const k = Array.isArray(e) ? e.find(available) : available(e) ? e : undefined;
-    if (k && !out.includes(k)) out.push(k);
-  }
-  return out;
+  return supportedKeys(CHART_PRESETS[id], available);
 }
 
 /** The chart preset matching the chosen keys (null = following the dashboard). */
