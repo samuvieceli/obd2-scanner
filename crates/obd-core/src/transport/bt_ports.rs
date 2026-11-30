@@ -18,6 +18,8 @@ pub struct BtPort {
     pub port: String,
     /// Incoming port: never answers, do not use.
     pub incoming: bool,
+    /// Paired device address for outgoing ports.
+    pub address: Option<String>,
     /// Name the paired device announces, if known.
     pub device: Option<String>,
 }
@@ -79,6 +81,7 @@ pub fn bluetooth_ports() -> Vec<BtPort> {
                 port,
                 incoming: addr.is_none(),
                 device: addr.as_deref().and_then(name_of),
+                address: addr,
             });
         }
     }

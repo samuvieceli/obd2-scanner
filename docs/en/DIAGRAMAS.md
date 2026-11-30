@@ -79,6 +79,7 @@ sequenceDiagram
     participant W as worker.rs
     participant S as store.ts
     participant V as Screens
+    W->>W: select due parameters and prioritize fast readings
     W->>E: read RPM (PID 0C)
     E->>T: text "010C"
     T->>A: bytes over the port / Bluetooth / Wi-Fi
@@ -89,7 +90,7 @@ sequenceDiagram
     E->>E: cleans the text and applies the formula (1,726 rpm)
     E-->>W: value
     W->>W: gathers the cycle's values, records if recording
-    W-->>S: "live-frame" event
+    W-->>S: "live-frame" event with valid samples per second
     S-->>V: notifies the screens (dashboard, HUD, charts, consumption, alerts, performance)
 ```
 
@@ -212,7 +213,10 @@ Clone adapters sometimes freeze, restart by themselves on a voltage drop (when t
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Normal
+    [*] --> Opening
+    Opening --> Normal: current attempt and valid control unit reply
+    Opening --> WaitingForVehicle: current attempt, no control unit reply
+    Opening --> Disconnected: cancellation or failure to open
     Normal --> WaitingForVehicle: three OBD cycles without a sample
     Normal --> CheckingAdapter: restart or persistent failure
     CheckingAdapter --> Normal: valid control unit reply
@@ -228,7 +232,7 @@ stateDiagram-v2
     Disconnected --> [*]
 ```
 
-If the adapter is USB and Windows changes the COM number after unplugging and plugging the cable, reconnection checks the USB serial number before opening the matching port. Adapters without a serial number require manual reconnection.
+Reconnection locates the COM port by USB serial number or classic Bluetooth address. If that identity is missing or ambiguous, select the port manually.
 
 With the adapter idle (no live reading), a silent `ATRV` every 10 s notices the drop early. In demo mode each failure can be provoked (Connection → "Simulate clone adapter failures").
 

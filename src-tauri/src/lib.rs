@@ -22,7 +22,7 @@ use obd_core::pid::{self, PidMeta};
 use obd_core::readiness::Readiness;
 use obd_core::session::{CsvStyle, Session};
 use obd_core::simulator::{Simulator, SimulatorOptions};
-use obd_core::transport::serial::{UsbIdentity, find_usb_port, usb_identity};
+use obd_core::transport::serial::SerialIdentity;
 use obd_core::transport::tcp::TcpTransport;
 use obd_core::transport::{COMMON_BAUD_RATES, ConnectionTarget, PortInfo, Transport};
 use obd_core::vin::{self, VinInfo, decode_vin};
@@ -62,6 +62,8 @@ type CmdResult<T> = Result<T, CmdError>;
 #[derive(Default)]
 struct AppState {
     worker: Mutex<Option<Worker>>,
+    connection_attempt: Mutex<Arc<AtomicBool>>,
+    connection_io: Mutex<()>,
     recorder: Arc<Mutex<Recorder>>,
     /// Last minutes of live data, saved around a fault (see blackbox.rs).
     blackbox: Mutex<blackbox::BlackBoxState>,
@@ -76,6 +78,33 @@ struct AppState {
     ai_dir: Mutex<Option<std::path::PathBuf>>,
     /// Folder of the debug mode diary (see debug.rs); `None` = no data folder.
     debug_dir: Mutex<Option<std::path::PathBuf>>,
+}
+
+impl AppState {
+    fn begin_connection_change(&self) -> Arc<AtomicBool> {
+        let mut current = self.connection_attempt.lock().unwrap();
+        current.store(true, Ordering::Relaxed);
+        let next = Arc::new(AtomicBool::new(false));
+        *current = next.clone();
+        next
+    }
+
+    fn close_connection(&self) {
+        let old = self.worker.lock().unwrap().take();
+        // Joining saves the final black box clip with the old adapter and car.
+        drop(old);
+        *self.adapter.lock().unwrap() = None;
+        *self.identity.lock().unwrap() = VehicleIdentity::default();
+        self.terminal_changed_setup.store(false, Ordering::Relaxed);
+    }
+}
+
+fn check_connection_attempt(cancelled: &AtomicBool) -> Result<(), ObdError> {
+    if cancelled.load(Ordering::Relaxed) {
+        Err(ObdError::NotConnected)
+    } else {
+        Ok(())
+    }
 }
 
 /// Runs blocking work off the async runtime.
@@ -285,15 +314,11 @@ fn make_logger(app: &AppHandle) -> obd_core::elm327::Logger {
 fn open_adapter(
     req: &ConnectRequest,
     app: &AppHandle,
-    attempt: Option<(Instant, Arc<AtomicBool>)>,
+    deadline: Instant,
+    cancelled: &Arc<AtomicBool>,
 ) -> CmdResult<Elm327> {
     let remaining = |max: Duration| -> Result<Duration, ObdError> {
-        let Some((deadline, cancelled)) = &attempt else {
-            return Ok(max);
-        };
-        if cancelled.load(Ordering::Relaxed) {
-            return Err(ObdError::NotConnected);
-        }
+        check_connection_attempt(cancelled)?;
         deadline
             .checked_duration_since(Instant::now())
             .filter(|left| !left.is_zero())
@@ -311,10 +336,8 @@ fn open_adapter(
     let setup = |t: Box<dyn Transport>| -> Result<Elm327, ObdError> {
         let mut elm = Elm327::new(t, req.config.clone());
         elm.set_logger(make_logger(app));
-        if let Some((deadline, cancelled)) = &attempt {
-            elm.set_deadline(Some(*deadline));
-            elm.set_cancellation(cancelled.clone());
-        }
+        elm.set_deadline(Some(deadline));
+        elm.set_cancellation(cancelled.clone());
         elm.setup_adapter()?;
         remaining(Duration::MAX)?;
         Ok(elm)
@@ -337,7 +360,7 @@ fn open_adapter(
                 id,
                 name,
                 remaining(Duration::from_secs(15))?,
-                attempt.as_ref().map(|(_, flag)| flag.as_ref()),
+                Some(cancelled.as_ref()),
             )?;
             Ok(setup(Box::new(t))?)
         }
@@ -399,60 +422,60 @@ async fn connect(
     state: State<'_, AppState>,
     request: ConnectRequest,
 ) -> CmdResult<ConnectResult> {
-    // Close a previous connection first.
-    let old = state.worker.lock().unwrap().take();
-    drop(old);
-    // Forget the previous car and adapter now, so a failed attempt does not
-    // leave them labelling the next recording.
-    *state.adapter.lock().unwrap() = None;
-    *state.identity.lock().unwrap() = VehicleIdentity::default();
-    state.terminal_changed_setup.store(false, Ordering::Relaxed);
-
-    let app2 = app.clone();
-    let req = request.clone();
+    request.config.validate()?;
+    let cancelled = state.begin_connection_change();
     let opened = blocking(move || {
-        let usb = match &req.target {
-            ConnectionTarget::Serial { port, .. } if req.auto_reconnect => usb_identity(port),
+        let state = app.state::<AppState>();
+        let _io = state.connection_io.lock().unwrap();
+        check_connection_attempt(&cancelled)?;
+        state.close_connection();
+        check_connection_attempt(&cancelled)?;
+        let deadline = Instant::now() + Duration::from_secs(120);
+        let serial = match &request.target {
+            ConnectionTarget::Serial { port, .. } if request.auto_reconnect => {
+                SerialIdentity::of_port(port)
+            }
             _ => None,
         };
-        let mut elm = open_adapter(&req, &app2, None)?;
+        let mut elm = open_adapter(&request, &app, deadline, &cancelled)?;
         let vehicle_error = elm.connect_vehicle().err().map(CmdError::from);
         if elm.link_lost() {
             return Err(vehicle_error.unwrap_or_else(|| CmdError::from(ObdError::NotConnected)));
         }
-        Ok((elm, vehicle_error, usb))
+        let _current = state.connection_attempt.lock().unwrap();
+        check_connection_attempt(&cancelled)?;
+        elm.set_deadline(None);
+        let adapter = elm.info.clone();
+        if debug::on() {
+            debug::link(
+                "connected",
+                Some(serde_json::json!({ "adapter": adapter, "vehicle_error": vehicle_error })),
+            );
+        }
+        let reopen = (request.auto_reconnect
+            && (serial.is_some() || !matches!(request.target, ConnectionTarget::Serial { .. })))
+        .then(|| reopener(request, &adapter, app.clone(), serial));
+        *state.adapter.lock().unwrap() = Some(adapter.clone());
+        *state.worker.lock().unwrap() = Some(Worker::spawn(
+            elm,
+            vehicle_error.is_none(),
+            app.clone(),
+            state.recorder.clone(),
+            reopen,
+            cancelled,
+        ));
+        Ok(ConnectResult {
+            adapter,
+            vehicle_error,
+        })
     })
     .await;
-    let (elm, vehicle_error, usb) = match opened {
-        Ok(x) => x,
-        Err(e) => {
-            debug::error("connection failed", serde_json::to_value(&e).ok());
-            return Err(e);
-        }
-    };
-    let adapter = elm.info.clone();
-    if debug::on() {
-        debug::link(
-            "connected",
-            Some(serde_json::json!({ "adapter": adapter, "vehicle_error": vehicle_error })),
-        );
+    if let Err(e) = &opened
+        && e.code != "not_connected"
+    {
+        debug::error("connection failed", serde_json::to_value(e).ok());
     }
-    let reopen = (request.auto_reconnect
-        && usb.as_ref().is_none_or(|id| id.serial_number.is_some()))
-    .then(|| reopener(request, &adapter, app.clone(), usb));
-    *state.adapter.lock().unwrap() = Some(adapter.clone());
-    *state.identity.lock().unwrap() = VehicleIdentity::default();
-    *state.worker.lock().unwrap() = Some(Worker::spawn(
-        elm,
-        vehicle_error.is_none(),
-        app,
-        state.recorder.clone(),
-        reopen,
-    ));
-    Ok(ConnectResult {
-        adapter,
-        vehicle_error,
-    })
+    opened
 }
 
 /// Opens the same adapter again for automatic reconnection. A serial port
@@ -462,7 +485,7 @@ fn reopener(
     mut req: ConnectRequest,
     found: &AdapterInfo,
     app: AppHandle,
-    usb: Option<UsbIdentity>,
+    serial: Option<SerialIdentity>,
 ) -> worker::Reopen {
     if let ConnectionTarget::Serial { baud_rate, .. } = &mut req.target
         && *baud_rate == 0
@@ -473,51 +496,54 @@ fn reopener(
     {
         *baud_rate = rate;
     }
-    let known = found.protocol_number.trim_start_matches('A');
-    if !known.is_empty() {
+    if let Some(known) = found.known_protocol() {
         req.config.protocol = known.to_string();
     }
     Box::new(move |deadline, cancelled, previous| {
-        let last_protocol = previous.protocol_number.trim_start_matches('A');
-        if !last_protocol.is_empty() {
+        check_connection_attempt(&cancelled)?;
+        if let Some(last_protocol) = previous.known_protocol() {
             req.config.protocol = last_protocol.to_owned();
         }
-        // Windows can assign the old COM number to a different device.
-        if let (Some(id), ConnectionTarget::Serial { port, .. }) = (&usb, &mut req.target) {
-            *port =
-                find_usb_port(id).ok_or_else(|| ObdError::Port("port_missing", port.clone()))?;
+        if let (Some(identity), ConnectionTarget::Serial { port, .. }) = (&serial, &mut req.target)
+        {
+            *port = identity
+                .find_port()
+                .ok_or_else(|| ObdError::Port("port_missing", port.clone()))?;
         }
-        open_adapter(&req, &app, Some((deadline, cancelled)))
+        open_adapter(&req, &app, deadline, &cancelled)
     })
 }
 
 /// Tries to reach the vehicle again (e.g. after turning the ignition on).
 #[tauri::command]
-async fn retry_vehicle(state: State<'_, AppState>) -> CmdResult<AdapterInfo> {
-    // Leaving the terminal could not put the adapter's setup back (car off):
-    // do it now, so live reading does not stay paused (see restore_adapter).
-    if state.terminal_changed_setup.load(Ordering::Relaxed) {
-        on_worker(&state, |elm| elm.reconfigure()).await?;
-        state.terminal_changed_setup.store(false, Ordering::Relaxed);
-    }
-    let info = on_worker(&state, |elm| elm.connect_vehicle().cloned()).await?;
-    *state.adapter.lock().unwrap() = Some(info.clone());
-    Ok(info)
+async fn retry_vehicle(app: AppHandle, state: State<'_, AppState>) -> CmdResult<AdapterInfo> {
+    on_worker(&state, move |elm| {
+        let state = app.state::<AppState>();
+        // The setup may still need restoring when the previous attempt was
+        // made with the ignition off.
+        if state.terminal_changed_setup.load(Ordering::Relaxed) {
+            elm.reconfigure()?;
+            state.terminal_changed_setup.store(false, Ordering::Relaxed);
+        }
+        let info = elm.connect_vehicle()?.clone();
+        *state.adapter.lock().unwrap() = Some(info.clone());
+        Ok(info)
+    })
+    .await
 }
 
 #[tauri::command]
-async fn disconnect(state: State<'_, AppState>) -> CmdResult<()> {
-    let old = state.worker.lock().unwrap().take();
-    // Stop the worker first: closing it saves the black box clip, which needs
-    // the adapter and car still known (a demo clip must stay unsaved, P18).
+async fn disconnect(app: AppHandle, state: State<'_, AppState>) -> CmdResult<()> {
+    let cancelled = state.begin_connection_change();
     blocking(move || {
-        drop(old);
+        let state = app.state::<AppState>();
+        let _io = state.connection_io.lock().unwrap();
+        if !cancelled.load(Ordering::Relaxed) {
+            state.close_connection();
+        }
         Ok(())
     })
-    .await?;
-    *state.adapter.lock().unwrap() = None;
-    *state.identity.lock().unwrap() = VehicleIdentity::default();
-    Ok(())
+    .await
 }
 
 #[tauri::command]
@@ -709,16 +735,16 @@ fn current_year() -> u16 {
 }
 
 #[tauri::command]
-async fn read_vehicle_info(state: State<'_, AppState>) -> CmdResult<VehicleInfo> {
-    let (adapter, identity, voltage) = on_worker(&state, |elm| {
+async fn read_vehicle_info(app: AppHandle, state: State<'_, AppState>) -> CmdResult<VehicleInfo> {
+    let (adapter, identity, voltage) = on_worker(&state, move |elm| {
         let identity = elm.read_vehicle_identity();
+        if let Some(v) = &identity.vin {
+            debug::DIARY.add_vin(v);
+        }
+        *app.state::<AppState>().identity.lock().unwrap() = identity.clone();
         Ok((elm.info.clone(), identity, elm.battery_voltage().ok()))
     })
     .await?;
-    if let Some(v) = &identity.vin {
-        debug::DIARY.add_vin(v);
-    }
-    *state.identity.lock().unwrap() = identity.clone();
     let vin_info = identity
         .vin
         .as_deref()
@@ -734,6 +760,7 @@ async fn read_vehicle_info(state: State<'_, AppState>) -> CmdResult<VehicleInfo>
 /// AT terminal: sends any text and returns the raw answer.
 #[tauri::command]
 async fn send_raw(
+    app: AppHandle,
     state: State<'_, AppState>,
     command: String,
     timeout_ms: Option<u64>,
@@ -742,35 +769,42 @@ async fn send_raw(
     // leave the program (see obd_core::safety).
     obd_core::safety::check_terminal_command(&command)
         .map_err(|b| CmdError::other(b.code(), command.trim()))?;
-    if obd_core::safety::changes_adapter_setup(&command) {
-        state.terminal_changed_setup.store(true, Ordering::Relaxed);
-    }
+    let changes_setup = obd_core::safety::changes_adapter_setup(&command);
     let command = obd_core::safety::normalize(&command);
     let t = Duration::from_millis(timeout_ms.unwrap_or(5_000).clamp(100, 60_000));
-    on_worker(&state, move |elm| elm.raw_command(&command, t))
-        .await
-        .map(|raw| {
-            raw.replace('\0', "")
-                .replace('\r', "\n")
-                .trim_end_matches(['>', '\n'])
-                .trim()
-                .to_string()
-        })
+    on_worker(&state, move |elm| {
+        if changes_setup {
+            app.state::<AppState>()
+                .terminal_changed_setup
+                .store(true, Ordering::Relaxed);
+        }
+        elm.raw_command(&command, t)
+    })
+    .await
+    .map(|raw| {
+        raw.replace('\0', "")
+            .replace('\r', "\n")
+            .trim_end_matches(['>', '\n'])
+            .trim()
+            .to_string()
+    })
 }
 
 /// Leaving the AT terminal: if a command there may have changed the
 /// adapter's setup, set it up again the way the program expects (same
 /// protocol, no slow search). Returns whether anything was done.
 #[tauri::command]
-async fn restore_adapter(state: State<'_, AppState>) -> CmdResult<bool> {
-    if !state.terminal_changed_setup.load(Ordering::Relaxed) {
-        return Ok(false);
-    }
-    on_worker(&state, |elm| elm.reconfigure()).await?;
-    // Cleared only once the setup is back: live reading stays paused
-    // meanwhile (see the worker); "try again" on the car retries it.
-    state.terminal_changed_setup.store(false, Ordering::Relaxed);
-    Ok(true)
+async fn restore_adapter(app: AppHandle, state: State<'_, AppState>) -> CmdResult<bool> {
+    on_worker(&state, move |elm| {
+        let state = app.state::<AppState>();
+        if !state.terminal_changed_setup.load(Ordering::Relaxed) {
+            return Ok(false);
+        }
+        elm.reconfigure()?;
+        state.terminal_changed_setup.store(false, Ordering::Relaxed);
+        Ok(true)
+    })
+    .await
 }
 
 #[derive(Serialize)]
@@ -1140,6 +1174,24 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_connection_change_invalidates_the_previous_attempt() {
+        let state = AppState::default();
+        let opening = state.begin_connection_change();
+        assert!(check_connection_attempt(&opening).is_ok());
+        let disconnecting = state.begin_connection_change();
+        let opening_again = state.begin_connection_change();
+        assert!(matches!(
+            check_connection_attempt(&opening),
+            Err(ObdError::NotConnected)
+        ));
+        assert!(matches!(
+            check_connection_attempt(&disconnecting),
+            Err(ObdError::NotConnected)
+        ));
+        assert!(check_connection_attempt(&opening_again).is_ok());
+    }
 
     #[test]
     fn window_writes_only_the_file_types_it_saves() {

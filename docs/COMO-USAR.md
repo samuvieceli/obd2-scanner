@@ -344,9 +344,13 @@ Em **Configurações → Unidades**, escolha um padrão (**Brasil**, **Europa**,
 
 ## 12. Reconexão automática
 
-Com a opção **Reconectar automaticamente se a conexão cair** ligada (na tela Conexão e em Configurações; vem ligada), o programa volta sozinho quando o Bluetooth sai de alcance, o cabo solta ou o adaptador trava. Uma faixa amarela no topo mostra a tentativa e o tempo até a próxima. Ele tenta por até 3 minutos, com esperas de 1, 2, 3, 5, 8 e depois 10 segundos, e mantém a lista de parâmetros e a gravação em andamento. **Parar e desconectar** cancela. Num adaptador USB, se o Windows der outro número de COM depois de tirar e pôr o cabo, o programa procura uma porta que corresponda ao número de série USB do adaptador original. Se o adaptador não tiver número de série, escolha a porta e reconecte manualmente.
+Com **Reconectar automaticamente se a conexão cair** ligada, o programa tenta voltar por até três minutos, com esperas de 1, 2, 3, 5, 8 e depois 10 segundos. A faixa amarela mostra a tentativa e o tempo até a próxima. A seleção de parâmetros e a gravação em andamento são preservadas. **Parar e desconectar** interrompe a reconexão. **Cancelar**, na tela Conexão, interrompe uma abertura em andamento.
+
+Em USB e Bluetooth clássico, o programa confirma a identidade do adaptador antes de reabrir a COM. Se o Windows mudar o número da porta, o programa procura o mesmo número de série USB ou endereço Bluetooth. Se a identificação estiver ausente ou for ambígua, escolha a porta novamente na tela Conexão.
 
 Se aparecer **Adaptador conectado · aguardando o veículo**, o adaptador respondeu, mas a central ainda está sem comunicação. Ligue a ignição. Com a leitura ativa, o programa consulta o protocolo conhecido em intervalos de cinco segundos e retoma o painel e a gravação quando recebe uma resposta válida. Na tela Conexão, **Tentar de novo** antecipa essa consulta. Uma falha na comunicação deixa uma lacuna nos gráficos ao vivo.
+
+A barra de estado mostra o total de **amostras válidas por segundo**. Um pedido em CAN pode trazer várias amostras. Em seleções amplas, rotação e velocidade têm prioridade e parâmetros como temperatura e nível de combustível são consultados com menos frequência. A taxa varia com o adaptador, a central e a seleção.
 
 ## 13. Teste do adaptador e centrais do carro
 

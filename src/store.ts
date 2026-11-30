@@ -92,6 +92,7 @@ export const state = {
    *  does not start reading again until "Resume reading" (reset on connect). */
   readingPaused: false,
   rateHz: 0,
+  samplesPerSecond: 0,
   latest: {} as Record<string, number>,
   /** Time of the last live frame, in seconds. */
   lastFrameT: undefined as number | undefined,
@@ -315,6 +316,7 @@ export function pushFrame(f: LiveFrame) {
     addPoint(key, t, value);
   }
   state.rateHz = f.rate_hz;
+  state.samplesPerSecond = f.samples_per_s ?? 0;
   state.lastDeferred = f.deferred;
   emit("frame");
   if (supportChanged) emit("live-keys");
@@ -325,6 +327,7 @@ export function invalidateLiveReadings() {
   const t = state.lastFrameT + 0.0001;
   for (const key of Object.keys(state.latest)) addGap(key, t);
   state.rateHz = 0;
+  state.samplesPerSecond = 0;
   state.lastDeferred = [];
 }
 
@@ -370,6 +373,7 @@ export function pushLog(e: LogEvent) {
 }
 
 export function resetLiveData() {
+  state.samplesPerSecond = 0;
   state.answeredLiveKeys.clear();
   state.lastDeferred = [];
   state.latest = {};

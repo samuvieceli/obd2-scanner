@@ -245,12 +245,55 @@ pub fn find_usb_port(id: &UsbIdentity) -> Option<String> {
     pick_usb_port(id, &usb_ports())
 }
 
-/// A chip model alone cannot identify the original adapter. Even a reported
-/// serial number is unusable if more than one attached device matches it.
+/// A chip model or a duplicated serial number cannot identify an adapter.
 fn pick_usb_port(id: &UsbIdentity, ports: &[(String, UsbIdentity)]) -> Option<String> {
     id.serial_number.as_ref()?;
-    let mut matches = ports.iter().filter(|(_, candidate)| candidate == id);
-    let (name, _) = matches.next()?;
+    unique_port(ports.iter().filter(|(_, p)| p == id).map(|(name, _)| name))
+}
+
+/// Stable OS identity for a reconnect, independent of the COM number.
+pub enum SerialIdentity {
+    Usb(UsbIdentity),
+    Bluetooth(String),
+}
+
+impl SerialIdentity {
+    pub fn of_port(port: &str) -> Option<Self> {
+        let bluetooth = super::bt_ports::bluetooth_ports();
+        if let Some(bt) = bluetooth.iter().find(|p| p.port.eq_ignore_ascii_case(port)) {
+            let address = bt.address.as_ref()?;
+            pick_bluetooth_port(address, &bluetooth)?;
+            return Some(Self::Bluetooth(address.clone()));
+        }
+        let usb = usb_ports();
+        let (_, id) = usb
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case(port))?;
+        pick_usb_port(id, &usb)?;
+        Some(Self::Usb(id.clone()))
+    }
+
+    pub fn find_port(&self) -> Option<String> {
+        match self {
+            Self::Usb(id) => find_usb_port(id),
+            Self::Bluetooth(address) => {
+                pick_bluetooth_port(address, &super::bt_ports::bluetooth_ports())
+            }
+        }
+    }
+}
+
+fn pick_bluetooth_port(address: &str, ports: &[super::bt_ports::BtPort]) -> Option<String> {
+    unique_port(
+        ports
+            .iter()
+            .filter(|p| p.address.as_deref() == Some(address))
+            .map(|p| &p.port),
+    )
+}
+
+fn unique_port<'a>(mut matches: impl Iterator<Item = &'a String>) -> Option<String> {
+    let name = matches.next()?;
     matches.next().is_none().then(|| name.clone())
 }
 
@@ -311,5 +354,24 @@ mod tests {
             ("COM6".to_string(), adapter.clone()),
         ];
         assert_eq!(pick_usb_port(&adapter, &two), None);
+    }
+
+    #[test]
+    fn bluetooth_reconnect_follows_the_paired_address() {
+        use crate::transport::bt_ports::BtPort;
+        let paired = |port: &str, address: &str| BtPort {
+            port: port.into(),
+            incoming: false,
+            address: Some(address.into()),
+            device: Some("OBDII".into()),
+        };
+        let address = "001da568988b";
+        let mut ports = vec![paired("COM5", "009988776655"), paired("COM9", address)];
+        assert_eq!(
+            pick_bluetooth_port(address, &ports).as_deref(),
+            Some("COM9")
+        );
+        ports.push(paired("COM10", address));
+        assert_eq!(pick_bluetooth_port(address, &ports), None);
     }
 }
