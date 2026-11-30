@@ -42,8 +42,7 @@ type Job = Box<dyn FnOnce(&mut Elm327) + Send>;
 
 enum Msg {
     Run(Job),
-    SetLive(Vec<String>),
-    Polling(bool),
+    SetLive(Vec<String>, bool),
     Stop,
 }
 
@@ -142,12 +141,10 @@ impl Worker {
             .map_err(|_| ObdError::NotConnected)
     }
 
-    pub fn set_live(&self, keys: Vec<String>) {
-        let _ = self.tx.send(Msg::SetLive(keys));
-    }
-
-    pub fn set_polling(&self, on: bool) {
-        let _ = self.tx.send(Msg::Polling(on));
+    pub fn set_live(&self, keys: Vec<String>, polling: bool) -> Result<(), ObdError> {
+        self.tx
+            .send(Msg::SetLive(keys, polling))
+            .map_err(|_| ObdError::NotConnected)
     }
 }
 
@@ -389,8 +386,10 @@ impl Link {
                 match rx.recv_timeout(left) {
                     Ok(Msg::Stop) | Err(RecvTimeoutError::Disconnected) => return Flow::Stop,
                     Ok(Msg::Run(job)) => drop(job),
-                    Ok(Msg::SetLive(keys)) => ctx.set_live(keys),
-                    Ok(Msg::Polling(on)) => ctx.set_polling(on),
+                    Ok(Msg::SetLive(keys, on)) => {
+                        ctx.set_live(keys);
+                        ctx.set_polling(on);
+                    }
                     Err(RecvTimeoutError::Timeout) => break,
                 }
             }
@@ -650,8 +649,10 @@ fn apply(msg: Msg, link: &mut Link, rx: &Receiver<Msg>, ctx: &mut Ctx) -> bool {
                 link.vehicle_back(ctx, wait.recovered_state, 0);
             }
         }
-        Msg::SetLive(keys) => ctx.set_live(keys),
-        Msg::Polling(on) => ctx.set_polling(on),
+        Msg::SetLive(keys, on) => {
+            ctx.set_live(keys);
+            ctx.set_polling(on);
+        }
         Msg::Stop => return false,
     }
     true
@@ -1232,6 +1233,23 @@ impl FaultChecks {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_configuration_is_queued_together_and_rejects_a_stopped_worker() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let worker = Worker {
+            cancelled: Arc::new(AtomicBool::new(false)),
+            tx,
+            handle: None,
+        };
+        worker.set_live(vec!["speed".into()], true).unwrap();
+        assert!(matches!(rx.try_recv(), Ok(Msg::SetLive(keys, true)) if keys == ["speed"]));
+        drop(rx);
+        assert!(matches!(
+            worker.set_live(vec![], false),
+            Err(ObdError::NotConnected)
+        ));
+    }
 
     #[test]
     fn deferred_requests_are_probed_individually_and_take_turns() {

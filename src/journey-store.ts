@@ -103,13 +103,14 @@ export async function saveJourney(meta: JourneyMeta, log?: JourneyLog): Promise<
   }
 }
 
-export async function deleteJourney(id: string): Promise<void> {
+export async function deleteJourney(id: string): Promise<boolean> {
   try {
     await run([META, LOGS], "readwrite", (tx) => {
       tx.objectStore(META).delete(id);
       tx.objectStore(LOGS).delete(id);
     });
+    return true;
   } catch {
-    /* nothing to delete */
+    return false;
   }
 }

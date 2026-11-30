@@ -93,7 +93,7 @@ On the **Head-up display (HUD)** screen, choose up to 4 parameters (they come fr
 
 The **Trip** screen is for understanding how much a route cost and why, without having to build a dashboard or choose parameters.
 
-1. Connect to the car, open **Trip** and press **Start trip** when you set off. The program starts reading by itself what the analysis needs and keeps one line per second. You can use the other screens freely.
+1. Connect to the car, open **Trip** and press **Start trip** when you set off. The program starts reading by itself what the analysis needs and keeps one line per second. You can use the other screens freely. If you switch vehicle profiles, recording pauses and resumes when you switch back to the original profile. The paused interval is left out of the analysis.
 2. When you arrive, press **End trip**. The analysis opens right away (trips with less than 1 minute of data are not kept).
 3. Give it a name and a note, if you like (e.g. "Drive to the beach", "A/C on").
 
@@ -304,7 +304,7 @@ On the **Trouble codes** screen, click **Read codes**. They show up in three lis
 
 Each code comes with its description. A manufacturer's own codes without a reliable source show no invented description, but a hint on where to look it up. **Read freeze frame** shows the values from the moment the fault happened (engine speed, temperature, speed...). In **Look up a code** you type any code (e.g. P0301) to see what it means, even without a car. **Copy image** builds a card with the codes to send by WhatsApp.
 
-**Clear codes** asks for confirmation and only works with the engine off and the ignition on (see [§14](#14-read-only-safety)). Clear only after the repair: it also clears the freeze frame and resets the readiness monitors.
+**Clear codes** asks for confirmation and only works with the car stationary, the engine off, and the ignition on (see [§14](#14-read-only-safety)). Clear only after the repair: it also clears the freeze frame and resets the readiness monitors.
 
 ## 8. Recording, playing back and generating the report
 
@@ -340,7 +340,7 @@ Under **Settings → Units**, choose a preset (**Brazil**, **Europe**, **USA**, 
 
 ## 12. Automatic reconnection
 
-With the **Reconnect automatically if the connection drops** option on (on the Connection screen and in Settings; it comes on), the program comes back by itself when Bluetooth goes out of range, the cable comes loose or the adapter freezes. A yellow bar at the top shows the attempt and the time until the next one. It tries for up to 3 minutes, with waits of 1, 2, 3, 5, 8 and then 10 seconds, and keeps the parameter list and the recording in progress. **Stop and disconnect** cancels. On a USB adapter, if Windows gives another COM number after unplugging and plugging the cable, the program finds the same adapter on the new port (by the USB serial number; on clones without a serial number, only when there is a single adapter of that type plugged in).
+With the **Reconnect automatically if the connection drops** option on (on the Connection screen and in Settings; it comes on), the program comes back by itself when Bluetooth goes out of range, the cable comes loose or the adapter freezes. A yellow bar at the top shows the attempt and the time until the next one. It tries for up to 3 minutes, with waits of 1, 2, 3, 5, 8 and then 10 seconds, and keeps the parameter list and the recording in progress. **Stop and disconnect** cancels. On a USB adapter, if Windows gives another COM number after unplugging and plugging the cable, the program looks for a port with the same USB serial number as the original adapter. If the adapter has no serial number, choose the port and reconnect manually.
 
 If **Adapter connected · waiting for the vehicle** appears, the adapter answered and the control unit is still out of reach. Turn on the ignition. While live reading is active, the app checks the known protocol at five-second intervals and resumes the dashboard and recording when it receives a valid response. On the Connection screen, **Try again** runs that check immediately. A communication failure leaves a gap in live charts.
 
@@ -417,7 +417,7 @@ The **Glossary** screen explains each parameter (what it is, unit and typical va
 
 ## 14. Read-only (safety)
 
-The program never writes anything to the car's control units. The manufacturer parameters also only read (services 21 and 22). In the **AT terminal**, commands that would write to the car or to the adapter's memory are refused with an explanation. **Clear codes** only works with the engine off and the ignition on: the program asks the car for RPM and speed before clearing and refuses if the car does not answer (key only on accessories). After clearing, it reads the codes again and warns if any came back, a sign that the fault is still there. *Permanent* codes only go away by themselves, after some usage cycles without the fault. In demo mode, use **Stop engine** under *Simulate faults* (Connection screen).
+The program never writes anything to the car's control units. The manufacturer parameters also only read (services 21 and 22). In the **AT terminal**, commands that would write to the car or to the adapter's memory are refused with an explanation. **Clear codes** only works with the car stationary, the engine off, and the ignition on. The program requires both RPM and speed readings to be zero before clearing. After clearing, it reads the codes again and warns if any came back, a sign that the fault is still there. *Permanent* codes only go away by themselves, after some usage cycles without the fault. In demo mode, use **Stop engine** under *Simulate faults* (Connection screen).
 
 ## Clone adapters
 

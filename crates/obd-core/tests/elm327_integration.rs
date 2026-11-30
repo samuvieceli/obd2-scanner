@@ -538,6 +538,33 @@ fn speed_zero_without_rpm_is_not_engine_off() {
 }
 
 #[test]
+fn zero_rpm_without_vehicle_speed_does_not_allow_clearing() {
+    let t = ScriptedTransport::new()
+        .expect("010C", "010C\r41 0C 00 00\r\r>")
+        .expect("010D", "010D\rNO DATA\r\r>");
+    let mut elm = Elm327::new(Box::new(t), fast_config());
+    assert!(matches!(
+        elm.clear_dtcs(),
+        Err(ObdError::Refused("engine_unknown"))
+    ));
+}
+
+#[test]
+fn any_engine_rotation_or_vehicle_movement_blocks_clearing() {
+    let rotating = ScriptedTransport::new().expect("010C", "010C\r41 0C 00 04\r\r>");
+    let moving = ScriptedTransport::new()
+        .expect("010C", "010C\r41 0C 00 00\r\r>")
+        .expect("010D", "010D\r41 0D 01\r\r>");
+    for t in [rotating, moving] {
+        let mut elm = Elm327::new(Box::new(t), fast_config());
+        assert!(matches!(
+            elm.clear_dtcs(),
+            Err(ObdError::Refused("engine_running"))
+        ));
+    }
+}
+
+#[test]
 fn clear_needs_a_confirmation_from_a_unit() {
     let stopped = |reply: &str| {
         ScriptedTransport::new()

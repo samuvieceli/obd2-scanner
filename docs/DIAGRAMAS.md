@@ -183,7 +183,7 @@ O que o programa importa do OBDb é só leitura: pedidos 21 ou 22 direto para um
 
 ### Só leitura: o que nunca sai do programa
 
-O programa só lê o carro. O Terminal AT é o único lugar onde se digita um comando livre, então cada linha passa por `safety.rs` antes de ir ao adaptador, e vai exatamente como foi conferida: sem espaços, quebras de linha ou caracteres invisíveis, para que uma linha nunca leve um segundo comando escondido. Apagar códigos tem botão próprio, que pede confirmação e confere na hora se o motor está parado.
+O programa só lê o carro. O Terminal AT é o único lugar onde se digita um comando livre, então cada linha passa por `safety.rs` antes de ir ao adaptador, e vai exatamente como foi conferida: sem espaços, quebras de linha ou caracteres invisíveis, para que uma linha nunca leve um segundo comando escondido. Apagar códigos tem botão próprio, que pede confirmação e confere na hora se o motor e o carro estão parados.
 
 ```mermaid
 flowchart TB
@@ -194,9 +194,9 @@ flowchart TB
     chk -- "grava, testa peças ou reinicia<br/>central (2E, 31, 27, 11, 08...)" --> no3["Recusado"]
     chk -- "cabeçalho fora de diagnóstico, adaptador enviando sozinho<br/>(ATSH 2A0, ATFCSH, ATRTR, ATCP...) ou dois AT colados" --> no6["Recusado"]
     btn["Botão Apagar códigos"] --> confirm["Confirmação"] --> eng{"Pergunta ao carro agora:<br/>giro e velocidade"}
-    eng -- "motor parado" --> clear["Envia 04"] --> reread["Lê os códigos de novo<br/>e mostra se sumiram"]
+    eng -- "giro zero e velocidade zero" --> clear["Envia 04"] --> reread["Lê os códigos de novo<br/>e mostra se sumiram"]
     eng -- "motor girando<br/>ou carro andando" --> no4["Recusado: desligue o motor"]
-    eng -- "carro não respondeu" --> no5["Recusado: ligue a ignição"]
+    eng -- "faltou uma leitura" --> no5["Recusado: confirme a ignição ligada"]
     send -- "AT que muda a configuração<br/>(ATZ, ATH1, ATSH...)" --> mark["Anota: configuração mudou"]
     mark -- "enquanto isso" --> pause["Leitura ao vivo pausada"]
     mark -- "ao sair do Terminal" --> restore["Reconfigura o adaptador<br/>como o programa espera"]
@@ -228,7 +228,7 @@ stateDiagram-v2
     Desconectado --> [*]
 ```
 
-Se o adaptador for USB e o Windows mudar o número da COM depois de tirar e pôr o cabo, a reconexão encontra o mesmo adaptador na porta nova pelo número de série do USB.
+Se o adaptador for USB e o Windows mudar o número da COM depois de tirar e pôr o cabo, a reconexão confere o número de série do USB antes de abrir a porta correspondente. Sem número de série, a conexão é manual.
 
 Com o adaptador parado (sem leitura ao vivo), um `ATRV` silencioso a cada 10 s percebe a queda cedo. No modo demonstração dá para provocar cada falha (Conexão → "Simular falhas de adaptador clone").
 
@@ -372,7 +372,7 @@ flowchart LR
 
 Os cortes ficam guardados junto com a viagem (o campo `cuts`), sem apagar as linhas originais: desfazer é só esvaziar a lista. A checagem antes da estrada pede ao adaptador, por uns segundos, rotação, temperatura e tensão (`state.extraKeys` em `store.ts`), lê os códigos de falha e a prontidão e depois devolve a leitura como estava.
 
-O programa grava, uma vez por segundo, só o que a análise usa: velocidade, rotação, carga, borboleta, temperatura, correções de combustível, malha fechada, etanol (flex) e o necessário para calcular o consumo (vazão, MAF ou MAP). O consumo de cada linha é o mesmo do computador de bordo, já com a calibração do posto. Um intervalo de mais de 5 segundos sem dados (programa fechado, conexão caída) fica fora da conta.
+O programa grava, uma vez por segundo, só o que a análise usa: velocidade, rotação, carga, borboleta, temperatura, correções de combustível, malha fechada, etanol (flex) e o necessário para calcular o consumo (vazão, MAF ou MAP). O consumo de cada linha é o mesmo do computador de bordo, já com a calibração do posto. O intervalo entre o último registro antes de uma pausa e a retomada fica fora da conta. Trocar de perfil pausa a coleta até voltar ao perfil original.
 
 ### Checagem pré-compra: das leituras ao semáforo
 

@@ -242,13 +242,13 @@ export function setChartKeys(keys: string[] | null) {
  * during a trip of the "Viagem" screen, what its analysis needs and, with
  * the black box on, the essential parameters.
  */
-export function readKeys(): string[] {
+export function readKeys(includeJourney = state.journeyActive): string[] {
   const out = selectedLiveKeys();
   for (const k of state.chartKeys ?? []) {
     const add = isCalc(k) ? (calcInputs(k, isSupported) ?? []) : isLiveAvailable(k) ? [k] : [];
     for (const a of add) if (!out.includes(a)) out.push(a);
   }
-  if (state.journeyActive) for (const a of journeyInputs(isSupported)) if (!out.includes(a)) out.push(a);
+  if (includeJourney) for (const a of journeyInputs(isSupported)) if (!out.includes(a)) out.push(a);
   for (const a of state.extraKeys) if (isSupported(a) && !out.includes(a)) out.push(a);
   if (state.blackbox && !state.playback) for (const a of ESSENTIAL_KEYS) if (isSupported(a) && !out.includes(a)) out.push(a);
   return out;
@@ -329,14 +329,14 @@ export function invalidateLiveReadings() {
  * test or the precise mode reads only a few, or the car stopped answering
  * it) is left out instead of repeating its last reading forever.
  */
-export function recentValues(maxAgeS = 3): Record<string, number> {
+export function recentValues(maxAgeS = 3, afterT = -Infinity): Record<string, number> {
   const out: Record<string, number> = {};
   const now = state.lastFrameT;
   if (now === undefined) return out;
   for (const [k, s] of state.history) {
     const n = s.t.length;
     const value = s.v[n - 1];
-    if (n && value != null && s.t[n - 1] >= now - maxAgeS) out[k] = value;
+    if (n && value != null && s.t[n - 1] >= now - maxAgeS && s.t[n - 1] > afterT) out[k] = value;
   }
   return out;
 }

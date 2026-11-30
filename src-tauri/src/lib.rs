@@ -22,6 +22,7 @@ use obd_core::pid::{self, PidMeta};
 use obd_core::readiness::Readiness;
 use obd_core::session::{CsvStyle, Session};
 use obd_core::simulator::{Simulator, SimulatorOptions};
+use obd_core::transport::serial::{UsbIdentity, find_usb_port, usb_identity};
 use obd_core::transport::tcp::TcpTransport;
 use obd_core::transport::{COMMON_BAUD_RATES, ConnectionTarget, PortInfo, Transport};
 use obd_core::vin::{self, VinInfo, decode_vin};
@@ -410,15 +411,19 @@ async fn connect(
     let app2 = app.clone();
     let req = request.clone();
     let opened = blocking(move || {
+        let usb = match &req.target {
+            ConnectionTarget::Serial { port, .. } if req.auto_reconnect => usb_identity(port),
+            _ => None,
+        };
         let mut elm = open_adapter(&req, &app2, None)?;
         let vehicle_error = elm.connect_vehicle().err().map(CmdError::from);
         if elm.link_lost() {
             return Err(vehicle_error.unwrap_or_else(|| CmdError::from(ObdError::NotConnected)));
         }
-        Ok((elm, vehicle_error))
+        Ok((elm, vehicle_error, usb))
     })
     .await;
-    let (elm, vehicle_error) = match opened {
+    let (elm, vehicle_error, usb) = match opened {
         Ok(x) => x,
         Err(e) => {
             debug::error("connection failed", serde_json::to_value(&e).ok());
@@ -432,9 +437,9 @@ async fn connect(
             Some(serde_json::json!({ "adapter": adapter, "vehicle_error": vehicle_error })),
         );
     }
-    let reopen = request
-        .auto_reconnect
-        .then(|| reopener(request, &adapter, app.clone()));
+    let reopen = (request.auto_reconnect
+        && usb.as_ref().is_none_or(|id| id.serial_number.is_some()))
+    .then(|| reopener(request, &adapter, app.clone(), usb));
     *state.adapter.lock().unwrap() = Some(adapter.clone());
     *state.identity.lock().unwrap() = VehicleIdentity::default();
     *state.worker.lock().unwrap() = Some(Worker::spawn(
@@ -453,7 +458,12 @@ async fn connect(
 /// Opens the same adapter again for automatic reconnection. A serial port
 /// found by trying several speeds is reopened directly at the speed that
 /// worked, and the protocol found is reused (no slow search).
-fn reopener(mut req: ConnectRequest, found: &AdapterInfo, app: AppHandle) -> worker::Reopen {
+fn reopener(
+    mut req: ConnectRequest,
+    found: &AdapterInfo,
+    app: AppHandle,
+    usb: Option<UsbIdentity>,
+) -> worker::Reopen {
     if let ConnectionTarget::Serial { baud_rate, .. } = &mut req.target
         && *baud_rate == 0
         && let Some(rate) = found
@@ -467,31 +477,17 @@ fn reopener(mut req: ConnectRequest, found: &AdapterInfo, app: AppHandle) -> wor
     if !known.is_empty() {
         req.config.protocol = known.to_string();
     }
-    // A USB adapter unplugged and plugged back may get another COM number:
-    // remember what identifies it, and look for it there when the old port
-    // fails.
-    let usb = match &req.target {
-        ConnectionTarget::Serial { port, .. } => obd_core::transport::serial::usb_identity(port),
-        _ => None,
-    };
     Box::new(move |deadline, cancelled, previous| {
         let last_protocol = previous.protocol_number.trim_start_matches('A');
         if !last_protocol.is_empty() {
             req.config.protocol = last_protocol.to_owned();
         }
-        let first = open_adapter(&req, &app, Some((deadline, cancelled.clone())));
-        let (Err(_), Some(id), ConnectionTarget::Serial { port, .. }) =
-            (&first, &usb, &mut req.target)
-        else {
-            return first;
-        };
-        match obd_core::transport::serial::find_usb_port(id) {
-            Some(moved) if !moved.eq_ignore_ascii_case(port) => {
-                *port = moved;
-                open_adapter(&req, &app, Some((deadline, cancelled)))
-            }
-            _ => first,
+        // Windows can assign the old COM number to a different device.
+        if let (Some(id), ConnectionTarget::Serial { port, .. }) = (&usb, &mut req.target) {
+            *port =
+                find_usb_port(id).ok_or_else(|| ObdError::Port("port_missing", port.clone()))?;
         }
+        open_adapter(&req, &app, Some((deadline, cancelled)))
     })
 }
 
@@ -528,8 +524,7 @@ async fn disconnect(state: State<'_, AppState>) -> CmdResult<()> {
 fn set_live(state: State<'_, AppState>, keys: Vec<String>, polling: bool) -> CmdResult<()> {
     let guard = state.worker.lock().unwrap();
     let w = guard.as_ref().ok_or(ObdError::NotConnected)?;
-    w.set_live(keys);
-    w.set_polling(polling);
+    w.set_live(keys, polling)?;
     Ok(())
 }
 

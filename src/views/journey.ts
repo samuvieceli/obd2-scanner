@@ -6,9 +6,9 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { api } from "../api";
 import { drivesOf, fuelGroup, usualKmPerL } from "../drives";
 import { fmtNum, getLang, pidText, t } from "../i18n";
-import { advantage, analyze, applyCuts, compare, keepOnly, logFromFrames, seriesOf, winner, type CompareRow, type Cut, type JourneyAnalysis, type JourneyLog } from "../journey";
+import { advantage, analyze, applyCuts, averageOf, compare, keepOnly, logFromFrames, seriesOf, winner, type CompareRow, type Cut, type JourneyAnalysis, type JourneyLog } from "../journey";
 import { evaluate, overall, type CheckItem } from "../precheck";
-import { active, activeTotals, endJourney, startJourney } from "../journey-live";
+import { active, activeTotals, canReadTrip, endJourney, startJourney, tripProfileMatches } from "../journey-live";
 import { deleteJourney, listJourneys, loadLog, saveJourney, type JourneyMeta } from "../journey-store";
 import { prefs, profile } from "../prefs";
 import { copyCard, drawCard } from "../share";
@@ -151,7 +151,7 @@ export function mount(root: HTMLElement) {
     if (tot.fuelL !== undefined) {
       rows.push([t("journey.facts.fuel"), volumeText(tot.fuelL)]);
       rows.push([t("journey.facts.economy"), economyText(tot.distanceKm >= 1 && tot.fuelL >= 0.05 ? tot.distanceKm / tot.fuelL : undefined)]);
-      const c = tripCost(tot.fuelL, active.meta.fuel, state.latest.ethanol_percent, prefs().fuelPrices, prefs().fuelRegion);
+      const c = tripCost(tot.fuelL, active.meta.fuel, averageOf(active.log, "ethanol_percent"), prefs().fuelPrices, prefs().fuelRegion);
       if (c.cost !== undefined) rows.push([t("journey.facts.cost"), moneyText(c.cost)]);
     }
     clear(liveEl);
@@ -180,11 +180,11 @@ export function mount(root: HTMLElement) {
       }, "danger", { class: "btn btn-danger btn-lg" });
       nowBox.append(
         h("p", { class: "rec-text" }, t("journey.running", { since })),
-        connected
-          ? state.polling
-            ? ""
-            : h("p", { class: "muted" }, t("journey.paused"))
-          : h("div", { class: "alert alert-warning" }, t("journey.waiting"), h("a", { class: "btn btn-secondary btn-sm", href: "#/connection" }, t("common.goToConnection"))),
+        !tripProfileMatches()
+          ? h("p", { class: "alert alert-warning", role: "status" }, t("journey.profilePaused"))
+          : !canReadTrip()
+            ? h("div", { class: "alert alert-warning" }, t("journey.waiting"), h("a", { class: "btn btn-secondary btn-sm", href: "#/connection" }, t("common.goToConnection")))
+            : !state.polling ? h("p", { class: "muted" }, t("journey.paused")) : "",
         liveEl,
         endBtn,
         h("p", { class: "muted small" }, t("journey.runningHelp")),
@@ -195,7 +195,7 @@ export function mount(root: HTMLElement) {
     const startBtn = button(t("journey.start"), async () => {
       await busy(startBtn, () => startJourney());
       renderNow();
-    }, "primary", { class: "btn btn-primary btn-lg", disabled: !connected || !!state.playback || isDemo() });
+    }, "primary", { class: "btn btn-primary btn-lg", disabled: !canReadTrip() });
     const checkBox = h("div");
     if (lastCheck && !checking) checkBox.append(checkView(lastCheck));
     const checkBtn = button(checking ? t("journey.check.running") : t("journey.check.button"), async () => {
@@ -215,7 +215,8 @@ export function mount(root: HTMLElement) {
       isDemo() ? h("p", { class: "muted small" }, t("demoMode.journey")) : "",
       h("div", { class: "row wrap" }, startBtn, checkBtn),
       checkBox,
-      !connected ? h("p", { class: "muted small" }, t("journey.needConnection"), " ", h("a", { href: "#/connection" }, t("common.goToConnection"))) : "",
+      !canReadTrip() && !isDemo() && !state.playback
+        ? h("p", { class: "muted small" }, t("journey.needConnection"), " ", h("a", { href: "#/connection" }, t("common.goToConnection"))) : "",
       h("p", { class: "muted small" }, t("journey.laptopHelp")),
     );
   };
@@ -296,13 +297,15 @@ export function mount(root: HTMLElement) {
               ),
               button(
                 deleting === m.id ? t("history.deleteConfirm") : t("history.delete"),
-                async () => {
+                async (event) => {
                   if (deleting !== m.id) {
                     deleting = m.id;
                     return renderList();
                   }
-                  await deleteJourney(m.id);
-                  deleting = null;
+                  const removed = await busy(event.currentTarget as HTMLButtonElement, () => deleteJourney(m.id));
+                  if (removed === false) return toast(t("errors.journey_delete_failed"), "error");
+                  if (!removed) return;
+                  if (deleting === m.id) deleting = null;
                   await renderList();
                 },
                 deleting === m.id ? "danger" : "ghost",
@@ -648,6 +651,8 @@ export function mount(root: HTMLElement) {
       openId = null;
       compareIds = null;
       picked = [];
+      deleting = null;
+      renderNow();
       void renderMain();
     }),
   ];

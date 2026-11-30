@@ -183,7 +183,7 @@ What the program imports from OBDb is read-only: 21 or 22 requests straight to a
 
 ### Read-only: what never leaves the program
 
-The program only reads the car. The AT terminal is the only place where a free command is typed, so every line goes through `safety.rs` before going to the adapter, and goes exactly as it was checked: with no spaces, line breaks or invisible characters, so a line never carries a hidden second command. Clearing codes has its own button, which asks for confirmation and checks on the spot that the engine is stopped.
+The program only reads the car. The AT terminal is the only place where a free command is typed, so every line goes through `safety.rs` before going to the adapter, and goes exactly as it was checked: with no spaces, line breaks or invisible characters, so a line never carries a hidden second command. Clearing codes has its own button, which asks for confirmation and checks on the spot that the engine and car are stopped.
 
 ```mermaid
 flowchart TB
@@ -194,9 +194,9 @@ flowchart TB
     chk -- "writes, tests parts or restarts a<br/>control unit (2E, 31, 27, 11, 08...)" --> no3["Refused"]
     chk -- "non-diagnostic header, adapter sending on its own<br/>(ATSH 2A0, ATFCSH, ATRTR, ATCP...) or two ATs glued" --> no6["Refused"]
     btn["Clear codes button"] --> confirm["Confirmation"] --> eng{"Asks the car now:<br/>RPM and speed"}
-    eng -- "engine stopped" --> clear["Sends 04"] --> reread["Reads the codes again<br/>and shows whether they went away"]
+    eng -- "zero RPM and zero speed" --> clear["Sends 04"] --> reread["Reads the codes again<br/>and shows whether they went away"]
     eng -- "engine turning<br/>or car moving" --> no4["Refused: switch the engine off"]
-    eng -- "car did not answer" --> no5["Refused: turn the ignition on"]
+    eng -- "a reading is missing" --> no5["Refused: check that the ignition is on"]
     send -- "AT that changes the configuration<br/>(ATZ, ATH1, ATSH...)" --> mark["Notes: configuration changed"]
     mark -- "meanwhile" --> pause["Live reading paused"]
     mark -- "on leaving the terminal" --> restore["Reconfigures the adapter<br/>as the program expects"]
@@ -228,7 +228,7 @@ stateDiagram-v2
     Disconnected --> [*]
 ```
 
-If the adapter is USB and Windows changes the COM number after unplugging and plugging the cable, the reconnection finds the same adapter on the new port by the USB serial number.
+If the adapter is USB and Windows changes the COM number after unplugging and plugging the cable, reconnection checks the USB serial number before opening the matching port. Adapters without a serial number require manual reconnection.
 
 With the adapter idle (no live reading), a silent `ATRV` every 10 s notices the drop early. In demo mode each failure can be provoked (Connection → "Simulate clone adapter failures").
 
@@ -372,7 +372,7 @@ flowchart LR
 
 The cuts are saved together with the trip (the `cuts` field), without deleting the original lines: undoing is just emptying the list. The pre-trip check asks the adapter, for a few seconds, for RPM, temperature and voltage (`state.extraKeys` in `store.ts`), reads the trouble codes and readiness and then puts the reading back as it was.
 
-The program records, once per second, only what the analysis uses: speed, RPM, load, throttle, temperature, fuel trims, closed loop, ethanol (flex) and what is needed to calculate consumption (flow rate, MAF or MAP). Each line's consumption is the same as the trip computer's, already with the calibration from the pump. A gap of more than 5 seconds without data (program closed, connection dropped) stays out of the calculation.
+The program records, once per second, only what the analysis uses: speed, RPM, load, throttle, temperature, fuel trims, closed loop, ethanol (flex) and what is needed to calculate consumption (flow rate, MAF or MAP). Each line's consumption is the same as the trip computer's, already with the calibration from the pump. The interval between the last sample before a pause and the first sample after it is left out. Switching profiles pauses recording until the original profile is active again.
 
 ### Pre-purchase check: from the readings to the traffic light
 

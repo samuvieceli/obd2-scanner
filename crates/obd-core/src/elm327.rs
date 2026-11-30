@@ -992,25 +992,24 @@ impl Elm327 {
         }
     }
 
-    /// True when the engine turns (RPM ≥ 50) or the car moves (speed > 0),
-    /// asked to the car right now. "Stopped" needs an RPM answer: speed 0
-    /// alone could be a car idling at a traffic light. Without one the state
-    /// is unknown: [`ObdError::Refused`]`("engine_unknown")`, never "stopped".
+    /// Checks RPM and speed on the spot. Any positive reading means the
+    /// engine or vehicle is moving; confirming a stop requires both readings.
     pub fn engine_running(&mut self) -> Result<bool> {
         let rpm = match self.read_pid_max(0x0C) {
             Ok(v) => Some(v.value),
             Err(ObdError::NoData | ObdError::NegativeResponse(_)) => None,
             Err(e) => return Err(e),
         };
-        if rpm.is_some_and(|r| r >= 50.0) {
+        if rpm.is_some_and(|r| r > 0.0) {
             return Ok(true);
         }
-        match self.read_pid_max(0x0D) {
+        let speed = match self.read_pid_max(0x0D) {
             Ok(v) if v.value > 0.0 => return Ok(true),
-            Ok(_) | Err(ObdError::NoData | ObdError::NegativeResponse(_)) => {}
+            Ok(v) => Some(v.value),
+            Err(ObdError::NoData | ObdError::NegativeResponse(_)) => None,
             Err(e) => return Err(e),
-        }
-        if rpm.is_some() {
+        };
+        if rpm == Some(0.0) && speed == Some(0.0) {
             Ok(false)
         } else {
             Err(ObdError::Refused("engine_unknown"))

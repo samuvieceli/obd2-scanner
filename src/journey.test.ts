@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { analyze, applyCuts, compare, economySeries, journeyInputs, keepOnly, logFromFrames, seriesOf, winner, advantage, type JourneyLog } from "./journey";
+import { analyze, applyCuts, compare, economySeries, fuelPerRow, journeyInputs, keepOnly, logFromFrames, seriesOf, winner, advantage, type JourneyLog } from "./journey";
 
 const KEYS = ["speed", "rpm", "engine_load", "throttle", "coolant_temp", "stft_b1", "ltft_b1", "closed_loop_b1"];
 
@@ -47,6 +47,17 @@ describe("trip analysis", () => {
     const a = analyze(l);
     expect(a.runningS).toBeCloseTo(598, 0);
     expect(a.distanceKm).toBeCloseTo(10, 0);
+  });
+
+  it("leaves short recording pauses out of distance and does not hold fuel across them", () => {
+    const l = log([...cruise(2, 36, 3), ...cruise(2, 36, NaN)]);
+    l.breaks = [2];
+    expect(fuelPerRow(l)).toEqual([3, 3, undefined, undefined]);
+    expect(analyze(l)).toMatchObject({ distanceKm: 0.02, runningS: 2, gapS: 1 });
+
+    const trimmed = applyCuts(l, [[2, 2]]);
+    expect(trimmed.breaks).toEqual([2]);
+    expect(analyze(trimmed)).toMatchObject({ distanceKm: 0.01, runningS: 1, gapS: 2 });
   });
 
   it("shows no fuel numbers when the car gives nothing to calculate them from", () => {
