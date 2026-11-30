@@ -1,8 +1,9 @@
 // Replays a saved recording as if it were live data: the dashboard, HUD and
 // charts show it exactly like a real connection, with play/pause, speed and
 // a position slider. Everything runs in the UI; the adapter is not used.
-import { api, type Session } from "./api";
-import { emit, pushFrame, resetLiveData, state } from "./store";
+import { api, type AutoEvent, type Session } from "./api";
+import { emit, pushFrame, resetDisplayedReadings, state } from "./store";
+import { playbackFaults } from "./playback-faults";
 
 const TICK_MS = 50;
 const FINDINGS_WINDOW_MS = 60_000;
@@ -20,6 +21,10 @@ export interface Playback {
   playing: boolean;
   speed: number;
   keys: string[];
+  faults: AutoEvent[];
+  /** Index of the fault displayed while paused. */
+  faultIndex: number | null;
+  nextFault: number;
 }
 
 let timer = 0;
@@ -76,9 +81,16 @@ async function refreshFindings(p: Playback) {
 function tick() {
   const p = state.playback;
   if (!p || !p.playing || seeking) return;
-  p.posMs = Math.min(p.durationMs, p.posMs + TICK_MS * p.speed);
+  const next = p.faults[p.nextFault];
+  p.posMs = Math.min(p.durationMs, p.posMs + TICK_MS * p.speed, next?.t_ms ?? Infinity);
   const caughtUp = emitUpTo(p, p.posMs, rateOf(p.session));
-  if (p.posMs >= p.durationMs && caughtUp) p.playing = false;
+  if (caughtUp && next?.t_ms === p.posMs) {
+    p.playing = false;
+    p.faultIndex = p.nextFault;
+    advanceFaults(p, p.posMs);
+  } else if (caughtUp && p.posMs >= p.durationMs) {
+    p.playing = false;
+  }
   const now = performance.now();
   if (now - lastFindingsAt > 1000 || !p.playing) {
     lastFindingsAt = now;
@@ -89,18 +101,22 @@ function tick() {
 
 export function startPlayback(name: string, session: Session) {
   stopPlayback(false);
-  resetLiveData();
+  resetDisplayedReadings();
   const frames = session.frames;
   const keys = recordingKeys(session);
+  const faults = playbackFaults(session);
   state.playback = {
     name,
     session,
     idx: 0,
     posMs: 0,
-    durationMs: frames.length ? frames[frames.length - 1].t_ms : 0,
+    durationMs: Math.max(frames.at(-1)?.t_ms ?? 0, faults.at(-1)?.t_ms ?? 0),
     playing: true,
     speed: 1,
     keys,
+    faults,
+    faultIndex: null,
+    nextFault: 0,
   };
   emitUpTo(state.playback, 0, rateOf(session));
   timer = window.setInterval(tick, TICK_MS);
@@ -123,8 +139,7 @@ export function stopPlayback(notify = true) {
   seeking = false;
   if (!state.playback) return;
   state.playback = null;
-  resetLiveData();
-  state.rateHz = 0;
+  resetDisplayedReadings();
   if (notify) {
     emit("playback");
     emit("live-keys");
@@ -136,9 +151,23 @@ export function stopPlayback(notify = true) {
 export function togglePlay() {
   const p = state.playback;
   if (!p) return;
-  if (!p.playing && p.posMs >= p.durationMs) seek(0);
+  if (!p.playing) {
+    if (p.posMs >= p.durationMs) seek(0, true);
+    p.faultIndex = null;
+  }
   p.playing = !p.playing;
   emit("playback");
+}
+
+function advanceFaults(p: Playback, ms: number) {
+  while (p.nextFault < p.faults.length && p.faults[p.nextFault].t_ms <= ms) p.nextFault++;
+}
+
+export function jumpToFault(index: number) {
+  const p = state.playback;
+  const fault = p?.faults[index];
+  if (!p || !fault) return;
+  seek(fault.t_ms, false, index);
 }
 
 export function setSpeed(speed: number) {
@@ -148,7 +177,7 @@ export function setSpeed(speed: number) {
 }
 
 /** Jumps to a position: rebuilds history up to that point. */
-export function seek(ms: number) {
+export function seek(ms: number, replaying = false, faultIndex?: number) {
   const p = state.playback;
   if (!p) return;
   cancelAnimationFrame(seekFrame);
@@ -158,9 +187,14 @@ export function seek(ms: number) {
   // from the start, without re-sending hours of frames).
   const forward = target >= p.posMs;
   p.posMs = target;
+  const exact = faultIndex ?? p.faults.findIndex((e) => e.t_ms === target);
+  p.faultIndex = !replaying && exact >= 0 ? exact : null;
+  if (p.faultIndex !== null) p.playing = false;
+  p.nextFault = 0;
+  if (!replaying) advanceFaults(p, target);
   if (!forward) {
     const keepFindings = state.findings;
-    resetLiveData();
+    resetDisplayedReadings();
     state.findings = keepFindings;
     p.idx = 0;
     // Totals (trip, fuel trim map, drive summary) are rebuilt from the start.

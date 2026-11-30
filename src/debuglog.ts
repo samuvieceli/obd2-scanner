@@ -21,14 +21,18 @@ interface DebugEvent {
 
 /** Most events waiting to be sent (a burst of errors must not fill memory). */
 const MAX_QUEUE = 2000;
+const MAX_BATCH = 500; // Same limit as debug_events in Rust.
 const SEND_EVERY_MS = 1000;
 /** Longest label of a button kept. */
 const MAX_LABEL = 60;
 
 let on = false;
+let accepting = false;
 let queue: DebugEvent[] = [];
 let timer: ReturnType<typeof setInterval> | null = null;
 let hooked = false;
+let sending: Promise<void> | undefined;
+let context = Promise.resolve();
 const listeners = new Set<() => void>();
 
 /** Whether the diary is being written. */
@@ -44,18 +48,24 @@ export function onDebugChange(f: () => void): () => void {
 
 /** Notes one event (nothing when debug mode is off). */
 export function debugEvent(cat: DebugCat, text: string, data?: unknown) {
-  if (!on) return;
+  if (!accepting) return;
   if (queue.length >= MAX_QUEUE) queue.shift();
   queue.push(data === undefined ? { cat, text } : { cat, text, data });
 }
 
-function send() {
-  if (!queue.length) return;
-  const events = queue;
-  queue = [];
-  invoke("debug_events", { events }).catch(() => {
-    /* the diary is best effort */
-  });
+/** Waits for in-flight commands and sends every remaining batch in order. */
+export function flushDebugEvents(): Promise<void> {
+  sending ??= (async () => {
+    while (queue.length) {
+      const events = queue.splice(0, MAX_BATCH);
+      await context;
+      await invoke("debug_events", { events }).catch(() => {
+        /* the diary is best effort */
+      });
+    }
+    await context;
+  })().finally(() => { sending = undefined; });
+  return sending.then(() => queue.length ? flushDebugEvents() : undefined);
 }
 
 /**
@@ -90,7 +100,7 @@ export function secretsOf(p: Prefs): string[] {
 
 /** Sends the settings snapshot (at start and after a change of settings). */
 export function sendContext() {
-  if (!on) return;
+  if (!accepting) return;
   const p = prefs();
   let theme: string | null = null;
   let storageKeys: string[] = [];
@@ -107,7 +117,8 @@ export function sendContext() {
     userAgent: navigator.userAgent,
     storageKeys,
   });
-  invoke("debug_context", { settings, secrets: secretsOf(p) }).catch(() => {});
+  const secrets = secretsOf(p);
+  context = context.then(() => invoke<void>("debug_context", { settings, secrets })).catch(() => undefined);
 }
 
 function label(el: HTMLElement): string {
@@ -147,19 +158,28 @@ function hook() {
   };
 }
 
+/** Freezes input and drains existing events before the native diary stops. */
+export function pauseDebugEvents(): Promise<void> {
+  accepting = false;
+  return flushDebugEvents();
+}
+
+export function resumeDebugEvents() {
+  accepting = on;
+}
+
 /** Turns the screen side of the diary on or off. */
 export function setDebugOn(value: boolean) {
   if (value === on) return;
-  on = value;
+  on = accepting = value;
   if (on) {
     hook();
-    timer ??= setInterval(send, SEND_EVERY_MS);
+    timer ??= setInterval(() => void flushDebugEvents(), SEND_EVERY_MS);
     debugEvent("ui", `screen ${location.hash.replace(/^#\//, "") || "connection"}`);
     sendContext();
   } else {
     if (timer) clearInterval(timer);
     timer = null;
-    queue = [];
   }
   listeners.forEach((f) => f());
 }

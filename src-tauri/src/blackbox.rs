@@ -312,7 +312,7 @@ pub fn set_blackbox(app: AppHandle, state: State<'_, AppState>, enabled: bool, l
     b.enabled = enabled;
 }
 
-/// "Save the last 2 minutes": `saved`, `added` if a fault is being recorded,
+/// "Save the last 60 seconds": `saved`, `added` if a fault is being recorded,
 /// or `demo` when the virtual car's readings cannot be saved.
 #[tauri::command]
 pub fn blackbox_save_now(app: AppHandle, state: State<'_, AppState>) -> CmdResult<&'static str> {

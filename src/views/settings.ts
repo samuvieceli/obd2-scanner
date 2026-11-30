@@ -510,7 +510,7 @@ export function mount(root: HTMLElement) {
     alertsSection(offs),
     blackboxSection(),
     aiSection(),
-    debugSection(),
+    debugSection(offs),
     section(
       t("settings.about"),
       h("p", null, h("strong", null, t("app.name")), " — ", t("settings.version", { version: state.appVersion })),

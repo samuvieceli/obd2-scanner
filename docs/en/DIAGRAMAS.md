@@ -589,21 +589,24 @@ flowchart LR
 
 ### Black box: automatic fault recording
 
-While reading is on, the program keeps the last 2 minutes in memory. Every 5 seconds it asks the control unit whether the check-engine light turned on and, every 30 seconds, reads the pending codes. If a new fault shows up, it saves the 2 minutes before and the 2 minutes after by itself, with the codes and the freeze frame. Everything is read-only.
+While reading is on, the program keeps the last 60 seconds in memory. Every 5 seconds it asks the control unit whether the check-engine light turned on and, every 30 seconds, reads the pending codes. If a new fault shows up, it saves the 60 seconds before and the 60 seconds after by itself, with the codes and the control unit freeze frame when it matches the fault. Everything is read-only.
 
 ```mermaid
 flowchart LR
-    frames["Screen readings +<br/>~10 essential sensors"] --> mem[("Memory:<br/>last 2 min")]
+    frames["Screen readings +<br/>~10 essential sensors"] --> mem[("Memory:<br/>last 60 s")]
     q1["Every 5 s: light on?<br/>how many codes? (01 01)"] --> watch{"New fault?<br/>(old codes<br/>do not count)"}
     q2["Every 30 s: pending<br/>codes (07)"] --> watch
     alert["An alert went off<br/>(optional)"] --> watch
-    btn(["Save last 2 min"]) --> clip
-    watch -- yes --> lists["Reads codes (03, 07, 0A)<br/>and freeze frame (02)"]
-    lists --> clip["Clip: 2 min before<br/>+ 2 min after<br/>(another fault stretches it,<br/>up to 10 min)"]
+    btn(["Save last 60 s"]) --> clip
+    watch -- yes --> detected["Marks detection"]
+    detected --> lists["Reads permanent codes (0A)<br/>and freeze frame (02)"]
+    detected --> clip["Clip: 60 s before<br/>+ 60 s after<br/>(another fault stretches it,<br/>up to 10 min)"]
     mem --> clip
-    lists -- "if you are recording" --> mine["Mark in your<br/>recording"]
+    lists --> clip
+    detected -- "if you are recording" --> mine["Mark in your<br/>recording"]
     clip --> file[("gravacoes-automaticas/<br/>up to 30 files or 200 MB<br/>(pinned ones stay)")]
     file --> screen["Recordings and reports:<br/>play back, charts,<br/>report, pin, delete"]
+    screen --> review["Playback: pauses at fault,<br/>sensor readings and freeze frame"]
 ```
 
 In the **portable version** (a `portable.txt` file next to the program), the program's memory stays in the `OBD2-Scanner-dados` folder, next to the `.exe`, instead of the user folder in Windows:
@@ -636,7 +639,7 @@ flowchart LR
 
 ### Debug mode (diary for the AI)
 
-Off by default. When turned on in **Settings → Debug mode**, each time the program opens a **session** starts in the `depuracao/` folder. Whoever writes something down does not wait for the disk: each part of the program hands the event to a queue, and a separate worker filters it (privacy), measures how long each adapter answer took and writes once a second. No new command goes to the car.
+Off by default. When turned on in the top bar or in **Settings → Debug mode**, each time the program opens a **session** starts in the `depuracao/` folder. Whoever writes something down does not wait for the disk: each part of the program hands the event to a queue, and a separate worker filters it (privacy), measures how long each adapter answer took and writes once a second. No new command goes to the car.
 
 ```mermaid
 flowchart LR
@@ -646,7 +649,9 @@ flowchart LR
     ui["Screens, buttons,<br/>settings"] --> q
     q["Queue<br/>(never blocks the program)"] --> w["Writer:<br/>privacy filter<br/>+ answer time"]
     w --> files[("depuracao/&lt;session&gt;/<br/>sessao.json + eventos-001.jsonl...<br/>5 MB per file, 50 MB per session,<br/>200 MB in all")]
-    files --> zip["Export .zip<br/>(read-me for the AI + summary)"]
+    stop["Stop debugging"] --> drain["Writes queued events<br/>and ends the session"]
+    drain --> files
+    files -- "Save ZIP" --> zip["Export .zip<br/>(read-me for the AI + summary)"]
     zip --> ai(["AI of your choice"])
     files -- "if you allow it<br/>(AI access on)" --> mcp["OBD2 Scanner --mcp<br/>sessions, summary, events"]
     mcp --> claude(["Claude Desktop"])
