@@ -83,7 +83,7 @@ The 10 rules that matter most. The rest of the file explains each rule in detail
 | T4 | **Big decisions become a notification**, explained for a layperson, even when the project owner is away. The rest carries on by itself. |
 | T5 | **Resuming work.** When pausing, record the working directory, branch, base commit, progress, checks and next step. When resuming, check for new changes and continue within the existing authorization. Commit and push within the authorized scope. |
 | T17 | **Proposals ready for the owner and another AI.** A new feature or scope expansion requires approval before implementation. The proposal includes (1) a plain-language summary with options and a recommendation and (2) a self-contained technical section for a second review, with context, files, risks and planned tests. |
-| T18 | **Isolated edits and integration by Pull Request.** Each task that changes files gets its own working directory and branch, with one writer responsible. The PR documents scope, tests and outstanding work. Merging into `main` requires **CI aprovado** on GitHub for the current version of the PR. |
+| T18 | **Isolated edits and integration by Pull Request.** Each task that changes files gets its own working directory and branch, with one writer responsible. The PR documents scope, tests and outstanding work. Merging into `main` requires **CI aprovado** and **Checklist do PR** for the current version of the PR, including when auto-merge is enabled. |
 
 ### 2.2 Quality
 
@@ -141,7 +141,7 @@ Not every rule is watched by a robot. This table says what is really guaranteed 
 | T8 | **Review** (every PR brings its test) |
 | T11, T12 | **Review** and the PR checklist |
 | T16 | **CI** (packages from the approved commit) and **Owner** (publication) |
-| T18 | **GitHub** (protection for `main` with **CI aprovado** required) and **Review** (scope and isolation) |
+| T18 | **GitHub** (protection for `main` with **CI aprovado** and **Checklist do PR** required) and **Review** (scope and isolation) |
 | T19 | **CI** (files and identifiers), **Test** (`docs.test.ts`, structure) and **Review** (meaning of translations) |
 | T20 | **CI** (`check-rules`: no `.msi`) |
 | T21 | **CI** (`check-rules`: the pointer files exist) |

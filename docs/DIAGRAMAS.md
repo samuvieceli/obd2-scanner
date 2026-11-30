@@ -671,18 +671,20 @@ Nada é enviado para a internet.
 
 ## 9. Verificação automática (CI)
 
-O GitHub verifica os PRs e os commits enviados à `main`. O Windows monta e testa os pacotes na `main` e nos PRs que alteram o empacotamento. Uma tag ou um disparo manual na `main` prepara um rascunho com os pacotes aprovados daquele mesmo commit. O dono publica o rascunho em **Publish release**.
+O GitHub verifica os PRs e os commits enviados à `main`. Editar a descrição de um PR repete o checklist. O Windows monta e testa os pacotes na `main` e nos PRs que alteram o empacotamento. Uma tag ou um disparo manual na `main` prepara um rascunho com os pacotes aprovados daquele mesmo commit. O dono publica o rascunho em **Publish release**.
 
 ```mermaid
 flowchart LR
     push["PR ou commit enviado<br/>à main"] --> linux & windows
     subgraph linux["Linux"]
-        rules["Regras do projeto<br/>e checklist do PR"] --> core["Testes Rust e<br/>da interface"]
+        rules["Regras do projeto<br/>e testes da interface"] --> core["Testes Rust<br/>quando aplicáveis"]
     end
     subgraph windows["Windows"]
         wtest["Testes no Windows<br/>quando aplicáveis"] --> nsis["Confere .exe e .zip<br/>quando empacota"]
     end
     core & nsis --> gate["CI aprovado"]
+    body["PR aberto ou atualizado"] --> checklist["Checklist do PR"]
+    gate & checklist --> merge["Merge autorizado"]
     tag["Tag de versão ou<br/>disparo manual na main"] --> rcheck
     gate -- "CI da main<br/>para o mesmo commit" --> rcheck
     subgraph rel["Release"]

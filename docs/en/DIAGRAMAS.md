@@ -671,18 +671,20 @@ Nothing is sent to the internet.
 
 ## 9. Automatic checks (CI)
 
-GitHub checks PRs and commits pushed to `main`. Windows builds and checks the packages on `main` and for PRs that change packaging. A tag or a manual run on `main` prepares a draft with the approved packages for that exact commit. The owner publishes the draft with **Publish release**.
+GitHub checks PRs and commits pushed to `main`. Editing a PR description reruns the checklist. Windows builds and checks the packages on `main` and for PRs that change packaging. A tag or a manual run on `main` prepares a draft with the approved packages for that exact commit. The owner publishes the draft with **Publish release**.
 
 ```mermaid
 flowchart LR
     push["PR or commit<br/>pushed to main"] --> linux & windows
     subgraph linux["Linux"]
-        rules["Project rules<br/>and PR checklist"] --> core["Rust and<br/>interface tests"]
+        rules["Project rules<br/>and interface tests"] --> core["Rust tests<br/>when applicable"]
     end
     subgraph windows["Windows"]
         wtest["Windows tests<br/>when applicable"] --> nsis["Checks .exe and .zip<br/>when packaging"]
     end
     core & nsis --> gate["CI aprovado"]
+    body["PR opened or updated"] --> checklist["Checklist do PR"]
+    gate & checklist --> merge["Authorized merge"]
     tag["Version tag or<br/>manual run on main"] --> rcheck
     gate -- "main CI run<br/>for the same commit" --> rcheck
     subgraph rel["Release"]
