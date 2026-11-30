@@ -138,16 +138,20 @@ export function mount(root: HTMLElement) {
   };
 
   const ecuBtn = button(t("ecus.scan"), async () => {
+    const connectionId = state.connectionId;
+    const adapter = state.adapter;
     const list = await busy(ecuBtn, () => api.scanEcus());
-    if (list) {
+    if (list && state.connectionId === connectionId && state.adapter === adapter && state.connection === "connected") {
       state.ecus = list;
       renderEcus();
     }
   }, "primary");
 
   const infoBtn = button(t("vehicle.readInfo"), async () => {
+    const connectionId = state.connectionId;
+    const adapter = state.adapter;
     const v = await busy(infoBtn, () => api.readVehicleInfo());
-    if (v) {
+    if (v && state.connectionId === connectionId && state.adapter === adapter && state.connection === "connected") {
       state.vehicle = v;
       void loadMaker();
       renderInfo();
@@ -155,8 +159,10 @@ export function mount(root: HTMLElement) {
     }
   }, "primary");
   const readyBtn = button(t("vehicle.readReadiness"), async () => {
+    const connectionId = state.connectionId;
+    const adapter = state.adapter;
     const r = await busy(readyBtn, () => api.readReadiness());
-    if (r) {
+    if (r && state.connectionId === connectionId && state.adapter === adapter && state.connection === "connected") {
       state.readiness = r;
       renderReady();
     }

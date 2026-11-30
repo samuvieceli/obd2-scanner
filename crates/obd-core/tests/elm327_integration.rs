@@ -328,6 +328,39 @@ fn complete_lines_from_a_promptless_clone_still_work() {
 }
 
 #[test]
+fn wake_up_uses_protocol_number_when_the_first_query_is_silent() {
+    let transport = ScriptedTransport::new()
+        .expect("ATI", "")
+        .expect("ATDPN", "A0\r>")
+        .expect("ATZ", "ELM327 v1.5\r>")
+        .expect("ATE0", "OK\r>")
+        .expect("ATL0", "OK\r>")
+        .expect("ATS1", "OK\r>")
+        .expect("ATH0", "OK\r>")
+        .expect("ATAT1", "OK\r>")
+        .expect("ATI", "ELM327 v1.5\r>")
+        .expect("ATSP0", "OK\r>");
+    let mut elm = Elm327::new(
+        Box::new(transport),
+        ElmConfig {
+            elm_timeout_hex: String::new(),
+            ..fast_config()
+        },
+    );
+    elm.setup_adapter().unwrap();
+}
+
+#[test]
+fn trouble_code_availability_requires_a_reply() {
+    let transport = ScriptedTransport::new()
+        .expect("03", "NO DATA\r>")
+        .expect("03", "43 00 00\r>");
+    let mut elm = Elm327::new(Box::new(transport), fast_config());
+    assert_eq!(elm.read_stored_dtcs_checked().unwrap(), None);
+    assert_eq!(elm.read_stored_dtcs_checked().unwrap(), Some(vec![]));
+}
+
+#[test]
 fn invalid_connection_options_are_rejected_before_any_io() {
     use obd_core::elm327::LogDirection;
     use std::sync::{Arc, Mutex};

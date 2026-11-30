@@ -127,6 +127,8 @@ export interface DtcReport {
   permanent: DtcInfo[];
   /** False when the car does not answer mode 0A (missing in old recordings). */
   permanentSupported?: boolean;
+  storedAvailable?: boolean;
+  pendingAvailable?: boolean;
 }
 
 export interface FreezeFrame {
@@ -306,6 +308,7 @@ export interface AiAccess {
 }
 
 export interface LiveFrame {
+  connection_id?: number;
   t_ms: number;
   values: Record<string, number>;
   missing: string[];
@@ -333,6 +336,7 @@ export interface EcuInfo {
 
 /** Change in the state of the link to the adapter (see worker.rs). */
 export interface LinkStatus {
+  connectionId: number;
   state: "recovering" | "recovered" | "vehicle_silent" | "reconnecting" | "reconnected";
   attempt: number;
   nextInS: number;
@@ -369,6 +373,8 @@ export interface Session {
   vehicle: VehicleIdentity;
   pids: PidMeta[];
   frames: { t_ms: number; values: Record<string, number> }[];
+  /** Names in the loaded frames, calculated during native import. */
+  frameKeys?: string[];
   /** Moments marked by the driver, ms since the start (missing in old files). */
   marks?: number[];
   /** Diagnostic reads saved with the recording (missing in old files). */
@@ -377,6 +383,30 @@ export interface Session {
   events?: AutoEvent[];
   /** Saved by the black box around a fault. */
   automatic?: boolean;
+}
+
+interface SessionLoad {
+  id: number | null;
+  frameCount: number;
+  frameKeys: string[];
+  session: Session;
+}
+
+async function loadSession(path: string): Promise<Session> {
+  const { id, frameCount, frameKeys, session } = await invoke<SessionLoad>("load_session", { path });
+  session.frameKeys = frameKeys;
+  if (id === null) return session;
+  try {
+    while (session.frames.length < frameCount) {
+      const page = await invoke<Session["frames"]>("session_page", { id });
+      if (!page.length) throw { code: "file_damaged", message: "Incomplete recording transfer" };
+      session.frames.push(...page);
+    }
+    return session;
+  } catch (error) {
+    await invoke<void>("cancel_session_load", { id }).catch(() => undefined);
+    throw error;
+  }
 }
 
 /** Diagnostic reads taken at one moment of a recording; a part that could
@@ -431,8 +461,8 @@ export const api = {
     ),
   dataInfo: () => invoke<DataInfo>("data_info"),
   describeDtc: (code: string, lang: string) => invoke<DtcInfo>("describe_dtc", { code, lang }).then(gbDtc(gb(lang))),
-  connect: (target: ConnectionTarget, config: ElmConfig, demoQuirky: boolean, autoReconnect: boolean) =>
-    invoke<ConnectResult>("connect", { request: { target, config, demoQuirky, autoReconnect } }),
+  connect: (target: ConnectionTarget, config: ElmConfig, demoQuirky: boolean, autoReconnect: boolean, connectionId: number) =>
+    invoke<ConnectResult>("connect", { request: { target, config, demoQuirky, autoReconnect, connectionId } }),
   retryVehicle: () => invoke<AdapterInfo>("retry_vehicle"),
   disconnect: () => invoke<void>("disconnect"),
   setLive: (keys: string[], polling: boolean) => invoke<void>("set_live", { keys, polling }),
@@ -441,7 +471,7 @@ export const api = {
       const fix = gbDtc(gb(lang));
       return { ...r, stored: r.stored.map(fix), pending: r.pending.map(fix), permanent: r.permanent.map(fix) };
     }),
-  clearDtcs: () => invoke<void>("clear_dtcs"),
+  clearDtcs: (connectionId: number) => invoke<void>("clear_dtcs", { connectionId }),
   readFreezeFrame: (lang: string) =>
     invoke<FreezeFrame>("read_freeze_frame", { lang }).then((f) => ({ ...f, dtc: f.dtc && gbDtc(gb(lang))(f.dtc) })),
   readReadiness: () => invoke<Readiness>("read_readiness"),
@@ -454,7 +484,7 @@ export const api = {
   sendRaw: (command: string, timeoutMs?: number) => invoke<string>("send_raw", { command, timeoutMs }),
   /** Sets the adapter up again if the AT terminal changed it; true when it did. */
   restoreAdapter: () => invoke<boolean>("restore_adapter"),
-  startRecording: () => invoke<RecordingStatus>("start_recording"),
+  startRecording: (connectionId: number) => invoke<RecordingStatus>("start_recording", { connectionId }),
   stopRecording: () => invoke<RecordingStatus>("stop_recording"),
   addMark: () => invoke<RecordingStatus>("add_mark"),
   addRecordingDiagnostics: (startedAt: number, snapshot: DiagnosticSnapshot) =>
@@ -464,7 +494,9 @@ export const api = {
   recordingStatus: () => invoke<RecordingStatus>("get_recording_status"),
   exportSession: (format: "csv" | "csv_br" | "json", path: string) =>
     invoke<void>("export_session", { format, path }),
-  loadSession: (path: string) => invoke<Session>("load_session", { path }),
+  pickRecording: () => invoke<string | null>("pick_recording"),
+  pickExport: (name: string) => invoke<string | null>("pick_export", { name }),
+  loadSession,
   interpretFrames: (frames: Session["frames"]) => invoke<Finding[]>("interpret_frames", { frames }),
   saveFile: (path: string, data: number[]) => invoke<void>("save_file", { path, data }),
   saveText: (path: string, text: string) => invoke<void>("save_text", { path, text }),
@@ -498,10 +530,13 @@ export const api = {
 
 export const events = {
   liveFrame: (f: (e: LiveFrame) => void): Promise<UnlistenFn> => listen<LiveFrame>("live-frame", (e) => f(e.payload)),
-  findings: (f: (e: Finding[]) => void): Promise<UnlistenFn> => listen<Finding[]>("findings", (e) => f(e.payload)),
+  findings: (f: (e: { connectionId: number; list: Finding[] }) => void): Promise<UnlistenFn> =>
+    listen<{ connectionId: number; list: Finding[] }>("findings", (e) => f(e.payload)),
   log: (f: (e: LogEvent) => void): Promise<UnlistenFn> => listen<LogEvent>("elm-log", (e) => f(e.payload)),
   linkStatus: (f: (e: LinkStatus) => void): Promise<UnlistenFn> => listen<LinkStatus>("link-status", (e) => f(e.payload)),
-  connectionLost: (f: (e: CmdError) => void): Promise<UnlistenFn> =>
-    listen<CmdError>("connection-lost", (e) => f(e.payload)),
+  connectionLost: (f: (e: { connectionId: number; error: CmdError }) => void): Promise<UnlistenFn> =>
+    listen<{ connectionId: number; error: CmdError }>("connection-lost", (e) => f(e.payload)),
+  recordingStatus: (f: (e: RecordingStatus) => void): Promise<UnlistenFn> =>
+    listen<RecordingStatus>("recording-status", (e) => f(e.payload)),
   blackbox: (f: (e: BlackBoxNews) => void): Promise<UnlistenFn> => listen<BlackBoxNews>("blackbox", (e) => f(e.payload)),
 };

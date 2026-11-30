@@ -2,7 +2,7 @@
 // cost and why (consumption and efficiency only), with a report (PDF),
 // spreadsheet (CSV) and image card. Saved recordings can be analysed the
 // same way. The automatic trip history (every drive) is at the bottom.
-import { open, save } from "@tauri-apps/plugin-dialog";
+import { pickExport, pickRecording } from "../file-dialog";
 import { api } from "../api";
 import { drivesOf, fuelGroup, usualKmPerL } from "../drives";
 import { fmtNum, getLang, pidText, t } from "../i18n";
@@ -83,7 +83,7 @@ async function runCheck(): Promise<CheckItem[]> {
   }
   const readiness = await api.readReadiness().catch(() => null);
   return evaluate({
-    codes: dtcs ? { stored: dtcs.stored.length, pending: dtcs.pending.length, permanent: dtcs.permanent.length } : undefined,
+    codes: dtcs ? { stored: dtcs.stored.length, pending: dtcs.pending.length, permanent: dtcs.permanent.length, complete: dtcs.storedAvailable !== false && dtcs.pendingAvailable !== false } : undefined,
     mil: readiness?.mil_on,
     rpm: isSupported("rpm") ? values.rpm : undefined,
     voltage: values.battery_voltage,
@@ -225,7 +225,7 @@ export function mount(root: HTMLElement) {
   let deleting: string | null = null;
 
   const importRecording = async (btn: HTMLButtonElement) => {
-    const path = await open({ multiple: false, filters: [{ name: "JSON", extensions: ["json"] }] });
+    const path = await pickRecording();
     if (!path || Array.isArray(path)) return;
     await busy(btn, async () => {
       const session = await api.loadSession(path);
@@ -361,7 +361,7 @@ export function mount(root: HTMLElement) {
 
     const report = () => openReport(buildJourneyReportHtml(m, a, log, state.appVersion), "obd2-viagem");
     const csv = async () => {
-      const path = await save({ defaultPath: `obd2-viagem-${timestampForFile()}.csv`, filters: [{ name: "CSV", extensions: ["csv"] }] });
+      const path = await pickExport(`obd2-viagem-${timestampForFile()}.csv`);
       if (!path) return;
       try {
         await api.saveText(path, buildJourneyCsv(m, log));

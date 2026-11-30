@@ -4,8 +4,8 @@
 // a trip survives the program closing: it goes on when the program opens
 // again (the time in between is simply left out). Replays never feed it.
 import { api } from "./api";
-import { averageOf, fuelPerRow, journeyInputs, MAX_STEP_S, SAMPLE_EVERY_S, type JourneyLog } from "./journey";
-import { deleteJourney, listJourneys, loadLog, saveJourney, type JourneyMeta } from "./journey-store";
+import { averageOf, fuelSampler, journeyInputs, MAX_STEP_S, RUNNING_RPM, SAMPLE_EVERY_S, type JourneyLog } from "./journey";
+import { deleteJourney, listJourneys, loadLog, saveJourney, saveJourneyBatch, type JourneyMeta } from "./journey-store";
 import { profile } from "./prefs";
 import { calibratedFills, fuelFlow } from "./trip";
 import { emit, isDemo, isSupported, on, readKeys, recentValues, state } from "./store";
@@ -20,6 +20,8 @@ interface ActiveJourney {
   meta: JourneyMeta;
   log: JourneyLog;
   persisted: boolean;
+  savedRows: number;
+  summary: JourneyTotals;
   checkpoint?: Promise<void>;
 }
 
@@ -37,42 +39,67 @@ function fuelSource(): Pick<JourneyMeta, "method" | "calibrated"> {
   return { method, calibrated: method === "pid" || (method !== null && calibratedFills(method) > 0) };
 }
 
-/** Totals for the list entry, from the rows so far. */
-function totals(log: JourneyLog): Pick<JourneyMeta, "distanceKm" | "fuelL" | "runningS"> {
-  const iSpeed = log.keys.indexOf("speed") + 2;
-  const iRpm = log.keys.indexOf("rpm") + 2;
-  let km = 0;
-  let l = 0;
-  let run = 0;
-  let hasFuel = false;
-  const lph = fuelPerRow(log);
-  const breaks = new Set(log.breaks);
-  for (let i = 1; i < log.rows.length; i++) {
-    const r = log.rows[i];
-    const dt = (r[0] ?? 0) - (log.rows[i - 1][0] ?? 0);
-    if (breaks.has(i) || !(dt > 0 && dt <= MAX_STEP_S)) continue;
-    if (iSpeed >= 2) km += ((r[iSpeed] ?? 0) * dt) / 3600;
-    const running = iRpm >= 2 ? (r[iRpm] ?? 0) >= 400 : true;
-    if (running) run += dt;
-    const f = lph[i];
-    if (running && f !== undefined) {
-      hasFuel = true;
-      l += (f * dt) / 3600;
+class JourneyTotals {
+  private time?: number;
+  private sampleFuel = fuelSampler();
+  private hasRpm = false;
+  private distanceKm = 0;
+  private fuelL?: number;
+  private runningS = 0;
+
+  add(row: JourneyLog["rows"][number], keys: string[], newSegment: boolean) {
+    const t = row[0] ?? 0;
+    const dt = this.time === undefined ? 0 : t - this.time;
+    this.time = t;
+    const fuel = this.sampleFuel(t, row[1], newSegment);
+    const speed = keys.indexOf("speed") + 2;
+    const rpm = keys.indexOf("rpm") + 2;
+    if (rpm >= 2 && !this.hasRpm) {
+      this.hasRpm = true;
+      // Previously an absent RPM column implied running. Once it exists,
+      // earlier samples have missing RPM and contribute no running time.
+      this.runningS = 0;
+      this.fuelL = undefined;
     }
+    if (newSegment || !(dt > 0 && dt <= MAX_STEP_S)) return;
+    if (speed >= 2) this.distanceKm += ((row[speed] ?? 0) * dt) / 3600;
+    if (rpm >= 2 && (row[rpm] ?? 0) < RUNNING_RPM) return;
+    this.runningS += dt;
+    if (fuel !== undefined) this.fuelL = (this.fuelL ?? 0) + (fuel * dt) / 3600;
   }
-  return { distanceKm: km, fuelL: hasFuel ? l : undefined, runningS: run };
+
+  snapshot() {
+    return { distanceKm: this.distanceKm, fuelL: this.fuelL, runningS: this.runningS };
+  }
+}
+
+function summarize(log: JourneyLog): JourneyTotals {
+  const total = new JourneyTotals();
+  const breaks = new Set(log.breaks);
+  log.rows.forEach((row, i) => total.add(row, log.keys, breaks.has(i)));
+  return total;
+}
+
+function persist(trip: ActiveJourney): Promise<boolean> {
+  Object.assign(trip.meta, trip.summary.snapshot());
+  const meta = { ...trip.meta };
+  const until = trip.log.rows.length;
+  const write = (trip.checkpoint ?? Promise.resolve()).then(async () => {
+    const saved = await saveJourneyBatch(meta, trip.log, trip.savedRows, until);
+    if (saved) {
+      trip.savedRows = until;
+      trip.persisted = true;
+    }
+    return saved;
+  });
+  trip.checkpoint = write.then(() => undefined);
+  return write;
 }
 
 async function checkpoint() {
   if (!active || discarding) return;
-  const trip = active;
   lastSaveMs = Date.now();
-  Object.assign(trip.meta, totals(trip.log));
-  const write = saveJourney(trip.meta, trip.log);
-  trip.checkpoint = Promise.all([trip.checkpoint, write]).then(([, saved]) => {
-    trip.persisted ||= saved;
-  });
-  await trip.checkpoint;
+  await persist(active);
 }
 
 export function canReadTrip(): boolean {
@@ -117,6 +144,8 @@ export async function startJourney(): Promise<void> {
     },
     log: { keys, rows: [] },
     persisted: false,
+    savedRows: 0,
+    summary: new JourneyTotals(),
   };
   state.journeyActive = true;
   state.polling = true;
@@ -155,18 +184,18 @@ export async function endJourney(): Promise<{ meta: JourneyMeta; log: JourneyLog
   meta.active = false;
   meta.endedAt = Date.now();
   meta.ethanolPercent = averageOf(log, "ethanol_percent");
-  Object.assign(meta, totals(log));
+  Object.assign(meta, trip.summary.snapshot());
   emit("journey");
   // Stop reading the extra parameters (keeps reading the dashboard's).
   if (state.polling) await api.setLive(readKeys(), true).catch(() => undefined);
   if (tooShort) return null;
-  const saved = await saveJourney(meta, log);
+  const saved = await persist(trip);
   return { meta, log, saved };
 }
 
 /** Live totals of the trip in progress. */
 export function activeTotals() {
-  return active ? totals(active.log) : null;
+  return active?.summary.snapshot() ?? null;
 }
 
 function onFrame() {
@@ -182,13 +211,15 @@ function onFrame() {
   for (const k of journeyInputs(isSupported)) {
     if (log.keys.includes(k)) continue;
     log.keys.push(k);
-    for (const r of log.rows) r.push(null);
   }
   if (!log.keys.some((k) => v[k] !== undefined)) return;
   lastSampleMs = tick;
-  if (breakBeforeSample) (log.breaks ??= []).push(log.rows.length);
+  const newSegment = breakBeforeSample;
+  if (newSegment) (log.breaks ??= []).push(log.rows.length);
   breakBeforeSample = false;
-  log.rows.push([(now - meta.startedAt) / 1000, fuelFlow(v) ?? null, ...log.keys.map((k) => v[k] ?? null)]);
+  const row = [(now - meta.startedAt) / 1000, fuelFlow(v) ?? null, ...log.keys.map((k) => v[k] ?? null)];
+  log.rows.push(row);
+  active.summary.add(row, log.keys, newSegment);
   if (now - lastSaveMs > SAVE_EVERY_MS) void checkpoint();
   emit("journey");
 }
@@ -219,11 +250,11 @@ export async function initJourney() {
       const lastMs = open.startedAt + lastT * 1000;
       if (Date.now() - lastMs > STALE_MS) {
         // A trip left open for days ends at its last recorded sample.
-        Object.assign(open, totals(log), { active: false, endedAt: lastMs, ethanolPercent: averageOf(log, "ethanol_percent") });
+        Object.assign(open, summarize(log).snapshot(), { active: false, endedAt: lastMs, ethanolPercent: averageOf(log, "ethanol_percent") });
         if (log.rows.length < MIN_SAMPLES) await deleteJourney(open.id);
-        else await saveJourney(open, log);
+        else await saveJourney(open);
       } else {
-        active = { meta: open, log, persisted: true };
+        active = { meta: open, log, persisted: true, savedRows: log.rows.length, summary: summarize(log) };
         state.journeyActive = true;
         pauseSampling();
         emit("journey");

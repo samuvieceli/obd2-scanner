@@ -12,7 +12,7 @@
 
 use serde::Serialize;
 
-use crate::elm327::Elm327;
+use crate::elm327::{Addressing, Elm327};
 use crate::pid::decode_supported;
 use crate::response::{check_errors, parse_hex_line};
 use crate::vin::assemble_mode09_string;
@@ -60,6 +60,10 @@ pub struct EcuInfo {
 pub fn parse_headed_line(line: &str, can: bool) -> Option<(String, Vec<u8>)> {
     let tokens: Vec<&str> = line.split_whitespace().collect();
     if can && tokens.first()?.len() == 3 {
+        let id = u16::from_str_radix(tokens[0], 16).ok()?;
+        if !tokens[0].bytes().all(|b| b.is_ascii_hexdigit()) || id > 0x7FF {
+            return None;
+        }
         // 11-bit CAN: "7E8 06 41 00 BE 3F A8 13"
         let bytes = parse_hex_line(&tokens[1..].join(" "))?;
         return Some((tokens[0].to_ascii_uppercase(), single_frame(&bytes)?));
@@ -84,7 +88,7 @@ fn single_frame(bytes: &[u8]) -> Option<Vec<u8>> {
 
 /// Usual role of a unit from its address (SAE J1979 / ISO 15765-4 habits).
 pub fn role_of(address: &str) -> &'static str {
-    let source = &address[address.len().saturating_sub(2)..];
+    let source = address.get(address.len().saturating_sub(2)..).unwrap_or("");
     match (address.len(), address, source) {
         (3, "7E8", _) | (8, _, "10") | (2, _, "10") => "engine",
         (3, "7E9", _) | (8, _, "18") | (2, _, "18") => "transmission",
@@ -98,9 +102,16 @@ pub fn request_header(address: &str) -> Option<String> {
     match address.len() {
         3 => {
             let id = u16::from_str_radix(address, 16).ok()?;
-            Some(format!("{:03X}", id.checked_sub(8)?))
+            (0x7E8..=0x7EF)
+                .contains(&id)
+                .then(|| format!("{:03X}", id - 8))
         }
-        8 => Some(format!("DA{}F1", address.get(6..8)?)),
+        8 if address.starts_with("18DAF1") => {
+            let source = address.get(6..8)?;
+            let node = u8::from_str_radix(source, 16).ok()?;
+            (source.bytes().all(|b| b.is_ascii_hexdigit()) && node != 0xF1 && node != 0xFF)
+                .then(|| format!("DA{node:02X}F1"))
+        }
         _ => None,
     }
 }
@@ -119,22 +130,19 @@ fn did_text(data: &[u8]) -> Option<String> {
     }
 }
 
-/// Finds the units, then asks each one (CAN) for its identity. The adapter
-/// is reset and reconfigured at the end, whatever happened.
+/// Finds the units, then asks standard CAN responders for identification.
+/// Restore broadcast addressing and headers even if a read failed.
 pub fn scan_ecus(elm: &mut Elm327) -> Result<Vec<EcuInfo>> {
     let result = scan_inner(elm);
-    let restored = elm.reconfigure();
+    let restored = elm.standard_addressing();
     let list = result?;
-    match restored {
-        Err(e @ (ObdError::Io(_) | ObdError::Connection(_) | ObdError::Port(..))) => Err(e),
-        _ => Ok(list),
-    }
+    restored?;
+    Ok(list)
 }
 
 fn scan_inner(elm: &mut Elm327) -> Result<Vec<EcuInfo>> {
     let can = elm.info.is_can();
-    elm.standard_addressing()?;
-    elm.command("ATH1")?;
+    elm.begin_headed_read()?;
     let lines = elm.command("0100")?;
     check_errors(&lines)?;
     let mut ecus: Vec<EcuInfo> = Vec::new();
@@ -157,7 +165,7 @@ fn scan_inner(elm: &mut Elm327) -> Result<Vec<EcuInfo>> {
             });
         }
     }
-    elm.command("ATH0")?;
+    elm.standard_addressing()?;
     ecus.sort_by(|a, b| a.address.cmp(&b.address));
     if !can {
         return Ok(ecus);
@@ -166,22 +174,28 @@ fn scan_inner(elm: &mut Elm327) -> Result<Vec<EcuInfo>> {
         let Some(header) = request_header(&ecu.address) else {
             continue;
         };
-        let accepted = elm.command(&format!("ATSH{header}"))?;
-        if accepted.iter().any(|l| l.trim() == "?") {
-            continue;
+        let address = Addressing {
+            header,
+            receive: ecu.address.clone(),
+            flow_control: false,
+        };
+        match elm.select_address(&address) {
+            Ok(()) => {}
+            Err(ObdError::UnknownCommand | ObdError::NoData) => continue,
+            Err(error) => return Err(error),
         }
         ecu.name = elm
-            .request(0x09, &[0x0A])
+            .request_as_set(0x09, &[0x0A])
             .ok()
             .and_then(|m| assemble_mode09_string(&m, true));
         ecu.vin = elm
-            .request(0x09, &[0x02])
+            .request_as_set(0x09, &[0x02])
             .ok()
             .and_then(|m| assemble_mode09_string(&m, true))
             .map(|v| v.trim().to_string())
             .filter(|v| v.len() == 17);
         for (did, key) in DIDS {
-            match elm.request(0x22, &[(did >> 8) as u8, *did as u8]) {
+            match elm.request_as_set(0x22, &[(did >> 8) as u8, *did as u8]) {
                 Ok(msgs) => {
                     if let Some(value) = msgs.first().and_then(|m| did_text(&m[3..])) {
                         ecu.ids.push(EcuId { key, value });
@@ -239,6 +253,9 @@ mod tests {
         assert_eq!(request_header("7E8").as_deref(), Some("7E0"));
         assert_eq!(request_header("7E9").as_deref(), Some("7E1"));
         assert_eq!(request_header("10"), None);
+        assert_eq!(request_header("7EF").as_deref(), Some("7E7"));
+        assert_eq!(request_header("700"), None);
+        assert_eq!(request_header("18DA10F1"), None);
     }
 
     #[test]

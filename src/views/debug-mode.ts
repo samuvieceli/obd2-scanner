@@ -6,7 +6,8 @@
 // settings, versions) until it is turned off or 7 days pass. The sessions
 // leave the computer only when the user exports a .zip (or, when allowed,
 // through the AI access). The privacy switch is the one of Settings → AI.
-import { ask, save } from "@tauri-apps/plugin-dialog";
+import { ask } from "@tauri-apps/plugin-dialog";
+import { pickExport } from "../file-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { api, type DebugSession, type DebugStatus } from "../api";
 import { setDebugOn } from "../debuglog";
@@ -49,10 +50,7 @@ export function debugSection(): HTMLElement {
 
   async function exportZip(btn: HTMLButtonElement) {
     if (!st || !chosen.size) return;
-    const path = await save({
-      defaultPath: `depuracao-obd2-${timestampForFile()}.zip`,
-      filters: [{ name: "ZIP", extensions: ["zip"] }],
-    });
+    const path = await pickExport(`depuracao-obd2-${timestampForFile()}.zip`);
     if (!path) return;
     await busy(btn, async () => {
       try {

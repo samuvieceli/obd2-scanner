@@ -308,11 +308,15 @@ Na tela **Códigos de falha**, clique em **Ler códigos**. Eles aparecem em trê
 
 Cada código vem com a descrição em português. Códigos próprios de uma montadora sem fonte confiável aparecem sem descrição inventada, com uma orientação de onde pesquisar. **Ler quadro congelado** mostra os valores do momento em que a falha aconteceu (giro, temperatura, velocidade...). Em **Consultar um código** você digita qualquer código (ex.: P0301) para ver o significado, mesmo sem carro. **Copiar imagem** monta um cartão com os códigos para mandar por WhatsApp.
 
+Quando a central não responde, a lista fica indisponível. O programa só confirma que a lista ficou vazia depois de uma nova leitura válida.
+
 **Apagar códigos** pede confirmação e só funciona com o carro parado, o motor desligado e a ignição ligada (veja o [§14](#14-só-leitura-segurança)). Apague só depois do reparo: isso também apaga o quadro congelado e zera os monitores de prontidão.
 
 ## 8. Gravar, reproduzir e gerar o relatório
 
 **Gravar:** clique em **Gravar** no Painel ao vivo (o mesmo botão vira **Parar gravação**) ou em **Iniciar gravação** na tela **Gravações e relatórios**. Se a leitura estiver parada ou pausada, ela começa junto com a gravação. Se você pausar a leitura no meio, a gravação fica sem dados até retomar (a tela Gravações e relatórios avisa). A gravação guarda os parâmetros que estão sendo lidos (os do Painel e os escolhidos a mais nos Gráficos) e, junto, uma leitura de diagnóstico no começo e outra no fim (veja *O que a gravação guarda*, em **Arquivos exportados**). Enquanto grava, **Marcar evento** (ou a tecla **Espaço**) marca o momento de um tranco ou barulho.
+
+Desconectar, trocar de veículo ou encerrar uma reconexão sem sucesso fecha a gravação e a deixa pronta para exportar. O programa só continua uma gravação após reabrir o adaptador se puder confirmar o mesmo carro pelo chassi.
 
 **Reproduzir:** em **Gravações e relatórios → Reproduzir gravação**, escolha um arquivo JSON salvo antes. O painel, o HUD, os gráficos e a interpretação mostram a gravação como se fosse ao vivo, com pausa, velocidade (até 8×) e barra de posição no topo. **Fechar gravação** volta ao normal. Para ver a gravação inteira de uma vez nos gráficos, use **Ver nos gráficos**.
 
@@ -344,7 +348,7 @@ Em **Configurações → Unidades**, escolha um padrão (**Brasil**, **Europa**,
 
 ## 12. Reconexão automática
 
-Com **Reconectar automaticamente se a conexão cair** ligada, o programa tenta voltar por até três minutos, com esperas de 1, 2, 3, 5, 8 e depois 10 segundos. A faixa amarela mostra a tentativa e o tempo até a próxima. A seleção de parâmetros e a gravação em andamento são preservadas. **Parar e desconectar** interrompe a reconexão. **Cancelar**, na tela Conexão, interrompe uma abertura em andamento.
+Com **Reconectar automaticamente se a conexão cair** ligada, o programa tenta voltar por até três minutos, com esperas de 1, 2, 3, 5, 8 e depois 10 segundos. A faixa amarela mostra a tentativa e o tempo até a próxima. A seleção de parâmetros é preservada. A gravação só continua depois de confirmar o mesmo carro pelo chassi. **Parar e desconectar** interrompe a reconexão. **Cancelar**, na tela Conexão, interrompe uma abertura em andamento.
 
 Em USB e Bluetooth clássico, o programa confirma a identidade do adaptador antes de reabrir a COM. Se o Windows mudar o número da porta, o programa procura o mesmo número de série USB ou endereço Bluetooth. Se a identificação estiver ausente ou for ambígua, escolha a porta novamente na tela Conexão.
 
@@ -390,7 +394,7 @@ Em **Configurações → IA (Claude Desktop)** você pode deixar o **Claude Desk
 3. Escolha a **privacidade**: **Privado** (padrão) esconde o chassi (VIN), o nome do perfil e qualquer localização; datas, marca e ano continuam. **Tudo liberado** mostra tudo.
 4. Clique em **Configurar o Claude Desktop**, feche e abra o Claude Desktop e pergunte, por exemplo: "analise minha última gravação".
 
-Com o acesso ligado, as gravações que você fizer e as automáticas de falha entram sozinhas na lista (sem marca). Também dá para **adicionar um arquivo** de gravação ou **copiar as gravações automáticas** que já existem. **Remover** tira só a cópia da IA; a gravação original fica. O **registro de acessos** mostra as consultas da IA. Se o programa não conseguir registrar uma consulta, o Claude Desktop recebe um erro e os dados ficam no computador. **Apagar tudo da IA** desliga o acesso, apaga as cópias, a chave e o registro de acessos, e volta as opções ao padrão (Privado).
+Com o acesso ligado, as gravações que você fizer e as automáticas de falha entram sozinhas na lista (sem marca). Também dá para **adicionar um arquivo** de gravação ou **copiar as gravações automáticas** que já existem. **Remover** tira só a cópia da IA; a gravação original fica. O **registro de acessos** mostra as consultas da IA. Se o programa não conseguir registrar uma consulta, o Claude Desktop recebe um erro e os dados ficam no computador. **Apagar tudo da IA** desliga o acesso, apaga as cópias, a chave e o registro de acessos, e volta as opções e o diário ativo ao padrão (Privado). Importações anteriores ao reset são canceladas.
 
 A IA só consegue **ler**: não apaga, não muda configurações e não manda nenhum comando ao carro. As conclusões dela são indícios, como as do próprio programa: confirme no carro.
 
@@ -484,11 +488,11 @@ Há uma caixa **"Excluir os dados do aplicativo"**, desmarcada por padrão. Marc
 
 ## Arquivos exportados
 
-Enquanto grava, o programa também guarda uma **cópia de segurança** no disco, atualizada pelo menos a cada minuto, no arquivo `gravacao-em-andamento.jsonl` da pasta de dados (na versão portátil, em `OBD2-Scanner-dados`). Se o programa ou o computador desligar no meio da gravação, na próxima abertura ela volta como "última gravação", pronta para exportar em **Gravações e relatórios**. A próxima gravação substitui essa cópia.
+Enquanto grava, o programa também guarda uma **cópia de segurança** no disco, atualizada pelo menos a cada minuto, no arquivo `gravacao-em-andamento.jsonl` da pasta de dados (na versão portátil, em `OBD2-Scanner-dados`). Se o programa ou o computador desligar no meio da gravação, na próxima abertura ela volta como "última gravação", pronta para exportar em **Gravações e relatórios**. A próxima gravação substitui essa cópia. Em um disco muito lento ou cheio, o início já salvo fica recuperável e a gravação em memória continua. Escolha os arquivos de importação ou exportação pelo seletor do programa em um disco local.
 
 **Marcar evento:** enquanto grava, aperte o botão vermelho **Marcar evento** (no Painel e no HUD) ou a tecla **Espaço** no momento em que notar um tranco, falha ou barulho. Nos **Gráficos** de uma gravação aberta, cada marca aparece como uma linha vermelha tracejada (★1, ★2...) e um botão que aproxima os gráficos daquele momento. Na reprodução, **Próximo marcador** pula para 5 segundos antes do evento. No CSV, a coluna `mark` vale 1 na primeira leitura depois de cada marca.
 
-- **Copiar imagem** (telas **Códigos de falha** e **Gráficos**): monta um cartão claro com o carro, a data, os códigos (e o quadro congelado, se lido) ou os gráficos com mínimo e máximo, e copia para a área de transferência. Cole com **Ctrl+V** no WhatsApp, Telegram ou e-mail para mandar a um mecânico. Se o Windows não aceitar a cópia, a imagem é salva como PNG.
+- **Copiar imagem** (telas **Códigos de falha** e **Gráficos**): monta um cartão claro com a data, os códigos (e o quadro congelado, se lido) ou os gráficos com mínimo e máximo, e copia para a área de transferência. O cartão omite o VIN e o nome do perfil. Ao compartilhar uma gravação, usa a data dela. Cole com **Ctrl+V** no WhatsApp, Telegram ou e-mail para mandar a um mecânico. Se o Windows não aceitar a cópia, a imagem é salva como PNG.
 - **Planilha CSV (Excel em português)**: separador `;` e vírgula decimal. Abre com dois cliques no Excel brasileiro.
 - **CSV padrão**: separador `,` e ponto decimal.
 - **JSON**: gravação completa, pode ser reaberta no programa (**Gravações e relatórios → Reproduzir gravação** ou **Ver nos gráficos**).

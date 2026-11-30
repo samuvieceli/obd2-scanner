@@ -12,9 +12,11 @@
 //! offers that recording again ([`Recorder::recover`]).
 
 use std::fs::File;
-use std::io::{BufRead, BufReader, BufWriter, Write};
+use std::io::{BufRead, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use obd_core::session::{Event, Frame, Session, Snapshot};
@@ -44,10 +46,45 @@ pub const BACKUP_FILE: &str = "gravacao-em-andamento.jsonl";
 /// Longest time frames stay only in memory.
 pub const FLUSH_EVERY: Duration = Duration::from_secs(60);
 const END_LINE: &str = r#"{"end":true}"#;
+const BACKUP_QUEUE: usize = 2048;
 
 struct Backup {
-    file: BufWriter<File>,
-    flushed: Instant,
+    tx: Option<SyncSender<BackupEntry>>,
+    writer: Option<JoinHandle<()>>,
+}
+
+enum BackupEntry {
+    Frame(Frame),
+    Mark(u64),
+    Event(Event),
+    Diagnostics(Snapshot),
+    End,
+}
+
+impl Backup {
+    fn enqueue(&mut self, entry: impl FnOnce() -> BackupEntry) {
+        if let Some(tx) = &self.tx
+            && tx.try_send(entry()).is_err()
+        {
+            // Keep the on-disk prefix recoverable and never block acquisition.
+            self.tx.take();
+        }
+    }
+
+    fn finish(mut self) {
+        if let Some(tx) = self.tx.take() {
+            let _ = tx.send(BackupEntry::End);
+        }
+    }
+}
+
+impl Drop for Backup {
+    fn drop(&mut self) {
+        self.tx.take();
+        if let Some(writer) = self.writer.take() {
+            let _ = writer.join();
+        }
+    }
 }
 
 #[derive(Default)]
@@ -101,13 +138,7 @@ impl Recorder {
         };
         frame.t_ms = start.elapsed().as_millis() as u64;
         if let Some(b) = self.backup.as_mut() {
-            let ok = serde_json::to_writer(&mut b.file, &frame).is_ok()
-                && b.file.write_all(b"\n").is_ok()
-                && (b.flushed.elapsed() < FLUSH_EVERY || flush(b).is_ok());
-            if !ok {
-                // Disk full or folder gone: keep recording in memory only.
-                self.backup = None;
-            }
+            b.enqueue(|| BackupEntry::Frame(frame.clone()));
         }
         s.frames.push(frame);
     }
@@ -118,13 +149,7 @@ impl Recorder {
         let t_ms = start.elapsed().as_millis() as u64;
         s.marks.push(t_ms);
         if let Some(b) = self.backup.as_mut() {
-            // Marks are rare and precious: written to disk at once.
-            if writeln!(b.file, r#"{{"mark":{t_ms}}}"#)
-                .and_then(|_| flush(b))
-                .is_err()
-            {
-                self.backup = None;
-            }
+            b.enqueue(|| BackupEntry::Mark(t_ms));
         }
         Some(s.marks.len())
     }
@@ -141,11 +166,8 @@ impl Recorder {
             kind: kind.to_string(),
             code: code.to_string(),
         };
-        if let Some(b) = self.backup.as_mut()
-            && (serde_json::to_writer(&mut b.file, &EventLine { event: &event }).is_err()
-                || b.file.write_all(b"\n").and_then(|_| flush(b)).is_err())
-        {
-            self.backup = None;
+        if let Some(b) = self.backup.as_mut() {
+            b.enqueue(|| BackupEntry::Event(event.clone()));
         }
         s.marks.push(event.t_ms);
         s.events.push(event);
@@ -171,12 +193,8 @@ impl Recorder {
             && s.started_at_unix_ms == started_at_unix_ms
         {
             snap.t_ms = start.elapsed().as_millis() as u64;
-            if let Some(b) = self.backup.as_mut()
-                && (serde_json::to_writer(&mut b.file, &DiagnosticsLine { diagnostics: &snap })
-                    .is_err()
-                    || b.file.write_all(b"\n").and_then(|_| flush(b)).is_err())
-            {
-                self.backup = None;
+            if let Some(b) = self.backup.as_mut() {
+                b.enqueue(|| BackupEntry::Diagnostics(snap.clone()));
             }
             s.diagnostics.push(snap);
             return true;
@@ -212,8 +230,8 @@ impl Recorder {
     pub fn stop(&mut self) -> Option<&Session> {
         if let Some((_, mut s)) = self.active.take() {
             describe_maker_keys(&mut s);
-            if let Some(mut b) = self.backup.take() {
-                let _ = writeln!(b.file, "{END_LINE}").and_then(|_| flush(&mut b));
+            if let Some(b) = self.backup.take() {
+                b.finish();
             }
             // An empty recording (stopped at once, link lost) must not
             // replace the previous one, which may not be exported yet.
@@ -248,21 +266,75 @@ impl Recorder {
 }
 
 fn open_backup(dir: &Path, session: &Session) -> Option<Backup> {
-    let mut file = BufWriter::new(File::create(dir.join(BACKUP_FILE)).ok()?);
-    serde_json::to_writer(&mut file, session).ok()?;
-    file.write_all(b"\n").ok()?;
-    let mut b = Backup {
-        file,
-        flushed: Instant::now(),
-    };
-    flush(&mut b).ok()?;
-    Some(b)
+    let path = dir.join(BACKUP_FILE);
+    let header = session.clone();
+    let (tx, rx) = mpsc::sync_channel(BACKUP_QUEUE);
+    let writer = std::thread::Builder::new()
+        .name("recording-backup".into())
+        .spawn(move || {
+            let _ = write_backup(&path, &header, rx);
+        })
+        .ok()?;
+    Some(Backup {
+        tx: Some(tx),
+        writer: Some(writer),
+    })
 }
 
-fn flush(b: &mut Backup) -> std::io::Result<()> {
-    b.flushed = Instant::now();
-    b.file.flush()?;
-    b.file.get_ref().sync_data()
+fn write_backup(
+    path: &Path,
+    header: &Session,
+    rx: mpsc::Receiver<BackupEntry>,
+) -> std::io::Result<()> {
+    let mut file = BufWriter::new(File::create(path)?);
+    write_json_line(&mut file, header)?;
+    let mut flushed = Instant::now() - FLUSH_EVERY;
+    loop {
+        let force = match rx.recv_timeout(FLUSH_EVERY.saturating_sub(flushed.elapsed())) {
+            Ok(BackupEntry::Frame(frame)) => {
+                write_json_line(&mut file, &frame)?;
+                false
+            }
+            Ok(BackupEntry::Mark(mark)) => {
+                writeln!(file, r#"{{"mark":{mark}}}"#)?;
+                true
+            }
+            Ok(BackupEntry::Event(event)) => {
+                write_json_line(&mut file, &EventLine { event: &event })?;
+                true
+            }
+            Ok(BackupEntry::Diagnostics(diagnostics)) => {
+                write_json_line(
+                    &mut file,
+                    &DiagnosticsLine {
+                        diagnostics: &diagnostics,
+                    },
+                )?;
+                true
+            }
+            Ok(BackupEntry::End) => {
+                writeln!(file, "{END_LINE}")?;
+                break;
+            }
+            Err(RecvTimeoutError::Disconnected) => break,
+            Err(RecvTimeoutError::Timeout) => true,
+        };
+        if force || flushed.elapsed() >= FLUSH_EVERY {
+            flush(&mut file)?;
+            flushed = Instant::now();
+        }
+    }
+    flush(&mut file)
+}
+
+fn write_json_line(out: &mut impl Write, value: &impl serde::Serialize) -> std::io::Result<()> {
+    serde_json::to_writer(&mut *out, value)?;
+    out.write_all(b"\n")
+}
+
+fn flush(file: &mut BufWriter<File>) -> std::io::Result<()> {
+    file.flush()?;
+    file.get_ref().sync_data()
 }
 
 #[derive(serde::Deserialize)]
@@ -294,6 +366,20 @@ struct DiagnosticsLineIn {
 /// frame. A last line cut in half by the crash is skipped; if the file is
 /// damaged further on (unreadable text), everything before that is kept.
 fn read_interrupted(path: &Path) -> Option<Session> {
+    let mut file = File::open(path).ok()?;
+    let size = file.metadata().ok()?.len();
+    file.seek(SeekFrom::Start(size.saturating_sub(4096))).ok()?;
+    let mut tail = Vec::new();
+    file.take(4096).read_to_end(&mut tail).ok()?;
+    if String::from_utf8_lossy(&tail)
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        == Some(END_LINE)
+    {
+        return None;
+    }
     let mut lines = BufReader::new(File::open(path).ok()?).lines();
     let mut session: Session = serde_json::from_str(&lines.next()?.ok()?).ok()?;
     session.frames.clear();
@@ -435,5 +521,22 @@ mod tests {
         // ...but never another one.
         assert!(!r.attach(started + 1, Snapshot::default()));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn slow_backup_does_not_stop_the_in_memory_recording() {
+        let (tx, _rx) = mpsc::sync_channel(1);
+        let mut r = Recorder::default();
+        r.start(Session::default());
+        r.backup = Some(Backup {
+            tx: Some(tx),
+            writer: None,
+        });
+        for value in [800.0, 850.0, 900.0] {
+            r.push(frame(value));
+        }
+        assert_eq!(r.frame_count(), 3);
+        assert!(r.backup.as_ref().unwrap().tx.is_none());
+        assert_eq!(r.stop().unwrap().frames.len(), 3);
     }
 }

@@ -10,6 +10,7 @@ vi.mock("./api", () => ({ api: { setLive: io.setLive } }));
 vi.mock("./journey-store", () => ({
   listJourneys: async () => [],
   saveJourney: io.saveJourney,
+  saveJourneyBatch: io.saveJourney,
   deleteJourney: io.deleteJourney,
 }));
 

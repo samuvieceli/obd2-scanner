@@ -316,7 +316,7 @@ pub(crate) async fn debug_export(
 ) -> CmdResult<u64> {
     let root = folder(&state)?;
     let ai_dir = state.ai_dir.lock().unwrap().clone();
-    let dest = crate::writable(&path, &["zip"])?;
+    let dest = crate::files::write_grant(&state, &path, &["zip"])?;
     blocking(move || {
         DIARY.flush(Duration::from_secs(3));
         debug::export::export_zip(&root, &ids, privacy(ai_dir.as_deref()), &dest).map_err(io_error)

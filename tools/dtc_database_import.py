@@ -38,7 +38,9 @@ import json
 import re
 import sqlite3
 import sys
+from contextlib import closing
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 DATA = Path(__file__).resolve().parent.parent / "crates" / "obd-core" / "data"
 
@@ -69,10 +71,21 @@ def is_generic(code: str) -> bool:
     return d == "0"
 
 
-def write(path: Path, data: dict) -> None:
-    """Same layout as the files in the repository (sorted, indent 0, UTF-8)."""
-    ordered = {k: data[k] for k in sorted(data)}
-    path.write_text(json.dumps(ordered, indent=0, ensure_ascii=False), encoding="utf-8")
+def write_tables(tables: list[tuple[Path, dict]]) -> None:
+    """Stage both tables before replacing either output file."""
+    staged = []
+    try:
+        for path, data in tables:
+            with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                    prefix=f".{path.name}-", suffix=".tmp", delete=False) as f:
+                staged.append((Path(f.name), path))
+                ordered = {k: data[k] for k in sorted(data)}
+                json.dump(ordered, f, indent=0, ensure_ascii=False)
+        for temp, path in staged:
+            temp.replace(path)
+    finally:
+        for temp, _ in staged:
+            temp.unlink(missing_ok=True)
 
 
 # --- Portuguese for B3Axx -------------------------------------------------
@@ -143,40 +156,41 @@ def portuguese(en: str) -> str | None:
 
 
 def main(db_path: str) -> None:
-    con = sqlite3.connect(db_path)
-    rows = con.execute(
-        "SELECT code, manufacturer, description FROM dtc_definitions WHERE locale = 'en'"
-    ).fetchall()
-
     brands_path = DATA / "dtc_brands.json"
     brands = json.loads(brands_path.read_text(encoding="utf-8"))
-    added: dict[str, int] = {}
-    for code, maker, text in rows:
-        key = BRAND_MAP.get(maker)
-        text = " ".join(text.split())
-        if not key or is_generic(code) or not text:
-            continue
-        table = brands.setdefault(key, {})
-        if code not in table:
-            table[code] = text
-            added[key] = added.get(key, 0) + 1
-    for key in brands:
-        brands[key] = {c: brands[key][c] for c in sorted(brands[key])}
-    write(brands_path, brands)
-
     desc_path = DATA / "dtc_descriptions.json"
     desc = json.loads(desc_path.read_text(encoding="utf-8"))
+    added: dict[str, int] = {}
     generic = 0
-    for code, maker, text in rows:
-        if maker != "GENERIC" or not code.startswith("B3A") or code in desc:
-            continue
-        text = " ".join(text.split())
-        pt = portuguese(text)
-        if pt is None:
-            sys.exit(f"no Portuguese text for {code} {text!r}: add it to this script")
-        desc[code] = {"en": text, "pt": pt}
-        generic += 1
-    write(desc_path, desc)
+    database = Path(db_path).resolve().as_uri() + "?mode=ro"
+    with closing(sqlite3.connect(database, uri=True)) as con:
+        rows = con.execute("SELECT code, manufacturer, description FROM dtc_definitions WHERE locale = 'en'")
+        for code, maker, description in rows:
+            if not isinstance(code, str):
+                continue
+            code = code.strip().upper()
+            if not re.fullmatch(r"[PCBU][0-3][0-9A-F]{3}", code):
+                continue
+            if not isinstance(description, str):
+                continue
+            text = " ".join(description.split())
+            if not text:
+                continue
+            key = BRAND_MAP.get(maker)
+            if key and not is_generic(code):
+                table = brands.setdefault(key, {})
+                if code not in table:
+                    table[code] = text
+                    added[key] = added.get(key, 0) + 1
+            elif maker == "GENERIC" and code.startswith("B3A") and code not in desc:
+                pt = portuguese(text)
+                if pt is None:
+                    sys.exit(f"no Portuguese text for {code} {text!r}: add it to this script")
+                desc[code] = {"en": text, "pt": pt}
+                generic += 1
+    for key in brands:
+        brands[key] = dict(sorted(brands[key].items()))
+    write_tables([(brands_path, brands), (desc_path, desc)])
 
     print("brand tables:", ", ".join(f"{k} +{n}" for k, n in sorted(added.items())))
     print("generic B3Axx codes added:", generic)

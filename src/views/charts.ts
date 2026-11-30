@@ -1,7 +1,7 @@
 // Charts: one synchronized time chart per parameter (uPlot, bundled locally).
 import uPlot from "uplot";
-import { save } from "@tauri-apps/plugin-dialog";
-import { api } from "../api";
+import { pickExport } from "../file-dialog";
+import { api, type Session } from "../api";
 import { pidText, t } from "../i18n";
 import { isLiveAvailable, isMakerKey, isSupported, on, readKeys, setChartKeys, state, supportStatus, type Series } from "../store";
 import { CALC_KEYS, calcInputs, isCalc } from "../calc";
@@ -13,6 +13,7 @@ import { busy, button, clear, decimalsFor, displayValue, errorText, h, timestamp
 import { fmtNum } from "../i18n";
 import { copyCard, drawCard } from "../share";
 import { makerOffered } from "../maker";
+import { recordingKeys } from "../playback";
 import { readingLabel, startPolling } from "./dashboard";
 
 const PALETTE = ["--c1", "--c2", "--c3", "--c4", "--c5", "--c6"];
@@ -24,30 +25,62 @@ let windowS = 60;
 /** Choice for a recording (opened or replayed); live data uses state.chartKeys. */
 let recChosen: string[] | null = null;
 
+/** Keep the extremes in each interval so narrow peaks survive downsampling. */
+async function recordedSeries(session: Session, keys: string[], current: () => boolean): Promise<Map<string, Series>> {
+  const result = new Map(keys.map((key) => [key, { t: [], v: [] } as Series]));
+  const frames = session.frames;
+  const stride = Math.max(1, Math.ceil(frames.length / 1500));
+  const useDerived = keys.some(isCalc);
+  const blocksPerYield = Math.max(1, Math.floor(8192 / stride));
+  let blocks = 0;
+  for (let start = 0; start < frames.length && current(); start += stride) {
+    type Point = [number, number];
+    const bins = keys.map(() => ({ first: undefined, last: undefined, min: undefined, max: undefined } as { first?: Point; last?: Point; min?: Point; max?: Point }));
+    for (let i = start; i < Math.min(start + stride, frames.length); i++) {
+      const f = frames[i];
+      const calc = useDerived ? calcValues(f.values) : undefined;
+      for (let k = 0; k < keys.length; k++) {
+        const key = keys[k];
+        const v = f.values[key] ?? calc?.[key];
+        if (v === undefined || !Number.isFinite(v)) continue;
+        const bin = bins[k];
+        const point: Point = [i, v];
+        bin.first ??= point;
+        bin.last = point;
+        if (!bin.min || v < bin.min[1]) bin.min = point;
+        if (!bin.max || v > bin.max[1]) bin.max = point;
+      }
+    }
+    for (let k = 0; k < keys.length; k++) {
+      const b = bins[k];
+      const s = result.get(keys[k])!;
+      const points = [...new Set([b.first, b.min, b.max, b.last])].filter((p) => p !== undefined).sort((a, b) => a[0] - b[0]);
+      if (!points.length && s.v.length && s.v.at(-1) !== null) {
+        s.t.push(frames[start].t_ms / 1000);
+        s.v.push(null);
+      }
+      for (const [index, value] of points) {
+        s.t.push(frames[index].t_ms / 1000);
+        s.v.push(value);
+      }
+    }
+    if (++blocks === blocksPerYield) {
+      blocks = 0;
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    }
+  }
+  return result;
+}
+
 export function mount(root: HTMLElement) {
   const page = h("div", { class: "page" });
   root.append(page);
 
   const viewing = state.viewSession;
   const sessionSeries = new Map<string, Series>();
-  if (viewing) {
-    for (const f of viewing.session.frames) {
-      for (const [k, v] of Object.entries(f.values)) {
-        let s = sessionSeries.get(k);
-        if (!s) sessionSeries.set(k, (s = { t: [], v: [] }));
-        s.t.push(f.t_ms / 1000);
-        s.v.push(v);
-      }
-      // Calculated values (consumption), computed from each frame.
-      for (const [k, v] of Object.entries(calcValues(f.values))) {
-        if (v === undefined || !Number.isFinite(v)) continue;
-        let s = sessionSeries.get(k);
-        if (!s) sessionSeries.set(k, (s = { t: [], v: [] }));
-        s.t.push(f.t_ms / 1000);
-        s.v.push(v);
-      }
-    }
-  }
+  const sampleKeys = new Set(viewing ? recordingKeys(viewing.session) : []);
+  if (viewing) for (const key of CALC_KEYS) if (calcInputs(key, (k) => sampleKeys.has(k))) sampleKeys.add(key);
+  let seriesGeneration = 0;
   // Event marks of a viewed recording, in seconds like the time axis.
   const marks = viewing ? [...(viewing.session.marks ?? [])].sort((a, b) => a - b).map((m) => m / 1000) : [];
   const markColor = cssVar("--danger") || "#ef4444";
@@ -74,11 +107,10 @@ export function mount(root: HTMLElement) {
     });
     ctx.restore();
   };
-  const source = () => (viewing ? sessionSeries : state.history);
   const live = () => !viewing && !state.playback;
   /** Whether `key` can be charted here: recorded, or answered by the car. */
   const has = (key: string): boolean => {
-    if (viewing) return sessionSeries.has(key);
+    if (viewing) return sampleKeys.has(key);
     if (isCalc(key)) return calcInputs(key, has) !== null;
     // Before connecting anything known can be chosen; it is read once supported.
     if (live() && !state.adapter) return key === "battery_voltage" || state.catalog.some((m) => m.key === key);
@@ -86,7 +118,7 @@ export function mount(root: HTMLElement) {
   };
   // Manufacturer parameters: those of the chosen car model (see maker.ts).
   const allKeys = () => [...state.catalog.map((m) => m.key), ...(state.catalog.some((m) => m.key === "battery_voltage") ? [] : ["battery_voltage"]), ...CALC_KEYS, ...[...state.maker.values()].filter(makerOffered).map((p) => p.key)];
-  const available = () => (viewing ? [...sessionSeries.keys()] : allKeys().filter(has));
+  const available = () => (viewing ? [...sampleKeys] : allKeys().filter(has));
 
   let paused = false;
   const plots = new Map<string, uPlot>();
@@ -245,10 +277,12 @@ export function mount(root: HTMLElement) {
   const sync = uPlot.sync("obd");
 
   const buildPlots = () => {
+    const generation = ++seriesGeneration;
     plots.forEach((p) => p.destroy());
     plots.clear();
     clear(chartBox);
     const sel = selected();
+    for (const key of sessionSeries.keys()) if (!sel.includes(key)) sessionSeries.delete(key);
     if (!sel.length) {
       chartBox.append(h("p", { class: "muted" }, t("charts.empty")));
       syncControls();
@@ -298,11 +332,22 @@ export function mount(root: HTMLElement) {
       sync.sub(plot);
       plots.set(key, plot);
     });
+    const missing = viewing ? sel.filter((key) => !sessionSeries.has(key)) : [];
+    if (viewing && missing.length) {
+      void recordedSeries(viewing.session, missing, () => generation === seriesGeneration).then((collected) => {
+        if (generation !== seriesGeneration) return;
+        for (const [key, series] of collected) {
+          sessionSeries.set(key, series);
+          plots.get(key)?.setData(dataFor(key));
+        }
+        syncControls();
+      });
+    }
     syncControls();
   };
 
   const dataFor = (key: string): uPlot.AlignedData => {
-    const s = source().get(key);
+    const s = (viewing ? sessionSeries : state.history).get(key);
     if (!s || !s.t.length) return [[], []];
     const shown = (v: Series["v"]) => v.map((x) => x === null ? null : displayValue(key, x));
     if (!windowS || viewing) return [s.t.slice(), shown(s.v)];
@@ -353,7 +398,7 @@ export function mount(root: HTMLElement) {
     if (!out) return;
     const blob = await new Promise<Blob | null>((r) => out.toBlob(r, "image/png"));
     if (!blob) return;
-    const path = await save({ defaultPath: `obd2-grafico-${timestampForFile()}.png`, filters: [{ name: "PNG", extensions: ["png"] }] });
+    const path = await pickExport(`obd2-grafico-${timestampForFile()}.png`);
     if (!path) return;
     try {
       await api.saveFile(path, Array.from(new Uint8Array(await blob.arrayBuffer())));
@@ -371,7 +416,7 @@ export function mount(root: HTMLElement) {
       const unit = unitOf(k);
       return { text: mm ? `${pidText(k).name}: ${t("dashboard.min")} ${fmtNum(displayValue(k, mm[0]), decimalsFor(k))} · ${t("dashboard.max")} ${fmtNum(displayValue(k, mm[1]), decimalsFor(k))} ${unit}` : pidText(k).name };
     });
-    await copyCard(drawCard(viewing ? `${t("charts.title")} · ${viewing.name}` : t("charts.title"), lines, out), "obd2-grafico");
+    await copyCard(drawCard(t("charts.title"), lines, out, viewing?.session), "obd2-grafico");
   };
 
   const windowSel = h(
@@ -534,6 +579,7 @@ export function mount(root: HTMLElement) {
     }),
   ];
   return () => {
+    ++seriesGeneration;
     offs.forEach((f) => f());
     ro.disconnect();
     window.removeEventListener("themechange", onTheme);

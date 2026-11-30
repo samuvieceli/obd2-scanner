@@ -21,7 +21,7 @@ export interface CheckItem {
 
 export interface CheckInput {
   /** Trouble codes, when they could be read. */
-  codes?: { stored: number; pending: number; permanent: number };
+  codes?: { stored: number; pending: number; permanent: number; complete?: boolean };
   /** Check engine light on (from readiness), when read. */
   mil?: boolean;
   rpm?: number;
@@ -38,7 +38,7 @@ export function evaluate(x: CheckInput): CheckItem[] {
   if (!c) items.push({ id: "codes", status: "unknown", params: {} });
   else if (c.stored + c.permanent > 0) items.push({ id: "codes", status: "bad", params: { n: c.stored + c.permanent }, variant: "stored" });
   else if (c.pending > 0) items.push({ id: "codes", status: "warn", params: { n: c.pending }, variant: "pending" });
-  else items.push({ id: "codes", status: "ok", params: {} });
+  else items.push({ id: "codes", status: c.complete === false ? "unknown" : "ok", params: {} });
 
   if (x.mil !== undefined) items.push({ id: "mil", status: x.mil ? "bad" : "ok", params: {} });
 
