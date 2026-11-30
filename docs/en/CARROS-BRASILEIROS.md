@@ -77,6 +77,8 @@ shortage), L8 from 2025, with average targets per manufacturer until 2029/2031.
 The catalog has more than 120 Mode 01 readings (SAE J1979 standard), including additional temperature, turbocharger,
 particulate filter, diesel exhaust fluid and traction battery channels. The dashboard uses the vehicle's support flags.
 
+In **Live dashboard → Troubleshoot a problem**, each option depends on the signals confirmed on connection. For example, a catalyst efficiency panel requires an upstream and a downstream oxygen sensor on the same bank. The carmaker catalog may offer additional data under **Choose parameters**.
+
 ### Manufacturer parameters (pilot)
 
 Some models also have the carmaker's own readings (Mode 21/22), such as oil temperature, gear engaged,

@@ -1,7 +1,7 @@
 // Live dashboard: value cards for the selected parameters + interpretation.
 import { api } from "../api";
 import { pidText, t } from "../i18n";
-import { DEFAULT_KEYS, displayKeys, emit, hasLiveReadings, hasLiveSource, invalidateLiveReadings, isLiveAvailable, isSupported, meta, on, readKeys, setDashboardPanel, setLiveKeys, shownValue, state, supportStatus } from "../store";
+import { DEFAULT_KEYS, displayKeys, emit, hasLiveReadings, hasLiveSource, invalidateLiveReadings, isLiveAvailable, isSupported, meta, on, readKeys, setDashboardPanel, setLiveKeys, setProblemPanel, shownValue, state, supportStatus } from "../store";
 import { warmBadge, busy, button, clear, displayValue, errorText, fmtValue, h, infoTip, notConnected, pidMatches, pidPickerText, pidTip, toast, unitOf } from "../ui";
 import type { Category } from "../api";
 import { findingList } from "./findings";
@@ -25,7 +25,7 @@ import { flexPair, isDieselFuel, type FuelId } from "../fuels";
 import { prefs, profile, saveProfile } from "../prefs";
 import { saveDiagnostics } from "../recording-diagnostics";
 import { canSaveLastMinutes, recordingStoppedNotice, saveLastMinutes } from "../blackbox";
-import { PRESETS, matchPreset, presetAfterClick, presetKeys, type PresetId } from "../presets";
+import { PRESETS, PROBLEM_IDS, matchPreset, presetAfterClick, presetKeys, problemPanelKeys, type PresetId, type ProblemId } from "../presets";
 
 const CATEGORY_ORDER: Category[] = ["engine", "fuel", "air", "temperature", "emissions", "electrical", "vehicle"];
 
@@ -169,9 +169,13 @@ export function mount(root: HTMLElement) {
   // Picker filter: kept while the picker is open and re-rendered.
   let query = "";
   let showUnsupported = false;
+  let problemOpen = state.problemPanel !== null;
+  let changingProblem = false;
   const canChoose = (key: string) => !state.adapter || isLiveAvailable(key);
   const confirmed = (key: string) => !state.adapter || isSupported(key);
   const applyPanel = async (keys: string[], selected: boolean) => {
+    if (changingProblem) return;
+    problemOpen = false;
     setDashboardPanel(keys, selected);
     if (state.connection !== "connected") return;
     try {
@@ -286,7 +290,7 @@ export function mount(root: HTMLElement) {
   const renderPresets = () => {
     clear(presetRow);
     const all = state.catalog.map((m) => m.key);
-    const active = state.selectedPanelActive ? "selected" : matchPreset(state.liveKeys, confirmed, all);
+    const active = state.problemPanel ? undefined : state.selectedPanelActive ? "selected" : matchPreset(state.liveKeys, confirmed, all);
     presetRow.append(h("span", { class: "muted small" }, t("dashboard.presets")));
     const ids = ["selected", ...Object.keys(PRESETS) as PresetId[]] as const;
     for (const id of ids) {
@@ -298,6 +302,7 @@ export function mount(root: HTMLElement) {
             class: `chip ${id === active ? "on" : ""}`,
             "aria-pressed": String(id === active),
             title: t(`dashboard.preset.${id}.help`),
+            disabled: id !== "selected" && !presetKeys(id, confirmed, all).length,
             onclick: async () => {
               if (id === "selected") {
                 await applyPanel(state.selectedKeys, true);
@@ -311,6 +316,77 @@ export function mount(root: HTMLElement) {
         ),
       );
     }
+  };
+
+  const problemOptions = PROBLEM_IDS.map((id) => h("option", { value: id }, t(`dashboard.problem.panels.${id}.name`)));
+  const applyProblem = async (id: ProblemId | null) => {
+    if (changingProblem || state.connection !== "connected") return;
+    if (id && (state.journeyActive || state.extraKeys.length || !problemPanelKeys(id, isSupported).length)) {
+      renderProblem();
+      return;
+    }
+    const previous = state.problemPanel;
+    const connectionId = state.connectionId;
+    changingProblem = true;
+    if (id) picker.hidden = true;
+    setProblemPanel(id);
+    renderProblem();
+    try {
+      await api.setLive(readKeys(), state.polling);
+      if (!id && state.connectionId === connectionId) problemOpen = false;
+    } catch (e) {
+      if (state.connectionId === connectionId) {
+        if (!state.journeyActive && state.problemPanel === id) setProblemPanel(previous);
+        toast(errorText(e), "error");
+      }
+    } finally {
+      changingProblem = false;
+      renderProblem();
+    }
+  };
+  const problemSelect = h("select", {
+    onchange: () => {
+      const id = PROBLEM_IDS.find((key) => key === problemSelect.value);
+      if (id) void applyProblem(id);
+    },
+  }, h("option", { value: "", disabled: true }, t("dashboard.problem.select")), problemOptions);
+  const problemHint = h("p", { class: "muted small", role: "status" });
+  const problemEffect = h("p", { class: "muted small" }, t("dashboard.problem.effect"));
+  const problemButton = button(t("dashboard.problem.title"), () => {
+    if (state.problemPanel) {
+      void applyProblem(null).then(() => problemButton.focus());
+      return;
+    }
+    problemOpen = !problemOpen;
+    if (problemOpen) picker.hidden = true;
+    renderProblem();
+    if (problemOpen && !problemSelect.disabled) problemSelect.focus();
+  }, "secondary", { "aria-controls": "dashboard-problem-panel" });
+  const problemBox = h(
+    "div",
+    { class: "card problem-panel", id: "dashboard-problem-panel", hidden: true },
+    h("label", { class: "field" }, h("span", { class: "label" }, t("dashboard.problem.symptom")), problemSelect),
+    problemHint,
+    problemEffect,
+  );
+  const renderProblem = () => {
+    const id = state.problemPanel;
+    const open = problemOpen || id !== null;
+    problemButton.textContent = t(id ? "dashboard.problem.exit" : "dashboard.problem.title");
+    problemButton.setAttribute("aria-expanded", String(open));
+    problemButton.disabled = changingProblem;
+    problemBox.hidden = !open;
+    problemOptions.forEach((option, index) => {
+      option.disabled = !problemPanelKeys(PROBLEM_IDS[index]!, isSupported).length;
+    });
+    problemSelect.value = id ?? "";
+    const unavailable = problemOptions.every((option) => option.disabled);
+    problemSelect.disabled = changingProblem || state.journeyActive || !!state.extraKeys.length || unavailable;
+    problemHint.textContent = state.journeyActive ? t("dashboard.problem.journey") :
+      id ? t(displayKeys().length ? `dashboard.problem.panels.${id}.help` : "dashboard.problem.unavailable") :
+      t(unavailable ? "dashboard.problem.unavailable" : "dashboard.problem.help");
+    problemEffect.hidden = id === null;
+    chooseBtn.hidden = id !== null;
   };
 
   const renderCards = () => {
@@ -600,41 +676,55 @@ export function mount(root: HTMLElement) {
     findingsBox.append(findingList(state.findings));
   };
 
+  const side = h(
+    "aside",
+    { class: "card findings-card" },
+    h("h2", null, t("dashboard.findings")),
+    findingsBox,
+    h("p", { class: "muted small" }, t("dashboard.findingsDisclaimer")),
+    h("h2", { class: "mt" }, t("trip.title"), " ", infoTip(t("trip.help"))),
+    tripBox,
+  );
+  const layout = h("div", { class: "dash-layout" }, grid, side);
+  const renderPanelLayout = () => {
+    const focused = !state.playback && state.problemPanel !== null;
+    side.hidden = focused;
+    layout.classList.toggle("dash-layout-focused", focused);
+    if (focused) warmEl.hidden = true;
+    else warmBadge(warmEl, state);
+  };
+
   // First visit after connecting: keep only what this car supports.
-  if (!state.selectedPanelActive && !state.playback && state.adapter && state.liveKeys.every((k) => !isSupported(k) || k === "battery_voltage")) {
+  if (!state.problemPanel && !state.selectedPanelActive && !state.playback && state.adapter && state.liveKeys.every((k) => !isSupported(k) || k === "battery_voltage")) {
     setLiveKeys(DEFAULT_KEYS.filter(isSupported));
   }
 
   renderToolbar();
   page.append(
-    h("div", { class: "page-head" }, h("h1", null, t("dashboard.title"), " ", warmEl), h("div", { class: "toolbar" }, styleSeg, state.playback ? [] : [markButton(), lastBtn, chooseBtn, recBtn, pollBtn])),
+    h("div", { class: "page-head" }, h("h1", null, t("dashboard.title"), " ", warmEl), h("div", { class: "toolbar" }, styleSeg, state.playback ? [] : [markButton(), lastBtn, problemButton, chooseBtn, recBtn, pollBtn])),
     state.playback ? "" : presetRow,
+    state.playback ? "" : problemBox,
     picker,
-    h(
-      "div",
-      { class: "dash-layout" },
-      grid,
-      h(
-        "aside",
-        { class: "card findings-card" },
-        h("h2", null, t("dashboard.findings")),
-        findingsBox,
-        h("p", { class: "muted small" }, t("dashboard.findingsDisclaimer")),
-        h("h2", { class: "mt" }, t("trip.title"), " ", infoTip(t("trip.help"))),
-        tripBox,
-      ),
-    ),
+    layout,
   );
   renderCards();
-  warmBadge(warmEl, state);
+  renderPanelLayout();
   renderPresets();
+  renderProblem();
   renderFindings();
   renderTrip();
 
   let raf = 0;
   // One redraw per animation frame, whatever asked for it.
   const redraw = () => {
-    if (!raf) raf = requestAnimationFrame(() => ((raf = 0), updateValues(), renderTrip(), warmBadge(warmEl, state)));
+    if (!raf) raf = requestAnimationFrame(() => {
+      raf = 0;
+      updateValues();
+      if (!state.problemPanel || state.playback) {
+        renderTrip();
+        warmBadge(warmEl, state);
+      }
+    });
   };
   const offs = [
     on("frame", redraw),
@@ -644,6 +734,9 @@ export function mount(root: HTMLElement) {
     on("live-keys", renderTrip),
     on("live-keys", renderCards),
     on("live-keys", renderPresets),
+    on("live-keys", renderProblem),
+    on("live-keys", renderPanelLayout),
+    on("journey", renderProblem),
     on("live-keys", () => refreshPicker()),
     on("maker", () => {
       renderCards();
@@ -654,6 +747,7 @@ export function mount(root: HTMLElement) {
       renderToolbar();
       renderCards();
       renderPresets();
+      renderProblem();
       renderTrip();
       if (!picker.hidden) renderPicker();
     }),

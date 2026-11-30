@@ -236,6 +236,9 @@ details.advanced, details.help { margin: 6px 0 14px; padding: 8px 12px; backgrou
 
 /* Dashboard */
 .dash-layout { display: grid; grid-template-columns: 1fr 320px; gap: 16px; align-items: start; }
+.dash-layout-focused { grid-template-columns: minmax(0, 1fr); }
+.problem-panel { margin-bottom: 16px; }
+.problem-panel p { margin: 8px 0 0; }
 @media (max-width: 1100px) { .dash-layout { grid-template-columns: 1fr; } }
 .value-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; }
 .value-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px 12px; display: flex; flex-direction: column; gap: 6px; box-shadow: var(--shadow); }

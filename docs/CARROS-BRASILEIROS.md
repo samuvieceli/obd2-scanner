@@ -77,6 +77,8 @@ peças), L8 a partir de 2025, com metas médias por fabricante até 2029/2031.
 O catálogo tem mais de 120 leituras do Modo 01 (padrão SAE J1979), incluindo canais adicionais de temperatura,
 turbo, filtro de partículas, ARLA 32 e bateria de tração. O painel usa a indicação de suporte do veículo.
 
+Em **Painel ao vivo → Busca de problemas**, cada opção depende dos sinais confirmados na conexão. Por exemplo, o painel de eficiência do catalisador exige a sonda antes e depois do catalisador no mesmo banco. O catálogo de parâmetros por montadora pode oferecer dados extras em **Escolher parâmetros**.
+
 ### Parâmetros do fabricante (piloto)
 
 Alguns modelos têm também leituras próprias da montadora (Modo 21/22), como temperatura do óleo, marcha engatada,

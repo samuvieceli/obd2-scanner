@@ -287,8 +287,8 @@ flowchart LR
         units["units.ts<br/>units"]
         gauge["gauge.ts<br/>dials"]
         theme["theme.ts<br/>themes and day/night button"]
-        presets["presets.ts<br/>ready-made layouts and<br/>chart presets"]
-        selected["store.ts<br/>last manual selection<br/>and available parameters"]
+        presets["presets.ts<br/>system and troubleshooting panels<br/>and chart presets"]
+        selected["store.ts<br/>saves the manual selection<br/>and limits polling during troubleshooting"]
         calc["calc.ts<br/>calculated parameters<br/>(consumption L/h and km/L)"]
         share["share.ts<br/>'Copy image' card"]
         warmup["warmup.ts<br/>engine cold / ready"]
@@ -312,6 +312,7 @@ flowchart LR
     end
     dashboard --> gauge & trip & alerts & presets & warmup & findings & makerts
     dashboard --> selected
+    presets --> selected
     diagnostics --> dtcadvice
     diagnostics --> dtcpat
     settings --> safetydlg

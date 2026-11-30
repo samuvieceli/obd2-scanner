@@ -63,6 +63,30 @@ async function smoke(page, run, data) {
   console.log("Demonstração conectada e RPM recebido pela interface.");
   if (options.screenshot) await page.screenshot({ path: join(run, "painel.png") });
 
+  await button("Visão geral").click();
+  await open("Gráficos");
+  await button("Elétrica").click();
+  await open("Painel ao vivo");
+  await button("Busca de problemas").click();
+  const problem = page.getByRole("combobox", { name: "Qual problema você quer investigar?" });
+  assert.equal(await problem.locator('option[value="catalystB2"]').isDisabled(), true);
+  await problem.selectOption("overheating");
+  const coolant = page.getByRole("article", { name: "Temperatura do líquido de arrefecimento" });
+  await coolant.locator(".value").filter({ hasText: /\d/ }).waitFor();
+  assert.equal(await page.locator(".value-grid > article").count(), 3);
+  assert.equal(await rpm.count(), 0);
+  await open("Gráficos");
+  await page.getByRole("link", { name: /Os gráficos ao vivo acompanham a Busca de problemas/ }).waitFor();
+  assert.deepEqual(await page.locator(".chart-title strong").allTextContents(),
+    ["Temperatura do líquido de arrefecimento (ECT)", "Temperatura do óleo do motor (EOT)", "Velocidade do veículo"]);
+  await open("Painel ao vivo");
+  await button("Sair da busca de problemas").click();
+  await rpm.waitFor();
+  assert.equal(await button("Visão geral").getAttribute("aria-pressed"), "true");
+  await open("Gráficos");
+  assert.equal(await button("Elétrica").getAttribute("aria-pressed"), "true");
+  console.log("Busca de problemas, gráficos focados e restauração dos painéis conferidos.");
+
   await open("Códigos de falha");
   await button("Ler códigos").click();
   await page.getByText("P0301", { exact: true }).first().waitFor();

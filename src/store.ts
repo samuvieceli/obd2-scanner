@@ -1,6 +1,7 @@
 // Application state shared by all screens, with a tiny publish/subscribe.
 import { calcInputs, isCalc } from "./calc";
 import { journeyInputs } from "./journey";
+import { problemPanelKeys, type ProblemId } from "./presets";
 import type {
   AdapterInfo,
   CmdError,
@@ -85,6 +86,7 @@ export const state = {
   liveKeys: savedLiveKeys ?? [...DEFAULT_KEYS],
   selectedKeys: loadKeys("selectedPanelKeys") ?? savedLiveKeys ?? [...DEFAULT_KEYS],
   selectedPanelActive: readJson("selectedPanelActive", (value): value is boolean => typeof value === "boolean", false),
+  problemPanel: null as ProblemId | null,
   answeredLiveKeys: new Set<string>(),
   /** Parameters chosen on the Charts screen; null = follow the dashboard. */
   chartKeys: loadKeys("chartKeys"),
@@ -213,7 +215,16 @@ function selectedLiveKeys(): string[] {
 
 /** Keys shown on the dashboard and HUD right now. */
 export function displayKeys(): string[] {
-  return state.playback ? state.playback.keys : selectedLiveKeys();
+  if (state.playback) return state.playback.keys;
+  return state.problemPanel ? problemPanelKeys(state.problemPanel, isSupported) : selectedLiveKeys();
+}
+
+/** Focus is temporary and leaves both saved dashboard selections intact. */
+export function setProblemPanel(id: ProblemId | null) {
+  if (state.problemPanel === id) return;
+  state.problemPanel = id;
+  invalidateLiveReadings();
+  emit("live-keys");
 }
 
 export function setLiveKeys(keys: string[]) {
@@ -224,6 +235,7 @@ export function setLiveKeys(keys: string[]) {
 
 /** Save manual edits separately so ready-made panels can be used temporarily. */
 export function setDashboardPanel(keys: string[], selected: boolean) {
+  setProblemPanel(null);
   if (selected) state.selectedKeys = keys;
   // Persist the migrated selection before the first preset overwrites liveKeys.
   writeJson("selectedPanelKeys", state.selectedKeys);
@@ -244,12 +256,13 @@ export function setChartKeys(keys: string[] | null) {
 }
 
 /**
- * Everything the adapter must read: the dashboard parameters plus those
- * chosen only for the charts (for a calculated value, the ones it needs)
- * during a trip of the "Viagem" screen, what its analysis needs and, with
- * the black box on, the essential parameters.
+ * The focus panel replaces the normal polling list. A trip in progress or
+ * a pre-trip check needs its own data and takes priority.
  */
 export function readKeys(includeJourney = state.journeyActive): string[] {
+  if (state.problemPanel && !state.playback && !includeJourney) {
+    return state.extraKeys.length ? state.extraKeys.filter(isSupported) : displayKeys();
+  }
   const out = selectedLiveKeys();
   for (const k of state.chartKeys ?? []) {
     const add = isCalc(k) ? (calcInputs(k, isSupported) ?? []) : isLiveAvailable(k) ? [k] : [];
