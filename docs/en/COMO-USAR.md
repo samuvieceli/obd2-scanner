@@ -390,7 +390,7 @@ In **Settings → AI (Claude Desktop)** you can let **Claude Desktop** read your
 3. Choose the **privacy**: **Private** (default) hides the VIN, the profile name and any location; dates, make and model year stay. **Everything** shows it all.
 4. Click **Set up Claude Desktop**, close and reopen Claude Desktop and ask, for example: "analyze my last recording".
 
-With access on, the recordings you make and the automatic fault recordings are added to the list by themselves (unchecked). You can also **add a recording file** or **copy the automatic recordings** that already exist. **Remove** deletes only the AI's copy; the original recording stays. The **access log** shows each query from the AI. **Delete everything for the AI** turns access off, deletes the copies, the key and the access log, and puts the options back to the defaults (Private).
+With access on, the recordings you make and the automatic fault recordings are added to the list by themselves (unchecked). You can also **add a recording file** or **copy the automatic recordings** that already exist. **Remove** deletes only the AI's copy; the original recording stays. The **access log** shows queries from the AI. If the program cannot record a query, Claude Desktop receives an error and the data stays on the computer. **Delete everything for the AI** turns access off, deletes the copies, the key and the access log, and puts the options back to the defaults (Private).
 
 The AI can only **read**: it cannot delete, change settings or send any command to the car. Its conclusions are hints, like the program's own: confirm them on the car.
 

@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Result;
 
-const FILE: &str = "acessos.jsonl";
+pub(crate) const FILE: &str = "acessos.jsonl";
 const OLD_FILE: &str = "acessos.1.jsonl";
 /// Size at which the log starts a new file (about 2,000 lines).
 pub const MAX_BYTES: u64 = 256 * 1024;
