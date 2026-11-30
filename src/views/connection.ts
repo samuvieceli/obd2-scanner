@@ -5,7 +5,7 @@ import { api, type AdapterReport, type BleDevice, type ConnectionTarget, type El
 import { t } from "../i18n";
 import { emit, invalidateLiveReadings, isDemo, on, resetLiveData, setProblemPanel, state } from "../store";
 import { busy, button, clear, errorText, h, infoTip, section, toast } from "../ui";
-import { FIRST_PROFILE, addProfileForVin, matchVin, prefs, savePrefs, setActiveProfile } from "../prefs";
+import { addProfileForVin, matchVin, prefs, savePrefs, useStandardProfile } from "../prefs";
 import { normalizeVin } from "../vin";
 import { loadMaker } from "../maker";
 import { currentHistoryVehicle } from "../history";
@@ -29,7 +29,7 @@ export function reportVin(value: string | null) {
   const connectionId = state.connectionId;
   if (offeredVin?.connectionId === connectionId && offeredVin.vin === vin) return;
   offeredVin = { connectionId, vin };
-  setActiveProfile(FIRST_PROFILE);
+  useStandardProfile();
   void ask(t("archive.createProfileQuestion", { vin }), {
     title: t("archive.identify"),
     okLabel: t("archive.createProfile"),

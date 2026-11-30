@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "./i18n";
 import type { RecordingStatus } from "./api";
 import { historyFileName, historyVehicleKey, promptAfterRecording, type HistoryVehicle } from "./history";
+import { FIRST_PROFILE, STANDARD_PROFILE, matchVin, newProfile, profile, savePrefs, useStandardProfile } from "./prefs";
 
 const mocked = vi.hoisted(() => ({
   ask: vi.fn(),
@@ -41,7 +42,16 @@ describe("local history", () => {
   it("uses different groups for Default vehicles and falls back to an explicitly selected profile", () => {
     expect(historyVehicleKey(vehicle)).not.toBe(historyVehicleKey({ ...vehicle, vin: "9BWAB45UXRT000124" }));
     expect(historyVehicleKey({ ...vehicle, vin: null, profileId: "manual" })).toBe("profile:manual");
-    expect(historyVehicleKey({ ...vehicle, vin: null, profileId: "default" })).toBe("unidentified");
+    expect(historyVehicleKey({ ...vehicle, vin: null, profileId: STANDARD_PROFILE })).toBe("unidentified");
+  });
+
+  it("selects a separate Standard profile and preserves a VIN on the original profile", () => {
+    const previous = { ...newProfile("Carro anterior", FIRST_PROFILE), vin: vehicle.vin };
+    savePrefs({ profiles: [previous], activeProfile: previous.id });
+    useStandardProfile();
+    expect(profile()).toMatchObject({ id: STANDARD_PROFILE, name: "Padrão", vin: null });
+    expect(matchVin(vehicle.vin!)).toEqual({ kind: "switched", profile: previous });
+    expect(profile()).toEqual(previous);
   });
 
   it("preserves type, profile, times with offsets, and duration in export names", () => {

@@ -7,7 +7,7 @@ import { baseUnitOf, button, clear, h, infoTip, section, toast, unitOf } from ".
 import { aiSection } from "./ai-access";
 import { debugSection } from "./debug-mode";
 import { historySection } from "./history";
-import { DEFAULT_ALERTS, newProfile, prefs, profile, savePrefs, saveProfile, setActiveProfile, setFuelRegion, type AlertRule, type FuelType, type Profile } from "../prefs";
+import { DEFAULT_ALERTS, STANDARD_PROFILE, newProfile, prefs, profile, savePrefs, saveProfile, setActiveProfile, setFuelRegion, type AlertRule, type FuelType, type Profile } from "../prefs";
 import { calibratedFills, resetCalibration } from "../trip";
 import { changeLanguage, displayUnit, fromDisplay, saveUnits, toDisplay, UNIT_CHOICES, UNIT_PRESETS, units, type UnitPrefs } from "../units";
 import { pidText } from "../i18n";
@@ -134,6 +134,7 @@ function profilesSection(offs: (() => void)[]): HTMLElement {
         h("input", {
           type: "text",
           value: p.name,
+          disabled: p.id === STANDARD_PROFILE,
           maxlength: 40,
           onchange: (e: Event) => {
             const name = (e.target as HTMLInputElement).value.trim();

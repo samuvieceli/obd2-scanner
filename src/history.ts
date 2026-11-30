@@ -2,7 +2,7 @@ import { ask } from "@tauri-apps/plugin-dialog";
 import { api, type RecordingStatus } from "./api";
 import { pickExport } from "./file-dialog";
 import { getLang, t } from "./i18n";
-import { FIRST_PROFILE, prefs, profile } from "./prefs";
+import { FIRST_PROFILE, STANDARD_PROFILE, prefs, profile } from "./prefs";
 import { normalizeVin } from "./vin";
 import { diagnosticsSaved } from "./recording-diagnostics";
 import { emit, isDemo, state } from "./store";
@@ -36,8 +36,8 @@ export function currentHistoryVehicle(): HistoryVehicle {
   const active = profile();
   const vin = demo ? null : normalizeVin(state.vehicle?.identity.vin);
   const selected = vin
-    ? prefs().profiles.find((item) => item.id !== FIRST_PROFILE && normalizeVin(item.vin) === vin)
-    : active.id !== FIRST_PROFILE ? active : undefined;
+    ? prefs().profiles.find((item) => item.id !== STANDARD_PROFILE && normalizeVin(item.vin) === vin)
+    : active.id !== STANDARD_PROFILE && (active.id !== FIRST_PROFILE || !!normalizeVin(active.vin)) ? active : undefined;
   return {
     vin,
     profileId: selected?.id ?? null,
@@ -49,7 +49,7 @@ export function currentHistoryVehicle(): HistoryVehicle {
 
 export function historyVehicleKey(vehicle: HistoryVehicle): string {
   if (vehicle.vin) return `vin:${vehicle.vin}`;
-  if (vehicle.profileId && vehicle.profileId !== FIRST_PROFILE) return `profile:${vehicle.profileId}`;
+  if (vehicle.profileId && vehicle.profileId !== STANDARD_PROFILE) return `profile:${vehicle.profileId}`;
   return "unidentified";
 }
 

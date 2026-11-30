@@ -7,7 +7,7 @@ import {
   type HistoryEntry, type HistoryKind,
 } from "../history";
 import { t } from "../i18n";
-import { FIRST_PROFILE, profile } from "../prefs";
+import { STANDARD_PROFILE, profile } from "../prefs";
 import { emit, on, state } from "../store";
 import { busy, button, clear, errorText, h, section, toast } from "../ui";
 import { normalizeVin } from "../vin";
@@ -104,7 +104,7 @@ export function historySection(offs: (() => void)[]) {
       }
       const current = currentHistoryVehicle();
       const activeProfile = profile();
-      if (state.connection !== "connected" && activeProfile.id !== FIRST_PROFILE) {
+      if (state.connection !== "connected" && activeProfile.id !== STANDARD_PROFILE) {
         current.vin = normalizeVin(activeProfile.vin);
       }
       const active = historyVehicleKey(current);

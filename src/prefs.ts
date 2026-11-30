@@ -90,6 +90,8 @@ export const DEFAULT_ALERTS: AlertRule[] = [
 
 /** Id of the first profile (also given to results saved before profiles existed). */
 export const FIRST_PROFILE = "default";
+/** Fallback without a vehicle association. Older first profiles can own a VIN. */
+export const STANDARD_PROFILE = "standard";
 
 export function newProfile(name: string, id = `p${Date.now().toString(36)}`): Profile {
   return { id, name, vin: null, fuel: "auto", displacementL: 1.6, volumetricEff: 0.85, fuelMethod: null, mafFactor: 1, fills: [], alerts: structuredClone(DEFAULT_ALERTS) };
@@ -190,6 +192,9 @@ export function setFuelRegion(region: FuelRegion) {
 export function relabelProfileName(name: string, from: Lang, to: Lang): string {
   const texts = (l: Lang) => LANGS.find((x) => x.id === l)!.messages.profiles;
   const [a, b] = [texts(from), texts(to)];
+  if (name === LANGS.find((x) => x.id === from)!.messages.archive.defaultProfile) {
+    return LANGS.find((x) => x.id === to)!.messages.archive.defaultProfile;
+  }
   if (name === a.defaultName) return b.defaultName;
   const [before, after] = a.newName.split("{n}");
   const n = name.startsWith(before) && name.endsWith(after) ? name.slice(before.length, name.length - after.length) : "";
@@ -203,6 +208,14 @@ export function setActiveProfile(id: string) {
   emit("profile");
 }
 
+export function useStandardProfile() {
+  const { profiles } = prefs();
+  if (!profiles.some((p) => p.id === STANDARD_PROFILE)) {
+    savePrefs({ profiles: [...profiles, newProfile(t("archive.defaultProfile"), STANDARD_PROFILE)] });
+  }
+  setActiveProfile(STANDARD_PROFILE);
+}
+
 /** What to tell the user after the connected car's VIN became known. */
 export type VinMatch = { kind: "same" } | { kind: "switched"; profile: Profile } | { kind: "unknown" };
 
@@ -211,7 +224,7 @@ export function matchVin(vin: string): VinMatch {
   const connected = normalizeVin(vin);
   if (!connected) return { kind: "unknown" };
   const active = profile();
-  const owner = prefs().profiles.find((p) => p.id !== FIRST_PROFILE && normalizeVin(p.vin) === connected);
+  const owner = prefs().profiles.find((p) => p.id !== STANDARD_PROFILE && normalizeVin(p.vin) === connected);
   if (owner) {
     if (owner.id === active.id) return { kind: "same" };
     setActiveProfile(owner.id);
@@ -221,7 +234,7 @@ export function matchVin(vin: string): VinMatch {
 }
 
 export function addProfileForVin(vin: string) {
-  const known = prefs().profiles.find((p) => p.id !== FIRST_PROFILE && normalizeVin(p.vin) === vin);
+  const known = prefs().profiles.find((p) => p.id !== STANDARD_PROFILE && normalizeVin(p.vin) === vin);
   if (known) {
     setActiveProfile(known.id);
     return;
