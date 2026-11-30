@@ -63,6 +63,23 @@ async function smoke(page, run, data) {
   console.log("Demonstração conectada e RPM recebido pela interface.");
   if (options.screenshot) await page.screenshot({ path: join(run, "painel.png") });
 
+  const boost = "Pressão de sobrealimentação medida – A";
+  const manifold = "Pressão absoluta do coletor de admissão (MAP)";
+  const ethanol = page.getByRole("article", { name: "Teor de álcool no combustível" });
+  await button("Admissão e turbo").click();
+  for (const name of [boost, manifold]) {
+    await page.getByRole("article", { name, exact: true }).locator(".value").filter({ hasText: /\d/ }).waitFor();
+  }
+  await open("Gráficos");
+  await button("Turbo").click();
+  for (const name of [boost, manifold]) {
+    await page.locator(".chart-title strong").filter({ hasText: name }).waitFor();
+  }
+  await open("Painel ao vivo");
+  await button("Injeção e combustível").click();
+  await ethanol.locator(".value").filter({ hasText: /\d/ }).waitFor();
+  console.log("Pressões de turbo e coletor em painéis e gráficos e teor de etanol na injeção conferidos.");
+
   await button("Visão geral").click();
   await open("Gráficos");
   await button("Elétrica").click();
