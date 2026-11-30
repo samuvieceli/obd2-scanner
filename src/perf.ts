@@ -71,6 +71,8 @@ export interface PerfResult {
 
 export type PerfPhase = "waiting" | "ready" | "running";
 
+export type PerfAbort = "gap" | "reversed" | "stalled" | "timeout" | "released" | "cancelled" | "changed" | "left" | "connection";
+
 export interface PerfStatus {
   test: PerfTestId;
   phase: PerfPhase;
@@ -131,7 +133,10 @@ export class PerfDetector {
   /** Rolling tests: hard acceleration after a cruise, start speed not reached yet. */
   private kicks = new Map<PerfTestId, { t: number; v: number }>();
 
-  constructor(private readonly tests: PerfTestDef[] = PERF_TESTS) {}
+  constructor(
+    private readonly tests: PerfTestDef[] = PERF_TESTS,
+    private readonly discarded: (test: PerfTestId, reason: PerfAbort) => void = () => {},
+  ) {}
 
   reset() {
     this.last = null;
@@ -145,9 +150,14 @@ export class PerfDetector {
 
   /** Steady cruise near the start speed of `def` during the `CRUISE_S` seconds before `t`. */
   private cruising(def: PerfTestDef, t: number): boolean {
-    const s = this.recent.filter((x) => x.t <= t && x.t >= t - CRUISE_S - 1e-9);
-    if (s.length < 2 || s[0].t > t - CRUISE_S * 0.9) return false;
-    const vs = s.map((x) => x.v);
+    const from = t - CRUISE_S;
+    const before = this.recent.findIndex((x) => x.t > from + 1e-9) - 1;
+    if (before < 0) return false;
+    const s = this.recent.slice(before).filter((x) => x.t <= t);
+    if (s.length < 2) return false;
+    const [a, b] = s;
+    const border = a.v + ((b.v - a.v) * Math.max(0, from - a.t)) / (b.t - a.t);
+    const vs = [border, ...s.slice(1).map((x) => x.v)];
     const lo = Math.min(...vs);
     const hi = Math.max(...vs);
     return hi - lo <= CRUISE_BAND_KMH && lo >= def.from - CRUISE_BELOW_KMH && hi <= def.from + CRUISE_ABOVE_KMH;
@@ -187,6 +197,7 @@ export class PerfDetector {
     }
     const dt = t - prev.t;
     if (dt > MAX_GAP_S) {
+      for (const test of new Set([...this.runs.keys(), ...this.kicks.keys()])) this.discarded(test, "gap");
       this.runs.clear();
       this.kicks.clear();
       this.recent = [{ t, v }];
@@ -219,7 +230,10 @@ export class PerfDetector {
           run.progressT = t;
         }
         const reached = braking ? v <= Math.max(def.to, STOP_KMH) : v >= def.to;
-        if (reached) {
+        if (t - run.startT > MAX_RUN_S) {
+          this.runs.delete(def.id);
+          this.discarded(def.id, "timeout");
+        } else if (reached) {
           const level = braking ? Math.max(def.to, STOP_KMH) : def.to;
           const endT = crossing(prev.t, prev.v, t, v, level);
           // Remove the part of the last step after the end point.
@@ -238,8 +252,9 @@ export class PerfDetector {
         } else {
           const turnedBack = braking ? v > run.extreme + TURN_BACK_KMH : v < run.extreme - TURN_BACK_KMH;
           const stalled = t - run.progressT > STALL_S;
-          if (turnedBack || stalled || t - run.startT > MAX_RUN_S || (!braking && def.from === 0 && v < STILL_KMH)) {
+          if (turnedBack || stalled || (!braking && def.from === 0 && v < STILL_KMH)) {
             this.runs.delete(def.id);
+            this.discarded(def.id, stalled && !turnedBack ? "stalled" : "reversed");
           }
         }
         continue;
@@ -273,6 +288,7 @@ export class PerfDetector {
         if (v < prev.v - 1 || t - kick.t > KICK_MAX_S) {
           // Lifted off, or never got there: wait for a new cruise.
           this.kicks.delete(def.id);
+          this.discarded(def.id, v < prev.v - 1 ? "released" : "timeout");
         } else if (kick.v >= def.from) {
           // Cruising at (or just above) the start speed: the kick is the start.
           this.kicks.delete(def.id);
@@ -287,7 +303,7 @@ export class PerfDetector {
 
     this.trend = slope;
     this.recent.push({ t, v });
-    while (this.recent.length && this.recent[0].t < t - CRUISE_S - 1) this.recent.shift();
+    while (this.recent[1] && this.recent[1].t <= t - CRUISE_S) this.recent.shift();
     if (v < STILL_KMH) this.stillSince ??= t;
     else this.stillSince = null;
     return done;

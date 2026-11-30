@@ -145,7 +145,7 @@ The **Pre-purchase check** screen helps you look at a used car before buying it.
 
 ## 6b. Performance tests
 
-Open **Performance tests** and drive: there is no start button. The program recognizes each test by itself and keeps the result (time, distance and average acceleration):
+Open **Performance tests** and drive: the program recognizes each test by itself and keeps the result (time, distance and average acceleration):
 
 | Test | How to do it | When it starts and ends |
 | --- | --- | --- |
@@ -157,7 +157,9 @@ Why the rolling test needs a steady speed first: in a real passing maneuver the 
 
 One test at a time: tick **Do this test** on the card of the test you will do (0–100 is chosen at the start). Only that one is active; the others are grayed out and measure nothing. Changing test discards a measurement in progress. The choice is saved per car (profile).
 
-The test is discarded if you lift off the pedal (the speed drops), if the speed stops rising for 3 seconds or if reading fails. The times are calculated between two readings (interpolation), so the accuracy is close to 0.1 s with 8 or more readings per second. **Precise mode** reads only the speed while the screen is open, to get more readings. **Do tests only in a closed and safe place, never on public roads.** It also works with a recording played back.
+The program shows why it discards a run, for example if speed reverses, stops making progress for three seconds or readings are lost. It estimates the speed crossings between samples and shows the actual speed sample rate. With only a few readings, treat the time as approximate.
+
+In normal mode, speed has priority and the other selected sensors are still read in turn. **Precise mode for one run** reads speed alone. Press it before the maneuver. If the test does not start within 45 seconds, the other readings resume. They also resume when the run finishes or is discarded, when you cancel or when you leave the screen. An active recording keeps the speed and marks the interruption of the other sensors. **Do tests only in a closed and safe place, never on public roads.** A recording can also be played back to estimate a run from the speed samples it contains.
 
 ## 6c. Guided tests
 
@@ -498,6 +500,6 @@ While recording, the program also keeps a **safety copy** on the disk, updated a
 - **Standard CSV**: separator `,` and decimal point.
 - **JSON**: the complete recording, it can be reopened in the program (**Recordings & reports → Replay recording** or **View on charts**).
 - **PNG**: an image of the charts.
-- **Diagnostic report**: made from a recording, only when you ask. Under **Recordings & reports → Diagnostic report**, choose **Report of the last recording** or **Report of a saved recording…** (a JSON). The report opens on screen, with the buttons *Print / save as PDF* (choose "Microsoft Print to PDF") and *Save report (HTML)*. It brings the vehicle and adapter data, the trouble codes read at the start (and those that appeared until the end), the freeze frame, readiness, Mode 06, the hints found over the whole trip (with the moment they appeared), charts of the main parameters with the marked events and a table with the minimum, average and maximum of each parameter. Recordings made in old versions also work, but without codes, readiness and Mode 06.
+- **Diagnostic report**: made from a recording, only when you ask. Under **Recordings & reports → Diagnostic report**, choose **Report of the last recording** or **Report of a saved recording…** (a JSON). The report opens on screen, with the buttons *Print / save as PDF* (choose "Microsoft Print to PDF") and *Save report (HTML)*. It brings the vehicle and adapter data, the trouble codes read at the start (and those that appeared until the end), the freeze frame, readiness, Mode 06, the hints found over the whole trip (with the moment they appeared), charts of the main parameters with the marked events and a table with the minimum, average and maximum of each parameter. Recordings made in old versions also work, but without codes, readiness and Mode 06. The report also lists scanner alerts separately from codes, the coverage of each sensor, the CAN source when available and any performance runs recorded on the performance screen.
 
 **What the recording keeps:** the parameters read (those of the Live dashboard and the extra ones chosen in the Charts) and, along with them, a diagnostic reading at the start (vehicle, trouble codes with freeze frame, readiness and Mode 06) and another at the end (codes and readiness). These readings only query the car, they never clear or change anything. If the car does not answer one of them, the recording continues normally and the report says what was missing.

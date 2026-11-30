@@ -63,6 +63,17 @@ async function smoke(page, run, data) {
   console.log("Demonstração conectada e RPM recebido pela interface.");
   if (options.screenshot) await page.screenshot({ path: join(run, "painel.png") });
 
+  await open("Testes de desempenho");
+  await page.getByText(/leituras de velocidade por segundo/).waitFor();
+  await button("Modo preciso para uma prova").click();
+  await page.getByText(/Modo preciso ativo/).waitFor();
+  await button("Cancelar modo preciso").click();
+  await page.getByText(/O modo preciso foi cancelado/).waitFor();
+  await button("Modo preciso para uma prova").waitFor();
+  await open("Painel ao vivo");
+  await rpm.waitFor();
+  console.log("Modo preciso de uma prova, cancelamento e retomada dos sensores conferidos.");
+
   await open("Códigos de falha");
   await button("Ler códigos").click();
   await page.getByText("P0301", { exact: true }).first().waitFor();

@@ -1,3 +1,4 @@
+import { canAddress } from "../units";
 // Live dashboard: value cards for the selected parameters + interpretation.
 import { api } from "../api";
 import { pidText, t } from "../i18n";
@@ -365,7 +366,10 @@ export function mount(root: HTMLElement) {
         ? t(supportStatus(key) === "unconfirmed" ? "dashboard.unconfirmed" : "dashboard.noReading")
         : "";
       c.value.textContent = fmtValue(key, v);
-      c.value.title = hint;
+      const sender = state.latestSources[key];
+      c.value.title = hint || (v === undefined ? "" : sender !== undefined
+        ? t("report.sourceCan", { address: canAddress(sender) })
+        : key === "battery_voltage" ? t("report.sourceAdapter") : t("report.sourceUnknown"));
       if (hint) c.value.setAttribute("aria-label", hint);
       else c.value.removeAttribute("aria-label");
       const mm = state.minmax[key];

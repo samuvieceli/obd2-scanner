@@ -448,6 +448,11 @@ impl Interpreter {
         out
     }
 
+    /// Whether the latest evaluation confirmed this finding without a hold.
+    pub fn confirmed_now(&self, id: &str) -> bool {
+        self.confirmed_at.get(id) == Some(&self.now)
+    }
+
     // --- causes and clues -------------------------------------------------
 
     /// The air sensor this car reports (the lean/rich causes name it).
@@ -703,10 +708,13 @@ impl Interpreter {
     /// Warm engine, closed loop, no fuel cut, not at full load: fuel trims
     /// mean something.
     fn steady_mixture(&self) -> bool {
+        self.mixture_conditions() && self.sustained("closed_loop_b1", 5.0, |v| v >= 0.5)
+    }
+
+    fn mixture_conditions(&self) -> bool {
         self.running()
             && self.running_for() >= 60.0
             && self.coolant().is_some_and(|c| c >= WARM_C)
-            && self.closed_loop(5.0)
             && !self.fuel_cut(10.0)
             && self.latest("engine_load").is_none_or(|l| l < 80.0)
     }
@@ -748,24 +756,26 @@ impl Interpreter {
         let steady = self.steady_mixture();
         let totals = BANKS.map(|b| self.bank_total(b));
         for (i, bank) in BANKS.iter().enumerate() {
-            let mixture = |id: &str| {
-                id.starts_with("mixture_")
-                    && (id.ends_with(bank) || (*bank == "b1" && id == "mixture_ok"))
-            };
             let (Some(s), Some(l)) = (
                 self.window(&format!("stft_{bank}"), 10.0),
                 self.latest(&format!("ltft_{bank}")),
             ) else {
                 continue;
             };
-            if !steady || s.dt < 8.0 {
-                if self.running() {
-                    self.hold(out, mixture);
-                }
+            if s.dt < 8.0 {
                 continue;
             }
             let total = s.mean + l;
             let vals = [("stft", s.mean), ("ltft", l), ("total", total)];
+            if !steady {
+                if total.abs() > 10.0
+                    && self.mixture_conditions()
+                    && self.latest("closed_loop_b1").is_none()
+                {
+                    out.push(finding(&format!("mixture_unverified_{bank}"), Info, &vals));
+                }
+                continue;
+            }
             let id = |what: &str| format!("mixture_{what}_{bank}");
             let found = if self.hyst(&id("very_lean"), total > 20.0, total > 17.0) {
                 finding(&id("very_lean"), Warning, &vals)
@@ -1296,14 +1306,32 @@ mod tests {
         let mut i = Interpreter::new();
         // A corner: the level dips for a few seconds only.
         feed(&mut i, 0, 20, &[("fuel_level", 30.0)]);
-        assert!(!has(&feed(&mut i, 20, 3, &[("fuel_level", 8.0)]), "fuel_low"));
-        assert!(!has(&feed(&mut i, 23, 5, &[("fuel_level", 30.0)]), "fuel_low"));
+        assert!(!has(
+            &feed(&mut i, 20, 3, &[("fuel_level", 8.0)]),
+            "fuel_low"
+        ));
+        assert!(!has(
+            &feed(&mut i, 23, 5, &[("fuel_level", 30.0)]),
+            "fuel_low"
+        ));
         // Really low: on after 10 s, kept while just below 12 %.
-        assert!(!has(&feed(&mut i, 28, 8, &[("fuel_level", 8.0)]), "fuel_low"));
-        assert!(has(&feed(&mut i, 36, 4, &[("fuel_level", 8.0)]), "fuel_low"));
-        assert!(has(&feed(&mut i, 40, 3, &[("fuel_level", 11.0)]), "fuel_low"));
+        assert!(!has(
+            &feed(&mut i, 28, 8, &[("fuel_level", 8.0)]),
+            "fuel_low"
+        ));
+        assert!(has(
+            &feed(&mut i, 36, 4, &[("fuel_level", 8.0)]),
+            "fuel_low"
+        ));
+        assert!(has(
+            &feed(&mut i, 40, 3, &[("fuel_level", 11.0)]),
+            "fuel_low"
+        ));
         // Refuelled: off.
-        assert!(!has(&feed(&mut i, 43, 3, &[("fuel_level", 60.0)]), "fuel_low"));
+        assert!(!has(
+            &feed(&mut i, 43, 3, &[("fuel_level", 60.0)]),
+            "fuel_low"
+        ));
     }
 
     // --- coolant ---------------------------------------------------------
@@ -1487,7 +1515,21 @@ mod tests {
     }
 
     #[test]
-    fn mixture_verdict_is_held_during_a_brief_fuel_cut() {
+    fn missing_loop_state_reports_uncertainty_without_a_mixture_diagnosis() {
+        let mut samples = with(&WARM_IDLE, &[("stft_b1", -6.0), ("ltft_b1", -8.0)]);
+        samples.retain(|(key, _)| *key != "closed_loop_b1");
+        let mut i = Interpreter::new();
+        let found = feed(&mut i, 0, 12, &samples);
+        assert!(has(&found, "mixture_unverified_b1"));
+        assert!(!has(&found, "mixture_rich_b1"));
+        let confirmed = with(&samples, &[("closed_loop_b1", 1.0)]);
+        let found = feed(&mut i, 13, 12, &confirmed);
+        assert!(has(&found, "mixture_rich_b1"));
+        assert!(!has(&found, "mixture_unverified_b1"));
+    }
+
+    #[test]
+    fn mixture_verdict_is_not_confirmed_during_fuel_cut() {
         let lean = with(&WARM_IDLE, &[("stft_b1", 6.0), ("ltft_b1", 8.0)]);
         let mut i = Interpreter::new();
         assert!(has(&feed(&mut i, 0, 12, &lean), "mixture_lean_b1"));
@@ -1495,7 +1537,7 @@ mod tests {
             &lean,
             &[("rpm", 2200.0), ("engine_load", 5.0), ("speed", 60.0)],
         );
-        assert!(has(&feed(&mut i, 12, 3, &cut), "mixture_lean_b1"));
+        assert!(!has(&feed(&mut i, 12, 3, &cut), "mixture_lean_b1"));
     }
 
     #[test]
@@ -2327,6 +2369,14 @@ mod tests {
                 ("catalyst_temp_b1s1", e.catalyst_temp),
                 ("module_voltage", e.module_voltage),
                 ("run_time", e.run_time),
+                (
+                    "closed_loop_b1",
+                    if e.coolant >= 60.0 && e.load >= 10.0 {
+                        1.0
+                    } else {
+                        0.0
+                    },
+                ),
             ] {
                 i.push(k, t, v);
             }

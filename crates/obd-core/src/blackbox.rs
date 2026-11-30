@@ -132,6 +132,9 @@ impl BlackBox {
                     .map(|f| Frame {
                         t_ms: f.t_ms - start_ms,
                         values: f.values.clone(),
+                        sources: f.sources.clone(),
+                        speed_age_ms: f.speed_age_ms,
+                        precise: f.precise,
                     })
                     .collect();
                 self.capture = Some(Capture {
@@ -151,6 +154,7 @@ impl BlackBox {
             t_ms: now_ms.saturating_sub(c.start_ms),
             kind: kind.to_string(),
             code: code.to_string(),
+            performance: None,
         });
         result
     }
@@ -281,6 +285,7 @@ mod tests {
         Frame {
             t_ms,
             values: [("rpm", t_ms as f64)].into(),
+            ..Frame::default()
         }
     }
 
@@ -317,7 +322,8 @@ mod tests {
             vec![Event {
                 t_ms: 120_000,
                 kind: "dtc_stored".into(),
-                code: "P0301".into()
+                code: "P0301".into(),
+                performance: None,
             }]
         );
         assert!(!b.is_capturing());

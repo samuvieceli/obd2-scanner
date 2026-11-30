@@ -167,6 +167,7 @@ export interface Readiness {
 }
 
 export interface VehicleIdentity {
+  ecu_address?: number | null;
   vin: string | null;
   calibration_id: string | null;
   ecu_name: string | null;
@@ -217,6 +218,18 @@ export interface AutoEvent {
   /** Trouble code or parameter key; missing when there is none. */
   code?: string;
 }
+
+export type PerformanceEvent =
+  | { state: "selected" | "armed" | "started" }
+  | { state: "discarded"; reason: import("./perf").PerfAbort }
+  | { state: "finished"; time_ms: number; distance_dm: number; rate_deci_hz: number };
+
+export type RecordedEvent = AutoEvent | {
+  t_ms: number;
+  kind: "performance" | "performance_precise";
+  code: import("./perf").PerfTestId;
+  performance: PerformanceEvent;
+};
 
 /** News of the black box (`blackbox` event). */
 export interface BlackBoxNews {
@@ -317,6 +330,9 @@ export interface LiveFrame {
   connection_id?: number;
   t_ms: number;
   values: Record<string, number>;
+  speed_age_ms?: number | null;
+  sources?: Record<string, number>;
+  precise?: boolean;
   missing: string[];
   deferred: string[];
   rate_hz: number;
@@ -378,7 +394,13 @@ export interface Session {
   protocol: string;
   vehicle: VehicleIdentity;
   pids: PidMeta[];
-  frames: { t_ms: number; values: Record<string, number> }[];
+  frames: {
+    t_ms: number;
+    values: Record<string, number>;
+    speed_age_ms?: number;
+    precise?: boolean;
+    sources?: Record<string, number>;
+  }[];
   /** Names in the loaded frames, calculated during native import. */
   frameKeys?: string[];
   /** Moments marked by the driver, ms since the start (missing in old files). */
@@ -386,7 +408,7 @@ export interface Session {
   /** Diagnostic reads saved with the recording (missing in old files). */
   diagnostics?: DiagnosticSnapshot[];
   /** Faults the program noticed (missing when none). */
-  events?: AutoEvent[];
+  events?: RecordedEvent[];
   /** Saved by the black box around a fault. */
   automatic?: boolean;
 }
@@ -437,11 +459,15 @@ export interface RecordingReport {
   duration_s: number;
   frames: number;
   marks: number[];
-  events: AutoEvent[];
+  events: RecordedEvent[];
   automatic: boolean;
   diagnostics: DiagnosticSnapshot[];
-  stats: { key: string; unit: string; min: number; avg: number; max: number; count: number }[];
-  findings: (Finding & { first_s: number; last_s: number; seconds: number })[];
+  stats: {
+    key: string; unit: string; min: number; avg: number; max: number; count: number;
+    time_avg?: number | null; covered_s?: number; sources?: number[]; unknown_sources?: number;
+  }[];
+  coverage?: { from_s: number; to_s: number; keys: string[]; precise_frames: number; frames: number }[];
+  findings: (Finding & { first_s: number; last_s: number; seconds: number; episodes?: number })[];
   charts: { key: string; unit: string; t: number[]; v: number[] }[];
 }
 
@@ -471,7 +497,11 @@ export const api = {
     invoke<ConnectResult>("connect", { request: { target, config, demoQuirky, autoReconnect, connectionId } }),
   retryVehicle: () => invoke<AdapterInfo>("retry_vehicle"),
   disconnect: () => invoke<void>("disconnect"),
-  setLive: (keys: string[], polling: boolean) => invoke<void>("set_live", { keys, polling }),
+  setLive: (keys: string[], polling: boolean, mode?: "normal" | "performance" | "precise", connectionId?: number) =>
+    invoke<void>("set_live", { keys, polling, mode, connectionId }),
+  performanceEvent: (connectionId: number, startedAt: number | null, test: import("./perf").PerfTestId,
+    precise: boolean, performance: PerformanceEvent) =>
+    invoke<void>("performance_event", { connectionId, startedAt, test, precise, performance }),
   readDtcs: (lang: string) =>
     invoke<DtcReport>("read_dtcs", { lang }).then((r) => {
       const fix = gbDtc(gb(lang));

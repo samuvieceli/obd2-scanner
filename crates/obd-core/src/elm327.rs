@@ -16,8 +16,8 @@ use crate::dtc::{Dtc, decode_dtc_response};
 use crate::pid::{PIDS, PidValue, decode_supported};
 use crate::readiness::{MonitorState, Readiness, decode_readiness};
 use crate::response::{
-    assemble_can_with_headers, assemble_messages, check_errors, clean_lines, filter_responses,
-    has_interleaved_frames,
+    assemble_can_with_headers, assemble_can_with_senders, assemble_messages, check_errors,
+    clean_lines, filter_responses, has_interleaved_frames,
 };
 use crate::transport::Transport;
 use crate::vin::assemble_mode09_string;
@@ -205,6 +205,8 @@ pub struct VehicleIdentity {
     pub vin: Option<String>,
     pub calibration_id: Option<String>,
     pub ecu_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ecu_address: Option<u32>,
     /// PID 1C: OBD standard the car declares (e.g. 0x1D = OBDBr-2). The UI
     /// names the codes (SAE J1979 table).
     #[serde(default)]
@@ -233,6 +235,8 @@ pub struct Addressing {
 pub struct Elm327 {
     vehicle_contacts: u64,
     restore_headers: bool,
+    live_headers_unsupported: bool,
+    engine_sender: Option<u32>,
     deadline: Option<Instant>,
     cancelled: Option<Arc<AtomicBool>>,
     transport: Box<dyn Transport>,
@@ -255,6 +259,15 @@ pub struct Elm327 {
 /// Longest answer accepted from the adapter (a full ECU scan is a few KB).
 const MAX_REPLY_BYTES: usize = 64 * 1024;
 
+fn is_engine_sender(id: u32) -> bool {
+    id == 0x7E8 || id & 0x00FF_FFFF == 0x00DA_F110
+}
+
+fn is_engine_name(name: &str) -> bool {
+    let name = name.to_ascii_uppercase();
+    name.contains("ENGINE") || name.starts_with("ECM")
+}
+
 /// Longest wait for the answer to a clear-codes request.
 const CLEAR_TIMEOUT_MS: u64 = 8_000;
 
@@ -267,6 +280,8 @@ impl Elm327 {
         Self {
             vehicle_contacts: 0,
             restore_headers: false,
+            live_headers_unsupported: false,
+            engine_sender: None,
             deadline: None,
             cancelled: None,
             transport,
@@ -842,6 +857,21 @@ impl Elm327 {
         Ok(())
     }
 
+    /// Restore the temporary display format before releasing the adapter,
+    /// even though shutdown cancelled pending OBD requests.
+    pub fn finish_live_reading(&mut self) {
+        if !self.restore_headers || self.link_lost {
+            return;
+        }
+        let cancellation = self.cancelled.take();
+        let deadline = self
+            .deadline
+            .replace(Instant::now() + Duration::from_millis(250));
+        let _ = self.restore_standard_headers();
+        self.deadline = deadline;
+        self.cancelled = cancellation;
+    }
+
     fn reply_messages(&mut self, cmd: &str) -> Result<Vec<Vec<u8>>> {
         self.restore_standard_headers()?;
         let lines = self.command_with_retry(cmd)?;
@@ -967,6 +997,118 @@ impl Elm327 {
         }
     }
 
+    /// Leaves headers on between live requests. Any ordinary OBD request
+    /// restores the adapter's usual format first.
+    fn live_can_messages(&mut self, cmd: &str) -> Result<Option<Vec<(u32, Vec<u8>)>>> {
+        if !self.info.is_can() || self.live_headers_unsupported {
+            return Ok(None);
+        }
+        if self.addressing.is_some() || !self.restore_headers {
+            self.standard_addressing()?;
+            self.restore_headers = true;
+            match self.at_confirmed("ATH1") {
+                Ok(()) => {}
+                Err(ObdError::UnknownCommand | ObdError::NoData) => {
+                    self.restore_headers = false;
+                    self.live_headers_unsupported = true;
+                    return Ok(None);
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        let lines = self.command_with_retry(cmd)?;
+        let mut messages = assemble_can_with_senders(&lines);
+        let service = u8::from_str_radix(&cmd[..2], 16).unwrap_or_default();
+        if messages.is_empty()
+            && assemble_messages(&lines)
+                .iter()
+                .any(|m| m.first() == Some(&(service + 0x40)) || m.starts_with(&[0x7F, service]))
+        {
+            // Some clones return OK for ATH1 but still omit the headers.
+            self.restore_standard_headers()?;
+            self.live_headers_unsupported = true;
+            return Ok(None);
+        }
+        // Prefer the usual engine address. Otherwise keep a deterministic
+        // sender ordering, regardless of which reply arrived first.
+        messages
+            .sort_by_key(|(id, _)| (Some(*id) != self.engine_sender, !is_engine_sender(*id), *id));
+        Ok(Some(messages))
+    }
+
+    pub fn read_live_pids(&mut self, pids: &[u8]) -> Result<Vec<(String, f64, Option<u32>)>> {
+        if pids.is_empty() {
+            return Err(ObdError::NoData);
+        }
+        let pids = &pids[..pids.len().min(6)];
+        let cmd = pids.iter().fold(String::from("01"), |mut cmd, pid| {
+            use std::fmt::Write as _;
+            let _ = write!(cmd, "{pid:02X}");
+            cmd
+        });
+        let Some(messages) = self.live_can_messages(&cmd)? else {
+            let readings = if let [pid] = pids {
+                self.read_pid_values(*pid)?
+            } else {
+                self.read_pids_multi(pids)?
+            };
+            return Ok(readings
+                .into_iter()
+                .map(|(key, value)| (key, value, None))
+                .collect());
+        };
+        let mut out = Vec::new();
+        let mut seen = Vec::new();
+        for (sender, message) in messages {
+            if let Some(readings) = Self::decode_live_group(&message, pids, &mut seen)? {
+                out.extend(
+                    readings
+                        .into_iter()
+                        .map(|(key, value)| (key, value, Some(sender))),
+                );
+            }
+        }
+        if out.is_empty() {
+            Err(ObdError::NoData)
+        } else {
+            Ok(out)
+        }
+    }
+
+    fn decode_live_group(
+        message: &[u8],
+        pids: &[u8],
+        seen: &mut Vec<u8>,
+    ) -> Result<Option<Vec<(String, f64)>>> {
+        if message.first() != Some(&0x41) {
+            return Ok(None);
+        }
+        let mut readings = Vec::new();
+        let mut decoded = Vec::new();
+        let mut rest = &message[1..];
+        while let Some((&pid, data)) = rest.split_first() {
+            if pid == 0 && data.iter().all(|byte| *byte == 0) {
+                break;
+            }
+            let Some(first) = PIDS.iter().find(|d| d.pid == pid && pids.contains(&pid)) else {
+                return Ok(None);
+            };
+            let Some((data, tail)) = data.split_at_checked(first.bytes) else {
+                return Ok(None);
+            };
+            if !seen.contains(&pid) && !decoded.contains(&pid) {
+                let before = readings.len();
+                Self::append_pid_values(pid, data, &mut readings)?;
+                if readings.len() > before {
+                    decoded.push(pid);
+                }
+            }
+            rest = tail;
+        }
+        seen.extend(decoded);
+        Ok(Some(readings))
+    }
+
     /// Reads several mode 01 PIDs in one request (CAN allows up to 6).
     /// Returns `(key, value)` for every key of every PID answered; PIDs
     /// missing from the answer are simply absent.
@@ -979,31 +1121,10 @@ impl Elm327 {
         }
         let mut out = Vec::new();
         let mut seen = Vec::new();
-        'messages: for m in self.reply_messages(&cmd)? {
-            if m.first() != Some(&0x41) {
-                continue;
+        for message in self.reply_messages(&cmd)? {
+            if let Some(readings) = Self::decode_live_group(&message, pids, &mut seen)? {
+                out.extend(readings);
             }
-            let mut readings = Vec::new();
-            let mut decoded = Vec::new();
-            let mut rest = &m[1..];
-            while let Some((&pid, data)) = rest.split_first() {
-                if pid == 0 && data.iter().all(|byte| *byte == 0) {
-                    break;
-                }
-                let Some(first) = PIDS.iter().find(|d| d.pid == pid && pids.contains(&pid)) else {
-                    continue 'messages;
-                };
-                let Some((data, tail)) = data.split_at_checked(first.bytes) else {
-                    continue 'messages;
-                };
-                if !seen.contains(&pid) && !decoded.contains(&pid) {
-                    Self::append_pid_values(pid, data, &mut readings)?;
-                    decoded.push(pid);
-                }
-                rest = tail;
-            }
-            seen.extend(decoded);
-            out.extend(readings);
         }
         if out.is_empty() {
             return Err(ObdError::NoData);
@@ -1332,6 +1453,19 @@ impl Elm327 {
 
     /// VIN, calibration ID and ECU name (mode 09). Missing items stay `None`.
     pub fn read_vehicle_identity(&mut self) -> VehicleIdentity {
+        if self.info.is_can() && !self.live_headers_unsupported {
+            let identity = self.read_headed_identity();
+            if self.restore_standard_headers().is_ok()
+                && let Some(identity) = identity
+            {
+                if is_engine_sender(identity.ecu_address.unwrap_or(0))
+                    || identity.ecu_name.as_deref().is_some_and(is_engine_name)
+                {
+                    self.engine_sender = identity.ecu_address;
+                }
+                return identity;
+            }
+        }
         let can = self.info.is_can();
         let read = |me: &mut Self, pid: u8| -> Option<String> {
             me.request(0x09, &[pid])
@@ -1347,9 +1481,61 @@ impl Elm327 {
             vin: self.read_vin(),
             calibration_id: read(self, 0x04),
             ecu_name: read(self, 0x0A),
+            ecu_address: None,
             obd_standard: byte(self, 0x1C),
             fuel_type: byte(self, 0x51),
         }
+    }
+
+    fn read_headed_identity(&mut self) -> Option<VehicleIdentity> {
+        let mut read = |mode: u8, pid: u8| {
+            self.live_can_messages(&format!("{mode:02X}{pid:02X}"))
+                .ok()
+                .flatten()
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|(_, data)| data.starts_with(&[mode + 0x40, pid]) && data.len() > 2)
+                .collect::<Vec<_>>()
+        };
+        let names = read(9, 0x0A);
+        let calibrations = read(9, 0x04);
+        let vins = read(9, 0x02);
+        let senders = names.iter().chain(&calibrations).chain(&vins);
+        let sender = senders
+            .clone()
+            .map(|(id, _)| *id)
+            .find(|id| is_engine_sender(*id))
+            .or_else(|| {
+                names.iter().find_map(|(id, bytes)| {
+                    let name = assemble_mode09_string(std::slice::from_ref(bytes), true)?;
+                    is_engine_name(&name).then_some(*id)
+                })
+            })
+            .or_else(|| senders.map(|(id, _)| *id).min())?;
+        let from_sender = |messages: Vec<(u32, Vec<u8>)>| {
+            messages
+                .into_iter()
+                .filter(|(id, _)| *id == sender)
+                .map(|(_, m)| m)
+                .collect::<Vec<_>>()
+        };
+        let vin = assemble_mode09_string(&from_sender(vins), true)
+            .filter(|vin| vin.len() == 17 && vin.bytes().all(|b| b.is_ascii_alphanumeric()));
+        let calibration_id = assemble_mode09_string(&from_sender(calibrations), true);
+        let ecu_name = assemble_mode09_string(&from_sender(names), true);
+        let mut byte = |pid| {
+            from_sender(read(1, pid))
+                .first()
+                .and_then(|m| m.get(2).copied())
+        };
+        Some(VehicleIdentity {
+            vin,
+            calibration_id,
+            ecu_name,
+            ecu_address: Some(sender),
+            obd_standard: byte(0x1C),
+            fuel_type: byte(0x51),
+        })
     }
 
     pub fn transport_description(&self) -> String {

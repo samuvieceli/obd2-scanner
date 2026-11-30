@@ -158,18 +158,24 @@ impl Recorder {
     /// check-engine light...) in the recording in progress. False when there
     /// is none.
     pub fn event(&mut self, kind: &str, code: &str) -> bool {
+        self.push_event(Event {
+            kind: kind.to_string(),
+            code: code.to_string(),
+            ..Event::default()
+        })
+    }
+
+    pub fn push_event(&mut self, mut event: Event) -> bool {
         let Some((start, s)) = self.active.as_mut() else {
             return false;
         };
-        let event = Event {
-            t_ms: start.elapsed().as_millis() as u64,
-            kind: kind.to_string(),
-            code: code.to_string(),
-        };
+        event.t_ms = start.elapsed().as_millis() as u64;
         if let Some(b) = self.backup.as_mut() {
             b.enqueue(|| BackupEntry::Event(event.clone()));
         }
-        s.marks.push(event.t_ms);
+        if event.performance.is_none() {
+            s.marks.push(event.t_ms);
+        }
         s.events.push(event);
         true
     }
@@ -395,7 +401,9 @@ fn read_interrupted(path: &Path) -> Option<Session> {
         } else if let Ok(d) = serde_json::from_str::<DiagnosticsLineIn>(&line) {
             session.diagnostics.push(d.diagnostics);
         } else if let Ok(e) = serde_json::from_str::<EventLineIn>(&line) {
-            session.marks.push(e.event.t_ms);
+            if e.event.performance.is_none() {
+                session.marks.push(e.event.t_ms);
+            }
             session.events.push(e.event);
         }
     }
@@ -416,6 +424,7 @@ mod tests {
         Frame {
             t_ms: 0,
             values: [("rpm", v)].into(),
+            ..Frame::default()
         }
     }
 

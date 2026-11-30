@@ -230,7 +230,14 @@ pub fn has_interleaved_frames(lines: &[String]) -> bool {
 /// interleaved; each unit's message is assembled on its own. Returned in the
 /// order the units first answered.
 pub fn assemble_can_with_headers(lines: &[String]) -> Vec<Vec<u8>> {
-    let mut by_unit: Vec<(String, CanMessage)> = Vec::new();
+    assemble_can_with_senders(lines)
+        .into_iter()
+        .map(|(_, bytes)| bytes)
+        .collect()
+}
+
+pub fn assemble_can_with_senders(lines: &[String]) -> Vec<(u32, Vec<u8>)> {
+    let mut by_unit: Vec<(u32, CanMessage)> = Vec::new();
     for line in lines {
         let line = compact(line);
         // The three hex digits of an 11-bit identifier make the compact
@@ -248,9 +255,8 @@ pub fn assemble_can_with_headers(lines: &[String]) -> Vec<Vec<u8>> {
         let Some(data) = parse_hex_line(payload) else {
             continue;
         };
-        let unit = unit.to_owned();
         let Some(&pci) = data.first() else { continue };
-        let previous = by_unit.iter_mut().rev().find(|(sender, _)| *sender == unit);
+        let previous = by_unit.iter_mut().rev().find(|(sender, _)| *sender == id);
         match pci >> 4 {
             0 | 1 => {
                 if let Some((_, message)) = previous
@@ -261,11 +267,11 @@ pub fn assemble_can_with_headers(lines: &[String]) -> Vec<Vec<u8>> {
                 if pci >> 4 == 0 {
                     let length = (pci & 0x0F) as usize;
                     if let Some(bytes) = data.get(1..1 + length) {
-                        by_unit.push((unit, CanMessage::new(length, bytes.to_vec(), 0)));
+                        by_unit.push((id, CanMessage::new(length, bytes.to_vec(), 0)));
                     }
                 } else if let Some(&low) = data.get(1) {
                     let length = (((pci & 0x0F) as usize) << 8) | usize::from(low);
-                    by_unit.push((unit, CanMessage::new(length, data[2..].to_vec(), 1)));
+                    by_unit.push((id, CanMessage::new(length, data[2..].to_vec(), 1)));
                 }
             }
             2 => {
@@ -280,7 +286,7 @@ pub fn assemble_can_with_headers(lines: &[String]) -> Vec<Vec<u8>> {
     }
     by_unit
         .into_iter()
-        .filter_map(|(_, m)| m.finish())
+        .filter_map(|(sender, m)| Some((sender, m.finish()?)))
         .collect()
 }
 

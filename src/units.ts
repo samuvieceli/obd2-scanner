@@ -186,3 +186,9 @@ export function convertUnitsIn(text: string, params?: Params): string {
 }
 
 setTextFilter(convertUnitsIn);
+
+
+/** The CAN sender label shown alongside a reading or a vehicle identity. */
+export function canAddress(id: number): string {
+  return id.toString(16).toUpperCase().padStart(id <= 0x7ff ? 3 : 8, "0");
+}

@@ -23,6 +23,7 @@ export interface Playback {
 }
 
 let timer = 0;
+let lastTickAt = 0;
 let seeking = false;
 let seekFrame = 0;
 
@@ -44,7 +45,11 @@ function emitUpTo(p: Playback, ms: number, rate: number): boolean {
   const stop = Math.min(frames.length, p.idx + FRAMES_PER_TICK);
   while (p.idx < stop && frames[p.idx].t_ms <= ms) {
     const f = frames[p.idx++];
-    pushFrame({ t_ms: f.t_ms, values: f.values, missing: [], deferred: [], rate_hz: rate });
+    pushFrame({
+      t_ms: f.t_ms, speed_age_ms: f.speed_age_ms, values: f.values, sources: f.sources,
+      missing: f.precise && !state.preciseFrame ? Object.keys(state.latest).filter((key) => key !== "speed") : [],
+      precise: f.precise, deferred: [], rate_hz: rate,
+    });
   }
   return p.idx >= frames.length || frames[p.idx].t_ms > ms;
 }
@@ -76,10 +81,11 @@ async function refreshFindings(p: Playback) {
 function tick() {
   const p = state.playback;
   if (!p || !p.playing || seeking) return;
-  p.posMs = Math.min(p.durationMs, p.posMs + TICK_MS * p.speed);
+  const now = performance.now();
+  p.posMs = Math.min(p.durationMs, p.posMs + (now - lastTickAt) * p.speed);
+  lastTickAt = now;
   const caughtUp = emitUpTo(p, p.posMs, rateOf(p.session));
   if (p.posMs >= p.durationMs && caughtUp) p.playing = false;
-  const now = performance.now();
   if (now - lastFindingsAt > 1000 || !p.playing) {
     lastFindingsAt = now;
     void refreshFindings(p);
@@ -103,6 +109,7 @@ export function startPlayback(name: string, session: Session) {
     keys,
   };
   emitUpTo(state.playback, 0, rateOf(session));
+  lastTickAt = performance.now();
   timer = window.setInterval(tick, TICK_MS);
   emit("playback");
   emit("live-keys");
@@ -138,10 +145,13 @@ export function togglePlay() {
   if (!p) return;
   if (!p.playing && p.posMs >= p.durationMs) seek(0);
   p.playing = !p.playing;
+  lastTickAt = performance.now();
   emit("playback");
 }
 
 export function setSpeed(speed: number) {
+  if (!state.playback) return;
+  tick();
   if (!state.playback) return;
   state.playback.speed = speed;
   emit("playback");
@@ -176,6 +186,7 @@ export function seek(ms: number) {
     }
     seekFrame = 0;
     seeking = false;
+    lastTickAt = performance.now();
     void refreshFindings(p);
     emit("playback");
   };

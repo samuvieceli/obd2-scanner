@@ -430,6 +430,7 @@ mod tests {
                 t_ms: 1000,
                 kind: "dtc_stored".into(),
                 code: code.into(),
+                performance: None,
             }],
             automatic: true,
             ..Session::default()

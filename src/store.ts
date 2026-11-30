@@ -95,6 +95,9 @@ export const state = {
   rateHz: 0,
   samplesPerSecond: 0,
   latest: {} as Record<string, number>,
+  latestSources: {} as Record<string, number>,
+  lastSpeedT: undefined as number | undefined,
+  preciseFrame: false,
   /** Time of the last live frame, in seconds. */
   lastFrameT: undefined as number | undefined,
   minmax: {} as Record<string, [number, number]>,
@@ -258,6 +261,10 @@ export function readKeys(includeJourney = state.journeyActive): string[] {
   if (includeJourney) for (const a of journeyInputs(isSupported)) if (!out.includes(a)) out.push(a);
   for (const a of state.extraKeys) if (isSupported(a) && !out.includes(a)) out.push(a);
   if (state.blackbox && !state.playback) for (const a of ESSENTIAL_KEYS) if (isSupported(a) && !out.includes(a)) out.push(a);
+  if (out.some((key) => /^(stft|ltft)_b[12]$/.test(key))
+      && isLiveAvailable("closed_loop_b1") && !out.includes("closed_loop_b1")) {
+    out.push("closed_loop_b1");
+  }
   return out;
 }
 
@@ -288,6 +295,7 @@ function addPoint(k: string, t: number, v: number) {
 
 function addGap(key: string, t: number) {
   delete state.latest[key];
+  delete state.latestSources[key];
   const s = state.history.get(key);
   if (s && s.v.at(-1) !== null) appendPoint(s, t, null);
 }
@@ -304,6 +312,8 @@ function appendPoint(s: Series, t: number, v: number | null) {
 export function pushFrame(f: LiveFrame) {
   const t = f.t_ms / 1000;
   state.lastFrameT = t;
+  state.lastSpeedT = f.values.speed === undefined ? undefined : Math.max(0, f.t_ms - (f.speed_age_ms ?? 0)) / 1000;
+  state.preciseFrame = f.precise === true;
   for (const key of f.missing) addGap(key, t);
   let supportChanged = false;
   const adapter = state.adapter;
@@ -314,6 +324,9 @@ export function pushFrame(f: LiveFrame) {
       state.answeredLiveKeys.add(key);
       supportChanged = true;
     }
+    const source = f.sources?.[key];
+    if (source === undefined) delete state.latestSources[key];
+    else state.latestSources[key] = source;
     addPoint(key, t, value);
   }
   state.rateHz = f.rate_hz;
@@ -379,6 +392,9 @@ export function resetLiveData() {
   state.lastDeferred = [];
   state.latest = {};
   state.lastFrameT = undefined;
+  state.lastSpeedT = undefined;
+  state.preciseFrame = false;
+  state.latestSources = {};
   state.minmax = {};
   state.history.clear();
   state.findings = [];
