@@ -28,6 +28,8 @@ export function journeyInputs(has: (key: string) => boolean): string[] {
 export interface JourneyLog {
   keys: string[];
   rows: (number | null)[][];
+  /** Row indices that start a new segment after an explicit pause. */
+  breaks?: number[];
 }
 
 /** Seconds between samples kept while recording a trip. */
@@ -157,9 +159,11 @@ function economyOf(b: Bucket, minKm = 0.5) {
  * it is missing for a few seconds (the value was read a bit late). Undefined
  * when unknown.
  */
-export function fuelPerRow(rows: (number | null)[][]): (number | undefined)[] {
+export function fuelPerRow(log: JourneyLog): (number | undefined)[] {
   let last: { t: number; lph: number } | undefined;
-  return rows.map((r) => {
+  const breaks = new Set(log.breaks);
+  return log.rows.map((r, i) => {
+    if (breaks.has(i)) last = undefined;
     const x = r[1];
     const t = r[0] ?? 0;
     if (x !== null && x !== undefined && Number.isFinite(x)) {
@@ -196,7 +200,8 @@ export function analyze(log: JourneyLog, opts: AnalyzeOptions = {}): JourneyAnal
   // A lone impossible speed (255 km/h for one sample) is a reading error.
   const times = rows.map((r) => r[0] ?? 0);
   for (const i of speedSpikes(times, vals.map((v) => v.speed))) delete vals[i].speed;
-  const fuelRows = fuelPerRow(rows);
+  const fuelRows = fuelPerRow(log);
+  const breaks = new Set(log.breaks);
   const lphAt = (i: number) => fuelRows[i];
   const hasFuel = fuelRows.some((x) => x !== undefined);
 
@@ -239,6 +244,8 @@ export function analyze(log: JourneyLog, opts: AnalyzeOptions = {}): JourneyAnal
   let hotSince: number | undefined;
 
   for (let i = 0; i < rows.length; i++) {
+    const resumed = breaks.has(i);
+    if (resumed) hotSince = undefined;
     const v = vals[i];
     const lph = lphAt(i);
     if (a.coolantStart === undefined && v.coolant_temp !== undefined) a.coolantStart = v.coolant_temp;
@@ -265,8 +272,8 @@ export function analyze(log: JourneyLog, opts: AnalyzeOptions = {}): JourneyAnal
 
     if (i === 0) continue;
     const dt = (rows[i][0] ?? 0) - (rows[i - 1][0] ?? 0);
-    if (!(dt > 0 && dt <= MAX_STEP_S)) {
-      if (dt > MAX_STEP_S) a.gapS += dt;
+    if (resumed || !(dt > 0 && dt <= MAX_STEP_S)) {
+      if (dt > 0) a.gapS += dt;
       inAccel = inBrake = false;
       continue;
     }
@@ -438,7 +445,8 @@ export function economySeries(log: JourneyLog, windowS = 60): { t: number[]; v: 
   let start = log.rows[0]?.[0] ?? 0;
   let km = 0;
   let l = 0;
-  const lph = fuelPerRow(log.rows);
+  const lph = fuelPerRow(log);
+  const breaks = new Set(log.breaks);
   for (let i = 1; i < log.rows.length; i++) {
     const r = log.rows[i];
     const t = r[0] ?? 0;
@@ -449,7 +457,7 @@ export function economySeries(log: JourneyLog, windowS = 60): { t: number[]; v: 
       km = l = 0;
       continue;
     }
-    if (dt > 0 && dt <= MAX_STEP_S && lph[i] !== undefined) {
+    if (!breaks.has(i) && dt > 0 && dt <= MAX_STEP_S && lph[i] !== undefined) {
       km += ((r[iSpeed] ?? 0) * dt) / 3600;
       l += (lph[i]! * dt) / 3600;
     }
@@ -550,7 +558,17 @@ export type Cut = [from: number, to: number];
 export function applyCuts(log: JourneyLog, cuts: Cut[] | undefined): JourneyLog {
   if (!cuts?.length) return log;
   const inCut = (t: number) => cuts.some(([a, b]) => t >= a && t <= b);
-  return { keys: log.keys, rows: log.rows.filter((r) => !inCut(r[0] ?? 0)) };
+  const remaining: JourneyLog = { keys: log.keys, rows: [] };
+  const breaks = new Set(log.breaks);
+  let pendingBreak = false;
+  log.rows.forEach((row, i) => {
+    pendingBreak ||= breaks.has(i);
+    if (inCut(row[0] ?? 0)) return;
+    if (pendingBreak && remaining.rows.length) (remaining.breaks ??= []).push(remaining.rows.length);
+    pendingBreak = false;
+    remaining.rows.push(row);
+  });
+  return remaining;
 }
 
 /** Cuts that keep only `from`–`to` of a trip lasting `end` seconds. */

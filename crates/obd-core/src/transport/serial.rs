@@ -240,29 +240,18 @@ pub fn usb_identity(port: &str) -> Option<UsbIdentity> {
         .map(|(_, id)| id)
 }
 
-/// The port where the same USB adapter is now (after unplugging it, Windows
-/// may give it another COM number).
+/// The port where the same identifiable USB adapter is now.
 pub fn find_usb_port(id: &UsbIdentity) -> Option<String> {
     pick_usb_port(id, &usb_ports())
 }
 
-/// Same serial number; without one, the same chip (vendor and product ids)
-/// only when exactly one such port exists, so two identical clones are
-/// never mixed up.
+/// A chip model alone cannot identify the original adapter. Even a reported
+/// serial number is unusable if more than one attached device matches it.
 fn pick_usb_port(id: &UsbIdentity, ports: &[(String, UsbIdentity)]) -> Option<String> {
-    if id.serial_number.is_some() {
-        return ports
-            .iter()
-            .find(|(_, p)| p == id)
-            .map(|(name, _)| name.clone());
-    }
-    let mut same_chip = ports
-        .iter()
-        .filter(|(_, p)| p.vid == id.vid && p.pid == id.pid);
-    match (same_chip.next(), same_chip.next()) {
-        (Some((name, _)), None) => Some(name.clone()),
-        _ => None,
-    }
+    id.serial_number.as_ref()?;
+    let mut matches = ports.iter().filter(|(_, candidate)| candidate == id);
+    let (name, _) = matches.next()?;
+    matches.next().is_none().then(|| name.clone())
 }
 
 #[cfg(test)]
@@ -308,14 +297,19 @@ mod tests {
     }
 
     #[test]
-    fn clones_without_serial_number_only_when_unambiguous() {
+    fn a_single_clone_without_serial_number_cannot_be_identified() {
         let ch340 = usb(0x1A86, 0x7523, None);
         let one = vec![("COM5".to_string(), ch340.clone())];
-        assert_eq!(pick_usb_port(&ch340, &one).as_deref(), Some("COM5"));
+        assert_eq!(pick_usb_port(&ch340, &one), None);
+    }
+
+    #[test]
+    fn duplicate_usb_serial_numbers_cannot_be_identified() {
+        let adapter = usb(0x0403, 0x6001, Some("SAME"));
         let two = vec![
-            ("COM5".to_string(), ch340.clone()),
-            ("COM6".to_string(), ch340.clone()),
+            ("COM5".to_string(), adapter.clone()),
+            ("COM6".to_string(), adapter.clone()),
         ];
-        assert_eq!(pick_usb_port(&ch340, &two), None);
+        assert_eq!(pick_usb_port(&adapter, &two), None);
     }
 }

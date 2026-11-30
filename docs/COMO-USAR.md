@@ -93,7 +93,7 @@ Na tela **Head-up display (HUD)**, escolha até 4 parâmetros (eles vêm da list
 
 A tela **Viagem** serve para entender quanto um trajeto custou e por quê, sem precisar montar painel nem escolher parâmetros.
 
-1. Conecte no carro, abra **Viagem** e aperte **Iniciar viagem** ao sair. O programa passa a ler sozinho o que a análise precisa e guarda uma linha por segundo. Pode usar as outras telas à vontade.
+1. Conecte no carro, abra **Viagem** e aperte **Iniciar viagem** ao sair. O programa passa a ler sozinho o que a análise precisa e guarda uma linha por segundo. Pode usar as outras telas à vontade. Se trocar o perfil do carro, a coleta pausa e continua quando você voltar ao perfil original. O intervalo pausado fica fora da análise.
 2. Ao chegar, aperte **Encerrar viagem**. A análise abre na hora (viagens com menos de 1 minuto de dados não são guardadas).
 3. Dê um nome e uma anotação, se quiser (ex.: "Ida para a praia", "ar-condicionado ligado").
 
@@ -304,7 +304,7 @@ Na tela **Códigos de falha**, clique em **Ler códigos**. Eles aparecem em trê
 
 Cada código vem com a descrição em português. Códigos próprios de uma montadora sem fonte confiável aparecem sem descrição inventada, com uma orientação de onde pesquisar. **Ler quadro congelado** mostra os valores do momento em que a falha aconteceu (giro, temperatura, velocidade...). Em **Consultar um código** você digita qualquer código (ex.: P0301) para ver o significado, mesmo sem carro. **Copiar imagem** monta um cartão com os códigos para mandar por WhatsApp.
 
-**Apagar códigos** pede confirmação e só funciona com o motor desligado e a ignição ligada (veja o [§14](#14-só-leitura-segurança)). Apague só depois do reparo: isso também apaga o quadro congelado e zera os monitores de prontidão.
+**Apagar códigos** pede confirmação e só funciona com o carro parado, o motor desligado e a ignição ligada (veja o [§14](#14-só-leitura-segurança)). Apague só depois do reparo: isso também apaga o quadro congelado e zera os monitores de prontidão.
 
 ## 8. Gravar, reproduzir e gerar o relatório
 
@@ -340,7 +340,7 @@ Em **Configurações → Unidades**, escolha um padrão (**Brasil**, **Europa**,
 
 ## 12. Reconexão automática
 
-Com a opção **Reconectar automaticamente se a conexão cair** ligada (na tela Conexão e em Configurações; vem ligada), o programa volta sozinho quando o Bluetooth sai de alcance, o cabo solta ou o adaptador trava. Uma faixa amarela no topo mostra a tentativa e o tempo até a próxima. Ele tenta por até 3 minutos, com esperas de 1, 2, 3, 5, 8 e depois 10 segundos, e mantém a lista de parâmetros e a gravação em andamento. **Parar e desconectar** cancela. Num adaptador USB, se o Windows der outro número de COM depois de tirar e pôr o cabo, o programa acha o mesmo adaptador na porta nova (pelo número de série do USB; em clones sem número de série, só quando há um único adaptador daquele tipo ligado).
+Com a opção **Reconectar automaticamente se a conexão cair** ligada (na tela Conexão e em Configurações; vem ligada), o programa volta sozinho quando o Bluetooth sai de alcance, o cabo solta ou o adaptador trava. Uma faixa amarela no topo mostra a tentativa e o tempo até a próxima. Ele tenta por até 3 minutos, com esperas de 1, 2, 3, 5, 8 e depois 10 segundos, e mantém a lista de parâmetros e a gravação em andamento. **Parar e desconectar** cancela. Num adaptador USB, se o Windows der outro número de COM depois de tirar e pôr o cabo, o programa procura uma porta que corresponda ao número de série USB do adaptador original. Se o adaptador não tiver número de série, escolha a porta e reconecte manualmente.
 
 Se aparecer **Adaptador conectado · aguardando o veículo**, o adaptador respondeu, mas a central ainda está sem comunicação. Ligue a ignição. Com a leitura ativa, o programa consulta o protocolo conhecido em intervalos de cinco segundos e retoma o painel e a gravação quando recebe uma resposta válida. Na tela Conexão, **Tentar de novo** antecipa essa consulta. Uma falha na comunicação deixa uma lacuna nos gráficos ao vivo.
 
@@ -417,7 +417,7 @@ A tela **Glossário** explica cada parâmetro (o que é, unidade e valores típi
 
 ## 14. Só leitura (segurança)
 
-O programa nunca grava nada nas centrais do carro. Os parâmetros do fabricante também só leem (serviços 21 e 22). No **Terminal AT**, comandos que gravariam no carro ou na memória do adaptador são recusados com uma explicação. **Apagar códigos** só funciona com o motor desligado e a ignição ligada: o programa pergunta ao carro o giro e a velocidade antes de apagar e recusa se o carro não responder (chave só em acessórios). Depois de apagar, ele lê os códigos de novo e avisa se algum voltou, sinal de que o defeito continua. Códigos *permanentes* só somem sozinhos, depois de alguns ciclos de uso sem o defeito. No modo demonstração, use **Desligar motor** em *Simular falhas* (tela Conexão).
+O programa nunca grava nada nas centrais do carro. Os parâmetros do fabricante também só leem (serviços 21 e 22). No **Terminal AT**, comandos que gravariam no carro ou na memória do adaptador são recusados com uma explicação. **Apagar códigos** só funciona com o carro parado, o motor desligado e a ignição ligada. O programa exige que as leituras de giro e velocidade sejam ambas zero antes de apagar. Depois de apagar, ele lê os códigos de novo e avisa se algum voltou, sinal de que o defeito continua. Códigos *permanentes* só somem sozinhos, depois de alguns ciclos de uso sem o defeito. No modo demonstração, use **Desligar motor** em *Simular falhas* (tela Conexão).
 
 ## Adaptadores clones
 
