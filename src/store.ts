@@ -204,6 +204,16 @@ export function isLiveAvailable(key: string): boolean {
   return supportStatus(key) !== "unsupported";
 }
 
+/** Polling may be paused while the support catalogue remains usable. */
+export function vehicleParametersReady(): boolean {
+  return state.connection === "connected" && !!state.adapter && !state.vehicleError && !state.link && !state.playback;
+}
+
+export function confirmedParameterKeys(): string[] {
+  if (!vehicleParametersReady()) return [];
+  return [...new Set(["battery_voltage", ...state.catalog.map((item) => item.key), ...state.maker.keys()])].filter(isSupported);
+}
+
 /** True when live values are available: a connection or a replayed recording. */
 export function hasLiveSource(): boolean {
   return state.connection === "connected" || !!state.playback;

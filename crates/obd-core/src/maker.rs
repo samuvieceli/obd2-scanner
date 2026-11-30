@@ -306,6 +306,7 @@ pub struct MakerParam {
     pub service: u8,
     pub identifier: String,
     pub header: String,
+    pub request_group: usize,
     pub bit: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
@@ -342,7 +343,7 @@ pub fn params(model_id: &str, year: Option<u16>, lang: &str) -> Vec<MakerParam> 
             .any(|&(from, to)| (from..=to).contains(&y))
     });
     let mut out = Vec::new();
-    for cmd in &model.commands {
+    for (request_group, cmd) in model.commands.iter().enumerate() {
         if let (Some(y), Some(years)) = (year, &cmd.years)
             && !years.matches(y)
         {
@@ -364,6 +365,7 @@ pub fn params(model_id: &str, year: Option<u16>, lang: &str) -> Vec<MakerParam> 
                 } else {
                     cmd.hdr.clone()
                 },
+                request_group,
                 bit: s.bix,
                 name: s.name_for(pt),
                 description: s.description_for(pt),

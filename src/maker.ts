@@ -8,7 +8,7 @@ import { api, isTauri, type MakerModel, type MakerParam } from "./api";
 import { getLang, onLangChange, setExtraPidTexts, t } from "./i18n";
 import { british } from "./locales/en-GB";
 import { profile, saveProfile } from "./prefs";
-import { emit, isMakerKey, on, readKeys, setLiveKeys, state } from "./store";
+import { adapterIsCan, emit, isMakerKey, isSupported, on, readKeys, setLiveKeys, state, vehicleParametersReady } from "./store";
 
 let models: MakerModel[] = [];
 /** model|year|language of the parameters in state.maker. */
@@ -39,6 +39,48 @@ export function makerExperimental(): boolean {
 /** Whether a parameter is offered: confirmed, or experimental ones shown. */
 export function makerOffered(p: MakerParam): boolean {
   return p.verified || makerExperimental();
+}
+
+export function unconfirmedMakerGroups(params: readonly MakerParam[]): string[][] {
+  const groups = new Map<number, string[]>();
+  for (const param of params) {
+    if (!makerOffered(param) || isSupported(param.key)) continue;
+    const id = param.request_group;
+    const keys = groups.get(id);
+    if (keys) keys.push(param.key);
+    else groups.set(id, [param.key]);
+  }
+  return [...groups.values()];
+}
+
+/** One catalogued request per invocation leaves room for live polling. */
+export async function checkMakerSupport(
+  signal: AbortSignal,
+  progress: (done: number, total: number) => void,
+): Promise<void> {
+  const { maker, connectionId, adapter } = state;
+  const current = () =>
+    !signal.aborted && state.connectionId === connectionId && state.maker === maker
+    && state.adapter === adapter && vehicleParametersReady() && adapterIsCan();
+  const groups = unconfirmedMakerGroups([...maker.values()]);
+  progress(0, groups.length);
+  let changed = false;
+  try {
+    for (const [i, keys] of groups.entries()) {
+      if (!current()) break;
+      const confirmed = await api.checkMakerParameters(connectionId, keys);
+      if (!current()) break;
+      for (const key of confirmed) {
+        if (!state.answeredLiveKeys.has(key)) changed = true;
+        state.answeredLiveKeys.add(key);
+      }
+      progress(i + 1, groups.length);
+      // Let the worker resume its next cycle before queuing another check.
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  } finally {
+    if (changed && state.connectionId === connectionId) emit("live-keys");
+  }
 }
 
 /** Loads the parameters of the profile's model (again when the model, the

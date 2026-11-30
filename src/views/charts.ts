@@ -3,7 +3,7 @@ import uPlot from "uplot";
 import { pickExport } from "../file-dialog";
 import { api, type Session } from "../api";
 import { pidText, t } from "../i18n";
-import { displayKeys, isLiveAvailable, isMakerKey, isSupported, on, readKeys, setChartKeys, state, supportStatus, type Series } from "../store";
+import { confirmedParameterKeys, displayKeys, isLiveAvailable, isMakerKey, isSupported, on, readKeys, setChartKeys, state, vehicleParametersReady, type Series } from "../store";
 import { CALC_KEYS, calcInputs, isCalc } from "../calc";
 import { calcValues } from "../trip";
 import { CHART_PRESETS, chartPresetKeys, matchChartPreset, type ChartPresetId } from "../presets";
@@ -11,7 +11,6 @@ import { cssVar } from "../theme";
 import { busy, button, clear, decimalsFor, displayValue, errorText, h, pidMatches, pidPickerText, pidTip, timestampForFile, toast, unitOf } from "../ui";
 import { fmtNum } from "../i18n";
 import { copyCard, drawCard } from "../share";
-import { makerOffered } from "../maker";
 import { jumpToFault, recordingKeys } from "../playback";
 import { playbackFaults } from "../playback-faults";
 import { eventLabel } from "../blackbox";
@@ -131,13 +130,12 @@ export function mount(root: HTMLElement) {
   const has = (key: string): boolean => {
     if (recording) return sampleKeys.has(key);
     if (isCalc(key)) return calcInputs(key, has) !== null;
-    // Before connecting anything known can be chosen; it is read once supported.
-    if (live() && !state.adapter) return key === "battery_voltage" || state.catalog.some((m) => m.key === key);
-    return live() ? isLiveAvailable(key) : isSupported(key);
+    return live() ? vehicleParametersReady() && isLiveAvailable(key) : isSupported(key);
   };
-  // Manufacturer parameters: those of the chosen car model (see maker.ts).
-  const allKeys = () => [...state.catalog.map((m) => m.key), ...(state.catalog.some((m) => m.key === "battery_voltage") ? [] : ["battery_voltage"]), ...CALC_KEYS, ...[...state.maker.values()].filter(makerOffered).map((p) => p.key)];
-  const available = () => (recording ? [...sampleKeys] : allKeys().filter(has));
+  const available = () => {
+    if (recording) return [...sampleKeys];
+    return vehicleParametersReady() ? [...confirmedParameterKeys(), ...CALC_KEYS.filter(has)] : [];
+  };
 
   let paused = false;
   const plots = new Map<string, uPlot>();
@@ -237,6 +235,9 @@ export function mount(root: HTMLElement) {
   const pickerList = h("div", { class: "pid-picker-list" });
   const renderPickerList = () => {
     clear(pickerList);
+    const waiting = live() && !vehicleParametersReady();
+    pickerActions.hidden = waiting;
+    pickerSearchRow.hidden = waiting;
     const sel = selected();
     const avail = available().filter((key) => pidMatches(key, query));
     const category = (k: string) =>
@@ -261,15 +262,12 @@ export function mount(root: HTMLElement) {
                 onchange: (e: Event) => choose((e.target as HTMLInputElement).checked ? [...sel, k] : sel.filter((x) => x !== k)),
               }),
               pidPickerText(k),
-              live() && state.adapter && supportStatus(k) === "unconfirmed"
-                ? h("span", { class: "badge" }, t("dashboard.unconfirmed"))
-                : "",
             ),
           ),
         ),
       );
     }
-    if (!shown) pickerList.append(h("p", { class: "muted small" }, t("dashboard.pickerNone")));
+    if (!shown) pickerList.append(h("p", { class: "muted small" }, t(waiting ? "dashboard.pickerWaiting" : "dashboard.pickerNone")));
   };
   const pickerSearch = h("input", {
     type: "search",
@@ -281,11 +279,9 @@ export function mount(root: HTMLElement) {
       renderPickerList();
     },
   });
-  picker.append(
-    h("div", { class: "row" }, h("p", { class: "muted small grow" }, live() ? t("charts.chooseHelp") : t("charts.chooseHelpRecording")), button(t("dashboard.selectNone"), () => choose([]), "ghost")),
-    h("div", { class: "row" }, pickerSearch),
-    pickerList,
-  );
+  const pickerActions = h("div", { class: "row" }, h("p", { class: "muted small grow" }, live() ? t("charts.chooseHelp") : t("charts.chooseHelpRecording")), button(t("dashboard.selectNone"), () => choose([]), "ghost"));
+  const pickerSearchRow = h("div", { class: "row" }, pickerSearch);
+  picker.append(pickerActions, pickerSearchRow, pickerList);
 
   const renderAll = () => {
     renderPresets();

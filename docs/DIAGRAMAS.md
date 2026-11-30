@@ -172,7 +172,8 @@ Além dos parâmetros padrão, que valem para qualquer carro, alguns modelos tê
 
 ```mermaid
 flowchart LR
-    pick["Painel: Escolher parâmetros<br/>→ modelo do carro<br/>(o chassi sugere a marca)"] --> list["Lista do modelo<br/>conferidos + (opcional)<br/>experimentais"]
+    pick["Painel: Escolher parâmetros<br/>→ modo Ao vivo → modelo do carro<br/>(o chassi sugere a marca)"] --> list["Verificar lista do modelo<br/>um grupo por consulta"]
+    pick --> modes["Modos 02, 06 e 09<br/>leitura sob demanda"]
     list --> keys["Parâmetros marcados<br/>entram na leitura ao vivo"]
     list --> glossary["Busca e Glossário<br/>serviço, identificador, endereço CAN e bit"]
     keys --> worker["worker.rs: no fim de cada ciclo,<br/>um pedido por grupo"]
