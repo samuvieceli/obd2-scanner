@@ -158,20 +158,24 @@ impl Recorder {
     /// check-engine light...) in the recording in progress. False when there
     /// is none.
     pub fn event(&mut self, kind: &str, code: &str) -> bool {
-        let Some((start, s)) = self.active.as_mut() else {
-            return false;
-        };
+        self.event_at(Instant::now(), kind, code).is_some()
+    }
+
+    /// Returns the recording and relative time to use for the fault reads.
+    pub fn event_at(&mut self, detected: Instant, kind: &str, code: &str) -> Option<(u64, u64)> {
+        let (start, s) = self.active.as_mut()?;
+        let t_ms = detected.checked_duration_since(*start)?.as_millis() as u64;
         let event = Event {
-            t_ms: start.elapsed().as_millis() as u64,
-            kind: kind.to_string(),
-            code: code.to_string(),
+            t_ms,
+            kind: kind.into(),
+            code: code.into(),
         };
         if let Some(b) = self.backup.as_mut() {
             b.enqueue(|| BackupEntry::Event(event.clone()));
         }
-        s.marks.push(event.t_ms);
+        s.marks.push(t_ms);
         s.events.push(event);
-        true
+        Some((s.started_at_unix_ms, t_ms))
     }
 
     /// Faults noticed in the recording in progress, or else in the last one.
@@ -188,11 +192,20 @@ impl Recorder {
     /// `started_at_unix_ms`: the one in progress or, when the reads finished
     /// after it stopped, the last one. Returns false if that recording is
     /// gone (a newer one replaced it).
-    pub fn attach(&mut self, started_at_unix_ms: u64, mut snap: Snapshot) -> bool {
+    pub fn attach(&mut self, started_at_unix_ms: u64, snap: Snapshot) -> bool {
+        self.attach_at(started_at_unix_ms, None, snap)
+    }
+
+    pub fn attach_at(
+        &mut self,
+        started_at_unix_ms: u64,
+        t_ms: Option<u64>,
+        mut snap: Snapshot,
+    ) -> bool {
         if let Some((start, s)) = self.active.as_mut()
             && s.started_at_unix_ms == started_at_unix_ms
         {
-            snap.t_ms = start.elapsed().as_millis() as u64;
+            snap.t_ms = t_ms.unwrap_or_else(|| start.elapsed().as_millis() as u64);
             if let Some(b) = self.backup.as_mut() {
                 b.enqueue(|| BackupEntry::Diagnostics(snap.clone()));
             }
@@ -203,7 +216,7 @@ impl Recorder {
             Some(s) if s.started_at_unix_ms == started_at_unix_ms => {
                 // Copied only if an export is reading it right now.
                 let s = Arc::make_mut(s);
-                snap.t_ms = s.frames.last().map(|f| f.t_ms).unwrap_or(0);
+                snap.t_ms = t_ms.unwrap_or_else(|| s.frames.last().map(|f| f.t_ms).unwrap_or(0));
                 s.diagnostics.push(snap);
                 true
             }
@@ -461,6 +474,23 @@ mod tests {
         // Offered only once.
         assert_eq!(Recorder::with_backup(dir.clone()).recover(), None);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn fault_snapshot_uses_the_detection_time_even_after_stop() {
+        let mut r = Recorder::default();
+        r.start(Session::default());
+        r.push(frame(800.0));
+        let start = r.active.as_ref().unwrap().0;
+        assert!(r.event_at(start - Duration::from_millis(1), "mil", "").is_none());
+        let (id, at) = r.event_at(start + Duration::from_millis(17), "dtc_stored", "P0301").unwrap();
+        assert_eq!(at, 17);
+        r.stop();
+
+        assert!(r.attach_at(id, Some(at), Snapshot::default()));
+        let last = r.last.as_ref().unwrap();
+        assert_eq!(last.events[0].t_ms, 17);
+        assert_eq!(last.diagnostics[0].t_ms, 17);
     }
 
     #[test]

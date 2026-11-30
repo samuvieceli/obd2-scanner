@@ -514,7 +514,7 @@ export const api = {
   saveText: (path: string, text: string) => invoke<void>("save_text", { path, text }),
   /** Black box on or off, and the language of the codes it saves. */
   setBlackbox: (enabled: boolean, lang: string) => invoke<void>("set_blackbox", { enabled, lang }),
-  /** Keeps the last 2 minutes now: "saved", or "added" to a fault being recorded. */
+  /** Keeps the last 60 seconds now: "saved", or "added" to a fault being recorded. */
   blackboxSaveNow: () => invoke<"saved" | "added" | "demo">("blackbox_save_now"),
   /** A value left its alert limits (alerts used as a black box trigger). */
   blackboxAlert: (key: string) => invoke<boolean>("blackbox_alert", { key }),

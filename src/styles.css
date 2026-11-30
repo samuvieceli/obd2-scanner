@@ -362,6 +362,13 @@ details.advanced, details.help { margin: 6px 0 14px; padding: 8px 12px; backgrou
 .player[hidden] { display: none; }
 .player-name { font-weight: 600; max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .player input[type="range"] { min-width: 160px; accent-color: var(--accent); }
+.debug-shortcut { flex: 0 0 auto; margin-right: 8px; }
+.playback-fault { max-height: 34vh; overflow: auto; padding: 10px 24px; background: var(--surface); border-bottom: 1px solid var(--border); }
+.playback-fault h2, .playback-fault h3, .playback-fault p { margin: 4px 0; }
+.fault-readings { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 4px 16px; margin: 8px 0; padding: 0; list-style: none; }
+.fault-readings li { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; }
+.fault-freeze { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
+
 
 /* Analog dials */
 .gauge-grid { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }

@@ -590,21 +590,24 @@ flowchart LR
 
 ### Caixa-preta: gravação automática de falha
 
-Enquanto a leitura está ligada, o programa guarda os últimos 2 minutos na memória. A cada 5 segundos pergunta à central se a luz de injeção acendeu e, a cada 30 segundos, lê os códigos pendentes. Se surgir uma falha nova, salva sozinho os 2 minutos antes e os 2 minutos depois, com os códigos e o quadro congelado. Tudo é só leitura.
+Enquanto a leitura está ligada, o programa guarda os últimos 60 segundos na memória. A cada 5 segundos pergunta à central se a luz de injeção acendeu e, a cada 30 segundos, lê os códigos pendentes. Se surgir uma falha nova, salva sozinho os 60 segundos antes e os 60 segundos depois, com os códigos e o quadro congelado da central quando ele corresponde à falha. Tudo é só leitura.
 
 ```mermaid
 flowchart LR
-    frames["Leituras da tela +<br/>~10 sensores essenciais"] --> mem[("Memória:<br/>últimos 2 min")]
+    frames["Leituras da tela +<br/>~10 sensores essenciais"] --> mem[("Memória:<br/>últimos 60 s")]
     q1["A cada 5 s: luz acesa?<br/>quantos códigos? (01 01)"] --> watch{"Falha nova?<br/>(códigos antigos<br/>não contam)"}
     q2["A cada 30 s: códigos<br/>pendentes (07)"] --> watch
     alert["Alerta disparou<br/>(opcional)"] --> watch
-    btn(["Salvar últimos 2 min"]) --> clip
-    watch -- sim --> lists["Lê códigos (03, 07, 0A)<br/>e quadro congelado (02)"]
-    lists --> clip["Trecho: 2 min antes<br/>+ 2 min depois<br/>(outra falha estica,<br/>até 10 min)"]
+    btn(["Salvar últimos 60 s"]) --> clip
+    watch -- sim --> detected["Marca a detecção"]
+    detected --> lists["Consulta códigos permanentes (0A)<br/>e quadro congelado (02)"]
+    detected --> clip["Trecho: 60 s antes<br/>+ 60 s depois<br/>(outra falha estica,<br/>até 10 min)"]
     mem --> clip
-    lists -- "se você estiver gravando" --> mine["Marca na sua<br/>gravação"]
+    lists --> clip
+    detected -- "se você estiver gravando" --> mine["Marca na sua<br/>gravação"]
     clip --> file[("gravacoes-automaticas/<br/>até 30 arquivos ou 200 MB<br/>(fixadas ficam)")]
     file --> screen["Gravações e relatórios:<br/>reproduzir, gráficos,<br/>relatório, fixar, apagar"]
+    screen --> review["Reprodução: pausa na falha,<br/>sensores e quadro congelado"]
 ```
 
 Na **versão portátil** (arquivo `portable.txt` ao lado do programa), a memória do programa fica na pasta `OBD2-Scanner-dados`, ao lado do `.exe`, em vez da pasta do usuário no Windows:
@@ -637,7 +640,7 @@ flowchart LR
 
 ### Modo depuração (diário para a IA)
 
-Desligado por padrão. Ligado em **Configurações → Modo depuração**, cada vez que o programa abre nasce uma **sessão** na pasta `depuracao/`. Quem anota não espera o disco: cada parte do programa entrega o acontecimento a uma fila, e uma linha de trabalho separada filtra (privacidade), mede o tempo de cada resposta do adaptador e grava uma vez por segundo. Nenhum comando novo vai ao carro.
+Desligado por padrão. Ligado pela barra superior ou em **Configurações → Modo depuração**, cada vez que o programa abre nasce uma **sessão** na pasta `depuracao/`. Quem anota não espera o disco: cada parte do programa entrega o acontecimento a uma fila, e uma linha de trabalho separada filtra (privacidade), mede o tempo de cada resposta do adaptador e grava uma vez por segundo. Nenhum comando novo vai ao carro.
 
 ```mermaid
 flowchart LR
@@ -647,7 +650,9 @@ flowchart LR
     ui["Telas, botões,<br/>configurações"] --> q
     q["Fila<br/>(não trava o programa)"] --> w["Gravador:<br/>filtro de privacidade<br/>+ tempo de resposta"]
     w --> files[("depuracao/&lt;sessão&gt;/<br/>sessao.json + eventos-001.jsonl...<br/>5 MB por arquivo, 50 MB por sessão,<br/>200 MB no total")]
-    files --> zip["Exportar .zip<br/>(LEIA-ME para a IA + resumo)"]
+    stop["Parar depuração"] --> drain["Grava eventos da fila<br/>e encerra a sessão"]
+    drain --> files
+    files -- "Salvar ZIP" --> zip["Exportar .zip<br/>(LEIA-ME para a IA + resumo)"]
     zip --> ai(["IA que você escolher"])
     files -- "se você liberar<br/>(acesso da IA ligado)" --> mcp["OBD2 Scanner --mcp<br/>sessões, resumo, eventos"]
     mcp --> claude(["Claude Desktop"])

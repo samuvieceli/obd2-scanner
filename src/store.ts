@@ -175,7 +175,12 @@ export function adapterIsCan(): boolean {
 }
 
 export function supportStatus(key: string): "supported" | "unsupported" | "unconfirmed" {
-  if (state.playback) return state.playback.keys.includes(key) ? "supported" : "unsupported";
+  return state.playback
+    ? (state.playback.keys.includes(key) ? "supported" : "unsupported")
+    : vehicleSupportStatus(key);
+}
+
+function vehicleSupportStatus(key: string): ReturnType<typeof supportStatus> {
   if (key === "battery_voltage") return "supported";
   if (isMakerKey(key)) {
     if (!state.maker.has(key) || !adapterIsCan()) return "unsupported";
@@ -270,17 +275,19 @@ export function setChartKeys(keys: string[] | null) {
  * a pre-trip check needs its own data and takes priority.
  */
 export function readKeys(includeJourney = state.journeyActive): string[] {
-  if (state.problemPanel && !state.playback && !includeJourney) {
-    return state.extraKeys.length ? state.extraKeys.filter(isSupported) : displayKeys();
+  const supports = (key: string) => vehicleSupportStatus(key) === "supported";
+  const available = (key: string) => vehicleSupportStatus(key) !== "unsupported";
+  if (state.problemPanel && !includeJourney) {
+    return state.extraKeys.length ? state.extraKeys.filter(supports) : problemPanelKeys(state.problemPanel, supports);
   }
-  const out = selectedLiveKeys();
+  const out = state.liveKeys.filter(state.selectedPanelActive ? available : supports);
   for (const k of state.chartKeys ?? []) {
-    const add = isCalc(k) ? (calcInputs(k, isSupported) ?? []) : isLiveAvailable(k) ? [k] : [];
+    const add = isCalc(k) ? (calcInputs(k, supports) ?? []) : available(k) ? [k] : [];
     for (const a of add) if (!out.includes(a)) out.push(a);
   }
-  if (includeJourney) for (const a of journeyInputs(isSupported)) if (!out.includes(a)) out.push(a);
-  for (const a of state.extraKeys) if (isSupported(a) && !out.includes(a)) out.push(a);
-  if (state.blackbox && !state.playback) for (const a of ESSENTIAL_KEYS) if (isSupported(a) && !out.includes(a)) out.push(a);
+  if (includeJourney) for (const a of journeyInputs(supports)) if (!out.includes(a)) out.push(a);
+  for (const a of state.extraKeys) if (supports(a) && !out.includes(a)) out.push(a);
+  if (state.blackbox) for (const a of ESSENTIAL_KEYS) if (supports(a) && !out.includes(a)) out.push(a);
   return out;
 }
 
@@ -396,15 +403,20 @@ export function pushLog(e: LogEvent) {
   emit("log");
 }
 
-export function resetLiveData() {
+export function resetDisplayedReadings() {
+  state.rateHz = 0;
   state.samplesPerSecond = 0;
-  state.answeredLiveKeys.clear();
   state.lastDeferred = [];
   state.latest = {};
   state.lastFrameT = undefined;
   state.minmax = {};
   state.history.clear();
   state.findings = [];
+}
+
+export function resetLiveData() {
+  resetDisplayedReadings();
+  state.answeredLiveKeys.clear();
   state.dtcs = null;
   state.freeze = null;
   state.readiness = null;

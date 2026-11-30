@@ -1339,16 +1339,63 @@ impl FaultChecks {
             return Flow::Go;
         }
 
-        // A fault: keep the codes (with their descriptions) and the car's
-        // own freeze frame with the minutes around it.
+        // Mark the detection before the optional diagnostic queries, which
+        // can take several seconds on a slow adapter.
+        let detected = Instant::now();
         let app = link.app.clone();
         let state = app.state::<crate::AppState>();
-        let lang = state.blackbox.lock().unwrap().lang.clone();
+        let (now, lang, events) = {
+            let mut b = state.blackbox.lock().unwrap();
+            if !b.enabled {
+                return Flow::Go;
+            }
+            let now = detected.saturating_duration_since(b.clock).as_millis() as u64;
+            let events = faults
+                .iter()
+                .map(|f| {
+                    b.data.trigger(now, f.kind, &f.code);
+                    obd_core::session::Event {
+                        t_ms: now,
+                        kind: f.kind.into(),
+                        code: f.code.clone(),
+                    }
+                })
+                .collect();
+            (now, b.lang.clone(), events)
+        };
+        let recording = {
+            let mut r = recorder.lock().unwrap();
+            let mut recording = None;
+            for f in &faults {
+                recording = r.event_at(detected, f.kind, &f.code);
+            }
+            recording
+        };
+        let _ = app.emit(
+            "blackbox",
+            crate::blackbox::BlackBoxNews {
+                state: "fault",
+                events,
+                in_recording: recording.is_some(),
+                name: None,
+            },
+        );
+
         let brand = crate::brand_of(state.identity.lock().unwrap().vin.as_deref());
         let permanent = link.elm.read_permanent_dtcs_checked().ok().flatten();
-        let confirmed = faults.iter().any(|f| f.kind != "dtc_pending");
+        let confirmed = faults
+            .iter()
+            .any(|f| f.kind != "dtc_pending" && !f.code.is_empty());
         let freeze = if confirmed {
-            crate::freeze_frame(&mut link.elm, &lang, brand).ok()
+            crate::freeze_frame(&mut link.elm, &lang, brand)
+                .ok()
+                .filter(|snapshot| {
+                    snapshot.dtc.as_ref().is_some_and(|dtc| {
+                        faults
+                            .iter()
+                            .any(|f| f.kind != "dtc_pending" && f.code == dtc.code)
+                    })
+                })
         } else {
             None
         };
@@ -1364,39 +1411,19 @@ impl FaultChecks {
             freeze: freeze.and_then(|f| serde_json::to_value(f).ok()),
             ..Snapshot::default()
         };
-        let events = {
-            let mut b = state.blackbox.lock().unwrap();
-            let now = b.now_ms();
-            for f in &faults {
-                b.data.trigger(now, f.kind, &f.code);
-            }
-            b.data.attach(now, snap.clone());
-            faults
-                .iter()
-                .map(|f| obd_core::session::Event {
-                    t_ms: now,
-                    kind: f.kind.into(),
-                    code: f.code.clone(),
-                })
-                .collect()
-        };
-        let in_recording = {
-            let mut r = recorder.lock().unwrap();
-            let marked = faults.iter().all(|f| r.event(f.kind, &f.code));
-            if marked && let Some(started) = r.started_at() {
-                r.attach(started, snap);
-            }
-            marked
-        };
-        let _ = app.emit(
-            "blackbox",
-            crate::blackbox::BlackBoxNews {
-                state: "fault",
-                events,
-                in_recording,
-                name: None,
-            },
+        let first = &faults[0];
+        state.blackbox.lock().unwrap().data.attach_to_fault(
+            now,
+            first.kind,
+            &first.code,
+            snap.clone(),
         );
+        if let Some((started, t_ms)) = recording {
+            recorder
+                .lock()
+                .unwrap()
+                .attach_at(started, Some(t_ms), snap);
+        }
         Flow::Go
     }
 }

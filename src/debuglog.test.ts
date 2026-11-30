@@ -1,6 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { newProfile, type Prefs } from "./prefs";
-import { secretsOf, settingsSnapshot } from "./debuglog";
+import { debugEvent, flushDebugEvents, pauseDebugEvents, secretsOf, setDebugOn, settingsSnapshot } from "./debuglog";
+
+const invoke = vi.hoisted(() => vi.fn());
+vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 
 function prefsWith(): Prefs {
   const a = { ...newProfile("Carro do Samuel", "p1"), vin: "9BWZZZ377VT004251" };
@@ -36,4 +39,40 @@ describe("debug diary settings", () => {
   it("hands the names and chassis numbers over as secrets to hide", () => {
     expect(secretsOf(prefsWith())).toEqual(["Carro do Samuel", "9BWZZZ377VT004251", "Moto"]);
   });
+});
+
+it("drains queued and in-flight UI events in accepted batches before stopping", async () => {
+  const consoleError = console.error;
+  vi.stubGlobal("window", { addEventListener: vi.fn() });
+  vi.stubGlobal("document", { addEventListener: vi.fn() });
+  vi.stubGlobal("location", { hash: "#/dashboard" });
+  let release!: () => void;
+  invoke.mockImplementation((command: string) =>
+    command === "debug_events" && !release
+      ? new Promise<void>((resolve) => { release = resolve; })
+      : Promise.resolve(),
+  );
+  try {
+    setDebugOn(true);
+    for (let i = 0; i < 550; i++) debugEvent("ui", `event ${i}`);
+    const background = flushDebugEvents();
+    debugEvent("ui", "stop clicked");
+    const stopping = pauseDebugEvents();
+    debugEvent("ui", "after stop");
+    await vi.waitFor(() => expect(release).toBeTypeOf("function"));
+    release();
+    await Promise.all([background, stopping]);
+
+    const batches = invoke.mock.calls
+      .filter(([command]) => command === "debug_events")
+      .map(([, batch]) => batch.events as { text: string }[]);
+    expect(batches.map((batch) => batch.length)).toEqual([500, 52]);
+    expect(batches[0][0].text).toBe("screen dashboard");
+    expect(batches[1].at(-1)?.text).toBe("stop clicked");
+    expect(invoke.mock.calls[0][0]).toBe("debug_context");
+  } finally {
+    setDebugOn(false);
+    console.error = consoleError;
+    vi.unstubAllGlobals();
+  }
 });

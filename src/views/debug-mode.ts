@@ -10,14 +10,64 @@ import { ask } from "@tauri-apps/plugin-dialog";
 import { pickExport } from "../file-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { api, type DebugSession, type DebugStatus } from "../api";
-import { setDebugOn } from "../debuglog";
+import { debugOn, flushDebugEvents, onDebugChange, pauseDebugEvents, resumeDebugEvents, setDebugOn } from "../debuglog";
 import { fmtNum, getLang, t } from "../i18n";
 import { busy, button, clear, errorText, h, infoTip, section, timestampForFile, toast } from "../ui";
 
 const when = (ms: number) => new Date(ms).toLocaleString(getLang(), { dateStyle: "short", timeStyle: "short" });
 const megabytes = (bytes: number) => fmtNum(bytes / (1024 * 1024), bytes < 10 * 1024 * 1024 ? 1 : 0);
 
-export function debugSection(): HTMLElement {
+async function saveZip(ids: string[]) {
+  const path = await pickExport(`depuracao-obd2-${timestampForFile()}.zip`);
+  if (!path) return;
+  await flushDebugEvents();
+  const bytes = await api.debugExport(ids, path);
+  toast(t("debug.exported", { size: megabytes(bytes) }), "ok");
+}
+
+async function changeDebugMode(on: boolean) {
+  if (on) {
+    const ok = await ask(t("debug.warning"), {
+      title: t("debug.title"),
+      kind: "warning",
+      okLabel: t("debug.warningAccept"),
+      cancelLabel: t("common.cancel"),
+    });
+    if (!ok) return;
+    const started = await api.debugSet(true);
+    setDebugOn(!!started.writer.session);
+    return;
+  }
+
+  const current = (await api.debugStatus()).writer.session;
+  try {
+    await pauseDebugEvents();
+    await api.debugSet(false);
+    setDebugOn(false);
+  } catch (error) {
+    resumeDebugEvents();
+    throw error;
+  }
+  if (current && await ask(t("debug.saveStopped"), {
+    title: t("debug.title"),
+    okLabel: t("debug.saveZip"),
+    cancelLabel: t("debug.notNow"),
+  })) {
+    await saveZip([current]);
+  }
+}
+
+let operation: Promise<void> | undefined;
+
+/** Shared action for the top bar and Settings. */
+export function toggleDebugMode(on = !debugOn()): Promise<void> {
+  operation ??= changeDebugMode(on)
+    .catch((error) => toast(errorText(error), "error"))
+    .finally(() => { operation = undefined; });
+  return operation;
+}
+
+export function debugSection(offs: (() => void)[]): HTMLElement {
   const body = h("div", { class: "debug-mode" });
   let st: DebugStatus | null = null;
   /** Sessions chosen for the export (the newest by default). */
@@ -26,7 +76,6 @@ export function debugSection(): HTMLElement {
   const apply = async (p: Promise<DebugStatus>) => {
     try {
       st = await p;
-      setDebugOn(!!st.writer.session);
       if (st.autoTurnedOff) toast(t("debug.autoTurnedOff"), "info");
       chosen = new Set([...chosen].filter((id) => st!.sessions.some((s) => s.id === id)));
       if (!chosen.size && st.sessions.length) chosen.add(st.sessions[0].id);
@@ -37,29 +86,13 @@ export function debugSection(): HTMLElement {
   };
 
   async function toggle(on: boolean) {
-    if (!on) return apply(api.debugSet(false));
-    const ok = await ask(t("debug.warning"), {
-      title: t("debug.title"),
-      kind: "warning",
-      okLabel: t("debug.warningAccept"),
-      cancelLabel: t("common.cancel"),
-    });
-    if (ok) await apply(api.debugSet(true));
-    else render();
+    await toggleDebugMode(on);
+    await apply(api.debugStatus());
   }
 
   async function exportZip(btn: HTMLButtonElement) {
     if (!st || !chosen.size) return;
-    const path = await pickExport(`depuracao-obd2-${timestampForFile()}.zip`);
-    if (!path) return;
-    await busy(btn, async () => {
-      try {
-        const bytes = await api.debugExport([...chosen], path);
-        toast(t("debug.exported", { size: megabytes(bytes) }), "ok");
-      } catch (e) {
-        toast(errorText(e), "error");
-      }
-    });
+    await busy(btn, () => saveZip([...chosen]));
   }
 
   function sessionRow(s: DebugSession, current: boolean): HTMLElement {
@@ -179,6 +212,7 @@ export function debugSection(): HTMLElement {
   }
 
   render();
+  offs.push(onDebugChange(() => { void apply(api.debugStatus()); }));
   void apply(api.debugStatus());
   return section(t("debug.title"), h("p", { class: "muted small" }, t("debug.intro")), body);
 }

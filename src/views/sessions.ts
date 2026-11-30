@@ -4,7 +4,7 @@ import { pickExport, pickRecording } from "../file-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { api, type AutoRecording, type Session } from "../api";
 import { fmtNum, getLang, t } from "../i18n";
-import { emit, isDemo, on, readKeys, state } from "../store";
+import { isDemo, on, state } from "../store";
 import { busy, button, clear, errorText, h, section, timestampForFile, toast } from "../ui";
 import { startPlayback } from "../playback";
 import { buildReportHtml } from "./report";
@@ -88,7 +88,7 @@ export function mount(root: HTMLElement) {
   }, "secondary");
   const replayBtn = button(t("sessions.replay"), async () => {
     const r = await pick();
-    if (r) await replay(r.name, r.session);
+    if (r) replay(r.name, r.session);
   }, "primary");
 
   // Report: made only when asked, from the last recording or a saved one.
@@ -152,7 +152,7 @@ export function mount(root: HTMLElement) {
         { class: "row wrap" },
         button(t("sessions.replay"), async () => {
           const s = await load();
-          if (s) await replay(r.name, s);
+          if (s) replay(r.name, s);
         }, "primary"),
         button(t("sessions.openCharts"), async () => {
           const s = await load();
@@ -246,20 +246,11 @@ export function mount(root: HTMLElement) {
   };
 }
 
-/** Replays a recording on the dashboard as if it were live (reading stops). */
-async function replay(name: string, session: Session) {
+/** Replays a recording independently of the live acquisition. */
+function replay(name: string, session: Session) {
   if (!session.frames.length) {
     toast(t("sessions.replayEmpty"), "info");
     return;
-  }
-  if (state.polling) {
-    try {
-      await api.setLive(readKeys(), false);
-    } catch {
-      /* the worker may already be gone */
-    }
-    state.polling = false;
-    emit("connection");
   }
   state.viewSession = null;
   startPlayback(name, session);
