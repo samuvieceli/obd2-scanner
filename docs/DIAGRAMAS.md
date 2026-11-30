@@ -634,10 +634,10 @@ Desligado por padrão. Ligado em **Configurações → IA**, o programa guarda u
 
 ```mermaid
 flowchart LR
-    rec["Gravação feita<br/>ou automática de falha<br/>ou arquivo adicionado"] -- "confere o acesso antes de salvar" --> enc["Criptografa<br/>(chave guardada<br/>pelo Windows)"]
-    enc --> folder[("Pasta ia/<br/>cópias + lista<br/>até 500 MB")]
-    cfg["Configurações → IA:<br/>ligado? marcadas ou todas?<br/>Privado ou Tudo?"] --> server
-    claude(["Claude Desktop"]) -- "pergunta<br/>(sem rede)" --> server["OBD2 Scanner --mcp<br/>6 perguntas só de leitura<br/>(3 de gravações, 3 de depuração)"]
+    rec["Gravações, relatórios e depurações salvos<br/>ou gravações importadas"] -- "confere o acesso antes de copiar" --> enc["Criptografa<br/>(chave guardada<br/>pelo Windows)"]
+    enc --> folder[("Pasta ia/<br/>cópias e índices criptografados")]
+    cfg["Configurações → IA<br/>escopo e privacidade"] --> server
+    claude(["Claude Desktop"]) -- "pergunta<br/>(sem rede)" --> server["OBD2 Scanner --mcp<br/>8 perguntas só de leitura<br/>(gravações, relatórios e depurações)"]
     folder --> server
     server --> filter{"Filtro de<br/>privacidade"}
     filter --> log{"Conseguiu registrar<br/>a consulta?"}

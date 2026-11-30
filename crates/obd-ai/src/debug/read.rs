@@ -9,7 +9,7 @@ use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::redact::Redactor;
@@ -26,6 +26,36 @@ pub struct SessionEntry {
     pub bytes: u64,
     /// Version of the program that wrote it.
     pub app_version: String,
+}
+
+/// A finished debug session ready to be sealed into the AI archive.
+#[derive(Serialize, Deserialize)]
+pub struct DebugCapture {
+    pub info: Value,
+    pub events: Vec<Event>,
+}
+
+impl DebugCapture {
+    pub fn read(root: &Path, id: &str) -> Result<Self> {
+        Ok(Self {
+            info: info(root, id)?,
+            events: events(root, id).collect(),
+        })
+    }
+
+    pub(crate) fn filtered(mut self, privacy: Privacy, name: &str, vin: Option<&str>) -> Self {
+        let mut redactor = Redactor::new(privacy);
+        redactor.add_name(name);
+        if let Some(vin) = vin {
+            redactor.add_vin(vin);
+        }
+        redactor.learn(&self.info);
+        redactor.value(&mut self.info);
+        for event in &mut self.events {
+            redactor.event(event);
+        }
+        self
+    }
 }
 
 fn dir_size(dir: &Path) -> u64 {
@@ -187,6 +217,10 @@ pub fn short(e: &Event) -> String {
 /// Numbers and first clues of a session, for the AI to start from.
 pub fn summary(root: &Path, id: &str, privacy: Privacy) -> Result<Value> {
     let (info, events) = filtered(root, id, privacy)?;
+    Ok(summarize(id, info, events))
+}
+
+pub(crate) fn summarize(id: &str, info: Value, events: impl IntoIterator<Item = Event>) -> Value {
     let mut count = 0u64;
     let mut last_ms = 0u64;
     let mut by_cat: BTreeMap<String, u64> = BTreeMap::new();
@@ -268,7 +302,7 @@ pub fn summary(root: &Path, id: &str, privacy: Privacy) -> Result<Value> {
     };
     let avg =
         (!durations.is_empty()).then(|| durations.iter().sum::<u64>() / durations.len() as u64);
-    Ok(json!({
+    json!({
         "session": id,
         "details": info,
         "length_s": last_ms / 1000,
@@ -296,7 +330,7 @@ pub fn summary(root: &Path, id: &str, privacy: Privacy) -> Result<Value> {
         })),
         "last_screens": screens,
         "notes": notes,
-    }))
+    })
 }
 
 /// Deletes one session.

@@ -46,6 +46,7 @@ export function aiSection(): HTMLElement {
 
   async function chooseScope(scope: AiConfig["scope"]) {
     if (scope === "all" && !(await warn(t("ai.allConfirm"), t("ai.allAccept")))) return render();
+    if (scope === "saved" && !(await warn(t("ai.savedConfirm"), t("ai.allAccept")))) return render();
     await setConfig({ scope });
   }
 
@@ -127,6 +128,8 @@ export function aiSection(): HTMLElement {
 
   function recordingsBlock(s: AiStatus): HTMLElement {
     const all = s.config.scope === "all";
+    const saved = s.config.scope === "saved";
+    const recordings = saved ? s.recordings.filter((r) => r.source === "imported") : s.recordings;
     const add = button(t("ai.addFile"), async () => {
       const path = await pickRecording();
       if (typeof path === "string") await busy(add, () => apply(api.aiAddFile(path)));
@@ -146,10 +149,10 @@ export function aiSection(): HTMLElement {
       "div",
       null,
       h("h3", null, t("ai.recordingsTitle")),
-      h("p", { class: "muted small" }, all ? t("ai.recordingsAll") : t("ai.recordingsMarked")),
-      h("div", { class: "row" }, add, auto),
-      s.recordings.length
-        ? h("ul", { class: "plain-list" }, s.recordings.map((r) => recordingRow(r, all)))
+      h("p", { class: "muted small" }, t(saved ? "ai.scopeSavedHelp" : all ? "ai.recordingsAll" : "ai.recordingsMarked")),
+      h("div", { class: "row" }, add, saved ? null : auto),
+      recordings.length
+        ? h("ul", { class: "plain-list" }, recordings.map((r) => recordingRow(r, all)))
         : h("p", { class: "muted small" }, t("ai.noRecordings")),
     );
   }
@@ -221,6 +224,7 @@ export function aiSection(): HTMLElement {
           h("legend", null, t("ai.scopeTitle")),
           radio("ai-scope", "marked", c.scope, t("ai.scopeMarked"), t("ai.scopeMarkedHelp"), chooseScope),
           radio("ai-scope", "all", c.scope, t("ai.scopeAll"), t("ai.scopeAllHelp"), chooseScope),
+          radio("ai-scope", "saved", c.scope, t("ai.scopeSaved"), t("ai.scopeSavedHelp"), chooseScope),
         ),
         h(
           "fieldset",

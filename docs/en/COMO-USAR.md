@@ -400,11 +400,11 @@ All the documents are available in the three languages of the program: they appe
 In **Settings → AI (Claude Desktop)** you can let **Claude Desktop** read your recordings to explain faults, compare drives and find patterns. It is **off** by default.
 
 1. Check **Allow Claude Desktop to read my recordings** and read the warning. In short: the copies are **encrypted** on disk, but this **does not protect against programs running under your Windows account**, and what the AI reads goes to the AI company's servers. Keep Windows and your antivirus up to date and use a password on your account.
-2. Choose **which recordings**: only the ones you mark (default) or all.
+2. Choose **All saved items** to let Claude query recordings and reports saved to history, including those saved before access was enabled. To include saved debug sessions, also allow access in **Debug mode**. The marked recordings and all listed recordings scopes are also available.
 3. Choose the **privacy**: **Private** (default) hides the VIN, the profile name and any location; dates, make and model year stay. **Everything** shows it all.
 4. Click **Set up Claude Desktop**, close and reopen Claude Desktop and ask, for example: "analyze my last recording".
 
-With access on, the recordings you make and the automatic fault recordings are added to the list by themselves (unchecked). You can also **add a recording file** or **copy the automatic recordings** that already exist. **Remove** deletes only the AI's copy; the original recording stays. The **access log** shows queries from the AI. If the program cannot record a query, Claude Desktop receives an error and the data stays on the computer. **Delete everything for the AI** turns access off, deletes the copies, the key and the access log, and switches the options and the active diary back to Private. Imports started before the reset are canceled.
+In **All saved items**, the AI reads items marked as saved in history and recordings imported for the AI that you allow. For the other scopes, you can also **add a recording file** or **copy the automatic recordings**. **Remove** on the AI screen deletes the AI's copy. The **access log** shows queries from the AI. If the program cannot record a query, Claude Desktop receives an error and the data stays on the computer. **Delete everything for the AI** turns access off, deletes the copies, the key and the access log, and switches the options and the active diary back to Private. Imports started before the reset are canceled.
 
 The AI can only **read**: it cannot delete, change settings or send any command to the car. Its conclusions are hints, like the program's own: confirm them on the car.
 
