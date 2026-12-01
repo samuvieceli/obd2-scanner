@@ -1,6 +1,8 @@
 //! End-to-end tests of the ELM327 driver against the simulator (normal and
 //! clone-like) and against scripted byte streams from real-world adapters.
 
+use std::sync::{Arc, Mutex};
+
 use obd_core::ObdError;
 use obd_core::dtc::Dtc;
 use obd_core::elm327::{Elm327, ElmConfig};
@@ -977,4 +979,91 @@ fn an_endless_answer_is_cut_off() {
         elm.raw_command("ATI", std::time::Duration::from_millis(500)),
         Err(ObdError::Parse(_))
     ));
+}
+
+#[test]
+fn freeze_frame_values_come_from_the_unit_that_reported_the_code() {
+    // The transmission (7E9) also answers mode 02, and first; its RPM and its
+    // frame number 1 must not be mixed into the engine's frame zero.
+    let transport = ScriptedTransport::new()
+        .expect("ATH1", "OK\r>")
+        .expect("020200", "7E9 05 42 02 00 03 00\r7E8 05 42 02 00 03 01\r>")
+        .expect("020C00", "7E9 05 42 0C 00 0F A0\r7E8 05 42 0C 00 24 B8\r>")
+        .expect("020D00", "7E8 04 42 0D 01 50\r>")
+        .expect("ATH0", "OK\r>");
+    let mut elm = Elm327::new(Box::new(transport), fast_config());
+    elm.info.protocol_number = "A6".into();
+    assert_eq!(
+        elm.read_freeze_frame_dtc().unwrap(),
+        Some(Dtc("P0301".into()))
+    );
+    // 0x24B8 / 4 = 2350 rpm (engine); the transmission would say 1000.
+    assert_eq!(elm.read_freeze_frame_pid(0x0C).unwrap().value, 2350.0);
+    // Only a frame-one answer exists for speed: it is not frame zero.
+    assert!(matches!(
+        elm.read_freeze_frame_pid(0x0D),
+        Err(ObdError::NoData)
+    ));
+}
+
+#[test]
+fn freeze_frame_ignores_a_frame_that_is_not_the_first() {
+    let transport = ScriptedTransport::new()
+        .expect("ATH1", "OK\r>")
+        .expect("020200", "7E8 05 42 02 01 01 71\r>")
+        .expect("ATH0", "OK\r>");
+    let mut elm = Elm327::new(Box::new(transport), fast_config());
+    elm.info.protocol_number = "A6".into();
+    assert!(matches!(elm.read_freeze_frame_dtc(), Err(ObdError::NoData)));
+}
+
+/// Passes everything to a scripted adapter and keeps a copy of the commands.
+struct Spy(ScriptedTransport, Arc<Mutex<Vec<String>>>);
+
+impl obd_core::transport::Transport for Spy {
+    fn write_all(&mut self, data: &[u8]) -> obd_core::Result<()> {
+        self.1
+            .lock()
+            .unwrap()
+            .push(String::from_utf8_lossy(data).trim().to_string());
+        self.0.write_all(data)
+    }
+    fn read(&mut self, buf: &mut [u8], timeout: std::time::Duration) -> obd_core::Result<usize> {
+        self.0.read(buf, timeout)
+    }
+    fn describe(&self) -> String {
+        self.0.describe()
+    }
+}
+
+#[test]
+fn finishing_the_reading_gives_the_adapter_back_with_standard_addressing() {
+    use obd_core::elm327::Addressing;
+    let transport = ScriptedTransport::new()
+        .expect("ATSH7E1", "OK\r>")
+        .expect("ATCRA7E9", "OK\r>")
+        .expect("ATFCSH7E1", "OK\r>")
+        .expect("ATFCSD300000", "OK\r>")
+        .expect("ATFCSM1", "OK\r>")
+        .expect("2201 00", "62 01 00 00 01\r>")
+        .expect("ATSH7DF", "OK\r>")
+        .expect("ATCRA", "OK\r>")
+        .expect("ATFCSM0", "OK\r>");
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let mut elm = Elm327::new(Box::new(Spy(transport, log.clone())), fast_config());
+    elm.info.protocol_number = "A6".into();
+    let to = Addressing {
+        header: "7E1".into(),
+        receive: "7E9".into(),
+        flow_control: true,
+    };
+    elm.read_manufacturer(&to, 0x22, &[0x01, 0x00])
+        .expect("maker read");
+    let before = log.lock().unwrap().len();
+    // The reading ends (pause or disconnect) right after the manufacturer read.
+    elm.finish_live_reading();
+    let sent = log.lock().unwrap().clone();
+    assert_eq!(sent[before..], ["ATSH7DF", "ATCRA", "ATFCSM0"]);
+    elm.finish_live_reading(); // nothing left to restore: sends nothing more
+    assert_eq!(log.lock().unwrap().len(), sent.len());
 }
