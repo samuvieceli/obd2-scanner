@@ -506,6 +506,8 @@ Em **Configurações → Histórico**, escolha o veículo para recuperar gravaç
 
 O histórico usa o chassi para separar os carros mesmo quando você escolhe **Usar Padrão**. Se um chassi ainda não tiver perfil, você pode criá-lo ao conectar. Se o carro não informar o chassi, selecione um perfil manualmente em **Configurações → Veículos (perfis)**. Se usar o Padrão sem chassi, o item aparece em **Sem identificação**. Cada item exibe início, fim, fuso e duração.
 
+O histórico e o nome sugerido para exportação usam o nome de perfil guardado no item. Para um item antigo sem nome, se apenas o primeiro perfil estiver associado àquele chassi, o programa usa o nome atual desse perfil.
+
 Se uma sessão de depuração passar por mais de um carro identificado, ela fica em **Sem identificação**.
 
 Em um carro real, o programa também guarda uma **cópia de segurança** no disco, atualizada pelo menos a cada minuto, no arquivo `gravacao-em-andamento.jsonl` da pasta de dados (na versão portátil, em `OBD2-Scanner-dados`). Se o programa ou o computador desligar no meio da gravação, na próxima abertura ela volta como "última gravação" e pode ser recuperada pelo histórico. Em um disco muito lento ou cheio, o início já salvo fica recuperável e a gravação em memória continua. O modo Demonstração mantém as gravações na memória. Escolha os arquivos de importação ou exportação pelo seletor do programa em um disco local.

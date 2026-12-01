@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "./i18n";
 import type { RecordingStatus } from "./api";
-import { historyFileName, historyVehicleKey, promptAfterRecording, type HistoryVehicle } from "./history";
+import { currentHistoryVehicle, historyFileName, historyVehicleKey, historyVehicleName, promptAfterRecording, type HistoryVehicle } from "./history";
 import { FIRST_PROFILE, STANDARD_PROFILE, matchVin, newProfile, profile, savePrefs, useStandardProfile } from "./prefs";
 
 const mocked = vi.hoisted(() => ({
@@ -35,6 +35,7 @@ const status: RecordingStatus = {
 beforeEach(() => {
   vi.resetAllMocks();
   setLang("pt-BR");
+  savePrefs({ profiles: [newProfile("Meu carro", FIRST_PROFILE)], activeProfile: FIRST_PROFILE });
   mocked.createRecordingReport.mockResolvedValue({ report: {}, historyError: null, historyItem: null });
 });
 
@@ -43,6 +44,35 @@ describe("local history", () => {
     expect(historyVehicleKey(vehicle)).not.toBe(historyVehicleKey({ ...vehicle, vin: "9BWAB45UXRT000124" }));
     expect(historyVehicleKey({ ...vehicle, vin: null, profileId: "manual" })).toBe("profile:manual");
     expect(historyVehicleKey({ ...vehicle, vin: null, profileId: STANDARD_PROFILE })).toBe("unidentified");
+  });
+
+  it("keeps the automatic first profile unidentified when it has no VIN", () => {
+    expect(currentHistoryVehicle()).toMatchObject({ vin: null, profileId: null, profileName: null });
+  });
+
+  it("uses the unique first profile VIN for unnamed historical entries and their export names", () => {
+    const first = { ...newProfile("Meu Onix", FIRST_PROFILE), vin: vehicle.vin };
+    const other = { ...newProfile("Outro carro", "other"), vin: "9BWAB45UXRT000124" };
+    savePrefs({ profiles: [first, other], activeProfile: other.id });
+    expect(historyVehicleName(vehicle)).toBe("Meu Onix");
+    expect(historyVehicleName({ ...vehicle, profileId: FIRST_PROFILE, profileName: "Nome gravado" })).toBe("Nome gravado");
+    expect(historyVehicleKey(vehicle)).toBe(`vin:${vehicle.vin}`);
+    expect(historyVehicleKey({ ...vehicle, vin: other.vin })).not.toBe(historyVehicleKey(vehicle));
+    expect(historyVehicleName({ ...vehicle, vin: other.vin })).toBe("Padrão");
+    expect(historyVehicleName({ ...vehicle, vin: null })).toBe("Sem identificação");
+
+    const name = historyFileName({
+      kind: "recording", vehicle,
+      startedAtUnixMs: start, endedAtUnixMs: start + 4000, durationMs: 4000,
+    });
+    expect(name).toMatch(/^OBD2_Gravação_Meu-Onix_/);
+  });
+
+  it("leaves the original fallback when more than one profile has the same VIN", () => {
+    const first = { ...newProfile("Meu Onix", FIRST_PROFILE), vin: vehicle.vin };
+    const duplicate = { ...first, id: "duplicate", name: "Outro nome" };
+    savePrefs({ profiles: [first, duplicate] });
+    expect(historyVehicleName(vehicle)).toBe("Padrão");
   });
 
   it("selects a separate Standard profile and preserves a VIN on the original profile", () => {

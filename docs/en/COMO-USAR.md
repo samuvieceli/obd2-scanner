@@ -506,6 +506,8 @@ In **Settings → History**, choose a vehicle to recover recordings, reopen repo
 
 History uses the VIN to group vehicles separately even when you choose **Use Default**. If a VIN has no profile yet, you can create one when connecting. If the car does not report a VIN, select a profile manually in **Settings → Vehicles (profiles)**. With Default and no VIN, the item appears under **Unidentified**. Each item shows the start, end, time zone, and duration.
 
+History and the suggested export filename use the profile name stored with the item. For an older item without a name, if only the first profile is associated with that VIN, the program uses that profile's current name.
+
 If a debug session spans more than one identified vehicle, it appears under **Unidentified**.
 
 For a real car, the program also keeps a **safety copy** on disk, updated at least every minute, in the file `gravacao-em-andamento.jsonl` in the data folder (in the portable version, in `OBD2-Scanner-dados`). If the program or the computer shuts down in the middle of a recording, it returns as the "last recording" on startup and can be recovered from history. If the drive is too slow or full, the part already saved remains recoverable and recording continues in memory. Demo mode keeps recordings in memory. Use the app's picker to choose files on a local drive for import or export.

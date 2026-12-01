@@ -42,13 +42,15 @@ fn vin(value: &str) -> Option<String> {
 }
 
 impl HistoryVehicle {
+    fn identified_profile_id(&self) -> Option<&str> {
+        self.profile_id
+            .as_deref()
+            .filter(|id| !id.is_empty() && *id != "standard")
+    }
+
     fn normalized(mut self) -> Self {
         self.vin = self.vin.as_deref().and_then(vin);
-        if self
-            .profile_id
-            .as_deref()
-            .is_none_or(|id| id.is_empty() || id == "default")
-        {
+        if self.identified_profile_id().is_none() {
             self.profile_id = None;
             self.profile_name = None;
         }
@@ -68,11 +70,7 @@ impl HistoryVehicle {
     fn key(&self) -> String {
         if let Some(vin) = self.vin.as_deref().and_then(vin) {
             format!("vin:{vin}")
-        } else if let Some(id) = self
-            .profile_id
-            .as_deref()
-            .filter(|id| !id.is_empty() && *id != "default")
-        {
+        } else if let Some(id) = self.identified_profile_id() {
             format!("profile:{id}")
         } else {
             "unidentified".into()
@@ -653,6 +651,49 @@ mod tests {
         let capture = Capture::new(vehicle, start);
         archive_recording(state, &capture, start + 1_000, 1_000, &session(start)).unwrap();
         capture.id
+    }
+
+    #[test]
+    fn recording_and_report_keep_the_first_profile_under_its_vin() {
+        let state = state();
+        let root = root(&state).unwrap();
+        let id = record(
+            &state,
+            1,
+            HistoryVehicle {
+                vin: Some(VIN_A.into()),
+                profile_id: Some("default".into()),
+                profile_name: Some("Meu Onix".into()),
+                ..Default::default()
+            },
+        );
+        let report = archive_report(&state, Some(&id), &session(1))
+            .unwrap()
+            .unwrap();
+        for item in [entry(&root, &format!("recording:{id}")).unwrap(), report] {
+            assert_eq!(item.vehicle.profile_id.as_deref(), Some("default"));
+            assert_eq!(item.vehicle.profile_name.as_deref(), Some("Meu Onix"));
+            assert_eq!(item.vehicle.key(), format!("vin:{VIN_A}"));
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn groups_by_profile_without_vin_except_for_standard() {
+        let mut vehicle = HistoryVehicle {
+            profile_id: Some("default".into()),
+            profile_name: Some("Meu Onix".into()),
+            ..Default::default()
+        }
+        .normalized();
+        assert_eq!(vehicle.key(), "profile:default");
+        vehicle.profile_id = Some("standard".into());
+        assert_eq!(vehicle.key(), "unidentified");
+        let mut vehicle = vehicle.normalized();
+        assert!(vehicle.profile_id.is_none());
+        assert!(vehicle.profile_name.is_none());
+        vehicle.observed_vin(Some(VIN_B));
+        assert_eq!(vehicle.key(), format!("vin:{VIN_B}"));
     }
 
     #[test]

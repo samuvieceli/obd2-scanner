@@ -584,7 +584,7 @@ flowchart LR
     snap1 & frames & snap2 --> rec[("Gravação em memória")]
     rec -- "carro real" --> queue["Fila limitada"] --> backup[("Backup JSONL")]
     stop --> decide["Salvar ou Agora não"]
-    rec -- "carro real" --> history[("Histórico por veículo")]
+    rec -- "carro real" --> history[("Histórico por veículo<br/>VIN, perfil ou Sem identificação")]
     decide --> ask["Gerar relatório?"]
     ask -- sim --> sum
     pick["Seletor de arquivo local"] --> validate["Validação no Rust"] --> pages["Leituras em lotes para a janela"]
