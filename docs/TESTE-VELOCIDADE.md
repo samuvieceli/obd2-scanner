@@ -6,7 +6,7 @@ Uma ferramenta **separada** do programa (não está no instalador) para medir a 
 
 - **Só lê.** Usa pedidos do modo 01 (os mesmos parâmetros do painel ao vivo) e o `0900` (lista de parâmetros do modo 09). Não apaga códigos, não escreve em central e não grava nada na memória do adaptador (regras P1 e P2). **Não lê o chassi**, então o relatório não traz chassi.
 - Os únicos comandos de configuração usados são temporários (`ATAT`, `ATST`, `ATS0`): o `ATZ` desfaz. No fim o adaptador é restaurado (`ATD` e `ATZ`).
-- **Detecta a porta e a velocidade sozinha**: testa as portas COM de Bluetooth (de saída) e USB e as velocidades comuns, e usa a primeira que responde como adaptador ELM327. Se quiser forçar, use `--porta` e `--baud`.
+- **Detecta a velocidade sozinha** e a porta quando só há uma. Havendo mais de uma porta COM, mostra a lista e pede para você escolher (nunca manda comandos a todas, para não mexer em outros aparelhos como GPS ou impressora 3D); sem janela interativa exige `--porta`. Se quiser forçar, use `--porta` e `--baud`.
 
 ## Dois modos
 
@@ -48,7 +48,7 @@ Cada teste compara a configuração normal (A) com a variação (B) em A-B-A e d
 | `--bateria` | Bateria completa (já é o padrão) |
 | `--rapido` | Só o teste rápido do dígito de respostas |
 | `--listar` | Mostra as portas COM e sai |
-| `--porta COM3` | Porta do adaptador (padrão: detecta sozinho) |
+| `--porta COM3` | Porta do adaptador (padrão: usa a única porta, ou pergunta qual) |
 | `--baud 38400` | Velocidade da porta (padrão: detecta sozinho) |
 | `--duracao 30` | Segundos de cada rodada (padrão 30; na bateria, 15) |
 | `--estabilidade 3` | Minutos do teste de estabilidade (0 desliga) |

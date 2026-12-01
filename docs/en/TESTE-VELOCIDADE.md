@@ -6,7 +6,7 @@ A **separate** tool (not part of the installer) that measures the speed and qual
 
 - **Read only.** It uses mode 01 requests (the same parameters as the live panel) and `0900` (the list of mode 09 parameters). It does not clear codes, write to any control unit or write to the adapter's memory (rules P1 and P2). It **does not read the VIN**, so the report has no VIN.
 - The only configuration commands used are temporary ones (`ATAT`, `ATST`, `ATS0`): `ATZ` undoes them. At the end the adapter is restored (`ATD` and `ATZ`).
-- **It detects the port and speed by itself**: it tries the Bluetooth (outgoing) and USB COM ports and the common speeds, and uses the first one that answers as an ELM327 adapter. To force them, use `--porta` and `--baud`.
+- **It detects the speed by itself**, and the port when there is only one. With several COM ports it shows the list and asks you to pick one (it never sends commands to all of them, so other devices such as a GPS or a 3D printer are left alone); without an interactive window it requires `--porta`. To force them, use `--porta` and `--baud`.
 
 ## Two modes
 
@@ -48,7 +48,7 @@ Each test compares the normal setting (A) with the variation (B) in A-B-A and gi
 | `--bateria` | Full battery (already the default) |
 | `--rapido` | Only the quick test of the answers digit |
 | `--listar` | Lists the COM ports and exits |
-| `--porta COM3` | Adapter port (default: detects it) |
+| `--porta COM3` | Adapter port (default: uses the only port, or asks which one) |
 | `--baud 38400` | Port speed (default: detects it) |
 | `--duracao 30` | Seconds per round (default 30; in the battery, 15) |
 | `--estabilidade 3` | Minutes of the stability test (0 turns it off) |

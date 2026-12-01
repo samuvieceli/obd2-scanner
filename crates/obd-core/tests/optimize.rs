@@ -202,3 +202,32 @@ fn link_test_with_a_refusing_adapter_recommends_the_standard_mode() {
     assert!(report.optimized.is_none());
     assert_eq!(report.reason, Some(reason::REFUSED));
 }
+
+#[test]
+fn cancelled_link_test_stops_and_puts_the_asked_profile_back() {
+    use std::sync::atomic::AtomicBool;
+    let (mut elm, _) = demo(SimulatorOptions::default());
+    // The person asked for the standard mode before the test.
+    optimize::apply(&mut elm, LinkOptimization::STANDARD);
+    let cancel = AtomicBool::new(true);
+    let started = std::time::Instant::now();
+    let err = optimize::run_link_test_cancellable(&mut elm, Duration::from_secs(40), &cancel)
+        .unwrap_err();
+    assert!(started.elapsed() < Duration::from_secs(5));
+    assert!(matches!(
+        err,
+        obd_core::ObdError::Refused(optimize::CANCELLED)
+    ));
+    assert_eq!(elm.wanted_optimization(), LinkOptimization::STANDARD);
+    assert_eq!(elm.optimization(), LinkOptimization::STANDARD);
+}
+
+#[test]
+fn link_test_that_loses_the_link_keeps_the_profile_asked_for() {
+    let (mut elm, _) = demo(SimulatorOptions::default());
+    optimize::apply(&mut elm, LinkOptimization::STANDARD);
+    elm.close();
+    let result = optimize::run_link_test(&mut elm, Duration::from_millis(200));
+    assert!(result.is_err());
+    assert_eq!(elm.wanted_optimization(), LinkOptimization::STANDARD);
+}
