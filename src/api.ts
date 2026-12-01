@@ -553,6 +553,7 @@ export const api = {
   exportSession: (format: "csv" | "csv_br" | "json", path: string, recordingId: string | null = null) =>
     invoke<CmdError | null>("export_session", { format, path, recordingId }),
   historyList: () => invoke<HistoryEntry[]>("history_list"),
+  historyRevealPath: (id: string) => invoke<string>("history_reveal_path", { id }),
   historyDelete: (id: string) => invoke<void>("history_delete", { id }),
   historySave: (id: string) => invoke<HistoryEntry>("history_save", { id }),
   historyLoadRecording: (id: string) => receiveSession(invoke<SessionLoad>("history_load_recording", { id })),

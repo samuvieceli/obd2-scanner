@@ -338,6 +338,7 @@ pub(crate) async fn debug_set(
                     vehicle,
                     mixed: false,
                 });
+                note_existing_connection(&app.state::<AppState>());
             }
             None
         } else {
@@ -349,6 +350,19 @@ pub(crate) async fn debug_set(
         })
     })
     .await
+}
+
+/// Debug mode was turned on while the adapter was already open: the diary
+/// never saw the connection, so it notes what the program knows about it.
+/// Nothing is asked of the adapter. The demo has no real adapter to note.
+fn note_existing_connection(state: &AppState) {
+    let adapter = state.adapter.lock().unwrap().clone();
+    if let Some(adapter) = adapter.filter(|a| !a.transport.starts_with("Demo")) {
+        link(
+            "already connected when debug mode was turned on",
+            Some(json!({ "adapter": adapter })),
+        );
+    }
 }
 
 /// An event from the screens.

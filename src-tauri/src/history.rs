@@ -516,6 +516,29 @@ pub(crate) async fn history_list(state: State<'_, AppState>) -> CmdResult<Vec<Hi
     blocking(move || list(&root)).await
 }
 
+/// A file inside the folder of a history item, for "show in folder": the
+/// file manager opens the folder with that file selected. The folder
+/// has a code as its name and sits in a hidden system folder, so people
+/// could not find it by hand.
+#[tauri::command]
+pub(crate) async fn history_reveal_path(
+    state: State<'_, AppState>,
+    id: String,
+) -> CmdResult<String> {
+    let root = root(&state)?;
+    blocking(move || reveal_path(&root, &id)).await
+}
+
+fn reveal_path(root: &Path, id: &str) -> CmdResult<String> {
+    let item = entry(root, id)?;
+    let (kind, source) = item.parts()?;
+    Ok(root
+        .join(source)
+        .join(kind.metadata())
+        .display()
+        .to_string())
+}
+
 #[tauri::command]
 pub(crate) async fn history_delete(app: AppHandle, id: String) -> CmdResult<()> {
     blocking(move || {
@@ -675,6 +698,22 @@ mod tests {
             assert_eq!(item.vehicle.profile_name.as_deref(), Some("Meu Onix"));
             assert_eq!(item.vehicle.key(), format!("vin:{VIN_A}"));
         }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn reveal_path_points_into_the_item_folder_and_refuses_unknown_ids() {
+        let state = state();
+        let root = root(&state).unwrap();
+        let id = record(&state, 1, HistoryVehicle::default());
+        let path = reveal_path(&root, &format!("recording:{id}")).unwrap();
+        let path = Path::new(&path);
+        assert!(path.is_file());
+        assert_eq!(path.parent().unwrap(), root.join(&id));
+        // A made-up id, or one that tries to leave the folder, is refused.
+        let missing = uuid::Uuid::new_v4();
+        assert!(reveal_path(&root, &format!("recording:{missing}")).is_err());
+        assert!(reveal_path(&root, "recording:../../x").is_err());
         fs::remove_dir_all(root).unwrap();
     }
 

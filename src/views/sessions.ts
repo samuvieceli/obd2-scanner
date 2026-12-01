@@ -271,6 +271,8 @@ export function openReport(html: string, fileName?: string, keep?: () => Promise
     try {
       await write(path);
       toast(t("common.saved", { path }), "ok");
+      lastSavedPath = path;
+      folderBtn.hidden = false;
       if (keep) {
         await keep();
         keepBtn.disabled = true;
@@ -286,6 +288,12 @@ export function openReport(html: string, fileName?: string, keep?: () => Promise
       }
     }
   };
+  let lastSavedPath = "";
+  // Appears once a file was saved, so the person can find it.
+  const folderBtn = button(t("sessions.reportOpenFolder"), () => {
+    revealItemInDir(lastSavedPath).catch((e) => toast(errorText(e), "error"));
+  }, "secondary");
+  folderBtn.hidden = true;
   const saveHtml = () => saveAs("html", (path) => api.saveText(path, html));
   const pdfBtn = button(t("sessions.reportPdf"), () => busy(pdfBtn, () => saveAs("pdf", (path) => api.saveReportPdf(path, html, getLang() === "en-US"))), "primary", {
     title: t("sessions.reportPdfDesc"),
@@ -305,6 +313,7 @@ export function openReport(html: string, fileName?: string, keep?: () => Promise
       pdfBtn,
       button(t("sessions.reportPrint"), print, "secondary", { title: t("sessions.reportPrintDesc") }),
       button(t("sessions.reportHtml"), saveHtml, "secondary"),
+      folderBtn,
       keep && !saved ? keepBtn : null,
       button(t("common.close"), close, "ghost"),
     ),

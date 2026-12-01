@@ -5,6 +5,7 @@ import { getLang, LANGS, onLangChange, t, type Lang } from "../i18n";
 import { changeLanguage } from "../units";
 import { button, h } from "../ui";
 import { acceptSafety, SAFETY_ITEMS, safetyPending } from "../safety";
+import { askBlackboxIfNeeded } from "./blackbox-intro";
 
 let open: HTMLDialogElement | null = null;
 let openReview = false;
@@ -37,6 +38,8 @@ export function openSafetyNotice(review = false) {
   const ok = button(review ? t("common.close") : t("safety.accept"), () => {
     if (!review) acceptSafety();
     close();
+    // Right after the first confirmation: the black box question.
+    if (!review) askBlackboxIfNeeded();
   }, "primary");
   const box = h(
     "dialog",
@@ -77,4 +80,5 @@ export function openSafetyNotice(review = false) {
 /** At start: show the notice if it was never confirmed or its text changed. */
 export function initSafety() {
   if (safetyPending()) openSafetyNotice();
+  else askBlackboxIfNeeded();
 }
