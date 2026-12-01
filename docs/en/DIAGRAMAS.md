@@ -584,7 +584,7 @@ flowchart LR
     snap1 & frames & snap2 --> rec[("Recording in memory")]
     rec -- "real vehicle" --> queue["Limited queue"] --> backup[("JSONL backup")]
     stop --> decide["Save or Not now"]
-    rec -- "real vehicle" --> history[("History by vehicle")]
+    rec -- "real vehicle" --> history[("History by vehicle<br/>VIN, profile, or Unidentified")]
     decide --> ask["Generate report?"]
     ask -- yes --> sum
     pick["Local file picker"] --> validate["Rust validates"] --> pages["Batched readings for the window"]

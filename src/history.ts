@@ -54,7 +54,14 @@ export function historyVehicleKey(vehicle: HistoryVehicle): string {
 }
 
 export function historyVehicleName(vehicle: HistoryVehicle): string {
-  return vehicle.profileName || t(vehicle.vin ? "archive.defaultProfile" : "archive.unidentified");
+  if (vehicle.profileName) return vehicle.profileName;
+  const vin = normalizeVin(vehicle.vin);
+  if (vin && !vehicle.profileId && !vehicle.demo) {
+    // Older archives dropped the first profile's name and ID. The VIN still identifies the car.
+    const matches = prefs().profiles.filter((item) => item.id !== STANDARD_PROFILE && normalizeVin(item.vin) === vin);
+    if (matches.length === 1 && matches[0].id === FIRST_PROFILE && matches[0].name) return matches[0].name;
+  }
+  return t(vehicle.vin ? "archive.defaultProfile" : "archive.unidentified");
 }
 
 function dateFormat(timeZone: string | null, opts: Intl.DateTimeFormatOptions, locale: string) {
