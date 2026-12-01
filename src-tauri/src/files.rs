@@ -12,7 +12,7 @@ use tauri_plugin_dialog::DialogExt;
 use crate::{AppState, CmdError, CmdResult, blocking};
 
 const GRANT_TTL: Duration = Duration::from_secs(120);
-const OUTPUT_TYPES: &[&str] = &["csv", "json", "html", "png", "zip"];
+const OUTPUT_TYPES: &[&str] = &["csv", "json", "html", "pdf", "png", "zip"];
 
 #[derive(Default)]
 pub struct FileGrants(VecDeque<(PathBuf, bool, Instant)>);
@@ -338,5 +338,15 @@ mod tests {
         assert!(!grants.consume(&file.with_extension("csv"), false));
         assert!(grants.consume(&file, false));
         assert!(!grants.consume(&file, false));
+    }
+
+    #[test]
+    fn a_pdf_destination_accepts_only_pdf_files() {
+        let file = std::env::temp_dir().join("report.pdf");
+        let path = file.to_str().unwrap();
+        assert!(local_file(path, &["pdf"]).is_ok());
+        assert!(local_file(path, &["html", "csv"]).is_err());
+        assert!(local_file(&path.replace(".pdf", ".exe"), &["pdf"]).is_err());
+        assert!(OUTPUT_TYPES.contains(&"pdf"));
     }
 }

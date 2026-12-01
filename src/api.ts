@@ -565,6 +565,9 @@ export const api = {
   interpretFrames: (frames: Session["frames"]) => invoke<Finding[]>("interpret_frames", { frames }),
   saveFile: (path: string, data: number[]) => invoke<void>("save_file", { path, data }),
   saveText: (path: string, text: string) => invoke<void>("save_text", { path, text }),
+  /** Saves a report page as a PDF file, with the same layout as on screen. */
+  saveReportPdf: (path: string, html: string, letter: boolean) =>
+    invoke<void>("save_report_pdf", { path, html, letter }),
   /** Black box on or off, and the language of the codes it saves. */
   setBlackbox: (enabled: boolean, lang: string) => invoke<void>("set_blackbox", { enabled, lang }),
   /** Keeps the last 60 seconds now: "saved", or "added" to a fault being recorded. */

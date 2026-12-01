@@ -26,6 +26,7 @@ flowchart TB
         rec["Recording and event marks<br/>recorder.rs"]
         port["Start-up, portable version<br/>and screen kept on<br/>portable.rs"]
         aiapp["AI access, black box<br/>and debug mode<br/>ai.rs, blackbox.rs, debug.rs"]
+        pdfapp["Save PDF directly<br/>pdf.rs"]
     end
     subgraph AI["AI access: crates/obd-ai/ (Rust, no port or network)"]
         aistore["Encrypted copies<br/>crypto.rs, store.rs"]
@@ -55,6 +56,7 @@ flowchart TB
     elm --> dec
     cmds --> interp
     cmds --> aiapp
+    cmds --> pdfapp
     aiapp --> aistore & aidebug
     aimcp --> aistore & aidebug
     aimcp --> aipriv
@@ -589,10 +591,27 @@ flowchart LR
     ask -- yes --> sum
     pick["Local file picker"] --> validate["Rust validates"] --> pages["Batched readings for the window"]
     rec -- "Report button" --> sum["report.rs:<br/>minimum, average, maximum,<br/>hints from the whole trip,<br/>charts"]
-    sum --> html["Report<br/>(print / PDF / HTML)"]
+    sum --> html["Report<br/>(Save PDF / print / HTML)"]
     sum -- "real vehicle" --> history
     debug["Completed debug session"] --> history
     old[("Recording from an old version")] -. "without codes<br/>and readiness" .-> sum
+```
+
+### Save PDF directly
+
+The report is a page (HTML) built on screen. When you click **Save PDF**, the program asks where to keep it and asks Windows itself (the WebView2 engine that already comes with the program) to draw the same page as a PDF, without opening the print window. Everything happens in a hidden, temporary window that has no access to the rest of the program and disappears at the end. If it fails, or outside Windows, the **Print** button still works.
+
+```mermaid
+flowchart LR
+    btn(["Save PDF button"]) --> pick["File picker<br/>(.pdf, allows only this destination)"]
+    pick --> cmd["save_report_pdf<br/>pdf.rs"]
+    page["Report page<br/>(same as on screen)"] --> cmd
+    cmd --> tmp[("Temporary file")]
+    tmp --> hidden["Hidden window<br/>no permissions, no scripts"]
+    hidden -- "PrintToPdf<br/>A4 or Letter" --> wv2["WebView2"]
+    wv2 --> out[("PDF at the chosen destination")]
+    cmd -. "at the end, or on error" .-> clean["Deletes the temporary file<br/>and closes the window"]
+    cmd -. "outside Windows" .-> print["Falls back to Print"]
 ```
 
 ### Black box: automatic fault recording

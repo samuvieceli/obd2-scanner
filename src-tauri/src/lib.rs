@@ -9,6 +9,7 @@ mod blackbox;
 mod debug;
 mod files;
 mod history;
+mod pdf;
 mod portable;
 mod recorder;
 mod worker;
@@ -1595,6 +1596,7 @@ pub fn run() {
             interpret_frames,
             save_file,
             save_text,
+            pdf::save_report_pdf,
             blackbox::set_blackbox,
             blackbox::blackbox_save_now,
             blackbox::blackbox_alert,
