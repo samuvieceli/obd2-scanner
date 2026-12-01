@@ -104,6 +104,7 @@ impl AppState {
         let old = self.worker.lock().unwrap().take();
         // Joining saves the final black box clip with the old adapter and car.
         drop(old);
+        debug::set_demo_connected(false);
         self.stop_active_recording(app);
         *self.adapter.lock().unwrap() = None;
         *self.identity.lock().unwrap() = VehicleIdentity::default();
@@ -552,6 +553,7 @@ async fn connect(
                 Some(serde_json::json!({ "adapter": adapter, "vehicle_error": vehicle_error })),
             );
         }
+        debug::set_demo_connected(matches!(request.target, ConnectionTarget::Demo));
         let connection_id = request.connection_id;
         let reopen = (request.auto_reconnect
             && (serial.is_some() || !matches!(request.target, ConnectionTarget::Serial { .. })))

@@ -462,7 +462,10 @@ async function boot() {
   await events.linkStatus((s) => {
     if (state.connection !== "connected" || s.connectionId !== state.connectionId) return;
     invalidateLiveReadings();
-    if (s.state === "reconnected") state.answeredLiveKeys.clear();
+    if (s.state === "reconnected") {
+      state.answeredLiveKeys.clear();
+      void connection.recheckVehicle();
+    }
     if (s.state === "recovered" || s.state === "reconnected") {
       const hadSupportList = (state.adapter?.supported_pids.length ?? 0) > 0;
       state.link = null;

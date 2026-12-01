@@ -1992,6 +1992,7 @@ const ptBR = {
     vinUnknown: "ainda não lido",
     vinForget: "Esquecer",
     switched: "Carro reconhecido: perfil \"{name}\" selecionado.",
+    vinLost: "Depois de reconectar, o carro não informou o VIN. Por segurança, o perfil anterior foi deixado de lado e os novos dados ficam no perfil padrão.",
     learned: "Chassi deste carro guardado no perfil \"{name}\".",
     otherCar: "Este carro não é o do perfil \"{name}\". Crie um perfil novo em Configurações para separar os dados.",
     resultsOf: "Resultados do veículo: {name}",

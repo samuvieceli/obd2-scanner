@@ -5,7 +5,7 @@ import { activeAlerts } from "../alerts";
 import { CURRENCY, tripCost } from "../cost";
 import { fmtNum, getLang, pidText, t } from "../i18n";
 import { prefs, profile } from "../prefs";
-import { addDrive, driveCoverage, driveEconomy, driveHasFuel } from "../drives";
+import { addDrive, driveCoverage, driveEconomy, driveHasFuel, storedDrive, type DriveOrigin } from "../drives";
 import { copyCard, drawCard, type Line } from "../share";
 import { emit, hasLiveReadings, isDemo, on, recentValues, state } from "../store";
 import { Drive, type DriveSummary } from "../summary";
@@ -114,15 +114,25 @@ export function showSummary(s: DriveSummary) {
   (box.querySelector(".btn-primary") as HTMLElement | null)?.focus();
 }
 
+let origin: DriveOrigin | null = null;
+
+/** A reconnection found another car: the running drive ends here, with the profile it started with. */
+export function endDriveForOtherVehicle() {
+  const s = drive.finish("disconnected");
+  drive.reset();
+  lastT = null;
+  finished(s);
+}
+
 function finished(s: DriveSummary | undefined) {
   if (!s) return;
   lastDrive = s;
+  const p = profile();
+  const from = origin ?? { profileId: p.id, fuel: p.fuel };
+  origin = null;
   // Real drives go to the trip history; replays of recordings and the virtual car do not.
   if (!state.playback && !isDemo()) {
-    const p = profile();
-    // Almost no fuel reading: no cost for a total that says nothing about the drive.
-    const cost = driveHasFuel(s) && driveCoverage(s) !== "none" ? tripCost(s.fuelL, p.fuel, state.latest.ethanol_percent, prefs().fuelPrices, prefs().fuelRegion).cost : undefined;
-    addDrive({ ...s, profileId: p.id, fuel: p.fuel, ethanolPercent: state.latest.ethanol_percent, cost });
+    addDrive(storedDrive(s, from, state.latest.ethanol_percent, p.id, prefs().fuelPrices, prefs().fuelRegion));
   }
   emit("trip");
   // A jump in a replay passes over old drives: keep them without a pop-up.
@@ -138,7 +148,13 @@ export function initDriveSummary() {
     lastT = t_;
     for (const k of activeAlerts) drive.noteAlert(k);
     const now = recentValues();
-    finished(drive.push(dt, now, trip.lph, Date.now(), state.speedReadT));
+    const wasStarted = drive.started;
+    const result = drive.push(dt, now, trip.lph, Date.now(), state.speedReadT);
+    if (!wasStarted && drive.started) {
+      const p = profile();
+      origin = { profileId: p.id, fuel: p.fuel, ethanolPercent: state.latest.ethanol_percent };
+    }
+    finished(result);
   });
   on("connection", () => {
     if (!state.playback && !hasLiveReadings()) lastT = null;
@@ -148,6 +164,7 @@ export function initDriveSummary() {
   });
   on("seek", () => {
     drive.reset();
+    origin = null;
     lastT = null;
   });
   // Replays are not real drives of this session: start fresh around them.
@@ -156,6 +173,7 @@ export function initDriveSummary() {
     if (!!state.playback !== replaying) {
       replaying = !!state.playback;
       drive.reset();
+      origin = null;
       lastT = null;
     }
   });

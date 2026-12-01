@@ -107,14 +107,30 @@ pub fn elm(dir: LogDirection, text: &str) {
     DIARY.record(Cat::Elm, Some(dir), text, None);
 }
 
+/// The virtual car is connected: it must not write in the diary (rule P18).
+static DEMO_CONNECTED: AtomicBool = AtomicBool::new(false);
+
+/// Tells the diary whether the virtual car is the one connected now.
+pub(crate) fn set_demo_connected(on: bool) {
+    DEMO_CONNECTED.store(on, Ordering::Relaxed);
+}
+
+fn demo_connected() -> bool {
+    DEMO_CONNECTED.load(Ordering::Relaxed)
+}
+
 /// Opening the adapter, state of the link.
 pub fn link(text: &str, data: Option<Value>) {
-    DIARY.record(Cat::Link, None, text, data);
+    if !demo_connected() {
+        DIARY.record(Cat::Link, None, text, data);
+    }
 }
 
 /// An error worth looking at.
 pub fn error(text: &str, data: Option<Value>) {
-    DIARY.record(Cat::Error, None, text, data);
+    if !demo_connected() {
+        DIARY.record(Cat::Error, None, text, data);
+    }
 }
 
 /// Hides the Windows user name wherever it appears (also in folders outside
@@ -145,12 +161,15 @@ pub fn saved(kind: &str, path: &Path) {
 
 /// Speed of the readings.
 pub fn perf(text: &str, data: Value) {
-    DIARY.record(Cat::Perf, None, text, Some(data));
+    if !demo_connected() {
+        DIARY.record(Cat::Perf, None, text, Some(data));
+    }
 }
 
 /// Whether the diary is being written (to skip building costly details).
+/// False while the virtual car is connected.
 pub fn on() -> bool {
-    DIARY.is_on()
+    DIARY.is_on() && !demo_connected()
 }
 
 /// The privacy switch of the AI access, which the diary follows.
@@ -479,4 +498,19 @@ pub(crate) async fn debug_delete(
         Ok(status(&root, ai_dir.as_deref()))
     })
     .await
+}
+
+#[cfg(test)]
+mod demo_tests {
+    use super::*;
+
+    #[test]
+    fn the_virtual_car_does_not_write_in_the_diary() {
+        set_demo_connected(true);
+        assert!(!on());
+        link("demo link", None);
+        error("demo error", None);
+        perf("demo perf", serde_json::json!({}));
+        set_demo_connected(false);
+    }
 }

@@ -1994,6 +1994,7 @@ const enUS: Messages = {
     vinUnknown: "not read yet",
     vinForget: "Forget",
     switched: "Car recognized: profile \"{name}\" selected.",
+    vinLost: "After reconnecting, the car did not report its VIN. To be safe, the previous profile was set aside and new data goes to the default profile.",
     learned: "This car's VIN was saved in the profile \"{name}\".",
     otherCar: "This is not the car of the profile \"{name}\". Create a new profile in Settings to keep the data apart.",
     resultsOf: "Results of the vehicle: {name}",

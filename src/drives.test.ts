@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compareByFuel, driveCoverage, fuelGroup, monthlyTotals, usualKmPerL, type StoredDrive } from "./drives";
+import { compareByFuel, driveCoverage, fuelGroup, monthlyTotals, storedDrive, usualKmPerL, type StoredDrive } from "./drives";
 
 function drive(fuel: StoredDrive["fuel"], km: number, l: number, extra: Partial<StoredDrive> = {}): StoredDrive {
   return {
@@ -104,5 +104,22 @@ describe("partly read fuel in the history", () => {
     const [only] = monthlyTotals([none]);
     expect(only.hasFuel).toBe(false);
     expect(only.partialFuel).toBe(1);
+  });
+});
+
+describe("drive origin", () => {
+  const summary = { endedAt: 1, runningS: 600, movingS: 500, idleS: 100, distanceKm: 5, fuelL: 0.5, fuelTimeS: 600, alerts: [], reason: "disconnected" as const };
+  const prices = { gasoline: 6, ethanol: 4 };
+
+  it("keeps the profile and fuel the drive started with, even if the profile changed", () => {
+    const d = storedDrive(summary, { profileId: "car-a", fuel: "diesel" }, 90, "car-b", prices, "br");
+    expect(d.profileId).toBe("car-a");
+    expect(d.fuel).toBe("diesel");
+  });
+
+  it("does not take the ethanol share of another car's sensor", () => {
+    expect(storedDrive(summary, { profileId: "car-a", fuel: "auto" }, 90, "car-b", prices, "br").ethanolPercent).toBeUndefined();
+    expect(storedDrive(summary, { profileId: "car-a", fuel: "auto" }, 90, "car-a", prices, "br").ethanolPercent).toBe(90);
+    expect(storedDrive(summary, { profileId: "car-a", fuel: "auto", ethanolPercent: 30 }, 90, "car-b", prices, "br").ethanolPercent).toBe(30);
   });
 });
