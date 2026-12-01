@@ -577,6 +577,9 @@ pub static PIDS: &[PidDef] = &[
         temp,
         0x01
     ),
+    // NOT CONFIRMED against SAE J1979 (audit 2026-12-01): 0x6F (the x8 scale bits),
+    // 0x9A and 0x9B (concentration and temperature) come from secondary sources;
+    // public pages only confirm 0x9B level. Check on a real diesel/hybrid car.
     pidx!(
         0x6F,
         "turbo_inlet_pressure_a",
@@ -1254,6 +1257,173 @@ mod tests {
                 .decode_value(&[8, 130, 65]),
             Err(ObdError::Parse(_))
         ));
+    }
+
+    #[test]
+    fn every_formula_matches_hand_computed_values() {
+        // Expected values computed by hand from the SAE J1979 formulas
+        // (not by this code), one case for each key that has no other test.
+        let cases: &[(&str, &[u8], f64)] = &[
+            ("engine_load", &[0x80], 50.196),
+            ("stft_b2", &[0x90], 12.5),
+            ("ltft_b2", &[0x70], -12.5),
+            ("fuel_pressure", &[0x64], 300.0),
+            ("intake_map", &[0x65], 101.0),
+            ("timing_advance", &[0x90], 8.0),
+            ("intake_temp", &[0x41], 25.0),
+            ("egr_commanded", &[0x80], 50.196),
+            ("evap_purge", &[0x33], 20.0),
+            ("fuel_level", &[0xFF], 100.0),
+            ("warmups_since_clear", &[0x07], 7.0),
+            ("baro_pressure", &[0x65], 101.0),
+            ("relative_throttle", &[0x80], 50.196),
+            ("ambient_temp", &[0x3C], 20.0),
+            ("throttle_b", &[0x80], 50.196),
+            ("accel_pedal_d", &[0xFF], 100.0),
+            ("accel_pedal_e", &[0x00], 0.0),
+            ("accel_pedal_f", &[0x80], 50.196),
+            ("commanded_throttle", &[0x80], 50.196),
+            ("throttle_c", &[0x33], 20.0),
+            ("ethanol_percent", &[0xFF], 100.0),
+            ("relative_pedal", &[0x80], 50.196),
+            ("oil_temp", &[0x82], 90.0),
+            ("egr_error", &[0x80], 0.0),
+            ("hybrid_battery_life", &[0x80], 50.196),
+            ("torque_demand", &[0x7D], 0.0),
+            ("torque_actual", &[0xFA], 125.0),
+            ("sec_stft_b1", &[0x80], 0.0),
+            ("sec_ltft_b1", &[0x90], 12.5),
+            ("sec_stft_b2", &[0x70], -12.5),
+            ("sec_ltft_b2", &[0x80], 0.0),
+            ("o2_b1s2", &[0x5A, 0x80], 0.45),
+            ("o2_b1s3", &[0xC8, 0xFF], 1.0),
+            ("o2_b1s4", &[0x64, 0x80], 0.5),
+            ("o2_b2s1", &[0x28, 0x80], 0.2),
+            ("o2_b2s2", &[0x00, 0x80], 0.0),
+            ("run_time", &[0x01, 0x2C], 300.0),
+            ("distance_mil", &[0x00, 0x64], 100.0),
+            ("fuel_rail_pressure_rel", &[0x03, 0xE8], 79.0),
+            ("fuel_rail_pressure", &[0x03, 0xE8], 10000.0),
+            ("distance_since_clear", &[0x27, 0x10], 10000.0),
+            ("catalyst_temp_b2s1", &[0x11, 0x94], 410.0),
+            ("absolute_load", &[0x01, 0x00], 100.392),
+            ("commanded_lambda", &[0x80, 0x00], 1.0),
+            ("time_with_mil", &[0x00, 0x0A], 10.0),
+            ("fuel_rate", &[0x01, 0x90], 20.0),
+            ("lambda_b1s1", &[0x80, 0x00], 1.0),
+            ("lambda_b1s2", &[0x40, 0x00], 0.5),
+            ("wb_lambda_s1", &[0x80, 0x00], 1.0),
+            ("wb_lambda_s2", &[0xC0, 0x00], 1.5),
+            ("evap_vapor_pressure", &[0xFF, 0xF0], -4.0),
+            ("catalyst_temp_b1s2", &[0x05, 0x14], 90.0),
+            ("catalyst_temp_b2s2", &[0x05, 0x14], 90.0),
+            ("time_since_clear", &[0x00, 0x3C], 60.0),
+            ("evap_vapor_pressure_abs", &[0x4E, 0x20], 100.0),
+            ("fuel_rail_pressure_abs", &[0x0B, 0xB8], 30000.0),
+            ("injection_timing", &[0x6B, 0x80], 5.0),
+            ("torque_reference", &[0x01, 0xF4], 500.0),
+            ("wb_current_s2", &[0x00, 0x00, 0x90, 0x00], 16.0),
+            ("coolant_temp_1", &[0x01, 0x7B, 0x00], 83.0),
+            ("intake_temp_b1s1", &[0x01, 0x41], 25.0),
+            ("intake_temp_b1s2", &[0x02, 0x00, 0x41], 25.0),
+            ("intake_temp_b1s3", &[0x04, 0x00, 0x00, 0x41], 25.0),
+            ("intake_temp_b2s1", &[0x08, 0x00, 0x00, 0x00, 0x41], 25.0),
+            (
+                "intake_temp_b2s2",
+                &[0x10, 0x00, 0x00, 0x00, 0x00, 0x41],
+                25.0,
+            ),
+            ("wastegate_cmd_a", &[0x01, 0x80, 0x00, 0x00, 0x00], 50.196),
+            ("wastegate_a", &[0x02, 0x00, 0xFF, 0x00, 0x00], 100.0),
+            ("wastegate_cmd_b", &[0x04, 0x00, 0x00, 0x33, 0x00], 20.0),
+            ("wastegate_b", &[0x08, 0x00, 0x00, 0x00, 0x80], 50.196),
+            (
+                "exhaust_pressure_b1",
+                &[0x01, 0x27, 0x10, 0x00, 0x00],
+                100.0,
+            ),
+            ("turbo_rpm_a", &[0x01, 0x27, 0x10, 0x00, 0x00], 100000.0),
+            (
+                "egt_b1s1",
+                &[0x01, 0x11, 0x94, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
+                410.0,
+            ),
+            (
+                "egt_b1s2",
+                &[0x02, 0x00, 0x00, 0x11, 0x94, 0x00, 0x00, 0x00, 0x00],
+                410.0,
+            ),
+            (
+                "egt_b1s3",
+                &[0x04, 0x00, 0x00, 0x00, 0x00, 0x11, 0x94, 0x00, 0x00],
+                410.0,
+            ),
+            (
+                "egt_b1s4",
+                &[0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x11, 0x94],
+                410.0,
+            ),
+            (
+                "egt_b2s1",
+                &[0x01, 0x11, 0x94, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
+                410.0,
+            ),
+            (
+                "egt_b2s2",
+                &[0x02, 0x00, 0x00, 0x11, 0x94, 0x00, 0x00, 0x00, 0x00],
+                410.0,
+            ),
+            (
+                "egt_b2s3",
+                &[0x04, 0x00, 0x00, 0x00, 0x00, 0x11, 0x94, 0x00, 0x00],
+                410.0,
+            ),
+            (
+                "dpf_pressure_delta_b1",
+                &[0x01, 0xFF, 0x9C, 0x00, 0x00, 0x00, 0x00],
+                -1.0,
+            ),
+            (
+                "dpf_pressure_in_b1",
+                &[0x02, 0x00, 0x00, 0x27, 0x10, 0x00, 0x00],
+                100.0,
+            ),
+            (
+                "dpf_pressure_out_b1",
+                &[0x04, 0x00, 0x00, 0x00, 0x00, 0x27, 0x10],
+                100.0,
+            ),
+            (
+                "dpf_pressure_in_b2",
+                &[0x02, 0x00, 0x00, 0x27, 0x10, 0x00, 0x00],
+                100.0,
+            ),
+            (
+                "dpf_temp_in_b1",
+                &[0x01, 0x11, 0x94, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
+                410.0,
+            ),
+            (
+                "dpf_temp_out_b1",
+                &[0x02, 0x00, 0x00, 0x11, 0x94, 0x00, 0x00, 0x00, 0x00],
+                410.0,
+            ),
+            (
+                "dpf_temp_in_b2",
+                &[0x04, 0x00, 0x00, 0x00, 0x00, 0x11, 0x94, 0x00, 0x00],
+                410.0,
+            ),
+        ];
+        for (key, data, expected) in cases {
+            // Bytes after the ones the case sets are zero (a complete answer).
+            let mut full = data.to_vec();
+            full.resize(full.len().max(find_by_key(key).unwrap().bytes), 0);
+            let got = decode(key, &full);
+            assert!(
+                (got - expected).abs() < 0.0015,
+                "{key}: expected {expected}, got {got}"
+            );
+        }
     }
 
     #[test]

@@ -409,6 +409,8 @@ impl Interpreter {
             && self.running_for() >= 30.0
             && self.coolant().is_some_and(|c| c >= HOT_C)
             && self.sustained("speed", 10.0, |v| v < 1.0)
+            // Revving in neutral is not idling.
+            && self.window("rpm", 10.0).is_some_and(|r| r.max < 1800.0)
             && (self.latest("throttle").is_none() || self.sustained("throttle", 10.0, |v| v < 25.0))
     }
 
@@ -1728,6 +1730,13 @@ mod tests {
             ),
             "idle_high"
         ));
+    }
+
+    #[test]
+    fn revving_in_neutral_is_not_idle() {
+        let mut i = Interpreter::new();
+        let f = feed(&mut i, 0, 12, &with(&WARM_IDLE, &[("rpm", 2500.0)]));
+        assert!(!has(&f, "idle_high") && !has(&f, "idle_unstable"));
     }
 
     #[test]

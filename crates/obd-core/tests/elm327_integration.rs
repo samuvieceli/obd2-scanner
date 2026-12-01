@@ -925,3 +925,56 @@ fn several_units_and_refusals_do_not_hide_the_engine_unit() {
         Err(ObdError::Refused("engine_running"))
     ));
 }
+
+#[test]
+fn setup_goes_on_when_the_clone_does_not_know_atdpn() {
+    // First ATI unanswered, then ATDPN answered with "?": the setup must
+    // still reach the reset instead of failing with a timeout.
+    let transport = ScriptedTransport::new()
+        .expect("ATI", "")
+        .expect("ATDPN", "?\r\r>")
+        .expect("ATZ", "ELM327 v1.5\r>")
+        .expect("ATE0", "OK\r>")
+        .expect("ATL0", "OK\r>")
+        .expect("ATS1", "OK\r>")
+        .expect("ATH0", "OK\r>")
+        .expect("ATAT1", "OK\r>")
+        .expect("ATI", "ELM327 v1.5\r>")
+        .expect("ATSP0", "OK\r>");
+    let mut elm = Elm327::new(Box::new(transport), fast_config());
+    elm.setup_adapter().unwrap();
+    assert_eq!(elm.info.version, "ELM327 v1.5");
+}
+
+#[test]
+fn clear_waits_for_a_unit_that_answers_response_pending() {
+    let stopped = |reply: &str| {
+        ScriptedTransport::new()
+            .expect("010C", "010C\r41 0C 00 00\r\r>")
+            .expect("010D", "010D\r41 0D 00\r\r>")
+            .expect("04", reply)
+    };
+    // 7F 04 78 first, the confirmation arrives later.
+    let mut elm = Elm327::new(
+        Box::new(stopped("04\r7F 04 78\r\r>\u{1}44\r\r>")),
+        fast_config(),
+    );
+    assert!(elm.clear_dtcs().is_ok());
+    // Still pending at the end of the wait: not confirmed.
+    let mut elm = Elm327::new(Box::new(stopped("04\r7F 04 78\r\r>")), fast_config());
+    assert!(matches!(
+        elm.clear_dtcs(),
+        Err(ObdError::NegativeResponse(0x78))
+    ));
+}
+
+#[test]
+fn an_endless_answer_is_cut_off() {
+    let flood = "A".repeat(70 * 1024);
+    let transport = ScriptedTransport::new().expect("ATI", &flood);
+    let mut elm = Elm327::new(Box::new(transport), fast_config());
+    assert!(matches!(
+        elm.raw_command("ATI", std::time::Duration::from_millis(500)),
+        Err(ObdError::Parse(_))
+    ));
+}

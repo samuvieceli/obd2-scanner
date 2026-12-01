@@ -13,7 +13,8 @@ use crate::Result;
 pub struct ScriptedTransport {
     script: VecDeque<(String, String)>,
     pending: Vec<u8>,
-    out: VecDeque<u8>,
+    /// Answer pieces, one per read (a `\u{1}` in a reply starts a new piece).
+    out: VecDeque<VecDeque<u8>>,
     /// Every command received, in order.
     pub sent: Vec<String>,
 }
@@ -49,15 +50,22 @@ impl Transport for ScriptedTransport {
                 Some(i) => self.script.remove(i).map(|(_, r)| r).unwrap_or_default(),
                 None => "?\r\r>".to_string(),
             };
-            self.out.extend(reply.bytes());
+            self.out
+                .extend(reply.split('\u{1}').map(|part| part.bytes().collect()));
         }
         Ok(())
     }
 
     fn read(&mut self, buf: &mut [u8], _timeout: Duration) -> Result<usize> {
-        let n = buf.len().min(self.out.len());
-        for (i, b) in self.out.drain(..n).enumerate() {
+        let Some(piece) = self.out.front_mut() else {
+            return Ok(0);
+        };
+        let n = buf.len().min(piece.len());
+        for (i, b) in piece.drain(..n).enumerate() {
             buf[i] = b;
+        }
+        if piece.is_empty() {
+            self.out.pop_front();
         }
         Ok(n)
     }
