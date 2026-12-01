@@ -253,7 +253,7 @@ function onFrame() {
   const lph = reading?.lph;
   trip.lph = lph;
   trip.source = reading?.method ?? null;
-  const speed = speedFilter.push(t, v.speed);
+  const speed = speedFilter.push(t, v.speed, state.speedReadT);
   trip.kmpl = instantEconomy(lph, speed);
   // Kept like a car value so the Charts screen can draw it.
   if (computer || chart || state.playback) pushCalculated(t, { calc_fuel_flow: lph, calc_economy: trip.kmpl });

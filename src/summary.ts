@@ -92,15 +92,16 @@ export class Drive {
 
   /**
    * Adds one frame. `dt` is the time since the previous frame in seconds
-   * (0 for the first one), `lph` the fuel flow when known. Returns the
+   * (0 for the first one), `lph` the fuel flow when known, `speedReadAt`
+   * the time the speed was really read (a cached one is not judged twice). Returns the
    * summary when this frame shows the engine has stopped.
    */
-  push(dt: number, v: Record<string, number>, lph?: number, now = Date.now()): DriveSummary | undefined {
+  push(dt: number, v: Record<string, number>, lph?: number, now = Date.now(), speedReadAt?: number): DriveSummary | undefined {
     const rpm = v.rpm;
     const running = rpm !== undefined && rpm >= RUNNING_RPM;
     const step = dt > 0 && dt <= MAX_STEP_S ? dt : 0;
     this.t += step;
-    const speed = this.speed.push(this.t, v.speed);
+    const speed = this.speed.push(this.t, v.speed, speedReadAt);
     if (!running) {
       if (!this.started) return undefined;
       if (rpm !== undefined) this.stoppedFor += step;

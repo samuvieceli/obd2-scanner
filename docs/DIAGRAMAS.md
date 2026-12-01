@@ -322,7 +322,7 @@ flowchart LR
     reportview --> dtcadvice
     reportview --> dtcpat
     trip --> refuel
-    perf & trip & summary & janalyze --> speedcheck
+    perf & trip & summary & jlive & janalyze --> speedcheck
     dashboard --> refueldlg
     refueldlg --> refuel
     charts -- "parâmetros escolhidos<br/>também são lidos" --> store
