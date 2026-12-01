@@ -117,6 +117,7 @@ No terminal do VS Code:
 
 | Comando | O que verifica | Tempo |
 | --- | --- | --- |
+| `npm run verificar` | Roda só os testes abaixo que a sua mudança pede, os mesmos que o GitHub vai rodar, e diz quais regras declarar no PR. | segundos a alguns minutos |
 | `npm run typecheck` | Erros de digitação no código da interface. | segundos |
 | `npm test` | As contas da interface: testes de desempenho, testes guiados, consumo, Trip A/B, ajuste pelo abastecimento, relatório, unidades e mais. | segundos |
 | `cargo test -p obd-core --all-features` | O "motor": fórmulas, códigos de falha, interpretação automática, relatório, simulador, adaptadores clones. | 1 a 3 min na primeira vez |
