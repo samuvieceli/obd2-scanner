@@ -499,6 +499,7 @@ mod tests {
         Frame {
             t_ms: 0,
             values: [("rpm", v)].into(),
+            missing: Default::default(),
         }
     }
 

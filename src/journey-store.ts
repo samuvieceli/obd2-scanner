@@ -3,7 +3,8 @@
 // thousands of rows, too much for localStorage, so the list (small) and the
 // rows (big) live in two stores and the rows are loaded only when a trip is
 // opened. Every call fails soft: without storage the trip lives in memory.
-import type { FuelType } from "./fuels";
+import type { FuelRegion, FuelType } from "./fuels";
+import type { FuelMethod, FuelSnapshot } from "./fuel-calculation";
 import type { Cut, JourneyLog } from "./journey";
 
 export interface JourneyMeta {
@@ -17,11 +18,14 @@ export interface JourneyMeta {
   endedAt?: number;
   /** Fuel chosen in the car's settings when the trip started. */
   fuel: FuelType;
+  fuelRegion?: FuelRegion;
+  fuelSnapshot?: FuelSnapshot;
   /** Average ethanol % the car reported (flex), if any. */
   ethanolPercent?: number;
   source: "live" | "recording";
   /** How the fuel was calculated, and whether the pump calibration was done. */
-  method: "pid" | "maf" | "map" | null;
+  method: FuelMethod | null;
+  methods?: FuelMethod[];
   calibrated: boolean;
   /** Parts left out of the analysis by the user (seconds since the start). */
   cuts?: Cut[];
@@ -29,6 +33,8 @@ export interface JourneyMeta {
   active?: boolean;
   /** Totals for the list, filled when the trip ends. */
   distanceKm: number;
+  fuelKm?: number;
+  economyFuelL?: number;
   fuelL?: number;
   runningS: number;
 }

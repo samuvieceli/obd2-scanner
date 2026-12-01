@@ -67,6 +67,25 @@ describe("trip analysis", () => {
     expect(a.distanceKm).toBeCloseTo(5, 0);
   });
 
+  it("uses only covered distance for economy when RPM and flow disappear", () => {
+    const l = log([...cruise(181, 100, 10), ...repeat(180, { speed: 100 })]);
+    const a = analyze(l);
+    expect(a.distanceKm).toBeCloseTo(10);
+    expect(a.fuelKm).toBeCloseTo(5);
+    expect(a.fuelL).toBeCloseTo(0.5);
+    expect(a.kmPerL).toBeCloseTo(10);
+    expect(a.road.kmPerL).toBeCloseTo(10);
+    expect(economySeries(l, 360).v[0]).toBeCloseTo(10);
+  });
+
+  it("counts measured fuel cut and confirmed engine-off movement as zero, while leaving missing readings out", () => {
+    const l = log([...cruise(181, 100, 10), ...cruise(60, 100, 0), ...repeat(60, { speed: 100, rpm: 0 }), ...repeat(60, { speed: 100 })]);
+    const a = analyze(l);
+    expect(a.distanceKm).toBeCloseTo(10);
+    expect(a.fuelKm).toBeCloseTo(100 / 12);
+    expect(a.fuelL).toBeCloseTo(0.5);
+  });
+
   it("points at long idling and at fast road driving", () => {
     const a = analyze(log([...idle(900), ...cruise(1200, 90, 4.5), ...cruise(1200, 120, 8)]));
     const ids = a.tips.map((t) => t.id);

@@ -592,15 +592,17 @@ impl Ctx {
     }
 
     fn schedule_next(&mut self, group: &Group, now: Instant) {
-        // Small selections are used for precise and guided measurements.
-        if self.live.len() <= 4 {
-            return;
-        }
         for key in &group.keys {
+            // Small selections are used for precise and guided measurements.
+            // Ethanol content is only needed slowly, even in a short selection.
+            if self.live.len() <= 4 && key != "ethanol_percent" {
+                continue;
+            }
             let interval = match key.as_str() {
                 BATTERY_VOLTAGE_KEY => Duration::from_millis(250),
                 "coolant_temp" | "intake_temp" | "ambient_temp" | "fuel_level" | "oil_temp"
                 | "odometer" => Duration::from_secs(1),
+                "ethanol_percent" => Duration::from_secs(5),
                 _ => continue,
             };
             self.next_sample.insert(key.clone(), now + interval);
@@ -1095,6 +1097,7 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
             let frame = Frame {
                 t_ms,
                 values: values.clone().into_iter().collect(),
+                missing: missing.clone().into_boxed_slice(),
             };
             if let Ok(mut r) = recorder.lock() {
                 r.push(frame.clone());
@@ -1585,6 +1588,21 @@ mod tests {
             ctx.schedule_next(&group, now);
         }
         assert_eq!(polling_groups(&mut ctx, &guided, true, now).len(), 2);
+    }
+
+    #[test]
+    fn economy_keeps_speed_and_flow_fast_even_with_slow_ethanol_sampling() {
+        let now = Instant::now();
+        let mut ctx = Ctx::new(now);
+        let keys = ["speed", "maf", "ethanol_percent"].map(str::to_owned).to_vec();
+        ctx.configure(keys.clone(), true);
+        for group in polling_groups(&mut ctx, &keys, true, now) {
+            ctx.schedule_next(&group, now);
+        }
+        let between = polling_groups(&mut ctx, &keys, true, now + Duration::from_secs(4));
+        assert_eq!(between[0].keys, keys[..2]);
+        let due = polling_groups(&mut ctx, &keys, true, now + Duration::from_secs(5));
+        assert_eq!(due[0].keys, keys);
     }
 
     #[test]

@@ -26,7 +26,8 @@ export function journeyTitle(m: JourneyMeta): string {
 }
 
 export function journeyCost(m: JourneyMeta, a: JourneyAnalysis) {
-  return a.fuelL === undefined ? undefined : tripCost(a.fuelL, m.fuel, m.ethanolPercent, prefs().fuelPrices, prefs().fuelRegion);
+  if (a.fuelL === undefined || (m.source === "recording" && !m.fuelRegion)) return undefined;
+  return tripCost(a.fuelL, m.fuel, m.ethanolPercent, prefs().fuelPrices, m.fuelRegion ?? prefs().fuelRegion);
 }
 
 export type Row = [label: string, value: string, help?: string];
@@ -38,12 +39,15 @@ export function mainRows(m: JourneyMeta, a: JourneyAnalysis): Row[] {
     [t("journey.facts.running"), durationText(a.runningS)],
   ];
   if (a.fuelL !== undefined) {
+    const region = m.fuelRegion ?? prefs().fuelRegion;
     rows.push([t("journey.facts.fuel"), volumeText(a.fuelL)]);
     rows.push([t("journey.facts.economy"), economyText(a.kmPerL)]);
     const c = journeyCost(m, a);
-    rows.push([t("journey.facts.cost"), c?.cost !== undefined ? moneyText(c.cost) : t("journey.facts.noPrice")]);
-    if (m.fuel === "auto" && c?.asGasoline !== undefined && c.asEthanol !== undefined)
-      rows.push([t("journey.facts.flex"), t("journey.facts.flexValue", { g: moneyText(c.asGasoline), e: moneyText(c.asEthanol) }), t("cost.breakEven", { pct: Math.round(c.breakEven * 100), ethanol: t(`settings.fuelShort.${flexPair(prefs().fuelRegion).ethanol}`), regular: t(`settings.fuelShort.${flexPair(prefs().fuelRegion).gasoline}`) })]);
+    if (c) rows.push([t("journey.facts.cost"), c.cost !== undefined ? moneyText(c.cost, region) : t("journey.facts.noPrice")]);
+    if (m.fuel === "auto" && c?.asGasoline !== undefined && c.asEthanol !== undefined) {
+      const pair = flexPair(region);
+      rows.push([t("journey.facts.flex"), t("journey.facts.flexValue", { g: moneyText(c.asGasoline, region), e: moneyText(c.asEthanol, region) }), t("cost.breakEven", { pct: Math.round(c.breakEven * 100), ethanol: t(`settings.fuelShort.${pair.ethanol}`), regular: t(`settings.fuelShort.${pair.gasoline}`) })]);
+    }
   }
   rows.push([t("journey.facts.avgSpeed"), speedText(a.avgMovingKmh), t("journey.facts.avgSpeedHelp")]);
   rows.push([t("journey.facts.maxSpeed"), speedText(a.maxSpeed)]);
@@ -65,8 +69,8 @@ export function splitRows(a: JourneyAnalysis): string[][] {
     t(`journey.split.${k}`, { kmh: CITY_MAX_KMH }),
     durationText(b.timeS),
     distanceText(b.distanceKm),
-    a.fuelL === undefined ? "—" : `${volumeText(b.fuelL)}${fuel > 0 ? ` (${pct(b.fuelL / fuel)})` : ""}`,
-    k === "idle" ? (a.fuelL === undefined || b.timeS < 1 ? "—" : `${fmtNum(toDisplay("L/h", (b.fuelL / b.timeS) * 3600), 2)} ${displayUnit("L/h")}`) : economyText(b.kmPerL),
+    b.fuelTimeS <= 0 ? "—" : `${volumeText(b.fuelL)}${fuel > 0 ? ` (${pct(b.fuelL / fuel)})` : ""}`,
+    k === "idle" ? (b.fuelTimeS < 1 ? "—" : `${fmtNum(toDisplay("L/h", (b.fuelL / b.fuelTimeS) * 3600), 2)} ${displayUnit("L/h")}`) : economyText(b.kmPerL),
   ]);
 }
 
@@ -129,8 +133,14 @@ export function tipText(tip: Tip): string {
 /** Notes on how much to trust the numbers. */
 export function trustNotes(m: JourneyMeta, a: JourneyAnalysis): string[] {
   const out: string[] = [];
+  const methods = m.methods ?? (m.method ? [m.method] : []);
   if (a.fuelL === undefined) out.push(t("journey.noFuel"));
-  else if (!m.calibrated && (m.method === "maf" || m.method === "map")) out.push(t("journey.notCalibrated"));
+  if (a.fuelL !== undefined && a.distanceKm >= 1 && a.fuelKm < a.distanceKm * 0.95) {
+    out.push(t("journey.fuelPartial", { pct: Math.round((1 - a.fuelKm / a.distanceKm) * 100) }));
+  }
+  if (methods.some((m) => m === "maf" || m === "map") && !m.calibrated) out.push(t("journey.notCalibrated"));
+  for (const method of methods) out.push(t(`trip.source.${method}`));
+  if (m.source === "recording" && !m.fuelRegion) out.push(t("trip.noSnapshot"));
   if (m.source === "recording") out.push(t("journey.fromRecording"));
   return out;
 }

@@ -388,7 +388,8 @@ export interface Session {
   protocol: string;
   vehicle: VehicleIdentity;
   pids: PidMeta[];
-  frames: { t_ms: number; values: Record<string, number> }[];
+  frames: { t_ms: number; values: Record<string, number>; missing?: string[] }[];
+  fuel_snapshot?: import("./fuel-calculation").FuelSnapshot;
   /** Names in the loaded frames, calculated during native import. */
   frameKeys?: string[];
   /** Moments marked by the driver, ms since the start (missing in old files). */
@@ -505,7 +506,8 @@ export const api = {
   sendRaw: (command: string, timeoutMs?: number) => invoke<string>("send_raw", { command, timeoutMs }),
   /** Sets the adapter up again if the AT terminal changed it; true when it did. */
   restoreAdapter: () => invoke<boolean>("restore_adapter"),
-  startRecording: (connectionId: number, vehicle: HistoryVehicle) => invoke<RecordingStatus>("start_recording", { connectionId, vehicle }),
+  startRecording: (connectionId: number, vehicle: HistoryVehicle, fuelSnapshot: NonNullable<Session["fuel_snapshot"]>) =>
+    invoke<RecordingStatus>("start_recording", { connectionId, vehicle, fuelSnapshot }),
   stopRecording: (recordingId: string | null) => invoke<RecordingStatus>("stop_recording", { recordingId }),
   addMark: () => invoke<RecordingStatus>("add_mark"),
   addRecordingDiagnostics: (id: string, snapshot: DiagnosticSnapshot) =>

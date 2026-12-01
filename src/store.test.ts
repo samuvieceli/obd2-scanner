@@ -122,4 +122,43 @@ describe("selected dashboard parameters", () => {
     expect(state.history.get("wastegate_cmd_a")?.v).toEqual([12, null, 0]);
     expect(supportStatus("unknown")).toBe("supported");
   });
+
+  it("requests consumption inputs on demand, shares speed and retries a failed ECU reading with a fallback", async () => {
+    localSettings();
+    const { state, setDashboardPanel, setChartKeys, setProblemPanel, readKeys, pushFrame } = await import("./store");
+    const { profile, savePrefs, saveProfile } = await import("./prefs");
+    state.catalog = [
+      { key: "speed", pid: 0x0d }, { key: "fuel_rate", pid: 0x5e }, { key: "maf", pid: 0x10 },
+      { key: "ethanol_percent", pid: 0x52 }, { key: "coolant_temp", pid: 0x05 },
+    ].map((entry) => ({ ...entry, unit: "", min: 0, max: 100, category: "engine" as const }));
+    state.adapter = {
+      version: "ELM327", protocol: "CAN", protocol_number: "6", transport: "test", likely_clone: false,
+      supported_pids: state.catalog.map(({ pid }) => pid), unsupported_at: [],
+    };
+    state.blackbox = false;
+    setDashboardPanel(["speed"], true);
+    expect(readKeys()).toEqual(["speed"]);
+    setChartKeys(["calc_economy"]);
+    expect(readKeys()).toEqual(["speed", "fuel_rate"]);
+
+    pushFrame({ t_ms: 100, values: { speed: 20 }, missing: ["fuel_rate"], deferred: ["fuel_rate"], rate_hz: 10 });
+    expect(readKeys()).toEqual(["speed", "fuel_rate", "maf", "ethanol_percent"]);
+    pushFrame({ t_ms: 200, values: { fuel_rate: 0 }, missing: [], deferred: [], rate_hz: 10 });
+    expect(readKeys()).toEqual(["speed", "fuel_rate"]);
+
+    setChartKeys(null);
+    savePrefs({ tripComputer: true });
+    expect(readKeys()).toEqual(["speed", "fuel_rate"]);
+    setProblemPanel("overheating");
+    expect(readKeys()).toEqual(["coolant_temp", "speed"]);
+
+    setProblemPanel(null);
+    state.adapter.supported_pids = state.adapter.supported_pids.filter((pid) => pid !== 0x5e);
+    saveProfile({ fuel: "diesel" });
+    expect(readKeys()).toEqual(["speed"]);
+
+    state.journeyActive = true;
+    state.journeyFuel = { profileId: profile().id, fuel: "auto" };
+    expect(readKeys()).toEqual(["speed", "coolant_temp", "ethanol_percent", "maf"]);
+  });
 });

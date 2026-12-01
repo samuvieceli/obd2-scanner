@@ -14,6 +14,7 @@ it("clears instant consumption during a pause and resumes without counting the g
   vi.stubGlobal("window", { addEventListener: vi.fn() });
   const { emit, invalidateLiveReadings, pushFrame, state } = await import("./store");
   const { initTrip, meters, trip } = await import("./trip");
+  const { prefs, savePrefs } = await import("./prefs");
   initTrip();
   state.connection = "connected";
   state.polling = true;
@@ -25,6 +26,12 @@ it("clears instant consumption during a pause and resumes without counting the g
     deferred: [],
     rate_hz: 1,
   });
+  expect(prefs().tripComputer).toBe(false);
+  frame(500);
+  expect(trip.kmpl).toBeUndefined();
+  expect(meters().a.timeS).toBe(0);
+
+  savePrefs({ tripComputer: true });
   frame(1000);
   frame(2000);
   expect(trip.kmpl).toBe(10);
