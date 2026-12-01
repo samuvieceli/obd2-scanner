@@ -120,12 +120,15 @@ pub fn save_clip(app: &AppHandle, clip: Clip, now_ms: u64, dir: Option<PathBuf>)
         // Already on a background thread: no second thread, no copy.
         crate::ai::copy_now(ai_dir, &session, obd_ai::store::Source::Automatic, consent);
         let news = match saved {
-            Ok(path) => BlackBoxNews {
-                state: "saved",
-                events,
-                in_recording: false,
-                name: path.file_name().map(|n| n.to_string_lossy().into_owned()),
-            },
+            Ok(path) => {
+                crate::debug::saved("blackbox", &path);
+                BlackBoxNews {
+                    state: "saved",
+                    events,
+                    in_recording: false,
+                    name: path.file_name().map(|n| n.to_string_lossy().into_owned()),
+                }
+            }
             Err(_) => BlackBoxNews {
                 state: "save_failed",
                 events,

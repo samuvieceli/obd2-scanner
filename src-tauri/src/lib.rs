@@ -1417,6 +1417,7 @@ async fn export_session(
     let path = files::write_grant(&state, &path, extensions)?;
     blocking(move || {
         write_recording(&session, &format, &path)?;
+        debug::saved("recording_export", &path);
         if !session.is_demo()
             && let Some(id) = id
         {
@@ -1507,14 +1508,24 @@ async fn interpret_frames(
 #[tauri::command]
 async fn save_file(state: State<'_, AppState>, path: String, data: Vec<u8>) -> CmdResult<()> {
     let path = files::write_grant(&state, &path, &["png"])?;
-    blocking(move || std::fs::write(&path, data).map_err(|e| CmdError::other("file", e))).await
+    blocking(move || {
+        std::fs::write(&path, data).map_err(|e| CmdError::other("file", e))?;
+        debug::saved("image", &path);
+        Ok(())
+    })
+    .await
 }
 
 /// Saves text produced by the UI (HTML report, trip CSV).
 #[tauri::command]
 async fn save_text(state: State<'_, AppState>, path: String, text: String) -> CmdResult<()> {
     let path = files::write_grant(&state, &path, &["html", "csv"])?;
-    blocking(move || std::fs::write(&path, text).map_err(|e| CmdError::other("file", e))).await
+    blocking(move || {
+        std::fs::write(&path, text).map_err(|e| CmdError::other("file", e))?;
+        debug::saved("text", &path);
+        Ok(())
+    })
+    .await
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
