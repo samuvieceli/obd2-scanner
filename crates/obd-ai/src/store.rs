@@ -240,6 +240,15 @@ impl Store {
             write_atomic(&self.recording_path(&e.id)?, &sealed)?;
             e.bytes = sealed.len() as u64;
             e.marked |= marked;
+            // A file the user added by hand always counts as theirs, also
+            // when the black box had already saved the same recording:
+            // otherwise the "saved items" scope would never list it.
+            if source == Source::Imported {
+                e.source = Source::Imported;
+                if e.label.is_empty() {
+                    e.label = label.chars().take(120).collect();
+                }
+            }
             let e = e.clone();
             self.save_list(&list)?;
             return Ok(e);
@@ -514,6 +523,17 @@ pub(crate) mod tests {
         assert_eq!(a.id, b.id);
         assert!(b.marked);
         assert_eq!(store.list().unwrap().len(), 1);
+        // The manual import wins over the automatic copy, so the "saved
+        // items" scope lists it; a later automatic copy does not undo it.
+        assert_eq!(b.source, Source::Imported);
+        let again = store.add(&s, "", Source::Automatic, false).unwrap();
+        assert_eq!(again.source, Source::Imported);
+        let cfg = Config {
+            enabled: true,
+            scope: Scope::Saved,
+            ..Config::default()
+        };
+        assert_eq!(store.visible(&cfg).unwrap().len(), 1);
         // Reads saved after the recording stopped reach the copy.
         let mut later = s.clone();
         later.diagnostics.push(Default::default());

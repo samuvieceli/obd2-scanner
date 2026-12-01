@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use super::redact::Redactor;
 use super::{Cat, Dir, Event, INFO_FILE, valid_session};
-use crate::privacy::Privacy;
+use crate::privacy::{HIDDEN, Privacy};
 use crate::{Error, Result};
 
 /// One session, as listed on the settings screen and to the AI.
@@ -55,12 +55,44 @@ impl DebugCapture {
                 redactor.learn(data);
             }
         }
+        let labels = labels_unsafe(&self.info, privacy);
         redactor.value(&mut self.info);
         for event in &mut self.events {
+            if labels {
+                hide_label(event);
+            }
             redactor.event(event);
         }
         self
     }
+}
+
+/// Whether the screen labels of a session may carry a name the filter does
+/// not know now. The names to hide (profile names, plates) are only kept in
+/// memory while the diary is written, so a session written in Full mode (or
+/// by an older version that did not say) has them in plain text in the
+/// button labels. Asking for Private then drops the labels instead of
+/// promising a removal that cannot be checked.
+fn labels_unsafe(info: &Value, asked: Privacy) -> bool {
+    asked == Privacy::Private && info["privacy"].as_str() != Some("private")
+}
+
+/// Screen texts that repeat what a label or an error message of the
+/// screens said: `click button: <label>`, `screen error: <message>`...
+const LABELLED: &[&str] = &[
+    "click ",
+    "screen error:",
+    "unhandled promise:",
+    "console.error:",
+];
+
+/// Keeps what kind of thing happened and hides what it said.
+fn hide_label(e: &mut Event) {
+    if !matches!(e.cat, Cat::Ui | Cat::Error) || !LABELLED.iter().any(|p| e.text.starts_with(p)) {
+        return;
+    }
+    let head = e.text.split_once(':').map_or(e.text.as_str(), |(h, _)| h);
+    e.text = format!("{head}: {HIDDEN}");
 }
 
 fn dir_size(dir: &Path) -> u64 {
@@ -172,10 +204,14 @@ pub fn filtered(
     privacy: Privacy,
 ) -> Result<(Value, impl Iterator<Item = Event>)> {
     let mut info = info(root, id)?;
+    let labels = labels_unsafe(&info, privacy);
     let mut r = Redactor::new(privacy);
     r.learn(&info);
     r.value(&mut info);
     let it = events(root, id).map(move |mut e| {
+        if labels {
+            hide_label(&mut e);
+        }
         r.event(&mut e);
         e
     });
@@ -440,6 +476,95 @@ pub(crate) mod tests {
                 .unwrap()
                 .text
                 .contains("39 42 57")
+        );
+    }
+
+    fn labelled(tag: &str, written: Privacy) -> (PathBuf, String) {
+        let root =
+            std::env::temp_dir().join(format!("obd-debug-labels-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let rec = Recorder::new();
+        let id = rec
+            .start(&root, written, json!({"app_version": "0.9.0"}))
+            .unwrap();
+        rec.add_name("Meu Compass");
+        rec.record(Cat::Ui, None, "screen connection", None);
+        rec.record(
+            Cat::Ui,
+            None,
+            "click button: Meu Compass",
+            Some(json!({"checked": true})),
+        );
+        rec.record(
+            Cat::Error,
+            None,
+            "console.error: perfil Meu Compass sumiu",
+            None,
+        );
+        rec.record(Cat::Error, None, "timeout reading rpm", None);
+        rec.flush(Duration::from_secs(5));
+        rec.stop();
+        (root, id)
+    }
+
+    fn texts(root: &Path, id: &str, privacy: Privacy) -> Vec<String> {
+        filtered(root, id, privacy)
+            .unwrap()
+            .1
+            .map(|e| e.text)
+            .collect()
+    }
+
+    #[test]
+    fn labels_of_a_diary_written_in_full_are_hidden_in_private() {
+        let (root, id) = labelled("full", Privacy::Full);
+        let all = texts(&root, &id, Privacy::Private).join("\n");
+        assert!(!all.contains("Compass"), "{all}");
+        // What kind of event it was stays; screens and other errors stay.
+        assert!(all.contains("click button: [oculto]"), "{all}");
+        assert!(all.contains("console.error: [oculto]"), "{all}");
+        assert!(all.contains("screen connection") && all.contains("timeout reading rpm"));
+        // The same on the way into the AI archive.
+        let capture = DebugCapture::read(&root, &id)
+            .unwrap()
+            .filtered(Privacy::Private, "", None);
+        assert!(
+            !serde_json::to_string(&capture.events)
+                .unwrap()
+                .contains("Compass")
+        );
+        // Full shows them as written.
+        assert!(
+            texts(&root, &id, Privacy::Full)
+                .join("\n")
+                .contains("Meu Compass")
+        );
+    }
+
+    #[test]
+    fn labels_of_a_diary_written_in_private_are_kept() {
+        let (root, id) = labelled("private", Privacy::Private);
+        let all = texts(&root, &id, Privacy::Private).join("\n");
+        assert!(!all.contains("Compass"), "{all}");
+        assert!(all.contains("click button: [oculto]"), "{all}");
+        // Not removed by the label rule: the name filter did it already,
+        // so a label without a name keeps its words.
+        let (root, id) = labelled("private2", Privacy::Private);
+        let rec_text = texts(&root, &id, Privacy::Private);
+        assert!(rec_text.iter().any(|t| t == "timeout reading rpm"));
+    }
+
+    #[test]
+    fn a_diary_without_the_privacy_note_counts_as_written_in_full() {
+        let (root, id) = labelled("old", Privacy::Full);
+        let file = root.join(&id).join(INFO_FILE);
+        let mut v: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        v.as_object_mut().unwrap().remove("privacy");
+        std::fs::write(&file, serde_json::to_vec(&v).unwrap()).unwrap();
+        assert!(
+            !texts(&root, &id, Privacy::Private)
+                .join("\n")
+                .contains("Compass")
         );
     }
 

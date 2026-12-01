@@ -233,6 +233,12 @@ pub(crate) struct AiStatus {
     recordings: Vec<Entry>,
     /// The key of the folder cannot be opened on this Windows account.
     key_lost: bool,
+    /// The list of copies cannot be read (damaged file). Turning access off
+    /// and deleting everything still work.
+    index_damaged: bool,
+    /// Copies of saved items (recordings, reports, debug sessions) kept for
+    /// the "saved items" scope; they are not in `recordings`.
+    saved_copies: usize,
     folder: String,
     /// Text to paste in Claude Desktop's settings.
     claude_snippet: String,
@@ -242,14 +248,23 @@ pub(crate) struct AiStatus {
 
 fn status(dir: &Path) -> CmdResult<AiStatus> {
     let config = Config::load(dir);
-    let (recordings, key_lost) = if dir.join("chave.bin").exists() {
-        match Store::open_existing(dir, &SystemProtector).and_then(|s| s.list()) {
-            Ok(list) => (list, false),
-            Err(Error::KeyUnreadable) => (Vec::new(), true),
-            Err(e) => return Err(store_error(e)),
+    // A list that cannot be read must never hide the switch and the delete
+    // button (P19): the screen then shows a warning and keeps them.
+    let (recordings, key_lost, index_damaged, saved_copies) = if dir.join("chave.bin").exists() {
+        match Store::open_existing(dir, &SystemProtector) {
+            Ok(store) => {
+                let saved = saved::count(&store);
+                match store.list() {
+                    Ok(list) => (list, false, saved.is_none(), saved.unwrap_or(0)),
+                    Err(Error::KeyUnreadable) => (Vec::new(), true, false, 0),
+                    Err(_) => (Vec::new(), false, true, saved.unwrap_or(0)),
+                }
+            }
+            Err(Error::KeyUnreadable) => (Vec::new(), true, false, 0),
+            Err(_) => (Vec::new(), false, true, 0),
         }
     } else {
-        (Vec::new(), false)
+        (Vec::new(), false, false, 0)
     };
     let entry = server_entry(dir)?;
     let claude_configured = claude_settings_files()
@@ -259,6 +274,8 @@ fn status(dir: &Path) -> CmdResult<AiStatus> {
         config,
         recordings: recordings.into_iter().rev().collect(),
         key_lost,
+        index_damaged,
+        saved_copies,
         folder: dir.display().to_string(),
         claude_snippet: serde_json::to_string_pretty(&json!({"mcpServers": {SERVER_NAME: entry}}))
             .unwrap_or_default(),
@@ -661,6 +678,21 @@ mod tests {
 
     fn args(list: &[&str]) -> Vec<OsString> {
         list.iter().map(OsString::from).collect()
+    }
+
+    #[test]
+    fn a_damaged_list_still_lets_the_screen_turn_off_and_delete() {
+        let d = std::env::temp_dir().join(format!("obd-ai-status-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        Store::open(&d, &SystemProtector).unwrap();
+        std::fs::write(d.join("indice.bin"), b"not a sealed list").unwrap();
+        let st = status(&d).unwrap();
+        assert!(st.index_damaged && !st.key_lost);
+        // Turning off only writes the settings; deleting everything works.
+        Config::default().save(&d).unwrap();
+        Store::reset(&d).unwrap();
+        let st = status(&d).unwrap();
+        assert!(!st.index_damaged && st.recordings.is_empty());
     }
 
     #[test]

@@ -1467,6 +1467,7 @@ const enUS: Messages = {
     limits: "The 500 MB limit applies to copies in the AI recordings list. Past that limit, the oldest unchecked copies go first.",
     reset: "Delete everything for the AI",
     resetConfirm: "Turn access off, delete every copy kept for the AI, its key and the access log, and put the options back to the defaults (Private)? The original recordings are not deleted.",
+    indexDamaged: "The list of AI copies is damaged and cannot be read. You can still turn access off and delete everything for the AI; the original recordings stay where they are.",
     keyLost: "The AI folder was created under another Windows account or on another computer and cannot be opened here. Delete it to start over (the original recordings stay where they are).",
   },
   debug: {

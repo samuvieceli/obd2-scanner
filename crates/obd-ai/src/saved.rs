@@ -79,6 +79,11 @@ pub(crate) fn list(store: &Store) -> Result<Vec<Item>> {
     }
 }
 
+/// How many saved items are kept; `None` when their list cannot be read.
+pub fn count(store: &Store) -> Option<usize> {
+    list(store).ok().map(|items| items.len())
+}
+
 pub(crate) fn load(store: &Store, item: &Item) -> Result<Content> {
     if !valid_id(&item.id) {
         return Err(Error::Damaged);
