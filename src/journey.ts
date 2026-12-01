@@ -9,17 +9,15 @@
 // saved recording, so both are analysed the same way.
 
 import { speedSpikes } from "./speedcheck";
+import { fuelInputs, fuelInterval, recordingValues, validFlow } from "./fuel-calculation";
 
 /** Car values a trip keeps, besides what the fuel calculation needs. */
 export const JOURNEY_KEYS = ["speed", "rpm", "engine_load", "throttle", "coolant_temp", "stft_b1", "ltft_b1", "closed_loop_b1", "ethanol_percent"];
 
-/** Fuel flow inputs, in the trip computer's order of preference (see calc.ts). */
-const FLOW_INPUTS = [["fuel_rate"], ["maf"], ["rpm", "intake_map", "intake_temp"]];
-
 /** Everything the adapter must read during a trip, among what the car has. */
-export function journeyInputs(has: (key: string) => boolean): string[] {
-  const out = JOURNEY_KEYS.filter(has);
-  const flow = FLOW_INPUTS.find((set) => set.every(has)) ?? [];
+export function journeyInputs(has: (key: string) => boolean, estimates = true, measureEthanol = true): string[] {
+  const out = JOURNEY_KEYS.filter((key) => (measureEthanol || key !== "ethanol_percent") && has(key));
+  const flow = fuelInputs(has, estimates)?.keys ?? [];
   for (const k of flow) if (!out.includes(k)) out.push(k);
   return out;
 }
@@ -40,8 +38,6 @@ export const SAMPLE_EVERY_S = 1;
  * several seconds per round.
  */
 export const MAX_STEP_S = 10;
-/** A missing fuel flow is taken as the last known one for up to this long. */
-export const FUEL_HOLD_S = 10;
 /** Engine counts as running from this RPM (same as the post-trip summary). */
 export const RUNNING_RPM = 400;
 /** At or below this speed the car is stopped. */
@@ -70,7 +66,10 @@ export interface Bucket {
   distanceKm: number;
   fuelL: number;
   /** Distance driven while the fuel flow was known (the economy uses it). */
-  fuelKm?: number;
+  fuelKm: number;
+  /** Fuel used while the speed was also known (including idling). */
+  economyFuelL: number;
+  fuelTimeS: number;
   /** Only with enough distance and fuel for a meaningful number. */
   kmPerL?: number;
 }
@@ -97,6 +96,7 @@ export interface JourneyAnalysis {
   distanceKm: number;
   /** Distance driven while the fuel flow was known (the economy uses it). */
   fuelKm: number;
+  economyFuelL: number;
   /** Undefined when the car gives nothing to calculate fuel from. */
   fuelL?: number;
   kmPerL?: number;
@@ -142,7 +142,7 @@ export interface AnalyzeOptions {
   diesel?: boolean;
 }
 
-const emptyBucket = (): Bucket => ({ timeS: 0, distanceKm: 0, fuelL: 0, fuelKm: 0 });
+const emptyBucket = (): Bucket => ({ timeS: 0, distanceKm: 0, fuelL: 0, fuelKm: 0, economyFuelL: 0, fuelTimeS: 0 });
 
 /**
  * km/L of a bucket, only with at least 0.5 km and 0.02 L behind it. Counts
@@ -150,31 +150,21 @@ const emptyBucket = (): Bucket => ({ timeS: 0, distanceKm: 0, fuelL: 0, fuelKm: 
  * without fuel data does not inflate the economy.
  */
 function economyOf(b: Bucket, minKm = 0.5) {
-  const km = b.fuelKm ?? b.distanceKm;
-  b.kmPerL = km >= minKm && b.fuelL >= 0.02 ? km / b.fuelL : undefined;
+  b.kmPerL = b.fuelKm >= minKm && b.economyFuelL >= 0.02 ? b.fuelKm / b.economyFuelL : undefined;
 }
 
-/**
- * Fuel flow (L/h) of each row: the recorded one, or the last known one when
- * it is missing for a few seconds (the value was read a bit late). Undefined
- * when unknown.
- */
+/** The row already contains the freshest fuel reading known at sample time. */
 export function fuelPerRow(log: JourneyLog): (number | undefined)[] {
-  const sample = fuelSampler();
-  const breaks = new Set(log.breaks);
-  return log.rows.map((row, i) => sample(row[0] ?? 0, row[1], breaks.has(i)));
+  const rpm = log.keys.indexOf("rpm") + 2;
+  return log.rows.map((row) => journeyFuel(row[1], rpm >= 2 ? row[rpm] : undefined));
 }
 
-export function fuelSampler(): (t: number, flow: number | null | undefined, newSegment: boolean) => number | undefined {
-  let last: { t: number; lph: number } | undefined;
-  return (t, x, newSegment) => {
-    if (newSegment) last = undefined;
-    if (x !== null && x !== undefined && Number.isFinite(x)) {
-      last = { t, lph: Math.max(0, x) };
-      return last.lph;
-    }
-    return last && t >= last.t && t - last.t <= FUEL_HOLD_S ? last.lph : undefined;
-  };
+export function journeyFuel(flow?: number | null, rpm?: number | null): number | undefined {
+  return validFlow(flow) ? flow : rpm === 0 ? 0 : undefined;
+}
+
+export function engineRunning(rpm?: number | null, flow?: number): boolean {
+  return validFlow(rpm) ? rpm >= RUNNING_RPM : validFlow(flow) && flow > 0.05;
 }
 
 /** Reads row `r` of a log as a value map (missing values left out). */
@@ -206,7 +196,6 @@ export function analyze(log: JourneyLog, opts: AnalyzeOptions = {}): JourneyAnal
   const fuelRows = fuelPerRow(log);
   const breaks = new Set(log.breaks);
   const lphAt = (i: number) => fuelRows[i];
-  const hasFuel = fuelRows.some((x) => x !== undefined);
 
   // Throttle position with the foot off: the lowest values seen while stopped.
   const idleThrottle = percentile(
@@ -220,7 +209,7 @@ export function analyze(log: JourneyLog, opts: AnalyzeOptions = {}): JourneyAnal
     idleS: 0,
     distanceKm: 0,
     fuelKm: 0,
-    fuelL: hasFuel ? 0 : undefined,
+    economyFuelL: 0,
     idle: emptyBucket(),
     city: emptyBucket(),
     road: emptyBucket(),
@@ -261,7 +250,7 @@ export function analyze(log: JourneyLog, opts: AnalyzeOptions = {}): JourneyAnal
         a.hotS = Math.max(a.hotS ?? 0, t - hotSince);
       } else hotSince = undefined;
     }
-    const running = v.rpm !== undefined ? v.rpm >= RUNNING_RPM : lph !== undefined && lph > 0.05;
+    const running = engineRunning(v.rpm, lph);
     if (running && firstRunT === undefined) firstRunT = rows[i][0] ?? 0;
     if (
       running &&
@@ -281,14 +270,11 @@ export function analyze(log: JourneyLog, opts: AnalyzeOptions = {}): JourneyAnal
       continue;
     }
     const speed = v.speed;
-    const km = speed !== undefined ? (speed * dt) / 3600 : 0;
-    // Engine off burns nothing; running with an unknown flow is left out of the economy.
-    const fuelKnown = !running || lph !== undefined;
-    const fuel = running && lph !== undefined ? (lph * dt) / 3600 : 0;
-    const fkm = fuelKnown ? km : 0;
-    a.distanceKm += km;
-    a.fuelKm += fkm;
-    if (a.fuelL !== undefined) a.fuelL += fuel;
+    const step = fuelInterval(dt, speed, lph);
+    a.distanceKm += step.distanceKm;
+    a.fuelKm += step.fuelKm;
+    a.economyFuelL += step.economyFuelL;
+    if (step.fuelL !== undefined) a.fuelL = (a.fuelL ?? 0) + step.fuelL;
     if (speed !== undefined) a.maxSpeed = Math.max(a.maxSpeed ?? 0, speed);
     if (v.rpm !== undefined) a.maxRpm = Math.max(a.maxRpm ?? 0, v.rpm);
 
@@ -298,19 +284,19 @@ export function analyze(log: JourneyLog, opts: AnalyzeOptions = {}): JourneyAnal
         rpmKnownS += dt;
         if (v.rpm >= highRpm) highS += dt;
       }
-      if (v.coolant_temp !== undefined && v.coolant_temp < WARM_C) add(a.cold, dt, km, fuel, fkm);
+      if (v.coolant_temp !== undefined && v.coolant_temp < WARM_C) add(a.cold, dt, step);
     }
 
     if (speed !== undefined) {
       const moving = speed > STOPPED_KMH;
       if (moving) a.movingS += dt;
       else if (running) a.idleS += dt;
-      if (running || moving) add(!moving ? a.idle : speed <= CITY_MAX_KMH ? a.city : a.road, dt, km, fuel, fkm);
+      if (running || moving) add(!moving ? a.idle : speed <= CITY_MAX_KMH ? a.city : a.road, dt, step);
       if (moving) {
         const from = Math.min(TOP_BAND_KMH, Math.floor(speed / BAND_KMH) * BAND_KMH);
         let b = bands.get(from);
         if (!b) bands.set(from, (b = { from, to: from >= TOP_BAND_KMH ? null : from + BAND_KMH, ...emptyBucket() }));
-        add(b, dt, km, fuel, fkm);
+        add(b, dt, step);
       }
       // Acceleration from the speed change, counted once per manoeuvre.
       const prev = vals[i - 1].speed;
@@ -353,7 +339,7 @@ export function analyze(log: JourneyLog, opts: AnalyzeOptions = {}): JourneyAnal
   a.bestBand = a.bands
     .filter((b) => b.kmPerL !== undefined && b.distanceKm >= Math.max(1, a.distanceKm * 0.05))
     .reduce<SpeedBand | undefined>((best, b) => (!best || b.kmPerL! > best.kmPerL! ? b : best), undefined);
-  if (a.fuelL !== undefined && a.fuelKm >= 1 && a.fuelL >= 0.05) a.kmPerL = a.fuelKm / a.fuelL;
+  if (a.fuelKm >= 1 && a.economyFuelL >= 0.05) a.kmPerL = a.fuelKm / a.economyFuelL;
   if (a.movingS > 10) a.avgMovingKmh = (a.distanceKm / a.movingS) * 3600;
   if (rpmKnownS > 60) a.highRpmShare = highS / rpmKnownS;
   if (coastKnownS > 60 && a.movingS > 60) a.coastShare = coastS / a.movingS;
@@ -366,17 +352,19 @@ export function analyze(log: JourneyLog, opts: AnalyzeOptions = {}): JourneyAnal
   return a;
 }
 
-function add(b: Bucket, dt: number, km: number, fuel: number, fuelKm = km) {
+function add(b: Bucket, dt: number, step: ReturnType<typeof fuelInterval>) {
   b.timeS += dt;
-  b.distanceKm += km;
-  b.fuelL += fuel;
-  b.fuelKm = (b.fuelKm ?? 0) + fuelKm;
+  b.distanceKm += step.distanceKm;
+  b.fuelL += step.fuelL ?? 0;
+  b.fuelKm += step.fuelKm;
+  b.economyFuelL += step.economyFuelL;
+  b.fuelTimeS += step.fuelTimeS;
 }
 
 /** Bands at or above `from` km/h (or below `to`), joined into one. */
 function joined(bands: SpeedBand[], from: number, to: number): Bucket {
   const b = emptyBucket();
-  for (const x of bands) if (x.from >= from && x.from < to) add(b, x.timeS, x.distanceKm, x.fuelL, x.fuelKm);
+  for (const x of bands) if (x.from >= from && x.from < to) add(b, x.timeS, x);
   economyOf(b, 2);
   return b;
 }
@@ -460,9 +448,10 @@ export function economySeries(log: JourneyLog, windowS = 60): { t: number[]; v: 
       km = l = 0;
       continue;
     }
-    if (!breaks.has(i) && dt > 0 && dt <= MAX_STEP_S && lph[i] !== undefined) {
-      km += ((r[iSpeed] ?? 0) * dt) / 3600;
-      l += (lph[i]! * dt) / 3600;
+    if (!breaks.has(i) && dt > 0 && dt <= MAX_STEP_S) {
+      const step = fuelInterval(dt, r[iSpeed] ?? undefined, lph[i]);
+      km += step.fuelKm;
+      l += step.economyFuelL;
     }
     if (t - start >= windowS) {
       if (km >= 0.2 && l > 0.005) {
@@ -526,7 +515,7 @@ export function averageOf(log: JourneyLog, key: string): number | undefined {
 
 /** Turns recording frames into a trip log (fuel flow from `flow`). */
 export function logFromFrames(
-  frames: { t_ms: number; values: Record<string, number> }[],
+  frames: { t_ms: number; values: Record<string, number>; missing?: string[] }[],
   flow: (v: Record<string, number>) => number | undefined,
 ): JourneyLog {
   const present = new Set<string>();
@@ -535,16 +524,14 @@ export function logFromFrames(
   const rows: (number | null)[][] = [];
   // Newest value of each parameter and when it came: a frame may carry only
   // some of them. Values older than 3 s count as missing, like live.
-  const seen = new Map<string, [number, number]>();
+  const valuesAt = recordingValues();
   let last = -Infinity;
   for (const f of frames) {
     const t = f.t_ms / 1000;
-    for (const [k, v] of Object.entries(f.values)) seen.set(k, [t, v]);
+    const v = valuesAt(f);
     // One sample per second, like a live trip.
     if (t - last < SAMPLE_EVERY_S * 0.95) continue;
     last = t;
-    const v: Record<string, number> = {};
-    for (const [k, [at, x]] of seen) if (t - at <= 3) v[k] = x;
     rows.push([t, flow(v) ?? null, ...keys.map((k) => v[k] ?? null)]);
   }
   const t0 = rows[0]?.[0] ?? 0;
@@ -566,7 +553,10 @@ export function applyCuts(log: JourneyLog, cuts: Cut[] | undefined): JourneyLog 
   let pendingBreak = false;
   log.rows.forEach((row, i) => {
     pendingBreak ||= breaks.has(i);
-    if (inCut(row[0] ?? 0)) return;
+    if (inCut(row[0] ?? 0)) {
+      pendingBreak = true;
+      return;
+    }
     if (pendingBreak && remaining.rows.length) (remaining.breaks ??= []).push(remaining.rows.length);
     pendingBreak = false;
     remaining.rows.push(row);

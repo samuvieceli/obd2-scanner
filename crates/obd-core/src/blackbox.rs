@@ -132,6 +132,7 @@ impl BlackBox {
                     .map(|f| Frame {
                         t_ms: f.t_ms - start_ms,
                         values: f.values.clone(),
+                        missing: f.missing.clone(),
                     })
                     .collect();
                 self.capture = Some(Capture {
@@ -295,6 +296,7 @@ mod tests {
         Frame {
             t_ms,
             values: [("rpm", t_ms as f64)].into(),
+            missing: Default::default(),
         }
     }
 

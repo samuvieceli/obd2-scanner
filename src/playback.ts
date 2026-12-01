@@ -49,7 +49,7 @@ function emitUpTo(p: Playback, ms: number, rate: number): boolean {
   const stop = Math.min(frames.length, p.idx + FRAMES_PER_TICK);
   while (p.idx < stop && frames[p.idx].t_ms <= ms) {
     const f = frames[p.idx++];
-    pushFrame({ t_ms: f.t_ms, values: f.values, missing: [], deferred: [], rate_hz: rate });
+    pushFrame({ t_ms: f.t_ms, values: f.values, missing: f.missing ?? [], deferred: [], rate_hz: rate });
   }
   return p.idx >= frames.length || frames[p.idx].t_ms > ms;
 }
@@ -118,9 +118,10 @@ export function startPlayback(name: string, session: Session) {
     faultIndex: null,
     nextFault: 0,
   };
+  emit("seek");
+  emit("playback");
   emitUpTo(state.playback, 0, rateOf(session));
   timer = window.setInterval(tick, TICK_MS);
-  emit("playback");
   emit("live-keys");
 }
 

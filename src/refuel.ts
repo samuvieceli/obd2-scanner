@@ -18,15 +18,13 @@
 // correction of 1 (100%). So changing the correction by hand in the middle
 // of a tank does not spoil the comparison.
 
-/** Which calculation the car allows, in order of precision. */
-export type FuelMethod = "pid" | "maf" | "map";
+import { fuelInputs, type FuelMethod } from "./fuel-calculation";
+
+export type { FuelMethod } from "./fuel-calculation";
 
 /** The calculation a car with these parameters uses (same order as trip.ts). */
 export function detectMethod(has: (key: string) => boolean): FuelMethod | null {
-  if (has("fuel_rate")) return "pid";
-  if (has("maf")) return "maf";
-  if (has("rpm") && has("intake_map") && has("intake_temp")) return "map";
-  return null;
+  return fuelInputs(has)?.method ?? null;
 }
 
 /** Litres added up since "Tanque cheio". */
@@ -42,6 +40,8 @@ export interface FillTracker {
   baseL: number;
   /** Seconds with the engine read but no fuel flow from `method` (data gaps). */
   missingS: number;
+  lastActiveAt?: number;
+  longGap?: boolean;
 }
 
 export function startFill(method: "maf" | "map", now = Date.now()): FillTracker {
@@ -61,6 +61,15 @@ export function advanceFill(f: FillTracker, dt: number, speed: number | undefine
   if (speed !== undefined) f.distanceKm += (speed * dt) / 3600;
   if (baseLph !== undefined) f.baseL += (baseLph * dt) / 3600;
   else f.missingS += dt;
+}
+
+/** A long unobserved interval while the car was last seen active invalidates a tank. */
+export const MAX_ACTIVE_GAP_MS = 10 * 60_000;
+
+export function observeFill(f: FillTracker, now: number, rpm?: number, speed?: number) {
+  if (f.lastActiveAt !== undefined && now - f.lastActiveAt >= MAX_ACTIVE_GAP_MS) f.longGap = true;
+  if ((rpm ?? 0) >= 400 || (speed ?? 0) > 3) f.lastActiveAt = now;
+  else if (rpm === 0 && speed === 0) delete f.lastActiveAt;
 }
 
 /** Below these, the comparison is too short to trust. */
@@ -103,13 +112,14 @@ export function closeFill(
   history: FillResult[],
   now = Date.now(),
 ): { result: FillResult; correction: number | undefined } {
+  observeFill(f, now);
   const calcL = f.baseL * current;
   const estimate = f.baseL > 0 ? pumpL / f.baseL : 0;
   const [lo, hi] = LIMITS[f.method];
   const reason: FillReason | undefined =
     f.distanceKm < MIN_KM || calcL < MIN_CALC_L
       ? "short"
-      : f.timeS > 0 && f.missingS / f.timeS > MAX_MISSING
+      : f.longGap || (f.timeS > 0 && f.missingS / f.timeS > MAX_MISSING)
         ? "gaps"
         : estimate < lo || estimate > hi
           ? "outOfRange"
@@ -131,6 +141,8 @@ function valid(x: unknown): x is FillTracker {
   return (
     !!f &&
     (f.method === "maf" || f.method === "map") &&
+    (f.lastActiveAt === undefined || Number.isFinite(f.lastActiveAt)) &&
+    (f.longGap === undefined || typeof f.longGap === "boolean") &&
     [f.since, f.timeS, f.distanceKm, f.baseL, f.missingS].every((n) => typeof n === "number" && Number.isFinite(n) && n >= 0)
   );
 }

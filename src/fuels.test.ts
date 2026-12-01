@@ -23,6 +23,14 @@ describe("fuels", () => {
     expect(flexProps(100).afr).toBeCloseTo(FUELS.ethanol.afr, 5);
   });
 
+  it("matches fixed Brazilian blends at their measured ethanol content", () => {
+    for (const fuel of [FUELS.gasoline, FUELS.gasoline_premium, FUELS.ethanol]) {
+      const observed = flexProps(fuel.ethanolPct);
+      expect(observed.afr).toBeCloseTo(fuel.afr, 8);
+      expect(observed.density).toBeCloseTo(fuel.density, 8);
+    }
+  });
+
   it("migrates old profiles", () => {
     expect(migrateFuel("gasoline_e27")).toBe("gasoline");
     expect(migrateFuel("diesel")).toBe("diesel");

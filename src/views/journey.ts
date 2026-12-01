@@ -6,14 +6,14 @@ import { pickExport, pickRecording } from "../file-dialog";
 import { api } from "../api";
 import { drivesOf, fuelGroup, usualKmPerL } from "../drives";
 import { fmtNum, getLang, pidText, t } from "../i18n";
+import { fuelReading, validFuelSnapshot } from "../fuel-calculation";
 import { advantage, analyze, applyCuts, averageOf, compare, keepOnly, logFromFrames, seriesOf, winner, type CompareRow, type Cut, type JourneyAnalysis, type JourneyLog } from "../journey";
 import { evaluate, overall, type CheckItem } from "../precheck";
-import { active, activeTotals, canReadTrip, endJourney, startJourney, tripProfileMatches } from "../journey-live";
+import { active, activeTotals, canReadTrip, endJourney, noteFuelMethod, setJourneyTotals, startJourney, tripProfileMatches } from "../journey-live";
 import { deleteJourney, listJourneys, loadLog, saveJourney, type JourneyMeta } from "../journey-store";
 import { prefs, profile } from "../prefs";
 import { copyCard, drawCard } from "../share";
 import { emit, isDemo, isSupported, on, readKeys, recentValues, state } from "../store";
-import { calibratedFills, fuelFlow } from "../trip";
 import { busy, button, clear, displayValue, errorText, fmtValue, h, infoTip, section, timestampForFile, toast, unitOf } from "../ui";
 import { driveHistorySection, distanceText, economyText, moneyText, volumeText } from "./drive-history";
 import {
@@ -150,9 +150,9 @@ export function mount(root: HTMLElement) {
     ];
     if (tot.fuelL !== undefined) {
       rows.push([t("journey.facts.fuel"), volumeText(tot.fuelL)]);
-      rows.push([t("journey.facts.economy"), economyText(tot.distanceKm >= 1 && tot.fuelL >= 0.05 ? tot.distanceKm / tot.fuelL : undefined)]);
-      const c = tripCost(tot.fuelL, active.meta.fuel, averageOf(active.log, "ethanol_percent"), prefs().fuelPrices, prefs().fuelRegion);
-      if (c.cost !== undefined) rows.push([t("journey.facts.cost"), moneyText(c.cost)]);
+      rows.push([t("journey.facts.economy"), economyText(tot.fuelKm >= 1 && tot.economyFuelL >= 0.05 ? tot.fuelKm / tot.economyFuelL : undefined)]);
+      const c = active.meta.fuelRegion ? tripCost(tot.fuelL, active.meta.fuel, tot.ethanolPercent, prefs().fuelPrices, active.meta.fuelRegion) : undefined;
+      if (c?.cost !== undefined) rows.push([t("journey.facts.cost"), moneyText(c.cost, active.meta.fuelRegion)]);
     }
     clear(liveEl);
     liveEl.append(kv(rows));
@@ -229,14 +229,8 @@ export function mount(root: HTMLElement) {
     if (!path || Array.isArray(path)) return;
     await busy(btn, async () => {
       const session = await api.loadSession(path);
-      const log = logFromFrames(session.frames, fuelFlow);
-      if (log.rows.length < 30) {
-        toast(t("journey.importEmpty"), "info");
-        return;
-      }
       const p = profile();
-      const keys = new Set(log.keys);
-      const method = session.pids.some((x) => x.key === "fuel_rate") ? "pid" : keys.has("maf") ? "maf" : keys.has("intake_map") ? "map" : null;
+      const s = validFuelSnapshot(session.fuel_snapshot) ? session.fuel_snapshot : undefined;
       const startedAt = session.started_at_unix_ms || Date.now();
       const meta: JourneyMeta = {
         id: `r${Date.now().toString(36)}`,
@@ -244,16 +238,27 @@ export function mount(root: HTMLElement) {
         name: path.split(/[\\/]/).pop()?.replace(/\.json$/i, "") ?? "",
         note: "",
         startedAt,
-        endedAt: startedAt + (log.rows[log.rows.length - 1][0] ?? 0) * 1000,
-        fuel: p.fuel,
+        fuel: s?.fuel ?? "auto",
+        fuelRegion: s?.fuelRegion,
+        fuelSnapshot: s,
         source: "recording",
-        method,
-        calibrated: method === "pid" || (method !== null && calibratedFills(method) > 0),
+        method: null,
+        calibrated: false,
         distanceKm: 0,
         runningS: 0,
       };
-      const a = analysisOf(meta, log);
-      Object.assign(meta, { distanceKm: a.distanceKm, fuelL: a.fuelL, runningS: a.runningS });
+      const log = logFromFrames(session.frames, (v) => {
+        const fuel = fuelReading(v, s);
+        noteFuelMethod(meta, fuel?.method);
+        return fuel?.lph;
+      });
+      if (log.rows.length < 30) {
+        toast(t("journey.importEmpty"), "info");
+        return;
+      }
+      meta.endedAt = startedAt + (log.rows.at(-1)?.[0] ?? 0) * 1000;
+      meta.ethanolPercent = averageOf(log, "ethanol_percent");
+      setJourneyTotals(meta, log);
       if (!(await saveJourney(meta, log))) toast(t("journey.storageFailed"), "error");
       openId = meta.id;
       await renderMain(meta, log);
@@ -291,7 +296,7 @@ export function mount(root: HTMLElement) {
                   "span",
                   { class: "muted" },
                   ` · ${distanceText(m.distanceKm)} · ${durationText(m.runningS)}`,
-                  m.fuelL !== undefined ? ` · ${economyText(m.distanceKm >= 1 && m.fuelL >= 0.05 ? m.distanceKm / m.fuelL : undefined)}` : "",
+                  (m.fuelKm ?? 0) >= 1 && (m.economyFuelL ?? 0) >= 0.05 ? ` · ${economyText(m.fuelKm! / m.economyFuelL!)}` : "",
                   m.source === "recording" ? ` · ${t("journey.recordingTag")}` : "",
                 ),
               ),
@@ -407,12 +412,9 @@ export function mount(root: HTMLElement) {
         section(
           t("journey.mainTitle"),
           kv(mainRows(m, a)),
-          cost?.cost === undefined && a.fuelL !== undefined ? h("p", { class: "muted small" }, t("journey.setPrices")) : "",
+          cost && cost.cost === undefined ? h("p", { class: "muted small" }, t("journey.setPrices")) : "",
           // How much of the trip the numbers really cover.
           a.gapS >= 60 ? h("p", { class: "muted small" }, t("journey.gapNote", { min: Math.round(a.gapS / 60) })) : "",
-          a.fuelL !== undefined && a.distanceKm >= 1 && a.fuelKm < a.distanceKm * 0.95
-            ? h("p", { class: "muted small" }, t("journey.fuelPartial", { pct: Math.round((1 - a.fuelKm / a.distanceKm) * 100) }))
-            : "",
         ),
         section(
           t("journey.tipsTitle"),
@@ -490,8 +492,7 @@ export function mount(root: HTMLElement) {
         toast(t("journey.trim.tooShort"), "info");
         return;
       }
-      const a = analysisOf(m, l);
-      Object.assign(m, { distanceKm: a.distanceKm, fuelL: a.fuelL, runningS: a.runningS });
+      setJourneyTotals(m, l);
       await saveJourney(m);
       renderAnalysis(m, fullLog);
     };

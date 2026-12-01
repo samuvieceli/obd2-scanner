@@ -19,6 +19,7 @@ function prefsWith(): Prefs {
     fuelRegion: "br",
     blackbox: true,
     blackboxAlerts: false,
+    tripComputer: false,
   };
 }
 

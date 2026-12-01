@@ -1069,6 +1069,7 @@ async fn start_recording(
     state: State<'_, AppState>,
     connection_id: u64,
     vehicle: Option<history::HistoryVehicle>,
+    fuel_snapshot: Option<obd_core::session::FuelSnapshot>,
 ) -> CmdResult<RecordingStatus> {
     let attempt = state.connection_attempt.lock().unwrap().clone();
     blocking(move || {
@@ -1084,7 +1085,8 @@ async fn start_recording(
         {
             return Err(ObdError::NotConnected.into());
         }
-        let template = session_template(&state);
+        let mut template = session_template(&state);
+        template.fuel_snapshot = fuel_snapshot;
         let mut r = state.recorder.lock().unwrap();
         r.start(template, vehicle.unwrap_or_default());
         if let Some(id) = r.active_id() {

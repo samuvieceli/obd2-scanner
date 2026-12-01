@@ -5,11 +5,11 @@ import { activeAlerts } from "../alerts";
 import { CURRENCY, tripCost } from "../cost";
 import { fmtNum, getLang, pidText, t } from "../i18n";
 import { prefs, profile } from "../prefs";
-import { addDrive } from "../drives";
+import { addDrive, driveEconomy, driveHasFuel } from "../drives";
 import { copyCard, drawCard, type Line } from "../share";
-import { emit, isDemo, on, recentValues, state } from "../store";
+import { emit, hasLiveReadings, isDemo, on, recentValues, state } from "../store";
 import { Drive, type DriveSummary } from "../summary";
-import { fuelFlow } from "../trip";
+import { captureFuelSnapshot, replayFuelSnapshot, trip } from "../trip";
 import { isSeeking } from "../playback";
 import { button, fmtValue, h, unitOf } from "../ui";
 import { consumption, displayUnit, toDisplay } from "../units";
@@ -39,14 +39,18 @@ export function summaryRows(s: DriveSummary): [string, string][] {
   if (s.maxCoolant !== undefined) rows.push([t("summary.maxCoolant"), `${fmtValue("coolant_temp", s.maxCoolant)} ${unitOf("coolant_temp")}`]);
   if (s.minBatteryRunning !== undefined)
     rows.push([t("summary.minBattery"), `${fmtValue("battery_voltage", s.minBatteryRunning)} ${unitOf("battery_voltage")}`]);
-  if (s.fuelL > 0.01) {
+  if (driveHasFuel(s)) {
     rows.push([t("summary.fuel"), `${fmtNum(toDisplay("L", s.fuelL), 2)} ${displayUnit("L")}`]);
-    if (s.distanceKm > 1) {
-      const [v, unit] = consumption(s.distanceKm / s.fuelL);
+    const kmpl = driveEconomy(s);
+    if (kmpl !== undefined) {
+      const [v, unit] = consumption(kmpl);
       rows.push([t("summary.economy"), `${fmtNum(v, 1)} ${unit}`]);
     }
-    const c = tripCost(s.fuelL, profile().fuel, state.latest.ethanol_percent, prefs().fuelPrices, prefs().fuelRegion);
-    if (c.cost !== undefined) rows.push([t("cost.trip"), `${CURRENCY[prefs().fuelRegion]} ${fmtNum(c.cost, 2)}`]);
+    const context = state.playback ? replayFuelSnapshot() : captureFuelSnapshot();
+    if (context) {
+      const c = tripCost(s.fuelL, context.fuel, state.latest.ethanol_percent, prefs().fuelPrices, context.fuelRegion);
+      if (c.cost !== undefined) rows.push([t("cost.trip"), `${CURRENCY[context.fuelRegion]} ${fmtNum(c.cost, 2)}`]);
+    }
   }
   return rows;
 }
@@ -102,7 +106,7 @@ function finished(s: DriveSummary | undefined) {
   // Real drives go to the trip history; replays of recordings and the virtual car do not.
   if (!state.playback && !isDemo()) {
     const p = profile();
-    const cost = tripCost(s.fuelL, p.fuel, state.latest.ethanol_percent, prefs().fuelPrices, prefs().fuelRegion).cost;
+    const cost = driveHasFuel(s) ? tripCost(s.fuelL, p.fuel, state.latest.ethanol_percent, prefs().fuelPrices, prefs().fuelRegion).cost : undefined;
     addDrive({ ...s, profileId: p.id, fuel: p.fuel, ethanolPercent: state.latest.ethanol_percent, cost });
   }
   emit("trip");
@@ -112,17 +116,18 @@ function finished(s: DriveSummary | undefined) {
 
 export function initDriveSummary() {
   on("frame", () => {
+    if (!state.playback && !hasLiveReadings()) return;
     const t_ = state.lastFrameT;
     if (t_ === undefined) return;
     const dt = lastT === null ? 0 : t_ - lastT;
     lastT = t_;
     for (const k of activeAlerts) drive.noteAlert(k);
     const now = recentValues();
-    finished(drive.push(dt, now, fuelFlow(now)));
+    finished(drive.push(dt, now, trip.lph));
   });
   on("connection", () => {
+    if (!state.playback && !hasLiveReadings()) lastT = null;
     if (state.connection !== "connected" && !state.playback) {
-      lastT = null;
       finished(drive.finish("disconnected"));
     }
   });

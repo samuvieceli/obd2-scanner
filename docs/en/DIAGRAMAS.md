@@ -379,7 +379,7 @@ flowchart LR
 
 The cuts are saved together with the trip (the `cuts` field), without deleting the original lines: undoing is just emptying the list. The pre-trip check asks the adapter, for a few seconds, for RPM, temperature and voltage (`state.extraKeys` in `store.ts`), reads the trouble codes and readiness and then puts the reading back as it was.
 
-The program records, once per second, only what the analysis uses: speed, RPM, load, throttle, temperature, fuel trims, closed loop, ethanol (flex) and what is needed to calculate consumption (flow rate, MAF or MAP). Each line's consumption is the same as the trip computer's, already with the calibration from the pump. The interval between the last sample before a pause and the first sample after it is left out. Switching profiles pauses recording until the original profile is active again.
+The program records one sample per second with speed, RPM, load, throttle, temperature, fuel trims, closed loop, ethanol content (flex) and the fuel signals the analysis uses. The trip uses the settings captured at the start and calculates fuel economy from valid speed and fuel flow in the same interval. Zero readings count. Gaps and pauses are left out of the totals. Switching profiles pauses recording until the original profile is active again.
 
 ### Pre-purchase check: from the readings to the traffic light
 
@@ -524,7 +524,7 @@ flowchart LR
 
 ### How consumption is calculated and the calibration from refueling
 
-When connecting, the program sees which sensors the car reports and stores in the profile which calculation it uses (the **Fuel use calculated from** line). The engine size and the volumetric efficiency only appear when the calculation is by MAP, because only there do they enter. The calibration from refueling compares the pump's liters with the calculated ones: on MAP-only cars it corrects the volumetric efficiency; on MAF cars (inside **Advanced**) it corrects an overall factor, useful with a dirty or old sensor. `refuel.ts` does the maths; `trip.ts` adds up the liters and applies the correction.
+The **Trip computer** starts off. Once enabled, `trip.ts` updates Trip A/B and saves the observed source in the profile. `fuel-calculation.ts` supplies fuel flow for Charts and the Trip screen. The program reuses existing signals, tries a fallback when the preferred source fails and samples ethanol content less often. For pump calibration, `refuel.ts` compares the pump's liters with the estimate to correct volumetric efficiency (MAP) or an overall factor (MAF). A manual recording carries the fuel settings from the start for replay and import.
 
 ```mermaid
 flowchart TB

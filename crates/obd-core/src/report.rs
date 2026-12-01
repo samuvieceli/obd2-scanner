@@ -295,14 +295,17 @@ mod tests {
             Frame {
                 t_ms: 0,
                 values: [("speed", 0.0), ("rpm", 800.0)].into(),
+                missing: Default::default(),
             },
             Frame {
                 t_ms: 500,
                 values: [("rpm", 1200.0)].into(),
+                missing: Default::default(),
             },
             Frame {
                 t_ms: 1000,
                 values: [("rpm", 1000.0), ("speed", 30.0)].into(),
+                missing: Default::default(),
             },
         ]);
         let r = RecordingReport::from_session(&s);
@@ -331,6 +334,7 @@ mod tests {
             .map(|i| Frame {
                 t_ms: i * 100,
                 values: [("rpm", if i == 5_000 { 6500.0 } else { 800.0 })].into(),
+                missing: Default::default(),
             })
             .collect();
         let r = RecordingReport::from_session(&session(frames));
@@ -350,6 +354,7 @@ mod tests {
             frames.push(Frame {
                 t_ms: i * 1000,
                 values: [("rpm", 900.0), ("coolant_temp", temp), ("speed", 0.0)].into(),
+                missing: Default::default(),
             });
         }
         let s = session(frames);

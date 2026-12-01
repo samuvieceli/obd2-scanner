@@ -29,7 +29,7 @@ describe("Trip A and Trip B", () => {
     expect(m.a.distanceKm).toBeCloseTo(0.02, 6);
     expect(m.b.distanceKm).toBeCloseTo(0.01, 6);
     resetMeter(m, "a", 123);
-    expect(m.a).toEqual({ running: true, timeS: 0, distanceKm: 0, fuelL: 0, since: 123 });
+    expect(m.a).toEqual({ running: true, timeS: 0, distanceKm: 0, fuelL: 0, fuelKm: 0, economyFuelL: 0, fuelTimeS: 0, since: 123 });
     expect(m.b.distanceKm).toBeCloseTo(0.01, 6);
     // Reset keeps the paused state of the meter.
     resetMeter(m, "b", 5);
@@ -48,6 +48,16 @@ describe("Trip A and Trip B", () => {
     expect(m.a.distanceKm).toBe(0);
     expect(m.a.fuelL).toBeCloseTo(2 / 3600, 9);
     expect(average(m.a)).toBeUndefined();
+  });
+
+  it("keeps distance and fuel totals independent while averaging only covered intervals", () => {
+    const m = fresh();
+    for (let i = 0; i < 180; i++) advance(m, 1, 100, 10);
+    for (let i = 0; i < 180; i++) advance(m, 1, 100);
+    advance(m, 10, undefined, 10);
+    expect(m.a.distanceKm).toBeCloseTo(10);
+    expect(m.a.fuelL).toBeCloseTo(0.5 + 100 / 3600);
+    expect(average(m.a)).toBeCloseTo(10);
   });
 
   it("average speed is distance over counted time, stops included", () => {
@@ -78,5 +88,14 @@ describe("Trip A and Trip B", () => {
     expect(m.b.running).toBe(true);
     store.setItem("trips:car1", "not json");
     expect(loadMeters("car1", store).a.distanceKm).toBe(0);
+  });
+
+  it("restores previous totals without inventing historical fuel coverage", () => {
+    const store = memory();
+    const old = { running: false, timeS: 360, distanceKm: 10, fuelL: 0.5, since: 1 };
+    store.setItem("trips:car1", JSON.stringify({ a: old }));
+    const m = loadMeters("car1", store);
+    expect(m.a).toMatchObject(old);
+    expect(average(m.a)).toBeUndefined();
   });
 });

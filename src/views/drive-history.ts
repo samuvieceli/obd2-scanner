@@ -2,7 +2,8 @@
 // is kept by itself (see drive-summary.ts). Shows this car's real averages
 // per fuel, totals per month (distance, fuel, cost) and the drives one by
 // one, each of which can be deleted.
-import { clearDrives, compareByFuel, drivesOf, fuelGroup, monthlyTotals, removeDrive, type StoredDrive } from "../drives";
+import { clearDrives, compareByFuel, driveEconomy, drivesOf, fuelGroup, monthlyTotals, removeDrive, type StoredDrive } from "../drives";
+import type { FuelRegion } from "../fuels";
 import { fmtNum, getLang, t } from "../i18n";
 import { prefs, profile } from "../prefs";
 import { CURRENCY } from "../cost";
@@ -18,7 +19,7 @@ export const economyText = (kmPerL: number | undefined) => {
 };
 export const distanceText = (km: number) => `${fmtNum(toDisplay("km", km), 1)} ${displayUnit("km")}`;
 export const volumeText = (l: number) => `${fmtNum(toDisplay("L", l), 1)} ${displayUnit("L")}`;
-export const moneyText = (x: number | undefined) => (x === undefined ? "—" : `${CURRENCY[prefs().fuelRegion]} ${fmtNum(x, 2)}`);
+export const moneyText = (x: number | undefined, region: FuelRegion = prefs().fuelRegion) => (x === undefined ? "—" : `${CURRENCY[region]} ${fmtNum(x, 2)}`);
 const percent = (x: number | undefined) => (x === undefined ? "—" : `${fmtNum(x * 100, 0)}%`);
 
 function table(head: string[], rows: (string | Node)[][]): HTMLElement {
@@ -77,7 +78,7 @@ export function driveHistorySection(): HTMLElement {
           monthName(m.month),
           String(m.drives),
           distanceText(m.distanceKm),
-          volumeText(m.fuelL),
+          m.hasFuel ? volumeText(m.fuelL) : "—",
           economyText(m.kmPerL),
           m.cost === undefined ? "—" : moneyText(m.cost) + (m.noCost ? " *" : ""),
         ]),
@@ -98,7 +99,7 @@ export function driveHistorySection(): HTMLElement {
               " · ",
               distanceText(d.distanceKm),
               " · ",
-              economyText(d.distanceKm >= 1 && d.fuelL >= 0.05 ? d.distanceKm / d.fuelL : undefined),
+              economyText(driveEconomy(d)),
               d.cost !== undefined ? ` · ${moneyText(d.cost)}` : "",
               " · ",
               t(`history.group.${fuelGroup(d)}`),

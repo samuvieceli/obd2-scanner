@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { advanceFill, closeFill, detectMethod, loadFill, saveFill, startFill, type FillResult } from "./refuel";
+import { advanceFill, closeFill, detectMethod, loadFill, observeFill, saveFill, startFill, type FillResult } from "./refuel";
 
 /** Drives `km` at 60 km/h burning `baseLph` (at a correction of 1). */
 function drive(km: number, baseLph: number | undefined, method: "maf" | "map" = "map") {
@@ -69,6 +69,17 @@ describe("pump calibration", () => {
     const f = drive(200, 6);
     for (let i = 0; i < 2000; i++) advanceFill(f, 1, 60, undefined);
     expect(closeFill(f, 15, 0.85, []).result.reason).toBe("gaps");
+  });
+
+  it("rejects an unobserved 10-minute gap during driving and allows a known parked interval", () => {
+    const interrupted = drive(200, 6);
+    observeFill(interrupted, 1_000, 2_000, 60);
+    expect(closeFill(interrupted, 17, 0.85, [], 601_000).result.reason).toBe("gaps");
+
+    const parked = drive(200, 6);
+    observeFill(parked, 1_000, 2_000, 60);
+    observeFill(parked, 2_000, 0, 0);
+    expect(closeFill(parked, 17, 0.85, [], 601_000).result.used).toBe(true);
   });
 
   it("refuses results outside the sane range", () => {

@@ -67,10 +67,11 @@ peças), L8 a partir de 2025, com metas médias por fabricante até 2029/2031.
 
 - A norma não tem código de "flex" no PID 51 (tipo de combustível). Um flex pode aparecer como gasolina, etanol ou
   bicombustível; a tela **Veículo** mostra o que a central disser, com essa explicação.
-- O teor de etanol informado pela central (PID 52) aparece no **Painel** quando o veículo disponibiliza a leitura.
+- O teor de etanol informado pela central (PID 52) aparece no **Painel** quando disponível. Em **flex automático**, o cálculo usa essa leitura. No Brasil, a estimativa distingue o etanol anidro da gasolina e o etanol hidratado vendido na bomba.
 - A conta de consumo usa as misturas atuais do Brasil (gasolina E32, premium E25, etanol hidratado, diesel B15):
   ver `src/fuels.ts`. A lista de combustíveis acompanha o idioma (EUA e Europa/Reino Unido têm as suas misturas) e
   as porcentagens precisam ser conferidas de tempos em tempos.
+- A vazão padronizada (`01 5E`) tem prioridade no consumo. Os sinais de vazão de montadora no catálogo piloto ainda precisam de validação e ficam fora desse cálculo.
 
 ## 5. Parâmetros ao vivo (PIDs)
 

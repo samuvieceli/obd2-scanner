@@ -1,0 +1,30 @@
+import { expect, it } from "vitest";
+import { fuelReading, recordingValues, type FuelSnapshot } from "./fuel-calculation";
+
+const fuel: FuelSnapshot = { fuel: "auto", fuelRegion: "br", displacementL: 1.6, volumetricEff: 0.85, mafFactor: 1.1, mafCalibrated: true, mapCalibrated: false };
+
+it("prefers reported fuel rate including zero, then falls back to calibrated MAF or MAP", () => {
+  const map = { rpm: 2000, intake_map: 50, intake_temp: 30 };
+  expect(fuelReading({ ...map, maf: 12, fuel_rate: 0 }, fuel)).toEqual({ method: "pid", lph: 0 });
+  const maf = fuelReading({ ...map, maf: 12, fuel_rate: -1 }, fuel);
+  expect(maf?.method).toBe("maf");
+  expect(maf?.lph).toBeCloseTo(maf!.baseLph! * fuel.mafFactor);
+  const estimated = fuelReading({ ...map, maf: NaN }, fuel);
+  expect(estimated?.method).toBe("map");
+  expect(estimated?.lph).toBeCloseTo(estimated!.baseLph! * fuel.volumetricEff);
+  expect(fuelReading({ ...map, maf: 12 }, { ...fuel, fuel: "diesel" })).toBeUndefined();
+  expect(fuelReading({ rpm: 0, maf: 12 }, fuel)?.lph).toBe(0);
+  expect(fuelReading({ maf: 12 })).toBeUndefined();
+});
+
+it("uses recorded flex data, expires slow values and clears explicitly missing samples", () => {
+  const next = recordingValues();
+  const initial = next({ t_ms: 0, values: { ethanol_percent: 95, maf: 12 } });
+  const sparse = next({ t_ms: 5000, values: { maf: 12 } });
+  expect(fuelReading(sparse, fuel)).toEqual(fuelReading(initial, fuel));
+  const missing = next({ t_ms: 6000, values: { maf: 12 }, missing: ["ethanol_percent"] });
+  expect(fuelReading(missing, fuel)!.lph).toBeLessThan(fuelReading(initial, fuel)!.lph);
+  expect(next({ t_ms: 6500, values: { rpm: 2000 }, missing: ["maf"] })).toEqual({ rpm: 2000 });
+  expect(next({ t_ms: 7000, values: { ethanol_percent: 95 } }).ethanol_percent).toBe(95);
+  expect(next({ t_ms: 700_000, values: { speed: 40 } })).toEqual({ speed: 40 });
+});

@@ -379,7 +379,7 @@ flowchart LR
 
 Os cortes ficam guardados junto com a viagem (o campo `cuts`), sem apagar as linhas originais: desfazer é só esvaziar a lista. A checagem antes da estrada pede ao adaptador, por uns segundos, rotação, temperatura e tensão (`state.extraKeys` em `store.ts`), lê os códigos de falha e a prontidão e depois devolve a leitura como estava.
 
-O programa grava, uma vez por segundo, só o que a análise usa: velocidade, rotação, carga, borboleta, temperatura, correções de combustível, malha fechada, etanol (flex) e o necessário para calcular o consumo (vazão, MAF ou MAP). O consumo de cada linha é o mesmo do computador de bordo, já com a calibração do posto. O intervalo entre o último registro antes de uma pausa e a retomada fica fora da conta. Trocar de perfil pausa a coleta até voltar ao perfil original.
+O programa grava uma amostra por segundo com velocidade, rotação, carga, borboleta, temperatura, correções de combustível, malha fechada, etanol (flex) e os sinais de consumo que a análise usa. A viagem usa os ajustes do início e calcula a média com velocidade e vazão válidas no mesmo intervalo. A leitura zero conta. Lacunas e pausas ficam fora dos totais. Trocar de perfil pausa a coleta até voltar ao perfil original.
 
 ### Checagem pré-compra: das leituras ao semáforo
 
@@ -524,7 +524,7 @@ flowchart LR
 
 ### Como o consumo é calculado e o ajuste pelo abastecimento
 
-Ao conectar, o programa vê quais sensores o carro informa e guarda no perfil qual conta ele usa (linha **Consumo calculado por**). A cilindrada e a eficiência volumétrica só aparecem quando a conta é pelo MAP, porque só ali entram. O ajuste pelo abastecimento compara os litros da bomba com os calculados: em carros só com MAP corrige a eficiência volumétrica; em carros com MAF (dentro de **Avançado**) corrige um fator geral, útil com o sensor sujo ou velho. Quem faz as contas é `refuel.ts`; `trip.ts` soma os litros e aplica a correção.
+O **Computador de bordo** começa desligado. Com ele ativo, `trip.ts` atualiza Trip A/B e guarda a fonte observada no perfil. `fuel-calculation.ts` fornece a leitura de vazão para os gráficos e a tela Viagem. O programa reaproveita sinais existentes, tenta uma alternativa quando a fonte preferida falha e consulta o teor de etanol mais devagar. No ajuste pelo abastecimento, `refuel.ts` compara os litros da bomba com os estimados para corrigir a eficiência volumétrica (MAP) ou um fator geral (MAF). Uma gravação manual leva os ajustes de consumo do início para uso na reprodução e importação.
 
 ```mermaid
 flowchart TB

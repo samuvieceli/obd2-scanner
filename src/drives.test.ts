@@ -47,6 +47,12 @@ describe("trip history", () => {
     expect(compareByFuel([drive("ethanol", 0.5, 0.01)])[0].kmPerL).toBeUndefined();
   });
 
+  it("aggregates paired fuel and distance without including drives recorded with the computer off", () => {
+    const drives = [drive("gasoline", 10, 0.5, { fuelKm: 5, economyFuelL: 0.5 }), drive("gasoline", 20, 0, { fuelKm: 0, economyFuelL: 0 })];
+    expect(compareByFuel(drives)[0]).toMatchObject({ distanceKm: 30, fuelKm: 5, kmPerL: 10 });
+    expect(monthlyTotals(drives)[0].kmPerL).toBe(10);
+  });
+
   it("adds up each month, newest first, with the cost of the drives that have one", () => {
     const nov = new Date(2026, 10, 20).getTime();
     const oct = new Date(2026, 9, 5).getTime();
