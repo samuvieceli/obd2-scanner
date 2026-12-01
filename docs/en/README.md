@@ -38,8 +38,8 @@ Open-source OBD2 scanner for Windows, made for **ELM327** adapters (genuine ones
 <summary>Test version, before the release (for those following the development)</summary>
 
 1. Open the **Actions** tab of this repository on GitHub and click the latest **CI** run with a green tick.
-2. At the bottom of the page, under **Artifacts**, download `obd2-scanner-windows-instalador`.
-3. Unzip the `.zip` and run the installer `OBD2 Scanner_..._x64-setup.exe`. The portable version is in `obd2-scanner-windows-portatil`.
+2. At the bottom of the page, under **Artifacts**, download `obd2-scanner-windows-pacotes`.
+3. Unzip the `.zip`. Inside are the installer `OBD2-Scanner-...-Windows-instalador.exe` and the portable version `OBD2-Scanner-...-Windows-portatil.zip`.
 
 </details>
 
