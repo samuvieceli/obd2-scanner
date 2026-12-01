@@ -1,6 +1,6 @@
 // "Abasteci" window: asks how much fuel the pump showed (litres or gallons), shows what the program
 // calculated since "Tanque cheio" and applies the pump calibration (refuel.ts).
-import { fmtNum, t } from "../i18n";
+import { fmtNum, getLang, t } from "../i18n";
 import { button, h, toast } from "../ui";
 import { displayUnit, fromDisplay, toDisplay } from "../units";
 import { MIN_CALC_L, MIN_KM, type FillResult } from "../refuel";
@@ -70,7 +70,7 @@ export function openRefuelDialog() {
         "dl",
         { class: "kv" },
         h("dt", null, t("refuel.since")),
-        h("dd", null, new Date(f.since).toLocaleDateString()),
+        h("dd", null, new Date(f.since).toLocaleDateString(getLang())),
         h("dt", null, t("trip.distance")),
         h("dd", null, distanceText(f.distanceKm)),
         h("dt", null, t("refuel.calculated")),
