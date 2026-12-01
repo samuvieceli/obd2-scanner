@@ -633,8 +633,16 @@ impl Elm327 {
             // Protocol number has a distinct shape from the wake-up banner.
             // Voltage is optional and may be absent on a working clone.
             let deadline = self.command_deadline(Duration::from_millis(500))?;
-            self.write_command("ATDPN", deadline)?;
-            self.read_reply(deadline, Some("ATDPN"))?;
+            // A clone that does not know ATDPN never matches this probe. That
+            // must not stop the setup: the ATZ below resets the adapter and
+            // clears the input anyway.
+            let synced = self
+                .write_command("ATDPN", deadline)
+                .and_then(|()| self.read_reply(deadline, Some("ATDPN")));
+            match synced {
+                Ok(_) | Err(ObdError::Timeout) => {}
+                Err(error) => return Err(error),
+            }
             self.needs_sync = false;
         }
         let reset = Duration::from_millis(self.config.reset_timeout_ms);
@@ -1435,13 +1443,26 @@ impl Elm327 {
         let wait = Duration::from_millis(self.config.command_timeout_ms.max(CLEAR_TIMEOUT_MS));
         let lines = clean_lines(&self.raw_command("04", wait)?, "04");
         check_errors(&lines)?;
-        let msgs = assemble_messages(&lines);
+        let mut msgs = assemble_messages(&lines);
+        // "Response pending" (7F 04 78): the unit is still erasing and will
+        // answer by itself. Wait once more for the real answer.
+        if msgs.iter().any(|m| m.starts_with(&[0x7F, 0x04, 0x78]))
+            && !msgs.iter().any(|m| m.first() == Some(&0x44))
+        {
+            self.log(LogDirection::Info, "unit is still working, waiting");
+            let deadline = self.command_deadline(wait)?;
+            if let Ok(raw) = self.read_reply(deadline, None) {
+                let more = clean_lines(&raw, "04");
+                check_errors(&more)?;
+                msgs.extend(assemble_messages(&more));
+            }
+        }
         // Done only when a unit confirms (0x44); a refusal or anything else
         // (a lone "OK", an echo) is not a confirmation.
         if msgs.iter().any(|m| m.first() == Some(&0x44)) {
             return Ok(());
         }
-        match msgs.iter().find(|m| m.len() >= 3 && m[0] == 0x7F) {
+        match msgs.iter().rev().find(|m| m.len() >= 3 && m[0] == 0x7F) {
             Some(m) => Err(ObdError::NegativeResponse(m[2])),
             None => Err(ObdError::NoData),
         }
