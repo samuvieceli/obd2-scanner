@@ -411,7 +411,8 @@ function alertsSection(offs: (() => void)[]): HTMLElement {
                 "td",
                 null,
                 button(t("settings.alertRemove"), () => {
-                  saveProfile({ alerts: rules.filter((_, j) => j !== i) });
+                  // From the saved rules: limits edited since the table was drawn stay.
+                  saveProfile({ alerts: profile().alerts.filter((_, j) => j !== i) });
                   render();
                 }, "ghost"),
               ),

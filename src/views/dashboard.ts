@@ -590,7 +590,7 @@ export function mount(root: HTMLElement) {
     if (m) {
       const confirmReset = (id: TripId) => async () => {
         const name = t(`trip.meter.${id}`);
-        const ok = await ask(t("trip.resetConfirm", { name }), { kind: "warning", okLabel: t("trip.resetMeter"), cancelLabel: t("common.cancel") }).catch(() => true);
+        const ok = await ask(t("trip.resetConfirm", { name }), { kind: "warning", okLabel: t("trip.resetMeter"), cancelLabel: t("common.cancel") }).catch(() => false);
         if (ok) resetTripMeter(id);
       };
       for (const id of TRIP_IDS) {
@@ -623,7 +623,7 @@ export function mount(root: HTMLElement) {
           "div",
           { class: "row" },
           button(t("refuel.full"), async () => {
-            const ok = await ask(t("refuel.fullConfirm"), { title: t("refuel.full"), kind: "info", okLabel: t("refuel.full"), cancelLabel: t("common.cancel") }).catch(() => true);
+            const ok = await ask(t("refuel.fullConfirm"), { title: t("refuel.full"), kind: "info", okLabel: t("refuel.full"), cancelLabel: t("common.cancel") }).catch(() => false);
             if (ok) startFillTracker();
           }, "secondary"),
         ),

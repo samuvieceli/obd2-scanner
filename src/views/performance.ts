@@ -206,7 +206,7 @@ export function mount(root: HTMLElement) {
         ),
       ),
       button(t("perf.clear"), async () => {
-        const ok = await ask(t("perf.clearConfirm", { name: me.name }), { kind: "warning", okLabel: t("perf.clear"), cancelLabel: t("common.cancel") }).catch(() => true);
+        const ok = await ask(t("perf.clearConfirm", { name: me.name }), { kind: "warning", okLabel: t("perf.clear"), cancelLabel: t("common.cancel") }).catch(() => false);
         if (!ok) return;
         history = [];
         store();
