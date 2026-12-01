@@ -410,6 +410,7 @@ pub(crate) async fn debug_export(
             // Exports of sessions made before the history may have no entry.
             let _ = history::mark_debug_saved(&state, &id);
         }
+        crate::ai::schedule_saved_sync(app.clone());
         Ok(n)
     })
     .await

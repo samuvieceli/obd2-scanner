@@ -252,8 +252,8 @@ export interface AutoRecording {
 /** Settings of the AI access (Settings → AI, see src-tauri/src/ai.rs). */
 export interface AiConfig {
   enabled: boolean;
-  /** "marked": only the recordings the user marked; "all": every one. */
-  scope: "marked" | "all";
+  /** Legacy marked/all recordings, or all explicitly saved items. */
+  scope: "marked" | "all" | "saved";
   /** "private": no VIN, profile name or location; "full": everything. */
   privacy: "private" | "full";
   warning_accepted: boolean;

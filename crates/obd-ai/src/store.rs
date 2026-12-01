@@ -47,6 +47,8 @@ pub enum Scope {
     Marked,
     /// Every recording in the folder.
     All,
+    /// The owner's explicitly saved items, including reports.
+    Saved,
 }
 
 /// The settings, kept in plain text so the query server can read them on
@@ -113,10 +115,18 @@ pub struct Entry {
     pub bytes: u64,
 }
 
+pub(crate) fn legacy_visible(entry: &Entry, scope: Scope) -> bool {
+    match scope {
+        Scope::Marked => entry.marked,
+        Scope::All => true,
+        Scope::Saved => entry.source == Source::Imported && entry.marked,
+    }
+}
+
 /// The open folder: the key and where things are.
 pub struct Store {
-    dir: PathBuf,
-    key: Key,
+    pub(crate) dir: PathBuf,
+    pub(crate) key: Key,
 }
 
 impl Store {
@@ -159,10 +169,12 @@ impl Store {
         for name in [KEY_FILE, INDEX_FILE] {
             remove_if_present(&dir.join(name))?;
         }
-        match std::fs::remove_dir_all(dir.join(RECORDINGS_DIR)) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
-            _ => Ok(()),
+        if let Err(e) = std::fs::remove_dir_all(dir.join(RECORDINGS_DIR))
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(e.into());
         }
+        crate::saved::reset(dir)
     }
 
     pub fn dir(&self) -> &Path {
@@ -187,7 +199,7 @@ impl Store {
             return Ok(Vec::new());
         }
         let mut list = self.list()?;
-        list.retain(|e| config.scope == Scope::All || e.marked);
+        list.retain(|e| legacy_visible(e, config.scope));
         Ok(list)
     }
 
@@ -369,7 +381,7 @@ pub fn valid_id(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-fn new_id() -> Result<String> {
+pub(crate) fn new_id() -> Result<String> {
     let mut b = [0u8; 16];
     getrandom::fill(&mut b).map_err(|_| Error::Random)?;
     Ok(b.iter().map(|x| format!("{x:02x}")).collect())

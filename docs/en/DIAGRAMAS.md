@@ -634,10 +634,10 @@ Off by default. When turned on in **Settings → AI**, the program keeps an **en
 
 ```mermaid
 flowchart LR
-    rec["Recording made<br/>or automatic fault one<br/>or added file"] -- "checks access before saving" --> enc["Encrypts<br/>(key kept<br/>by Windows)"]
-    enc --> folder[("ia/ folder<br/>copies + list<br/>up to 500 MB")]
-    cfg["Settings → AI:<br/>on? marked or all?<br/>Private or Everything?"] --> server
-    claude(["Claude Desktop"]) -- "question<br/>(no network)" --> server["OBD2 Scanner --mcp<br/>6 read-only questions<br/>(3 on recordings, 3 on debug)"]
+    rec["Saved recordings, reports and debug sessions<br/>or imported recordings"] -- "checks access before copying" --> enc["Encrypts<br/>(key kept<br/>by Windows)"]
+    enc --> folder[("ia/ folder<br/>encrypted copies and indexes")]
+    cfg["Settings → AI<br/>scope and privacy"] --> server
+    claude(["Claude Desktop"]) -- "question<br/>(no network)" --> server["OBD2 Scanner --mcp<br/>8 read-only questions<br/>(recordings, reports and debug sessions)"]
     folder --> server
     server --> filter{"Privacy<br/>filter"}
     filter --> log{"Query recorded<br/>in access log?"}

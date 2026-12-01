@@ -1157,7 +1157,12 @@ async fn add_recording_diagnostics(
         if is_active || (attached && demo) {
             return Ok(attached);
         }
-        Ok(history::append_diagnostics(&state, &id, snapshot, attached)? || attached)
+        let archived = history::append_diagnostics(&state, &id, snapshot, attached)?;
+        drop(_archive);
+        if archived {
+            ai::schedule_saved_sync(app.clone());
+        }
+        Ok(archived || attached)
     })
     .await
 }
@@ -1311,7 +1316,11 @@ async fn export_session(
         if !session.is_demo()
             && let Some(id) = id
         {
-            return Ok(history::keep_exported_recording(&app.state::<AppState>(), &id).err());
+            let error = history::keep_exported_recording(&app.state::<AppState>(), &id).err();
+            if error.is_none() {
+                ai::schedule_saved_sync(app.clone());
+            }
+            return Ok(error);
         }
         Ok(None)
     })
@@ -1465,6 +1474,7 @@ pub fn run() {
                     .ok();
             }
             debug::start_if_on(app.handle());
+            ai::schedule_saved_sync(app.handle().clone());
             let mut window = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?;
             if let Some(dir) = portable_data {
                 window = window.data_directory(dir);

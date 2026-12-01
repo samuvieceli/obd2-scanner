@@ -15,11 +15,12 @@ use obd_ai::crypto::SystemProtector;
 use obd_ai::log::Access;
 use obd_ai::mcp::Server;
 use obd_ai::store::Source;
-use obd_ai::{Config, Entry, Error, Store};
+use obd_ai::{Config, Entry, Error, Scope, Store, saved};
+use obd_core::report::RecordingReport;
 use obd_core::session::Session;
 use serde::Serialize;
 use serde_json::{Value, json};
-use tauri::State;
+use tauri::{AppHandle, Manager, State};
 
 use crate::{AppState, CmdError, CmdResult, blocking};
 
@@ -92,6 +93,103 @@ fn folder(state: &AppState) -> CmdResult<PathBuf> {
         .unwrap()
         .clone()
         .ok_or_else(|| CmdError::other("ai_folder", "no data folder"))
+}
+
+fn saved_item(entry: crate::history::HistoryEntry) -> saved::LocalItem {
+    use crate::history::Kind;
+    saved::LocalItem {
+        local_id: entry.id,
+        kind: match entry.kind {
+            Kind::Recording => saved::Kind::Recording,
+            Kind::Report => saved::Kind::Report,
+            Kind::Debug => saved::Kind::Debug,
+        },
+        revision: entry.revision,
+        started_at_unix_ms: entry.started_at_unix_ms,
+        duration_ms: entry.duration_ms,
+        frames: 0,
+        profile_name: entry.vehicle.profile_name.unwrap_or_default(),
+        vin: entry.vehicle.vin,
+    }
+}
+
+/// Called with the writer lock held. The MCP process never opens the
+/// original history or the live debug journal in the saved-items scope.
+fn sync_saved(state: &AppState, store: &Store, config: &Config) -> CmdResult<()> {
+    if !config.enabled || config.scope != Scope::Saved {
+        return Ok(());
+    }
+    for entry in crate::history::saved_items(state)? {
+        let mut item = saved_item(entry);
+        if item.kind == saved::Kind::Debug && !config.debug_sessions {
+            continue;
+        }
+        if saved::has_revision(store, &item).map_err(store_error)? {
+            continue;
+        }
+        let content = match item.kind {
+            saved::Kind::Recording => {
+                let session = crate::history::load_recording(state, &item.local_id)?;
+                item.frames = session.frames.len();
+                saved::Content::Recording(session)
+            }
+            saved::Kind::Report => {
+                let session = crate::history::load_recording(state, &item.local_id)?;
+                if session.is_demo() {
+                    continue;
+                }
+                saved::Content::Report(
+                    serde_json::to_value(RecordingReport::from_session(&session))
+                        .map_err(|error| store_error(error.into()))?,
+                )
+            }
+            saved::Kind::Debug => {
+                let (root, id) = crate::history::saved_debug_source(state, &item.local_id)?;
+                saved::Content::Debug(
+                    obd_ai::debug::read::DebugCapture::read(&root, &id).map_err(store_error)?,
+                )
+            }
+        };
+        saved::keep(store, item, content).map_err(store_error)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn schedule_saved_sync(app: AppHandle) {
+    let generation = consent_generation();
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let Ok(dir) = folder(&state) else { return };
+        let _writer = WRITE.lock().unwrap_or_else(|error| error.into_inner());
+        if check_consent(&dir, generation).is_err() {
+            return;
+        }
+        let config = Config::load(&dir);
+        if config.scope != Scope::Saved {
+            return;
+        }
+        let result = Store::open_existing(&dir, &SystemProtector)
+            .map_err(store_error)
+            .and_then(|store| sync_saved(&state, &store, &config));
+        if let Err(error) = result {
+            crate::debug::error(
+                "saved AI items could not be synchronized",
+                Some(json!({"code": error.code})),
+            );
+        }
+    });
+}
+
+pub(crate) fn withdraw_saved(state: &AppState, id: &str) -> CmdResult<()> {
+    let Ok(dir) = folder(state) else {
+        return Ok(());
+    };
+    let _writer = WRITE.lock().unwrap_or_else(|error| error.into_inner());
+    match Store::open_existing(&dir, &SystemProtector) {
+        Ok(store) => saved::remove_local(&store, id).map_err(store_error),
+        Err(Error::Disabled) => Ok(()),
+        Err(error) => Err(store_error(error)),
+    }
 }
 
 /// Copies a recording into the AI folder when access is on (a recording
@@ -187,6 +285,7 @@ pub(crate) async fn ai_status(state: State<'_, AppState>) -> CmdResult<AiStatus>
 /// creates the folder and its key.
 #[tauri::command]
 pub(crate) async fn ai_set_config(
+    app: AppHandle,
     state: State<'_, AppState>,
     mut config: Config,
 ) -> CmdResult<AiStatus> {
@@ -201,7 +300,8 @@ pub(crate) async fn ai_set_config(
             if !config.warning_accepted {
                 return Err(CmdError::other("ai_warning", "warning not accepted"));
             }
-            Store::open(&dir, &SystemProtector).map_err(store_error)?;
+            let store = Store::open(&dir, &SystemProtector).map_err(store_error)?;
+            sync_saved(&app.state::<AppState>(), &store, &config)?;
         }
         config.save(&dir).map_err(store_error)?;
         if config.enabled != previous.enabled {
@@ -215,12 +315,20 @@ pub(crate) async fn ai_set_config(
 
 /// Lets the AI also read the debug mode sessions (Settings → Debug mode).
 #[tauri::command]
-pub(crate) async fn ai_set_debug_sessions(state: State<'_, AppState>, on: bool) -> CmdResult<()> {
+pub(crate) async fn ai_set_debug_sessions(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    on: bool,
+) -> CmdResult<()> {
     let dir = folder(&state)?;
     blocking(move || {
         let _w = WRITE.lock().unwrap_or_else(|e| e.into_inner());
         let mut config = Config::load(&dir);
         config.debug_sessions = on;
+        if on && config.enabled && config.scope == Scope::Saved {
+            let store = Store::open_existing(&dir, &SystemProtector).map_err(store_error)?;
+            sync_saved(&app.state::<AppState>(), &store, &config)?;
+        }
         config.save(&dir).map_err(store_error)
     })
     .await
