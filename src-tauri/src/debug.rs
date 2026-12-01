@@ -117,6 +117,17 @@ pub fn error(text: &str, data: Option<Value>) {
     DIARY.record(Cat::Error, None, text, data);
 }
 
+/// Hides the Windows user name wherever it appears (also in folders outside
+/// `C:\Users`, such as a portable copy in `D:\Name\`). Names under 4 letters
+/// are not hidden: they would blank ordinary words.
+fn hide_os_user() {
+    for var in ["USERNAME", "USER"] {
+        if let Ok(name) = std::env::var(var) {
+            DIARY.add_name(&name);
+        }
+    }
+}
+
 /// A file the program wrote: what it is and where it went. The full path is
 /// kept (the Windows user name inside it is hidden by the diary's privacy
 /// filter); the contents of the file are never copied into the diary.
@@ -239,6 +250,7 @@ pub fn start_if_on(app: &AppHandle) {
     let mut cfg = DebugConfig::load(&root);
     if cfg.active(now_ms()) {
         let _ = DIARY.start(&root, privacy(ai_dir.as_deref()), session_info(app));
+        hide_os_user();
     } else if cfg.enabled {
         cfg.enabled = false;
         let _ = cfg.save(&root);
@@ -353,6 +365,7 @@ pub(crate) async fn debug_set(
                     vehicle,
                     mixed: false,
                 });
+                hide_os_user();
                 note_existing_connection(&app.state::<AppState>());
             }
             None

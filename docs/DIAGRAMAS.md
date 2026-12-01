@@ -283,6 +283,7 @@ flowchart LR
         findings["Quadro Interpretação<br/>dos dados: indícios e<br/>causas possíveis<br/>views/findings.ts"]
         refueldlg["Janela Abasteci<br/>views/refuel-dialog.ts"]
         safetydlg["Aviso de segurança<br/>ao abrir o programa<br/>views/safety.ts"]
+        bbintro["Pergunta da caixa-preta<br/>na primeira abertura<br/>views/blackbox-intro.ts"]
         hud["HUD"]
         journey["Viagem<br/>Iniciar/Encerrar, análise<br/>de consumo, relatório<br/>views/journey.ts"]
         performance["Testes de desempenho<br/>(uma prova por vez)"]
@@ -350,6 +351,7 @@ flowchart LR
     diagnostics --> dtcpat
     settings --> safetydlg
     safetydlg --> safety
+    safetydlg --> bbintro
     reportview --> dtcadvice
     reportview --> dtcpat
     trip --> refuel

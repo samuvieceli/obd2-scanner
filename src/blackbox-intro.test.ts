@@ -19,6 +19,18 @@ describe("black box first-start question", () => {
     expect(blackboxQuestionPending()).toBe(false);
   });
 
+  it("is not asked of someone who already had the black box on", async () => {
+    storage({ prefs: JSON.stringify({ blackbox: true }) });
+    const { blackboxQuestionPending } = await import("./blackbox-intro");
+    expect(blackboxQuestionPending()).toBe(false);
+  });
+
+  it("is asked when the stored preferences only hold the default (off)", async () => {
+    storage({ prefs: JSON.stringify({ blackbox: false }) });
+    const { blackboxQuestionPending } = await import("./blackbox-intro");
+    expect(blackboxQuestionPending()).toBe(true);
+  });
+
   it("is asked every time when the storage is not available", async () => {
     vi.stubGlobal("localStorage", {
       getItem: () => { throw new Error("blocked"); },
