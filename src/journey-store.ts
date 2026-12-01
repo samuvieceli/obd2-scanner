@@ -36,6 +36,9 @@ export interface JourneyMeta {
   fuelKm?: number;
   economyFuelL?: number;
   fuelL?: number;
+  /** Seconds with a fuel reading / seconds when one was due (older trips lack them). */
+  fuelReadS?: number;
+  fuelDueS?: number;
   runningS: number;
 }
 

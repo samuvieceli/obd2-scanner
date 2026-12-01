@@ -4,7 +4,7 @@
 // a trip survives the program closing: it goes on when the program opens
 // again (the time in between is simply left out). Replays never feed it.
 import { api } from "./api";
-import { analyze, averageOf, engineRunning, journeyFuel, journeyInputs, MAX_STEP_S, SAMPLE_EVERY_S, type JourneyLog } from "./journey";
+import { analyze, averageOf, engineRunning, fuelDue, journeyFuel, journeyInputs, MAX_STEP_S, SAMPLE_EVERY_S, type JourneyLog } from "./journey";
 import { fuelInterval, fuelReading, type FuelMethod, type FuelSnapshot } from "./fuel-calculation";
 import { isDieselFuel } from "./fuels";
 import { deleteJourney, listJourneys, loadLog, saveJourney, saveJourneyBatch, type JourneyMeta } from "./journey-store";
@@ -55,6 +55,8 @@ class JourneyTotals {
   private fuelKm = 0;
   private economyFuelL = 0;
   private fuelL?: number;
+  private fuelReadS = 0;
+  private fuelDueS = 0;
   private runningS = 0;
   private ethanolSum = 0;
   private ethanolSamples = 0;
@@ -80,12 +82,16 @@ class JourneyTotals {
     this.fuelKm += step.fuelKm;
     this.economyFuelL += step.economyFuelL;
     if (engineRunning(rpm, fuel)) this.runningS += dt;
+    if (fuelDue(rpm)) {
+      this.fuelDueS += dt;
+      if (fuel !== undefined) this.fuelReadS += dt;
+    }
     if (step.fuelL !== undefined) this.fuelL = (this.fuelL ?? 0) + step.fuelL;
   }
 
   snapshot() {
     const ethanolPercent = this.ethanolSamples ? this.ethanolSum / this.ethanolSamples : undefined;
-    return { distanceKm: this.distanceKm, fuelKm: this.fuelKm, economyFuelL: this.economyFuelL, fuelL: this.fuelL, runningS: this.runningS, ethanolPercent };
+    return { distanceKm: this.distanceKm, fuelKm: this.fuelKm, economyFuelL: this.economyFuelL, fuelL: this.fuelL, fuelReadS: this.fuelReadS, fuelDueS: this.fuelDueS, runningS: this.runningS, ethanolPercent };
   }
 }
 
@@ -228,8 +234,8 @@ export function activeTotals() {
 }
 
 export function setJourneyTotals(meta: JourneyMeta, log: JourneyLog) {
-  const { distanceKm, fuelKm, economyFuelL, fuelL, runningS } = analyze(log);
-  Object.assign(meta, { distanceKm, fuelKm, economyFuelL, fuelL, runningS });
+  const { distanceKm, fuelKm, economyFuelL, fuelL, fuelReadS, fuelDueS, runningS } = analyze(log);
+  Object.assign(meta, { distanceKm, fuelKm, economyFuelL, fuelL, fuelReadS, fuelDueS, runningS });
 }
 
 function onFrame() {

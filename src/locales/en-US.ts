@@ -110,6 +110,12 @@ const enUS: Messages = {
     noAlerts: "No value left its alert range.",
     note: "Counts from engine start to engine stop. Fuel and cost are estimates.",
   },
+  // Liters and cost when the fuel flow was read for only part of the trip.
+  fuelCoverage: {
+    partial: "{value} (partial)",
+    notePartial: "Fuel flow was read for only {pct}% of the time with the engine running (for example, the trip computer was switched on halfway, or the car stopped answering for a while). Liters and cost are partial: the real use was higher.",
+    noteNone: "Fuel flow was hardly read at all (only {pct}% of the time with the engine running), so liters and cost are not shown.",
+  },
   history: {
     title: "Trip history: {car}",
     intro: "Every drive of 2 minutes or more is kept here, with the fuel chosen in Settings, so real consumption on gasoline and on ethanol can be compared.",
@@ -121,6 +127,7 @@ const enUS: Messages = {
     byFuel: "Averages by fuel",
     byMonth: "Totals by month",
     costPartial: "* Some drives of the month have no cost (made before the price was set, or with older versions).",
+    fuelPartial: "** In some drives of the month the fuel flow was read for only part of the time: liters and cost are minimum values.",
     delete: "Delete",
     deleteConfirm: "Confirm",
     showAll: "Show all ({n})",

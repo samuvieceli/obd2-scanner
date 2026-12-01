@@ -296,6 +296,7 @@ flowchart LR
         share["share.ts<br/>'Copy image' card"]
         warmup["warmup.ts<br/>engine cold / ready"]
         summary["summary.ts + drive-summary.ts<br/>summary when the engine stops"]
+        fcover["fuel-coverage.ts<br/>how much of the time fuel was read:<br/>whole, partial or no total"]
         drives["drives.ts + views/drive-history.ts<br/>trip history,<br/>gasoline × ethanol, monthly totals"]
         jlive["journey-live.ts<br/>records the trip<br/>(1 sample per second)"]
         janalyze["journey.ts<br/>analysis: where the fuel<br/>went, speed bands,<br/>driving style, tips"]
@@ -335,6 +336,7 @@ flowchart LR
     dashboard --> summary
     summary --> trip & cost & share
     summary --> drives
+    summary & janalyze & drives & jreport --> fcover
     journey --> jlive & janalyze & jstore & jreport & drives & precheck
     jlive --> trip & jstore
     jlive -- "the trip's parameters<br/>are also read" --> store

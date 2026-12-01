@@ -108,6 +108,12 @@ const ptBR = {
     noAlerts: "Nenhum valor saiu da faixa de alerta.",
     note: "Conta do momento em que o motor ligou até ele desligar. Consumo e custo são estimativas.",
   },
+  // Litros e custo quando o consumo foi lido só em parte da viagem.
+  fuelCoverage: {
+    partial: "{value} (parcial)",
+    notePartial: "O consumo só foi lido em {pct}% do tempo com o motor ligado (por exemplo, o computador de bordo foi ligado no meio do trajeto ou o carro deixou de responder por um tempo). Os litros e o custo são parciais: o gasto real foi maior.",
+    noteNone: "O consumo quase não foi lido (só em {pct}% do tempo com o motor ligado), por isso os litros e o custo não são mostrados.",
+  },
   history: {
     title: "Histórico de viagens: {car}",
     intro: "Cada viagem de 2 minutos ou mais fica guardada aqui, com o combustível escolhido nas Configurações. Assim dá para comparar o consumo real com gasolina e com etanol.",
@@ -119,6 +125,7 @@ const ptBR = {
     byFuel: "Médias por combustível",
     byMonth: "Totais por mês",
     costPartial: "* Algumas viagens do mês não têm custo (feitas antes de informar o preço ou de versões anteriores).",
+    fuelPartial: "** Em alguma viagem do mês o consumo foi lido só em parte: os litros e o custo são valores mínimos.",
     delete: "Apagar",
     deleteConfirm: "Confirmar",
     showAll: "Mostrar todas ({n})",

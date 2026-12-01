@@ -2,9 +2,10 @@
 // is kept by itself (see drive-summary.ts). Shows this car's real averages
 // per fuel, totals per month (distance, fuel, cost) and the drives one by
 // one, each of which can be deleted.
-import { clearDrives, compareByFuel, driveEconomy, drivesOf, fuelGroup, monthlyTotals, removeDrive, type StoredDrive } from "../drives";
+import { clearDrives, compareByFuel, driveCoverage, driveEconomy, drivesOf, fuelGroup, monthlyTotals, removeDrive, type StoredDrive } from "../drives";
 import type { FuelRegion } from "../fuels";
 import { fmtNum, getLang, t } from "../i18n";
+import { fuelCoverage, fuelCoverageShare, type FuelCoverage } from "../fuel-coverage";
 import { prefs, profile } from "../prefs";
 import { CURRENCY } from "../cost";
 import { button, clear, fmtValue, h, section, unitOf } from "../ui";
@@ -20,6 +21,22 @@ export const economyText = (kmPerL: number | undefined) => {
 export const distanceText = (km: number) => `${fmtNum(toDisplay("km", km), 1)} ${displayUnit("km")}`;
 export const volumeText = (l: number) => `${fmtNum(toDisplay("L", l), 1)} ${displayUnit("L")}`;
 export const moneyText = (x: number | undefined, region: FuelRegion = prefs().fuelRegion) => (x === undefined ? "—" : `${CURRENCY[region]} ${fmtNum(x, 2)}`);
+/**
+ * Litres or cost with the coverage of the fuel reading: the plain value when
+ * the whole trip was read, "(parcial)" when only part was, and a dash when
+ * almost none was (the total would say nothing about the trip).
+ */
+export function coverageText(value: string, c: FuelCoverage): string {
+  return c === "none" ? "—" : c === "partial" ? t("fuelCoverage.partial", { value }) : value;
+}
+
+/** The explanation that goes with a partial or missing fuel total (empty when whole). */
+export function coverageNote(readS: number | undefined, dueS: number | undefined): string {
+  const c = fuelCoverage(readS, dueS);
+  if (c !== "partial" && c !== "none") return "";
+  return t(c === "partial" ? "fuelCoverage.notePartial" : "fuelCoverage.noteNone", { pct: Math.round((fuelCoverageShare(readS, dueS) ?? 0) * 100) });
+}
+
 const percent = (x: number | undefined) => (x === undefined ? "—" : `${fmtNum(x * 100, 0)}%`);
 
 function table(head: string[], rows: (string | Node)[][]): HTMLElement {
@@ -78,12 +95,13 @@ export function driveHistorySection(): HTMLElement {
           monthName(m.month),
           String(m.drives),
           distanceText(m.distanceKm),
-          m.hasFuel ? volumeText(m.fuelL) : "—",
+          m.hasFuel ? volumeText(m.fuelL) + (m.partialFuel ? " **" : "") : "—",
           economyText(m.kmPerL),
-          m.cost === undefined ? "—" : moneyText(m.cost) + (m.noCost ? " *" : ""),
+          m.cost === undefined ? "—" : moneyText(m.cost) + (m.noCost ? " *" : "") + (m.partialFuel ? " **" : ""),
         ]),
       ),
       months.some((m) => m.noCost && m.cost !== undefined) ? h("p", { class: "muted small" }, t("history.costPartial")) : "",
+      months.some((m) => m.partialFuel) ? h("p", { class: "muted small" }, t("history.fuelPartial")) : "",
       h("h3", null, t("history.latest")),
       h(
         "ul",
@@ -100,7 +118,7 @@ export function driveHistorySection(): HTMLElement {
               distanceText(d.distanceKm),
               " · ",
               economyText(driveEconomy(d)),
-              d.cost !== undefined ? ` · ${moneyText(d.cost)}` : "",
+              d.cost !== undefined ? ` · ${coverageText(moneyText(d.cost), driveCoverage(d))}` : "",
               " · ",
               t(`history.group.${fuelGroup(d)}`),
             ),

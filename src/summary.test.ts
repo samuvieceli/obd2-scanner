@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { fuelCoverage } from "./fuel-coverage";
 import { Drive, MIN_DRIVE_S, STOP_HOLD_S } from "./summary";
 
 function drive(d: Drive, seconds: number, v: Record<string, number>, lph?: number) {
@@ -65,5 +66,49 @@ describe("post-trip summary", () => {
     expect(s.reason).toBe("disconnected");
     expect(s.avgMovingKmh).toBeUndefined();
     expect(d.finish("disconnected")).toBeUndefined();
+  });
+});
+
+describe("fuel reading coverage of a drive", () => {
+  const finish = (d: Drive) => drive(d, STOP_HOLD_S + 1, { rpm: 0, speed: 0 })!;
+
+  it("is whole when the flow is read all the time, and a flow of 0 counts as read", () => {
+    const d = new Drive();
+    d.push(0, { rpm: 800, speed: 0 });
+    drive(d, 120, { rpm: 2000, speed: 60 }, 5);
+    drive(d, 60, { rpm: 1500, speed: 50 }, 0); // fuel cut-off
+    const s = finish(d);
+    expect(s.fuelTimeS).toBe(180);
+    expect(fuelCoverage(s.fuelTimeS, s.runningS)).toBe("complete");
+  });
+
+  it("is partial when the trip computer was switched on halfway", () => {
+    const d = new Drive();
+    d.push(0, { rpm: 800, speed: 0 });
+    drive(d, 300, { rpm: 2000, speed: 60 }); // no flow yet
+    drive(d, 300, { rpm: 2000, speed: 60 }, 5);
+    const s = finish(d);
+    expect(s.fuelTimeS).toBe(300);
+    expect(s.fuelL).toBeCloseTo(0.42, 2);
+    expect(fuelCoverage(s.fuelTimeS, s.runningS)).toBe("partial");
+  });
+
+  it("notices a flow gap while the car stands still with the engine on", () => {
+    const d = new Drive();
+    d.push(0, { rpm: 800, speed: 0 });
+    drive(d, 300, { rpm: 2000, speed: 60 }, 5);
+    drive(d, 300, { rpm: 800, speed: 0 }); // stopped, flow lost: no distance, but fuel burnt
+    const s = finish(d);
+    expect(s.fuelKm).toBeCloseTo(s.distanceKm, 5);
+    expect(fuelCoverage(s.fuelTimeS, s.runningS)).toBe("partial");
+  });
+
+  it("hides the totals when the flow was almost never read", () => {
+    const d = new Drive();
+    d.push(0, { rpm: 800, speed: 0 });
+    drive(d, 590, { rpm: 2000, speed: 60 });
+    drive(d, 10, { rpm: 2000, speed: 60 }, 5);
+    const s = finish(d);
+    expect(fuelCoverage(s.fuelTimeS, s.runningS)).toBe("none");
   });
 });
