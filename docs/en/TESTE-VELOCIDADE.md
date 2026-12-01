@@ -12,13 +12,13 @@ A **separate** tool (not part of the installer) that measures the speed and qual
 
 ### Quick test (about 2.5 minutes)
 
-`.\obd2-teste-velocidade.exe`
+`.\obd2-teste-velocidade.exe --rapido`
 
 Finds out whether the ELM327's **number-of-answers digit** (`010C1`) speeds up each request. It runs 5 alternating rounds of 30 s: normal, digit 1, normal, digit 2, normal. Repeating "normal" shows how much the result varies by itself. It ends with a verdict: **gained X ms**, **no difference**, **got worse** or **error on this adapter**.
 
-### Full battery (about 10 minutes)
+### Full battery (about 10 minutes) — the default
 
-`.\obd2-teste-velocidade.exe --bateria`
+`.\obd2-teste-velocidade.exe` (or double-click the file)
 
 Runs everything and produces the **full connection report**:
 
@@ -36,7 +36,7 @@ Each test compares the normal setting (A) with the variation (B) in A-B-A and gi
 1. **Download the tool.** On GitHub open the **Actions** tab, pick the latest **Teste de velocidade** run (the latest one, with a green check) and download **obd2-teste-velocidade-windows** (a .zip). Extract it to a folder.
 2. **Prepare the car.** Adapter plugged in. Best is **engine idling, car stopped**, handbrake on, gear in P or neutral, in a ventilated place. Ignition on alone also works. Close OBD2 Scanner and any other program using the adapter: a port opens for one program at a time.
 3. **Open PowerShell in the folder.** In File Explorer click the address bar, delete the path, type `powershell` and press Enter.
-4. **Run:** `.\obd2-teste-velocidade.exe --bateria`.
+4. **Run:** `.\obd2-teste-velocidade.exe` (or double-click the `.exe`: it already runs the full battery).
 5. **Wait.** It shows progress. Do not drive during the test.
 6. **Send the files.** They are saved in the same folder: `relatorio-conexao-NUMBER.txt` (to read), `.json` (complete) and `.csv` (every request, for a spreadsheet). None has a VIN.
 
@@ -44,7 +44,8 @@ Each test compares the normal setting (A) with the variation (B) in A-B-A and gi
 
 | Option | What it does |
 | --- | --- |
-| `--bateria` | Full battery (without it, the quick test runs) |
+| `--bateria` | Full battery (already the default) |
+| `--rapido` | Only the quick test of the answers digit |
 | `--listar` | Lists the COM ports and exits |
 | `--porta COM3` | Adapter port (default: detects it) |
 | `--baud 38400` | Port speed (default: detects it) |
@@ -56,7 +57,7 @@ Each test compares the normal setting (A) with the variation (B) in A-B-A and gi
 | `--simulador` | Uses a fake adapter, no car needed |
 | `--cenario ganha\|igual\|recusa` | With `--simulador`: what the fake adapter does |
 
-To see the tool working without the car: `.\obd2-teste-velocidade.exe --simulador --bateria --duracao 2 --estabilidade 0.3`.
+To see the tool working without the car: `.\obd2-teste-velocidade.exe --simulador --duracao 2 --estabilidade 0.3`.
 
 ## What the report contains
 

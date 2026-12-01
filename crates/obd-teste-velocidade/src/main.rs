@@ -22,8 +22,8 @@ Testes de velocidade e de qualidade da conexão com o adaptador ELM327.
 Só leitura: não grava nada no carro nem na memória do adaptador.
 
 Uso: obd2-teste-velocidade [opções]
-  (sem opções)        teste rápido: o dígito de número de respostas acelera?
-  --bateria           bateria completa (uns 10 minutos) com relatório detalhado
+  (sem opções)        bateria completa (uns 10 minutos) com relatório detalhado
+  --rapido            só o teste rápido (uns 2,5 minutos): o dígito de respostas acelera?
   --listar            lista as portas COM e sai
   --porta COM3        porta do adaptador (padrão: detecta sozinho)
   --baud 38400        velocidade da porta (padrão: detecta sozinho)
@@ -54,7 +54,7 @@ struct Opcoes {
 fn ler_opcoes() -> Result<Option<Opcoes>, String> {
     let mut o = Opcoes {
         listar: false,
-        bateria: false,
+        bateria: true,
         porta: None,
         baud: None,
         duracao: None,
@@ -72,6 +72,7 @@ fn ler_opcoes() -> Result<Option<Opcoes>, String> {
             "--ajuda" | "-h" | "--help" => return Ok(None),
             "--listar" => o.listar = true,
             "--bateria" => o.bateria = true,
+            "--rapido" => o.bateria = false,
             "--sem-pausa" => o.pausa = false,
             "--simulador" => {
                 o.simulador = true;

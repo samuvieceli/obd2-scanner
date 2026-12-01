@@ -12,13 +12,13 @@ Uma ferramenta **separada** do programa (não está no instalador) para medir a 
 
 ### Teste rápido (uns 2,5 minutos)
 
-`.\obd2-teste-velocidade.exe`
+`.\obd2-teste-velocidade.exe --rapido`
 
 Descobre se o **dígito de número de respostas** do ELM327 (`010C1`) acelera cada pedido. Faz 5 rodadas de 30 s alternadas: normal, dígito 1, normal, dígito 2, normal. Repetir o "normal" mostra quanto o resultado varia sozinho. Termina com um veredito: **ganhou X ms**, **sem diferença**, **piorou** ou **erro neste adaptador**.
 
-### Bateria completa (uns 10 minutos)
+### Bateria completa (uns 10 minutos) — é o padrão
 
-`.\obd2-teste-velocidade.exe --bateria`
+`.\obd2-teste-velocidade.exe` (ou dois cliques no arquivo)
 
 Roda tudo e gera o **relatório completo da conexão**:
 
@@ -36,7 +36,7 @@ Cada teste compara a configuração normal (A) com a variação (B) em A-B-A e d
 1. **Baixe o programa.** No GitHub, abra a aba **Actions**, escolha a execução mais recente de **Teste de velocidade** (a mais recente, com ✓ verde) e baixe **obd2-teste-velocidade-windows** (um .zip). Extraia numa pasta.
 2. **Prepare o carro.** Adaptador no carro. O ideal é **motor ligado em marcha lenta, carro parado**, freio de mão puxado, câmbio em P ou ponto morto e em local ventilado. Só com a ignição ligada também funciona. Feche o OBD2 Scanner e qualquer outro programa que use o adaptador: a porta só abre para um programa por vez.
 3. **Abra o PowerShell na pasta.** No Explorador de Arquivos, clique na barra de endereço, apague o caminho, digite `powershell` e aperte Enter.
-4. **Rode:** `.\obd2-teste-velocidade.exe --bateria`.
+4. **Rode:** `.\obd2-teste-velocidade.exe` (ou dê dois cliques no `.exe`: ele já faz a bateria completa).
 5. **Espere.** Ele mostra o andamento. Não dirija durante o teste.
 6. **Mande os arquivos.** São gravados na mesma pasta: `relatorio-conexao-NÚMERO.txt` (leitura), `.json` (completo) e `.csv` (todos os pedidos, para planilha). Nenhum traz chassi.
 
@@ -44,7 +44,8 @@ Cada teste compara a configuração normal (A) com a variação (B) em A-B-A e d
 
 | Opção | O que faz |
 | --- | --- |
-| `--bateria` | Bateria completa (sem ela, roda o teste rápido) |
+| `--bateria` | Bateria completa (já é o padrão) |
+| `--rapido` | Só o teste rápido do dígito de respostas |
 | `--listar` | Mostra as portas COM e sai |
 | `--porta COM3` | Porta do adaptador (padrão: detecta sozinho) |
 | `--baud 38400` | Velocidade da porta (padrão: detecta sozinho) |
@@ -56,7 +57,7 @@ Cada teste compara a configuração normal (A) com a variação (B) em A-B-A e d
 | `--simulador` | Usa um adaptador de mentira, sem carro |
 | `--cenario ganha\|igual\|recusa` | Com `--simulador`: o que o adaptador falso faz |
 
-Para ver a ferramenta funcionando sem o carro: `.\obd2-teste-velocidade.exe --simulador --bateria --duracao 2 --estabilidade 0.3`.
+Para ver a ferramenta funcionando sem o carro: `.\obd2-teste-velocidade.exe --simulador --duracao 2 --estabilidade 0.3`.
 
 ## O que o relatório traz
 
