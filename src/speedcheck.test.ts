@@ -51,6 +51,20 @@ describe("speed plausibility", () => {
     expect(analyze(log).distanceKm).toBeCloseTo((3 * 40) / 3600, 6);
   });
 
+  it("recording: a frame that repeats the cached speed (with its age) does not make the spike look new", () => {
+    const frames: { t_ms: number; speed_age_ms?: number; values: Record<string, number> }[] = [
+      { t_ms: 0, values: { speed: 40, rpm: 1500 } },
+      { t_ms: 1000, values: { speed: 40, rpm: 1500 } },
+      { t_ms: 2000, values: { speed: 255, rpm: 1500 } },
+      { t_ms: 3000, speed_age_ms: 1000, values: { speed: 255, rpm: 1500 } },
+      { t_ms: 4000, speed_age_ms: 2000, values: { speed: 255, rpm: 1500 } },
+      { t_ms: 5000, values: { speed: 40, rpm: 1500 } },
+    ];
+    const log = logFromFrames(frames, () => undefined);
+    const i = log.keys.indexOf("speed") + 2;
+    expect(log.rows.map((r) => r[i])).toEqual([40, 40, null, null, null, 40]);
+  });
+
   it("drive summary: the spike is not counted twice by a frame of another sensor", () => {
     const d = new Drive();
     for (let i = 0; i < 130; i++) {
