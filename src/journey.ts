@@ -457,6 +457,8 @@ export function economySeries(log: JourneyLog, windowS = 60): { t: number[]; v: 
   let l = 0;
   const lph = fuelPerRow(log);
   const breaks = new Set(log.breaks);
+  // Same check as the analysis and the live total: a lone impossible speed does not count.
+  const spikes = speedSpikes(log.rows.map((r) => r[0] ?? 0), log.rows.map((r) => r[iSpeed] ?? undefined));
   for (let i = 1; i < log.rows.length; i++) {
     const r = log.rows[i];
     const t = r[0] ?? 0;
@@ -468,7 +470,7 @@ export function economySeries(log: JourneyLog, windowS = 60): { t: number[]; v: 
       continue;
     }
     if (!breaks.has(i) && dt > 0 && dt <= MAX_STEP_S) {
-      const step = fuelInterval(dt, r[iSpeed] ?? undefined, lph[i]);
+      const step = fuelInterval(dt, spikes.has(i) ? undefined : (r[iSpeed] ?? undefined), lph[i]);
       km += step.fuelKm;
       l += step.economyFuelL;
     }

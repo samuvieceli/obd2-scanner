@@ -79,6 +79,16 @@ describe("trip analysis", () => {
     expect(economySeries(l, 360).v[0]).toBeCloseTo(10);
   });
 
+  it("leaves a lone 255 km/h sample out of the economy chart, like the analysis and the totals", () => {
+    const samples = cruise(120, 100, 10);
+    samples[60] = { ...samples[60], speed: 255 };
+    const l = log(samples);
+    const a = analyze(l);
+    // Chart window over the whole trip: same km/L as the summary (100 km/h at 10 L/h = 10 km/L).
+    expect(a.kmPerL).toBeCloseTo(10);
+    expect(economySeries(l, 119).v[0]).toBeCloseTo(a.kmPerL!, 5);
+  });
+
   it("counts measured fuel cut and confirmed engine-off movement as zero, while leaving missing readings out", () => {
     const l = log([...cruise(181, 100, 10), ...cruise(60, 100, 0), ...repeat(60, { speed: 100, rpm: 0 }), ...repeat(60, { speed: 100 })]);
     const a = analyze(l);
