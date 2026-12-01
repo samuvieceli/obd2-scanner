@@ -25,6 +25,7 @@
 | [marked](https://github.com/markedjs/marked) | MIT | Markdown reader of the Documentation screen | npm dependency |
 | [Mermaid](https://github.com/mermaid-js/mermaid) | MIT | Drawing of the diagrams on the Documentation screen | npm dependency |
 | [Playwright](https://github.com/microsoft/playwright) | Apache-2.0 | WebView2 automation for testing the scanner window | `playwright-core` development dependency |
+| [webview2-com](https://github.com/wravery/webview2-rs) | MIT | Direct access to the Windows WebView2 to write the report as a PDF (Save PDF button) | Rust dependency `webview2-com`, `src-tauri/src/pdf.rs` |
 
 The GPL-2.0-or-later, AGPL-3.0 and CC BY-SA 4.0 licenses are compatible (CC BY-SA 4.0 can be incorporated into a GPLv3 work); CC0 is public domain; MIT is compatible with the GPL. The GPL-2.0-or-later and AGPL-3.0 licenses are compatible with this project's GPL-3.0-or-later (GPLv3, section 13).
 The ~150 Portuguese descriptions of the most common codes were written for this project; the other Portuguese ones for generic codes come from AndrOBD. The Portuguese texts of the manufacturer-specific codes (`crates/obd-core/data/dtc_brands_pt.json`, ~2,800 texts) were translated for this project from `dtc_brands.json`; as a derivative work, they follow the licenses of the source tables (AGPL-3.0 from Libre Diagnostic and MIT from DTC Database).

@@ -26,6 +26,7 @@ flowchart TB
         rec["Gravação e marcas de evento<br/>recorder.rs"]
         port["Início, versão portátil<br/>e tela acesa<br/>portable.rs"]
         aiapp["Acesso da IA, caixa-preta<br/>e modo depuração<br/>ai.rs, blackbox.rs, debug.rs"]
+        pdfapp["Salvar PDF direto<br/>pdf.rs"]
     end
     subgraph AI["Acesso da IA: crates/obd-ai/ (Rust, sem porta nem rede)"]
         aistore["Cópias criptografadas<br/>crypto.rs, store.rs"]
@@ -55,6 +56,7 @@ flowchart TB
     elm --> dec
     cmds --> interp
     cmds --> aiapp
+    cmds --> pdfapp
     aiapp --> aistore & aidebug
     aimcp --> aistore & aidebug
     aimcp --> aipriv
@@ -591,10 +593,27 @@ flowchart LR
     ask -- sim --> sum
     pick["Seletor de arquivo local"] --> validate["Validação no Rust"] --> pages["Leituras em lotes para a janela"]
     rec -- "botão Relatório" --> sum["report.rs:<br/>mínimo, média, máximo,<br/>cobertura, provas,<br/>indícios e gráficos"]
-    sum --> html["Relatório<br/>(imprimir / PDF / HTML)"]
+    sum --> html["Relatório<br/>(Salvar PDF / imprimir / HTML)"]
     sum -- "carro real" --> history
     debug["Depuração encerrada"] --> history
     old[("Gravação de versão antiga")] -. "sem códigos<br/>e prontidão" .-> sum
+```
+
+### Salvar PDF direto
+
+O relatório é uma página (HTML) feita na tela. Ao clicar em **Salvar PDF**, o programa pergunta onde guardar e pede ao próprio Windows (o motor WebView2, que já vem com o programa) que desenhe a mesma página em PDF, sem abrir a janela de impressão. Tudo acontece numa janela escondida e temporária, que não tem acesso ao resto do programa e some no fim. Se der erro, ou fora do Windows, o botão **Imprimir** continua servindo.
+
+```mermaid
+flowchart LR
+    btn(["Botão Salvar PDF"]) --> pick["Seletor de arquivo<br/>(.pdf, autoriza só este destino)"]
+    pick --> cmd["save_report_pdf<br/>pdf.rs"]
+    page["Página do relatório<br/>(a mesma da tela)"] --> cmd
+    cmd --> tmp[("Arquivo temporário")]
+    tmp --> hidden["Janela escondida<br/>sem permissões e sem scripts"]
+    hidden -- "PrintToPdf<br/>A4 ou Carta" --> wv2["WebView2"]
+    wv2 --> out[("PDF no destino escolhido")]
+    cmd -. "no fim, ou se der erro" .-> clean["Apaga o temporário<br/>e fecha a janela"]
+    cmd -. "fora do Windows" .-> print["Cai para Imprimir"]
 ```
 
 ### Caixa-preta: gravação automática de falha

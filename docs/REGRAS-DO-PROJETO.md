@@ -65,7 +65,7 @@ As 10 regras que mais importam. O resto do arquivo explica cada regra com detalh
 
 | # | Regra |
 | --- | --- |
-| P15 | **Salvar em formatos comuns:** CSV (inclusive no formato do Excel brasileiro), JSON, imagem PNG e PDF (relatório). |
+| P15 | **Salvar em formatos comuns:** CSV (inclusive no formato do Excel brasileiro), JSON, imagem PNG e PDF (relatório, gravado direto pelo botão **Salvar PDF**, sem janela de impressão). |
 | P16 | **Toda base de dados e todo código aproveitado de outro projeto tem fonte e licença citadas** em [CREDITOS.md](CREDITOS.md) (no programa: Documentação → Fontes e licenças). Só entra material com licença compatível com a GPL-3.0. |
 | P17 | **Código aberto, licença GPL-3.0-or-later.** Qualquer pessoa pode ver, estudar e melhorar o programa. |
 

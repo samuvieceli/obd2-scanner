@@ -249,7 +249,7 @@ export function replay(name: string, session: Session) {
   location.hash = "#/dashboard";
 }
 
-/** Shows a report over the screen, with print (PDF) and save (HTML). */
+/** Shows a report over the screen, with save as PDF, print and save (HTML). */
 export function openReport(html: string, fileName?: string, keep?: () => Promise<void>, saved = false) {
   const frame = h("iframe", { class: "report-frame", title: t("sessions.reportTitle"), sandbox: "allow-same-origin allow-modals" });
   const close = () => {
@@ -263,12 +263,13 @@ export function openReport(html: string, fileName?: string, keep?: () => Promise
     frame.contentWindow?.focus();
     frame.contentWindow?.print();
   };
-  const saveHtml = async () => {
+  /** Asks where to save, writes the file and, for a saved report, archives it. */
+  const saveAs = async (extension: "html" | "pdf", write: (path: string) => Promise<void>) => {
     const name = fileName && keep ? fileName : `${fileName ?? "obd2-relatorio"}-${timestampForFile()}`;
-    const path = await pickExport(`${name}.html`);
+    const path = await pickExport(`${name}.${extension}`);
     if (!path) return;
     try {
-      await api.saveText(path, html);
+      await write(path);
       toast(t("common.saved", { path }), "ok");
       if (keep) {
         await keep();
@@ -276,9 +277,19 @@ export function openReport(html: string, fileName?: string, keep?: () => Promise
         keepBtn.textContent = t("archive.saved");
       }
     } catch (e) {
-      toast(errorText(e), "error");
+      if (typeof e === "object" && e && "code" in e && e.code === "pdf_unsupported") {
+        // Without WebView2 printing (not Windows), fall back to the print window.
+        toast(t("sessions.reportPdfFallback"), "info");
+        print();
+      } else {
+        toast(errorText(e), "error");
+      }
     }
   };
+  const saveHtml = () => saveAs("html", (path) => api.saveText(path, html));
+  const pdfBtn = button(t("sessions.reportPdf"), () => busy(pdfBtn, () => saveAs("pdf", (path) => api.saveReportPdf(path, html, getLang() === "en-US"))), "primary", {
+    title: t("sessions.reportPdfDesc"),
+  });
   const keepBtn = button(t("archive.save"), async () => {
     if (keep && await busy(keepBtn, async () => { await keep(); return true; })) {
       keepBtn.disabled = true;
@@ -291,7 +302,8 @@ export function openReport(html: string, fileName?: string, keep?: () => Promise
     h(
       "div",
       { class: "report-bar" },
-      button(t("sessions.reportPrint"), print, "primary", { title: t("sessions.reportPrintDesc") }),
+      pdfBtn,
+      button(t("sessions.reportPrint"), print, "secondary", { title: t("sessions.reportPrintDesc") }),
       button(t("sessions.reportHtml"), saveHtml, "secondary"),
       keep && !saved ? keepBtn : null,
       button(t("common.close"), close, "ghost"),

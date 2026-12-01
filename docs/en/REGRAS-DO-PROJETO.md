@@ -65,7 +65,7 @@ The 10 rules that matter most. The rest of the file explains each rule in detail
 
 | # | Rule |
 | --- | --- |
-| P15 | **Save in common formats:** CSV (including the Brazilian Excel format), JSON, PNG image and PDF (report). |
+| P15 | **Save in common formats:** CSV (including the Brazilian Excel format), JSON, PNG image and PDF (report, written directly by the **Save PDF** button, with no print window). |
 | P16 | **Every database and every piece of code reused from another project has its source and license cited** in [CREDITOS.md](CREDITOS.md) (in the program: Documentation → Sources and licenses). Only material with a license compatible with the GPL-3.0 is accepted. |
 | P17 | **Open source, GPL-3.0-or-later license.** Anyone can see, study and improve the program. |
 
