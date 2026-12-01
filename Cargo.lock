@@ -2610,6 +2610,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "obd-teste-velocidade"
+version = "0.9.0-beta"
+dependencies = [
+ "obd-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "obd2-scanner"
 version = "0.9.0-beta"
 dependencies = [

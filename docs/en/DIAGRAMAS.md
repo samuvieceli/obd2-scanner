@@ -4,7 +4,7 @@ Diagrams of all the components of OBD2 Scanner, in plain language. GitHub draws 
 
 > **Project rule:** whoever changes, creates or removes a component updates this file in the same commit (and its Portuguese original, `docs/DIAGRAMAS.md`).
 
-Contents: [1. Overview](#1-overview) · [2. From the car to the screen](#2-from-the-car-to-the-screen) · [3. Ways to connect](#3-ways-to-connect) · [4. Engine (obd-core)](#4-engine-obd-core) · [5. Connection health](#5-connection-health-freezes-and-reconnection) · [6. Screens and interface modules](#6-screens-and-interface-modules) · [7. Profiles and units](#7-vehicle-profiles-and-units) · [8. Where the data is stored](#8-where-the-data-is-stored) · [9. Automatic checks (CI)](#9-automatic-checks-ci)
+Contents: [1. Overview](#1-overview) · [2. From the car to the screen](#2-from-the-car-to-the-screen) · [3. Ways to connect](#3-ways-to-connect) · [4. Engine (obd-core)](#4-engine-obd-core) · [5. Connection health](#5-connection-health-freezes-and-reconnection) · [6. Screens and interface modules](#6-screens-and-interface-modules) · [7. Profiles and units](#7-vehicle-profiles-and-units) · [8. Where the data is stored](#8-where-the-data-is-stored) · [8a. Speed test tool](#8a-speed-test-tool-outside-the-app) · [9. Automatic checks (CI)](#9-automatic-checks-ci)
 
 ---
 
@@ -704,6 +704,30 @@ flowchart LR
 ```
 
 Nothing is sent to the internet.
+
+---
+
+## 8a. Speed test tool (outside the app)
+
+A separate program that is **not in the installer**: it measures whether the ELM327's number-of-answers digit makes the adapter faster. Read only (modes 01 and 09), and it puts the adapter back to normal at the end. Step by step in [TESTE-VELOCIDADE.md](TESTE-VELOCIDADE.md).
+
+```mermaid
+flowchart LR
+    subgraph ferramenta["obd2-teste-velocidade (separate crate)"]
+        filtro["Request filter<br/>mode 01 and 09 only"]
+        rodadas["Rounds A-B-A-B-A<br/>(without and with the digit)"]
+        relat["Report .txt and .json<br/>verdict, no VIN"]
+    end
+    nucleo["obd-core<br/>serial transport + ELM327 protocol"]
+    carro["Adapter in the car<br/>(COM4, 38400)"]
+    simul["Simulated adapter<br/>(tests, no car)"]
+    filtro --> rodadas --> relat
+    rodadas --> nucleo
+    nucleo --> carro
+    nucleo -.-> simul
+```
+
+*Caption: the tool reuses the program's core without changing it; the simulator lets everything be tested without a car.*
 
 ---
 
