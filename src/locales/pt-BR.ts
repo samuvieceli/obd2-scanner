@@ -1595,6 +1595,7 @@ const ptBR = {
     historyMoved: "O histórico de viagens e a análise de consumo de um trecho ficam na tela",
     recovered: "A gravação interrompida da última vez foi recuperada ({frames} {frames|leitura|leituras}). Exporte em Gravações e relatórios.",
     full: "Esta gravação chegou ao tamanho máximo que o programa consegue reabrir e não recebe mais leituras. Pare agora, salve ou exporte, e comece outra se precisar.",
+    backupFailed: "A cópia de segurança desta gravação parou (disco cheio ou lento). A gravação continua, mas se o programa fechar de repente ela se perde. Libere espaço ou pare e exporte logo.",
     recoveredHint: "Esta é a gravação que estava em andamento quando o programa fechou ({frames} {frames|leitura|leituras}). Exporte agora: ela será substituída pela próxima gravação.",
     title: "Gravações e relatórios",
     recordingTitle: "Gravação de dados",

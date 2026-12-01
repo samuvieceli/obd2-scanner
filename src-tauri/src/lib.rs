@@ -1127,6 +1127,9 @@ struct RecordingStatus {
     last_ended_at_unix_ms: Option<u64>,
     last_capture_duration_ms: Option<u64>,
     history_error: Option<CmdError>,
+    /// The safety copy of the recording in progress stopped (full disk, slow
+    /// drive): the recording goes on in memory but would be lost in a crash.
+    backup_failed: bool,
     /// Faults the program noticed during the recording in progress (or the
     /// last one): shown when it stops.
     events: Vec<obd_core::session::Event>,
@@ -1159,6 +1162,7 @@ fn recording_status(r: &Recorder) -> RecordingStatus {
         last_ended_at_unix_ms: r.last_capture.as_ref().map(|(_, end, _)| *end),
         last_capture_duration_ms: r.last_capture.as_ref().map(|(_, _, duration)| *duration),
         history_error: None,
+        backup_failed: r.backup_failed(),
         events: r
             .events()
             .iter()
@@ -1455,10 +1459,12 @@ fn write_recording(session: &Session, format: &str, path: &std::path::Path) -> C
         // UTF-8 BOM so Excel shows accents and units (°C) correctly.
         "csv" => format!("\u{FEFF}{}", session.to_csv(CsvStyle::Standard)),
         "csv_br" => format!("\u{FEFF}{}", session.to_csv(CsvStyle::ExcelBr)),
-        "json" => session.to_json(),
+        "json" => session
+            .try_to_json()
+            .map_err(|e| CmdError::other("file", e))?,
         other => return Err(CmdError::other("format", format!("unknown format {other}"))),
     };
-    std::fs::write(path, text).map_err(|e| CmdError::other("file", e))
+    files::write_atomic(path, text.as_bytes()).map_err(|e| CmdError::other("file", e))
 }
 
 /// Biggest recording file opened (about 20 h of a busy recording): a bigger
@@ -1543,7 +1549,7 @@ async fn interpret_frames(
 async fn save_file(state: State<'_, AppState>, path: String, data: Vec<u8>) -> CmdResult<()> {
     let path = files::write_grant(&state, &path, &["png"])?;
     blocking(move || {
-        std::fs::write(&path, data).map_err(|e| CmdError::other("file", e))?;
+        files::write_atomic(&path, &data).map_err(|e| CmdError::other("file", e))?;
         debug::saved("image", &path);
         Ok(())
     })
@@ -1555,7 +1561,7 @@ async fn save_file(state: State<'_, AppState>, path: String, data: Vec<u8>) -> C
 async fn save_text(state: State<'_, AppState>, path: String, text: String) -> CmdResult<()> {
     let path = files::write_grant(&state, &path, &["html", "csv"])?;
     blocking(move || {
-        std::fs::write(&path, text).map_err(|e| CmdError::other("file", e))?;
+        files::write_atomic(&path, text.as_bytes()).map_err(|e| CmdError::other("file", e))?;
         debug::saved("text", &path);
         Ok(())
     })
@@ -1570,7 +1576,22 @@ pub fn run() {
     }
     let portable_data = portable::data_dir();
     debug::install_panic_hook();
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // A second copy of the program would share (and overwrite) the safety copy
+    // of the recording in progress: opening it again only brings the first
+    // window to the front. Must be the first plugin.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        if let Some(window) = app
+            .webview_windows()
+            .values()
+            .find(|w| w.is_visible().unwrap_or(false) && !w.label().starts_with("pdf-"))
+        {
+            let _ = window.unminimize();
+            let _ = window.set_focus();
+        }
+    }));
+    builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(AppState::default())

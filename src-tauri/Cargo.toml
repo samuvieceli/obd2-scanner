@@ -23,6 +23,9 @@ tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
 uuid = { version = "1", features = ["v4"] }
 
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-single-instance = "2"
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging", "Win32_System_Power", "Win32_System_Registry", "Win32_Storage_FileSystem", "Win32_System_WindowsProgramming"] }
 webview2-com = "0.39"

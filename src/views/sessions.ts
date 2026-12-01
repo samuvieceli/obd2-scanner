@@ -5,7 +5,7 @@ import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { api, type AutoRecording, type Session } from "../api";
 import { fmtNum, getLang, t } from "../i18n";
 import { isDemo, on, state } from "../store";
-import { busy, button, clear, errorText, h, section, timestampForFile, toast } from "../ui";
+import { busy, button, clear, errorText, h, lockBackground, section, timestampForFile, toast } from "../ui";
 import { startPlayback } from "../playback";
 import { savingDiagnostics } from "../recording-diagnostics";
 import { exportLastRecording, generateRecordingReport } from "../history";
@@ -38,6 +38,7 @@ export function mount(root: HTMLElement) {
     recBtn.disabled = state.connection !== "connected" && !r.recording;
     if (r.recording) statusBox.append(h("p", { class: "rec-text" }, t("sessions.recording", { frames: r.frames })));
     if (r.recording && r.full) statusBox.append(h("div", { class: "alert alert-warning" }, t("sessions.full")));
+    if (r.recording && r.backupFailed) statusBox.append(h("div", { class: "alert alert-warning" }, t("sessions.backupFailed")));
     if (r.recording && !state.polling) statusBox.append(h("p", { class: "muted small" }, t("sessions.needLive")));
     if (savingDiagnostics()) statusBox.append(h("p", { class: "muted small" }, t("sessions.savingDiagnostics")));
     if (state.recoveredFrames && !r.recording) statusBox.append(h("div", { class: "alert alert-warning" }, t("sessions.recoveredHint", { frames: state.recoveredFrames })));
@@ -256,6 +257,7 @@ export function openReport(html: string, fileName?: string, keep?: () => Promise
   const close = () => {
     overlay.remove();
     document.removeEventListener("keydown", onKey);
+    unlock();
   };
   const onKey = (ev: KeyboardEvent) => {
     if (ev.key === "Escape") close();
@@ -320,6 +322,7 @@ export function openReport(html: string, fileName?: string, keep?: () => Promise
     ),
     frame,
   );
+  const unlock = lockBackground();
   document.body.append(overlay);
   document.addEventListener("keydown", onKey);
   frame.srcdoc = html;

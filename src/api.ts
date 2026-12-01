@@ -217,6 +217,8 @@ export interface RecordingStatus {
   historyError: CmdError | null;
   /** The recording is as long as it can be (it can still be reopened): it adds no more readings. */
   full?: boolean;
+  /** The safety copy of the recording in progress stopped: a crash would lose it. */
+  backupFailed?: boolean;
   /** Faults the program noticed during it (shown when it stops). */
   events: AutoEvent[];
 }

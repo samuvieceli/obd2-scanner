@@ -6,7 +6,7 @@ import { getLang, msgs, t } from "../i18n";
 import { makerOffered } from "../maker";
 import { isDtcCode, search, type Entry, type Kind } from "../search";
 import { state } from "../store";
-import { clear, h, pidEntry } from "../ui";
+import { clear, h, lockBackground, pidEntry } from "../ui";
 import { openDtcLookup } from "./diagnostics";
 import { openGlossary } from "./glossary";
 import { openDocs } from "./docs";
@@ -61,9 +61,13 @@ function go(e: Entry) {
   }
 }
 
+let unlock: (() => void) | null = null;
+
 export function close() {
   open?.remove();
   open = null;
+  unlock?.();
+  unlock = null;
 }
 
 export function openSearch() {
@@ -175,6 +179,7 @@ export function openSearch() {
       h("p", { class: "muted small search-keys" }, t("search.keys")),
     ),
   );
+  unlock = lockBackground();
   document.body.append(box);
   open = box;
   paint();

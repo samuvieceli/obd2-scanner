@@ -75,6 +75,30 @@ export function toast(message: string, kind: "info" | "ok" | "error" = "info") {
   setTimeout(() => el.remove(), kind === "error" ? 7600 : 4600);
 }
 
+let backgroundLocks = 0;
+
+/**
+ * While a window made of plain elements (not a <dialog>) is open, the screen
+ * behind it cannot be reached with Tab or read by a screen reader. Call it
+ * before adding the window; the function it returns undoes it and puts the
+ * focus back where it was.
+ */
+export function lockBackground(): () => void {
+  const app = document.getElementById("app");
+  const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  if (app) {
+    backgroundLocks++;
+    app.inert = true;
+  }
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    if (app && --backgroundLocks === 0) app.inert = false;
+    if (opener?.isConnected) opener.focus({ preventScroll: true });
+  };
+}
+
 /** Gap kept between a tooltip and the window edges or its icon, in px. */
 const TIP_MARGIN = 8;
 
