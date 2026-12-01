@@ -3,6 +3,7 @@
 // Cada função de verificação é pura (recebe dados, devolve lista de problemas) para ser testada.
 import { readdirSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
+import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 // Termos de Portugal que não devem aparecer no português do Brasil (P13).
@@ -117,6 +118,43 @@ export function p2CommandsInCode(rulesText, safetyRs) {
   return out;
 }
 
+// Regras que a IA precisa ler conforme a área mexida (T21). A mesma tabela está em AGENTS.md.
+export const AREA_RULES = [
+  [/^crates\/obd-core\/data\/|^tools\/.*\.py$/, ["P5", "P16"]],
+  [/^crates\/obd-core\//, ["P1", "P2", "P8"]],
+  [/^crates\/obd-ai\//, ["P18", "P19"]],
+  [/^src-tauri\/tauri\.conf\.json$|^packaging\/|^tools\/package-windows\.ps1$/, ["T20"]],
+  [/^src-tauri\/src\//, ["P1", "P18"]],
+  [/^src\/locales\//, ["P12", "P13"]],
+  [/^src\/(?!locales\/).*\.ts$/, ["P12", "P18"]],
+  [/^(docs\/|README\.md$)/, ["T19"]],
+  [/^(AGENTS\.md|CLAUDE\.md|GEMINI\.md|\.github\/|\.cursor\/|tools\/check-rules)/, ["T18", "T21", "T22"]],
+];
+
+/** T21: regras ligadas aos arquivos mudados, em ordem (P antes de T). */
+export function requiredRules(paths) {
+  const codes = new Set();
+  for (const path of paths) for (const [re, list] of AREA_RULES) if (re.test(path)) list.forEach((c) => codes.add(c));
+  return [...codes].sort((a, b) => a[0].localeCompare(b[0]) || Number(a.slice(1)) - Number(b.slice(1)));
+}
+
+/** T21/T22: o PR declara "Regras lidas:" com todas as regras da área mexida. */
+export function declaredRules(body, paths) {
+  const needed = requiredRules(paths);
+  if (!needed.length) return [];
+  const text = (body ?? "").replace(/<!--[\s\S]*?(?:-->|$)/g, "");
+  const line = /^Regras lidas:(.*)$/m.exec(text);
+  const declared = new Set([...(line?.[1] ?? "").matchAll(/\b([PT]\d{1,2})\b/g)].map((m) => m[1]));
+  const missing = needed.filter((c) => !declared.has(c));
+  return missing.length ? [`Leia e declare no PR a linha "Regras lidas: ${needed.join(", ")}" (faltam ${missing.join(", ")}; veja a tabela em AGENTS.md)`] : [];
+}
+
+// Sem "HEAD", o git compara com a pasta de trabalho (inclui o que ainda não virou commit).
+function changedPaths(root, base, head = "HEAD") {
+  const out = execFileSync("git", ["diff", "--name-only", "--no-renames", base, ...(head ? [head] : [])], { cwd: root, encoding: "utf8" });
+  return out.split("\n").filter(Boolean);
+}
+
 function checklistSection(markdown) {
   const text = (markdown ?? "").replace(/<!--[\s\S]*?(?:-->|$)/g, "");
   let items = null;
@@ -187,9 +225,17 @@ export function runAll(root) {
   problems.push(...p2CommandsInCode(rules, r("crates/obd-core/src/safety.rs") ?? ""), ...p2CommandsInCode(rulesEn, r("crates/obd-core/src/safety.rs") ?? ""));
   if (process.env.PR_BODY !== undefined) {
     problems.push(...pullRequestChecklist(process.env.PR_BODY, r(".github/pull_request_template.md")));
+    if (process.env.PR_BASE) problems.push(...declaredRules(process.env.PR_BODY, changedPaths(root, process.env.PR_BASE)));
   }
   for (const f of walk(join(root, "src"), [".ts"])) if (!f.endsWith(".test.ts")) problems.push(...elmWriteInUi(f.replace(root + "/", ""), readFileSync(f, "utf8")));
   return problems;
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv[2] === "--regras") {
+  // `node tools/check-rules.mjs --regras [base]`: quais regras ler para as mudanças desta branch.
+  const needed = requiredRules(changedPaths(process.cwd(), process.argv[3] ?? "origin/main", null));
+  console.log(needed.length ? "Regras lidas: " + needed.join(", ") : "Nenhuma regra de área para estas mudanças.");
+  process.exit(0);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

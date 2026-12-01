@@ -19,6 +19,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          # Histórico completo para saber quais arquivos o PR mexe (linha "Regras lidas:", T21).
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
@@ -27,6 +29,7 @@ jobs:
         if: github.event.pull_request.user.login != 'dependabot[bot]'
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
         run: node tools/check-rules.mjs
       # O Dependabot não preenche o modelo; as regras mecânicas continuam valendo.
       - name: Conferir as regras (PR do Dependabot)
