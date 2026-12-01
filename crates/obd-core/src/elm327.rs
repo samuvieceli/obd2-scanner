@@ -1281,7 +1281,13 @@ impl Elm327 {
         let msgs = self.request(0x01, &[pid])?;
         let mut out = Vec::new();
         let data = if def.support_mask == 0 {
-            &msgs[0][2..]
+            // Without headers the sender is unknown: prefer the first answer
+            // that holds the whole value (a short one from another unit
+            // must not hide the engine's).
+            msgs.iter()
+                .map(|m| &m[2..])
+                .find(|data| data.len() >= def.offset + def.len)
+                .unwrap_or(&msgs[0][2..])
         } else {
             // Use the same complete ECU response as field discovery.
             msgs.iter()
@@ -1314,8 +1320,15 @@ impl Elm327 {
             .find(|d| d.pid == pid)
             .ok_or_else(|| ObdError::Parse(format!("PID {pid:02X} not in catalog")))?;
         let msgs = self.request(0x01, &[pid])?;
-        let m = &msgs[0];
-        def.decode_value(&m[2..])
+        // Several units may answer: the first answer that decodes wins.
+        let mut last = Err(ObdError::NoData);
+        for m in &msgs {
+            last = def.decode_value(&m[2..]);
+            if last.is_ok() {
+                break;
+            }
+        }
+        last
     }
 
     /// Battery voltage measured by the adapter itself (`ATRV`).
