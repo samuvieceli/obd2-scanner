@@ -160,7 +160,7 @@ Para revisão por um agente ou por você, use `npm run qa:windows -- --manual`. 
 
 1. Você pede a mudança no chat do projeto.
 2. O Claude faz as alterações em uma pasta de trabalho e uma branch próprias, roda os testes e abre ou atualiza um **pull request**.
-3. Quando a mudança faz parte de um pedido aprovado, o agente pode integrar com **CI aprovado** e **Checklist do PR**, inclusive pelo merge automático (T2, T18). Se o pedido amplia o escopo, ele apresenta a proposta para você aprovar. Confira as mudanças na aba **Files changed**.
+3. Quando a mudança faz parte de um pedido aprovado, o agente pode integrar com **CI aprovado** e **Checklist do PR**, inclusive pelo merge automático (T2, T18). PRs que mexem nas regras, nas instruções das IAs ou no CI esperam você: confira e clique em **Squash and merge**. Se o pedido amplia o escopo, ele apresenta a proposta para você aprovar. Confira as mudanças na aba **Files changed**.
 4. Depois do merge e do CI da `main`, os pacotes de teste ficam em **Actions → Artifacts → obd2-scanner-windows-pacotes**.
 5. No VS Code, volte para a branch `main` e clique em **Sync** para ficar atualizado.
 

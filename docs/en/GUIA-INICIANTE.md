@@ -160,7 +160,7 @@ For review by an agent or by yourself, use `npm run qa:windows -- --manual`. The
 
 1. You ask for the change in the project chat.
 2. Claude makes the changes in a separate working directory and branch, runs the tests and opens or updates a **pull request**.
-3. When the change is within an approved request, the agent can merge with **CI aprovado** and **Checklist do PR**, including via auto-merge (T2, T18). If the request expands the scope, the agent presents the proposal for you to approve. Check the changes on the **Files changed** tab.
+3. When the change is within an approved request, the agent can merge with **CI aprovado** and **Checklist do PR**, including via auto-merge (T2, T18). PRs that change the rules, the AI instructions or CI wait for you: review them and click **Squash and merge**. If the request expands the scope, the agent presents the proposal for you to approve. Check the changes on the **Files changed** tab.
 4. After the merge and the CI run for `main`, the test packages are under **Actions → Artifacts → obd2-scanner-windows-pacotes**.
 5. In VS Code, go back to the `main` branch and click **Sync** to be up to date.
 
