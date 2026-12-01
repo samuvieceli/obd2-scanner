@@ -1,13 +1,38 @@
 // Connection profiles on screen: which one is used, the "optimize the
-// connection?" question for a newly identified car, the "Test my connection"
-// window and the Settings section. The measuring itself is in
+// connection?" question for a newly identified car (offering a ready-made
+// profile when one fits), the "Test my connection" window, export and import
+// of profile files and the Settings section. The measuring itself is in
 // crates/obd-core/src/optimize.rs (only reads, nothing is written to the car
 // or the adapter). Without a profile nothing is sent: the program reads as
 // it always did.
 import { ask } from "@tauri-apps/plugin-dialog";
 import { api, events, type LinkTestReport, type OptimizationReason, type OptimizationStatus } from "../api";
+import { pickExport } from "../file-dialog";
 import { getLang, t } from "../i18n";
-import { adapterKey, chosenProfile, isCanProtocol, isStandardRule, profileFromTest, shouldAskToOptimize, STANDARD_RULE, withProfile } from "../linkprofile";
+import { BUILT_IN_PROFILES } from "../linkbase";
+import {
+  adapterKey,
+  adoptRecipe,
+  chosenProfile,
+  fitHere,
+  fitMatches,
+  isCanProtocol,
+  isStandardRule,
+  LINK_FILE_MAX_BYTES,
+  linkFileName,
+  parseLinkFile,
+  profileFromTest,
+  readyFor,
+  shouldAskToOptimize,
+  STANDARD_RULE,
+  toLinkFile,
+  withProfile,
+  withRecipe,
+  type LinkFit,
+  type LinkRecipe,
+  type LinkTrust,
+} from "../linkprofile";
+import { makerModels } from "../maker";
 import { prefs, profile, savePrefs, saveProfile, STANDARD_PROFILE } from "../prefs";
 import { emit, isDemo, on, state } from "../store";
 import { button, clear, errorText, h, infoTip, section, toast } from "../ui";
@@ -60,6 +85,32 @@ export function carIdentified() {
   void maybeAsk();
 }
 
+/** What is known about the connected adapter and car, in portable words (no port, no VIN). */
+function hereFit(): LinkFit | null {
+  const a = state.adapter;
+  if (!a) return null;
+  const id = profile().makerModel;
+  const model = id ? makerModels().find((m) => m.id === id)?.model ?? "" : "";
+  return fitHere(a, state.vehicle?.vinInfo?.manufacturer, model);
+}
+
+/** Ready-made profiles: the ones that come with the program and the imported ones. */
+export function allRecipes(): LinkRecipe[] {
+  return [...BUILT_IN_PROFILES, ...prefs().linkLibrary];
+}
+
+/** Ties a ready-made profile to the connected adapter and the current car, and uses it. */
+async function useRecipe(r: LinkRecipe, carId: string) {
+  const a = state.adapter;
+  if (!a || state.connection !== "connected" || isDemo()) return;
+  const saved = adoptRecipe(r, adapterKey(a), carId);
+  savePrefs({ linkProfiles: withProfile(prefs().linkProfiles, saved) });
+  if (carId !== STANDARD_PROFILE) saveProfile({ linkDecision: isStandardRule(r.rule) ? "standard" : "optimize" }, carId);
+  toast(t("linkOpt.ready.using", { name: r.name }), "ok");
+  emit("link");
+  await applyLinkProfile();
+}
+
 async function maybeAsk() {
   const a = state.adapter;
   const connectionId = state.connectionId;
@@ -69,11 +120,29 @@ async function maybeAsk() {
   const can = isCanProtocol(a.protocol_number);
   if (!shouldAskToOptimize({ demo: isDemo(), can, standardCar: car.id === STANDARD_PROFILE, decision: car.linkDecision, hasProfile })) return;
   asked = connectionId;
-  openQuestion(car.id);
+  const here = hereFit();
+  openQuestion(car.id, here ? readyFor(allRecipes(), here)[0] ?? null : null);
 }
 
-/** Three answers, so a small window of our own (the system one has two buttons). */
-function openQuestion(carId: string) {
+const rateText = (r: LinkRecipe) => {
+  const best = r.optimizedRate !== null && !isStandardRule(r.rule) ? r.optimizedRate : r.standardRate;
+  const gain = r.optimizedRate !== null && !isStandardRule(r.rule) && r.standardRate > 0
+    ? ` (+${Math.round((r.optimizedRate / r.standardRate - 1) * 100)}%)`
+    : "";
+  return t("linkOpt.ready.rate", { rate: rate(best), gain });
+};
+
+const fitAdapter = (f: LinkFit) => f.adapterName || f.adapterVersion || "ELM327";
+const fitCar = (f: LinkFit) => [f.make, f.model].filter(Boolean).join(" ") || t("common.unknown");
+
+/** "Tested by the project" and the others, with what it means. */
+function trustBadge(trust: LinkTrust): HTMLElement {
+  const kind = trust === "project" || trust === "you" ? "badge-ok" : trust === "untested" ? "badge-warn" : "";
+  return h("span", { class: `badge ${kind}` }, t(`linkOpt.trust.${trust}`), " ", infoTip(t(`linkOpt.trustHelp.${trust}`)));
+}
+
+/** Three or four answers, so a small window of our own (the system one has two buttons). */
+function openQuestion(carId: string, ready: LinkRecipe | null) {
   const box = h("dialog", { class: "card sheet", "aria-labelledby": "link-ask-title", oncancel: (e: Event) => e.preventDefault() });
   const done = () => {
     box.close();
@@ -83,14 +152,27 @@ function openQuestion(carId: string) {
     done();
     saveProfile({ linkDecision: "optimize" }, carId);
     openLinkTest();
-  }, "primary");
+  }, ready ? "secondary" : "primary");
+  const useReady = ready
+    ? button(t("linkOpt.ready.use"), () => {
+        done();
+        void useRecipe(ready, carId);
+      }, "primary")
+    : null;
   box.append(
-    h("h2", { id: "link-ask-title" }, t("linkOpt.ask.title")),
-    h("p", null, t("linkOpt.ask.text")),
+    h("h2", { id: "link-ask-title" }, t(ready ? "linkOpt.ready.title" : "linkOpt.ask.title")),
+    ...(ready
+      ? [
+          h("p", null, t("linkOpt.ready.text", { name: ready.name })),
+          h("p", { class: "row wrap" }, trustBadge(ready.trust), h("span", { class: "muted small" }, rateText(ready))),
+          h("p", { class: "small" }, t("linkOpt.ready.confirm", { adapter: fitAdapter(ready.fit), car: fitCar(ready.fit) })),
+        ]
+      : [h("p", null, t("linkOpt.ask.text"))]),
     h("p", { class: "muted small" }, t("linkOpt.safe")),
     h(
       "div",
       { class: "row wrap" },
+      useReady,
       now,
       button(t("linkOpt.ask.standard"), () => {
         done();
@@ -102,7 +184,7 @@ function openQuestion(carId: string) {
   );
   document.body.append(box);
   box.showModal();
-  now.focus();
+  (useReady ?? now).focus();
 }
 
 const rate = (n: number) => n.toLocaleString(getLang(), { maximumFractionDigits: 1 });
@@ -153,7 +235,7 @@ export function openLinkTest() {
         return;
       }
       const car = profile();
-      const saved = profileFromTest(report, adapterKey(a), car);
+      const saved = profileFromTest(report, adapterKey(a), car, Date.now(), hereFit() ?? undefined);
       savePrefs({ linkProfiles: withProfile(prefs().linkProfiles, saved) });
       if (car.id !== STANDARD_PROFILE) saveProfile({ linkDecision: optimized ? "optimize" : "standard" }, car.id);
       body.append(
@@ -206,6 +288,99 @@ export function linkChoiceField(): HTMLElement {
   return h("label", { class: "field", for: "link-choice" }, h("span", null, t("linkOpt.choice"), " ", infoTip(t("linkOpt.choiceHelp"))), select);
 }
 
+/** Whether a ready-made profile can be put to use now (a real car is connected). */
+const canUseNow = () => state.connection === "connected" && !!state.adapter && !isDemo();
+
+/** "Use on this car": asks first when it was measured with another adapter or car. */
+async function useFromList(r: LinkRecipe) {
+  if (!canUseNow()) {
+    toast(t("linkOpt.testNeedsConnection"), "info");
+    return;
+  }
+  const here = hereFit();
+  if (here && !fitMatches(r.fit, here)) {
+    const ok = await ask(t("linkOpt.ready.mismatch", { name: r.name, adapter: fitAdapter(here), car: fitCar(here) }), { kind: "warning" });
+    if (!ok) return;
+  }
+  await useRecipe(r, profile().id);
+}
+
+/** Export: the person checks the names that go in the file and sees all of it before saving. */
+function openExport(r: LinkRecipe) {
+  const fit: LinkFit = { ...r.fit };
+  const preview = h("pre", { class: "mono small link-file-preview" });
+  const show = () => {
+    preview.textContent = JSON.stringify(toLinkFile(r, fit), null, 2);
+  };
+  const field = (key: "adapterName" | "make" | "model", label: string) => {
+    const input = h("input", {
+      id: `link-export-${key}`,
+      type: "text",
+      maxlength: 60,
+      value: fit[key],
+      oninput: (e: Event) => {
+        fit[key] = (e.target as HTMLInputElement).value;
+        show();
+      },
+    });
+    return h("label", { class: "field", for: `link-export-${key}` }, h("span", null, label), input);
+  };
+  const done = () => {
+    box.close();
+    box.remove();
+  };
+  const save = button(t("linkOpt.file.save"), async () => {
+    const data = toLinkFile(r, fit);
+    const path = await pickExport(linkFileName(data.fit));
+    if (!path) return;
+    try {
+      await api.saveFile(path, Array.from(new TextEncoder().encode(`${JSON.stringify(data, null, 2)}\n`)));
+      toast(t("common.saved", { path }), "ok");
+      done();
+    } catch (error) {
+      toast(errorText(error), "error");
+    }
+  }, "primary");
+  const box = h(
+    "dialog",
+    { class: "card sheet", "aria-labelledby": "link-export-title" },
+    h("h2", { id: "link-export-title" }, t("linkOpt.file.exportTitle")),
+    h("p", { class: "small" }, t("linkOpt.file.exportText")),
+    field("adapterName", t("linkOpt.file.adapterName")),
+    field("make", t("linkOpt.file.make")),
+    field("model", t("linkOpt.file.model")),
+    h("p", { class: "muted small" }, t("linkOpt.file.preview")),
+    preview,
+    h("div", { class: "row wrap" }, save, button(t("common.close"), done, "ghost")),
+  );
+  show();
+  document.body.append(box);
+  box.showModal();
+}
+
+/** Import: reads a profile file chosen by the person; it is checked before being kept. */
+function importFile() {
+  const input = h("input", { type: "file", accept: ".json,application/json", hidden: true });
+  input.addEventListener("change", async () => {
+    const file = input.files?.[0];
+    input.remove();
+    if (!file) return;
+    const parsed = file.size > LINK_FILE_MAX_BYTES ? ({ error: "size" } as const) : parseLinkFile(await file.text());
+    if ("error" in parsed) {
+      toast(t("linkOpt.file.refused", { reason: t(`linkOpt.file.error.${parsed.error}`) }), "error");
+      return;
+    }
+    savePrefs({ linkLibrary: withRecipe(prefs().linkLibrary, parsed.recipe) });
+    toast(t("linkOpt.file.imported", { name: parsed.recipe.name }), "ok");
+    emit("link");
+  });
+  document.body.append(input);
+  input.click();
+}
+
+/** Remembers "show the untested ones too" while the program is open. */
+let showUntested = false;
+
 /** Settings → Optimized connection. */
 export function linkSettingsSection(offs: (() => void)[]): HTMLElement {
   const box = h("div");
@@ -213,6 +388,11 @@ export function linkSettingsSection(offs: (() => void)[]): HTMLElement {
     clear(box);
     const list = prefs().linkProfiles;
     const date = (ms: number) => new Date(ms).toLocaleDateString(getLang());
+    const imported = new Set(prefs().linkLibrary.map((x) => x.id));
+    const recipes = allRecipes();
+    const untested = recipes.filter((x) => x.trust === "untested").length;
+    const shown = recipes.filter((x) => showUntested || x.trust !== "untested");
+    const here = canUseNow() ? hereFit() : null;
     box.append(
       h("p", { class: "muted small" }, t("linkOpt.intro")),
       h("div", { class: "row wrap" }, linkModeBadge()),
@@ -225,11 +405,13 @@ export function linkSettingsSection(offs: (() => void)[]): HTMLElement {
             "li",
             { class: "row wrap" },
             h("strong", null, x.name),
+            trustBadge(x.trust),
             h("span", { class: "muted small" }, t("linkOpt.profileLine", {
               mode: t(isStandardRule(x.rule) ? "linkOpt.modeStandard" : "linkOpt.modeOptimized"),
               date: date(x.testedAt),
               rate: rate(x.optimizedRate !== null && !isStandardRule(x.rule) ? x.optimizedRate : x.standardRate),
             })),
+            x.trust === "you" ? button(t("linkOpt.file.export"), () => openExport(x), "ghost", { title: t("linkOpt.file.exportHelp") }) : null,
             button(t("linkOpt.remove"), async () => {
               if (!(await ask(t("linkOpt.removeConfirm", { name: x.name }), { kind: "warning" }))) return;
               const p = prefs();
@@ -239,6 +421,39 @@ export function linkSettingsSection(offs: (() => void)[]): HTMLElement {
             }, "ghost"),
           )))
         : h("p", { class: "muted small" }, t("linkOpt.noProfiles")),
+      h("h3", null, t("linkOpt.ready.listTitle"), " ", infoTip(t("linkOpt.ready.listHelp"))),
+      h("ul", { class: "plain-list" }, shown.map((x) => h(
+        "li",
+        { class: "row wrap" },
+        h("strong", null, x.name),
+        trustBadge(x.trust),
+        here && fitMatches(x.fit, here) ? h("span", { class: "badge badge-ok" }, t("linkOpt.ready.fits")) : null,
+        h("span", { class: "muted small" }, t("linkOpt.ready.line", {
+          rate: rateText(x),
+          version: x.fit.adapterVersion,
+          protocol: x.fit.protocol,
+          date: date(x.testedAt),
+        })),
+        button(t("linkOpt.ready.useHere"), () => void useFromList(x), "ghost", { disabled: !canUseNow(), title: canUseNow() ? "" : t("linkOpt.testNeedsConnection") }),
+        imported.has(x.id)
+          ? button(t("linkOpt.remove"), async () => {
+              if (!(await ask(t("linkOpt.ready.removeConfirm", { name: x.name }), { kind: "warning" }))) return;
+              savePrefs({ linkLibrary: prefs().linkLibrary.filter((y) => y.id !== x.id) });
+              emit("link");
+            }, "ghost")
+          : null,
+      ))),
+      ...(untested
+        ? [h("label", { class: "check" }, h("input", {
+            type: "checkbox",
+            checked: showUntested,
+            onchange: (e: Event) => {
+              showUntested = (e.target as HTMLInputElement).checked;
+              render();
+            },
+          }), " ", t("linkOpt.ready.showUntested", { n: untested }))]
+        : []),
+      h("div", { class: "row wrap" }, button(t("linkOpt.file.import"), importFile, "secondary"), infoTip(t("linkOpt.file.importHelp"))),
     );
   };
   render();

@@ -73,11 +73,13 @@ export function flushDebugEvents(): Promise<void> {
  * numbers: profiles keep only what changes how the car is read.
  */
 export function settingsSnapshot(p: Prefs, extra: Record<string, unknown> = {}): Record<string, unknown> {
-  const { profiles, activeProfile: _active, fuelPrices: _prices, linkProfiles, ...rest } = p;
+  const { profiles, activeProfile: _active, fuelPrices: _prices, linkProfiles, linkLibrary, ...rest } = p;
   return {
     ...rest,
     // Connection profiles without their names (they carry the car's name).
-    linkProfiles: linkProfiles.map((x) => ({ adapter: x.adapter, rule: x.rule, testedAt: x.testedAt, standardRate: x.standardRate, optimizedRate: x.optimizedRate })),
+    linkProfiles: linkProfiles.map((x) => ({ adapter: x.adapter, trust: x.trust, from: x.from ?? null, rule: x.rule, testedAt: x.testedAt, standardRate: x.standardRate, optimizedRate: x.optimizedRate })),
+    // Imported ready-made profiles: what they were measured with, not who sent them.
+    linkLibrary: linkLibrary.map((x) => ({ fit: x.fit, rule: x.rule, testedAt: x.testedAt })),
     vehicles: profiles.map((x) => ({
       active: x.id === p.activeProfile,
       fuel: x.fuel,

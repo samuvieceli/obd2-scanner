@@ -259,9 +259,15 @@ flowchart TD
     T[Testar minha conexão] --> R[Rodadas: padrão, otimizado, padrão, otimizado]
     R --> S[Salva o perfil com a forma recomendada]
     S --> B
+    K[Otimizações prontas: embutidas no programa ou importadas de arquivo] --> M{Mesma versão do adaptador, protocolo e marca?}
+    M -- "Sim: a pessoa confirma" --> S2[Copia como perfil deste adaptador e carro]
+    M -- "Não: aviso antes de usar" --> S2
+    S2 --> B
+    F[Arquivo .obd2-conexao.json] -- "Importar: conferido, entra como Testado por outra pessoa" --> K
+    S -- Exportar --> F
 ```
 
-Legenda: o "dígito 1" no fim do pedido (por exemplo `010C0D1`) avisa o adaptador que só uma central vai responder, então ele não espera as outras. Só vale para pedidos cuja resposta cabe numa única mensagem do carro (até 7 bytes). Nenhum comando novo é gravado no adaptador nem no carro.
+Legenda: o "dígito 1" no fim do pedido (por exemplo `010C0D1`) avisa o adaptador que só uma central vai responder, então ele não espera as outras. Só vale para pedidos cuja resposta cabe numa única mensagem do carro (até 7 bytes). Nenhum comando novo é gravado no adaptador nem no carro. As **otimizações prontas** (`linkbase.ts`) e os arquivos importados só trazem as duas opções de leitura, nunca comandos; cada uma tem um selo de confiança (*Testado por você*, *por nós*, *por outra pessoa* ou *Não testado*) e passa pela mesma conferência ao conectar.
 
 ---
 

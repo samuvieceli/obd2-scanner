@@ -370,12 +370,16 @@ The status bar shows the total number of **valid samples per second**. One CAN r
 
 ## 12a. Optimized connection (Test my connection)
 
-The program can learn the fastest way to read data with **your adapter in your car**. On the test car (Vgate iCar Pro 2S and Onix 2022), readings went from 85 to 119 per second.
+The program can learn the fastest way to read data with **your adapter in your car**. On the test car (Vgate iCar Pro 2S and Jeep Compass), readings went from 85 to 119 per second.
 
-- **When the car profile is created** (after connecting to a CAN car), the program asks: **Optimize now** (about 1 minute, engine idling), **Use standard mode** or **Decide later** (asks again on the next connection).
-- **Test my connection** (**Connection** screen or **Settings → Optimized connection**): measures both ways of reading and saves a profile named after the adapter and the car, such as "ELM327 v2.3 (COM3) - Onix 2022". If the optimized mode is not worth it, the profile keeps standard mode and the program does not ask again.
+- **When the car profile is created** (after connecting to a CAN car), the program asks: **Optimize now** (about 1 minute, engine idling), **Use standard mode** or **Decide later** (asks again on the next connection). If there is a **ready-made optimization** for an adapter and a car like yours (same adapter version, same protocol and same car make), the question also offers **Use the ready-made optimization**. Use it only if your adapter and your car are the ones in the name shown.
+- **Test my connection** (**Connection** screen or **Settings → Optimized connection**): measures both ways of reading and saves a profile named after the adapter and the car, such as "ELM327 v2.3 (COM3) - My car". If the optimized mode is not worth it, the profile keeps standard mode and the program does not ask again.
 - **Connection profile**: *Automatic* uses the profile of this adapter and car; you can also pick a saved profile or *Always standard mode*.
 - The notice **Optimized mode on** or **Standard mode** appears on the Connection screen and in Settings.
+- **Ready-made optimizations** (**Settings → Optimized connection**): profiles measured on real cars that come with the program (for now, Vgate iCar Pro 2S + Jeep Compass) or that you imported. **Use on this car** turns one on for the connected adapter and car; if it was measured with another adapter or car, the program warns you first.
+- **Trust labels:** *Tested by you* (measured on this computer), *Tested by us* (measured on a real car by the people who make the program), *Tested by someone else* (came from a file) and *Not tested* (nobody measured it on a real car; hidden unless you tick the box to show it).
+- **Export** (next to one of your profiles) saves a small `.obd2-conexao.json` file to use on another computer or to send to someone with the same adapter and car. Before saving you check the adapter name, the make and the model, and see the whole content of the file: it holds no VIN, profile name, port or personal data.
+- **Import optimization** opens one of these files. It is checked before entering the list (unknown fields, long texts or numbers out of the normal range make the file be refused) and always enters as *Tested by someone else*. The file has only two reading options, never commands for the car or the adapter, and nothing is sent over the internet.
 
 It is read-only: nothing is written to the car or to the adapter. When connecting, the program checks the profile with a few readings; if the adapter refuses, an answer comes back cut or two control units answer, it goes back to standard mode by itself and explains why. The profile does not keep the vehicle identification number (VIN). Repeat the test now and then: the result varies a little from day to day.
 
