@@ -345,6 +345,14 @@ In **Settings** there are 8 themes. **Night** (red on black) does not dazzle whe
 
 Under **Settings → Vehicles (profiles)**, click **New vehicle** for each car and enter the name and fuel. After the first reading, the profile shows how this car's consumption is calculated (fuel flow rate, MAF sensor or MAP sensor). The engine size and the volumetric efficiency only appear on cars with MAP, because only there do they enter the calculation (until the car has been read, only the engine size appears). Each profile has its own alerts and performance results. When connecting, the program reads the VIN and **automatically activates** the matching profile. For a new VIN, you can create a profile or use Default. The active profile can also be changed in the box at the bottom left of the window.
 
+## 10a. Backup copy
+
+In **Settings → Backup copy**, **Save backup copy** creates a `.json` file with your cars, pump calibrations, alert limits, connection profiles, units and (if the box is ticked) saved trips. Recordings are not included: they already export as CSV or JSON. Use it when changing computer, moving from the installer to the portable version or uninstalling (the portable version keeps its data in a separate folder, so nothing passes from one to the other by itself).
+
+The file holds the chassis number (VIN) and the names of your cars: keep it safe. To share it, tick **Remove chassis number and names**.
+
+**Restore backup copy** opens the file, checks everything and shows a summary. **Merge with mine** only adds what is missing (a car with the same chassis number counts as the same car). **Replace** swaps settings and cars for those of the backup, after a confirmation. Neither deletes trips. After restoring, the program reloads by itself.
+
 ## 11. Language and units
 
 The language is under **Settings → Appearance and language** and also in the box at the bottom left of the window. There are three:

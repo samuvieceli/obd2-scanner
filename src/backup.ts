@@ -1,0 +1,220 @@
+// Backup copy of what the program remembers (settings, car profiles, pump
+// calibrations, connection profiles, saved trips) in one JSON file, and the
+// safe way back. Pure logic: reading the window storage, the trips database
+// and the file dialogs is done by the Settings screen (views/backup.ts).
+//
+// The file is checked before anything is used: format, version, size and the
+// shape of every entry. Restoring never deletes trips: "merge" only adds what
+// is missing, "replace" lets the file win on settings and profiles.
+import { isLang } from "./i18n";
+import type { JourneyLog } from "./journey";
+import type { JourneyMeta } from "./journey-store";
+import { parsePrefs, type Prefs, type Profile } from "./prefs";
+import { isFiniteNumber, isRecord, isStringArray } from "./storage";
+import { THEMES } from "./theme";
+import { normalizeVin } from "./vin";
+
+export const BACKUP_FORMAT = "obd2-scanner-backup";
+export const BACKUP_VERSION = 1;
+/** A backup with many long trips can be big, but not this big. */
+export const BACKUP_MAX_BYTES = 256 * 1024 * 1024;
+const MAX_ROWS = 3_000_000;
+const MAX_KEYS_IN_LOG = 2048;
+const MAX_ENTRY_CHARS = 200_000;
+
+/** Small settings kept besides the main preferences. */
+const PLAIN_KEYS = ["lang", "theme", "liveKeys", "selectedPanelKeys", "selectedPanelActive", "chartKeys", "dashStyle"] as const;
+/** Per-car entries: trip meters and the fill in progress. */
+const CAR_PREFIXES = ["trips:", "fill:"] as const;
+
+export interface BackupJourney {
+  meta: JourneyMeta;
+  log: JourneyLog | null;
+}
+
+export interface BackupFile {
+  format: typeof BACKUP_FORMAT;
+  version: typeof BACKUP_VERSION;
+  createdAt: string;
+  appVersion: string;
+  /** Chassis numbers and names of cars and trips were removed (to share the file). */
+  anonymous: boolean;
+  /** The main preferences, as the program keeps them. */
+  prefs: unknown;
+  /** Other small entries of the window storage, as saved there (text). */
+  storage: Record<string, string>;
+  journeys: BackupJourney[];
+}
+
+export type BackupError = "size" | "json" | "format" | "version" | "fields";
+export type RestoreMode = "merge" | "replace";
+
+const carPrefix = (key: string) => CAR_PREFIXES.find((p) => key.startsWith(p));
+
+/** The entries of the window storage that belong in a backup. */
+export function backupStorage(store: Pick<Storage, "length" | "key" | "getItem">): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (let i = 0; i < store.length; i++) {
+    const key = store.key(i);
+    if (!key || (!(PLAIN_KEYS as readonly string[]).includes(key) && !carPrefix(key))) continue;
+    const value = store.getItem(key);
+    if (value !== null && validEntry(key, value)) out[key] = value;
+  }
+  return out;
+}
+
+function validEntry(key: string, value: string): boolean {
+  if (value.length > MAX_ENTRY_CHARS || key.length > 120) return false;
+  if (key === "lang") return isLang(value);
+  if (key === "theme") return (THEMES as readonly string[]).includes(value);
+  if (key === "dashStyle") return value === "gauges" || value === "cards";
+  try {
+    const v: unknown = JSON.parse(value);
+    if (key === "selectedPanelActive") return typeof v === "boolean";
+    if (key === "liveKeys" || key === "selectedPanelKeys" || key === "chartKeys") return isStringArray(v);
+    const prefix = carPrefix(key);
+    return prefix !== undefined && key.length > prefix.length && isRecord(v);
+  } catch {
+    return false;
+  }
+}
+
+export function buildBackup(input: {
+  prefs: Prefs;
+  storage: Record<string, string>;
+  journeys: BackupJourney[];
+  appVersion: string;
+  now?: Date;
+  anonymous: boolean;
+  /** Name given to the n-th car when names are removed ("Car 2"). */
+  carName: (n: number) => string;
+}): BackupFile {
+  const { anonymous } = input;
+  const prefs: Prefs = anonymous
+    ? { ...input.prefs, profiles: input.prefs.profiles.map((p, i): Profile => ({ ...p, vin: null, name: input.carName(i + 1) })) }
+    : input.prefs;
+  return {
+    format: BACKUP_FORMAT,
+    version: BACKUP_VERSION,
+    createdAt: (input.now ?? new Date()).toISOString(),
+    appVersion: input.appVersion,
+    anonymous,
+    prefs,
+    storage: input.storage,
+    journeys: anonymous ? input.journeys.map(({ meta, log }) => ({ meta: { ...meta, name: "", note: "" }, log })) : input.journeys,
+  };
+}
+
+const isText = (v: unknown, max = 200): v is string => typeof v === "string" && v.length <= max;
+
+function validMeta(v: unknown): v is JourneyMeta {
+  return (
+    isRecord(v) &&
+    isText(v.id, 100) && v.id.length > 0 &&
+    isText(v.profileId, 100) &&
+    isText(v.name) && isText(v.note, 2000) &&
+    isFiniteNumber(v.startedAt) &&
+    (v.endedAt === undefined || isFiniteNumber(v.endedAt)) &&
+    isText(v.fuel, 40) &&
+    (v.source === "live" || v.source === "recording") &&
+    typeof v.calibrated === "boolean" &&
+    isFiniteNumber(v.distanceKm) &&
+    isFiniteNumber(v.runningS)
+  );
+}
+
+function validLog(v: unknown): v is JourneyLog {
+  if (!isRecord(v) || !isStringArray(v.keys) || v.keys.length > MAX_KEYS_IN_LOG || !Array.isArray(v.rows) || v.rows.length > MAX_ROWS) return false;
+  if (v.breaks !== undefined && !(Array.isArray(v.breaks) && v.breaks.every(isFiniteNumber))) return false;
+  const width = v.keys.length + 2;
+  return v.rows.every((row) => Array.isArray(row) && row.length <= width && row.every((x) => x === null || isFiniteNumber(x)));
+}
+
+/** Reads and checks a backup file. `skipped`: trips left out because they were damaged. */
+export function parseBackup(text: string): { backup: BackupFile; skipped: number } | { error: BackupError } {
+  if (text.length > BACKUP_MAX_BYTES) return { error: "size" };
+  let v: unknown;
+  try {
+    v = JSON.parse(text);
+  } catch {
+    return { error: "json" };
+  }
+  if (!isRecord(v) || v.format !== BACKUP_FORMAT) return { error: "format" };
+  if (v.version !== BACKUP_VERSION) return { error: "version" };
+  if (!isRecord(v.prefs) || !isRecord(v.storage) || !Array.isArray(v.journeys) || !isText(v.createdAt, 40) || !isText(v.appVersion, 40)) return { error: "fields" };
+  const storage: Record<string, string> = {};
+  for (const [key, value] of Object.entries(v.storage)) {
+    if (typeof value === "string" && ((PLAIN_KEYS as readonly string[]).includes(key) || carPrefix(key)) && validEntry(key, value)) storage[key] = value;
+  }
+  const journeys: BackupJourney[] = [];
+  const ids = new Set<string>();
+  let skipped = 0;
+  for (const item of v.journeys) {
+    if (isRecord(item) && validMeta(item.meta) && (item.log === null || validLog(item.log)) && !ids.has(item.meta.id)) {
+      ids.add(item.meta.id);
+      journeys.push({ meta: item.meta, log: item.log });
+    } else skipped++;
+  }
+  return { backup: { format: BACKUP_FORMAT, version: BACKUP_VERSION, createdAt: v.createdAt, appVersion: v.appVersion, anonymous: v.anonymous === true, prefs: v.prefs, storage, journeys }, skipped };
+}
+
+export interface RestoreCurrent {
+  prefs: Prefs;
+  /** Ids of the trips already saved. */
+  journeyIds: ReadonlySet<string>;
+  /** Names of the storage entries already there. */
+  storageKeys: ReadonlySet<string>;
+}
+
+export interface RestorePlan {
+  prefs: Prefs;
+  storage: Record<string, string>;
+  journeys: BackupJourney[];
+  /** Cars of the file added as new (merge) or all cars (replace). */
+  cars: number;
+}
+
+/**
+ * What to write for `mode`. Merge keeps everything that is here and adds the
+ * cars, trips and connection profiles of the file that are not: a car with
+ * the same id or the same chassis number counts as the same car (its trips
+ * move to it). Replace takes settings and cars from the file; trips are
+ * only added or overwritten by id, never deleted.
+ */
+export function planRestore(backup: BackupFile, mode: RestoreMode, current: RestoreCurrent): RestorePlan {
+  const incoming = parsePrefs(backup.prefs);
+  if (mode === "replace") {
+    return { prefs: incoming, storage: { ...backup.storage }, journeys: backup.journeys, cars: incoming.profiles.length };
+  }
+  const idMap = new Map<string, string>();
+  const added: Profile[] = [];
+  for (const p of incoming.profiles) {
+    const vin = normalizeVin(p.vin);
+    const same = current.prefs.profiles.find((c) => c.id === p.id || (vin && normalizeVin(c.vin) === vin));
+    if (same) idMap.set(p.id, same.id);
+    else {
+      idMap.set(p.id, p.id);
+      added.push(p);
+    }
+  }
+  const car = (id: string) => idMap.get(id) ?? id;
+  const haveLink = new Set(current.prefs.linkProfiles.map((x) => x.id));
+  const haveRecipe = new Set(current.prefs.linkLibrary.map((x) => x.id));
+  const prefs: Prefs = {
+    ...current.prefs,
+    profiles: [...current.prefs.profiles, ...added],
+    linkProfiles: [...current.prefs.linkProfiles, ...incoming.linkProfiles.filter((x) => !haveLink.has(x.id)).map((x) => ({ ...x, carProfile: car(x.carProfile) }))],
+    linkLibrary: [...current.prefs.linkLibrary, ...incoming.linkLibrary.filter((x) => !haveRecipe.has(x.id))],
+  };
+  const storage: Record<string, string> = {};
+  for (const [key, value] of Object.entries(backup.storage)) {
+    const prefix = carPrefix(key);
+    if (!prefix) continue;
+    const target = prefix + car(key.slice(prefix.length));
+    if (!current.storageKeys.has(target)) storage[target] = value;
+  }
+  const journeys = backup.journeys
+    .filter((j) => !current.journeyIds.has(j.meta.id))
+    .map((j) => ({ ...j, meta: { ...j.meta, profileId: car(j.meta.profileId) } }));
+  return { prefs, storage, journeys, cars: added.length };
+}
