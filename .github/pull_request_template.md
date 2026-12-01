@@ -6,14 +6,16 @@
 
 <!-- Registre os testes, os resultados e as pendências, se houver. -->
 
+Regras lidas: <!-- as regras da área mexida, pela tabela de AGENTS.md (ex.: P1, P2, P8). Confira com: node tools/check-rules.mjs --regras -->
+
 ## Checklist (T22) — marque o que se aplica
 
-- [ ] Li `AGENTS.md` e `docs/REGRAS-DO-PROJETO.md` antes de trabalhar.
+<!-- O CI já confere sozinho: cópias em docs/en (T19), termos de Portugal (P13), instalador sem .msi (T20) e recursos externos (P9). -->
+
+- [ ] Li `AGENTS.md`, "Os essenciais" e as regras da área mexida antes de trabalhar.
 - [ ] Só leitura no carro e no adaptador (P1, P2): nada novo grava em centrais ou na memória do ELM327.
 - [ ] Modo demonstração não deixa rastro (P18) e a privacidade da IA foi respeitada (P19).
-- [ ] Textos novos em pt-BR e en-US (P12, P13); sem termos de Portugal.
-- [ ] Documentos atualizados em `docs/` **e** `docs/en/` (T19); `DIAGRAMAS.md` atualizado se um componente mudou (T11).
+- [ ] `DIAGRAMAS.md` e manuais atualizados se um componente ou uma tela mudou (T11, T12).
 - [ ] Fonte e licença citadas em `docs/CREDITOS.md` se entrou dado ou código de terceiros (P16).
 - [ ] Testes novos ou ajustados, incluindo casos em que a regra **não** deve disparar (T8).
-- [ ] Instalador: só `.exe` e `.zip` portátil, sem `.msi` (T20).
 - [ ] Função nova só entra com aprovação do dono do projeto (T1).

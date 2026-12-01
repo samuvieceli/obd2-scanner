@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { p2CommandsInCode, pullRequestChecklist, ruleIdsMatch, whoChecksCovers, agentsLength, elmWriteInUi, externalResources, missingEnglishCopies, msiTargets, pointerFiles, ptPtTerms, runAll, unknownRuleCodes } from "./check-rules.mjs";
+import { declaredRules, requiredRules, p2CommandsInCode, pullRequestChecklist, ruleIdsMatch, whoChecksCovers, agentsLength, elmWriteInUi, externalResources, missingEnglishCopies, msiTargets, pointerFiles, ptPtTerms, runAll, unknownRuleCodes } from "./check-rules.mjs";
 
 describe("verificador de regras", () => {
   it("T19: acha documento sem cópia em inglês, e não reclama quando há", () => {
@@ -79,6 +79,21 @@ describe("verificador de regras", () => {
     expect(pullRequestChecklist("~~~md\n" + complete + "\n~~~", template)).toHaveLength(1);
     expect(pullRequestChecklist(null, template)).toHaveLength(1);
     expect(pullRequestChecklist(complete, null)).toHaveLength(1);
+  });
+  it("T21: regras exigidas pela área mexida", () => {
+    expect(requiredRules(["crates/obd-core/src/elm.rs"])).toEqual(["P1", "P2", "P8"]);
+    expect(requiredRules(["crates/obd-core/data/dtc_brands.json"])).toEqual(["P1", "P2", "P5", "P8", "P16"]);
+    expect(requiredRules(["docs/COMO-USAR.md", "docs/en/COMO-USAR.md"])).toEqual(["T19"]);
+    expect(requiredRules(["src/locales/pt-BR.ts"])).toEqual(["P12", "P13"]);
+    expect(requiredRules(["Cargo.lock", "package.json"])).toEqual([]);
+  });
+  it("T21: PR declara as regras lidas", () => {
+    const paths = ["src/locales/pt-BR.ts"];
+    expect(declaredRules("Regras lidas: P12, P13", paths)).toEqual([]);
+    expect(declaredRules("Regras lidas: P12", paths)).toHaveLength(1);
+    expect(declaredRules("<!-- Regras lidas: P12, P13 -->", paths)).toHaveLength(1);
+    expect(declaredRules("nada", paths)).toHaveLength(1);
+    expect(declaredRules("nada", ["Cargo.lock"])).toEqual([]);
   });
   it("o repositório de verdade passa", () => {
     expect(runAll(process.cwd())).toEqual([]);
