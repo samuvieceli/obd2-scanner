@@ -571,7 +571,13 @@ impl Session {
     /// about a quarter smaller than the indented form and is written
     /// faster).
     pub fn to_json(&self) -> String {
-        serde_json::to_string(self).unwrap_or_else(|_| "{}".into())
+        self.try_to_json().unwrap_or_else(|_| "{}".into())
+    }
+
+    /// Like [`Session::to_json`], but a failure is an error, so a file is
+    /// never saved with empty content.
+    pub fn try_to_json(&self) -> Result<String, serde_json::Error> {
+        serde_json::to_string(self)
     }
 
     pub fn from_json(text: &str) -> Result<Self, serde_json::Error> {

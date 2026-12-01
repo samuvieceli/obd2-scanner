@@ -15,6 +15,7 @@ use std::fs::File;
 use std::io::{BufRead, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -53,6 +54,9 @@ const BACKUP_QUEUE: usize = 2048;
 struct Backup {
     tx: Option<SyncSender<BackupEntry>>,
     writer: Option<JoinHandle<()>>,
+    /// Set when the copy stopped before the recording did (writer error or
+    /// a queue that did not drain), so the screen can warn about it.
+    failed: Arc<AtomicBool>,
 }
 
 enum BackupEntry {
@@ -69,6 +73,7 @@ impl Backup {
         {
             // Keep the on-disk prefix recoverable and never block acquisition.
             self.tx.take();
+            self.failed.store(true, Ordering::Relaxed);
         }
     }
 }
@@ -125,6 +130,15 @@ impl Recorder {
         }
         self.active_capture = Some(capture);
         self.active = Some((Instant::now(), s));
+    }
+
+    /// The safety copy of the recording in progress stopped working.
+    pub fn backup_failed(&self) -> bool {
+        self.active.is_some()
+            && self
+                .backup
+                .as_ref()
+                .is_some_and(|b| b.failed.load(Ordering::Relaxed))
     }
 
     pub fn is_recording(&self) -> bool {
@@ -352,15 +366,20 @@ fn open_backup(dir: &Path, session: &Session, capture: &Capture) -> Option<Backu
         capture: Some(capture.clone()),
     };
     let (tx, rx) = mpsc::sync_channel(BACKUP_QUEUE);
+    let failed = Arc::new(AtomicBool::new(false));
+    let writer_failed = failed.clone();
     let writer = std::thread::Builder::new()
         .name("recording-backup".into())
         .spawn(move || {
-            let _ = write_backup(&path, &header, rx);
+            if write_backup(&path, &header, rx).is_err() {
+                writer_failed.store(true, Ordering::Relaxed);
+            }
         })
         .ok()?;
     Some(Backup {
         tx: Some(tx),
         writer: Some(writer),
+        failed,
     })
 }
 
@@ -656,11 +675,15 @@ mod tests {
         r.backup = Some(Backup {
             tx: Some(tx),
             writer: None,
+            failed: Arc::new(AtomicBool::new(false)),
         });
+        assert!(!r.backup_failed());
         for value in [800.0, 850.0, 900.0] {
             r.push(frame(value));
         }
         assert_eq!(r.frame_count(), 3);
+        // The screen is told that the safety copy stopped.
+        assert!(r.backup_failed());
         assert!(r.backup.as_ref().unwrap().tx.is_none());
         assert_eq!(r.stop().unwrap().frames.len(), 3);
     }

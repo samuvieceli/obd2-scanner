@@ -125,6 +125,43 @@ fn is_local_drive(_: &Path) -> bool {
     true
 }
 
+/// Writes a file so that a failure halfway never destroys what was there:
+/// the data goes to a temporary file beside it, is flushed to the disk and
+/// only then replaces the destination.
+pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    replace_with(path, |temp| {
+        let mut file = std::fs::File::create(temp)?;
+        std::io::Write::write_all(&mut file, data)?;
+        file.sync_all()
+    })
+}
+
+/// Same as [`write_atomic`] for a file that already exists elsewhere (copied).
+pub fn copy_atomic(from: &Path, path: &Path) -> std::io::Result<()> {
+    replace_with(path, |temp| {
+        std::fs::copy(from, temp)?;
+        // Windows only flushes a file opened for writing.
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(temp)?
+            .sync_all()
+    })
+}
+
+fn replace_with(
+    path: &Path,
+    fill: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".{}.tmp", uuid::Uuid::new_v4().simple()));
+    let temp = path.with_file_name(name);
+    let result = fill(&temp).and_then(|()| std::fs::rename(&temp, path));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    result
+}
+
 pub fn read_grant(state: &AppState, path: &str, allow_blackbox: bool) -> CmdResult<PathBuf> {
     let p = local_file(path, &["json"])?;
     let granted = state.file_grants.lock().unwrap().consume(&p, false);
@@ -338,6 +375,27 @@ mod tests {
         assert!(!grants.consume(&file.with_extension("csv"), false));
         assert!(grants.consume(&file, false));
         assert!(!grants.consume(&file, false));
+    }
+
+    #[test]
+    fn atomic_write_replaces_the_file_and_leaves_nothing_behind() {
+        let dir = std::env::temp_dir().join(format!("obd2-atomic-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("gravacao.json");
+        write_atomic(&file, b"old").unwrap();
+        write_atomic(&file, b"new").unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"new");
+        let source = dir.join("source.bin");
+        std::fs::write(&source, b"copied").unwrap();
+        copy_atomic(&source, &file).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"copied");
+        // A failure keeps the old file and removes the temporary one.
+        assert!(copy_atomic(&dir.join("missing"), &file).is_err());
+        assert_eq!(std::fs::read(&file).unwrap(), b"copied");
+        let names: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().collect();
+        assert_eq!(names.len(), 2, "no temporary file left: {names:?}");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

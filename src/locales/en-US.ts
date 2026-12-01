@@ -1596,6 +1596,7 @@ const enUS: Messages = {
   sessions: {
     historyMoved: "The trip history and the fuel analysis of a stretch are on the screen",
     recovered: "The recording interrupted last time was recovered ({frames} {frames|reading|readings}). Export it in Recordings & reports.",
+    backupFailed: "The safety copy of this recording stopped (disk full or slow). The recording goes on, but it would be lost if the program closed suddenly. Free some space, or stop and export soon.",
     recoveredHint: "This is the recording that was running when the program closed ({frames} {frames|reading|readings}). Export it now: the next recording replaces it.",
     title: "Recordings & reports",
     recordingTitle: "Data recording",

@@ -215,6 +215,8 @@ export interface RecordingStatus {
   lastEndedAtUnixMs: number | null;
   lastCaptureDurationMs: number | null;
   historyError: CmdError | null;
+  /** The safety copy of the recording in progress stopped: a crash would lose it. */
+  backupFailed?: boolean;
   /** Faults the program noticed during it (shown when it stops). */
   events: AutoEvent[];
 }
