@@ -112,24 +112,58 @@ fn restaurar(elm: &mut Elm327) -> bool {
     d && z
 }
 
-fn executar(o: &Opcoes) -> Result<(), String> {
-    let (transporte, chave): (Box<dyn Transport>, _) = if o.simulador {
+/// Abre a porta e prepara o adaptador. No Bluetooth, o Windows só termina de
+/// ligar o rádio depois de abrir a porta, e a primeira escrita pode falhar:
+/// por isso tenta até 3 vezes, reabrindo a porta com uma pausa.
+fn conectar(
+    o: &Opcoes,
+) -> Result<
+    (
+        Elm327,
+        Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    ),
+    String,
+> {
+    if o.simulador {
         let (s, chave) = AdaptadorSimulado::novo(o.cenario);
-        (Box::new(s), Some(chave))
-    } else {
-        let t = SerialTransport::open(&o.porta, o.baud).map_err(|e| {
-            format!("Não consegui abrir {}: {e}. Feche outros programas que usem o adaptador e confira a porta com --listar.", o.porta)
-        })?;
-        (Box::new(t), None)
-    };
-    let mut elm = Elm327::new(transporte, ElmConfig::default());
-    println!("Conectando e preparando o adaptador (pode levar alguns segundos)...");
-    if let Err(e) = elm.initialize() {
-        let _ = restaurar(&mut elm);
-        return Err(format!(
-            "Não consegui falar com o carro: {e}. Ligue a ignição e tente de novo."
-        ));
+        let mut elm = Elm327::new(Box::new(s), ElmConfig::default());
+        elm.initialize().map_err(|e| e.to_string())?;
+        return Ok((elm, Some(chave)));
     }
+    let mut ultimo = String::new();
+    for tentativa in 1..=3 {
+        if tentativa > 1 {
+            println!("Tentando de novo ({tentativa} de 3)...");
+            std::thread::sleep(Duration::from_secs(3));
+        }
+        let t: Box<dyn Transport> = match SerialTransport::open(&o.porta, o.baud) {
+            Ok(t) => Box::new(t),
+            Err(e) => {
+                ultimo = format!(
+                    "Não consegui abrir {}: {e}. Feche o OBD2 Scanner e outros programas que usem o adaptador e confira a porta com --listar.",
+                    o.porta
+                );
+                continue;
+            }
+        };
+        let mut elm = Elm327::new(t, ElmConfig::default());
+        match elm.initialize() {
+            Ok(_) => return Ok((elm, None)),
+            Err(e) => {
+                let _ = restaurar(&mut elm);
+                ultimo = format!(
+                    "Não consegui falar com o adaptador em {} a {}: {e}. Confira: adaptador encaixado e com luz acesa, ignição ligada, Bluetooth pareado, OBD2 Scanner fechado e a porta certa (rode com --listar e use a porta marcada como bluetooth, não a bluetooth_in).",
+                    o.porta, o.baud
+                );
+            }
+        }
+    }
+    Err(ultimo)
+}
+
+fn executar(o: &Opcoes) -> Result<(), String> {
+    println!("Conectando e preparando o adaptador (pode levar alguns segundos)...");
+    let (mut elm, chave) = conectar(o)?;
     let info = elm.info.clone();
     let pedidos: Vec<(String, usize)> = PEDIDOS
         .iter()
