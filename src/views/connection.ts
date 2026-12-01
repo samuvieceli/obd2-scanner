@@ -53,16 +53,30 @@ export function reportVin(value: string | null) {
  * After a reconnection: asks the car for its VIN again before keeping the
  * link to the vehicle profile. A different car ends the running drive, drops
  * the old car's readings and picks (or offers) the profile of the new one. A
- * car that gives no usable VIN changes nothing: nothing can be told.
+ * car known by VIN that now gives none is treated the same way, with the
+ * default profile, because it cannot be told from another car.
  */
 export async function recheckVehicle() {
   if (isDemo() || state.connection !== "connected") return;
   const attempt = state.connectionId;
   const adapter = state.adapter;
   const info = await api.readVehicleInfo().catch(() => undefined);
-  if (!info || state.connection !== "connected" || attempt !== state.connectionId || state.adapter !== adapter) return;
-  const change = vehicleChange(state.vehicle?.identity.vin, info.identity.vin);
-  if (change === "unknown") return;
+  if (state.connection !== "connected" || attempt !== state.connectionId || state.adapter !== adapter) return;
+  const change = vehicleChange(state.vehicle?.identity.vin, info?.identity.vin);
+  if (change === "unknown") {
+    // A car known by VIN that now gives none: the same car cannot be told from another.
+    // New data stops going to its profile until the car is identified again.
+    if (normalizeVin(state.vehicle?.identity.vin)) {
+      endDriveForOtherVehicle();
+      resetLiveData();
+      invalidateLiveReadings();
+      useStandardProfile();
+      toast(t("profiles.vinLost"), "info");
+      emit("connection");
+    }
+    return;
+  }
+  if (!info) return;
   if (change === "changed") {
     endDriveForOtherVehicle();
     resetLiveData();
