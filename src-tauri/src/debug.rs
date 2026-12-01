@@ -117,6 +117,21 @@ pub fn error(text: &str, data: Option<Value>) {
     DIARY.record(Cat::Error, None, text, data);
 }
 
+/// A file the program wrote: what it is and where it went. The full path is
+/// kept (the Windows user name inside it is hidden by the diary's privacy
+/// filter); the contents of the file are never copied into the diary.
+pub fn saved(kind: &str, path: &Path) {
+    if !DIARY.is_on() {
+        return;
+    }
+    DIARY.record(
+        Cat::System,
+        None,
+        "file saved",
+        Some(json!({"kind": kind, "path": path.display().to_string()})),
+    );
+}
+
 /// Speed of the readings.
 pub fn perf(text: &str, data: Value) {
     DIARY.record(Cat::Perf, None, text, Some(data));
@@ -419,6 +434,7 @@ pub(crate) async fn debug_export(
         DIARY.flush(Duration::from_secs(3));
         let n = debug::export::export_zip(&root, &ids, privacy(ai_dir.as_deref()), &dest)
             .map_err(io_error)?;
+        saved("debug_export", &dest);
         let state = app.state::<AppState>();
         for id in ids {
             // Exports of sessions made before the history may have no entry.

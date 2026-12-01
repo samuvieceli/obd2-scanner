@@ -433,6 +433,7 @@ Use **Start debugging** in the top bar or **Settings → Debug mode** to turn on
 What is written down: every command sent to the adapter and every answer, with how long it took; ports and Bluetooth devices found; drops and reconnections; errors and crashes; screens opened and buttons pressed (never what you type); settings; versions of the program, Windows and WebView2; readings per second.
 
 - **Nothing extra is sent to the car or the adapter**: it only writes down what already happens. If you turn debug mode on with the adapter already connected, the diary starts with an "already connected" note with what the program knows about the connection (adapter, protocol, port).
+- **Notes where every file was saved**: PDFs, CSVs, JSONs, images, reports, recordings, black-box files and the diary's own `.zip` package appear in the diary with the full path (the path only, never the contents). In **Private** mode, the Windows user name inside the path is hidden.
 - **Privacy:** it uses the privacy switch of **Settings → AI**. In **Private** (default), the VIN (also when it comes coded inside the adapter's answer), the plate, the profile name, your Windows user name and the end of the Bluetooth address are hidden.
 - **Space:** about 5 MB per hour of use; up to 50 MB per session and 200 MB in all (the oldest sessions go first).
 - It stays on when the program is reopened and **turns itself off after 7 days**.

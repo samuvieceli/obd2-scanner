@@ -433,6 +433,7 @@ Com **Iniciar depuração**, na barra superior, ou em **Configurações → Modo
 O que fica anotado: cada comando enviado ao adaptador e cada resposta, com o tempo que levou; portas e aparelhos Bluetooth encontrados; quedas e reconexões; erros e travamentos; telas abertas e botões apertados (nunca o que você digita); configurações; versões do programa, do Windows e do WebView2; leituras por segundo.
 
 - **Não manda nada a mais ao carro nem ao adaptador**: ele só anota o que já acontece. Se você ligar o modo depuração com o adaptador já conectado, o diário começa com uma anotação "já conectado" com o que o programa sabe da conexão (adaptador, protocolo, porta).
+- **Anota onde cada arquivo foi salvo**: PDF, CSV, JSON, imagens, relatórios, gravações, caixa-preta e o pacote `.zip` do próprio diário aparecem no diário com o caminho completo (só o caminho, nunca o conteúdo). No modo **Privado**, o nome de usuário do Windows dentro do caminho é escondido.
 - **Privacidade:** usa a chave de privacidade de **Configurações → IA**. Em **Privado** (padrão), o chassi (também quando ele vem em código dentro da resposta do adaptador), a placa, o nome do perfil, o seu usuário do Windows e o final do endereço Bluetooth ficam escondidos.
 - **Espaço:** cerca de 5 MB por hora de uso; até 50 MB por sessão e 200 MB no total (as sessões mais antigas saem primeiro).
 - Continua ligado quando o programa reabre e **desliga sozinho depois de 7 dias**.

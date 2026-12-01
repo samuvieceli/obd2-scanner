@@ -355,6 +355,7 @@ fn open_backup(dir: &Path, session: &Session, capture: &Capture) -> Option<Backu
     let writer = std::thread::Builder::new()
         .name("recording-backup".into())
         .spawn(move || {
+            crate::debug::saved("recording_backup", &path);
             let _ = write_backup(&path, &header, rx);
         })
         .ok()?;

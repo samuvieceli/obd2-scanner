@@ -46,7 +46,9 @@ pub async fn save_report_pdf(
         }
         let copied = std::fs::copy(&pdf, &path);
         let _ = std::fs::remove_file(&pdf);
-        copied.map(|_| ()).map_err(|e| CmdError::other("file", e))
+        copied.map_err(|e| CmdError::other("file", e))?;
+        crate::debug::saved("pdf", &path);
+        Ok(())
     })
     .await
 }

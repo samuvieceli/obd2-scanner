@@ -286,6 +286,7 @@ fn store_session(root: &Path, item: &HistoryEntry, session: &Session) -> CmdResu
     let source = folder.join("session.json");
     if !source.exists() {
         write_json(&source, session)?;
+        crate::debug::saved("history_recording", &source);
     }
     let mut item = item.clone();
     if let Ok(previous) = entry(root, &item.id) {
@@ -633,6 +634,13 @@ pub(crate) async fn history_export(
         } else {
             crate::write_recording(&load_from(&root, &id)?, &format, &path)?;
         }
+        crate::debug::saved(
+            match kind {
+                Kind::Debug => "debug_export",
+                _ => "recording_export",
+            },
+            &path,
+        );
         mark_saved(&root, &id)?;
         drop(_archive);
         crate::ai::schedule_saved_sync(app.clone());
