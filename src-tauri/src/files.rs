@@ -141,7 +141,10 @@ pub fn copy_atomic(from: &Path, path: &Path) -> std::io::Result<()> {
     replace_with(path, |temp| {
         std::fs::copy(from, temp)?;
         // Windows only flushes a file opened for writing.
-        std::fs::OpenOptions::new().write(true).open(temp)?.sync_all()
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(temp)?
+            .sync_all()
     })
 }
 
