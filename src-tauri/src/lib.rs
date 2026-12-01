@@ -1130,6 +1130,9 @@ struct RecordingStatus {
     /// Faults the program noticed during the recording in progress (or the
     /// last one): shown when it stops.
     events: Vec<obd_core::session::Event>,
+    /// The recording reached the size a file can be reopened with and adds
+    /// no more readings: stop and export.
+    full: bool,
 }
 
 fn recording_status(r: &Recorder) -> RecordingStatus {
@@ -1162,6 +1165,7 @@ fn recording_status(r: &Recorder) -> RecordingStatus {
             .filter(|event| event.performance.is_none())
             .cloned()
             .collect(),
+        full: r.is_full(),
     }
 }
 

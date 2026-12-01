@@ -29,6 +29,13 @@ pub struct Frame {
     pub sources: Values,
 }
 
+impl Frame {
+    /// Readings counted against [`MAX_SESSION_VALUES`] when a file is opened.
+    pub fn sample_count(&self) -> usize {
+        self.values.len() + self.missing.len() + self.sources.len()
+    }
+}
+
 fn is_false(value: &bool) -> bool {
     !*value
 }
@@ -53,8 +60,10 @@ const MAX_SHARED_KEY_SETS: usize = 4096;
 /// belong to their frames and are released when those frames are dropped.
 const MAX_NAMES: usize = 20_000;
 const MAX_FRAME_VALUES: usize = 512;
-const MAX_SESSION_FRAMES: usize = 1_500_000;
-const MAX_SESSION_VALUES: usize = 10_000_000;
+/// Most frames and readings a recording file may hold when opened. Recording
+/// stops adding at the same limits, so what was saved can always be reopened.
+pub const MAX_SESSION_FRAMES: usize = 1_500_000;
+pub const MAX_SESSION_VALUES: usize = 10_000_000;
 const MAX_SESSION_KEYS: usize = 2048;
 
 /// Longest parameter name accepted from a file (the longest real one is
@@ -235,7 +244,7 @@ fn deserialize_frames<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Frame>, D::
             let mut keys = HashSet::new();
             let mut samples = 0;
             while let Some(mut frame) = seq.next_element::<Frame>()? {
-                samples += frame.values.len() + frame.missing.len() + frame.sources.len();
+                samples += frame.sample_count();
                 if frame
                     .sources
                     .iter()

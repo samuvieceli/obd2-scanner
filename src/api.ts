@@ -215,6 +215,8 @@ export interface RecordingStatus {
   lastEndedAtUnixMs: number | null;
   lastCaptureDurationMs: number | null;
   historyError: CmdError | null;
+  /** The recording is as long as it can be (it can still be reopened): it adds no more readings. */
+  full?: boolean;
   /** Faults the program noticed during it (shown when it stops). */
   events: AutoEvent[];
 }
