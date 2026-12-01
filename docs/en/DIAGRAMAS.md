@@ -709,7 +709,7 @@ Nothing is sent to the internet.
 
 ## 8a. Speed test tool (outside the app)
 
-A separate program that is **not in the installer**: it measures whether the ELM327's number-of-answers digit makes the adapter faster. Read only (modes 01 and 09), and it puts the adapter back to normal at the end. Step by step in [TESTE-VELOCIDADE.md](TESTE-VELOCIDADE.md).
+A separate program that is **not in the installer**: it measures the speed and quality of the connection (the ELM327 number-of-answers digit, grouped requests, wait times, stability) and produces a full report. It detects the port and speed by itself, is read only (modes 01 and 09), and puts the adapter back to normal at the end. Step by step in [TESTE-VELOCIDADE.md](TESTE-VELOCIDADE.md).
 
 ```mermaid
 flowchart LR

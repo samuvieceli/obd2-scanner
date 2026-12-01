@@ -46,7 +46,7 @@ Open-source OBD2 scanner for Windows and ELM327 adapters. *(English summary at t
 
 Detalhes e solução de problemas: [docs/COMO-USAR.md](docs/COMO-USAR.md).
 
-**Teste de velocidade do adaptador (ferramenta separada):** [TESTE-VELOCIDADE.md](docs/TESTE-VELOCIDADE.md).
+**Testes de velocidade e qualidade da conexão (ferramenta separada):** [TESTE-VELOCIDADE.md](docs/TESTE-VELOCIDADE.md).
 
 **Quer ver ou alterar o código sem saber programar?** Comece pelo [guia para iniciantes](docs/GUIA-INICIANTE.md).
 

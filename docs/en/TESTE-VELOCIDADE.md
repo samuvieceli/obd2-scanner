@@ -1,58 +1,82 @@
-# Adapter speed test
+# Speed and connection quality tests
 
-A **separate** tool (not part of the installer) to find out whether your adapter gets faster with an ELM327 trick.
-
-## The idea, in plain language
-
-When the program asks the car something (for example the engine speed), two control units may answer (engine and transmission). The adapter does not know how many will answer, so it waits a little extra before handing the answer over. The ELM327 accepts a **digit at the end of the request** (`010C1`) saying how many answers to expect. If the hypothesis is right, it hands the answer over as soon as that many arrive and every request gets shorter.
-
-The tool measures this without touching the main program.
+A **separate** tool (not part of the installer) that measures the speed and quality of the connection between the computer, the adapter and the car, and produces a full report for analysis. The tool's own output is in Brazilian Portuguese.
 
 ## What it does (and does not do)
 
-- **Read only.** It uses only mode 01 and 09 requests (the same parameters as the live panel). It does not clear codes, write to any control unit or write to the adapter (rules P1 and P2). It also **does not read the VIN**, so the report has no VIN.
-- It runs 5 rounds of 30 seconds, alternating: **A** (normal request), **B1** (digit 1), **A**, **B2** (digit 2), **A**. Repeating A at the start, middle and end shows how much the result varies by itself.
-- It measures each request's time (mean, median, p95, min and max), counts errors, "NO DATA", cut answers and refusals, and compares how many answers came back and the values read.
-- At the end it puts the adapter back to normal (`ATD` and `ATZ`).
-- It ends with a verdict: **gained X ms**, **no difference**, **got worse** or **error on this adapter**. If digit 1 saves time but fewer answers per request come back, the report warns that the gain may only come from ignoring one of the control units.
+- **Read only.** It uses mode 01 requests (the same parameters as the live panel) and `0900` (the list of mode 09 parameters). It does not clear codes, write to any control unit or write to the adapter's memory (rules P1 and P2). It **does not read the VIN**, so the report has no VIN.
+- The only configuration commands used are temporary ones (`ATAT`, `ATST`, `ATS0`): `ATZ` undoes them. At the end the adapter is restored (`ATD` and `ATZ`).
+- **It detects the port and speed by itself**: it tries the Bluetooth (outgoing) and USB COM ports and the common speeds, and uses the first one that answers as an ELM327 adapter. To force them, use `--porta` and `--baud`.
+
+## Two modes
+
+### Quick test (about 2.5 minutes)
+
+`.\obd2-teste-velocidade.exe`
+
+Finds out whether the ELM327's **number-of-answers digit** (`010C1`) speeds up each request. It runs 5 alternating rounds of 30 s: normal, digit 1, normal, digit 2, normal. Repeating "normal" shows how much the result varies by itself. It ends with a verdict: **gained X ms**, **no difference**, **got worse** or **error on this adapter**.
+
+### Full battery (about 10 minutes)
+
+`.\obd2-teste-velocidade.exe --bateria`
+
+Runs everything and produces the **full connection report**:
+
+1. **Bluetooth floor:** the time of a command that does not go to the car (the voltage, `ATRV`). No request to the car can be faster than this.
+2. **Who answers:** how many control units answer each request (more than one can delay the answer).
+3. **Several parameters per request with digit 1:** how the app really reads (up to 6 per request).
+4. **Answers without spaces (`ATS0`):** fewer characters on the serial line.
+5. **Aggressive adaptive wait (`ATAT2`)** and **fixed wait of 40 ms and 64 ms (`ATAT0` + `ATST`)**: alternatives to the digit.
+6. **Stability** (default 3 minutes, `--estabilidade 0` turns it off): measures failures, very high times, the longest pause and whether the time drifts over the minutes.
+
+Each test compares the normal setting (A) with the variation (B) in A-B-A and gives a verdict. If the adapter refuses a command, the test is skipped and the report says so. The battery voltage is noted at the start and at the end.
 
 ## How to run (step by step)
 
-1. **Download the tool.** On GitHub open the **Actions** tab, pick the latest **Teste de velocidade** run and download **obd2-teste-velocidade-windows** (a .zip). Extract it to a folder, for example `C:\Users\your-name\OBD2\teste`.
-2. **Prepare the car.** Adapter plugged in, ignition on, **car stopped** (engine idling is best). Close OBD2 Scanner and any other program using the adapter: a port opens for one program at a time.
-3. **Find the port** (optional): open Command Prompt or PowerShell in the folder and run `.\obd2-teste-velocidade.exe --listar`. The Bluetooth adapter port appears as `COM4`, `COM5` and so on (use the one marked `bluetooth`).
-4. **Run the test:** `.\obd2-teste-velocidade.exe` (assumes `COM4` at 38400). For another port: `.\obd2-teste-velocidade.exe --porta COM5 --baud 38400`.
-5. **Wait about 3 minutes.** It shows progress. Do not drive during the test.
-6. **Read the end of the screen**, the **VEREDITO** (verdict) line. The report is also saved in the same folder as `teste-velocidade-NUMBER.txt` and `.json`. You can send that `.txt` file (it has no VIN).
+1. **Download the tool.** On GitHub open the **Actions** tab, pick the latest **Teste de velocidade** run (the latest one, with a green check) and download **obd2-teste-velocidade-windows** (a .zip). Extract it to a folder.
+2. **Prepare the car.** Adapter plugged in. Best is **engine idling, car stopped**, handbrake on, gear in P or neutral, in a ventilated place. Ignition on alone also works. Close OBD2 Scanner and any other program using the adapter: a port opens for one program at a time.
+3. **Open PowerShell in the folder.** In File Explorer click the address bar, delete the path, type `powershell` and press Enter.
+4. **Run:** `.\obd2-teste-velocidade.exe --bateria`.
+5. **Wait.** It shows progress. Do not drive during the test.
+6. **Send the files.** They are saved in the same folder: `relatorio-conexao-NUMBER.txt` (to read), `.json` (complete) and `.csv` (every request, for a spreadsheet). None has a VIN.
 
 ## Options
 
 | Option | What it does |
 | --- | --- |
+| `--bateria` | Full battery (without it, the quick test runs) |
 | `--listar` | Lists the COM ports and exits |
-| `--porta COM4` | Adapter port (default `COM4`) |
-| `--baud 38400` | Port speed (default `38400`) |
-| `--duracao 30` | Seconds per round (default `30`) |
-| `--digitos 1,2` | Digits to test (default `1,2`) |
-| `--saida FOLDER` | Where to save the report (default: current folder) |
+| `--porta COM3` | Adapter port (default: detects it) |
+| `--baud 38400` | Port speed (default: detects it) |
+| `--duracao 30` | Seconds per round (default 30; in the battery, 15) |
+| `--estabilidade 3` | Minutes of the stability test (0 turns it off) |
+| `--digitos 1,2` | Digits of the quick test (default `1,2`) |
+| `--saida FOLDER` | Where to save the reports (default: current folder) |
 | `--sem-pausa` | Do not wait for Enter at the end |
 | `--simulador` | Uses a fake adapter, no car needed |
 | `--cenario ganha\|igual\|recusa` | With `--simulador`: what the fake adapter does |
 
-To see the tool working without the car: `.\obd2-teste-velocidade.exe --simulador --duracao 3`. The tool's text output is in Brazilian Portuguese.
+To see the tool working without the car: `.\obd2-teste-velocidade.exe --simulador --bateria --duracao 2 --estabilidade 0.3`.
 
-## How to read the report
+## What the report contains
+
+- **Connection data:** port, speed (and whether it was detected), adapter version and protocol, whether it looks like a clone, voltage at the start and end, supported parameters.
+- **Per round:** number of requests, requests and readings per second, time (median, mean, p95, min, max), time ranges (histogram), median for each second, failures by type and examples of the text received on failures.
+- **Conclusions in plain sentences** at the end of the `.txt`.
+
+## How to read it
 
 - **Mediana** (median): the typical time of one request. It decides the verdict.
 - **p95**: 95% of requests were faster than this (shows the worst cases).
-- **Respostas/pedido** (answers per request): how many control units answered on average. If it drops in B, the digit is cutting answers.
-- **Sem dados, recusados, timeouts, cortadas**: kinds of failure. Refused (`?`) means the adapter does not understand the digit.
+- **Leituras/s** (readings/s): parameters read per second; a grouped request brings several.
+- **Respostas/pedido** (answers per request): how many control units answered on average. If it drops in B, the variation is cutting answers.
+- **Sem dados, recusados, timeouts, cortadas**: kinds of failure. Refused (`?`) means the adapter does not understand the command.
 - The verdict says **gained** only when B beats both neighbouring A rounds by at least 3 ms or 5%.
 
 ## For people who edit the code
 
 - Code in `crates/obd-teste-velocidade/` (program `obd2-teste-velocidade`). It reuses the serial transport and ELM327 protocol of `obd-core` without changing it.
-- Every request goes through a filter (`pedido_permitido`): only mode 01 or 09, one PID, and at most one digit from 1 to 9 at the end.
+- Every request goes through a filter (`pedido_permitido`: mode 01 with 1 to 6 PIDs, or only `0900`, and at most one digit from 1 to 9 at the end) and every AT command through another (`at_permitido`: only `ATRV`, `ATS0/1`, `ATAT0/1/2` and `ATST` with 2 hexadecimal digits).
 - Tests with a simulated adapter: `cargo test -p obd-teste-velocidade`. The simulator imitates two control units, with an extra wait without the digit (`ganha`), no wait (`igual`) or refusing the digit (`recusa`).
 - The workflow `.github/workflows/teste-velocidade.yml` tests and builds the loose `.exe` as a run artifact. It does not touch the installer or the main CI.
 - It is not part of the app: no screen, no user data and no demo mode involved.

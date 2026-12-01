@@ -1,53 +1,105 @@
-//! Teste de velocidade do adaptador ELM327.
-//!
-//! Hipótese: com duas centrais respondendo a cada pergunta, o adaptador espera
-//! o tempo limite adaptativo antes de entregar a resposta. O ELM327 aceita um
-//! dígito no fim do pedido OBD (`010C1`) dizendo quantas respostas esperar, o
-//! que poderia encurtar essa espera.
+//! Testes de velocidade e de qualidade da conexão com o adaptador ELM327.
 //!
 //! Esta ferramenta é separada do programa principal e **só lê**: pedidos dos
-//! modos 01 e 09 (mesmos PIDs que o app lê), nada de escrita, apagar códigos
-//! ou comandos de configuração permanente (regras P1 e P2). O que ela faz:
-//! rodadas alternadas A (pedido normal) e B (com o dígito), em A-B-A-B-A, para
-//! descartar variação, e compara tempo, erros, respostas e valores.
+//! modos 01 e 09 (os mesmos parâmetros que o app lê) e alguns comandos AT
+//! temporários, que o `ATZ` desfaz e que nunca gravam na memória do adaptador
+//! (regras P1 e P2). Ao terminar, o adaptador volta ao normal.
+//!
+//! * Teste rápido: o dígito de número de respostas (`010C1`) encurta a espera?
+//!   Rodadas A-B-A-B-A para descartar variação.
+//! * Bateria completa ([`bateria`]): vários parâmetros por pedido, tempos de
+//!   espera, formato das respostas, quem responde duas vezes, tempo mínimo do
+//!   Bluetooth e estabilidade por vários minutos.
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use obd_core::elm327::Elm327;
-use obd_core::response::clean_lines;
+use obd_core::response::{assemble_messages, clean_lines};
 use obd_core::safety::check_terminal_command;
 use obd_core::{ObdError, Result};
 use serde::Serialize;
 
+pub mod bateria;
 pub mod sim;
 
-/// Pedidos usados: `(modo+PID, bytes de dados esperados)`. São PIDs que o app
-/// já lê; todos de leitura (modos 01 e 09).
-pub const PEDIDOS: &[(&str, usize)] = &[
-    ("010C", 2), // rotação
-    ("010D", 1), // velocidade
-    ("0105", 1), // temperatura do líquido
-    ("0104", 1), // carga do motor
-    ("0111", 1), // posição do acelerador
-    ("010B", 1), // pressão do coletor
-    ("010F", 1), // temperatura do ar
-    ("0900", 4), // PIDs do modo 09 suportados (não lê o chassi)
+/// PIDs do modo 01 usados: `(PID, bytes de dados)`. Todos já lidos pelo app.
+pub const PIDS_MODO01: &[(u8, usize)] = &[
+    (0x0C, 2), // rotação
+    (0x0D, 1), // velocidade
+    (0x05, 1), // temperatura do líquido
+    (0x04, 1), // carga do motor
+    (0x11, 1), // posição do acelerador
+    (0x0B, 1), // pressão do coletor
+    (0x0F, 1), // temperatura do ar
 ];
 
-/// Só deixa passar pedidos de leitura simples: modo 01 ou 09, um PID, e no
+/// Um pedido OBD (sem o dígito de respostas).
+#[derive(Debug, Clone)]
+pub struct Pedido {
+    /// `010C`, `010C0D05`, `0900`...
+    pub cmd: String,
+    pub modo: u8,
+    /// PIDs pedidos, na ordem, com os bytes de dados de cada um.
+    pub pids: Vec<(u8, usize)>,
+}
+
+impl Pedido {
+    pub fn novo(modo: u8, pids: Vec<(u8, usize)>) -> Self {
+        let mut cmd = format!("{modo:02X}");
+        for (p, _) in &pids {
+            cmd.push_str(&format!("{p:02X}"));
+        }
+        Self { cmd, modo, pids }
+    }
+}
+
+/// Monta os pedidos a partir dos PIDs do modo 01 que o carro suporta:
+/// um por PID (mais o `0900`) e grupos de até 6 PIDs por pedido.
+pub fn montar_pedidos(pids: &[(u8, usize)]) -> (Vec<Pedido>, Vec<Pedido>) {
+    let mut unicos: Vec<Pedido> = pids.iter().map(|p| Pedido::novo(1, vec![*p])).collect();
+    unicos.push(Pedido::novo(9, vec![(0x00, 4)]));
+    let grupos = pids
+        .chunks(6)
+        .map(|c| Pedido::novo(1, c.to_vec()))
+        .collect();
+    (unicos, grupos)
+}
+
+/// Só deixa passar pedidos de leitura: modo 01 com 1 a 6 PIDs, ou só o `0900`
+/// (nunca o chassi, `0902`), e no
 /// máximo um dígito 1-9 no fim. Qualquer outra coisa é recusada.
 pub fn pedido_permitido(cmd: &str) -> bool {
     let c = obd_core::safety::normalize(cmd);
-    let (base, digito_ok) = match c.len() {
-        4 => (c.as_str(), true),
-        5 => (&c[..4], matches!(c.as_bytes()[4], b'1'..=b'9')),
-        _ => return false,
+    let (base, digito_ok) = if c.len() % 2 == 1 {
+        (
+            &c[..c.len() - 1],
+            matches!(c.as_bytes()[c.len() - 1], b'1'..=b'9'),
+        )
+    } else {
+        (&c[..], true)
     };
+    let tamanho_ok = (base == "0900")
+        || (base.len() == 4 && base.starts_with("01"))
+        || (base.starts_with("01") && (4..=14).contains(&base.len()));
     digito_ok
+        && tamanho_ok
         && base.bytes().all(|b| b.is_ascii_hexdigit())
-        && (base.starts_with("01") || base.starts_with("09"))
         && check_terminal_command(base).is_ok()
+}
+
+/// Comandos AT permitidos para variar a configuração durante a bateria.
+/// São ajustes temporários (o `ATZ` desfaz); nada é gravado no adaptador.
+pub fn at_permitido(cmd: &str) -> bool {
+    let c = obd_core::safety::normalize(cmd);
+    let ok = c == "ATRV"
+        || c == "ATS0"
+        || c == "ATS1"
+        || c.strip_prefix("ATAT")
+            .is_some_and(|d| matches!(d, "0" | "1" | "2"))
+        || c.strip_prefix("ATST")
+            .is_some_and(|h| h.len() == 2 && h.bytes().all(|b| b.is_ascii_hexdigit()));
+    ok && check_terminal_command(&c).is_ok()
 }
 
 /// Resultado de um pedido.
@@ -69,77 +121,77 @@ pub struct Amostra {
     pub ms: f64,
     pub resultado: Resultado,
     pub respostas: usize,
-    pub valor: Option<f64>,
+    /// `(comando do PID, valor)` de cada PID lido na primeira resposta.
+    pub valores: Vec<(String, f64)>,
+    /// Texto bruto, guardado só quando houve falha.
+    pub bruto: Option<String>,
 }
 
-/// Interpreta a resposta bruta do adaptador a `cmd` (sem o dígito).
-pub fn classificar(
-    raw: &str,
-    enviado: &str,
-    base: &str,
-    bytes: usize,
-) -> (Resultado, usize, Option<f64>) {
-    let prefixo = format!(
-        "{:02X}{}",
-        u8::from_str_radix(&base[..2], 16).unwrap_or(0) + 0x40,
-        &base[2..]
-    );
+/// Interpreta a resposta bruta do adaptador ao pedido `p`.
+pub fn classificar(raw: &str, enviado: &str, p: &Pedido) -> (Resultado, usize, Vec<(String, f64)>) {
     let linhas = clean_lines(raw, enviado);
-    let mut respostas = 0;
-    let mut valor = None;
-    let mut cortada = false;
-    let mut recusado = false;
-    let mut sem_dados = false;
-    for l in &linhas {
-        let c: String = l
-            .chars()
+    let compacta = |l: &str| {
+        l.chars()
             .filter(|c| !c.is_whitespace())
             .collect::<String>()
-            .to_ascii_uppercase();
-        if c == "?" {
-            recusado = true;
-        } else if c.contains("NODATA") {
-            sem_dados = true;
-        } else if let Some(dados) = c.strip_prefix(&prefixo) {
-            if dados.len() % 2 != 0 || !dados.bytes().all(|b| b.is_ascii_hexdigit()) {
+            .to_ascii_uppercase()
+    };
+    if linhas.iter().any(|l| compacta(l) == "?") {
+        return (Resultado::Recusado, 0, vec![]);
+    }
+    let sem_dados = linhas.iter().any(|l| compacta(l).contains("NODATA"));
+    let mensagens = assemble_messages(&linhas);
+    let (mut respostas, mut cortada) = (0, false);
+    let mut valores = Vec::new();
+    for m in mensagens
+        .iter()
+        .filter(|m| m.first() == Some(&(p.modo + 0x40)))
+    {
+        respostas += 1;
+        let mut i = 1;
+        let mut lidos = Vec::new();
+        for &(pid, n) in &p.pids {
+            if m.get(i) != Some(&pid) || i + 1 + n > m.len() {
                 cortada = true;
-            } else if dados.len() / 2 < bytes {
-                respostas += 1;
-                cortada = true;
-            } else {
-                respostas += 1;
-                if valor.is_none() {
-                    let mut v = 0.0;
-                    for i in 0..bytes {
-                        v = v * 256.0
-                            + f64::from(
-                                u8::from_str_radix(&dados[2 * i..2 * i + 2], 16).unwrap_or(0),
-                            );
-                    }
-                    valor = Some(v);
-                }
+                break;
             }
+            let v = m[i + 1..i + 1 + n]
+                .iter()
+                .fold(0.0, |a, &b| a * 256.0 + f64::from(b));
+            lidos.push((format!("{:02X}{pid:02X}", p.modo), v));
+            i += 1 + n;
+        }
+        if valores.is_empty() {
+            valores = lidos;
         }
     }
-    let r = if recusado {
-        Resultado::Recusado
-    } else if respostas == 0 && sem_dados {
+    let resultado = if respostas == 0 && sem_dados {
         Resultado::SemDados
-    } else if cortada {
-        Resultado::Cortada
+    } else if respostas == 0 && linhas.iter().any(|l| !compacta(l).is_empty()) {
+        // Havia texto de resposta, mas nenhuma mensagem completa: quadro perdido.
+        let dados = linhas
+            .iter()
+            .any(|l| compacta(l).bytes().all(|b| b.is_ascii_hexdigit()));
+        if dados {
+            Resultado::Cortada
+        } else {
+            Resultado::Erro
+        }
     } else if respostas == 0 {
         Resultado::Erro
+    } else if cortada {
+        Resultado::Cortada
     } else {
         Resultado::Ok
     };
-    (r, respostas, valor)
+    (resultado, respostas, valores)
 }
 
 /// Faz um pedido e mede o tempo (do envio até o `>` do adaptador).
-pub fn pedir(elm: &mut Elm327, base: &str, bytes: usize, digito: Option<u8>) -> Result<Amostra> {
+pub fn pedir(elm: &mut Elm327, p: &Pedido, digito: Option<u8>) -> Result<Amostra> {
     let cmd = match digito {
-        Some(d) => format!("{base}{d}"),
-        None => base.to_string(),
+        Some(d) => format!("{}{d}", p.cmd),
+        None => p.cmd.clone(),
     };
     if !pedido_permitido(&cmd) {
         return Err(ObdError::Refused("blocked_write"));
@@ -147,31 +199,43 @@ pub fn pedir(elm: &mut Elm327, base: &str, bytes: usize, digito: Option<u8>) -> 
     let t0 = Instant::now();
     let raw = elm.raw_command(&cmd, Duration::from_millis(2_000));
     let ms = t0.elapsed().as_secs_f64() * 1000.0;
+    let falha = |resultado, bruto: String| Amostra {
+        ms,
+        resultado,
+        respostas: 0,
+        valores: vec![],
+        bruto: Some(bruto),
+    };
     match raw {
         Ok(raw) => {
-            let (resultado, respostas, valor) = classificar(&raw, &cmd, base, bytes);
+            let (resultado, respostas, valores) = classificar(&raw, &cmd, p);
+            let bruto = (resultado != Resultado::Ok && resultado != Resultado::SemDados)
+                .then(|| format!("{cmd}: {}", raw.replace(['\r', '\n'], " ").trim()));
             Ok(Amostra {
                 ms,
                 resultado,
                 respostas,
-                valor,
+                valores,
+                bruto,
             })
         }
-        Err(ObdError::Timeout) => Ok(Amostra {
-            ms,
-            resultado: Resultado::Timeout,
-            respostas: 0,
-            valor: None,
-        }),
-        Err(ObdError::NotConnected) => Err(ObdError::NotConnected),
-        Err(ObdError::Io(e)) => Err(ObdError::Io(e)),
-        Err(_) => Ok(Amostra {
-            ms,
-            resultado: Resultado::Erro,
-            respostas: 0,
-            valor: None,
-        }),
+        Err(ObdError::Timeout) => Ok(falha(
+            Resultado::Timeout,
+            format!("{cmd}: sem resposta em 2 s"),
+        )),
+        Err(e @ (ObdError::NotConnected | ObdError::Io(_))) => Err(e),
+        Err(e) => Ok(falha(Resultado::Erro, format!("{cmd}: {e}"))),
     }
+}
+
+/// Manda um comando AT permitido e diz se o adaptador o aceitou.
+pub fn enviar_at(elm: &mut Elm327, cmd: &str) -> Result<bool> {
+    if !at_permitido(cmd) {
+        return Err(ObdError::Refused("blocked_adapter_memory"));
+    }
+    let raw = elm.raw_command(cmd, Duration::from_millis(1_500))?;
+    let linhas = clean_lines(&raw, cmd);
+    Ok(!linhas.iter().any(|l| l.trim() == "?"))
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -219,15 +283,39 @@ pub fn estatisticas(ms: &[f64]) -> Estatisticas {
     }
 }
 
+/// Como pedir e como o adaptador deve estar configurado numa rodada.
+#[derive(Debug, Clone, Default)]
+pub struct Variante {
+    /// Comandos AT temporários aplicados antes da rodada (depois de um `ATZ`).
+    pub at: Vec<String>,
+    /// Dígito de número de respostas (`None` = pedido normal).
+    pub digito: Option<u8>,
+    /// Vários PIDs por pedido (até 6) em vez de um por vez.
+    pub multi: bool,
+}
+
+/// Um pedido da rodada, para o CSV de análise.
+#[derive(Debug, Clone)]
+pub struct Registro {
+    pub t_s: f64,
+    pub cmd: String,
+    pub resultado: Resultado,
+    pub ms: f64,
+    pub respostas: usize,
+}
+
 /// Uma rodada de medição.
 #[derive(Debug, Clone, Serialize)]
 pub struct Rodada {
     pub nome: String,
-    /// `None` = pedidos normais (A); `Some(n)` = com o dígito n (B).
+    pub descricao: String,
+    /// `None` = pedidos normais (A); `Some(n)` = com o dígito n.
     pub digito: Option<u8>,
     pub duracao_s: f64,
     pub pedidos: usize,
     pub pedidos_por_s: f64,
+    /// Parâmetros lidos por segundo (um pedido em grupo traz vários).
+    pub leituras_por_s: f64,
     pub latencia: Estatisticas,
     pub ok: usize,
     pub sem_dados: usize,
@@ -240,6 +328,14 @@ pub struct Rodada {
     pub respostas_por_pedido: f64,
     /// Mediana dos valores lidos, por pedido.
     pub valores: BTreeMap<String, f64>,
+    /// Até 5 exemplos do texto recebido nas falhas.
+    pub exemplos_falha: Vec<String>,
+    /// Quantos pedidos caíram em cada faixa de tempo (ms).
+    pub histograma_ms: BTreeMap<String, usize>,
+    /// Mediana do tempo em cada segundo da rodada (mostra variação ao longo do tempo).
+    pub mediana_por_segundo_ms: Vec<f64>,
+    #[serde(skip)]
+    pub registros: Vec<Registro>,
     #[serde(skip)]
     pub latencias_ms: Vec<f64>,
     #[serde(skip)]
@@ -250,16 +346,9 @@ impl Rodada {
     pub fn falhas(&self) -> usize {
         self.pedidos - self.ok - self.sem_dados
     }
-    pub fn taxa_falha(&self) -> f64 {
-        if self.pedidos == 0 {
-            0.0
-        } else {
-            self.falhas() as f64 / self.pedidos as f64
-        }
-    }
 }
 
-/// Ordem das rodadas: A, B(d1), A, B(d2), A...
+/// Ordem das rodadas do teste rápido: A, B(d1), A, B(d2), A...
 pub fn plano(digitos: &[u8]) -> Vec<(String, Option<u8>)> {
     let mut v = vec![("A1".to_string(), None)];
     for (i, d) in digitos.iter().enumerate() {
@@ -271,33 +360,48 @@ pub fn plano(digitos: &[u8]) -> Vec<(String, Option<u8>)> {
 
 pub struct Medida<'a> {
     pub elm: &'a mut Elm327,
-    /// Pedidos a alternar (já filtrados pelo que o carro suporta).
-    pub pedidos: Vec<(String, usize)>,
+    /// Um pedido por PID (mais o `0900`).
+    pub unicos: Vec<Pedido>,
+    /// Grupos de até 6 PIDs.
+    pub grupos: Vec<Pedido>,
 }
 
 /// Roda uma rodada por `duracao`. `progresso` recebe uma linha a cada ~5 s.
 pub fn rodar(
     m: &mut Medida<'_>,
     nome: &str,
-    digito: Option<u8>,
+    descricao: &str,
+    v: &Variante,
     duracao: Duration,
     progresso: &mut dyn FnMut(&str),
 ) -> Result<Rodada> {
+    let lista = if v.multi {
+        m.grupos.clone()
+    } else {
+        m.unicos.clone()
+    };
+    if lista.is_empty() {
+        return Err(ObdError::NoData);
+    }
     let inicio = Instant::now();
     let mut ultimo_aviso = inicio;
     let (mut pedidos, mut ok, mut sem_dados, mut recusados, mut timeouts, mut cortadas, mut erros) =
         (0usize, 0usize, 0usize, 0usize, 0usize, 0usize, 0usize);
-    let mut total_respostas = 0usize;
+    let (mut total_respostas, mut leituras) = (0usize, 0usize);
     let mut lat = Vec::new();
     let mut brutos: BTreeMap<String, Vec<f64>> = BTreeMap::new();
+    let mut exemplos = Vec::new();
+    let mut registros = Vec::new();
+    // Depois de uma falha o programa confere o adaptador antes do próximo
+    // pedido: esse tempo extra não é do pedido e fica fora da estatística.
     let mut apos_falha = false;
     let mut seguidas = 0usize;
     let mut interrompida = false;
     let mut i = 0usize;
     while inicio.elapsed() < duracao {
-        let (base, bytes) = m.pedidos[i % m.pedidos.len()].clone();
+        let p = &lista[i % lista.len()];
         i += 1;
-        let a = pedir(m.elm, &base, bytes, digito)?;
+        let a = pedir(m.elm, p, v.digito)?;
         pedidos += 1;
         match a.resultado {
             Resultado::Ok => ok += 1,
@@ -308,13 +412,26 @@ pub fn rodar(
             Resultado::Erro => erros += 1,
         }
         total_respostas += a.respostas;
-        // Depois de uma falha o programa confere o adaptador antes do próximo
-        // pedido: esse tempo extra não é do pedido e fica fora da estatística.
-        if a.resultado == Resultado::Ok && !apos_falha {
-            lat.push(a.ms);
+        registros.push(Registro {
+            t_s: inicio.elapsed().as_secs_f64(),
+            cmd: p.cmd.clone(),
+            resultado: a.resultado,
+            ms: a.ms,
+            respostas: a.respostas,
+        });
+        if a.resultado == Resultado::Ok {
+            leituras += a.valores.len();
+            if !apos_falha {
+                lat.push(a.ms);
+            }
         }
-        if let Some(v) = a.valor {
-            brutos.entry(base).or_default().push(v);
+        for (k, val) in a.valores {
+            brutos.entry(k).or_default().push(val);
+        }
+        if let Some(b) = a.bruto
+            && exemplos.len() < 5
+        {
+            exemplos.push(b.chars().take(80).collect());
         }
         apos_falha = !matches!(a.resultado, Resultado::Ok | Resultado::SemDados);
         seguidas = if apos_falha { seguidas + 1 } else { 0 };
@@ -334,17 +451,40 @@ pub fn rodar(
             ));
         }
     }
-    let dur = inicio.elapsed().as_secs_f64();
+    let dur = inicio.elapsed().as_secs_f64().max(0.001);
     let valores = brutos
         .iter()
         .map(|(k, v)| (k.clone(), arred(mediana(v))))
         .collect();
+    let mut histograma = BTreeMap::new();
+    for &ms in &lat {
+        let faixa = if ms >= 200.0 {
+            "200+".to_string()
+        } else {
+            format!(
+                "{:03}-{:03}",
+                (ms / 10.0) as u32 * 10,
+                (ms / 10.0) as u32 * 10 + 10
+            )
+        };
+        *histograma.entry(faixa).or_insert(0) += 1;
+    }
+    let mut por_s: Vec<Vec<f64>> = Vec::new();
+    for r in registros.iter().filter(|r| r.resultado == Resultado::Ok) {
+        let i = r.t_s as usize;
+        if por_s.len() <= i {
+            por_s.resize(i + 1, Vec::new());
+        }
+        por_s[i].push(r.ms);
+    }
     Ok(Rodada {
         nome: nome.to_string(),
-        digito,
+        descricao: descricao.to_string(),
+        digito: v.digito,
         duracao_s: arred(dur),
         pedidos,
-        pedidos_por_s: arred(pedidos as f64 / dur.max(0.001)),
+        pedidos_por_s: arred(pedidos as f64 / dur),
+        leituras_por_s: arred(leituras as f64 / dur),
         latencia: estatisticas(&lat),
         ok,
         sem_dados,
@@ -359,6 +499,10 @@ pub fn rodar(
             0.0
         },
         valores,
+        exemplos_falha: exemplos,
+        histograma_ms: histograma,
+        mediana_por_segundo_ms: por_s.iter().map(|v| arred(mediana(v))).collect(),
+        registros,
         latencias_ms: lat,
         valores_brutos: brutos,
     })
@@ -376,19 +520,24 @@ pub enum Veredito {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Comparacao {
-    pub digito: u8,
+    /// O que foi testado, ex.: `o dígito 1`.
+    pub rotulo: String,
+    pub digito: Option<u8>,
     pub mediana_a_ms: f64,
     pub mediana_b_ms: f64,
-    /// Positivo = B (com dígito) é mais rápido.
+    /// Positivo = B é mais rápido.
     pub ganho_ms: f64,
     pub ganho_pct: f64,
+    /// Parâmetros por segundo em A e em B (importa nos pedidos em grupo).
+    pub leituras_por_s_a: f64,
+    pub leituras_por_s_b: f64,
     pub respostas_a: f64,
     pub respostas_b: f64,
     pub taxa_falha_a_pct: f64,
     pub taxa_falha_b_pct: f64,
     /// Maior diferença entre os valores lidos em A e em B, em % do valor.
     pub diferenca_valores_pct: f64,
-    /// A rodada B foi melhor (ou pior) que as duas rodadas A vizinhas.
+    /// B foi melhor (ou pior) que as duas rodadas A vizinhas.
     pub consistente: bool,
     pub veredito: Veredito,
     pub texto: String,
@@ -415,127 +564,150 @@ fn pct_falha(rs: &[&Rodada]) -> f64 {
     }
 }
 
-/// Compara cada rodada B com todas as rodadas A.
-pub fn comparar(rodadas: &[Rodada]) -> Vec<Comparacao> {
-    let a: Vec<&Rodada> = rodadas.iter().filter(|r| r.digito.is_none()).collect();
+/// Compara a rodada `b` com as rodadas `a` (referência). `vizinhas` são as
+/// rodadas A imediatamente antes e depois de B.
+pub fn comparar_par(
+    rotulo: &str,
+    digito: Option<u8>,
+    a: &[&Rodada],
+    b: &Rodada,
+    vizinhas: &[&Rodada],
+) -> Comparacao {
     let pool_a: Vec<f64> = a
         .iter()
         .flat_map(|r| r.latencias_ms.iter().copied())
         .collect();
     let med_a = mediana(&pool_a);
+    let med_b = mediana(&b.latencias_ms);
+    let ganho = med_a - med_b;
+    let pct = if med_a > 0.0 {
+        ganho / med_a * 100.0
+    } else {
+        0.0
+    };
+    let meds: Vec<f64> = vizinhas.iter().map(|r| mediana(&r.latencias_ms)).collect();
+    let limite = (3.0f64).max(med_a * 0.05);
+    let melhor = !meds.is_empty() && meds.iter().all(|v| v - med_b >= limite);
+    let pior = !meds.is_empty() && meds.iter().all(|v| med_b - v >= limite);
+    let mut dif = 0.0f64;
+    for (k, vb) in &b.valores_brutos {
+        let va: Vec<f64> = a
+            .iter()
+            .filter_map(|r| r.valores_brutos.get(k))
+            .flatten()
+            .copied()
+            .collect();
+        if va.is_empty() || vb.is_empty() {
+            continue;
+        }
+        let (ma, mb) = (mediana(&va), mediana(vb));
+        let ref_ = ma.abs().max(mb.abs());
+        if ref_ > 0.0 {
+            dif = dif.max((ma - mb).abs() / ref_ * 100.0);
+        }
+    }
+    let (ra, rb) = (media_resp(a), b.respostas_por_pedido);
+    let (fa, fb) = (pct_falha(a), pct_falha(&[b]));
+    let lps_a = if a.is_empty() {
+        0.0
+    } else {
+        arred(a.iter().map(|r| r.leituras_por_s).sum::<f64>() / a.len() as f64)
+    };
+    let poucos = pool_a.len() < 20 || b.latencias_ms.len() < 10;
+    let recusou =
+        b.pedidos > 0 && (b.recusados * 2 >= b.pedidos || b.ok == 0 && b.sem_dados < b.pedidos);
+    let (veredito, mut texto) = if recusou {
+        (
+            Veredito::ErroNoAdaptador,
+            format!(
+                "Erro neste adaptador: com {rotulo} ele recusou ou falhou em {fb:.0}% dos pedidos (sem isso: {fa:.0}%). Não use esse recurso com ele."
+            ),
+        )
+    } else if poucos {
+        (
+            Veredito::Inconclusivo,
+            format!(
+                "Poucas medições para concluir sobre {rotulo}. Repita com um tempo maior (--duracao)."
+            ),
+        )
+    } else if melhor && ganho >= limite {
+        (
+            Veredito::Ganhou,
+            format!(
+                "Com {rotulo} ganhou {ganho:.1} ms por pedido ({pct:.0}% mais rápido): mediana de {med_a:.1} ms para {med_b:.1} ms."
+            ),
+        )
+    } else if pior && -ganho >= limite {
+        (
+            Veredito::Piorou,
+            format!(
+                "Com {rotulo} ficou {:.1} ms mais lento por pedido: mediana de {med_a:.1} ms para {med_b:.1} ms.",
+                -ganho
+            ),
+        )
+    } else {
+        (
+            Veredito::SemDiferenca,
+            format!(
+                "Sem diferença com {rotulo}: mediana de {med_a:.1} ms (A) contra {med_b:.1} ms (B), dentro da variação entre as rodadas A."
+            ),
+        )
+    };
+    if matches!(veredito, Veredito::Ganhou) && rb + 0.2 < ra {
+        texto.push_str(&format!(" Atenção: nesse modo vieram menos respostas por pedido ({rb:.2} contra {ra:.2}); o ganho pode vir de ignorar a resposta de uma das centrais."));
+    }
+    if fb > fa + 2.0 && !matches!(veredito, Veredito::ErroNoAdaptador) {
+        texto.push_str(&format!(
+            " Atenção: mais falhas com {rotulo} ({fb:.1}% contra {fa:.1}%)."
+        ));
+    }
+    if dif > 10.0 {
+        texto.push_str(&format!(" Atenção: valores lidos diferem até {dif:.0}% entre A e B (pode ser só o carro mudando de rotação)."));
+    }
+    Comparacao {
+        rotulo: rotulo.to_string(),
+        digito,
+        mediana_a_ms: arred(med_a),
+        mediana_b_ms: arred(med_b),
+        ganho_ms: arred(ganho),
+        ganho_pct: arred(pct),
+        leituras_por_s_a: lps_a,
+        leituras_por_s_b: b.leituras_por_s,
+        respostas_a: ra,
+        respostas_b: rb,
+        taxa_falha_a_pct: fa,
+        taxa_falha_b_pct: fb,
+        diferenca_valores_pct: arred(dif),
+        consistente: melhor || pior,
+        veredito,
+        texto,
+    }
+}
+
+/// Compara cada rodada B (com dígito) do teste rápido com todas as rodadas A.
+pub fn comparar(rodadas: &[Rodada]) -> Vec<Comparacao> {
+    let a: Vec<&Rodada> = rodadas.iter().filter(|r| r.digito.is_none()).collect();
     let mut out = Vec::new();
     for (idx, b) in rodadas.iter().enumerate() {
         let Some(d) = b.digito else { continue };
-        let med_b = mediana(&b.latencias_ms);
-        let ganho = med_a - med_b;
-        let pct = if med_a > 0.0 {
-            ganho / med_a * 100.0
-        } else {
-            0.0
-        };
-        let vizinhas: Vec<f64> = [idx.checked_sub(1), Some(idx + 1)]
+        let vizinhas: Vec<&Rodada> = [idx.checked_sub(1), Some(idx + 1)]
             .into_iter()
             .flatten()
             .filter_map(|i| rodadas.get(i))
             .filter(|r| r.digito.is_none())
-            .map(|r| mediana(&r.latencias_ms))
             .collect();
-        let limite = (3.0f64).max(med_a * 0.05);
-        let melhor = !vizinhas.is_empty() && vizinhas.iter().all(|v| v - med_b >= limite);
-        let pior = !vizinhas.is_empty() && vizinhas.iter().all(|v| med_b - v >= limite);
-        // Valores lidos: mediana por pedido em A (todas as rodadas) contra B.
-        let mut dif = 0.0f64;
-        for (k, vb) in &b.valores_brutos {
-            let va: Vec<f64> = a
-                .iter()
-                .filter_map(|r| r.valores_brutos.get(k))
-                .flatten()
-                .copied()
-                .collect();
-            if va.is_empty() || vb.is_empty() {
-                continue;
-            }
-            let (ma, mb) = (mediana(&va), mediana(vb));
-            let ref_ = ma.abs().max(mb.abs());
-            if ref_ > 0.0 {
-                dif = dif.max((ma - mb).abs() / ref_ * 100.0);
-            }
-        }
-        let (ra, rb) = (media_resp(&a), b.respostas_por_pedido);
-        let (fa, fb) = (pct_falha(&a), pct_falha(&[b]));
-        let poucos = pool_a.len() < 20 || b.latencias_ms.len() < 10;
-        let recusou =
-            b.pedidos > 0 && (b.recusados * 2 >= b.pedidos || b.ok == 0 && b.sem_dados < b.pedidos);
-        let (veredito, mut texto) = if recusou {
-            (
-                Veredito::ErroNoAdaptador,
-                format!(
-                    "Erro neste adaptador: com o dígito {d} ele recusou ou falhou em {fb:.0}% dos pedidos (sem o dígito: {fa:.0}%). Não use esse recurso com ele."
-                ),
-            )
-        } else if poucos {
-            (
-                Veredito::Inconclusivo,
-                format!(
-                    "Poucas medições para concluir sobre o dígito {d}. Repita com um tempo maior (--duracao)."
-                ),
-            )
-        } else if melhor && ganho >= limite {
-            (
-                Veredito::Ganhou,
-                format!(
-                    "Com o dígito {d} ganhou {ganho:.1} ms por pedido ({pct:.0}% mais rápido): mediana de {med_a:.1} ms para {med_b:.1} ms."
-                ),
-            )
-        } else if pior && -ganho >= limite {
-            (
-                Veredito::Piorou,
-                format!(
-                    "Com o dígito {d} ficou {:.1} ms mais lento por pedido: mediana de {med_a:.1} ms para {med_b:.1} ms.",
-                    -ganho
-                ),
-            )
-        } else {
-            (
-                Veredito::SemDiferenca,
-                format!(
-                    "Sem diferença com o dígito {d}: mediana de {med_a:.1} ms (A) contra {med_b:.1} ms (B), dentro da variação entre as rodadas A."
-                ),
-            )
-        };
-        if matches!(veredito, Veredito::Ganhou) && rb + 0.2 < ra {
-            texto.push_str(&format!(
-                " Atenção: nesse modo vieram menos respostas por pedido ({rb:.2} contra {ra:.2}); o ganho pode vir de ignorar a resposta de uma das centrais."
-            ));
-        }
-        if fb > fa + 2.0 && !matches!(veredito, Veredito::ErroNoAdaptador) {
-            texto.push_str(&format!(
-                " Atenção: mais falhas com o dígito ({fb:.1}% contra {fa:.1}%)."
-            ));
-        }
-        if dif > 10.0 {
-            texto.push_str(&format!(" Atenção: valores lidos diferem até {dif:.0}% entre A e B (pode ser só o carro mudando de rotação)."));
-        }
-        out.push(Comparacao {
-            digito: d,
-            mediana_a_ms: arred(med_a),
-            mediana_b_ms: arred(med_b),
-            ganho_ms: arred(ganho),
-            ganho_pct: arred(pct),
-            respostas_a: ra,
-            respostas_b: rb,
-            taxa_falha_a_pct: fa,
-            taxa_falha_b_pct: fb,
-            diferenca_valores_pct: arred(dif),
-            consistente: melhor || pior,
-            veredito,
-            texto,
-        });
+        out.push(comparar_par(
+            &format!("o dígito {d}"),
+            Some(d),
+            &a,
+            b,
+            &vizinhas,
+        ));
     }
     out
 }
 
-/// Relatório completo (sem chassi/VIN: a ferramenta nunca lê o chassi).
+/// Relatório do teste rápido (sem chassi/VIN: a ferramenta nunca lê o chassi).
 #[derive(Debug, Clone, Serialize)]
 pub struct Relatorio {
     pub ferramenta: String,
@@ -567,8 +739,8 @@ pub fn veredito_geral(c: &[Comparacao]) -> String {
             " (mas perdendo respostas de uma das centrais)"
         };
         return format!(
-            "GANHOU {:.1} ms por pedido com o dígito {} ({:.0}% mais rápido){aviso}.",
-            g.ganho_ms, g.digito, g.ganho_pct
+            "GANHOU {:.1} ms por pedido com {} ({:.0}% mais rápido){aviso}.",
+            g.ganho_ms, g.rotulo, g.ganho_pct
         );
     }
     if !c.is_empty() && c.iter().all(|c| c.veredito == Veredito::ErroNoAdaptador) {
@@ -581,6 +753,53 @@ pub fn veredito_geral(c: &[Comparacao]) -> String {
         return "PIOROU: o dígito deixou os pedidos mais lentos.".into();
     }
     "SEM DIFERENÇA: o dígito não encurtou o tempo neste adaptador e carro.".into()
+}
+
+pub fn linha_rodada(x: &Rodada) -> String {
+    format!(
+        "  {:<9} {:>4} pedidos {:>5.1}/s ({:>5.1} leituras/s) | mediana {:>6.1} ms  média {:>6.1}  p95 {:>6.1}  mín {:>6.1}  máx {:>6.1} | respostas/pedido {:.2} | sem dados {}, recusados {}, timeouts {}, cortadas {}, outros erros {}{}",
+        x.nome,
+        x.pedidos,
+        x.pedidos_por_s,
+        x.leituras_por_s,
+        x.latencia.mediana_ms,
+        x.latencia.media_ms,
+        x.latencia.p95_ms,
+        x.latencia.min_ms,
+        x.latencia.max_ms,
+        x.respostas_por_pedido,
+        x.sem_dados,
+        x.recusados,
+        x.timeouts,
+        x.cortadas,
+        x.erros,
+        if x.interrompida {
+            " | ENCERRADA MAIS CEDO (10 falhas seguidas)"
+        } else {
+            ""
+        }
+    )
+}
+
+pub fn linha_comparacao(c: &Comparacao) -> String {
+    format!(
+        "{}\n  A {:.1} ms -> B {:.1} ms | leituras/s {:.1} -> {:.1} | respostas/pedido {:.2} -> {:.2} | falhas {:.1}% -> {:.1}% | valores diferem até {:.1}%{}",
+        c.texto,
+        c.mediana_a_ms,
+        c.mediana_b_ms,
+        c.leituras_por_s_a,
+        c.leituras_por_s_b,
+        c.respostas_a,
+        c.respostas_b,
+        c.taxa_falha_a_pct,
+        c.taxa_falha_b_pct,
+        c.diferenca_valores_pct,
+        if c.consistente {
+            " | resultado repetido nas rodadas A vizinhas"
+        } else {
+            ""
+        }
+    )
 }
 
 pub fn texto(r: &Relatorio) -> String {
@@ -603,47 +822,14 @@ pub fn texto(r: &Relatorio) -> String {
     l(String::new());
     l("Rodadas (A = pedido normal, B = com o dígito de respostas):".into());
     for x in &r.rodadas {
-        l(format!(
-            "  {:<3} {:>4} pedidos {:>5.1}/s | mediana {:>6.1} ms  média {:>6.1}  p95 {:>6.1}  mín {:>6.1}  máx {:>6.1} | respostas/pedido {:.2} | sem dados {}, recusados {}, timeouts {}, cortadas {}, outros erros {}{}",
-            x.nome,
-            x.pedidos,
-            x.pedidos_por_s,
-            x.latencia.mediana_ms,
-            x.latencia.media_ms,
-            x.latencia.p95_ms,
-            x.latencia.min_ms,
-            x.latencia.max_ms,
-            x.respostas_por_pedido,
-            x.sem_dados,
-            x.recusados,
-            x.timeouts,
-            x.cortadas,
-            x.erros,
-            if x.interrompida {
-                " | ENCERRADA MAIS CEDO (10 falhas seguidas)"
-            } else {
-                ""
-            }
-        ));
+        l(linha_rodada(x));
+        for e in &x.exemplos_falha {
+            l(format!("      falha: {e}"));
+        }
     }
     l(String::new());
     for c in &r.comparacoes {
-        l(format!("Dígito {}: {}", c.digito, c.texto));
-        l(format!(
-            "  A {:.1} ms -> B {:.1} ms | respostas/pedido {:.2} -> {:.2} | falhas {:.1}% -> {:.1}% | valores diferem até {:.1}%{}",
-            c.mediana_a_ms,
-            c.mediana_b_ms,
-            c.respostas_a,
-            c.respostas_b,
-            c.taxa_falha_a_pct,
-            c.taxa_falha_b_pct,
-            c.diferenca_valores_pct,
-            if c.consistente {
-                " | resultado repetido nas rodadas A vizinhas"
-            } else {
-                ""
-            }
-        ));
+        l(linha_comparacao(c));
     }
     l(String::new());
     l(format!("VEREDITO: {}", r.veredito_geral));
@@ -661,47 +847,98 @@ mod testes {
 
     #[test]
     fn so_leitura_simples_passa() {
-        for ok in ["010C", "010c", "010C1", "0900", "09002", "01 0D"] {
+        for ok in [
+            "010C",
+            "010c",
+            "010C1",
+            "0900",
+            "09002",
+            "01 0D",
+            "010C0D05",
+            "010C0D051",
+            "010C0D0504110B",
+            "010C0D0504110B1",
+        ] {
             assert!(pedido_permitido(ok), "{ok}");
         }
         for ruim in [
-            "04", "0100FF", "ATZ", "ATSP6", "2201", "010C0", "010CA", "0902", "010", "03", "14",
+            "04",
+            "ATZ",
+            "ATSP6",
+            "2201",
+            "010C0",
+            "010CA",
+            "010",
+            "03",
+            "14",
             "0A00",
+            "0902",
+            "09000D",
+            "010C0D0504110B0F",
+            "0100010203040506070809",
         ] {
-            if ruim == "0902" {
-                // Chassi é modo 09 válido e de leitura; a ferramenta apenas não o pede.
-                assert!(pedido_permitido(ruim));
-            } else {
-                assert!(!pedido_permitido(ruim), "{ruim}");
-            }
+            assert!(!pedido_permitido(ruim), "{ruim}");
+        }
+    }
+
+    #[test]
+    fn so_at_temporario_passa() {
+        for ok in ["ATRV", "ATS0", "ATS1", "ATAT0", "ATAT2", "ATST0A", "ATST10"] {
+            assert!(at_permitido(ok), "{ok}");
+        }
+        for ruim in [
+            "ATZ",
+            "ATPP 0C SV 19",
+            "ATSD01",
+            "ATBRD23",
+            "ATCV1200",
+            "ATSP6",
+            "ATSH7E0",
+            "ATCAF0",
+            "ATLP",
+            "ATST",
+            "ATST100",
+            "ATATA",
+            "ATWM01",
+        ] {
+            assert!(!at_permitido(ruim), "{ruim}");
         }
     }
 
     #[test]
     fn classifica_respostas() {
+        let rpm = Pedido::novo(1, vec![(0x0C, 2)]);
         assert_eq!(
-            classificar("41 0C 1A F8\r\r>", "010C", "010C", 2),
-            (Resultado::Ok, 1, Some(6904.0))
+            classificar("41 0C 1A F8\r\r>", "010C", &rpm).0,
+            Resultado::Ok
         );
         assert_eq!(
-            classificar("41 0C 1A F8\r41 0C 1A F9\r\r>", "010C", "010C", 2).1,
+            classificar("41 0C 1A F8\r\r>", "010C", &rpm).2,
+            vec![("010C".to_string(), 6904.0)]
+        );
+        assert_eq!(
+            classificar("41 0C 1A F8\r41 0C 1A F9\r\r>", "010C", &rpm).1,
             2
         );
         assert_eq!(
-            classificar("NO DATA\r\r>", "010C", "010C", 2).0,
+            classificar("NO DATA\r\r>", "010C", &rpm).0,
             Resultado::SemDados
         );
+        assert_eq!(classificar("?\r\r>", "010C1", &rpm).0, Resultado::Recusado);
         assert_eq!(
-            classificar("?\r\r>", "010C1", "010C", 2).0,
-            Resultado::Recusado
-        );
-        assert_eq!(
-            classificar("41 0C 1A\r\r>", "010C", "010C", 2).0,
+            classificar("41 0C 1A\r\r>", "010C", &rpm).0,
             Resultado::Cortada
         );
         assert_eq!(
-            classificar("CAN ERROR\r\r>", "010C", "010C", 2).0,
+            classificar("CAN ERROR\r\r>", "010C", &rpm).0,
             Resultado::Erro
+        );
+        let grupo = Pedido::novo(1, vec![(0x0C, 2), (0x0D, 1)]);
+        let (r, n, v) = classificar("41 0C 1A F8 0D 32\r\r>", "010C0D", &grupo);
+        assert_eq!((r, n, v.len()), (Resultado::Ok, 1, 2));
+        assert_eq!(
+            classificar("41 0C 1A F8 0D\r\r>", "010C0D", &grupo).0,
+            Resultado::Cortada
         );
     }
 

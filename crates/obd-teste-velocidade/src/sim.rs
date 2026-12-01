@@ -1,9 +1,10 @@
 //! Adaptador simulado para testar a ferramenta sem carro.
 //!
 //! Usa o simulador do núcleo (um carro virtual) e põe por cima o comportamento
-//! da hipótese: o carro tem duas centrais que respondem a cada pedido; sem o
-//! dígito o adaptador espera o tempo limite adaptativo antes de entregar;
-//! com o dígito `n` entrega assim que chegam `n` respostas.
+//! da hipótese: o carro tem duas centrais que respondem a cada pedido simples;
+//! sem o dígito o adaptador espera o tempo limite adaptativo antes de entregar;
+//! com o dígito `n` entrega assim que chegam `n` respostas. Pedidos em grupo
+//! (vários PIDs) só têm uma central respondendo.
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -42,6 +43,10 @@ pub struct AdaptadorSimulado {
     base_ms: u64,
     espera_ms: u64,
     medindo: Arc<AtomicBool>,
+    /// `ATAT0/1/2`.
+    modo_adaptativo: u8,
+    /// `ATST xx` (unidades de 4 ms), se definido.
+    st: Option<u64>,
     pendente: Vec<u8>,
     saida: VecDeque<u8>,
 }
@@ -60,6 +65,8 @@ impl AdaptadorSimulado {
             base_ms: 6,
             espera_ms: if cenario == Cenario::Igual { 0 } else { 30 },
             medindo: medindo.clone(),
+            modo_adaptativo: 1,
+            st: None,
             pendente: Vec::new(),
             saida: VecDeque::new(),
         };
@@ -79,49 +86,91 @@ impl AdaptadorSimulado {
         Ok(String::from_utf8_lossy(&texto).into_owned())
     }
 
+    /// Espera extra de quem não sabe quantas respostas virão.
+    fn espera_efetiva(&self) -> u64 {
+        let e = match self.modo_adaptativo {
+            2 => self.espera_ms * 2 / 3,
+            _ => self.espera_ms,
+        };
+        match (self.modo_adaptativo, self.st) {
+            (0, Some(st)) => e.min(st * 4),
+            _ => e,
+        }
+    }
+
     fn comando(&mut self, linha: &str) -> Result<()> {
         let c: String = linha
             .chars()
             .filter(|c| !c.is_whitespace())
             .collect::<String>()
             .to_ascii_uppercase();
+        let medindo = self.medindo.load(Ordering::Relaxed);
+        if let Some(d) = c.strip_prefix("ATAT") {
+            self.modo_adaptativo = d.parse().unwrap_or(1);
+            self.saida.extend(b"OK\r\r>".iter().copied());
+            return Ok(());
+        }
+        if let Some(h) = c.strip_prefix("ATST") {
+            self.st = u64::from_str_radix(h, 16).ok();
+            self.saida.extend(b"OK\r\r>".iter().copied());
+            return Ok(());
+        }
+        if c == "ATZ" || c == "ATD" {
+            self.modo_adaptativo = 1;
+            self.st = None;
+        }
         let hex = c.bytes().all(|b| b.is_ascii_hexdigit());
-        if !self.medindo.load(Ordering::Relaxed) || c.starts_with("AT") || !hex || c.len() < 4 {
+        if !medindo || c.starts_with("AT") || !hex || c.len() < 4 {
+            if medindo && c == "ATRV" {
+                sleep(Duration::from_millis(self.base_ms));
+            }
             let t = self.perguntar(linha)?;
             self.saida.extend(t.bytes());
             return Ok(());
         }
-        let digito = (c.len() % 2 == 1).then(|| c.as_bytes()[c.len() - 1] - b'0');
+        let impar = c.len() % 2 == 1;
+        let digito = impar.then(|| c.as_bytes()[c.len() - 1] - b'0');
         if digito.is_some() && self.cenario == Cenario::Recusa {
             self.saida.extend(b"?\r\r>".iter().copied());
             return Ok(());
         }
-        let base = &c[..4];
+        let base = &c[..c.len() - usize::from(impar)];
         let texto = self.perguntar(base)?;
         let linhas: Vec<&str> = texto
             .split(['\r', '\n'])
             .map(str::trim)
             .filter(|l| !l.is_empty() && *l != ">")
             .collect();
-        let resposta = linhas.iter().find(|l| {
-            l.replace(' ', "")
-                .starts_with(if &base[..2] == "01" { "41" } else { "49" })
-        });
+        let prefixo = if &base[..2] == "01" { "41" } else { "49" };
+        let resposta = linhas
+            .iter()
+            .find(|l| {
+                let c = l.replace(' ', "");
+                c.strip_prefix("0:").unwrap_or(&c).starts_with(prefixo)
+            })
+            .copied();
         let Some(resposta) = resposta else {
             // Sem dados / erro: repete o que o carro virtual disse.
             self.saida.extend(texto.bytes());
             return Ok(());
         };
-        // As duas centrais respondem.
-        let todas = [*resposta, *resposta];
-        let (entregues, espera) = match digito {
-            None => (2, self.espera_ms),
-            Some(n) if n <= 2 => (n as usize, 0),
-            Some(_) => (2, self.espera_ms),
+        // Pedido simples: duas centrais respondem. Em grupo: só uma.
+        let simples = linhas.len() == 1;
+        let centrais = if simples { 2 } else { 1 };
+        let espera = match digito {
+            Some(n) if usize::from(n) <= centrais => 0,
+            _ => self.espera_efetiva(),
         };
         sleep(Duration::from_millis(self.base_ms + espera));
-        for l in &todas[..entregues] {
-            self.saida.extend(format!("{l}\r").bytes());
+        let entregues = digito.map_or(centrais, |n| usize::from(n).min(centrais));
+        if simples {
+            for _ in 0..entregues {
+                self.saida.extend(format!("{resposta}\r").bytes());
+            }
+        } else {
+            for l in &linhas {
+                self.saida.extend(format!("{l}\r").bytes());
+            }
         }
         self.saida.extend(b"\r>".iter().copied());
         Ok(())

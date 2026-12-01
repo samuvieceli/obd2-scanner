@@ -3,26 +3,33 @@
 
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
-use std::sync::atomic::Ordering;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use obd_core::elm327::{Elm327, ElmConfig};
-use obd_core::transport::Transport;
-use obd_core::transport::serial::{SerialTransport, list_ports};
+use obd_core::transport::serial::{list_ports, open_auto};
+use obd_core::transport::{COMMON_BAUD_RATES, Transport};
+use obd_teste_velocidade::bateria::{self, AdaptadorInfo, Bateria, Conexao};
 use obd_teste_velocidade::sim::{AdaptadorSimulado, Cenario};
 use obd_teste_velocidade::{
-    Medida, PEDIDOS, Relatorio, comparar, plano, rodar, texto, veredito_geral,
+    Medida, PIDS_MODO01, Relatorio, Variante, comparar, montar_pedidos, plano, rodar, texto,
+    veredito_geral,
 };
 
 const AJUDA: &str = "\
-Teste de velocidade do adaptador ELM327 (só leitura, não grava nada no carro).
+Testes de velocidade e de qualidade da conexão com o adaptador ELM327.
+Só leitura: não grava nada no carro nem na memória do adaptador.
 
 Uso: obd2-teste-velocidade [opções]
+  (sem opções)        teste rápido: o dígito de número de respostas acelera?
+  --bateria           bateria completa (uns 10 minutos) com relatório detalhado
   --listar            lista as portas COM e sai
-  --porta COM4        porta do adaptador (padrão: COM4)
-  --baud 38400        velocidade da porta (padrão: 38400)
-  --duracao 30        segundos de cada rodada (padrão: 30)
-  --digitos 1,2       dígitos de número de respostas a testar (padrão: 1,2)
+  --porta COM3        porta do adaptador (padrão: detecta sozinho)
+  --baud 38400        velocidade da porta (padrão: detecta sozinho)
+  --duracao 30        segundos de cada rodada (padrão: 30; na bateria, 15)
+  --estabilidade 3    minutos do teste de estabilidade da bateria (0 desliga)
+  --digitos 1,2       dígitos do teste rápido (padrão: 1,2)
   --saida PASTA       onde gravar o relatório (padrão: pasta atual)
   --sem-pausa         não espera Enter no fim
   --simulador         usa um adaptador de mentira (não precisa de carro)
@@ -32,9 +39,11 @@ Uso: obd2-teste-velocidade [opções]
 
 struct Opcoes {
     listar: bool,
-    porta: String,
-    baud: u32,
-    duracao: f64,
+    bateria: bool,
+    porta: Option<String>,
+    baud: Option<u32>,
+    duracao: Option<f64>,
+    estabilidade: f64,
     digitos: Vec<u8>,
     saida: PathBuf,
     pausa: bool,
@@ -45,9 +54,11 @@ struct Opcoes {
 fn ler_opcoes() -> Result<Option<Opcoes>, String> {
     let mut o = Opcoes {
         listar: false,
-        porta: "COM4".into(),
-        baud: 38_400,
-        duracao: 30.0,
+        bateria: false,
+        porta: None,
+        baud: None,
+        duracao: None,
+        estabilidade: 3.0,
         digitos: vec![1, 2],
         saida: PathBuf::from("."),
         pausa: true,
@@ -60,21 +71,31 @@ fn ler_opcoes() -> Result<Option<Opcoes>, String> {
         match a.as_str() {
             "--ajuda" | "-h" | "--help" => return Ok(None),
             "--listar" => o.listar = true,
+            "--bateria" => o.bateria = true,
             "--sem-pausa" => o.pausa = false,
             "--simulador" => {
                 o.simulador = true;
                 o.pausa = false;
             }
-            "--porta" => o.porta = valor("--porta")?,
-            "--baud" => o.baud = valor("--baud")?.parse().map_err(|_| "baud inválido")?,
+            "--porta" => o.porta = Some(valor("--porta")?),
+            "--baud" => o.baud = Some(valor("--baud")?.parse().map_err(|_| "baud inválido")?),
             "--duracao" => {
-                o.duracao = valor("--duracao")?
+                let d: f64 = valor("--duracao")?
                     .parse()
                     .map_err(|_| "duração inválida")?;
-                if !(0.2..=600.0).contains(&o.duracao) {
+                if !(0.2..=600.0).contains(&d) {
                     return Err(
                         "a duração de cada rodada deve ficar entre 0,2 e 600 segundos".into(),
                     );
+                }
+                o.duracao = Some(d);
+            }
+            "--estabilidade" => {
+                o.estabilidade = valor("--estabilidade")?
+                    .parse()
+                    .map_err(|_| "minutos inválidos")?;
+                if !(0.0..=60.0).contains(&o.estabilidade) {
+                    return Err("a estabilidade aceita de 0 a 60 minutos".into());
                 }
             }
             "--digitos" => {
@@ -112,159 +133,349 @@ fn restaurar(elm: &mut Elm327) -> bool {
     d && z
 }
 
-/// Abre a porta e prepara o adaptador. No Bluetooth, o Windows só termina de
-/// ligar o rádio depois de abrir a porta, e a primeira escrita pode falhar:
-/// por isso tenta até 3 vezes, reabrindo a porta com uma pausa.
-fn conectar(
-    o: &Opcoes,
-) -> Result<
-    (
-        Elm327,
-        Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
-    ),
-    String,
-> {
+struct Ligado {
+    elm: Elm327,
+    chave: Option<Arc<AtomicBool>>,
+    conexao: Conexao,
+}
+
+/// Portas a tentar: a pedida, ou todas as que podem ser de adaptador
+/// (Bluetooth de saída primeiro, depois USB; as de entrada ficam de fora).
+fn candidatas(o: &Opcoes) -> Vec<String> {
+    if let Some(p) = &o.porta {
+        return vec![p.clone()];
+    }
+    list_ports()
+        .into_iter()
+        .filter(|p| !matches!(p.kind.as_str(), "bluetooth_in" | "pci"))
+        .map(|p| p.name)
+        .collect()
+}
+
+/// Detecta a porta e a velocidade (quando não foram dadas), abre e prepara o
+/// adaptador. No Bluetooth o Windows só termina de ligar o rádio depois de
+/// abrir a porta e a primeira escrita pode falhar: tenta até 3 voltas.
+fn conectar(o: &Opcoes) -> Result<Ligado, String> {
     if o.simulador {
         let (s, chave) = AdaptadorSimulado::novo(o.cenario);
         let mut elm = Elm327::new(Box::new(s), ElmConfig::default());
         elm.initialize().map_err(|e| e.to_string())?;
-        return Ok((elm, Some(chave)));
+        return Ok(Ligado {
+            elm,
+            chave: Some(chave),
+            conexao: Conexao {
+                porta: "simulador".into(),
+                velocidade: 0,
+                detectada_automaticamente: false,
+            },
+        });
     }
+    let taxas: Vec<u32> = o
+        .baud
+        .map_or_else(|| COMMON_BAUD_RATES.to_vec(), |b| vec![b]);
     let mut ultimo = String::new();
-    for tentativa in 1..=3 {
-        if tentativa > 1 {
-            println!("Tentando de novo ({tentativa} de 3)...");
+    for volta in 1..=3 {
+        let portas = candidatas(o);
+        if portas.is_empty() {
+            return Err("Nenhuma porta serial encontrada. Pareie o adaptador Bluetooth no Windows ou ligue o cabo USB e tente de novo.".into());
+        }
+        if volta > 1 {
+            println!("Tentando de novo (volta {volta} de 3)...");
             std::thread::sleep(Duration::from_secs(3));
         }
-        let t: Box<dyn Transport> = match SerialTransport::open(&o.porta, o.baud) {
-            Ok(t) => Box::new(t),
-            Err(e) => {
-                ultimo = format!(
-                    "Não consegui abrir {}: {e}. Feche o OBD2 Scanner e outros programas que usem o adaptador e confira a porta com --listar.",
-                    o.porta
-                );
+        for porta in portas {
+            println!("Testando a porta {porta}...");
+            let (t, achada) = match open_auto(&porta, &taxas) {
+                Ok(x) => x,
+                Err(e) => {
+                    ultimo = format!(
+                        "Não consegui abrir {porta}: {e}. Feche o OBD2 Scanner e outros programas que usem o adaptador."
+                    );
+                    continue;
+                }
+            };
+            let velocidade = achada.unwrap_or(taxas[0]);
+            if achada.is_none() && o.porta.is_none() {
+                ultimo = format!("A porta {porta} não respondeu como adaptador ELM327.");
                 continue;
             }
-        };
-        let mut elm = Elm327::new(t, ElmConfig::default());
-        match elm.initialize() {
-            Ok(_) => return Ok((elm, None)),
-            Err(e) => {
-                let _ = restaurar(&mut elm);
-                ultimo = format!(
-                    "Não consegui falar com o adaptador em {} a {}: {e}. Confira: adaptador encaixado e com luz acesa, ignição ligada, Bluetooth pareado, OBD2 Scanner fechado e a porta certa (rode com --listar e use a porta marcada como bluetooth, não a bluetooth_in).",
-                    o.porta, o.baud
-                );
+            let mut elm = Elm327::new(Box::new(t) as Box<dyn Transport>, ElmConfig::default());
+            match elm.initialize() {
+                Ok(_) => {
+                    println!("Adaptador encontrado em {porta} a {velocidade} baud.");
+                    return Ok(Ligado {
+                        elm,
+                        chave: None,
+                        conexao: Conexao {
+                            porta,
+                            velocidade,
+                            detectada_automaticamente: o.porta.is_none() || o.baud.is_none(),
+                        },
+                    });
+                }
+                Err(e) => {
+                    let _ = restaurar(&mut elm);
+                    ultimo = format!(
+                        "Falei com {porta} a {velocidade} baud, mas não com o carro: {e}. Ligue a ignição."
+                    );
+                }
             }
         }
     }
-    Err(ultimo)
+    Err(format!(
+        "{ultimo} Confira: adaptador encaixado e com luz acesa, ignição ligada, Bluetooth pareado, OBD2 Scanner fechado (rode com --listar para ver as portas)."
+    ))
+}
+
+fn medida_de<'a>(elm: &'a mut Elm327) -> (Medida<'a>, Vec<String>) {
+    let suportados = elm.info.supported_pids.clone();
+    let pids: Vec<(u8, usize)> = PIDS_MODO01
+        .iter()
+        .copied()
+        .filter(|(p, _)| suportados.is_empty() || suportados.contains(p))
+        .collect();
+    let nomes = pids.iter().map(|(p, _)| format!("01{p:02X}")).collect();
+    let (unicos, grupos) = montar_pedidos(&pids);
+    (
+        Medida {
+            elm,
+            unicos,
+            grupos,
+        },
+        nomes,
+    )
+}
+
+fn gravar(
+    o: &Opcoes,
+    prefixo: &str,
+    txt: &str,
+    json: &str,
+    csv: Option<&str>,
+) -> Result<(), String> {
+    let carimbo = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let _ = std::fs::create_dir_all(&o.saida);
+    let base = o.saida.join(format!("{prefixo}-{carimbo}"));
+    let erro = |e: std::io::Error| format!("não consegui gravar o relatório: {e}");
+    std::fs::write(base.with_extension("txt"), txt).map_err(erro)?;
+    std::fs::write(base.with_extension("json"), json).map_err(erro)?;
+    if let Some(c) = csv {
+        std::fs::write(base.with_extension("csv"), c).map_err(erro)?;
+        println!(
+            "Relatório gravado em {0}.txt, .json e .csv (todos os pedidos)",
+            base.display()
+        );
+    } else {
+        println!("Relatório gravado em {0}.txt e .json", base.display());
+    }
+    Ok(())
 }
 
 fn executar(o: &Opcoes) -> Result<(), String> {
     println!("Conectando e preparando o adaptador (pode levar alguns segundos)...");
-    let (mut elm, chave) = conectar(o)?;
-    let info = elm.info.clone();
-    let pedidos: Vec<(String, usize)> = PEDIDOS
-        .iter()
-        .filter(|(c, _)| {
-            c.starts_with("09")
-                || info.supported_pids.is_empty()
-                || info
-                    .supported_pids
-                    .contains(&u8::from_str_radix(&c[2..], 16).unwrap_or(0))
-        })
-        .map(|(c, n)| (c.to_string(), *n))
-        .collect();
-    println!("Adaptador: {} | Protocolo: {}", info.version, info.protocol);
+    let inicio = Instant::now();
+    let mut lig = conectar(o)?;
+    let info = lig.elm.info.clone();
+    let tensao_inicial = bateria::tensao(&mut lig.elm);
     println!(
-        "Pedidos: {}",
-        pedidos
-            .iter()
-            .map(|p| p.0.as_str())
-            .collect::<Vec<_>>()
-            .join(" ")
+        "Adaptador: {} | Protocolo: {} | Tensão: {}",
+        info.version, info.protocol, tensao_inicial
     );
-    let rodadas_plano = plano(&o.digitos);
-    println!(
-        "{} rodadas de {} s (cerca de {} s no total). Não dirija durante o teste.\n",
-        rodadas_plano.len(),
-        o.duracao,
-        (rodadas_plano.len() as f64 * o.duracao).round()
-    );
-    if let Some(c) = &chave {
+    if let Some(c) = &lig.chave {
         c.store(true, Ordering::Relaxed);
     }
-    let usados: Vec<String> = pedidos.iter().map(|p| p.0.clone()).collect();
-    let mut medida = Medida {
-        elm: &mut elm,
-        pedidos,
-    };
-    let mut rodadas = Vec::new();
-    let mut falha = None;
-    for (nome, digito) in &rodadas_plano {
-        println!(
-            "Rodada {nome}{}...",
-            digito.map_or(String::new(), |d| format!(" (dígito {d})"))
-        );
-        match rodar(
+    let chave = lig.chave.clone();
+    let conexao = lig.conexao.clone();
+    let (mut medida, usados) = medida_de(&mut lig.elm);
+    println!(
+        "Parâmetros: {}\nNão dirija durante o teste.\n",
+        usados.join(" ")
+    );
+    let resultado = if o.bateria {
+        rodar_bateria(
+            o,
             &mut medida,
-            nome,
-            *digito,
-            Duration::from_secs_f64(o.duracao),
-            &mut |l| println!("{l}"),
-        ) {
-            Ok(r) => rodadas.push(r),
-            Err(e) => {
-                falha = Some(e.to_string());
-                break;
-            }
+            &info,
+            conexao,
+            usados,
+            tensao_inicial,
+            inicio,
+        )
+    } else {
+        rodar_rapido(o, &mut medida, &info, conexao, usados)
+    };
+    let _ = chave;
+    let restaurado = restaurar(&mut lig.elm);
+    match resultado {
+        Ok(Saida::Rapido(mut r)) => {
+            r.adaptador_restaurado = restaurado;
+            let t = texto(&r);
+            println!("\n{t}");
+            gravar(
+                o,
+                "teste-velocidade",
+                &t,
+                &serde_json::to_string_pretty(&r).map_err(|e| e.to_string())?,
+                None,
+            )
         }
-    }
-    let restaurado = restaurar(&mut elm);
-    if let Some(f) = falha {
-        return Err(format!(
-            "Teste interrompido: {f}. Adaptador {}.",
+        Ok(Saida::Bateria(mut b)) => {
+            b.adaptador.tensao_final = bateria::tensao(&mut lig.elm);
+            b.adaptador_restaurado = restaurado;
+            b.duracao_total_s = (inicio.elapsed().as_secs_f64() * 10.0).round() / 10.0;
+            b.conclusoes = bateria::conclusoes(&b);
+            let t = bateria::texto(&b);
+            println!("\n{t}");
+            gravar(
+                o,
+                "relatorio-conexao",
+                &t,
+                &serde_json::to_string_pretty(&b).map_err(|e| e.to_string())?,
+                Some(&bateria::csv(&b)),
+            )
+        }
+        Err(e) => Err(format!(
+            "Teste interrompido: {e}. Adaptador {}.",
             if restaurado {
                 "restaurado"
             } else {
                 "não restaurado: desligue e ligue de novo"
             }
-        ));
+        )),
+    }
+}
+
+enum Saida {
+    Rapido(Box<Relatorio>),
+    Bateria(Box<Bateria>),
+}
+
+fn rodar_rapido(
+    o: &Opcoes,
+    medida: &mut Medida<'_>,
+    info: &obd_core::elm327::AdapterInfo,
+    conexao: Conexao,
+    usados: Vec<String>,
+) -> Result<Saida, String> {
+    let dur = o.duracao.unwrap_or(30.0);
+    let rodadas_plano = plano(&o.digitos);
+    println!(
+        "{} rodadas de {dur} s (cerca de {} s no total).\n",
+        rodadas_plano.len(),
+        (rodadas_plano.len() as f64 * dur).round()
+    );
+    let mut rodadas = Vec::new();
+    for (nome, digito) in &rodadas_plano {
+        println!(
+            "Rodada {nome}{}...",
+            digito.map_or(String::new(), |d| format!(" (dígito {d})"))
+        );
+        let v = Variante {
+            at: vec![],
+            digito: *digito,
+            multi: false,
+        };
+        let desc = if digito.is_some() {
+            "com dígito"
+        } else {
+            "normal"
+        };
+        rodadas.push(
+            rodar(
+                medida,
+                nome,
+                desc,
+                &v,
+                Duration::from_secs_f64(dur),
+                &mut |l| println!("{l}"),
+            )
+            .map_err(|e| e.to_string())?,
+        );
     }
     let comparacoes = comparar(&rodadas);
-    let relatorio = Relatorio {
+    Ok(Saida::Rapido(Box::new(Relatorio {
         ferramenta: "obd2-teste-velocidade".into(),
         versao: env!("CARGO_PKG_VERSION").into(),
         conexao: if o.simulador {
             format!("simulador ({:?})", o.cenario)
         } else {
-            format!("{} @ {}", o.porta, o.baud)
+            format!("{} @ {}", conexao.porta, conexao.velocidade)
         },
         adaptador: info.version.clone(),
         protocolo: info.protocol.clone(),
         pedidos_usados: usados,
-        duracao_por_rodada_s: o.duracao,
+        duracao_por_rodada_s: dur,
         rodadas,
         veredito_geral: veredito_geral(&comparacoes),
         comparacoes,
-        adaptador_restaurado: restaurado,
+        adaptador_restaurado: false,
         simulado: o.simulador,
+    })))
+}
+
+fn rodar_bateria(
+    o: &Opcoes,
+    medida: &mut Medida<'_>,
+    info: &obd_core::elm327::AdapterInfo,
+    conexao: Conexao,
+    usados: Vec<String>,
+    tensao_inicial: String,
+    inicio: Instant,
+) -> Result<Saida, String> {
+    let dur = Duration::from_secs_f64(o.duracao.unwrap_or(15.0));
+    let e = |x: obd_core::ObdError| x.to_string();
+    let mut p = |l: &str| println!("{l}");
+    println!("Medindo o tempo mínimo do rádio...");
+    let piso = bateria::medir_piso(medida.elm, 60);
+    println!("Verificando quantas centrais respondem a cada pedido...");
+    let respostas = bateria::medir_respostas(medida, 8).map_err(e)?;
+    let mut experimentos = Vec::new();
+    for ex in bateria::experimentos() {
+        println!("\n== {} ==", ex.titulo);
+        experimentos.push(bateria::rodar_experimento(medida, &ex, dur, &mut p).map_err(e)?);
+    }
+    let estabilidade = if o.estabilidade > 0.0 {
+        println!("\n== Estabilidade ({} min) ==", o.estabilidade);
+        let var = Variante {
+            at: vec![],
+            digito: Some(1),
+            multi: false,
+        };
+        Some(bateria::rodar_estabilidade(medida, o.estabilidade, &var, &mut p).map_err(e)?)
+    } else {
+        None
     };
-    let t = texto(&relatorio);
-    println!("\n{t}");
-    let carimbo = SystemTime::now()
+    let sistema = format!("{} {}", std::env::consts::OS, std::env::consts::ARCH);
+    let inicio_unix = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    let _ = std::fs::create_dir_all(&o.saida);
-    let base = o.saida.join(format!("teste-velocidade-{carimbo}"));
-    let json = serde_json::to_string_pretty(&relatorio).map_err(|e| e.to_string())?;
-    std::fs::write(base.with_extension("txt"), &t)
-        .map_err(|e| format!("não consegui gravar o relatório: {e}"))?;
-    std::fs::write(base.with_extension("json"), json)
-        .map_err(|e| format!("não consegui gravar o relatório: {e}"))?;
-    println!("Relatório gravado em {}.txt e .json", base.display());
-    Ok(())
+        .map_or(0, |d| d.as_secs())
+        .saturating_sub(inicio.elapsed().as_secs());
+    Ok(Saida::Bateria(Box::new(Bateria {
+        ferramenta: "obd2-teste-velocidade".into(),
+        versao: env!("CARGO_PKG_VERSION").into(),
+        inicio_unix,
+        duracao_total_s: 0.0,
+        sistema,
+        simulado: o.simulador,
+        conexao,
+        adaptador: AdaptadorInfo {
+            versao: info.version.clone(),
+            protocolo: info.protocol.clone(),
+            clone_provavel: info.likely_clone,
+            tensao_inicial,
+            tensao_final: String::new(),
+            comandos_nao_aceitos: info.unsupported_at.clone(),
+            pids_suportados: usados,
+        },
+        piso_link: Some(piso),
+        respostas_por_pedido: respostas,
+        experimentos,
+        estabilidade,
+        conclusoes: vec![],
+        adaptador_restaurado: false,
+    })))
 }
 
 fn main() {

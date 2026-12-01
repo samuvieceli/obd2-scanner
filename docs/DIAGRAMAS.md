@@ -709,7 +709,7 @@ Nada é enviado para a internet.
 
 ## 8a. Ferramenta de teste de velocidade (fora do app)
 
-Programa separado, que **não entra no instalador**: mede se o dígito de número de respostas do ELM327 deixa o adaptador mais rápido. Só lê (modos 01 e 09) e devolve o adaptador ao normal no fim. Passo a passo em [TESTE-VELOCIDADE.md](TESTE-VELOCIDADE.md).
+Programa separado, que **não entra no instalador**: mede a velocidade e a qualidade da conexão (dígito de número de respostas do ELM327, pedidos em grupo, tempos de espera, estabilidade) e gera um relatório completo. Detecta a porta e a velocidade sozinho, só lê (modos 01 e 09) e devolve o adaptador ao normal no fim. Passo a passo em [TESTE-VELOCIDADE.md](TESTE-VELOCIDADE.md).
 
 ```mermaid
 flowchart LR
