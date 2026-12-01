@@ -34,7 +34,7 @@ export function coverageText(value: string, c: FuelCoverage): string {
 export function coverageNote(readS: number | undefined, dueS: number | undefined): string {
   const c = fuelCoverage(readS, dueS);
   if (c !== "partial" && c !== "none") return "";
-  return t(c === "partial" ? "fuelCoverage.notePartial" : "fuelCoverage.noteNone", { pct: Math.round((fuelCoverageShare(readS, dueS) ?? 0) * 100) });
+  return t(c === "partial" ? "fuelCoverage.notePartial" : "fuelCoverage.noteNone", { pct: Math.floor((fuelCoverageShare(readS, dueS) ?? 0) * 100) });
 }
 
 const percent = (x: number | undefined) => (x === undefined ? "—" : `${fmtNum(x * 100, 0)}%`);
@@ -95,7 +95,7 @@ export function driveHistorySection(): HTMLElement {
           monthName(m.month),
           String(m.drives),
           distanceText(m.distanceKm),
-          m.hasFuel ? volumeText(m.fuelL) + (m.partialFuel ? " **" : "") : "—",
+          m.hasFuel ? volumeText(m.fuelL) + (m.partialFuel ? " **" : "") : m.partialFuel ? "— **" : "—",
           economyText(m.kmPerL),
           m.cost === undefined ? "—" : moneyText(m.cost) + (m.noCost ? " *" : "") + (m.partialFuel ? " **" : ""),
         ]),

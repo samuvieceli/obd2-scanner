@@ -4,6 +4,7 @@ import { analyze, type JourneyLog } from "./journey";
 import type { JourneyMeta } from "./journey-store";
 import type { DriveSummary } from "./summary";
 import { journeyCost, mainRows, trustNotes } from "./views/journey-report";
+import { coverageNote } from "./views/drive-history";
 import { fuelNote, summaryRows } from "./views/drive-summary";
 
 const KEYS = ["speed", "rpm"];
@@ -64,5 +65,10 @@ describe("partial fuel totals in the post-drive summary", () => {
     const s = summary(300);
     expect(summaryRows(s).find(([k]) => /fuel/i.test(k))?.[1]).toMatch(/\(partial\)$/);
     expect(fuelNote(s)).toMatch(/read for only 50%/);
+  });
+
+  it("never rounds the percentage up across the limits", () => {
+    expect(coverageNote(946, 1000)).toMatch(/only 94%/); // 94.6% is still partial, not "95%"
+    expect(coverageNote(246, 1000)).toMatch(/only 24%/);
   });
 });

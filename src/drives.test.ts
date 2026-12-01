@@ -93,4 +93,16 @@ describe("partly read fuel in the history", () => {
     expect(driveCoverage(old)).toBe("unknown");
     expect(monthlyTotals([old, drive("gasoline", 5, 0.5, { endedAt: at(2), fuelTimeS: 1000 })])[0].partialFuel).toBe(0);
   });
+
+  it("leaves the litres of an almost-unread drive out of the month, like the drive screen does", () => {
+    const whole = drive("gasoline", 10, 1, { endedAt: at(1), fuelTimeS: 1000 });
+    const none = drive("gasoline", 10, 0.2, { endedAt: at(2), fuelTimeS: 100 });
+    expect(driveCoverage(none)).toBe("none");
+    const [month] = monthlyTotals([whole, none]);
+    expect(month.fuelL).toBeCloseTo(1, 6);
+    expect(month.partialFuel).toBe(1);
+    const [only] = monthlyTotals([none]);
+    expect(only.hasFuel).toBe(false);
+    expect(only.partialFuel).toBe(1);
+  });
 });

@@ -534,7 +534,7 @@ export function averageOf(log: JourneyLog, key: string): number | undefined {
 
 /** Turns recording frames into a trip log (fuel flow from `flow`). */
 export function logFromFrames(
-  frames: { t_ms: number; values: Record<string, number>; missing?: string[] }[],
+  frames: { t_ms: number; speed_age_ms?: number | null; values: Record<string, number>; missing?: string[] }[],
   flow: (v: Record<string, number>) => number | undefined,
 ): JourneyLog {
   const present = new Set<string>();
@@ -552,7 +552,8 @@ export function logFromFrames(
   for (const f of frames) {
     const t = f.t_ms / 1000;
     const v = valuesAt(f);
-    if (f.values.speed !== undefined) speedReadAt = t;
+    // A cached speed repeated by another sensor's frame is old: use when it was really read.
+    if (f.values.speed !== undefined) speedReadAt = Math.max(0, t - (f.speed_age_ms ?? 0) / 1000);
     // One sample per second, like a live trip.
     if (t - last < SAMPLE_EVERY_S * 0.95) continue;
     last = t;

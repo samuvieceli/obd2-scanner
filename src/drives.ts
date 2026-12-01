@@ -159,11 +159,13 @@ export function monthlyTotals(drives: StoredDrive[]): MonthTotals[] {
     if (!m) by.set(month, (m = { month, drives: 0, distanceKm: 0, fuelL: 0, fuelKm: 0, economyFuelL: 0, hasFuel: false, partialFuel: 0, noCost: 0 }));
     m.drives++;
     m.distanceKm += d.distanceKm;
-    m.fuelL += d.fuelL;
+    // Almost-unread fuel is hidden on the drive itself; keep it out of the month's litres too.
+    const hidden = driveHasFuel(d) && driveCoverage(d) === "none";
+    if (!hidden) m.fuelL += d.fuelL;
     const covered = economyTotals(d);
     m.fuelKm += covered.distance;
     m.economyFuelL += covered.liters;
-    m.hasFuel ||= driveHasFuel(d);
+    m.hasFuel ||= driveHasFuel(d) && !hidden;
     if (driveHasFuel(d) && ["partial", "none"].includes(driveCoverage(d))) m.partialFuel++;
     if (d.cost !== undefined) m.cost = (m.cost ?? 0) + d.cost;
     else m.noCost++;
