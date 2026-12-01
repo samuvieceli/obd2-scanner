@@ -28,6 +28,17 @@ Mudou um componente: atualize `docs/DIAGRAMAS.md` (T11). Função nova ou tela n
 3. **Verificação (T8, T9, T19).** Rode `npm run verificar`: ele roda localmente só o que o CI vai rodar para os arquivos mudados e mostra a linha `Regras lidas:`. Documento mudado em `docs/` tem a cópia em `docs/en/` atualizada no mesmo commit. Use simuladores e dados sintéticos. Sinalize o que depende de teste em carro real.
 4. **PR e merge (T2, T18).** Abra o PR para a `main` com o modelo `.github/pull_request_template.md`, a linha `Regras lidas:` e as verificações feitas. Para trabalho autorizado, **habilite o merge automático (squash) e encerre**: não fique consultando o CI em laço. O GitHub avisa se algo falhar; no terminal, use um único `gh pr checks <número> --watch --fail-fast`. Não é preciso atualizar a branch com a `main`, só se houver conflito. **Exceção:** PR que mexe em regras, nas instruções das IAs, em `.github/` ou no verificador não usa merge automático: avise o dono e espere. Corrija falhas dentro do escopo; se continuar falhando, registre o bloqueio. Publicar versões é ação do dono (T15, T16).
 
+## Modelo e esforço (Claude Code)
+
+Decisão do dono (01/12/2026). Comece no degrau mais barato que serve e suba um degrau só se travar: **Haiku 5.5 baixo → Sonnet 5.5 médio → Opus 5.5 médio → Opus 5.5 alto** (este último só com aprovação do dono). Use sempre a versão mais nova de cada modelo.
+
+- Trivial (renomear, link, status de PR ou CI): Haiku 5.5 baixo.
+- Textos, traduções, `docs/`, pesquisa, propostas, revisões, bug de interface ou do app: Sonnet 5.5 médio.
+- Função nova aprovada, `crates/obd-core/`, `crates/obd-ai/`, bases de dados: Opus 5.5 médio. O núcleo do carro nunca fica abaixo disso.
+- Suba um degrau se: falhou 2 vezes no mesmo ponto; mais de ~8 arquivos ou ~300 linhas de código; tocou duas áreas; a causa é desconhecida.
+- Opus 5.5 alto: peça ao dono com um cartão de decisão (motivo e custo) e espere. Nunca `xhigh` nem `max`.
+- Fable 5.2 (o dobro do custo do Opus): só em situação extrema, como o Opus 5.5 alto já ter falhado num problema crítico do núcleo do carro ou da segurança, e sempre com cartão de decisão.
+
 ## Comandos e mapa do código
 
 - Núcleo Rust: `cargo test -p obd-core --all-features`; acesso da IA: `cargo test -p obd-ai`
