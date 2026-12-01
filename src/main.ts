@@ -5,7 +5,7 @@ import "./styles.css";
 
 import { api, events, isTauri } from "./api";
 import { getLang, LANGS, onLangChange, t, type Lang } from "./i18n";
-import { emit, invalidateLiveReadings, on, pushFrame, pushLog, readKeys, state } from "./store";
+import { emit, invalidateLiveReadings, isDemo, on, pushFrame, pushLog, readKeys, state } from "./store";
 import { clear, h, installTooltips, toast, errorText } from "./ui";
 import { applyTheme, getTheme, type Theme } from "./theme";
 import { prefs, setActiveProfile } from "./prefs";
@@ -441,11 +441,11 @@ async function boot() {
     toast(errorText(e), "error");
   }
   await events.liveFrame((f) => {
-    if (state.playback || state.connection !== "connected" || f.connection_id !== state.connectionId) return;
+    if (state.playback || state.connection !== "connected" || f.connection_id !== state.connectionId || state.link?.state === "reconnected") return;
     pushFrame(f);
   });
   await events.findings(({ connectionId, list }) => {
-    if (state.playback || state.connection !== "connected" || connectionId !== state.connectionId) return;
+    if (state.playback || state.connection !== "connected" || connectionId !== state.connectionId || state.link?.state === "reconnected") return;
     state.findings = list;
     emit("findings");
   });
@@ -459,17 +459,24 @@ async function boot() {
   });
   await events.log(pushLog);
   await listenLinkOptimization();
-  await events.linkStatus((s) => {
+  await events.linkStatus(async (s) => {
     if (state.connection !== "connected" || s.connectionId !== state.connectionId) return;
     invalidateLiveReadings();
     if (s.state === "reconnected") {
       state.answeredLiveKeys.clear();
-      void connection.recheckVehicle();
     }
     if (s.state === "recovered" || s.state === "reconnected") {
       const hadSupportList = (state.adapter?.supported_pids.length ?? 0) > 0;
+      if (s.state === "reconnected" && !isDemo()) {
+        state.link = s;
+        emit("link");
+        emit("connection");
+        await connection.recheckVehicle(s.adapter);
+        if (state.connection !== "connected" || state.connectionId !== s.connectionId || state.link !== s) return;
+      } else if (s.adapter) {
+        state.adapter = s.adapter;
+      }
       state.link = null;
-      if (s.adapter) state.adapter = s.adapter;
       state.vehicleError = null;
       if ((!hadSupportList || state.problemPanel) && state.polling) {
         void api.setLive(readKeys(), true).catch((error) => toast(errorText(error), "error"));

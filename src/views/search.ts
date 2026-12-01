@@ -154,7 +154,10 @@ export function openSearch() {
 
   input.addEventListener("input", () => void update());
   input.addEventListener("keydown", (e) => {
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    if (e.key === "Tab") {
+      // The search field is the only tab stop. Results use the arrow keys.
+      e.preventDefault();
+    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       if (!shown.length) return;
       sel = (sel + (e.key === "ArrowDown" ? 1 : shown.length - 1)) % shown.length;

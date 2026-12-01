@@ -114,7 +114,7 @@ export function showSummary(s: DriveSummary) {
   (box.querySelector(".btn-primary") as HTMLElement | null)?.focus();
 }
 
-let origin: DriveOrigin | null = null;
+let origin: (DriveOrigin & { demo: boolean }) | null = null;
 
 /** A reconnection found another car: the running drive ends here, with the profile it started with. */
 export function endDriveForOtherVehicle() {
@@ -125,13 +125,13 @@ export function endDriveForOtherVehicle() {
 }
 
 function finished(s: DriveSummary | undefined) {
+  const from = origin;
+  origin = null;
   if (!s) return;
   lastDrive = s;
   const p = profile();
-  const from = origin ?? { profileId: p.id, fuel: p.fuel };
-  origin = null;
   // Real drives go to the trip history; replays of recordings and the virtual car do not.
-  if (!state.playback && !isDemo()) {
+  if (from && !from.demo && !state.playback) {
     addDrive(storedDrive(s, from, state.latest.ethanol_percent, p.id, prefs().fuelPrices, prefs().fuelRegion));
   }
   emit("trip");
@@ -152,9 +152,9 @@ export function initDriveSummary() {
     const result = drive.push(dt, now, trip.lph, Date.now(), state.speedReadT);
     if (!wasStarted && drive.started) {
       const p = profile();
-      origin = { profileId: p.id, fuel: p.fuel, ethanolPercent: state.latest.ethanol_percent };
+      origin = { profileId: p.id, fuel: p.fuel, ethanolPercent: state.latest.ethanol_percent, demo: isDemo() };
     }
-    finished(result);
+    if (result) finished(result);
   });
   on("connection", () => {
     if (!state.playback && !hasLiveReadings()) lastT = null;

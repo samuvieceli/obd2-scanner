@@ -36,10 +36,26 @@ async function smoke(page, run, data) {
   await page.waitForURL((url) => url.origin === "http://tauri.localhost" || url.origin === "https://tauri.localhost");
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  const safety = page.getByRole("dialog");
+  const safety = page.locator('dialog[aria-labelledby="safety-title"]');
   await safety.getByRole("combobox").selectOption("pt-BR");
   await safety.getByRole("button", { name: "Li e concordo" }).click();
   await safety.waitFor({ state: "hidden" });
+  const blackbox = page.locator('dialog[aria-labelledby="blackbox-intro-title"]');
+  await blackbox.getByRole("button", { name: "Deixar desligada" }).click();
+  await blackbox.waitFor({ state: "hidden" });
+
+  const searchButton = page.locator(".search-btn");
+  await searchButton.click();
+  const searchPanel = page.locator(".search-sheet");
+  const searchInput = searchPanel.getByRole("searchbox");
+  await searchInput.waitFor();
+  for (const key of ["Tab", "Shift+Tab"]) {
+    await page.keyboard.press(key);
+    assert.equal(await searchInput.evaluate((el) => document.activeElement === el), true);
+  }
+  await page.keyboard.press("Escape");
+  await searchPanel.waitFor({ state: "hidden" });
+  assert.equal(await searchButton.evaluate((el) => document.activeElement === el), true);
 
   const nav = page.getByRole("navigation");
   const open = (name) => nav.getByRole("link", { name, exact: true }).click();

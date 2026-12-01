@@ -55,26 +55,15 @@ impl DebugCapture {
                 redactor.learn(data);
             }
         }
-        let labels = labels_unsafe(&self.info, privacy);
         redactor.value(&mut self.info);
         for event in &mut self.events {
-            if labels {
+            if privacy == Privacy::Private {
                 hide_label(event);
             }
             redactor.event(event);
         }
         self
     }
-}
-
-/// Whether the screen labels of a session may carry a name the filter does
-/// not know now. The names to hide (profile names, plates) are only kept in
-/// memory while the diary is written, so a session written in Full mode (or
-/// by an older version that did not say) has them in plain text in the
-/// button labels. Asking for Private then drops the labels instead of
-/// promising a removal that cannot be checked.
-fn labels_unsafe(info: &Value, asked: Privacy) -> bool {
-    asked == Privacy::Private && info["privacy"].as_str() != Some("private")
 }
 
 /// Screen texts that repeat what a label or an error message of the
@@ -86,7 +75,8 @@ const LABELLED: &[&str] = &[
     "console.error:",
 ];
 
-/// Keeps what kind of thing happened and hides what it said.
+/// The session's initial privacy does not describe every event. Names may
+/// be present in labels and are unavailable when reading the diary back.
 fn hide_label(e: &mut Event) {
     if !matches!(e.cat, Cat::Ui | Cat::Error) || !LABELLED.iter().any(|p| e.text.starts_with(p)) {
         return;
@@ -204,12 +194,11 @@ pub fn filtered(
     privacy: Privacy,
 ) -> Result<(Value, impl Iterator<Item = Event>)> {
     let mut info = info(root, id)?;
-    let labels = labels_unsafe(&info, privacy);
     let mut r = Redactor::new(privacy);
     r.learn(&info);
     r.value(&mut info);
     let it = events(root, id).map(move |mut e| {
-        if labels {
+        if privacy == Privacy::Private {
             hide_label(&mut e);
         }
         r.event(&mut e);
@@ -542,16 +531,25 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn labels_of_a_diary_written_in_private_are_kept() {
-        let (root, id) = labelled("private", Privacy::Private);
+    fn initial_privacy_does_not_certify_screen_labels() {
+        let (root, id) = labelled("mixed", Privacy::Full);
+        let file = root.join(&id).join(INFO_FILE);
+        let mut info: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        info["privacy"] = json!("private");
+        std::fs::write(&file, serde_json::to_vec(&info).unwrap()).unwrap();
         let all = texts(&root, &id, Privacy::Private).join("\n");
         assert!(!all.contains("Compass"), "{all}");
         assert!(all.contains("click button: [oculto]"), "{all}");
-        // Not removed by the label rule: the name filter did it already,
-        // so a label without a name keeps its words.
-        let (root, id) = labelled("private2", Privacy::Private);
-        let rec_text = texts(&root, &id, Privacy::Private);
-        assert!(rec_text.iter().any(|t| t == "timeout reading rpm"));
+        assert!(all.contains("timeout reading rpm"), "{all}");
+        let capture = DebugCapture::read(&root, &id)
+            .unwrap()
+            .filtered(Privacy::Private, "", None);
+        assert!(
+            capture
+                .events
+                .iter()
+                .all(|event| !event.text.contains("Compass"))
+        );
     }
 
     #[test]
