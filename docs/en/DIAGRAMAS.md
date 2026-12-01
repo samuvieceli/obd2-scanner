@@ -283,6 +283,7 @@ flowchart LR
         findings["Data interpretation<br/>box: hints and<br/>possible causes<br/>views/findings.ts"]
         refueldlg["Refueled window<br/>views/refuel-dialog.ts"]
         safetydlg["Safety notice<br/>when the program opens<br/>views/safety.ts"]
+        bbintro["Black box question<br/>on first start<br/>views/blackbox-intro.ts"]
         hud["HUD"]
         journey["Trip<br/>Start/End, consumption<br/>analysis, report<br/>views/journey.ts"]
         performance["Performance tests<br/>(one test at a time)"]
@@ -350,6 +351,7 @@ flowchart LR
     diagnostics --> dtcpat
     settings --> safetydlg
     safetydlg --> safety
+    safetydlg --> bbintro
     reportview --> dtcadvice
     reportview --> dtcpat
     trip --> refuel

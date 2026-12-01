@@ -355,7 +355,6 @@ fn open_backup(dir: &Path, session: &Session, capture: &Capture) -> Option<Backu
     let writer = std::thread::Builder::new()
         .name("recording-backup".into())
         .spawn(move || {
-            crate::debug::saved("recording_backup", &path);
             let _ = write_backup(&path, &header, rx);
         })
         .ok()?;
@@ -372,6 +371,9 @@ fn write_backup(
 ) -> std::io::Result<()> {
     let mut file = BufWriter::new(File::create(path)?);
     write_json_line(&mut file, header)?;
+    flush(&mut file)?;
+    // Only now is there a file on disk to tell the diary about.
+    crate::debug::saved("recording_backup", path);
     let mut flushed = Instant::now() - FLUSH_EVERY;
     loop {
         let force = match rx.recv_timeout(FLUSH_EVERY.saturating_sub(flushed.elapsed())) {

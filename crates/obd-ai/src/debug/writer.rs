@@ -492,6 +492,38 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_file_path_outside_the_users_folder_hides_the_windows_name() {
+        let root = folder("saved-path");
+        let rec = Recorder::new();
+        let id = rec.start(&root, Privacy::Private, json!({})).unwrap();
+        // The program adds the Windows user name to the names to hide.
+        rec.add_name("Samuel Vieceli");
+        rec.record(
+            Cat::System,
+            None,
+            "file saved",
+            Some(json!({"kind": "pdf", "path": r"D:\Samuel Vieceli\obd2\a.pdf"})),
+        );
+        rec.record(
+            Cat::System,
+            None,
+            "file saved",
+            Some(json!({"kind": "pdf", "path": r"C:\Users\samue\AppData\a.pdf"})),
+        );
+        rec.flush(Duration::from_secs(5));
+        rec.stop();
+        let ev = lines(&root.join(&id));
+        let saved: Vec<String> = ev
+            .iter()
+            .filter(|e| e.text == "file saved")
+            .map(|e| e.data.as_ref().unwrap().to_string())
+            .collect();
+        assert_eq!(saved.len(), 2);
+        assert!(saved.iter().all(|s| !s.contains("Samuel") && !s.contains("samue\\")), "{saved:?}");
+        assert!(saved.iter().all(|s| s.contains("pdf")));
+    }
+
+    #[test]
     fn files_rotate_and_sizes_stay_bounded() {
         let root = folder("rotate");
         // An old session that must go when the folder is full.
