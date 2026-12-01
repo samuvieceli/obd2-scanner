@@ -9,6 +9,7 @@
 // saved recording, so both are analysed the same way.
 
 import { speedSpikes } from "./speedcheck";
+import { fuelCoverage } from "./fuel-coverage";
 import { fuelInputs, fuelInterval, recordingValues, validFlow } from "./fuel-calculation";
 
 /** Car values a trip keeps, besides what the fuel calculation needs. */
@@ -99,6 +100,13 @@ export interface JourneyAnalysis {
   economyFuelL: number;
   /** Undefined when the car gives nothing to calculate fuel from. */
   fuelL?: number;
+  /**
+   * Coverage of the fuel reading, in time (see fuel-coverage.ts): seconds with
+   * a flow reading, out of the seconds when the engine may have been running.
+   * A gap while stopped with the engine idling shows here, not in the distance.
+   */
+  fuelReadS: number;
+  fuelDueS: number;
   kmPerL?: number;
   /** Seconds without data (link lost, program closed) left out of every total. */
   gapS: number;
@@ -163,6 +171,11 @@ export function journeyFuel(flow?: number | null, rpm?: number | null): number |
   return validFlow(flow) ? flow : rpm === 0 ? 0 : undefined;
 }
 
+/** A fuel reading is due unless the engine is known to be off (RPM read and below running). */
+export function fuelDue(rpm?: number | null): boolean {
+  return !(validFlow(rpm) && rpm < RUNNING_RPM);
+}
+
 export function engineRunning(rpm?: number | null, flow?: number): boolean {
   return validFlow(rpm) ? rpm >= RUNNING_RPM : validFlow(flow) && flow > 0.05;
 }
@@ -210,6 +223,8 @@ export function analyze(log: JourneyLog, opts: AnalyzeOptions = {}): JourneyAnal
     distanceKm: 0,
     fuelKm: 0,
     economyFuelL: 0,
+    fuelReadS: 0,
+    fuelDueS: 0,
     idle: emptyBucket(),
     city: emptyBucket(),
     road: emptyBucket(),
@@ -271,6 +286,10 @@ export function analyze(log: JourneyLog, opts: AnalyzeOptions = {}): JourneyAnal
     }
     const speed = v.speed;
     const step = fuelInterval(dt, speed, lph);
+    if (fuelDue(v.rpm)) {
+      a.fuelDueS += dt;
+      if (lph !== undefined) a.fuelReadS += dt;
+    }
     a.distanceKm += step.distanceKm;
     a.fuelKm += step.fuelKm;
     a.economyFuelL += step.economyFuelL;
@@ -588,11 +607,16 @@ const share = (part: number, whole: number | undefined) => (whole ? part / whole
 
 /** The numbers worth comparing between two trips, side by side. */
 export function compare(a: JourneyAnalysis, b: JourneyAnalysis, costA?: number, costB?: number): CompareRow[] {
+  // Litres and cost of a trip whose fuel flow was only partly read are not
+  // the whole trip's: they are left out of the comparison.
+  const whole = (x: JourneyAnalysis) => ["complete", "unknown"].includes(fuelCoverage(x.fuelReadS, x.fuelDueS));
+  if (!whole(a)) costA = undefined;
+  if (!whole(b)) costB = undefined;
   const per100 = (x: JourneyAnalysis) => (x.distanceKm >= 5 ? ((x.hardAccels + x.hardBrakes) / x.distanceKm) * 100 : undefined);
   const rows: CompareRow[] = [
     { id: "distance", a: a.distanceKm, b: b.distanceKm, better: null, kind: "km" },
     { id: "running", a: a.runningS, b: b.runningS, better: null, kind: "time" },
-    { id: "fuel", a: a.fuelL, b: b.fuelL, better: null, kind: "L" },
+    { id: "fuel", a: whole(a) ? a.fuelL : undefined, b: whole(b) ? b.fuelL : undefined, better: null, kind: "L" },
     { id: "economy", a: a.kmPerL, b: b.kmPerL, better: "higher", kind: "economy" },
     { id: "cost", a: costA, b: costB, better: null, kind: "money" },
     { id: "costPerKm", a: costA !== undefined && a.distanceKm >= 1 ? costA / a.distanceKm : undefined, b: costB !== undefined && b.distanceKm >= 1 ? costB / b.distanceKm : undefined, better: "lower", kind: "money" },

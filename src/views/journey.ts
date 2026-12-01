@@ -15,7 +15,8 @@ import { prefs, profile } from "../prefs";
 import { copyCard, drawCard } from "../share";
 import { emit, isDemo, isSupported, on, readKeys, recentValues, state } from "../store";
 import { busy, button, clear, displayValue, errorText, fmtValue, h, infoTip, section, timestampForFile, toast, unitOf } from "../ui";
-import { driveHistorySection, distanceText, economyText, moneyText, volumeText } from "./drive-history";
+import { coverageNote, coverageText, driveHistorySection, distanceText, economyText, moneyText, volumeText } from "./drive-history";
+import { fuelCoverage } from "../fuel-coverage";
 import {
   bandRows,
   buildJourneyCsv,
@@ -144,18 +145,23 @@ export function mount(root: HTMLElement) {
     if (!liveEl || !active) return;
     const tot = activeTotals();
     if (!tot) return;
+    let note = "";
     const rows: Row[] = [
       [t("journey.facts.running"), durationText(tot.runningS)],
       [t("journey.facts.distance"), distanceText(tot.distanceKm)],
     ];
     if (tot.fuelL !== undefined) {
-      rows.push([t("journey.facts.fuel"), volumeText(tot.fuelL)]);
+      // The same rule as the finished trip: litres and cost only count as the
+      // whole trip when the fuel flow was read almost all the time.
+      const cover = fuelCoverage(tot.fuelReadS, tot.fuelDueS);
+      rows.push([t("journey.facts.fuel"), coverageText(volumeText(tot.fuelL), cover)]);
       rows.push([t("journey.facts.economy"), economyText(tot.fuelKm >= 1 && tot.economyFuelL >= 0.05 ? tot.fuelKm / tot.economyFuelL : undefined)]);
-      const c = active.meta.fuelRegion ? tripCost(tot.fuelL, active.meta.fuel, tot.ethanolPercent, prefs().fuelPrices, active.meta.fuelRegion) : undefined;
-      if (c?.cost !== undefined) rows.push([t("journey.facts.cost"), moneyText(c.cost, active.meta.fuelRegion)]);
+      const c = active.meta.fuelRegion && cover !== "none" ? tripCost(tot.fuelL, active.meta.fuel, tot.ethanolPercent, prefs().fuelPrices, active.meta.fuelRegion) : undefined;
+      if (c?.cost !== undefined) rows.push([t("journey.facts.cost"), coverageText(moneyText(c.cost, active.meta.fuelRegion), cover)]);
+      note = coverageNote(tot.fuelReadS, tot.fuelDueS);
     }
     clear(liveEl);
-    liveEl.append(kv(rows));
+    liveEl.append(kv(rows), note ? h("p", { class: "muted small", role: "status" }, note) : "");
   };
 
   const renderNow = () => {

@@ -5,7 +5,7 @@ import { activeAlerts } from "../alerts";
 import { CURRENCY, tripCost } from "../cost";
 import { fmtNum, getLang, pidText, t } from "../i18n";
 import { prefs, profile } from "../prefs";
-import { addDrive, driveEconomy, driveHasFuel } from "../drives";
+import { addDrive, driveCoverage, driveEconomy, driveHasFuel } from "../drives";
 import { copyCard, drawCard, type Line } from "../share";
 import { emit, hasLiveReadings, isDemo, on, recentValues, state } from "../store";
 import { Drive, type DriveSummary } from "../summary";
@@ -13,6 +13,7 @@ import { captureFuelSnapshot, replayFuelSnapshot, trip } from "../trip";
 import { isSeeking } from "../playback";
 import { button, fmtValue, h, unitOf } from "../ui";
 import { consumption, displayUnit, toDisplay } from "../units";
+import { coverageNote, coverageText } from "./drive-history";
 
 const drive = new Drive();
 let lastT: number | null = null;
@@ -40,20 +41,26 @@ export function summaryRows(s: DriveSummary): [string, string][] {
   if (s.minBatteryRunning !== undefined)
     rows.push([t("summary.minBattery"), `${fmtValue("battery_voltage", s.minBatteryRunning)} ${unitOf("battery_voltage")}`]);
   if (driveHasFuel(s)) {
-    rows.push([t("summary.fuel"), `${fmtNum(toDisplay("L", s.fuelL), 2)} ${displayUnit("L")}`]);
+    // Litres and cost cover the whole drive only when the fuel flow was read
+    // almost all the time (the trip computer may have started halfway).
+    const cover = driveCoverage(s);
+    rows.push([t("summary.fuel"), coverageText(`${fmtNum(toDisplay("L", s.fuelL), 2)} ${displayUnit("L")}`, cover)]);
     const kmpl = driveEconomy(s);
     if (kmpl !== undefined) {
       const [v, unit] = consumption(kmpl);
       rows.push([t("summary.economy"), `${fmtNum(v, 1)} ${unit}`]);
     }
     const context = state.playback ? replayFuelSnapshot() : captureFuelSnapshot();
-    if (context) {
+    if (context && cover !== "none") {
       const c = tripCost(s.fuelL, context.fuel, state.latest.ethanol_percent, prefs().fuelPrices, context.fuelRegion);
-      if (c.cost !== undefined) rows.push([t("cost.trip"), `${CURRENCY[context.fuelRegion]} ${fmtNum(c.cost, 2)}`]);
+      if (c.cost !== undefined) rows.push([t("cost.trip"), coverageText(`${CURRENCY[context.fuelRegion]} ${fmtNum(c.cost, 2)}`, cover)]);
     }
   }
   return rows;
 }
+
+/** Why the litres or the cost are partial or missing; empty when the whole drive was read. */
+export const fuelNote = (s: DriveSummary) => (driveHasFuel(s) ? coverageNote(s.fuelTimeS, s.runningS) : "");
 
 function alertText(s: DriveSummary): string {
   return s.alerts.length ? t("summary.alerts", { names: s.alerts.map((k) => pidText(k).name).join(", ") }) : t("summary.noAlerts");
@@ -69,7 +76,8 @@ export function showSummary(s: DriveSummary) {
   const title = t(s.reason === "engine_off" ? "summary.titleOff" : "summary.titleLost");
   const copy = () => {
     const lines: Line[] = summaryRows(s).map(([k, v]) => ({ text: `${k}: ${v}` }));
-    lines.push({ text: alertText(s), gap: true, bold: s.alerts.length > 0 });
+    if (fuelNote(s)) lines.push({ text: fuelNote(s), gap: true });
+    lines.push({ text: alertText(s), gap: !fuelNote(s), bold: s.alerts.length > 0 });
     void copyCard(drawCard(title, lines), "obd2-resumo-viagem");
   };
   const box = h(
@@ -85,6 +93,7 @@ export function showSummary(s: DriveSummary) {
         { class: "kv" },
         summaryRows(s).flatMap(([k, v]) => [h("dt", null, k), h("dd", null, v)]),
       ),
+      fuelNote(s) ? h("p", { class: "alert alert-warning", role: "status" }, fuelNote(s)) : "",
       h("p", { class: s.alerts.length ? "alert" : "muted" }, alertText(s)),
       h("p", { class: "muted small" }, t("summary.note")),
       h(
@@ -106,7 +115,8 @@ function finished(s: DriveSummary | undefined) {
   // Real drives go to the trip history; replays of recordings and the virtual car do not.
   if (!state.playback && !isDemo()) {
     const p = profile();
-    const cost = driveHasFuel(s) ? tripCost(s.fuelL, p.fuel, state.latest.ethanol_percent, prefs().fuelPrices, prefs().fuelRegion).cost : undefined;
+    // Almost no fuel reading: no cost for a total that says nothing about the drive.
+    const cost = driveHasFuel(s) && driveCoverage(s) !== "none" ? tripCost(s.fuelL, p.fuel, state.latest.ethanol_percent, prefs().fuelPrices, prefs().fuelRegion).cost : undefined;
     addDrive({ ...s, profileId: p.id, fuel: p.fuel, ethanolPercent: state.latest.ethanol_percent, cost });
   }
   emit("trip");
