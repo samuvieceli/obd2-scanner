@@ -17,9 +17,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use obd_core::session::{Event, Frame, Session, Snapshot};
+
+use crate::history::{Capture, HistoryVehicle, now_ms};
 
 /// Adds the unit and range of the manufacturer parameters the recording
 /// holds: they are not in the standard catalog copied at the start.
@@ -58,7 +60,6 @@ enum BackupEntry {
     Mark(u64),
     Event(Event),
     Diagnostics(Snapshot),
-    End,
 }
 
 impl Backup {
@@ -68,12 +69,6 @@ impl Backup {
         {
             // Keep the on-disk prefix recoverable and never block acquisition.
             self.tx.take();
-        }
-    }
-
-    fn finish(mut self) {
-        if let Some(tx) = self.tx.take() {
-            let _ = tx.send(BackupEntry::End);
         }
     }
 }
@@ -90,6 +85,8 @@ impl Drop for Backup {
 #[derive(Default)]
 pub struct Recorder {
     active: Option<(Instant, Session)>,
+    active_capture: Option<Capture>,
+    pub last_capture: Option<(Capture, u64, u64)>,
     /// Last finished (or recovered) recording, kept for export. Shared
     /// (`Arc`) so exporting or reporting a long recording hands out the same
     /// copy instead of duplicating hundreds of megabytes while the live
@@ -109,21 +106,24 @@ impl Recorder {
         }
     }
 
-    pub fn start(&mut self, template: Session) {
+    pub fn start(&mut self, template: Session, mut vehicle: HistoryVehicle) {
         // Already recording (double click, two windows): keep that recording
         // and its safety copy instead of starting over.
         if self.active.is_some() {
             return;
         }
         let mut s = template;
-        s.started_at_unix_ms = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_millis() as u64)
-            .unwrap_or(0);
-        self.backup = self
-            .backup_dir
-            .as_deref()
-            .and_then(|dir| open_backup(dir, &s));
+        s.started_at_unix_ms = now_ms();
+        vehicle.demo = s.is_demo();
+        vehicle.observed_vin(s.vehicle.vin.as_deref());
+        let capture = Capture::new(vehicle, s.started_at_unix_ms);
+        if !capture.vehicle.demo {
+            self.backup = self
+                .backup_dir
+                .as_deref()
+                .and_then(|dir| open_backup(dir, &s, &capture));
+        }
+        self.active_capture = Some(capture);
         self.active = Some((Instant::now(), s));
     }
 
@@ -162,7 +162,8 @@ impl Recorder {
     }
 
     /// Returns the recording and relative time to use for the fault reads.
-    pub fn event_at(&mut self, detected: Instant, kind: &str, code: &str) -> Option<(u64, u64)> {
+    pub fn event_at(&mut self, detected: Instant, kind: &str, code: &str) -> Option<(String, u64)> {
+        let capture = self.active_capture.as_ref()?;
         let (start, s) = self.active.as_mut()?;
         let t_ms = detected.checked_duration_since(*start)?.as_millis() as u64;
         let event = Event {
@@ -175,7 +176,7 @@ impl Recorder {
         }
         s.marks.push(t_ms);
         s.events.push(event);
-        Some((s.started_at_unix_ms, t_ms))
+        Some((capture.id.clone(), t_ms))
     }
 
     /// Faults noticed in the recording in progress, or else in the last one.
@@ -188,40 +189,55 @@ impl Recorder {
             .unwrap_or_default()
     }
 
-    /// Saves diagnostic reads with the recording that started at
-    /// `started_at_unix_ms`: the one in progress or, when the reads finished
+    /// Saves diagnostic reads with the recording identified by
+    /// `id`: the one in progress or, when the reads finished
     /// after it stopped, the last one. Returns false if that recording is
     /// gone (a newer one replaced it).
-    pub fn attach(&mut self, started_at_unix_ms: u64, snap: Snapshot) -> bool {
-        self.attach_at(started_at_unix_ms, None, snap)
+    pub fn attach(&mut self, id: &str, snap: &mut Snapshot) -> bool {
+        self.attach_at(id, None, snap)
     }
 
     pub fn attach_at(
         &mut self,
-        started_at_unix_ms: u64,
+        id: &str,
         t_ms: Option<u64>,
-        mut snap: Snapshot,
+        snap: &mut Snapshot,
     ) -> bool {
         if let Some((start, s)) = self.active.as_mut()
-            && s.started_at_unix_ms == started_at_unix_ms
+            && let Some(capture) = self.active_capture.as_mut()
+            && capture.id == id
         {
             snap.t_ms = t_ms.unwrap_or_else(|| start.elapsed().as_millis() as u64);
+            if let Some(vin) = snapshot_vin(snap) {
+                capture.vehicle.observed_vin(Some(vin));
+                s.vehicle.vin = capture.vehicle.vin.clone();
+            }
             if let Some(b) = self.backup.as_mut() {
                 b.enqueue(|| BackupEntry::Diagnostics(snap.clone()));
             }
-            s.diagnostics.push(snap);
+            s.diagnostics.push(snap.clone());
             return true;
         }
-        match self.last.as_mut() {
-            Some(s) if s.started_at_unix_ms == started_at_unix_ms => {
+        match (self.last.as_mut(), self.last_capture.as_mut()) {
+            (Some(s), Some((capture, _, duration))) if capture.id == id => {
                 // Copied only if an export is reading it right now.
                 let s = Arc::make_mut(s);
-                snap.t_ms = t_ms.unwrap_or_else(|| s.frames.last().map(|f| f.t_ms).unwrap_or(0));
-                s.diagnostics.push(snap);
+                snap.t_ms = t_ms.unwrap_or(*duration);
+                if let Some(vin) = snapshot_vin(snap) {
+                    capture.vehicle.observed_vin(Some(vin));
+                    s.vehicle.vin = capture.vehicle.vin.clone();
+                }
+                s.diagnostics.push(snap.clone());
                 true
             }
             _ => false,
         }
+    }
+
+    pub fn active_id(&self) -> Option<&str> {
+        self.active_capture
+            .as_ref()
+            .map(|capture| capture.id.as_str())
     }
 
     /// Start time of the recording in progress, or else of the last one.
@@ -241,15 +257,20 @@ impl Recorder {
     }
 
     pub fn stop(&mut self) -> Option<&Session> {
-        if let Some((_, mut s)) = self.active.take() {
+        if let Some((start, mut s)) = self.active.take() {
+            let capture = self
+                .active_capture
+                .take()
+                .expect("active recording has a capture");
+            let duration = start.elapsed().as_millis() as u64;
+            let end = now_ms();
             describe_maker_keys(&mut s);
-            if let Some(b) = self.backup.take() {
-                b.finish();
-            }
+            drop(self.backup.take());
             // An empty recording (stopped at once, link lost) must not
             // replace the previous one, which may not be exported yet.
             if !s.frames.is_empty() || self.last.is_none() {
                 self.last = Some(Arc::new(s));
+                self.last_capture = Some((capture, end, duration));
             }
         }
         self.last.as_deref()
@@ -262,25 +283,66 @@ impl Recorder {
             .unwrap_or(0)
     }
 
-    /// Loads a recording that was interrupted (no end line) into `last`.
+    /// The history is durable. Keep another recording's safety copy, if it
+    /// started while the finished one was being archived.
+    pub fn clear_backup(&self, id: &str) {
+        if self.active.is_none()
+            && let Some((capture, _, _)) = &self.last_capture
+            && capture.id == id
+            && !capture.vehicle.demo
+            && let Some(dir) = &self.backup_dir
+        {
+            let _ = std::fs::remove_file(dir.join(BACKUP_FILE));
+        }
+    }
+
+    /// Loads an unfinished backup into `last`.
     /// Returns its number of frames, or `None` when there is nothing to recover.
     pub fn recover(&mut self) -> Option<usize> {
         let path = self.backup_dir.as_ref()?.join(BACKUP_FILE);
-        let session = read_interrupted(&path)?;
-        // Close the copy so the same recording is not offered again at the
-        // next start.
-        if let Ok(mut f) = std::fs::OpenOptions::new().append(true).open(&path) {
-            let _ = writeln!(f, "\n{END_LINE}").and_then(|_| f.sync_data());
+        let (mut session, capture) = read_interrupted(&path)?;
+        let mut capture = capture
+            .unwrap_or_else(|| Capture::new(HistoryVehicle::default(), session.started_at_unix_ms));
+        capture.vehicle.observed_vin(session.vehicle.vin.as_deref());
+        for snap in &session.diagnostics {
+            capture.vehicle.observed_vin(snapshot_vin(snap));
         }
+        session.vehicle.vin = capture.vehicle.vin.clone();
+        let duration = session.frames.last().map_or(0, |frame| frame.t_ms);
+        self.last_capture = Some((
+            capture,
+            session.started_at_unix_ms.saturating_add(duration),
+            duration,
+        ));
         let frames = session.frames.len();
         self.last = Some(Arc::new(session));
         Some(frames)
     }
 }
 
-fn open_backup(dir: &Path, session: &Session) -> Option<Backup> {
+pub(crate) fn snapshot_vin(snapshot: &Snapshot) -> Option<&str> {
+    snapshot
+        .vehicle
+        .as_ref()?
+        .get("identity")?
+        .get("vin")?
+        .as_str()
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct BackupHeader {
+    #[serde(flatten)]
+    session: Session,
+    #[serde(default)]
+    capture: Option<Capture>,
+}
+
+fn open_backup(dir: &Path, session: &Session, capture: &Capture) -> Option<Backup> {
     let path = dir.join(BACKUP_FILE);
-    let header = session.clone();
+    let header = BackupHeader {
+        session: session.clone(),
+        capture: Some(capture.clone()),
+    };
     let (tx, rx) = mpsc::sync_channel(BACKUP_QUEUE);
     let writer = std::thread::Builder::new()
         .name("recording-backup".into())
@@ -296,7 +358,7 @@ fn open_backup(dir: &Path, session: &Session) -> Option<Backup> {
 
 fn write_backup(
     path: &Path,
-    header: &Session,
+    header: &BackupHeader,
     rx: mpsc::Receiver<BackupEntry>,
 ) -> std::io::Result<()> {
     let mut file = BufWriter::new(File::create(path)?);
@@ -324,10 +386,6 @@ fn write_backup(
                     },
                 )?;
                 true
-            }
-            Ok(BackupEntry::End) => {
-                writeln!(file, "{END_LINE}")?;
-                break;
             }
             Err(RecvTimeoutError::Disconnected) => break,
             Err(RecvTimeoutError::Timeout) => true,
@@ -378,7 +436,21 @@ struct DiagnosticsLineIn {
 /// The session in a safety copy without its end line and with at least one
 /// frame. A last line cut in half by the crash is skipped; if the file is
 /// damaged further on (unreadable text), everything before that is kept.
-fn read_interrupted(path: &Path) -> Option<Session> {
+fn read_interrupted(path: &Path) -> Option<(Session, Option<Capture>)> {
+    let mut lines = BufReader::new(File::open(path).ok()?).lines();
+    let BackupHeader {
+        mut session,
+        capture,
+    } = serde_json::from_str(&lines.next()?.ok()?).ok()?;
+    // Older versions wrote even their demo safety copies to disk.
+    if session.is_demo()
+        || session.adapter == "Demo"
+        || capture.as_ref().is_some_and(|c| c.vehicle.demo)
+    {
+        drop(lines);
+        let _ = std::fs::remove_file(path);
+        return None;
+    }
     let mut file = File::open(path).ok()?;
     let size = file.metadata().ok()?.len();
     file.seek(SeekFrom::Start(size.saturating_sub(4096))).ok()?;
@@ -393,8 +465,6 @@ fn read_interrupted(path: &Path) -> Option<Session> {
     {
         return None;
     }
-    let mut lines = BufReader::new(File::open(path).ok()?).lines();
-    let mut session: Session = serde_json::from_str(&lines.next()?.ok()?).ok()?;
     session.frames.clear();
     for line in lines {
         let Ok(line) = line else { break };
@@ -412,7 +482,7 @@ fn read_interrupted(path: &Path) -> Option<Session> {
             session.events.push(e.event);
         }
     }
-    (!session.frames.is_empty()).then_some(session)
+    (!session.frames.is_empty()).then_some((session, capture))
 }
 
 #[cfg(test)]
@@ -436,17 +506,20 @@ mod tests {
     fn interrupted_recording_is_recovered() {
         let dir = folder("crash");
         let mut r = Recorder::with_backup(dir.clone());
-        r.start(Session {
-            adapter: "Demo".into(),
-            ..Default::default()
-        });
+        r.start(
+            Session {
+                adapter: "ELM327 (USB)".into(),
+                ..Default::default()
+            },
+            HistoryVehicle::default(),
+        );
         r.push(frame(800.0));
         assert_eq!(r.mark(), Some(1));
         assert!(r.event("dtc_stored", "P0301"));
-        let started = r.started_at().unwrap();
+        let started = r.active_id().unwrap().to_owned();
         assert!(r.attach(
-            started,
-            Snapshot {
+            &started,
+            &mut Snapshot {
                 dtcs: Some(serde_json::json!({"stored": []})),
                 ..Default::default()
             }
@@ -465,12 +538,14 @@ mod tests {
         let mut next = Recorder::with_backup(dir.clone());
         assert_eq!(next.recover(), Some(2));
         let s = next.last.as_ref().unwrap();
-        assert_eq!(s.adapter, "Demo");
+        assert_eq!(s.adapter, "ELM327 (USB)");
+        assert_eq!(next.last_capture.as_ref().unwrap().0.id, started);
         assert_eq!(s.frames[1].values["rpm"], 900.0);
         assert_eq!(s.marks.len(), 2);
         assert_eq!(s.events[0].code, "P0301");
         assert_eq!(s.diagnostics.len(), 1);
         assert!(s.diagnostics[0].dtcs.is_some());
+        next.clear_backup(&started);
         // Offered only once.
         assert_eq!(Recorder::with_backup(dir.clone()).recover(), None);
         std::fs::remove_dir_all(dir).unwrap();
@@ -479,7 +554,7 @@ mod tests {
     #[test]
     fn fault_snapshot_uses_the_detection_time_even_after_stop() {
         let mut r = Recorder::default();
-        r.start(Session::default());
+        r.start(Session::default(), HistoryVehicle::default());
         r.push(frame(800.0));
         let start = r.active.as_ref().unwrap().0;
         assert!(r.event_at(start - Duration::from_millis(1), "mil", "").is_none());
@@ -487,7 +562,7 @@ mod tests {
         assert_eq!(at, 17);
         r.stop();
 
-        assert!(r.attach_at(id, Some(at), Snapshot::default()));
+        assert!(r.attach_at(&id, Some(at), &mut Snapshot::default()));
         let last = r.last.as_ref().unwrap();
         assert_eq!(last.events[0].t_ms, 17);
         assert_eq!(last.diagnostics[0].t_ms, 17);
@@ -496,19 +571,19 @@ mod tests {
     #[test]
     fn empty_recording_keeps_the_previous_one() {
         let mut r = Recorder::default();
-        r.start(Session::default());
+        r.start(Session::default(), HistoryVehicle::default());
         r.push(frame(800.0));
         r.push(frame(900.0));
         r.stop();
         // Started again and stopped at once (or the link dropped).
-        r.start(Session::default());
-        r.start(Session::default()); // a second start keeps the first
+        r.start(Session::default(), HistoryVehicle::default());
+        r.start(Session::default(), HistoryVehicle::default()); // a second start keeps the first
         r.push(frame(1000.0));
-        r.start(Session::default());
+        r.start(Session::default(), HistoryVehicle::default());
         assert_eq!(r.frame_count(), 1);
         r.stop();
         assert_eq!(r.last.as_ref().unwrap().frames.len(), 1);
-        r.start(Session::default());
+        r.start(Session::default(), HistoryVehicle::default());
         r.stop();
         assert_eq!(r.last.as_ref().unwrap().frames.len(), 1);
     }
@@ -517,7 +592,7 @@ mod tests {
     fn damaged_copy_keeps_what_came_before() {
         let dir = folder("damaged");
         let mut r = Recorder::with_backup(dir.clone());
-        r.start(Session::default());
+        r.start(Session::default(), HistoryVehicle::default());
         r.push(frame(800.0));
         drop(r);
         // Bytes that are not text (a disk that lost power mid-write).
@@ -537,19 +612,20 @@ mod tests {
     fn finished_recording_is_not_offered_again() {
         let dir = folder("done");
         let mut r = Recorder::with_backup(dir.clone());
-        r.start(Session::default());
+        r.start(Session::default(), HistoryVehicle::default());
         r.push(frame(800.0));
         assert!(r.event("mil", ""));
+        let started = r.active_id().unwrap().to_owned();
         r.stop();
+        r.clear_backup(&started);
         assert_eq!(r.events().len(), 1);
         assert!(!r.event("mil", ""));
         assert_eq!(Recorder::with_backup(dir.clone()).recover(), None);
         // Reads that finish after the stop still join that recording...
-        let started = r.started_at().unwrap();
-        assert!(r.attach(started, Snapshot::default()));
+        assert!(r.attach(&started, &mut Snapshot::default()));
         assert_eq!(r.last.as_ref().unwrap().diagnostics.len(), 1);
         // ...but never another one.
-        assert!(!r.attach(started + 1, Snapshot::default()));
+        assert!(!r.attach("another recording", &mut Snapshot::default()));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -557,7 +633,7 @@ mod tests {
     fn slow_backup_does_not_stop_the_in_memory_recording() {
         let (tx, _rx) = mpsc::sync_channel(1);
         let mut r = Recorder::default();
-        r.start(Session::default());
+        r.start(Session::default(), HistoryVehicle::default());
         r.backup = Some(Backup {
             tx: Some(tx),
             writer: None,
@@ -568,5 +644,26 @@ mod tests {
         assert_eq!(r.frame_count(), 3);
         assert!(r.backup.as_ref().unwrap().tx.is_none());
         assert_eq!(r.stop().unwrap().frames.len(), 3);
+    }
+
+    #[test]
+    fn demo_uses_memory_only_and_preserves_any_real_backup() {
+        let dir = folder("demo");
+        let path = dir.join(BACKUP_FILE);
+        let mut r = Recorder::with_backup(dir.clone());
+        let demo = Session {
+            adapter: "ELM327 (Demo)".into(),
+            ..Default::default()
+        };
+        r.start(demo.clone(), HistoryVehicle::default());
+        r.push(frame(800.0));
+        assert!(r.stop().unwrap().is_demo());
+        assert!(!path.exists());
+        std::fs::write(&path, "real backup").unwrap();
+        r.start(demo, HistoryVehicle::default());
+        r.push(frame(800.0));
+        drop(r);
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "real backup");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -1418,11 +1418,22 @@ impl FaultChecks {
             &first.code,
             snap.clone(),
         );
-        if let Some((started, t_ms)) = recording {
-            recorder
-                .lock()
-                .unwrap()
-                .attach_at(started, Some(t_ms), snap);
+        if let Some((id, t_ms)) = recording {
+            let mut snap = snap;
+            snap.t_ms = t_ms;
+            let active = {
+                let mut recorder = recorder.lock().unwrap();
+                let active = recorder.active_id() == Some(id.as_str());
+                recorder.attach_at(&id, Some(t_ms), &mut snap);
+                active
+            };
+            if !active {
+                tauri::async_runtime::spawn_blocking(move || {
+                    let state = app.state::<crate::AppState>();
+                    let _archive = state.history_io.lock().unwrap();
+                    let _ = crate::history::append_diagnostics(&state, &id, snap, true);
+                });
+            }
         }
         Flow::Go
     }

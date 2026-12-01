@@ -478,9 +478,10 @@ flowchart TB
     connect["Connect"] --> vin["Read the VIN"]
     vin --> q1{"Does a profile have<br/>this VIN?"}
     q1 -- yes --> switch["Activates that profile"]
-    q1 -- no --> q2{"Does the active profile<br/>already have a VIN?"}
-    q2 -- no --> learn["Stores the VIN in the active profile"]
-    q2 -- "yes, another" --> warn["Warns: create a new profile"]
+    q1 -- no --> q2{"Create a profile<br/>for this VIN?"}
+    q2 -- yes --> learn["Creates a profile for this VIN"]
+    q2 -- no --> default["Uses Default and groups<br/>history by VIN"]
+    vin -- unavailable --> manual["Selected profile or<br/>Unidentified"]
     switch & learn --> use["Consumption, alerts and performance<br/>use that car's data"]
 
     raw["Value from the car<br/>(metric: km/h, °C, kPa)"] --> conv["units.ts<br/>converts only when displaying"]
@@ -581,10 +582,16 @@ flowchart LR
     start --> frames["Dashboard and chart<br/>parameters, several<br/>times per second"]
     stop(["Stop recording"]) --> snap2["Reads again:<br/>codes and readiness"]
     snap1 & frames & snap2 --> rec[("Recording in memory")]
-    rec --> queue["Limited queue"] --> backup[("JSONL backup")]
+    rec -- "real vehicle" --> queue["Limited queue"] --> backup[("JSONL backup")]
+    stop --> decide["Save or Not now"]
+    rec -- "real vehicle" --> history[("History by vehicle")]
+    decide --> ask["Generate report?"]
+    ask -- yes --> sum
     pick["Local file picker"] --> validate["Rust validates"] --> pages["Batched readings for the window"]
     rec -- "Report button" --> sum["report.rs:<br/>minimum, average, maximum,<br/>hints from the whole trip,<br/>charts"]
     sum --> html["Report<br/>(print / PDF / HTML)"]
+    sum -- "real vehicle" --> history
+    debug["Completed debug session"] --> history
     old[("Recording from an old version")] -. "without codes<br/>and readiness" .-> sum
 ```
 

@@ -247,46 +247,53 @@ pub async fn load_session(
     let path = read_grant(&state, &path, true)?;
     blocking(move || {
         let state = app.state::<AppState>();
-        let _load = state.session_load_io.lock().unwrap();
-        {
-            let mut transfers = state.transfers.lock().unwrap();
-            transfers
-                .pending
-                .retain(|_, (at, _)| at.elapsed() < GRANT_TTL);
-            if transfers.pending.len() >= 2 {
-                return Err(CmdError::other(
-                    "file",
-                    "other recordings are still loading",
-                ));
-            }
-        }
-        let mut session = crate::read_session(&path)?;
-        let frame_keys = session
-            .reading_keys()
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
-        let frames = std::mem::take(&mut session.frames);
-        let frame_count = frames.len();
-        let id = if frames.is_empty() {
-            None
-        } else {
-            let mut transfers = state.transfers.lock().unwrap();
-            transfers.next += 1;
-            let id = transfers.next;
-            transfers
-                .pending
-                .insert(id, (Instant::now(), frames.into_iter()));
-            Some(id)
-        };
-        Ok(SessionLoad {
-            id,
-            frame_count,
-            frame_keys,
-            session,
-        })
+        load_for_window(&state, || crate::read_session(&path))
     })
     .await
+}
+
+pub(crate) fn load_for_window(
+    state: &AppState,
+    load: impl FnOnce() -> CmdResult<Session>,
+) -> CmdResult<SessionLoad> {
+    let _load = state.session_load_io.lock().unwrap();
+    {
+        let mut transfers = state.transfers.lock().unwrap();
+        transfers
+            .pending
+            .retain(|_, (at, _)| at.elapsed() < GRANT_TTL);
+        if transfers.pending.len() >= 2 {
+            return Err(CmdError::other(
+                "file",
+                "other recordings are still loading",
+            ));
+        }
+    }
+    let mut session = load()?;
+    let frame_keys = session
+        .reading_keys()
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let frames = std::mem::take(&mut session.frames);
+    let frame_count = frames.len();
+    let id = if frames.is_empty() {
+        None
+    } else {
+        let mut transfers = state.transfers.lock().unwrap();
+        transfers.next += 1;
+        let id = transfers.next;
+        transfers
+            .pending
+            .insert(id, (Instant::now(), frames.into_iter()));
+        Some(id)
+    };
+    Ok(SessionLoad {
+        id,
+        frame_count,
+        frame_keys,
+        session,
+    })
 }
 
 #[tauri::command]

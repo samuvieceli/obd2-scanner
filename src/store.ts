@@ -22,7 +22,7 @@ import type {
 } from "./api";
 import { isStringArray, readJson, writeJson } from "./storage";
 
-export type Topic = "maker" | "connection" | "frame" | "findings" | "log" | "recording" | "live-keys" | "session" | "playback" | "trip" | "seek" | "alerts" | "profile" | "link" | "units" | "dtcs" | "journey" | "blackbox";
+export type Topic = "maker" | "connection" | "frame" | "findings" | "log" | "recording" | "live-keys" | "session" | "playback" | "trip" | "seek" | "alerts" | "profile" | "link" | "units" | "dtcs" | "journey" | "blackbox" | "history";
 
 export interface Series {
   t: number[];
@@ -102,7 +102,11 @@ export const state = {
   minmax: {} as Record<string, [number, number]>,
   history: new Map<string, Series>(),
   findings: [] as Finding[],
-  recording: { recording: false, frames: 0, marks: 0, lastFrames: 0, lastDurationS: 0, startedAtUnixMs: null } as RecordingStatus,
+  recording: {
+    recording: false, frames: 0, marks: 0, lastFrames: 0, lastDurationS: 0, startedAtUnixMs: null,
+    activeId: null, lastId: null, lastHistoryVehicle: null, lastStartedAtUnixMs: null, lastEndedAtUnixMs: null,
+    lastCaptureDurationMs: null, historyError: null, events: [],
+  } as RecordingStatus,
   logs: [] as { t: number; dir: LogEvent["dir"]; text: string }[],
   // Cached diagnostic reads, used by the report.
   dtcs: null as DtcReport | null,

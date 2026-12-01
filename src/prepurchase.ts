@@ -26,6 +26,8 @@
 // Thresholds: battery and charging follow the battery test (battery.ts);
 // fuel trims follow the live interpretation (±10 % attention, ±20 % problem).
 import type { DtcReport, Finding, Readiness, Severity, TestResult } from "./api";
+import { normalizeVin } from "./vin";
+export { normalizeVin } from "./vin";
 import { gradeCharge, gradeCrank, gradeRest } from "./battery";
 import { mode06Hints } from "./mode06hints";
 import { isFiniteNumber, isRecord, readList, writeJson } from "./storage";
@@ -121,15 +123,6 @@ export const TRIM_MIN_SAMPLES = 20;
 export const ODO_TOLERANCE_KM = 50;
 export const ODO_TOLERANCE_SHARE = 0.02;
 
-const VIN_RE = /^[A-HJ-NPR-Z0-9]{17}$/;
-
-/** VIN in upper case without spaces or dashes; null when it cannot be one. */
-export function normalizeVin(text: string): string | null {
-  const v = text.toUpperCase().replace(/[\s-]/g, "");
-  // 17 times the same character (all zeros, all F...) is what a unit with no
-  // VIN stored answers: no VIN, not a different car.
-  return VIN_RE.test(v) && !/^(.)\1{16}$/.test(v) ? v : null;
-}
 
 /** Both code lists joined (a code seen in either read). */
 export function mergeDtcReports(a: DtcReport, b: DtcReport): DtcReport {

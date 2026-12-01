@@ -11,6 +11,7 @@ import type { UnitPrefs } from "./units";
 import { emit } from "./store";
 import { getLang, LANGS, t, type Lang } from "./i18n";
 import { LANG_FUELS, LANG_UNITS, UNIT_PRESETS } from "./unit-presets";
+import { normalizeVin } from "./vin";
 
 import { equivalentFuel, isFuelRegion, migrateFuel, type FuelRegion, type FuelType } from "./fuels";
 import type { FillResult, FuelMethod } from "./refuel";
@@ -89,6 +90,8 @@ export const DEFAULT_ALERTS: AlertRule[] = [
 
 /** Id of the first profile (also given to results saved before profiles existed). */
 export const FIRST_PROFILE = "default";
+/** Fallback without a vehicle association. Older first profiles can own a VIN. */
+export const STANDARD_PROFILE = "standard";
 
 export function newProfile(name: string, id = `p${Date.now().toString(36)}`): Profile {
   return { id, name, vin: null, fuel: "auto", displacementL: 1.6, volumetricEff: 0.85, fuelMethod: null, mafFactor: 1, fills: [], alerts: structuredClone(DEFAULT_ALERTS) };
@@ -189,6 +192,9 @@ export function setFuelRegion(region: FuelRegion) {
 export function relabelProfileName(name: string, from: Lang, to: Lang): string {
   const texts = (l: Lang) => LANGS.find((x) => x.id === l)!.messages.profiles;
   const [a, b] = [texts(from), texts(to)];
+  if (name === LANGS.find((x) => x.id === from)!.messages.archive.defaultProfile) {
+    return LANGS.find((x) => x.id === to)!.messages.archive.defaultProfile;
+  }
   if (name === a.defaultName) return b.defaultName;
   const [before, after] = a.newName.split("{n}");
   const n = name.startsWith(before) && name.endsWith(after) ? name.slice(before.length, name.length - after.length) : "";
@@ -202,22 +208,38 @@ export function setActiveProfile(id: string) {
   emit("profile");
 }
 
+export function useStandardProfile() {
+  const { profiles } = prefs();
+  if (!profiles.some((p) => p.id === STANDARD_PROFILE)) {
+    savePrefs({ profiles: [...profiles, newProfile(t("archive.defaultProfile"), STANDARD_PROFILE)] });
+  }
+  setActiveProfile(STANDARD_PROFILE);
+}
+
 /** What to tell the user after the connected car's VIN became known. */
-export type VinMatch = { kind: "same" } | { kind: "switched"; profile: Profile } | { kind: "learned"; profile: Profile } | { kind: "other"; profile: Profile };
+export type VinMatch = { kind: "same" } | { kind: "switched"; profile: Profile } | { kind: "unknown" };
 
 /** Picks the profile of the connected car by its VIN. */
 export function matchVin(vin: string): VinMatch {
+  const connected = normalizeVin(vin);
+  if (!connected) return { kind: "unknown" };
   const active = profile();
-  if (active.vin === vin) return { kind: "same" };
-  const owner = prefs().profiles.find((p) => p.vin === vin);
+  const owner = prefs().profiles.find((p) => p.id !== STANDARD_PROFILE && normalizeVin(p.vin) === connected);
   if (owner) {
+    if (owner.id === active.id) return { kind: "same" };
     setActiveProfile(owner.id);
     return { kind: "switched", profile: owner };
   }
-  // First connection with this profile: assume it is this car.
-  if (!active.vin) {
-    saveProfile({ vin });
-    return { kind: "learned", profile: active };
+  return { kind: "unknown" };
+}
+
+export function addProfileForVin(vin: string) {
+  const known = prefs().profiles.find((p) => p.id !== STANDARD_PROFILE && normalizeVin(p.vin) === vin);
+  if (known) {
+    setActiveProfile(known.id);
+    return;
   }
-  return { kind: "other", profile: active };
+  const created = { ...newProfile(t("profiles.newName", { n: prefs().profiles.length + 1 }), crypto.randomUUID()), vin };
+  savePrefs({ profiles: [...prefs().profiles, created], activeProfile: created.id });
+  emit("profile");
 }

@@ -478,9 +478,10 @@ flowchart TB
     connect["Conectar"] --> vin["Ler o chassi (VIN)"]
     vin --> q1{"Algum perfil tem<br/>esse VIN?"}
     q1 -- sim --> switch["Ativa esse perfil"]
-    q1 -- não --> q2{"O perfil ativo<br/>já tem VIN?"}
-    q2 -- não --> learn["Guarda o VIN no perfil ativo"]
-    q2 -- "sim, outro" --> warn["Avisa: crie um perfil novo"]
+    q1 -- não --> q2{"Criar perfil<br/>para este VIN?"}
+    q2 -- sim --> learn["Cria um perfil para esse VIN"]
+    q2 -- não --> default["Usa Padrão e separa<br/>o histórico por VIN"]
+    vin -- indisponível --> manual["Perfil escolhido ou<br/>Sem identificação"]
     switch & learn --> use["Consumo, alertas e desempenho<br/>usam os dados desse carro"]
 
     raw["Valor do carro<br/>(métrico: km/h, °C, kPa)"] --> conv["units.ts<br/>converte só na hora de mostrar"]
@@ -581,10 +582,16 @@ flowchart LR
     start --> frames["Parâmetros do painel e<br/>dos gráficos, várias<br/>vezes por segundo"]
     stop(["Parar gravação"]) --> snap2["Lê de novo:<br/>códigos e prontidão"]
     snap1 & frames & snap2 --> rec[("Gravação em memória")]
-    rec --> queue["Fila limitada"] --> backup[("Backup JSONL")]
+    rec -- "carro real" --> queue["Fila limitada"] --> backup[("Backup JSONL")]
+    stop --> decide["Salvar ou Agora não"]
+    rec -- "carro real" --> history[("Histórico por veículo")]
+    decide --> ask["Gerar relatório?"]
+    ask -- sim --> sum
     pick["Seletor de arquivo local"] --> validate["Validação no Rust"] --> pages["Leituras em lotes para a janela"]
     rec -- "botão Relatório" --> sum["report.rs:<br/>mínimo, média, máximo,<br/>indícios do trajeto todo,<br/>gráficos"]
     sum --> html["Relatório<br/>(imprimir / PDF / HTML)"]
+    sum -- "carro real" --> history
+    debug["Depuração encerrada"] --> history
     old[("Gravação de versão antiga")] -. "sem códigos<br/>e prontidão" .-> sum
 ```
 
