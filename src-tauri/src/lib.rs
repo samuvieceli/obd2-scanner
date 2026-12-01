@@ -1572,7 +1572,22 @@ pub fn run() {
     }
     let portable_data = portable::data_dir();
     debug::install_panic_hook();
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // A second copy of the program would share (and overwrite) the safety copy
+    // of the recording in progress: opening it again only brings the first
+    // window to the front. Must be the first plugin.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        if let Some(window) = app
+            .webview_windows()
+            .values()
+            .find(|w| w.is_visible().unwrap_or(false) && !w.label().starts_with("pdf-"))
+        {
+            let _ = window.unminimize();
+            let _ = window.set_focus();
+        }
+    }));
+    builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(AppState::default())
