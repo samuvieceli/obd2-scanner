@@ -1444,6 +1444,109 @@ impl Elm327 {
         last
     }
 
+    /// Supported identifiers announced by mode 02 (frame zero) or mode 09.
+    /// A missing first bitmap is distinct from a valid, empty bitmap.
+    fn diagnostic_ids(&mut self, mode: u8, frame: Option<u8>) -> Result<Option<Vec<u8>>> {
+        let mut found = None::<Vec<u8>>;
+        for base in (0..=0xE0u8).step_by(0x20) {
+            let args = [base, frame.unwrap_or_default()];
+            let messages = match self.request(mode, &args[..1 + usize::from(frame.is_some())]) {
+                Ok(messages) => messages,
+                Err(
+                    ObdError::NoData | ObdError::UnknownCommand | ObdError::NegativeResponse(_),
+                ) => break,
+                Err(err) => return Err(err),
+            };
+            let offset = 2 + usize::from(frame.is_some());
+            let mut more = false;
+            for message in messages {
+                if frame.is_some_and(|index| message.get(2) != Some(&index)) {
+                    continue;
+                }
+                if let Some(bitmap) = message.get(offset..offset + 4) {
+                    let ids = found.get_or_insert_with(Vec::new);
+                    for id in decode_supported(base, bitmap) {
+                        if id.is_multiple_of(0x20) {
+                            more = true;
+                        } else if !ids.contains(&id) {
+                            ids.push(id);
+                        }
+                    }
+                }
+            }
+            if !more {
+                break;
+            }
+        }
+        Ok(found)
+    }
+
+    /// All catalogued fields with a valid value in the stored frame.
+    pub fn read_freeze_frame_values(&mut self, legacy_pids: &[u8]) -> Result<Vec<(String, f64)>> {
+        let pids = self.diagnostic_ids(0x02, Some(0))?;
+        let mut values = Vec::new();
+        for &pid in pids.as_deref().unwrap_or(legacy_pids) {
+            if pid == 0x02 || !PIDS.iter().any(|field| field.pid == pid) {
+                continue;
+            }
+            let messages = match self.request(0x02, &[pid, 0x00]) {
+                Ok(messages) => messages,
+                Err(
+                    ObdError::NoData | ObdError::NegativeResponse(_) | ObdError::UnknownCommand,
+                ) => continue,
+                Err(err) => return Err(err),
+            };
+            let data: Vec<_> = messages
+                .iter()
+                .filter(|message| message.get(2) == Some(&0))
+                .filter_map(|message| message.get(3..))
+                .collect();
+            for field in PIDS.iter().filter(|field| field.pid == pid) {
+                if let Some(value) = data.iter().find_map(|bytes| field.decode_value(bytes).ok()) {
+                    values.push((field.key.to_owned(), value.value));
+                }
+            }
+        }
+        Ok(values)
+    }
+
+    /// Mode 09 items that the vehicle reports. String items use the same
+    /// transport decoding as vehicle identity. Other items retain their bytes.
+    pub fn read_vehicle_items(&mut self) -> Result<Vec<(u8, String)>> {
+        let ids = self.diagnostic_ids(0x09, None)?;
+        let mut out = Vec::new();
+        for &id in ids.as_deref().unwrap_or(&[0x02, 0x04, 0x0A]) {
+            let messages = match self.request(0x09, &[id]) {
+                Ok(messages) => messages,
+                Err(
+                    ObdError::NoData | ObdError::NegativeResponse(_) | ObdError::UnknownCommand,
+                ) => continue,
+                Err(err) => return Err(err),
+            };
+            let value = if matches!(id, 0x02 | 0x04 | 0x0A) {
+                assemble_mode09_string(&messages, self.info.is_can())
+            } else {
+                let records: Vec<_> = messages
+                    .iter()
+                    .filter_map(|m| m.get(2..))
+                    .filter(|m| !m.is_empty())
+                    .map(|record| {
+                        record
+                            .iter()
+                            .map(|byte| format!("{byte:02X}"))
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    })
+                    .collect();
+                (!records.is_empty()).then(|| records.join(" / "))
+            };
+            if let Some(value) = value {
+                out.push((id, value));
+            }
+        }
+        Ok(out)
+    }
+
     pub fn read_vin(&mut self) -> Option<String> {
         let can = self.info.is_can();
         let messages = self.request(0x09, &[0x02]).ok()?;

@@ -628,11 +628,12 @@ impl Ctx {
     }
 
     fn schedule_next(&mut self, group: &Group, now: Instant) {
-        // Small selections are used for precise and guided measurements.
-        if self.live.len() <= 4 {
-            return;
-        }
         for key in &group.keys {
+            // Small selections are used for precise and guided measurements.
+            // Ethanol content is only needed slowly, even in a short selection.
+            if self.live.len() <= 4 && key != "ethanol_percent" {
+                continue;
+            }
             let interval = match key.as_str() {
                 BATTERY_VOLTAGE_KEY => Duration::from_millis(250),
                 "coolant_temp"
@@ -646,11 +647,11 @@ impl Ctx {
                 | "distance_mil"
                 | "distance_since_clear"
                 | "warmups_since_clear"
-                | "ethanol_percent"
                 | "coolant_temp_1"
                 | "intake_temp_b1s1"
                 | "intake_temp_b1s2"
                 | "intake_temp_b1s3" => Duration::from_secs(1),
+                "ethanol_percent" => Duration::from_secs(5),
                 _ => continue,
             };
             self.next_sample.insert(key.clone(), now + interval);
@@ -1257,6 +1258,7 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
                     .collect(),
                 speed_age_ms,
                 precise: ctx.mode == PollingMode::Precise,
+                missing: missing.clone().into_boxed_slice(),
             };
             if let Ok(mut r) = recorder.lock() {
                 r.push(frame.clone());
@@ -1507,16 +1509,64 @@ impl FaultChecks {
             return Flow::Go;
         }
 
-        // A fault: keep the codes (with their descriptions) and the car's
-        // own freeze frame with the minutes around it.
+        // Mark the detection before the optional diagnostic queries, which
+        // can take several seconds on a slow adapter.
+        let detected = Instant::now();
         let app = link.app.clone();
         let state = app.state::<crate::AppState>();
-        let lang = state.blackbox.lock().unwrap().lang.clone();
+        let (now, lang, events) = {
+            let mut b = state.blackbox.lock().unwrap();
+            if !b.enabled {
+                return Flow::Go;
+            }
+            let now = detected.saturating_duration_since(b.clock).as_millis() as u64;
+            let events = faults
+                .iter()
+                .map(|f| {
+                    b.data.trigger(now, f.kind, &f.code);
+                    obd_core::session::Event {
+                        t_ms: now,
+                        kind: f.kind.into(),
+                        code: f.code.clone(),
+                        ..Default::default()
+                    }
+                })
+                .collect();
+            (now, b.lang.clone(), events)
+        };
+        let recording = {
+            let mut r = recorder.lock().unwrap();
+            let mut recording = None;
+            for f in &faults {
+                recording = r.event_at(detected, f.kind, &f.code);
+            }
+            recording
+        };
+        let _ = app.emit(
+            "blackbox",
+            crate::blackbox::BlackBoxNews {
+                state: "fault",
+                events,
+                in_recording: recording.is_some(),
+                name: None,
+            },
+        );
+
         let brand = crate::brand_of(state.identity.lock().unwrap().vin.as_deref());
         let permanent = link.elm.read_permanent_dtcs_checked().ok().flatten();
-        let confirmed = faults.iter().any(|f| f.kind != "dtc_pending");
+        let confirmed = faults
+            .iter()
+            .any(|f| f.kind != "dtc_pending" && !f.code.is_empty());
         let freeze = if confirmed {
-            crate::freeze_frame(&mut link.elm, &lang, brand).ok()
+            crate::freeze_frame(&mut link.elm, &lang, brand)
+                .ok()
+                .filter(|snapshot| {
+                    snapshot.dtc.as_ref().is_some_and(|dtc| {
+                        faults
+                            .iter()
+                            .any(|f| f.kind != "dtc_pending" && f.code == dtc.code)
+                    })
+                })
         } else {
             None
         };
@@ -1532,40 +1582,34 @@ impl FaultChecks {
             freeze: freeze.and_then(|f| serde_json::to_value(f).ok()),
             ..Snapshot::default()
         };
-        let events = {
-            let mut b = state.blackbox.lock().unwrap();
-            let now = b.now_ms();
-            for f in &faults {
-                b.data.trigger(now, f.kind, &f.code);
-            }
-            b.data.attach(now, snap.clone());
-            faults
-                .iter()
-                .map(|f| obd_core::session::Event {
-                    t_ms: now,
-                    kind: f.kind.into(),
-                    code: f.code.clone(),
-                    performance: None,
-                })
-                .collect()
-        };
-        let in_recording = {
-            let mut r = recorder.lock().unwrap();
-            let marked = faults.iter().all(|f| r.event(f.kind, &f.code));
-            if marked && let Some(started) = r.started_at() {
-                r.attach(started, snap);
-            }
-            marked
-        };
-        let _ = app.emit(
-            "blackbox",
-            crate::blackbox::BlackBoxNews {
-                state: "fault",
-                events,
-                in_recording,
-                name: None,
-            },
+        let first = &faults[0];
+        state.blackbox.lock().unwrap().data.attach_to_fault(
+            now,
+            first.kind,
+            &first.code,
+            snap.clone(),
         );
+        if let Some((id, t_ms)) = recording {
+            let mut snap = snap;
+            snap.t_ms = t_ms;
+            let active = {
+                let mut recorder = recorder.lock().unwrap();
+                let active = recorder.active_id() == Some(id.as_str());
+                recorder.attach_at(&id, Some(t_ms), &mut snap);
+                active
+            };
+            if !active {
+                tauri::async_runtime::spawn_blocking(move || {
+                    let state = app.state::<crate::AppState>();
+                    let _archive = state.history_io.lock().unwrap();
+                    let archived = crate::history::append_diagnostics(&state, &id, snap, true);
+                    drop(_archive);
+                    if archived.is_ok_and(|stored| stored) {
+                        crate::ai::schedule_saved_sync(app.clone());
+                    }
+                });
+            }
+        }
         Flow::Go
     }
 }
@@ -1760,6 +1804,23 @@ mod tests {
             ctx.schedule_next(&group, now);
         }
         assert_eq!(polling_groups(&mut ctx, &guided, true, now).len(), 2);
+    }
+
+    #[test]
+    fn economy_keeps_speed_and_flow_fast_even_with_slow_ethanol_sampling() {
+        let now = Instant::now();
+        let mut ctx = Ctx::new(now);
+        let keys = ["speed", "maf", "ethanol_percent"]
+            .map(str::to_owned)
+            .to_vec();
+        ctx.configure(keys.clone(), true, PollingMode::Normal);
+        for group in polling_groups(&mut ctx, &keys, true, now) {
+            ctx.schedule_next(&group, now);
+        }
+        let between = polling_groups(&mut ctx, &keys, true, now + Duration::from_secs(4));
+        assert_eq!(between[0].keys, keys[..2]);
+        let due = polling_groups(&mut ctx, &keys, true, now + Duration::from_secs(5));
+        assert_eq!(due[0].keys, keys);
     }
 
     #[test]

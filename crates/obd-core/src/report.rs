@@ -199,6 +199,11 @@ fn stats(s: &Session) -> Vec<(&str, Totals)> {
             }
         }
         precise = f.precise;
+        for key in &f.missing {
+            if let Some(totals) = acc.get_mut(key.as_str()) {
+                totals.last = None;
+            }
+        }
         for (k, v) in &f.values {
             if !v.is_finite() {
                 continue;
@@ -367,6 +372,7 @@ pub fn trip_findings(s: &Session) -> Vec<TripFinding> {
                 .saturating_mul(EVALUATE_EVERY_MS);
         }
         let t = f.t_ms as f64 / 1000.0;
+        interpreter.mark_missing(t, &f.missing);
         for (k, v) in &f.values {
             interpreter.push(k, t, *v);
         }
@@ -456,6 +462,27 @@ mod tests {
         assert_eq!(r.stats[0].sources, [0x7E8]);
         assert_eq!(r.coverage[0].precise_frames, 1);
         assert!(r.coverage[0].keys.contains("speed"));
+    }
+
+    #[test]
+    fn coverage_does_not_bridge_explicitly_missing_values() {
+        let rpm = |t_ms, value| Frame {
+            t_ms,
+            values: [("rpm", value)].into_iter().collect(),
+            ..Frame::default()
+        };
+        let r = RecordingReport::from_session(&session(vec![
+            rpm(0, 800.0),
+            Frame {
+                t_ms: 500,
+                missing: vec!["rpm".into()].into_boxed_slice(),
+                ..Frame::default()
+            },
+            rpm(1000, 1000.0),
+            rpm(1500, 1200.0),
+        ]));
+        assert_eq!(r.stats[0].covered_s, 0.5);
+        assert_eq!(r.stats[0].time_avg, Some(1100.0));
     }
 
     #[test]

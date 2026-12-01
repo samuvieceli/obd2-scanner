@@ -4,11 +4,11 @@ import { pickExport, pickRecording } from "../file-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { api, type AutoRecording, type Session } from "../api";
 import { fmtNum, getLang, t } from "../i18n";
-import { emit, isDemo, on, readKeys, state } from "../store";
+import { isDemo, on, state } from "../store";
 import { busy, button, clear, errorText, h, section, timestampForFile, toast } from "../ui";
 import { startPlayback } from "../playback";
-import { buildReportHtml } from "./report";
-import { diagnosticsSaved, savingDiagnostics } from "../recording-diagnostics";
+import { savingDiagnostics } from "../recording-diagnostics";
+import { exportLastRecording, generateRecordingReport } from "../history";
 import { toggleRecording } from "./dashboard";
 import { canSaveLastMinutes, eventsText, saveLastMinutes } from "../blackbox";
 
@@ -48,12 +48,8 @@ export function mount(root: HTMLElement) {
   };
 
   const doExport = async (format: "csv" | "csv_br" | "json") => {
-    const ext = format === "json" ? "json" : "csv";
-    const path = await pickExport(`obd2-gravacao-${timestampForFile()}.${ext}`);
-    if (!path) return;
     try {
-      await api.exportSession(format, path);
-      toast(t("common.saved", { path }), "ok");
+      await exportLastRecording(state.recording, format);
     } catch (e) {
       toast(errorText(e), "error");
     }
@@ -88,15 +84,11 @@ export function mount(root: HTMLElement) {
   }, "secondary");
   const replayBtn = button(t("sessions.replay"), async () => {
     const r = await pick();
-    if (r) await replay(r.name, r.session);
+    if (r) replay(r.name, r.session);
   }, "primary");
 
   // Report: made only when asked, from the last recording or a saved one.
-  const showReport = async (path?: string, name?: string) => {
-    // Codes and readiness may still be being read for the last recording.
-    if (!path) await diagnosticsSaved();
-    openReport(buildReportHtml(await api.recordingReport(path), name));
-  };
+  const showReport = (path?: string, name?: string) => generateRecordingReport(path, undefined, name);
   const lastReportBtn = button(t("sessions.reportLast"), () => busy(lastReportBtn, () => showReport()), "primary");
   const fileReportBtn = button(t("sessions.reportFile"), async () => {
     const path = await pickRecording();
@@ -152,7 +144,7 @@ export function mount(root: HTMLElement) {
         { class: "row wrap" },
         button(t("sessions.replay"), async () => {
           const s = await load();
-          if (s) await replay(r.name, s);
+          if (s) replay(r.name, s);
         }, "primary"),
         button(t("sessions.openCharts"), async () => {
           const s = await load();
@@ -246,20 +238,11 @@ export function mount(root: HTMLElement) {
   };
 }
 
-/** Replays a recording on the dashboard as if it were live (reading stops). */
-async function replay(name: string, session: Session) {
+/** Replays a recording independently of the live acquisition. */
+export function replay(name: string, session: Session) {
   if (!session.frames.length) {
     toast(t("sessions.replayEmpty"), "info");
     return;
-  }
-  if (state.polling) {
-    try {
-      await api.setLive(readKeys(), false);
-    } catch {
-      /* the worker may already be gone */
-    }
-    state.polling = false;
-    emit("connection");
   }
   state.viewSession = null;
   startPlayback(name, session);
@@ -267,7 +250,7 @@ async function replay(name: string, session: Session) {
 }
 
 /** Shows a report over the screen, with print (PDF) and save (HTML). */
-export function openReport(html: string, fileName = "obd2-relatorio") {
+export function openReport(html: string, fileName?: string, keep?: () => Promise<void>, saved = false) {
   const frame = h("iframe", { class: "report-frame", title: t("sessions.reportTitle"), sandbox: "allow-same-origin allow-modals" });
   const close = () => {
     overlay.remove();
@@ -281,15 +264,27 @@ export function openReport(html: string, fileName = "obd2-relatorio") {
     frame.contentWindow?.print();
   };
   const saveHtml = async () => {
-    const path = await pickExport(`${fileName}-${timestampForFile()}.html`);
+    const name = fileName && keep ? fileName : `${fileName ?? "obd2-relatorio"}-${timestampForFile()}`;
+    const path = await pickExport(`${name}.html`);
     if (!path) return;
     try {
       await api.saveText(path, html);
       toast(t("common.saved", { path }), "ok");
+      if (keep) {
+        await keep();
+        keepBtn.disabled = true;
+        keepBtn.textContent = t("archive.saved");
+      }
     } catch (e) {
       toast(errorText(e), "error");
     }
   };
+  const keepBtn = button(t("archive.save"), async () => {
+    if (keep && await busy(keepBtn, async () => { await keep(); return true; })) {
+      keepBtn.disabled = true;
+      keepBtn.textContent = t("archive.saved");
+    }
+  }, "secondary");
   const overlay = h(
     "div",
     { class: "report-overlay", role: "dialog", "aria-modal": "true", "aria-label": t("sessions.reportTitle") },
@@ -298,6 +293,7 @@ export function openReport(html: string, fileName = "obd2-relatorio") {
       { class: "report-bar" },
       button(t("sessions.reportPrint"), print, "primary", { title: t("sessions.reportPrintDesc") }),
       button(t("sessions.reportHtml"), saveHtml, "secondary"),
+      keep && !saved ? keepBtn : null,
       button(t("common.close"), close, "ghost"),
     ),
     frame,

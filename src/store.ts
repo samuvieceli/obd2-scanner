@@ -1,6 +1,10 @@
 // Application state shared by all screens, with a tiny publish/subscribe.
 import { calcInputs, isCalc } from "./calc";
+import { FUEL_INPUTS, fuelInputs, valueMaxAge } from "./fuel-calculation";
+import { isDieselFuel, type FuelType } from "./fuels";
 import { journeyInputs } from "./journey";
+import { prefs, profile } from "./prefs";
+import { problemPanelKeys, type ProblemId } from "./presets";
 import type {
   AdapterInfo,
   CmdError,
@@ -21,7 +25,7 @@ import type {
 } from "./api";
 import { isStringArray, readJson, writeJson } from "./storage";
 
-export type Topic = "maker" | "connection" | "frame" | "findings" | "log" | "recording" | "live-keys" | "session" | "playback" | "trip" | "seek" | "alerts" | "profile" | "link" | "units" | "dtcs" | "journey" | "blackbox";
+export type Topic = "maker" | "connection" | "frame" | "findings" | "log" | "recording" | "live-keys" | "fuel-inputs" | "session" | "playback" | "trip" | "seek" | "alerts" | "profile" | "link" | "units" | "dtcs" | "journey" | "blackbox" | "history";
 
 export interface Series {
   t: number[];
@@ -30,6 +34,8 @@ export interface Series {
 
 const MAX_POINTS = 6000;
 const MAX_LOG = 1500;
+const FLOW_KEYS = new Set(FUEL_INPUTS.flatMap(({ keys }) => keys));
+const deferredFuelKeys = new Set<string>();
 
 export const DEFAULT_KEYS = [
   "rpm",
@@ -85,6 +91,7 @@ export const state = {
   liveKeys: savedLiveKeys ?? [...DEFAULT_KEYS],
   selectedKeys: loadKeys("selectedPanelKeys") ?? savedLiveKeys ?? [...DEFAULT_KEYS],
   selectedPanelActive: readJson("selectedPanelActive", (value): value is boolean => typeof value === "boolean", false),
+  problemPanel: null as ProblemId | null,
   answeredLiveKeys: new Set<string>(),
   /** Parameters chosen on the Charts screen; null = follow the dashboard. */
   chartKeys: loadKeys("chartKeys"),
@@ -103,7 +110,11 @@ export const state = {
   minmax: {} as Record<string, [number, number]>,
   history: new Map<string, Series>(),
   findings: [] as Finding[],
-  recording: { recording: false, frames: 0, marks: 0, lastFrames: 0, lastDurationS: 0, startedAtUnixMs: null } as RecordingStatus,
+  recording: {
+    recording: false, frames: 0, marks: 0, lastFrames: 0, lastDurationS: 0, startedAtUnixMs: null,
+    activeId: null, lastId: null, lastHistoryVehicle: null, lastStartedAtUnixMs: null, lastEndedAtUnixMs: null,
+    lastCaptureDurationMs: null, historyError: null, events: [],
+  } as RecordingStatus,
   logs: [] as { t: number; dir: LogEvent["dir"]; text: string }[],
   // Cached diagnostic reads, used by the report.
   dtcs: null as DtcReport | null,
@@ -125,6 +136,7 @@ export const state = {
   lastDeferred: [] as string[],
   /** A trip of the "Viagem" screen is being recorded (see journey-live.ts). */
   journeyActive: false,
+  journeyFuel: null as { profileId: string; fuel: FuelType } | null,
   /** Parameters read only for a moment (the pre-trip check). */
   extraKeys: [] as string[],
   /** The black box is on (Settings): it adds ESSENTIAL_KEYS to the reading. */
@@ -176,7 +188,12 @@ export function adapterIsCan(): boolean {
 }
 
 export function supportStatus(key: string): "supported" | "unsupported" | "unconfirmed" {
-  if (state.playback) return state.playback.keys.includes(key) ? "supported" : "unsupported";
+  return state.playback
+    ? (state.playback.keys.includes(key) ? "supported" : "unsupported")
+    : vehicleSupportStatus(key);
+}
+
+function vehicleSupportStatus(key: string): ReturnType<typeof supportStatus> {
   if (key === "battery_voltage") return "supported";
   if (isMakerKey(key)) {
     if (!state.maker.has(key) || !adapterIsCan()) return "unsupported";
@@ -200,6 +217,16 @@ export function isLiveAvailable(key: string): boolean {
   return supportStatus(key) !== "unsupported";
 }
 
+/** Polling may be paused while the support catalogue remains usable. */
+export function vehicleParametersReady(): boolean {
+  return state.connection === "connected" && !!state.adapter && !state.vehicleError && !state.link && !state.playback;
+}
+
+export function confirmedParameterKeys(): string[] {
+  if (!vehicleParametersReady()) return [];
+  return [...new Set(["battery_voltage", ...state.catalog.map((item) => item.key), ...state.maker.keys()])].filter(isSupported);
+}
+
 /** True when live values are available: a connection or a replayed recording. */
 export function hasLiveSource(): boolean {
   return state.connection === "connected" || !!state.playback;
@@ -216,7 +243,16 @@ function selectedLiveKeys(): string[] {
 
 /** Keys shown on the dashboard and HUD right now. */
 export function displayKeys(): string[] {
-  return state.playback ? state.playback.keys : selectedLiveKeys();
+  if (state.playback) return state.playback.keys;
+  return state.problemPanel ? problemPanelKeys(state.problemPanel, isSupported) : selectedLiveKeys();
+}
+
+/** Focus is temporary and leaves both saved dashboard selections intact. */
+export function setProblemPanel(id: ProblemId | null) {
+  if (state.problemPanel === id) return;
+  state.problemPanel = id;
+  invalidateLiveReadings();
+  emit("live-keys");
 }
 
 export function setLiveKeys(keys: string[]) {
@@ -227,6 +263,7 @@ export function setLiveKeys(keys: string[]) {
 
 /** Save manual edits separately so ready-made panels can be used temporarily. */
 export function setDashboardPanel(keys: string[], selected: boolean) {
+  setProblemPanel(null);
   if (selected) state.selectedKeys = keys;
   // Persist the migrated selection before the first preset overwrites liveKeys.
   writeJson("selectedPanelKeys", state.selectedKeys);
@@ -247,32 +284,51 @@ export function setChartKeys(keys: string[] | null) {
 }
 
 /**
- * Everything the adapter must read: the dashboard parameters plus those
- * chosen only for the charts (for a calculated value, the ones it needs)
- * during a trip of the "Viagem" screen, what its analysis needs and, with
- * the black box on, the essential parameters.
+ * The focus panel replaces the normal polling list. A trip in progress or
+ * a pre-trip check needs its own data and takes priority.
  */
-export function readKeys(includeJourney = state.journeyActive): string[] {
-  const out = selectedLiveKeys();
+export function readKeys(includeJourney = state.journeyActive && (!state.journeyFuel || state.journeyFuel.profileId === profile().id)): string[] {
+  const supports = (key: string) => vehicleSupportStatus(key) === "supported";
+  const available = (key: string) => vehicleSupportStatus(key) !== "unsupported";
+  if (state.problemPanel && !includeJourney) {
+    return state.extraKeys.length ? state.extraKeys.filter(supports) : problemPanelKeys(state.problemPanel, supports);
+  }
+  const out = new Set(state.liveKeys.filter(state.selectedPanelActive ? available : supports));
+  const fuel = profile().fuel;
+  const journeyFuel = state.journeyFuel?.fuel ?? fuel;
+  const estimates = !isDieselFuel(fuel);
+  let liveFuelRequested = prefs().tripComputer;
   for (const k of state.chartKeys ?? []) {
-    const add = isCalc(k) ? (calcInputs(k, isSupported) ?? []) : isLiveAvailable(k) ? [k] : [];
-    for (const a of add) if (!out.includes(a)) out.push(a);
+    const add = isCalc(k) ? (calcInputs(k, supports, estimates) ?? []) : available(k) ? [k] : [];
+    if (isCalc(k) && add.length) liveFuelRequested = true;
+    for (const a of add) out.add(a);
   }
-  if (includeJourney) for (const a of journeyInputs(isSupported)) if (!out.includes(a)) out.push(a);
-  for (const a of state.extraKeys) if (isSupported(a) && !out.includes(a)) out.push(a);
-  if (state.blackbox && !state.playback) for (const a of ESSENTIAL_KEYS) if (isSupported(a) && !out.includes(a)) out.push(a);
-  if (out.some((key) => /^(stft|ltft)_b[12]$/.test(key))
-      && isLiveAvailable("closed_loop_b1") && !out.includes("closed_loop_b1")) {
-    out.push("closed_loop_b1");
+  if (includeJourney) for (const a of journeyInputs(supports, !isDieselFuel(journeyFuel), journeyFuel === "auto")) out.add(a);
+  for (const a of state.extraKeys) if (supports(a)) out.add(a);
+  if (state.blackbox) for (const a of ESSENTIAL_KEYS) if (supports(a)) out.add(a);
+  if (liveFuelRequested || includeJourney) {
+    const useAir = (liveFuelRequested && estimates) || (includeJourney && !isDieselFuel(journeyFuel));
+    const useEthanol = (liveFuelRequested && fuel === "auto") || (includeJourney && journeyFuel === "auto");
+    const flow = fuelInputs(supports, useAir);
+    const fallback = fuelInputs((key) => supports(key) && !deferredFuelKeys.has(key), useAir);
+    for (const key of flow?.keys ?? []) out.add(key);
+    // Keep the preferred source for the worker's slow retry while requesting
+    // one fallback. Stop the extra requests when the preferred source recovers.
+    for (const key of fallback?.keys ?? []) out.add(key);
+    if (prefs().tripComputer && supports("speed")) out.add("speed");
+    if (fallback && fallback.method !== "pid" && useEthanol && supports("ethanol_percent")) out.add("ethanol_percent");
   }
-  return out;
+  if (available("closed_loop_b1") && [...out].some((key) => /^(stft|ltft)_b[12]$/.test(key))) {
+    out.add("closed_loop_b1");
+  }
+  return [...out];
 }
 
 /** Adds values computed by the app (see calc.ts) to the history at time `t` (s). */
 export function pushCalculated(t: number, values: Record<string, number | undefined>) {
   for (const [k, v] of Object.entries(values)) {
     if (v === undefined || !Number.isFinite(v)) {
-      if (!state.playback) addGap(k, t);
+      addGap(k, t);
     } else {
       addPoint(k, t, v);
     }
@@ -311,6 +367,10 @@ function appendPoint(s: Series, t: number, v: number | null) {
 
 export function pushFrame(f: LiveFrame) {
   const t = f.t_ms / 1000;
+  const previous = state.lastFrameT;
+  if (previous !== undefined && t - previous > 10) {
+    for (const key of Object.keys(state.latest)) addGap(key, previous + 0.0001);
+  }
   state.lastFrameT = t;
   state.lastSpeedT = f.values.speed === undefined ? undefined : Math.max(0, f.t_ms - (f.speed_age_ms ?? 0)) / 1000;
   state.preciseFrame = f.precise === true;
@@ -318,7 +378,16 @@ export function pushFrame(f: LiveFrame) {
   let supportChanged = false;
   const adapter = state.adapter;
   const hasUnknownPids = adapter?.unconfirmed_pid_from != null || !!adapter?.unconfirmed_pid_keys?.length;
+  let fuelInputsChanged = false;
+  if (!state.playback) {
+    for (const key of f.deferred) {
+      if (!FLOW_KEYS.has(key) || deferredFuelKeys.has(key)) continue;
+      deferredFuelKeys.add(key);
+      fuelInputsChanged = true;
+    }
+  }
   for (const [key, value] of Object.entries(f.values)) {
+    if (!state.playback && Number.isFinite(value) && deferredFuelKeys.delete(key)) fuelInputsChanged = true;
     if (!state.playback && (hasUnknownPids || isMakerKey(key)) && Number.isFinite(value)
         && supportStatus(key) === "unconfirmed") {
       state.answeredLiveKeys.add(key);
@@ -334,6 +403,7 @@ export function pushFrame(f: LiveFrame) {
   state.lastDeferred = f.deferred;
   emit("frame");
   if (supportChanged) emit("live-keys");
+  if (fuelInputsChanged) emit("fuel-inputs");
 }
 
 export function invalidateLiveReadings() {
@@ -351,17 +421,20 @@ export function invalidateLiveReadings() {
  * test or the precise mode reads only a few, or the car stopped answering
  * it) is left out instead of repeating its last reading forever.
  */
-export function recentValues(maxAgeS = 3, afterT = -Infinity): Record<string, number> {
+export function recentValues(maxAgeS: number | ((key: string) => number) = 3, afterT = -Infinity): Record<string, number> {
   const out: Record<string, number> = {};
   const now = state.lastFrameT;
   if (now === undefined) return out;
   for (const [k, s] of state.history) {
     const n = s.t.length;
     const value = s.v[n - 1];
-    if (n && value != null && s.t[n - 1] >= now - maxAgeS && s.t[n - 1] > afterT) out[k] = value;
+    const age = typeof maxAgeS === "function" ? maxAgeS(k) : maxAgeS;
+    if (n && value != null && s.t[n - 1] >= now - age && s.t[n - 1] > afterT) out[k] = value;
   }
   return out;
 }
+
+export const recentFuelValues = (afterT = -Infinity) => recentValues(valueMaxAge, afterT);
 
 /**
  * Value to show on the big displays (HUD, mini window): undefined once the
@@ -386,9 +459,9 @@ export function pushLog(e: LogEvent) {
   emit("log");
 }
 
-export function resetLiveData() {
+export function resetDisplayedReadings() {
+  state.rateHz = 0;
   state.samplesPerSecond = 0;
-  state.answeredLiveKeys.clear();
   state.lastDeferred = [];
   state.latest = {};
   state.lastFrameT = undefined;
@@ -398,6 +471,12 @@ export function resetLiveData() {
   state.minmax = {};
   state.history.clear();
   state.findings = [];
+}
+
+export function resetLiveData() {
+  resetDisplayedReadings();
+  state.answeredLiveKeys.clear();
+  deferredFuelKeys.clear();
   state.dtcs = null;
   state.freeze = null;
   state.readiness = null;

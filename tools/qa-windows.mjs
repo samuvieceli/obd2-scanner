@@ -50,6 +50,11 @@ async function smoke(page, run, data) {
     "A janela não confirmou a pasta portátil do teste: " + data);
   console.log("Aviso inicial e pasta portátil confirmados.");
 
+  await open("Gráficos");
+  await page.getByRole("button", { name: /Escolher parâmetros/ }).click();
+  await page.getByText("Aguardando resposta do veículo.", { exact: true }).waitFor();
+  assert.equal(await page.locator(".picker input[type=checkbox]").count(), 0);
+
   await open("Conexão");
   const demo = page.getByRole("radio", { name: /^Demonstração/ });
   assert.equal(await demo.getAttribute("aria-checked"), "true", "O teste só pode conectar em Demonstração.");
@@ -61,6 +66,15 @@ async function smoke(page, run, data) {
   await rate.waitFor();
   await rpm.waitFor();
   console.log("Demonstração conectada e RPM recebido pela interface.");
+  const enableTrip = button("Ativar computador de bordo");
+  const disableTrip = button("Desativar computador de bordo");
+  await enableTrip.waitFor();
+  assert.equal(await page.getByText("Consumo agora", { exact: true }).count(), 0);
+  await enableTrip.click();
+  await disableTrip.waitFor();
+  await page.getByText("Consumo agora", { exact: true }).waitFor();
+  await page.getByRole("columnheader", { name: /Trip A/ }).waitFor();
+  console.log("Computador de bordo desligado por padrão e Trip A/B disponíveis após ativar.");
   if (options.screenshot) await page.screenshot({ path: join(run, "painel.png") });
 
   await open("Testes de desempenho");
@@ -73,6 +87,64 @@ async function smoke(page, run, data) {
   await open("Painel ao vivo");
   await rpm.waitFor();
   console.log("Modo preciso de uma prova, cancelamento e retomada dos sensores conferidos.");
+
+  const boost = "Pressão de sobrealimentação medida – A";
+  const manifold = "Pressão absoluta do coletor de admissão (MAP)";
+  const ethanol = page.getByRole("article", { name: "Teor de álcool no combustível" });
+  await button("Admissão e turbo").click();
+  for (const name of [boost, manifold]) {
+    await page.getByRole("article", { name, exact: true }).locator(".value").filter({ hasText: /\d/ }).waitFor();
+  }
+  await open("Gráficos");
+  await button("Turbo").click();
+  for (const name of [boost, manifold]) {
+    await page.locator(".chart-title strong").filter({ hasText: name }).waitFor();
+  }
+  await open("Painel ao vivo");
+  await button("Injeção e combustível").click();
+  await ethanol.locator(".value").filter({ hasText: /\d/ }).waitFor();
+  console.log("Pressões de turbo e coletor em painéis e gráficos e teor de etanol na injeção conferidos.");
+
+  await button("Escolher parâmetros").click();
+  assert.ok(await page.locator(".picker input[type=checkbox]").count() > 0);
+  await button("Quadro congelado (02)").click();
+  await button("Ler").click();
+  await page.locator(".parameter-mode").getByText(/P0301/).waitFor();
+  await button("Monitores (06)").click();
+  await button("Ler").click();
+  await page.locator(".parameter-mode tbody tr").first().waitFor();
+  await button("Identificação (09)").click();
+  await button("Ler").click();
+  await page.locator(".parameter-mode").getByText("SIMCAL-0001", { exact: true }).waitFor();
+  await button("Ao vivo (01)").click();
+  await button("Escolher parâmetros").click();
+  console.log("Seletor antes da conexão e modos 01, 02, 06 e 09 conferidos.");
+
+  await button("Visão geral").click();
+  await open("Gráficos");
+  await button("Elétrica").click();
+  await open("Painel ao vivo");
+  await button("Busca de problemas").click();
+  const problem = page.getByRole("combobox", { name: "Qual problema você quer investigar?" });
+  assert.equal(await problem.locator('option[value="catalystB2"]').isDisabled(), true);
+  await problem.selectOption("overheating");
+  const coolant = page.getByRole("article", { name: "Temperatura do líquido de arrefecimento" });
+  await coolant.locator(".value").filter({ hasText: /\d/ }).waitFor();
+  assert.equal(await page.locator(".value-grid > article").count(), 3);
+  assert.equal(await rpm.count(), 0);
+  await open("Gráficos");
+  await page.getByRole("link", { name: /Os gráficos ao vivo acompanham a Busca de problemas/ }).waitFor();
+  assert.deepEqual(await page.locator(".chart-title strong").allTextContents(),
+    ["Temperatura do líquido de arrefecimento (ECT)", "Temperatura do óleo do motor (EOT)", "Velocidade do veículo"]);
+  await open("Painel ao vivo");
+  await button("Sair da busca de problemas").click();
+  await rpm.waitFor();
+  await disableTrip.click();
+  await enableTrip.waitFor();
+  assert.equal(await button("Visão geral").getAttribute("aria-pressed"), "true");
+  await open("Gráficos");
+  assert.equal(await button("Elétrica").getAttribute("aria-pressed"), "true");
+  console.log("Busca de problemas, gráficos focados e restauração dos painéis conferidos.");
 
   await open("Códigos de falha");
   await button("Ler códigos").click();

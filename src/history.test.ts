@@ -1,0 +1,83 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { setLang } from "./i18n";
+import type { RecordingStatus } from "./api";
+import { historyFileName, historyVehicleKey, promptAfterRecording, type HistoryVehicle } from "./history";
+import { FIRST_PROFILE, STANDARD_PROFILE, matchVin, newProfile, profile, savePrefs, useStandardProfile } from "./prefs";
+
+const mocked = vi.hoisted(() => ({
+  ask: vi.fn(),
+  historySave: vi.fn(),
+  createRecordingReport: vi.fn(),
+  openReport: vi.fn(),
+}));
+
+vi.mock("@tauri-apps/plugin-dialog", () => ({ ask: mocked.ask }));
+vi.mock("./api", () => ({ isTauri: () => false, api: {
+  historySave: mocked.historySave,
+  createRecordingReport: mocked.createRecordingReport,
+} }));
+vi.mock("./recording-diagnostics", () => ({ diagnosticsSaved: async () => undefined }));
+vi.mock("./views/report", () => ({ buildReportHtml: () => "<html></html>" }));
+vi.mock("./views/sessions", () => ({ openReport: mocked.openReport }));
+
+const start = Date.parse("2026-11-30T16:00:00Z");
+const vehicle: HistoryVehicle = {
+  profileId: null, profileName: null, vin: "9BWAB45UXRT000123",
+  timeZone: "America/Sao_Paulo", demo: false,
+};
+const status: RecordingStatus = {
+  recording: false, frames: 0, marks: 0, lastFrames: 12, lastDurationS: 4,
+  startedAtUnixMs: start, activeId: null, lastId: "stable-id", lastHistoryVehicle: vehicle,
+  lastStartedAtUnixMs: start, lastEndedAtUnixMs: start + 4000, lastCaptureDurationMs: 4000,
+  historyError: null, events: [],
+};
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  setLang("pt-BR");
+  mocked.createRecordingReport.mockResolvedValue({ report: {}, historyError: null, historyItem: null });
+});
+
+describe("local history", () => {
+  it("uses different groups for Default vehicles and falls back to an explicitly selected profile", () => {
+    expect(historyVehicleKey(vehicle)).not.toBe(historyVehicleKey({ ...vehicle, vin: "9BWAB45UXRT000124" }));
+    expect(historyVehicleKey({ ...vehicle, vin: null, profileId: "manual" })).toBe("profile:manual");
+    expect(historyVehicleKey({ ...vehicle, vin: null, profileId: STANDARD_PROFILE })).toBe("unidentified");
+  });
+
+  it("selects a separate Standard profile and preserves a VIN on the original profile", () => {
+    const previous = { ...newProfile("Carro anterior", FIRST_PROFILE), vin: vehicle.vin };
+    savePrefs({ profiles: [previous], activeProfile: previous.id });
+    useStandardProfile();
+    expect(profile()).toMatchObject({ id: STANDARD_PROFILE, name: "Padrão", vin: null });
+    expect(matchVin(vehicle.vin!)).toEqual({ kind: "switched", profile: previous });
+    expect(profile()).toEqual(previous);
+  });
+
+  it("preserves type, profile, times with offsets, and duration in export names", () => {
+    const name = historyFileName({
+      kind: "recording", vehicle: { ...vehicle, profileName: "Carro / viagem" },
+      startedAtUnixMs: start, endedAtUnixMs: start + 4000, durationMs: 4000,
+    });
+    expect(name).toMatch(/^OBD2_Gravação_Carro-+viagem_/);
+    expect(name).toContain("2026-11-30_13-00-00_UTC-03-00");
+    expect(name).toContain("2026-11-30_13-00-04_UTC-03-00");
+    expect(name).toMatch(/_4-s$/);
+  });
+
+  it("offers the report even when the recording is left among recent items", async () => {
+    mocked.ask.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    await promptAfterRecording(status);
+    expect(mocked.ask).toHaveBeenCalledTimes(2);
+    expect(mocked.historySave).not.toHaveBeenCalled();
+    expect(mocked.createRecordingReport).toHaveBeenCalledWith(undefined, status.lastId);
+    expect(mocked.openReport).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the recording independently when the report is skipped", async () => {
+    mocked.ask.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    await promptAfterRecording(status);
+    expect(mocked.historySave).toHaveBeenCalledWith(`recording:${status.lastId}`);
+    expect(mocked.createRecordingReport).not.toHaveBeenCalled();
+  });
+});

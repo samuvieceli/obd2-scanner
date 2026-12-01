@@ -14,7 +14,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use super::{Cat, read};
+use super::{Cat, Event, read};
 use crate::privacy::Privacy;
 use crate::tools::{BadArgs, ToolError};
 use crate::{Config, Error};
@@ -63,7 +63,7 @@ fn store(e: Error) -> ToolError {
     }
 }
 
-fn id(args: &Value) -> Result<&str, ToolError> {
+pub(crate) fn id(args: &Value) -> Result<&str, ToolError> {
     args.get("id")
         .and_then(Value::as_str)
         .ok_or_else(|| ToolError::Bad(BadArgs("missing argument: id".into())))
@@ -90,6 +90,15 @@ fn list(root: &Path, privacy: Privacy) -> Value {
 
 fn events(root: &Path, privacy: Privacy, args: &Value) -> Result<Value, ToolError> {
     let id = id(args)?;
+    let (_, all) = read::filtered(root, id, privacy).map_err(store)?;
+    select_events(id, all, args)
+}
+
+pub(crate) fn select_events(
+    id: &str,
+    all: impl IntoIterator<Item = Event>,
+    args: &Value,
+) -> Result<Value, ToolError> {
     let bad = |m: &str| ToolError::Bad(BadArgs(m.into()));
     let cats: Option<Vec<Cat>> = match args.get("categories") {
         None | Some(Value::Null) => None,
@@ -119,7 +128,6 @@ fn events(root: &Path, privacy: Privacy, args: &Value) -> Result<Value, ToolErro
         Some(n) if (1..=MAX_EVENTS as u64).contains(&n) => n as usize,
         Some(_) => return Err(bad(&format!("limit: 1 to {MAX_EVENTS}"))),
     };
-    let (_, all) = read::filtered(root, id, privacy).map_err(store)?;
     let mut matched = 0usize;
     let mut out = Vec::new();
     for e in all {

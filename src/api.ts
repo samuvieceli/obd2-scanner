@@ -3,6 +3,7 @@ import { invoke as tauriInvoke, type InvokeArgs } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { debugEvent } from "./debuglog";
 import { british } from "./locales/en-GB";
+import type { HistoryEntry, HistoryVehicle } from "./history";
 
 /** Calls Rust; a failed command is also noted in the debug diary (when on). */
 function invoke<T>(cmd: string, args?: InvokeArgs): Promise<T> {
@@ -60,6 +61,7 @@ export interface MakerParam {
   service: number;
   identifier: string;
   header: string;
+  request_group: number;
   bit: number;
   description?: string;
   /** OBDb group: Engine, Transmission, Battery... */
@@ -204,8 +206,15 @@ export interface RecordingStatus {
   marks: number;
   lastFrames: number;
   lastDurationS: number;
-  /** Identifies the recording in progress (or the last one). */
+  /** Start of the recording in progress (or the last one). */
   startedAtUnixMs: number | null;
+  activeId: string | null;
+  lastId: string | null;
+  lastHistoryVehicle: HistoryVehicle | null;
+  lastStartedAtUnixMs: number | null;
+  lastEndedAtUnixMs: number | null;
+  lastCaptureDurationMs: number | null;
+  historyError: CmdError | null;
   /** Faults the program noticed during it (shown when it stops). */
   events: AutoEvent[];
 }
@@ -256,8 +265,8 @@ export interface AutoRecording {
 /** Settings of the AI access (Settings → AI, see src-tauri/src/ai.rs). */
 export interface AiConfig {
   enabled: boolean;
-  /** "marked": only the recordings the user marked; "all": every one. */
-  scope: "marked" | "all";
+  /** Legacy marked/all recordings, or all explicitly saved items. */
+  scope: "marked" | "all" | "saved";
   /** "private": no VIN, profile name or location; "full": everything. */
   privacy: "private" | "full";
   warning_accepted: boolean;
@@ -300,6 +309,7 @@ export interface DebugSession {
 
 /** Debug mode (Settings → Debug mode, see src-tauri/src/debug.rs). */
 export interface DebugStatus {
+  historyError?: CmdError | null;
   enabled: boolean;
   sinceUnixMs: number;
   autoOffUnixMs: number;
@@ -397,10 +407,12 @@ export interface Session {
   frames: {
     t_ms: number;
     values: Record<string, number>;
+    missing?: string[];
     speed_age_ms?: number;
     precise?: boolean;
     sources?: Record<string, number>;
   }[];
+  fuel_snapshot?: import("./fuel-calculation").FuelSnapshot;
   /** Names in the loaded frames, calculated during native import. */
   frameKeys?: string[];
   /** Moments marked by the driver, ms since the start (missing in old files). */
@@ -420,8 +432,8 @@ interface SessionLoad {
   session: Session;
 }
 
-async function loadSession(path: string): Promise<Session> {
-  const { id, frameCount, frameKeys, session } = await invoke<SessionLoad>("load_session", { path });
+async function receiveSession(load: Promise<SessionLoad>): Promise<Session> {
+  const { id, frameCount, frameKeys, session } = await load;
   session.frameKeys = frameKeys;
   if (id === null) return session;
   try {
@@ -499,9 +511,9 @@ export const api = {
   disconnect: () => invoke<void>("disconnect"),
   setLive: (keys: string[], polling: boolean, mode?: "normal" | "performance" | "precise", connectionId?: number) =>
     invoke<void>("set_live", { keys, polling, mode, connectionId }),
-  performanceEvent: (connectionId: number, startedAt: number | null, test: import("./perf").PerfTestId,
+  performanceEvent: (connectionId: number, recordingId: string | null, test: import("./perf").PerfTestId,
     precise: boolean, performance: PerformanceEvent) =>
-    invoke<void>("performance_event", { connectionId, startedAt, test, precise, performance }),
+    invoke<void>("performance_event", { connectionId, recordingId, test, precise, performance }),
   readDtcs: (lang: string) =>
     invoke<DtcReport>("read_dtcs", { lang }).then((r) => {
       const fix = gbDtc(gb(lang));
@@ -511,7 +523,12 @@ export const api = {
   readFreezeFrame: (lang: string) =>
     invoke<FreezeFrame>("read_freeze_frame", { lang }).then((f) => ({ ...f, dtc: f.dtc && gbDtc(gb(lang))(f.dtc) })),
   readReadiness: () => invoke<Readiness>("read_readiness"),
-  readMode06: () => invoke<TestResult[]>("read_mode06"),
+  readFreezeParameters: (lang: string, connectionId: number) =>
+    invoke<FreezeFrame>("read_freeze_parameters", { lang, connectionId }),
+  readMode06: (connectionId?: number) => invoke<TestResult[]>("read_mode06", { connectionId }),
+  readVehicleParameters: (connectionId: number) => invoke<[number, string][]>("read_vehicle_parameters", { connectionId }),
+  checkMakerParameters: (connectionId: number, keys: string[]) =>
+    invoke<string[]>("check_maker_parameters", { connectionId, keys }),
   /** Reads these parameters once; those the car lacks are left out. */
   readPids: (keys: string[]) => invoke<Record<string, number>>("read_pids", { keys }),
   testAdapter: () => invoke<AdapterReport>("test_adapter"),
@@ -520,25 +537,37 @@ export const api = {
   sendRaw: (command: string, timeoutMs?: number) => invoke<string>("send_raw", { command, timeoutMs }),
   /** Sets the adapter up again if the AT terminal changed it; true when it did. */
   restoreAdapter: () => invoke<boolean>("restore_adapter"),
-  startRecording: (connectionId: number) => invoke<RecordingStatus>("start_recording", { connectionId }),
-  stopRecording: () => invoke<RecordingStatus>("stop_recording"),
+  startRecording: (connectionId: number, vehicle: HistoryVehicle, fuelSnapshot: NonNullable<Session["fuel_snapshot"]>) =>
+    invoke<RecordingStatus>("start_recording", { connectionId, vehicle, fuelSnapshot }),
+  stopRecording: (recordingId: string | null) => invoke<RecordingStatus>("stop_recording", { recordingId }),
   addMark: () => invoke<RecordingStatus>("add_mark"),
-  addRecordingDiagnostics: (startedAt: number, snapshot: DiagnosticSnapshot) =>
-    invoke<boolean>("add_recording_diagnostics", { startedAt, snapshot }),
+  addRecordingDiagnostics: (id: string, snapshot: DiagnosticSnapshot) =>
+    invoke<boolean>("add_recording_diagnostics", { id, snapshot }),
   /** Report of the recording saved at `path`, or of the last recording. */
   recordingReport: (path?: string) => invoke<RecordingReport>("recording_report", { path: path ?? null }),
   recordingStatus: () => invoke<RecordingStatus>("get_recording_status"),
-  exportSession: (format: "csv" | "csv_br" | "json", path: string) =>
-    invoke<void>("export_session", { format, path }),
+  createRecordingReport: (path?: string, recordingId?: string) =>
+    invoke<{ report: RecordingReport; historyItem: HistoryEntry | null; historyError: CmdError | null }>(
+      "create_recording_report", { path: path ?? null, recordingId: recordingId ?? null },
+    ),
+  exportSession: (format: "csv" | "csv_br" | "json", path: string, recordingId: string | null = null) =>
+    invoke<CmdError | null>("export_session", { format, path, recordingId }),
+  historyList: () => invoke<HistoryEntry[]>("history_list"),
+  historyDelete: (id: string) => invoke<void>("history_delete", { id }),
+  historySave: (id: string) => invoke<HistoryEntry>("history_save", { id }),
+  historyLoadRecording: (id: string) => receiveSession(invoke<SessionLoad>("history_load_recording", { id })),
+  historyReadReport: (id: string) => invoke<RecordingReport>("history_read_report", { id }),
+  historyExport: (id: string, format: "csv" | "csv_br" | "json" | "zip", path: string) =>
+    invoke<void>("history_export", { id, format, path }),
   pickRecording: () => invoke<string | null>("pick_recording"),
   pickExport: (name: string) => invoke<string | null>("pick_export", { name }),
-  loadSession,
+  loadSession: (path: string) => receiveSession(invoke<SessionLoad>("load_session", { path })),
   interpretFrames: (frames: Session["frames"]) => invoke<Finding[]>("interpret_frames", { frames }),
   saveFile: (path: string, data: number[]) => invoke<void>("save_file", { path, data }),
   saveText: (path: string, text: string) => invoke<void>("save_text", { path, text }),
   /** Black box on or off, and the language of the codes it saves. */
   setBlackbox: (enabled: boolean, lang: string) => invoke<void>("set_blackbox", { enabled, lang }),
-  /** Keeps the last 2 minutes now: "saved", or "added" to a fault being recorded. */
+  /** Keeps the last 60 seconds now: "saved", or "added" to a fault being recorded. */
   blackboxSaveNow: () => invoke<"saved" | "added" | "demo">("blackbox_save_now"),
   /** A value left its alert limits (alerts used as a black box trigger). */
   blackboxAlert: (key: string) => invoke<boolean>("blackbox_alert", { key }),
@@ -558,7 +587,8 @@ export const api = {
   aiSetupClaude: () => invoke<AiStatus>("ai_setup_claude"),
   debugStatus: () => invoke<DebugStatus>("debug_status"),
   aiSetDebugSessions: (on: boolean) => invoke<void>("ai_set_debug_sessions", { on }),
-  debugSet: (enabled: boolean) => invoke<DebugStatus>("debug_set", { enabled }),
+  debugSet: (enabled: boolean, vehicle?: HistoryVehicle) => invoke<DebugStatus>("debug_set", { enabled, vehicle }),
+  debugHistoryVehicle: (vehicle: HistoryVehicle) => invoke<void>("debug_history_vehicle", { vehicle }),
   debugExport: (ids: string[], path: string) => invoke<number>("debug_export", { ids, path }),
   /** One session, or (no id) every one but the session being written. */
   debugDelete: (id?: string) => invoke<DebugStatus>("debug_delete", { id: id ?? null }),

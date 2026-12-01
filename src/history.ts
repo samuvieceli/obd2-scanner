@@ -1,0 +1,170 @@
+import { ask } from "@tauri-apps/plugin-dialog";
+import { api, type RecordingStatus } from "./api";
+import { pickExport } from "./file-dialog";
+import { getLang, t } from "./i18n";
+import { FIRST_PROFILE, STANDARD_PROFILE, prefs, profile } from "./prefs";
+import { normalizeVin } from "./vin";
+import { diagnosticsSaved } from "./recording-diagnostics";
+import { emit, isDemo, state } from "./store";
+import { errorText, toast } from "./ui";
+import { buildReportHtml } from "./views/report";
+import { openReport } from "./views/sessions";
+
+export interface HistoryVehicle {
+  vin: string | null;
+  profileId: string | null;
+  profileName: string | null;
+  timeZone: string | null;
+  demo: boolean;
+}
+
+export type HistoryKind = "recording" | "report" | "debug";
+
+export interface HistoryEntry {
+  id: string;
+  kind: HistoryKind;
+  vehicle: HistoryVehicle;
+  startedAtUnixMs: number;
+  endedAtUnixMs: number;
+  durationMs: number;
+  saved: boolean;
+  revision: number;
+}
+
+export function currentHistoryVehicle(): HistoryVehicle {
+  const demo = isDemo();
+  const active = profile();
+  const vin = demo ? null : normalizeVin(state.vehicle?.identity.vin);
+  const selected = vin
+    ? prefs().profiles.find((item) => item.id !== STANDARD_PROFILE && normalizeVin(item.vin) === vin)
+    : active.id !== STANDARD_PROFILE && (active.id !== FIRST_PROFILE || !!normalizeVin(active.vin)) ? active : undefined;
+  return {
+    vin,
+    profileId: selected?.id ?? null,
+    profileName: selected?.name ?? null,
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone ?? null,
+    demo,
+  };
+}
+
+export function historyVehicleKey(vehicle: HistoryVehicle): string {
+  if (vehicle.vin) return `vin:${vehicle.vin}`;
+  if (vehicle.profileId && vehicle.profileId !== STANDARD_PROFILE) return `profile:${vehicle.profileId}`;
+  return "unidentified";
+}
+
+export function historyVehicleName(vehicle: HistoryVehicle): string {
+  return vehicle.profileName || t(vehicle.vin ? "archive.defaultProfile" : "archive.unidentified");
+}
+
+function dateFormat(timeZone: string | null, opts: Intl.DateTimeFormatOptions, locale: string) {
+  try {
+    return new Intl.DateTimeFormat(locale, { ...opts, timeZone: timeZone ?? "UTC" });
+  } catch {
+    return new Intl.DateTimeFormat(locale, { ...opts, timeZone: "UTC" });
+  }
+}
+
+const dateFields = { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" } as const;
+
+export function historyDate(value: number, timeZone: string | null): string {
+  const format = dateFormat(timeZone, { ...dateFields, timeZoneName: "shortOffset" }, getLang());
+  return value > 0 && value <= 8.64e15 ? format.format(value) : t("archive.unknownDate");
+}
+
+function fileTime(value: number, timeZone: string | null): string {
+  if (value <= 0 || value > 8.64e15) return t("archive.unknownDate");
+  const format = dateFormat(timeZone, { ...dateFields, hourCycle: "h23", timeZoneName: "longOffset" }, "en-CA");
+  const parts = Object.fromEntries(format.formatToParts(value).map(({ type, value }) => [type, value]));
+  const offset = parts.timeZoneName.replace("GMT", "UTC").replace(":", "-");
+  return `${parts.year}-${parts.month}-${parts.day}_${parts.hour}-${parts.minute}-${parts.second}_${offset}`;
+}
+
+function filenamePart(value: string): string {
+  return value.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "-").trim().replace(/[\s.]+/g, "-").slice(0, 40);
+}
+
+export function historyDuration(duration: number): string {
+  const seconds = Math.floor(duration / 1000);
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor(seconds / 60) % 60;
+  return [h ? `${h} h` : "", m || h ? `${m} min` : "", `${seconds % 60} s`].filter(Boolean).join(" ");
+}
+
+export function historyFileName(item: Pick<HistoryEntry, "kind" | "vehicle" | "startedAtUnixMs" | "endedAtUnixMs" | "durationMs">): string {
+  const zone = item.vehicle.timeZone;
+  return [
+    "OBD2",
+    filenamePart(t(`archive.${item.kind}`)),
+    filenamePart(historyVehicleName(item.vehicle)),
+    fileTime(item.startedAtUnixMs, zone),
+    fileTime(item.endedAtUnixMs, zone),
+    filenamePart(historyDuration(item.durationMs)),
+  ].join("_");
+}
+
+export async function keepHistoryItem(id: string) {
+  await api.historySave(id);
+  emit("history");
+}
+
+export function openHistoryReport(report: Parameters<typeof buildReportHtml>[0], item: HistoryEntry | null, name?: string) {
+  const keep = item ? () => keepHistoryItem(item.id) : undefined;
+  openReport(buildReportHtml(report, name), item ? historyFileName(item) : undefined, keep, item?.saved);
+}
+
+export async function generateRecordingReport(path?: string, recordingId?: string, name?: string) {
+  if (!path) await diagnosticsSaved();
+  const result = await api.createRecordingReport(path, recordingId);
+  if (result.historyError) toast(errorText(result.historyError), "error");
+  if (result.historyItem) emit("history");
+  openHistoryReport(result.report, result.historyItem, name);
+}
+
+export async function exportLastRecording(status: RecordingStatus, format: "csv" | "csv_br" | "json") {
+  await diagnosticsSaved();
+  const end = status.lastEndedAtUnixMs ?? Date.now();
+  const filename = historyFileName({
+    kind: "recording",
+    vehicle: status.lastHistoryVehicle ?? currentHistoryVehicle(),
+    startedAtUnixMs: status.lastStartedAtUnixMs ?? end - status.lastDurationS * 1000,
+    endedAtUnixMs: end,
+    durationMs: status.lastCaptureDurationMs ?? Math.round(status.lastDurationS * 1000),
+  });
+  const path = await pickExport(`${filename}.${format === "json" ? "json" : "csv"}`);
+  if (path) {
+    const error = await api.exportSession(format, path, status.lastId);
+    emit("history");
+    toast(t("common.saved", { path }), "ok");
+    if (error) toast(errorText(error), "error");
+  }
+}
+
+/** The report is a separate decision, even after declining to save the recording. */
+export async function promptAfterRecording(status: RecordingStatus) {
+  const id = status.lastId;
+  if (!id || !status.lastFrames) return;
+  const demo = status.lastHistoryVehicle?.demo;
+  if (status.historyError) toast(errorText(status.historyError), "error");
+  try {
+    if (await ask(t(demo || status.historyError ? "archive.saveFileQuestion" : "archive.saveRecordingQuestion"), {
+      title: t("archive.recording"),
+      okLabel: t("archive.save"),
+      cancelLabel: t("archive.notNow"),
+    })) {
+      if (demo || status.historyError) await exportLastRecording(status, "json");
+      else await keepHistoryItem(`recording:${id}`);
+    }
+  } catch (error) {
+    toast(errorText(error), "error");
+  }
+  try {
+    if (await ask(t("archive.reportQuestion"), {
+      title: t("archive.report"),
+      okLabel: t("archive.makeReport"),
+      cancelLabel: t("archive.notNow"),
+    })) await generateRecordingReport(undefined, id);
+  } catch (error) {
+    toast(errorText(error), "error");
+  }
+}

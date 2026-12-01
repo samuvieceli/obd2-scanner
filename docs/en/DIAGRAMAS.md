@@ -172,7 +172,8 @@ Besides the standard parameters, which hold for any car, some models have the ca
 
 ```mermaid
 flowchart LR
-    pick["Dashboard: Choose parameters<br/>→ the car's model<br/>(the VIN suggests the brand)"] --> list["The model's list<br/>verified + (optional)<br/>experimental"]
+    pick["Dashboard: Choose parameters<br/>→ Live mode → car model<br/>(the VIN suggests the brand)"] --> list["Check the model's list<br/>one group per request"]
+    pick --> modes["Modes 02, 06 and 09<br/>read on demand"]
     list --> keys["Ticked parameters<br/>enter the live reading"]
     list --> glossary["Search and Glossary<br/>service, identifier, CAN address and bit position"]
     keys --> worker["worker.rs: at the end of each cycle,<br/>one request per group"]
@@ -287,8 +288,8 @@ flowchart LR
         units["units.ts<br/>units"]
         gauge["gauge.ts<br/>dials"]
         theme["theme.ts<br/>themes and day/night button"]
-        presets["presets.ts<br/>ready-made layouts and<br/>chart presets"]
-        selected["store.ts<br/>last manual selection<br/>and available parameters"]
+        presets["presets.ts<br/>system and troubleshooting panels and charts<br/>separate boost and MAP<br/>ethanol and fuel pressure in mixture"]
+        selected["store.ts<br/>saves the manual selection<br/>and limits polling during troubleshooting"]
         calc["calc.ts<br/>calculated parameters<br/>(consumption L/h and km/L)"]
         share["share.ts<br/>'Copy image' card"]
         warmup["warmup.ts<br/>engine cold / ready"]
@@ -312,6 +313,7 @@ flowchart LR
     end
     dashboard --> gauge & trip & alerts & presets & warmup & findings & makerts
     dashboard --> selected
+    presets --> selected
     diagnostics --> dtcadvice
     diagnostics --> dtcpat
     settings --> safetydlg
@@ -377,7 +379,7 @@ flowchart LR
 
 The cuts are saved together with the trip (the `cuts` field), without deleting the original lines: undoing is just emptying the list. The pre-trip check asks the adapter, for a few seconds, for RPM, temperature and voltage (`state.extraKeys` in `store.ts`), reads the trouble codes and readiness and then puts the reading back as it was.
 
-The program records, once per second, only what the analysis uses: speed, RPM, load, throttle, temperature, fuel trims, closed loop, ethanol (flex) and what is needed to calculate consumption (flow rate, MAF or MAP). Each line's consumption is the same as the trip computer's, already with the calibration from the pump. The interval between the last sample before a pause and the first sample after it is left out. Switching profiles pauses recording until the original profile is active again.
+The program records one sample per second with speed, RPM, load, throttle, temperature, fuel trims, closed loop, ethanol content (flex) and the fuel signals the analysis uses. The trip uses the settings captured at the start and calculates fuel economy from valid speed and fuel flow in the same interval. Zero readings count. Gaps and pauses are left out of the totals. Switching profiles pauses recording until the original profile is active again.
 
 ### Pre-purchase check: from the readings to the traffic light
 
@@ -476,9 +478,10 @@ flowchart TB
     connect["Connect"] --> vin["Read the VIN"]
     vin --> q1{"Does a profile have<br/>this VIN?"}
     q1 -- yes --> switch["Activates that profile"]
-    q1 -- no --> q2{"Does the active profile<br/>already have a VIN?"}
-    q2 -- no --> learn["Stores the VIN in the active profile"]
-    q2 -- "yes, another" --> warn["Warns: create a new profile"]
+    q1 -- no --> q2{"Create a profile<br/>for this VIN?"}
+    q2 -- yes --> learn["Creates a profile for this VIN"]
+    q2 -- no --> default["Uses Default and groups<br/>history by VIN"]
+    vin -- unavailable --> manual["Selected profile or<br/>Unidentified"]
     switch & learn --> use["Consumption, alerts and performance<br/>use that car's data"]
 
     raw["Value from the car<br/>(metric: km/h, °C, kPa)"] --> conv["units.ts<br/>converts only when displaying"]
@@ -521,7 +524,7 @@ flowchart LR
 
 ### How consumption is calculated and the calibration from refueling
 
-When connecting, the program sees which sensors the car reports and stores in the profile which calculation it uses (the **Fuel use calculated from** line). The engine size and the volumetric efficiency only appear when the calculation is by MAP, because only there do they enter. The calibration from refueling compares the pump's liters with the calculated ones: on MAP-only cars it corrects the volumetric efficiency; on MAF cars (inside **Advanced**) it corrects an overall factor, useful with a dirty or old sensor. `refuel.ts` does the maths; `trip.ts` adds up the liters and applies the correction.
+The **Trip computer** starts off. Once enabled, `trip.ts` updates Trip A/B and saves the observed source in the profile. `fuel-calculation.ts` supplies fuel flow for Charts and the Trip screen. The program reuses existing signals, tries a fallback when the preferred source fails and samples ethanol content less often. For pump calibration, `refuel.ts` compares the pump's liters with the estimate to correct volumetric efficiency (MAP) or an overall factor (MAF). A manual recording carries the fuel settings from the start for replay and import.
 
 ```mermaid
 flowchart TB
@@ -579,30 +582,39 @@ flowchart LR
     start --> frames["Dashboard and chart<br/>parameters, several<br/>times per second"]
     stop(["Stop recording"]) --> snap2["Reads again:<br/>codes and readiness"]
     snap1 & frames & snap2 --> rec[("Recording in memory")]
-    rec --> queue["Limited queue"] --> backup[("JSONL backup")]
+    rec -- "real vehicle" --> queue["Limited queue"] --> backup[("JSONL backup")]
+    stop --> decide["Save or Not now"]
+    rec -- "real vehicle" --> history[("History by vehicle")]
+    decide --> ask["Generate report?"]
+    ask -- yes --> sum
     pick["Local file picker"] --> validate["Rust validates"] --> pages["Batched readings for the window"]
     rec -- "Report button" --> sum["report.rs:<br/>minimum, average, maximum,<br/>hints from the whole trip,<br/>charts"]
     sum --> html["Report<br/>(print / PDF / HTML)"]
+    sum -- "real vehicle" --> history
+    debug["Completed debug session"] --> history
     old[("Recording from an old version")] -. "without codes<br/>and readiness" .-> sum
 ```
 
 ### Black box: automatic fault recording
 
-While reading is on, the program keeps the last 2 minutes in memory. Every 5 seconds it asks the control unit whether the check-engine light turned on and, every 30 seconds, reads the pending codes. If a new fault shows up, it saves the 2 minutes before and the 2 minutes after by itself, with the codes and the freeze frame. Everything is read-only.
+While reading is on, the program keeps the last 60 seconds in memory. Every 5 seconds it asks the control unit whether the check-engine light turned on and, every 30 seconds, reads the pending codes. If a new fault shows up, it saves the 60 seconds before and the 60 seconds after by itself, with the codes and the control unit freeze frame when it matches the fault. Everything is read-only.
 
 ```mermaid
 flowchart LR
-    frames["Screen readings +<br/>~10 essential sensors"] --> mem[("Memory:<br/>last 2 min")]
+    frames["Screen readings +<br/>~10 essential sensors"] --> mem[("Memory:<br/>last 60 s")]
     q1["Every 5 s: light on?<br/>how many codes? (01 01)"] --> watch{"New fault?<br/>(old codes<br/>do not count)"}
     q2["Every 30 s: pending<br/>codes (07)"] --> watch
     alert["An alert went off<br/>(optional)"] --> watch
-    btn(["Save last 2 min"]) --> clip
-    watch -- yes --> lists["Reads codes (03, 07, 0A)<br/>and freeze frame (02)"]
-    lists --> clip["Clip: 2 min before<br/>+ 2 min after<br/>(another fault stretches it,<br/>up to 10 min)"]
+    btn(["Save last 60 s"]) --> clip
+    watch -- yes --> detected["Marks detection"]
+    detected --> lists["Reads permanent codes (0A)<br/>and freeze frame (02)"]
+    detected --> clip["Clip: 60 s before<br/>+ 60 s after<br/>(another fault stretches it,<br/>up to 10 min)"]
     mem --> clip
-    lists -- "if you are recording" --> mine["Mark in your<br/>recording"]
+    lists --> clip
+    detected -- "if you are recording" --> mine["Mark in your<br/>recording"]
     clip --> file[("gravacoes-automaticas/<br/>up to 30 files or 200 MB<br/>(pinned ones stay)")]
     file --> screen["Recordings and reports:<br/>play back, charts,<br/>report, pin, delete"]
+    screen --> review["Playback: pauses at fault,<br/>sensor readings and freeze frame"]
 ```
 
 In the **portable version** (a `portable.txt` file next to the program), the program's memory stays in the `OBD2-Scanner-dados` folder, next to the `.exe`, instead of the user folder in Windows:
@@ -622,10 +634,10 @@ Off by default. When turned on in **Settings → AI**, the program keeps an **en
 
 ```mermaid
 flowchart LR
-    rec["Recording made<br/>or automatic fault one<br/>or added file"] -- "checks access before saving" --> enc["Encrypts<br/>(key kept<br/>by Windows)"]
-    enc --> folder[("ia/ folder<br/>copies + list<br/>up to 500 MB")]
-    cfg["Settings → AI:<br/>on? marked or all?<br/>Private or Everything?"] --> server
-    claude(["Claude Desktop"]) -- "question<br/>(no network)" --> server["OBD2 Scanner --mcp<br/>6 read-only questions<br/>(3 on recordings, 3 on debug)"]
+    rec["Saved recordings, reports and debug sessions<br/>or imported recordings"] -- "checks access before copying" --> enc["Encrypts<br/>(key kept<br/>by Windows)"]
+    enc --> folder[("ia/ folder<br/>encrypted copies and indexes")]
+    cfg["Settings → AI<br/>scope and privacy"] --> server
+    claude(["Claude Desktop"]) -- "question<br/>(no network)" --> server["OBD2 Scanner --mcp<br/>8 read-only questions<br/>(recordings, reports and debug sessions)"]
     folder --> server
     server --> filter{"Privacy<br/>filter"}
     filter --> log{"Query recorded<br/>in access log?"}
@@ -635,7 +647,7 @@ flowchart LR
 
 ### Debug mode (diary for the AI)
 
-Off by default. When turned on in **Settings → Debug mode**, each time the program opens a **session** starts in the `depuracao/` folder. Whoever writes something down does not wait for the disk: each part of the program hands the event to a queue, and a separate worker filters it (privacy), measures how long each adapter answer took and writes once a second. No new command goes to the car.
+Off by default. When turned on in the top bar or in **Settings → Debug mode**, each time the program opens a **session** starts in the `depuracao/` folder. Whoever writes something down does not wait for the disk: each part of the program hands the event to a queue, and a separate worker filters it (privacy), measures how long each adapter answer took and writes once a second. No new command goes to the car.
 
 ```mermaid
 flowchart LR
@@ -645,7 +657,9 @@ flowchart LR
     ui["Screens, buttons,<br/>settings"] --> q
     q["Queue<br/>(never blocks the program)"] --> w["Writer:<br/>privacy filter<br/>+ answer time"]
     w --> files[("depuracao/&lt;session&gt;/<br/>sessao.json + eventos-001.jsonl...<br/>5 MB per file, 50 MB per session,<br/>200 MB in all")]
-    files --> zip["Export .zip<br/>(read-me for the AI + summary)"]
+    stop["Stop debugging"] --> drain["Writes queued events<br/>and ends the session"]
+    drain --> files
+    files -- "Save ZIP" --> zip["Export .zip<br/>(read-me for the AI + summary)"]
     zip --> ai(["AI of your choice"])
     files -- "if you allow it<br/>(AI access on)" --> mcp["OBD2 Scanner --mcp<br/>sessions, summary, events"]
     mcp --> claude(["Claude Desktop"])

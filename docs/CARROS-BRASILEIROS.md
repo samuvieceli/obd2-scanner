@@ -67,15 +67,18 @@ peças), L8 a partir de 2025, com metas médias por fabricante até 2029/2031.
 
 - A norma não tem código de "flex" no PID 51 (tipo de combustível). Um flex pode aparecer como gasolina, etanol ou
   bicombustível; a tela **Veículo** mostra o que a central disser, com essa explicação.
-- O teor de etanol medido (PID 52) só existe em alguns carros; quando existe, aparece no **Painel**.
+- O teor de etanol informado pela central (PID 52) aparece no **Painel** quando disponível. Em **flex automático**, o cálculo usa essa leitura. No Brasil, a estimativa distingue o etanol anidro da gasolina e o etanol hidratado vendido na bomba.
 - A conta de consumo usa as misturas atuais do Brasil (gasolina E32, premium E25, etanol hidratado, diesel B15):
   ver `src/fuels.ts`. A lista de combustíveis acompanha o idioma (EUA e Europa/Reino Unido têm as suas misturas) e
   as porcentagens precisam ser conferidas de tempos em tempos.
+- A vazão padronizada (`01 5E`) tem prioridade no consumo. Os sinais de vazão de montadora no catálogo piloto ainda precisam de validação e ficam fora desse cálculo.
 
 ## 5. Parâmetros ao vivo (PIDs)
 
 O catálogo tem mais de 120 leituras do Modo 01 (padrão SAE J1979), incluindo canais adicionais de temperatura,
 turbo, filtro de partículas, ARLA 32 e bateria de tração. O painel usa a indicação de suporte do veículo.
+
+Em **Painel ao vivo → Busca de problemas**, cada opção depende dos sinais confirmados na conexão. Por exemplo, o painel de eficiência do catalisador exige a sonda antes e depois do catalisador no mesmo banco. O catálogo de parâmetros por montadora pode oferecer dados extras em **Escolher parâmetros**.
 
 ### Parâmetros do fabricante (piloto)
 
@@ -96,8 +99,9 @@ modelos vendidos aqui com a maior parte dos dados confirmada em carros de verdad
 | Mitsubishi L200 Triton | 200 | 126 |
 
 Como funciona: em **Painel ao vivo → Escolher parâmetros → Parâmetros do fabricante**, escolha o modelo (o chassi
-sugere a marca). Os parâmetros conferidos para o ano-modelo do carro aparecem; os outros só com **Mostrar parâmetros
-experimentais**, com uma etiqueta. Só funciona em carros com protocolo CAN. O decodificador foi conferido contra as
+sugere a marca). **Verificar parâmetros da montadora** consulta os grupos definidos para o modelo. Os que respondem
+entram na lista principal. A opção **Mostrar parâmetros experimentais** inclui na verificação os grupos marcados no
+catálogo como experimentais. Só funciona em carros com protocolo CAN. O decodificador foi conferido contra as
 cerca de 46 mil respostas gravadas nos testes do próprio OBDb.
 
 No RAV4 Hybrid XA50, o catálogo pede o ano-modelo 2023 ou 2025 pelo chassi. A seleção inclui pressão do óleo do motor, velocidade de cada roda e leituras das baterias de tração e de 12 V. Consulte os veículos e as capturas em [Fontes e licenças](CREDITOS.md).
@@ -113,6 +117,26 @@ Cuidados:
   Kwid, Ford Ka, Citroën C3. VW Polo, Virtus e T-Cross, Renault, Nissan e Hyundai HB20 têm dados, mas quase todos
   não conferidos; podem entrar depois.
 - O OBDb pede que quem lança um produto com esses dados avise antes (support@clutch.engineering).
+
+### Onix, Onix Plus e Tracker 1.0 Turbo Flex
+
+Os materiais de oficina estudados descrevem o **Onix Plus 1.0 Turbo 2020–2021**, com injeção indireta e
+central **Bosch/GMPT-E64**. O manual Simplo também lista a E64 no Onix e no Onix Plus 1.0 turbo 2020–2024
+e na Tracker 1.0 turbo 2021–2024. Ano-modelo, motor e versão da central ajudam a identificar a aplicação.
+
+- **Turbo:** no Onix Plus estudado, um sensor acompanha a pressão na saída do intercooler, antes da borboleta.
+  O MAP mede a pressão no coletor, depois da borboleta. No painel **Admissão e turbo** e no gráfico **Turbo**,
+  compare as leituras separadamente. O PID padrão do MAP é `010B`. Para obter a pressão do coletor em relação
+  à atmosfera, subtraia a leitura barométrica (`0133`) do MAP. Compare alvo e pressão real no mesmo canal do PID `0170` quando disponível.
+- **Injeção:** o sensor de teor de etanol envia um sinal à central e o sistema tem um sensor de pressão de
+  alimentação de combustível. O painel **Injeção e combustível** e o gráfico **Mistura (injeção)** mostram o teor de etanol
+  (`0152`) e a pressão de alimentação (`010A`) quando o carro informa cada leitura pelo OBD-II.
+- **Conexão:** Onix e Tracker dessas gerações usam CAN FD no diagnóstico avançado. Se o ELM327 mostrar
+  parâmetros padrão, isso confirma a comunicação para essas leituras. O acesso aos módulos e sinais estendidos
+  depende da interface e do protocolo. Os manuais estudados descrevem sensores e circuitos. O catálogo do
+  programa segue sem PIDs proprietários validados para a E64.
+
+[Fontes e licenças](CREDITOS.md) registra os guias de oficina e as referências de aplicação e conexão.
 
 ## 6. Fontes
 

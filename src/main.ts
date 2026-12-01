@@ -1,5 +1,6 @@
 // Entry point: builds the window layout, the menu and wires backend events.
 import "uplot/dist/uPlot.min.css";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import "./styles.css";
 
 import { api, events, isTauri } from "./api";
@@ -17,10 +18,10 @@ import { initSearch, openSearch } from "./views/search";
 import { initMini } from "./views/mini";
 import { initKeepAwake } from "./awake";
 import { initSafety } from "./views/safety";
-import { SPEEDS, seek, setSpeed, stopPlayback, togglePlay } from "./playback";
+import { SPEEDS, jumpToFault, seek, setSpeed, stopPlayback, togglePlay, type Playback } from "./playback";
 import { fmtNum } from "./i18n";
 import { loadMaker } from "./maker";
-import { debugOn, initDebug, onDebugChange, sendContext } from "./debuglog";
+import { debugOn, initDebug, onDebugChange, pauseDebugEvents, sendContext } from "./debuglog";
 
 import * as connection from "./views/connection";
 import * as dashboard from "./views/dashboard";
@@ -40,6 +41,8 @@ import * as sessions from "./views/sessions";
 import * as glossary from "./views/glossary";
 import * as docs from "./views/docs";
 import * as settings from "./views/settings";
+import { faultPanel } from "./views/playback-fault";
+import { toggleDebugMode } from "./views/debug-mode";
 
 type View = { mount: (root: HTMLElement) => (() => void) | void };
 
@@ -76,7 +79,19 @@ const app = document.getElementById("app")!;
 const content = h("main", { class: "content", id: "content" });
 const nav = h("nav", { class: "nav" });
 const statusEl = h("div", { class: "status" });
+const debugBtn = h("button", {
+  type: "button",
+  onclick: async () => {
+    debugBtn.disabled = true;
+    try {
+      await toggleDebugMode();
+    } finally {
+      debugBtn.disabled = false;
+    }
+  },
+});
 const dayNightEl = h("div", { class: "seg daynight", role: "group" });
+const faultEl = h("div", { hidden: true });
 const playerEl = h("div", { class: "player", hidden: true });
 const linkEl = h("div", { class: "link-banner", hidden: true, role: "status" });
 let cleanup: (() => void) | void;
@@ -133,12 +148,7 @@ function renderStatus() {
   if (state.recording.recording) {
     statusEl.append(h("span", { class: "pill pill-rec" }, h("span", { class: "dot" }), t("status.recording")));
   }
-  // Debug mode writes everything down: always visible, so it is not forgotten on.
-  if (debugOn()) {
-    statusEl.append(
-      h("a", { class: "pill pill-warn", href: "#/settings", title: t("status.debugHelp") }, h("span", { class: "dot" }), t("status.debug")),
-    );
-  }
+
 }
 
 /**
@@ -146,6 +156,13 @@ function renderStatus() {
  * driving. Pressing the active one again goes back to the theme chosen in
  * Settings.
  */
+function renderDebugShortcut() {
+  const active = debugOn();
+  debugBtn.className = active ? "btn btn-sm pill pill-warn debug-shortcut" : "btn btn-ghost btn-sm debug-shortcut";
+  debugBtn.textContent = t(active ? "debug.stopShortcut" : "debug.startShortcut");
+  debugBtn.setAttribute("aria-pressed", String(active));
+}
+
 function renderDayNight() {
   clear(dayNightEl);
   dayNightEl.setAttribute("aria-label", t("daynight.label"));
@@ -218,17 +235,33 @@ let slider: HTMLInputElement | null = null;
 let posLabel: HTMLElement | null = null;
 let playBtn: HTMLButtonElement | null = null;
 let dragging = false;
+let playerSession: Playback | null = null;
+let shownFault: number | null = null;
+
+function renderFault(p: Playback | null) {
+  const index = p?.faultIndex ?? null;
+  if (p === playerSession && index === shownFault) return;
+  shownFault = index;
+  faultEl.hidden = index === null;
+  clear(faultEl);
+  if (p && index !== null) faultEl.append(faultPanel(p, index));
+}
 
 /** Bar with play/pause, speed and position while a recording is replayed. */
 function renderPlayer() {
   const p = state.playback;
   playerEl.hidden = !p;
+  renderFault(p);
   if (!p) {
     clear(playerEl);
     slider = posLabel = playBtn = null;
+    dragging = false;
+    playerSession = null;
     return;
   }
-  if (!slider) {
+  if (!slider || playerSession !== p) {
+    playerSession = p;
+    dragging = false;
     clear(playerEl);
     playBtn = h("button", { type: "button", class: "btn btn-primary btn-sm", onclick: () => togglePlay() });
     slider = h("input", {
@@ -255,7 +288,17 @@ function renderPlayer() {
       slider,
       posLabel,
       speedSel,
-      p.session.marks?.length
+      p.faults.length
+        ? h("button", {
+            type: "button", class: "btn btn-ghost btn-sm",
+            onclick: () => {
+              const cur = state.playback;
+              if (!cur) return;
+              const next = cur.faultIndex === null ? cur.nextFault : cur.faultIndex + 1;
+              jumpToFault(next % cur.faults.length);
+            },
+          }, t("playback.nextFault"))
+        : p.session.marks?.length
         ? h(
             "button",
             {
@@ -340,6 +383,7 @@ function layout() {
         "header",
         { class: "topbar" },
         statusEl,
+        debugBtn,
         h(
           "button",
           { type: "button", class: "btn btn-ghost search-btn", title: t("search.button"), onclick: () => openSearch() },
@@ -351,13 +395,16 @@ function layout() {
       ),
       linkEl,
       playerEl,
+      faultEl,
       content,
     ),
   );
   content.tabIndex = -1;
   slider = null;
+  playerSession = null;
   renderPlayer();
   renderStatus();
+  renderDebugShortcut();
   renderDayNight();
   renderLink();
   renderView();
@@ -419,7 +466,7 @@ async function boot() {
       state.link = null;
       if (s.adapter) state.adapter = s.adapter;
       state.vehicleError = null;
-      if (!hadSupportList && state.polling) {
+      if ((!hadSupportList || state.problemPanel) && state.polling) {
         void api.setLive(readKeys(), true).catch((error) => toast(errorText(error), "error"));
       }
       toast(t(`link.${s.state}`), "ok");
@@ -442,6 +489,8 @@ async function boot() {
   await events.recordingStatus((recording) => {
     state.recording = recording;
     emit("recording");
+    emit("history");
+    if (recording.historyError) toast(errorText(recording.historyError), "error");
   });
 
   initTrip();
@@ -457,12 +506,12 @@ async function boot() {
   on("link", renderLink);
   // Another car: screens show its settings, alerts and results.
   on("profile", layout);
-  let wasPlaying = false;
+  let renderedPlayback: Playback | null = null;
   on("playback", () => {
     renderPlayer();
     // Entering or leaving playback changes what every screen can show.
-    if (wasPlaying !== !!state.playback) {
-      wasPlaying = !!state.playback;
+    if (renderedPlayback !== state.playback) {
+      renderedPlayback = state.playback;
       renderStatus();
       renderView();
     }
@@ -482,7 +531,7 @@ async function boot() {
   // The record button keeps the focus after a click: there Space must mark
   // too, or the first mark would stop the recording.
   document.addEventListener("keydown", (e) => {
-    if (e.code !== "Space" || e.repeat || !state.recording.recording) return;
+    if (e.code !== "Space" || e.repeat || state.playback || !state.recording.recording) return;
     if (document.querySelector("dialog:modal")) return;
     const el = e.target as HTMLElement | null;
     if (el && el.closest("input, textarea, select, [contenteditable]")) return;
@@ -495,8 +544,9 @@ async function boot() {
     void diagnostics.relocalizeDtcs();
   });
   window.addEventListener("hashchange", renderView);
-  onDebugChange(renderStatus);
+  onDebugChange(renderDebugShortcut);
   await initDebug();
+  await getCurrentWindow().onCloseRequested(pauseDebugEvents);
   layout();
   // Safety notice on top of everything until the user confirms it.
   initSafety();

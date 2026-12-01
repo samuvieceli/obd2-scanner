@@ -1,6 +1,6 @@
 // Black box ("caixa-preta"): while the car is being read, the program keeps
-// the last 2 minutes in memory. When a new trouble code shows up or the
-// check-engine light turns on, it saves those minutes plus the 2 minutes
+// the last minute in memory. When a new trouble code shows up or the
+// check-engine light turns on, it saves those minutes plus the minute
 // after, by itself, as an automatic recording. The logic and the files live
 // in Rust (crates/obd-core/src/blackbox.rs, src-tauri/src/blackbox.rs); this
 // module keeps the settings, adds the essential parameters to the reading and
@@ -68,7 +68,7 @@ export function canSaveLastMinutes(): boolean {
   return state.blackbox && state.polling && state.connection === "connected" && !state.playback && !isDemo();
 }
 
-/** "Save the last 2 minutes" button. */
+/** "Save the last 60 seconds" button. */
 export async function saveLastMinutes() {
   if (!canSaveLastMinutes()) return;
   try {

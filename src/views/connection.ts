@@ -1,20 +1,42 @@
 // Connection screen: choose transport, connect, show adapter information.
 import { stopPlayback } from "../playback";
+import { ask } from "@tauri-apps/plugin-dialog";
 import { api, type AdapterReport, type BleDevice, type ConnectionTarget, type ElmConfig, type PortInfo } from "../api";
 import { t } from "../i18n";
-import { emit, invalidateLiveReadings, isDemo, on, resetLiveData, state } from "../store";
+import { emit, invalidateLiveReadings, isDemo, on, resetLiveData, setProblemPanel, state } from "../store";
 import { busy, button, clear, errorText, h, infoTip, section, toast } from "../ui";
-import { matchVin, prefs, savePrefs } from "../prefs";
+import { addProfileForVin, matchVin, prefs, savePrefs, useStandardProfile } from "../prefs";
+import { normalizeVin } from "../vin";
 import { loadMaker } from "../maker";
+import { currentHistoryVehicle } from "../history";
 
 /** Picks the vehicle profile of the connected car and says so. */
-export function reportVin(vin: string | null) {
+let offeredVin: { connectionId: number; vin: string } | null = null;
+
+export function reportVin(value: string | null) {
   // The virtual car's VIN must not be learned by (or switch) a real profile.
-  if (!vin || isDemo()) return;
+  const vin = normalizeVin(value);
+  if (isDemo()) return;
+  if (!vin) {
+    void api.debugHistoryVehicle(currentHistoryVehicle()).catch(() => undefined);
+    return;
+  }
   const m = matchVin(vin);
   if (m.kind === "switched") toast(t("profiles.switched", { name: m.profile.name }), "ok");
-  else if (m.kind === "learned") toast(t("profiles.learned", { name: m.profile.name }), "info");
-  else if (m.kind === "other") toast(t("profiles.otherCar", { name: m.profile.name }), "info");
+  emit("history");
+  void api.debugHistoryVehicle(currentHistoryVehicle()).catch(() => undefined);
+  if (m.kind !== "unknown") return;
+  const connectionId = state.connectionId;
+  if (offeredVin?.connectionId === connectionId && offeredVin.vin === vin) return;
+  offeredVin = { connectionId, vin };
+  useStandardProfile();
+  void ask(t("archive.createProfileQuestion", { vin }), {
+    title: t("archive.identify"),
+    okLabel: t("archive.createProfile"),
+    cancelLabel: t("archive.useDefault"),
+  }).then((create) => {
+    if (create && state.connection === "connected" && state.connectionId === connectionId && !isDemo()) addProfileForVin(vin);
+  }).catch((err) => toast(errorText(err), "error"));
 }
 
 /** Clone failures the demo can imitate (see simulator.rs). */
@@ -86,6 +108,7 @@ export function markDisconnected() {
   state.vehicleError = null;
   state.vehicle = null;
   state.ecus = null;
+  setProblemPanel(null);
   invalidateLiveReadings();
   emit("link");
   emit("connection");
@@ -475,6 +498,7 @@ export function mount(root: HTMLElement) {
     });
     if (attempt !== state.connectionId) return;
     if (res) {
+      setProblemPanel(null);
       resetLiveData();
       state.demoEngineOff = false;
       state.readingPaused = false;

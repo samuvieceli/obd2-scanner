@@ -41,12 +41,28 @@ export interface GroupStats {
   drives: number;
   distanceKm: number;
   fuelL: number;
+  fuelKm: number;
+  fuelDrives: number;
   /** Distance divided by fuel over all drives (long drives weigh more). */
   kmPerL?: number;
   /** Share of running time spent idling. */
   idleShare?: number;
   maxCoolant?: number;
 }
+
+function economyTotals(d: DriveSummary): { distance: number; liters: number } {
+  const liters = d.economyFuelL ?? d.fuelL;
+  return { distance: d.fuelKm ?? (liters > 0 ? d.distanceKm : 0), liters };
+}
+
+const economy = (distance: number, liters: number) => distance >= 1 && liters >= 0.05 ? distance / liters : undefined;
+
+export function driveEconomy(d: DriveSummary): number | undefined {
+  const { distance, liters } = economyTotals(d);
+  return economy(distance, liters);
+}
+
+export const driveHasFuel = (d: DriveSummary) => (d.fuelTimeS ?? 0) > 0 || d.fuelL > 0;
 
 /** Totals per fuel group, in a fixed order, only groups with drives. */
 export function compareByFuel(drives: StoredDrive[]): GroupStats[] {
@@ -56,6 +72,9 @@ export function compareByFuel(drives: StoredDrive[]): GroupStats[] {
       const list = drives.filter((d) => fuelGroup(d) === group);
       const distanceKm = list.reduce((a, d) => a + d.distanceKm, 0);
       const fuelL = list.reduce((a, d) => a + d.fuelL, 0);
+      const covered = list.map(economyTotals);
+      const fuelKm = covered.reduce((km, d) => km + d.distance, 0);
+      const economyFuelL = covered.reduce((l, d) => l + d.liters, 0);
       const running = list.reduce((a, d) => a + d.runningS, 0);
       const idle = list.reduce((a, d) => a + d.idleS, 0);
       const coolants = list.map((d) => d.maxCoolant).filter((v): v is number => v !== undefined);
@@ -64,8 +83,10 @@ export function compareByFuel(drives: StoredDrive[]): GroupStats[] {
         drives: list.length,
         distanceKm,
         fuelL,
+        fuelKm,
+        fuelDrives: covered.filter((d) => d.distance > 0 && d.liters > 0).length,
         // Too little fuel or distance gives a meaningless average.
-        kmPerL: distanceKm >= 1 && fuelL >= 0.05 ? distanceKm / fuelL : undefined,
+        kmPerL: economy(fuelKm, economyFuelL),
         idleShare: running > 0 ? idle / running : undefined,
         maxCoolant: coolants.length ? Math.max(...coolants) : undefined,
       };
@@ -112,6 +133,9 @@ export interface MonthTotals {
   drives: number;
   distanceKm: number;
   fuelL: number;
+  fuelKm: number;
+  economyFuelL: number;
+  hasFuel: boolean;
   /** Sum of the drives that have a cost (undefined when none has). */
   cost?: number;
   /** Drives without a cost (older ones, or no price set). */
@@ -126,22 +150,26 @@ export function monthlyTotals(drives: StoredDrive[]): MonthTotals[] {
     const at = new Date(d.endedAt);
     const month = `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, "0")}`;
     let m = by.get(month);
-    if (!m) by.set(month, (m = { month, drives: 0, distanceKm: 0, fuelL: 0, noCost: 0 }));
+    if (!m) by.set(month, (m = { month, drives: 0, distanceKm: 0, fuelL: 0, fuelKm: 0, economyFuelL: 0, hasFuel: false, noCost: 0 }));
     m.drives++;
     m.distanceKm += d.distanceKm;
     m.fuelL += d.fuelL;
+    const covered = economyTotals(d);
+    m.fuelKm += covered.distance;
+    m.economyFuelL += covered.liters;
+    m.hasFuel ||= driveHasFuel(d);
     if (d.cost !== undefined) m.cost = (m.cost ?? 0) + d.cost;
     else m.noCost++;
   }
   const out = [...by.values()].sort((a, b) => b.month.localeCompare(a.month));
-  for (const m of out) m.kmPerL = m.distanceKm >= 1 && m.fuelL >= 0.05 ? m.distanceKm / m.fuelL : undefined;
+  for (const m of out) m.kmPerL = economy(m.fuelKm, m.economyFuelL);
   return out;
 }
 
 /** Usual economy of this car with a fuel group, from the history (≥ 3 drives, ≥ 20 km). */
 export function usualKmPerL(drives: StoredDrive[], group: FuelGroup): number | undefined {
   const g = compareByFuel(drives).find((s) => s.group === group);
-  return g && g.drives >= 3 && g.distanceKm >= 20 ? g.kmPerL : undefined;
+  return g && g.fuelDrives >= 3 && g.fuelKm >= 20 ? g.kmPerL : undefined;
 }
 
 /** Forgets one car's drives; the other cars keep theirs. */

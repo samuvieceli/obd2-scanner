@@ -172,7 +172,8 @@ Além dos parâmetros padrão, que valem para qualquer carro, alguns modelos tê
 
 ```mermaid
 flowchart LR
-    pick["Painel: Escolher parâmetros<br/>→ modelo do carro<br/>(o chassi sugere a marca)"] --> list["Lista do modelo<br/>conferidos + (opcional)<br/>experimentais"]
+    pick["Painel: Escolher parâmetros<br/>→ modo Ao vivo → modelo do carro<br/>(o chassi sugere a marca)"] --> list["Verificar lista do modelo<br/>um grupo por consulta"]
+    pick --> modes["Modos 02, 06 e 09<br/>leitura sob demanda"]
     list --> keys["Parâmetros marcados<br/>entram na leitura ao vivo"]
     list --> glossary["Busca e Glossário<br/>serviço, identificador, endereço CAN e bit"]
     keys --> worker["worker.rs: no fim de cada ciclo,<br/>um pedido por grupo"]
@@ -287,8 +288,8 @@ flowchart LR
         units["units.ts<br/>unidades"]
         gauge["gauge.ts<br/>mostradores"]
         theme["theme.ts<br/>temas e botão dia/noite"]
-        presets["presets.ts<br/>painéis prontos e<br/>predefinições dos gráficos"]
-        selected["store.ts<br/>última seleção manual<br/>e parâmetros disponíveis"]
+        presets["presets.ts<br/>painéis por sistema, por problema e gráficos<br/>turbo e MAP separados<br/>etanol e pressão na mistura"]
+        selected["store.ts<br/>salva a seleção manual<br/>e limita a fila durante a busca"]
         calc["calc.ts<br/>parâmetros calculados<br/>(consumo L/h e km/L)"]
         share["share.ts<br/>cartão 'Copiar imagem'"]
         warmup["warmup.ts<br/>motor frio / pronto"]
@@ -312,6 +313,7 @@ flowchart LR
     end
     dashboard --> gauge & trip & alerts & presets & warmup & findings & makerts
     dashboard --> selected
+    presets --> selected
     diagnostics --> dtcadvice
     diagnostics --> dtcpat
     settings --> safetydlg
@@ -377,7 +379,7 @@ flowchart LR
 
 Os cortes ficam guardados junto com a viagem (o campo `cuts`), sem apagar as linhas originais: desfazer é só esvaziar a lista. A checagem antes da estrada pede ao adaptador, por uns segundos, rotação, temperatura e tensão (`state.extraKeys` em `store.ts`), lê os códigos de falha e a prontidão e depois devolve a leitura como estava.
 
-O programa grava, uma vez por segundo, só o que a análise usa: velocidade, rotação, carga, borboleta, temperatura, correções de combustível, malha fechada, etanol (flex) e o necessário para calcular o consumo (vazão, MAF ou MAP). O consumo de cada linha é o mesmo do computador de bordo, já com a calibração do posto. O intervalo entre o último registro antes de uma pausa e a retomada fica fora da conta. Trocar de perfil pausa a coleta até voltar ao perfil original.
+O programa grava uma amostra por segundo com velocidade, rotação, carga, borboleta, temperatura, correções de combustível, malha fechada, etanol (flex) e os sinais de consumo que a análise usa. A viagem usa os ajustes do início e calcula a média com velocidade e vazão válidas no mesmo intervalo. A leitura zero conta. Lacunas e pausas ficam fora dos totais. Trocar de perfil pausa a coleta até voltar ao perfil original.
 
 ### Checagem pré-compra: das leituras ao semáforo
 
@@ -476,9 +478,10 @@ flowchart TB
     connect["Conectar"] --> vin["Ler o chassi (VIN)"]
     vin --> q1{"Algum perfil tem<br/>esse VIN?"}
     q1 -- sim --> switch["Ativa esse perfil"]
-    q1 -- não --> q2{"O perfil ativo<br/>já tem VIN?"}
-    q2 -- não --> learn["Guarda o VIN no perfil ativo"]
-    q2 -- "sim, outro" --> warn["Avisa: crie um perfil novo"]
+    q1 -- não --> q2{"Criar perfil<br/>para este VIN?"}
+    q2 -- sim --> learn["Cria um perfil para esse VIN"]
+    q2 -- não --> default["Usa Padrão e separa<br/>o histórico por VIN"]
+    vin -- indisponível --> manual["Perfil escolhido ou<br/>Sem identificação"]
     switch & learn --> use["Consumo, alertas e desempenho<br/>usam os dados desse carro"]
 
     raw["Valor do carro<br/>(métrico: km/h, °C, kPa)"] --> conv["units.ts<br/>converte só na hora de mostrar"]
@@ -521,7 +524,7 @@ flowchart LR
 
 ### Como o consumo é calculado e o ajuste pelo abastecimento
 
-Ao conectar, o programa vê quais sensores o carro informa e guarda no perfil qual conta ele usa (linha **Consumo calculado por**). A cilindrada e a eficiência volumétrica só aparecem quando a conta é pelo MAP, porque só ali entram. O ajuste pelo abastecimento compara os litros da bomba com os calculados: em carros só com MAP corrige a eficiência volumétrica; em carros com MAF (dentro de **Avançado**) corrige um fator geral, útil com o sensor sujo ou velho. Quem faz as contas é `refuel.ts`; `trip.ts` soma os litros e aplica a correção.
+O **Computador de bordo** começa desligado. Com ele ativo, `trip.ts` atualiza Trip A/B e guarda a fonte observada no perfil. `fuel-calculation.ts` fornece a leitura de vazão para os gráficos e a tela Viagem. O programa reaproveita sinais existentes, tenta uma alternativa quando a fonte preferida falha e consulta o teor de etanol mais devagar. No ajuste pelo abastecimento, `refuel.ts` compara os litros da bomba com os estimados para corrigir a eficiência volumétrica (MAP) ou um fator geral (MAF). Uma gravação manual leva os ajustes de consumo do início para uso na reprodução e importação.
 
 ```mermaid
 flowchart TB
@@ -579,30 +582,39 @@ flowchart LR
     start --> frames["Parâmetros do painel e<br/>dos gráficos, várias<br/>vezes por segundo"]
     stop(["Parar gravação"]) --> snap2["Lê de novo:<br/>códigos e prontidão"]
     snap1 & frames & snap2 --> rec[("Gravação em memória")]
-    rec --> queue["Fila limitada"] --> backup[("Backup JSONL")]
+    rec -- "carro real" --> queue["Fila limitada"] --> backup[("Backup JSONL")]
+    stop --> decide["Salvar ou Agora não"]
+    rec -- "carro real" --> history[("Histórico por veículo")]
+    decide --> ask["Gerar relatório?"]
+    ask -- sim --> sum
     pick["Seletor de arquivo local"] --> validate["Validação no Rust"] --> pages["Leituras em lotes para a janela"]
     rec -- "botão Relatório" --> sum["report.rs:<br/>mínimo, média, máximo,<br/>cobertura, provas,<br/>indícios e gráficos"]
     sum --> html["Relatório<br/>(imprimir / PDF / HTML)"]
+    sum -- "carro real" --> history
+    debug["Depuração encerrada"] --> history
     old[("Gravação de versão antiga")] -. "sem códigos<br/>e prontidão" .-> sum
 ```
 
 ### Caixa-preta: gravação automática de falha
 
-Enquanto a leitura está ligada, o programa guarda os últimos 2 minutos na memória. A cada 5 segundos pergunta à central se a luz de injeção acendeu e, a cada 30 segundos, lê os códigos pendentes. Se surgir uma falha nova, salva sozinho os 2 minutos antes e os 2 minutos depois, com os códigos e o quadro congelado. Tudo é só leitura.
+Enquanto a leitura está ligada, o programa guarda os últimos 60 segundos na memória. A cada 5 segundos pergunta à central se a luz de injeção acendeu e, a cada 30 segundos, lê os códigos pendentes. Se surgir uma falha nova, salva sozinho os 60 segundos antes e os 60 segundos depois, com os códigos e o quadro congelado da central quando ele corresponde à falha. Tudo é só leitura.
 
 ```mermaid
 flowchart LR
-    frames["Leituras da tela +<br/>~10 sensores essenciais"] --> mem[("Memória:<br/>últimos 2 min")]
+    frames["Leituras da tela +<br/>~10 sensores essenciais"] --> mem[("Memória:<br/>últimos 60 s")]
     q1["A cada 5 s: luz acesa?<br/>quantos códigos? (01 01)"] --> watch{"Falha nova?<br/>(códigos antigos<br/>não contam)"}
     q2["A cada 30 s: códigos<br/>pendentes (07)"] --> watch
     alert["Alerta disparou<br/>(opcional)"] --> watch
-    btn(["Salvar últimos 2 min"]) --> clip
-    watch -- sim --> lists["Lê códigos (03, 07, 0A)<br/>e quadro congelado (02)"]
-    lists --> clip["Trecho: 2 min antes<br/>+ 2 min depois<br/>(outra falha estica,<br/>até 10 min)"]
+    btn(["Salvar últimos 60 s"]) --> clip
+    watch -- sim --> detected["Marca a detecção"]
+    detected --> lists["Consulta códigos permanentes (0A)<br/>e quadro congelado (02)"]
+    detected --> clip["Trecho: 60 s antes<br/>+ 60 s depois<br/>(outra falha estica,<br/>até 10 min)"]
     mem --> clip
-    lists -- "se você estiver gravando" --> mine["Marca na sua<br/>gravação"]
+    lists --> clip
+    detected -- "se você estiver gravando" --> mine["Marca na sua<br/>gravação"]
     clip --> file[("gravacoes-automaticas/<br/>até 30 arquivos ou 200 MB<br/>(fixadas ficam)")]
     file --> screen["Gravações e relatórios:<br/>reproduzir, gráficos,<br/>relatório, fixar, apagar"]
+    screen --> review["Reprodução: pausa na falha,<br/>sensores e quadro congelado"]
 ```
 
 Na **versão portátil** (arquivo `portable.txt` ao lado do programa), a memória do programa fica na pasta `OBD2-Scanner-dados`, ao lado do `.exe`, em vez da pasta do usuário no Windows:
@@ -622,10 +634,10 @@ Desligado por padrão. Ligado em **Configurações → IA**, o programa guarda u
 
 ```mermaid
 flowchart LR
-    rec["Gravação feita<br/>ou automática de falha<br/>ou arquivo adicionado"] -- "confere o acesso antes de salvar" --> enc["Criptografa<br/>(chave guardada<br/>pelo Windows)"]
-    enc --> folder[("Pasta ia/<br/>cópias + lista<br/>até 500 MB")]
-    cfg["Configurações → IA:<br/>ligado? marcadas ou todas?<br/>Privado ou Tudo?"] --> server
-    claude(["Claude Desktop"]) -- "pergunta<br/>(sem rede)" --> server["OBD2 Scanner --mcp<br/>6 perguntas só de leitura<br/>(3 de gravações, 3 de depuração)"]
+    rec["Gravações, relatórios e depurações salvos<br/>ou gravações importadas"] -- "confere o acesso antes de copiar" --> enc["Criptografa<br/>(chave guardada<br/>pelo Windows)"]
+    enc --> folder[("Pasta ia/<br/>cópias e índices criptografados")]
+    cfg["Configurações → IA<br/>escopo e privacidade"] --> server
+    claude(["Claude Desktop"]) -- "pergunta<br/>(sem rede)" --> server["OBD2 Scanner --mcp<br/>8 perguntas só de leitura<br/>(gravações, relatórios e depurações)"]
     folder --> server
     server --> filter{"Filtro de<br/>privacidade"}
     filter --> log{"Conseguiu registrar<br/>a consulta?"}
@@ -635,7 +647,7 @@ flowchart LR
 
 ### Modo depuração (diário para a IA)
 
-Desligado por padrão. Ligado em **Configurações → Modo depuração**, cada vez que o programa abre nasce uma **sessão** na pasta `depuracao/`. Quem anota não espera o disco: cada parte do programa entrega o acontecimento a uma fila, e uma linha de trabalho separada filtra (privacidade), mede o tempo de cada resposta do adaptador e grava uma vez por segundo. Nenhum comando novo vai ao carro.
+Desligado por padrão. Ligado pela barra superior ou em **Configurações → Modo depuração**, cada vez que o programa abre nasce uma **sessão** na pasta `depuracao/`. Quem anota não espera o disco: cada parte do programa entrega o acontecimento a uma fila, e uma linha de trabalho separada filtra (privacidade), mede o tempo de cada resposta do adaptador e grava uma vez por segundo. Nenhum comando novo vai ao carro.
 
 ```mermaid
 flowchart LR
@@ -645,7 +657,9 @@ flowchart LR
     ui["Telas, botões,<br/>configurações"] --> q
     q["Fila<br/>(não trava o programa)"] --> w["Gravador:<br/>filtro de privacidade<br/>+ tempo de resposta"]
     w --> files[("depuracao/&lt;sessão&gt;/<br/>sessao.json + eventos-001.jsonl...<br/>5 MB por arquivo, 50 MB por sessão,<br/>200 MB no total")]
-    files --> zip["Exportar .zip<br/>(LEIA-ME para a IA + resumo)"]
+    stop["Parar depuração"] --> drain["Grava eventos da fila<br/>e encerra a sessão"]
+    drain --> files
+    files -- "Salvar ZIP" --> zip["Exportar .zip<br/>(LEIA-ME para a IA + resumo)"]
     zip --> ai(["IA que você escolher"])
     files -- "se você liberar<br/>(acesso da IA ligado)" --> mcp["OBD2 Scanner --mcp<br/>sessões, resumo, eventos"]
     mcp --> claude(["Claude Desktop"])

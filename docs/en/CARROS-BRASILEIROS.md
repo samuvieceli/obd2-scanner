@@ -67,15 +67,18 @@ shortage), L8 from 2025, with average targets per manufacturer until 2029/2031.
 
 - The standard has no "flex" code in PID 51 (fuel type). A flex car can appear as gasoline, ethanol or
   bi-fuel; the **Vehicle** screen shows what the control unit says, with this explanation.
-- The measured ethanol content (PID 52) only exists in some cars; when it exists, it appears on the **Dashboard**.
+- Ethanol content reported by the control unit (PID 52) appears on the **Dashboard** when available. In **automatic flex** mode, the calculation uses that reading. In Brazil, the estimate accounts for anhydrous ethanol in gasoline and hydrous ethanol sold at the pump.
 - The consumption calculation uses Brazil's current blends (gasoline E32, premium E25, hydrous ethanol, diesel B15):
   see `src/fuels.ts`. The list of fuels follows the language (the USA and Europe/UK have their own blends) and the
   percentages need to be checked from time to time.
+- The standard fuel flow reading (`01 5E`) takes priority for fuel use. Manufacturer fuel flow signals in the pilot catalog still need validation before they can be used in the calculation.
 
 ## 5. Live parameters (PIDs)
 
 The catalog has more than 120 Mode 01 readings (SAE J1979 standard), including additional temperature, turbocharger,
 particulate filter, diesel exhaust fluid and traction battery channels. The dashboard uses the vehicle's support flags.
+
+In **Live dashboard → Troubleshoot a problem**, each option depends on the signals confirmed on connection. For example, a catalyst efficiency panel requires an upstream and a downstream oxygen sensor on the same bank. The carmaker catalog may offer additional data under **Choose parameters**.
 
 ### Manufacturer parameters (pilot)
 
@@ -96,8 +99,9 @@ the models sold here with most of the data confirmed on real cars:
 | Mitsubishi L200 Triton | 200 | 126 |
 
 How it works: in **Live dashboard → Choose parameters → Manufacturer parameters**, choose the model (the VIN
-suggests the brand). The parameters verified for the car's model year appear; the others only with **Show experimental
-parameters**, with a label. It only works on cars with the CAN protocol. The decoder was checked against the
+suggests the brand). **Check manufacturer parameters** queries the groups defined for that model. The ones that respond
+appear in the main list. **Show experimental parameters** includes groups marked experimental in the catalog in
+the check. It only works on cars with the CAN protocol. The decoder was checked against the
 roughly 46 thousand responses recorded in OBDb's own tests.
 
 For the RAV4 Hybrid XA50, the catalog requires model year 2023 or 2025 from the VIN. It includes engine oil pressure, individual wheel speeds and readings from the traction and 12 V batteries. See [Sources and licenses](CREDITOS.md) for the vehicles and captures.
@@ -113,6 +117,27 @@ Cautions:
   Kwid, Ford Ka, Citroën C3. VW Polo, Virtus and T-Cross, Renault, Nissan and Hyundai HB20 have data, but almost all
   of it unverified; they may be added later.
 - OBDb asks anyone launching a product with this data to tell them first (support@clutch.engineering).
+
+### Onix, Onix Plus and Tracker 1.0 Turbo Flex
+
+The workshop guides studied cover the **2020–2021 Onix Plus 1.0 Turbo** with port fuel injection and the
+**Bosch/GMPT-E64** controller. The Simplo manual also lists the E64 for the 2020–2024 Onix and Onix Plus
+1.0 turbo and for the 2021–2024 Tracker 1.0 turbo. Model year, engine and controller version help identify the application.
+
+- **Turbo:** on the Onix Plus studied, one sensor monitors pressure at the intercooler outlet, before the throttle.
+  MAP measures pressure in the intake manifold, after the throttle. Compare them as separate readings in
+  **Intake and turbo** on the Dashboard and **Turbo** in Charts. The standard MAP PID is `010B`.
+  To get manifold pressure relative to the atmosphere, subtract barometric pressure (`0133`) from MAP.
+  Compare commanded and actual pressure for the same channel of PID `0170` where available.
+- **Injection:** the ethanol content sensor sends a signal to the engine controller and the fuel system has a
+  supply pressure sensor. **Fuel and injection** on the Dashboard and **Mixture (fuel)** in Charts show ethanol content
+  (`0152`) and fuel supply pressure (`010A`) when the car reports each reading over OBD-II.
+- **Connection:** these Onix and Tracker generations use CAN FD for advanced diagnostics. Standard readings
+  shown by an ELM327 confirm communication for those readings. Access to additional modules and signals depends
+  on the interface and protocol. The workshop guides describe sensors and circuits. The app's catalog has no
+  validated manufacturer PIDs for the E64 yet.
+
+See [Sources and licenses](CREDITOS.md) for the workshop guides and references on vehicle coverage and connection.
 
 ## 6. Sources
 

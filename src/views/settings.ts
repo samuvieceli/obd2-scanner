@@ -6,7 +6,8 @@ import { applyTheme, getTheme, THEME_SWATCH, THEMES, type Theme } from "../theme
 import { baseUnitOf, button, clear, h, infoTip, section, toast, unitOf } from "../ui";
 import { aiSection } from "./ai-access";
 import { debugSection } from "./debug-mode";
-import { DEFAULT_ALERTS, newProfile, prefs, profile, savePrefs, saveProfile, setActiveProfile, setFuelRegion, type AlertRule, type FuelType, type Profile } from "../prefs";
+import { historySection } from "./history";
+import { DEFAULT_ALERTS, STANDARD_PROFILE, newProfile, prefs, profile, savePrefs, saveProfile, setActiveProfile, setFuelRegion, type AlertRule, type FuelType, type Profile } from "../prefs";
 import { calibratedFills, resetCalibration } from "../trip";
 import { changeLanguage, displayUnit, fromDisplay, saveUnits, toDisplay, UNIT_CHOICES, UNIT_PRESETS, units, type UnitPrefs } from "../units";
 import { pidText } from "../i18n";
@@ -133,6 +134,7 @@ function profilesSection(offs: (() => void)[]): HTMLElement {
         h("input", {
           type: "text",
           value: p.name,
+          disabled: p.id === STANDARD_PROFILE,
           maxlength: 40,
           onchange: (e: Event) => {
             const name = (e.target as HTMLInputElement).value.trim();
@@ -180,7 +182,10 @@ function profilesSection(offs: (() => void)[]): HTMLElement {
         h("span", null, t("settings.fuel")),
         h(
           "select",
-          { onchange: (e: Event) => saveProfile({ fuel: (e.target as HTMLSelectElement).value as FuelType }) },
+          { onchange: (e: Event) => {
+            saveProfile({ fuel: (e.target as HTMLSelectElement).value as FuelType });
+            emit("profile");
+          } },
           fuelChoices(p.fuel).map((f) => h("option", { value: f, selected: f === p.fuel }, t(`settings.fuels.${f}`))),
         ),
       ),
@@ -504,13 +509,14 @@ export function mount(root: HTMLElement) {
       h("div", { class: "field" }, h("span", { class: "label" }, t("settings.theme")), theme),
     ),
     profilesSection(offs),
+    historySection(offs),
     unitsSection(),
     connectionSection(),
     pricesSection(offs),
     alertsSection(offs),
     blackboxSection(),
     aiSection(),
-    debugSection(),
+    debugSection(offs),
     section(
       t("settings.about"),
       h("p", null, h("strong", null, t("app.name")), " — ", t("settings.version", { version: state.appVersion })),

@@ -3,16 +3,20 @@ import uPlot from "uplot";
 import { pickExport } from "../file-dialog";
 import { api, type Session } from "../api";
 import { pidText, t } from "../i18n";
-import { isLiveAvailable, isMakerKey, isSupported, on, readKeys, setChartKeys, state, supportStatus, type Series } from "../store";
+import { confirmedParameterKeys, displayKeys, isLiveAvailable, isMakerKey, isSupported, on, readKeys, setChartKeys, state, vehicleParametersReady, type Series } from "../store";
 import { CALC_KEYS, calcInputs, isCalc } from "../calc";
+import { recordingValues, validFuelSnapshot } from "../fuel-calculation";
+import { isDieselFuel } from "../fuels";
+import { profile } from "../prefs";
 import { calcValues } from "../trip";
 import { CHART_PRESETS, chartPresetKeys, matchChartPreset, type ChartPresetId } from "../presets";
 import { cssVar } from "../theme";
 import { busy, button, clear, decimalsFor, displayValue, errorText, h, pidMatches, pidPickerText, pidTip, timestampForFile, toast, unitOf } from "../ui";
 import { fmtNum } from "../i18n";
 import { copyCard, drawCard } from "../share";
-import { makerOffered } from "../maker";
-import { recordingKeys } from "../playback";
+import { jumpToFault, recordingKeys } from "../playback";
+import { playbackFaults } from "../playback-faults";
+import { eventLabel } from "../blackbox";
 import { readingLabel, startPolling } from "./dashboard";
 
 const PALETTE = ["--c1", "--c2", "--c3", "--c4", "--c5", "--c6"];
@@ -24,12 +28,18 @@ let windowS = 60;
 /** Choice for a recording (opened or replayed); live data uses state.chartKeys. */
 let recChosen: string[] | null = null;
 
+function allowsEstimates(session: Session): boolean {
+  return validFuelSnapshot(session.fuel_snapshot) && !isDieselFuel(session.fuel_snapshot.fuel);
+}
+
 /** Keep the extremes in each interval so narrow peaks survive downsampling. */
 async function recordedSeries(session: Session, keys: string[], current: () => boolean): Promise<Map<string, Series>> {
   const result = new Map(keys.map((key) => [key, { t: [], v: [] } as Series]));
   const frames = session.frames;
   const stride = Math.max(1, Math.ceil(frames.length / 1500));
   const useDerived = keys.some(isCalc);
+  const valuesAt = recordingValues();
+  const context = validFuelSnapshot(session.fuel_snapshot) ? session.fuel_snapshot : undefined;
   const blocksPerYield = Math.max(1, Math.floor(8192 / stride));
   let blocks = 0;
   for (let start = 0; start < frames.length && current(); start += stride) {
@@ -37,7 +47,7 @@ async function recordedSeries(session: Session, keys: string[], current: () => b
     const bins = keys.map(() => ({ first: undefined, last: undefined, min: undefined, max: undefined } as { first?: Point; last?: Point; min?: Point; max?: Point }));
     for (let i = start; i < Math.min(start + stride, frames.length); i++) {
       const f = frames[i];
-      const calc = useDerived ? calcValues(f.values) : undefined;
+      const calc = useDerived ? calcValues(valuesAt(f), context) : undefined;
       for (let k = 0; k < keys.length; k++) {
         const key = keys[k];
         const v = f.values[key] ?? calc?.[key];
@@ -76,48 +86,65 @@ export function mount(root: HTMLElement) {
   root.append(page);
 
   const viewing = state.viewSession;
+  const recording = viewing?.session ?? state.playback?.session;
   const sessionSeries = new Map<string, Series>();
-  const sampleKeys = new Set(viewing ? recordingKeys(viewing.session) : []);
-  if (viewing) for (const key of CALC_KEYS) if (calcInputs(key, (k) => sampleKeys.has(k))) sampleKeys.add(key);
+  const sampleKeys = new Set(recording ? recordingKeys(recording) : []);
+  if (recording) for (const key of CALC_KEYS) if (calcInputs(key, (k) => sampleKeys.has(k), allowsEstimates(recording))) sampleKeys.add(key);
   let seriesGeneration = 0;
-  // Event marks of a viewed recording, in seconds like the time axis.
-  const marks = viewing ? [...(viewing.session.marks ?? [])].sort((a, b) => a - b).map((m) => m / 1000) : [];
-  const markColor = cssVar("--danger") || "#ef4444";
+  const faults = recording ? playbackFaults(recording) : [];
+  const faultTimes = new Set(faults.map((e) => e.t_ms));
+  const marks = [
+    ...(recording?.marks ?? []).filter((ms) => !faultTimes.has(ms)).map((ms) => ({ s: ms / 1000, fault: undefined, faultIndex: -1 })),
+    ...faults.map((fault, faultIndex) => ({ s: fault.t_ms / 1000, fault, faultIndex })),
+  ].sort((a, b) => a.s - b.s);
   const drawMarks = (u: uPlot) => {
     if (!marks.length) return;
     const ctx = u.ctx;
-    const { top, height } = u.bbox;
+    const { top, height, left, width } = u.bbox;
+    const dpr = devicePixelRatio || 1;
+    const markColor = cssVar("--danger") || "#ef4444";
     ctx.save();
     ctx.strokeStyle = markColor;
     ctx.fillStyle = markColor;
-    ctx.lineWidth = Math.max(1, devicePixelRatio || 1) * 1.5;
-    ctx.setLineDash([6, 4]);
+    ctx.lineWidth = dpr * 1.5;
+    ctx.setLineDash([6 * dpr, 4 * dpr]);
     ctx.textAlign = "left";
     ctx.textBaseline = "alphabetic";
-    ctx.font = `${11 * (devicePixelRatio || 1)}px system-ui, sans-serif`;
-    marks.forEach((m, i) => {
-      const x = Math.round(u.valToPos(m, "x", true));
-      if (x < u.bbox.left || x > u.bbox.left + u.bbox.width) return;
+    ctx.font = `${11 * dpr}px system-ui, sans-serif`;
+    let previousTime = -1;
+    marks.forEach((mark, i) => {
+      if (mark.s === previousTime || (!viewing && mark.s > (state.playback?.posMs ?? 0) / 1000)) return;
+      previousTime = mark.s;
+      const x = Math.round(u.valToPos(mark.s, "x", true));
+      if (!Number.isFinite(x) || x < left || x > left + width) return;
       ctx.beginPath();
       ctx.moveTo(x, top);
       ctx.lineTo(x, top + height);
       ctx.stroke();
-      ctx.fillText(`★${i + 1}`, x + 4, top + 12 * (devicePixelRatio || 1));
+      if (mark.fault) {
+        ctx.beginPath();
+        ctx.moveTo(x - 5 * dpr, top + 2 * dpr);
+        ctx.lineTo(x + 5 * dpr, top + 2 * dpr);
+        ctx.lineTo(x, top + 10 * dpr);
+        ctx.fill();
+      } else {
+        ctx.fillText(`★${i + 1}`, x + 4 * dpr, top + 12 * dpr);
+      }
     });
     ctx.restore();
   };
   const live = () => !viewing && !state.playback;
+  const focused = () => live() && state.problemPanel !== null;
   /** Whether `key` can be charted here: recorded, or answered by the car. */
   const has = (key: string): boolean => {
-    if (viewing) return sampleKeys.has(key);
-    if (isCalc(key)) return calcInputs(key, has) !== null;
-    // Before connecting anything known can be chosen; it is read once supported.
-    if (live() && !state.adapter) return key === "battery_voltage" || state.catalog.some((m) => m.key === key);
-    return live() ? isLiveAvailable(key) : isSupported(key);
+    if (recording) return sampleKeys.has(key);
+    if (isCalc(key)) return calcInputs(key, has, !isDieselFuel(profile().fuel)) !== null;
+    return live() ? vehicleParametersReady() && isLiveAvailable(key) : isSupported(key);
   };
-  // Manufacturer parameters: those of the chosen car model (see maker.ts).
-  const allKeys = () => [...state.catalog.map((m) => m.key), ...(state.catalog.some((m) => m.key === "battery_voltage") ? [] : ["battery_voltage"]), ...CALC_KEYS, ...[...state.maker.values()].filter(makerOffered).map((p) => p.key)];
-  const available = () => (viewing ? [...sampleKeys] : allKeys().filter(has));
+  const available = () => {
+    if (recording) return [...sampleKeys];
+    return vehicleParametersReady() ? [...confirmedParameterKeys(), ...CALC_KEYS.filter(has)] : [];
+  };
 
   let paused = false;
   const plots = new Map<string, uPlot>();
@@ -129,6 +156,7 @@ export function mount(root: HTMLElement) {
   /** The stored choice: null follows the dashboard (live) or shows the first four (recording). */
   const stored = () => (live() ? state.chartKeys : recChosen);
   const selected = (): string[] => {
+    if (focused()) return displayKeys();
     const avail = available();
     const sel = stored();
     if (sel) return sel.filter(has);
@@ -146,6 +174,8 @@ export function mount(root: HTMLElement) {
   };
 
   const renderPresets = () => {
+    presetRow.hidden = focused();
+    if (presetRow.hidden) return;
     clear(presetRow);
     presetRow.append(h("span", { class: "muted small" }, t("charts.presets")));
     const active = matchChartPreset(stored(), has);
@@ -171,6 +201,11 @@ export function mount(root: HTMLElement) {
 
   const renderChips = () => {
     clear(chips);
+    if (focused()) {
+      picker.hidden = true;
+      chips.append(h("a", { href: "#/dashboard" }, t("charts.problemPanel")));
+      return;
+    }
     const sel = selected();
     for (const k of sel) {
       chips.append(
@@ -209,6 +244,9 @@ export function mount(root: HTMLElement) {
   const pickerList = h("div", { class: "pid-picker-list" });
   const renderPickerList = () => {
     clear(pickerList);
+    const waiting = live() && !vehicleParametersReady();
+    pickerActions.hidden = waiting;
+    pickerSearchRow.hidden = waiting;
     const sel = selected();
     const avail = available().filter((key) => pidMatches(key, query));
     const category = (k: string) =>
@@ -233,15 +271,12 @@ export function mount(root: HTMLElement) {
                 onchange: (e: Event) => choose((e.target as HTMLInputElement).checked ? [...sel, k] : sel.filter((x) => x !== k)),
               }),
               pidPickerText(k),
-              live() && state.adapter && supportStatus(k) === "unconfirmed"
-                ? h("span", { class: "badge" }, t("dashboard.unconfirmed"))
-                : "",
             ),
           ),
         ),
       );
     }
-    if (!shown) pickerList.append(h("p", { class: "muted small" }, t("dashboard.pickerNone")));
+    if (!shown) pickerList.append(h("p", { class: "muted small" }, t(waiting ? "dashboard.pickerWaiting" : "dashboard.pickerNone")));
   };
   const pickerSearch = h("input", {
     type: "search",
@@ -253,11 +288,9 @@ export function mount(root: HTMLElement) {
       renderPickerList();
     },
   });
-  picker.append(
-    h("div", { class: "row" }, h("p", { class: "muted small grow" }, live() ? t("charts.chooseHelp") : t("charts.chooseHelpRecording")), button(t("dashboard.selectNone"), () => choose([]), "ghost")),
-    h("div", { class: "row" }, pickerSearch),
-    pickerList,
-  );
+  const pickerActions = h("div", { class: "row" }, h("p", { class: "muted small grow" }, live() ? t("charts.chooseHelp") : t("charts.chooseHelpRecording")), button(t("dashboard.selectNone"), () => choose([]), "ghost"));
+  const pickerSearchRow = h("div", { class: "row" }, pickerSearch);
+  picker.append(pickerActions, pickerSearchRow, pickerList);
 
   const renderAll = () => {
     renderPresets();
@@ -342,12 +375,21 @@ export function mount(root: HTMLElement) {
     const s = (viewing ? sessionSeries : state.history).get(key);
     if (!s || !s.t.length) return [[], []];
     const shown = (v: Series["v"]) => v.map((x) => x === null ? null : displayValue(key, x));
-    if (!windowS || viewing) return [s.t.slice(), shown(s.v)];
-    // Same time window for every chart, even when one value comes slower.
-    const end = Math.max(state.lastFrameT ?? 0, s.t[s.t.length - 1]);
-    let i = s.t.length - 1;
-    while (i > 0 && s.t[i - 1] >= end - windowS) i--;
-    return [s.t.slice(i), shown(s.v.slice(i))];
+    // Include the cursor or final marker when it falls beyond the last sample
+    // of this sensor. Null extends the axis without presenting a new reading.
+    const end = Math.max(s.t.at(-1)!, viewing ? (marks.at(-1)?.s ?? 0) : (state.playback?.posMs ?? 0) / 1000, viewing ? 0 : (state.lastFrameT ?? 0));
+    let i = 0;
+    if (windowS && !viewing) {
+      i = s.t.length - 1;
+      while (i > 0 && s.t[i - 1] >= end - windowS) i--;
+    }
+    const xs = s.t.slice(i);
+    const ys = shown(s.v.slice(i));
+    if (recording && xs.at(-1)! < end) {
+      xs.push(end);
+      ys.push(null);
+    }
+    return [xs, ys];
   };
 
   const refresh = () => {
@@ -495,7 +537,7 @@ export function mount(root: HTMLElement) {
     );
   } else if (live()) page.append(readingBanner);
   page.append(presetRow, h("div", { class: "field" }, h("span", { class: "label" }, t("charts.params")), chips), picker);
-  if (marks.length) {
+  if (marks.length && (viewing || faults.length)) {
     // Jump chips: zoom all charts to 30 s around each marked event.
     page.append(
       h(
@@ -518,16 +560,19 @@ export function mount(root: HTMLElement) {
             },
             t("charts.all"),
           ),
-          marks.map((m, i) =>
+          marks.map((mark, i) =>
             h(
               "button",
               {
                 type: "button",
                 class: "chip mark-chip",
-                title: t("marks.jump", { n: i + 1 }),
-                onclick: () => plots.forEach((p) => p.setScale("x", { min: Math.max(0, m - 15), max: m + 15 })),
+                title: mark.fault ? eventLabel(mark.fault) : t("marks.jump", { n: i + 1 }),
+                onclick: () => {
+                  if (!viewing && mark.fault) jumpToFault(mark.faultIndex);
+                  else plots.forEach((p) => p.setScale("x", { min: Math.max(0, mark.s - 15), max: mark.s + 15 }));
+                },
               },
-              `★${i + 1} · ${fmtNum(m, 0)} s`,
+              `${mark.fault ? `▼ ${eventLabel(mark.fault)}` : `★${i + 1}`} · ${fmtNum(mark.s, 1)} s`,
             ),
           ),
         ),

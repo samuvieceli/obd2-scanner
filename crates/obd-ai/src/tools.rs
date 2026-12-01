@@ -20,7 +20,8 @@ use serde_json::{Map, Value, json};
 
 use crate::Error;
 use crate::privacy::{Filter, Privacy, VehicleSummary};
-use crate::store::{Config, Entry, Store, now_ms};
+use crate::saved::{self, Content, Item, Kind};
+use crate::store::{Config, Entry, Scope, Source, Store, legacy_visible, now_ms};
 
 /// Most parameters in one `get_series` answer.
 pub const MAX_SERIES_KEYS: usize = 8;
@@ -49,11 +50,22 @@ pub fn call(
     let entries = store.list().map_err(ToolError::Store)?;
     let visible: Vec<&Entry> = entries
         .iter()
-        .filter(|e| cfg.scope == crate::Scope::All || e.marked)
+        .filter(|e| legacy_visible(e, cfg.scope))
         .collect();
     let mut filter = Filter::new(cfg.privacy, entries.iter().map(|e| e.label.as_str()));
     for vin in entries.iter().filter_map(|e| e.vin.as_deref()) {
         filter.add_vin(vin);
+    }
+    if cfg.scope == Scope::Saved {
+        let mut answer = saved_answer(store, cfg, tool, args, &visible)?;
+        filter.learn(&answer);
+        filter.apply(&mut answer);
+        return Ok(answer);
+    }
+    if matches!(tool, "list_reports" | "get_report") {
+        return Err(ToolError::Bad(BadArgs(
+            "Access to saved reports requires the saved-items scope.".into(),
+        )));
     }
     let mut answer = match tool {
         "list_recordings" => list_recordings(&visible, cfg.privacy),
@@ -64,6 +76,138 @@ pub fn call(
         "get_series" => {
             let e = find(&visible, args)?;
             get_series(&store.load(&e.id).map_err(ToolError::Store)?, args)?
+        }
+        _ => return Err(ToolError::Bad(BadArgs(format!("unknown tool {tool}")))),
+    };
+    filter.learn(&answer);
+    filter.apply(&mut answer);
+    Ok(answer)
+}
+
+fn recording_entry(item: &Item) -> Entry {
+    Entry {
+        id: item.id.clone(),
+        label: item.local.profile_name.clone(),
+        source: Source::Recording,
+        added_at_unix_ms: item.local.started_at_unix_ms,
+        started_at_unix_ms: item.local.started_at_unix_ms,
+        duration_s: item.local.duration_ms as f64 / 1000.0,
+        frames: item.local.frames,
+        marked: false,
+        vin: item.local.vin.clone(),
+        bytes: 0,
+    }
+}
+
+fn saved_answer(
+    store: &Store,
+    cfg: &Config,
+    tool: &str,
+    args: &Value,
+    imports: &[&Entry],
+) -> Result<Value, ToolError> {
+    let mut items = saved::list(store).map_err(ToolError::Store)?;
+    items.sort_by_key(|item| item.local.started_at_unix_ms);
+    let mut filter = Filter::new(
+        cfg.privacy,
+        items.iter().map(|item| item.local.profile_name.as_str()),
+    );
+    for vin in items.iter().filter_map(|item| item.local.vin.as_deref()) {
+        filter.add_vin(vin);
+    }
+    let find_item = |kind| -> Result<&Item, ToolError> {
+        let id = crate::debug::tools::id(args)?;
+        items
+            .iter()
+            .find(|item| item.id == id && item.local.kind == kind)
+            .ok_or(ToolError::Store(Error::NotFound))
+    };
+    let list = |kind| -> Vec<Value> {
+        items
+            .iter()
+            .rev()
+            .filter(|item| item.local.kind == kind)
+            .map(|item| {
+                let mut value = json!({
+                    "id": item.id,
+                    "started_at": iso_utc(item.local.started_at_unix_ms),
+                    "duration_s": round(item.local.duration_ms as f64 / 1000.0, 1),
+                    "vehicle": vehicle(item.local.vin.as_deref()),
+                });
+                if cfg.privacy == Privacy::Full && !item.local.profile_name.is_empty() {
+                    value["label"] = json!(item.local.profile_name);
+                }
+                value
+            })
+            .collect()
+    };
+    let mut answer = match tool {
+        "list_recordings" => {
+            let recordings: Vec<_> = items
+                .iter()
+                .filter(|item| item.local.kind == Kind::Recording)
+                .map(recording_entry)
+                .collect();
+            let mut visible: Vec<_> = imports.iter().copied().chain(recordings.iter()).collect();
+            visible.sort_by_key(|entry| entry.started_at_unix_ms);
+            list_recordings(&visible, cfg.privacy)
+        }
+        "get_recording" | "get_series" => {
+            let (entry, session) = match find_item(Kind::Recording) {
+                Ok(item) => match saved::load(store, item).map_err(ToolError::Store)? {
+                    Content::Recording(session) => (recording_entry(item), session),
+                    _ => return Err(ToolError::Store(Error::Damaged)),
+                },
+                Err(ToolError::Store(Error::NotFound)) => {
+                    let imported = find(imports, args)?;
+                    (
+                        imported.clone(),
+                        store.load(&imported.id).map_err(ToolError::Store)?,
+                    )
+                }
+                Err(err) => return Err(err),
+            };
+            if tool == "get_series" {
+                get_series(&session, args)?
+            } else {
+                get_recording(&entry, &session)
+            }
+        }
+        "list_reports" => {
+            json!({"reports_newest_first": list(Kind::Report), "privacy": cfg.privacy})
+        }
+        "get_report" => {
+            let item = find_item(Kind::Report)?;
+            match saved::load(store, item).map_err(ToolError::Store)? {
+                Content::Report(report) => {
+                    json!({"id": item.id, "report": report, "privacy": cfg.privacy})
+                }
+                _ => return Err(ToolError::Store(Error::Damaged)),
+            }
+        }
+        "list_debug_sessions" | "get_debug_summary" | "get_debug_events" if !cfg.debug_sessions => {
+            return Err(ToolError::Bad(BadArgs(
+                "The owner did not share the debug sessions.".into(),
+            )));
+        }
+        "list_debug_sessions" => {
+            json!({"sessions_newest_first": list(Kind::Debug), "privacy": cfg.privacy})
+        }
+        "get_debug_summary" | "get_debug_events" => {
+            let item = find_item(Kind::Debug)?;
+            let Content::Debug(debug) = saved::load(store, item).map_err(ToolError::Store)? else {
+                return Err(ToolError::Store(Error::Damaged));
+            };
+            let debug = debug.filtered(
+                cfg.privacy,
+                &item.local.profile_name,
+                item.local.vin.as_deref(),
+            );
+            if tool == "get_debug_summary" {
+                crate::debug::read::summarize(&item.id, debug.info, debug.events)
+            } else {
+                crate::debug::tools::select_events(&item.id, debug.events, args)?
+            }
         }
         _ => return Err(ToolError::Bad(BadArgs(format!("unknown tool {tool}")))),
     };
@@ -87,8 +231,8 @@ impl ToolError {
                 AI access is turned off in OBD2 Scanner."
                 .into(),
             Self::Bad(b) => b.0.clone(),
-            Self::Store(Error::NotFound) => "No recording with this id is shared with the AI. \
-                Use list_recordings."
+            Self::Store(Error::NotFound) => "No item with this id is shared with the AI. \
+                Use the matching list tool."
                 .into(),
             Self::Store(Error::KeyUnreadable) => "A pasta da IA não abre nesta conta do Windows; \
                 desligue e ligue o acesso no OBD2 Scanner. The AI folder cannot be opened on this account."

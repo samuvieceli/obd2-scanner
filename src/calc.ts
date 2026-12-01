@@ -1,6 +1,7 @@
 // Calculated parameters: values the car does not send, computed by the app
-// from the ones it does (see trip.ts for the formulas). They can be charted
+// from the ones it does (see fuel-calculation.ts). They can be charted
 // like any other parameter; choosing one makes the app read its inputs.
+import { fuelInputs } from "./fuel-calculation";
 
 export const CALC_KEYS = ["calc_fuel_flow", "calc_economy"] as const;
 
@@ -16,14 +17,8 @@ export function isCalc(key: string): boolean {
  * or null when it cannot be computed. Same order of preference as the trip
  * computer: fuel rate PID, else MAF, else MAP + rpm + intake temperature.
  */
-export function calcInputs(key: string, has: (key: string) => boolean): string[] | null {
-  const flow = has("fuel_rate")
-    ? ["fuel_rate"]
-    : has("maf")
-      ? ["maf"]
-      : has("rpm") && has("intake_map") && has("intake_temp")
-        ? ["rpm", "intake_map", "intake_temp"]
-        : null;
+export function calcInputs(key: string, has: (key: string) => boolean, estimates = true): string[] | null {
+  const flow = fuelInputs(has, estimates)?.keys;
   if (!flow) return null;
   if (key === "calc_economy") return has("speed") ? [...flow, "speed"] : null;
   return key === "calc_fuel_flow" ? flow : null;

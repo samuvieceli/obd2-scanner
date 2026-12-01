@@ -11,6 +11,7 @@
 //! itself off after `obd_ai::debug::AUTO_OFF_DAYS` days.
 
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -23,10 +24,68 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager, State};
 
+use crate::history::{self, HistoryVehicle};
 use crate::{AppState, CmdError, CmdResult, PortableData, blocking};
 
 /// The diary of this run of the program.
 pub static DIARY: Recorder = Recorder::new();
+#[derive(Default)]
+struct CaptureScope {
+    vehicle: HistoryVehicle,
+    mixed: bool,
+}
+
+static CAPTURE: Mutex<Option<CaptureScope>> = Mutex::new(None);
+
+/// A diary shared by several cars belongs to the unidentified group.
+/// A diary that includes a simulator is left out of vehicle history.
+pub(crate) fn note_history_vehicle(vehicle: HistoryVehicle) {
+    let mut current = CAPTURE.lock().unwrap();
+    if !DIARY.is_on() {
+        return;
+    }
+    current
+        .get_or_insert_with(CaptureScope::default)
+        .observe(vehicle);
+}
+
+impl CaptureScope {
+    fn observe(&mut self, vehicle: HistoryVehicle) {
+        let current = &mut self.vehicle;
+        let demo = current.demo || vehicle.demo;
+        let conflicting = match (&current.vin, &vehicle.vin) {
+            (Some(a), Some(b)) => a != b,
+            (None, None) => match (&current.profile_id, &vehicle.profile_id) {
+                (Some(a), Some(b)) => a != b,
+                _ => false,
+            },
+            _ => false,
+        };
+        self.mixed |= conflicting;
+        if self.mixed {
+            current.vin = None;
+            current.profile_id = None;
+            current.profile_name = None;
+        } else {
+            if !vehicle.demo
+                && (current.vin.is_none() && vehicle.vin.is_some()
+                    || current.profile_id.is_none()
+                        && current.vin.is_none()
+                        && vehicle.profile_id.is_some())
+            {
+                *current = vehicle;
+            } else if current.time_zone.is_none() {
+                current.time_zone = vehicle.time_zone;
+            }
+        }
+        current.demo = demo;
+    }
+}
+
+#[tauri::command]
+pub(crate) fn debug_history_vehicle(vehicle: HistoryVehicle) {
+    note_history_vehicle(vehicle);
+}
 
 /// Debug mode was found past its time at start-up and turned off: the
 /// settings screen tells the user once.
@@ -173,8 +232,17 @@ pub fn start_if_on(app: &AppHandle) {
 }
 
 /// End of the program: everything written, files closed.
-pub fn stop() {
-    DIARY.stop();
+pub(crate) fn stop(state: &AppState) -> CmdResult<()> {
+    let (id, vehicle) = {
+        let mut capture = CAPTURE.lock().unwrap();
+        let id = DIARY.status().session;
+        DIARY.stop();
+        (id, capture.take().unwrap_or_default().vehicle)
+    };
+    if let Some(id) = id {
+        history::archive_debug(state, &id, vehicle, history::now_ms())?;
+    }
+    Ok(())
 }
 
 fn folder(state: &AppState) -> CmdResult<PathBuf> {
@@ -212,6 +280,7 @@ pub(crate) struct DebugStatus {
     ai_enabled: bool,
     /// The AI may read the sessions too.
     ai_debug_sessions: bool,
+    history_error: Option<CmdError>,
 }
 
 fn status(root: &Path, ai_dir: Option<&Path>) -> DebugStatus {
@@ -230,6 +299,7 @@ fn status(root: &Path, ai_dir: Option<&Path>) -> DebugStatus {
         privacy: ai.privacy,
         ai_enabled: ai.enabled,
         ai_debug_sessions: ai.debug_sessions,
+        history_error: None,
     }
 }
 
@@ -247,6 +317,7 @@ pub(crate) async fn debug_set(
     app: AppHandle,
     state: State<'_, AppState>,
     enabled: bool,
+    vehicle: Option<HistoryVehicle>,
 ) -> CmdResult<DebugStatus> {
     let root = folder(&state)?;
     let ai_dir = state.ai_dir.lock().unwrap().clone();
@@ -256,14 +327,26 @@ pub(crate) async fn debug_set(
             since_unix_ms: if enabled { now_ms() } else { 0 },
         };
         cfg.save(&root).map_err(io_error)?;
-        if enabled {
+        let history_error = if enabled {
+            let mut capture = CAPTURE.lock().unwrap();
+            let already_started = DIARY.is_on();
             DIARY
                 .start(&root, privacy(ai_dir.as_deref()), session_info(&app))
                 .map_err(io_error)?;
+            if !already_started {
+                *capture = vehicle.map(|vehicle| CaptureScope {
+                    vehicle,
+                    mixed: false,
+                });
+            }
+            None
         } else {
-            DIARY.stop();
-        }
-        Ok(status(&root, ai_dir.as_deref()))
+            stop(&app.state::<AppState>()).err()
+        };
+        Ok(DebugStatus {
+            history_error,
+            ..status(&root, ai_dir.as_deref())
+        })
     })
     .await
 }
@@ -310,6 +393,7 @@ pub(crate) fn debug_context(settings: Value, secrets: Vec<String>) {
 /// Writes the chosen sessions as one `.zip` for the AI; returns its size.
 #[tauri::command]
 pub(crate) async fn debug_export(
+    app: AppHandle,
     state: State<'_, AppState>,
     ids: Vec<String>,
     path: String,
@@ -319,7 +403,15 @@ pub(crate) async fn debug_export(
     let dest = crate::files::write_grant(&state, &path, &["zip"])?;
     blocking(move || {
         DIARY.flush(Duration::from_secs(3));
-        debug::export::export_zip(&root, &ids, privacy(ai_dir.as_deref()), &dest).map_err(io_error)
+        let n = debug::export::export_zip(&root, &ids, privacy(ai_dir.as_deref()), &dest)
+            .map_err(io_error)?;
+        let state = app.state::<AppState>();
+        for id in ids {
+            // Exports of sessions made before the history may have no entry.
+            let _ = history::mark_debug_saved(&state, &id);
+        }
+        crate::ai::schedule_saved_sync(app.clone());
+        Ok(n)
     })
     .await
 }

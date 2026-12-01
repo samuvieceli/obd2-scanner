@@ -28,6 +28,7 @@ pub mod debug;
 pub mod log;
 pub mod mcp;
 pub mod privacy;
+pub mod saved;
 pub mod store;
 pub mod tools;
 

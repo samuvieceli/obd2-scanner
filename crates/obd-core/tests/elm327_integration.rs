@@ -96,6 +96,31 @@ fn full_session_against_simulator() {
 }
 
 #[test]
+fn diagnostic_picker_uses_each_modes_own_catalogue() {
+    let mut elm = demo(false);
+    let freeze = elm.read_freeze_frame_values(&[0x0B]).unwrap();
+    assert!(
+        freeze
+            .iter()
+            .any(|(key, value)| key == "rpm" && *value == 2350.0)
+    );
+    assert!(!freeze.iter().any(|(key, _)| key == "intake_map"));
+
+    let items = elm.read_vehicle_items().unwrap();
+    assert!(
+        items
+            .iter()
+            .any(|(id, value)| *id == 0x02 && value == DEMO_VIN)
+    );
+    assert!(
+        items
+            .iter()
+            .any(|(id, value)| *id == 0x04 && value == "SIMCAL-0001")
+    );
+    assert!(!items.iter().any(|(id, _)| *id == 0x0C));
+}
+
+#[test]
 fn clone_with_echo_no_ok_and_searching() {
     // A typical cheap clone: echo cannot be disabled, no OK after ATL0,
     // "SEARCHING..." before the first answer, lowercase-free, no spaces.

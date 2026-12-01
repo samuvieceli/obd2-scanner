@@ -17,9 +17,9 @@ use std::collections::{BTreeSet, VecDeque};
 use crate::session::{Event, Frame, Session, Snapshot};
 
 /// Time kept before a fault.
-pub const PRE_MS: u64 = 120_000;
+pub const PRE_MS: u64 = 60_000;
 /// Time recorded after the last fault of a clip.
-pub const POST_MS: u64 = 120_000;
+pub const POST_MS: u64 = 60_000;
 /// Longest clip, however many faults come one after the other.
 pub const MAX_CLIP_MS: u64 = 600_000;
 
@@ -80,7 +80,7 @@ impl BlackBox {
     /// that this frame completes, if any.
     pub fn push(&mut self, frame: Frame) -> Option<Clip> {
         let now = frame.t_ms;
-        if let Some(c) = self.capture.as_mut() {
+        if let Some(c) = self.capture.as_mut().filter(|c| now <= c.until_ms) {
             let mut f = frame.clone();
             f.t_ms = now.saturating_sub(c.start_ms);
             c.clip.frames.push(f);
@@ -135,6 +135,7 @@ impl BlackBox {
                         sources: f.sources.clone(),
                         speed_age_ms: f.speed_age_ms,
                         precise: f.precise,
+                        missing: f.missing.clone(),
                     })
                     .collect();
                 self.capture = Some(Capture {
@@ -168,8 +169,22 @@ impl BlackBox {
         }
     }
 
+    /// Keeps extra reads only in the capture that still contains this fault.
+    pub fn attach_to_fault(&mut self, detected_ms: u64, kind: &str, code: &str, snap: Snapshot) {
+        if self.capture.as_ref().is_some_and(|c| {
+            detected_ms.checked_sub(c.start_ms).is_some_and(|t_ms| {
+                c.clip
+                    .events
+                    .iter()
+                    .any(|e| e.t_ms == t_ms && e.kind == kind && e.code == code)
+            })
+        }) {
+            self.attach(detected_ms, snap);
+        }
+    }
+
     /// The last minutes right now, with a `manual` event at the end, for the
-    /// "save the last 2 minutes" button. `None` when there is nothing yet or
+    /// "save the last minute" button. `None` when there is nothing yet or
     /// a clip is being collected (the button then adds to it instead).
     pub fn save_now(&mut self, now_ms: u64) -> Option<Clip> {
         if self.capture.is_some() || self.recent.is_empty() {
@@ -302,7 +317,7 @@ mod tests {
     }
 
     #[test]
-    fn clip_holds_two_minutes_before_and_after() {
+    fn clip_holds_one_minute_before_and_after() {
         let mut b = BlackBox::new();
         assert!(feed(&mut b, 0, 300_000).is_empty());
         assert_eq!(
@@ -312,21 +327,46 @@ mod tests {
         let clips = feed(&mut b, 300_500, 500_000);
         assert_eq!(clips.len(), 1);
         let c = &clips[0];
-        assert_eq!(c.start_ms, 180_000);
+        assert_eq!(c.start_ms, 240_000);
         assert_eq!(c.frames.first().unwrap().t_ms, 0);
-        assert_eq!(c.frames.last().unwrap().t_ms, 240_000);
+        assert_eq!(c.frames.last().unwrap().t_ms, 120_000);
         // The values are the original ones: only the times are moved.
-        assert_eq!(c.frames[0].values["rpm"], 180_000.0);
+        assert_eq!(c.frames[0].values["rpm"], 240_000.0);
         assert_eq!(
             c.events,
             vec![Event {
-                t_ms: 120_000,
+                t_ms: 60_000,
                 kind: "dtc_stored".into(),
                 code: "P0301".into(),
                 performance: None,
             }]
         );
         assert!(!b.is_capturing());
+    }
+
+    #[test]
+    fn late_frame_does_not_extend_the_capture() {
+        let mut b = BlackBox::new();
+        b.push(frame(0));
+        b.trigger(500, "dtc_stored", "P0301");
+        b.push(frame(60_499));
+        let clip = b.push(frame(60_501)).unwrap();
+        assert_eq!(clip.frames.last().unwrap().t_ms, 60_499);
+    }
+
+    #[test]
+    fn delayed_diagnostics_keep_the_detection_time_and_correct_clip() {
+        let mut b = BlackBox::new();
+        feed(&mut b, 0, 100_000);
+        b.trigger(100_125, "dtc_stored", "P0301");
+        b.attach_to_fault(100_125, "dtc_stored", "P0302", Snapshot::default());
+        b.attach_to_fault(100_125, "dtc_stored", "P0301", Snapshot::default());
+        let c = b.finish().unwrap();
+        assert_eq!(c.diagnostics.len(), 1);
+        assert_eq!(c.diagnostics[0].t_ms, c.events[0].t_ms);
+        b.trigger(110_000, "dtc_stored", "P0301");
+        b.attach_to_fault(100_125, "dtc_stored", "P0301", Snapshot::default());
+        assert!(b.finish().unwrap().diagnostics.is_empty());
     }
 
     #[test]
@@ -337,7 +377,7 @@ mod tests {
         let c = feed(&mut b, 30_500, 200_000).remove(0);
         assert_eq!(c.start_ms, 0);
         assert_eq!(c.events[0].t_ms, 30_000);
-        assert_eq!(c.frames.last().unwrap().t_ms, 150_000);
+        assert_eq!(c.frames.last().unwrap().t_ms, 90_000);
     }
 
     #[test]
@@ -345,21 +385,21 @@ mod tests {
         let mut b = BlackBox::new();
         feed(&mut b, 0, 200_000);
         b.trigger(200_000, "dtc_pending", "P0171");
-        feed(&mut b, 200_500, 300_000);
-        assert_eq!(b.trigger(300_000, "dtc_stored", "P0171"), Triggered::Added);
-        let clips = feed(&mut b, 300_500, 1_000_000);
+        feed(&mut b, 200_500, 250_000);
+        assert_eq!(b.trigger(250_000, "dtc_stored", "P0171"), Triggered::Added);
+        let clips = feed(&mut b, 250_500, 1_000_000);
         assert_eq!(clips.len(), 1);
-        assert_eq!(clips[0].frames.last().unwrap().t_ms, 340_000);
+        assert_eq!(clips[0].frames.last().unwrap().t_ms, 170_000);
         assert_eq!(clips[0].events.len(), 2);
-        assert_eq!(clips[0].events[1].t_ms, 220_000);
+        assert_eq!(clips[0].events[1].t_ms, 110_000);
 
         // Faults that never stop: the clip still ends at the limit.
         let mut b = BlackBox::new();
         feed(&mut b, 0, 200_000);
         let mut clips = Vec::new();
-        for t in (200_000..2_000_000).step_by(60_000) {
+        for t in (200_000..2_000_000).step_by(50_000) {
             b.trigger(t, "alert", "coolant_temp");
-            clips.extend(feed(&mut b, t + 500, t + 60_000));
+            clips.extend(feed(&mut b, t + 500, t + 50_000));
         }
         assert!(clips.len() >= 2);
         assert!(
@@ -374,8 +414,8 @@ mod tests {
         let mut b = BlackBox::new();
         feed(&mut b, 0, 10_000);
         b.trigger(10_000, "mil", "");
-        assert!(b.tick(100_000).is_none());
-        assert!(b.tick(130_000).is_some());
+        assert!(b.tick(69_999).is_none());
+        assert!(b.tick(70_000).is_some());
         feed(&mut b, 130_000, 140_000);
         b.trigger(140_000, "mil", "");
         assert!(b.finish().is_some());
@@ -388,7 +428,7 @@ mod tests {
         assert!(b.save_now(0).is_none());
         feed(&mut b, 0, 400_000);
         let c = b.save_now(400_000).unwrap();
-        assert_eq!(c.frames.len(), 241);
+        assert_eq!(c.frames.len(), 121);
         assert_eq!(c.events[0].kind, "manual");
         assert!(!b.is_capturing());
         // During a clip, the button adds to it instead.
@@ -403,14 +443,14 @@ mod tests {
         b.trigger(200_000, "dtc_stored", "P0301");
         b.attach(201_000, Snapshot::default());
         let c = b.finish().unwrap();
-        assert_eq!(c.diagnostics[0].t_ms, 121_000);
+        assert_eq!(c.diagnostics[0].t_ms, 61_000);
         let s = c.into_session(Session {
             adapter: "ELM327 v1.5".into(),
             ..Session::default()
         });
         assert!(s.automatic);
         assert_eq!(s.adapter, "ELM327 v1.5");
-        assert_eq!(s.marks, vec![120_000]);
+        assert_eq!(s.marks, vec![60_000]);
         let back = Session::from_json(&s.to_json()).unwrap();
         assert_eq!(back.events, s.events);
         assert!(back.automatic);
