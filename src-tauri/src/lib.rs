@@ -1626,21 +1626,33 @@ pub fn run() {
                     .spawn(move || {
                         let state = handle.state::<AppState>();
                         let _archive = state.history_io.lock().unwrap();
-                        let (frames, meta, session) = {
-                            let mut recorder = state.recorder.lock().unwrap();
-                            (
-                                recorder.recover()?,
-                                recorder.last_capture.clone()?,
-                                recorder.last.clone()?,
-                            )
-                        };
-                        let (capture, end, duration) = meta;
-                        if history::archive_recording(&state, &capture, end, duration, &session)
-                            .is_ok()
-                        {
-                            state.recorder.lock().unwrap().clear_backup(&capture.id);
+                        // Every copy still on disk: one interrupted by a crash
+                        // or one whose recording never reached the history.
+                        // Oldest first, so the newest ends up as the last
+                        // recording. Archiving is safe to repeat (same id).
+                        let pending = state.recorder.lock().unwrap().pending_backups();
+                        let mut recovered = None;
+                        for path in pending {
+                            let (frames, meta, session) = {
+                                let mut recorder = state.recorder.lock().unwrap();
+                                let Some(frames) = recorder.recover_from(&path) else {
+                                    continue;
+                                };
+                                (
+                                    frames,
+                                    recorder.last_capture.clone().unwrap(),
+                                    recorder.last.clone().unwrap(),
+                                )
+                            };
+                            let (capture, end, duration) = meta;
+                            if history::archive_recording(&state, &capture, end, duration, &session)
+                                .is_ok()
+                            {
+                                state.recorder.lock().unwrap().clear_backup(&capture.id);
+                            }
+                            recovered = Some(frames);
                         }
-                        Some(frames)
+                        recovered
                     })
                     .ok();
             }

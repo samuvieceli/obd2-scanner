@@ -1,15 +1,19 @@
 //! Session recording shared between the worker (writer) and commands (reader).
 //!
 //! The recording lives in memory (fast to export and replay) and, as a safety
-//! copy, is also written as it goes to [`BACKUP_FILE`] in the program's data
-//! folder: one JSON line with the session details, then one line per frame
+//! copy, is also written as it goes to a file of its own per recording
+//! (`gravacao-em-andamento-<id>.jsonl`, see [`backup_path`]) in the program's
+//! data folder: one JSON line with the session details, then one line per frame
 //! (a `{"mark":t_ms}` line per event the driver marks, an `{"event":{...}}`
 //! line per fault the black box noticed, and a
 //! `{"diagnostics":{...}}` line per diagnostic read saved with it), and an
 //! `{"end":true}` line when it stops. Lines are buffered and written to
 //! disk at least every [`FLUSH_EVERY`]. If the program or the computer stops
 //! in the middle, the next start finds a file without the end line and
-//! offers that recording again ([`Recorder::recover`]).
+//! offers that recording again ([`Recorder::recover_from`]). A copy is removed
+//! only once its recording reached the history, so a recording whose archiving
+//! failed stays recoverable even after another one starts. Copies made by
+//! older versions ([`BACKUP_FILE`], one file for all) are still read.
 
 use std::fs::File;
 use std::io::{BufRead, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
@@ -44,14 +48,28 @@ fn describe_maker_keys(s: &mut Session) {
     s.pids.extend(metas);
 }
 
-/// Safety copy of the recording in progress, inside the data folder.
+/// Safety copy written by older versions (a single file for every
+/// recording). Still read at start-up, never written.
 pub const BACKUP_FILE: &str = "gravacao-em-andamento.jsonl";
+const BACKUP_PREFIX: &str = "gravacao-em-andamento-";
+
+/// Safety copy of the recording `id`: one file per recording, so starting a
+/// new one never overwrites a copy that is still waiting for the history.
+fn backup_path(dir: &Path, id: &str) -> Option<PathBuf> {
+    (!id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+        .then(|| dir.join(format!("{BACKUP_PREFIX}{id}.jsonl")))
+}
+
+fn is_backup_name(name: &str) -> bool {
+    name == BACKUP_FILE || (name.starts_with(BACKUP_PREFIX) && name.ends_with(".jsonl"))
+}
 /// Longest time frames stay only in memory.
 pub const FLUSH_EVERY: Duration = Duration::from_secs(60);
 const END_LINE: &str = r#"{"end":true}"#;
 const BACKUP_QUEUE: usize = 2048;
 
 struct Backup {
+    path: PathBuf,
     tx: Option<SyncSender<BackupEntry>>,
     writer: Option<JoinHandle<()>>,
     /// Set when the copy stopped before the recording did (writer error or
@@ -107,6 +125,9 @@ pub struct Recorder {
     /// Folder of the safety copy; `None` = no copy (tests, folder missing).
     backup_dir: Option<PathBuf>,
     backup: Option<Backup>,
+    /// File the recording in `last` was recovered from (removed with
+    /// [`Recorder::clear_backup`]; may be an older version's single file).
+    recovered_from: Option<PathBuf>,
 }
 
 impl Recorder {
@@ -133,7 +154,8 @@ impl Recorder {
             self.backup = self
                 .backup_dir
                 .as_deref()
-                .and_then(|dir| open_backup(dir, &s, &capture));
+                .and_then(|dir| backup_path(dir, &capture.id))
+                .and_then(|path| open_backup(path, &s, &capture));
         }
         self.active_capture = Some(capture);
         self.samples = 0;
@@ -305,7 +327,14 @@ impl Recorder {
             let duration = start.elapsed().as_millis() as u64;
             let end = now_ms();
             describe_maker_keys(&mut s);
-            drop(self.backup.take());
+            if let Some(backup) = self.backup.take() {
+                let path = backup.path.clone();
+                drop(backup);
+                // Nothing recorded, nothing to keep (and no stray files).
+                if s.frames.is_empty() {
+                    let _ = std::fs::remove_file(path);
+                }
+            }
             // An empty recording (stopped at once, link lost) must not
             // replace the previous one, which may not be exported yet.
             if !s.frames.is_empty() || self.last.is_none() {
@@ -329,24 +358,53 @@ impl Recorder {
             .unwrap_or(0)
     }
 
-    /// The history is durable. Keep another recording's safety copy, if it
-    /// started while the finished one was being archived.
-    pub fn clear_backup(&self, id: &str) {
-        if self.active.is_none()
-            && let Some((capture, _, _)) = &self.last_capture
-            && capture.id == id
-            && !capture.vehicle.demo
-            && let Some(dir) = &self.backup_dir
+    /// The history is durable: remove the safety copy of recording `id`.
+    /// Other recordings' copies (one that started meanwhile, or one whose
+    /// archiving failed earlier) are never touched.
+    pub fn clear_backup(&mut self, id: &str) {
+        let Some(dir) = &self.backup_dir else { return };
+        if let Some(path) = backup_path(dir, id) {
+            let _ = std::fs::remove_file(path);
+        }
+        if self
+            .last_capture
+            .as_ref()
+            .is_some_and(|(c, _, _)| c.id == id)
+            && let Some(path) = self.recovered_from.take()
         {
-            let _ = std::fs::remove_file(dir.join(BACKUP_FILE));
+            let _ = std::fs::remove_file(path);
         }
     }
 
-    /// Loads an unfinished backup into `last`.
-    /// Returns its number of frames, or `None` when there is nothing to recover.
-    pub fn recover(&mut self) -> Option<usize> {
-        let path = self.backup_dir.as_ref()?.join(BACKUP_FILE);
-        let (mut session, capture) = read_interrupted(&path)?;
+    /// Safety copies waiting in the data folder, oldest first: those of
+    /// recordings that were interrupted or never reached the history. The
+    /// copy of the recording in progress is not among them.
+    pub fn pending_backups(&self) -> Vec<PathBuf> {
+        let Some(dir) = &self.backup_dir else {
+            return Vec::new();
+        };
+        let active = self.backup.as_ref().map(|b| &b.path);
+        let mut found: Vec<_> = std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.file_name().to_str().is_some_and(is_backup_name))
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+            .filter(|e| Some(&e.path()) != active)
+            .map(|e| {
+                let modified = e.metadata().and_then(|m| m.modified()).ok();
+                (modified, e.path())
+            })
+            .collect();
+        found.sort();
+        found.into_iter().map(|(_, path)| path).collect()
+    }
+
+    /// Loads an unfinished safety copy (see [`Recorder::pending_backups`])
+    /// into `last`. Returns its number of frames, or `None` when there is
+    /// nothing to recover in it.
+    pub fn recover_from(&mut self, path: &Path) -> Option<usize> {
+        let (mut session, capture) = read_interrupted(path)?;
         let mut capture = capture
             .unwrap_or_else(|| Capture::new(HistoryVehicle::default(), session.started_at_unix_ms));
         capture.vehicle.observed_vin(session.vehicle.vin.as_deref());
@@ -362,6 +420,7 @@ impl Recorder {
         ));
         let frames = session.frames.len();
         self.last = Some(Arc::new(session));
+        self.recovered_from = Some(path.to_owned());
         Some(frames)
     }
 }
@@ -383,8 +442,7 @@ struct BackupHeader {
     capture: Option<Capture>,
 }
 
-fn open_backup(dir: &Path, session: &Session, capture: &Capture) -> Option<Backup> {
-    let path = dir.join(BACKUP_FILE);
+fn open_backup(path: PathBuf, session: &Session, capture: &Capture) -> Option<Backup> {
     let header = BackupHeader {
         session: session.clone(),
         capture: Some(capture.clone()),
@@ -392,15 +450,17 @@ fn open_backup(dir: &Path, session: &Session, capture: &Capture) -> Option<Backu
     let (tx, rx) = mpsc::sync_channel(BACKUP_QUEUE);
     let failed = Arc::new(AtomicBool::new(false));
     let writer_failed = failed.clone();
+    let file = path.clone();
     let writer = std::thread::Builder::new()
         .name("recording-backup".into())
         .spawn(move || {
-            if write_backup(&path, &header, rx).is_err() {
+            if write_backup(&file, &header, rx).is_err() {
                 writer_failed.store(true, Ordering::Relaxed);
             }
         })
         .ok()?;
     Some(Backup {
+        path,
         tx: Some(tx),
         writer: Some(writer),
         failed,
@@ -538,7 +598,12 @@ fn read_interrupted(path: &Path) -> Option<(Session, Option<Capture>)> {
             session.events.push(e.event);
         }
     }
-    (!session.frames.is_empty()).then_some((session, capture))
+    if session.frames.is_empty() {
+        // Only the header: nothing to bring back, and no reason to keep it.
+        let _ = std::fs::remove_file(path);
+        return None;
+    }
+    Some((session, capture))
 }
 
 #[cfg(test)]
@@ -586,14 +651,14 @@ mod tests {
         // stands for the periodic flush.
         drop(r);
         // A half-written last line is skipped.
+        let mut next = Recorder::with_backup(dir.clone());
+        let path = next.pending_backups().remove(0);
         let mut f = std::fs::OpenOptions::new()
             .append(true)
-            .open(dir.join(BACKUP_FILE))
+            .open(&path)
             .unwrap();
         f.write_all(b"{\"t_ms\":12,\"val").unwrap();
-
-        let mut next = Recorder::with_backup(dir.clone());
-        assert_eq!(next.recover(), Some(2));
+        assert_eq!(next.recover_from(&path), Some(2));
         let s = next.last.as_ref().unwrap();
         assert_eq!(s.adapter, "ELM327 (USB)");
         assert_eq!(next.last_capture.as_ref().unwrap().0.id, started);
@@ -604,7 +669,11 @@ mod tests {
         assert!(s.diagnostics[0].dtcs.is_some());
         next.clear_backup(&started);
         // Offered only once.
-        assert_eq!(Recorder::with_backup(dir.clone()).recover(), None);
+        assert!(
+            Recorder::with_backup(dir.clone())
+                .pending_backups()
+                .is_empty()
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -658,15 +727,16 @@ mod tests {
         r.push(frame(800.0));
         drop(r);
         // Bytes that are not text (a disk that lost power mid-write).
+        let mut next = Recorder::with_backup(dir.clone());
+        let path = next.pending_backups().remove(0);
         let mut f = std::fs::OpenOptions::new()
             .append(true)
-            .open(dir.join(BACKUP_FILE))
+            .open(&path)
             .unwrap();
         f.write_all(&[0xFF, 0xFE, b'\n']).unwrap();
         f.write_all(b"{\"t_ms\":5,\"values\":{\"rpm\":900}}\n")
             .unwrap();
-        let mut next = Recorder::with_backup(dir.clone());
-        assert_eq!(next.recover(), Some(1));
+        assert_eq!(next.recover_from(&path), Some(1));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -682,7 +752,11 @@ mod tests {
         r.clear_backup(&started);
         assert_eq!(r.events().len(), 1);
         assert!(!r.event("mil", ""));
-        assert_eq!(Recorder::with_backup(dir.clone()).recover(), None);
+        assert!(
+            Recorder::with_backup(dir.clone())
+                .pending_backups()
+                .is_empty()
+        );
         // Reads that finish after the stop still join that recording...
         assert!(r.attach(&started, &mut Snapshot::default()));
         assert_eq!(r.last.as_ref().unwrap().diagnostics.len(), 1);
@@ -697,6 +771,7 @@ mod tests {
         let mut r = Recorder::default();
         r.start(Session::default(), HistoryVehicle::default());
         r.backup = Some(Backup {
+            path: PathBuf::new(),
             tx: Some(tx),
             writer: None,
             failed: Arc::new(AtomicBool::new(false)),
@@ -734,6 +809,7 @@ mod tests {
     fn demo_uses_memory_only_and_preserves_any_real_backup() {
         let dir = folder("demo");
         let path = dir.join(BACKUP_FILE);
+        std::fs::create_dir_all(&dir).unwrap();
         let mut r = Recorder::with_backup(dir.clone());
         let demo = Session {
             adapter: "ELM327 (Demo)".into(),
@@ -743,11 +819,117 @@ mod tests {
         r.push(frame(800.0));
         assert!(r.stop().unwrap().is_demo());
         assert!(!path.exists());
+        assert!(r.pending_backups().is_empty());
         std::fs::write(&path, "real backup").unwrap();
         r.start(demo, HistoryVehicle::default());
         r.push(frame(800.0));
         drop(r);
         assert_eq!(std::fs::read_to_string(path).unwrap(), "real backup");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn record(r: &mut Recorder, rpm: f64) -> String {
+        r.start(
+            Session {
+                adapter: "ELM327 (USB)".into(),
+                ..Default::default()
+            },
+            HistoryVehicle::default(),
+        );
+        r.push(frame(rpm));
+        r.active_id().unwrap().to_owned()
+    }
+
+    #[test]
+    fn a_recording_that_failed_to_archive_survives_the_next_one() {
+        let dir = folder("two");
+        let mut r = Recorder::with_backup(dir.clone());
+        let first = record(&mut r, 800.0);
+        r.stop();
+        // The history failed: nobody calls `clear_backup(first)`. Another
+        // recording starts and finishes normally.
+        let second = record(&mut r, 900.0);
+        assert_eq!(
+            r.pending_backups().len(),
+            1,
+            "the one in progress is not pending"
+        );
+        r.stop();
+        r.clear_backup(&second);
+        // Restart: the first one is still there and is recovered once.
+        drop(r);
+        let mut next = Recorder::with_backup(dir.clone());
+        let pending = next.pending_backups();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(next.recover_from(&pending[0]), Some(1));
+        assert_eq!(next.last_capture.as_ref().unwrap().0.id, first);
+        assert_eq!(next.last.as_ref().unwrap().frames[0].values["rpm"], 800.0);
+        next.clear_backup(&first);
+        assert!(next.pending_backups().is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn pending_copies_come_oldest_first_and_reprocessing_keeps_the_same_id() {
+        let dir = folder("order");
+        let mut r = Recorder::with_backup(dir.clone());
+        let first = record(&mut r, 800.0);
+        r.stop();
+        std::thread::sleep(Duration::from_millis(30));
+        let second = record(&mut r, 900.0);
+        r.stop();
+        drop(r);
+        for _ in 0..2 {
+            // Archiving failed again at the last start: same ids both times,
+            // so the history (keyed by id) never gets a duplicate.
+            let mut next = Recorder::with_backup(dir.clone());
+            let ids: Vec<_> = next
+                .pending_backups()
+                .iter()
+                .map(|p| {
+                    next.recover_from(p).unwrap();
+                    next.last_capture.as_ref().unwrap().0.id.clone()
+                })
+                .collect();
+            assert_eq!(ids, [first.clone(), second.clone()]);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn copy_of_an_older_version_is_still_recovered_and_removed() {
+        let dir = folder("legacy");
+        let mut r = Recorder::with_backup(dir.clone());
+        let id = record(&mut r, 800.0);
+        r.stop();
+        drop(r);
+        // Older versions used one fixed name.
+        let mut next = Recorder::with_backup(dir.clone());
+        let new_name = next.pending_backups().remove(0);
+        let legacy = dir.join(BACKUP_FILE);
+        std::fs::rename(&new_name, &legacy).unwrap();
+        assert_eq!(next.pending_backups(), [legacy.clone()]);
+        assert_eq!(next.recover_from(&legacy), Some(1));
+        next.clear_backup(&id);
+        assert!(!legacy.exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn recording_without_readings_leaves_no_copy_behind() {
+        let dir = folder("empty");
+        let mut r = Recorder::with_backup(dir.clone());
+        r.start(Session::default(), HistoryVehicle::default());
+        r.stop();
+        assert!(r.pending_backups().is_empty());
+        // Crash right after the start: only the header is on disk.
+        r.start(Session::default(), HistoryVehicle::default());
+        drop(r);
+        let mut next = Recorder::with_backup(dir.clone());
+        let pending = next.pending_backups();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(next.recover_from(&pending[0]), None);
+        assert!(next.pending_backups().is_empty());
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
