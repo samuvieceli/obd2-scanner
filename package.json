@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "tauri": "tauri",
     "test": "vitest run",
-    "qa:windows": "node tools/qa-windows.mjs"
+    "qa:windows": "node tools/qa-windows.mjs",
+    "verificar": "node tools/verificar.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.12.0",
