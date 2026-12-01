@@ -239,6 +239,9 @@ pub struct Elm327 {
     restore_headers: bool,
     live_headers_unsupported: bool,
     engine_sender: Option<u32>,
+    /// Unit whose freeze-frame code was read last; its measurements are the
+    /// only ones that belong to the same frame.
+    freeze_sender: Option<u32>,
     deadline: Option<Instant>,
     cancelled: Option<Arc<AtomicBool>>,
     transport: Box<dyn Transport>,
@@ -301,6 +304,7 @@ impl Elm327 {
             vehicle_contacts: 0,
             restore_headers: false,
             live_headers_unsupported: false,
+            freeze_sender: None,
             engine_sender: None,
             deadline: None,
             cancelled: None,
@@ -935,14 +939,18 @@ impl Elm327 {
     /// Restore the temporary display format before releasing the adapter,
     /// even though shutdown cancelled pending OBD requests.
     pub fn finish_live_reading(&mut self) {
-        if !self.restore_headers || self.link_lost {
+        if !(self.restore_headers || self.addressing.is_some()) || self.link_lost {
             return;
         }
         let cancellation = self.cancelled.take();
         let deadline = self
             .deadline
             .replace(Instant::now() + Duration::from_millis(250));
-        let _ = self.restore_standard_headers();
+        // Header format first, then the address of a manufacturer request
+        // (header, receive filter, flow control). Best effort within the
+        // short deadline: a failure leaves the state marked for the next
+        // request, which restores it before anything else.
+        let _ = self.restore_addressing();
         self.deadline = deadline;
         self.cancelled = cancellation;
     }
@@ -1592,14 +1600,66 @@ impl Elm327 {
         Ok(out)
     }
 
-    /// The DTC that caused the freeze frame (mode 02 PID 02).
+    /// Mode 02 request for frame zero, answers tagged with the unit that sent
+    /// them when the adapter can tell (CAN with headers). Other answers carry
+    /// `None`. Only answers for frame zero and the asked PID are kept.
+    fn freeze_answers(&mut self, pid: u8) -> Result<Vec<(Option<u32>, Vec<u8>)>> {
+        let cmd = format!("02{pid:02X}00");
+        if let Some(messages) = self.live_can_messages(&cmd)? {
+            let all: Vec<Vec<u8>> = messages.iter().map(|(_, m)| m.clone()).collect();
+            let kept: Vec<_> = messages
+                .into_iter()
+                .filter(|(_, m)| m.first() == Some(&0x42) && m.get(1) == Some(&pid))
+                .filter(|(_, m)| m.get(2) == Some(&0))
+                .map(|(id, m)| (Some(id), m))
+                .collect();
+            if kept.is_empty() {
+                // Reuse the usual error: negative response or no data.
+                filter_responses(all, 0x02, &[pid])?;
+                return Err(ObdError::NoData);
+            }
+            return Ok(kept);
+        }
+        Ok(self
+            .request(0x02, &[pid, 0x00])?
+            .into_iter()
+            .filter(|m| m.get(2) == Some(&0))
+            .map(|m| (None, m))
+            .collect())
+    }
+
+    /// The DTC that caused the freeze frame (mode 02 PID 02). Remembers which
+    /// unit reported it: the measurements read afterwards must come from the
+    /// same unit and the same frame (frame zero).
     pub fn read_freeze_frame_dtc(&mut self) -> Result<Option<Dtc>> {
-        let msgs = self.request(0x02, &[0x02, 0x00])?;
+        self.freeze_sender = None;
+        let msgs = self.freeze_answers(0x02)?;
         // 42 02 00 HH LL, one per unit: the first unit holding a code wins.
-        Ok(msgs
-            .iter()
-            .filter(|m| m.len() >= 5)
-            .find_map(|m| decode_dtc_response(&m[3..5], false).into_iter().next()))
+        for (sender, m) in &msgs {
+            if m.len() >= 5
+                && let Some(dtc) = decode_dtc_response(&m[3..5], false).into_iter().next()
+            {
+                self.freeze_sender = *sender;
+                return Ok(Some(dtc));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Answers of the unit that reported the freeze-frame code (any unit when
+    /// the adapter cannot say who answered).
+    fn freeze_data(&mut self, pid: u8) -> Result<Vec<Vec<u8>>> {
+        let source = self.freeze_sender;
+        let data: Vec<_> = self
+            .freeze_answers(pid)?
+            .into_iter()
+            .filter(|(sender, _)| source.is_none() || *sender == source)
+            .map(|(_, m)| m)
+            .collect();
+        if data.is_empty() {
+            return Err(ObdError::NoData);
+        }
+        Ok(data)
     }
 
     /// Reads one PID from the freeze frame (mode 02, frame 0).
@@ -1608,10 +1668,9 @@ impl Elm327 {
             .iter()
             .find(|d| d.pid == pid)
             .ok_or_else(|| ObdError::Parse(format!("PID {pid:02X} not in catalog")))?;
-        let msgs = self.request(0x02, &[pid, 0x00])?;
-        // 42 PID FRAME A B ..., one per unit: the first one that decodes.
+        // 42 PID FRAME A B ..., from the unit of the code: the first that decodes.
         let mut last = Err(ObdError::NoData);
-        for m in &msgs {
+        for m in &self.freeze_data(pid)? {
             last = def.decode_value(m.get(3..).unwrap_or(&[]));
             if last.is_ok() {
                 break;
@@ -1665,7 +1724,7 @@ impl Elm327 {
             if pid == 0x02 || !PIDS.iter().any(|field| field.pid == pid) {
                 continue;
             }
-            let messages = match self.request(0x02, &[pid, 0x00]) {
+            let messages = match self.freeze_data(pid) {
                 Ok(messages) => messages,
                 Err(
                     ObdError::NoData | ObdError::NegativeResponse(_) | ObdError::UnknownCommand,
@@ -1674,7 +1733,6 @@ impl Elm327 {
             };
             let data: Vec<_> = messages
                 .iter()
-                .filter(|message| message.get(2) == Some(&0))
                 .filter_map(|message| message.get(3..))
                 .collect();
             for field in PIDS.iter().filter(|field| field.pid == pid) {

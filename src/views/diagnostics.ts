@@ -231,8 +231,10 @@ export function mount(root: HTMLElement) {
     }
   }, "danger");
   const ffBtn = button(t("dtc.readFreezeFrame"), async () => {
+    const connectionId = state.connectionId;
     const f = await busy(ffBtn, () => api.readFreezeFrame(getLang()));
-    if (f) {
+    // A late answer must not land on another car's connection.
+    if (f && connectionId === state.connectionId && state.connection === "connected") {
       state.freeze = f;
       renderFreeze();
     }
@@ -295,8 +297,9 @@ export function mount(root: HTMLElement) {
     return ["6", "7", "8", "9"].includes(n);
   })();
   const m06Btn = button(t("mode06.read"), async () => {
-    const r = await busy(m06Btn, () => api.readMode06());
-    if (r) {
+    const connectionId = state.connectionId;
+    const r = await busy(m06Btn, () => api.readMode06(connectionId));
+    if (r && connectionId === state.connectionId && state.connection === "connected") {
       state.mode06 = r;
       renderMode06();
     }
