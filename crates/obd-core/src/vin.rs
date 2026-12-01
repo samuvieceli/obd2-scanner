@@ -68,6 +68,20 @@ pub fn model_year(code: char, current_year: u16) -> Option<u16> {
     Some(year)
 }
 
+/// Model year for a North American VIN (and other makers following the
+/// US rule): position 7 is a letter for 2010-2039 and a digit for 1980-2009,
+/// which settles what the 30-year cycle of position 10 leaves open. Elsewhere
+/// (Brazil included) the year of an old car stays ambiguous.
+pub fn model_year_with_position7(code: char, position7: char) -> Option<u16> {
+    const CODES: &str = "ABCDEFGHJKLMNPRSTVWXY123456789";
+    let idx = CODES.find(code)? as u16;
+    Some(if position7.is_ascii_alphabetic() {
+        2010 + idx
+    } else {
+        1980 + idx
+    })
+}
+
 fn region_country(wmi: &str) -> (&'static str, &'static str) {
     let c: Vec<char> = wmi.chars().collect();
     let (a, b) = (
@@ -355,7 +369,15 @@ pub fn decode_vin(vin: &str, current_year: u16) -> VinInfo {
     };
     VinInfo {
         model_year: if valid_format {
-            vin.chars().nth(9).and_then(|c| model_year(c, current_year))
+            let code = vin.chars().nth(9);
+            let position7 = vin.chars().nth(6);
+            match (code, position7) {
+                (Some(c), Some(p)) if matches!(wmi.chars().next(), Some('1'..='5')) => {
+                    model_year_with_position7(c, p)
+                }
+                (Some(c), _) => model_year(c, current_year),
+                _ => None,
+            }
         } else {
             None
         },
@@ -485,6 +507,20 @@ mod tests {
         assert_eq!(model_year('W', 2026), Some(1998));
         assert_eq!(model_year('Y', 2026), Some(2000));
         assert_eq!(model_year('I', 2026), None);
+    }
+
+    #[test]
+    fn north_american_year_uses_position_7() {
+        // Digit in position 7: 1980-2009. Letter: 2010-2039.
+        assert_eq!(model_year_with_position7('3', '2'), Some(2003));
+        assert_eq!(model_year_with_position7('3', 'A'), Some(2033));
+        // A 1997 US car (V, digit) is no longer shown as 2027.
+        let v = decode_vin("1HGCM8263VA004352", 2026);
+        assert_eq!(v.model_year, Some(1997));
+        let v = decode_vin("1HGCV1F3XTA004352", 2026);
+        assert_eq!(v.model_year, Some(2026));
+        // Brazilian VIN: the cycle rule stays (1997 and 2027 look the same).
+        assert_eq!(decode_vin("9BWAB45UXVT012345", 2026).model_year, Some(2027));
     }
 
     #[test]

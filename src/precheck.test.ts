@@ -26,6 +26,13 @@ describe("pre-trip check", () => {
     expect(byId(evaluate({ rpm: 850, voltage: 15.4 })).alternator).toMatchObject({ status: "bad", variant: "high" });
   });
 
+  it("does not call a warm engine a problem on one reading, nor a hot engine that is off", () => {
+    const codes = { stored: 0, pending: 0, permanent: 0 };
+    expect(byId(evaluate({ codes, rpm: 900, voltage: 14, coolant: 106 })).coolant.status).toBe("ok");
+    expect(byId(evaluate({ codes, rpm: 0, voltage: 12.6, coolant: 112 })).coolant).toMatchObject({ status: "ok", variant: "off" });
+    expect(byId(evaluate({ codes, rpm: 900, voltage: 14, coolant: 108 })).coolant.status).toBe("bad");
+  });
+
   it("flags an overheating engine and ignores what could not be read in the overall result", () => {
     const items = evaluate({ codes: { stored: 0, pending: 0, permanent: 0 }, rpm: 900, voltage: 14, coolant: 112 });
     expect(byId(items).coolant).toMatchObject({ status: "bad", variant: "hot", params: { c: 112 } });

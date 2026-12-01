@@ -8,6 +8,11 @@
 //! Each answer record is 9 bytes:
 //! `MID TID UASID VALUE(2) MIN(2) MAX(2)`.
 //! MID = what is monitored, TID = which test, UASID = unit and scaling.
+//!
+//! NOT CONFIRMED on a real car (audit 2026-12-01): the 9-byte record with the
+//! MID repeated in each one is only tested with the simulator. Unlisted UASIDs
+//! are shown raw (`scaled = false`), and pass/fail assumes both limits exist.
+//! Check with a real CAN car before changing anything.
 
 use serde::Serialize;
 

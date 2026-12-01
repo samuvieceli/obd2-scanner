@@ -30,7 +30,8 @@ export interface CheckInput {
 }
 
 export const ENGINE_RUNNING_RPM = 400;
-export const HOT_C = 105;
+/** Same limit as the live warning (coolant_high): 105 °C is common in traffic. */
+export const HOT_C = 108;
 
 export function evaluate(x: CheckInput): CheckItem[] {
   const items: CheckItem[] = [];
@@ -54,7 +55,8 @@ export function evaluate(x: CheckInput): CheckItem[] {
   }
 
   if (x.coolant === undefined) items.push({ id: "coolant", status: "unknown", params: {} });
-  else if (x.coolant >= HOT_C) items.push({ id: "coolant", status: "bad", params: { c: Math.round(x.coolant) }, variant: "hot" });
+  // With the engine off the coolant climbs by itself for a while (heat soak): never a problem.
+  else if (x.coolant >= HOT_C && running) items.push({ id: "coolant", status: "bad", params: { c: Math.round(x.coolant) }, variant: "hot" });
   else items.push({ id: "coolant", status: "ok", params: { c: Math.round(x.coolant) }, variant: running ? undefined : "off" });
   return items;
 }
