@@ -142,7 +142,7 @@ export const state = {
   /** Parameters read only for a moment (the pre-trip check). */
   extraKeys: [] as string[],
   /** The black box is on (Settings): it adds ESSENTIAL_KEYS to the reading. */
-  blackbox: true,
+  blackbox: false,
   /** Demo only: the virtual engine is stopped (ATSIMOFF). */
   demoEngineOff: false,
 };

@@ -139,7 +139,7 @@ function load(): Prefs {
     alertsEnabled: stored.alertsEnabled ?? true,
     alertSound: stored.alertSound ?? true,
     autoReconnect: stored.autoReconnect ?? true,
-    blackbox: stored.blackbox ?? true,
+    blackbox: stored.blackbox === true,
     blackboxAlerts: stored.blackboxAlerts ?? false,
     tripComputer: stored.tripComputer === true,
     // First run: the units usual for the language the program opened in.
