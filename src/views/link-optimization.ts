@@ -201,7 +201,7 @@ function resultLines(r: LinkTestReport): HTMLElement[] {
 }
 
 /** "Test my connection": measures both ways, saves the profile and uses it. */
-export function openLinkTest() {
+export async function openLinkTest() {
   const a = state.adapter;
   const connectionId = state.connectionId;
   if (!a || state.connection !== "connected") {
@@ -209,18 +209,26 @@ export function openLinkTest() {
     return;
   }
   const demo = isDemo();
+  if ((state.recording.recording || state.journeyActive) && !(await ask(t("linkOpt.testBusyAsk"), { kind: "warning" }))) return;
+  if (state.connection !== "connected" || connectionId !== state.connectionId) return;
+  let cancelled = false;
   const body = h("div", null, h("p", { role: "status" }, t("linkOpt.testRunning")));
   const close = button(t("common.close"), () => {
     box.close();
     box.remove();
   }, "secondary");
   close.disabled = true;
+  const cancel = button(t("linkOpt.testCancel"), () => {
+    cancelled = true;
+    cancel.disabled = true;
+    void api.cancelLinkTest();
+  }, "ghost");
   const box = h(
     "dialog",
     { class: "card sheet", "aria-labelledby": "link-test-title", oncancel: (e: Event) => e.preventDefault() },
     h("h2", { id: "link-test-title" }, t("linkOpt.test")),
     body,
-    h("div", { class: "row" }, close),
+    h("div", { class: "row" }, cancel, close),
   );
   document.body.append(box);
   box.showModal();
@@ -247,9 +255,10 @@ export function openLinkTest() {
     })
     .catch((error) => {
       clear(body);
-      body.append(h("div", { class: "alert alert-warning" }, h("p", null, errorText(error))));
+      body.append(h("div", { class: "alert alert-warning" }, h("p", null, cancelled ? t("linkOpt.testCancelled") : errorText(error))));
     })
     .finally(() => {
+      cancel.hidden = true;
       close.disabled = false;
       close.focus();
     });

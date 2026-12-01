@@ -152,6 +152,33 @@ fn candidatas(o: &Opcoes) -> Vec<String> {
         .collect()
 }
 
+/// Com mais de uma porta possível e sem `--porta`, a ferramenta não testa todas
+/// (mandaria comandos a aparelhos que não são o adaptador, como GPS ou
+/// impressora 3D): mostra a lista e deixa a pessoa escolher uma.
+fn escolher_porta(portas: Vec<String>, interativo: bool) -> Result<Vec<String>, String> {
+    if portas.len() <= 1 {
+        return Ok(portas);
+    }
+    let lista = portas.join(", ");
+    if !interativo {
+        return Err(format!(
+            "Há mais de uma porta serial ({lista}). Diga qual é a do adaptador com --porta (use --listar para ver detalhes)."
+        ));
+    }
+    println!("Há mais de uma porta serial. Qual é a do seu adaptador?");
+    for (i, p) in portas.iter().enumerate() {
+        println!("  {}) {p}", i + 1);
+    }
+    print!("Digite o número e Enter: ");
+    let _ = std::io::stdout().flush();
+    let linha = std::io::stdin().lock().lines().next().and_then(Result::ok);
+    linha
+        .and_then(|l| l.trim().parse::<usize>().ok())
+        .filter(|n| (1..=portas.len()).contains(n))
+        .map(|n| vec![portas[n - 1].clone()])
+        .ok_or_else(|| format!("Escolha inválida. Portas: {lista}."))
+}
+
 /// Detecta a porta e a velocidade (quando não foram dadas), abre e prepara o
 /// adaptador. No Bluetooth o Windows só termina de ligar o rádio depois de
 /// abrir a porta e a primeira escrita pode falhar: tenta até 3 voltas.
@@ -174,8 +201,13 @@ fn conectar(o: &Opcoes) -> Result<Ligado, String> {
         .baud
         .map_or_else(|| COMMON_BAUD_RATES.to_vec(), |b| vec![b]);
     let mut ultimo = String::new();
+    let escolhida = escolher_porta(candidatas(o), o.pausa)?;
     for volta in 1..=3 {
-        let portas = candidatas(o);
+        let portas = if escolhida.is_empty() {
+            candidatas(o)
+        } else {
+            escolhida.clone()
+        };
         if portas.is_empty() {
             return Err("Nenhuma porta serial encontrada. Pareie o adaptador Bluetooth no Windows ou ligue o cabo USB e tente de novo.".into());
         }
@@ -498,5 +530,21 @@ fn main() {
     esperar_enter(o.pausa);
     if r.is_err() {
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::escolher_porta;
+
+    #[test]
+    fn uma_porta_segue_sozinha_e_varias_exigem_escolha() {
+        assert_eq!(
+            escolher_porta(vec!["COM3".into()], false).unwrap(),
+            ["COM3"]
+        );
+        assert!(escolher_porta(vec![], false).unwrap().is_empty());
+        let e = escolher_porta(vec!["COM3".into(), "COM5".into()], false).unwrap_err();
+        assert!(e.contains("--porta") && e.contains("COM5"));
     }
 }

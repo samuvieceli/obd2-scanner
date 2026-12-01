@@ -83,6 +83,8 @@ struct AppState {
     /// The AT terminal sent a command that may have changed the adapter's
     /// setup (headers, protocol, reset...): set it up again on leaving.
     terminal_changed_setup: AtomicBool,
+    /// Set by the person to stop "Test my connection" (see optimize.rs).
+    link_test_cancel: AtomicBool,
     /// Folder of the copies the AI may read (see ai.rs); `None` = no data folder.
     ai_dir: Mutex<Option<std::path::PathBuf>>,
     /// Folder of the debug mode diary (see debug.rs); `None` = no data folder.
@@ -970,8 +972,14 @@ async fn test_link_speed(
     state: State<'_, AppState>,
     connection_id: u64,
 ) -> CmdResult<obd_core::optimize::LinkTestReport> {
+    state.link_test_cancel.store(false, Ordering::Relaxed);
     on_worker_for(&state, Some(connection_id), move |elm| {
-        let report = obd_core::optimize::run_link_test(elm, Duration::from_secs(48))?;
+        let app_state = app.state::<AppState>();
+        let report = obd_core::optimize::run_link_test_cancellable(
+            elm,
+            Duration::from_secs(48),
+            &app_state.link_test_cancel,
+        )?;
         if !elm.info.transport.starts_with("Demo") {
             debug::link("connection test", serde_json::to_value(&report).ok());
         }
@@ -984,6 +992,12 @@ async fn test_link_speed(
         Ok(report)
     })
     .await
+}
+
+/// Stops "Test my connection" at its next request.
+#[tauri::command]
+fn cancel_link_test(state: State<'_, AppState>) {
+    state.link_test_cancel.store(true, Ordering::Relaxed);
 }
 
 /// Tries AT commands of each ELM327 version to find the adapter's real level.
@@ -1625,6 +1639,7 @@ pub fn run() {
             test_adapter,
             set_link_optimization,
             test_link_speed,
+            cancel_link_test,
             scan_ecus,
             read_vehicle_info,
             send_raw,

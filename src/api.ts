@@ -569,6 +569,7 @@ export const api = {
   setLinkOptimization: (connectionId: number, wanted: LinkOptimization) =>
     invoke<OptimizationStatus>("set_link_optimization", { connectionId, wanted }),
   testLinkSpeed: (connectionId: number) => invoke<LinkTestReport>("test_link_speed", { connectionId }),
+  cancelLinkTest: () => invoke<void>("cancel_link_test"),
   scanEcus: () => invoke<EcuInfo[]>("scan_ecus"),
   readVehicleInfo: () => invoke<VehicleInfo>("read_vehicle_info"),
   sendRaw: (command: string, timeoutMs?: number) => invoke<string>("send_raw", { command, timeoutMs }),

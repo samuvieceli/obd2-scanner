@@ -23,6 +23,7 @@
 //!   adapter (rules P1 and P2). The vehicle identification number is not part
 //!   of a profile.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -289,6 +290,7 @@ fn measure(
     mode: LinkOptimization,
     budget: Duration,
     tally: &mut Tally,
+    cancel: &AtomicBool,
 ) -> Result<bool> {
     let groups: Vec<Vec<u8>> = if mode.short_groups {
         single_frame_groups(pids)
@@ -300,6 +302,10 @@ fn measure(
     let start = Instant::now();
     while start.elapsed() < budget {
         for group in &groups {
+            if cancel.load(Ordering::Relaxed) {
+                tally.elapsed += start.elapsed();
+                return Err(ObdError::Refused(CANCELLED));
+            }
             let asked = Instant::now();
             let result = elm.read_live_pids(group);
             tally.times.push(asked.elapsed().as_secs_f64() * 1000.0);
@@ -331,11 +337,55 @@ fn measure(
     Ok(true)
 }
 
+/// Code of the refusal returned when the person cancels the test.
+pub const CANCELLED: &str = "link_test_cancelled";
+
 /// "Test my connection": rounds standard, optimized, standard, optimized
 /// (to even out changes in the car), `budget` in all. Only reads. The
 /// profile in use before the test is put back at the end.
 pub fn run_link_test(elm: &mut Elm327, budget: Duration) -> Result<LinkTestReport> {
+    run_link_test_cancellable(elm, budget, &AtomicBool::new(false))
+}
+
+/// Like [`run_link_test`], but stops at the next request when `cancel` is
+/// set (error [`CANCELLED`]). Whatever way it ends, the profile asked for
+/// before the test is put back.
+pub fn run_link_test_cancellable(
+    elm: &mut Elm327,
+    budget: Duration,
+    cancel: &AtomicBool,
+) -> Result<LinkTestReport> {
     let before = elm.wanted_optimization();
+    let result = measure_both_ways(elm, budget, cancel);
+    if matches!(
+        result,
+        Err(ObdError::NotConnected | ObdError::Connection(_) | ObdError::Io(_))
+    ) {
+        // The link is gone: only remember what was asked; the check runs
+        // again when the program reconnects.
+        elm.set_optimization(LinkOptimization::STANDARD);
+        elm.set_wanted_optimization(before);
+    } else {
+        apply(elm, before);
+    }
+    let report = result?;
+    elm.log_info(&format!(
+        "connection test: standard {:.1}/s, optimized {}, recommended {:?}",
+        report.standard.readings_per_s,
+        report
+            .optimized
+            .as_ref()
+            .map_or("-".into(), |o| format!("{:.1}/s", o.readings_per_s)),
+        report.recommended
+    ));
+    Ok(report)
+}
+
+fn measure_both_ways(
+    elm: &mut Elm327,
+    budget: Duration,
+    cancel: &AtomicBool,
+) -> Result<LinkTestReport> {
     let pids = check_pids(elm);
     if pids.is_empty() {
         return Err(ObdError::NoData);
@@ -348,7 +398,14 @@ pub fn run_link_test(elm: &mut Elm327, budget: Duration) -> Result<LinkTestRepor
     for step in 0..4 {
         if step % 2 == 0 {
             apply(elm, LinkOptimization::STANDARD);
-            measure(elm, &pids, LinkOptimization::STANDARD, round, &mut standard)?;
+            measure(
+                elm,
+                &pids,
+                LinkOptimization::STANDARD,
+                round,
+                &mut standard,
+                cancel,
+            )?;
             continue;
         }
         let status = apply(elm, LinkOptimization::OPTIMIZED);
@@ -363,6 +420,7 @@ pub fn run_link_test(elm: &mut Elm327, budget: Duration) -> Result<LinkTestRepor
             LinkOptimization::OPTIMIZED,
             round,
             &mut optimized,
+            cancel,
         )? {
             reason = Some(reason::FALLBACK);
             break;
@@ -379,7 +437,7 @@ pub fn run_link_test(elm: &mut Elm327, budget: Duration) -> Result<LinkTestRepor
         && optimized
             .as_ref()
             .is_some_and(|o| f64::from(o.failures) <= f64::from(o.requests) * MAX_FAILURE_RATIO);
-    let report = LinkTestReport {
+    Ok(LinkTestReport {
         standard,
         optimized,
         recommended: if worth {
@@ -390,18 +448,7 @@ pub fn run_link_test(elm: &mut Elm327, budget: Duration) -> Result<LinkTestRepor
         gain_percent,
         reason,
         pids,
-    };
-    apply(elm, before);
-    elm.log_info(&format!(
-        "connection test: standard {:.1}/s, optimized {}, recommended {:?}",
-        report.standard.readings_per_s,
-        report
-            .optimized
-            .as_ref()
-            .map_or("-".into(), |o| format!("{:.1}/s", o.readings_per_s)),
-        report.recommended
-    ));
-    Ok(report)
+    })
 }
 
 #[cfg(test)]
