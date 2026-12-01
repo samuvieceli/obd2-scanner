@@ -351,7 +351,7 @@ In **Settings → Backup copy**, **Save backup copy** creates a `.json` file wit
 
 The file holds the chassis number (VIN) and the names of your cars: keep it safe. To share it, tick **Remove chassis number and names**.
 
-**Restore backup copy** opens the file, checks everything and shows a summary. **Merge with mine** only adds what is missing (a car with the same chassis number counts as the same car). **Replace** swaps settings and cars for those of the backup, after a confirmation. Neither deletes trips. After restoring, the program reloads by itself.
+**Restore backup copy** opens the file, checks everything and shows a summary. **Merge with mine** adds what is missing. Matching chassis numbers identify the same car, and different numbers keep cars separate even if their profile IDs match. **Replace** uses the settings and cars from the backup after confirmation and keeps the profiles needed to access local trips. Both modes preserve existing trips and add missing ones. After restoring, the program reloads by itself.
 
 ## 11. Language and units
 
