@@ -151,4 +151,21 @@ describe("live trips", () => {
     await expect(journey.endJourney()).resolves.toBeNull();
     expect(io.deleteJourney).not.toHaveBeenCalled();
   });
+
+  it("counts the time without a fuel reading, also while the car stands still", async () => {
+    const { store, journey } = await setup();
+    const frame = (values: Record<string, number>) => {
+      vi.advanceTimersByTime(1_000);
+      store.pushFrame({ t_ms: Date.now(), values, missing: [], deferred: [], rate_hz: 1 });
+    };
+    await journey.startJourney();
+    // Engine on, stopped, and no fuel flow: no distance, but a reading was due.
+    for (let i = 0; i < 4; i++) frame({ rpm: 800, speed: 0 });
+    // Engine known to be off: no reading is due.
+    for (let i = 0; i < 3; i++) frame({ rpm: 0, speed: 0 });
+    const totals = journey.activeTotals()!;
+    expect(totals.distanceKm).toBe(0);
+    expect(totals.fuelDueS).toBe(3);
+    expect(totals.fuelReadS).toBe(0);
+  });
 });
