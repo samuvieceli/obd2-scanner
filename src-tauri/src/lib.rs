@@ -1173,7 +1173,7 @@ fn recording_status(r: &Recorder) -> RecordingStatus {
 fn session_template(state: &AppState) -> Session {
     let adapter = state.adapter.lock().unwrap().clone().unwrap_or_default();
     Session {
-        format_version: 1,
+        format_version: obd_core::session::FORMAT_VERSION,
         app_version: env!("CARGO_PKG_VERSION").into(),
         adapter: format!("{} ({})", adapter.version, adapter.transport),
         protocol: adapter.protocol,
@@ -1465,6 +1465,21 @@ fn write_recording(session: &Session, format: &str, path: &std::path::Path) -> C
 /// one would freeze the window and use gigabytes of memory.
 const MAX_RECORDING_BYTES: u64 = 500 * 1024 * 1024;
 
+/// A file written by a newer version may carry things this one would drop
+/// silently: refuse it with a clear reason instead.
+fn check_format_version(session: &Session) -> CmdResult<()> {
+    if session.format_version > obd_core::session::FORMAT_VERSION {
+        return Err(CmdError::other(
+            "file_damaged",
+            format!(
+                "created by a newer version of the program (file format {})",
+                session.format_version
+            ),
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn read_session(path: &std::path::Path) -> CmdResult<Session> {
     use std::io::Read;
     let text = path
@@ -1493,6 +1508,7 @@ pub(crate) fn read_session(path: &std::path::Path) -> CmdResult<Session> {
     if reader.get_ref().limit() == 0 {
         return Err(CmdError::other("file", "recording exceeds 500 MB"));
     }
+    check_format_version(&result)?;
     Ok(result)
 }
 
@@ -1747,5 +1763,16 @@ mod tests {
         assert!(files::local_file("relatorio.html", &["html"]).is_err());
         assert!(files::local_file(r"\\servidor\pasta\x.html", &["html"]).is_err());
         assert!(!ok("portable.txt", &["txt"]));
+    }
+
+    #[test]
+    fn a_recording_from_a_newer_format_is_refused_with_a_reason() {
+        let mut session = Session::default();
+        session.format_version = obd_core::session::FORMAT_VERSION;
+        assert!(check_format_version(&session).is_ok());
+        session.format_version += 1;
+        let error = check_format_version(&session).unwrap_err();
+        assert_eq!(error.code, "file_damaged");
+        assert!(error.message.contains("newer version"));
     }
 }
