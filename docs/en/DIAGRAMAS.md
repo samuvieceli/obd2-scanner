@@ -596,7 +596,7 @@ flowchart LR
     conn["Last connection used"] --> ls
     aviso["Safety notice accepted<br/>(text version)"] --> ls
     rec["Recording"] --> csv["CSV (Excel)"] & json["JSON (reopens<br/>in the program)"]
-    rec -- "every minute" --> backup[("Safety copy<br/>gravacao-em-andamento.jsonl<br/>(recovered if the program closes)")]
+    rec -- "every minute" --> backup[("Safety copy<br/>gravacao-em-andamento-id.jsonl, one per recording<br/>(recovered if the program closes or the history fails)")]
     bb["Black box"] -- "new fault" --> auto[("gravacoes-automaticas/<br/>(JSON, opens again<br/>in the program)")]
     auto --> report
     chart["Chart"] --> png["PNG"]
