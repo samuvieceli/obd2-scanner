@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/obd-core", "crates/obd-ai", "src-tauri"]
+members = ["crates/obd-core", "crates/obd-ai", "crates/obd-teste-velocidade", "src-tauri"]
 
 [workspace.package]
 version = "0.9.0-beta"

@@ -45,6 +45,8 @@ Open-source OBD2 scanner for Windows, made for **ELM327** adapters (genuine ones
 
 Details and troubleshooting: [COMO-USAR.md](COMO-USAR.md).
 
+**Speed and connection quality tests (separate tool):** [TESTE-VELOCIDADE.md](TESTE-VELOCIDADE.md).
+
 **Want to read or change the code without knowing how to program?** Start with the [beginner's guide](GUIA-INICIANTE.md).
 
 ## For developers

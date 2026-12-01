@@ -4,7 +4,7 @@ Diagramas de todos os componentes do OBD2 Scanner, em linguagem simples. O GitHu
 
 > **Regra do projeto:** quem mudar, criar ou remover um componente atualiza este arquivo no mesmo commit.
 
-Sumário: [1. Visão geral](#1-visão-geral) · [2. Do carro até a tela](#2-do-carro-até-a-tela) · [3. Formas de conectar](#3-formas-de-conectar) · [4. Motor (obd-core)](#4-motor-obd-core) · [5. Saúde da conexão](#5-saúde-da-conexão-travamento-e-reconexão) · [6. Telas e módulos da interface](#6-telas-e-módulos-da-interface) · [7. Perfis e unidades](#7-perfis-de-veículos-e-unidades) · [8. Onde os dados ficam guardados](#8-onde-os-dados-ficam-guardados) · [9. Verificação automática (CI)](#9-verificação-automática-ci)
+Sumário: [1. Visão geral](#1-visão-geral) · [2. Do carro até a tela](#2-do-carro-até-a-tela) · [3. Formas de conectar](#3-formas-de-conectar) · [4. Motor (obd-core)](#4-motor-obd-core) · [5. Saúde da conexão](#5-saúde-da-conexão-travamento-e-reconexão) · [6. Telas e módulos da interface](#6-telas-e-módulos-da-interface) · [7. Perfis e unidades](#7-perfis-de-veículos-e-unidades) · [8. Onde os dados ficam guardados](#8-onde-os-dados-ficam-guardados) · [8a. Teste de velocidade](#8a-ferramenta-de-teste-de-velocidade-fora-do-app) · [9. Verificação automática (CI)](#9-verificação-automática-ci)
 
 ---
 
@@ -727,6 +727,30 @@ flowchart LR
 ```
 
 Nada é enviado para a internet.
+
+---
+
+## 8a. Ferramenta de teste de velocidade (fora do app)
+
+Programa separado, que **não entra no instalador**: mede a velocidade e a qualidade da conexão (dígito de número de respostas do ELM327, pedidos em grupo, tempos de espera, estabilidade) e gera um relatório completo. Detecta a porta e a velocidade sozinho, só lê (modos 01 e 09) e devolve o adaptador ao normal no fim. Passo a passo em [TESTE-VELOCIDADE.md](TESTE-VELOCIDADE.md).
+
+```mermaid
+flowchart LR
+    subgraph ferramenta["obd2-teste-velocidade (crate separada)"]
+        filtro["Filtro de pedidos<br/>só modo 01 e 09"]
+        rodadas["Rodadas A-B-A-B-A<br/>(sem e com o dígito)"]
+        relat["Relatório .txt e .json<br/>veredito, sem chassi"]
+    end
+    nucleo["obd-core<br/>transporte serial + protocolo ELM327"]
+    carro["Adaptador no carro<br/>(COM4, 38400)"]
+    simul["Adaptador simulado<br/>(testes, sem carro)"]
+    filtro --> rodadas --> relat
+    rodadas --> nucleo
+    nucleo --> carro
+    nucleo -.-> simul
+```
+
+*Legenda: a ferramenta reaproveita o núcleo do programa sem alterá-lo; o simulador deixa testar tudo sem carro.*
 
 ---
 

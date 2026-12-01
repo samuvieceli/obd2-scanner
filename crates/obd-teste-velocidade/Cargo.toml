@@ -1,0 +1,18 @@
+[package]
+name = "obd-teste-velocidade"
+description = "Ferramenta de teste separada (não faz parte do instalador): mede se o dígito de número de respostas do ELM327 acelera a leitura"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "obd2-teste-velocidade"
+path = "src/main.rs"
+
+[dependencies]
+# Só a leitura do carro: transporte serial, protocolo ELM327 e simulador.
+obd-core = { path = "../obd-core" }
+serde.workspace = true
+serde_json.workspace = true
