@@ -175,13 +175,27 @@ fn pinned(dir: &Path) -> BTreeSet<String> {
 }
 
 /// The pinned names; `None` when the list exists but cannot be read (locked
-/// by an antivirus, damaged): then nothing may be deleted, it could be pinned.
+/// by an antivirus): then nothing may be deleted, it could be pinned. A list
+/// whose text is damaged is set aside (`.danificado`) and replaced by one
+/// that pins every recording present now, so nothing is lost and the folder
+/// can be pruned and edited again from then on.
 fn read_pinned(dir: &Path) -> Option<BTreeSet<String>> {
     match std::fs::read_to_string(dir.join(PINNED_FILE)) {
-        Ok(t) => serde_json::from_str(&t).ok(),
+        Ok(t) => match serde_json::from_str(&t) {
+            Ok(names) => Some(names),
+            Err(_) => repair_pinned(dir),
+        },
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(BTreeSet::new()),
         Err(_) => None,
     }
+}
+
+fn repair_pinned(dir: &Path) -> Option<BTreeSet<String>> {
+    let path = dir.join(PINNED_FILE);
+    std::fs::rename(&path, path.with_extension("danificado")).ok()?;
+    let all: BTreeSet<String> = files(dir).into_iter().map(|(name, _)| name).collect();
+    save_pinned(dir, &all).ok()?;
+    Some(all)
 }
 
 fn save_pinned(dir: &Path, names: &BTreeSet<String>) -> std::io::Result<()> {
@@ -463,7 +477,7 @@ mod tests {
     }
 
     #[test]
-    fn damaged_pin_list_deletes_nothing() {
+    fn damaged_pin_list_deletes_nothing_and_is_repaired() {
         let dir = folder("damaged-pins");
         for i in 0..KEEP_FILES as u64 + 3 {
             save(&dir, &session(1_000 + i, "P0301")).unwrap();
@@ -472,6 +486,19 @@ mod tests {
         std::fs::write(dir.join(PINNED_FILE), "[\"falha-10").unwrap();
         prune(&dir);
         assert_eq!(files(&dir).len(), KEEP_FILES + 3);
+        // The damaged list is kept aside and a usable one replaces it: the
+        // recordings of that moment stay pinned, pinning works again and
+        // later recordings follow the normal limit.
+        assert!(dir.join("fixadas.danificado").exists());
+        let oldest = file_name(&session(1_000, "P0301"));
+        update_pin(&dir, oldest.clone(), false).unwrap();
+        for i in 0..KEEP_FILES as u64 + 3 {
+            save(&dir, &session(5_000 + i, "P0301")).unwrap();
+        }
+        prune(&dir);
+        // 32 still pinned + the 30 newest of the unpinned ones.
+        assert_eq!(files(&dir).len(), KEEP_FILES + 2 + KEEP_FILES);
+        assert!(files(&dir).iter().all(|(n, _)| n != &oldest));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
