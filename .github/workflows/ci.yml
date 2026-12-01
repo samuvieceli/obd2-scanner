@@ -14,7 +14,8 @@ permissions:
 
 # Cancela execuções antigas do mesmo PR para economizar minutos
 concurrency:
-  group: ci-${{ github.ref }}
+  # Na main cada commit tem o seu CI (o Release exige o CI aprovado do commit exato)
+  group: ci-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -55,18 +56,15 @@ jobs:
                 packaging/*|LICENSE|tools/package-windows.ps1|.github/workflows/ci.yml|.github/workflows/release.yml|Cargo.toml|Cargo.lock|package.json|package-lock.json|vite.config.*|src-tauri/*.json|src-tauri/Cargo.toml|src-tauri/build.rs|src-tauri/windows/*|src-tauri/icons/*)
                   package_windows=true ;;
               esac
-              # D3: regras, instruções das IAs e CI pedem o olhar do dono (sem merge automático).
-              case "$path" in
-                AGENTS.md|CLAUDE.md|GEMINI.md|docs/REGRAS-DO-PROJETO.md|docs/en/REGRAS-DO-PROJETO.md|.github/*|.cursor/rules/*|tools/check-rules.mjs)
-                  rules_touched=true ;;
-              esac
             done < "$RUNNER_TEMP/ci-paths"
+            # A lista de arquivos de regras fica só no verificador (T18); o CI não repete.
+            rules_touched=$(node tools/check-rules.mjs --toca-regras "$BASE")
           fi
           echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
           echo "package_windows=$package_windows" >> "$GITHUB_OUTPUT"
           echo "rules_touched=$rules_touched" >> "$GITHUB_OUTPUT"
           if [[ "$rules_touched" == true ]]; then
-            msg="Este PR mexe em regras, instruções das IAs, workflows ou no verificador. Sem merge automático: o dono do projeto confere antes (T18)."
+            msg="Este PR mexe em regras, instruções das IAs, workflows ou no verificador. Sem merge automático: o Checklist do PR só fica verde quando o dono pôr o rótulo aprovado-pelo-dono (T18)."
             echo "::warning title=Regras ou CI alterados::$msg"
             echo "### ⚠️ Regras ou CI alterados" >> "$GITHUB_STEP_SUMMARY"
             echo "$msg" >> "$GITHUB_STEP_SUMMARY"

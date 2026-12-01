@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { declaredRules, requiredRules, p2CommandsInCode, pullRequestChecklist, ruleIdsMatch, whoChecksCovers, agentsLength, elmWriteInUi, externalResources, missingEnglishCopies, msiTargets, pointerFiles, ptPtTerms, runAll, unknownRuleCodes } from "./check-rules.mjs";
+import { declaredRules, ownerApproval, touchesGuarded, requiredRules, p2CommandsInCode, pullRequestChecklist, ruleIdsMatch, whoChecksCovers, agentsLength, elmWriteInUi, externalResources, missingEnglishCopies, msiTargets, pointerFiles, ptPtTerms, runAll, unknownRuleCodes } from "./check-rules.mjs";
 
 describe("verificador de regras", () => {
   it("T19: acha documento sem cópia em inglês, e não reclama quando há", () => {
@@ -25,6 +25,14 @@ describe("verificador de regras", () => {
     expect(msiTargets("w", "# no .msi for now")).toEqual([]);
     expect(msiTargets("c", '"targets": "all"')).toHaveLength(1);
     expect(msiTargets("src-tauri/tauri.conf.json", '{"bundle": {"active": true}}')).toHaveLength(1);
+  });
+  it("T18: PR que mexe em regras só passa com o rótulo do dono, e PR comum não precisa dele", () => {
+    for (const f of ["AGENTS.md", "docs/REGRAS-DO-PROJETO.md", "docs/en/DECISOES-RECENTES.md", ".github/workflows/ci.yml", "tools/check-rules.test.mjs", "tools/verificar.mjs"]) {
+      expect(touchesGuarded([f]), f).toBe(true);
+      expect(ownerApproval([f], [])).toHaveLength(1);
+      expect(ownerApproval([f], ["aprovado-pelo-dono"])).toEqual([]);
+    }
+    expect(ownerApproval(["src/App.tsx", "docs/COMO-USAR.md", "tools/qa-windows.mjs"], [])).toEqual([]);
   });
   it("cita regra inexistente", () => {
     const rules = "| P1 | a |\n| T2 | b |";

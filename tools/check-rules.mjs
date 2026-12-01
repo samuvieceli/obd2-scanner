@@ -118,6 +118,10 @@ export function p2CommandsInCode(rulesText, safetyRs) {
   return out;
 }
 
+/** Arquivos que mudam as regras do jogo: o dono precisa olhar (T18). */
+export const GUARDED_FILES =
+  /^(AGENTS\.md|CLAUDE\.md|GEMINI\.md|docs\/(en\/)?(REGRAS-DO-PROJETO|DECISOES-RECENTES)\.md|\.github\/|\.cursor\/|tools\/(check-rules|verificar))/;
+
 // Regras que a IA precisa ler conforme a área mexida (T21). A mesma tabela está em AGENTS.md.
 export const AREA_RULES = [
   [/^crates\/obd-core\/data\/|^tools\/.*\.py$/, ["P5", "P16"]],
@@ -128,8 +132,22 @@ export const AREA_RULES = [
   [/^src\/locales\//, ["P12", "P13"]],
   [/^src\/(?!locales\/).*\.ts$/, ["P12", "P18"]],
   [/^(docs\/|README\.md$)/, ["T19"]],
-  [/^(AGENTS\.md|CLAUDE\.md|GEMINI\.md|\.github\/|\.cursor\/|tools\/check-rules)/, ["T18", "T21", "T22"]],
+  [GUARDED_FILES, ["T18", "T21", "T22"]],
 ];
+
+/** T18: rótulo que só o dono põe no PR. */
+export const OWNER_LABEL = "aprovado-pelo-dono";
+
+/** O CI e o verificador usam esta mesma lista, para não divergirem. */
+export function touchesGuarded(paths) {
+  return paths.some((p) => GUARDED_FILES.test(p));
+}
+
+/** T18: PR que mexe em regras ou no CI só passa com o rótulo posto pelo dono. */
+export function ownerApproval(paths, labels) {
+  if (!touchesGuarded(paths) || labels.includes(OWNER_LABEL)) return [];
+  return [`Este PR mexe em regras, instruções das IAs, decisões recentes, .github/ ou no verificador: espera o dono. Ele põe o rótulo "${OWNER_LABEL}" quando aprovar (T18)`];
+}
 
 /** T21: regras ligadas aos arquivos mudados, em ordem (P antes de T). */
 export function requiredRules(paths) {
@@ -227,6 +245,9 @@ export function runAll(root) {
     problems.push(...pullRequestChecklist(process.env.PR_BODY, r(".github/pull_request_template.md")));
     if (process.env.PR_BASE) problems.push(...declaredRules(process.env.PR_BODY, changedPaths(root, process.env.PR_BASE)));
   }
+  if (process.env.PR_BASE && process.env.PR_LABELS !== undefined) {
+    problems.push(...ownerApproval(changedPaths(root, process.env.PR_BASE), process.env.PR_LABELS.split(",").filter(Boolean)));
+  }
   for (const f of walk(join(root, "src"), [".ts"])) if (!f.endsWith(".test.ts")) problems.push(...elmWriteInUi(f.replace(root + "/", ""), readFileSync(f, "utf8")));
   return problems;
 }
@@ -235,6 +256,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv[2] === "-
   // `node tools/check-rules.mjs --regras [base]`: quais regras ler para as mudanças desta branch.
   const needed = requiredRules(changedPaths(process.cwd(), process.argv[3] ?? "origin/main", null));
   console.log(needed.length ? "Regras lidas: " + needed.join(", ") : "Nenhuma regra de área para estas mudanças.");
+  process.exit(0);
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv[2] === "--toca-regras") {
+  // `node tools/check-rules.mjs --toca-regras <base>`: imprime true/false (usado pelo CI para o aviso).
+  console.log(touchesGuarded(changedPaths(process.cwd(), process.argv[3])) ? "true" : "false");
   process.exit(0);
 }
 
