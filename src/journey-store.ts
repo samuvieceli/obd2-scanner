@@ -89,14 +89,15 @@ function run<T>(stores: string[], mode: IDBTransactionMode, work: (tx: IDBTransa
 }
 
 /** All saved trips (every car), newest first. */
-export async function listJourneys(): Promise<JourneyMeta[]> {
+export async function listJourneys({ strict = false } = {}): Promise<JourneyMeta[]> {
   try {
     const all = (await run<JourneyMeta[]>([META], "readonly", (tx) => {
       const request = tx.objectStore(META).getAll();
       return () => request.result;
     })) ?? [];
     return all.sort((a, b) => b.startedAt - a.startedAt);
-  } catch {
+  } catch (error) {
+    if (strict) throw error;
     return [];
   }
 }
@@ -124,10 +125,12 @@ export async function loadLog(id: string): Promise<JourneyLog | null> {
 }
 
 /** Saves the list entry and, when given, the rows. Returns false when storage failed. */
-export async function saveJourney(meta: JourneyMeta, log?: JourneyLog): Promise<boolean> {
+export async function saveJourney(meta: JourneyMeta, log?: JourneyLog, { insertOnly = false } = {}): Promise<boolean> {
   try {
     await run(log ? [META, LOGS, BATCHES] : [META], "readwrite", (tx) => {
-      tx.objectStore(META).put(meta);
+      const entries = tx.objectStore(META);
+      if (insertOnly) entries.add(meta);
+      else entries.put(meta);
       if (log) {
         tx.objectStore(LOGS).put({ id: meta.id, log });
         tx.objectStore(BATCHES).delete(batchesOf(meta.id));
