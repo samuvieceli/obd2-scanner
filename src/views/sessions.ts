@@ -5,7 +5,7 @@ import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { api, type AutoRecording, type Session } from "../api";
 import { fmtNum, getLang, t } from "../i18n";
 import { isDemo, on, state } from "../store";
-import { busy, button, clear, errorText, h, section, timestampForFile, toast } from "../ui";
+import { busy, button, clear, errorText, h, lockBackground, section, timestampForFile, toast } from "../ui";
 import { startPlayback } from "../playback";
 import { savingDiagnostics } from "../recording-diagnostics";
 import { exportLastRecording, generateRecordingReport } from "../history";
@@ -255,6 +255,7 @@ export function openReport(html: string, fileName?: string, keep?: () => Promise
   const close = () => {
     overlay.remove();
     document.removeEventListener("keydown", onKey);
+    unlock();
   };
   const onKey = (ev: KeyboardEvent) => {
     if (ev.key === "Escape") close();
@@ -319,6 +320,7 @@ export function openReport(html: string, fileName?: string, keep?: () => Promise
     ),
     frame,
   );
+  const unlock = lockBackground();
   document.body.append(overlay);
   document.addEventListener("keydown", onKey);
   frame.srcdoc = html;
