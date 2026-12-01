@@ -13,8 +13,7 @@ use obd_core::transport::{COMMON_BAUD_RATES, Transport};
 use obd_teste_velocidade::bateria::{self, AdaptadorInfo, Bateria, Conexao};
 use obd_teste_velocidade::sim::{AdaptadorSimulado, Cenario};
 use obd_teste_velocidade::{
-    Medida, PIDS_MODO01, Relatorio, Variante, comparar, montar_pedidos, plano, rodar, texto,
-    veredito_geral,
+    Medida, PIDS_MODO01, Relatorio, Variante, comparar, plano, rodar, texto, veredito_geral,
 };
 
 const AJUDA: &str = "\
@@ -22,7 +21,7 @@ Testes de velocidade e de qualidade da conexão com o adaptador ELM327.
 Só leitura: não grava nada no carro nem na memória do adaptador.
 
 Uso: obd2-teste-velocidade [opções]
-  (sem opções)        bateria completa (uns 10 minutos) com relatório detalhado
+  (sem opções)        bateria completa (uns 12 minutos) com relatório detalhado
   --rapido            só o teste rápido (uns 2,5 minutos): o dígito de respostas acelera?
   --listar            lista as portas COM e sai
   --porta COM3        porta do adaptador (padrão: detecta sozinho)
@@ -236,15 +235,7 @@ fn medida_de<'a>(elm: &'a mut Elm327) -> (Medida<'a>, Vec<String>) {
         .filter(|(p, _)| suportados.is_empty() || suportados.contains(p))
         .collect();
     let nomes = pids.iter().map(|(p, _)| format!("01{p:02X}")).collect();
-    let (unicos, grupos) = montar_pedidos(&pids);
-    (
-        Medida {
-            elm,
-            unicos,
-            grupos,
-        },
-        nomes,
-    )
+    (Medida::novo(elm, pids), nomes)
 }
 
 fn gravar(
@@ -374,9 +365,8 @@ fn rodar_rapido(
             digito.map_or(String::new(), |d| format!(" (dígito {d})"))
         );
         let v = Variante {
-            at: vec![],
             digito: *digito,
-            multi: false,
+            ..Default::default()
         };
         let desc = if digito.is_some() {
             "com dígito"
@@ -440,9 +430,8 @@ fn rodar_bateria(
     let estabilidade = if o.estabilidade > 0.0 {
         println!("\n== Estabilidade ({} min) ==", o.estabilidade);
         let var = Variante {
-            at: vec![],
             digito: Some(1),
-            multi: false,
+            ..Default::default()
         };
         Some(bateria::rodar_estabilidade(medida, o.estabilidade, &var, &mut p).map_err(e)?)
     } else {

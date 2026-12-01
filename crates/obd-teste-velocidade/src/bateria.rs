@@ -9,8 +9,9 @@ use obd_core::elm327::Elm327;
 use serde::Serialize;
 
 use crate::{
-    Comparacao, Medida, Pedido, Resultado, Rodada, Variante, Veredito, comparar_par, enviar_at,
-    estatisticas, linha_comparacao, linha_rodada, mediana, pedir, rodar,
+    Comparacao, Medida, Pedido, Resultado, Rodada, UM_QUADRO, Variante, Veredito,
+    ajustar_por_leituras, comparar_par, enviar_at, estatisticas, linha_comparacao, linha_rodada,
+    mediana, pedir, rodar,
 };
 
 /// Um teste: a configuração normal (A) contra uma variação (B), em A-B-A.
@@ -20,6 +21,8 @@ pub struct Experimento {
     /// A pergunta que o teste responde, em linguagem simples.
     pub hipotese: &'static str,
     pub rotulo: &'static str,
+    /// Compara pelas leituras por segundo (testes de agrupamento).
+    pub por_leituras: bool,
     pub base: Variante,
     pub teste: Variante,
 }
@@ -29,6 +32,16 @@ fn v(at: &[&str], digito: Option<u8>, multi: bool) -> Variante {
         at: at.iter().map(|s| s.to_string()).collect(),
         digito,
         multi,
+        grupo: 0,
+    }
+}
+
+fn grupo(digito: Option<u8>, tamanho: usize) -> Variante {
+    Variante {
+        at: vec![],
+        digito,
+        multi: true,
+        grupo: tamanho,
     }
 }
 
@@ -39,14 +52,34 @@ pub fn experimentos() -> Vec<Experimento> {
             titulo: "Vários parâmetros por pedido, com o dígito 1",
             hipotese: "O app pede até 6 parâmetros de uma vez. O dígito 1 também acelera assim?",
             rotulo: "o dígito 1 com vários parâmetros por pedido",
+            por_leituras: true,
             base: v(&[], None, true),
             teste: v(&[], Some(1), true),
+        },
+        Experimento {
+            id: "um_quadro",
+            titulo: "Grupos curtos (cabem em uma mensagem) com o dígito 1",
+            hipotese: "Grupos pequenos, que o carro responde em uma única mensagem, funcionam com o dígito 1 e leem mais por segundo que os 6 de hoje?",
+            rotulo: "grupos curtos com o dígito 1",
+            por_leituras: true,
+            base: grupo(None, 0),
+            teste: grupo(Some(1), UM_QUADRO),
+        },
+        Experimento {
+            id: "um_quadro_normal",
+            titulo: "Grupos curtos (cabem em uma mensagem), modo normal",
+            hipotese: "Só o tamanho do grupo já muda a velocidade de leitura, sem o dígito?",
+            rotulo: "grupos curtos sem o dígito",
+            por_leituras: true,
+            base: grupo(None, 0),
+            teste: grupo(None, UM_QUADRO),
         },
         Experimento {
             id: "sem_espacos",
             titulo: "Respostas sem espaços (ATS0), com o dígito 1",
             hipotese: "Respostas mais curtas na linha serial poupam alguns milissegundos?",
             rotulo: "respostas sem espaços (ATS0)",
+            por_leituras: false,
             base: v(&[], Some(1), false),
             teste: v(&["ATS0"], Some(1), false),
         },
@@ -55,6 +88,7 @@ pub fn experimentos() -> Vec<Experimento> {
             titulo: "Espera adaptativa agressiva (ATAT2)",
             hipotese: "Um modo em que o adaptador aprende a esperar menos dispensa o dígito?",
             rotulo: "a espera adaptativa agressiva (ATAT2)",
+            por_leituras: false,
             base: v(&[], None, false),
             teste: v(&["ATAT2"], None, false),
         },
@@ -63,6 +97,7 @@ pub fn experimentos() -> Vec<Experimento> {
             titulo: "Espera fixa de 40 ms (ATAT0 + ATST0A)",
             hipotese: "Uma espera fixa curta acelera sem perder respostas?",
             rotulo: "a espera fixa de 40 ms",
+            por_leituras: false,
             base: v(&[], None, false),
             teste: v(&["ATAT0", "ATST0A"], None, false),
         },
@@ -71,6 +106,7 @@ pub fn experimentos() -> Vec<Experimento> {
             titulo: "Espera fixa de 64 ms (ATAT0 + ATST10)",
             hipotese: "Uma espera fixa um pouco maior é mais segura e ainda mais rápida?",
             rotulo: "a espera fixa de 64 ms",
+            por_leituras: false,
             base: v(&[], None, false),
             teste: v(&["ATAT0", "ATST10"], None, false),
         },
@@ -171,7 +207,7 @@ pub fn preparar(m: &mut Medida<'_>, var: &Variante) -> Result<bool> {
             return Ok(false);
         }
     }
-    let lista = if var.multi { &m.grupos } else { &m.unicos };
+    let lista = m.lista(var);
     for p in lista
         .iter()
         .cycle()
@@ -285,13 +321,11 @@ pub fn rodar_experimento(
             .push(rodar(m, &nome, desc, var, duracao, progresso)?);
     }
     let a = [&res.rodadas[0], &res.rodadas[2]];
-    res.comparacao = Some(comparar_par(
-        e.rotulo,
-        e.teste.digito,
-        &a,
-        &res.rodadas[1],
-        &a,
-    ));
+    let mut c = comparar_par(e.rotulo, e.teste.digito, &a, &res.rodadas[1], &a);
+    if e.por_leituras {
+        ajustar_por_leituras(&mut c);
+    }
+    res.comparacao = Some(c);
     Ok(res)
 }
 

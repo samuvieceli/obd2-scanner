@@ -16,7 +16,7 @@ A **separate** tool (not part of the installer) that measures the speed and qual
 
 Finds out whether the ELM327's **number-of-answers digit** (`010C1`) speeds up each request. It runs 5 alternating rounds of 30 s: normal, digit 1, normal, digit 2, normal. Repeating "normal" shows how much the result varies by itself. It ends with a verdict: **gained X ms**, **no difference**, **got worse** or **error on this adapter**.
 
-### Full battery (about 10 minutes) — the default
+### Full battery (about 12 minutes) — the default
 
 `.\obd2-teste-velocidade.exe` (or double-click the file)
 
@@ -25,9 +25,10 @@ Runs everything and produces the **full connection report**:
 1. **Bluetooth floor:** the time of a command that does not go to the car (the voltage, `ATRV`). No request to the car can be faster than this.
 2. **Who answers:** how many control units answer each request (more than one can delay the answer).
 3. **Several parameters per request with digit 1:** how the app really reads (up to 6 per request).
-4. **Answers without spaces (`ATS0`):** fewer characters on the serial line.
-5. **Aggressive adaptive wait (`ATAT2`)** and **fixed wait of 40 ms and 64 ms (`ATAT0` + `ATST`)**: alternatives to the digit.
-6. **Stability** (default 3 minutes, `--estabilidade 0` turns it off): measures failures, very high times, the longest pause and whether the time drifts over the minutes.
+4. **Short groups:** groups of parameters whose answer fits in a single car message (up to 7 bytes), with and without digit 1. Here the comparison is made in **readings per second**, which is what matters.
+5. **Answers without spaces (`ATS0`):** fewer characters on the serial line.
+6. **Aggressive adaptive wait (`ATAT2`)** and **fixed wait of 40 ms and 64 ms (`ATAT0` + `ATST`)**: alternatives to the digit.
+7. **Stability** (default 3 minutes, `--estabilidade 0` turns it off): measures failures, very high times, the longest pause and whether the time drifts over the minutes.
 
 Each test compares the normal setting (A) with the variation (B) in A-B-A and gives a verdict. If the adapter refuses a command, the test is skipped and the report says so. The battery voltage is noted at the start and at the end.
 

@@ -16,7 +16,7 @@ Uma ferramenta **separada** do programa (não está no instalador) para medir a 
 
 Descobre se o **dígito de número de respostas** do ELM327 (`010C1`) acelera cada pedido. Faz 5 rodadas de 30 s alternadas: normal, dígito 1, normal, dígito 2, normal. Repetir o "normal" mostra quanto o resultado varia sozinho. Termina com um veredito: **ganhou X ms**, **sem diferença**, **piorou** ou **erro neste adaptador**.
 
-### Bateria completa (uns 10 minutos) — é o padrão
+### Bateria completa (uns 12 minutos) — é o padrão
 
 `.\obd2-teste-velocidade.exe` (ou dois cliques no arquivo)
 
@@ -25,9 +25,10 @@ Roda tudo e gera o **relatório completo da conexão**:
 1. **Piso do Bluetooth:** o tempo de um comando que não vai ao carro (a tensão, `ATRV`). Nenhum pedido ao carro pode ser mais rápido que isso.
 2. **Quem responde:** quantas centrais respondem a cada pedido (mais de uma pode atrasar a resposta).
 3. **Vários parâmetros por pedido com o dígito 1:** é como o app lê de verdade (até 6 por pedido).
-4. **Respostas sem espaços (`ATS0`):** menos caracteres na linha serial.
-5. **Espera adaptativa agressiva (`ATAT2`)** e **espera fixa de 40 ms e de 64 ms (`ATAT0` + `ATST`)**: alternativas ao dígito.
-6. **Estabilidade** (padrão 3 minutos, `--estabilidade 0` desliga): mede falhas, tempos muito altos, a maior pausa e se o tempo muda com o passar dos minutos.
+4. **Grupos curtos:** grupos de parâmetros cuja resposta cabe em uma única mensagem do carro (até 7 bytes), com e sem o dígito 1. Aqui a comparação é feita em **leituras por segundo**, que é o que importa.
+5. **Respostas sem espaços (`ATS0`):** menos caracteres na linha serial.
+6. **Espera adaptativa agressiva (`ATAT2`)** e **espera fixa de 40 ms e de 64 ms (`ATAT0` + `ATST`)**: alternativas ao dígito.
+7. **Estabilidade** (padrão 3 minutos, `--estabilidade 0` desliga): mede falhas, tempos muito altos, a maior pausa e se o tempo muda com o passar dos minutos.
 
 Cada teste compara a configuração normal (A) com a variação (B) em A-B-A e dá o veredito. Se o adaptador recusar um comando, o teste é pulado e o relatório diz isso. A tensão da bateria é anotada no início e no fim.
 

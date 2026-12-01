@@ -17,12 +17,7 @@ fn ligar(cenario: Cenario) -> Elm327 {
 }
 
 fn medida(elm: &mut Elm327) -> Medida<'_> {
-    let (unicos, grupos) = montar_pedidos(PIDS_MODO01);
-    Medida {
-        elm,
-        unicos,
-        grupos,
-    }
+    Medida::novo(elm, PIDS_MODO01.to_vec())
 }
 
 fn rodar_rapido(cenario: Cenario) -> (Vec<Rodada>, Vec<Comparacao>) {
@@ -152,7 +147,7 @@ fn bateria_completa(cenario: Cenario) -> Bateria {
 #[test]
 fn bateria_completa_gera_relatorio_sem_chassi() {
     let b = bateria_completa(Cenario::Ganha);
-    assert_eq!(b.experimentos.len(), 5);
+    assert_eq!(b.experimentos.len(), 7);
     assert!(
         b.experimentos.iter().all(|e| e.comparacao.is_some()),
         "{:#?}",
@@ -178,6 +173,13 @@ fn bateria_completa_gera_relatorio_sem_chassi() {
         por_id("grupo").texto
     );
     assert_eq!(por_id("adaptativo2").veredito, Veredito::Ganhou);
+    // Grupos curtos com o dígito 1 funcionam e não são marcados como erro.
+    assert_ne!(
+        por_id("um_quadro").veredito,
+        Veredito::ErroNoAdaptador,
+        "{}",
+        por_id("um_quadro").texto
+    );
     assert_eq!(por_id("espera_40").veredito, Veredito::SemDiferenca);
     let est = b.estabilidade.as_ref().unwrap();
     assert_eq!(est.falhas, 0);

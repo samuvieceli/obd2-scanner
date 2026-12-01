@@ -54,16 +54,42 @@ impl Pedido {
     }
 }
 
-/// Monta os pedidos a partir dos PIDs do modo 01 que o carro suporta:
-/// um por PID (mais o `0900`) e grupos de até 6 PIDs por pedido.
-pub fn montar_pedidos(pids: &[(u8, usize)]) -> (Vec<Pedido>, Vec<Pedido>) {
+/// Um pedido por PID do modo 01, mais o `0900`.
+pub fn montar_pedidos(pids: &[(u8, usize)]) -> Vec<Pedido> {
     let mut unicos: Vec<Pedido> = pids.iter().map(|p| Pedido::novo(1, vec![*p])).collect();
     unicos.push(Pedido::novo(9, vec![(0x00, 4)]));
-    let grupos = pids
-        .chunks(6)
+    unicos
+}
+
+/// Tamanho de grupo que junta os PIDs enquanto a resposta cabe numa única
+/// mensagem do carro (CAN: até 7 bytes), sem quadros extras.
+pub const UM_QUADRO: usize = usize::MAX;
+
+/// Divide os PIDs em grupos de `tamanho` (0 = 6, o máximo do CAN) ou, com
+/// [`UM_QUADRO`], em grupos cuja resposta cabe em uma única mensagem.
+pub fn montar_grupos(pids: &[(u8, usize)], tamanho: usize) -> Vec<Pedido> {
+    if tamanho == UM_QUADRO {
+        let mut grupos: Vec<Vec<(u8, usize)>> = Vec::new();
+        let mut bytes = 1; // o 0x41 da resposta
+        for &p in pids {
+            let cabe = bytes + 1 + p.1 <= 7;
+            match grupos.last_mut() {
+                Some(g) if cabe => {
+                    g.push(p);
+                    bytes += 1 + p.1;
+                }
+                _ => {
+                    grupos.push(vec![p]);
+                    bytes = 2 + p.1;
+                }
+            }
+        }
+        return grupos.into_iter().map(|g| Pedido::novo(1, g)).collect();
+    }
+    let n = if tamanho == 0 { 6 } else { tamanho.min(6) };
+    pids.chunks(n)
         .map(|c| Pedido::novo(1, c.to_vec()))
-        .collect();
-    (unicos, grupos)
+        .collect()
 }
 
 /// Só deixa passar pedidos de leitura: modo 01 com 1 a 6 PIDs, ou só o `0900`
@@ -292,6 +318,8 @@ pub struct Variante {
     pub digito: Option<u8>,
     /// Vários PIDs por pedido (até 6) em vez de um por vez.
     pub multi: bool,
+    /// Tamanho dos grupos quando `multi` (0 = 6; [`UM_QUADRO`] = cabe em uma mensagem).
+    pub grupo: usize,
 }
 
 /// Um pedido da rodada, para o CSV de análise.
@@ -360,10 +388,26 @@ pub fn plano(digitos: &[u8]) -> Vec<(String, Option<u8>)> {
 
 pub struct Medida<'a> {
     pub elm: &'a mut Elm327,
+    /// PIDs do modo 01 suportados pelo carro.
+    pub pids: Vec<(u8, usize)>,
     /// Um pedido por PID (mais o `0900`).
     pub unicos: Vec<Pedido>,
-    /// Grupos de até 6 PIDs.
-    pub grupos: Vec<Pedido>,
+}
+
+impl<'a> Medida<'a> {
+    pub fn novo(elm: &'a mut Elm327, pids: Vec<(u8, usize)>) -> Self {
+        let unicos = montar_pedidos(&pids);
+        Self { elm, pids, unicos }
+    }
+
+    /// Pedidos que a variante usa: um por PID ou em grupos.
+    pub fn lista(&self, v: &Variante) -> Vec<Pedido> {
+        if v.multi {
+            montar_grupos(&self.pids, v.grupo)
+        } else {
+            self.unicos.clone()
+        }
+    }
 }
 
 /// Roda uma rodada por `duracao`. `progresso` recebe uma linha a cada ~5 s.
@@ -375,11 +419,7 @@ pub fn rodar(
     duracao: Duration,
     progresso: &mut dyn FnMut(&str),
 ) -> Result<Rodada> {
-    let lista = if v.multi {
-        m.grupos.clone()
-    } else {
-        m.unicos.clone()
-    };
+    let lista = m.lista(v);
     if lista.is_empty() {
         return Err(ObdError::NoData);
     }
@@ -684,6 +724,32 @@ pub fn comparar_par(
     }
 }
 
+/// Para testes de agrupamento o que importa é quantos parâmetros são lidos por
+/// segundo, não o tempo de cada pedido (um grupo curto traz menos leituras).
+pub fn ajustar_por_leituras(c: &mut Comparacao) {
+    if !matches!(
+        c.veredito,
+        Veredito::Ganhou | Veredito::Piorou | Veredito::SemDiferenca
+    ) || c.leituras_por_s_a <= 0.0
+    {
+        return;
+    }
+    let pct = (c.leituras_por_s_b - c.leituras_por_s_a) / c.leituras_por_s_a * 100.0;
+    let (veredito, verbo) = if pct >= 10.0 {
+        (Veredito::Ganhou, "ganhou")
+    } else if pct <= -10.0 {
+        (Veredito::Piorou, "piorou")
+    } else {
+        (Veredito::SemDiferenca, "não mudou")
+    };
+    c.veredito = veredito;
+    c.ganho_pct = arred(pct);
+    c.texto = format!(
+        "Com {} a velocidade de leitura {verbo}: {:.1} -> {:.1} leituras por segundo ({pct:+.0}%); tempo por pedido {:.1} -> {:.1} ms.",
+        c.rotulo, c.leituras_por_s_a, c.leituras_por_s_b, c.mediana_a_ms, c.mediana_b_ms
+    );
+}
+
 /// Compara cada rodada B (com dígito) do teste rápido com todas as rodadas A.
 pub fn comparar(rodadas: &[Rodada]) -> Vec<Comparacao> {
     let a: Vec<&Rodada> = rodadas.iter().filter(|r| r.digito.is_none()).collect();
@@ -940,6 +1006,68 @@ mod testes {
             classificar("41 0C 1A F8 0D\r\r>", "010C0D", &grupo).0,
             Resultado::Cortada
         );
+    }
+
+    #[test]
+    fn grupos_que_cabem_em_uma_mensagem() {
+        let pids = [
+            (0x0C, 2),
+            (0x0D, 1),
+            (0x05, 1),
+            (0x04, 1),
+            (0x11, 1),
+            (0x0F, 1),
+        ];
+        let g: Vec<String> = montar_grupos(&pids, UM_QUADRO)
+            .into_iter()
+            .map(|p| p.cmd)
+            .collect();
+        assert_eq!(g, ["010C0D", "01050411", "010F"]);
+        let seis: Vec<String> = montar_grupos(&pids, 0).into_iter().map(|p| p.cmd).collect();
+        assert_eq!(seis, ["010C0D0504110F"]);
+        let dois: Vec<String> = montar_grupos(&pids, 2).into_iter().map(|p| p.cmd).collect();
+        assert_eq!(dois.len(), 3);
+        // Todo grupo montado passa pelo filtro de segurança.
+        for cmd in g.iter().chain(&seis) {
+            assert!(
+                pedido_permitido(cmd) && pedido_permitido(&format!("{cmd}1")),
+                "{cmd}"
+            );
+        }
+    }
+
+    #[test]
+    fn comparacao_por_leituras_decide_pelo_total() {
+        let mut c = Comparacao {
+            rotulo: "x".into(),
+            digito: Some(1),
+            mediana_a_ms: 63.6,
+            mediana_b_ms: 14.0,
+            ganho_ms: 49.6,
+            ganho_pct: 78.0,
+            leituras_por_s_a: 91.0,
+            leituras_por_s_b: 60.0,
+            respostas_a: 1.0,
+            respostas_b: 1.0,
+            taxa_falha_a_pct: 0.0,
+            taxa_falha_b_pct: 0.0,
+            diferenca_valores_pct: 0.0,
+            consistente: true,
+            veredito: Veredito::Ganhou,
+            texto: String::new(),
+        };
+        ajustar_por_leituras(&mut c);
+        assert_eq!(c.veredito, Veredito::Piorou, "{}", c.texto);
+        c.leituras_por_s_b = 140.0;
+        c.veredito = Veredito::Ganhou;
+        ajustar_por_leituras(&mut c);
+        assert_eq!(c.veredito, Veredito::Ganhou);
+        c.leituras_por_s_b = 93.0;
+        ajustar_por_leituras(&mut c);
+        assert_eq!(c.veredito, Veredito::SemDiferenca);
+        c.veredito = Veredito::ErroNoAdaptador;
+        ajustar_por_leituras(&mut c);
+        assert_eq!(c.veredito, Veredito::ErroNoAdaptador);
     }
 
     #[test]
