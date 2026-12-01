@@ -26,6 +26,7 @@ use obd_core::elm327::{AdapterInfo, Elm327};
 use obd_core::health::{self, Action, LinkHealth, Outcome, VehicleHealth};
 use obd_core::interpret::Interpreter;
 use obd_core::maker;
+use obd_core::optimize;
 use obd_core::pid::{self, BATTERY_VOLTAGE_KEY};
 use obd_core::session::{Frame, Snapshot};
 use serde::{Deserialize, Serialize};
@@ -94,6 +95,35 @@ pub struct LinkStatus {
     pub next_in_s: u64,
     pub adapter: Option<AdapterInfo>,
     pub error: Option<CmdError>,
+}
+
+/// Connection profile in use, sent to the screen as `link-optimization`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OptimizationEvent {
+    pub connection_id: u64,
+    #[serde(flatten)]
+    pub status: optimize::OptimizationStatus,
+}
+
+/// Writes the connection profile state in the debug diary (never for the
+/// demo, rule P18) and tells the screen.
+pub(crate) fn report_optimization(
+    app: &AppHandle,
+    connection_id: u64,
+    elm: &Elm327,
+    status: &optimize::OptimizationStatus,
+) {
+    if !elm.info.transport.starts_with("Demo") {
+        crate::debug::link("connection profile", serde_json::to_value(status).ok());
+    }
+    let _ = app.emit(
+        "link-optimization",
+        OptimizationEvent {
+            connection_id,
+            status: status.clone(),
+        },
+    );
 }
 
 const MAX_FAILURES: u32 = 3;
@@ -236,6 +266,12 @@ impl Link {
             adapter: None,
             error: None,
         }
+    }
+
+    /// Tells the screen (and the debug diary) which connection profile is
+    /// in use now, after a check or a fallback to the standard mode.
+    fn optimization_changed(&self, status: optimize::OptimizationStatus) {
+        report_optimization(&self.app, self.connection_id, &self.elm, &status);
     }
 
     fn emit(&self, s: LinkStatus) {
@@ -435,6 +471,7 @@ impl Link {
             return Flow::Stop;
         }
         let previous = self.elm.info.clone();
+        let previous_optimization = self.elm.wanted_optimization();
         let mut attempt = 0;
         while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
             attempt += 1;
@@ -505,7 +542,14 @@ impl Link {
             ctx.observed.clear();
             ctx.smaller_groups.clear();
             match result {
-                Ok(()) => self.vehicle_back(ctx, "reconnected", attempt),
+                Ok(()) => {
+                    let wanted = previous_optimization;
+                    if !wanted.is_standard() {
+                        let status = optimize::apply(&mut self.elm, wanted);
+                        self.optimization_changed(status);
+                    }
+                    self.vehicle_back(ctx, "reconnected", attempt)
+                }
                 Err(error) => {
                     self.publish_adapter();
                     self.wait_for_vehicle(error, "reconnected");
@@ -545,6 +589,8 @@ struct Ctx {
     next_sample: HashMap<String, Instant>,
     next_probe: Instant,
     smaller_groups: HashSet<Vec<u8>>,
+    /// Connection profile in use: requests that fit one CAN frame.
+    short_groups: bool,
     /// Polling cycles in a row where nothing answered.
     empty_cycles: u32,
 }
@@ -579,6 +625,7 @@ impl Ctx {
             next_sample: HashMap::new(),
             next_probe: now,
             smaller_groups: HashSet::new(),
+            short_groups: false,
             empty_cycles: 0,
         }
     }
@@ -699,13 +746,21 @@ fn read_group(elm: &mut Elm327, group: &Group) -> Result<GroupReadings, ObdError
 /// manufacturer request) are read together; unknown keys are skipped.
 /// Manufacturer requests come last, so the adapter switches its addressing
 /// to single control units once per cycle.
-fn request_groups(live: &[String], multi: bool, smaller: &HashSet<Vec<u8>>) -> Vec<Group> {
-    request_groups_sized(live, if multi { 6 } else { 1 }, smaller)
+fn request_groups(
+    live: &[String],
+    multi: bool,
+    short: bool,
+    smaller: &HashSet<Vec<u8>>,
+) -> Vec<Group> {
+    request_groups_sized(live, if multi { 6 } else { 1 }, short, smaller)
 }
 
+/// `short`: connection profile with groups whose answer fits one CAN frame
+/// (see `obd_core::optimize`), instead of `capacity` PIDs per request.
 fn request_groups_sized(
     live: &[String],
     capacity: usize,
+    short: bool,
     smaller: &HashSet<Vec<u8>>,
 ) -> Vec<Group> {
     let mut groups = Vec::new();
@@ -738,8 +793,17 @@ fn request_groups_sized(
     per_pid.sort_by_key(
         |(pid, _)| !matches!(pid, 0x0C | 0x0D | 0x11 | 0x14..=0x1B | 0x24..=0x2B | 0x34..=0x3B),
     );
-    for chunk in per_pid.chunks(capacity) {
-        push_pid_group(chunk, smaller, &mut groups);
+    if short && capacity > 1 {
+        let pids: Vec<u8> = per_pid.iter().map(|(pid, _)| *pid).collect();
+        let mut start = 0;
+        for group in optimize::single_frame_groups(&pids) {
+            push_pid_group(&per_pid[start..start + group.len()], smaller, &mut groups);
+            start += group.len();
+        }
+    } else {
+        for chunk in per_pid.chunks(capacity) {
+            push_pid_group(chunk, smaller, &mut groups);
+        }
     }
     groups.extend(voltage);
     groups.extend(per_request);
@@ -787,12 +851,12 @@ fn polling_groups(ctx: &mut Ctx, keys: &[String], multi: bool, now: Instant) -> 
     let mut groups = if ctx.mode == PollingMode::Performance {
         performance_groups(ctx, normal, multi)
     } else {
-        request_groups(&normal, multi, &ctx.smaller_groups)
+        request_groups(&normal, multi, ctx.short_groups, &ctx.smaller_groups)
     };
     if now >= ctx.next_probe {
         overdue.sort_by_key(|(at, _)| *at);
         let keys: Vec<_> = overdue.into_iter().map(|(_, key)| key.clone()).collect();
-        let mut probes = request_groups(&keys, false, &ctx.smaller_groups);
+        let mut probes = request_groups(&keys, false, false, &ctx.smaller_groups);
         // Use the request containing the oldest due key, regardless of order.
         if let Some(first) = keys.first()
             && let Some(i) = probes.iter().position(|g| g.keys.contains(first))
@@ -825,7 +889,7 @@ fn performance_groups(ctx: &Ctx, mut keys: Vec<String>, multi: bool) -> Vec<Grou
     } else {
         1
     };
-    let other = request_groups_sized(&keys, capacity, &ctx.smaller_groups)
+    let other = request_groups_sized(&keys, capacity, ctx.short_groups, &ctx.smaller_groups)
         .into_iter()
         .min_by_key(|group| {
             group
@@ -845,7 +909,9 @@ fn performance_groups(ctx: &Ctx, mut keys: Vec<String>, multi: bool) -> Vec<Grou
     if let Some(other) = other {
         if multi && !other.pids.is_empty() {
             let merged: Vec<_> = request.pids.iter().chain(&other.pids).copied().collect();
-            if !ctx.smaller_groups.contains(&merged) {
+            if !ctx.smaller_groups.contains(&merged)
+                && (!ctx.short_groups || optimize::fits_single_frame(&merged))
+            {
                 request.pids = merged;
                 request.keys.extend(other.keys);
                 return vec![request];
@@ -1060,6 +1126,7 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
             .cloned()
             .collect();
         let multi = link.elm.config.multi_pid && link.elm.info.is_can();
+        ctx.short_groups = multi && link.elm.optimization().short_groups;
         let groups = polling_groups(&mut ctx, &keys, multi, Instant::now());
         if groups.is_empty() {
             // Wait for the next deferred probe while servicing UI jobs and
@@ -1096,6 +1163,13 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
             let request_started = Instant::now();
             let result = read_group(&mut link.elm, &group);
             let answered_at = Instant::now();
+            if let Some(why) = link.elm.take_optimization_event() {
+                link.optimization_changed(optimize::OptimizationStatus {
+                    wanted: link.elm.wanted_optimization(),
+                    active: link.elm.optimization(),
+                    reason: Some(why),
+                });
+            }
             if ctx.mode == PollingMode::Performance {
                 for key in &group.keys {
                     ctx.last_attempt.insert(key.clone(), request_started);
@@ -1732,6 +1806,43 @@ mod tests {
             [3, 3, 2]
         );
         assert_eq!(smaller[2].pids, full[1].pids);
+    }
+
+    #[test]
+    fn connection_profile_asks_groups_that_fit_one_can_frame() {
+        let now = Instant::now();
+        let mut ctx = Ctx::new(now);
+        let keys = [
+            "rpm",
+            "speed",
+            "coolant_temp",
+            "engine_load",
+            "throttle",
+            "intake_map",
+            "intake_temp",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        let standard = polling_groups(&mut ctx, &keys, true, now);
+        assert_eq!(standard[0].pids.len(), 6);
+        ctx.short_groups = true;
+        let short = polling_groups(&mut ctx, &keys, true, now);
+        assert!(short.len() > standard.len());
+        assert!(short.iter().all(|g| optimize::fits_single_frame(&g.pids)));
+        let asked: Vec<u8> = short.iter().flat_map(|g| g.pids.clone()).collect();
+        let before: Vec<u8> = standard.iter().flat_map(|g| g.pids.clone()).collect();
+        assert_eq!(asked, before);
+
+        // Speed shares a request only while the answer still fits one frame.
+        ctx.set_mode(PollingMode::Performance, now);
+        let shared = performance_groups(&ctx, ["speed", "rpm"].map(str::to_owned).to_vec(), true);
+        assert_eq!(shared.len(), 1);
+        let apart = performance_groups(
+            &ctx,
+            ["speed", "rpm", "maf"].map(str::to_owned).to_vec(),
+            true,
+        );
+        assert!(apart.iter().all(|g| optimize::fits_single_frame(&g.pids)));
     }
 
     #[test]

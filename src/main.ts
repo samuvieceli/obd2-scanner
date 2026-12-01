@@ -21,6 +21,7 @@ import { initSafety } from "./views/safety";
 import { SPEEDS, jumpToFault, seek, setSpeed, stopPlayback, togglePlay, type Playback } from "./playback";
 import { fmtNum } from "./i18n";
 import { loadMaker } from "./maker";
+import { listenLinkOptimization } from "./views/link-optimization";
 import { debugOn, initDebug, onDebugChange, pauseDebugEvents, sendContext } from "./debuglog";
 
 import * as connection from "./views/connection";
@@ -457,6 +458,7 @@ async function boot() {
     emit("findings");
   });
   await events.log(pushLog);
+  await listenLinkOptimization();
   await events.linkStatus((s) => {
     if (state.connection !== "connected" || s.connectionId !== state.connectionId) return;
     invalidateLiveReadings();

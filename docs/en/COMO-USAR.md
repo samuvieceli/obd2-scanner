@@ -368,6 +368,17 @@ If **Adapter connected · waiting for the vehicle** appears, the adapter answere
 
 The status bar shows the total number of **valid samples per second**. One CAN request can return several samples. In large selections, RPM and speed get priority, and parameters such as temperature and fuel level are requested less frequently. The rate varies with the adapter, control unit, and selection.
 
+## 12a. Optimized connection (Test my connection)
+
+The program can learn the fastest way to read data with **your adapter in your car**. On the test car (Vgate iCar Pro 2S and Onix 2022), readings went from 85 to 119 per second.
+
+- **When the car profile is created** (after connecting to a CAN car), the program asks: **Optimize now** (about 1 minute, engine idling), **Use standard mode** or **Decide later** (asks again on the next connection).
+- **Test my connection** (**Connection** screen or **Settings → Optimized connection**): measures both ways of reading and saves a profile named after the adapter and the car, such as "ELM327 v2.3 (COM3) - Onix 2022". If the optimized mode is not worth it, the profile keeps standard mode and the program does not ask again.
+- **Connection profile**: *Automatic* uses the profile of this adapter and car; you can also pick a saved profile or *Always standard mode*.
+- The notice **Optimized mode on** or **Standard mode** appears on the Connection screen and in Settings.
+
+It is read-only: nothing is written to the car or to the adapter. When connecting, the program checks the profile with a few readings; if the adapter refuses, an answer comes back cut or two control units answer, it goes back to standard mode by itself and explains why. The profile does not keep the vehicle identification number (VIN). Repeat the test now and then: the result varies a little from day to day.
+
 ## 13. Adapter test and the car's control units
 
 - **Test adapter compatibility** (**Connection** screen, with the adapter connected): finds out up to which ELM327 version the adapter really works. Clones often say "v2.1" and work like v1.3. It only uses commands that read something or that a restart undoes; nothing is written to the adapter.

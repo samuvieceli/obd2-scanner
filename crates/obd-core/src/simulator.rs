@@ -57,6 +57,9 @@ pub struct SimulatorOptions {
     pub quirky: bool,
     /// Speed-up factor for the virtual clock (1.0 = real time).
     pub time_scale: f64,
+    /// Answer `?` to the response-count digit (`010C1`), like some clones.
+    /// A quirky clone always does.
+    pub refuse_response_count: bool,
 }
 
 /// Failure being imitated (see the module documentation).
@@ -476,6 +479,21 @@ impl Simulator {
         if let Some(at) = cmd.strip_prefix("AT") {
             return self.handle_at(at);
         }
+        // Response-count digit (`010C1`): stop after that many frames, like
+        // an ELM327 v1.3+. A multi-frame answer comes cut, as on real cars.
+        let (cmd, count) = match cmd.len() % 2 {
+            1 => {
+                let (request, digit) = cmd.split_at(cmd.len() - 1);
+                if self.opts.quirky || self.opts.refuse_response_count {
+                    return vec!["?".into()];
+                }
+                match u8::from_str_radix(digit, 16) {
+                    Ok(n) if n > 0 => (request.to_string(), Some(usize::from(n))),
+                    _ => return vec!["?".into()],
+                }
+            }
+            _ => (cmd, None),
+        };
         let Some(bytes) = crate::response::parse_hex_line(&cmd) else {
             return vec!["?".into()];
         };
@@ -486,7 +504,10 @@ impl Simulator {
                 prefix.push("SEARCHING...".to_string());
             }
         }
-        let body = self.handle_obd(&bytes);
+        let mut body = self.handle_obd(&bytes);
+        if let Some(n) = count {
+            body.truncate(n);
+        }
         prefix.extend(body);
         prefix
     }

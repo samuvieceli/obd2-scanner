@@ -20,6 +20,8 @@ function prefsWith(): Prefs {
     blackbox: true,
     blackboxAlerts: false,
     tripComputer: false,
+    linkProfiles: [],
+    linkChoice: "auto",
   };
 }
 

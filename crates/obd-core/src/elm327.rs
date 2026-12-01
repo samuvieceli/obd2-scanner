@@ -6,6 +6,7 @@
 //! * Commands that a clone does not support (`?`) are skipped during setup.
 //! * A raw traffic log callback feeds the AT terminal in the UI.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -13,6 +14,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use crate::dtc::{Dtc, decode_dtc_response};
+use crate::optimize::{self, LinkOptimization};
 use crate::pid::{PIDS, PidValue, decode_supported};
 use crate::readiness::{MonitorState, Readiness, decode_readiness};
 use crate::response::{
@@ -254,7 +256,25 @@ pub struct Elm327 {
     /// False while the addressing above is only partly set up (a command
     /// failed): the next request redoes or undoes it instead of trusting it.
     addressing_ready: bool,
+    /// Connection profile in use now (see [`crate::optimize`]).
+    optimization: LinkOptimization,
+    /// Profile asked for, kept to check it again after a reconnection.
+    wanted_optimization: LinkOptimization,
+    /// Single-frame groups seen answered by one unit: they may get the digit.
+    digit_checked: HashSet<Vec<u8>>,
+    /// Digit answers that failed where a plain request worked.
+    digit_strikes: u8,
+    digit_good: u32,
+    /// Set when the profile was turned off while reading.
+    optimization_event: Option<&'static str>,
+    /// Units that answered the last live request (0 = unknown, no headers).
+    last_live_senders: usize,
 }
+
+/// Failed digit answers that turn the connection profile off.
+const DIGIT_STRIKES: u8 = 3;
+/// Good digit answers that forgive earlier failures.
+const DIGIT_FORGIVE: u32 = 100;
 
 /// Longest answer accepted from the adapter (a full ECU scan is a few KB).
 const MAX_REPLY_BYTES: usize = 64 * 1024;
@@ -293,7 +313,54 @@ impl Elm327 {
             link_lost: false,
             addressing: None,
             addressing_ready: true,
+            optimization: LinkOptimization::STANDARD,
+            wanted_optimization: LinkOptimization::STANDARD,
+            digit_checked: HashSet::new(),
+            digit_strikes: 0,
+            digit_good: 0,
+            optimization_event: None,
+            last_live_senders: 0,
         }
+    }
+
+    /// Connection profile in use now.
+    pub fn optimization(&self) -> LinkOptimization {
+        self.optimization
+    }
+
+    /// Connection profile asked for (checked with [`optimize::apply`]).
+    pub fn wanted_optimization(&self) -> LinkOptimization {
+        self.wanted_optimization
+    }
+
+    pub(crate) fn set_optimization(&mut self, active: LinkOptimization) {
+        self.optimization = active;
+        self.digit_checked.clear();
+        self.digit_strikes = 0;
+        self.digit_good = 0;
+    }
+
+    pub(crate) fn set_wanted_optimization(&mut self, wanted: LinkOptimization) {
+        self.wanted_optimization = wanted;
+    }
+
+    pub(crate) fn mark_digit_checked(&mut self, pids: &[u8]) {
+        self.digit_checked.insert(pids.to_vec());
+    }
+
+    /// Reason code once the profile was turned off while reading
+    /// ([`optimize::reason::FALLBACK`]), then `None` until it happens again.
+    pub fn take_optimization_event(&mut self) -> Option<&'static str> {
+        self.optimization_event.take()
+    }
+
+    /// Units that answered the last live request (0 = unknown).
+    pub(crate) fn last_live_senders(&self) -> usize {
+        self.last_live_senders
+    }
+
+    pub(crate) fn log_info(&mut self, text: &str) {
+        self.log(LogDirection::Info, text);
     }
 
     pub fn set_deadline(&mut self, deadline: Option<Instant>) {
@@ -1036,16 +1103,87 @@ impl Elm327 {
         Ok(Some(messages))
     }
 
+    /// Reads live PIDs (up to 6). With a connection profile, a group whose
+    /// answer fits one CAN frame gets the response-count digit once it was
+    /// seen answered by one unit; a failed digit answer is asked again
+    /// without it, and repeated failures turn the profile off.
     pub fn read_live_pids(&mut self, pids: &[u8]) -> Result<Vec<(String, f64, Option<u32>)>> {
         if pids.is_empty() {
             return Err(ObdError::NoData);
         }
         let pids = &pids[..pids.len().min(6)];
-        let cmd = pids.iter().fold(String::from("01"), |mut cmd, pid| {
+        let digit_allowed = self.optimization.response_count
+            && self.info.is_can()
+            && optimize::fits_single_frame(pids);
+        if !digit_allowed {
+            return self.read_live_once(pids, false);
+        }
+        if !self.digit_checked.contains(pids) {
+            let got = self.read_live_once(pids, false)?;
+            if self.last_live_senders == 1
+                && matches!(optimize::complete_from(pids, &got), Some(Some(_)))
+            {
+                self.digit_checked.insert(pids.to_vec());
+            }
+            return Ok(got);
+        }
+        let with_digit = self.read_live_once(pids, true);
+        let refused = match &with_digit {
+            Ok(got)
+                if self.last_live_senders == 1 && optimize::complete_from(pids, got).is_some() =>
+            {
+                self.digit_good += 1;
+                if self.digit_good >= DIGIT_FORGIVE {
+                    self.digit_good = 0;
+                    self.digit_strikes = 0;
+                }
+                return with_digit;
+            }
+            Ok(_) => false,
+            Err(ObdError::UnknownCommand) => true,
+            Err(
+                ObdError::NoData
+                | ObdError::Timeout
+                | ObdError::Parse(_)
+                | ObdError::Bus(_)
+                | ObdError::NegativeResponse(_),
+            ) => false,
+            Err(_) => return with_digit,
+        };
+        let plain = self.read_live_once(pids, false)?;
+        if optimize::complete_from(pids, &plain).is_some() {
+            self.digit_strikes += 1;
+            self.log(
+                LogDirection::Info,
+                "answer with the response-count digit failed, plain request worked",
+            );
+            if refused || self.digit_strikes >= DIGIT_STRIKES {
+                self.set_optimization(LinkOptimization::STANDARD);
+                self.optimization_event = Some(optimize::reason::FALLBACK);
+                self.log(
+                    LogDirection::Info,
+                    "connection profile turned off: back to standard mode",
+                );
+            }
+        }
+        Ok(plain)
+    }
+
+    /// One live request, with or without the response-count digit.
+    pub(crate) fn read_live_once(
+        &mut self,
+        pids: &[u8],
+        digit: bool,
+    ) -> Result<Vec<(String, f64, Option<u32>)>> {
+        let mut cmd = pids.iter().fold(String::from("01"), |mut cmd, pid| {
             use std::fmt::Write as _;
             let _ = write!(cmd, "{pid:02X}");
             cmd
         });
+        if digit {
+            cmd.push('1');
+        }
+        self.last_live_senders = 0;
         let Some(messages) = self.live_can_messages(&cmd)? else {
             let readings = if let [pid] = pids {
                 self.read_pid_values(*pid)?
@@ -1057,6 +1195,10 @@ impl Elm327 {
                 .map(|(key, value)| (key, value, None))
                 .collect());
         };
+        let mut senders: Vec<u32> = messages.iter().map(|(id, _)| *id).collect();
+        senders.sort_unstable();
+        senders.dedup();
+        self.last_live_senders = senders.len();
         let mut out = Vec::new();
         let mut seen = Vec::new();
         for (sender, message) in messages {

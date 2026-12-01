@@ -73,9 +73,11 @@ export function flushDebugEvents(): Promise<void> {
  * numbers: profiles keep only what changes how the car is read.
  */
 export function settingsSnapshot(p: Prefs, extra: Record<string, unknown> = {}): Record<string, unknown> {
-  const { profiles, activeProfile: _active, fuelPrices: _prices, ...rest } = p;
+  const { profiles, activeProfile: _active, fuelPrices: _prices, linkProfiles, ...rest } = p;
   return {
     ...rest,
+    // Connection profiles without their names (they carry the car's name).
+    linkProfiles: linkProfiles.map((x) => ({ adapter: x.adapter, rule: x.rule, testedAt: x.testedAt, standardRate: x.standardRate, optimizedRate: x.optimizedRate })),
     vehicles: profiles.map((x) => ({
       active: x.id === p.activeProfile,
       fuel: x.fuel,
@@ -88,6 +90,7 @@ export function settingsSnapshot(p: Prefs, extra: Record<string, unknown> = {}):
       makerModel: x.makerModel ?? null,
       makerExperimental: !!x.makerExperimental,
       hasVin: !!x.vin,
+      linkDecision: x.linkDecision ?? null,
     })),
     ...extra,
   };
