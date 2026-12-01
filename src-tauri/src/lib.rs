@@ -439,6 +439,7 @@ fn open_adapter(
                 latency_ms: 25,
                 quirky: req.demo_quirky,
                 time_scale: 1.0,
+                refuse_response_count: false,
             });
             Ok(setup(Box::new(sim))?)
         }
@@ -939,6 +940,48 @@ async fn check_maker_parameters(
             }
             Err(err) => Err(err),
         }
+    })
+    .await
+}
+
+/// Checks a connection profile (faster live readings) on this adapter and
+/// car and turns on what passed; the standard profile turns it off. Only
+/// reads, see `obd_core::optimize`.
+#[tauri::command]
+async fn set_link_optimization(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    connection_id: u64,
+    wanted: obd_core::optimize::LinkOptimization,
+) -> CmdResult<obd_core::optimize::OptimizationStatus> {
+    on_worker_for(&state, Some(connection_id), move |elm| {
+        let status = obd_core::optimize::apply(elm, wanted);
+        worker::report_optimization(&app, connection_id, elm, &status);
+        Ok(status)
+    })
+    .await
+}
+
+/// "Test my connection": about 50 s of readings in the standard and in the
+/// optimized way, to fill a connection profile. Only reads.
+#[tauri::command]
+async fn test_link_speed(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    connection_id: u64,
+) -> CmdResult<obd_core::optimize::LinkTestReport> {
+    on_worker_for(&state, Some(connection_id), move |elm| {
+        let report = obd_core::optimize::run_link_test(elm, Duration::from_secs(48))?;
+        if !elm.info.transport.starts_with("Demo") {
+            debug::link("connection test", serde_json::to_value(&report).ok());
+        }
+        let status = obd_core::optimize::OptimizationStatus {
+            wanted: elm.wanted_optimization(),
+            active: elm.optimization(),
+            reason: None,
+        };
+        worker::report_optimization(&app, connection_id, elm, &status);
+        Ok(report)
     })
     .await
 }
@@ -1569,6 +1612,8 @@ pub fn run() {
             check_maker_parameters,
             read_pids,
             test_adapter,
+            set_link_optimization,
+            test_link_speed,
             scan_ecus,
             read_vehicle_info,
             send_raw,

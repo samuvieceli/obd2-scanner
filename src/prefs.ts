@@ -15,6 +15,7 @@ import { normalizeVin } from "./vin";
 
 import { equivalentFuel, isFuelRegion, migrateFuel, type FuelRegion, type FuelType } from "./fuels";
 import type { FillResult, FuelMethod } from "./refuel";
+import { validProfiles, type LinkChoice, type LinkProfile } from "./linkprofile";
 export type { FuelType };
 
 const isLimit = (v: unknown) => v === null || (typeof v === "number" && Number.isFinite(v));
@@ -59,6 +60,8 @@ export interface Profile {
   makerModel?: string | null;
   /** Also offer manufacturer parameters nobody confirmed on a real car. */
   makerExperimental?: boolean;
+  /** Answer to "optimize the connection?" (unset = not answered / decide later). */
+  linkDecision?: "optimize" | "standard";
 }
 
 export interface Prefs {
@@ -79,6 +82,10 @@ export interface Prefs {
   blackboxAlerts: boolean;
   /** Live trip computer and its Trip A/B meters. */
   tripComputer: boolean;
+  /** Connection profiles measured by "Test my connection" (linkprofile.ts). */
+  linkProfiles: LinkProfile[];
+  /** "auto" (profile of this adapter and car), "standard" or a profile id. */
+  linkChoice: LinkChoice;
 }
 
 export const DEFAULT_ALERTS: AlertRule[] = [
@@ -147,6 +154,8 @@ function load(): Prefs {
     profiles,
     activeProfile: active,
     fuelPrices: stored.fuelPrices ?? {},
+    linkProfiles: validProfiles(stored.linkProfiles),
+    linkChoice: typeof stored.linkChoice === "string" && stored.linkChoice ? stored.linkChoice : "auto",
     // Older versions only knew Brazilian fuels.
     fuelRegion: isFuelRegion(stored.fuelRegion) ? stored.fuelRegion : stored.profiles || stored.fuel ? "br" : LANG_FUELS[getLang()],
   };

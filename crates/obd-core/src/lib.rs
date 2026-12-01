@@ -31,6 +31,7 @@ pub mod health;
 pub mod interpret;
 pub mod maker;
 pub mod mode06;
+pub mod optimize;
 pub mod pid;
 pub mod readiness;
 pub mod report;

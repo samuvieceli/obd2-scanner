@@ -9,6 +9,7 @@ import { addProfileForVin, matchVin, prefs, savePrefs, useStandardProfile } from
 import { normalizeVin } from "../vin";
 import { loadMaker } from "../maker";
 import { currentHistoryVehicle } from "../history";
+import { applyLinkProfile, carIdentified, linkChoiceField, linkModeBadge, openLinkTest } from "./link-optimization";
 
 /** Picks the vehicle profile of the connected car and says so. */
 let offeredVin: { connectionId: number; vin: string } | null = null;
@@ -19,13 +20,17 @@ export function reportVin(value: string | null) {
   if (isDemo()) return;
   if (!vin) {
     void api.debugHistoryVehicle(currentHistoryVehicle()).catch(() => undefined);
+    carIdentified();
     return;
   }
   const m = matchVin(vin);
   if (m.kind === "switched") toast(t("profiles.switched", { name: m.profile.name }), "ok");
   emit("history");
   void api.debugHistoryVehicle(currentHistoryVehicle()).catch(() => undefined);
-  if (m.kind !== "unknown") return;
+  if (m.kind !== "unknown") {
+    carIdentified();
+    return;
+  }
   const connectionId = state.connectionId;
   if (offeredVin?.connectionId === connectionId && offeredVin.vin === vin) return;
   offeredVin = { connectionId, vin };
@@ -35,7 +40,11 @@ export function reportVin(value: string | null) {
     okLabel: t("archive.createProfile"),
     cancelLabel: t("archive.useDefault"),
   }).then((create) => {
-    if (create && state.connection === "connected" && state.connectionId === connectionId && !isDemo()) addProfileForVin(vin);
+    if (create && state.connection === "connected" && state.connectionId === connectionId && !isDemo()) {
+      addProfileForVin(vin);
+      // Right after creating the car profile: offer to optimize its connection.
+      carIdentified();
+    }
   }).catch((err) => toast(errorText(err), "error"));
 }
 
@@ -135,6 +144,7 @@ export function mount(root: HTMLElement) {
 
   const page = h("div", { class: "page" });
   root.append(page);
+  let linkOff: (() => void) | null = null;
 
   const render = () => {
     clear(page);
@@ -506,6 +516,7 @@ export function mount(root: HTMLElement) {
       state.adapter = res.adapter;
       state.vehicleError = res.vehicleError;
       toast(t("connection.connected", { transport: res.adapter.transport }), "ok");
+      void applyLinkProfile();
       if (!res.vehicleError) {
         // VIN → vehicle profile, in the background. Ignored if the user
         // disconnected or connected elsewhere in the meantime.
@@ -567,9 +578,27 @@ export function mount(root: HTMLElement) {
       await busy(disc, disconnectCurrent);
     }, "danger");
     card.append(h("div", { class: "actions" }, h("a", { class: "btn btn-primary", href: "#/dashboard" }, t("nav.dashboard")), disc));
+    card.append(linkBox());
     card.append(adapterTestBox());
     if (a.transport.startsWith("Demo")) card.append(demoFaults());
     return card;
+  };
+
+  /** Connection profile in use, the choice of profile and "Test my connection". */
+  const linkBox = () => {
+    const box = h("div", { class: "field" });
+    const fill = () => {
+      clear(box);
+      box.append(
+        h("div", { class: "row wrap" }, linkModeBadge(), button(t("linkOpt.test"), openLinkTest, "ghost", { title: t("linkOpt.testHelp") })),
+        linkChoiceField(),
+      );
+    };
+    fill();
+    // Updated on its own: a redraw of the card would close the open sections.
+    linkOff?.();
+    linkOff = on("link", fill);
+    return box;
   };
 
   /** Tries AT commands of each ELM327 version to tell the adapter's real level. */
@@ -680,6 +709,7 @@ export function mount(root: HTMLElement) {
   const offs = [on("connection", onConnection), on("log", scheduleLog)];
   return () => {
     cancelAnimationFrame(logRaf);
+    linkOff?.();
     offs.forEach((f) => f());
   };
 }

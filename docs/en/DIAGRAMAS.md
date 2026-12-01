@@ -240,6 +240,29 @@ Reconnection locates the COM port by USB serial number or classic Bluetooth addr
 
 With the adapter idle (no live reading), a silent `ATRV` every 10 s notices the drop early. In demo mode each failure can be provoked (Connection → "Simulate clone adapter failures").
 
+### Optimized connection: profile per adapter + car
+
+The **Test my connection** button measures two ways of reading and keeps the better one in a profile for that adapter with that car. Without a profile, nothing changes. If anything goes wrong, the program goes back to standard mode by itself and notes it in the debug diary.
+
+```mermaid
+flowchart TD
+    A[Connected] --> B{Profile for this adapter and car?}
+    B -- No --> P[Standard mode: up to 6 parameters per request]
+    B -- Yes --> C[Check: same request without and with digit 1]
+    C -- "All fine, a single unit" --> O[Optimized mode: short requests + digit 1]
+    C -- "Refused, cut or two units" --> P
+    O --> D{Answer with the digit complete?}
+    D -- Yes --> O
+    D -- "No: ask again without the digit" --> E{Three failures?}
+    E -- No --> O
+    E -- Yes --> P
+    T[Test my connection] --> R[Rounds: standard, optimized, standard, optimized]
+    R --> S[Saves the profile with the recommended way]
+    S --> B
+```
+
+Caption: the "digit 1" at the end of a request (for example `010C0D1`) tells the adapter that only one control unit will answer, so it does not wait for the others. It is only used for requests whose answer fits in a single message from the car (up to 7 bytes). No new command is written to the adapter or to the car.
+
 ---
 
 ## 6. Screens and interface modules

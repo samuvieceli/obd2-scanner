@@ -368,6 +368,17 @@ Se aparecer **Adaptador conectado · aguardando o veículo**, o adaptador respon
 
 A barra de estado mostra o total de **amostras válidas por segundo**. Um pedido em CAN pode trazer várias amostras. Em seleções amplas, rotação e velocidade têm prioridade e parâmetros como temperatura e nível de combustível são consultados com menos frequência. A taxa varia com o adaptador, a central e a seleção.
 
+## 12a. Conexão otimizada (Testar minha conexão)
+
+O programa pode aprender a forma mais rápida de ler os dados com **o seu adaptador no seu carro**. No carro de teste (Vgate iCar Pro 2S e Onix 2022), as leituras passaram de 85 para 119 por segundo.
+
+- **Ao criar o perfil do carro** (depois de conectar a um carro CAN), o programa pergunta: **Otimizar agora** (cerca de 1 minuto, motor ligado em marcha lenta), **Usar modo padrão** ou **Decidir depois** (pergunta de novo na próxima conexão).
+- **Testar minha conexão** (tela **Conexão** ou **Configurações → Conexão otimizada**): mede as duas formas de ler e salva um perfil com o nome do adaptador e do carro, como "ELM327 v2.3 (COM3) - Onix 2022". Se o modo otimizado não compensar, o perfil fica com o modo padrão e o programa não pergunta mais.
+- **Perfil de conexão**: *Automático* usa o perfil deste adaptador e carro; também dá para escolher um perfil salvo ou *Sempre o modo padrão*.
+- O aviso **Modo otimizado ativo** ou **Modo padrão** aparece na tela Conexão e nas Configurações.
+
+É só leitura: nada é gravado no carro nem no adaptador. Ao conectar, o programa confere o perfil com algumas leituras; se o adaptador recusar, se uma resposta vier cortada ou se duas centrais responderem, ele volta sozinho ao modo padrão e explica o motivo. O perfil não guarda o chassi (VIN). Repita o teste de vez em quando: o resultado varia um pouco entre um dia e outro.
+
 ## 13. Teste do adaptador e centrais do carro
 
 - **Testar compatibilidade do adaptador** (tela **Conexão**, com o adaptador conectado): descobre até qual versão do ELM327 o adaptador funciona de verdade. Clones costumam dizer "v2.1" e funcionar como v1.3. Só usa comandos que leem algo ou que o reinício desfaz; nada é gravado no adaptador.

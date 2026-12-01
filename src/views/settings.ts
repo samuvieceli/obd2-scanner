@@ -1,4 +1,5 @@
 // Settings: language, theme, vehicle profiles, units, connection, alerts, about.
+import { linkSettingsSection } from "./link-optimization";
 import { fmtNum, getLang, LANGS, t, type Lang } from "../i18n";
 import { openSafetyNotice } from "./safety";
 import { emit, on, state } from "../store";
@@ -512,6 +513,7 @@ export function mount(root: HTMLElement) {
     historySection(offs),
     unitsSection(),
     connectionSection(),
+    linkSettingsSection(offs),
     pricesSection(offs),
     alertsSection(offs),
     blackboxSection(),

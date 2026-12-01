@@ -356,6 +356,40 @@ export interface AdapterReport {
   overclaims: boolean;
 }
 
+/** How live readings are asked (see crates/obd-core/src/optimize.rs). */
+export interface LinkOptimization {
+  /** Groups whose answer fits one CAN frame, instead of up to 6 PIDs. */
+  shortGroups: boolean;
+  /** Response-count digit "1" on those requests. */
+  responseCount: boolean;
+}
+
+/** Why a wanted connection profile is not (or no longer) in use. */
+export type OptimizationReason = "not_can" | "no_headers" | "no_pids" | "several_units" | "refused" | "check_failed" | "fallback";
+
+export interface OptimizationStatus {
+  wanted: LinkOptimization;
+  active: LinkOptimization;
+  reason: OptimizationReason | null;
+}
+
+export interface LinkTestRound {
+  readingsPerS: number;
+  medianMs: number;
+  requests: number;
+  failures: number;
+}
+
+/** "Test my connection": standard and optimized ways measured on this adapter and car. */
+export interface LinkTestReport {
+  standard: LinkTestRound;
+  optimized: LinkTestRound | null;
+  recommended: LinkOptimization;
+  gainPercent: number | null;
+  reason: OptimizationReason | null;
+  pids: number[];
+}
+
 export interface EcuInfo {
   address: string;
   role: "engine" | "transmission" | "other";
@@ -532,6 +566,9 @@ export const api = {
   /** Reads these parameters once; those the car lacks are left out. */
   readPids: (keys: string[]) => invoke<Record<string, number>>("read_pids", { keys }),
   testAdapter: () => invoke<AdapterReport>("test_adapter"),
+  setLinkOptimization: (connectionId: number, wanted: LinkOptimization) =>
+    invoke<OptimizationStatus>("set_link_optimization", { connectionId, wanted }),
+  testLinkSpeed: (connectionId: number) => invoke<LinkTestReport>("test_link_speed", { connectionId }),
   scanEcus: () => invoke<EcuInfo[]>("scan_ecus"),
   readVehicleInfo: () => invoke<VehicleInfo>("read_vehicle_info"),
   sendRaw: (command: string, timeoutMs?: number) => invoke<string>("send_raw", { command, timeoutMs }),
@@ -599,6 +636,8 @@ export const api = {
 };
 
 export const events = {
+  linkOptimization: (f: (e: OptimizationStatus & { connectionId: number }) => void): Promise<UnlistenFn> =>
+    listen<OptimizationStatus & { connectionId: number }>("link-optimization", (e) => f(e.payload)),
   liveFrame: (f: (e: LiveFrame) => void): Promise<UnlistenFn> => listen<LiveFrame>("live-frame", (e) => f(e.payload)),
   findings: (f: (e: { connectionId: number; list: Finding[] }) => void): Promise<UnlistenFn> =>
     listen<{ connectionId: number; list: Finding[] }>("findings", (e) => f(e.payload)),

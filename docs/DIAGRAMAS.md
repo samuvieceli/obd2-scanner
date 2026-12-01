@@ -240,6 +240,29 @@ Na reconexão, o programa localiza a porta pelo número de série do USB ou pelo
 
 Com o adaptador parado (sem leitura ao vivo), um `ATRV` silencioso a cada 10 s percebe a queda cedo. No modo demonstração dá para provocar cada falha (Conexão → "Simular falhas de adaptador clone").
 
+### Conexão otimizada: perfil por adaptador + carro
+
+O botão **Testar minha conexão** mede duas formas de ler e guarda a melhor num perfil daquele adaptador com aquele carro. Sem perfil, nada muda. Se algo der errado, o programa volta sozinho ao modo padrão e anota no diário de depuração.
+
+```mermaid
+flowchart TD
+    A[Conectou] --> B{Há perfil deste adaptador e carro?}
+    B -- Não --> P[Modo padrão: até 6 parâmetros por pedido]
+    B -- Sim --> C[Conferência: mesmo pedido sem e com o dígito 1]
+    C -- "Tudo certo, uma só central" --> O[Modo otimizado: pedidos curtos + dígito 1]
+    C -- "Recusado, cortado ou duas centrais" --> P
+    O --> D{Resposta com o dígito veio completa?}
+    D -- Sim --> O
+    D -- "Não: pede de novo sem o dígito" --> E{Três falhas?}
+    E -- Não --> O
+    E -- Sim --> P
+    T[Testar minha conexão] --> R[Rodadas: padrão, otimizado, padrão, otimizado]
+    R --> S[Salva o perfil com a forma recomendada]
+    S --> B
+```
+
+Legenda: o "dígito 1" no fim do pedido (por exemplo `010C0D1`) avisa o adaptador que só uma central vai responder, então ele não espera as outras. Só vale para pedidos cuja resposta cabe numa única mensagem do carro (até 7 bytes). Nenhum comando novo é gravado no adaptador nem no carro.
+
 ---
 
 ## 6. Telas e módulos da interface
