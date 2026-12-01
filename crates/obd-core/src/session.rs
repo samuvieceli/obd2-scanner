@@ -53,6 +53,8 @@ const MAX_SHARED_KEY_SETS: usize = 4096;
 /// belong to their frames and are released when those frames are dropped.
 const MAX_NAMES: usize = 20_000;
 const MAX_FRAME_VALUES: usize = 512;
+/// Format version written to recording files and the newest one this program reads.
+pub const FORMAT_VERSION: u32 = 1;
 const MAX_SESSION_FRAMES: usize = 1_500_000;
 const MAX_SESSION_VALUES: usize = 10_000_000;
 const MAX_SESSION_KEYS: usize = 2048;

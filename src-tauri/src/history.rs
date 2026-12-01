@@ -192,6 +192,21 @@ fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> CmdResult<T> {
     serde_json::from_reader(BufReader::new(File::open(path).map_err(io_error)?)).map_err(io_error)
 }
 
+/// Optional file beside a recording: a damaged one is set aside (kept for
+/// inspection) and treated as absent, so it never blocks the recording itself.
+fn read_optional_json<T: serde::de::DeserializeOwned>(path: &Path) -> CmdResult<Option<T>> {
+    if !path.exists() {
+        return Ok(None);
+    }
+    match read_json(path) {
+        Ok(value) => Ok(Some(value)),
+        Err(_) => {
+            let _ = fs::rename(path, path.with_extension("danificado"));
+            Ok(None)
+        }
+    }
+}
+
 fn write_json(path: &Path, data: &impl Serialize) -> CmdResult<()> {
     files::verify_target(path, true)?;
     let temp = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
@@ -352,11 +367,7 @@ pub(crate) fn append_diagnostics(
         return Ok(false);
     }
     let path = folder.join("diagnostics.json");
-    let mut snapshots: Vec<Snapshot> = if path.exists() {
-        read_json(&path)?
-    } else {
-        Vec::new()
-    };
+    let mut snapshots: Vec<Snapshot> = read_optional_json(&path)?.unwrap_or_default();
     let vk = crate::recorder::snapshot_vin(&snap).map(str::to_owned);
     let mut updated = Vec::new();
     for kind in [Kind::Recording, Kind::Report] {
@@ -416,8 +427,7 @@ fn load_from(root: &Path, id: &str) -> CmdResult<Session> {
     let folder = root.join(source);
     let mut session = crate::read_session(&folder.join("session.json"))?;
     let path = folder.join("diagnostics.json");
-    if path.exists() {
-        let snapshots: Vec<Snapshot> = read_json(&path)?;
+    if let Some(snapshots) = read_optional_json::<Vec<Snapshot>>(&path)? {
         session.diagnostics.extend(snapshots);
     }
     if let Some(vin) = entry.vehicle.vin {
@@ -825,6 +835,25 @@ mod tests {
                 .diagnostics
                 .is_empty()
         );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_damaged_diagnostics_file_does_not_block_the_recording() {
+        let state = state();
+        let root = root(&state).unwrap();
+        let id = record(&state, 1, HistoryVehicle::default());
+        let file = root.join(&id).join("diagnostics.json");
+        fs::write(&file, "[{\"t_ms\": 1").unwrap();
+        let opened = load_recording(&state, &format!("recording:{id}")).unwrap();
+        assert!(opened.diagnostics.is_empty());
+        assert!(!file.exists() && file.with_extension("danificado").exists());
+        // New diagnostics can be stored again after the damaged file was set aside.
+        fs::write(&file, "not json").unwrap();
+        let snap = Snapshot::default();
+        assert!(append_diagnostics(&state, &id, snap, false).unwrap());
+        let reopened = load_recording(&state, &format!("recording:{id}")).unwrap();
+        assert_eq!(reopened.diagnostics.len(), 1);
         fs::remove_dir_all(root).unwrap();
     }
 
