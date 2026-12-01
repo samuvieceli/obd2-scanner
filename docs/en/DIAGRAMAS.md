@@ -709,7 +709,7 @@ Nothing is sent to the internet.
 
 ## 9. Automatic checks (CI)
 
-GitHub checks PRs and commits pushed to `main`. Editing a PR description reruns the checklist. Windows builds and checks the packages on `main` and for PRs that change packaging. A tag or a manual run on `main` prepares a draft with the approved packages for that exact commit. The owner publishes the draft with **Publish release**.
+GitHub checks PRs and commits pushed to `main`. Editing a PR description reruns the checklist. Windows builds and checks the packages on `main` and for PRs that change packaging. A tag or a manual run on `main` prepares a draft with the approved packages for that exact commit. The owner publishes the draft with **Publish release**. Every step has a time limit, so nothing stays stuck. A PR that changes rules, AI instructions, workflows or the rule checker gets a warning and waits for the owner, with no auto-merge. Once a month, Dependabot proposes the GitHub Actions updates in a single PR.
 
 ```mermaid
 flowchart LR

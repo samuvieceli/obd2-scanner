@@ -18,6 +18,7 @@ jobs:
   approved-build:
     name: Confirmar origem e CI dos pacotes
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       actions: read
       contents: read
@@ -79,6 +80,7 @@ jobs:
   draft:
     name: Criar rascunho com os pacotes aprovados
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     needs: approved-build
     permissions:
       actions: read

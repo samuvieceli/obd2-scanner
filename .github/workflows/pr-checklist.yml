@@ -15,6 +15,7 @@ jobs:
   checklist:
     name: Checklist do PR
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -23,6 +24,11 @@ jobs:
         with:
           node-version: 26
       - name: Conferir todos os itens do modelo
+        if: github.event.pull_request.user.login != 'dependabot[bot]'
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
+        run: node tools/check-rules.mjs
+      # O Dependabot não preenche o modelo; as regras mecânicas continuam valendo.
+      - name: Conferir as regras (PR do Dependabot)
+        if: github.event.pull_request.user.login == 'dependabot[bot]'
         run: node tools/check-rules.mjs
