@@ -75,6 +75,14 @@ describe("PerfDetector", () => {
     expect(Math.abs(r[0].timeS - 10)).toBeLessThan(0.3);
   });
 
+  it("accepts a cruise whose window starts between irregular samples", () => {
+    const d = new PerfDetector();
+    for (const t of [0, 0.5, 1, 1.5, 2, 2.27]) d.push(t, 40);
+    expect(d.status().find((s) => s.test === "40-80")?.phase).toBe("ready");
+    d.push(2.75, 44);
+    expect(d.status().find((s) => s.test === "40-80")?.phase).toBe("running");
+  });
+
   it("drops the kick when the driver lifts off before the start speed", () => {
     const d = new PerfDetector();
     const v = (t: number) => (t < 3 ? 34 : t < 4 ? 34 + (t - 3) * 4 : t < 6 ? 38 - (t - 4) * 2 : 34 + (t - 6) * 0.1);
@@ -130,12 +138,14 @@ describe("PerfDetector", () => {
   });
 
   it("aborts runs after a gap in the data", () => {
-    const d = new PerfDetector();
+    const reasons: string[] = [];
+    const d = new PerfDetector(PERF_TESTS, (test, reason) => reasons.push(`${test}:${reason}`));
     d.push(0, 0);
     d.push(1, 0);
     d.push(1.2, 5);
     expect(d.status().find((x) => x.test === "0-100")?.phase).toBe("running");
     d.push(5, 120); // 3.8 s without samples
+    expect(reasons).toEqual(["0-100:gap"]);
     expect(d.status().find((x) => x.test === "0-100")?.phase).not.toBe("running");
   });
 

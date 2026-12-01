@@ -161,20 +161,33 @@ impl Recorder {
         self.event_at(Instant::now(), kind, code).is_some()
     }
 
+    pub fn push_event(&mut self, event: Event) -> bool {
+        self.push_event_at(Instant::now(), event).is_some()
+    }
+
     /// Returns the recording and relative time to use for the fault reads.
     pub fn event_at(&mut self, detected: Instant, kind: &str, code: &str) -> Option<(String, u64)> {
+        self.push_event_at(
+            detected,
+            Event {
+                kind: kind.into(),
+                code: code.into(),
+                ..Event::default()
+            },
+        )
+    }
+
+    fn push_event_at(&mut self, detected: Instant, mut event: Event) -> Option<(String, u64)> {
         let capture = self.active_capture.as_ref()?;
         let (start, s) = self.active.as_mut()?;
         let t_ms = detected.checked_duration_since(*start)?.as_millis() as u64;
-        let event = Event {
-            t_ms,
-            kind: kind.into(),
-            code: code.into(),
-        };
+        event.t_ms = t_ms;
         if let Some(b) = self.backup.as_mut() {
             b.enqueue(|| BackupEntry::Event(event.clone()));
         }
-        s.marks.push(t_ms);
+        if event.performance.is_none() {
+            s.marks.push(t_ms);
+        }
         s.events.push(event);
         Some((capture.id.clone(), t_ms))
     }
@@ -197,12 +210,7 @@ impl Recorder {
         self.attach_at(id, None, snap)
     }
 
-    pub fn attach_at(
-        &mut self,
-        id: &str,
-        t_ms: Option<u64>,
-        snap: &mut Snapshot,
-    ) -> bool {
+    pub fn attach_at(&mut self, id: &str, t_ms: Option<u64>, snap: &mut Snapshot) -> bool {
         if let Some((start, s)) = self.active.as_mut()
             && let Some(capture) = self.active_capture.as_mut()
             && capture.id == id
@@ -478,7 +486,9 @@ fn read_interrupted(path: &Path) -> Option<(Session, Option<Capture>)> {
         } else if let Ok(d) = serde_json::from_str::<DiagnosticsLineIn>(&line) {
             session.diagnostics.push(d.diagnostics);
         } else if let Ok(e) = serde_json::from_str::<EventLineIn>(&line) {
-            session.marks.push(e.event.t_ms);
+            if e.event.performance.is_none() {
+                session.marks.push(e.event.t_ms);
+            }
             session.events.push(e.event);
         }
     }
@@ -499,7 +509,7 @@ mod tests {
         Frame {
             t_ms: 0,
             values: [("rpm", v)].into(),
-            missing: Default::default(),
+            ..Frame::default()
         }
     }
 
@@ -558,8 +568,13 @@ mod tests {
         r.start(Session::default(), HistoryVehicle::default());
         r.push(frame(800.0));
         let start = r.active.as_ref().unwrap().0;
-        assert!(r.event_at(start - Duration::from_millis(1), "mil", "").is_none());
-        let (id, at) = r.event_at(start + Duration::from_millis(17), "dtc_stored", "P0301").unwrap();
+        assert!(
+            r.event_at(start - Duration::from_millis(1), "mil", "")
+                .is_none()
+        );
+        let (id, at) = r
+            .event_at(start + Duration::from_millis(17), "dtc_stored", "P0301")
+            .unwrap();
         assert_eq!(at, 17);
         r.stop();
 

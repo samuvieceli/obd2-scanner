@@ -11,7 +11,7 @@ use crate::elm327::VehicleIdentity;
 use crate::pid::PidMeta;
 
 /// One polling cycle: every PID read in that cycle.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Frame {
     /// Milliseconds since the start of the recording.
     pub t_ms: u64,
@@ -19,6 +19,18 @@ pub struct Frame {
     /// Parameters queried in this cycle that did not supply a value.
     #[serde(default, skip_serializing_if = "<[String]>::is_empty")]
     pub missing: Box<[String]>,
+    /// Time between the speed request's answer and the end of this cycle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed_age_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub precise: bool,
+    /// CAN sender IDs, stored only for readings with known provenance.
+    #[serde(default, skip_serializing_if = "Values::is_empty")]
+    pub sources: Values,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 /// The values of one frame, kept small because a long recording holds
@@ -204,6 +216,12 @@ impl<'de> Deserialize<'de> for Values {
     }
 }
 
+fn valid_sender(values: &Values, key: &str, sender: f64) -> bool {
+    values.get(key).is_some()
+        && sender.fract() == 0.0
+        && (0.0..=f64::from(0x1FFF_FFFF_u32)).contains(&sender)
+}
+
 fn deserialize_frames<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Frame>, D::Error> {
     struct Frames;
     impl<'de> Visitor<'de> for Frames {
@@ -216,8 +234,20 @@ fn deserialize_frames<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Frame>, D::
             let mut sets = HashSet::new();
             let mut keys = HashSet::new();
             let mut samples = 0;
-            while let Some(frame) = seq.next_element::<Frame>()? {
-                samples += frame.values.len() + frame.missing.len();
+            while let Some(mut frame) = seq.next_element::<Frame>()? {
+                samples += frame.values.len() + frame.missing.len() + frame.sources.len();
+                if frame
+                    .sources
+                    .iter()
+                    .any(|(key, id)| !valid_sender(&frame.values, key, *id))
+                {
+                    frame.sources = frame
+                        .sources
+                        .iter()
+                        .filter(|(key, id)| valid_sender(&frame.values, key, **id))
+                        .map(|(key, id)| (key, *id))
+                        .collect();
+                }
                 if frames.len() >= MAX_SESSION_FRAMES
                     || samples > MAX_SESSION_VALUES
                     || frame.missing.len() > MAX_SESSION_KEYS
@@ -351,6 +381,38 @@ pub struct Event {
     /// when there is none.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub code: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub performance: Option<PerformanceEvent>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum PerformanceEvent {
+    Selected,
+    Armed,
+    Started,
+    Discarded {
+        reason: PerformanceAbort,
+    },
+    Finished {
+        time_ms: u64,
+        distance_dm: u64,
+        rate_deci_hz: u32,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PerformanceAbort {
+    Gap,
+    Reversed,
+    Stalled,
+    Timeout,
+    Released,
+    Cancelled,
+    Changed,
+    Left,
+    Connection,
 }
 
 /// Diagnostic reads taken at one moment of a recording. Each part is kept
@@ -559,12 +621,13 @@ mod tests {
         s.frames.push(Frame {
             t_ms: 0,
             values: [("rpm", 812.5), ("speed", 0.0)].into(),
-            missing: Default::default(),
+            ..Frame::default()
         });
         s.frames.push(Frame {
             t_ms: 1250,
             values: [("rpm", 1500.0)].into(),
             missing: ["speed".into()].into(),
+            ..Frame::default()
         });
         s
     }
@@ -624,6 +687,7 @@ mod tests {
             t_ms: 900,
             kind: "dtc_stored".into(),
             code: "P0301".into(),
+            performance: None,
         });
         let sum = Summary::from_json(&s.to_json()).unwrap();
         assert_eq!(sum.started_at_unix_ms, 42);
@@ -652,7 +716,7 @@ mod tests {
         s.frames.push(Frame {
             t_ms: 2000,
             values: v,
-            missing: Default::default(),
+            ..Frame::default()
         });
         assert_eq!(Session::from_json(&s.to_json()).unwrap().frames, s.frames);
         // Every parameter the program reads survives a save and reopen.
@@ -688,7 +752,7 @@ mod tests {
         let f = Frame {
             t_ms: 5,
             values: [("speed", 3.0), ("rpm", 800.0)].into(),
-            missing: Default::default(),
+            ..Frame::default()
         };
         let json = serde_json::to_string(&f).unwrap();
         // Sorted by name, as a map always was.

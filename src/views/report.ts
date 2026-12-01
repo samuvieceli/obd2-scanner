@@ -7,9 +7,11 @@ import { escapeHtml as e, displayValue, fmtValue, unitOf } from "../ui";
 import { dtcPatterns } from "../dtcpatterns";
 import { findingCausesHtml, findingText } from "./findings";
 import { fmtTest, monitorName, testName } from "./diagnostics";
-import type { DiagnosticSnapshot, DtcInfo, RecordingReport } from "../api";
+import type { AutoEvent, DiagnosticSnapshot, DtcInfo, RecordedEvent, RecordingReport } from "../api";
 import { makerInfoAdvice, needsMakerInfo } from "../dtcadvice";
 import { eventLabel } from "../blackbox";
+import { canAddress } from "../units";
+import { PERF_TESTS } from "../perf";
 
 /** "m:ss" (or "h:mm:ss") since the start of the recording. */
 export function clock(s: number): string {
@@ -63,7 +65,11 @@ export function buildReportHtml(r: RecordingReport, name?: string): string {
     [t("report.readings"), fmtNum(r.frames, 0)],
   );
   if (r.automatic) recRows.push([t("report.kind"), t("blackbox.automatic")]);
-  if (r.events?.length) recRows.push([t("report.faultsNoticed"), r.events.map((ev) => `${clock(ev.t_ms / 1000)} ${eventLabel(ev)}`).join(" · ")]);
+  const faults = (r.events ?? []).filter((event): event is AutoEvent => event.kind !== "alert" && !("performance" in event));
+  const alerts = (r.events ?? []).filter((event): event is AutoEvent => event.kind === "alert");
+  const eventText = (list: typeof faults) => list.map((ev) => `${clock(ev.t_ms / 1000)} ${eventLabel(ev)}`).join(" · ");
+  if (faults.length) recRows.push([t("report.faultsNoticed"), eventText(faults)]);
+  if (alerts.length) recRows.push([t("report.scannerAlerts"), eventText(alerts)]);
   if (r.marks.length) recRows.push([t("report.marks"), r.marks.map((m) => clock(m / 1000)).join(", ")]);
   parts.push(`<h2>${e(t("report.recording"))}</h2>`, table(recRows));
 
@@ -79,6 +85,8 @@ export function buildReportHtml(r: RecordingReport, name?: string): string {
   if (cal) rows.push([t("vehicle.calibration"), cal]);
   const ecu = v?.identity.ecu_name ?? r.vehicle.ecu_name;
   if (ecu) rows.push([t("vehicle.ecuName"), ecu]);
+  const ecuAddress = v?.identity.ecu_address ?? r.vehicle.ecu_address;
+  if (ecuAddress != null) rows.push([t("report.source"), t("report.sourceCan", { address: canAddress(ecuAddress) })]);
   if (r.adapter.trim()) rows.push([t("vehicle.adapter"), r.adapter]);
   if (r.protocol) rows.push([t("vehicle.protocol"), r.protocol]);
   if (v?.batteryVoltage != null) rows.push([t("report.voltageAtStart"), `${fmtNum(v.batteryVoltage, 1)} V`]);
@@ -90,9 +98,9 @@ export function buildReportHtml(r: RecordingReport, name?: string): string {
   const endDtcs = diag.length > 1 ? diag[diag.length - 1].dtcs : undefined;
   if (startDtcs) {
     const list = (title: string, items: DtcInfo[], available?: boolean) => available === false
-      ? `<h3>${e(title)}</h3><p>${e(t("dtc.unavailable"))}</p>`
-      : `<h3>${e(title)} (${items.length})</h3>` +
-      (items.length ? dtcList(items) : `<p>${e(t("dtc.noCodes"))}</p>`);
+      ? `<div class="dtc-group"><h3>${e(title)}</h3><p>${e(t("dtc.unavailable"))}</p></div>`
+      : `<div class="dtc-group"><h3>${e(title)} (${items.length})</h3>` +
+      (items.length ? dtcList(items) : `<p>${e(t("dtc.noCodes"))}</p>`) + "</div>";
     parts.push(list(t("dtc.stored"), startDtcs.stored, startDtcs.storedAvailable), list(t("dtc.pending"), startDtcs.pending, startDtcs.pendingAvailable), list(t("dtc.permanent"), startDtcs.permanent, startDtcs.permanentSupported));
   } else parts.push(notSaved);
   // What the codes say together (start and end codes combined).
@@ -176,12 +184,49 @@ export function buildReportHtml(r: RecordingReport, name?: string): string {
         .map(
           (f) =>
             `<li class="sev-${f.severity}">${e(findingText(f))} <span class="muted">(${e(
-              t("report.findingWhen", { at: clock(f.first_s), seconds: fmtNum(f.seconds, 0) }),
+              t((f.episodes ?? 1) > 1 ? "report.findingRepeated" : "report.findingWhen", {
+                at: clock(f.first_s), end: clock(f.last_s), seconds: fmtNum(f.seconds, 0),
+                episodes: fmtNum(f.episodes ?? 1, 0),
+              }),
             )})</span>${findingCausesHtml(f)}</li>`,
         )
         .join("")}</ul><p class="muted">${e(t("dashboard.findingsDisclaimer"))}</p>`,
     );
   } else parts.push(`<p class="muted">${e(t(r.frames ? "report.noFindings" : "report.noReadings"))}</p>`);
+
+  const tests = (r.events ?? []).filter((event): event is Exclude<RecordedEvent, AutoEvent> =>
+    "performance" in event && event.performance != null);
+  if (tests.length) {
+    const rows = tests.map((ev) => {
+      const test = PERF_TESTS.find((def) => def.id === ev.code);
+      const label = test ? `${test.from}–${test.to} km/h` : ev.code;
+      const mode = t(ev.kind === "performance_precise" ? "report.preciseMode" : "report.standardMode");
+      const p = ev.performance;
+      const value = p.state === "finished"
+        ? t("report.performanceFinished", {
+          time: `${p.rate_deci_hz < 40 ? "≈ " : ""}${fmtNum(p.time_ms / 1000, p.rate_deci_hz >= 80 ? 2 : 1)}`,
+          rate: fmtNum(p.rate_deci_hz / 10, 1),
+          distance: fmtNum(p.distance_dm / 10, 1),
+        })
+        : p.state === "discarded"
+          ? t("report.performanceDiscarded", { reason: t(`perf.reasons.${p.reason}`) })
+          : t(`report.performance.${p.state}`);
+      return `<tr><td>${e(clock(ev.t_ms / 1000))}</td><td>${e(label)}</td><td>${e(mode)}</td><td>${e(value)}</td></tr>`;
+    }).join("");
+    parts.push(`<h2>${e(t("perf.title"))}</h2><table><tr><th>${e(t("perf.when"))}</th><th>${e(t("perf.test"))}</th><th>${e(t("report.mode"))}</th><th>${e(t("report.result"))}</th></tr>${rows}</table>`);
+  }
+
+  if (r.coverage?.length) {
+    const rows = r.coverage.map((bin) => {
+      const when = `${clock(bin.from_s)}–${clock(bin.to_s)}`;
+      const keys = bin.keys.map((key) => pidText(key).short).join(", ");
+      const detail = bin.precise_frames
+        ? ` <small>${e(t("report.preciseFrames", { count: fmtNum(bin.precise_frames, 0) }))}</small>`
+        : "";
+      return `<tr><td>${e(when)}</td><td>${e(keys || t("report.noReadings"))}${detail}</td></tr>`;
+    }).join("");
+    parts.push(`<h2>${e(t("report.coverage"))}</h2><table><tr><th>${e(t("perf.when"))}</th><th>${e(t("report.parametersRead"))}</th></tr>${rows}</table>`);
+  }
 
   // Charts of the main parameters.
   if (r.charts.length) {
@@ -193,13 +238,23 @@ export function buildReportHtml(r: RecordingReport, name?: string): string {
   parts.push(`<h2>${e(t("report.stats"))}</h2>`);
   parts.push(
     r.stats.length
-      ? `<table class="stats"><tr><th>${e(t("report.param"))}</th><th>${e(t("report.min"))}</th><th>${e(t("report.avg"))}</th><th>${e(t("report.max"))}</th></tr>${r.stats
-          .map((s) => {
-            const u = unitOf(s.key);
-            const cell = (x: number) => `<td>${e(fmtValue(s.key, x))}${u ? ` ${e(u)}` : ""}</td>`;
-            return `<tr><th>${e(pidText(s.key).name)}</th>${cell(s.min)}${cell(s.avg)}${cell(s.max)}</tr>`;
-          })
-          .join("")}</table>`
+      ? `<p class="muted">${e(t("report.averageMethod"))}</p><table class="stats"><tr>${[
+        "param", "min", "avg", "max", "readings", "covered", "source",
+      ].map((key) => `<th>${e(t(`report.${key}`))}</th>`).join("")}</tr>${r.stats
+        .map((s) => {
+          const u = unitOf(s.key);
+          const status = s.key === "closed_loop_b1";
+          const cell = (x: number) => `${e(fmtValue(s.key, x))}${u ? ` ${e(u)}` : ""}`;
+          const avg = status
+            ? t("report.closedLoopShare", { value: fmtNum(100 * (s.time_avg ?? s.avg), 1) })
+            : cell(s.time_avg ?? s.avg);
+          const senders = (s.sources ?? []).map((id) => canAddress(id)).join(", ");
+          const source = s.key === "battery_voltage" ? t("report.sourceAdapter")
+            : senders ? `${t("report.sourceCan", { address: senders })}${s.unknown_sources ? ` + ${t("report.sourceUnknown")}` : ""}`
+              : t("report.sourceUnknown");
+          return `<tr><th>${e(pidText(s.key).name)}</th><td>${status ? "—" : cell(s.min)}</td><td>${status ? e(avg) : avg}</td><td>${status ? "—" : cell(s.max)}</td><td>${e(fmtNum(s.count, 0))}</td><td>${s.covered_s === undefined ? "—" : e(`${fmtNum(s.covered_s, 1)} s`)}</td><td>${e(source)}</td></tr>`;
+        })
+        .join("")}</table>`
       : `<p class="muted">${e(t("report.noReadings"))}</p>`,
   );
 
@@ -211,10 +266,10 @@ export const REPORT_CSS = `
 body{font-family:system-ui,"Segoe UI",sans-serif;color:#111;background:#fff;margin:32px;max-width:900px}
 h1{margin:0 0 4px;font-size:24px}h2{margin-top:28px;border-bottom:2px solid #0e7490;padding-bottom:4px;font-size:18px;color:#0e7490}
 h3{font-size:15px;margin:16px 0 6px}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #ddd;padding:6px 8px;text-align:left;vertical-align:top}
-th{width:45%;font-weight:600}.stats th{width:auto}.stats td{white-space:nowrap}.muted{color:#666}li{margin:4px 0}
+th{width:45%;font-weight:600}.stats th{width:auto}.stats td{white-space:nowrap}.stats td:last-child{white-space:normal;overflow-wrap:anywhere}.muted{color:#666}li{margin:4px 0}
 .sev-critical{color:#b91c1c;font-weight:600}.sev-warning{color:#b45309}
 figure{margin:12px 0 18px;break-inside:avoid}figcaption{font-weight:600;font-size:14px;margin-bottom:4px}svg{width:100%;height:auto;display:block}
-@media print{body{margin:12mm}h2{break-after:avoid}}`;
+@media print{body{margin:12mm}h2,h3{break-after:avoid}.dtc-group:has(>p),tr{break-inside:avoid}}`;
 
 /** A whole report page: title, generation date and the given body. */
 export function reportPage(title: string, appVersion: string, body: string, css = ""): string {

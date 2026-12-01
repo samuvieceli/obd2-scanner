@@ -1,10 +1,10 @@
 // Performance tests screen: 0–100, 100–0, 40–80 and 80–120 km/h, detected
 // automatically while driving (see perf.ts for the detection rules).
 import { ask } from "@tauri-apps/plugin-dialog";
-import { api } from "../api";
+import { api, type PerformanceEvent } from "../api";
 import { fmtNum, getLang, t } from "../i18n";
-import { freshValue, hasLiveSource, isDemo, on, readKeys, state } from "../store";
-import { PERF_TESTS, PerfDetector, chosenTest, type PerfResult, type PerfTestId } from "../perf";
+import { freshValue, hasLiveSource, invalidateLiveReadings, isDemo, on, readKeys, state } from "../store";
+import { PERF_TESTS, PerfDetector, chosenTest, type PerfAbort, type PerfResult, type PerfTestId } from "../perf";
 import { button, clear, errorText, h, leaveOnDisconnect, notConnected, toast } from "../ui";
 import { FIRST_PROFILE, profile, saveProfile } from "../prefs";
 import { displayUnit, toDisplay } from "../units";
@@ -47,7 +47,10 @@ export function mount(root: HTMLElement) {
   const me = profile();
   // One test at a time: the one the driver picked (kept per car).
   let chosen = chosenTest(me.perfTest);
-  const makeDetector = () => new PerfDetector(PERF_TESTS.filter((d) => d.id === chosen));
+  let discarded: PerfAbort | undefined;
+  const makeDetector = () => new PerfDetector(PERF_TESTS.filter((d) => d.id === chosen), (_, reason) => {
+    discarded = reason;
+  });
   let detector = makeDetector();
   // Every car keeps its own results; the others stay saved untouched.
   const others = loadHistory().filter((r) => (r.profileId ?? FIRST_PROFILE) !== me.id);
@@ -55,55 +58,90 @@ export function mount(root: HTMLElement) {
   const store = () => saveHistory([...others, ...history]);
   const live = !state.playback;
   const wasPolling = state.polling;
-  // Speed-only polling gives many more samples per second → more precise times.
-  // Off while recording: it would leave only the speed in the recording.
-  const recording = state.recording.recording;
-  let fastMode = live && !recording;
+  const connectionId = state.connectionId;
+  let precise = false;
+  let running = false;
+  let switching = false;
+  let disposed = false;
+  let deadline = 0;
+  let lastSpeedAt = 0;
+  let speedTimes: number[] = [];
 
-  const applyPolling = async () => {
-    if (!live) return;
-    try {
-      await api.setLive(fastMode ? ["speed"] : readKeys(), true);
-      state.polling = true;
-    } catch (e) {
-      toast(errorText(e), "error");
+  const note = (event: PerformanceEvent, isPrecise = precise) => {
+    if (!live || isDemo()) return;
+    const recordingId = state.recording.recording ? state.recording.activeId : null;
+    void api.performanceEvent(connectionId, recordingId, chosen, isPrecise, event).catch(() => undefined);
+  };
+
+  const connected = () => state.connection === "connected" && state.connectionId === connectionId;
+  const setPolling = (mode: "normal" | "performance" | "precise", on = true) =>
+    api.setLive(mode === "normal" ? readKeys() : [...new Set(["speed", ...readKeys()])], on, mode, connectionId);
+
+  const applyPolling = async (mode: "performance" | "precise") => {
+    await setPolling(mode);
+    if (!disposed) state.polling = true;
+  };
+
+  const endAttempt = (reason?: PerfAbort) => {
+    if (reason && (precise || running)) {
+      note({ state: "discarded", reason });
+      showDiscard(reason);
     }
+    running = false;
+    if (precise) {
+      precise = false;
+      speedTimes = [];
+      if (!disposed && connected()) {
+        void applyPolling("performance").catch((error) => {
+          if (!disposed && connected()) {
+            void applyPolling("performance").catch(() => toast(errorText(error), "error"));
+          }
+        });
+      }
+    }
+    detector.reset();
+    updatePrecision();
   };
 
   const speedEl = h("span", { class: "perf-speed" }, "—");
   const speedUnit = displayUnit("km/h");
   const rateEl = h("p", { class: "muted small" });
+  const outcome = h("p", { class: "muted small", "aria-live": "polite" });
+  const showDiscard = (reason: PerfAbort) => {
+    outcome.textContent = t("perf.discarded", { reason: t(`perf.reasons.${reason}`) });
+  };
   const cards = new Map<PerfTestId, { status: HTMLElement; last: HTMLElement; best: HTMLElement; el: HTMLElement }>();
   const grid = h("div", { class: "perf-grid" });
   const historyBox = h("div");
+  const choices: HTMLInputElement[] = [];
 
   for (const def of PERF_TESTS) {
     const status = h("p", { class: "perf-status" });
     const last = h("p", { class: "perf-time" }, "—");
     const best = h("p", { class: "muted small" });
-    const toggle = h(
-      "label",
-      { class: "check" },
-      h("input", {
+    const choice = h("input", {
         type: "radio",
         name: "perf-test",
         checked: def.id === chosen,
         onchange: () => {
+          endAttempt("changed");
           chosen = def.id;
           saveProfile({ perfTest: chosen }, me.id);
           // A run in progress is dropped: start clean with the new test.
           detector = makeDetector();
+          note({ state: "selected" });
           renderCards();
         },
-      }),
-      h("span", null, t("perf.choose")),
-    );
+      });
+    choices.push(choice);
+    const toggle = h("label", { class: "check" }, choice, h("span", null, t("perf.choose")));
     const el = h("article", { class: "card perf-card" }, h("h2", null, testLabel(def.from, def.to)), h("p", { class: "muted small" }, t(`perf.tests.${def.id}`)), last, best, status, toggle);
     grid.append(el);
     cards.set(def.id, { status, last, best, el });
   }
 
-  const fmtTime = (s: number) => `${fmtNum(s, 2)} s`;
+  const fmtTime = (run: PerfResult) =>
+    `${run.sampleHz < 4 ? "≈ " : ""}${fmtNum(run.timeS, run.sampleHz >= 8 ? 2 : 1)} s`;
   const fmtDate = (ms: number) => new Date(ms).toLocaleString(getLang(), { dateStyle: "short", timeStyle: "short" });
 
   const renderCards = () => {
@@ -124,9 +162,9 @@ export function mount(root: HTMLElement) {
             : t(`perf.waiting.${st.test}`);
       const mine = history.filter((r) => r.test === st.test);
       const lastR = mine[mine.length - 1];
-      c.last.textContent = lastR ? fmtTime(lastR.timeS) : "—";
+      c.last.textContent = lastR ? fmtTime(lastR) : "—";
       const best = mine.reduce<PerfResult | null>((b, r) => (!b || r.timeS < b.timeS ? r : b), null);
-      c.best.textContent = best ? t("perf.best", { time: fmtTime(best.timeS), date: fmtDate(best.at) }) : t("perf.noResult");
+      c.best.textContent = best ? t("perf.best", { time: fmtTime(best), date: fmtDate(best.at) }) : t("perf.noResult");
     }
   };
 
@@ -158,7 +196,7 @@ export function mount(root: HTMLElement) {
                 null,
                 h("td", null, fmtDate(r.at)),
                 h("td", null, testLabel(def.from, def.to)),
-                h("td", { class: "num" }, h("strong", null, fmtTime(r.timeS))),
+                h("td", { class: "num" }, h("strong", null, fmtTime(r))),
                 h("td", { class: "num" }, fmtDistance(r.distanceM)),
                 h("td", { class: "num" }, `${fmtNum(Math.abs(r.avgG), 2)} g`),
                 h("td", { class: "num", title: r.sampleHz < 4 ? t("perf.lowRate") : "" }, `${fmtNum(r.sampleHz, 1)}/s${r.sampleHz < 4 ? " ⚠" : ""}`),
@@ -178,28 +216,52 @@ export function mount(root: HTMLElement) {
     );
   };
 
-  const fastBox = h(
-    "label",
-    { class: "check" },
-    h("input", {
-      type: "checkbox",
-      checked: fastMode,
-      disabled: !live,
-      onchange: (e: Event) => {
-        fastMode = (e.target as HTMLInputElement).checked;
-        void applyPolling();
-      },
-    }),
-    h("span", null, t("perf.fastMode")),
-  );
+  const precisionNote = h("p", { class: "muted small", "aria-live": "polite" });
+  const precision = button(t("perf.preciseOnce"), async () => {
+    if (precise) {
+      endAttempt("cancelled");
+      renderCards();
+      return;
+    }
+    if (running) endAttempt("changed");
+    switching = true;
+    updatePrecision();
+    try {
+      await applyPolling("precise");
+      if (disposed) return;
+      invalidateLiveReadings();
+      detector.reset();
+      speedTimes = [];
+      precise = true;
+      lastSpeedAt = performance.now();
+      deadline = lastSpeedAt + 45_000;
+      outcome.textContent = "";
+      note({ state: "armed" });
+      renderCards();
+    } catch (error) {
+      if (!disposed) toast(errorText(error), "error");
+    } finally {
+      switching = false;
+      updatePrecision();
+    }
+  }, "secondary");
+
+  const updatePrecision = () => {
+    precision.disabled = !live || switching;
+    choices.forEach((choice) => { choice.disabled = switching; });
+    precision.textContent = t(precise ? "perf.preciseCancel" : "perf.preciseOnce");
+    precisionNote.textContent = precise
+      ? t("perf.preciseActive")
+      : live ? t("perf.preciseHelp") : "";
+  };
 
   page.append(
     h("h1", null, t("perf.title")),
     h("p", { class: "lead" }, t("perf.intro")),
     h("p", { class: "muted small" }, t("profiles.resultsOf", { name: me.name })),
     h("div", { class: "alert alert-warning" }, h("p", null, t("perf.safety"))),
-    ...(recording && live ? [h("p", { class: "muted small" }, t("perf.recordingNote"))] : []),
-    h("div", { class: "perf-live card" }, h("div", null, speedEl, h("span", { class: "unit" }, ` ${speedUnit}`)), h("div", null, fastBox, rateEl)),
+    h("div", { class: "perf-live card" }, h("div", null, speedEl, h("span", { class: "unit" }, ` ${speedUnit}`)),
+      h("div", null, ...(live ? [precision, precisionNote] : []), rateEl, outcome)),
     grid,
     h("section", { class: "card" }, h("h2", null, t("perf.history")), historyBox),
   );
@@ -208,24 +270,50 @@ export function mount(root: HTMLElement) {
     // Only a speed read in this very frame: an old one with a new time
     // would distort the times and the acceleration.
     const v = freshValue("speed");
-    const tS = state.lastFrameT;
-    if (v !== undefined) speedEl.textContent = fmtNum(toDisplay("km/h", v), 0);
-    const rate = state.rateHz;
+    const tS = state.lastSpeedT;
+    if (v === undefined || tS === undefined || switching || (live && precise !== state.preciseFrame)) return;
+    lastSpeedAt = performance.now();
+    speedEl.textContent = fmtNum(toDisplay("km/h", v), 0);
+    if (speedTimes.length && tS <= speedTimes[speedTimes.length - 1]) speedTimes = [];
+    speedTimes.push(tS);
+    while (speedTimes[0] < tS - 2) speedTimes.shift();
+    const rate = speedTimes.length > 1 ? (speedTimes.length - 1) / (tS - speedTimes[0]) : 0;
     rateEl.textContent = t(rate >= 8 ? "perf.rateGood" : rate >= 4 ? "perf.rateOk" : "perf.rateLow", { rate: fmtNum(rate, 1) });
-    if (v === undefined || tS === undefined) return;
+    discarded = undefined;
     const done = detector.push(tS, v).map((r) => ({ ...r, profileId: me.id }));
+    if (discarded) {
+      note({ state: "discarded", reason: discarded });
+      showDiscard(discarded);
+      if (precise) endAttempt();
+    }
+    const nowRunning = detector.status().some((status) => status.phase === "running");
+    if (nowRunning && !running) {
+      outcome.textContent = "";
+      note({ state: "started" });
+      if (precise) deadline = lastSpeedAt + 65_000;
+    }
+    running = nowRunning;
+    for (const r of done) {
+      note({
+        state: "finished",
+        time_ms: Math.round(r.timeS * 1000),
+        distance_dm: Math.round(r.distanceM * 10),
+        rate_deci_hz: Math.round(r.sampleHz * 10),
+      });
+    }
+    if (done.length && precise) endAttempt();
     // A replayed recording or the virtual car shows its times but does not enter this car's history.
     if (done.length && (state.playback || isDemo())) {
       for (const r of done) {
         const def = PERF_TESTS.find((d) => d.id === r.test)!;
-        toast(t("perf.done", { test: testLabel(def.from, def.to), time: fmtTime(r.timeS) }), "info");
+        toast(t("perf.done", { test: testLabel(def.from, def.to), time: fmtTime(r) }), "info");
       }
     } else if (done.length) {
       history = [...history, ...done].slice(-MAX_HISTORY);
       store();
       for (const r of done) {
         const def = PERF_TESTS.find((d) => d.id === r.test)!;
-        toast(t("perf.done", { test: testLabel(def.from, def.to), time: fmtTime(r.timeS) }), "ok");
+        toast(t("perf.done", { test: testLabel(def.from, def.to), time: fmtTime(r) }), "ok");
       }
       renderHistory();
     }
@@ -234,13 +322,41 @@ export function mount(root: HTMLElement) {
 
   renderCards();
   renderHistory();
-  void applyPolling();
-  const offs = [on("frame", onFrame), leaveOnDisconnect(t("perf.interrupted"))];
+  updatePrecision();
+  if (live) {
+    void applyPolling("performance").catch((error) => toast(errorText(error), "error"));
+    note({ state: "selected" });
+  }
+  const watchdog = window.setInterval(() => {
+    if (!(precise || running) || !live) return;
+    const now = performance.now();
+    const reason = now - lastSpeedAt > 3_000 ? "gap" : precise && now >= deadline ? "timeout" : undefined;
+    if (!reason) return;
+    endAttempt(reason);
+    rateEl.textContent = "";
+    renderCards();
+  }, 250);
+  const offs = [
+    on("frame", onFrame),
+    on("link", () => {
+      if (!live) return;
+      if (state.vehicleError || (state.link && ["recovering", "reconnecting"].includes(state.link.state))) {
+        endAttempt("connection");
+        renderCards();
+      } else if (connected() && !switching && !precise) {
+        void applyPolling("performance").catch((error) => toast(errorText(error), "error"));
+      }
+    }),
+    on("recording", () => { if (state.recording.recording) note({ state: precise ? "armed" : "selected" }); }),
+    leaveOnDisconnect(t("perf.interrupted")),
+  ];
   return () => {
+    disposed = true;
+    window.clearInterval(watchdog);
     offs.forEach((f) => f());
-    // Give the dashboard its parameters back.
-    if (live && state.connection === "connected") {
-      api.setLive(readKeys(), wasPolling).catch(() => undefined);
+    endAttempt(connected() ? "left" : "connection");
+    if (live && connected()) {
+      void setPolling("normal", wasPolling).catch(() => undefined);
       state.polling = wasPolling;
     }
   };

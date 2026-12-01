@@ -28,6 +28,7 @@ export interface Playback {
 }
 
 let timer = 0;
+let lastTickAt = 0;
 let seeking = false;
 let seekFrame = 0;
 
@@ -49,7 +50,15 @@ function emitUpTo(p: Playback, ms: number, rate: number): boolean {
   const stop = Math.min(frames.length, p.idx + FRAMES_PER_TICK);
   while (p.idx < stop && frames[p.idx].t_ms <= ms) {
     const f = frames[p.idx++];
-    pushFrame({ t_ms: f.t_ms, values: f.values, missing: f.missing ?? [], deferred: [], rate_hz: rate });
+    const missing = new Set(f.missing);
+    if (f.precise && !state.preciseFrame) {
+      for (const key of Object.keys(state.latest)) if (key !== "speed") missing.add(key);
+    }
+    pushFrame({
+      t_ms: f.t_ms, speed_age_ms: f.speed_age_ms, values: f.values, sources: f.sources,
+      missing: [...missing],
+      precise: f.precise, deferred: [], rate_hz: rate,
+    });
   }
   return p.idx >= frames.length || frames[p.idx].t_ms > ms;
 }
@@ -81,8 +90,10 @@ async function refreshFindings(p: Playback) {
 function tick() {
   const p = state.playback;
   if (!p || !p.playing || seeking) return;
+  const now = performance.now();
   const next = p.faults[p.nextFault];
-  p.posMs = Math.min(p.durationMs, p.posMs + TICK_MS * p.speed, next?.t_ms ?? Infinity);
+  p.posMs = Math.min(p.durationMs, p.posMs + (now - lastTickAt) * p.speed, next?.t_ms ?? Infinity);
+  lastTickAt = now;
   const caughtUp = emitUpTo(p, p.posMs, rateOf(p.session));
   if (caughtUp && next?.t_ms === p.posMs) {
     p.playing = false;
@@ -91,7 +102,6 @@ function tick() {
   } else if (caughtUp && p.posMs >= p.durationMs) {
     p.playing = false;
   }
-  const now = performance.now();
   if (now - lastFindingsAt > 1000 || !p.playing) {
     lastFindingsAt = now;
     void refreshFindings(p);
@@ -121,6 +131,7 @@ export function startPlayback(name: string, session: Session) {
   emit("seek");
   emit("playback");
   emitUpTo(state.playback, 0, rateOf(session));
+  lastTickAt = performance.now();
   timer = window.setInterval(tick, TICK_MS);
   emit("live-keys");
 }
@@ -157,6 +168,7 @@ export function togglePlay() {
     p.faultIndex = null;
   }
   p.playing = !p.playing;
+  lastTickAt = performance.now();
   emit("playback");
 }
 
@@ -172,6 +184,8 @@ export function jumpToFault(index: number) {
 }
 
 export function setSpeed(speed: number) {
+  if (!state.playback) return;
+  tick();
   if (!state.playback) return;
   state.playback.speed = speed;
   emit("playback");
@@ -211,6 +225,7 @@ export function seek(ms: number, replaying = false, faultIndex?: number) {
     }
     seekFrame = 0;
     seeking = false;
+    lastTickAt = performance.now();
     void refreshFindings(p);
     emit("playback");
   };

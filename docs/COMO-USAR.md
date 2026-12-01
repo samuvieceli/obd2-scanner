@@ -152,7 +152,7 @@ A tela **Checagem pré-compra** ajuda a olhar um carro usado antes de comprar. E
 
 ## 6b. Testes de desempenho
 
-Abra **Testes de desempenho** e dirija: não há botão de iniciar. O programa reconhece sozinho cada teste e guarda o resultado (tempo, distância e aceleração média):
+Abra **Testes de desempenho** e dirija: o programa reconhece sozinho cada teste e guarda o resultado (tempo, distância e aceleração média):
 
 | Teste | Como fazer | Quando começa e termina |
 | --- | --- | --- |
@@ -164,7 +164,9 @@ Por que a retomada exige velocidade constante antes: numa ultrapassagem de verda
 
 Um teste por vez: marque **Fazer esta prova** no cartão da prova que vai fazer (0–100 vem escolhido de início). Só ela fica ativa; as outras ficam apagadas e não medem nada. Trocar de prova descarta uma medição em andamento. A escolha fica salva por carro (perfil).
 
-O teste é descartado se você aliviar o pé (a velocidade cai), se a velocidade parar de subir por 3 segundos ou se a leitura falhar. Os tempos são calculados entre duas leituras (interpolação), por isso a precisão fica perto de 0,1 s com 8 ou mais leituras por segundo. O **modo preciso** lê só a velocidade enquanto a tela está aberta, para ter mais leituras. **Faça testes só em local fechado e seguro, nunca em via pública.** Também funciona com uma gravação reproduzida.
+O programa mostra o motivo do descarte, por exemplo se a velocidade muda no sentido contrário, deixa de avançar por três segundos ou faltam leituras. Ele estima o cruzamento das velocidades entre duas amostras e mostra a frequência real de leitura da velocidade. Com poucas leituras, o tempo é aproximado.
+
+No modo normal, a velocidade tem prioridade e os outros sensores selecionados continuam sendo lidos em rodízio. **Modo preciso para uma prova** lê só a velocidade. Aperte antes da manobra. Se a prova não começar em 45 segundos, as outras leituras voltam. Elas também voltam quando a prova termina ou é descartada, quando você cancela ou quando sai da tela. Uma gravação ativa conserva a velocidade e marca a interrupção dos demais sensores. **Faça testes só em local fechado e seguro, nunca em via pública.** Ao reproduzir uma gravação, o programa também pode estimar a prova com as leituras de velocidade disponíveis.
 
 ## 6c. Testes guiados
 
@@ -515,6 +517,6 @@ Em um carro real, o programa também guarda uma **cópia de segurança** no disc
 - **CSV padrão**: separador `,` e ponto decimal.
 - **JSON**: gravação completa, pode ser reaberta no programa (**Gravações e relatórios → Reproduzir gravação** ou **Ver nos gráficos**).
 - **PNG**: imagem dos gráficos.
-- **Relatório de diagnóstico**: feito a partir de uma gravação, só quando você pede. Em **Gravações e relatórios → Relatório de diagnóstico**, escolha **Relatório da última gravação** ou **Relatório de uma gravação salva…** (um JSON). O relatório abre na tela, com os botões *Imprimir / salvar como PDF* (escolha "Microsoft Print to PDF") e *Salvar relatório (HTML)*. Ele traz os dados do veículo e do adaptador, os códigos de falha lidos no início (e os que surgiram até o fim), o quadro congelado, a prontidão, o Modo 06, os indícios encontrados no trajeto todo (com o momento em que apareceram), gráficos dos principais parâmetros com os eventos marcados e uma tabela com mínimo, média e máximo de cada parâmetro. Gravações feitas em versões antigas também funcionam, mas sem códigos, prontidão e Modo 06.
+- **Relatório de diagnóstico**: feito a partir de uma gravação, só quando você pede. Em **Gravações e relatórios → Relatório de diagnóstico**, escolha **Relatório da última gravação** ou **Relatório de uma gravação salva…** (um JSON). O relatório abre na tela, com os botões *Imprimir / salvar como PDF* (escolha "Microsoft Print to PDF") e *Salvar relatório (HTML)*. Ele traz os dados do veículo e do adaptador, os códigos de falha lidos no início (e os que surgiram até o fim), o quadro congelado, a prontidão, o Modo 06, os indícios encontrados no trajeto todo (com o momento em que apareceram), gráficos dos principais parâmetros com os eventos marcados e uma tabela com mínimo, média e máximo de cada parâmetro. Gravações feitas em versões antigas também funcionam, mas sem códigos, prontidão e Modo 06. O relatório também separa alertas do scanner de códigos, mostra a cobertura de cada sensor, a central de origem quando disponível e as provas de desempenho registradas.
 
 **O que a gravação guarda:** os parâmetros lidos (os do Painel ao vivo e os escolhidos a mais nos Gráficos) e, junto, uma leitura de diagnóstico no começo (veículo, códigos de falha com quadro congelado, prontidão e Modo 06) e outra no fim (códigos e prontidão). Essas leituras só consultam o carro, nunca apagam nem alteram nada. Se o carro não responder a alguma delas, a gravação continua normalmente e o relatório avisa o que faltou.

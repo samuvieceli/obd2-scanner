@@ -66,6 +66,26 @@ describe("diagnostic report from a recording", () => {
     expect(combined).toContain("P0171, P0300");
   });
 
+  it("separates scanner alerts from vehicle events and includes precise runs", () => {
+    const html = buildReportHtml(report({
+      events: [
+        { kind: "alert", code: "ltft_b1", t_ms: 1000 },
+        { kind: "dtc_pending", code: "P0303", t_ms: 1500 },
+        {
+          kind: "performance_precise", code: "80-120", t_ms: 2000,
+          performance: { state: "finished", time_ms: 7500, rate_deci_hz: 98, distance_dm: 2050 },
+        },
+      ],
+      coverage: [{ from_s: 0, to_s: 60, keys: ["speed"], precise_frames: 1, frames: 4 }],
+    }));
+    expect(html).toContain(t("report.scannerAlerts"));
+    expect(html).toContain(t("report.faultsNoticed"));
+    expect(html).toContain("P0303");
+    expect(html).toContain("80–120 km/h");
+    expect(html).toContain(t("report.preciseMode"));
+    expect(html).toContain(t("report.coverage"));
+  });
+
   it("escapes text from the file", () => {
     const html = buildReportHtml(report({ adapter: "<script>x</script>" }));
     expect(html).not.toContain("<script>x");

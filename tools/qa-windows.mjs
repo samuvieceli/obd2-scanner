@@ -77,6 +77,17 @@ async function smoke(page, run, data) {
   console.log("Computador de bordo desligado por padrão e Trip A/B disponíveis após ativar.");
   if (options.screenshot) await page.screenshot({ path: join(run, "painel.png") });
 
+  await open("Testes de desempenho");
+  await page.getByText(/leituras de velocidade por segundo/).waitFor();
+  await button("Modo preciso para uma prova").click();
+  await page.getByText(/Modo preciso ativo/).waitFor();
+  await button("Cancelar modo preciso").click();
+  await page.getByText(/O modo preciso foi cancelado/).waitFor();
+  await button("Modo preciso para uma prova").waitFor();
+  await open("Painel ao vivo");
+  await rpm.waitFor();
+  console.log("Modo preciso de uma prova, cancelamento e retomada dos sensores conferidos.");
+
   const boost = "Pressão de sobrealimentação medida – A";
   const manifold = "Pressão absoluta do coletor de admissão (MAP)";
   const ethanol = page.getByRole("article", { name: "Teor de álcool no combustível" });

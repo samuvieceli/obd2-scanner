@@ -457,6 +457,74 @@ fn multi_pid_parses_real_can_answer() {
 }
 
 #[test]
+fn live_can_values_keep_the_engine_sender_and_restore_header_format() {
+    let transport = ScriptedTransport::new()
+        .expect("ATH1", "OK\r>")
+        .expect(
+            "0142",
+            "18 DA F1 18 04 41 42 31 93\r18 DA F1 10 04 41 42 32 10\r>",
+        )
+        .expect("010D", "18 DA F1 10 03 41 0D 50\r>")
+        .expect("ATH0", "OK\r>")
+        .expect("010D", "41 0D 50\r>");
+    let mut elm = Elm327::new(Box::new(transport), fast_config());
+    elm.info.protocol_number = "A7".into();
+    assert_eq!(
+        elm.read_live_pids(&[0x42]).unwrap(),
+        [("module_voltage".into(), 12.816, Some(0x18DA_F110))]
+    );
+    assert_eq!(
+        elm.read_live_pids(&[0x0D]).unwrap(),
+        [("speed".into(), 80.0, Some(0x18DA_F110))]
+    );
+    assert_eq!(elm.read_pid_values(0x0D).unwrap(), [("speed".into(), 80.0)]);
+}
+
+#[test]
+fn vehicle_identity_does_not_mix_engine_and_transmission() {
+    let transport = ScriptedTransport::new()
+        .expect("ATH1", "OK\r>")
+        .expect(
+            "090A",
+            "7E9 06 49 0A 01 54 43 4D\r7E8 06 49 0A 01 45 43 4D\r>",
+        )
+        .expect(
+            "0904",
+            "7E8 06 49 04 01 45 4E 47\r7E9 06 49 04 01 54 43 4D\r>",
+        )
+        .expect("0902", "NO DATA\r>")
+        .expect("011C", "7E9 03 41 1C 01\r7E8 03 41 1C 1D\r>")
+        .expect("0151", "7E8 03 41 51 03\r>")
+        .expect("ATH0", "OK\r>");
+    let mut elm = Elm327::new(Box::new(transport), fast_config());
+    elm.info.protocol_number = "A6".into();
+    let identity = elm.read_vehicle_identity();
+    assert_eq!(identity.ecu_address, Some(0x7E8));
+    assert_eq!(identity.ecu_name.as_deref(), Some("ECM"));
+    assert_eq!(identity.calibration_id.as_deref(), Some("ENG"));
+    assert_eq!(identity.obd_standard, Some(29));
+    assert_eq!(identity.fuel_type, Some(3));
+}
+
+#[test]
+fn cloned_adapter_can_read_speed_with_unknown_provenance() {
+    let transport = ScriptedTransport::new()
+        .expect("ATH1", "?\r>")
+        .expect("010D", "41 0D 50\r>")
+        .expect("010D", "41 0D 51\r>");
+    let mut elm = Elm327::new(Box::new(transport), fast_config());
+    elm.info.protocol_number = "A6".into();
+    assert_eq!(
+        elm.read_live_pids(&[0x0D]).unwrap(),
+        [("speed".into(), 80.0, None)]
+    );
+    assert_eq!(
+        elm.read_live_pids(&[0x0D]).unwrap(),
+        [("speed".into(), 81.0, None)]
+    );
+}
+
+#[test]
 fn turbo_fields_are_discovered_and_read_in_a_group() {
     let mut elm = demo(false);
     for key in [

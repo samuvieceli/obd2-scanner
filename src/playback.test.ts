@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { DtcInfo, Session } from "./api";
+import type { AutoEvent, DtcInfo, Session } from "./api";
 import { faultFreezeFrame, faultSamples } from "./playback-faults";
 import { jumpToFault, seek, setSpeed, startPlayback, stopPlayback, togglePlay, type Playback } from "./playback";
 import { state } from "./store";
@@ -9,6 +9,12 @@ vi.mock("./api", () => ({ api: { interpretFrames: async () => [] } }));
 const troubleCode = (code: string): DtcInfo => ({
   code, description: "", system: "", generic: true, known: true, brand: null, translated: false,
 });
+
+const faults: AutoEvent[] = [
+  { t_ms: 100, kind: "dtc_stored", code: "P0301" },
+  { t_ms: 100, kind: "dtc_pending", code: "P0302" },
+  { t_ms: 205, kind: "mil", code: "P0301" },
+];
 
 const recording: Session = {
   format_version: 1,
@@ -28,10 +34,9 @@ const recording: Session = {
   frameKeys: ["rpm", "speed", "new_sensor"],
   marks: [100, 100, 150, 205],
   events: [
-    { t_ms: 100, kind: "dtc_stored", code: "P0301" },
-    { t_ms: 100, kind: "dtc_pending", code: "P0302" },
+    { t_ms: 50, kind: "performance_precise", code: "0-100", performance: { state: "armed" } },
+    ...faults,
     { t_ms: 150, kind: "manual" },
-    { t_ms: 205, kind: "mil", code: "P0301" },
   ],
   diagnostics: [
     { t_ms: 100, freeze: { dtc: troubleCode("P0301"), values: [{ key: "rpm", value: 1100 }] } },
@@ -84,7 +89,7 @@ describe("fault playback", () => {
   });
 
   it("uses each sensor's last finite sample and shows only a matching ECU snapshot", () => {
-    const [confirmed, pending, , wrongCode] = recording.events!;
+    const [confirmed, pending, wrongCode] = faults;
     expect(faultSamples(recording, confirmed)).toEqual([
       { key: "speed", value: 5, ageMs: 0 },
       { key: "rpm", value: 900, ageMs: 10 },

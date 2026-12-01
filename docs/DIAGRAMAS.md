@@ -453,7 +453,7 @@ flowchart LR
 
 ### Testes de desempenho: uma prova por vez
 
-Na tela **Testes de desempenho** só a prova marcada em **Fazer esta prova** mede; as outras ficam apagadas. `perf.ts` acompanha a velocidade e reconhece sozinho o começo e o fim. A retomada (40–80, 80–120) só vale partindo de velocidade constante, como numa ultrapassagem de verdade.
+Na tela **Testes de desempenho** só a prova marcada em **Fazer esta prova** mede; as outras ficam apagadas. `perf.ts` acompanha a velocidade e reconhece sozinho o começo e o fim. A retomada (40–80, 80–120) só vale partindo de velocidade constante, como numa ultrapassagem de verdade. O modo normal prioriza a velocidade e alterna a leitura dos outros sensores. O modo preciso para uma prova pausa os demais sensores e retoma a leitura após resultado, descarte, cancelamento ou tempo esgotado.
 
 ```mermaid
 stateDiagram-v2
@@ -588,7 +588,7 @@ flowchart LR
     decide --> ask["Gerar relatório?"]
     ask -- sim --> sum
     pick["Seletor de arquivo local"] --> validate["Validação no Rust"] --> pages["Leituras em lotes para a janela"]
-    rec -- "botão Relatório" --> sum["report.rs:<br/>mínimo, média, máximo,<br/>indícios do trajeto todo,<br/>gráficos"]
+    rec -- "botão Relatório" --> sum["report.rs:<br/>mínimo, média, máximo,<br/>cobertura, provas,<br/>indícios e gráficos"]
     sum --> html["Relatório<br/>(imprimir / PDF / HTML)"]
     sum -- "carro real" --> history
     debug["Depuração encerrada"] --> history

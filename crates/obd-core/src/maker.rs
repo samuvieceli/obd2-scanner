@@ -409,6 +409,16 @@ pub fn request_of(key: &str) -> Option<RequestId> {
     index().get(key).map(|&(m, c, _)| RequestId(m, c))
 }
 
+pub fn sender_of(RequestId(model, command): RequestId) -> Option<u32> {
+    let address = catalog()
+        .models
+        .get(model)?
+        .commands
+        .get(command)?
+        .addressing();
+    u32::from_str_radix(&address.receive, 16).ok()
+}
+
 impl Command {
     fn addressing(&self) -> Addressing {
         if self.hdr.len() == 3 {

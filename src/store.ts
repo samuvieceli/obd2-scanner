@@ -102,6 +102,9 @@ export const state = {
   rateHz: 0,
   samplesPerSecond: 0,
   latest: {} as Record<string, number>,
+  latestSources: {} as Record<string, number>,
+  lastSpeedT: undefined as number | undefined,
+  preciseFrame: false,
   /** Time of the last live frame, in seconds. */
   lastFrameT: undefined as number | undefined,
   minmax: {} as Record<string, [number, number]>,
@@ -315,6 +318,9 @@ export function readKeys(includeJourney = state.journeyActive && (!state.journey
     if (prefs().tripComputer && supports("speed")) out.add("speed");
     if (fallback && fallback.method !== "pid" && useEthanol && supports("ethanol_percent")) out.add("ethanol_percent");
   }
+  if (available("closed_loop_b1") && [...out].some((key) => /^(stft|ltft)_b[12]$/.test(key))) {
+    out.add("closed_loop_b1");
+  }
   return [...out];
 }
 
@@ -345,6 +351,7 @@ function addPoint(k: string, t: number, v: number) {
 
 function addGap(key: string, t: number) {
   delete state.latest[key];
+  delete state.latestSources[key];
   const s = state.history.get(key);
   if (s && s.v.at(-1) !== null) appendPoint(s, t, null);
 }
@@ -365,6 +372,8 @@ export function pushFrame(f: LiveFrame) {
     for (const key of Object.keys(state.latest)) addGap(key, previous + 0.0001);
   }
   state.lastFrameT = t;
+  state.lastSpeedT = f.values.speed === undefined ? undefined : Math.max(0, f.t_ms - (f.speed_age_ms ?? 0)) / 1000;
+  state.preciseFrame = f.precise === true;
   for (const key of f.missing) addGap(key, t);
   let supportChanged = false;
   const adapter = state.adapter;
@@ -384,6 +393,9 @@ export function pushFrame(f: LiveFrame) {
       state.answeredLiveKeys.add(key);
       supportChanged = true;
     }
+    const source = f.sources?.[key];
+    if (source === undefined) delete state.latestSources[key];
+    else state.latestSources[key] = source;
     addPoint(key, t, value);
   }
   state.rateHz = f.rate_hz;
@@ -453,6 +465,9 @@ export function resetDisplayedReadings() {
   state.lastDeferred = [];
   state.latest = {};
   state.lastFrameT = undefined;
+  state.lastSpeedT = undefined;
+  state.preciseFrame = false;
+  state.latestSources = {};
   state.minmax = {};
   state.history.clear();
   state.findings = [];

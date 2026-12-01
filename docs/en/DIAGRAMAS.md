@@ -453,7 +453,7 @@ flowchart LR
 
 ### Performance tests: one test at a time
 
-On the **Performance tests** screen only the test ticked in **Do this test** measures; the others are grayed out. `perf.ts` follows the speed and recognizes the start and end by itself. The rolling test (40–80, 80–120) only counts when starting from a steady speed, like in a real passing maneuver.
+On the **Performance tests** screen only the test ticked in **Do this test** measures; the others are grayed out. `perf.ts` follows the speed and recognizes the start and end by itself. The rolling test (40–80, 80–120) only counts when starting from a steady speed, like in a real passing maneuver. The normal mode prioritizes speed and cycles through the other sensors. The one-run precise mode pauses other sensors and restores them after a result, a discard, cancellation or timeout.
 
 ```mermaid
 stateDiagram-v2

@@ -2,7 +2,9 @@ import type { AutoEvent, Session } from "./api";
 
 export function playbackFaults(session: Session): AutoEvent[] {
   return (session.events ?? [])
-    .filter((e) => ["dtc_stored", "dtc_pending", "mil", "alert"].includes(e.kind) && Number.isFinite(e.t_ms) && e.t_ms >= 0)
+    .filter((e): e is AutoEvent =>
+      (e.kind === "dtc_stored" || e.kind === "dtc_pending" || e.kind === "mil" || e.kind === "alert")
+      && Number.isFinite(e.t_ms) && e.t_ms >= 0)
     .sort((a, b) => a.t_ms - b.t_ms);
 }
 

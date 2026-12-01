@@ -5,12 +5,12 @@
 //! Everything comes from the recording alone, so the report can be made
 //! again later from a saved file, with the car far away.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 
 use crate::elm327::VehicleIdentity;
-use crate::interpret::{Finding, Interpreter, Severity};
+use crate::interpret::{Interpreter, Severity};
 use crate::session::{Session, Snapshot};
 
 /// Parameters drawn in the report, in this order of preference.
@@ -43,6 +43,19 @@ pub struct ParamStats {
     pub max: f64,
     /// Number of readings.
     pub count: usize,
+    pub time_avg: Option<f64>,
+    pub covered_s: f64,
+    pub sources: Vec<u32>,
+    pub unknown_sources: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct Coverage {
+    pub from_s: f64,
+    pub to_s: f64,
+    pub keys: BTreeSet<String>,
+    pub precise_frames: usize,
+    pub frames: usize,
 }
 
 /// A finding seen during the recording.
@@ -58,7 +71,8 @@ pub struct TripFinding {
     pub last_s: f64,
     /// Roughly how many seconds it was present.
     pub seconds: u32,
-    /// Possible causes and clues at that same moment (see [`Finding`]).
+    pub episodes: u32,
+    /// Possible causes and clues at that same moment (see [`crate::interpret::Finding`]).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub causes: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -93,6 +107,7 @@ pub struct RecordingReport {
     pub diagnostics: Vec<Snapshot>,
     /// In catalog order.
     pub stats: Vec<ParamStats>,
+    pub coverage: Vec<Coverage>,
     /// Most serious first, then by first appearance.
     pub findings: Vec<TripFinding>,
     pub charts: Vec<ChartSeries>,
@@ -109,13 +124,17 @@ impl RecordingReport {
         };
         let stats = stats(s)
             .into_iter()
-            .map(|(key, (min, sum, max, count))| ParamStats {
+            .map(|(key, v)| ParamStats {
                 unit: unit(key),
                 key: key.to_string(),
-                min,
-                avg: sum / count as f64,
-                max,
-                count,
+                min: v.min,
+                avg: v.sum / v.count as f64,
+                max: v.max,
+                count: v.count,
+                time_avg: (v.covered_ms > 0).then(|| v.integral / v.covered_ms as f64),
+                covered_s: v.covered_ms as f64 / 1000.0,
+                sources: v.sources.into_iter().collect(),
+                unknown_sources: v.unknown_sources,
             })
             .collect();
         let charts = CHART_KEYS
@@ -142,36 +161,117 @@ impl RecordingReport {
             automatic: s.automatic,
             diagnostics: s.diagnostics.clone(),
             stats,
+            coverage: coverage(s),
             findings: trip_findings(s),
             charts,
         }
     }
 }
 
-/// Running (min, sum, max, count) of one parameter.
-type Totals = (f64, f64, f64, usize);
+#[derive(Default)]
+struct Totals {
+    min: f64,
+    max: f64,
+    sum: f64,
+    count: usize,
+    last: Option<(u64, f64)>,
+    integral: f64,
+    covered_ms: u64,
+    sources: BTreeSet<u32>,
+    unknown_sources: usize,
+}
+
+// Don't estimate values through interruptions or between isolated samples.
+const COVERAGE_MAX_GAP_MS: u64 = 2500;
 /// (seconds, value).
 type Point = (f64, f64);
 
 /// Totals per parameter, in catalog order (unknown names last).
 fn stats(s: &Session) -> Vec<(&str, Totals)> {
     let mut acc: BTreeMap<&str, Totals> = BTreeMap::new();
+    let mut precise = false;
     for f in &s.frames {
+        if f.precise && !precise {
+            for (key, totals) in &mut acc {
+                if *key != "speed" {
+                    totals.last = None;
+                }
+            }
+        }
+        precise = f.precise;
+        for key in &f.missing {
+            if let Some(totals) = acc.get_mut(key.as_str()) {
+                totals.last = None;
+            }
+        }
         for (k, v) in &f.values {
             if !v.is_finite() {
                 continue;
             }
-            let e = acc.entry(k).or_insert((*v, 0.0, *v, 0));
-            e.0 = e.0.min(*v);
-            e.1 += v;
-            e.2 = e.2.max(*v);
-            e.3 += 1;
+            let e = acc.entry(k).or_insert_with(|| Totals {
+                min: *v,
+                max: *v,
+                ..Totals::default()
+            });
+            e.min = e.min.min(*v);
+            e.max = e.max.max(*v);
+            e.sum += v;
+            e.count += 1;
+            if let Some((t, previous)) = e.last {
+                let dt = f.t_ms.saturating_sub(t);
+                if dt <= COVERAGE_MAX_GAP_MS {
+                    let value = if k == "closed_loop_b1" {
+                        previous
+                    } else {
+                        (previous + v) / 2.0
+                    };
+                    e.integral += dt as f64 * value;
+                    e.covered_ms += dt;
+                }
+            }
+            e.last = Some((f.t_ms, *v));
+            if let Some(sender) = f
+                .sources
+                .get(k)
+                .filter(|id| id.fract() == 0.0 && (0.0..=536_870_911.0).contains(*id))
+            {
+                e.sources.insert(*sender as u32);
+            } else {
+                e.unknown_sources += 1;
+            }
         }
     }
     let order = |k: &str| s.pids.iter().position(|p| p.key == k).unwrap_or(usize::MAX);
     let mut out: Vec<_> = acc.into_iter().collect();
     out.sort_by_key(|(k, _)| order(k));
     out
+}
+
+/// Groups real samples into minute intervals (wider for long recordings).
+fn coverage(s: &Session) -> Vec<Coverage> {
+    let Some(last) = s.frames.last() else {
+        return Vec::new();
+    };
+    let step = 60_000.max(last.t_ms.div_ceil(120));
+    let count = last.t_ms.div_ceil(step).max(1) as usize;
+    let mut bins = (0..count)
+        .map(|i| Coverage {
+            from_s: (i as u64 * step) as f64 / 1000.0,
+            to_s: ((i as u64 + 1).saturating_mul(step).min(last.t_ms)) as f64 / 1000.0,
+            ..Coverage::default()
+        })
+        .collect::<Vec<_>>();
+    for f in &s.frames {
+        let bin = &mut bins[(f.t_ms / step).min(count as u64 - 1) as usize];
+        bin.frames += 1;
+        bin.precise_frames += usize::from(f.precise);
+        for (key, value) in &f.values {
+            if value.is_finite() && !bin.keys.contains(key) {
+                bin.keys.insert(key.to_owned());
+            }
+        }
+    }
+    bins
 }
 
 /// Lowest and highest value of each time slice, in time order.
@@ -225,10 +325,20 @@ pub fn trip_findings(s: &Session) -> Vec<TripFinding> {
     let mut interpreter = Interpreter::new();
     let mut seen: Vec<TripFinding> = Vec::new();
     let mut next_eval = EVALUATE_EVERY_MS;
-    let collect = |found: Vec<Finding>, t_s: f64, seen: &mut Vec<TripFinding>| {
-        for f in found.into_iter().filter(|f| f.severity > Severity::Ok) {
+    let mut last_eval = None;
+    let collect = |interpreter: &mut Interpreter, t_ms: u64, seen: &mut Vec<TripFinding>| {
+        let t_s = t_ms as f64 / 1000.0;
+        interpreter.mark_missing(t_s, &[]);
+        for f in interpreter
+            .evaluate()
+            .into_iter()
+            .filter(|f| f.severity > Severity::Ok && interpreter.confirmed_now(&f.id))
+        {
             match seen.iter_mut().find(|x| x.id == f.id) {
                 Some(x) => {
+                    if t_s - x.last_s > EVALUATE_EVERY_MS as f64 / 1000.0 {
+                        x.episodes += 1;
+                    }
                     x.last_s = t_s;
                     x.seconds += 1;
                     if f.severity > x.severity {
@@ -245,6 +355,7 @@ pub fn trip_findings(s: &Session) -> Vec<TripFinding> {
                     first_s: t_s,
                     last_s: t_s,
                     seconds: 1,
+                    episodes: 1,
                     causes: f.causes,
                     clues: f.clues,
                 }),
@@ -253,19 +364,21 @@ pub fn trip_findings(s: &Session) -> Vec<TripFinding> {
     };
     for f in &s.frames {
         if f.t_ms >= next_eval {
-            collect(interpreter.evaluate(), next_eval as f64 / 1000.0, &mut seen);
-            // Saturating: a damaged file with a huge time must not overflow.
+            // A gap does not repeat the last evaluation for missing frames.
+            collect(&mut interpreter, next_eval, &mut seen);
+            last_eval = Some(next_eval);
             next_eval = (f.t_ms / EVALUATE_EVERY_MS)
                 .saturating_add(1)
                 .saturating_mul(EVALUATE_EVERY_MS);
         }
         let t = f.t_ms as f64 / 1000.0;
+        interpreter.mark_missing(t, &f.missing);
         for (k, v) in &f.values {
             interpreter.push(k, t, *v);
         }
     }
-    if !s.frames.is_empty() {
-        collect(interpreter.evaluate(), s.duration_s(), &mut seen);
+    if let Some(f) = s.frames.last().filter(|f| Some(f.t_ms) != last_eval) {
+        collect(&mut interpreter, f.t_ms, &mut seen);
     }
     // Stable sort: same severity keeps the order of first appearance.
     seen.sort_by_key(|f| std::cmp::Reverse(f.severity));
@@ -295,17 +408,17 @@ mod tests {
             Frame {
                 t_ms: 0,
                 values: [("speed", 0.0), ("rpm", 800.0)].into(),
-                missing: Default::default(),
+                ..Frame::default()
             },
             Frame {
                 t_ms: 500,
                 values: [("rpm", 1200.0)].into(),
-                missing: Default::default(),
+                ..Frame::default()
             },
             Frame {
                 t_ms: 1000,
                 values: [("rpm", 1000.0), ("speed", 30.0)].into(),
-                missing: Default::default(),
+                ..Frame::default()
             },
         ]);
         let r = RecordingReport::from_session(&s);
@@ -329,12 +442,56 @@ mod tests {
     }
 
     #[test]
+    fn coverage_and_time_average_leave_large_sensor_gaps_out() {
+        let speed = |t_ms, v, precise| Frame {
+            t_ms,
+            values: [("speed", v)].into_iter().collect(),
+            sources: [("speed", f64::from(0x7E8))].into_iter().collect(),
+            precise,
+            ..Frame::default()
+        };
+        let s = session(vec![
+            speed(0, 20.0, false),
+            speed(1000, 40.0, true),
+            speed(60_000, 100.0, false),
+        ]);
+        let r = RecordingReport::from_session(&s);
+        assert_eq!(r.stats[0].count, 3);
+        assert_eq!(r.stats[0].time_avg, Some(30.0));
+        assert_eq!(r.stats[0].covered_s, 1.0);
+        assert_eq!(r.stats[0].sources, [0x7E8]);
+        assert_eq!(r.coverage[0].precise_frames, 1);
+        assert!(r.coverage[0].keys.contains("speed"));
+    }
+
+    #[test]
+    fn coverage_does_not_bridge_explicitly_missing_values() {
+        let rpm = |t_ms, value| Frame {
+            t_ms,
+            values: [("rpm", value)].into_iter().collect(),
+            ..Frame::default()
+        };
+        let r = RecordingReport::from_session(&session(vec![
+            rpm(0, 800.0),
+            Frame {
+                t_ms: 500,
+                missing: vec!["rpm".into()].into_boxed_slice(),
+                ..Frame::default()
+            },
+            rpm(1000, 1000.0),
+            rpm(1500, 1200.0),
+        ]));
+        assert_eq!(r.stats[0].covered_s, 0.5);
+        assert_eq!(r.stats[0].time_avg, Some(1100.0));
+    }
+
+    #[test]
     fn long_charts_are_thinned_but_keep_peaks() {
         let frames = (0..10_000u64)
             .map(|i| Frame {
                 t_ms: i * 100,
                 values: [("rpm", if i == 5_000 { 6500.0 } else { 800.0 })].into(),
-                missing: Default::default(),
+                ..Frame::default()
             })
             .collect();
         let r = RecordingReport::from_session(&session(frames));
@@ -354,7 +511,7 @@ mod tests {
             frames.push(Frame {
                 t_ms: i * 1000,
                 values: [("rpm", 900.0), ("coolant_temp", temp), ("speed", 0.0)].into(),
-                missing: Default::default(),
+                ..Frame::default()
             });
         }
         let s = session(frames);

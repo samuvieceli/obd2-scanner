@@ -645,11 +645,63 @@ async fn disconnect(app: AppHandle, state: State<'_, AppState>) -> CmdResult<()>
 }
 
 #[tauri::command]
-fn set_live(state: State<'_, AppState>, keys: Vec<String>, polling: bool) -> CmdResult<()> {
+fn set_live(
+    state: State<'_, AppState>,
+    keys: Vec<String>,
+    polling: bool,
+    mode: Option<worker::PollingMode>,
+    connection_id: Option<u64>,
+) -> CmdResult<()> {
     let guard = state.worker.lock().unwrap();
-    let w = guard.as_ref().ok_or(ObdError::NotConnected)?;
-    w.set_live(keys, polling)?;
+    let w = guard
+        .as_ref()
+        .filter(|w| connection_id.is_none_or(|id| w.connection_id == id))
+        .ok_or(ObdError::NotConnected)?;
+    w.set_live(keys, polling, mode.unwrap_or_default())?;
     Ok(())
+}
+
+#[tauri::command]
+fn performance_event(
+    state: State<'_, AppState>,
+    connection_id: u64,
+    recording_id: Option<String>,
+    test: String,
+    precise: bool,
+    performance: obd_core::session::PerformanceEvent,
+) {
+    if !matches!(test.as_str(), "0-100" | "100-0" | "40-80" | "80-120") {
+        return;
+    }
+    let guard = state.worker.lock().unwrap();
+    if guard
+        .as_ref()
+        .is_none_or(|w| w.connection_id != connection_id)
+    {
+        return;
+    }
+    debug::perf(
+        "performance test",
+        serde_json::json!({
+            "test": test,
+            "precise": precise,
+            "event": performance,
+        }),
+    );
+    let mut recorder = state.recorder.lock().unwrap();
+    if recording_id.is_some() && recorder.active_id() == recording_id.as_deref() {
+        recorder.push_event(obd_core::session::Event {
+            kind: if precise {
+                "performance_precise"
+            } else {
+                "performance"
+            }
+            .into(),
+            code: test,
+            performance: Some(performance),
+            ..Default::default()
+        });
+    }
 }
 
 #[derive(Serialize)]
@@ -961,10 +1013,13 @@ async fn send_raw(
     let command = obd_core::safety::normalize(&command);
     let t = Duration::from_millis(timeout_ms.unwrap_or(5_000).clamp(100, 60_000));
     on_worker(&state, move |elm| {
+        let app_state = app.state::<AppState>();
+        let terminal = &app_state.terminal_changed_setup;
+        if !terminal.load(Ordering::Relaxed) {
+            elm.standard_addressing()?;
+        }
         if changes_setup {
-            app.state::<AppState>()
-                .terminal_changed_setup
-                .store(true, Ordering::Relaxed);
+            terminal.store(true, Ordering::Relaxed);
         }
         elm.raw_command(&command, t)
     })
@@ -1043,7 +1098,12 @@ fn recording_status(r: &Recorder) -> RecordingStatus {
         last_ended_at_unix_ms: r.last_capture.as_ref().map(|(_, end, _)| *end),
         last_capture_duration_ms: r.last_capture.as_ref().map(|(_, _, duration)| *duration),
         history_error: None,
-        events: r.events().to_vec(),
+        events: r
+            .events()
+            .iter()
+            .filter(|event| event.performance.is_none())
+            .cloned()
+            .collect(),
     }
 }
 
@@ -1389,6 +1449,7 @@ async fn interpret_frames(
         let mut interpreter = obd_core::interpret::Interpreter::new();
         for f in &frames {
             let t = f.t_ms as f64 / 1000.0;
+            interpreter.mark_missing(t, &f.missing);
             for (k, v) in &f.values {
                 interpreter.push(k, t, *v);
             }
@@ -1496,6 +1557,7 @@ pub fn run() {
             retry_vehicle,
             disconnect,
             set_live,
+            performance_event,
             read_dtcs,
             clear_dtcs,
             read_freeze_frame,
