@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { fuelCoverage } from "./fuel-coverage";
 import { analyze, applyCuts, compare, economySeries, fuelPerRow, journeyInputs, keepOnly, logFromFrames, seriesOf, winner, advantage, type JourneyLog } from "./journey";
 
 const KEYS = ["speed", "rpm", "engine_load", "throttle", "coolant_temp", "stft_b1", "ltft_b1", "closed_loop_b1"];
@@ -205,5 +206,68 @@ describe("trip analysis", () => {
     expect(advantage(perKm)).toBeCloseTo(20);
     // Neither is better at distance: no winner.
     expect(winner(rows.find((r) => r.id === "distance")!)).toBeNull();
+  });
+});
+
+describe("fuel reading coverage of a trip", () => {
+  /** Engine running, car stopped, flow not read (null in the log). */
+  const idleNoFlow = (n: number) => repeat(n, { speed: 0, rpm: 800, engine_load: 25, throttle: 12, ...warm });
+
+  it("counts a fully read trip as whole", () => {
+    const a = analyze(log([...idle(300), ...cruise(600, 60, 4)]));
+    expect(a.fuelDueS).toBeCloseTo(899, 0);
+    expect(a.fuelReadS).toBeCloseTo(a.fuelDueS, 5);
+    expect(fuelCoverage(a.fuelReadS, a.fuelDueS)).toBe("complete");
+  });
+
+  it("detects a flow gap while the car stands still, which adds no distance", () => {
+    // 10 min cruising with flow, then 10 min stopped with the engine on and no flow reading.
+    const a = analyze(log([...cruise(600, 60, 4), ...idleNoFlow(600)]));
+    // The distance check alone would call this whole: every kilometre had a reading.
+    expect(a.fuelKm).toBeCloseTo(a.distanceKm, 5);
+    expect(fuelCoverage(a.fuelReadS, a.fuelDueS)).toBe("partial");
+    expect(a.fuelReadS / a.fuelDueS).toBeCloseTo(0.5, 1);
+  });
+
+  it("detects a trip computer switched on halfway through the drive", () => {
+    const noFlow = repeat(600, { speed: 60, rpm: 1800, engine_load: 40, throttle: 20, ...warm });
+    const a = analyze(log([...noFlow, ...cruise(600, 60, 4)]));
+    expect(fuelCoverage(a.fuelReadS, a.fuelDueS)).toBe("partial");
+    // The litres are only the second half's.
+    expect(a.fuelL).toBeCloseTo(0.67, 1);
+  });
+
+  it("treats a flow of exactly zero as a reading, and a missing flow as a gap", () => {
+    // Fuel cut-off while coasting: 0 L/h is a valid reading.
+    const zero = analyze(log([...cruise(300, 60, 4), ...cruise(300, 60, 0)]));
+    expect(zero.fuelReadS).toBeCloseTo(zero.fuelDueS, 5);
+    expect(fuelCoverage(zero.fuelReadS, zero.fuelDueS)).toBe("complete");
+    // The same seconds with no value at all are not.
+    const missing = analyze(log([...cruise(300, 60, 4), ...repeat(300, { speed: 60, rpm: 1800, ...warm })]));
+    expect(fuelCoverage(missing.fuelReadS, missing.fuelDueS)).toBe("partial");
+  });
+
+  it("does not expect a reading while the engine is known to be off", () => {
+    const a = analyze(log([...idle(300), ...repeat(300, { speed: 0, rpm: 0, coolant_temp: 90 })]));
+    expect(a.fuelDueS).toBeCloseTo(299, 0);
+    expect(fuelCoverage(a.fuelReadS, a.fuelDueS)).toBe("complete");
+  });
+
+  it("hides the totals when the flow was almost never read", () => {
+    const a = analyze(log(repeat(600, { speed: 50, rpm: 1500, ...warm })));
+    expect(a.fuelL).toBeUndefined();
+    expect(a.fuelReadS).toBe(0);
+    const mostlyMissing = analyze(log([...cruise(60, 50, 3), ...repeat(540, { speed: 50, rpm: 1500, ...warm })]));
+    expect(fuelCoverage(mostlyMissing.fuelReadS, mostlyMissing.fuelDueS)).toBe("none");
+  });
+
+  it("leaves litres and cost of a partly read trip out of a comparison", () => {
+    const whole = analyze(log(cruise(600, 60, 4)));
+    const partial = analyze(log([...cruise(300, 60, 4), ...idleNoFlow(300)]));
+    const rows = compare(whole, partial, 10, 5);
+    const row = (id: string) => rows.find((r) => r.id === id);
+    expect(row("fuel")).toMatchObject({ a: whole.fuelL, b: undefined });
+    expect(row("cost")).toMatchObject({ a: 10, b: undefined });
+    expect(row("costPerKm")?.b).toBeUndefined();
   });
 });

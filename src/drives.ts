@@ -3,6 +3,7 @@
 //
 // Pure logic plus browser storage, no DOM. Each car (profile) keeps its own
 // drives; the newest MAX_DRIVES of all cars together are stored.
+import { fuelCoverage, type FuelCoverage } from "./fuel-coverage";
 import { FUELS, type FuelType } from "./fuels";
 import { isFiniteNumber, isRecord, readList, writeJson } from "./storage";
 import type { DriveSummary } from "./summary";
@@ -61,6 +62,9 @@ export function driveEconomy(d: DriveSummary): number | undefined {
   const { distance, liters } = economyTotals(d);
   return economy(distance, liters);
 }
+
+/** How much of the drive had a fuel reading (older drives did not keep it: "unknown"). */
+export const driveCoverage = (d: Pick<DriveSummary, "fuelTimeS" | "runningS">): FuelCoverage => fuelCoverage(d.fuelTimeS, d.runningS);
 
 export const driveHasFuel = (d: DriveSummary) => (d.fuelTimeS ?? 0) > 0 || d.fuelL > 0;
 
@@ -136,6 +140,8 @@ export interface MonthTotals {
   fuelKm: number;
   economyFuelL: number;
   hasFuel: boolean;
+  /** Drives whose fuel flow was read only in part: the litres (and cost) are a lower bound. */
+  partialFuel: number;
   /** Sum of the drives that have a cost (undefined when none has). */
   cost?: number;
   /** Drives without a cost (older ones, or no price set). */
@@ -150,7 +156,7 @@ export function monthlyTotals(drives: StoredDrive[]): MonthTotals[] {
     const at = new Date(d.endedAt);
     const month = `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, "0")}`;
     let m = by.get(month);
-    if (!m) by.set(month, (m = { month, drives: 0, distanceKm: 0, fuelL: 0, fuelKm: 0, economyFuelL: 0, hasFuel: false, noCost: 0 }));
+    if (!m) by.set(month, (m = { month, drives: 0, distanceKm: 0, fuelL: 0, fuelKm: 0, economyFuelL: 0, hasFuel: false, partialFuel: 0, noCost: 0 }));
     m.drives++;
     m.distanceKm += d.distanceKm;
     m.fuelL += d.fuelL;
@@ -158,6 +164,7 @@ export function monthlyTotals(drives: StoredDrive[]): MonthTotals[] {
     m.fuelKm += covered.distance;
     m.economyFuelL += covered.liters;
     m.hasFuel ||= driveHasFuel(d);
+    if (driveHasFuel(d) && ["partial", "none"].includes(driveCoverage(d))) m.partialFuel++;
     if (d.cost !== undefined) m.cost = (m.cost ?? 0) + d.cost;
     else m.noCost++;
   }

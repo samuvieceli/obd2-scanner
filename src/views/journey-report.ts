@@ -4,12 +4,13 @@
 import { BAND_KMH, CITY_MAX_KMH, economySeries, seriesOf, WARM_C, type JourneyAnalysis, type JourneyLog, type Tip } from "../journey";
 import type { JourneyMeta } from "../journey-store";
 import { tripCost } from "../cost";
+import { fuelCoverage } from "../fuel-coverage";
 import { flexPair } from "../fuels";
 import { fmtNum, getLang, pidText, t } from "../i18n";
 import { prefs } from "../prefs";
 import { baseUnitOf, escapeHtml as e, displayValue, fmtValue, unitOf } from "../ui";
 import { consumption, displayUnit, toDisplay } from "../units";
-import { distanceText, economyText, moneyText, volumeText } from "./drive-history";
+import { coverageNote, coverageText, distanceText, economyText, moneyText, volumeText } from "./drive-history";
 import { reportPage, seriesSvg } from "./report";
 
 export const durationText = (s: number) => {
@@ -26,7 +27,8 @@ export function journeyTitle(m: JourneyMeta): string {
 }
 
 export function journeyCost(m: JourneyMeta, a: JourneyAnalysis) {
-  if (a.fuelL === undefined || (m.source === "recording" && !m.fuelRegion)) return undefined;
+  // Almost no fuel reading: the litres say nothing about the trip, so no cost either.
+  if (a.fuelL === undefined || fuelCoverage(a.fuelReadS, a.fuelDueS) === "none" || (m.source === "recording" && !m.fuelRegion)) return undefined;
   return tripCost(a.fuelL, m.fuel, m.ethanolPercent, prefs().fuelPrices, m.fuelRegion ?? prefs().fuelRegion);
 }
 
@@ -40,13 +42,15 @@ export function mainRows(m: JourneyMeta, a: JourneyAnalysis): Row[] {
   ];
   if (a.fuelL !== undefined) {
     const region = m.fuelRegion ?? prefs().fuelRegion;
-    rows.push([t("journey.facts.fuel"), volumeText(a.fuelL)]);
+    // Partial reading: litres and cost are only what was read, and say so.
+    const cover = fuelCoverage(a.fuelReadS, a.fuelDueS);
+    rows.push([t("journey.facts.fuel"), coverageText(volumeText(a.fuelL), cover)]);
     rows.push([t("journey.facts.economy"), economyText(a.kmPerL)]);
     const c = journeyCost(m, a);
-    if (c) rows.push([t("journey.facts.cost"), c.cost !== undefined ? moneyText(c.cost, region) : t("journey.facts.noPrice")]);
+    if (c) rows.push([t("journey.facts.cost"), c.cost !== undefined ? coverageText(moneyText(c.cost, region), cover) : t("journey.facts.noPrice")]);
     if (m.fuel === "auto" && c?.asGasoline !== undefined && c.asEthanol !== undefined) {
       const pair = flexPair(region);
-      rows.push([t("journey.facts.flex"), t("journey.facts.flexValue", { g: moneyText(c.asGasoline, region), e: moneyText(c.asEthanol, region) }), t("cost.breakEven", { pct: Math.round(c.breakEven * 100), ethanol: t(`settings.fuelShort.${pair.ethanol}`), regular: t(`settings.fuelShort.${pair.gasoline}`) })]);
+      rows.push([t("journey.facts.flex"), coverageText(t("journey.facts.flexValue", { g: moneyText(c.asGasoline, region), e: moneyText(c.asEthanol, region) }), cover), t("cost.breakEven", { pct: Math.round(c.breakEven * 100), ethanol: t(`settings.fuelShort.${pair.ethanol}`), regular: t(`settings.fuelShort.${pair.gasoline}`) })]);
     }
   }
   rows.push([t("journey.facts.avgSpeed"), speedText(a.avgMovingKmh), t("journey.facts.avgSpeedHelp")]);
@@ -135,7 +139,10 @@ export function trustNotes(m: JourneyMeta, a: JourneyAnalysis): string[] {
   const out: string[] = [];
   const methods = m.methods ?? (m.method ? [m.method] : []);
   if (a.fuelL === undefined) out.push(t("journey.noFuel"));
-  if (a.fuelL !== undefined && a.distanceKm >= 1 && a.fuelKm < a.distanceKm * 0.95) {
+  // Coverage is judged by time first: a gap while stopped adds no distance.
+  const timeNote = a.fuelL !== undefined ? coverageNote(a.fuelReadS, a.fuelDueS) : "";
+  if (timeNote) out.push(timeNote);
+  else if (a.fuelL !== undefined && a.distanceKm >= 1 && a.fuelKm < a.distanceKm * 0.95) {
     out.push(t("journey.fuelPartial", { pct: Math.round((1 - a.fuelKm / a.distanceKm) * 100) }));
   }
   if (methods.some((m) => m === "maf" || m === "map") && !m.calibrated) out.push(t("journey.notCalibrated"));

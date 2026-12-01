@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compareByFuel, fuelGroup, monthlyTotals, usualKmPerL, type StoredDrive } from "./drives";
+import { compareByFuel, driveCoverage, fuelGroup, monthlyTotals, usualKmPerL, type StoredDrive } from "./drives";
 
 function drive(fuel: StoredDrive["fuel"], km: number, l: number, extra: Partial<StoredDrive> = {}): StoredDrive {
   return {
@@ -73,5 +73,24 @@ describe("trip history", () => {
     const enough = [...few, drive("gasoline", 20, 1)];
     expect(usualKmPerL(enough, "gasoline")).toBeCloseTo(40 / 3);
     expect(usualKmPerL(enough, "ethanol")).toBeUndefined();
+  });
+});
+
+describe("partly read fuel in the history", () => {
+  const at = (day: number) => new Date(2026, 10, day).getTime();
+
+  it("marks the month when a drive had the fuel flow read only in part", () => {
+    const whole = drive("gasoline", 10, 1, { endedAt: at(1), fuelTimeS: 1000 });
+    const partial = drive("gasoline", 10, 0.4, { endedAt: at(2), fuelTimeS: 400 });
+    const [month] = monthlyTotals([whole, partial]);
+    expect(month.partialFuel).toBe(1);
+    expect(driveCoverage(whole)).toBe("complete");
+    expect(driveCoverage(partial)).toBe("partial");
+  });
+
+  it("does not mark old drives that kept no reading time, nor whole ones", () => {
+    const old = drive("gasoline", 10, 1, { endedAt: at(1) });
+    expect(driveCoverage(old)).toBe("unknown");
+    expect(monthlyTotals([old, drive("gasoline", 5, 0.5, { endedAt: at(2), fuelTimeS: 1000 })])[0].partialFuel).toBe(0);
   });
 });
