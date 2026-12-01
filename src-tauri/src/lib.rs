@@ -1559,7 +1559,7 @@ async fn save_file(state: State<'_, AppState>, path: String, data: Vec<u8>) -> C
 /// Saves text produced by the UI (HTML report, trip CSV).
 #[tauri::command]
 async fn save_text(state: State<'_, AppState>, path: String, text: String) -> CmdResult<()> {
-    let path = files::write_grant(&state, &path, &["html", "csv"])?;
+    let path = files::write_grant(&state, &path, &["html", "csv", "json"])?;
     blocking(move || {
         files::write_atomic(&path, text.as_bytes()).map_err(|e| CmdError::other("file", e))?;
         debug::saved("text", &path);

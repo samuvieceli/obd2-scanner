@@ -345,6 +345,14 @@ Em **Configurações** há 8 temas. O **Noturno** (vermelho no preto) não ofusc
 
 Em **Configurações → Veículos (perfis)**, clique em **Novo veículo** para cada carro e informe nome e combustível. Depois da primeira leitura, o perfil mostra como o consumo desse carro é calculado (vazão de combustível, sensor MAF ou sensor MAP). Só em carros com MAP aparecem a cilindrada e a eficiência volumétrica, porque só ali elas entram na conta (enquanto o carro não foi lido, aparece só a cilindrada). Cada perfil tem os seus próprios alertas e resultados de desempenho. Ao conectar, o programa lê o chassi (VIN) e **ativa sozinho** o perfil correspondente. Para um chassi novo, você pode criar um perfil ou usar o Padrão. O perfil ativo também pode ser trocado na caixa no canto inferior esquerdo da janela.
 
+## 10a. Cópia de segurança
+
+Em **Configurações → Cópia de segurança**, **Salvar cópia de segurança** cria um arquivo `.json` com seus carros, calibrações da bomba, limites de alerta, perfis de conexão, unidades e (se a caixa estiver marcada) as viagens salvas. As gravações não entram: elas já saem em CSV ou JSON. Use quando for trocar de computador, passar do instalador para a versão portátil ou desinstalar (a versão portátil guarda os dados numa pasta separada, então nada passa sozinho de uma para a outra).
+
+O arquivo contém o chassi (VIN) e os nomes dos carros: guarde com cuidado. Para compartilhar, marque **Tirar chassi e nomes**.
+
+**Restaurar cópia de segurança** abre o arquivo, confere tudo e mostra o resumo. **Juntar com o que tenho** só acrescenta o que falta (um carro com o mesmo chassi conta como o mesmo carro). **Substituir** troca as configurações e os carros pelos da cópia, depois de uma confirmação. Em nenhum dos dois casos viagens são apagadas. Depois de restaurar, o programa recarrega sozinho.
+
 ## 11. Idioma e unidades
 
 O idioma fica em **Configurações → Aparência e idioma** e também na caixa no canto inferior esquerdo da janela. São três:
