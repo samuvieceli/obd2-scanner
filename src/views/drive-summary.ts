@@ -123,7 +123,7 @@ export function initDriveSummary() {
     lastT = t_;
     for (const k of activeAlerts) drive.noteAlert(k);
     const now = recentValues();
-    finished(drive.push(dt, now, trip.lph));
+    finished(drive.push(dt, now, trip.lph, Date.now(), state.speedReadT));
   });
   on("connection", () => {
     if (!state.playback && !hasLiveReadings()) lastT = null;

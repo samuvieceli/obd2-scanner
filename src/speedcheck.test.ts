@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { implausibleJump, SpeedFilter, speedSpikes } from "./speedcheck";
 import { PerfDetector } from "./perf";
-import { analyze, type JourneyLog } from "./journey";
+import { analyze, logFromFrames, type JourneyLog } from "./journey";
+import { Drive } from "./summary";
 
 describe("speed plausibility", () => {
   it("tells a real change of speed from a reading error", () => {
@@ -18,6 +19,48 @@ describe("speed plausibility", () => {
     expect(f.push(2, 61)).toBe(61);
     expect(f.push(3, 0)).toBeUndefined();
     expect(f.push(4, 0)).toBe(0); // still 0: the car really is stopped (or the old value was wrong)
+  });
+
+  it("live: a cached speed repeated by another sensor's frame is judged once", () => {
+    const f = new SpeedFilter();
+    expect(f.push(0, 40, 0)).toBe(40);
+    expect(f.push(1, 255, 1)).toBeUndefined(); // new sample: glitch
+    expect(f.push(2, 255, 1)).toBeUndefined(); // RPM-only frame, same cached sample: still the glitch
+    expect(f.push(3, 40, 3)).toBe(40); // new sample
+    // a good speed repeated from the cache stays good and does not move the reference
+    expect(f.push(4, 40, 3)).toBe(40);
+    // without the read time every call is a new sample (old behaviour)
+    const g = new SpeedFilter();
+    g.push(0, 40);
+    expect(g.push(1, 255)).toBeUndefined();
+    expect(g.push(2, 255)).toBe(255);
+  });
+
+  it("recording: the spike and its cached repeat leave the trip log, like a live trip", () => {
+    const frames: { t_ms: number; values: Record<string, number> }[] = [
+      { t_ms: 0, values: { speed: 40, rpm: 1500 } },
+      { t_ms: 1000, values: { speed: 40, rpm: 1500 } },
+      { t_ms: 2000, values: { speed: 255, rpm: 1500 } },
+      { t_ms: 3000, values: { rpm: 1500 } }, // RPM only: the cached 255 is still there
+      { t_ms: 4000, values: { speed: 40, rpm: 1500 } },
+      { t_ms: 5000, values: { speed: 40, rpm: 1500 } },
+    ];
+    const log = logFromFrames(frames, () => undefined);
+    const i = log.keys.indexOf("speed") + 2;
+    expect(log.rows.map((r) => r[i])).toEqual([40, 40, null, null, 40, 40]);
+    expect(analyze(log).distanceKm).toBeCloseTo((3 * 40) / 3600, 6);
+  });
+
+  it("drive summary: the spike is not counted twice by a frame of another sensor", () => {
+    const d = new Drive();
+    for (let i = 0; i < 130; i++) {
+      const spike = i === 60 || i === 61; // 61 is an RPM-only frame repeating the cached 255
+      d.push(i === 0 ? 0 : 1, { speed: spike ? 255 : 40, rpm: 1500 }, undefined, 0, i === 61 ? 60 : i);
+    }
+    const s = d.finish("disconnected", 0)!;
+    expect(s.maxSpeed).toBe(40);
+    // 129 intervals at 40 km/h, minus the two skipped ones
+    expect(s.distanceKm).toBeCloseTo((127 * 40) / 3600, 6);
   });
 
   it("log: finds isolated spikes only", () => {
