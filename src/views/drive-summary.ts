@@ -11,7 +11,7 @@ import { emit, hasLiveReadings, isDemo, on, recentValues, state } from "../store
 import { Drive, type DriveSummary } from "../summary";
 import { captureFuelSnapshot, replayFuelSnapshot, trip } from "../trip";
 import { isSeeking } from "../playback";
-import { button, fmtValue, h, unitOf } from "../ui";
+import { button, fmtValue, h, lockBackground, unitOf } from "../ui";
 import { consumption, displayUnit, toDisplay } from "../units";
 import { coverageNote, coverageText } from "./drive-history";
 
@@ -66,9 +66,13 @@ function alertText(s: DriveSummary): string {
   return s.alerts.length ? t("summary.alerts", { names: s.alerts.map((k) => pidText(k).name).join(", ") }) : t("summary.noAlerts");
 }
 
+let unlock: (() => void) | null = null;
+
 export function closeSummary() {
   open?.remove();
   open = null;
+  unlock?.();
+  unlock = null;
 }
 
 export function showSummary(s: DriveSummary) {
@@ -104,6 +108,7 @@ export function showSummary(s: DriveSummary) {
       ),
     ),
   );
+  unlock = lockBackground();
   document.body.append(box);
   open = box;
   (box.querySelector(".btn-primary") as HTMLElement | null)?.focus();

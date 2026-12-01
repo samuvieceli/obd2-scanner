@@ -1,7 +1,7 @@
 // "Abasteci" window: asks how much fuel the pump showed (litres or gallons), shows what the program
 // calculated since "Tanque cheio" and applies the pump calibration (refuel.ts).
 import { fmtNum, getLang, t } from "../i18n";
-import { button, h, toast } from "../ui";
+import { button, h, lockBackground, toast } from "../ui";
 import { displayUnit, fromDisplay, toDisplay } from "../units";
 import { MIN_CALC_L, MIN_KM, type FillResult } from "../refuel";
 import { correction, fillTracker, finishFill } from "../trip";
@@ -9,9 +9,13 @@ import { profile } from "../prefs";
 
 let open: HTMLElement | null = null;
 
+let unlock: (() => void) | null = null;
+
 function close() {
   open?.remove();
   open = null;
+  unlock?.();
+  unlock = null;
 }
 
 /** Amount of fuel in the chosen volume unit, e.g. "38,5 L" or "10.2 gal". */
@@ -82,6 +86,7 @@ export function openRefuelDialog() {
       h("div", { class: "row" }, button(t("refuel.confirm"), confirm, "primary"), button(t("common.cancel"), close, "ghost")),
     ),
   );
+  unlock = lockBackground();
   document.body.append(box);
   open = box;
   input.focus();
