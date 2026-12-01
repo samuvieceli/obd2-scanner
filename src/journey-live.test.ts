@@ -110,6 +110,28 @@ describe("live trips", () => {
     expect(journey.activeTotals()).toMatchObject({ distanceKm: 0.01, runningS: 1 });
   });
 
+  it("a speed spike does not inflate the live distance, even with an RPM-only frame in between", async () => {
+    const { store, journey } = await setup();
+    const { analyze } = await import("./journey");
+    const frame = (values: Record<string, number>) => {
+      vi.advanceTimersByTime(1_000);
+      store.pushFrame({ t_ms: Date.now(), values, missing: [], deferred: [], rate_hz: 1 });
+    };
+    await journey.startJourney();
+    for (let i = 0; i < 3; i++) frame({ rpm: 1500, speed: 40 });
+    frame({ rpm: 1500, speed: 255 }); // glitch
+    frame({ rpm: 1500 }); // another sensor: the cached 255 comes back in the row
+    frame({ rpm: 1500, speed: 40 });
+    for (let i = 0; i < 3; i++) frame({ rpm: 1500, speed: 40 });
+    const { log } = journey.active!;
+    const speeds = log.rows.map((r) => r[log.keys.indexOf("speed") + 2]);
+    expect(speeds).toEqual([40, 40, 40, null, null, 40, 40, 40, 40]);
+    const live = journey.activeTotals()!;
+    // 40 km/h for the 6 intervals with a valid speed (the first row starts the clock)
+    expect(live.distanceKm).toBeCloseTo((6 * 40) / 3600, 6);
+    expect(analyze(log).distanceKm).toBeCloseTo(live.distanceKm, 9);
+  });
+
   it("keeps a persisted short trip open when deletion fails and allows retry", async () => {
     const { journey } = await setup();
     await journey.startJourney();
