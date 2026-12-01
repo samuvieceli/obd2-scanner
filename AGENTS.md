@@ -36,7 +36,8 @@ Decisão do dono (01/12/2026). Comece no degrau mais barato que serve e suba um 
 - Textos, traduções, `docs/`, pesquisa, propostas, revisões, bug de interface ou do app: Sonnet 5.5 médio.
 - Função nova aprovada, `crates/obd-core/`, `crates/obd-ai/`, bases de dados: Opus 5.5 médio. O núcleo do carro nunca fica abaixo disso.
 - Suba um degrau se: falhou 2 vezes no mesmo ponto; mais de ~8 arquivos ou ~300 linhas de código; tocou duas áreas; a causa é desconhecida.
-- Opus 5.5 alto ou Fable 5.2: peça ao dono com um cartão de decisão (motivo e custo) e espere. Nunca `xhigh` nem `max`.
+- Opus 5.5 alto: peça ao dono com um cartão de decisão (motivo e custo) e espere. Nunca `xhigh` nem `max`.
+- Fable 5.2 (o dobro do custo do Opus): só em situação extrema, como o Opus 5.5 alto já ter falhado num problema crítico do núcleo do carro ou da segurança, e sempre com cartão de decisão.
 
 ## Comandos e mapa do código
 
