@@ -209,7 +209,7 @@ function renderLink() {
   const text =
     l.state === "reconnecting"
       ? t("link.reconnectingBanner", { attempt: l.attempt, s: l.nextInS })
-      : t("link.recoveringBanner");
+      : t(l.state === "reconnected" ? "link.recheckingBanner" : "link.recoveringBanner");
   linkEl.append(
     h("span", { class: "spinner", "aria-hidden": "true" }),
     h("div", { class: "grow" }, h("strong", null, text), h("p", { class: "small muted" }, t(`link.${l.state}Help`))),

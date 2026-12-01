@@ -1846,6 +1846,8 @@ const enUS: Messages = {
     recoveringBanner: "The adapter stopped answering. Restarting the adapter...",
     recoveringHelp: "The app checks whether the adapter responds and restores its settings if it froze or restarted.",
     reconnectingBanner: "Connection lost. Reconnecting (attempt {attempt}, next in {s} s)...",
+    recheckingBanner: "Adapter reconnected. Identifying the vehicle...",
+    reconnectedHelp: "Live readings resume after the vehicle identification check.",
     reconnectingHelp: "Keep the adapter powered and close to the computer. If nothing changes within a minute, unplug the adapter from the OBD port for 10 seconds and plug it back.",
     recovered: "The vehicle is responding again.",
     reconnected: "Adapter reconnected. The vehicle responded.",

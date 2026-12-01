@@ -1844,6 +1844,8 @@ const ptBR = {
     recoveringBanner: "O adaptador parou de responder. Reiniciando o adaptador...",
     recoveringHelp: "O programa verifica se o adaptador responde e reinicia a configuração se detectar travamento ou reinício.",
     reconnectingBanner: "Conexão perdida. Tentando reconectar (tentativa {attempt}, próxima em {s} s)...",
+    recheckingBanner: "Adaptador reconectado. Identificando o veículo...",
+    reconnectedHelp: "As leituras ao vivo voltam após a verificação do chassi.",
     reconnectingHelp: "Mantenha o adaptador ligado e perto do computador. Se nada mudar em um minuto, tire o adaptador da tomada OBD por 10 segundos e coloque de volta.",
     recovered: "O veículo voltou a responder.",
     reconnected: "Adaptador reconectado. O veículo respondeu.",
