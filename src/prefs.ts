@@ -113,13 +113,16 @@ export function newProfile(name: string, id = `p${Date.now().toString(36)}`): Pr
 type Stored = Partial<Prefs> & Partial<Omit<Profile, "id" | "name" | "vin">>;
 
 function load(): Prefs {
-  let stored: Stored = {};
   try {
-    const v: unknown = JSON.parse(localStorage.getItem("prefs") ?? "{}");
-    stored = v && typeof v === "object" ? (v as Stored) : {};
+    return parsePrefs(JSON.parse(localStorage.getItem("prefs") ?? "{}"));
   } catch {
-    stored = {};
+    return parsePrefs({});
   }
+}
+
+/** Turns whatever was saved (older versions, damaged entries, a backup file) into usable preferences. */
+export function parsePrefs(raw: unknown): Prefs {
+  const stored: Stored = raw && typeof raw === "object" ? (raw as Stored) : {};
   let profiles = Array.isArray(stored.profiles) && stored.profiles.length ? stored.profiles : null;
   if (!profiles) {
     const first = newProfile(t("profiles.defaultName"), FIRST_PROFILE);
@@ -169,6 +172,16 @@ let cache: Prefs | null = null;
 export function prefs(): Prefs {
   cache ??= load();
   return cache;
+}
+
+/** Puts restored preferences in place of the current ones (see backup.ts). */
+export function replacePrefs(next: Prefs) {
+  cache = next;
+  try {
+    localStorage.setItem("prefs", JSON.stringify(next));
+  } catch {
+    /* not remembered, still applied for this session */
+  }
 }
 
 export function savePrefs(change: Partial<Prefs>) {

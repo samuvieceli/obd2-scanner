@@ -1,0 +1,110 @@
+import { describe, expect, it } from "vitest";
+import { BACKUP_FORMAT, backupStorage, buildBackup, parseBackup, planRestore, type BackupFile, type BackupJourney } from "./backup";
+import { newProfile, parsePrefs, type Prefs } from "./prefs";
+
+const VIN_A = "9BWAB45UXRT000123";
+
+function prefsWith(...profiles: ReturnType<typeof newProfile>[]): Prefs {
+  return parsePrefs({ profiles, activeProfile: profiles[0].id, linkProfiles: [], linkLibrary: [] });
+}
+
+function car(id: string, name: string, vin: string | null = null) {
+  return { ...newProfile(name, id), vin };
+}
+
+function trip(id: string, profileId: string): BackupJourney {
+  return {
+    meta: { id, profileId, name: "Praia", note: "volta", startedAt: 1000, fuel: "auto", source: "live", method: null, calibrated: false, distanceKm: 12, runningS: 600 },
+    log: { keys: ["rpm"], rows: [[0, 1.2, 800], [1, null, 900]] },
+  };
+}
+
+function store(entries: Record<string, string>) {
+  const keys = Object.keys(entries);
+  return { length: keys.length, key: (i: number) => keys[i] ?? null, getItem: (k: string) => entries[k] ?? null };
+}
+
+const make = (prefs: Prefs, journeys: BackupJourney[] = [], anonymous = false) =>
+  buildBackup({ prefs, storage: { "trips:a": JSON.stringify({ a: 1 }) }, journeys, appVersion: "0.9.0", anonymous, carName: (n) => `Carro ${n}`, now: new Date("2026-12-01T12:00:00Z") });
+
+const reread = (b: BackupFile) => {
+  const r = parseBackup(JSON.stringify(b));
+  if ("error" in r) throw new Error(r.error);
+  return r;
+};
+
+const empty = (prefs: Prefs) => ({ prefs, journeyIds: new Set<string>(), storageKeys: new Set<string>() });
+
+describe("backup file", () => {
+  it("round-trips settings, cars and trips", () => {
+    const prefs = prefsWith(car("a", "Onix", VIN_A));
+    const { backup, skipped } = reread(make(prefs, [trip("j1", "a")]));
+    expect(skipped).toBe(0);
+    expect(backup.format).toBe(BACKUP_FORMAT);
+    expect(parsePrefs(backup.prefs).profiles[0].vin).toBe(VIN_A);
+    expect(backup.journeys[0].log?.rows).toHaveLength(2);
+  });
+
+  it("can leave out chassis numbers and names to be shared", () => {
+    const prefs = prefsWith(car("a", "Onix da Ana", VIN_A));
+    const text = JSON.stringify(make(prefs, [trip("j1", "a")], true));
+    expect(text).not.toContain(VIN_A);
+    expect(text).not.toContain("Onix da Ana");
+    expect(text).not.toContain("Praia");
+    expect(parsePrefs((reread(make(prefs, [], true)).backup).prefs).profiles[0].name).toBe("Carro 1");
+  });
+
+  it("refuses what is not a backup, a newer version, damaged text and wrong fields", () => {
+    const good = JSON.parse(JSON.stringify(make(prefsWith(car("a", "Onix")))));
+    expect(parseBackup("{not json")).toEqual({ error: "json" });
+    expect(parseBackup(JSON.stringify({ ...good, format: "other" }))).toEqual({ error: "format" });
+    expect(parseBackup(JSON.stringify({ ...good, version: 2 }))).toEqual({ error: "version" });
+    expect(parseBackup(JSON.stringify({ ...good, journeys: "x" }))).toEqual({ error: "fields" });
+    expect(parseBackup(JSON.stringify({ ...good, prefs: [] }))).toEqual({ error: "fields" });
+  });
+
+  it("drops damaged trips and unknown or invalid storage entries one by one", () => {
+    const good = JSON.parse(JSON.stringify(make(prefsWith(car("a", "Onix")), [trip("j1", "a"), trip("j2", "a")])));
+    good.journeys[1].log.rows = [["texto"]];
+    good.journeys.push({ meta: { id: 3 }, log: null }, trip("j1", "a"));
+    good.storage = { lang: "xx", theme: "dark", "trips:a": "[1]", "trips:": "{}", virus: "{}", "fill:a": '{"since":1}' };
+    const r = parseBackup(JSON.stringify(good));
+    if ("error" in r) throw new Error(r.error);
+    expect(r.backup.journeys.map((j) => j.meta.id)).toEqual(["j1"]);
+    expect(r.skipped).toBe(3);
+    expect(Object.keys(r.backup.storage).sort()).toEqual(["fill:a", "theme"]);
+  });
+
+  it("only collects the entries that belong in a backup", () => {
+    const entries = { prefs: "{}", lang: "pt-BR", "trips:a": '{"a":1}', connectionForm: '{"port":"COM3"}', theme: "dark", other: "1", chartKeys: "oops" };
+    expect(Object.keys(backupStorage(store(entries))).sort()).toEqual(["lang", "theme", "trips:a"]);
+  });
+});
+
+describe("restoring", () => {
+  const file = (...journeys: BackupJourney[]) => reread(make(prefsWith(car("a", "Onix", VIN_A), car("b", "Gol")), journeys)).backup;
+
+  it("merge adds missing cars and trips and keeps what is here", () => {
+    const mine = prefsWith(car("x", "Meu carro", VIN_A));
+    const plan = planRestore(file(trip("j1", "a"), trip("j2", "b")), "merge", { ...empty(mine), journeyIds: new Set(["j2"]) });
+    // "a" has the same chassis number as the car here: same car, not a copy.
+    expect(plan.prefs.profiles.map((p) => p.id)).toEqual(["x", "b"]);
+    expect(plan.cars).toBe(1);
+    expect(plan.journeys.map((j) => [j.meta.id, j.meta.profileId])).toEqual([["j1", "x"]]);
+    expect(plan.storage).toEqual({ "trips:x": '{"a":1}' });
+  });
+
+  it("merge never overwrites the meters of a car that has them", () => {
+    const mine = prefsWith(car("a", "Onix"));
+    const plan = planRestore(file(), "merge", { ...empty(mine), storageKeys: new Set(["trips:a"]) });
+    expect(plan.storage).toEqual({});
+  });
+
+  it("replace takes settings and cars from the file and writes all its trips", () => {
+    const mine = prefsWith(car("x", "Meu carro"));
+    const plan = planRestore(file(trip("j1", "a")), "replace", { ...empty(mine), journeyIds: new Set(["j1"]) });
+    expect(plan.prefs.profiles.map((p) => p.id)).toEqual(["a", "b"]);
+    expect(plan.journeys).toHaveLength(1);
+    expect(plan.storage["trips:a"]).toBeDefined();
+  });
+});
