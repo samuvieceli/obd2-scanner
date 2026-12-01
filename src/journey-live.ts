@@ -9,6 +9,7 @@ import { fuelInterval, fuelReading, type FuelMethod, type FuelSnapshot } from ".
 import { isDieselFuel } from "./fuels";
 import { deleteJourney, listJourneys, loadLog, saveJourney, saveJourneyBatch, type JourneyMeta } from "./journey-store";
 import { profile } from "./prefs";
+import { speedSpikes, SpeedFilter } from "./speedcheck";
 import { captureFuelSnapshot } from "./trip";
 import { emit, isDemo, isSupported, on, readKeys, recentFuelValues, setProblemPanel, state } from "./store";
 
@@ -32,6 +33,8 @@ let lastSampleMs = -Infinity;
 let lastSaveMs = 0;
 let sampleAfter = -Infinity;
 let breakBeforeSample = false;
+/** Same check as the final analysis (`speedSpikes`), applied sample by sample while recording. */
+const speedFilter = new SpeedFilter();
 let starting = false;
 let discarding = false;
 
@@ -56,7 +59,7 @@ class JourneyTotals {
   private ethanolSum = 0;
   private ethanolSamples = 0;
 
-  add(row: JourneyLog["rows"][number], keys: string[], newSegment: boolean) {
+  add(row: JourneyLog["rows"][number], keys: string[], newSegment: boolean, dropSpeed = false) {
     const t = row[0] ?? 0;
     const dt = this.time === undefined ? 0 : t - this.time;
     this.time = t;
@@ -71,7 +74,8 @@ class JourneyTotals {
     const rpmIndex = keys.indexOf("rpm") + 2;
     const rpm = rpmIndex >= 2 ? row[rpmIndex] : undefined;
     const fuel = journeyFuel(row[1], rpm);
-    const step = fuelInterval(dt, speedIndex >= 2 ? row[speedIndex] ?? undefined : undefined, fuel);
+    const speed = speedIndex >= 2 && !dropSpeed ? row[speedIndex] ?? undefined : undefined;
+    const step = fuelInterval(dt, speed, fuel);
     this.distanceKm += step.distanceKm;
     this.fuelKm += step.fuelKm;
     this.economyFuelL += step.economyFuelL;
@@ -88,7 +92,12 @@ class JourneyTotals {
 function summarize(log: JourneyLog): JourneyTotals {
   const total = new JourneyTotals();
   const breaks = new Set(log.breaks);
-  log.rows.forEach((row, i) => total.add(row, log.keys, breaks.has(i)));
+  // Trips saved by older versions may still hold a raw spike: skip it like the final analysis does.
+  const speedAt = log.keys.indexOf("speed") + 2;
+  const spikes = speedAt >= 2
+    ? speedSpikes(log.rows.map((r) => r[0] ?? 0), log.rows.map((r) => r[speedAt] ?? undefined))
+    : new Set<number>();
+  log.rows.forEach((row, i) => total.add(row, log.keys, breaks.has(i), spikes.has(i)));
   return total;
 }
 
@@ -171,6 +180,7 @@ export async function startJourney(): Promise<void> {
   lastSampleMs = -Infinity;
   sampleAfter = state.lastFrameT ?? -Infinity;
   breakBeforeSample = false;
+  speedFilter.reset();
   emit("journey");
   emit("connection");
   await checkpoint();
@@ -240,8 +250,17 @@ function onFrame() {
   if (!log.keys.some((k) => v[k] !== undefined)) return;
   lastSampleMs = tick;
   const newSegment = breakBeforeSample;
-  if (newSegment) (log.breaks ??= []).push(log.rows.length);
+  if (newSegment) {
+    (log.breaks ??= []).push(log.rows.length);
+    speedFilter.reset();
+  }
   breakBeforeSample = false;
+  // An impossible speed (255 km/h for one sample) is a reading error: leave it out
+  // of the row, so the live totals and the final analysis see the same trip.
+  // A frame of another sensor repeats the cached speed: same sample, same verdict.
+  if (v.speed !== undefined && speedFilter.push((now - meta.startedAt) / 1000, v.speed, state.speedReadT) === undefined) {
+    delete v.speed;
+  }
   const fuel = fuelReading(v, context);
   noteFuelMethod(meta, fuel?.method);
   const row = [(now - meta.startedAt) / 1000, fuel?.lph ?? null, ...log.keys.map((k) => v[k] ?? null)];
