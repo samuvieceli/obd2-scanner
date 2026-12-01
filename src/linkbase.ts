@@ -13,12 +13,13 @@ import type { LinkRecipe } from "./linkprofile";
 
 export const BUILT_IN_PROFILES: readonly LinkRecipe[] = [
   {
-    // Speed test of 2026-12-01: COM3 at 38400 baud, engine idling, about
+    // Speed test of 2026-12-01 on the project owner's Chevrolet Onix 2022
+    // (the adapter reported CAN 29 bit 500 kbaud): COM3 at 38400 baud, engine idling, about
     // 10 thousand requests. Short groups + digit 1: 85.3 → 118.8 readings/s
     // (+39%), 13.7 ms per request, no failures.
-    id: "builtin-vgate-icar-pro-2s-jeep-compass",
-    name: "Vgate iCar Pro 2S - Jeep Compass",
-    fit: { adapterName: "Vgate iCar Pro 2S", adapterVersion: "ELM327 v2.3", protocol: "7", make: "Jeep", model: "Compass" },
+    id: "builtin-vgate-icar-pro-2s-chevrolet-onix-2022",
+    name: "Vgate iCar Pro 2S - Chevrolet Onix 2022",
+    fit: { adapterName: "Vgate iCar Pro 2S", adapterVersion: "ELM327 v2.3", protocol: "7", make: "Chevrolet", model: "Onix" },
     rule: { shortGroups: true, responseCount: true },
     trust: "project",
     testedAt: Date.UTC(2026, 11, 1, 12),

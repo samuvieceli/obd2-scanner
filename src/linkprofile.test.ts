@@ -95,11 +95,11 @@ describe("connection profiles", () => {
   });
 });
 
-const compassHere: LinkFit = fitHere({ version: "ELM327 v2.3", transport: "COM3 @ 38400", protocol_number: "A7" }, "Jeep / Fiat (Goiana, Brasil)");
+const onixHere: LinkFit = fitHere({ version: "ELM327 v2.3", transport: "COM3 @ 38400", protocol_number: "A7" }, "Chevrolet / GM (Brasil)");
 const recipe = (over: Partial<LinkRecipe> = {}): LinkRecipe => ({
   id: "r1",
-  name: "Vgate iCar Pro 2S - Jeep Compass",
-  fit: { adapterName: "Vgate iCar Pro 2S", adapterVersion: "ELM327 v2.3", protocol: "7", make: "Jeep", model: "Compass" },
+  name: "Vgate iCar Pro 2S - Chevrolet Onix",
+  fit: { adapterName: "Vgate iCar Pro 2S", adapterVersion: "ELM327 v2.3", protocol: "7", make: "Chevrolet", model: "Onix" },
   rule: { shortGroups: true, responseCount: true },
   trust: "project",
   testedAt: Date.UTC(2026, 11, 1, 12),
@@ -110,40 +110,41 @@ const recipe = (over: Partial<LinkRecipe> = {}): LinkRecipe => ({
 
 describe("ready-made connection profiles", () => {
   it("describes the adapter and the car without port, VIN or profile name", () => {
-    expect(compassHere).toEqual({ adapterName: "", adapterVersion: "ELM327 v2.3", protocol: "7", make: "Jeep / Fiat", model: "" });
+    expect(onixHere).toEqual({ adapterName: "", adapterVersion: "ELM327 v2.3", protocol: "7", make: "Chevrolet / GM", model: "" });
     expect(fitHere({ version: "ELM327 v1.5", transport: "BLE IOS-Vlink", protocol_number: "6" }, null).adapterName).toBe("IOS-Vlink");
     expect(protocolNumber(" a6 ")).toBe("6");
     expect(protocolNumber("A")).toBe("A");
     expect(shortMake("Chevrolet (Brasil)")).toBe("Chevrolet");
     expect(shortMake(null)).toBe("");
-    expect(fitName(recipe().fit)).toBe("Vgate iCar Pro 2S - Jeep Compass");
+    expect(fitName(recipe().fit)).toBe("Vgate iCar Pro 2S - Chevrolet Onix");
     expect(fitName(EMPTY_FIT)).toBe("ELM327 - ?");
   });
 
   it("matches only the same adapter version, protocol and make", () => {
     const fit = recipe().fit;
-    expect(fitMatches(fit, compassHere)).toBe(true);
-    expect(fitMatches(fit, { ...compassHere, adapterVersion: "ELM327 v1.5" })).toBe(false);
-    expect(fitMatches(fit, { ...compassHere, protocol: "6" })).toBe(false);
-    expect(fitMatches(fit, { ...compassHere, make: "Chevrolet" })).toBe(false);
+    expect(fitMatches(fit, onixHere)).toBe(true);
+    expect(fitMatches(fit, { ...onixHere, adapterVersion: "ELM327 v1.5" })).toBe(false);
+    expect(fitMatches(fit, { ...onixHere, protocol: "6" })).toBe(false);
+    expect(fitMatches(fit, { ...onixHere, make: "Fiat" })).toBe(false);
+    expect(fitMatches({ ...fit, make: "Jeep" }, { ...onixHere, make: "Jeep / Fiat" })).toBe(true);
     // Missing data never counts as a match (VIN not read, protocol unknown).
-    expect(fitMatches(fit, { ...compassHere, make: "" })).toBe(false);
-    expect(fitMatches({ ...fit, make: "" }, compassHere)).toBe(false);
-    expect(fitMatches(fit, { ...compassHere, protocol: "" })).toBe(false);
+    expect(fitMatches(fit, { ...onixHere, make: "" })).toBe(false);
+    expect(fitMatches({ ...fit, make: "" }, onixHere)).toBe(false);
+    expect(fitMatches(fit, { ...onixHere, protocol: "" })).toBe(false);
   });
 
   it("offers the most trusted, newest profile and never an untested one", () => {
     const other = recipe({ id: "o", trust: "other", testedAt: 9e12 });
     const untested = recipe({ id: "u", trust: "untested" });
     const project = recipe({ id: "p" });
-    expect(readyFor([other, untested, project], compassHere).map((x) => x.id)).toEqual(["p", "o"]);
-    expect(readyFor([untested], compassHere)).toEqual([]);
-    expect(readyFor([project], { ...compassHere, protocol: "6" })).toEqual([]);
+    expect(readyFor([other, untested, project], onixHere).map((x) => x.id)).toEqual(["p", "o"]);
+    expect(readyFor([untested], onixHere)).toEqual([]);
+    expect(readyFor([project], { ...onixHere, protocol: "6" })).toEqual([]);
   });
 
-  it("ships the profile measured on the Jeep Compass, tested by the project", () => {
-    const ready = readyFor(BUILT_IN_PROFILES, compassHere);
-    expect(ready.map((x) => x.name)).toEqual(["Vgate iCar Pro 2S - Jeep Compass"]);
+  it("ships the profile measured on the Onix 2022, tested by the project", () => {
+    const ready = readyFor(BUILT_IN_PROFILES, onixHere);
+    expect(ready.map((x) => x.name)).toEqual(["Vgate iCar Pro 2S - Chevrolet Onix 2022"]);
     expect(ready[0].trust).toBe("project");
     expect(ready[0].rule).toEqual({ shortGroups: true, responseCount: true });
     expect(validRecipes(BUILT_IN_PROFILES)).toHaveLength(BUILT_IN_PROFILES.length);
@@ -166,9 +167,9 @@ describe("ready-made connection profiles", () => {
   });
 
   it("measures with the portable description of the adapter and car", () => {
-    const p = profileFromTest(report(), adapter, onix, 1, compassHere);
+    const p = profileFromTest(report(), adapter, onix, 1, onixHere);
     expect(p.trust).toBe("you");
-    expect(p.fit).toEqual(compassHere);
+    expect(p.fit).toEqual(onixHere);
   });
 });
 
@@ -182,13 +183,13 @@ describe("connection profile files", () => {
     expect(text(f)).not.toMatch(/COM3|car1|vin|carProfile|adapter"/i);
     expect(f.measured).toEqual({ date: "2026-12-01", standardRate: 85.3, optimizedRate: 118.8 });
     expect(f.format).toBe(LINK_FILE_FORMAT);
-    expect(linkFileName(f.fit)).toBe("Vgate-iCar-Pro-2S_Jeep-Compass.obd2-conexao.json");
+    expect(linkFileName(f.fit)).toBe("Vgate-iCar-Pro-2S_Chevrolet-Onix.obd2-conexao.json");
     expect(linkFileName({ ...EMPTY_FIT, adapterVersion: "ELM327 v2.3", make: "Citroën" })).toBe("ELM327-v2.3_Citroen.obd2-conexao.json");
   });
 
   it("cleans the names typed when exporting", () => {
-    const f = toLinkFile(recipe(), { ...recipe().fit, model: " Compass\n  Longitude ", adapterName: "x".repeat(99) });
-    expect(f.fit.model).toBe("Compass Longitude");
+    const f = toLinkFile(recipe(), { ...recipe().fit, model: " Onix\n  Plus ", adapterName: "x".repeat(99) });
+    expect(f.fit.model).toBe("Onix Plus");
     expect(f.fit.adapterName).toHaveLength(60);
   });
 
@@ -212,7 +213,7 @@ describe("connection profile files", () => {
     expect(bad({ ...f, rule: { shortGroups: "yes", responseCount: true } })).toEqual({ error: "fields" });
     expect(bad({ ...f, fit: { ...f.fit, protocol: "3" } })).toEqual({ error: "fields" });
     expect(bad({ ...f, fit: { ...f.fit, adapterVersion: "" } })).toEqual({ error: "fields" });
-    expect(bad({ ...f, fit: { ...f.fit, make: "J\u0000eep" } })).toEqual({ error: "fields" });
+    expect(bad({ ...f, fit: { ...f.fit, make: "Chev\u0000rolet" } })).toEqual({ error: "fields" });
     expect(bad({ ...f, fit: { ...f.fit, model: "x".repeat(61) } })).toEqual({ error: "fields" });
     expect(bad({ ...f, measured: { ...f.measured, standardRate: -1 } })).toEqual({ error: "fields" });
     expect(bad({ ...f, measured: { ...f.measured, optimizedRate: 1e9 } })).toEqual({ error: "fields" });

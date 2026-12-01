@@ -31,16 +31,16 @@ export interface LinkFit {
   adapterVersion: string;
   /** ELM327 protocol number, "6" to "9" for CAN (without the "A" of automatic). */
   protocol: string;
-  /** Car make, e.g. "Jeep" (empty when unknown). */
+  /** Car make, e.g. "Chevrolet" (empty when unknown). */
   make: string;
-  /** Car model, e.g. "Compass" (empty when unknown). */
+  /** Car model, e.g. "Onix" (empty when unknown). */
   model: string;
 }
 
 /** A ready-made profile: the rule and how it was measured, for any computer. */
 export interface LinkRecipe {
   id: string;
-  /** Shown to the person, e.g. "Vgate iCar Pro 2S - Jeep Compass". */
+  /** Shown to the person, e.g. "Vgate iCar Pro 2S - Chevrolet Onix 2022". */
   name: string;
   fit: LinkFit;
   rule: LinkOptimization;
@@ -114,7 +114,7 @@ export function fitHere(a: Pick<AdapterInfo, "version" | "transport" | "protocol
   };
 }
 
-/** "Vgate iCar Pro 2S - Jeep Compass" (or the adapter version / "?" when not known). */
+/** "Vgate iCar Pro 2S - Chevrolet Onix" (or the adapter version / "?" when not known). */
 export function fitName(fit: LinkFit): string {
   const adapter = fit.adapterName || fit.adapterVersion || "ELM327";
   const car = [fit.make, fit.model].filter(Boolean).join(" ") || "?";
@@ -254,7 +254,7 @@ export function toLinkFile(r: LinkRecipe, fit: LinkFit = r.fit): LinkFile {
   };
 }
 
-/** "Vgate-iCar-Pro-2S_Jeep-Compass.obd2-conexao.json" */
+/** "Vgate-iCar-Pro-2S_Chevrolet-Onix.obd2-conexao.json" */
 export function linkFileName(fit: LinkFit): string {
   const part = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^A-Za-z0-9.]+/g, "-").replace(/^-+|-+$/g, "");
   const adapter = part(fit.adapterName || fit.adapterVersion) || "ELM327";
