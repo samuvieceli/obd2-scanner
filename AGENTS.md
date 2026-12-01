@@ -22,7 +22,7 @@ Este repositório segue integralmente as regras descritas em [docs/REGRAS-DO-PRO
 - **P9 — 100% offline:** o aplicativo não deve carregar recursos da internet (sem CDNs, fontes ou scripts externos).
 - **P12 / P13 — Idiomas e português do Brasil:** textos novos em `pt-BR` e `en-US` (com `en-GB` derivado de `en-US`), unidades métricas nos textos-fonte, e português do Brasil natural (sem termos de Portugal como "ecrã", "ficheiro" ou "utilizador").
 - **P16 / P17 — Licença GPL-3.0-or-later:** citar fonte e licença em `docs/CREDITOS.md` para qualquer código ou dado aproveitado.
-- **P18 — Modo demonstração não deixa rastro:** o carro virtual não grava caixa-preta, viagens, calibração, perfil nem acesso da IA.
+- **P18 — Modo demonstração não deixa rastro:** o carro virtual nunca salva nada sozinho (caixa-preta, viagens, totais, calibração, perfil, testes, pré-compra, cópia para a IA); só fica o que a pessoa salva de propósito, identificado como do carro virtual.
 - **P19 — Privacidade da IA:** acesso opcional, desligado por padrão, com aviso de que o que a IA lê vai para os servidores da empresa dela. O padrão "Privado" esconde VIN, perfil e localização. A IA só lê e recebe dados após o registro da consulta.
 - **T20 — Instalador:** só `.exe` e `.zip` portátil (sem `.msi`).
 - **T22 — O CI confere regras mecânicas** (`node tools/check-rules.mjs`, rode antes de abrir o PR). Inclua todos os itens do modelo `.github/pull_request_template.md`, marque a leitura e os demais itens que se aplicam. A tabela "Quem confere cada regra" em `docs/REGRAS-DO-PROJETO.md` indica quais verificações também dependem de revisão.
