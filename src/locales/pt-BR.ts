@@ -1465,6 +1465,7 @@ const ptBR = {
     limits: "O limite de 500 MB vale para as cópias da lista de gravações da IA. Ao passar do limite, as mais antigas sem marca saem primeiro.",
     reset: "Apagar tudo da IA",
     resetConfirm: "Desligar o acesso, apagar todas as cópias guardadas para a IA, a chave e o registro de acessos, e voltar as opções ao padrão (Privado)? As gravações originais não são apagadas.",
+    indexDamaged: "A lista de cópias da IA está danificada e não pode ser lida. Você ainda pode desligar o acesso e apagar tudo da IA; as gravações originais continuam onde estão.",
     keyLost: "A pasta da IA foi criada em outra conta do Windows ou em outro computador e não pode ser aberta aqui. Apague-a para começar de novo (as gravações originais continuam onde estão).",
   },
   debug: {

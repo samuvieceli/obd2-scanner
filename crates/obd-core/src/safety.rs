@@ -187,7 +187,15 @@ mod tests {
             assert!(changes_adapter_setup(c), "{c}");
         }
         for c in [
-            "ATI", "ATRV", "at dp", "ATDPN", "ATPPS", "0100", "03", "0902", "ATSIMHANG",
+            "ATI",
+            "ATRV",
+            "at dp",
+            "ATDPN",
+            "ATPPS",
+            "0100",
+            "03",
+            "0902",
+            "ATSIMHANG",
             "at sim misfire",
         ] {
             assert!(!changes_adapter_setup(c), "{c}");

@@ -298,6 +298,10 @@ export interface AiStatus {
   recordings: AiRecording[];
   /** The folder's key belongs to another Windows account: reset needed. */
   keyLost: boolean;
+  /** The list of copies cannot be read: turning off and deleting still work. */
+  indexDamaged: boolean;
+  /** Copies of saved items, kept apart from `recordings`. */
+  savedCopies: number;
   folder: string;
   claudeSnippet: string;
   claudeConfigured: boolean;

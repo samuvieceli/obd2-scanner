@@ -207,6 +207,7 @@ export function aiSection(): HTMLElement {
       body.append(h("p", { class: "warn-text" }, t("ai.keyLost")), reset);
       return;
     }
+    if (s.indexDamaged) body.append(h("p", { class: "warn-text" }, t("ai.indexDamaged")));
     body.append(
       h(
         "label",
@@ -239,7 +240,7 @@ export function aiSection(): HTMLElement {
       );
     }
     body.append(h("p", { class: "muted small" }, t("ai.limits")));
-    if (c.enabled || s.recordings.length) body.append(reset);
+    if (c.enabled || s.recordings.length || s.savedCopies > 0 || s.indexDamaged) body.append(reset);
   }
 
   render();
