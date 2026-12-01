@@ -37,6 +37,7 @@ export function mount(root: HTMLElement) {
     recBtn.className = `btn ${r.recording ? "btn-danger" : "btn-primary"}`;
     recBtn.disabled = state.connection !== "connected" && !r.recording;
     if (r.recording) statusBox.append(h("p", { class: "rec-text" }, t("sessions.recording", { frames: r.frames })));
+    if (r.recording && r.full) statusBox.append(h("div", { class: "alert alert-warning" }, t("sessions.full")));
     if (r.recording && r.backupFailed) statusBox.append(h("div", { class: "alert alert-warning" }, t("sessions.backupFailed")));
     if (r.recording && !state.polling) statusBox.append(h("p", { class: "muted small" }, t("sessions.needLive")));
     if (savingDiagnostics()) statusBox.append(h("p", { class: "muted small" }, t("sessions.savingDiagnostics")));

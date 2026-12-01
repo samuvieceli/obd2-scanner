@@ -20,7 +20,7 @@ use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use obd_core::session::{Event, Frame, Session, Snapshot};
+use obd_core::session::{Event, Frame, MAX_SESSION_FRAMES, MAX_SESSION_VALUES, Session, Snapshot};
 
 use crate::history::{Capture, HistoryVehicle, now_ms};
 
@@ -90,6 +90,13 @@ impl Drop for Backup {
 #[derive(Default)]
 pub struct Recorder {
     active: Option<(Instant, Session)>,
+    /// Readings in the recording in progress, counted like a file reader does.
+    samples: usize,
+    /// The recording reached the size a file can be reopened with: it keeps
+    /// running but adds no more frames.
+    full: bool,
+    /// Frame and reading limits (the file reader's, lowered only in tests).
+    limits: Option<(usize, usize)>,
     active_capture: Option<Capture>,
     pub last_capture: Option<(Capture, u64, u64)>,
     /// Last finished (or recovered) recording, kept for export. Shared
@@ -129,6 +136,8 @@ impl Recorder {
                 .and_then(|dir| open_backup(dir, &s, &capture));
         }
         self.active_capture = Some(capture);
+        self.samples = 0;
+        self.full = false;
         self.active = Some((Instant::now(), s));
     }
 
@@ -151,6 +160,15 @@ impl Recorder {
             return;
         };
         frame.t_ms = start.elapsed().as_millis() as u64;
+        let (max_frames, max_samples) = self
+            .limits
+            .unwrap_or((MAX_SESSION_FRAMES, MAX_SESSION_VALUES));
+        let samples = frame.sample_count();
+        if s.frames.len() >= max_frames || self.samples + samples > max_samples {
+            self.full = true;
+            return;
+        }
+        self.samples += samples;
         if let Some(b) = self.backup.as_mut() {
             b.enqueue(|| BackupEntry::Frame(frame.clone()));
         }
@@ -296,6 +314,12 @@ impl Recorder {
             }
         }
         self.last.as_deref()
+    }
+
+    /// The recording in progress is as big as a file can be reopened with and
+    /// no longer adds frames.
+    pub fn is_full(&self) -> bool {
+        self.active.is_some() && self.full
     }
 
     pub fn frame_count(&self) -> usize {
@@ -686,6 +710,24 @@ mod tests {
         assert!(r.backup_failed());
         assert!(r.backup.as_ref().unwrap().tx.is_none());
         assert_eq!(r.stop().unwrap().frames.len(), 3);
+    }
+
+    #[test]
+    fn a_recording_stops_adding_frames_where_a_file_can_still_be_reopened() {
+        let mut r = Recorder::default();
+        r.limits = Some((3, 100));
+        r.start(Session::default(), HistoryVehicle::default());
+        for value in [800.0, 850.0, 900.0] {
+            r.push(frame(value));
+        }
+        assert!(!r.is_full());
+        r.push(frame(950.0));
+        assert!(r.is_full());
+        assert_eq!(r.frame_count(), 3);
+        let saved = r.stop().unwrap().clone();
+        let back = Session::from_json(&saved.to_json()).unwrap();
+        assert_eq!(back.frames.len(), 3);
+        assert!(!r.is_full());
     }
 
     #[test]
