@@ -2,7 +2,7 @@ import { canAddress } from "../units";
 // Live dashboard: value cards for the selected parameters + interpretation.
 import { api } from "../api";
 import { pidText, t } from "../i18n";
-import { confirmedParameterKeys, DEFAULT_KEYS, displayKeys, emit, hasLiveReadings, hasLiveSource, invalidateLiveReadings, isLiveAvailable, isSupported, meta, on, readKeys, setDashboardPanel, setLiveKeys, setProblemPanel, shownValue, state, supportStatus, vehicleParametersReady } from "../store";
+import { confirmedParameterKeys, DEFAULT_KEYS, displayKeys, emit, hasLiveReadings, hasLiveSource, invalidateLiveReadings, isDemo, isLiveAvailable, isSupported, meta, on, readKeys, setDashboardPanel, setLiveKeys, setProblemPanel, shownValue, state, supportStatus, vehicleParametersReady } from "../store";
 import { warmBadge, busy, button, clear, displayValue, errorText, fmtValue, h, infoTip, notConnected, pidMatches, pidPickerText, pidTip, toast, unitOf } from "../ui";
 import type { Category } from "../api";
 import { findingList } from "./findings";
@@ -69,7 +69,11 @@ export async function toggleRecording({ prompt = true } = {}) {
   state.recording = recording;
   emit("recording");
   // Codes, readiness and Mode 06 are saved with the recording.
-  if (starting) saveDiagnostics("start", recording.activeId);
+  if (starting) {
+    // The reads below pause the live values for about 2 seconds.
+    if (state.connection === "connected" && !isDemo() && !state.playback) toast(t("sessions.recordingPause"), "info");
+    saveDiagnostics("start", recording.activeId);
+  }
   else if (!recording.recording && recording.lastId === activeId) saveDiagnostics("end", activeId);
   if (!starting) recordingStoppedNotice(state.recording.events ?? []);
   if (!starting && !recording.recording && recording.lastId === activeId) {

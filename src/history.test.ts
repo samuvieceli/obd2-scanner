@@ -9,10 +9,15 @@ const mocked = vi.hoisted(() => ({
   historySave: vi.fn(),
   createRecordingReport: vi.fn(),
   openReport: vi.fn(),
+  pickExport: vi.fn(),
+  exportSession: vi.fn(),
 }));
 
 vi.mock("@tauri-apps/plugin-dialog", () => ({ ask: mocked.ask }));
+vi.mock("./ui", async (original) => ({ ...(await original<typeof import("./ui")>()), toast: vi.fn() }));
+vi.mock("./file-dialog", () => ({ pickExport: mocked.pickExport }));
 vi.mock("./api", () => ({ isTauri: () => false, api: {
+  exportSession: mocked.exportSession,
   historySave: mocked.historySave,
   createRecordingReport: mocked.createRecordingReport,
 } }));
@@ -105,9 +110,27 @@ describe("local history", () => {
   });
 
   it("keeps the recording independently when the report is skipped", async () => {
-    mocked.ask.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    // Save to history, no copy, no report.
+    mocked.ask.mockResolvedValueOnce(true).mockResolvedValueOnce(false).mockResolvedValueOnce(false);
     await promptAfterRecording(status);
     expect(mocked.historySave).toHaveBeenCalledWith(`recording:${status.lastId}`);
+    expect(mocked.pickExport).not.toHaveBeenCalled();
     expect(mocked.createRecordingReport).not.toHaveBeenCalled();
+  });
+
+  it("offers a JSON copy after saving to history and writes it where the person picks", async () => {
+    mocked.pickExport.mockResolvedValue("C:\\Meus arquivos\\gravacao.json");
+    mocked.exportSession.mockResolvedValue(null);
+    mocked.ask.mockResolvedValueOnce(true).mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    await promptAfterRecording(status);
+    expect(mocked.historySave).toHaveBeenCalledOnce();
+    expect(mocked.exportSession).toHaveBeenCalledWith("json", "C:\\Meus arquivos\\gravacao.json", status.lastId);
+  });
+
+  it("does not ask about a copy when the recording was not kept in history", async () => {
+    mocked.ask.mockResolvedValue(false);
+    await promptAfterRecording(status);
+    expect(mocked.ask).toHaveBeenCalledTimes(2);
+    expect(mocked.exportSession).not.toHaveBeenCalled();
   });
 });

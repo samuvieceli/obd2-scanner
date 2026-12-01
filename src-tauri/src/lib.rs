@@ -1583,6 +1583,7 @@ pub fn run() {
             recovered_recording,
             history::history_list,
             history::history_delete,
+            history::history_reveal_path,
             history::history_save,
             history::history_load_recording,
             history::history_read_report,

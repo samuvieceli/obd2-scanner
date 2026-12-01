@@ -160,7 +160,15 @@ export async function promptAfterRecording(status: RecordingStatus) {
       cancelLabel: t("archive.notNow"),
     })) {
       if (demo || status.historyError) await exportLastRecording(status, "json");
-      else await keepHistoryItem(`recording:${id}`);
+      else {
+        await keepHistoryItem(`recording:${id}`);
+        // Also a copy wherever the person wants it (the file has the full VIN).
+        if (await ask(t("archive.copyQuestion"), {
+          title: t("archive.recording"),
+          okLabel: t("archive.copySave"),
+          cancelLabel: t("archive.notNow"),
+        })) await exportLastRecording(status, "json");
+      }
     }
   } catch (error) {
     toast(errorText(error), "error");

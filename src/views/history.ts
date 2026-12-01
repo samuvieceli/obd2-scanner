@@ -1,4 +1,5 @@
 import { ask } from "@tauri-apps/plugin-dialog";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { api } from "../api";
 import { pickExport } from "../file-dialog";
 import {
@@ -70,7 +71,15 @@ export function historySection(offs: (() => void)[]) {
           duration: historyDuration(item.durationMs),
         })),
       ),
-      h("div", { class: "row wrap" }, ...actions, item.saved ? null : run(t("archive.save"), () => keepHistoryItem(item.id)),
+      h("div", { class: "row wrap" }, ...actions,
+        run(t("archive.openFolder"), async () => {
+          try {
+            await revealItemInDir(await api.historyRevealPath(item.id));
+          } catch (e) {
+            toast(errorText(e), "error");
+          }
+        }),
+        item.saved ? null : run(t("archive.save"), () => keepHistoryItem(item.id)),
         run(t("archive.delete"), async () => {
           if (!await ask(t("archive.deleteQuestion"), { kind: "warning" })) return;
           await api.historyDelete(item.id);

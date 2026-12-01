@@ -324,7 +324,7 @@ Quando a central não responde, a lista fica indisponível. O programa só confi
 
 ## 8. Gravar, reproduzir e gerar o relatório
 
-**Gravar:** clique em **Gravar** no Painel ao vivo (o mesmo botão vira **Parar gravação**) ou em **Iniciar gravação** na tela **Gravações e relatórios**. Se a leitura estiver parada ou pausada, ela começa junto com a gravação. Se você pausar a leitura no meio, a gravação fica sem dados até retomar (a tela Gravações e relatórios avisa). A gravação guarda os parâmetros que estão sendo lidos (os do Painel e os escolhidos a mais nos Gráficos) e, junto, uma leitura de diagnóstico no começo e outra no fim (veja *O que a gravação guarda*, em **Arquivos exportados**). Enquanto grava, **Marcar evento** (ou a tecla **Espaço**) marca o momento de um tranco ou barulho.
+**Gravar:** clique em **Gravar** no Painel ao vivo (o mesmo botão vira **Parar gravação**) ou em **Iniciar gravação** na tela **Gravações e relatórios**. Se a leitura estiver parada ou pausada, ela começa junto com a gravação. Se você pausar a leitura no meio, a gravação fica sem dados até retomar (a tela Gravações e relatórios avisa). A gravação guarda os parâmetros que estão sendo lidos (os do Painel e os escolhidos a mais nos Gráficos) e, junto, uma leitura de diagnóstico no começo e outra no fim (veja *O que a gravação guarda*, em **Arquivos exportados**). Ao iniciar, o programa lê os dados do veículo, os códigos e o Modo 06 por cerca de 2 segundos; nesse tempo os valores ao vivo ficam parados (um aviso aparece na tela). Enquanto grava, **Marcar evento** (ou a tecla **Espaço**) marca o momento de um tranco ou barulho.
 
 Desconectar, trocar de veículo ou encerrar uma reconexão sem sucesso fecha a gravação e a deixa pronta para exportar. O programa só continua uma gravação após reabrir o adaptador se puder confirmar o mesmo carro pelo chassi.
 
@@ -421,7 +421,7 @@ Com **Iniciar depuração**, na barra superior, ou em **Configurações → Modo
 
 O que fica anotado: cada comando enviado ao adaptador e cada resposta, com o tempo que levou; portas e aparelhos Bluetooth encontrados; quedas e reconexões; erros e travamentos; telas abertas e botões apertados (nunca o que você digita); configurações; versões do programa, do Windows e do WebView2; leituras por segundo.
 
-- **Não manda nada a mais ao carro nem ao adaptador**: ele só anota o que já acontece.
+- **Não manda nada a mais ao carro nem ao adaptador**: ele só anota o que já acontece. Se você ligar o modo depuração com o adaptador já conectado, o diário começa com uma anotação "já conectado" com o que o programa sabe da conexão (adaptador, protocolo, porta).
 - **Privacidade:** usa a chave de privacidade de **Configurações → IA**. Em **Privado** (padrão), o chassi (também quando ele vem em código dentro da resposta do adaptador), a placa, o nome do perfil, o seu usuário do Windows e o final do endereço Bluetooth ficam escondidos.
 - **Espaço:** cerca de 5 MB por hora de uso; até 50 MB por sessão e 200 MB no total (as sessões mais antigas saem primeiro).
 - Continua ligado quando o programa reabre e **desliga sozinho depois de 7 dias**.
@@ -500,11 +500,11 @@ Há uma caixa **"Excluir os dados do aplicativo"**, desmarcada por padrão. Marc
 
 ## Arquivos exportados
 
-Ao parar uma gravação manual, escolha **Salvar** para mantê-la no histórico ou **Agora não** para deixá-la entre os itens recentes. Em seguida o programa oferece **Gerar relatório**. Você pode aceitar mesmo se tiver escolhido **Agora não**.
+Ao parar uma gravação manual, escolha **Salvar** para mantê-la no histórico ou **Agora não** para deixá-la entre os itens recentes. Se escolher **Salvar**, o programa pergunta se você quer também **uma cópia (arquivo JSON) numa pasta à sua escolha**; o arquivo inclui o chassi, então não o compartilhe em lugar público. Em seguida o programa oferece **Gerar relatório**. Você pode aceitar mesmo se tiver escolhido **Agora não**.
 
 Em **Configurações → Histórico**, escolha o veículo para recuperar gravações, reabrir relatórios ou exportar sessões de depuração encerradas. O programa guarda até três itens recentes de cada tipo por veículo, além dos que você salvou. **Salvar** mantém o item localmente. Exportar seleciona um arquivo externo e uma exportação concluída também mantém o item no histórico. Na janela do relatório, salve em HTML ou use **Salvar** para manter no histórico antes de imprimir ou salvar em PDF.
 
-O histórico usa o chassi para separar os carros mesmo quando você escolhe **Usar Padrão**. Se um chassi ainda não tiver perfil, você pode criá-lo ao conectar. Se o carro não informar o chassi, selecione um perfil manualmente em **Configurações → Veículos (perfis)**. Se usar o Padrão sem chassi, o item aparece em **Sem identificação**. Cada item exibe início, fim, fuso e duração.
+O histórico usa o chassi para separar os carros mesmo quando você escolhe **Usar Padrão**. Se um chassi ainda não tiver perfil, você pode criá-lo ao conectar. Se o carro não informar o chassi, selecione um perfil manualmente em **Configurações → Veículos (perfis)**. Se usar o Padrão sem chassi, o item aparece em **Sem identificação**. Cada item exibe início, fim, fuso e duração e tem o botão **Abrir pasta**, que mostra no Explorador de Arquivos onde ele está guardado (a pasta fica em AppData, escondida, com um código no nome). Depois de salvar um PDF ou HTML na janela do relatório, **Abrir pasta do arquivo salvo** mostra onde ele ficou.
 
 O histórico e o nome sugerido para exportação usam o nome de perfil guardado no item. Para um item antigo sem nome, se apenas o primeiro perfil estiver associado àquele chassi, o programa usa o nome atual desse perfil.
 

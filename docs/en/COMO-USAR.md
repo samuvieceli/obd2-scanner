@@ -324,7 +324,7 @@ If the control unit does not answer, the list is unavailable. The app only confi
 
 ## 8. Recording, playing back and generating the report
 
-**Record:** click **Record** on the Live dashboard (the same button becomes **Stop recording**) or **Start recording** on the **Recordings & reports** screen. If reading is stopped or paused, it starts together with the recording. If you pause reading in the middle, the recording has no data until you resume (the Recordings & reports screen warns you). The recording keeps the parameters being read (those of the Dashboard and the extra ones chosen in the Charts) and, along with them, a diagnostic reading at the start and another at the end (see *What the recording keeps*, under **Exported files**). While recording, **Mark event** (or the **Space** key) marks the moment of a jolt or noise.
+**Record:** click **Record** on the Live dashboard (the same button becomes **Stop recording**) or **Start recording** on the **Recordings & reports** screen. If reading is stopped or paused, it starts together with the recording. If you pause reading in the middle, the recording has no data until you resume (the Recordings & reports screen warns you). The recording keeps the parameters being read (those of the Dashboard and the extra ones chosen in the Charts) and, along with them, a diagnostic reading at the start and another at the end (see *What the recording keeps*, under **Exported files**). At the start the program reads the vehicle data, trouble codes and Mode 06 for about 2 seconds; the live values stand still meanwhile (a notice shows on screen). While recording, **Mark event** (or the **Space** key) marks the moment of a jolt or noise.
 
 Disconnecting, switching cars or running out of reconnection attempts ends the recording and leaves it ready to export. The app resumes a recording after reopening the adapter only if it can confirm the same car by VIN.
 
@@ -421,7 +421,7 @@ Use **Start debugging** in the top bar or **Settings → Debug mode** to turn on
 
 What is written down: every command sent to the adapter and every answer, with how long it took; ports and Bluetooth devices found; drops and reconnections; errors and crashes; screens opened and buttons pressed (never what you type); settings; versions of the program, Windows and WebView2; readings per second.
 
-- **Nothing extra is sent to the car or the adapter**: it only writes down what already happens.
+- **Nothing extra is sent to the car or the adapter**: it only writes down what already happens. If you turn debug mode on with the adapter already connected, the diary starts with an "already connected" note with what the program knows about the connection (adapter, protocol, port).
 - **Privacy:** it uses the privacy switch of **Settings → AI**. In **Private** (default), the VIN (also when it comes coded inside the adapter's answer), the plate, the profile name, your Windows user name and the end of the Bluetooth address are hidden.
 - **Space:** about 5 MB per hour of use; up to 50 MB per session and 200 MB in all (the oldest sessions go first).
 - It stays on when the program is reopened and **turns itself off after 7 days**.
@@ -500,11 +500,11 @@ There is a **"Delete the application data"** box, unticked by default. Ticked, i
 
 ## Exported files
 
-When you stop a manual recording, choose **Save** to keep it in history or **Not now** to leave it among the recent items. The program then offers **Generate report**. You can accept even if you chose **Not now**.
+When you stop a manual recording, choose **Save** to keep it in history or **Not now** to leave it among the recent items. If you choose **Save**, the program also asks whether you want **a copy (JSON file) in a folder of your choice**; the file includes the VIN, so do not share it publicly. The program then offers **Generate report**. You can accept even if you chose **Not now**.
 
 In **Settings → History**, choose a vehicle to recover recordings, reopen reports, or export completed debug sessions. The program keeps up to three recent items of each type per vehicle, plus the ones you saved. **Save** keeps the item locally. Export opens a file picker, and a successful export also keeps the item in history. In the report window, save as HTML or use **Save** to keep it in history before printing or saving as PDF.
 
-History uses the VIN to group vehicles separately even when you choose **Use Default**. If a VIN has no profile yet, you can create one when connecting. If the car does not report a VIN, select a profile manually in **Settings → Vehicles (profiles)**. With Default and no VIN, the item appears under **Unidentified**. Each item shows the start, end, time zone, and duration.
+History uses the VIN to group vehicles separately even when you choose **Use Default**. If a VIN has no profile yet, you can create one when connecting. If the car does not report a VIN, select a profile manually in **Settings → Vehicles (profiles)**. With Default and no VIN, the item appears under **Unidentified**. Each item shows the start, end, time zone, and duration, and has an **Open folder** button that shows in File Explorer where it is kept (the folder is in AppData, which is hidden, with a code as its name). After saving a PDF or HTML in the report window, **Show saved file in folder** shows where it went.
 
 History and the suggested export filename use the profile name stored with the item. For an older item without a name, if only the first profile is associated with that VIN, the program uses that profile's current name.
 
