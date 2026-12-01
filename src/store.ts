@@ -104,6 +104,8 @@ export const state = {
   latest: {} as Record<string, number>,
   latestSources: {} as Record<string, number>,
   lastSpeedT: undefined as number | undefined,
+  /** When the latest speed was really read, in seconds. Kept while frames of other sensors arrive. */
+  speedReadT: undefined as number | undefined,
   preciseFrame: false,
   /** Time of the last live frame, in seconds. */
   lastFrameT: undefined as number | undefined,
@@ -373,6 +375,7 @@ export function pushFrame(f: LiveFrame) {
   }
   state.lastFrameT = t;
   state.lastSpeedT = f.values.speed === undefined ? undefined : Math.max(0, f.t_ms - (f.speed_age_ms ?? 0)) / 1000;
+  if (state.lastSpeedT !== undefined) state.speedReadT = state.lastSpeedT;
   state.preciseFrame = f.precise === true;
   for (const key of f.missing) addGap(key, t);
   let supportChanged = false;
@@ -466,6 +469,7 @@ export function resetDisplayedReadings() {
   state.latest = {};
   state.lastFrameT = undefined;
   state.lastSpeedT = undefined;
+  state.speedReadT = undefined;
   state.preciseFrame = false;
   state.latestSources = {};
   state.minmax = {};

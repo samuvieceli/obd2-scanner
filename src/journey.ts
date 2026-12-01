@@ -8,7 +8,7 @@
 // tips in plain language. The same log can come from a live trip or from a
 // saved recording, so both are analysed the same way.
 
-import { speedSpikes } from "./speedcheck";
+import { SpeedFilter, speedSpikes } from "./speedcheck";
 import { fuelInputs, fuelInterval, recordingValues, validFlow } from "./fuel-calculation";
 
 /** Car values a trip keeps, besides what the fuel calculation needs. */
@@ -525,13 +525,19 @@ export function logFromFrames(
   // Newest value of each parameter and when it came: a frame may carry only
   // some of them. Values older than 3 s count as missing, like live.
   const valuesAt = recordingValues();
+  // Same speed check as a live trip: an impossible speed is left out, and a
+  // frame of another sensor that repeats the cached speed does not count it twice.
+  const speedFilter = new SpeedFilter();
+  let speedReadAt: number | undefined;
   let last = -Infinity;
   for (const f of frames) {
     const t = f.t_ms / 1000;
     const v = valuesAt(f);
+    if (f.values.speed !== undefined) speedReadAt = t;
     // One sample per second, like a live trip.
     if (t - last < SAMPLE_EVERY_S * 0.95) continue;
     last = t;
+    if (v.speed !== undefined && speedFilter.push(t, v.speed, speedReadAt) === undefined) delete v.speed;
     rows.push([t, flow(v) ?? null, ...keys.map((k) => v[k] ?? null)]);
   }
   const t0 = rows[0]?.[0] ?? 0;
