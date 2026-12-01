@@ -163,10 +163,9 @@ fn file_name(s: &Session) -> String {
 pub fn save(dir: &Path, s: &Session) -> std::io::Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
     let path = dir.join(file_name(s));
+    let json = s.try_to_json().map_err(std::io::Error::other)?;
     // Written beside it first, so a crash never leaves half a file.
-    let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, s.to_json())?;
-    std::fs::rename(&tmp, &path)?;
+    crate::files::write_atomic(&path, json.as_bytes())?;
     Ok(path)
 }
 
@@ -186,13 +185,8 @@ fn read_pinned(dir: &Path) -> Option<BTreeSet<String>> {
 
 fn save_pinned(dir: &Path, names: &BTreeSet<String>) -> std::io::Result<()> {
     // Written beside it first, so a crash never leaves half a list.
-    let path = dir.join(PINNED_FILE);
-    let tmp = path.with_extension("tmp");
-    std::fs::write(
-        &tmp,
-        serde_json::to_string(names).unwrap_or_else(|_| "[]".into()),
-    )?;
-    std::fs::rename(&tmp, &path)
+    let json = serde_json::to_string(names).map_err(std::io::Error::other)?;
+    crate::files::write_atomic(&dir.join(PINNED_FILE), json.as_bytes())
 }
 
 /// The recording files, newest first, with their size.
