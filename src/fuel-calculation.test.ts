@@ -28,3 +28,15 @@ it("uses recorded flex data, expires slow values and clears explicitly missing s
   expect(next({ t_ms: 7000, values: { ethanol_percent: 95 } }).ethanol_percent).toBe(95);
   expect(next({ t_ms: 700_000, values: { speed: 40 } })).toEqual({ speed: 40 });
 });
+
+it("counts no fuel while slowing down in gear (fuel cut-off) when air data is used", () => {
+  const air = { rpm: 2200, maf: 4, intake_map: 30, intake_temp: 30 };
+  expect(fuelReading({ ...air, engine_load: 5 }, fuel)).toMatchObject({ method: "maf", lph: 0 });
+  expect(fuelReading({ ...air, engine_load: 5, maf: NaN }, fuel)).toMatchObject({ method: "map", lph: 0 });
+  // Not cut: load normal, low rpm (idle), or load unknown.
+  expect(fuelReading({ ...air, engine_load: 25 }, fuel)!.lph).toBeGreaterThan(0);
+  expect(fuelReading({ ...air, rpm: 900, engine_load: 5 }, fuel)!.lph).toBeGreaterThan(0);
+  expect(fuelReading(air, fuel)!.lph).toBeGreaterThan(0);
+  // The car's own fuel rate always wins.
+  expect(fuelReading({ ...air, engine_load: 5, fuel_rate: 1.2 }, fuel)).toEqual({ method: "pid", lph: 1.2 });
+});

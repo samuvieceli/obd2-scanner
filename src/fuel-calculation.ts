@@ -52,6 +52,10 @@ export interface FuelReading {
   baseLph?: number;
 }
 
+/** Deceleration fuel cut-off: very low load at an engine speed it never idles at (as in trims.ts). */
+export const FUEL_CUT_LOAD = 10;
+export const FUEL_CUT_RPM = 1400;
+
 /** Actual ECU flow first, then air-based estimates for a known non-diesel fuel. */
 export function fuelReading(v: Record<string, number>, s?: FuelSnapshot): FuelReading | undefined {
   if (validFlow(v.fuel_rate)) return { lph: v.fuel_rate, method: "pid" };
@@ -60,6 +64,9 @@ export function fuelReading(v: Record<string, number>, s?: FuelSnapshot): FuelRe
   const method = validFlow(v.maf) ? "maf" : "map";
   const air = method === "maf" ? v.maf : airFromMap(v, s.displacementL);
   if (air === undefined) return undefined;
+  // Slowing down in gear the injection is cut: air still flows, fuel does not.
+  // Only when the load is read (the parameter is then requested with the air data).
+  if (validFlow(v.engine_load) && v.engine_load < FUEL_CUT_LOAD && validFlow(v.rpm) && v.rpm > FUEL_CUT_RPM) return { lph: 0, method, baseLph: 0 };
   const ethanol = v.ethanol_percent;
   const { afr, density } = fuelProps(s.fuel, validFlow(ethanol) && ethanol <= 100 ? ethanol : undefined, s.fuelRegion);
   const baseLph = ((air / afr) * 3600) / density;
