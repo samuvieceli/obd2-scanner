@@ -6,7 +6,8 @@ import { t } from "../i18n";
 import { emit, invalidateLiveReadings, isDemo, on, resetLiveData, setProblemPanel, state } from "../store";
 import { busy, button, clear, errorText, h, infoTip, section, toast } from "../ui";
 import { addProfileForVin, matchVin, prefs, savePrefs, useStandardProfile } from "../prefs";
-import { normalizeVin } from "../vin";
+import { normalizeVin, vehicleChange } from "../vin";
+import { endDriveForOtherVehicle } from "./drive-summary";
 import { loadMaker } from "../maker";
 import { currentHistoryVehicle } from "../history";
 import { applyLinkProfile, carIdentified, linkChoiceField, linkModeBadge, openLinkTest } from "./link-optimization";
@@ -46,6 +47,33 @@ export function reportVin(value: string | null) {
       carIdentified();
     }
   }).catch((err) => toast(errorText(err), "error"));
+}
+
+/**
+ * After a reconnection: asks the car for its VIN again before keeping the
+ * link to the vehicle profile. A different car ends the running drive, drops
+ * the old car's readings and picks (or offers) the profile of the new one. A
+ * car that gives no usable VIN changes nothing: nothing can be told.
+ */
+export async function recheckVehicle() {
+  if (isDemo() || state.connection !== "connected") return;
+  const attempt = state.connectionId;
+  const adapter = state.adapter;
+  const info = await api.readVehicleInfo().catch(() => undefined);
+  if (!info || state.connection !== "connected" || attempt !== state.connectionId || state.adapter !== adapter) return;
+  const change = vehicleChange(state.vehicle?.identity.vin, info.identity.vin);
+  if (change === "unknown") return;
+  if (change === "changed") {
+    endDriveForOtherVehicle();
+    resetLiveData();
+    invalidateLiveReadings();
+  }
+  state.vehicle = info;
+  reportVin(info.identity.vin);
+  if (change === "changed") {
+    void loadMaker();
+    emit("connection");
+  }
 }
 
 /** Clone failures the demo can imitate (see simulator.rs). */
