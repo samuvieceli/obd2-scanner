@@ -259,9 +259,15 @@ flowchart TD
     T[Test my connection] --> R[Rounds: standard, optimized, standard, optimized]
     R --> S[Saves the profile with the recommended way]
     S --> B
+    K[Ready-made optimizations: built into the program or imported from a file] --> M{Same adapter version, protocol and make?}
+    M -- "Yes: the person confirms" --> S2[Copied as the profile of this adapter and car]
+    M -- "No: warning before use" --> S2
+    S2 --> B
+    F[File .obd2-conexao.json] -- "Import: checked, enters as Tested by someone else" --> K
+    S -- Export --> F
 ```
 
-Caption: the "digit 1" at the end of a request (for example `010C0D1`) tells the adapter that only one control unit will answer, so it does not wait for the others. It is only used for requests whose answer fits in a single message from the car (up to 7 bytes). No new command is written to the adapter or to the car.
+Caption: the "digit 1" at the end of a request (for example `010C0D1`) tells the adapter that only one control unit will answer, so it does not wait for the others. It is only used for requests whose answer fits in a single message from the car (up to 7 bytes). No new command is written to the adapter or to the car. The **ready-made optimizations** (`linkbase.ts`) and imported files only carry the two reading options, never commands; each one has a trust label (*Tested by you*, *by us*, *by someone else* or *Not tested*) and goes through the same check when connecting.
 
 ---
 

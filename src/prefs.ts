@@ -15,7 +15,7 @@ import { normalizeVin } from "./vin";
 
 import { equivalentFuel, isFuelRegion, migrateFuel, type FuelRegion, type FuelType } from "./fuels";
 import type { FillResult, FuelMethod } from "./refuel";
-import { validProfiles, type LinkChoice, type LinkProfile } from "./linkprofile";
+import { validProfiles, validRecipes, type LinkChoice, type LinkProfile, type LinkRecipe } from "./linkprofile";
 export type { FuelType };
 
 const isLimit = (v: unknown) => v === null || (typeof v === "number" && Number.isFinite(v));
@@ -86,6 +86,8 @@ export interface Prefs {
   linkProfiles: LinkProfile[];
   /** "auto" (profile of this adapter and car), "standard" or a profile id. */
   linkChoice: LinkChoice;
+  /** Ready-made connection profiles imported from files (not yet tied to a car). */
+  linkLibrary: LinkRecipe[];
 }
 
 export const DEFAULT_ALERTS: AlertRule[] = [
@@ -156,6 +158,7 @@ function load(): Prefs {
     fuelPrices: stored.fuelPrices ?? {},
     linkProfiles: validProfiles(stored.linkProfiles),
     linkChoice: typeof stored.linkChoice === "string" && stored.linkChoice ? stored.linkChoice : "auto",
+    linkLibrary: validRecipes(stored.linkLibrary),
     // Older versions only knew Brazilian fuels.
     fuelRegion: isFuelRegion(stored.fuelRegion) ? stored.fuelRegion : stored.profiles || stored.fuel ? "br" : LANG_FUELS[getLang()],
   };

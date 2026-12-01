@@ -22,6 +22,7 @@ function prefsWith(): Prefs {
     tripComputer: false,
     linkProfiles: [],
     linkChoice: "auto",
+    linkLibrary: [],
   };
 }
 

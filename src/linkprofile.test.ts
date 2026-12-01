@@ -1,6 +1,33 @@
 import { describe, expect, it } from "vitest";
 import type { LinkTestReport } from "./api";
-import { adapterKey, chosenProfile, isCanProtocol, isStandardRule, profileFromTest, shouldAskToOptimize, STANDARD_RULE, validProfiles, withProfile } from "./linkprofile";
+import { BUILT_IN_PROFILES } from "./linkbase";
+import {
+  adapterKey,
+  adoptRecipe,
+  chosenProfile,
+  EMPTY_FIT,
+  fitHere,
+  fitMatches,
+  fitName,
+  isCanProtocol,
+  isStandardRule,
+  LINK_FILE_FORMAT,
+  linkFileName,
+  parseLinkFile,
+  profileFromTest,
+  protocolNumber,
+  readyFor,
+  shortMake,
+  shouldAskToOptimize,
+  STANDARD_RULE,
+  toLinkFile,
+  validProfiles,
+  validRecipes,
+  withProfile,
+  withRecipe,
+  type LinkFit,
+  type LinkRecipe,
+} from "./linkprofile";
 
 const report = (recommended = { shortGroups: true, responseCount: true }): LinkTestReport => ({
   standard: { readingsPerS: 85.3, medianMs: 47, requests: 300, failures: 0 },
@@ -65,5 +92,140 @@ describe("connection profiles", () => {
   it("knows the CAN protocols", () => {
     expect(["6", "7", "A6", "A9", " 8 "].every(isCanProtocol)).toBe(true);
     expect(["3", "5", "A5", "", "?", "AB"].some(isCanProtocol)).toBe(false);
+  });
+});
+
+const onixHere: LinkFit = fitHere({ version: "ELM327 v2.3", transport: "COM3 @ 38400", protocol_number: "A7" }, "Chevrolet / GM (Brasil)");
+const recipe = (over: Partial<LinkRecipe> = {}): LinkRecipe => ({
+  id: "r1",
+  name: "Vgate iCar Pro 2S - Chevrolet Onix",
+  fit: { adapterName: "Vgate iCar Pro 2S", adapterVersion: "ELM327 v2.3", protocol: "7", make: "Chevrolet", model: "Onix" },
+  rule: { shortGroups: true, responseCount: true },
+  trust: "project",
+  testedAt: Date.UTC(2026, 11, 1, 12),
+  standardRate: 85.3,
+  optimizedRate: 118.8,
+  ...over,
+});
+
+describe("ready-made connection profiles", () => {
+  it("describes the adapter and the car without port, VIN or profile name", () => {
+    expect(onixHere).toEqual({ adapterName: "", adapterVersion: "ELM327 v2.3", protocol: "7", make: "Chevrolet / GM", model: "" });
+    expect(fitHere({ version: "ELM327 v1.5", transport: "BLE IOS-Vlink", protocol_number: "6" }, null).adapterName).toBe("IOS-Vlink");
+    expect(protocolNumber(" a6 ")).toBe("6");
+    expect(protocolNumber("A")).toBe("A");
+    expect(shortMake("Chevrolet (Brasil)")).toBe("Chevrolet");
+    expect(shortMake(null)).toBe("");
+    expect(fitName(recipe().fit)).toBe("Vgate iCar Pro 2S - Chevrolet Onix");
+    expect(fitName(EMPTY_FIT)).toBe("ELM327 - ?");
+  });
+
+  it("matches only the same adapter version, protocol and make", () => {
+    const fit = recipe().fit;
+    expect(fitMatches(fit, onixHere)).toBe(true);
+    expect(fitMatches(fit, { ...onixHere, adapterVersion: "ELM327 v1.5" })).toBe(false);
+    expect(fitMatches(fit, { ...onixHere, protocol: "6" })).toBe(false);
+    expect(fitMatches(fit, { ...onixHere, make: "Fiat" })).toBe(false);
+    expect(fitMatches({ ...fit, make: "Jeep" }, { ...onixHere, make: "Jeep / Fiat" })).toBe(true);
+    // Missing data never counts as a match (VIN not read, protocol unknown).
+    expect(fitMatches(fit, { ...onixHere, make: "" })).toBe(false);
+    expect(fitMatches({ ...fit, make: "" }, onixHere)).toBe(false);
+    expect(fitMatches(fit, { ...onixHere, protocol: "" })).toBe(false);
+  });
+
+  it("offers the most trusted, newest profile and never an untested one", () => {
+    const other = recipe({ id: "o", trust: "other", testedAt: 9e12 });
+    const untested = recipe({ id: "u", trust: "untested" });
+    const project = recipe({ id: "p" });
+    expect(readyFor([other, untested, project], onixHere).map((x) => x.id)).toEqual(["p", "o"]);
+    expect(readyFor([untested], onixHere)).toEqual([]);
+    expect(readyFor([project], { ...onixHere, protocol: "6" })).toEqual([]);
+  });
+
+  it("ships the profile measured on the Onix 2022, tested by the project", () => {
+    const ready = readyFor(BUILT_IN_PROFILES, onixHere);
+    expect(ready.map((x) => x.name)).toEqual(["Vgate iCar Pro 2S - Chevrolet Onix 2022"]);
+    expect(ready[0].trust).toBe("project");
+    expect(ready[0].rule).toEqual({ shortGroups: true, responseCount: true });
+    expect(validRecipes(BUILT_IN_PROFILES)).toHaveLength(BUILT_IN_PROFILES.length);
+    expect(JSON.stringify(BUILT_IN_PROFILES)).not.toMatch(/vin|COM\d/i);
+  });
+
+  it("ties a ready-made profile to this adapter and car, keeping its trust", () => {
+    const used = adoptRecipe(recipe(), adapter, "car1", 5);
+    expect(used).toMatchObject({ adapter, carProfile: "car1", from: "r1", trust: "project", rule: recipe().rule });
+    expect(chosenProfile([used], "auto", "car1", adapter)).toBe(used);
+    expect(validProfiles([used])).toEqual([used]);
+  });
+
+  it("keeps profiles saved before ready-made ones existed, as tested by you", () => {
+    const old = { id: "l1", name: "x", adapter: "ELM327 v2.3 (COM3)", carProfile: "car1", rule: { shortGroups: true, responseCount: true }, testedAt: 1, standardRate: 80, optimizedRate: 110 };
+    const [kept] = validProfiles([old]);
+    expect(kept.trust).toBe("you");
+    expect(kept.fit.adapterVersion).toBe("ELM327 v2.3");
+    expect(validProfiles([{ ...old, trust: "boss" }])).toEqual([]);
+  });
+
+  it("measures with the portable description of the adapter and car", () => {
+    const p = profileFromTest(report(), adapter, onix, 1, onixHere);
+    expect(p.trust).toBe("you");
+    expect(p.fit).toEqual(onixHere);
+  });
+});
+
+describe("connection profile files", () => {
+  const text = (o: unknown) => JSON.stringify(o);
+  const file = () => toLinkFile(recipe());
+
+  it("writes only the recipe, what it was measured with and the numbers", () => {
+    const f = toLinkFile(adoptRecipe(recipe(), adapter, "car1", 5));
+    expect(Object.keys(f).sort()).toEqual(["fit", "format", "measured", "name", "rule", "version"]);
+    expect(text(f)).not.toMatch(/COM3|car1|vin|carProfile|adapter"/i);
+    expect(f.measured).toEqual({ date: "2026-12-01", standardRate: 85.3, optimizedRate: 118.8 });
+    expect(f.format).toBe(LINK_FILE_FORMAT);
+    expect(linkFileName(f.fit)).toBe("Vgate-iCar-Pro-2S_Chevrolet-Onix.obd2-conexao.json");
+    expect(linkFileName({ ...EMPTY_FIT, adapterVersion: "ELM327 v2.3", make: "Citroën" })).toBe("ELM327-v2.3_Citroen.obd2-conexao.json");
+  });
+
+  it("cleans the names typed when exporting", () => {
+    const f = toLinkFile(recipe(), { ...recipe().fit, model: " Onix\n  Plus ", adapterName: "x".repeat(99) });
+    expect(f.fit.model).toBe("Onix Plus");
+    expect(f.fit.adapterName).toHaveLength(60);
+  });
+
+  it("reads a file back as someone else's measurement", () => {
+    const now = Date.UTC(2026, 11, 2);
+    const r = parseLinkFile(text(file()), now);
+    expect("recipe" in r && r.recipe).toMatchObject({ trust: "other", id: `i${now.toString(36)}`, rule: recipe().rule, fit: recipe().fit, standardRate: 85.3 });
+    // A file cannot call itself "tested by us".
+    expect(parseLinkFile(text({ ...file(), trust: "project" }), now)).toEqual({ error: "fields" });
+  });
+
+  it("refuses anything that is not exactly a profile file", () => {
+    const now = Date.UTC(2026, 11, 2);
+    const f = file();
+    const bad = (o: unknown) => parseLinkFile(typeof o === "string" ? o : text(o), now);
+    expect(bad("{")).toEqual({ error: "json" });
+    expect(bad({ ...f, format: "other" })).toEqual({ error: "format" });
+    expect(bad([f])).toEqual({ error: "format" });
+    expect(bad({ ...f, version: 2 })).toEqual({ error: "version" });
+    expect(bad({ ...f, rule: { ...f.rule, command: "ATPP" } })).toEqual({ error: "fields" });
+    expect(bad({ ...f, rule: { shortGroups: "yes", responseCount: true } })).toEqual({ error: "fields" });
+    expect(bad({ ...f, fit: { ...f.fit, protocol: "3" } })).toEqual({ error: "fields" });
+    expect(bad({ ...f, fit: { ...f.fit, adapterVersion: "" } })).toEqual({ error: "fields" });
+    expect(bad({ ...f, fit: { ...f.fit, make: "Chev\u0000rolet" } })).toEqual({ error: "fields" });
+    expect(bad({ ...f, fit: { ...f.fit, model: "x".repeat(61) } })).toEqual({ error: "fields" });
+    expect(bad({ ...f, measured: { ...f.measured, standardRate: -1 } })).toEqual({ error: "fields" });
+    expect(bad({ ...f, measured: { ...f.measured, optimizedRate: 1e9 } })).toEqual({ error: "fields" });
+    expect(bad({ ...f, measured: { ...f.measured, date: "2030-01-01" } })).toEqual({ error: "fields" });
+    expect(bad({ ...f, measured: { ...f.measured, date: "1.12.2026" } })).toEqual({ error: "fields" });
+    expect(bad(" ".repeat(9000))).toEqual({ error: "size" });
+  });
+
+  it("replaces a profile imported twice", () => {
+    const a = recipe({ id: "a", trust: "other" });
+    const b = recipe({ id: "b", trust: "other" });
+    expect(withRecipe(withRecipe([], a), b).map((x) => x.id)).toEqual(["b"]);
+    expect(validRecipes([a, { ...a, fit: null }, null])).toEqual([a]);
   });
 });
