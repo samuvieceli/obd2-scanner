@@ -2,7 +2,7 @@ name: Checklist
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
 
 permissions:
   contents: read
@@ -30,8 +30,13 @@ jobs:
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
+          # T18: PR de regras/CI só passa com o rótulo posto pelo dono
+          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
         run: node tools/check-rules.mjs
       # O Dependabot não preenche o modelo; as regras mecânicas continuam valendo.
       - name: Conferir as regras (PR do Dependabot)
         if: github.event.pull_request.user.login == 'dependabot[bot]'
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
         run: node tools/check-rules.mjs

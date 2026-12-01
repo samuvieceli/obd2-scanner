@@ -83,7 +83,7 @@ The 10 rules that matter most. The rest of the file explains each rule in detail
 | T4 | **Big decisions become a notification**, explained for a layperson, even when the project owner is away. The rest carries on by itself. |
 | T5 | **Resuming work.** When pausing, record the working directory, branch, base commit, progress, checks and next step. When resuming, check for new changes and continue within the existing authorization. Commit and push within the authorized scope. |
 | T17 | **Proposals ready for the owner and another AI.** A new feature or scope expansion requires approval before implementation. The proposal includes (1) a plain-language summary with options and a recommendation and (2) a self-contained technical section for a second review, with context, files, risks and planned tests. |
-| T18 | **Isolated edits and integration by Pull Request.** Each task that changes files gets its own working directory and branch, with one writer responsible and the AI's prefix (`claude/`, `codex/`, `gemini/`, `copilot/`). Before starting, the AI checks the open PRs so it does not change the same files. The PR documents scope, tests and outstanding work. Merging into `main` is **squash** only (one commit per PR) and requires **CI aprovado** and **Checklist do PR** for the current version of the PR. The branch does not need to be up to date with `main`; the full CI runs on `main` after every merge. Authorized work uses auto-merge, and the AI does not poll CI in a loop. **Exception:** a PR that changes rules, AI instructions, `.github/` or the checker waits for the owner, without auto-merge (owner's decision, 2026-12-01). |
+| T18 | **Isolated edits and integration by Pull Request.** Each task that changes files gets its own working directory and branch, with one writer responsible and the AI's prefix (`claude/`, `codex/`, `gemini/`, `copilot/`). Before starting, the AI checks the open PRs so it does not change the same files. The PR documents scope, tests and outstanding work. Merging into `main` is **squash** only (one commit per PR) and requires **CI aprovado** and **Checklist do PR** for the current version of the PR. The branch does not need to be up to date with `main`; the full CI runs on `main` after every merge. Authorized work uses auto-merge, and the AI does not poll CI in a loop. **Exception:** a PR that changes rules, recent decisions, AI instructions, `.github/` or the checker waits for the owner, without auto-merge: the **Checklist do PR** check stays red until the owner adds the `aprovado-pelo-dono` label (owner's decision, 2026-12-01). |
 
 ### 2.2 Quality
 
@@ -119,6 +119,8 @@ The 10 rules that matter most. The rest of the file explains each rule in detail
 | --- | --- | --- |
 | T21 | **AIs read the rules before working, on demand:** `AGENTS.md` is the single source for agents; `CLAUDE.md`, `GEMINI.md`, `.github/copilot-instructions.md` and `.cursor/rules/` only point to it, without copying rules. The AI always reads `AGENTS.md`, "The essentials" and the recent decisions; of the other rules, it reads the ones for the area it will change, using the table in `AGENTS.md`, and lists them in the PR on the `Regras lidas:` line. | Avoids duplicated rules that go out of date, and reading only what is needed costs less and keeps attention on what matters. |
 | T22 | **CI checks the mechanical rules.** The `tools/check-rules.mjs` checker covers document copies, Portugal-only terms, installer configuration, external resources in `index.html`, references to rules, adapter-writing commands in the interface and files that point to `AGENTS.md`. Every PR includes all items from `.github/pull_request_template.md`, with reading checked and the remaining items ticked as applicable, plus the `Regras lidas:` line with the rules for the area changed (T21). The checker compares rule identifiers in both languages, coverage of the table below and whether the commands cited in P2 are mentioned in `safety.rs`. The reviewer checks that both language versions mean the same thing. | A rule the computer checks does not depend on the AI's memory. |
+| T23 | **Waits and silence.** A long command freezes the AI's turn and leaves the owner without an answer. So: answer before waiting; do not wait on CI (turn on auto-merge or subscribe to the PR and end the turn); run long commands in the background; more than **5 minutes** without talking to the owner while the thread is working is a failure (owner's decision, 2026-12-01). Details in `AGENTS.md`. | Avoids stalled threads and unanswered questions. |
+| T24 | **AI model and effort.** Start on the cheapest step that works and move up one step only when stuck. Opus 5.5 high, GPT-6.2 Sol high and more expensive models only with the owner's approval; never `xhigh`, `max` or `ultra`. The full ladder is in `AGENTS.md` (owner's decision, 2026-12-01). | Spend only what is needed and keep the owner in control of cost. |
 
 ---
 
@@ -141,11 +143,13 @@ Not every rule is watched by a robot. This table says what is really guaranteed 
 | T8 | **Review** (every PR brings its test) |
 | T11, T12 | **Review** and the PR checklist |
 | T16 | **CI** (packages from the approved commit) and **Owner** (publication) |
-| T18 | **GitHub** (protection for `main`: squash only, **CI aprovado** and **Checklist do PR** required), **CI** (warning on PRs that change rules or CI) and **Review** (scope and isolation) |
+| T18 | **GitHub** (protection for `main`: squash only, **CI aprovado** and **Checklist do PR** required), **CI** (warning, and a block until the `aprovado-pelo-dono` label, on PRs that change rules or CI) and **Review** (scope and isolation) |
 | T19 | **CI** (files and identifiers), **Test** (`docs.test.ts`, structure) and **Review** (meaning of translations) |
 | T20 | **CI** (`check-rules`: no `.msi`) |
 | T21 | **CI** (`check-rules`: the pointer files exist and the PR lists the rules for the area changed) |
 | T22 | **CI** (template items present and reading checked) and **Review** (applicable items and evidence) |
+| T23 | **Review** (the coordinator chases stalled threads) and **Owner** |
+| T24 | **Owner** (approval of the expensive step) and **Review** |
 
 ---
 

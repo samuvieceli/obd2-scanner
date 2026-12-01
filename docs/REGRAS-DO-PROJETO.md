@@ -83,7 +83,7 @@ As 10 regras que mais importam. O resto do arquivo explica cada regra com detalh
 | T4 | **Decisões grandes viram notificação**, com explicação para leigo, mesmo quando o dono do projeto está ausente. O resto segue sozinho. |
 | T5 | **Retomada de trabalho.** Ao interromper, registre a pasta, a branch, o commit-base, o progresso, as verificações e o próximo passo. Ao retomar, confira alterações novas e continue dentro da autorização existente. Faça commit e push no escopo autorizado. |
 | T17 | **Propostas prontas para o dono e para outra IA.** Uma função nova ou ampliação de escopo exige aprovação antes da implementação. A proposta traz (1) um resumo em linguagem simples, com opções e recomendação, e (2) um bloco técnico autocontido para segunda revisão, com contexto, arquivos, riscos e testes previstos. |
-| T18 | **Edições isoladas e integração por Pull Request.** Cada tarefa com edição usa pasta de trabalho e branch próprias, com um responsável pela escrita e o prefixo da IA (`claude/`, `codex/`, `gemini/`, `copilot/`). Antes de começar, a IA confere os PRs abertos para não mexer nos mesmos arquivos. O PR documenta escopo, testes e pendências. O merge na `main` é só por **squash** (um commit por PR) e exige **CI aprovado** e **Checklist do PR** na versão atual do PR. A branch não precisa estar atualizada com a `main`; o CI completo roda na `main` depois de cada merge. O trabalho autorizado usa merge automático, e a IA não fica consultando o CI em laço. **Exceção:** PR que mexe em regras, nas instruções das IAs, em `.github/` ou no verificador espera o dono, sem merge automático (decisão do dono, 01/12/2026). |
+| T18 | **Edições isoladas e integração por Pull Request.** Cada tarefa com edição usa pasta de trabalho e branch próprias, com um responsável pela escrita e o prefixo da IA (`claude/`, `codex/`, `gemini/`, `copilot/`). Antes de começar, a IA confere os PRs abertos para não mexer nos mesmos arquivos. O PR documenta escopo, testes e pendências. O merge na `main` é só por **squash** (um commit por PR) e exige **CI aprovado** e **Checklist do PR** na versão atual do PR. A branch não precisa estar atualizada com a `main`; o CI completo roda na `main` depois de cada merge. O trabalho autorizado usa merge automático, e a IA não fica consultando o CI em laço. **Exceção:** PR que mexe em regras, nas decisões recentes, nas instruções das IAs, em `.github/` ou no verificador espera o dono, sem merge automático: o **Checklist do PR** fica vermelho até o dono pôr o rótulo `aprovado-pelo-dono` (decisão do dono, 01/12/2026). |
 
 ### 2.2 Qualidade
 
@@ -119,6 +119,8 @@ As 10 regras que mais importam. O resto do arquivo explica cada regra com detalh
 | --- | --- | --- |
 | T21 | **IAs leem as regras antes de trabalhar, sob demanda:** `AGENTS.md` é a fonte única para agentes; `CLAUDE.md`, `GEMINI.md`, `.github/copilot-instructions.md` e `.cursor/rules/` só apontam para ele, sem copiar regras. A IA sempre lê `AGENTS.md`, "Os essenciais" e as decisões recentes; das outras regras, lê as da área que vai mexer, pela tabela do `AGENTS.md`, e as declara no PR na linha `Regras lidas:`. | Evita regras duplicadas que ficam desatualizadas, e ler só o necessário gasta menos e mantém a atenção no que importa. |
 | T22 | **O CI confere as regras mecânicas.** O verificador `tools/check-rules.mjs` confere cópias de documentos, termos de Portugal, configuração do instalador, recursos externos no `index.html`, referências a regras, comandos de gravação do adaptador na interface e arquivos que apontam para `AGENTS.md`. Todo PR traz todos os itens do modelo `.github/pull_request_template.md`, com a leitura marcada e os demais itens marcados conforme se aplicam, e a linha `Regras lidas:` com as regras da área mexida (T21). O verificador confere os identificadores das regras nos dois idiomas, a cobertura da tabela abaixo e se os comandos citados em P2 são mencionados em `safety.rs`. O revisor confere se os textos têm o mesmo sentido nos dois idiomas. | Regra que o computador confere não depende da memória da IA. |
+| T23 | **Esperas e silêncio.** Um comando longo trava o turno da IA e deixa o dono sem resposta. Por isso: responder antes de esperar; não ficar esperando o CI (ligar o merge automático ou assinar o PR e encerrar); comandos longos em segundo plano; mais de **5 minutos** sem falar com o dono, com a thread trabalhando, é falha (decisão do dono, 01/12/2026). Detalhes em `AGENTS.md`. | Evita threads paradas e perguntas sem resposta. |
+| T24 | **Modelo e esforço das IAs.** Começar no degrau mais barato que serve e subir um degrau só se travar. Opus 5.5 alto, GPT-6.2 Sol alto e modelos mais caros só com aprovação do dono; nunca `xhigh`, `max` ou `ultra`. A escada completa fica em `AGENTS.md` (decisão do dono, 01/12/2026). | Gastar só o necessário e manter o dono no controle do custo. |
 
 ---
 
@@ -141,11 +143,13 @@ Nem toda regra é vigiada por um robô. Esta tabela diz o que está realmente ga
 | T8 | **Revisão** (cada PR traz o teste) |
 | T11, T12 | **Revisão** e checklist do PR |
 | T16 | **CI** (pacotes do commit aprovado) e **Dono** (publicação) |
-| T18 | **GitHub** (proteção da `main`: só squash, **CI aprovado** e **Checklist do PR** obrigatórios), **CI** (aviso em PR que mexe em regras ou no CI) e **Revisão** (escopo e isolamento) |
+| T18 | **GitHub** (proteção da `main`: só squash, **CI aprovado** e **Checklist do PR** obrigatórios), **CI** (aviso e trava pelo rótulo `aprovado-pelo-dono` em PR que mexe em regras ou no CI) e **Revisão** (escopo e isolamento) |
 | T19 | **CI** (arquivos e identificadores), **Teste** (`docs.test.ts`, estrutura) e **Revisão** (sentido das traduções) |
 | T20 | **CI** (`check-rules`: sem `.msi`) |
 | T21 | **CI** (`check-rules`: arquivos de apontamento existem e o PR declara as regras da área mexida) |
 | T22 | **CI** (itens do modelo presentes e leitura marcada) e **Revisão** (itens aplicáveis e evidências) |
+| T23 | **Revisão** (o coordenador cobra threads paradas) e **Dono** |
+| T24 | **Dono** (aprovação do degrau caro) e **Revisão** |
 
 ---
 
