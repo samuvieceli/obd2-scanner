@@ -21,9 +21,11 @@ jobs:
   changes:
     name: Verificar o que mudou
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       docs_only: ${{ steps.paths.outputs.docs_only }}
       package_windows: ${{ steps.paths.outputs.package_windows }}
+      rules_touched: ${{ steps.paths.outputs.rules_touched }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -38,6 +40,7 @@ jobs:
         run: |
           docs_only=false
           package_windows=true
+          rules_touched=false
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
             docs_only=true
             package_windows=false
@@ -52,14 +55,27 @@ jobs:
                 packaging/*|LICENSE|tools/package-windows.ps1|.github/workflows/ci.yml|.github/workflows/release.yml|Cargo.toml|Cargo.lock|package.json|package-lock.json|vite.config.*|src-tauri/*.json|src-tauri/Cargo.toml|src-tauri/build.rs|src-tauri/windows/*|src-tauri/icons/*)
                   package_windows=true ;;
               esac
+              # D3: regras, instruções das IAs e CI pedem o olhar do dono (sem merge automático).
+              case "$path" in
+                AGENTS.md|CLAUDE.md|GEMINI.md|docs/REGRAS-DO-PROJETO.md|docs/en/REGRAS-DO-PROJETO.md|.github/*|.cursor/rules/*|tools/check-rules.mjs)
+                  rules_touched=true ;;
+              esac
             done < "$RUNNER_TEMP/ci-paths"
           fi
           echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
           echo "package_windows=$package_windows" >> "$GITHUB_OUTPUT"
+          echo "rules_touched=$rules_touched" >> "$GITHUB_OUTPUT"
+          if [[ "$rules_touched" == true ]]; then
+            msg="Este PR mexe em regras, instruções das IAs, workflows ou no verificador. Sem merge automático: o dono do projeto confere antes (T18)."
+            echo "::warning title=Regras ou CI alterados::$msg"
+            echo "### ⚠️ Regras ou CI alterados" >> "$GITHUB_STEP_SUMMARY"
+            echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   core-tests:
     name: Testes e regras (Linux)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     needs: changes
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -95,6 +111,7 @@ jobs:
   windows-installer:
     name: ${{ github.event_name == 'pull_request' && 'Testes no Windows' || 'Instalador Windows' }}
     runs-on: windows-latest
+    timeout-minutes: 40
     needs: changes
     if: needs.changes.outputs.docs_only != 'true'
     steps:
@@ -141,6 +158,7 @@ jobs:
   required:
     name: CI aprovado
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     needs: [changes, core-tests, windows-installer]
     if: ${{ always() }}
     env:

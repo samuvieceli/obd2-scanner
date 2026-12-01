@@ -1,0 +1,16 @@
+# Atualizações automáticas (decisão do dono, 01/12/2026):
+# - Ações do GitHub: um PR por mês com todas juntas (elas ficam fixadas por SHA
+#   e não se atualizam sozinhas).
+# - Rust e npm: só correções de segurança, ligadas em Settings → Code security
+#   ("Dependabot security updates"); por isso não há atualização de versão aqui.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      acoes-do-github:
+        patterns: ["*"]
+    commit-message:
+      prefix: "CI"
