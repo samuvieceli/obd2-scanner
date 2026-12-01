@@ -318,6 +318,8 @@ export function readKeys(includeJourney = state.journeyActive && (!state.journey
     // one fallback. Stop the extra requests when the preferred source recovers.
     for (const key of fallback?.keys ?? []) out.add(key);
     if (prefs().tripComputer && supports("speed")) out.add("speed");
+    // Air-based estimates need the load to tell the fuel cut-off while slowing down.
+    if (fallback && fallback.method !== "pid" && supports("engine_load")) out.add("engine_load");
     if (fallback && fallback.method !== "pid" && useEthanol && supports("ethanol_percent")) out.add("ethanol_percent");
   }
   if (available("closed_loop_b1") && [...out].some((key) => /^(stft|ltft)_b[12]$/.test(key))) {
