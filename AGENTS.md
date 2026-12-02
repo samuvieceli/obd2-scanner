@@ -25,10 +25,18 @@ Mudou um componente: atualize `docs/DIAGRAMAS.md` (T11). Função nova ou tela n
 
 1. **Escopo (T1–T3, T17).** Auditoria começa só lendo. Confira sugestões de outras IAs no código real. Correção confirmada dentro do escopo autorizado pode seguir. Função nova ou ampliação de escopo: apresente o resumo em linguagem simples (o que muda, por quê, riscos, opções, recomendação) e o bloco técnico autocontido, e espere a aprovação.
 2. **Isolamento (T5, T10, T18).** Uma tarefa, uma branch, uma IA. Use o prefixo da sua IA (`claude/`, `codex/`, `gemini/`, `copilot/`). Antes de começar, liste os PRs abertos e os arquivos que eles mexem; evite os mesmos arquivos. Em tarefa longa, abra cedo um PR rascunho para marcar a área. Ao interromper, registre o commit-base, o estado, as verificações e o próximo passo.
+   - Auditoria ou correção de uma área com cerca de cinco arquivos fica com um agente. Subagentes em paralelo só para áreas grandes e independentes.
+   - Antes de abrir o PR, rode `gh api 'repos/samuvieceli/obd2-scanner/pulls?state=open' --jq '.[].number'` e confira os arquivos de cada PR aberto. Só um agente da conversa abre o PR de cada entrega. Se já corrigirem o mesmo ponto em outro PR, comente nele.
+   - Cole a saída de `node tools/check-rules.mjs --corpo` no corpo do PR e mantenha o texto dos itens do checklist.
 3. **Verificação (T8, T9, T19).** Rode `npm run verificar`: ele roda localmente só o que o CI vai rodar para os arquivos mudados e mostra a linha `Regras lidas:`. Documento mudado em `docs/` tem a cópia em `docs/en/` atualizada no mesmo commit. Use simuladores e dados sintéticos. Sinalize o que depende de teste em carro real.
 4. **PR e merge (T2, T18).** Abra o PR para a `main` com o modelo `.github/pull_request_template.md`, a linha `Regras lidas:` e as verificações feitas. Para trabalho autorizado, **habilite o merge automático (squash) e encerre** (T23). Se o seu ambiente não conseguir ligar o merge automático, avise o dono com o link do PR e encerre: não faça o merge sozinho nem fique esperando. Não é preciso atualizar a branch com a `main`, só se houver conflito. **Exceção:** PR que mexe em regras, em `docs/DECISOES-RECENTES.md`, nas instruções das IAs, em `.github/` ou no verificador não usa merge automático: o **Checklist do PR** fica vermelho até o dono pôr o rótulo `aprovado-pelo-dono` (só ele põe; a IA nunca). Avise o dono e espere. Corrija falhas dentro do escopo; se continuar falhando, registre o bloqueio. Publicar versões é ação do dono (T15, T16).
 
+Ao terminar, registre em `docs/PENDENCIAS.md` toda decisão que depende do dono (uma linha com recomendação).
+O que só dá para confirmar no Windows ou no carro vai para `docs/TESTAR-NO-WINDOWS.md`, em vez de repetir no relatório de cada thread.
+
 ## Esperas e silêncio (T23)
+
+No início, consulte uma vez: `gh api 'repos/samuvieceli/obd2-scanner/actions/runs?branch=main&per_page=5' --jq '.workflow_runs[]|[.name,.status,.conclusion]|@tsv'`. Se o último CI terminou verde, siga. Só espere pelo CI da `main` se estiver rodando ou vermelho, sem consultar em laço.
 
 Um comando longo (CI, compilação) **trava o turno**: mensagens do dono só são lidas quando ele termina, e a thread parece parada. Por isso:
 

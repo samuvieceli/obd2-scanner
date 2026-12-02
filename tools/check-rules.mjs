@@ -169,8 +169,10 @@ export function declaredRules(body, paths) {
 
 // Sem "HEAD", o git compara com a pasta de trabalho (inclui o que ainda não virou commit).
 function changedPaths(root, base, head = "HEAD") {
-  const out = execFileSync("git", ["diff", "--name-only", "--no-renames", base, ...(head ? [head] : [])], { cwd: root, encoding: "utf8" });
-  return out.split("\n").filter(Boolean);
+  const options = { cwd: root, encoding: "utf8" };
+  const tracked = execFileSync("git", ["diff", "--name-only", "--no-renames", "-z", base, ...(head ? [head] : [])], options);
+  const untracked = head ? "" : execFileSync("git", ["ls-files", "--others", "--exclude-standard", "-z"], options);
+  return [...new Set((tracked + untracked).split("\0").filter(Boolean))];
 }
 
 function checklistSection(markdown) {
@@ -204,15 +206,27 @@ export function pullRequestChecklist(body, template) {
     return ["O modelo de PR precisa da seção \"Checklist (T22)\" com a leitura das regras no primeiro item"];
   }
   const submitted = checklistSection(body);
-  if (!submitted) return ["O texto do PR não tem a seção \"Checklist (T22)\": use o modelo de .github/pull_request_template.md"];
+  if (!submitted) return ["Copie a seção do modelo no texto do PR:\n## Checklist (T22) — marque o que se aplica\n" +
+    expected.map((item, index) => checklistLine(item, index)).join("\n")];
 
   const problems = [];
   for (const [index, item] of expected.entries()) {
-    const matches = submitted.filter((entry) => entry.text === item.text);
-    if (matches.length !== 1) problems.push("Inclua uma vez no checklist do PR: " + item.text);
-    else if (index === 0 && !matches[0].checked) problems.push("Marque a leitura das regras no checklist do PR (T22)");
+    const matches = submitted.filter((entry) => entry.text.startsWith(item.text));
+    if (matches.length !== 1) problems.push("Inclua uma vez no checklist do PR:\n" + checklistLine(item, index));
+    else if (index === 0 && !matches[0].checked) problems.push("Marque a leitura das regras no checklist do PR (T22):\n" + checklistLine(item, index));
   }
   return problems;
+}
+
+function checklistLine(item, index) {
+  return `- [${index === 0 ? "x" : " "}] ${item.text}`;
+}
+
+function prBody(template, paths) {
+  const [first] = checklistSection(template) ?? [];
+  if (!first?.text.startsWith("Li ")) throw new Error("O modelo de PR precisa começar o checklist com a leitura das regras.");
+  return template.replace(/^Regras lidas:[^\r\n]*/m, `Regras lidas: ${requiredRules(paths).join(", ")}`.trimEnd())
+    .replace(`- [ ] ${first.text}`, checklistLine(first, 0));
 }
 
 function walk(dir, ext, base = dir) {
@@ -252,20 +266,20 @@ export function runAll(root) {
   return problems;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv[2] === "--regras") {
+if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv[2] === "--corpo") {
+  const root = process.cwd();
+  const template = readFileSync(join(root, ".github/pull_request_template.md"), "utf8");
+  process.stdout.write(prBody(template, changedPaths(root, process.argv[3] ?? "origin/main", null)));
+} else if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv[2] === "--regras") {
   // `node tools/check-rules.mjs --regras [base]`: quais regras ler para as mudanças desta branch.
   const needed = requiredRules(changedPaths(process.cwd(), process.argv[3] ?? "origin/main", null));
   console.log(needed.length ? "Regras lidas: " + needed.join(", ") : "Nenhuma regra de área para estas mudanças.");
   process.exit(0);
-}
-
-if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv[2] === "--toca-regras") {
+} else if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv[2] === "--toca-regras") {
   // `node tools/check-rules.mjs --toca-regras <base>`: imprime true/false (usado pelo CI para o aviso).
   console.log(touchesGuarded(changedPaths(process.cwd(), process.argv[3])) ? "true" : "false");
   process.exit(0);
-}
-
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+} else if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const problems = runAll(process.cwd());
   if (problems.length) {
     console.error("Regras do projeto quebradas:\n" + problems.map((p) => " - " + p).join("\n"));
