@@ -1,7 +1,8 @@
 // Guided tests screen: step-by-step checks that turn live readings into an
 // indication anyone can read. Each test is a tab; its logic lives in a pure
 // module (battery.ts, …) and this file only draws it and feeds it samples.
-import uPlot from "uplot";
+import type uPlot from "uplot";
+import { responsivePlot } from "../plot-size";
 import { api, type MonitorState } from "../api";
 import { fmtNum, pidText, t } from "../i18n";
 import { freshValue, hasLiveSource, isSupported, on, readKeys, state } from "../store";
@@ -293,7 +294,8 @@ function o2Panel(box: HTMLElement): () => void {
   let test = new O2Test(wide, !!postKey);
 
   const statusEl = h("div", { class: "card" });
-  const plotBox = h("div", { class: "chart-card" });
+  const plotSlot = h("div");
+  const plotBox = h("div", { class: "chart-card" }, plotSlot);
   const resultEl = h("div");
   const historyEl = h("section", { class: "card" });
 
@@ -303,9 +305,9 @@ function o2Panel(box: HTMLElement): () => void {
   const axis = cssVar("--muted");
   const grid = cssVar("--grid");
   const unitPre = wide ? "λ" : "V";
-  const plot = new uPlot(
+  const plot = responsivePlot(
+    plotSlot,
     {
-      width: 600,
       height: 220,
       legend: { show: true },
       cursor: { drag: { x: false, y: false } },
@@ -322,9 +324,7 @@ function o2Panel(box: HTMLElement): () => void {
       ],
     },
     [[], [], []],
-    plotBox,
   );
-  const fitPlot = () => plot.setSize({ width: Math.max(300, plotBox.clientWidth || box.clientWidth - 40), height: 220 });
 
   const refreshPlot = () => {
     const s = state.history.get(preKey);
@@ -449,7 +449,6 @@ function o2Panel(box: HTMLElement): () => void {
     resultEl,
     historyEl,
   );
-  fitPlot();
 
   const onFrame = () => {
     const tS = state.lastFrameT;
@@ -482,10 +481,8 @@ function o2Panel(box: HTMLElement): () => void {
       .catch(() => undefined);
   }
   const offs = [on("frame", onFrame)];
-  window.addEventListener("resize", fitPlot);
   return () => {
     offs.forEach((f) => f());
-    window.removeEventListener("resize", fitPlot);
     plot.destroy();
     if (live) polling.restore();
   };

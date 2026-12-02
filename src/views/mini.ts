@@ -5,6 +5,7 @@
 // The window size and position are saved before shrinking. In a browser
 // (development) the window calls fail and only the compact layout is shown.
 import { getCurrentWindow, LogicalSize, PhysicalPosition, PhysicalSize } from "@tauri-apps/api/window";
+import config from "../../src-tauri/tauri.conf.json";
 import { pidText, t } from "../i18n";
 import { on, shownValue, state } from "../store";
 import { clear, fmtValue, h, unitOf, warmBadge } from "../ui";
@@ -13,11 +14,13 @@ import { initialKeys } from "./hud";
 
 const MINI_W = 360;
 const ROW_H = 64;
-const NORMAL_MIN = new LogicalSize(960, 620);
+const { minWidth, minHeight } = config.app.windows[0];
+const NORMAL_MIN = new LogicalSize(minWidth, minHeight);
 
 let root: HTMLElement | null = null;
 let offs: (() => void)[] = [];
 let saved: { size: PhysicalSize; pos: PhysicalPosition; maximized: boolean } | null = null;
+let windowTransition = Promise.resolve();
 
 const win = () => {
   try {
@@ -35,8 +38,9 @@ async function shrink(rows: number) {
   const w = win();
   if (!w) return;
   try {
-    saved = { size: await w.outerSize(), pos: await w.outerPosition(), maximized: await w.isMaximized() };
-    if (saved.maximized) await w.unmaximize();
+    const maximized = await w.isMaximized();
+    if (maximized) await w.unmaximize();
+    saved = { size: await w.innerSize(), pos: await w.outerPosition(), maximized };
     await w.setMinSize(null);
     await w.setSize(new LogicalSize(MINI_W, 56 + rows * ROW_H));
     await w.setAlwaysOnTop(true);
@@ -52,8 +56,8 @@ async function restore() {
     await w.setAlwaysOnTop(false);
     await w.setMinSize(NORMAL_MIN);
     if (saved) {
-      await w.setSize(saved.size);
       await w.setPosition(saved.pos);
+      await w.setSize(saved.size);
       if (saved.maximized) await w.maximize();
     }
   } catch {
@@ -69,7 +73,9 @@ export async function exitMini() {
   root.remove();
   root = null;
   document.body.classList.remove("mini-mode");
-  await restore();
+  // Escape can arrive while the native window is still shrinking.
+  windowTransition = windowTransition.then(restore);
+  await windowTransition;
 }
 
 export async function enterMini() {
@@ -117,9 +123,10 @@ export async function enterMini() {
     on("connection", () => update()),
     () => cancelAnimationFrame(raf),
   ];
+  windowTransition = windowTransition.then(() => shrink(Math.max(1, keys.length)));
   // The box is only useful with values coming in.
-  if (!state.polling && !state.playback && state.connection === "connected") await startPolling(true).catch(() => undefined);
-  await shrink(Math.max(1, keys.length));
+  if (!state.polling && !state.playback && state.connection === "connected") void startPolling(true).catch(() => undefined);
+  await windowTransition;
 }
 
 export function initMini() {
