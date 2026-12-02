@@ -26,6 +26,7 @@ jobs:
     outputs:
       docs_only: ${{ steps.paths.outputs.docs_only }}
       package_windows: ${{ steps.paths.outputs.package_windows }}
+      scan_screens: ${{ steps.paths.outputs.scan_screens }}
       rules_touched: ${{ steps.paths.outputs.rules_touched }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -41,13 +42,18 @@ jobs:
         run: |
           docs_only=false
           package_windows=true
+          scan_screens=true
           rules_touched=false
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
             docs_only=true
             package_windows=false
+            scan_screens=false
             # Compara o merge que será testado e inclui caminhos removidos por renomeação.
             git diff --name-only --no-renames -z "$BASE" HEAD > "$RUNNER_TEMP/ci-paths"
             while IFS= read -r -d '' path; do
+              case "$path" in
+                src/*|packaging/*) scan_screens=true ;;
+              esac
               case "$path" in
                 AGENTS.md|README.md|CLAUDE.md|GEMINI.md|docs/*|.cursor/rules/*|.github/copilot-instructions.md|.github/ISSUE_TEMPLATE/*) ;;
                 *) docs_only=false ;;
@@ -62,6 +68,7 @@ jobs:
           fi
           echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
           echo "package_windows=$package_windows" >> "$GITHUB_OUTPUT"
+          echo "scan_screens=$scan_screens" >> "$GITHUB_OUTPUT"
           echo "rules_touched=$rules_touched" >> "$GITHUB_OUTPUT"
           if [[ "$rules_touched" == true ]]; then
             msg="Este PR mexe em regras, instruções das IAs, workflows ou no verificador. Sem merge automático: o Checklist do PR só fica verde quando o dono pôr o rótulo aprovado-pelo-dono (T18)."
@@ -160,6 +167,12 @@ jobs:
           name: obd2-scanner-windows-pacotes
           path: target/dist-release/
           if-no-files-found: error
+
+      - name: Varrer telas em Demonstração (informativo)
+        if: needs.changes.outputs.scan_screens == 'true'
+        timeout-minutes: 20
+        continue-on-error: true
+        run: npm run qa:telas
 
   required:
     name: CI aprovado

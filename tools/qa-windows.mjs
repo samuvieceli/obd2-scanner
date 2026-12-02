@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { access, copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -10,9 +10,6 @@ import { randomUUID } from "node:crypto";
 import { chromium } from "playwright-core";
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
-const { values: options } = parseArgs({
-  options: { manual: { type: "boolean" }, reuse: { type: "boolean" }, screenshot: { type: "boolean" }, "long-drive": { type: "boolean" } },
-});
 
 async function testBackup(page, run) {
   const open = (name) => page.getByRole("navigation").getByRole("link", { name, exact: true }).click();
@@ -120,7 +117,7 @@ async function testPlayback(page, data) {
   console.log("Gravação de 15 minutos reaberta pelo Histórico, com saltos do fim para o início.");
 }
 
-async function testPrepurchase(page) {
+async function testPrepurchase(page, longDrive) {
   const open = (name) => page.getByRole("navigation").getByRole("link", { name, exact: true }).click();
   const button = (name) => page.getByRole("button", { name, exact: true });
   await open("Conexão");
@@ -141,7 +138,7 @@ async function testPrepurchase(page) {
   const readings = page.getByText(/^Gravando: [1-9]\d*(?:\.\d{3})* leituras?$/);
   await open("Gravações e relatórios");
   await readings.waitFor();
-  if (options["long-drive"]) {
+  if (longDrive) {
     // The Rust simulator and recorder use real elapsed time.
     for (let minute = 1; minute <= 15; minute++) {
       await delay(60_000);
@@ -182,7 +179,7 @@ async function webViewEndpoint(data, app) {
   throw new Error("WebView2 de teste indisponível. Use uma sessão Windows interativa, sem executar como administrador.");
 }
 
-async function smoke(page, run, data) {
+async function smoke(page, run, data, options) {
   page.setDefaultTimeout(15_000);
   await page.waitForURL((url) => url.origin === "http://tauri.localhost" || url.origin === "https://tauri.localhost");
   const errors = [];
@@ -375,15 +372,15 @@ async function smoke(page, run, data) {
   console.log("Escape fecha o relatório com o foco dentro dele.");
   await testPlayback(page, data);
   await testBackup(page, run);
-  await testPrepurchase(page);
+  await testPrepurchase(page, options["long-drive"]);
   assert.deepEqual(errors, [], "Erros de JavaScript na janela do scanner.");
 }
 
-async function runQa() {
+export async function runQa(options, check, command) {
   if (process.platform !== "win32") throw new Error("O teste da janela Tauri precisa do Windows com WebView2.");
   if (!options.reuse) {
     const npm = process.env.npm_execpath;
-    if (!npm) throw new Error("Execute a compilação com npm run qa:windows.");
+    if (!npm) throw new Error("Execute a compilação com npm run " + command + ".");
     const build = spawnSync(process.execPath, [npm, "run", "tauri", "--", "build", "--debug", "--no-bundle"], {
       cwd: repo,
       stdio: "inherit",
@@ -393,7 +390,7 @@ async function runQa() {
   }
 
   const binary = join(repo, "target", "debug", "obd2-scanner.exe");
-  await access(binary).catch(() => { throw new Error("Executável ausente. Rode npm run qa:windows para compilar."); });
+  await access(binary).catch(() => { throw new Error("Executável ausente. Rode npm run " + command + " para compilar."); });
   const parent = join(repo, "target", "qa-windows");
   await mkdir(parent, { recursive: true });
   const root = await realpath(parent);
@@ -431,7 +428,7 @@ async function runQa() {
       browser = await chromium.connectOverCDP(await webViewEndpoint(data, app), { timeout: 10_000 });
       const context = browser.contexts()[0];
       page = context.pages()[0] ?? await context.waitForEvent("page", { timeout: 10_000 });
-      await smoke(page, run, data);
+      await check(page, run, data, options);
     }
     passed = true;
   } catch (error) {
@@ -453,4 +450,9 @@ async function runQa() {
   }
 }
 
-await runQa();
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const { values: options } = parseArgs({
+    options: { manual: { type: "boolean" }, reuse: { type: "boolean" }, screenshot: { type: "boolean" }, "long-drive": { type: "boolean" } },
+  });
+  await runQa(options, smoke, "qa:windows");
+}

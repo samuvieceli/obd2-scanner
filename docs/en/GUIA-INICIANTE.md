@@ -136,6 +136,8 @@ Use `npm run qa:windows` in an interactive Windows session with Node, Rust, the 
 
 For review by an agent or by yourself, use `npm run qa:windows -- --manual`. The terminal shows the window's process ID and the test data folder and waits until the window closes.
 
+Run `npm run qa:telas` to open the main screens with the virtual car in all three languages, in all themes, and at viewport sizes of 960 × 620 and 1280 × 800. The scan looks for raw translation keys, invalid values, buttons without an accessible name, and content that exceeds the available width. If you already built the same revision with `npm run qa:windows`, use `npm run qa:telas -- --reuse`. In CI, the result starts out as informational.
+
 The automated script also checks backup restoration, the Terminal, playback of a synthetic 15-minute recording and the pre-purchase check. The Demo test drive is short by default. To record a 15-minute simulated drive, run `npm run qa:windows -- --long-drive`. Add `--reuse` if you have already built the same revision.
 
 1. Accept the notice in the test copy and confirm the portable folder in **Settings → About**. Use only **Demo** on the **Connection** screen, with AI access and debug mode off.
