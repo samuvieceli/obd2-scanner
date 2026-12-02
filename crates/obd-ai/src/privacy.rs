@@ -306,10 +306,23 @@ impl Filter {
     }
 }
 
-/// Whether `s[start..end]` is not glued to other letters, digits or `_`.
+/// Whether `s[start..end]` is not glued to other letters or digits.
+///
+/// `_` joins words only inside parameter names (`engine_load`: lower case
+/// ASCII, digits and `_`). Elsewhere it separates them, as in the names of
+/// saved files (`OBD2_Gravação_Onix_2026-12-02.json`).
 fn word_edges(s: &str, start: usize, end: usize) -> bool {
-    // `_` joins words in parameter names (`engine_load`).
-    let joins = |c: char| c.is_alphanumeric() || c == '_';
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let token_start = s[..start]
+        .rfind(|c: char| !word(c))
+        .map_or(0, |i| i + s[i..].chars().next().map_or(1, char::len_utf8));
+    let token_end = s[end..]
+        .find(|c: char| !word(c))
+        .map_or(s.len(), |i| end + i);
+    let key = s[token_start..token_end]
+        .chars()
+        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+    let joins = |c: char| c.is_alphanumeric() || (key && c == '_');
     let before = s[..start].chars().next_back().is_none_or(|c| !joins(c));
     let after = s[end..].chars().next().is_none_or(|c| !joins(c));
     before && after
@@ -473,6 +486,22 @@ mod tests {
         assert_eq!(v["engine_load"], 1);
         assert_eq!(v["events"][0]["code"], "engine_load");
         assert_eq!(v["events"][1]["code"], "[oculto]");
+    }
+
+    #[test]
+    fn names_are_hidden_in_saved_file_names() {
+        let f = Filter::new(Privacy::Private, ["Onix", "load"]);
+        assert_eq!(
+            f.text(r"C:\Desktop\OBD2_Gravação_Onix_2026-12-02_15-59-30.json"),
+            r"C:\Desktop\OBD2_Gravação_[oculto]_2026-12-02_15-59-30.json"
+        );
+        assert_eq!(
+            f.text("OBD2_Relatório_onix_2026.pdf"),
+            "OBD2_Relatório_[oculto]_2026.pdf"
+        );
+        // Parameter names keep their words.
+        assert_eq!(f.text("engine_load e load_b1"), "engine_load e load_b1");
+        assert_eq!(f.text("Load"), "[oculto]");
     }
 
     #[test]

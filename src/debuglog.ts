@@ -126,8 +126,10 @@ export function sendContext() {
   context = context.then(() => invoke<void>("debug_context", { settings, secrets })).catch(() => undefined);
 }
 
-function label(el: HTMLElement): string {
-  const text = (el.getAttribute("aria-label") || el.textContent || el.getAttribute("title") || "").replace(/\s+/g, " ").trim();
+/** What the person read on the control: a checkbox has its text in its `<label>`. */
+export function controlLabel(el: Pick<HTMLElement, "getAttribute" | "textContent"> & { labels?: ArrayLike<{ textContent: string | null }> | null }): string {
+  const own = el.getAttribute("aria-label") || el.textContent || el.labels?.[0]?.textContent || el.getAttribute("title") || "";
+  const text = own.replace(/\s+/g, " ").trim();
   return text.length > MAX_LABEL ? `${text.slice(0, MAX_LABEL)}…` : text;
 }
 
@@ -143,7 +145,7 @@ function hook() {
       if (!el) return;
       const kind = el.tagName.toLowerCase();
       const checked = el instanceof HTMLInputElement ? { checked: el.checked } : undefined;
-      debugEvent("ui", `click ${kind}: ${label(el) || el.getAttribute("name") || "?"}`, checked);
+      debugEvent("ui", `click ${kind}: ${controlLabel(el) || el.getAttribute("name") || "?"}`, checked);
     },
     true,
   );
