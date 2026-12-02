@@ -2,7 +2,7 @@
 //! On Windows a paired Bluetooth classic adapter shows up as a COM port
 //! ("Standard Serial over Bluetooth link"), so the same code serves both.
 
-use std::io::{ErrorKind, Read, Write};
+use std::io::{Read, Write};
 use std::time::Duration;
 
 use serialport::{SerialPort, SerialPortType};
@@ -53,7 +53,7 @@ impl Transport for SerialTransport {
             .map_err(|e| ObdError::Connection(e.to_string()))?;
         match self.port.read(buf) {
             Ok(n) => Ok(n),
-            Err(e) if matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock) => Ok(0),
+            Err(e) if super::nothing_arrived(e.kind()) => Ok(0),
             Err(e) => Err(e.into()),
         }
     }

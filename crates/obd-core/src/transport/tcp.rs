@@ -75,7 +75,7 @@ impl Transport for TcpTransport {
                 "the adapter closed the connection".into(),
             )),
             Ok(n) => Ok(n),
-            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => Ok(0),
+            Err(e) if super::nothing_arrived(e.kind()) => Ok(0),
             Err(e) => Err(e.into()),
         }
     }
@@ -94,6 +94,7 @@ impl Transport for TcpTransport {
                     break;
                 }
                 Ok(_) => continue,
+                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
                 Err(e) if e.kind() == ErrorKind::WouldBlock => {
                     result = Ok(());
                     break;

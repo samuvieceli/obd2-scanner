@@ -44,6 +44,17 @@ pub trait Transport: Send {
     fn describe(&self) -> String;
 }
 
+/// A read that ended without bytes but with the link still up: the wait ran
+/// out, or the system interrupted the call (`Interrupted`, which only asks to
+/// read again). Treating these as a broken link would reconnect for nothing.
+pub(crate) fn nothing_arrived(kind: std::io::ErrorKind) -> bool {
+    use std::io::ErrorKind;
+    matches!(
+        kind,
+        ErrorKind::TimedOut | ErrorKind::WouldBlock | ErrorKind::Interrupted
+    )
+}
+
 /// A transport that is already closed: every call fails. Stands in for a
 /// port that was released so it can be opened again.
 pub struct Closed;
@@ -88,4 +99,21 @@ pub struct PortInfo {
     /// answers), `pci` or `unknown`.
     pub kind: String,
     pub description: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::nothing_arrived;
+    use std::io::ErrorKind;
+
+    #[test]
+    fn an_interrupted_read_is_not_a_lost_link() {
+        assert!(nothing_arrived(ErrorKind::TimedOut));
+        assert!(nothing_arrived(ErrorKind::WouldBlock));
+        assert!(nothing_arrived(ErrorKind::Interrupted));
+        // A closed or broken port still means the link is gone.
+        assert!(!nothing_arrived(ErrorKind::BrokenPipe));
+        assert!(!nothing_arrived(ErrorKind::ConnectionReset));
+        assert!(!nothing_arrived(ErrorKind::NotFound));
+    }
 }
