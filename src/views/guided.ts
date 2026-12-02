@@ -119,7 +119,7 @@ function batteryPanel(box: HTMLElement): () => void {
   const resultEl = h("div");
   const demoEl = h("div", { class: "actions" });
 
-  const keysFor = () => (test.step === "charge" ? [vKey, "rpm"] : [vKey]);
+  const keysFor = () => (test.needsRpm() ? [vKey, "rpm"] : [vKey]);
 
   const fmtV = (v: number) => `${fmtNum(v, 2)} V`;
   const readingLine = (r: Reading | undefined, what: string): HTMLElement | null =>
@@ -235,6 +235,7 @@ function batteryPanel(box: HTMLElement): () => void {
 
   let lastStep = test.step;
   let lastCharge = test.charge;
+  let lastRpm = test.needsRpm();
   const onFrame = () => {
     const tS = state.lastFrameT;
     const v = fresh(vKey);
@@ -242,9 +243,10 @@ function batteryPanel(box: HTMLElement): () => void {
     if (v === undefined || tS === undefined) return;
     voltsEl.textContent = fmtV(v);
     test.push(tS, v, fresh("rpm"));
-    if (test.step !== lastStep || test.charge !== lastCharge) void polling.set(keysFor());
+    if (test.step !== lastStep || test.charge !== lastCharge || test.needsRpm() !== lastRpm) void polling.set(keysFor());
     lastStep = test.step;
     lastCharge = test.charge;
+    lastRpm = test.needsRpm();
     render();
   };
   const onDropped = () => {

@@ -124,6 +124,22 @@ describe("restoring", () => {
     expect(planRestore(backup, "merge", empty(plan.prefs)).cars).toBe(0);
   });
 
+  it("never turns two cars of the file into one car here, and finds them again when restored twice", () => {
+    // Here, "b" has the chassis number of the file's "a"; the file also has its own "b".
+    const mine = prefsWith(car("b", "Meu carro", VIN_A));
+    const backup = make(prefsWith(car("a", "Onix", VIN_A), car("b", "Gol")), [trip("j1", "a"), trip("j2", "b")]);
+    for (const mode of ["merge", "replace"] as const) {
+      const first = planRestore(backup, mode, { ...empty(mine), journeyProfileIds: new Set(["b"]) });
+      const [a, b] = first.journeys.map((j) => j.meta.profileId);
+      expect(a).toBe("b");
+      expect(b).not.toBe("b");
+      expect(first.prefs.profiles.find((p) => p.id === "b")?.vin).toBe(VIN_A);
+      const again = planRestore(backup, mode, { ...empty(first.prefs), journeyProfileIds: new Set([a, b]) });
+      expect(again.cars).toBe(mode === "merge" ? 0 : 2);
+      expect(again.prefs.profiles.map((p) => p.id).sort()).toEqual(first.prefs.profiles.map((p) => p.id).sort());
+    }
+  });
+
   it("keeps a shared backup's anonymous default profile separate and reuses it when retried", () => {
     const mine = prefsWith(car("default", "Local", VIN_A));
     const shared = make(prefsWith(car("default", "Outro")), [trip("shared", "default")], true);

@@ -5,7 +5,7 @@ import { fuelInterval, fuelReading, instantEconomy, validFuelSnapshot, type Fuel
 import { emit, hasLiveReadings, isDemo, on, pushCalculated, readKeys, recentFuelValues, state } from "./store";
 import { prefs, profile, savePrefs, saveProfile, type Profile } from "./prefs";
 import { advanceFill, closeFill, loadFill, observeFill, saveFill, startFill, type FillResult, type FillTracker } from "./refuel";
-import { advance, advanceTotals, loadMeters, MAX_STEP_S, resetMeter, saveMeters, type TripId, type TripMeters } from "./trips";
+import { advance, advanceTotals, EngineOffGate, loadMeters, MAX_STEP_S, resetMeter, saveMeters, type TripId, type TripMeters } from "./trips";
 import { SpeedFilter } from "./speedcheck";
 
 let snapshotFor: Profile | undefined;
@@ -69,6 +69,8 @@ export const trip: Trip = emptyTrip();
 let lastT: number | null = null;
 /** Drops single garbage speed readings before they add distance. */
 const speedFilter = new SpeedFilter();
+/** Leaves the key-on, engine-off time out of Trip A/B (see trips.ts). */
+const engineOff = new EngineOffGate();
 
 // --- Trip A / Trip B (saved per vehicle profile) -----------------------------
 
@@ -214,6 +216,7 @@ function clearInstantReadings() {
   trip.source = null;
   lastT = null;
   speedFilter.reset();
+  engineOff.reset();
 }
 
 export function resetTrip() {
@@ -269,7 +272,7 @@ function onFrame() {
     }
   } else if (computer) {
     learnMethod(trip.source);
-    advance(meters(), dt, speed, lph);
+    advance(meters(), dt, speed, lph, v.rpm, engineOff);
     const f = fillTracker();
     if (f) {
       observeFill(f, Date.now(), v.rpm, speed);

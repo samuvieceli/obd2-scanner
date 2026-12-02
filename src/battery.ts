@@ -8,7 +8,11 @@
 // 2. crank  – waits for the start. Cranking is a drop of more than 0.8 V
 //             below the rest value; the lowest sample is the cranking voltage.
 //             The step ends when the alternator is clearly charging
-//             (≥ 13.0 V for 1 s) or 10 s after the dip.
+//             (≥ 13.0 V for 1 s), 10 s after the dip, or when the RPM shows
+//             the engine running for 1 s. The RPM is only asked for after
+//             5 s without a dip (`needsRpm`), so the dip keeps every sample:
+//             a car with smart charging may never reach 13.0 V and a slow
+//             adapter may miss the dip, which left the step waiting for "Skip".
 // 3. charge – engine running: 5 s at idle, then 5 s at about 2000 rpm with
 //             the headlights on (the driver adds the load; we cannot check it).
 //
@@ -70,6 +74,10 @@ const CRANK_DROP = 0.8;
 const RUNNING_V = 13.0;
 const RUNNING_S = 1;
 const CRANK_TIMEOUT_S = 10;
+/** Seconds in the crank step without a dip before the RPM is read too. */
+const CRANK_RPM_AFTER_S = 5;
+/** Engine running by its RPM (same limit as the live interpretation). */
+const RUNNING_RPM = 400;
 const CHARGE_S = 5;
 const IDLE_RPM: [number, number] = [500, 1200];
 const LOADED_RPM: [number, number] = [1700, 2600];
@@ -109,14 +117,18 @@ export class BatteryTest {
   private dip: number[] = [];
   private dipEndT: number | undefined;
   private runningSince: number | undefined;
+  private rpmRunningSince: number | undefined;
+  private crankSince: number | undefined;
+  private lastT: number | undefined;
   private resetDuringCrank = false;
   private hold: string | undefined;
 
   /** Feeds one sample. `rpm` is only needed in the charge step. */
   push(t: number, volts: number, rpm?: number) {
     this.hold = undefined;
+    this.lastT = t;
     if (this.step === "rest") this.pushRest(t, volts, rpm);
-    else if (this.step === "crank") this.pushCrank(t, volts);
+    else if (this.step === "crank") this.pushCrank(t, volts, rpm);
     else if (this.step === "charge") this.pushCharge(t, volts, rpm);
   }
 
@@ -131,6 +143,17 @@ export class BatteryTest {
     else if (this.step === "crank") this.endCrank(true);
     else if (this.step === "charge") this.step = "done";
     this.window = [];
+  }
+
+  /**
+   * Whether the screen should read the RPM too: in the charge step, and in
+   * the crank step after a while without a dip (to see the engine running
+   * when the voltage alone cannot tell).
+   */
+  needsRpm(): boolean {
+    if (this.step === "charge") return true;
+    if (this.step !== "crank" || this.dip.length || this.crankSince === undefined || this.lastT === undefined) return false;
+    return this.lastT - this.crankSince >= CRANK_RPM_AFTER_S;
   }
 
   status(): BatteryStatus {
@@ -166,7 +189,8 @@ export class BatteryTest {
     }
   }
 
-  private pushCrank(t: number, v: number) {
+  private pushCrank(t: number, v: number, rpm?: number) {
+    this.crankSince ??= t;
     const rest = this.result.rest?.volts ?? 12.6;
     if (v < rest - CRANK_DROP) {
       this.dip.push(v);
@@ -177,6 +201,12 @@ export class BatteryTest {
       if (t - this.runningSince >= RUNNING_S) this.endCrank(false);
     } else {
       this.runningSince = undefined;
+    }
+    if (this.step === "crank" && rpm !== undefined && rpm >= RUNNING_RPM) {
+      this.rpmRunningSince ??= t;
+      if (t - this.rpmRunningSince >= RUNNING_S) this.endCrank(false);
+    } else {
+      this.rpmRunningSince = undefined;
     }
     if (this.dipEndT !== undefined && this.step === "crank" && t - this.dipEndT >= CRANK_TIMEOUT_S) this.endCrank(false);
   }
