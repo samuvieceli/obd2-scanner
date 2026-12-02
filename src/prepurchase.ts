@@ -23,7 +23,8 @@
 // - Odometer (PID A6): only some recent cars report it; when they do, it is
 //   compared with the dashboard.
 //
-// Thresholds: battery and charging follow the battery test (battery.ts);
+// Thresholds: battery and charging follow the battery test (battery.ts),
+// except smart charging (12.8–13.2 V at idle): green with a note here;
 // fuel trims follow the live interpretation (±10 % attention, ±20 % problem).
 import type { DtcReport, Finding, Readiness, Severity, TestResult } from "./api";
 import { normalizeVin } from "./vin";
@@ -303,6 +304,10 @@ function crank(d: CheckData): CheckItem {
 function charging(d: CheckData): CheckItem {
   if (d.idleV === undefined) return item("charging", "electrical", "unknown", {}, "notRead");
   const r = gradeCharge(d.idleV);
+  // 12.8–13.2 V at idle is what cars with smart charging do on purpose when
+  // the battery is full: green with a note, or most recent cars would come
+  // out yellow (the overall light is the worst item).
+  if (r.note === "smart") return item("charging", "electrical", "ok", { v: volts(d.idleV) }, "smart");
   return item("charging", "electrical", fromGrade(r.grade), { v: volts(d.idleV) }, r.note ?? r.grade);
 }
 
@@ -491,9 +496,9 @@ export function loadChecks(store?: Pick<Storage, "getItem">): SavedCheck[] {
   return readList(KEY, isCheck, store);
 }
 
-function writeChecks(list: SavedCheck[], store?: Pick<Storage, "setItem">) {
-  // Storage full or blocked: kept for this session only.
-  writeJson(KEY, list.slice(-MAX_CHECKS), store);
+/** Saves the list, keeping the newest MAX_CHECKS. False when storage is full or blocked (kept for this session only). */
+export function writeChecks(list: SavedCheck[], store?: Pick<Storage, "setItem">): boolean {
+  return writeJson(KEY, list.slice(-MAX_CHECKS), store);
 }
 
 /** Adds or replaces (same id) a check; the newest MAX_CHECKS are kept. */

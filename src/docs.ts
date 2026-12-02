@@ -14,6 +14,7 @@ import creditos from "../docs/CREDITOS.md?raw";
 import arquitetura from "../docs/ARQUITETURA.md?raw";
 import guia from "../docs/GUIA-INICIANTE.md?raw";
 import regras from "../docs/REGRAS-DO-PROJETO.md?raw";
+import pendencias from "../docs/PENDENCIAS.md?raw";
 import enReadme from "../docs/en/README.md?raw";
 import enComoUsar from "../docs/en/COMO-USAR.md?raw";
 import enCarros from "../docs/en/CARROS-BRASILEIROS.md?raw";
@@ -22,6 +23,7 @@ import enCreditos from "../docs/en/CREDITOS.md?raw";
 import enArquitetura from "../docs/en/ARQUITETURA.md?raw";
 import enGuia from "../docs/en/GUIA-INICIANTE.md?raw";
 import enRegras from "../docs/en/REGRAS-DO-PROJETO.md?raw";
+import enPendencias from "../docs/en/PENDENCIAS.md?raw";
 import type { Lang } from "./i18n";
 import { british } from "./locales/en-GB";
 
@@ -65,6 +67,7 @@ const SOURCES: Source[] = [
   { id: "readme", pt: "README.md", ptText: readme, en: "docs/en/README.md", enText: enReadme },
   ...(notes ? [{ id: "news", pt: notes.file, ptText: notes.text, en: notes.file, enText: notes.text }] : []),
   { id: "rules", pt: "docs/REGRAS-DO-PROJETO.md", ptText: regras, en: "docs/en/REGRAS-DO-PROJETO.md", enText: enRegras },
+  { id: "pending", pt: "docs/PENDENCIAS.md", ptText: pendencias, en: "docs/en/PENDENCIAS.md", enText: enPendencias },
   { id: "brazil", pt: "docs/CARROS-BRASILEIROS.md", ptText: carros, en: "docs/en/CARROS-BRASILEIROS.md", enText: enCarros },
   { id: "diagrams", pt: "docs/DIAGRAMAS.md", ptText: diagramas, en: "docs/en/DIAGRAMAS.md", enText: enDiagramas },
   { id: "credits", pt: "docs/CREDITOS.md", ptText: creditos, en: "docs/en/CREDITOS.md", enText: enCreditos },

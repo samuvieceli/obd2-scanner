@@ -135,13 +135,13 @@ function isDrive(v: unknown): v is StoredDrive {
   );
 }
 
-export function loadDrives(): StoredDrive[] {
-  return readList(KEY, isDrive);
+export function loadDrives(store?: Pick<Storage, "getItem">): StoredDrive[] {
+  return readList(KEY, isDrive, store);
 }
 
-function saveDrives(list: StoredDrive[]) {
-  // Storage full or blocked: kept for this session only.
-  writeJson(KEY, list.slice(-MAX_DRIVES));
+/** Saves the list, keeping the newest MAX_DRIVES. False when storage is full or blocked (kept for this session only). */
+export function saveDrives(list: StoredDrive[], store?: Pick<Storage, "setItem">): boolean {
+  return writeJson(KEY, list.slice(-MAX_DRIVES), store);
 }
 
 export function addDrive(d: StoredDrive) {

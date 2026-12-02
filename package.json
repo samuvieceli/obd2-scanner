@@ -11,6 +11,7 @@
     "tauri": "tauri",
     "test": "vitest run",
     "qa:windows": "node tools/qa-windows.mjs",
+    "qa:telas": "node tools/varredura-telas.mjs",
     "verificar": "node tools/verificar.mjs"
   },
   "dependencies": {

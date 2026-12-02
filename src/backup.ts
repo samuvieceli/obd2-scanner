@@ -1,11 +1,14 @@
 // Backup copy of what the program remembers (settings, car profiles, pump
-// calibrations, connection profiles, saved trips) in one JSON file, and the
+// calibrations, connection profiles, saved trips, performance results,
+// pre-purchase checks and the drive history) in one JSON file, and the
 // safe way back. Pure logic: reading the window storage, the trips database
 // and the file dialogs is done by the Settings screen (views/backup.ts).
 //
 // The file is checked before anything is used: format, version, size and the
-// shape of every entry. Restoring never deletes trips: "merge" only adds what
-// is missing, "replace" lets the file win on settings and profiles.
+// shape of every entry. Restoring never deletes trips or results: "merge" only
+// adds what is missing, "replace" lets the file win on settings and profiles.
+// The result lists are checked and joined in backup-history.ts.
+import { anonymousHistory, emptyHistory, parseHistory, planHistory, type BackupHistory } from "./backup-history";
 import { isLang } from "./i18n";
 import type { JourneyLog } from "./journey";
 import { validFuelSnapshot, type FuelSnapshot } from "./fuel-calculation";
@@ -33,7 +36,11 @@ export interface BackupJourney {
   log: JourneyLog | null;
 }
 
-export interface BackupFile {
+/**
+ * Version 1 is kept: the result lists are new optional fields, so copies made
+ * before them still open (empty lists) and older programs ignore them.
+ */
+export interface BackupFile extends BackupHistory {
   format: typeof BACKUP_FORMAT;
   version: typeof BACKUP_VERSION;
   createdAt: string;
@@ -84,6 +91,8 @@ export function buildBackup(input: {
   prefs: Prefs;
   storage: Record<string, string>;
   journeys: BackupJourney[];
+  /** Performance results, pre-purchase checks and drive history. */
+  history?: BackupHistory;
   appVersion: string;
   now?: Date;
   anonymous: boolean;
@@ -107,6 +116,7 @@ export function buildBackup(input: {
     prefs,
     storage: input.storage,
     journeys: anonymous ? input.journeys.map(({ meta, log }) => ({ meta: { ...meta, name: "", note: "" }, log })) : input.journeys,
+    ...(anonymous ? anonymousHistory(input.history ?? emptyHistory()) : (input.history ?? emptyHistory())),
   };
 }
 
@@ -163,8 +173,11 @@ function validLog(v: unknown): v is JourneyLog {
   return v.rows.every((row) => Array.isArray(row) && row.length <= width && isFiniteNumber(row[0]) && row.every((x) => x === null || isFiniteNumber(x)));
 }
 
-/** Reads and checks a backup file. `skipped`: trips left out because they were damaged. */
-export function parseBackup(text: string): { backup: BackupFile; skipped: number } | { error: BackupError } {
+/**
+ * Reads and checks a backup file. `skipped`: trips left out because they were
+ * damaged; `skippedResults`: the same for results and drive history entries.
+ */
+export function parseBackup(text: string): { backup: BackupFile; skipped: number; skippedResults: number } | { error: BackupError } {
   if (text.length > BACKUP_MAX_BYTES) return { error: "size" };
   let v: unknown;
   try {
@@ -188,23 +201,32 @@ export function parseBackup(text: string): { backup: BackupFile; skipped: number
       journeys.push({ meta: cleanMeta(item.meta), log: item.log });
     } else skipped++;
   }
-  return { backup: { format: BACKUP_FORMAT, version: BACKUP_VERSION, createdAt: v.createdAt, appVersion: v.appVersion, anonymous: v.anonymous === true, prefs: v.prefs, storage, journeys }, skipped };
+  const { history, skipped: skippedResults } = parseHistory(v);
+  return {
+    backup: { format: BACKUP_FORMAT, version: BACKUP_VERSION, createdAt: v.createdAt, appVersion: v.appVersion, anonymous: v.anonymous === true, prefs: v.prefs, storage, journeys, ...history },
+    skipped,
+    skippedResults,
+  };
 }
 
 export interface RestoreCurrent {
   prefs: Prefs;
   /** Ids of the trips already saved. */
   journeyIds: ReadonlySet<string>;
-  /** Profiles needed to keep existing trips visible and associated with the right car. */
+  /** Profiles needed to keep existing trips and results visible and associated with the right car. */
   journeyProfileIds: ReadonlySet<string>;
   /** Names of the storage entries already there. */
   storageKeys: ReadonlySet<string>;
+  /** Results and drive history already saved (missing: none). */
+  history?: BackupHistory;
 }
 
 export interface RestorePlan {
   prefs: Prefs;
   storage: Record<string, string>;
   journeys: BackupJourney[];
+  /** Results and drive history to save: what is here plus what was missing. */
+  history: BackupHistory;
   /** Cars of the file added as new (merge) or all cars (replace). */
   cars: number;
 }
@@ -222,6 +244,7 @@ export function planRestore(backup: BackupFile, mode: RestoreMode, current: Rest
   const idMap = new Map<string, string>();
   const profiles = current.prefs.profiles.filter((p) => !replacing || current.journeyProfileIds.has(p.id));
   const taken = new Set([...current.prefs.profiles, ...incoming.profiles].map((p) => p.id));
+  const claimed = new Set<string>();
   let added = 0;
   for (const p of incoming.profiles) {
     const vin = normalizeVin(p.vin);
@@ -230,15 +253,26 @@ export function planRestore(backup: BackupFile, mode: RestoreMode, current: Rest
     const incomingId = backup.anonymous && !vin && (p.id === FIRST_PROFILE || p.id === STANDARD_PROFILE)
       ? `anonymous:${backup.createdAt}:${p.id}`
       : p.id;
+    // A car here takes at most one car of the file: two cars of the file
+    // must never become one (the second one's settings would overwrite it).
+    const fits = (c: Profile) => {
+      const oldVin = normalizeVin(c.vin);
+      return !claimed.has(c.id) && (!vin || !oldVin || vin === oldVin);
+    };
+    // The id given when the file's id names another car here: always the
+    // same for the same file, so restoring it again finds that car.
+    const copyId = `copy:${backup.createdAt}:${incomingId}`;
     const byId = profiles.find((c) => c.id === incomingId);
-    const oldVin = normalizeVin(byId?.vin);
-    const same = (vin && profiles.find((c) => normalizeVin(c.vin) === vin)) ||
-      (byId && (!vin || !oldVin || vin === oldVin) ? byId : undefined);
+    const same = (vin && profiles.find((c) => !claimed.has(c.id) && normalizeVin(c.vin) === vin)) ||
+      (byId && fits(byId) ? byId : undefined) ||
+      (byId ? profiles.find((c) => c.id === copyId && fits(c)) : undefined);
     let id = same?.id ?? incomingId;
     if (!same && byId) {
-      do { id = crypto.randomUUID(); } while (taken.has(id));
+      id = copyId;
+      while (taken.has(id)) id = crypto.randomUUID();
       taken.add(id);
     }
+    claimed.add(id);
     idMap.set(p.id, id);
     if (same) {
       if (replacing) profiles[profiles.indexOf(same)] = { ...p, id };
@@ -272,5 +306,6 @@ export function planRestore(backup: BackupFile, mode: RestoreMode, current: Rest
   const journeys = backup.journeys
     .filter((j) => !current.journeyIds.has(j.meta.id))
     .map((j) => ({ ...j, meta: { ...j.meta, profileId: car(j.meta.profileId) } }));
-  return { prefs, storage, journeys, cars: replacing ? incoming.profiles.length : added };
+  const { history } = planHistory(current.history ?? emptyHistory(), backup, (id) => idMap.get(id));
+  return { prefs, storage, journeys, history, cars: replacing ? incoming.profiles.length : added };
 }

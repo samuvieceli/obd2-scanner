@@ -136,6 +136,8 @@ Use `npm run qa:windows` numa sessão interativa do Windows, com Node, Rust, as 
 
 Para revisão por um agente ou por você, use `npm run qa:windows -- --manual`. O terminal mostra o PID da janela e a pasta de dados de teste e espera até a janela fechar.
 
+Rode `npm run qa:telas` para abrir as telas principais com o carro virtual nos três idiomas, em todos os temas e nas áreas de 960 × 620 e 1280 × 800. A varredura procura texto de tradução cru, valores inválidos, botões sem nome acessível e conteúdo que ultrapassa a largura disponível. Se você já compilou a mesma revisão com `npm run qa:windows`, use `npm run qa:telas -- --reuse`. No CI, o resultado começa como informativo.
+
 O roteiro automatizado também verifica a restauração de cópias, o Terminal, a reprodução de uma gravação sintética de 15 minutos e a checagem pré-compra. A volta em Demonstração é curta por padrão. Para gravar 15 minutos de volta simulada, use `npm run qa:windows -- --long-drive`. Junte `--reuse` se já compilou a mesma revisão.
 
 1. Aceite o aviso da cópia de teste e confirme a pasta portátil em **Configurações → Sobre**. Use só **Demonstração** na tela **Conexão**, com acesso da IA e modo depuração desligados.
@@ -184,6 +186,18 @@ A página **Releases** do GitHub é onde qualquer pessoa baixa o instalador. Uma
 Se algo estiver errado no rascunho, é só apagar (botão **Delete**) e pedir a correção. Nada foi publicado.
 
 ---
+
+## Merge de PRs aprovados pelo dono
+
+Com a automação ativa, colocar `aprovado-pelo-dono` em um PR de regras ou CI autoriza a integração da versão revisada. O GitHub espera pelos dois checks obrigatórios e pelo fim do rascunho. Se a versão mudar, revise e reaplique o rótulo. Retire o rótulo enquanto o PR aguarda para cancelar a aprovação. A automação confere o rótulo novamente imediatamente antes de pedir a integração.
+
+Para colocar em funcionamento:
+
+1. Configure o Claude Code e o Codex com credenciais diferentes da conta do dono. Confirme no GitHub que as ações dos agentes aparecem com outra identidade.
+2. Instale um GitHub App exclusivo neste repositório, fora da lista de exceções da proteção da `main`. Permissões do App: gravação em **Contents** e leitura em **Checks**, **Issues** e **Pull requests**. No ambiente `owner-approved-merge` do GitHub Actions, restrito à `main`, configure a variável `OWNER_MERGE_APP_CLIENT_ID` com o Client ID e o segredo `OWNER_MERGE_APP_PRIVATE_KEY` com a chave privada.
+3. Em um repositório de teste com as mesmas proteções, ative a variável do repositório `OWNER_APPROVAL_AUTO_MERGE=true`. Confirme que a conta de um agente não consegue autorizar a integração, que uma versão nova invalida a aprovação anterior e que o CI da `main` roda depois do merge. Ative a variável no projeto após esses testes.
+
+Com a variável desativada, vale o merge manual. Se um PR continuar aberto após o prazo de espera, confira a execução em **Actions** e reaplique o rótulo se você ainda aprovar a versão atual.
 
 ## 11. Problemas comuns
 

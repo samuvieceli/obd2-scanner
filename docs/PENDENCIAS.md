@@ -1,0 +1,24 @@
+# Pendências do projeto
+
+Cada linha traz uma decisão para o dono do projeto. Atualize o status para `aberta`, `aprovada`, `recusada` ou `feita`.
+
+| Data | Tema | Decisão pedida | Recomendação | Status |
+| --- | --- | --- | --- | --- |
+| 02/12/2026 | Conexão | Acrescentar aviso "Ligue a ignição" após cerca de 10 s? | Sim, se o tempo for confirmado no Windows e no carro. | aberta |
+| 02/12/2026 | Conexão | Explicar por que um adaptador USB sem número de série não reconecta sozinho? | Mostrar o motivo e indicar como reconectar pela tela de Conexão. | aberta |
+| 02/12/2026 | Conexão | Pedir confirmação quando o adaptador reconecta e o carro não informa o chassi? | Perguntar antes de associar a conexão a um perfil. | aberta |
+| 02/12/2026 | Conexão | Aceitar clones que não respondem "OK" a alguns comandos? | Aceitar quando outra resposta confirmar que o comando funcionou. | aberta |
+| 02/12/2026 | Conexão | Permitir seleção pelo teclado, evitar pré-selecionar Bluetooth de entrada e validar Wi-Fi vazio? | Aplicar as três mudanças e conferir o foco no Windows. | aberta |
+| 02/12/2026 | Conexão | Encerrar a conexão Bluetooth LE quando a abertura expirar? | Testar com adaptador real antes de decidir. | aberta |
+| 02/12/2026 | Viagem e pré-compra | Mostrar amarelo na pré-compra entre 12,8 e 13,2 V em carros com carga inteligente? | Sim, com uma explicação sobre carga inteligente. | aberta |
+| 02/12/2026 | Viagem e pré-compra | A etapa de partida do teste da bateria deve aguardar o botão "Pular"? | Sim, deixar a pessoa escolher quando pular. | aberta |
+| 02/12/2026 | Viagem e pré-compra | O tempo com motor desligado deve contar na viagem A/B? | Contar no tempo total e diferenciar de tempo com motor ligado. | aberta |
+| 02/12/2026 | Dados | Confirmar a fórmula do PID 0x54 na norma J1979? | Conferir na norma antes de mudar a fórmula. | aberta |
+| 02/12/2026 | Dados | Quando mostrar "velocidade ausente" em híbrido ou em regeneração do DPF? | Conferir exemplos reais antes de decidir quando alertar. | aberta |
+| 02/12/2026 | Dados | Filtrar valores inválidos como RPM 16383 e 0 V? | Ignorar leituras comprovadamente inválidas e sinalizar quando faltarem dados. | aberta |
+| 02/12/2026 | Dados | Alertar sobre superaquecimento com o motor desligado e sem RPM? | Decidir depois de testar com dados de temperatura válidos. | aberta |
+| 02/12/2026 | Dados | Incluir `fuel_low` e `mixture_unverified` na tabela do manual? | Sim, com explicação em linguagem simples. | aberta |
+| 02/12/2026 | Salvamento | Incluir desempenho, pré-compra e histórico de trajetos na cópia de segurança? | Incluir os três e testar a restauração. | aberta |
+| 02/12/2026 | Interface | Confirmar que o aviso da primeira abertura começa no topo com foco no título? | Conferir no Windows a correção do PR #159. | aberta |
+| 02/12/2026 | CI | Aprovar o teste de instalação silenciosa no Windows? | Acompanhar o resultado como informativo. | aberta |
+| 02/12/2026 | CI | Tornar os novos testes de Windows obrigatórios depois de uma semana verde? | Revisar os resultados após uma semana de execuções aprovadas. | aberta |

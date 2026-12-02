@@ -4,13 +4,10 @@ import { ask } from "@tauri-apps/plugin-dialog";
 import { api, type PerformanceEvent } from "../api";
 import { fmtNum, getLang, t } from "../i18n";
 import { freshValue, hasLiveSource, invalidateLiveReadings, isDemo, on, readKeys, state } from "../store";
-import { PERF_TESTS, PerfDetector, chosenTest, type PerfAbort, type PerfResult, type PerfTestId } from "../perf";
+import { MAX_PERF_RESULTS, PERF_TESTS, PerfDetector, chosenTest, loadPerfResults, savePerfResults, type PerfAbort, type PerfResult, type PerfTestId } from "../perf";
 import { button, clear, errorText, h, leaveOnDisconnect, notConnected, toast } from "../ui";
 import { FIRST_PROFILE, profile, saveProfile } from "../prefs";
 import { displayUnit, toDisplay } from "../units";
-import { isFiniteNumber, isRecord, readList, writeJson } from "../storage";
-
-const MAX_HISTORY = 300;
 
 /** Test name, with the mph equivalent when speeds are shown in mph. */
 function testLabel(from: number, to: number): string {
@@ -22,18 +19,6 @@ function testLabel(from: number, to: number): string {
 
 function fmtDistance(m: number): string {
   return displayUnit("km") === "mi" ? `${fmtNum(m * 3.28084, 0)} ft` : `${fmtNum(m, 1)} m`;
-}
-
-function isResult(v: unknown): v is PerfResult {
-  return isRecord(v) && typeof v.test === "string" && isFiniteNumber(v.timeS) && isFiniteNumber(v.at);
-}
-
-function loadHistory(): PerfResult[] {
-  return readList("perfResults", isResult);
-}
-
-function saveHistory(list: PerfResult[]) {
-  writeJson("perfResults", list.slice(-MAX_HISTORY));
 }
 
 export function mount(root: HTMLElement) {
@@ -53,9 +38,9 @@ export function mount(root: HTMLElement) {
   });
   let detector = makeDetector();
   // Every car keeps its own results; the others stay saved untouched.
-  const others = loadHistory().filter((r) => (r.profileId ?? FIRST_PROFILE) !== me.id);
-  let history = loadHistory().filter((r) => (r.profileId ?? FIRST_PROFILE) === me.id);
-  const store = () => saveHistory([...others, ...history]);
+  const others = loadPerfResults().filter((r) => (r.profileId ?? FIRST_PROFILE) !== me.id);
+  let history = loadPerfResults().filter((r) => (r.profileId ?? FIRST_PROFILE) === me.id);
+  const store = () => savePerfResults([...others, ...history]);
   const live = !state.playback;
   const wasPolling = state.polling;
   const connectionId = state.connectionId;
@@ -309,7 +294,7 @@ export function mount(root: HTMLElement) {
         toast(t("perf.done", { test: testLabel(def.from, def.to), time: fmtTime(r) }), "info");
       }
     } else if (done.length) {
-      history = [...history, ...done].slice(-MAX_HISTORY);
+      history = [...history, ...done].slice(-MAX_PERF_RESULTS);
       store();
       for (const r of done) {
         const def = PERF_TESTS.find((d) => d.id === r.test)!;
