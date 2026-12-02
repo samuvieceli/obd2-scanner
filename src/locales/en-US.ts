@@ -1984,7 +1984,7 @@ const enUS: Messages = {
   },
   backup: {
     title: "Backup copy",
-    intro: "Saves your cars, pump calibrations, alert limits, connection profiles, units and trips in one file, so nothing is lost when you change computer, move from the installer to the portable version or uninstall. Recordings are not included: they already export as CSV or JSON.",
+    intro: "Saves your cars, pump calibrations, alert limits, connection profiles, units and trips in one file, so nothing is lost when you change computer, move from the installer to the portable version or uninstall. Not included: recordings (they already export as CSV or JSON) and the results of performance tests, pre-purchase checks and the drive history.",
     withTrips: "Include saved trips",
     anonymous: "Remove the chassis number (VIN) and the names of cars and trips (to share the file)",
     privacy: "Without this option the file holds the chassis number (VIN) and the names of your cars: keep it safe. It never goes over the internet.",

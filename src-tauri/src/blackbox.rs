@@ -233,6 +233,7 @@ fn files(dir: &Path) -> Vec<(String, u64)> {
 /// deleted and do not count.
 pub fn prune(dir: &Path) {
     let _retention = RETENTION.lock().unwrap_or_else(|e| e.into_inner());
+    crate::files::sweep_temp(dir, 0);
     let Some(keep) = read_pinned(dir) else {
         return;
     };

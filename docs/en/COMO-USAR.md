@@ -347,7 +347,7 @@ Under **Settings → Vehicles (profiles)**, click **New vehicle** for each car a
 
 ## 10a. Backup copy
 
-In **Settings → Backup copy**, **Save backup copy** creates a `.json` file with your cars, pump calibrations, alert limits, connection profiles, units and (if the box is ticked) saved trips. Recordings are not included: they already export as CSV or JSON. Use it when changing computer, moving from the installer to the portable version or uninstalling (the portable version keeps its data in a separate folder, so nothing passes from one to the other by itself).
+In **Settings → Backup copy**, **Save backup copy** creates a `.json` file with your cars, pump calibrations, alert limits, connection profiles, units and (if the box is ticked) saved trips. Recordings (they already export as CSV or JSON) and the results of performance tests, pre-purchase checks and the drive history are not included. Use it when changing computer, moving from the installer to the portable version or uninstalling (the portable version keeps its data in a separate folder, so nothing passes from one to the other by itself).
 
 The file holds the chassis number (VIN) and the names of your cars. To share it, tick **Remove chassis number and names**. The shared copy also excludes connection profiles and optimizations, which can include car names and adapter identifiers.
 

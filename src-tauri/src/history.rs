@@ -266,6 +266,7 @@ fn list(root: &Path) -> CmdResult<Vec<HistoryEntry>> {
 }
 
 fn prune(root: &Path) -> CmdResult<()> {
+    files::sweep_temp(root, 2);
     let mut retained = HashMap::new();
     for entry in list(root)?.into_iter().filter(|entry| !entry.saved) {
         let count = retained

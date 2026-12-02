@@ -347,7 +347,7 @@ Em **Configurações → Veículos (perfis)**, clique em **Novo veículo** para 
 
 ## 10a. Cópia de segurança
 
-Em **Configurações → Cópia de segurança**, **Salvar cópia de segurança** cria um arquivo `.json` com seus carros, calibrações da bomba, limites de alerta, perfis de conexão, unidades e (se a caixa estiver marcada) as viagens salvas. As gravações não entram: elas já saem em CSV ou JSON. Use quando for trocar de computador, passar do instalador para a versão portátil ou desinstalar (a versão portátil guarda os dados numa pasta separada, então nada passa sozinho de uma para a outra).
+Em **Configurações → Cópia de segurança**, **Salvar cópia de segurança** cria um arquivo `.json` com seus carros, calibrações da bomba, limites de alerta, perfis de conexão, unidades e (se a caixa estiver marcada) as viagens salvas. Não entram as gravações (elas já saem em CSV ou JSON) nem os resultados de testes de desempenho, de pré-compra e do histórico de trajetos. Use quando for trocar de computador, passar do instalador para a versão portátil ou desinstalar (a versão portátil guarda os dados numa pasta separada, então nada passa sozinho de uma para a outra).
 
 O arquivo contém o chassi (VIN) e os nomes dos carros. Para compartilhar, marque **Tirar chassi e nomes**. A cópia para compartilhamento também exclui perfis e otimizações de conexão, que podem incluir nomes de carros e identificadores de adaptadores.
 
