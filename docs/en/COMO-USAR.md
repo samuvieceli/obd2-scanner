@@ -349,9 +349,11 @@ Under **Settings → Vehicles (profiles)**, click **New vehicle** for each car a
 
 In **Settings → Backup copy**, **Save backup copy** creates a `.json` file with your cars, pump calibrations, alert limits, connection profiles, units and (if the box is ticked) saved trips. Recordings are not included: they already export as CSV or JSON. Use it when changing computer, moving from the installer to the portable version or uninstalling (the portable version keeps its data in a separate folder, so nothing passes from one to the other by itself).
 
-The file holds the chassis number (VIN) and the names of your cars: keep it safe. To share it, tick **Remove chassis number and names**.
+The file holds the chassis number (VIN) and the names of your cars. To share it, tick **Remove chassis number and names**. The shared copy also excludes connection profiles and optimizations, which can include car names and adapter identifiers.
 
 **Restore backup copy** opens the file, checks everything and shows a summary. **Merge with mine** adds what is missing. Matching chassis numbers identify the same car, and different numbers keep cars separate even if their profile IDs match. **Replace** uses the settings and cars from the backup after confirmation and keeps the profiles needed to access local trips. Both modes preserve existing trips and add missing ones. After restoring, the program reloads by itself.
+
+If a previously restored trip is missing its samples, a complete copy of the same trip can recover them. If the program cannot read trip samples for export, it reports the problem and stops the export.
 
 ## 11. Language and units
 

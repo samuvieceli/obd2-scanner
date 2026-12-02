@@ -1490,7 +1490,8 @@ const enUS: Messages = {
     size: "{size} MB",
     delete: "Delete",
     deleteAll: "Delete sessions",
-    deleteAllConfirm: "Delete every debug session? The session being recorded now stays.",
+    deleteAllConfirm: "Delete every debug session and its copies in History and AI? The session being recorded stays.",
+    deleteSessionConfirm: "Delete this debug session and its copies in History and AI?",
     export: "Export package for AI (.zip)",
     exported: "Package saved ({size} MB). Attach the file to the chat with the AI and tell it what happened.",
     openFolder: "Open folder",
@@ -2001,6 +2002,7 @@ const enUS: Messages = {
     restored: "Backup restored. The program will reload.",
     restoredWithFailures: "Backup restored, but some parts could not be saved ({failed}). The program will reload.",
     restoreFailed: "Could not restore the backup. Reason: {reason}.",
+    missingSamples: "A saved trip is missing its samples. Restore a complete copy of that trip or turn off the option to include trips.",
     refused: "File refused: {reason}.",
     error: {
       size: "too big",

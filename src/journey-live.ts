@@ -197,11 +197,11 @@ export async function startJourney(): Promise<void> {
  * not, the screen still shows its analysis from memory), or null when it was
  * too short to keep (it is then deleted).
  */
-export async function endJourney(): Promise<{ meta: JourneyMeta; log: JourneyLog; saved: boolean } | null> {
+export async function endJourney(keepShort = false): Promise<{ meta: JourneyMeta; log: JourneyLog; saved: boolean } | null> {
   if (!active || discarding) return null;
   const trip = active;
   const { meta, log } = trip;
-  const tooShort = log.rows.length < MIN_SAMPLES;
+  const tooShort = !keepShort && log.rows.length < MIN_SAMPLES;
   if (tooShort) {
     discarding = true;
     try {

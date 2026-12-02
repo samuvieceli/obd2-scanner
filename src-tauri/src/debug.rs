@@ -480,18 +480,23 @@ pub(crate) async fn debug_export(
 
 /// Deletes one session, or every one but the session being written.
 #[tauri::command]
-pub(crate) async fn debug_delete(
-    state: State<'_, AppState>,
-    id: Option<String>,
-) -> CmdResult<DebugStatus> {
-    let root = folder(&state)?;
-    let ai_dir = state.ai_dir.lock().unwrap().clone();
+pub(crate) async fn debug_delete(app: AppHandle, id: Option<String>) -> CmdResult<DebugStatus> {
     blocking(move || {
+        let state = app.state::<AppState>();
+        let root = folder(&state)?;
+        let ai_dir = state.ai_dir.lock().unwrap().clone();
         let current = DIARY.status().session;
+        if id.is_some() && id == current {
+            return Err(CmdError::other("debug_in_use", "session being written"));
+        }
+        if id
+            .as_deref()
+            .is_some_and(|id| !obd_ai::debug::valid_session(id))
+        {
+            return Err(io_error(obd_ai::Error::NotFound));
+        }
+        history::remove_debug_archives(&state, id.as_deref(), current.as_deref())?;
         match id {
-            Some(id) if Some(&id) == current.as_ref() => {
-                return Err(CmdError::other("debug_in_use", "session being written"));
-            }
             Some(id) => read::delete(&root, &id).map_err(io_error)?,
             None => read::delete_all(&root, current.as_deref()).map_err(io_error)?,
         }

@@ -87,6 +87,7 @@ pub struct LiveFrame {
 #[serde(rename_all = "camelCase")]
 pub struct LinkStatus {
     pub connection_id: u64,
+    pub link_revision: u64,
     /// `recovering`, `recovered`, `vehicle_silent`, `reconnecting` or `reconnected`.
     pub state: &'static str,
     /// Reconnection attempt number (1-based), 0 otherwise.
@@ -260,6 +261,11 @@ impl Link {
     fn status(&self, state: &'static str) -> LinkStatus {
         LinkStatus {
             connection_id: self.connection_id,
+            link_revision: self
+                .app
+                .state::<crate::AppState>()
+                .link_revision
+                .load(Ordering::Relaxed),
             state,
             attempt: 0,
             next_in_s: 0,
@@ -323,7 +329,7 @@ impl Link {
 
     fn vehicle_back(&mut self, ctx: &mut Ctx, state: &'static str, attempt: u32) {
         if state == "reconnected" {
-            self.verify_recording_vehicle();
+            self.verify_vehicle();
         }
         let now = Instant::now();
         if let Some(wait) = self.waiting.take()
@@ -352,11 +358,9 @@ impl Link {
         });
     }
 
-    fn verify_recording_vehicle(&mut self) {
+    fn verify_vehicle(&mut self) {
         let state = self.app.state::<crate::AppState>();
-        if self.elm.info.transport.starts_with("Demo")
-            || state.recorder.lock().unwrap().frame_count() == 0
-        {
+        if self.elm.info.transport.starts_with("Demo") {
             return;
         }
         let previous_vin = state.identity.lock().unwrap().vin.clone();
@@ -366,6 +370,8 @@ impl Link {
             .zip(current_vin.as_deref())
             .is_some_and(|(previous, current)| previous.eq_ignore_ascii_case(current));
         if !same_vehicle {
+            finish_blackbox(&self.app);
+            state.blackbox.lock().unwrap().data = obd_core::blackbox::BlackBox::new();
             state.stop_active_recording(&self.app);
             *state.identity.lock().unwrap() = obd_core::elm327::VehicleIdentity {
                 vin: current_vin,
@@ -460,6 +466,10 @@ impl Link {
         if self.cancelled.load(Ordering::Relaxed) {
             return Flow::Stop;
         }
+        self.app
+            .state::<crate::AppState>()
+            .link_revision
+            .fetch_add(1, Ordering::Relaxed);
         let deadline = Instant::now() + health::RECONNECT_GIVE_UP;
         let mut last =
             cause.unwrap_or_else(|| CmdError::from(ObdError::Connection("link lost".into())));

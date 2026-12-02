@@ -383,7 +383,7 @@ flowchart LR
     dashboard & sessions --> recdiag
     sessions --> reportview
     settings --> prefs & units & theme
-    settings --> backupcopy["Backup copy<br/>(backup.ts)"]
+    settings --> backupcopy["Backup copy<br/>Reads complete trips and restores meters<br/>(backup.ts)"]
     backupcopy --> prefs
     connection --> prefs
     dashboard & hud & charts & performance --> units

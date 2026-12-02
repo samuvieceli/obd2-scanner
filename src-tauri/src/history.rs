@@ -554,19 +554,38 @@ fn reveal_path(root: &Path, id: &str) -> CmdResult<String> {
 pub(crate) async fn history_delete(app: AppHandle, id: String) -> CmdResult<()> {
     blocking(move || {
         let state = app.state::<AppState>();
-        let saved = {
+        crate::ai::with_saved_removal(&state, |revoke| {
             let _archive = state.history_io.lock().unwrap();
             let root = root(&state)?;
             let item = entry(&root, &id)?;
-            remove_item(&root, &item)?;
-            item.saved
-        };
-        if saved {
-            crate::ai::withdraw_saved(&state, &id)?;
+            if item.saved {
+                revoke(&id)?;
+            }
+            remove_item(&root, &item)
+        })
+    })
+    .await
+}
+
+pub(crate) fn remove_debug_archives(
+    state: &AppState,
+    only: Option<&str>,
+    keep: Option<&str>,
+) -> CmdResult<()> {
+    crate::ai::with_saved_removal(state, |revoke| {
+        let _archive = state.history_io.lock().unwrap();
+        let root = root(state)?;
+        for item in list(&root)? {
+            let (kind, id) = item.parts()?;
+            if kind == Kind::Debug && only.is_none_or(|wanted| wanted == id) && Some(id) != keep {
+                if item.saved {
+                    revoke(&item.id)?;
+                }
+                remove_item(&root, &item)?;
+            }
         }
         Ok(())
     })
-    .await
 }
 
 #[tauri::command]

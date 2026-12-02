@@ -5,6 +5,7 @@ import { newProfile, profile, savePrefs } from "./prefs";
 import { pushFrame, state } from "./store";
 import { markDisconnected, recheckVehicle } from "./views/connection";
 import { initDriveSummary } from "./views/drive-summary";
+import { relocalizeDtcs } from "./views/diagnostics";
 
 vi.mock("./ui", async (original) => ({
   ...await original<typeof import("./ui")>(),
@@ -24,6 +25,16 @@ const adapter: AdapterInfo = {
   version: "ELM327", protocol: "CAN", protocol_number: "6", transport: "test transport",
   likely_clone: false, supported_pids: [], unsupported_at: [],
 };
+
+it("preserves unavailable trouble-code categories when changing their language", async () => {
+  state.dtcs = {
+    stored: [], pending: [], permanent: [],
+    storedAvailable: false, pendingAvailable: false, permanentSupported: false,
+  };
+  await relocalizeDtcs();
+  expect(state.dtcs).toMatchObject({ storedAvailable: false, pendingAvailable: false, permanentSupported: false });
+  state.dtcs = null;
+});
 
 afterEach(() => {
   vi.restoreAllMocks();

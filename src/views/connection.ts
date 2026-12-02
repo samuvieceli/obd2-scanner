@@ -8,6 +8,7 @@ import { busy, button, clear, errorText, h, infoTip, section, toast } from "../u
 import { addProfileForVin, matchVin, prefs, savePrefs, useStandardProfile } from "../prefs";
 import { normalizeVin, vehicleChange } from "../vin";
 import { endDriveForOtherVehicle } from "./drive-summary";
+import { endJourney } from "../journey-live";
 import { loadMaker } from "../maker";
 import { currentHistoryVehicle } from "../history";
 import { applyLinkProfile, carIdentified, linkChoiceField, linkModeBadge, openLinkTest } from "./link-optimization";
@@ -65,11 +66,16 @@ export async function recheckVehicle(reconnectedAdapter: AdapterInfo | null) {
   const info = await api.readVehicleInfo().catch(() => undefined);
   if (state.connection !== "connected" || attempt !== state.connectionId || state.adapter !== adapter) return;
   const change = vehicleChange(state.vehicle?.identity.vin, info?.identity.vin);
+  if (change !== "same") {
+    endDriveForOtherVehicle();
+    void endJourney(true).then((ended) => {
+      if (ended && !ended.saved) toast(t("journey.storageFailed"), "error");
+    }).catch((error) => toast(errorText(error), "error"));
+  }
   if (change === "unknown") {
     // A car known by VIN that now gives none: the same car cannot be told from another.
     // New data stops going to its profile until the car is identified again.
     if (normalizeVin(state.vehicle?.identity.vin)) {
-      endDriveForOtherVehicle();
       resetLiveData();
       invalidateLiveReadings();
       useStandardProfile();
@@ -80,7 +86,6 @@ export async function recheckVehicle(reconnectedAdapter: AdapterInfo | null) {
   }
   if (!info) return;
   if (change === "changed") {
-    endDriveForOtherVehicle();
     resetLiveData();
     invalidateLiveReadings();
   }
@@ -558,6 +563,7 @@ export function mount(root: HTMLElement) {
       state.readingPaused = false;
       state.connection = "connected";
       state.adapter = res.adapter;
+      state.linkRevision = res.linkRevision;
       state.vehicleError = res.vehicleError;
       toast(t("connection.connected", { transport: res.adapter.transport }), "ok");
       void applyLinkProfile();
