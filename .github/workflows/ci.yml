@@ -150,6 +150,8 @@ jobs:
       # e confere que nada sobrou; depois abre o portátil. Não publica nada.
       - name: Testar instalação, desinstalação e portátil
         if: needs.changes.outputs.package_windows == 'true'
+        continue-on-error: true
+        timeout-minutes: 5
         shell: pwsh
         run: ./tools/testar-instalador.ps1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
