@@ -301,7 +301,7 @@ fn store_session(root: &Path, item: &HistoryEntry, session: &Session) -> CmdResu
     fs::create_dir_all(&folder).map_err(io_error)?;
     let source = folder.join("session.json");
     if !source.exists() {
-        write_json(&source, session)?;
+        write_json(&source, &session.file())?;
         crate::debug::saved("history_recording", &source);
     }
     let mut item = item.clone();

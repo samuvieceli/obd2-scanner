@@ -235,7 +235,7 @@ impl Store {
         };
         if let Some(e) = list.iter_mut().find(|e| same(e)) {
             let file_name = format!("{}.bin", e.id);
-            let plain = zeroize::Zeroizing::new(serde_json::to_vec(session)?);
+            let plain = zeroize::Zeroizing::new(serde_json::to_vec(&session.file())?);
             let sealed = self.key.seal(&file_name, &plain)?;
             write_atomic(&self.recording_path(&e.id)?, &sealed)?;
             e.bytes = sealed.len() as u64;
@@ -255,7 +255,7 @@ impl Store {
         }
         let id = new_id()?;
         let file_name = format!("{id}.bin");
-        let plain = zeroize::Zeroizing::new(serde_json::to_vec(session)?);
+        let plain = zeroize::Zeroizing::new(serde_json::to_vec(&session.file())?);
         let sealed = self.key.seal(&file_name, &plain)?;
         write_atomic(&self.recording_path(&id)?, &sealed)?;
         let entry = Entry {
@@ -443,7 +443,7 @@ pub(crate) mod tests {
 
     pub fn session(start: u64, vin: &str) -> Session {
         let mut s: Session = serde_json::from_value(serde_json::json!({
-            "format_version": 1, "app_version": "test", "started_at_unix_ms": start,
+            "format_version": obd_core::session::FORMAT_VERSION, "app_version": "test", "started_at_unix_ms": start,
             "adapter": "ELM327 v1.5", "protocol": "ISO 15765-4 CAN",
             "vehicle": {"vin": vin, "calibration_id": null, "ecu_name": null},
             "pids": [], "frames": []
