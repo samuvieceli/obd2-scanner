@@ -167,6 +167,7 @@ impl Worker {
                     paused_until: None,
                     generation: 0,
                     connection_id,
+                    pending_profile: PendingProfile::default(),
                 };
                 run_loop(&mut link, &rx, &recorder);
                 link.elm.finish_live_reading();
@@ -233,6 +234,34 @@ struct Link {
     /// that the adapter was reset under it.
     generation: u64,
     connection_id: u64,
+    /// Connection profile to turn on again once the car answers.
+    pending_profile: PendingProfile,
+}
+
+/// A connection profile waiting for the car. Checking a profile reads the
+/// car, so a link reopened while the car is silent (adapter back, ignition
+/// off) starts in the standard mode; without this the person's profile was
+/// forgotten for the rest of the connection.
+#[derive(Default)]
+struct PendingProfile(Option<optimize::LinkOptimization>);
+
+impl PendingProfile {
+    /// The profile wanted before a reconnection: one still waiting for the
+    /// car wins over the standard mode of the adapter opened meanwhile.
+    fn wanted(&mut self, adapter: optimize::LinkOptimization) -> optimize::LinkOptimization {
+        self.0.take().unwrap_or(adapter)
+    }
+
+    /// The link came back without the car: keep the profile for later.
+    fn keep(&mut self, wanted: optimize::LinkOptimization) {
+        self.0 = (!wanted.is_standard()).then_some(wanted);
+    }
+
+    /// The car answers again. A profile the person chose meanwhile (not
+    /// the standard mode) is theirs and stays.
+    fn due(&mut self, adapter: optimize::LinkOptimization) -> Option<optimize::LinkOptimization> {
+        self.0.take().filter(|_| adapter.is_standard())
+    }
 }
 
 struct VehicleWait {
@@ -350,6 +379,10 @@ impl Link {
         ctx.failures.clear();
         ctx.next_sample.clear();
         ctx.empty_cycles = 0;
+        if let Some(wanted) = self.pending_profile.due(self.elm.wanted_optimization()) {
+            let status = optimize::apply(&mut self.elm, wanted);
+            self.optimization_changed(status);
+        }
         self.publish_adapter();
         self.emit(LinkStatus {
             attempt,
@@ -481,7 +514,7 @@ impl Link {
             return Flow::Stop;
         }
         let previous = self.elm.info.clone();
-        let previous_optimization = self.elm.wanted_optimization();
+        let previous_optimization = self.pending_profile.wanted(self.elm.wanted_optimization());
         let mut attempt = 0;
         while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
             attempt += 1;
@@ -561,6 +594,7 @@ impl Link {
                     self.vehicle_back(ctx, "reconnected", attempt)
                 }
                 Err(error) => {
+                    self.pending_profile.keep(previous_optimization);
                     self.publish_adapter();
                     self.wait_for_vehicle(error, "reconnected");
                 }
@@ -1701,6 +1735,33 @@ impl FaultChecks {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_profile_survives_a_reconnection_without_the_car() {
+        use optimize::LinkOptimization as L;
+        let mut pending = PendingProfile::default();
+        // Reconnected, car silent: the new adapter is standard, keep the wish.
+        let wanted = pending.wanted(L::OPTIMIZED);
+        pending.keep(wanted);
+        // Lost again before the car answered: the wish is still the one wanted.
+        let wanted = pending.wanted(L::STANDARD);
+        assert_eq!(wanted, L::OPTIMIZED);
+        pending.keep(wanted);
+        // The car answers: turn the profile on again, once.
+        assert_eq!(pending.due(L::STANDARD), Some(L::OPTIMIZED));
+        assert_eq!(pending.due(L::STANDARD), None);
+        // The standard mode is never kept as something to restore.
+        pending.keep(L::STANDARD);
+        assert_eq!(pending.due(L::STANDARD), None);
+        // A profile chosen while waiting wins.
+        pending.keep(L::OPTIMIZED);
+        let chosen = L {
+            short_groups: true,
+            response_count: false,
+        };
+        assert_eq!(pending.due(chosen), None);
+        assert_eq!(pending.wanted(chosen), chosen);
+    }
 
     #[test]
     fn live_configuration_is_queued_together_and_rejects_a_stopped_worker() {
