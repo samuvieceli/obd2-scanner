@@ -42,22 +42,26 @@ async function save(withTrips: boolean, anonymous: boolean) {
 }
 
 async function restore(backup: BackupFile, mode: RestoreMode) {
-  const existing = new Set((await listJourneys()).map((j) => j.id));
+  const existing = await listJourneys({ strict: true });
   const plan = planRestore(backup, mode, {
     prefs: prefs(),
-    journeyIds: existing,
+    journeyIds: new Set(existing.map((j) => j.id)),
+    journeyProfileIds: new Set(existing.map((j) => j.profileId)),
     storageKeys: new Set(Object.keys(backupStorage(localStorage))),
   });
+  // Save the profile mapping before adding any trips that depend on it.
+  replacePrefs(plan.prefs);
   let failed = 0;
   for (const { meta, log } of plan.journeys) {
-    if (!(await saveJourney({ ...meta, active: false }, log ?? undefined))) failed++;
+    if (!(await saveJourney({ ...meta, active: false }, log ?? undefined, { insertOnly: true }))) failed++;
   }
-  try {
-    for (const [key, value] of Object.entries(plan.storage)) localStorage.setItem(key, value);
-  } catch {
-    failed++;
+  for (const [key, value] of Object.entries(plan.storage)) {
+    try {
+      localStorage.setItem(key, value);
+    } catch {
+      failed++;
+    }
   }
-  replacePrefs(plan.prefs);
   toast(t(failed ? "backup.restoredWithFailures" : "backup.restored", { failed }), failed ? "error" : "ok");
   // Every screen reads its settings at start: start again so none keeps old values.
   setTimeout(() => location.reload(), 1200);
@@ -67,15 +71,26 @@ export function backupSection() {
   const trips = checkbox(t("backup.withTrips"), true);
   const anonymous = checkbox(t("backup.anonymous"), false);
   const panel = h("div");
+  let restoring = false;
   const saveBtn = button(t("backup.save"), () => busy(saveBtn, () => save(trips.input.checked, anonymous.input.checked)), "secondary");
 
   const offer = (backup: BackupFile, skipped: number) => {
     clear(panel);
     const cars = parsePrefsCount(backup);
     const run = (mode: RestoreMode) => async () => {
-      if (mode === "replace" && !(await ask(t("backup.replaceConfirm"), { title: t("backup.title"), okLabel: t("backup.replace"), cancelLabel: t("common.cancel") }))) return;
-      clear(panel);
-      await restore(backup, mode);
+      if (restoring) return;
+      restoring = true;
+      try {
+        if (mode === "replace" && !(await ask(t("backup.replaceConfirm"), { title: t("backup.title"), okLabel: t("backup.replace"), cancelLabel: t("common.cancel") }))) {
+          restoring = false;
+          return;
+        }
+        await restore(backup, mode);
+        clear(panel);
+      } catch (error) {
+        restoring = false;
+        toast(t("backup.restoreFailed", { reason: errorText(error) }), "error");
+      }
     };
     panel.append(
       h("div", { class: "alert" },

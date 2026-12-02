@@ -176,12 +176,8 @@ export function prefs(): Prefs {
 
 /** Puts restored preferences in place of the current ones (see backup.ts). */
 export function replacePrefs(next: Prefs) {
+  localStorage.setItem("prefs", JSON.stringify(next));
   cache = next;
-  try {
-    localStorage.setItem("prefs", JSON.stringify(next));
-  } catch {
-    /* not remembered, still applied for this session */
-  }
 }
 
 export function savePrefs(change: Partial<Prefs>) {

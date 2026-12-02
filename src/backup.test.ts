@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { BACKUP_FORMAT, backupStorage, buildBackup, parseBackup, planRestore, type BackupFile, type BackupJourney } from "./backup";
-import { newProfile, parsePrefs, type Prefs } from "./prefs";
+import { newProfile, parsePrefs, prefs, replacePrefs, type Prefs } from "./prefs";
 
 const VIN_A = "9BWAB45UXRT000123";
 
@@ -33,7 +33,7 @@ const reread = (b: BackupFile) => {
   return r;
 };
 
-const empty = (prefs: Prefs) => ({ prefs, journeyIds: new Set<string>(), storageKeys: new Set<string>() });
+const empty = (prefs: Prefs) => ({ prefs, journeyIds: new Set<string>(), journeyProfileIds: new Set<string>(), storageKeys: new Set<string>() });
 
 describe("backup file", () => {
   it("round-trips settings, cars and trips", () => {
@@ -100,11 +100,36 @@ describe("restoring", () => {
     expect(plan.storage).toEqual({});
   });
 
-  it("replace takes settings and cars from the file and writes all its trips", () => {
+  it("keeps different cars separate when their legacy IDs match", () => {
+    const localVin = "9BWAB45UXRT000124";
+    const mine = prefsWith(car("default", "Meu carro", localVin));
+    const backup = make(prefsWith(car("default", "Outro carro", VIN_A)), [trip("j1", "default")]);
+    const plan = planRestore(backup, "merge", empty(mine));
+    const added = plan.prefs.profiles.find((p) => p.vin === VIN_A);
+    expect(added?.id).not.toBe("default");
+    expect(plan.journeys[0].meta.profileId).toBe(added?.id);
+    expect(plan.prefs.profiles.find((p) => p.id === "default")?.vin).toBe(localVin);
+    expect(planRestore(backup, "merge", empty(plan.prefs)).cars).toBe(0);
+  });
+
+  it("replace takes settings from the file and preserves existing trips and their profiles", () => {
     const mine = prefsWith(car("x", "Meu carro"));
-    const plan = planRestore(file(trip("j1", "a")), "replace", { ...empty(mine), journeyIds: new Set(["j1"]) });
-    expect(plan.prefs.profiles.map((p) => p.id)).toEqual(["a", "b"]);
-    expect(plan.journeys).toHaveLength(1);
+    const plan = planRestore(file(trip("j1", "a"), trip("j2", "a")), "replace", {
+      ...empty(mine), journeyIds: new Set(["j1"]), journeyProfileIds: new Set(["x"]),
+    });
+    expect(plan.prefs.profiles.map((p) => p.id)).toEqual(["x", "a", "b"]);
+    expect(plan.journeys.map((j) => j.meta.id)).toEqual(["j2"]);
     expect(plan.storage["trips:a"]).toBeDefined();
+  });
+
+  it("reports a failed preferences write and keeps current settings in memory", () => {
+    const before = prefs();
+    vi.stubGlobal("localStorage", { setItem: () => { throw new Error("quota"); } });
+    try {
+      expect(() => replacePrefs(prefsWith(car("next", "Outro carro")))).toThrow("quota");
+      expect(prefs()).toBe(before);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

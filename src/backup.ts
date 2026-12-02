@@ -162,6 +162,8 @@ export interface RestoreCurrent {
   prefs: Prefs;
   /** Ids of the trips already saved. */
   journeyIds: ReadonlySet<string>;
+  /** Profiles needed to keep existing trips visible and associated with the right car. */
+  journeyProfileIds: ReadonlySet<string>;
   /** Names of the storage entries already there. */
   storageKeys: ReadonlySet<string>;
 }
@@ -176,45 +178,61 @@ export interface RestorePlan {
 
 /**
  * What to write for `mode`. Merge keeps everything that is here and adds the
- * cars, trips and connection profiles of the file that are not: a car with
- * the same id or the same chassis number counts as the same car (its trips
- * move to it). Replace takes settings and cars from the file; trips are
- * only added or overwritten by id, never deleted.
+ * cars, trips and connection profiles of the file that are missing. A
+ * matching VIN takes precedence over a local ID. Replace takes settings
+ * from the file and retains profiles needed by existing trips. Neither
+ * mode overwrites trips.
  */
 export function planRestore(backup: BackupFile, mode: RestoreMode, current: RestoreCurrent): RestorePlan {
   const incoming = parsePrefs(backup.prefs);
-  if (mode === "replace") {
-    return { prefs: incoming, storage: { ...backup.storage }, journeys: backup.journeys, cars: incoming.profiles.length };
-  }
+  const replacing = mode === "replace";
   const idMap = new Map<string, string>();
-  const added: Profile[] = [];
+  const profiles = current.prefs.profiles.filter((p) => !replacing || current.journeyProfileIds.has(p.id));
+  const taken = new Set([...current.prefs.profiles, ...incoming.profiles].map((p) => p.id));
+  let added = 0;
   for (const p of incoming.profiles) {
     const vin = normalizeVin(p.vin);
-    const same = current.prefs.profiles.find((c) => c.id === p.id || (vin && normalizeVin(c.vin) === vin));
-    if (same) idMap.set(p.id, same.id);
-    else {
-      idMap.set(p.id, p.id);
-      added.push(p);
+    const byId = profiles.find((c) => c.id === p.id);
+    const oldVin = normalizeVin(byId?.vin);
+    const same = (vin && profiles.find((c) => normalizeVin(c.vin) === vin)) ||
+      (byId && (!vin || !oldVin || vin === oldVin) ? byId : undefined);
+    let id = same?.id ?? p.id;
+    if (!same && byId) {
+      do { id = crypto.randomUUID(); } while (taken.has(id));
+      taken.add(id);
+    }
+    idMap.set(p.id, id);
+    if (same) {
+      if (replacing) profiles[profiles.indexOf(same)] = { ...p, id };
+    } else {
+      profiles.push({ ...p, id });
+      added++;
     }
   }
   const car = (id: string) => idMap.get(id) ?? id;
   const haveLink = new Set(current.prefs.linkProfiles.map((x) => x.id));
   const haveRecipe = new Set(current.prefs.linkLibrary.map((x) => x.id));
-  const prefs: Prefs = {
+  const links = incoming.linkProfiles.map((x) => ({ ...x, carProfile: car(x.carProfile) }));
+  const prefs: Prefs = replacing ? {
+    ...incoming,
+    profiles,
+    activeProfile: car(incoming.activeProfile),
+    linkProfiles: links,
+  } : {
     ...current.prefs,
-    profiles: [...current.prefs.profiles, ...added],
-    linkProfiles: [...current.prefs.linkProfiles, ...incoming.linkProfiles.filter((x) => !haveLink.has(x.id)).map((x) => ({ ...x, carProfile: car(x.carProfile) }))],
+    profiles,
+    linkProfiles: [...current.prefs.linkProfiles, ...links.filter((x) => !haveLink.has(x.id))],
     linkLibrary: [...current.prefs.linkLibrary, ...incoming.linkLibrary.filter((x) => !haveRecipe.has(x.id))],
   };
   const storage: Record<string, string> = {};
   for (const [key, value] of Object.entries(backup.storage)) {
     const prefix = carPrefix(key);
-    if (!prefix) continue;
-    const target = prefix + car(key.slice(prefix.length));
-    if (!current.storageKeys.has(target)) storage[target] = value;
+    if (!prefix && !replacing) continue;
+    const target = prefix ? prefix + car(key.slice(prefix.length)) : key;
+    if (replacing || !current.storageKeys.has(target)) storage[target] = value;
   }
   const journeys = backup.journeys
     .filter((j) => !current.journeyIds.has(j.meta.id))
     .map((j) => ({ ...j, meta: { ...j.meta, profileId: car(j.meta.profileId) } }));
-  return { prefs, storage, journeys, cars: added.length };
+  return { prefs, storage, journeys, cars: replacing ? incoming.profiles.length : added };
 }

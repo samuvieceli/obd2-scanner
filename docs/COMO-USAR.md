@@ -351,7 +351,7 @@ Em **Configurações → Cópia de segurança**, **Salvar cópia de segurança**
 
 O arquivo contém o chassi (VIN) e os nomes dos carros: guarde com cuidado. Para compartilhar, marque **Tirar chassi e nomes**.
 
-**Restaurar cópia de segurança** abre o arquivo, confere tudo e mostra o resumo. **Juntar com o que tenho** só acrescenta o que falta (um carro com o mesmo chassi conta como o mesmo carro). **Substituir** troca as configurações e os carros pelos da cópia, depois de uma confirmação. Em nenhum dos dois casos viagens são apagadas. Depois de restaurar, o programa recarrega sozinho.
+**Restaurar cópia de segurança** abre o arquivo, confere tudo e mostra o resumo. **Juntar com o que tenho** acrescenta o que falta. Chassis iguais identificam o mesmo carro, e chassis diferentes mantêm os carros separados mesmo que os perfis tenham o mesmo identificador interno. **Substituir** usa as configurações e os carros da cópia após confirmação e conserva os perfis necessários para acessar as viagens locais. Os dois modos preservam as viagens existentes e acrescentam as que faltam. Depois de restaurar, o programa recarrega sozinho.
 
 ## 11. Idioma e unidades
 
