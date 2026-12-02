@@ -179,8 +179,25 @@ async function smoke(page, run, data) {
   await open("Conexão");
   await button("Desconectar").click();
   await button("Conectar").waitFor();
-  assert.deepEqual(errors, [], "Erros de JavaScript na janela do scanner.");
   console.log("Queda simulada, recuperação das leituras e desconexão conferidas.");
+
+  await button("Conectar").click();
+  await button("Desconectar").waitFor();
+  await open("Gravações e relatórios");
+  await button("Iniciar gravação").click();
+  await page.getByText(/Gravando: [1-9][0-9]* leitura/).waitFor();
+  await open("Conexão");
+  await button("Desconectar").click();
+  await button("Conectar").waitFor();
+  await open("Gravações e relatórios");
+  await button("Relatório da última gravação").click();
+  const report = page.getByRole("dialog", { name: "Relatório de diagnóstico" });
+  await page.frameLocator("iframe.report-frame").locator("h1").first().click();
+  assert.equal(await report.locator("iframe").evaluate((el) => document.activeElement === el), true);
+  await page.keyboard.press("Escape");
+  await report.waitFor({ state: "hidden" });
+  console.log("Escape fecha o relatório com o foco dentro dele.");
+  assert.deepEqual(errors, [], "Erros de JavaScript na janela do scanner.");
 }
 
 async function runQa() {

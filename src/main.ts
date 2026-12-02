@@ -461,6 +461,7 @@ async function boot() {
   await listenLinkOptimization();
   await events.linkStatus(async (s) => {
     if (state.connection !== "connected" || s.connectionId !== state.connectionId) return;
+    state.linkRevision = s.linkRevision;
     invalidateLiveReadings();
     if (s.state === "reconnected") {
       state.answeredLiveKeys.clear();

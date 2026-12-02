@@ -110,6 +110,7 @@ export interface ElmConfig {
 }
 
 export interface ConnectResult {
+  linkRevision: number;
   adapter: AdapterInfo;
   vehicleError: CmdError | null;
 }
@@ -411,6 +412,7 @@ export interface EcuInfo {
 /** Change in the state of the link to the adapter (see worker.rs). */
 export interface LinkStatus {
   connectionId: number;
+  linkRevision: number;
   state: "recovering" | "recovered" | "vehicle_silent" | "reconnecting" | "reconnected";
   attempt: number;
   nextInS: number;
@@ -561,7 +563,7 @@ export const api = {
       const fix = gbDtc(gb(lang));
       return { ...r, stored: r.stored.map(fix), pending: r.pending.map(fix), permanent: r.permanent.map(fix) };
     }),
-  clearDtcs: (connectionId: number) => invoke<void>("clear_dtcs", { connectionId }),
+  clearDtcs: (connectionId: number, linkRevision: number) => invoke<void>("clear_dtcs", { connectionId, linkRevision }),
   readFreezeFrame: (lang: string) =>
     invoke<FreezeFrame>("read_freeze_frame", { lang }).then((f) => ({ ...f, dtc: f.dtc && gbDtc(gb(lang))(f.dtc) })),
   readReadiness: () => invoke<Readiness>("read_readiness"),
@@ -587,8 +589,8 @@ export const api = {
     invoke<RecordingStatus>("start_recording", { connectionId, vehicle, fuelSnapshot }),
   stopRecording: (recordingId: string | null) => invoke<RecordingStatus>("stop_recording", { recordingId }),
   addMark: () => invoke<RecordingStatus>("add_mark"),
-  addRecordingDiagnostics: (id: string, snapshot: DiagnosticSnapshot) =>
-    invoke<boolean>("add_recording_diagnostics", { id, snapshot }),
+  addRecordingDiagnostics: (id: string, snapshot: DiagnosticSnapshot, linkRevision: number) =>
+    invoke<boolean>("add_recording_diagnostics", { id, snapshot, linkRevision }),
   /** Report of the recording saved at `path`, or of the last recording. */
   recordingReport: (path?: string) => invoke<RecordingReport>("recording_report", { path: path ?? null }),
   recordingStatus: () => invoke<RecordingStatus>("get_recording_status"),

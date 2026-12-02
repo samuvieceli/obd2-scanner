@@ -9,7 +9,7 @@
 import { isLang } from "./i18n";
 import type { JourneyLog } from "./journey";
 import type { JourneyMeta } from "./journey-store";
-import { parsePrefs, type Prefs, type Profile } from "./prefs";
+import { FIRST_PROFILE, STANDARD_PROFILE, parsePrefs, type Prefs, type Profile } from "./prefs";
 import { isFiniteNumber, isRecord, isStringArray } from "./storage";
 import { THEMES } from "./theme";
 import { normalizeVin } from "./vin";
@@ -91,7 +91,11 @@ export function buildBackup(input: {
 }): BackupFile {
   const { anonymous } = input;
   const prefs: Prefs = anonymous
-    ? { ...input.prefs, profiles: input.prefs.profiles.map((p, i): Profile => ({ ...p, vin: null, name: input.carName(i + 1) })) }
+    ? {
+      ...input.prefs,
+      profiles: input.prefs.profiles.map((p, i): Profile => ({ ...p, vin: null, name: input.carName(i + 1) })),
+      linkProfiles: [], linkLibrary: [], linkChoice: "auto",
+    }
     : input.prefs;
   return {
     format: BACKUP_FORMAT,
@@ -112,7 +116,7 @@ function validMeta(v: unknown): v is JourneyMeta {
     isRecord(v) &&
     isText(v.id, 100) && v.id.length > 0 &&
     isText(v.profileId, 100) &&
-    isText(v.name) && isText(v.note, 2000) &&
+    typeof v.name === "string" && typeof v.note === "string" &&
     isFiniteNumber(v.startedAt) &&
     (v.endedAt === undefined || isFiniteNumber(v.endedAt)) &&
     isText(v.fuel, 40) &&
@@ -192,11 +196,16 @@ export function planRestore(backup: BackupFile, mode: RestoreMode, current: Rest
   let added = 0;
   for (const p of incoming.profiles) {
     const vin = normalizeVin(p.vin);
-    const byId = profiles.find((c) => c.id === p.id);
+    // These IDs are shared by different installations. Scope them to the
+    // anonymous backup so importing the same file again reuses its profile.
+    const incomingId = backup.anonymous && !vin && (p.id === FIRST_PROFILE || p.id === STANDARD_PROFILE)
+      ? `anonymous:${backup.createdAt}:${p.id}`
+      : p.id;
+    const byId = profiles.find((c) => c.id === incomingId);
     const oldVin = normalizeVin(byId?.vin);
     const same = (vin && profiles.find((c) => normalizeVin(c.vin) === vin)) ||
       (byId && (!vin || !oldVin || vin === oldVin) ? byId : undefined);
-    let id = same?.id ?? p.id;
+    let id = same?.id ?? incomingId;
     if (!same && byId) {
       do { id = crypto.randomUUID(); } while (taken.has(id));
       taken.add(id);

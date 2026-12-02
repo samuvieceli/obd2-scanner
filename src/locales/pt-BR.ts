@@ -1488,7 +1488,8 @@ const ptBR = {
     size: "{size} MB",
     delete: "Apagar",
     deleteAll: "Apagar sessões",
-    deleteAllConfirm: "Apagar todas as sessões de depuração? A sessão que está sendo gravada agora continua.",
+    deleteAllConfirm: "Apagar todas as sessões de depuração e suas cópias no Histórico e na IA? A sessão em gravação continua.",
+    deleteSessionConfirm: "Apagar esta sessão de depuração e suas cópias no Histórico e na IA?",
     export: "Exportar pacote para IA (.zip)",
     exported: "Pacote salvo ({size} MB). Anexe o arquivo na conversa com a IA e conte o que aconteceu.",
     openFolder: "Abrir pasta",
@@ -1999,6 +2000,7 @@ const ptBR = {
     restored: "Cópia restaurada. O programa vai recarregar.",
     restoredWithFailures: "Cópia restaurada, mas algumas partes não puderam ser gravadas ({failed}). O programa vai recarregar.",
     restoreFailed: "Não foi possível restaurar a cópia. Motivo: {reason}.",
+    missingSamples: "Uma viagem salva está sem amostras. Restaure uma cópia completa dessa viagem ou desmarque a opção de incluir viagens.",
     refused: "Arquivo recusado: {reason}.",
     error: {
       size: "grande demais",

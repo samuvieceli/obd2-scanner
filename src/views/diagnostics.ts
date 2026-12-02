@@ -197,12 +197,14 @@ export function mount(root: HTMLElement) {
     }
   }, "primary");
   const clearBtn = button(t("dtc.clearCodes"), async () => {
+    if (state.link) return;
     const connectionId = state.connectionId;
+    const linkRevision = state.linkRevision;
     const ok = await ask(t("dtc.clearConfirm"), { title: t("dtc.clearConfirmTitle"), kind: "warning", okLabel: t("dtc.clearCodes"), cancelLabel: t("common.cancel") });
-    if (!ok || connectionId !== state.connectionId || state.connection !== "connected") return;
+    if (!ok || connectionId !== state.connectionId || linkRevision !== state.linkRevision || state.link || state.connection !== "connected") return;
     const res = await busy(clearBtn, async () => {
       try {
-        await api.clearDtcs(connectionId);
+        await api.clearDtcs(connectionId, linkRevision);
       } catch (e) {
         // Demo: say where the virtual engine is switched off.
         const demo = state.adapter?.transport.startsWith("Demo");
@@ -211,7 +213,7 @@ export function mount(root: HTMLElement) {
       }
       return true;
     });
-    if (res && connectionId === state.connectionId) {
+    if (res && connectionId === state.connectionId && linkRevision === state.linkRevision) {
       state.dtcs = null;
       state.freeze = null;
       state.mode06 = null;
@@ -343,7 +345,13 @@ export async function relocalizeDtcs() {
   const r = state.dtcs;
   const f = state.freeze;
   if (!r && !f?.dtc) return;
-  if (r) state.dtcs = { stored: await Promise.all(r.stored.map(again)), pending: await Promise.all(r.pending.map(again)), permanent: await Promise.all(r.permanent.map(again)) };
-  if (f?.dtc) state.freeze = { ...f, dtc: await again(f.dtc) };
+  if (r) {
+    const [stored, pending, permanent] = await Promise.all([r.stored, r.pending, r.permanent].map((items) => Promise.all(items.map(again))));
+    if (state.dtcs === r && getLang() === lang) state.dtcs = { ...r, stored, pending, permanent };
+  }
+  if (f?.dtc) {
+    const dtc = await again(f.dtc);
+    if (state.freeze === f && getLang() === lang) state.freeze = { ...f, dtc };
+  }
   emit("dtcs");
 }

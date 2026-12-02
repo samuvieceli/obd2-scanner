@@ -325,5 +325,7 @@ export function openReport(html: string, fileName?: string, keep?: () => Promise
   const unlock = lockBackground();
   document.body.append(overlay);
   document.addEventListener("keydown", onKey);
+  frame.addEventListener("load", () => frame.contentDocument?.addEventListener("keydown", onKey));
   frame.srcdoc = html;
+  pdfBtn.focus();
 }

@@ -14,7 +14,7 @@ mod portable;
 mod recorder;
 mod worker;
 
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -67,6 +67,7 @@ struct AppState {
     worker: Mutex<Option<Worker>>,
     connection_attempt: Mutex<Arc<AtomicBool>>,
     connection_io: Mutex<()>,
+    link_revision: AtomicU64,
     file_grants: Mutex<files::FileGrants>,
     session_load_io: Mutex<()>,
     transfers: Mutex<files::Transfers>,
@@ -374,6 +375,7 @@ struct ConnectRequest {
 #[serde(rename_all = "camelCase")]
 struct ConnectResult {
     adapter: AdapterInfo,
+    link_revision: u64,
     /// The adapter answered but the car did not (ignition off, wrong protocol...).
     vehicle_error: Option<CmdError>,
 }
@@ -559,6 +561,7 @@ async fn connect(
             && (serial.is_some() || !matches!(request.target, ConnectionTarget::Serial { .. })))
         .then(|| reopener(request, &adapter, app.clone(), serial));
         *state.adapter.lock().unwrap() = Some(adapter.clone());
+        let link_revision = state.link_revision.fetch_add(1, Ordering::Relaxed) + 1;
         *state.worker.lock().unwrap() = Some(Worker::spawn(
             elm,
             vehicle_error.is_none(),
@@ -570,6 +573,7 @@ async fn connect(
         ));
         Ok(ConnectResult {
             adapter,
+            link_revision,
             vehicle_error,
         })
     })
@@ -768,13 +772,14 @@ async fn clear_dtcs(
     app: AppHandle,
     state: State<'_, AppState>,
     connection_id: u64,
+    link_revision: u64,
 ) -> CmdResult<()> {
     on_worker_for(&state, Some(connection_id), move |elm| {
-        if app
-            .state::<AppState>()
-            .terminal_changed_setup
-            .load(Ordering::Relaxed)
-        {
+        let state = app.state::<AppState>();
+        if state.link_revision.load(Ordering::Relaxed) != link_revision {
+            return Err(ObdError::NotConnected);
+        }
+        if state.terminal_changed_setup.load(Ordering::Relaxed) {
             return Err(ObdError::Refused("engine_unknown"));
         }
         elm.clear_dtcs()
@@ -1261,17 +1266,19 @@ async fn stop_recording(
 async fn add_recording_diagnostics(
     app: AppHandle,
     id: String,
+    link_revision: u64,
     mut snapshot: obd_core::session::Snapshot,
 ) -> CmdResult<bool> {
     blocking(move || {
         let state = app.state::<AppState>();
         let _archive = state.history_io.lock().unwrap();
-        if !state
-            .recording_scope
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|(known, attempt)| *known == id && !attempt.load(Ordering::Relaxed))
+        if state.link_revision.load(Ordering::Relaxed) != link_revision
+            || !state
+                .recording_scope
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(known, attempt)| *known == id && !attempt.load(Ordering::Relaxed))
         {
             return Ok(false);
         }

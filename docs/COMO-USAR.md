@@ -349,9 +349,11 @@ Em **Configurações → Veículos (perfis)**, clique em **Novo veículo** para 
 
 Em **Configurações → Cópia de segurança**, **Salvar cópia de segurança** cria um arquivo `.json` com seus carros, calibrações da bomba, limites de alerta, perfis de conexão, unidades e (se a caixa estiver marcada) as viagens salvas. As gravações não entram: elas já saem em CSV ou JSON. Use quando for trocar de computador, passar do instalador para a versão portátil ou desinstalar (a versão portátil guarda os dados numa pasta separada, então nada passa sozinho de uma para a outra).
 
-O arquivo contém o chassi (VIN) e os nomes dos carros: guarde com cuidado. Para compartilhar, marque **Tirar chassi e nomes**.
+O arquivo contém o chassi (VIN) e os nomes dos carros. Para compartilhar, marque **Tirar chassi e nomes**. A cópia para compartilhamento também exclui perfis e otimizações de conexão, que podem incluir nomes de carros e identificadores de adaptadores.
 
 **Restaurar cópia de segurança** abre o arquivo, confere tudo e mostra o resumo. **Juntar com o que tenho** acrescenta o que falta. Chassis iguais identificam o mesmo carro, e chassis diferentes mantêm os carros separados mesmo que os perfis tenham o mesmo identificador interno. **Substituir** usa as configurações e os carros da cópia após confirmação e conserva os perfis necessários para acessar as viagens locais. Os dois modos preservam as viagens existentes e acrescentam as que faltam. Depois de restaurar, o programa recarrega sozinho.
+
+Se uma viagem restaurada antes estiver sem amostras, uma cópia completa da mesma viagem pode recuperá-las. Se as amostras de uma viagem não puderem ser lidas, o programa avisa e interrompe a exportação.
 
 ## 11. Idioma e unidades
 

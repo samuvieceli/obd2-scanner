@@ -83,6 +83,10 @@ fn hide_label(e: &mut Event) {
     }
     let head = e.text.split_once(':').map_or(e.text.as_str(), |(h, _)| h);
     e.text = format!("{head}: {HIDDEN}");
+    if e.cat == Cat::Error {
+        // Exception details can repeat the same message in a stack or reason.
+        e.data = None;
+    }
 }
 
 fn dir_size(dir: &Path) -> u64 {
@@ -488,7 +492,7 @@ pub(crate) mod tests {
             Cat::Error,
             None,
             "console.error: perfil Meu Compass sumiu",
-            None,
+            Some(json!({"stack": "Error: perfil Meu Compass sumiu", "reason": "Meu Compass"})),
         );
         rec.record(Cat::Error, None, "timeout reading rpm", None);
         rec.flush(Duration::from_secs(5));
@@ -513,6 +517,13 @@ pub(crate) mod tests {
         assert!(all.contains("click button: [oculto]"), "{all}");
         assert!(all.contains("console.error: [oculto]"), "{all}");
         assert!(all.contains("screen connection") && all.contains("timeout reading rpm"));
+        assert!(
+            filtered(&root, &id, Privacy::Private)
+                .unwrap()
+                .1
+                .filter(|e| e.text.starts_with("console.error:"))
+                .all(|e| e.data.is_none())
+        );
         // The same on the way into the AI archive.
         let capture = DebugCapture::read(&root, &id)
             .unwrap()

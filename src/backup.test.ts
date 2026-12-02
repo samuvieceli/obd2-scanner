@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { BACKUP_FORMAT, backupStorage, buildBackup, parseBackup, planRestore, type BackupFile, type BackupJourney } from "./backup";
 import { newProfile, parsePrefs, prefs, replacePrefs, type Prefs } from "./prefs";
+import { initTrip, meters, refreshRestoredTripEntry } from "./trip";
+import { loadMeters, saveMeters } from "./trips";
 
 const VIN_A = "9BWAB45UXRT000123";
 
@@ -47,11 +49,21 @@ describe("backup file", () => {
 
   it("can leave out chassis numbers and names to be shared", () => {
     const prefs = prefsWith(car("a", "Onix da Ana", VIN_A));
+    prefs.linkProfiles = [{ name: "Adaptador - Onix da Ana" }] as Prefs["linkProfiles"];
     const text = JSON.stringify(make(prefs, [trip("j1", "a")], true));
     expect(text).not.toContain(VIN_A);
     expect(text).not.toContain("Onix da Ana");
     expect(text).not.toContain("Praia");
     expect(parsePrefs((reread(make(prefs, [], true)).backup).prefs).profiles[0].name).toBe("Carro 1");
+    expect(reread(make(prefs, [], true)).backup.prefs).toMatchObject({ linkProfiles: [] });
+  });
+
+  it("preserves trips with long notes accepted in the journey screen", () => {
+    const long = trip("long", "a");
+    long.meta.note = "a".repeat(2005);
+    const restored = reread(make(prefsWith(car("a", "Carro")), [long]));
+    expect(restored.skipped).toBe(0);
+    expect(restored.backup.journeys).toEqual([long]);
   });
 
   it("refuses what is not a backup, a newer version, damaged text and wrong fields", () => {
@@ -112,6 +124,17 @@ describe("restoring", () => {
     expect(planRestore(backup, "merge", empty(plan.prefs)).cars).toBe(0);
   });
 
+  it("keeps a shared backup's anonymous default profile separate and reuses it when retried", () => {
+    const mine = prefsWith(car("default", "Local", VIN_A));
+    const shared = make(prefsWith(car("default", "Outro")), [trip("shared", "default")], true);
+    const first = planRestore(shared, "merge", empty(mine));
+    expect(first.prefs.profiles.map((p) => p.vin)).toEqual([VIN_A, null]);
+    expect(first.journeys[0].meta.profileId).toBe(first.prefs.profiles[1].id);
+    expect(first.journeys[0].meta.profileId).not.toBe("default");
+    const again = planRestore(shared, "merge", empty(first.prefs));
+    expect(again.cars).toBe(0);
+  });
+
   it("replace takes settings from the file and preserves existing trips and their profiles", () => {
     const mine = prefsWith(car("x", "Meu carro"));
     const plan = planRestore(file(trip("j1", "a"), trip("j2", "a")), "replace", {
@@ -128,6 +151,28 @@ describe("restoring", () => {
     try {
       expect(() => replacePrefs(prefsWith(car("next", "Outro carro")))).toThrow("quota");
       expect(prefs()).toBe(before);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("keeps restored meters when the window persists on unload", () => {
+    const values = new Map<string, string>();
+    const window = new EventTarget();
+    vi.stubGlobal("window", window);
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => values.set(key, value),
+    });
+    try {
+      const id = prefs().activeProfile;
+      const original = meters();
+      original.a.distanceKm = 20;
+      initTrip();
+      saveMeters(id, { ...original, a: { ...original.a, distanceKm: 250 } });
+      refreshRestoredTripEntry(`trips:${id}`);
+      window.dispatchEvent(new Event("beforeunload"));
+      expect(loadMeters(id).a.distanceKm).toBe(250);
     } finally {
       vi.unstubAllGlobals();
     }

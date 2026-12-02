@@ -102,7 +102,7 @@ export async function listJourneys({ strict = false } = {}): Promise<JourneyMeta
   }
 }
 
-export async function loadLog(id: string): Promise<JourneyLog | null> {
+export async function loadLog(id: string, { strict = false } = {}): Promise<JourneyLog | null> {
   try {
     return (await run<JourneyLog | null>([LOGS, BATCHES], "readonly", (tx) => {
       const request = tx.objectStore(LOGS).get(id);
@@ -119,8 +119,26 @@ export async function loadLog(id: string): Promise<JourneyLog | null> {
         return log;
       };
     })) ?? null;
-  } catch {
+  } catch (error) {
+    if (strict) throw error;
     return null;
+  }
+}
+
+/** Repairs an earlier metadata-only restore without replacing local samples. */
+export async function restoreMissingLog(id: string, log: JourneyLog): Promise<boolean> {
+  try {
+    await run([META, LOGS], "readwrite", (tx) => {
+      const meta = tx.objectStore(META).get(id);
+      const logs = tx.objectStore(LOGS);
+      const existing = logs.get(id);
+      existing.onsuccess = () => {
+        if (meta.result && !meta.result.active && !existing.result) logs.add({ id, log });
+      };
+    });
+    return true;
+  } catch {
+    return false;
   }
 }
 

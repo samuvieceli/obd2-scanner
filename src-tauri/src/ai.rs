@@ -180,11 +180,19 @@ pub(crate) fn schedule_saved_sync(app: AppHandle) {
     });
 }
 
-pub(crate) fn withdraw_saved(state: &AppState, id: &str) -> CmdResult<()> {
+/// Serialize revocation and removal of the history entry against saved-item sync.
+pub(crate) fn with_saved_removal<T>(
+    state: &AppState,
+    remove: impl FnOnce(&dyn Fn(&str) -> CmdResult<()>) -> CmdResult<T>,
+) -> CmdResult<T> {
+    let _writer = WRITE.lock().unwrap_or_else(|error| error.into_inner());
+    remove(&|id| withdraw_saved(state, id))
+}
+
+fn withdraw_saved(state: &AppState, id: &str) -> CmdResult<()> {
     let Ok(dir) = folder(state) else {
         return Ok(());
     };
-    let _writer = WRITE.lock().unwrap_or_else(|error| error.into_inner());
     match Store::open_existing(&dir, &SystemProtector) {
         Ok(store) => saved::remove_local(&store, id).map_err(store_error),
         Err(Error::Disabled) => Ok(()),

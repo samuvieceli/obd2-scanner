@@ -133,9 +133,15 @@ export function debugSection(offs: (() => void)[]): HTMLElement {
       ),
       current
         ? ""
-        : button(t("debug.delete"), (e) => {
-            (e.currentTarget as HTMLButtonElement).disabled = true;
-            void apply(api.debugDelete(s.id));
+        : button(t("debug.delete"), async (e) => {
+            const btn = e.currentTarget as HTMLButtonElement;
+            const ok = await ask(t("debug.deleteSessionConfirm"), {
+              title: t("debug.title"), kind: "warning",
+              okLabel: t("debug.delete"), cancelLabel: t("common.cancel"),
+            });
+            if (!ok) return;
+            btn.disabled = true;
+            await apply(api.debugDelete(s.id));
           }, "ghost"),
     );
   }

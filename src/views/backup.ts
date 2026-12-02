@@ -5,9 +5,10 @@ import { api } from "../api";
 import { BACKUP_MAX_BYTES, backupStorage, buildBackup, parseBackup, planRestore, type BackupFile, type RestoreMode } from "../backup";
 import { pickExport } from "../file-dialog";
 import { t } from "../i18n";
-import { listJourneys, loadLog, saveJourney } from "../journey-store";
+import { listJourneys, loadLog, restoreMissingLog, saveJourney } from "../journey-store";
 import { prefs, replacePrefs } from "../prefs";
 import { state } from "../store";
+import { refreshRestoredTripEntry } from "../trip";
 import { busy, button, clear, errorText, h, section, timestampForFile, toast } from "../ui";
 
 function checkbox(label: string, checked: boolean) {
@@ -18,23 +19,27 @@ function checkbox(label: string, checked: boolean) {
 async function save(withTrips: boolean, anonymous: boolean) {
   const path = await pickExport(`obd2-copia-${timestampForFile()}.json`);
   if (!path) return;
-  const journeys = [];
-  if (withTrips) {
-    for (const meta of await listJourneys()) {
-      if (meta.active) continue;
-      journeys.push({ meta, log: await loadLog(meta.id) });
-    }
-  }
-  const backup = buildBackup({
-    prefs: prefs(),
-    storage: backupStorage(localStorage),
-    journeys,
-    appVersion: state.appVersion,
-    anonymous,
-    carName: (n) => t("profiles.newName", { n }),
-  });
   try {
-    await api.saveText(path, JSON.stringify(backup));
+    const journeys = [];
+    if (withTrips) {
+      for (const meta of await listJourneys({ strict: true })) {
+        if (meta.active) continue;
+        const log = await loadLog(meta.id, { strict: true });
+        if (!log) throw new Error(t("backup.missingSamples"));
+        journeys.push({ meta, log });
+      }
+    }
+    const backup = buildBackup({
+      prefs: prefs(),
+      storage: backupStorage(localStorage),
+      journeys,
+      appVersion: state.appVersion,
+      anonymous,
+      carName: (n) => t("profiles.newName", { n }),
+    });
+    const text = JSON.stringify(backup);
+    if (new Blob([text]).size > BACKUP_MAX_BYTES) throw new Error(t("backup.refused", { reason: t("backup.error.size") }));
+    await api.saveText(path, text);
     toast(t("backup.saved", { path, trips: backup.journeys.length }), "ok");
   } catch (error) {
     toast(errorText(error), "error");
@@ -43,9 +48,10 @@ async function save(withTrips: boolean, anonymous: boolean) {
 
 async function restore(backup: BackupFile, mode: RestoreMode) {
   const existing = await listJourneys({ strict: true });
+  const journeyIds = new Set(existing.map((j) => j.id));
   const plan = planRestore(backup, mode, {
     prefs: prefs(),
-    journeyIds: new Set(existing.map((j) => j.id)),
+    journeyIds,
     journeyProfileIds: new Set(existing.map((j) => j.profileId)),
     storageKeys: new Set(Object.keys(backupStorage(localStorage))),
   });
@@ -55,9 +61,13 @@ async function restore(backup: BackupFile, mode: RestoreMode) {
   for (const { meta, log } of plan.journeys) {
     if (!(await saveJourney({ ...meta, active: false }, log ?? undefined, { insertOnly: true }))) failed++;
   }
+  for (const { meta, log } of backup.journeys) {
+    if (log && journeyIds.has(meta.id) && !(await restoreMissingLog(meta.id, log))) failed++;
+  }
   for (const [key, value] of Object.entries(plan.storage)) {
     try {
       localStorage.setItem(key, value);
+      refreshRestoredTripEntry(key);
     } catch {
       failed++;
     }
