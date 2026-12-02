@@ -40,3 +40,7 @@ it("counts no fuel while slowing down in gear (fuel cut-off) when air data is us
   // The car's own fuel rate always wins.
   expect(fuelReading({ ...air, engine_load: 5, fuel_rate: 1.2 }, fuel)).toEqual({ method: "pid", lph: 1.2 });
 });
+
+it("descarta vazão absurda (0xFFFF) em vez de somar ao consumo", () => {
+  expect(fuelReading({ rpm: 2000, fuel_rate: 3276.75 })).toBeUndefined();
+});

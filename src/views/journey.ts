@@ -7,6 +7,7 @@ import { api } from "../api";
 import { drivesOf, fuelGroup, usualKmPerL } from "../drives";
 import { fmtNum, getLang, pidText, t } from "../i18n";
 import { fuelReading, validFuelSnapshot } from "../fuel-calculation";
+import { isDieselFuel } from "../fuels";
 import { advantage, analyze, applyCuts, averageOf, compare, keepOnly, logFromFrames, seriesOf, winner, type CompareRow, type Cut, type JourneyAnalysis, type JourneyLog } from "../journey";
 import { evaluate, overall, type CheckItem } from "../precheck";
 import { active, activeTotals, canReadTrip, endJourney, noteFuelMethod, setJourneyTotals, startJourney, tripProfileMatches } from "../journey-live";
@@ -113,7 +114,7 @@ function checkView(c: { at: number; items: CheckItem[] }): HTMLElement {
 
 function analysisOf(m: JourneyMeta, log: JourneyLog): JourneyAnalysis {
   return analyze(log, {
-    diesel: m.fuel === "diesel",
+    diesel: isDieselFuel(m.fuel),
     avgKmPerL: usualKmPerL(drivesOf(m.profileId), fuelGroup(m)),
   });
 }

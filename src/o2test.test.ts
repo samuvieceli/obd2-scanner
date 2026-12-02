@@ -27,6 +27,14 @@ describe("o2 and catalyst test", () => {
     expect(o.phase).toBe("hold");
   });
 
+  it("lost rpm reading stops the measurement", () => {
+    const o = new O2Test(false, true);
+    for (let t = 0; t <= 10; t += 0.1) o.push(t, { rpm: 2500, coolant: 90, pre: swing(t, 1), post: 0.68 });
+    expect(o.phase).toBe("measuring");
+    o.push(10.1, { coolant: 90, pre: 0.5, post: 0.6 });
+    expect(o.phase).toBe("hold");
+  });
+
   it("starts the window again after the adapter stalls", () => {
     const o = new O2Test(false, true);
     const push = (t: number) => o.push(t, { rpm: 2500, coolant: 90, pre: swing(t, 1), post: 0.68 });

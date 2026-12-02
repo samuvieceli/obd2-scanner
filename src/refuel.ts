@@ -18,6 +18,7 @@
 // correction of 1 (100%). So changing the correction by hand in the middle
 // of a tank does not spoil the comparison.
 
+import { MAX_STEP_S } from "./trips";
 import { fuelInputs, type FuelMethod } from "./fuel-calculation";
 
 export type { FuelMethod } from "./fuel-calculation";
@@ -48,15 +49,13 @@ export function startFill(method: "maf" | "map", now = Date.now()): FillTracker 
   return { since: now, method, timeS: 0, distanceKm: 0, baseL: 0, missingS: 0 };
 }
 
-/** Longest step counted (s), as in trips.ts. */
-const MAX_STEP_S = 5;
 
 /**
  * Adds one step: `baseLph` is the fuel flow at a correction of 1, or
  * undefined when the calculation being calibrated had no data.
  */
 export function advanceFill(f: FillTracker, dt: number, speed: number | undefined, baseLph: number | undefined) {
-  if (!(dt > 0 && dt < MAX_STEP_S)) return;
+  if (!(dt > 0 && dt <= MAX_STEP_S)) return;
   f.timeS += dt;
   if (speed !== undefined) f.distanceKm += (speed * dt) / 3600;
   if (baseLph !== undefined) f.baseL += (baseLph * dt) / 3600;

@@ -141,7 +141,12 @@ export class O2Test {
       this.win = [];
       return;
     }
-    if (s.rpm === undefined) return;
+    if (s.rpm === undefined) {
+      // RPM lost (NO DATA): the window is no longer trustworthy.
+      this.phase = "hold";
+      this.win = [];
+      return;
+    }
     if (s.rpm < RPM_RANGE[0] || s.rpm > RPM_RANGE[1]) {
       this.phase = "hold";
       this.win = [];

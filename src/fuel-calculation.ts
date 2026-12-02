@@ -53,12 +53,14 @@ export interface FuelReading {
 }
 
 /** Deceleration fuel cut-off: very low load at an engine speed it never idles at (as in trims.ts). */
+/** Above this flow (L/h) a reading is a glitch (e.g. 0xFFFF), not fuel burnt. */
+export const MAX_PLAUSIBLE_LPH = 500;
 export const FUEL_CUT_LOAD = 10;
 export const FUEL_CUT_RPM = 1400;
 
 /** Actual ECU flow first, then air-based estimates for a known non-diesel fuel. */
 export function fuelReading(v: Record<string, number>, s?: FuelSnapshot): FuelReading | undefined {
-  if (validFlow(v.fuel_rate)) return { lph: v.fuel_rate, method: "pid" };
+  if (validFlow(v.fuel_rate) && v.fuel_rate <= MAX_PLAUSIBLE_LPH) return { lph: v.fuel_rate, method: "pid" };
   if (v.rpm === 0) return { lph: 0, method: null };
   if (!s || isDieselFuel(s.fuel)) return undefined;
   const method = validFlow(v.maf) ? "maf" : "map";
@@ -71,7 +73,7 @@ export function fuelReading(v: Record<string, number>, s?: FuelSnapshot): FuelRe
   const { afr, density } = fuelProps(s.fuel, validFlow(ethanol) && ethanol <= 100 ? ethanol : undefined, s.fuelRegion);
   const baseLph = ((air / afr) * 3600) / density;
   const lph = baseLph * (method === "maf" ? s.mafFactor : s.volumetricEff);
-  return validFlow(lph) ? { lph, method, baseLph } : undefined;
+  return validFlow(lph) && lph <= MAX_PLAUSIBLE_LPH ? { lph, method, baseLph } : undefined;
 }
 
 /** Instant economy in km/L. At a standstill or during fuel cut display L/h instead. */

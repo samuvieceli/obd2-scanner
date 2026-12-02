@@ -82,6 +82,12 @@ describe("pre-purchase check", () => {
     expect(light({ ...healthy(), ecuVin: null }, "vin_match").text).toBe("noEcu");
   });
 
+  it("an empty ECU VIN does not flag every unit as foreign", () => {
+    const d = { ...healthy(), ecuVin: "" };
+    d.units = [{ address: "7E8", role: "engine", vin: VIN }, { address: "7E9", role: "abs", vin: VIN }];
+    expect(light(d, "unit_vins").light).not.toBe("warn");
+  });
+
   it("a control unit with another car's VIN is a warning", () => {
     const d = healthy();
     d.units = [...d.units!, { address: "7EA", role: "other", vin: "9BWZZZ377VT004251" }];

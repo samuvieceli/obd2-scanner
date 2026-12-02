@@ -163,7 +163,7 @@ function unitVins(d: CheckData): CheckItem {
   if (withVin.length < 2) return item("unit_vins", "identity", "unknown", { units: d.units.length }, "few");
   // Compared the same way as typed VINs (case, spaces): only a different VIN counts.
   const norm = (v: string | null) => (v ? (normalizeVin(v) ?? v.trim().toUpperCase()) : v);
-  const reference = (d.ecuVin && normalizeVin(d.ecuVin)) ?? norm((withVin.find((u) => u.role === "engine") ?? withVin[0]).vin);
+  const reference = (d.ecuVin ? normalizeVin(d.ecuVin) : undefined) ?? norm((withVin.find((u) => u.role === "engine") ?? withVin[0]).vin);
   const odd = withVin.filter((u) => norm(u.vin) !== reference);
   return odd.length
     ? item("unit_vins", "identity", "warn", { n: odd.length, total: withVin.length }, "warn", odd.map((u) => `${u.address}: ${u.vin}`))
