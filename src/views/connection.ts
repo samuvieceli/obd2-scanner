@@ -1,7 +1,7 @@
 // Connection screen: choose transport, connect, show adapter information.
 import { stopPlayback } from "../playback";
 import { ask } from "@tauri-apps/plugin-dialog";
-import { api, type AdapterReport, type BleDevice, type ConnectionTarget, type ElmConfig, type PortInfo } from "../api";
+import { api, type AdapterInfo, type AdapterReport, type BleDevice, type ConnectionTarget, type ElmConfig, type PortInfo } from "../api";
 import { t } from "../i18n";
 import { emit, invalidateLiveReadings, isDemo, on, resetLiveData, setProblemPanel, state } from "../store";
 import { busy, button, clear, errorText, h, infoTip, section, toast } from "../ui";
@@ -41,7 +41,8 @@ export function reportVin(value: string | null) {
     okLabel: t("archive.createProfile"),
     cancelLabel: t("archive.useDefault"),
   }).then((create) => {
-    if (create && state.connection === "connected" && state.connectionId === connectionId && !isDemo()) {
+    if (create && state.connection === "connected" && state.connectionId === connectionId &&
+      normalizeVin(state.vehicle?.identity.vin) === vin && !isDemo()) {
       addProfileForVin(vin);
       // Right after creating the car profile: offer to optimize its connection.
       carIdentified();
@@ -56,8 +57,9 @@ export function reportVin(value: string | null) {
  * car known by VIN that now gives none is treated the same way, with the
  * default profile, because it cannot be told from another car.
  */
-export async function recheckVehicle() {
+export async function recheckVehicle(reconnectedAdapter: AdapterInfo | null) {
   if (isDemo() || state.connection !== "connected") return;
+  if (reconnectedAdapter) state.adapter = reconnectedAdapter;
   const attempt = state.connectionId;
   const adapter = state.adapter;
   const info = await api.readVehicleInfo().catch(() => undefined);
