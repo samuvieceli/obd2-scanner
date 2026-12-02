@@ -201,6 +201,9 @@ impl Interpreter {
 
     /// Adds a sample (`t` in seconds).
     pub fn push(&mut self, key: &str, t: f64, value: f64) {
+        if !value.is_finite() {
+            return;
+        }
         self.now = self.now.max(t);
         self.missing.remove(key);
         let h = self.history.entry(key.to_string()).or_default();
@@ -915,11 +918,16 @@ impl Interpreter {
             }
         };
         let mut found = Vec::new();
-        if self.hyst(
-            "idle_high",
-            self.sustained("rpm", 10.0, |r| r > 1150.0),
-            rpm > 1050.0,
-        ) {
+        // A healthy idle has a low load; a hybrid charging its battery
+        // keeps the engine at 1400 rpm with a much higher one.
+        let light_load = self.latest("engine_load").is_none_or(|l| l < 35.0);
+        if light_load
+            && self.hyst(
+                "idle_high",
+                self.sustained("rpm", 10.0, |r| r > 1150.0),
+                rpm > 1050.0,
+            )
+        {
             found.push(leak(
                 finding("idle_high", Info, &[("value", rpm)]).because(&[
                     "ac_on",
@@ -1730,6 +1738,25 @@ mod tests {
             ),
             "idle_high"
         ));
+    }
+
+    #[test]
+    fn hybrid_charging_at_high_load_is_not_high_idle() {
+        let mut i = Interpreter::new();
+        let f = feed(
+            &mut i,
+            0,
+            12,
+            &with(&WARM_IDLE, &[("rpm", 1400.0), ("engine_load", 45.0)]),
+        );
+        assert!(!has(&f, "idle_high"));
+    }
+
+    #[test]
+    fn non_finite_values_are_ignored() {
+        let mut i = Interpreter::new();
+        let f = feed(&mut i, 0, 12, &with(&WARM_IDLE, &[("stft_b1", f64::NAN)]));
+        assert!(!has(&f, "mixture_ok"));
     }
 
     #[test]

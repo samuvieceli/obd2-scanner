@@ -2348,7 +2348,7 @@ const ptBR = {
     cranking_voltage_low: "Na partida a tensão caiu até {value} V (abaixo de 9,6 V, o limite usual do teste de bateria).",
     idle_high: "Marcha lenta alta com o motor quente: {value} rpm.",
     idle_unstable: "Marcha lenta irregular, variando entre {min} e {max} rpm. Veja também os códigos de falha e os testes da central (Modo 06).",
-    idle_vacuum_low: "Vácuo fraco em marcha lenta: pressão do coletor em {value} kPa, perto da externa ({baro} kPa). Num motor bom ela fica bem abaixo da metade da externa.",
+    idle_vacuum_low: "Vácuo fraco em marcha lenta: pressão do coletor em {value} kPa, perto da externa ({baro} kPa). Num motor bom ela fica abaixo de 70% da externa.",
     map_baro_mismatch: "Com o motor desligado, o sensor do coletor (MAP) marca {map} kPa e a pressão externa {baro} kPa; deveriam ser quase iguais.",
     maf_no_signal: "O sensor de fluxo de ar (MAF) marca {value} g/s com o motor ligado, praticamente nada.",
     intake_hot: "Ar de admissão a {value} °C com o carro andando, bem acima do normal. Ar quente rouba potência e aumenta o risco de batida de pino.",

@@ -60,6 +60,11 @@ function misfireHints(list: TestResult[]): Finding[] {
   }
   // Several cylinders (or one barely ahead of the others).
   const count = [...cyl.values()].filter((c) => score(c) >= 0.5).length;
+  if (count < 2) {
+    // Only one cylinder is really bad: report it alone, not "1 cylinders".
+    const [n, c] = bad.reduce((a, b) => (score(b[1]) > score(a[1]) ? b : a));
+    return [{ id: "misfire_cylinder", severity: "warning", values: values(n, c), causes: ["spark_plug", "ignition_coil", "injector_cyl", "compression_cyl"] }];
+  }
   return [{ id: "misfire_multiple", severity: "warning", values: { count }, causes: ["fuel_quality", "vacuum_leak", "coil_pack", "timing_off"] }];
 }
 
