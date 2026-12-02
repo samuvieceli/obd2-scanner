@@ -2350,7 +2350,7 @@ const enUS: Messages = {
     cranking_voltage_low: "While cranking the voltage dropped to {value} V (below 9.6 V, the usual battery test limit).",
     idle_high: "High idle with a warm engine: {value} rpm.",
     idle_unstable: "Rough idle, swinging between {min} and {max} rpm. Check the trouble codes and the computer's tests (Mode 06) too.",
-    idle_vacuum_low: "Weak vacuum at idle: manifold pressure {value} kPa, close to the outside one ({baro} kPa). On a healthy engine it stays well below half the outside pressure.",
+    idle_vacuum_low: "Weak vacuum at idle: manifold pressure {value} kPa, close to the outside one ({baro} kPa). On a healthy engine it stays below 70% of the outside pressure.",
     map_baro_mismatch: "With the engine off, the manifold sensor (MAP) reads {map} kPa and outside pressure {baro} kPa; they should be almost equal.",
     maf_no_signal: "The mass air flow sensor (MAF) reads {value} g/s with the engine running, practically nothing.",
     intake_hot: "Intake air at {value} °C while driving, well above normal. Hot air costs power and raises the risk of engine knock.",

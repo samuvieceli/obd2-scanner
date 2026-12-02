@@ -28,6 +28,11 @@ describe("misfire counters", () => {
     expect(f[0].causes?.length).toBeGreaterThan(1);
   });
 
+  it("one bad cylinder barely ahead of the others is reported alone", () => {
+    const f = mode06Hints(cylinders([[5, 0], [2, 0], [2, 0]]));
+    expect(f.map((x) => x.id)).toEqual(["misfire_cylinder"]);
+  });
+
   it("small counts are normal", () => {
     expect(ids(cylinders([[1, 3], [0, 2], [2, 4], [0, 0]]))).toEqual([]);
   });
