@@ -907,7 +907,7 @@ const ptBR = {
         title: "Alternador (carga)",
         help: "Com o motor ligado, o alternador deve manter entre 13,2 e 14,8 V.",
         ok: "{v} V em marcha lenta: o alternador está carregando.",
-        smart: "{v} V: baixo, mas muitos carros recentes fazem isso de propósito quando a bateria está cheia. Confira com um mecânico.",
+        smart: "{v} V em marcha lenta: normal em carros com carga inteligente (o alternador só carrega quando a bateria precisa). Se o carro não tem esse sistema, peça para conferir o alternador.",
         high: "{v} V: um pouco alto.",
         overcharge: "{v} V: alto demais, o regulador do alternador pode estar com defeito.",
         not_charging: "{v} V: o alternador não está carregando a bateria.",

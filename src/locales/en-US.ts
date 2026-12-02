@@ -909,7 +909,7 @@ const enUS: Messages = {
         title: "Alternator (charging)",
         help: "With the engine running, the alternator should hold 13.2 to 14.8 V.",
         ok: "{v} V at idle: the alternator is charging.",
-        smart: "{v} V: low, but many recent cars do this on purpose when the battery is full. Check with a mechanic.",
+        smart: "{v} V at idle: normal for cars with smart charging (the alternator charges only when the battery needs it). If the car has no such system, have the alternator checked.",
         high: "{v} V: a little high.",
         overcharge: "{v} V: too high, the alternator's regulator may be faulty.",
         not_charging: "{v} V: the alternator is not charging the battery.",

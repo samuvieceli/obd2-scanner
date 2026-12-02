@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { advance, average, averageSpeed, loadMeters, newMeter, resetMeter, saveMeters, type TripMeters } from "./trips";
+import { advance, average, EngineOffGate, averageSpeed, loadMeters, newMeter, resetMeter, saveMeters, type TripMeters } from "./trips";
 
 const fresh = (): TripMeters => ({ a: newMeter(0), b: newMeter(0) });
 
@@ -97,5 +97,33 @@ describe("Trip A and Trip B", () => {
     const m = loadMeters("car1", store);
     expect(m.a).toMatchObject(old);
     expect(average(m.a)).toBeUndefined();
+  });
+
+  it("leaves the key-on, engine-off time out of the average speed", () => {
+    const m = { a: newMeter(), b: newMeter() };
+    const gate = new EngineOffGate();
+    for (let i = 0; i < 600; i++) advance(m, 1, 60, 6, 2000, gate); // 10 km in 10 min
+    // Key left on with the engine off for 20 min: not counted.
+    for (let i = 0; i < 1200; i++) advance(m, 1, 0, 0, 0, gate);
+    for (let i = 0; i < 600; i++) advance(m, 1, 60, 6, 2000, gate);
+    expect(m.a.timeS).toBe(1200);
+    expect(averageSpeed(m.a)).toBeCloseTo(60, 5);
+    expect(m.a.fuelTimeS).toBe(1200);
+  });
+
+  it("still counts a short stop with the engine off (start-stop, hybrid)", () => {
+    const m = { a: newMeter(), b: newMeter() };
+    const gate = new EngineOffGate();
+    for (let i = 0; i < 60; i++) advance(m, 1, 60, 6, 2000, gate);
+    for (let i = 0; i < 40; i++) advance(m, 1, 0, 0, 0, gate);
+    expect(m.a.timeS).toBe(60); // held until it is clear
+    advance(m, 1, 5, 2, 900, gate);
+    expect(m.a.timeS).toBe(101);
+    // A hybrid moving on the electric motor (engine off, speed > 0) counts at once.
+    advance(m, 1, 30, 0, 0, gate);
+    expect(m.a.timeS).toBe(102);
+    // Without the RPM nothing changes.
+    advance(m, 1, 0, 0, undefined, gate);
+    expect(m.a.timeS).toBe(103);
   });
 });

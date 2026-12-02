@@ -36,30 +36,70 @@ export function newMeter(now = Date.now()): TripMeter {
 export const MAX_STEP_S = 10;
 
 /**
- * Adds one step of `dt` seconds at `speed` km/h and `lph` L/h (each may be
- * unknown) to every running meter.
+ * Engine off and car stopped (key on) for longer than this (s) is not a stop
+ * in traffic: that time is not counted. Shorter stops with the engine off
+ * (start-stop at a light, a hybrid waiting on its battery) still count, as on
+ * the car's own trip computer.
  */
-export function advance(meters: TripMeters, dt: number, speed?: number, lph?: number) {
+export const ENGINE_OFF_GRACE_S = 180;
+/** Below this the engine is off (same limit as the live interpretation). */
+const ENGINE_OFF_RPM = 300;
+
+/**
+ * Holds the time with the engine off and the car stopped until it is clear
+ * whether it was a short stop (counted when the engine starts or the car
+ * moves again) or the key left on (dropped after `ENGINE_OFF_GRACE_S`).
+ */
+export class EngineOffGate {
+  private heldS = 0;
+  private heldFuelS = 0;
+
+  /** Seconds to add now to the counted time and to the time with fuel data. */
+  step(dt: number, fuelTimeS: number, rpm?: number, speed?: number): { timeS: number; fuelTimeS: number } {
+    const off = rpm !== undefined && rpm < ENGINE_OFF_RPM && !(speed !== undefined && speed > 0);
+    if (off) {
+      this.heldS += dt;
+      this.heldFuelS += fuelTimeS;
+      return { timeS: 0, fuelTimeS: 0 };
+    }
+    const keep = this.heldS <= ENGINE_OFF_GRACE_S;
+    const out = { timeS: dt + (keep ? this.heldS : 0), fuelTimeS: fuelTimeS + (keep ? this.heldFuelS : 0) };
+    this.reset();
+    return out;
+  }
+
+  reset() {
+    this.heldS = 0;
+    this.heldFuelS = 0;
+  }
+}
+
+/**
+ * Adds one step of `dt` seconds at `speed` km/h and `lph` L/h (each may be
+ * unknown) to every running meter. With a `gate`, time with the engine off
+ * (`rpm`) and the key on is left out (see `EngineOffGate`).
+ */
+export function advance(meters: TripMeters, dt: number, speed?: number, lph?: number, rpm?: number, gate?: EngineOffGate) {
   if (!(dt > 0 && dt <= MAX_STEP_S)) return;
   const step = fuelInterval(dt, speed, lph);
+  const time = gate ? gate.step(dt, step.fuelTimeS, rpm, speed) : { timeS: dt, fuelTimeS: step.fuelTimeS };
   for (const id of TRIP_IDS) {
     const m = meters[id];
     if (!m.running) continue;
-    advanceTotals(m, dt, step);
+    advanceTotals(m, time.timeS, step, time.fuelTimeS);
   }
 }
 
 type MeterTotals = Pick<TripMeter, "timeS" | "distanceKm" | "fuelL" | "fuelKm" | "economyFuelL" | "fuelTimeS">;
 
-export function advanceTotals(m: MeterTotals, dt: number, step: ReturnType<typeof fuelInterval>) {
+/** `fuelTimeS`: seconds with fuel data to add (default: `dt` when the step has fuel). */
+export function advanceTotals(m: MeterTotals, dt: number, step: ReturnType<typeof fuelInterval>, fuelTimeS = step.fuelL !== undefined ? dt : 0) {
   m.timeS += dt;
   m.distanceKm += step.distanceKm;
   m.fuelKm += step.fuelKm;
   m.economyFuelL += step.economyFuelL;
-  if (step.fuelL !== undefined) {
-    m.fuelL += step.fuelL;
-    m.fuelTimeS += dt;
-  }
+  m.fuelTimeS += fuelTimeS;
+  if (step.fuelL !== undefined) m.fuelL += step.fuelL;
 }
 
 export function resetMeter(meters: TripMeters, id: TripId, now = Date.now()) {
@@ -75,9 +115,10 @@ export function average(m: Pick<TripMeter, "fuelKm" | "economyFuelL">): number |
 export const MIN_SPEED_TIME_S = 30;
 
 /**
- * Average speed in km/h: distance divided by the counted time (time with the
- * engine running and data coming, so stops in traffic lower it, as on the
- * car's own trip computer).
+ * Average speed in km/h: distance divided by the counted time (time with
+ * data coming, so stops in traffic lower it, as on the car's own trip
+ * computer; the key left on with the engine off does not, see
+ * `EngineOffGate`).
  */
 export function averageSpeed(m: Pick<TripMeter, "timeS" | "distanceKm">): number | undefined {
   return m.timeS >= MIN_SPEED_TIME_S ? m.distanceKm / (m.timeS / 3600) : undefined;
