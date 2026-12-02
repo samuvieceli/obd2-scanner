@@ -32,6 +32,8 @@ function allowsEstimates(session: Session): boolean {
   return validFuelSnapshot(session.fuel_snapshot) && !isDieselFuel(session.fuel_snapshot.fuel);
 }
 
+const MAX_LINE_GAP_S = 10;
+
 /** Keep the extremes in each interval so narrow peaks survive downsampling. */
 async function recordedSeries(session: Session, keys: string[], current: () => boolean): Promise<Map<string, Series>> {
   const result = new Map(keys.map((key) => [key, { t: [], v: [] } as Series]));
@@ -64,7 +66,8 @@ async function recordedSeries(session: Session, keys: string[], current: () => b
       const b = bins[k];
       const s = result.get(keys[k])!;
       const points = [...new Set([b.first, b.min, b.max, b.last])].filter((p) => p !== undefined).sort((a, b) => a[0] - b[0]);
-      if (!points.length && s.v.length && s.v.at(-1) !== null) {
+      // Slow sensors (read about once a second) have empty bins: only a real gap breaks the line.
+      if (!points.length && s.v.length && s.v.at(-1) !== null && frames[start].t_ms / 1000 - s.t[s.t.length - 1] > MAX_LINE_GAP_S) {
         s.t.push(frames[start].t_ms / 1000);
         s.v.push(null);
       }

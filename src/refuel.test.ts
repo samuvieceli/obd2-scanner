@@ -102,3 +102,13 @@ describe("pump calibration", () => {
     expect(loadFill("car", store)).toBeNull();
   });
 });
+
+describe("passo máximo", () => {
+  it("conta passos de até 10 s, como as viagens (adaptador lento)", () => {
+    const f = startFill("map", 0);
+    for (let i = 0; i < 10; i++) advanceFill(f, 10, 60, 5);
+    expect(f.timeS).toBe(100);
+    advanceFill(f, 11, 60, 5);
+    expect(f.timeS).toBe(100);
+  });
+});
