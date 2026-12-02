@@ -22,6 +22,6 @@ Cada linha traz uma decisão para o dono do projeto. Atualize o status para `abe
 | 02/12/2026 | Interface | Confirmar que o aviso da primeira abertura começa no topo com foco no título? | Conferir no Windows a correção do PR #159. | aberta |
 | 02/12/2026 | CI | Aprovar o teste de instalação silenciosa no Windows? | Acompanhar o resultado como informativo. | aberta |
 | 02/12/2026 | CI | Tornar os novos testes de Windows obrigatórios depois de uma semana verde? | Revisar os resultados após uma semana de execuções aprovadas. | aberta |
-| 02/12/2026 | Alertas | Ler sempre, em ritmo lento, os parâmetros com alerta ligado (temperatura do motor, bateria) mesmo quando saem do painel? | Sim: na sessão real de 02/12 a temperatura e a bateria ficaram sem leitura e os alertas delas não tinham como avisar. | aberta |
-| 02/12/2026 | Salvamento | Gravar sempre velocidade e temperatura do motor, mesmo fora do painel, como a caixa-preta faz? | Sim: a gravação real de 02/12 (17 min) ficou sem distância porque a velocidade estava fora do painel. | aberta |
+| 02/12/2026 | Alertas | Ler sempre, em ritmo lento, os parâmetros com alerta ligado (temperatura do motor, bateria) mesmo quando saem do painel? | Sim: na sessão real de 02/12 a temperatura e a bateria ficaram sem leitura e os alertas delas não tinham como avisar. | recusada |
+| 02/12/2026 | Salvamento | Gravar sempre velocidade e temperatura do motor, mesmo fora do painel, como a caixa-preta faz? | Sim: a gravação real de 02/12 (17 min) ficou sem distância porque a velocidade estava fora do painel. | recusada |
 | 02/12/2026 | Salvamento | Guardar a central de origem de cada leitura só quando ela muda? | Sim: a gravação real de 02/12 ficaria 55% menor (6,4 MB para 2,9 MB), sem perder informação. | feita |
