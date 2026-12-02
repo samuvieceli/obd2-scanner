@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { access, copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { access, copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -176,7 +176,12 @@ async function webViewEndpoint(data, app) {
     }
     await delay(200);
   }
-  throw new Error("WebView2 de teste indisponível. Use uma sessão Windows interativa, sem executar como administrador.");
+  const exit = app.exitCode === null && app.signalCode === null
+    ? "o programa continuava aberto"
+    : "o programa encerrou (código " + app.exitCode + ", sinal " + app.signalCode + ")";
+  const files = await readdir(join(data, "EBWebView")).then((names) => names.slice(0, 20).join(", "), (error) => "pasta ilegível: " + error.code);
+  throw new Error("WebView2 de teste indisponível: " + exit + "; conteúdo de EBWebView: " + (files || "vazio")
+    + ". Use uma sessão Windows interativa, sem executar como administrador.");
 }
 
 async function smoke(page, run, data, options) {

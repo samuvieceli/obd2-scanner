@@ -168,6 +168,13 @@ jobs:
           path: target/dist-release/
           if-no-files-found: error
 
+      # Sobras do teste do instalador (WebView2 aberto) podem impedir a janela de teste.
+      - name: Encerrar processos que sobraram do teste do instalador
+        if: always() && needs.changes.outputs.scan_screens == 'true'
+        shell: pwsh
+        run: |
+          Get-Process -Name 'msedgewebview2', 'OBD2-Scanner' -ErrorAction SilentlyContinue |
+            Stop-Process -Force -ErrorAction SilentlyContinue
       - name: Varrer telas em Demonstração (informativo)
         if: needs.changes.outputs.scan_screens == 'true'
         timeout-minutes: 20
