@@ -1,0 +1,20 @@
+# Test on Windows
+
+- On Windows, with the project's dependencies installed, open a terminal in the source folder and run `npm run qa:windows`.
+- To review the window yourself, run `npm run qa:windows -- --manual`.
+- After testing, the project owner updates the status and records the result in the corresponding row.
+
+| Item | How to test | Requested by | Status |
+| --- | --- | --- | --- |
+| Install over an older version | Install the new version over the old one and confirm that existing data appears. | 2026-12-02 audits | to test |
+| Uninstall | Uninstall and check that the program folder and shortcuts disappear and settings remain. | 2026-12-02 audits | to test |
+| Portable version in a path with spaces and accents | Extract into that path, open the app, and check that data stays next to the executable. | 2026-12-02 audits | to test |
+| Windows scaling at 125% and 150% | Open screens at both scales and look for clipped content or controls outside the window. | 2026-12-02 audits | to test |
+| Keyboard and visible focus | Use Tab, Shift+Tab, Enter, and Esc. Check that focus is visible. | 2026-12-02 audits | to test |
+| Tooltips and glossary | Hover over technical terms and find those terms in the glossary. | 2026-12-02 audits | to test |
+| Screens with real car data | With the car parked and the adapter connected, open the screens and compare expected readings. | 2026-12-02 audits | to test |
+| Full disk, long paths, and very large recordings | In a test environment, try saving and reopening in these scenarios and check the messages. | 2026-12-02 audits | to test |
+| Timing of the ignition-off warning | Connect with the ignition off and time how long the notice takes to appear. | 2026-12-02 audits | to test |
+| Older clones (v1.5 and v2.1) | Test both clones with the optimized profile and check that readings arrive and the connection recovers. | 2026-12-02 audits | to test |
+| Direct Save PDF button | Generate a report, save it with the button, and open the resulting file. | 2026-12-02 audits | to test |
+| Bluetooth LE with real hardware | Connect, disconnect, let a connection attempt time out, and try connecting again. | 2026-12-02 audits | to test |

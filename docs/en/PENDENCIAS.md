@@ -1,0 +1,24 @@
+# Pending project decisions
+
+Each row contains a decision for the project owner. Set its status to `open`, `approved`, `declined`, or `done`.
+
+| Date | Topic | Decision requested | Recommendation | Status |
+| --- | --- | --- | --- | --- |
+| 2026-12-02 | Connection | Add a “Turn on the ignition” notice after about 10 seconds? | Yes, if the timing is verified on Windows and in the car. | open |
+| 2026-12-02 | Connection | Explain why a USB adapter without a serial number cannot reconnect on its own? | Show why and explain how to reconnect from the Connection screen. | open |
+| 2026-12-02 | Connection | Ask for confirmation when the adapter reconnects and the car does not report its VIN? | Ask before tying the connection to a profile. | open |
+| 2026-12-02 | Connection | Accept clones that do not reply “OK” to some commands? | Accept them when another response confirms the command worked. | open |
+| 2026-12-02 | Connection | Support keyboard selection, avoid preselecting incoming Bluetooth, and validate missing Wi-Fi details? | Apply all three changes and check focus on Windows. | open |
+| 2026-12-02 | Connection | Close the Bluetooth LE connection when opening times out? | Test with a real adapter before deciding. | open |
+| 2026-12-02 | Trips and pre-purchase | Show amber between 12.8 and 13.2 V in the pre-purchase check for cars with smart charging? | Yes, with an explanation of smart charging. | open |
+| 2026-12-02 | Trips and pre-purchase | Should the battery test's start step wait for the Skip button? | Yes, let the person choose when to skip. | open |
+| 2026-12-02 | Trips and pre-purchase | Should time with the engine off count toward trip A/B? | Count it in the total and distinguish it from engine-on time. | open |
+| 2026-12-02 | Data | Confirm the formula for PID 0x54 in J1979? | Check the standard before changing the formula. | open |
+| 2026-12-02 | Data | When should the “speed unavailable” warning appear in a hybrid or during DPF regeneration? | Check real examples before deciding when to warn. | open |
+| 2026-12-02 | Data | Filter invalid values such as 16383 RPM and 0 V? | Ignore readings confirmed invalid and indicate when data is missing. | open |
+| 2026-12-02 | Data | Warn about overheating with the engine off and no RPM reading? | Decide after testing with valid temperature data. | open |
+| 2026-12-02 | Data | Add `fuel_low` and `mixture_unverified` to the manual's table? | Yes, with a plain-language explanation. | open |
+| 2026-12-02 | Saving | Include performance, pre-purchase results, and trip history in backups? | Include all three and test restoration. | open |
+| 2026-12-02 | Interface | Confirm that the first-run safety notice opens at the top with focus on the title? | Verify the fix from PR #159 on Windows. | open |
+| 2026-12-02 | CI | Approve the silent installation test on Windows? | Track the result as an informational check. | open |
+| 2026-12-02 | CI | Make the new Windows tests required after a week of passing runs? | Review the results after a week of passing runs. | open |

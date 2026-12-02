@@ -1715,6 +1715,7 @@ const ptBR = {
       readme: { title: "Sobre o projeto", desc: "O que o programa faz e como instalar" },
       news: { title: "Novidades da versão", desc: "O que mudou nesta versão" },
       rules: { title: "Regras do projeto", desc: "O que o programa sempre faz e nunca faz" },
+      pending: { title: "Pendências do projeto", desc: "Decisões que precisam da sua aprovação" },
       brazil: { title: "Carros brasileiros", desc: "Códigos de falha, chassi, OBDBr e flex" },
       diagrams: { title: "Mapa visual (diagramas)", desc: "Desenhos de todas as partes do programa" },
       credits: { title: "Fontes e licenças", desc: "De onde vêm os dados e o código aproveitado" },
