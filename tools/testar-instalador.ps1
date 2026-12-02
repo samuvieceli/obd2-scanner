@@ -24,6 +24,14 @@ if (Get-ScannerUninstallKey) {
     throw 'O teste precisa de um usuário sem instalação anterior do OBD2 Scanner.'
 }
 
+# O WebView2 do programa pode continuar rodando um instante depois que o programa
+# fecha e travar a pasta de dados. Encerra o que sobrou (o runner é descartável).
+function Stop-AppLeftovers {
+    Get-Process -Name 'msedgewebview2', 'OBD2-Scanner' -ErrorAction SilentlyContinue |
+        Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Seconds 2
+}
+
 function Test-AppOpens([string]$exe, [string]$label) {
     $proc = Start-Process -FilePath $exe -PassThru
     try {
@@ -39,6 +47,7 @@ function Test-AppOpens([string]$exe, [string]$label) {
     } finally {
         if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force }
         $proc.WaitForExit()
+        Stop-AppLeftovers
     }
 }
 
@@ -104,5 +113,6 @@ if (-not (Test-Path -LiteralPath (Join-Path $portDir 'OBD2-Scanner-dados'))) {
 Write-Host 'OK: portátil abriu e guardou os dados ao lado do programa.'
 $resolvedWork = (Resolve-Path -LiteralPath $work).Path
 if ((Split-Path -Parent $resolvedWork) -eq $temp -and (Split-Path -Leaf $resolvedWork) -like 'teste instalador *') {
+    Stop-AppLeftovers
     Remove-Item -LiteralPath $resolvedWork -Recurse -Force
 }
