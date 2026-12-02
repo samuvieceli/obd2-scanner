@@ -154,6 +154,8 @@ describe("pre-purchase check", () => {
     expect(light({ ...healthy(), crank: { volts: 9.2, samples: 5 } }, "crank").light).toBe("bad");
     expect(light({ ...healthy(), crank: null }, "crank").text).toBe("missed");
     expect(light({ ...healthy(), idleV: 12.4 }, "charging")).toMatchObject({ light: "bad", text: "not_charging" });
+    // Smart charging: green with its own note, so a modern car is not yellow overall.
+    expect(light({ ...healthy(), idleV: 13.0 }, "charging")).toMatchObject({ light: "ok", text: "smart" });
   });
 
   it("fuel trims at idle: the bank furthest from zero decides", () => {

@@ -53,6 +53,37 @@ describe("battery test", () => {
     expect(b.result.crankMissed).toBe("adapter_reset");
   });
 
+  it("ends the start step by the RPM when the voltage stays low (smart charging, dip missed)", () => {
+    const b = new BatteryTest();
+    let t = feed(b, 0, 40, 0.1, () => 12.5);
+    expect(b.step).toBe("crank");
+    // Waiting for the start: only the voltage is read at first.
+    t = feed(b, t, 30, 0.1, () => 12.5);
+    expect(b.needsRpm()).toBe(false);
+    t = feed(b, t, 30, 0.1, () => 12.5);
+    expect(b.needsRpm()).toBe(true);
+    // Engine off still: the RPM alone does not end the step.
+    t = feed(b, t, 30, 0.1, () => 12.5, 0);
+    expect(b.step).toBe("crank");
+    // Running at 12.9 V (smart charging), the dip never seen.
+    feed(b, t, 15, 0.1, () => 12.9, 850);
+    expect(b.step).toBe("charge");
+    expect(b.result.crank).toBeNull();
+    expect(b.result.crankMissed).toBe("missed");
+  });
+
+  it("does not ask for the RPM while the dip is being measured", () => {
+    const b = new BatteryTest();
+    let t = feed(b, 0, 40, 0.1, () => 12.5);
+    t = feed(b, t, 60, 0.1, () => 12.5);
+    t = feed(b, t, 5, 0.1, () => 10.2);
+    expect(b.needsRpm()).toBe(false);
+    // Smart charging after the dip: the step still ends 10 s later.
+    feed(b, t, 110, 0.1, () => 12.9);
+    expect(b.step).toBe("charge");
+    expect(b.result.crank).toMatchObject({ volts: 10.2 });
+  });
+
   it("grades charging with smart alternators in mind", () => {
     expect(gradeCharge(13.0)).toMatchObject({ grade: "warn", note: "smart" });
     expect(gradeCharge(12.5).grade).toBe("bad");

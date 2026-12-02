@@ -574,7 +574,10 @@ function idleStep(box: HTMLElement, r: Run, go: Go): () => void {
   const finishBtn: HTMLButtonElement = button(t("prepurchase.idle.finishNow"), () => void finish(), "secondary");
   const demoEl = h("div", { class: "actions" });
 
-  const keys = () => (phase === "start" ? [vKey] : [vKey, ...IDLE_KEYS.filter((k) => k === "rpm" || isSupported(k))]);
+  // While waiting for the start only the voltage is read (every sample helps
+  // to see the dip), plus the RPM once the battery test asks for it.
+  const keys = () => (phase === "start" ? (battery.needsRpm() ? [vKey, "rpm"] : [vKey]) : [vKey, ...IDLE_KEYS.filter((k) => k === "rpm" || isSupported(k))]);
+  let rpmAsked = false;
 
   const render = () => {
     clear(statusEl);
@@ -673,6 +676,10 @@ function idleStep(box: HTMLElement, r: Run, go: Go): () => void {
         }
       }
       battery.push(tS, v, rpm);
+      if (phase === "start" && battery.needsRpm() !== rpmAsked) {
+        rpmAsked = battery.needsRpm();
+        void polling.set(keys());
+      }
     }
     if (phase === "start" && (battery.step === "charge" || battery.step === "done")) startIdle();
     if (phase === "idle") {

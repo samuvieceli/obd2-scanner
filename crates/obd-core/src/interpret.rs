@@ -114,6 +114,18 @@ impl Finding {
     }
 }
 
+/// Readings that only a fault in the answer can give: the top of the RPM
+/// scale (16383.75 rpm, all bits set, the filler some engine computers and
+/// clones send instead of "no data") and no voltage at all (the adapter and
+/// the engine computer run on the same battery, so 0 V cannot be read).
+fn implausible(key: &str, value: f64) -> bool {
+    match key {
+        "rpm" => value >= 16_000.0,
+        "battery_voltage" | "module_voltage" => value < 3.0,
+        _ => false,
+    }
+}
+
 /// History kept per parameter, in seconds.
 const WINDOW_S: f64 = 120.0;
 /// A value older than this (compared with the newest sample) is ignored.
@@ -199,12 +211,19 @@ impl Interpreter {
         }
     }
 
-    /// Adds a sample (`t` in seconds).
+    /// Adds a sample (`t` in seconds). A reading no car can give (see
+    /// [`implausible`]) counts as missing, so no rule uses it.
     pub fn push(&mut self, key: &str, t: f64, value: f64) {
         if !value.is_finite() {
             return;
         }
         self.now = self.now.max(t);
+        if implausible(key, value) {
+            if self.history.contains_key(key) {
+                self.missing.insert(key.to_string());
+            }
+            return;
+        }
         self.missing.remove(key);
         let h = self.history.entry(key.to_string()).or_default();
         h.push_back((t, value));
@@ -371,6 +390,18 @@ impl Interpreter {
 
     fn engine_off(&self) -> bool {
         self.latest("rpm").is_some_and(|r| r < 50.0)
+    }
+
+    /// Engine off by other readings when the RPM is not read: run time 0,
+    /// or no engine load with the car stopped for 10 s. Without such a
+    /// reading the state is unknown and the rules behave as if it ran.
+    fn off_without_rpm(&self) -> bool {
+        if self.latest("rpm").is_some() {
+            return false;
+        }
+        let still = !self.latest("speed").is_some_and(|v| v >= 1.0);
+        self.latest("run_time").is_some_and(|r| r < 1.0)
+            || (still && self.sustained("engine_load", 10.0, |l| l <= 1.0))
     }
 
     /// Seconds since the engine started (PID "run time" when available).
@@ -642,7 +673,8 @@ impl Interpreter {
         }
         // With the engine off the temperature climbs for a while (no pump,
         // no fan: "heat soak"); that is normal and nothing to switch off.
-        let stopped = self.engine_off();
+        // Without the RPM, other readings may still show the engine off.
+        let stopped = self.engine_off() || self.off_without_rpm();
         let overheat = !stopped
             && self.hyst(
                 "coolant_overheat",
@@ -1216,8 +1248,28 @@ impl Interpreter {
 
     /// Engine working hard for half a minute while the car reports 0 km/h:
     /// the car is moving, the speed signal is missing.
+    ///
+    /// A car standing still can also load its engine on its own: a hybrid
+    /// charging its battery, a diesel burning off the soot in its particulate
+    /// filter (DPF regeneration). So the driver must be pressing the pedal
+    /// when the car reports it; without the pedal, cars that show a hybrid
+    /// battery or a DPF are not judged, and the RPM must change (a car on the
+    /// move changes speed; an engine working for itself holds a steady RPM).
     fn speed_rules(&self, out: &mut Vec<Finding>) {
+        let driver = if self.latest("relative_pedal").is_some() {
+            self.sustained("relative_pedal", 30.0, |p| p > 5.0)
+        } else {
+            let self_load = self
+                .history
+                .keys()
+                .any(|k| k == "hybrid_battery_life" || k.starts_with("dpf_"));
+            !self_load
+                && self
+                    .window("rpm", 30.0)
+                    .is_some_and(|r| r.max - r.min >= 150.0)
+        };
         if self.running()
+            && driver
             && self.sustained("speed", 30.0, |v| v < 1.0)
             && self.sustained("rpm", 30.0, |r| r > 1800.0)
             && self.sustained("engine_load", 30.0, |l| l > 40.0)
@@ -2353,18 +2405,138 @@ mod tests {
         assert!(!has(&last, "o2_rear_stuck_lean"));
     }
 
+    /// Feeds `values` once per second with the RPM going up and down
+    /// between 2300 and 2700 (a car on the move).
+    fn feed_driving(i: &mut Interpreter, secs: u32, values: &[(&str, f64)]) -> Vec<Finding> {
+        let mut last = Vec::new();
+        for n in 0..secs {
+            for (k, v) in values {
+                i.push(k, n as f64, *v);
+            }
+            i.push("rpm", n as f64, 2300.0 + f64::from(n % 5) * 100.0);
+            last = i.evaluate();
+        }
+        last
+    }
+
     #[test]
     fn speed_signal_missing() {
-        let pulling = with(
-            &WARM_IDLE,
-            &[("rpm", 2500.0), ("engine_load", 55.0), ("speed", 0.0)],
-        );
+        // The RPM comes from `feed_driving`.
+        let pulling: Vec<_> = with(&WARM_IDLE, &[("engine_load", 55.0), ("speed", 0.0)])
+            .into_iter()
+            .filter(|(k, _)| *k != "rpm")
+            .collect();
         let mut i = Interpreter::new();
-        assert!(has(&feed(&mut i, 0, 35, &pulling), "speed_no_signal"));
+        assert!(has(&feed_driving(&mut i, 35, &pulling), "speed_no_signal"));
         // Revving in neutral: low load.
         let mut i = Interpreter::new();
         let revving = with(&pulling, &[("engine_load", 22.0)]);
-        assert!(!has(&feed(&mut i, 0, 35, &revving), "speed_no_signal"));
+        assert!(!has(&feed_driving(&mut i, 35, &revving), "speed_no_signal"));
+        // Pedal reported and pressed: judged even at a steady RPM.
+        let mut i = Interpreter::new();
+        let pedal = with(&pulling, &[("rpm", 2500.0), ("relative_pedal", 30.0)]);
+        assert!(has(&feed(&mut i, 0, 35, &pedal), "speed_no_signal"));
+    }
+
+    #[test]
+    fn speed_signal_not_judged_when_the_car_loads_its_own_engine() {
+        // Hybrid charging its battery while stopped: steady RPM, high load.
+        let charging = with(
+            &WARM_IDLE,
+            &[("rpm", 2000.0), ("engine_load", 60.0), ("speed", 0.0)],
+        );
+        let mut i = Interpreter::new();
+        assert!(!has(&feed(&mut i, 0, 60, &charging), "speed_no_signal"));
+        // Same with the hybrid battery read and the RPM moving.
+        let charging: Vec<_> = charging.into_iter().filter(|(k, _)| *k != "rpm").collect();
+        let mut i = Interpreter::new();
+        let hybrid = with(&charging, &[("hybrid_battery_life", 55.0)]);
+        assert!(!has(&feed_driving(&mut i, 60, &hybrid), "speed_no_signal"));
+        // Diesel burning off its particulate filter, parked.
+        let mut i = Interpreter::new();
+        let regen = with(&charging, &[("dpf_temp_in_b1", 600.0)]);
+        assert!(!has(&feed_driving(&mut i, 60, &regen), "speed_no_signal"));
+        // Pedal reported and released: not the driver.
+        let mut i = Interpreter::new();
+        let released = with(&charging, &[("relative_pedal", 0.0)]);
+        assert!(!has(
+            &feed_driving(&mut i, 60, &released),
+            "speed_no_signal"
+        ));
+    }
+
+    #[test]
+    fn impossible_readings_are_ignored() {
+        // RPM 16383 (the "no data" filler) is not an engine running.
+        let mut i = Interpreter::new();
+        let f = feed(
+            &mut i,
+            0,
+            30,
+            &[
+                ("rpm", 16383.75),
+                ("coolant_temp", 112.0),
+                ("battery_voltage", 12.5),
+            ],
+        );
+        assert!(!i.running(), "{:?}", ids(&f));
+        assert!(!has(&f, "idle_high"));
+        // 0 V after a good reading: the good value is not kept as fresh either.
+        let mut i = Interpreter::new();
+        feed(&mut i, 0, 10, &[("rpm", 900.0), ("battery_voltage", 14.0)]);
+        let f = feed(&mut i, 10, 30, &[("rpm", 900.0), ("battery_voltage", 0.0)]);
+        assert!(i.latest("battery_voltage").is_none());
+        assert!(
+            f.iter().all(|f| !f.id.starts_with("charging")),
+            "{:?}",
+            ids(&f)
+        );
+    }
+
+    #[test]
+    fn heat_soak_without_the_rpm() {
+        // No RPM read; no load and the car stopped: engine off, no overheat.
+        let mut i = Interpreter::new();
+        let f = feed(
+            &mut i,
+            0,
+            30,
+            &[
+                ("coolant_temp", 112.0),
+                ("engine_load", 0.0),
+                ("speed", 0.0),
+            ],
+        );
+        assert!(
+            f.iter().all(|f| !f.id.starts_with("coolant")),
+            "{:?}",
+            ids(&f)
+        );
+        // Run time 0: engine off too.
+        let mut i = Interpreter::new();
+        let f = feed(&mut i, 0, 30, &[("coolant_temp", 120.0), ("run_time", 0.0)]);
+        assert!(
+            f.iter().all(|f| !f.id.starts_with("coolant")),
+            "{:?}",
+            ids(&f)
+        );
+        // The engine is working: still a warning without the RPM.
+        let mut i = Interpreter::new();
+        let f = feed(
+            &mut i,
+            0,
+            30,
+            &[
+                ("coolant_temp", 112.0),
+                ("engine_load", 30.0),
+                ("speed", 0.0),
+            ],
+        );
+        assert!(has(&f, "coolant_high"), "{:?}", ids(&f));
+        // Nothing tells the engine state: still warns (safety first).
+        let mut i = Interpreter::new();
+        let f = feed(&mut i, 0, 30, &[("coolant_temp", 120.0)]);
+        assert!(has(&f, "coolant_overheat"), "{:?}", ids(&f));
     }
 
     #[test]
