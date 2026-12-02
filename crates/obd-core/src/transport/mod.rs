@@ -44,6 +44,16 @@ pub trait Transport: Send {
     fn describe(&self) -> String;
 }
 
+/// Read errors that only mean "no bytes yet": the wait ran out, or it was
+/// interrupted and can simply be retried. Anything else is a lost link.
+pub(crate) fn nothing_yet(kind: std::io::ErrorKind) -> bool {
+    use std::io::ErrorKind;
+    matches!(
+        kind,
+        ErrorKind::TimedOut | ErrorKind::WouldBlock | ErrorKind::Interrupted
+    )
+}
+
 /// A transport that is already closed: every call fails. Stands in for a
 /// port that was released so it can be opened again.
 pub struct Closed;

@@ -2,7 +2,7 @@
 //! On Windows a paired Bluetooth classic adapter shows up as a COM port
 //! ("Standard Serial over Bluetooth link"), so the same code serves both.
 
-use std::io::{ErrorKind, Read, Write};
+use std::io::{Read, Write};
 use std::time::Duration;
 
 use serialport::{SerialPort, SerialPortType};
@@ -51,11 +51,7 @@ impl Transport for SerialTransport {
         self.port
             .set_timeout(timeout.max(Duration::from_millis(1)))
             .map_err(|e| ObdError::Connection(e.to_string()))?;
-        match self.port.read(buf) {
-            Ok(n) => Ok(n),
-            Err(e) if matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock) => Ok(0),
-            Err(e) => Err(e.into()),
-        }
+        read_result(self.port.read(buf))
     }
 
     fn clear_input(&mut self) -> Result<()> {
@@ -66,6 +62,18 @@ impl Transport for SerialTransport {
 
     fn describe(&self) -> String {
         self.label.clone()
+    }
+}
+
+/// What one port read means for the driver: silence and an interrupted wait
+/// (`Interrupted`, which the system says to simply retry) are "nothing
+/// yet". Treating them as a pulled cable would close the port, end a
+/// recording or start a reconnection for nothing.
+fn read_result(r: std::io::Result<usize>) -> Result<usize> {
+    match r {
+        Ok(n) => Ok(n),
+        Err(e) if super::nothing_yet(e.kind()) => Ok(0),
+        Err(e) => Err(e.into()),
     }
 }
 
@@ -318,6 +326,25 @@ mod tests {
         ];
         assert_eq!(pick_usb_port(&ftdi, &ports).as_deref(), Some("COM7"));
         assert_eq!(pick_usb_port(&ftdi, &ports[..1]), None);
+    }
+
+    #[test]
+    fn an_interrupted_read_is_not_a_pulled_cable() {
+        use std::io::{Error, ErrorKind};
+        assert_eq!(
+            read_result(Err(Error::from(ErrorKind::Interrupted))).unwrap(),
+            0
+        );
+        assert_eq!(
+            read_result(Err(Error::from(ErrorKind::TimedOut))).unwrap(),
+            0
+        );
+        assert_eq!(read_result(Ok(3)).unwrap(), 3);
+        // A port that went away is still a lost link.
+        assert!(matches!(
+            read_result(Err(Error::from(ErrorKind::BrokenPipe))),
+            Err(ObdError::Io(_))
+        ));
     }
 
     #[test]
