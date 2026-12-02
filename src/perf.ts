@@ -29,6 +29,7 @@
 // 3 s, or takes longer than `MAX_RUN_S`. Distance is integrated from speed (trapezoid rule).
 
 import { SpeedFilter } from "./speedcheck";
+import { isFiniteNumber, isRecord, readList, writeJson } from "./storage";
 
 export type PerfTestId = "0-100" | "100-0" | "40-80" | "80-120";
 
@@ -308,4 +309,23 @@ export class PerfDetector {
     else this.stillSince = null;
     return done;
   }
+}
+
+// ---------------------------------------------------------------------------
+// Saved results (all cars together, newest last)
+
+export const MAX_PERF_RESULTS = 300;
+const KEY = "perfResults";
+
+function isResult(v: unknown): v is PerfResult {
+  return isRecord(v) && typeof v.test === "string" && isFiniteNumber(v.timeS) && isFiniteNumber(v.at);
+}
+
+export function loadPerfResults(store?: Pick<Storage, "getItem">): PerfResult[] {
+  return readList(KEY, isResult, store);
+}
+
+/** Saves the list, keeping the newest MAX_PERF_RESULTS. False when storage is full or blocked. */
+export function savePerfResults(list: PerfResult[], store?: Pick<Storage, "setItem">): boolean {
+  return writeJson(KEY, list.slice(-MAX_PERF_RESULTS), store);
 }
