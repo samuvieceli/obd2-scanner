@@ -72,6 +72,9 @@ pub fn encode_dtc(code: &str) -> Option<[u8; 2]> {
     };
     let d1 = (c[1] as char).to_digit(4)? as u8;
     let d2 = (c[2] as char).to_digit(16)? as u8;
+    if !c[3].is_ascii_hexdigit() || !c[4].is_ascii_hexdigit() {
+        return None;
+    }
     let b = u8::from_str_radix(&code[3..5], 16).ok()?;
     Some([(letter << 6) | (d1 << 4) | d2, b])
 }
@@ -212,6 +215,7 @@ fn system_of(code: &str, pt: bool) -> String {
                     "fuel/air metering and auxiliary emission controls",
                     "medição de ar/combustível e controles auxiliares de emissão",
                 ),
+                // P2Axx..P2Fxx are fuel/air metering, not hybrid (only P0A..P0C are).
                 Some('1') | Some('2') => pick(
                     "fuel and air metering",
                     "medição de combustível e ar (injeção)",
@@ -233,7 +237,14 @@ fn system_of(code: &str, pt: bool) -> String {
                     "módulo de controle (ECU) e circuitos de saída",
                 ),
                 Some('7') | Some('8') | Some('9') => pick("transmission", "transmissão (câmbio)"),
-                Some('A') | Some('B') | Some('C') => pick("hybrid propulsion", "propulsão híbrida"),
+                Some('A') | Some('B') | Some('C') if c.get(1) == Some(&'0') => {
+                    pick("hybrid propulsion", "propulsão híbrida")
+                }
+                Some('A') | Some('B') | Some('C') | Some('D') | Some('E') | Some('F')
+                    if c.get(1) == Some(&'2') =>
+                {
+                    pick("fuel and air metering", "medição de combustível e ar (injeção)")
+                }
                 _ => String::new(),
             };
             let main = pick("Powertrain", "Motor e transmissão");
@@ -363,6 +374,20 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn p2_codes_are_fuel_air_not_hybrid() {
+        for c in ["P2A00", "P2B00", "P2C00"] {
+            assert!(!describe(c, "pt-BR").system.contains("híbrida"), "{c}");
+        }
+        assert!(describe("P0A00", "pt-BR").system.contains("híbrida"));
+    }
+
+    #[test]
+    fn encode_rejects_signs_and_catalyst_texts_agree() {
+        assert!(encode_dtc("P00+1").is_none());
+        assert!(describe("P0421", "en-US").description.contains("Warm Up"));
+    }
 
     #[test]
     fn brand_tables_have_portuguese_for_every_code() {

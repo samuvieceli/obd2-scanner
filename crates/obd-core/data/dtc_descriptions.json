@@ -9568,11 +9568,11 @@
 "pt": "Eficiência do catalisador abaixo do limite (banco 1)"
 },
 "P0421": {
-"en": "Catalyst 1 Efficiency Below Threshold Bank 1",
+"en": "Warm Up Catalyst Efficiency Below Threshold Bank 1",
 "pt": "Aquecimento do Catalisador Eficiência Abaixo do Limite Banco 1"
 },
 "P0422": {
-"en": "Catalyst 2 Efficiency Below Threshold Bank 1",
+"en": "Main Catalyst Efficiency Below Threshold Bank 1",
 "pt": "Catalisador Principal Eficiência Abaixo do Limite Banco 1"
 },
 "P0423": {
@@ -9632,11 +9632,11 @@
 "pt": "Eficiência do catalisador abaixo do limite (banco 2)"
 },
 "P0431": {
-"en": "Catalyst 1 Efficiency Below Threshold Bank 2",
+"en": "Warm Up Catalyst Efficiency Below Threshold Bank 2",
 "pt": "Aquecimento do Catalisador Eficiência Abaixo do Limite Banco 2"
 },
 "P0432": {
-"en": "Catalyst 2 Efficiency Below Threshold Bank 2",
+"en": "Main Catalyst Efficiency Below Threshold Bank 2",
 "pt": "Catalisador Principal Eficiência Abaixo do Limite Banco 2"
 },
 "P0433": {
