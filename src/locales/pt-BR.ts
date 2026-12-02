@@ -1982,7 +1982,7 @@ const ptBR = {
   },
   backup: {
     title: "Cópia de segurança",
-    intro: "Salva em um arquivo os seus carros, calibrações da bomba, limites de alerta, perfis de conexão, unidades e viagens, para você não perder nada ao trocar de computador, passar do instalador para o portátil ou desinstalar. As gravações não entram: elas já são exportadas em CSV ou JSON.",
+    intro: "Salva em um arquivo os seus carros, calibrações da bomba, limites de alerta, perfis de conexão, unidades e viagens, para você não perder nada ao trocar de computador, passar do instalador para o portátil ou desinstalar. Não entram: as gravações (elas já são exportadas em CSV ou JSON) e os resultados de testes de desempenho, de pré-compra e do histórico de trajetos.",
     withTrips: "Incluir as viagens salvas",
     anonymous: "Tirar chassi (VIN) e nomes dos carros e das viagens (para compartilhar o arquivo)",
     privacy: "Sem essa opção, o arquivo contém o chassi (VIN) e os nomes dos seus carros: guarde-o com cuidado. Ele não vai pela internet.",

@@ -178,3 +178,27 @@ describe("restoring", () => {
     }
   });
 });
+
+describe("damaged optional fields of a trip", () => {
+  it("drops only the damaged optional fields, keeps the trip and its good ones", () => {
+    const good = JSON.parse(JSON.stringify(make(prefsWith(car("a", "Onix")), [trip("j1", "a")])));
+    Object.assign(good.journeys[0].meta, { cuts: "abc", methods: ["xx"], fuelSnapshot: { fuel: 1 }, fuelL: 3.5, ethanolPercent: "x", fuelKm: null, extra: "lixo", active: true });
+    const r = parseBackup(JSON.stringify(good));
+    if ("error" in r) throw new Error(r.error);
+    const meta = r.backup.journeys[0].meta;
+    expect(r.skipped).toBe(0);
+    expect(meta).toMatchObject({ id: "j1", fuelL: 3.5 });
+    for (const key of ["cuts", "methods", "fuelSnapshot", "ethanolPercent", "fuelKm", "extra", "active"]) expect(meta).not.toHaveProperty(key);
+  });
+
+  it("keeps valid cuts and refuses a row without time", () => {
+    const good = JSON.parse(JSON.stringify(make(prefsWith(car("a", "Onix")), [trip("j1", "a"), trip("j2", "a")])));
+    good.journeys[0].meta.cuts = [[1, 5]];
+    good.journeys[1].log.rows = [[null, 1, 800]];
+    const r = parseBackup(JSON.stringify(good));
+    if ("error" in r) throw new Error(r.error);
+    expect(r.backup.journeys.map((j) => j.meta.id)).toEqual(["j1"]);
+    expect(r.backup.journeys[0].meta.cuts).toEqual([[1, 5]]);
+    expect(r.skipped).toBe(1);
+  });
+});

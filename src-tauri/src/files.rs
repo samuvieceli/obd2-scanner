@@ -162,6 +162,36 @@ fn replace_with(
     result
 }
 
+/// Removes temporary files (`*.tmp`) left beside the real ones when the
+/// program was closed in the middle of a save. Only files untouched for an
+/// hour go, so a save in progress is never hit; looks `depth` folders down.
+pub fn sweep_temp(dir: &Path, depth: u8) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_dir() {
+            if depth > 0 {
+                sweep_temp(&path, depth - 1);
+            }
+        } else if kind.is_file()
+            && path.extension().is_some_and(|e| e == "tmp")
+            && entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|age| age > Duration::from_secs(3600))
+        {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+}
+
 pub fn read_grant(state: &AppState, path: &str, allow_blackbox: bool) -> CmdResult<PathBuf> {
     let p = local_file(path, &["json"])?;
     let granted = state.file_grants.lock().unwrap().consume(&p, false);
@@ -395,6 +425,30 @@ mod tests {
         assert_eq!(std::fs::read(&file).unwrap(), b"copied");
         let names: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().collect();
         assert_eq!(names.len(), 2, "no temporary file left: {names:?}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn old_temporary_files_are_swept_and_recent_or_real_ones_are_kept() {
+        let dir = std::env::temp_dir().join(format!("obd2-sweep-{}", uuid::Uuid::new_v4()));
+        let inner = dir.join("pasta");
+        std::fs::create_dir_all(&inner).unwrap();
+        let old = std::time::SystemTime::now() - Duration::from_secs(2 * 3600);
+        let make = |path: &Path, aged: bool| {
+            let file = std::fs::File::create(path).unwrap();
+            if aged {
+                file.set_modified(old).unwrap();
+            }
+        };
+        make(&dir.join("velho.json.abc.tmp"), true);
+        make(&inner.join("velho.abc.tmp"), true);
+        make(&dir.join("recente.json.abc.tmp"), false);
+        make(&dir.join("gravacao.json"), true);
+        sweep_temp(&dir, 1);
+        assert!(!dir.join("velho.json.abc.tmp").exists());
+        assert!(!inner.join("velho.abc.tmp").exists());
+        assert!(dir.join("recente.json.abc.tmp").exists());
+        assert!(dir.join("gravacao.json").exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

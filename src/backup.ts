@@ -8,6 +8,7 @@
 // is missing, "replace" lets the file win on settings and profiles.
 import { isLang } from "./i18n";
 import type { JourneyLog } from "./journey";
+import { validFuelSnapshot, type FuelSnapshot } from "./fuel-calculation";
 import type { JourneyMeta } from "./journey-store";
 import { FIRST_PROFILE, STANDARD_PROFILE, parsePrefs, type Prefs, type Profile } from "./prefs";
 import { isFiniteNumber, isRecord, isStringArray } from "./storage";
@@ -123,15 +124,43 @@ function validMeta(v: unknown): v is JourneyMeta {
     (v.source === "live" || v.source === "recording") &&
     typeof v.calibrated === "boolean" &&
     isFiniteNumber(v.distanceKm) &&
-    isFiniteNumber(v.runningS)
+    isFiniteNumber(v.runningS) &&
+    (v.method === null || isMethod(v.method))
   );
+}
+
+const METHODS = ["pid", "maf", "map"];
+const isMethod = (v: unknown) => typeof v === "string" && METHODS.includes(v);
+const isCut = (v: unknown) => Array.isArray(v) && v.length === 2 && isFiniteNumber(v[0]) && isFiniteNumber(v[1]);
+
+/**
+ * The trip as the program writes it, keeping an optional field only when its
+ * shape is right: a damaged one (a file edited by hand, another version) would
+ * otherwise be saved and break the Trip screen every time it opens that trip.
+ */
+function cleanMeta(m: JourneyMeta): JourneyMeta {
+  const optional: Record<string, unknown> = {};
+  const keep = (key: keyof JourneyMeta, ok: boolean) => { if (ok && m[key] !== undefined) optional[key] = m[key]; };
+  keep("fuelRegion", isText(m.fuelRegion, 10));
+  keep("fuelSnapshot", isRecord(m.fuelSnapshot) && validFuelSnapshot(m.fuelSnapshot as unknown as FuelSnapshot));
+  keep("ethanolPercent", isFiniteNumber(m.ethanolPercent));
+  keep("methods", Array.isArray(m.methods) && m.methods.every(isMethod));
+  keep("cuts", Array.isArray(m.cuts) && m.cuts.length <= 1000 && m.cuts.every(isCut));
+  for (const key of ["fuelKm", "economyFuelL", "fuelL", "fuelReadS", "fuelDueS"] as const) keep(key, isFiniteNumber(m[key]));
+  return {
+    id: m.id, profileId: m.profileId, name: m.name, note: m.note, startedAt: m.startedAt,
+    ...(m.endedAt === undefined ? {} : { endedAt: m.endedAt }),
+    fuel: m.fuel, source: m.source, method: m.method, calibrated: m.calibrated,
+    distanceKm: m.distanceKm, runningS: m.runningS,
+    ...optional,
+  };
 }
 
 function validLog(v: unknown): v is JourneyLog {
   if (!isRecord(v) || !isStringArray(v.keys) || v.keys.length > MAX_KEYS_IN_LOG || !Array.isArray(v.rows) || v.rows.length > MAX_ROWS) return false;
   if (v.breaks !== undefined && !(Array.isArray(v.breaks) && v.breaks.every(isFiniteNumber))) return false;
   const width = v.keys.length + 2;
-  return v.rows.every((row) => Array.isArray(row) && row.length <= width && row.every((x) => x === null || isFiniteNumber(x)));
+  return v.rows.every((row) => Array.isArray(row) && row.length <= width && isFiniteNumber(row[0]) && row.every((x) => x === null || isFiniteNumber(x)));
 }
 
 /** Reads and checks a backup file. `skipped`: trips left out because they were damaged. */
@@ -156,7 +185,7 @@ export function parseBackup(text: string): { backup: BackupFile; skipped: number
   for (const item of v.journeys) {
     if (isRecord(item) && validMeta(item.meta) && (item.log === null || validLog(item.log)) && !ids.has(item.meta.id)) {
       ids.add(item.meta.id);
-      journeys.push({ meta: item.meta, log: item.log });
+      journeys.push({ meta: cleanMeta(item.meta), log: item.log });
     } else skipped++;
   }
   return { backup: { format: BACKUP_FORMAT, version: BACKUP_VERSION, createdAt: v.createdAt, appVersion: v.appVersion, anonymous: v.anonymous === true, prefs: v.prefs, storage, journeys }, skipped };
