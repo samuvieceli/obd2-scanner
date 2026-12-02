@@ -1,15 +1,23 @@
-// Settings → Backup copy: saves settings, cars, connection profiles and saved
-// trips in one file, and brings them back (see backup.ts for the rules).
+// Settings → Backup copy: saves settings, cars, connection profiles, saved
+// trips, performance results, pre-purchase checks and the drive history in one
+// file, and brings them back (see backup.ts and backup-history.ts for the rules).
 import { ask } from "@tauri-apps/plugin-dialog";
 import { api } from "../api";
+import { historyProfileIds, type BackupHistory } from "../backup-history";
 import { BACKUP_MAX_BYTES, backupStorage, buildBackup, parseBackup, planRestore, type BackupFile, type RestoreMode } from "../backup";
+import { loadDrives, saveDrives } from "../drives";
 import { pickExport } from "../file-dialog";
 import { t } from "../i18n";
 import { listJourneys, loadLog, restoreMissingLog, saveJourney } from "../journey-store";
+import { loadPerfResults, savePerfResults } from "../perf";
 import { prefs, replacePrefs } from "../prefs";
+import { loadChecks, writeChecks } from "../prepurchase";
 import { state } from "../store";
 import { refreshRestoredTripEntry } from "../trip";
 import { busy, button, clear, errorText, h, section, timestampForFile, toast } from "../ui";
+
+/** Results and drive history as saved in this computer. */
+const savedHistory = (): BackupHistory => ({ perfResults: loadPerfResults(), prepurchaseChecks: loadChecks(), drives: loadDrives() });
 
 function checkbox(label: string, checked: boolean) {
   const input = h("input", { type: "checkbox", checked });
@@ -33,6 +41,7 @@ async function save(withTrips: boolean, anonymous: boolean) {
       prefs: prefs(),
       storage: backupStorage(localStorage),
       journeys,
+      history: savedHistory(),
       appVersion: state.appVersion,
       anonymous,
       carName: (n) => t("profiles.newName", { n }),
@@ -49,11 +58,13 @@ async function save(withTrips: boolean, anonymous: boolean) {
 async function restore(backup: BackupFile, mode: RestoreMode) {
   const existing = await listJourneys({ strict: true });
   const journeyIds = new Set(existing.map((j) => j.id));
+  const history = savedHistory();
   const plan = planRestore(backup, mode, {
     prefs: prefs(),
     journeyIds,
-    journeyProfileIds: new Set(existing.map((j) => j.profileId)),
+    journeyProfileIds: new Set([...existing.map((j) => j.profileId), ...historyProfileIds(history)]),
     storageKeys: new Set(Object.keys(backupStorage(localStorage))),
+    history,
   });
   // Save the profile mapping before adding any trips that depend on it.
   replacePrefs(plan.prefs);
@@ -64,6 +75,9 @@ async function restore(backup: BackupFile, mode: RestoreMode) {
   for (const { meta, log } of backup.journeys) {
     if (log && journeyIds.has(meta.id) && !(await restoreMissingLog(meta.id, log))) failed++;
   }
+  if (!savePerfResults(plan.history.perfResults)) failed++;
+  if (!writeChecks(plan.history.prepurchaseChecks)) failed++;
+  if (!saveDrives(plan.history.drives)) failed++;
   for (const [key, value] of Object.entries(plan.storage)) {
     try {
       localStorage.setItem(key, value);
@@ -85,7 +99,7 @@ export function backupSection() {
   let selection = 0;
   const saveBtn = button(t("backup.save"), () => busy(saveBtn, () => save(trips.input.checked, anonymous.input.checked)), "secondary");
 
-  const offer = (backup: BackupFile, skipped: number) => {
+  const offer = (backup: BackupFile, skipped: number, skippedResults: number) => {
     clear(panel);
     const cars = parsePrefsCount(backup);
     const run = (mode: RestoreMode) => async () => {
@@ -106,8 +120,10 @@ export function backupSection() {
     panel.append(
       h("div", { class: "alert" },
         h("p", null, t("backup.found", { date: new Date(backup.createdAt).toLocaleString(), cars, trips: backup.journeys.length })),
+        h("p", { class: "small" }, t("backup.foundResults", { perf: backup.perfResults.length, checks: backup.prepurchaseChecks.length, drives: backup.drives.length })),
         backup.anonymous ? h("p", { class: "small" }, t("backup.foundAnonymous")) : null,
         skipped ? h("p", { class: "small" }, t("backup.skipped", { n: skipped })) : null,
+        skippedResults ? h("p", { class: "small" }, t("backup.skippedResults", { n: skippedResults })) : null,
         h("p", { class: "small" }, t("backup.mergeHelp")),
         h("p", { class: "small" }, t("backup.replaceHelp")),
         h("div", { class: "row wrap" },
@@ -136,7 +152,7 @@ export function backupSection() {
           toast(t("backup.refused", { reason: t(`backup.error.${parsed.error}`) }), "error");
           return;
         }
-        offer(parsed.backup, parsed.skipped);
+        offer(parsed.backup, parsed.skipped, parsed.skippedResults);
       } catch (error) {
         if (selected === selection && panel.isConnected) toast(t("backup.refused", { reason: errorText(error) }), "error");
       }

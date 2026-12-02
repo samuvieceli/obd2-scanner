@@ -496,9 +496,9 @@ export function loadChecks(store?: Pick<Storage, "getItem">): SavedCheck[] {
   return readList(KEY, isCheck, store);
 }
 
-function writeChecks(list: SavedCheck[], store?: Pick<Storage, "setItem">) {
-  // Storage full or blocked: kept for this session only.
-  writeJson(KEY, list.slice(-MAX_CHECKS), store);
+/** Saves the list, keeping the newest MAX_CHECKS. False when storage is full or blocked (kept for this session only). */
+export function writeChecks(list: SavedCheck[], store?: Pick<Storage, "setItem">): boolean {
+  return writeJson(KEY, list.slice(-MAX_CHECKS), store);
 }
 
 /** Adds or replaces (same id) a check; the newest MAX_CHECKS are kept. */
