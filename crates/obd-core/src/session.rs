@@ -61,7 +61,14 @@ const MAX_SHARED_KEY_SETS: usize = 4096;
 const MAX_NAMES: usize = 20_000;
 const MAX_FRAME_VALUES: usize = 512;
 /// Format version written to recording files and the newest one this program reads.
-pub const FORMAT_VERSION: u32 = 1;
+///
+/// - 1: every frame lists the source ECU of each reading.
+/// - 2: a frame lists the source of a reading only when it changes (see
+///   [`Session::file`]); about half the size for a car with one ECU.
+pub const FORMAT_VERSION: u32 = 2;
+
+/// In a version-2 file, the source of a reading became unknown.
+const UNKNOWN_SOURCE: f64 = -1.0;
 /// Most frames and readings a recording file may hold when opened. Recording
 /// stops adding at the same limits, so what was saved can always be reopened.
 pub const MAX_SESSION_FRAMES: usize = 1_500_000;
@@ -233,6 +240,105 @@ fn valid_sender(values: &Values, key: &str, sender: f64) -> bool {
         && (0.0..=f64::from(0x1FFF_FFFF_u32)).contains(&sender)
 }
 
+/// Kept while reading a file, so a version-2 file can be expanded.
+fn kept_sender(values: &Values, key: &str, sender: f64) -> bool {
+    valid_sender(values, key, sender) || (sender == UNKNOWN_SOURCE && values.get(key).is_some())
+}
+
+/// Turns the sources of a version-2 file ("only when it changes") back into
+/// one source per reading, as in memory. Version 1 only loses the markers.
+fn expand_sources(frames: &mut [Frame], changes_only: bool) {
+    let mut last: std::collections::HashMap<Arc<str>, f64> = Default::default();
+    for frame in frames {
+        if !changes_only && frame.sources.is_empty() {
+            continue;
+        }
+        let mut out = Vec::new();
+        for key in frame.values.keys.iter() {
+            let sender = match frame.sources.get(key) {
+                Some(&id) => {
+                    if changes_only {
+                        last.insert(key.clone(), id);
+                    }
+                    id
+                }
+                None if changes_only => last.get(key).copied().unwrap_or(UNKNOWN_SOURCE),
+                None => continue,
+            };
+            if valid_sender(&frame.values, key, sender) {
+                out.push((key.clone(), sender));
+            }
+        }
+        frame.sources = out.into_iter().collect();
+    }
+}
+
+/// A frame as written to a version-2 file: sources only where they change.
+#[derive(Serialize)]
+struct FrameOut<'a> {
+    t_ms: u64,
+    values: &'a Values,
+    #[serde(skip_serializing_if = "<[String]>::is_empty")]
+    missing: &'a [String],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    speed_age_ms: Option<u64>,
+    #[serde(skip_serializing_if = "is_false")]
+    precise: bool,
+    #[serde(skip_serializing_if = "Values::is_empty")]
+    sources: Values,
+}
+
+struct FramesOut<'a>(&'a [Frame]);
+
+impl Serialize for FramesOut<'_> {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeSeq;
+        let mut last: std::collections::HashMap<&str, f64> = Default::default();
+        let mut seq = s.serialize_seq(Some(self.0.len()))?;
+        for f in self.0 {
+            let mut changed = Vec::new();
+            for key in f.values.keys() {
+                let now = f.sources.get(key).copied().unwrap_or(UNKNOWN_SOURCE);
+                let before = last.get(key).copied().unwrap_or(UNKNOWN_SOURCE);
+                if now != before {
+                    changed.push((key, now));
+                    last.insert(key, now);
+                }
+            }
+            seq.serialize_element(&FrameOut {
+                t_ms: f.t_ms,
+                values: &f.values,
+                missing: &f.missing,
+                speed_age_ms: f.speed_age_ms,
+                precise: f.precise,
+                sources: changed.into_iter().collect(),
+            })?;
+        }
+        seq.end()
+    }
+}
+
+/// How a recording is written to a file (see [`Session::file`]).
+#[derive(Serialize)]
+pub struct SessionFile<'a> {
+    format_version: u32,
+    app_version: &'a str,
+    started_at_unix_ms: u64,
+    adapter: &'a str,
+    protocol: &'a str,
+    vehicle: &'a VehicleIdentity,
+    pids: &'a [PidMeta],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fuel_snapshot: Option<&'a FuelSnapshot>,
+    frames: FramesOut<'a>,
+    marks: &'a [u64],
+    diagnostics: &'a [Snapshot],
+    #[serde(skip_serializing_if = "<[Event]>::is_empty")]
+    events: &'a [Event],
+    #[serde(skip_serializing_if = "is_false")]
+    automatic: bool,
+}
+
 fn deserialize_frames<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Frame>, D::Error> {
     struct Frames;
     impl<'de> Visitor<'de> for Frames {
@@ -250,12 +356,12 @@ fn deserialize_frames<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Frame>, D::
                 if frame
                     .sources
                     .iter()
-                    .any(|(key, id)| !valid_sender(&frame.values, key, *id))
+                    .any(|(key, id)| !kept_sender(&frame.values, key, *id))
                 {
                     frame.sources = frame
                         .sources
                         .iter()
-                        .filter(|(key, id)| valid_sender(&frame.values, key, **id))
+                        .filter(|(key, id)| kept_sender(&frame.values, key, **id))
                         .map(|(key, id)| (key, *id))
                         .collect();
                 }
@@ -296,6 +402,7 @@ pub struct FuelSnapshot {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(from = "SessionRaw")]
 pub struct Session {
     /// Format version of the JSON file.
     pub format_version: u32,
@@ -308,7 +415,6 @@ pub struct Session {
     pub pids: Vec<PidMeta>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fuel_snapshot: Option<FuelSnapshot>,
-    #[serde(deserialize_with = "deserialize_frames")]
     pub frames: Vec<Frame>,
     /// Moments the driver marked during the recording (milliseconds since
     /// the start), e.g. "the engine stumbled here". Missing in older files.
@@ -327,6 +433,52 @@ pub struct Session {
     /// (see [`crate::blackbox`]), false for one the user started.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub automatic: bool,
+}
+
+/// A recording as read from a file, before [`expand_sources`].
+#[derive(Deserialize)]
+struct SessionRaw {
+    format_version: u32,
+    app_version: String,
+    started_at_unix_ms: u64,
+    adapter: String,
+    protocol: String,
+    vehicle: VehicleIdentity,
+    pids: Vec<PidMeta>,
+    #[serde(default)]
+    fuel_snapshot: Option<FuelSnapshot>,
+    #[serde(deserialize_with = "deserialize_frames")]
+    frames: Vec<Frame>,
+    #[serde(default)]
+    marks: Vec<u64>,
+    #[serde(default)]
+    diagnostics: Vec<Snapshot>,
+    #[serde(default)]
+    events: Vec<Event>,
+    #[serde(default)]
+    automatic: bool,
+}
+
+impl From<SessionRaw> for Session {
+    fn from(r: SessionRaw) -> Self {
+        let mut frames = r.frames;
+        expand_sources(&mut frames, r.format_version >= 2);
+        Session {
+            format_version: r.format_version,
+            app_version: r.app_version,
+            started_at_unix_ms: r.started_at_unix_ms,
+            adapter: r.adapter,
+            protocol: r.protocol,
+            vehicle: r.vehicle,
+            pids: r.pids,
+            fuel_snapshot: r.fuel_snapshot,
+            frames,
+            marks: r.marks,
+            diagnostics: r.diagnostics,
+            events: r.events,
+            automatic: r.automatic,
+        }
+    }
 }
 
 /// The few facts a list of recordings shows (start, car, faults, length),
@@ -586,7 +738,29 @@ impl Session {
     /// Like [`Session::to_json`], but a failure is an error, so a file is
     /// never saved with empty content.
     pub fn try_to_json(&self) -> Result<String, serde_json::Error> {
-        serde_json::to_string(self)
+        serde_json::to_string(&self.file())
+    }
+
+    /// The recording as written to files, in the current [`FORMAT_VERSION`]:
+    /// the source ECU of a reading is written only when it changes. Reading
+    /// the file back gives the same recording. (Between the program's own
+    /// parts the plain form is used, with every source.)
+    pub fn file(&self) -> SessionFile<'_> {
+        SessionFile {
+            format_version: FORMAT_VERSION,
+            app_version: &self.app_version,
+            started_at_unix_ms: self.started_at_unix_ms,
+            adapter: &self.adapter,
+            protocol: &self.protocol,
+            vehicle: &self.vehicle,
+            pids: &self.pids,
+            fuel_snapshot: self.fuel_snapshot.as_ref(),
+            frames: FramesOut(&self.frames),
+            marks: &self.marks,
+            diagnostics: &self.diagnostics,
+            events: &self.events,
+            automatic: self.automatic,
+        }
     }
 
     pub fn from_json(text: &str) -> Result<Self, serde_json::Error> {
@@ -663,6 +837,105 @@ mod tests {
         let csv = sample().to_csv(CsvStyle::ExcelBr);
         assert!(csv.contains("1,25;1500;"));
         assert!(csv.contains("0;812,5;0"));
+    }
+
+    fn with_sources(t_ms: u64, values: &[(&str, f64)], sources: &[(&str, f64)]) -> Frame {
+        Frame {
+            t_ms,
+            values: values.iter().copied().collect(),
+            sources: sources.iter().copied().collect(),
+            ..Frame::default()
+        }
+    }
+
+    #[test]
+    fn files_write_each_source_only_when_it_changes() {
+        let (ecm, tcm) = (f64::from(0x18DA_F110_u32), f64::from(0x18DA_F118_u32));
+        let s = Session {
+            frames: vec![
+                with_sources(
+                    0,
+                    &[("rpm", 800.0), ("speed", 0.0)],
+                    &[("rpm", ecm), ("speed", ecm)],
+                ),
+                with_sources(
+                    100,
+                    &[("rpm", 810.0), ("speed", 1.0)],
+                    &[("rpm", ecm), ("speed", ecm)],
+                ),
+                // Speed now comes from another ECU, then from an unknown one.
+                with_sources(
+                    200,
+                    &[("rpm", 820.0), ("speed", 2.0)],
+                    &[("rpm", ecm), ("speed", tcm)],
+                ),
+                with_sources(300, &[("rpm", 830.0), ("speed", 3.0)], &[("rpm", ecm)]),
+                // A parameter left out for a while keeps its source.
+                with_sources(400, &[("speed", 4.0)], &[]),
+                with_sources(
+                    500,
+                    &[("rpm", 840.0), ("speed", 5.0)],
+                    &[("rpm", ecm), ("speed", ecm)],
+                ),
+            ],
+            ..Default::default()
+        };
+        let json = s.to_json();
+        let file: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(file["format_version"], FORMAT_VERSION);
+        let written: Vec<_> = file["frames"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f.get("sources").cloned())
+            .collect();
+        assert_eq!(
+            written[0],
+            Some(serde_json::json!({"rpm": ecm, "speed": ecm}))
+        );
+        assert_eq!(written[1], None);
+        assert_eq!(written[2], Some(serde_json::json!({"speed": tcm})));
+        assert_eq!(
+            written[3],
+            Some(serde_json::json!({"speed": UNKNOWN_SOURCE}))
+        );
+        assert_eq!(written[4], None);
+        assert_eq!(written[5], Some(serde_json::json!({"speed": ecm})));
+        // Read back, every frame has its sources again, exactly as recorded.
+        assert_eq!(Session::from_json(&json).unwrap().frames, s.frames);
+    }
+
+    #[test]
+    fn version_1_files_keep_unknown_sources_unknown() {
+        let old = r#"{"format_version":1,"app_version":"","started_at_unix_ms":0,"adapter":"","protocol":"","vehicle":{},"pids":[],"frames":[
+            {"t_ms":0,"values":{"rpm":800},"sources":{"rpm":2015}},
+            {"t_ms":100,"values":{"rpm":810}},
+            {"t_ms":200,"values":{"rpm":820},"sources":{"rpm":-1}}]}"#;
+        let s = Session::from_json(old).unwrap();
+        assert_eq!(s.frames[0].sources.get("rpm"), Some(&2015.0));
+        assert!(s.frames[1].sources.is_empty());
+        assert!(s.frames[2].sources.is_empty());
+    }
+
+    #[test]
+    fn a_car_with_one_ecu_writes_its_source_once() {
+        let ecm = f64::from(0x18DA_F111_u32);
+        let s = Session {
+            frames: (0..1000)
+                .map(|i| {
+                    with_sources(
+                        i * 100,
+                        &[("rpm", 800.0 + i as f64), ("engine_load", 20.0)],
+                        &[("rpm", ecm), ("engine_load", ecm)],
+                    )
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let json = s.to_json();
+        assert_eq!(json.matches("\"sources\"").count(), 1);
+        assert!(json.len() * 2 < serde_json::to_string(&s).unwrap().len() + json.len());
+        assert_eq!(Session::from_json(&json).unwrap().frames, s.frames);
     }
 
     #[test]
