@@ -82,6 +82,7 @@ export function backupSection() {
   const anonymous = checkbox(t("backup.anonymous"), false);
   const panel = h("div");
   let restoring = false;
+  let selection = 0;
   const saveBtn = button(t("backup.save"), () => busy(saveBtn, () => save(trips.input.checked, anonymous.input.checked)), "secondary");
 
   const offer = (backup: BackupFile, skipped: number) => {
@@ -119,18 +120,27 @@ export function backupSection() {
   };
 
   const restoreBtn = button(t("backup.restore"), () => {
+    if (restoring) return;
     const input = h("input", { type: "file", accept: ".json,application/json", hidden: true });
+    input.addEventListener("cancel", () => input.remove(), { once: true });
     input.addEventListener("change", async () => {
       const file = input.files?.[0];
       input.remove();
       if (!file) return;
-      const parsed = file.size > BACKUP_MAX_BYTES ? ({ error: "size" } as const) : parseBackup(await file.text());
-      if ("error" in parsed) {
-        toast(t("backup.refused", { reason: t(`backup.error.${parsed.error}`) }), "error");
-        return;
+      const selected = ++selection;
+      clear(panel);
+      try {
+        const parsed = file.size > BACKUP_MAX_BYTES ? ({ error: "size" } as const) : parseBackup(await file.text());
+        if (selected !== selection || !panel.isConnected) return;
+        if ("error" in parsed) {
+          toast(t("backup.refused", { reason: t(`backup.error.${parsed.error}`) }), "error");
+          return;
+        }
+        offer(parsed.backup, parsed.skipped);
+      } catch (error) {
+        if (selected === selection && panel.isConnected) toast(t("backup.refused", { reason: errorText(error) }), "error");
       }
-      offer(parsed.backup, parsed.skipped);
-    });
+    }, { once: true });
     document.body.append(input);
     input.click();
   }, "secondary");

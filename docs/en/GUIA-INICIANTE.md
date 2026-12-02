@@ -136,6 +136,8 @@ Use `npm run qa:windows` in an interactive Windows session with Node, Rust, the 
 
 For review by an agent or by yourself, use `npm run qa:windows -- --manual`. The terminal shows the window's process ID and the test data folder and waits until the window closes.
 
+The automated script also checks backup restoration, the Terminal, playback of a synthetic 15-minute recording and the pre-purchase check. The Demo test drive is short by default. To record a 15-minute simulated drive, run `npm run qa:windows -- --long-drive`. Add `--reuse` if you have already built the same revision.
+
 1. Accept the notice in the test copy and confirm the portable folder in **Settings → About**. Use only **Demo** on the **Connection** screen, with AI access and debug mode off.
 2. Connect, check RPM and the sample rate on the **Live dashboard** and read the synthetic codes on **Trouble codes**. When relevant to the change, pause and resume readings, navigate by keyboard and resize the window.
 3. Under **Connection → Simulate clone adapter faults**, choose **Drop Bluetooth** to simulate the virtual transport dropping. Check the reconnection confirmation and new readings. Then disconnect and close the test window.

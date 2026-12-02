@@ -6,12 +6,163 @@ import { basename, dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { randomUUID } from "node:crypto";
 import { chromium } from "playwright-core";
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const { values: options } = parseArgs({
-  options: { manual: { type: "boolean" }, reuse: { type: "boolean" }, screenshot: { type: "boolean" } },
+  options: { manual: { type: "boolean" }, reuse: { type: "boolean" }, screenshot: { type: "boolean" }, "long-drive": { type: "boolean" } },
 });
+
+async function testBackup(page, run) {
+  const open = (name) => page.getByRole("navigation").getByRole("link", { name, exact: true }).click();
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  const choose = async (path) => {
+    const chooser = page.waitForEvent("filechooser");
+    await button("Restaurar cópia de segurança").click();
+    await (await chooser).setFiles(path);
+  };
+  const valid = join(run, "copia-de-teste.json");
+  const invalid = join(run, "copia-danificada.json");
+  const unsupported = join(run, "copia-de-outra-versao.json");
+  const backup = {
+    format: "obd2-scanner-backup", version: 1, createdAt: "2026-01-01T12:00:00Z", appVersion: "0.9.0-beta",
+    anonymous: false, prefs: { profiles: [{ id: "qa-copia", name: "Carro de teste", vin: null }] }, storage: {}, journeys: [],
+  };
+  await writeFile(valid, JSON.stringify(backup));
+  await writeFile(invalid, '{"version":');
+  await writeFile(unsupported, JSON.stringify({ ...backup, version: 999 }));
+  await open("Configurações");
+  await choose(valid);
+  const merge = button("Juntar com o que tenho");
+  await merge.waitFor();
+  await choose(invalid);
+  await page.getByText(/texto está danificado/).last().waitFor();
+  await merge.waitFor({ state: "hidden" });
+  assert.equal(await button("Substituir").count(), 0);
+  await choose(valid);
+  await merge.waitFor();
+  await merge.locator("..").getByRole("button", { name: "Cancelar", exact: true }).click();
+  await merge.waitFor({ state: "hidden" });
+  assert.equal(await page.locator('option[value="qa-copia"]').count(), 0);
+
+  // Hold one real file read until a later selection has already been checked.
+  await page.evaluate(() => {
+    const read = File.prototype.text;
+    File.prototype.text = async function () {
+      const content = await read.call(this);
+      if (this.name === "copia-de-teste.json") {
+        const released = new Promise((resolve) => window.addEventListener("qa-release-backup", resolve, { once: true }));
+        document.documentElement.dataset.qaBackupHeld = "true";
+        await released;
+        File.prototype.text = read;
+      }
+      return content;
+    };
+  });
+  await choose(valid);
+  await page.locator("html[data-qa-backup-held]").waitFor({ state: "attached" });
+  await choose(unsupported);
+  await page.getByText(/feita por uma versão diferente do programa/).waitFor();
+  await page.evaluate(async () => {
+    window.dispatchEvent(new Event("qa-release-backup"));
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+  });
+  assert.equal(await merge.count(), 0);
+  assert.equal(await button("Substituir").count(), 0);
+
+  await choose(valid);
+  await merge.waitFor();
+  const reloaded = page.waitForEvent("load");
+  await merge.click();
+  await reloaded;
+  await page.locator('option[value="qa-copia"]').first().waitFor({ state: "attached" });
+  console.log("Backup recusado limpa a oferta anterior; a cópia válida pode ser reaberta e restaurada.");
+  console.log("Cancelar a prévia não restaura dados e concluir uma leitura atrasada não reabre a oferta antiga.");
+}
+
+async function testPlayback(page, data) {
+  // A synthetic saved recording uses the same Rust loader and frame pages as
+  // JSON files opened through the native file picker.
+  const id = randomUUID();
+  const folder = join(data, "historico", id);
+  const started = Date.now() - 900_000;
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, "recording.json"), JSON.stringify({
+    id: "recording:" + id, kind: "recording", vehicle: { profileId: "qa-replay", profileName: "Ensaio de reprodução" },
+    startedAtUnixMs: started, endedAtUnixMs: started + 900_000, durationMs: 900_000, saved: true,
+  }));
+  await writeFile(join(folder, "session.json"), JSON.stringify({
+    format_version: 1, app_version: "0.9.0-beta", started_at_unix_ms: started,
+    protocol: "QA", adapter: "QA fixture", pids: [], vehicle: {},
+    frames: Array.from({ length: 2701 }, (_, i) => ({
+      t_ms: Math.round(i * 1000 / 3), values: { rpm: i === 2700 ? 4321 : 1800, speed: 36 },
+    })),
+  }));
+  await page.getByRole("navigation").getByRole("link", { name: "Configurações", exact: true }).click();
+  const profiles = page.getByRole("combobox").filter({ has: page.locator('option[value="profile:qa-replay"]') });
+  await profiles.selectOption("profile:qa-replay");
+  await page.getByRole("button", { name: "Reproduzir gravação", exact: true }).click();
+  const player = page.getByRole("slider", { name: "Posição na gravação" });
+  await player.waitFor();
+  await page.getByRole("button", { name: "Pausar", exact: true }).click();
+  const rpm = page.getByRole("article", { name: "Rotação do motor" }).locator(".value");
+  assert.equal(await player.getAttribute("max"), "900000");
+  await player.press("End");
+  assert.equal(await player.inputValue(), "900000");
+  await rpm.filter({ hasText: /4\D?321/ }).waitFor();
+  await player.press("Home");
+  assert.equal(await player.inputValue(), "0");
+  await page.getByText("0:00 / 15:00", { exact: true }).waitFor();
+  await rpm.filter({ hasText: /1\D?800/ }).waitFor();
+  await page.getByRole("button", { name: "Fechar gravação", exact: true }).click();
+  await player.waitFor({ state: "hidden" });
+  console.log("Gravação de 15 minutos reaberta pelo Histórico, com saltos do fim para o início.");
+}
+
+async function testPrepurchase(page) {
+  const open = (name) => page.getByRole("navigation").getByRole("link", { name, exact: true }).click();
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  await open("Conexão");
+  await button("Conectar").click();
+  await button("Desconectar").waitFor();
+  await open("Checagem pré-compra");
+  await button("Começar uma checagem").click();
+  await button("Próximo").click();
+  await button("Desligar o motor virtual").click();
+  await button("Ler agora").click();
+  await page.getByText("Primeira impressão", { exact: true }).waitFor();
+  await button("Próximo").click();
+  await button("Dar partida no motor virtual").click();
+  await page.getByRole("heading", { name: "Motor em marcha lenta" }).waitFor();
+  await button("Pular esta etapa").click();
+  await button("Começar a volta").click();
+  await button("Terminar a volta").waitFor();
+  const readings = page.getByText(/^Gravando: [1-9]\d*(?:\.\d{3})* leituras?$/);
+  await open("Gravações e relatórios");
+  await readings.waitFor();
+  if (options["long-drive"]) {
+    // The Rust simulator and recorder use real elapsed time.
+    for (let minute = 1; minute <= 15; minute++) {
+      await delay(60_000);
+      console.log(`Volta simulada longa: ${minute}/15 min.`);
+    }
+    const count = Number((await readings.textContent()).replace(/\D/g, ""));
+    assert.ok(count >= 1000, `A volta longa gravou apenas ${count} leituras.`);
+    console.log(`Volta longa registrou ${count.toLocaleString("pt-BR")} leituras.`);
+  }
+  await open("Checagem pré-compra");
+  await button("Terminar a volta").click();
+  await page.getByText("Modo demonstração: este resultado não foi guardado no histórico.", { exact: true })
+    .waitFor({ timeout: 30_000 });
+  await button("Relatório (PDF)").click();
+  const heading = page.frameLocator("iframe.report-frame").getByRole("heading", { name: "Relatório de checagem pré-compra" });
+  await heading.waitFor();
+  await heading.click();
+  await page.keyboard.press("Escape");
+  await page.locator(".report-overlay").waitFor({ state: "hidden" });
+  console.log("Checagem pré-compra percorreu motor desligado, partida, volta simulada e relatório.");
+}
 
 async function webViewEndpoint(data, app) {
   const activePort = join(data, "EBWebView", "DevToolsActivePort");
@@ -150,7 +301,9 @@ async function smoke(page, run, data) {
   assert.equal(await rpm.count(), 0);
   await open("Gráficos");
   await page.getByRole("link", { name: /Os gráficos ao vivo acompanham a Busca de problemas/ }).waitFor();
-  assert.deepEqual(await page.locator(".chart-title strong").allTextContents(),
+  const focusedCharts = page.locator(".chart-title strong");
+  await focusedCharts.nth(2).waitFor();
+  assert.deepEqual(await focusedCharts.allTextContents(),
     ["Temperatura do líquido de arrefecimento (ECT)", "Temperatura do óleo do motor (EOT)", "Velocidade do veículo"]);
   await open("Painel ao vivo");
   await button("Sair da busca de problemas").click();
@@ -167,6 +320,29 @@ async function smoke(page, run, data) {
   await page.getByText("P0301", { exact: true }).first().waitFor();
   await page.getByText("P0171", { exact: true }).first().waitFor();
   console.log("Códigos sintéticos de falha lidos.");
+
+  await open("Terminal AT");
+  const command = page.locator("main").getByRole("textbox");
+  const send = button("Enviar");
+  const terminal = page.locator("pre.terminal");
+  await command.waitFor();
+  assert.equal(await send.isDisabled(), true);
+  const beforeEmpty = await terminal.textContent();
+  await command.fill("   ");
+  assert.equal(await send.isDisabled(), true);
+  await command.press("Enter");
+  await command.press("Enter");
+  assert.equal(await terminal.textContent(), beforeEmpty);
+  await command.fill("ATI");
+  assert.equal(await send.isEnabled(), true);
+  await command.press("Enter");
+  await terminal.filter({ hasText: /ELM327/i }).waitFor();
+  assert.equal(await send.isDisabled(), true);
+  await command.press("ArrowUp");
+  assert.equal(await send.isEnabled(), true);
+  await command.press("ArrowDown");
+  assert.equal(await send.isDisabled(), true);
+  console.log("Terminal bloqueia entradas vazias e acompanha digitação e histórico.");
 
   await open("Conexão");
   await page.getByText("Simular falhas de adaptador clone (demonstração)", { exact: true }).click();
@@ -197,6 +373,9 @@ async function smoke(page, run, data) {
   await page.keyboard.press("Escape");
   await report.waitFor({ state: "hidden" });
   console.log("Escape fecha o relatório com o foco dentro dele.");
+  await testPlayback(page, data);
+  await testBackup(page, run);
+  await testPrepurchase(page);
   assert.deepEqual(errors, [], "Erros de JavaScript na janela do scanner.");
 }
 
