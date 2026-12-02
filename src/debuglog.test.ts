@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { newProfile, type Prefs } from "./prefs";
-import { debugEvent, flushDebugEvents, pauseDebugEvents, secretsOf, setDebugOn, settingsSnapshot } from "./debuglog";
+import { controlLabel, debugEvent, flushDebugEvents, pauseDebugEvents, secretsOf, setDebugOn, settingsSnapshot } from "./debuglog";
 
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
@@ -79,4 +79,21 @@ it("drains queued and in-flight UI events in accepted batches before stopping", 
     console.error = consoleError;
     vi.unstubAllGlobals();
   }
+});
+
+describe("debug diary clicks", () => {
+  const control = (attrs: Record<string, string>, text: string, label?: string) => ({
+    getAttribute: (name: string) => attrs[name] ?? null,
+    textContent: text,
+    labels: label === undefined ? null : [{ textContent: label }],
+  });
+
+  it("names a checkbox by the text of its label", () => {
+    expect(controlLabel(control({}, "", "  Rotação do motor\n "))).toBe("Rotação do motor");
+  });
+
+  it("prefers the control's own name and falls back to its title", () => {
+    expect(controlLabel(control({ "aria-label": "Fechar" }, "", "outro"))).toBe("Fechar");
+    expect(controlLabel(control({ title: "Dica" }, ""))).toBe("Dica");
+  });
 });
