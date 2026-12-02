@@ -34,7 +34,11 @@ import { PRESETS, PROBLEM_IDS, matchPreset, presetAfterClick, presetKeys, proble
 const CATEGORY_ORDER: Category[] = ["engine", "fuel", "air", "temperature", "emissions", "electrical", "vehicle"];
 
 export async function startPolling(on_: boolean) {
+  const attempt = state.connectionId;
   await api.setLive(readKeys(), on_);
+  // The link may have been closed or replaced while the adapter answered: the
+  // answer then belongs to a connection that no longer exists.
+  if (attempt !== state.connectionId || state.connection !== "connected") return;
   state.polling = on_;
   state.readingPaused = !on_;
   if (!on_) invalidateLiveReadings();
