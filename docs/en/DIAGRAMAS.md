@@ -236,7 +236,7 @@ stateDiagram-v2
     Disconnected --> [*]
 ```
 
-Reconnection locates the COM port by USB serial number or classic Bluetooth address. If that identity is missing or ambiguous, select the port manually.
+Reconnection locates the COM port by USB serial number or classic Bluetooth address. If that identity is missing or ambiguous (common on clone USB cables without a serial number), the screen says when connecting that there is no automatic reconnection, and the port must be selected manually. After reconnecting, the VIN confirms the car; if the car does not report its VIN, the screen asks whether it is the same car, and the recording goes on meanwhile.
 
 With the adapter idle (no live reading), a silent `ATRV` every 10 s notices the drop early. In demo mode each failure can be provoked (Connection → "Simulate clone adapter failures").
 

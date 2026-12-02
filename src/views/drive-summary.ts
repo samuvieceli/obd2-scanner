@@ -117,6 +117,9 @@ export function showSummary(s: DriveSummary) {
 let origin: (DriveOrigin & { demo: boolean }) | null = null;
 
 /** A reconnection found another car: the running drive ends here, with the profile it started with. */
+/** A drive is being counted now (the car moved since the last summary). */
+export const driveInProgress = () => drive.started;
+
 export function endDriveForOtherVehicle() {
   const s = drive.finish("disconnected");
   drive.reset();

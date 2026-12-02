@@ -280,6 +280,26 @@ impl VehicleWait {
     }
 }
 
+/// The car found after a reconnection, compared by VIN.
+#[derive(Debug, PartialEq, Eq)]
+enum VehicleAfterReconnect {
+    Same,
+    Other,
+    /// The car gives no VIN now: it cannot be told from another one, so the
+    /// person is asked instead of ending the recording.
+    Unconfirmed,
+}
+
+fn vehicle_after_reconnect(previous: Option<&str>, current: Option<&str>) -> VehicleAfterReconnect {
+    match (previous, current) {
+        (_, None) => VehicleAfterReconnect::Unconfirmed,
+        (Some(before), Some(now)) if before.eq_ignore_ascii_case(now) => {
+            VehicleAfterReconnect::Same
+        }
+        _ => VehicleAfterReconnect::Other,
+    }
+}
+
 /// Answer of [`Link::act`]: keep going or stop the worker.
 enum Flow {
     Go,
@@ -398,19 +418,23 @@ impl Link {
         }
         let previous_vin = state.identity.lock().unwrap().vin.clone();
         let current_vin = self.elm.read_vin();
-        let same_vehicle = previous_vin
-            .as_deref()
-            .zip(current_vin.as_deref())
-            .is_some_and(|(previous, current)| previous.eq_ignore_ascii_case(current));
-        if !same_vehicle {
-            finish_blackbox(&self.app);
-            state.blackbox.lock().unwrap().data = obd_core::blackbox::BlackBox::new();
+        let vehicle = vehicle_after_reconnect(previous_vin.as_deref(), current_vin.as_deref());
+        if vehicle == VehicleAfterReconnect::Same {
+            return;
+        }
+        // The black box keeps the minutes of one car only: what it has so
+        // far is saved now, even if the person later says it is the same car.
+        finish_blackbox(&self.app);
+        state.blackbox.lock().unwrap().data = obd_core::blackbox::BlackBox::new();
+        if vehicle == VehicleAfterReconnect::Other {
             state.stop_active_recording(&self.app);
             *state.identity.lock().unwrap() = obd_core::elm327::VehicleIdentity {
                 vin: current_vin,
                 ..Default::default()
             };
         }
+        // Unconfirmed (no VIN now): the recording goes on and the screen asks
+        // the person whether it is the same car (see recheckVehicle).
     }
 
     /// Records transport health. ECU silence is tracked separately by cycle.
@@ -1735,6 +1759,25 @@ impl FaultChecks {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_car_without_vin_after_a_reconnection_is_asked_about_not_dropped() {
+        use VehicleAfterReconnect::*;
+        let vin = "9BWAB45UXRT000123";
+        assert_eq!(
+            vehicle_after_reconnect(Some(vin), Some(&vin.to_lowercase())),
+            Same
+        );
+        assert_eq!(
+            vehicle_after_reconnect(Some(vin), Some("9BWAB45UXRT000124")),
+            Other
+        );
+        // A VIN where there was none: maybe another car, as before.
+        assert_eq!(vehicle_after_reconnect(None, Some(vin)), Other);
+        // No VIN now: the recording goes on and the screen asks.
+        assert_eq!(vehicle_after_reconnect(None, None), Unconfirmed);
+        assert_eq!(vehicle_after_reconnect(Some(vin), None), Unconfirmed);
+    }
 
     #[test]
     fn a_profile_survives_a_reconnection_without_the_car() {

@@ -1,14 +1,14 @@
 // Connection screen: choose transport, connect, show adapter information.
 import { stopPlayback } from "../playback";
 import { ask } from "@tauri-apps/plugin-dialog";
-import { api, type AdapterInfo, type AdapterReport, type BleDevice, type ConnectionTarget, type ElmConfig, type PortInfo } from "../api";
+import { api, type AdapterInfo, type AdapterReport, type BleDevice, type ConnectionTarget, type ConnectResult, type ElmConfig, type PortInfo } from "../api";
 import { t } from "../i18n";
 import { emit, invalidateLiveReadings, isDemo, on, resetLiveData, setProblemPanel, state } from "../store";
 import { busy, button, clear, errorText, h, infoTip, section, toast } from "../ui";
 import { addProfileForVin, matchVin, prefs, savePrefs, useStandardProfile } from "../prefs";
 import { normalizeVin, vehicleChange } from "../vin";
-import { endDriveForOtherVehicle } from "./drive-summary";
-import { endJourney } from "../journey-live";
+import { driveInProgress, endDriveForOtherVehicle } from "./drive-summary";
+import { active as activeJourney, endJourney } from "../journey-live";
 import { loadMaker } from "../maker";
 import { currentHistoryVehicle } from "../history";
 import { applyLinkProfile, carIdentified, linkChoiceField, linkModeBadge, openLinkTest } from "./link-optimization";
@@ -51,12 +51,89 @@ export function reportVin(value: string | null) {
   }).catch((err) => toast(errorText(err), "error"));
 }
 
+/** How long the adapter may wait for the car before the screen suggests turning the ignition on. */
+export const IGNITION_HINT_AFTER_MS = 10_000;
+
+/** When the connection in progress reached the car search (the adapter answered). */
+let vehicleSearchSince: { connectionId: number; at: number } | null = null;
+
+/** The backend says the adapter answered and the program now looks for the car. */
+export function noteConnectStage(connectionId: number, now = Date.now()) {
+  if (connectionId !== state.connectionId || state.connection !== "connecting") return;
+  vehicleSearchSince = { connectionId, at: now };
+}
+
+/**
+ * True when the car has been silent long enough to suggest the ignition.
+ * The full search (automatic, then protocol by protocol) can take a minute
+ * before it gives up, and a car with the ignition off is the usual reason.
+ */
+export function ignitionHintDue(now = Date.now()): boolean {
+  return state.connection === "connecting" && vehicleSearchSince?.connectionId === state.connectionId &&
+    now - vehicleSearchSince.at >= IGNITION_HINT_AFTER_MS;
+}
+
+/** Why automatic reconnection is off for the current connection (serial port without identity). */
+let reconnectOff: ConnectResult["reconnectOff"] = null;
+
+/** The explanation shown on the screen and when the connection drops; empty when it does not apply. */
+export function reconnectOffText(): string {
+  return reconnectOff ? t(`link.reconnectOff.${reconnectOff}`) : "";
+}
+
+/** Same-car question open for this connection (one at a time). */
+let askingSameCar: number | null = null;
+
+/**
+ * A car that gives no VIN after a reconnection cannot be told from another
+ * one. The drive, the trip and the recording go on while the person
+ * answers; "another car" ends them and leaves the old car's profile.
+ */
+async function confirmSameVehicle(hadVin: boolean) {
+  const connectionId = state.connectionId;
+  if (askingSameCar === connectionId) return;
+  askingSameCar = connectionId;
+  const recording = state.recording.recording;
+  const same = await ask(`${t("profiles.sameCarQuestion")}${recording ? `\n\n${t("profiles.sameCarRecording")}` : ""}`, {
+    title: t("profiles.sameCarTitle"),
+    okLabel: t("profiles.sameCarYes"),
+    cancelLabel: t("profiles.sameCarNo"),
+  }).catch(() => true);
+  if (askingSameCar === connectionId) askingSameCar = null;
+  if (state.connection !== "connected" || state.connectionId !== connectionId) return;
+  if (same) {
+    toast(t("profiles.sameCarKept"), "ok");
+    return;
+  }
+  endDriveForOtherVehicle();
+  void endJourney(true).then((ended) => {
+    if (ended && !ended.saved) toast(t("journey.storageFailed"), "error");
+  }).catch((error) => toast(errorText(error), "error"));
+  if (state.recording.recording) {
+    const status = await api.stopRecording(state.recording.activeId).catch((error) => {
+      toast(errorText(error), "error");
+      return undefined;
+    });
+    if (status) {
+      state.recording = status;
+      emit("recording");
+    }
+  }
+  if (state.connection !== "connected" || state.connectionId !== connectionId) return;
+  resetLiveData();
+  invalidateLiveReadings();
+  if (hadVin) useStandardProfile();
+  toast(t("profiles.otherCarConfirmed"), "info");
+  emit("connection");
+}
+
 /**
  * After a reconnection: asks the car for its VIN again before keeping the
  * link to the vehicle profile. A different car ends the running drive, drops
  * the old car's readings and picks (or offers) the profile of the new one. A
- * car known by VIN that now gives none is treated the same way, with the
- * default profile, because it cannot be told from another car.
+ * car that now gives no VIN cannot be told from another one: when there is
+ * something to lose (a recording, a drive, a trip or a profile known by VIN),
+ * the person is asked whether it is the same car.
  */
 export async function recheckVehicle(reconnectedAdapter: AdapterInfo | null) {
   if (isDemo() || state.connection !== "connected") return;
@@ -66,23 +143,18 @@ export async function recheckVehicle(reconnectedAdapter: AdapterInfo | null) {
   const info = await api.readVehicleInfo().catch(() => undefined);
   if (state.connection !== "connected" || attempt !== state.connectionId || state.adapter !== adapter) return;
   const change = vehicleChange(state.vehicle?.identity.vin, info?.identity.vin);
+  if (change === "unknown") {
+    // No VIN now: the same car cannot be told from another. Ask instead of
+    // ending what is running; the answer does not hold the live readings.
+    const hadVin = !!normalizeVin(state.vehicle?.identity.vin);
+    if (hadVin || state.recording.recording || driveInProgress() || activeJourney) void confirmSameVehicle(hadVin);
+    return;
+  }
   if (change !== "same") {
     endDriveForOtherVehicle();
     void endJourney(true).then((ended) => {
       if (ended && !ended.saved) toast(t("journey.storageFailed"), "error");
     }).catch((error) => toast(errorText(error), "error"));
-  }
-  if (change === "unknown") {
-    // A car known by VIN that now gives none: the same car cannot be told from another.
-    // New data stops going to its profile until the car is identified again.
-    if (normalizeVin(state.vehicle?.identity.vin)) {
-      resetLiveData();
-      invalidateLiveReadings();
-      useStandardProfile();
-      toast(t("profiles.vinLost"), "info");
-      emit("connection");
-    }
-    return;
   }
   if (!info) return;
   if (change === "changed") {
@@ -159,6 +231,8 @@ function saveForm(f: Form) {
 }
 
 export function markDisconnected() {
+  vehicleSearchSince = null;
+  reconnectOff = null;
   state.connection = "disconnected";
   state.link = null;
   state.adapter = null;
@@ -194,6 +268,19 @@ export function mount(root: HTMLElement) {
   const page = h("div", { class: "page" });
   root.append(page);
   let linkOff: (() => void) | null = null;
+
+  // "Turn the ignition on" while the adapter answers and the car does not.
+  // One element, shown by a ticker, so the form is not redrawn each second.
+  const ignitionHint = h(
+    "div",
+    { class: "alert alert-warning", role: "status" },
+    h("p", null, t("connection.ignitionHint")),
+    h("p", { class: "small muted" }, t("connection.ignitionHintMore")),
+  );
+  const showIgnitionHint = () => {
+    ignitionHint.hidden = !ignitionHintDue();
+  };
+  const hintTicker = window.setInterval(showIgnitionHint, 1000);
 
   const render = () => {
     clear(page);
@@ -535,7 +622,8 @@ export function mount(root: HTMLElement) {
       actions.append(cancel);
     }
     if (form.kind === "demo") card.prepend(actions);
-    else card.append(actions);
+    else card.append(actions, ignitionHint);
+    showIgnitionHint();
     return card;
   };
 
@@ -547,6 +635,8 @@ export function mount(root: HTMLElement) {
     else target = { kind: "demo" };
     const attempt = ++state.connectionId;
     stopPlayback();
+    vehicleSearchSince = null;
+    reconnectOff = null;
     state.connection = "connecting";
     state.link = null;
     emit("link");
@@ -556,7 +646,9 @@ export function mount(root: HTMLElement) {
       return undefined;
     });
     if (attempt !== state.connectionId) return;
+    vehicleSearchSince = null;
     if (res) {
+      reconnectOff = res.reconnectOff;
       setProblemPanel(null);
       resetLiveData();
       state.demoEngineOff = false;
@@ -624,6 +716,8 @@ export function mount(root: HTMLElement) {
         h("div", { class: "alert alert-warning" }, h("p", null, t(state.polling ? "connection.vehicleWaiting" : "connection.vehicleNoResponse")), h("p", { class: "small muted" }, errorText(state.vehicleError)), h("p", { class: "small" }, t("connection.kLineHint")), retry),
       );
     }
+    const offText = reconnectOffText();
+    if (offText) card.append(h("p", { class: "small muted", role: "note" }, offText));
     const disc = button(t("common.disconnect"), async () => {
       await busy(disc, disconnectCurrent);
     }, "danger");
@@ -758,6 +852,7 @@ export function mount(root: HTMLElement) {
   if (form.kind === "serial") refreshPorts();
   const offs = [on("connection", onConnection), on("log", scheduleLog)];
   return () => {
+    window.clearInterval(hintTicker);
     cancelAnimationFrame(logRaf);
     linkOff?.();
     offs.forEach((f) => f());
