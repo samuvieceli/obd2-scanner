@@ -1,5 +1,6 @@
 // Charts: one synchronized time chart per parameter (uPlot, bundled locally).
 import uPlot from "uplot";
+import { responsivePlot } from "../plot-size";
 import { pickExport } from "../file-dialog";
 import { api, type Session } from "../api";
 import { pidText, t } from "../i18n";
@@ -104,7 +105,7 @@ export function mount(root: HTMLElement) {
     if (!marks.length) return;
     const ctx = u.ctx;
     const { top, height, left, width } = u.bbox;
-    const dpr = devicePixelRatio || 1;
+    const dpr = uPlot.pxRatio;
     const markColor = cssVar("--danger") || "#ef4444";
     ctx.save();
     ctx.strokeStyle = markColor;
@@ -316,18 +317,17 @@ export function mount(root: HTMLElement) {
       syncControls();
       return;
     }
-    const width = Math.max(320, chartBox.clientWidth || root.clientWidth - 48);
     sel.forEach((key, i) => {
       const color = cssVar(PALETTE[i % PALETTE.length]) || "#22d3ee";
       const unit = unitOf(key);
       const wrap = h("div", { class: "chart-card" });
       const title = h("div", { class: "chart-title" }, h("strong", null, pidText(key).name), h("span", { class: "muted" }, unit ? ` (${unit})` : ""), pidTip(key));
-      wrap.append(title);
+      const slot = h("div");
+      wrap.append(title, slot);
       chartBox.append(wrap);
       const axisColor = cssVar("--muted");
       const gridColor = cssVar("--grid");
-      const opts: uPlot.Options = {
-        width,
+      const plot = responsivePlot(slot, {
         height: 170,
         cursor: { sync: { key: sync.key }, drag: { x: true, y: false } },
         legend: { show: true },
@@ -355,8 +355,7 @@ export function mount(root: HTMLElement) {
             value: (_u, v) => (v == null ? "—" : `${fmtNum(v, decimalsFor(key))} ${unit}`),
           },
         ],
-      };
-      const plot = new uPlot(opts, dataFor(key), wrap);
+      }, dataFor(key));
       sync.sub(plot);
       plots.set(key, plot);
     });
@@ -407,10 +406,11 @@ export function mount(root: HTMLElement) {
   const composeCharts = (): HTMLCanvasElement | null => {
     if (!hasSamples()) return null;
     const canvases = [...plots.entries()].map(([k, p]) => ({ key: k, canvas: p.root.querySelector("canvas") as HTMLCanvasElement }));
-    const scale = window.devicePixelRatio || 1;
-    const titleH = 28 * scale;
+    const scale = uPlot.pxRatio;
+    const titleH = Math.round(28 * scale);
+    const padding = Math.round(8 * scale);
     const w = Math.max(...canvases.map((c) => c.canvas.width));
-    const hgt = canvases.reduce((a, c) => a + c.canvas.height + titleH, 0) + 16 * scale;
+    const hgt = canvases.reduce((a, c) => a + c.canvas.height + titleH, 0) + 2 * padding;
     const out = document.createElement("canvas");
     out.width = w;
     out.height = hgt;
@@ -418,7 +418,7 @@ export function mount(root: HTMLElement) {
     ctx.fillStyle = cssVar("--surface") || "#111827";
     ctx.fillRect(0, 0, w, hgt);
     ctx.font = `${14 * scale}px system-ui, sans-serif`;
-    let y = 8 * scale;
+    let y = padding;
     for (const c of canvases) {
       ctx.fillStyle = cssVar("--text") || "#fff";
       const unit = unitOf(c.key);
@@ -588,13 +588,6 @@ export function mount(root: HTMLElement) {
   const initialBuild = requestAnimationFrame(buildPlots);
 
   let raf = 0;
-  const ro = new ResizeObserver(() => {
-    const w = chartBox.clientWidth;
-    // Hidden (mini mode): keep the last size instead of shrinking to nothing.
-    if (w === 0) return;
-    plots.forEach((p) => p.setSize({ width: w, height: 170 }));
-  });
-  ro.observe(chartBox);
   const onTheme = () => buildPlots();
   window.addEventListener("themechange", onTheme);
   const offs = [
@@ -622,7 +615,6 @@ export function mount(root: HTMLElement) {
   return () => {
     ++seriesGeneration;
     offs.forEach((f) => f());
-    ro.disconnect();
     window.removeEventListener("themechange", onTheme);
     cancelAnimationFrame(initialBuild);
     cancelAnimationFrame(raf);

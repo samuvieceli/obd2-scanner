@@ -184,6 +184,31 @@ async function webViewEndpoint(data, app) {
     + ". Use uma sessão Windows interativa, sem executar como administrador.");
 }
 
+async function checkChartSizing(page) {
+  await page.locator(".chart-card canvas").first().waitFor();
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    for (const [width, height, deviceScaleFactor] of [[944, 620, 1.25], [1024, 720, 2.5]]) {
+      await cdp.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor, mobile: false });
+      await page.waitForFunction(() => {
+        const canvases = [...document.querySelectorAll(".chart-card canvas")];
+        return canvases.length > 0 && canvases.every((canvas) => {
+          const card = canvas.closest(".chart-card");
+          const bounds = canvas.getBoundingClientRect();
+          const rightPadding = parseFloat(getComputedStyle(card).paddingRight);
+          const contentRight = card.getBoundingClientRect().right - card.clientLeft - rightPadding;
+          return bounds.right <= contentRight
+            && canvas.width === Math.round(bounds.width * devicePixelRatio)
+            && canvas.height === Math.round(bounds.height * devicePixelRatio);
+        });
+      });
+    }
+  } finally {
+    await cdp.send("Emulation.clearDeviceMetricsOverride");
+    await cdp.detach();
+  }
+}
+
 async function smoke(page, run, data, options) {
   page.setDefaultTimeout(15_000);
   await page.waitForURL((url) => url.origin === "http://tauri.localhost" || url.origin === "https://tauri.localhost");
@@ -257,6 +282,15 @@ async function smoke(page, run, data, options) {
   await rpm.waitFor();
   console.log("Modo preciso de uma prova, cancelamento e retomada dos sensores conferidos.");
 
+  await open("Head-up display (HUD)");
+  const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+  await button("Mini janela").click();
+  await page.waitForFunction(() => innerWidth === 360);
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(({ width, height }) => innerWidth === width && innerHeight === height, viewport);
+  await open("Painel ao vivo");
+  console.log("Mini janela fechada com Escape e dimensões restauradas.");
+
   const boost = "Pressão de sobrealimentação medida – A";
   const manifold = "Pressão absoluta do coletor de admissão (MAP)";
   const ethanol = page.getByRole("article", { name: "Teor de álcool no combustível" });
@@ -269,6 +303,11 @@ async function smoke(page, run, data, options) {
   for (const name of [boost, manifold]) {
     await page.locator(".chart-title strong").filter({ hasText: name }).waitFor();
   }
+  await checkChartSizing(page);
+  await open("Testes guiados");
+  await page.getByRole("tab", { name: "Sondas e catalisador" }).click();
+  await checkChartSizing(page);
+  console.log("Gráficos ao vivo e das sondas conferidos em escalas de 125% e 250%.");
   await open("Painel ao vivo");
   await button("Injeção e combustível").click();
   await ethanol.locator(".value").filter({ hasText: /\d/ }).waitFor();
