@@ -56,7 +56,7 @@ export function openSafetyNotice(review = false) {
         if (e.clientX < left || e.clientX >= right || e.clientY < top || e.clientY >= bottom) close();
       },
     },
-    h("div", { class: "row safety-head" }, h("h2", { id: "safety-title", class: "grow" }, t("safety.title")), lang),
+    h("div", { class: "row safety-head" }, h("h2", { id: "safety-title", class: "grow", tabindex: "-1" }, t("safety.title")), lang),
     h("p", { class: "muted" }, t("safety.intro")),
     h(
       "ol",
@@ -65,7 +65,7 @@ export function openSafetyNotice(review = false) {
     ),
     h(
       "div",
-      { class: "row wrap" },
+      { class: "row wrap safety-actions" },
       ok,
       review ? null : button(t("safety.decline"), () => void getCurrentWindow().close().catch(() => undefined), "ghost"),
     ),
@@ -74,7 +74,11 @@ export function openSafetyNotice(review = false) {
   document.body.append(box);
   open = box;
   box.showModal();
-  ok.focus();
+  // Focus the title, not the button: focusing the button would scroll the
+  // text down to the end. The buttons stay visible (sticky, see styles.css).
+  const title = box.querySelector<HTMLElement>("#safety-title");
+  title?.focus({ preventScroll: true });
+  box.scrollTop = 0;
 }
 
 /** At start: show the notice if it was never confirmed or its text changed. */
