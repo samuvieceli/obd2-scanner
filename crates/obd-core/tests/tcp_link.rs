@@ -156,7 +156,8 @@ fn a_refused_connection_says_wifi_unreachable() {
         panic!("connected to nothing");
     };
     assert_eq!(error.code(), "wifi_unreachable");
-    assert!(started.elapsed() < Duration::from_secs(2));
+    // No Windows, uma recusa pode levar perto do tempo limite (2 s); só não pode travar.
+    assert!(started.elapsed() < Duration::from_secs(5));
 }
 
 #[test]
