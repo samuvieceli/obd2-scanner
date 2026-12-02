@@ -493,11 +493,13 @@ async function boot() {
     emit("link");
     emit("connection");
   });
+  await events.connectStage(({ connectionId }) => connection.noteConnectStage(connectionId));
   await events.connectionLost(({ connectionId, error }) => {
     if (connectionId !== state.connectionId) return;
     ++state.connectionId;
+    const why = connection.reconnectOffText();
     connection.markDisconnected();
-    toast(`${errorText(error)} ${t("link.lostHelp")}`, "error");
+    toast(`${errorText(error)} ${t("link.lostHelp")}${why ? ` ${why}` : ""}`, "error");
   });
   await events.recordingStatus((recording) => {
     state.recording = recording;

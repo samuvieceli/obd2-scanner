@@ -28,7 +28,7 @@ Once started, reading continues when you change screens, so the **Charts**, the 
 1. Plug the adapter into the car's OBD connector (usually under the dashboard, near the pedals) and **turn the ignition on**.
 2. In Windows: **Settings → Bluetooth & devices → Add device → Bluetooth**. Choose the adapter (common names: `OBDII`, `OBD2`, `V-LINK`, `Vgate`). PIN: `1234` or `0000`.
 3. In the program, choose **USB / Bluetooth**, click **Refresh** and choose the COM port marked **Bluetooth**, which already comes first in the list, with the adapter's name beside it. Windows creates two ports for each paired adapter: the other one appears at the end as **incoming Bluetooth, do not use**, because it never answers.
-4. Leave the speed on **Automatic** and click **Connect**.
+4. Leave the speed on **Automatic** and click **Connect**. If the adapter answers and the car stays silent for about 10 seconds, the screen asks you to check that the ignition is on; the search goes on by itself.
 
 > If the adapter does not appear in Windows' Bluetooth list, it is probably **Bluetooth LE**: see the next section.
 
@@ -372,9 +372,9 @@ Under **Settings → Units**, choose a preset (**Brazil**, **Europe**, **USA**, 
 
 ## 12. Automatic reconnection
 
-With **Reconnect automatically if the connection drops** on, the app retries for up to three minutes, with waits of 1, 2, 3, 5, 8 and then 10 seconds. The yellow bar shows the attempt and the time until the next one. The parameter selection is preserved. A recording only resumes after the same car is confirmed by VIN. **Stop and disconnect** stops reconnection. **Cancel** on the Connection screen interrupts an opening in progress.
+With **Reconnect automatically if the connection drops** on, the app retries for up to three minutes, with waits of 1, 2, 3, 5, 8 and then 10 seconds. The yellow bar shows the attempt and the time until the next one. The parameter selection is preserved. The recording goes on when the VIN confirms the same car. If the car does not report its VIN, the app asks whether it is the same car: **Yes** keeps the recording, the trip and the profile; **No** ends the recording and the trip and switches to the default profile. The recording goes on while the question is open. **Stop and disconnect** stops reconnection. **Cancel** on the Connection screen interrupts an opening in progress.
 
-For USB and classic Bluetooth, the app verifies the adapter's identity before reopening a COM port. If Windows changes the port number, the app looks for the same USB serial number or Bluetooth address. If that identity is missing or ambiguous, select the port again on the Connection screen.
+For USB and classic Bluetooth, the app verifies the adapter's identity before reopening a COM port. If Windows changes the port number, the app looks for the same USB serial number or Bluetooth address. If that identity is missing or ambiguous, select the port again on the Connection screen. This is common with clone USB cables without a serial number: the Connection screen says right after connecting that automatic reconnection is not available with that cable, because the app would have no way to know whether the new port is the same cable.
 
 If **Adapter connected · waiting for the vehicle** appears, the adapter answered and the control unit is still out of reach. Turn on the ignition. While live reading is active, the app checks the known protocol at five-second intervals and resumes the dashboard and recording when it receives a valid response. On the Connection screen, **Try again** runs that check immediately. A communication failure leaves a gap in live charts.
 

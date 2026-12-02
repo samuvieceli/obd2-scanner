@@ -1,9 +1,9 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, type AdapterInfo, type VehicleInfo } from "./api";
 import { drivesOf } from "./drives";
 import { newProfile, profile, savePrefs } from "./prefs";
 import { pushFrame, state } from "./store";
-import { markDisconnected, recheckVehicle } from "./views/connection";
+import { IGNITION_HINT_AFTER_MS, ignitionHintDue, markDisconnected, noteConnectStage, recheckVehicle } from "./views/connection";
 import { initDriveSummary } from "./views/drive-summary";
 import { relocalizeDtcs } from "./views/diagnostics";
 
@@ -20,6 +20,8 @@ vi.mock("./maker", async (original) => ({
   loadMaker: vi.fn(async () => {}),
 }));
 vi.mock("./views/link-optimization", () => ({ carIdentified: vi.fn() }));
+const dialog = vi.hoisted(() => ({ ask: vi.fn(async () => true) }));
+vi.mock("@tauri-apps/plugin-dialog", () => ({ ask: dialog.ask }));
 
 const adapter: AdapterInfo = {
   version: "ELM327", protocol: "CAN", protocol_number: "6", transport: "test transport",
@@ -84,4 +86,58 @@ it("keeps a completed demo drive out of history when disconnect clears the adapt
     markDisconnected();
     expect(drivesOf(profile().id)).toHaveLength(transport === "Demo" ? 0 : 1);
   }
+});
+
+it("suggests the ignition only after the car has been silent for a while", () => {
+  state.connection = "connecting";
+  state.connectionId = 41;
+  noteConnectStage(40, 0);
+  expect(ignitionHintDue(IGNITION_HINT_AFTER_MS)).toBe(false);
+  noteConnectStage(41, 0);
+  expect(ignitionHintDue(IGNITION_HINT_AFTER_MS - 1)).toBe(false);
+  expect(ignitionHintDue(IGNITION_HINT_AFTER_MS)).toBe(true);
+  markDisconnected();
+  expect(ignitionHintDue(IGNITION_HINT_AFTER_MS)).toBe(false);
+});
+
+describe("a car without VIN after a reconnection", () => {
+  const vin = "9BWAB45UXRT000123";
+  const setup = (answer: boolean) => {
+    vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
+    const carProfile = { ...newProfile("Carro um", "one"), vin };
+    savePrefs({ profiles: [carProfile], activeProfile: carProfile.id });
+    state.connection = "connected";
+    state.connectionId = 7;
+    state.adapter = adapter;
+    state.vehicle = {
+      adapter, identity: { vin, calibration_id: null, ecu_name: null }, vinInfo: null, batteryVoltage: null,
+    };
+    state.recording = { ...state.recording, recording: true, activeId: "rec-1" };
+    dialog.ask.mockResolvedValueOnce(answer);
+    vi.spyOn(api, "readVehicleInfo").mockResolvedValue({
+      adapter, identity: { vin: null, calibration_id: null, ecu_name: null }, vinInfo: null, batteryVoltage: null,
+    });
+    const stop = vi.spyOn(api, "stopRecording").mockResolvedValue({ ...state.recording, recording: false, activeId: null });
+    return { carProfile, stop };
+  };
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it("keeps the recording and the profile when it is the same car", async () => {
+    const { carProfile, stop } = setup(true);
+    await recheckVehicle(adapter);
+    await settle();
+    expect(dialog.ask).toHaveBeenCalled();
+    expect(stop).not.toHaveBeenCalled();
+    expect(state.recording.recording).toBe(true);
+    expect(profile().id).toBe(carProfile.id);
+  });
+
+  it("ends the recording and leaves the profile when it is another car", async () => {
+    const { carProfile, stop } = setup(false);
+    await recheckVehicle(adapter);
+    await settle();
+    expect(stop).toHaveBeenCalledWith("rec-1");
+    expect(state.recording.recording).toBe(false);
+    expect(profile().id).not.toBe(carProfile.id);
+  });
 });

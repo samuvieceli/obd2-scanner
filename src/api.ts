@@ -113,6 +113,8 @@ export interface ConnectResult {
   linkRevision: number;
   adapter: AdapterInfo;
   vehicleError: CmdError | null;
+  /** Automatic reconnection asked for but impossible on this serial port (see lib.rs). */
+  reconnectOff: "usb_no_serial" | "not_identifiable" | null;
 }
 
 export interface DtcInfo {
@@ -654,6 +656,8 @@ export const events = {
     listen<{ connectionId: number; list: Finding[] }>("findings", (e) => f(e.payload)),
   log: (f: (e: LogEvent) => void): Promise<UnlistenFn> => listen<LogEvent>("elm-log", (e) => f(e.payload)),
   linkStatus: (f: (e: LinkStatus) => void): Promise<UnlistenFn> => listen<LinkStatus>("link-status", (e) => f(e.payload)),
+  connectStage: (f: (e: { connectionId: number; stage: "vehicle" }) => void): Promise<UnlistenFn> =>
+    listen<{ connectionId: number; stage: "vehicle" }>("connect-stage", (e) => f(e.payload)),
   connectionLost: (f: (e: { connectionId: number; error: CmdError }) => void): Promise<UnlistenFn> =>
     listen<{ connectionId: number; error: CmdError }>("connection-lost", (e) => f(e.payload)),
   recordingStatus: (f: (e: RecordingStatus) => void): Promise<UnlistenFn> =>

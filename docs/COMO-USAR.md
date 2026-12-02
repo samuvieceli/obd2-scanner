@@ -28,7 +28,7 @@ Depois de começar, a leitura continua ao trocar de tela, para que os **Gráfico
 1. Encaixe o adaptador no conector OBD do carro (normalmente embaixo do painel, perto dos pedais) e **ligue a ignição**.
 2. No Windows: **Configurações → Bluetooth e dispositivos → Adicionar dispositivo → Bluetooth**. Escolha o adaptador (nomes comuns: `OBDII`, `OBD2`, `V-LINK`, `Vgate`). PIN: `1234` ou `0000`.
 3. No programa, escolha **USB / Bluetooth**, clique em **Atualizar** e escolha a porta COM marcada como **Bluetooth**, que já vem primeiro na lista, com o nome do adaptador ao lado. O Windows cria duas portas para cada adaptador pareado: a outra aparece no fim como **Bluetooth de entrada, não use**, porque nunca responde.
-4. Deixe a velocidade em **Automático** e clique em **Conectar**.
+4. Deixe a velocidade em **Automático** e clique em **Conectar**. Se o adaptador responder e o carro ficar uns 10 segundos sem responder, a tela pede para conferir se a ignição está ligada; a busca continua sozinha.
 
 > Se o adaptador não aparecer na lista de Bluetooth do Windows, ele provavelmente é **Bluetooth LE**: veja a seção seguinte.
 
@@ -372,9 +372,9 @@ Em **Configurações → Unidades**, escolha um padrão (**Brasil**, **Europa**,
 
 ## 12. Reconexão automática
 
-Com **Reconectar automaticamente se a conexão cair** ligada, o programa tenta voltar por até três minutos, com esperas de 1, 2, 3, 5, 8 e depois 10 segundos. A faixa amarela mostra a tentativa e o tempo até a próxima. A seleção de parâmetros é preservada. A gravação só continua depois de confirmar o mesmo carro pelo chassi. **Parar e desconectar** interrompe a reconexão. **Cancelar**, na tela Conexão, interrompe uma abertura em andamento.
+Com **Reconectar automaticamente se a conexão cair** ligada, o programa tenta voltar por até três minutos, com esperas de 1, 2, 3, 5, 8 e depois 10 segundos. A faixa amarela mostra a tentativa e o tempo até a próxima. A seleção de parâmetros é preservada. A gravação continua quando o chassi (VIN) confirma o mesmo carro. Se o carro não informa o chassi, o programa pergunta se é o mesmo carro: **Sim** mantém a gravação, a viagem e o perfil; **Não** encerra a gravação e a viagem e passa para o perfil padrão. A gravação segue enquanto a pergunta está aberta. **Parar e desconectar** interrompe a reconexão. **Cancelar**, na tela Conexão, interrompe uma abertura em andamento.
 
-Em USB e Bluetooth clássico, o programa confirma a identidade do adaptador antes de reabrir a COM. Se o Windows mudar o número da porta, o programa procura o mesmo número de série USB ou endereço Bluetooth. Se a identificação estiver ausente ou for ambígua, escolha a porta novamente na tela Conexão.
+Em USB e Bluetooth clássico, o programa confirma a identidade do adaptador antes de reabrir a COM. Se o Windows mudar o número da porta, o programa procura o mesmo número de série USB ou endereço Bluetooth. Se a identificação estiver ausente ou for ambígua, escolha a porta novamente na tela Conexão. Isso é comum em cabos USB clones sem número de série: a tela Conexão avisa logo ao conectar que a reconexão automática não está disponível com aquele cabo, porque o programa não teria como saber se a porta nova é o mesmo cabo.
 
 Se aparecer **Adaptador conectado · aguardando o veículo**, o adaptador respondeu, mas a central ainda está sem comunicação. Ligue a ignição. Com a leitura ativa, o programa consulta o protocolo conhecido em intervalos de cinco segundos e retoma o painel e a gravação quando recebe uma resposta válida. Na tela Conexão, **Tentar de novo** antecipa essa consulta. Uma falha na comunicação deixa uma lacuna nos gráficos ao vivo.
 

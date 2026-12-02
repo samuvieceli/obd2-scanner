@@ -378,6 +378,29 @@ struct ConnectResult {
     link_revision: u64,
     /// The adapter answered but the car did not (ignition off, wrong protocol...).
     vehicle_error: Option<CmdError>,
+    /// Automatic reconnection was asked for but this serial port cannot be
+    /// found again by itself: `usb_no_serial` (USB cable without a serial
+    /// number, common on clones) or `not_identifiable`.
+    reconnect_off: Option<&'static str>,
+}
+
+/// Step of a connection attempt, for the screen: `vehicle` means the
+/// adapter answered and the program is now looking for the car.
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct ConnectStage {
+    connection_id: u64,
+    stage: &'static str,
+}
+
+/// Why automatic reconnection is off for a serial port without a stable
+/// identity. Reopening a COM number that now belongs to another device
+/// would read the wrong one, so the program does not guess.
+fn reconnect_off_reason(port: &str) -> &'static str {
+    match obd_core::transport::serial::usb_identity(port) {
+        Some(id) if id.serial_number.is_none() => "usb_no_serial",
+        _ => "not_identifiable",
+    }
 }
 
 #[derive(Serialize, Clone)]
@@ -535,6 +558,13 @@ async fn connect(
             _ => None,
         };
         let mut elm = open_adapter(&request, &app, deadline, &cancelled)?;
+        let _ = app.emit(
+            "connect-stage",
+            ConnectStage {
+                connection_id: request.connection_id,
+                stage: "vehicle",
+            },
+        );
         let vehicle_error = elm.connect_vehicle().err().map(CmdError::from);
         if elm.link_lost() {
             return Err(vehicle_error.unwrap_or_else(|| CmdError::from(ObdError::NotConnected)));
@@ -557,6 +587,12 @@ async fn connect(
         }
         debug::set_demo_connected(matches!(request.target, ConnectionTarget::Demo));
         let connection_id = request.connection_id;
+        let reconnect_off = match &request.target {
+            ConnectionTarget::Serial { port, .. } if request.auto_reconnect && serial.is_none() => {
+                Some(reconnect_off_reason(port))
+            }
+            _ => None,
+        };
         let reopen = (request.auto_reconnect
             && (serial.is_some() || !matches!(request.target, ConnectionTarget::Serial { .. })))
         .then(|| reopener(request, &adapter, app.clone(), serial));
@@ -575,6 +611,7 @@ async fn connect(
             adapter,
             link_revision,
             vehicle_error,
+            reconnect_off,
         })
     })
     .await;

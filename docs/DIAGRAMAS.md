@@ -236,7 +236,7 @@ stateDiagram-v2
     Desconectado --> [*]
 ```
 
-Na reconexão, o programa localiza a porta pelo número de série do USB ou pelo endereço do Bluetooth clássico. Se a identificação estiver ausente ou for ambígua, é preciso selecionar a porta manualmente.
+Na reconexão, o programa localiza a porta pelo número de série do USB ou pelo endereço do Bluetooth clássico. Se a identificação estiver ausente ou for ambígua (comum em cabo USB clone sem número de série), a tela avisa ao conectar que não há reconexão automática, e é preciso selecionar a porta manualmente. Depois de reconectar, o chassi (VIN) confirma o carro; se o carro não informa o chassi, a tela pergunta se é o mesmo carro, e a gravação continua enquanto isso.
 
 Com o adaptador parado (sem leitura ao vivo), um `ATRV` silencioso a cada 10 s percebe a queda cedo. No modo demonstração dá para provocar cada falha (Conexão → "Simular falhas de adaptador clone").
 
