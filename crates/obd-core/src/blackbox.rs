@@ -222,8 +222,9 @@ pub struct Fault {
 /// so a pending code that comes and goes does not fill the disk.
 #[derive(Debug, Default)]
 pub struct FaultWatch {
-    /// Codes present at the last read (`None` = not read yet).
-    known: Option<BTreeSet<String>>,
+    /// Last valid lists, tracked independently of transient failures.
+    stored: Option<BTreeSet<String>>,
+    pending: Option<BTreeSet<String>>,
     /// Codes already reported.
     reported: BTreeSet<String>,
     mil: Option<bool>,
@@ -246,18 +247,18 @@ impl FaultWatch {
         }
         self.mil = Some(mil_on);
         self.count = Some(dtc_count);
-        changed || self.known.is_none()
+        changed || self.needs_baseline()
     }
 
     /// True until the codes the car already had are known.
     pub fn needs_baseline(&self) -> bool {
-        self.known.is_none()
+        self.stored.is_none()
     }
 
     /// Pending codes alone (mode 07). Returns true when one is new and the
     /// full lists must be read (the stored ones may have changed too).
     pub fn pending_changed(&self, pending: &[String]) -> bool {
-        match &self.known {
+        match &self.pending {
             None => true,
             Some(known) => pending.iter().any(|c| !known.contains(c)),
         }
@@ -266,27 +267,45 @@ impl FaultWatch {
     /// Both code lists (modes 03 and 07). Returns the new faults; the first
     /// call only learns the codes the car already had.
     pub fn codes(&mut self, stored: &[String], pending: &[String]) -> Vec<Fault> {
-        let now: BTreeSet<String> = stored.iter().chain(pending).cloned().collect();
-        let Some(known) = self.known.replace(now) else {
-            self.mil_turned_on = false;
-            return Vec::new();
-        };
+        self.update_codes(Some(stored), Some(pending))
+    }
+
+    /// A missing service leaves its previous baseline intact.
+    pub fn update_codes(
+        &mut self,
+        stored: Option<&[String]>,
+        pending: Option<&[String]>,
+    ) -> Vec<Fault> {
         let mut faults = Vec::new();
-        for (list, kind) in [(stored, "dtc_stored"), (pending, "dtc_pending")] {
-            for code in list {
-                if !known.contains(code) && self.reported.insert(code.clone()) {
-                    faults.push(Fault {
-                        kind,
-                        code: code.clone(),
-                    });
+        for (list, previous, kind) in [
+            (stored, self.stored.as_ref(), "dtc_stored"),
+            (pending, self.pending.as_ref(), "dtc_pending"),
+        ] {
+            if let (Some(list), Some(_)) = (list, previous) {
+                for code in list {
+                    let known = self.stored.as_ref().is_some_and(|old| old.contains(code))
+                        || self.pending.as_ref().is_some_and(|old| old.contains(code));
+                    if !known && self.reported.insert(code.clone()) {
+                        faults.push(Fault {
+                            kind,
+                            code: code.clone(),
+                        });
+                    }
                 }
             }
         }
-        if std::mem::take(&mut self.mil_turned_on) && faults.is_empty() {
-            faults.push(Fault {
-                kind: "mil",
-                code: stored.first().cloned().unwrap_or_default(),
-            });
+        if let Some(stored) = stored {
+            if std::mem::take(&mut self.mil_turned_on) && self.stored.is_some() && faults.is_empty()
+            {
+                faults.push(Fault {
+                    kind: "mil",
+                    code: stored.first().cloned().unwrap_or_default(),
+                });
+            }
+            self.stored = Some(stored.iter().cloned().collect());
+        }
+        if let Some(pending) = pending {
+            self.pending = Some(pending.iter().cloned().collect());
         }
         faults
     }
@@ -420,6 +439,18 @@ mod tests {
         b.trigger(140_000, "mil", "");
         assert!(b.finish().is_some());
         assert!(b.finish().is_none());
+    }
+
+    #[test]
+    fn missing_code_service_preserves_its_baseline() {
+        let mut watch = FaultWatch::new();
+        let old = ["P0300".to_owned()];
+        let new = ["P0301".to_owned()];
+        assert!(watch.update_codes(Some(&old), None).is_empty());
+        assert!(watch.update_codes(None, Some(&old)).is_empty());
+        assert!(watch.update_codes(Some(&old), Some(&[])).is_empty());
+        assert!(watch.update_codes(None, Some(&old)).is_empty());
+        assert_eq!(watch.update_codes(Some(&new), None)[0].code, "P0301");
     }
 
     #[test]

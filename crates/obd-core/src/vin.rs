@@ -38,6 +38,18 @@ fn transliterate(c: char) -> Option<u32> {
     })
 }
 
+/// Tests whether an ECU supplied an actual VIN rather than a placeholder.
+pub fn valid_vehicle_vin(vin: &str) -> bool {
+    let mut chars = vin.chars().map(|c| c.to_ascii_uppercase());
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    vin.len() == 17
+        && transliterate(first).is_some()
+        && chars.clone().any(|c| c != first)
+        && chars.all(|c| transliterate(c).is_some())
+}
+
 /// Computes the check digit (position 9) of a 17-char VIN.
 pub fn check_digit(vin: &str) -> Option<char> {
     const WEIGHTS: [u32; 17] = [8, 7, 6, 5, 4, 3, 2, 10, 0, 9, 8, 7, 6, 5, 4, 3, 2];
