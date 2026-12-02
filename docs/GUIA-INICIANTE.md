@@ -136,6 +136,8 @@ Use `npm run qa:windows` numa sessão interativa do Windows, com Node, Rust, as 
 
 Para revisão por um agente ou por você, use `npm run qa:windows -- --manual`. O terminal mostra o PID da janela e a pasta de dados de teste e espera até a janela fechar.
 
+O roteiro automatizado também verifica a restauração de cópias, o Terminal, a reprodução de uma gravação sintética de 15 minutos e a checagem pré-compra. A volta em Demonstração é curta por padrão. Para gravar 15 minutos de volta simulada, use `npm run qa:windows -- --long-drive`. Junte `--reuse` se já compilou a mesma revisão.
+
 1. Aceite o aviso da cópia de teste e confirme a pasta portátil em **Configurações → Sobre**. Use só **Demonstração** na tela **Conexão**, com acesso da IA e modo depuração desligados.
 2. Conecte, confira RPM e taxa de amostras no **Painel ao vivo** e leia os códigos sintéticos em **Códigos de falha**. Se a área alterada justificar, pause e retome as leituras, navegue por teclado e redimensione a janela.
 3. Em **Conexão → Simular falhas de adaptador clone**, acione **Cair Bluetooth** para simular a queda do transporte virtual. Confira a confirmação de reconexão e as novas leituras. Depois desconecte e feche a janela de teste.

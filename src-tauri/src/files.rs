@@ -407,4 +407,53 @@ mod tests {
         assert!(local_file(&path.replace(".pdf", ".exe"), &["pdf"]).is_err());
         assert!(OUTPUT_TYPES.contains(&"pdf"));
     }
+
+    #[test]
+    fn a_long_recording_exports_and_reopens_with_its_readings() {
+        let dir = std::env::temp_dir().join(format!("obd2-roundtrip-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let session = Session {
+            frames: (0..=2700)
+                .map(|i| Frame {
+                    t_ms: i * 1000 / 3,
+                    values: [("rpm", 812.5), ("speed", 36.0)].into(),
+                    ..Frame::default()
+                })
+                .collect(),
+            ..Session::default()
+        };
+        let state = AppState::default();
+        for (format, name, first_row) in [
+            ("json", "gravacao.json", ""),
+            ("csv", "gravacao.csv", "0,812.5,36"),
+            ("csv_br", "gravacao-br.csv", "0;812,5;36"),
+        ] {
+            let path = dir.join(name);
+            let text = path.to_str().unwrap();
+            let extension = path.extension().unwrap().to_str().unwrap();
+            state.file_grants.lock().unwrap().add(path.clone(), true);
+            let target = write_grant(&state, text, &[extension]).unwrap();
+            crate::write_recording(&session, format, &target).unwrap();
+            if format == "json" {
+                state.file_grants.lock().unwrap().add(path.clone(), false);
+                let source = read_grant(&state, text, false).unwrap();
+                let opened = crate::read_session(&source).unwrap();
+                assert_eq!(opened.frames, session.frames);
+                assert_eq!(
+                    obd_core::report::RecordingReport::from_session(&opened).duration_s,
+                    900.0
+                );
+                let transfer = load_for_window(&state, || Ok(opened)).unwrap();
+                assert!(transfer.id.is_some());
+                assert_eq!(transfer.frame_count, 2701);
+                assert_eq!(transfer.frame_keys, ["rpm", "speed"]);
+            } else {
+                let csv = std::fs::read_to_string(target).unwrap();
+                assert!(csv.starts_with('\u{feff}'));
+                assert_eq!(csv.lines().nth(1), Some(first_row));
+                assert_eq!(csv.lines().count(), 2702);
+            }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

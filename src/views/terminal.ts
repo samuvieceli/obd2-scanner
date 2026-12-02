@@ -41,10 +41,18 @@ export function mount(root: HTMLElement) {
     if (output.length > 500) output.splice(0, output.length - 500);
     render();
   };
+  const updateSend = () => { sendBtn.disabled = !input.value.trim(); };
+  const submit = () => {
+    void send(input.value);
+    input.value = "";
+    updateSend();
+  };
+  const sendBtn = button(t("terminal.send"), submit, "primary");
+  updateSend();
+  input.addEventListener("input", updateSend);
   input.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") {
-      send(input.value);
-      input.value = "";
+    if (e.key === "Enter" && !e.isComposing) {
+      submit();
     } else if (e.key === "ArrowUp" && histPos > 0) {
       input.value = history[--histPos];
       e.preventDefault();
@@ -52,6 +60,7 @@ export function mount(root: HTMLElement) {
       histPos = Math.min(history.length, histPos + 1);
       input.value = history[histPos] ?? "";
     }
+    updateSend();
   });
   const quick = ["ATI", "ATRV", "ATDP", "ATDPN", "0100", "010C", "03", "0902"];
   page.append(
@@ -66,10 +75,7 @@ export function mount(root: HTMLElement) {
       "div",
       { class: "row" },
       input,
-      button(t("terminal.send"), () => {
-        send(input.value);
-        input.value = "";
-      }, "primary"),
+      sendBtn,
       button(t("terminal.clear"), () => {
         output.length = 0;
         render();
