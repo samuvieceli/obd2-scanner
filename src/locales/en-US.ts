@@ -1717,6 +1717,7 @@ const enUS: Messages = {
       readme: { title: "About the project", desc: "What the program does and how to install it" },
       news: { title: "What's new", desc: "What changed in this version" },
       rules: { title: "Project rules", desc: "What the program always does and never does" },
+      pending: { title: "Pending project decisions", desc: "Decisions that need your approval" },
       brazil: { title: "Brazilian cars", desc: "Trouble codes, VIN, OBDBr and flex fuel" },
       diagrams: { title: "Visual map (diagrams)", desc: "Drawings of every part of the program" },
       credits: { title: "Sources and licenses", desc: "Where the data and reused code come from" },

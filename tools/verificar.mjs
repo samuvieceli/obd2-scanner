@@ -23,6 +23,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (!paths.length) { console.log(`Nada mudou em relação a ${base}.`); process.exit(0); }
   const rules = requiredRules(paths);
   if (rules.length) console.log("Declare no PR → Regras lidas: " + rules.join(", "));
+  console.log("Corpo de PR pronto: node tools/check-rules.mjs --corpo");
   if (paths.some((p) => p.startsWith("src-tauri/"))) console.log("Aviso: os testes do app (src-tauri) só rodam no Windows; o CI confere.");
   for (const [name, cmd, args] of plan(paths)) {
     console.log(`\n▶ ${name}: ${cmd} ${args.join(" ")}`);

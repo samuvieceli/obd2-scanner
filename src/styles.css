@@ -504,6 +504,7 @@ details.advanced, details.help { margin: 6px 0 14px; padding: 8px 12px; backgrou
 .safety-sheet[open] { display: flex; flex-direction: column; gap: 10px; }
 .safety-sheet::backdrop { background: rgb(0 0 0 / 0.45); }
 .safety-head { align-items: center; flex-wrap: wrap; }
+.safety-actions { position: sticky; bottom: 0; background: var(--surface); padding: 8px 0; }
 .safety-list { margin: 0; padding-left: 22px; display: grid; gap: 8px; line-height: 1.45; }
 
 /* Global search (Ctrl+F / Ctrl+K). */

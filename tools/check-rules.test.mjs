@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { declaredRules, ownerApproval, touchesGuarded, requiredRules, p2CommandsInCode, pullRequestChecklist, ruleIdsMatch, whoChecksCovers, agentsLength, elmWriteInUi, externalResources, missingEnglishCopies, msiTargets, pointerFiles, ptPtTerms, runAll, unknownRuleCodes } from "./check-rules.mjs";
 
 describe("verificador de regras", () => {
@@ -80,13 +83,43 @@ describe("verificador de regras", () => {
     const complete = template.replace("- [ ] Li ", "- [X] Li ");
     const lastItem = complete.split(/\r?\n/).filter((line) => line.startsWith("- [ ] ")).at(-1);
     expect(pullRequestChecklist(complete, template)).toEqual([]);
+    expect(pullRequestChecklist(complete.replace(lastItem, lastItem + " Conferido na revisão."), template)).toEqual([]);
     expect(pullRequestChecklist(template, template)).toHaveLength(1);
-    expect(pullRequestChecklist(complete.replace(lastItem, ""), template)).toHaveLength(1);
+    expect(pullRequestChecklist(complete.replace(lastItem, ""), template)).toEqual([
+      "Inclua uma vez no checklist do PR:\n" + lastItem,
+    ]);
+    expect(pullRequestChecklist(complete.replace(lastItem, lastItem + "\n" + lastItem + " Outra ocorrência."), template)).toHaveLength(1);
     expect(pullRequestChecklist(complete.replace(lastItem, "<!-- " + lastItem + " -->"), template)).toHaveLength(1);
     expect(pullRequestChecklist(complete.replace(lastItem, "## Outro assunto\n" + lastItem), template)).toHaveLength(1);
     expect(pullRequestChecklist("~~~md\n" + complete + "\n~~~", template)).toHaveLength(1);
     expect(pullRequestChecklist(null, template)).toHaveLength(1);
     expect(pullRequestChecklist(complete, null)).toHaveLength(1);
+  });
+  it("--corpo gera um PR válido a partir de arquivos adicionados e modificados", () => {
+    const cli = resolve("tools/check-rules.mjs");
+    const template = readFileSync(".github/pull_request_template.md", "utf8");
+    const cwd = mkdtempSync(join(tmpdir(), "obd2-pr-body-"));
+    const git = (...args) => execFileSync("git", args, { cwd, stdio: "pipe" });
+    const write = (file, content) => writeFileSync(join(cwd, file), content);
+    try {
+      git("init");
+      mkdirSync(join(cwd, ".github"));
+      mkdirSync(join(cwd, "src/locales"), { recursive: true });
+      write(".github/pull_request_template.md", template);
+      write("src/docs.ts", "antes");
+      git("add", ".");
+      git("-c", "user.name=Teste", "-c", "user.email=teste@example.test", "commit", "-m", "Base");
+      write("src/docs.ts", "depois");
+      write("src/locales/pt-BR.ts", "novo");
+      const body = execFileSync(process.execPath, [cli, "--corpo", "HEAD"], { cwd, encoding: "utf8" });
+      expect(body).toBe(template
+        .replace(/^Regras lidas:[^\r\n]*/m, "Regras lidas: P12, P13, P18")
+        .replace("- [ ] Li ", "- [x] Li "));
+      expect(pullRequestChecklist(body, template)).toEqual([]);
+      expect(declaredRules(body, ["src/docs.ts", "src/locales/pt-BR.ts"])).toEqual([]);
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
   });
   it("T21: regras exigidas pela área mexida", () => {
     expect(requiredRules(["crates/obd-core/src/elm.rs"])).toEqual(["P1", "P2", "P8"]);
@@ -98,7 +131,7 @@ describe("verificador de regras", () => {
   it("T21: PR declara as regras lidas", () => {
     const paths = ["src/locales/pt-BR.ts"];
     expect(declaredRules("Regras lidas: P12, P13", paths)).toEqual([]);
-    expect(declaredRules("Regras lidas: P12", paths)).toHaveLength(1);
+    expect(declaredRules("Regras lidas: P12", [...paths, "src/docs.ts"])[0]).toContain("Regras lidas: P12, P13, P18");
     expect(declaredRules("<!-- Regras lidas: P12, P13 -->", paths)).toHaveLength(1);
     expect(declaredRules("nada", paths)).toHaveLength(1);
     expect(declaredRules("nada", ["Cargo.lock"])).toEqual([]);
