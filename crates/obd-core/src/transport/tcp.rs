@@ -70,14 +70,7 @@ impl Transport for TcpTransport {
     fn read(&mut self, buf: &mut [u8], timeout: Duration) -> Result<usize> {
         self.stream
             .set_read_timeout(Some(timeout.max(Duration::from_millis(1))))?;
-        match self.stream.read(buf) {
-            Ok(0) => Err(ObdError::Connection(
-                "the adapter closed the connection".into(),
-            )),
-            Ok(n) => Ok(n),
-            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => Ok(0),
-            Err(e) => Err(e.into()),
-        }
+        read_result(self.stream.read(buf))
     }
 
     /// Drops only what already arrived, without waiting for more.
@@ -94,6 +87,7 @@ impl Transport for TcpTransport {
                     break;
                 }
                 Ok(_) => continue,
+                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
                 Err(e) if e.kind() == ErrorKind::WouldBlock => {
                     result = Ok(());
                     break;
@@ -110,6 +104,20 @@ impl Transport for TcpTransport {
 
     fn describe(&self) -> String {
         self.label.clone()
+    }
+}
+
+/// What one socket read means for the driver. `0` bytes is the other side
+/// closing; silence and an interrupted wait (a signal, `Interrupted`, which
+/// the system says to simply retry) are "nothing yet", not a lost link.
+fn read_result(r: std::io::Result<usize>) -> Result<usize> {
+    match r {
+        Ok(0) => Err(ObdError::Connection(
+            "the adapter closed the connection".into(),
+        )),
+        Ok(n) => Ok(n),
+        Err(e) if super::nothing_yet(e.kind()) => Ok(0),
+        Err(e) => Err(e.into()),
     }
 }
 
@@ -162,6 +170,25 @@ mod tests {
             Err(ObdError::Connection(_))
         ));
         assert!(t.clear_input().is_err());
+    }
+
+    #[test]
+    fn an_interrupted_wait_is_not_a_lost_link() {
+        use std::io::Error;
+        assert_eq!(
+            read_result(Err(Error::from(ErrorKind::Interrupted))).unwrap(),
+            0
+        );
+        assert_eq!(
+            read_result(Err(Error::from(ErrorKind::TimedOut))).unwrap(),
+            0
+        );
+        assert_eq!(read_result(Ok(5)).unwrap(), 5);
+        assert!(matches!(read_result(Ok(0)), Err(ObdError::Connection(_))));
+        assert!(matches!(
+            read_result(Err(Error::from(ErrorKind::ConnectionReset))),
+            Err(ObdError::Io(_))
+        ));
     }
 
     #[test]
