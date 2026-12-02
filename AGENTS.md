@@ -78,4 +78,4 @@ Se a troca depender do seletor do Codex, informe ao dono qual modelo e nível se
 
 ## O que o CI confere (`.github/workflows/ci.yml`)
 
-Linux: regras, TypeScript, Vitest e testes Rust. Windows: testes Rust e do app; o instalador `.exe` e o `.zip` portátil na `main` e nos PRs de empacotamento. PR só de documentação roda só regras, TypeScript e Vitest. **Checklist do PR** confere o modelo e a linha `Regras lidas:`; editar o texto do PR repete só o checklist.
+Linux: regras, TypeScript, Vitest e testes Rust. Windows: testes Rust e do app; o instalador `.exe` e o `.zip` portátil na `main` e nos PRs de empacotamento, com teste de instalar em silêncio (pasta com espaços e acentos), abrir, desinstalar sem sobras e abrir o portátil (`tools/testar-instalador.ps1`). PR só de documentação roda só regras, TypeScript e Vitest. **Checklist do PR** confere o modelo e a linha `Regras lidas:`; editar o texto do PR repete só o checklist.
