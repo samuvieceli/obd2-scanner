@@ -187,6 +187,18 @@ If something in the draft is wrong, just delete it (**Delete** button) and ask f
 
 ---
 
+## Merging PRs approved by the owner
+
+When automation is enabled, adding `aprovado-pelo-dono` to a rules or CI PR authorizes merging the reviewed version. GitHub waits for both required checks and for the PR to leave draft. If the version changes, review it and reapply the label. Remove the label while the PR is waiting to cancel approval. The automation checks the label again immediately before requesting the merge.
+
+To enable the workflow:
+
+1. Configure Claude Code and Codex with credentials separate from the owner's account. Confirm on GitHub that agent actions appear under another identity.
+2. Install a dedicated GitHub App on this repository and keep it off the `main` protection bypass list. App permissions are **Contents** write and **Checks**, **Issues**, and **Pull requests** read. In the GitHub Actions environment named `owner-approved-merge`, restricted to `main`, set `OWNER_MERGE_APP_CLIENT_ID` to the Client ID and set the secret `OWNER_MERGE_APP_PRIVATE_KEY` to the private key.
+3. In a test repository with the same protections, set the repository variable `OWNER_APPROVAL_AUTO_MERGE=true`. Confirm that an agent account cannot authorize a merge, a new version invalidates earlier approval, and CI runs on `main` after the merge. Enable the project repository variable after those tests.
+
+Merging stays manual while the variable is off. If a PR stays open after the wait expires, check the run under **Actions** and reapply the label if you still approve the current version.
+
 ## 11. Common problems
 
 | Problem | Solution |
