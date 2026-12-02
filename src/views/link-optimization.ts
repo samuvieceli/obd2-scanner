@@ -200,6 +200,9 @@ function resultLines(r: LinkTestReport): HTMLElement[] {
   return lines;
 }
 
+/** A test is being asked about or measured: a second click must not queue a second one. */
+let testing = false;
+
 /** "Test my connection": measures both ways, saves the profile and uses it. */
 export async function openLinkTest() {
   const a = state.adapter;
@@ -208,9 +211,23 @@ export async function openLinkTest() {
     toast(t("linkOpt.testNeedsConnection"), "info");
     return;
   }
+  if (testing) return;
+  testing = true;
   const demo = isDemo();
-  if ((state.recording.recording || state.journeyActive) && !(await ask(t("linkOpt.testBusyAsk"), { kind: "warning" }))) return;
-  if (state.connection !== "connected" || connectionId !== state.connectionId) return;
+  try {
+    if ((state.recording.recording || state.journeyActive) && !(await ask(t("linkOpt.testBusyAsk"), { kind: "warning" }))) {
+      testing = false;
+      return;
+    }
+  } catch (error) {
+    testing = false;
+    toast(errorText(error), "error");
+    return;
+  }
+  if (state.connection !== "connected" || connectionId !== state.connectionId) {
+    testing = false;
+    return;
+  }
   let cancelled = false;
   const body = h("div", null, h("p", { role: "status" }, t("linkOpt.testRunning")));
   const close = button(t("common.close"), () => {
@@ -239,7 +256,7 @@ export async function openLinkTest() {
       body.append(h("h3", null, t("linkOpt.testResultTitle")), h("ul", null, resultLines(report)));
       const optimized = !isStandardRule(report.recommended);
       if (demo || connectionId !== state.connectionId) {
-        body.append(h("p", { class: "muted" }, t("linkOpt.verdictDemo")));
+        body.append(h("p", { class: "muted" }, t(demo ? "linkOpt.verdictDemo" : "linkOpt.verdictChanged")));
         return;
       }
       const car = profile();
@@ -258,6 +275,7 @@ export async function openLinkTest() {
       body.append(h("div", { class: "alert alert-warning" }, h("p", null, cancelled ? t("linkOpt.testCancelled") : errorText(error))));
     })
     .finally(() => {
+      testing = false;
       cancel.hidden = true;
       close.disabled = false;
       close.focus();
