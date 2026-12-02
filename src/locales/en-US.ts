@@ -1906,6 +1906,7 @@ const enUS: Messages = {
     verdictOptimized: "The optimized mode is faster and did not fail. The profile was saved and is in use.",
     verdictStandard: "The optimized mode was not worth it with this adapter and car. The profile was saved with standard mode, so the program does not ask again.",
     verdictDemo: "In demo mode the result is just for viewing: no profile is saved.",
+    verdictChanged: "The connection changed during the test (another adapter or connection): the result is just for viewing and no profile was saved.",
     saved: "Profile saved: {name}",
     profiles: "Saved profiles",
     noProfiles: "No profile saved yet. Connect to the car and use \"Test my connection\".",

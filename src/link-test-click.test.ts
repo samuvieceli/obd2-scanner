@@ -1,0 +1,56 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { api, type AdapterInfo, type LinkTestReport } from "./api";
+import { state } from "./store";
+import { openLinkTest } from "./views/link-optimization";
+
+// A fake page: the test only needs to know how often the measuring starts.
+const fake = () => ({
+  children: [] as unknown[],
+  disabled: false,
+  hidden: false,
+  textContent: "",
+  append(...c: unknown[]) { this.children.push(...c); },
+  showModal() {},
+  close() {},
+  remove() {},
+  focus() {},
+});
+vi.mock("./ui", async (original) => ({
+  ...await original<typeof import("./ui")>(),
+  h: vi.fn(() => fake()),
+  button: vi.fn(() => fake()),
+  clear: vi.fn(),
+  toast: vi.fn(),
+}));
+vi.mock("@tauri-apps/plugin-dialog", () => ({ ask: vi.fn(async () => true) }));
+
+const adapter: AdapterInfo = {
+  version: "ELM327", protocol: "CAN", protocol_number: "6", transport: "Demo",
+  likely_clone: false, supported_pids: [], unsupported_at: [],
+};
+const report = {
+  standard: { readingsPerS: 80 }, optimized: null, gainPercent: null, reason: null,
+  recommended: { shortGroups: false, responseCount: false },
+} as unknown as LinkTestReport;
+
+afterEach(() => vi.restoreAllMocks());
+
+it("a second click on Test my connection does not queue a second measurement", async () => {
+  vi.stubGlobal("document", { body: fake() });
+  state.connection = "connected";
+  state.adapter = { ...adapter };
+  state.connectionId = 3;
+  state.recording.recording = false;
+  state.journeyActive = false;
+  let finish!: (r: LinkTestReport) => void;
+  const run = vi.spyOn(api, "testLinkSpeed").mockImplementation(() => new Promise((ok) => (finish = ok)));
+  await openLinkTest();
+  await openLinkTest();
+  expect(run).toHaveBeenCalledTimes(1);
+  finish(report);
+  await new Promise((ok) => setTimeout(ok, 0));
+  // After it ends, a new test is allowed again.
+  await openLinkTest();
+  expect(run).toHaveBeenCalledTimes(2);
+  vi.unstubAllGlobals();
+});

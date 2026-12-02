@@ -20,7 +20,7 @@ export interface CmdError {
 
 export interface PortInfo {
   name: string;
-  kind: "usb" | "bluetooth" | "pci" | "unknown";
+  kind: "usb" | "bluetooth" | "bluetooth_in" | "pci" | "unknown";
   description: string;
 }
 
