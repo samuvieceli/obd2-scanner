@@ -168,7 +168,7 @@ jobs:
           path: target/dist-release/
           if-no-files-found: error
 
-      # Sobras do teste do instalador (WebView2 aberto) podem impedir a janela de teste.
+      # Sobras do teste do instalador (WebView2 aberto) podem impedir a janela de teste da varredura.
       - name: Encerrar processos que sobraram do teste do instalador
         if: always() && needs.changes.outputs.scan_screens == 'true'
         shell: pwsh
