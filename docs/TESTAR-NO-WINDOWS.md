@@ -6,7 +6,7 @@
 
 | Item | Como testar | Quem pediu | Status |
 | --- | --- | --- | --- |
-| Instalar sobre a versão antiga | Instale a versão nova sobre a antiga e veja se os dados anteriores aparecem ao abrir. | Auditorias de 02/12/2026 | a testar |
+| Instalar sobre a versão antiga | Instale a versão nova sobre a antiga e veja se os dados anteriores aparecem ao abrir. Se o acesso da IA estava ligado, confira também se o Claude Desktop continua vendo o OBD2 Scanner (a desinstalação da versão antiga pode tirar essa ligação). | Auditorias de 02/12/2026 | a testar |
 | Desinstalar | Desinstale e confira se a pasta do programa e os atalhos sumiram e as configurações continuam no computador. | Auditorias de 02/12/2026 | a testar |
 | Portátil em pasta com espaços e acentos | Extraia para essa pasta, abra e confira se os dados ficam junto do executável. | Auditorias de 02/12/2026 | a testar |
 | Zoom do Windows em 125% e 150% | Abra as telas nos dois níveis e procure cortes ou controles fora da janela. | Auditorias de 02/12/2026 | a testar |

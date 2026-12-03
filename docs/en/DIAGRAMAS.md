@@ -397,6 +397,13 @@ flowchart LR
     cost --> prefs
 ```
 
+
+Supporting files that have no box of their own in the drawing, for anyone searching the code:
+
+- **Smaller screens and screen parts (`src/views/`):** `ai-access.ts` (AI access, in Settings), `debug-mode.ts` (Debug mode), `history.ts` (route history), `link-optimization.ts` (Optimized connection), `parameter-modes.ts` (Dashboard views: freeze frame, tests and identification) and `playback-fault.ts` (playback fault notice).
+- **Modules (`src/`):** `main.ts` (program start and menu), `ui.ts` (shared screen pieces), `blackbox.ts` (black box), `awake.ts` (keep the screen on and the computer awake), `debuglog.ts` (debug-mode diary), `linkprofile.ts` (optimized connection profile), `playback-faults.ts` (playback faults), `vin.ts` (VIN), `file-dialog.ts` (open and save windows) and `plot-size.ts` (chart size).
+- **Rust app (`src-tauri/src/`):** `files.rs` (open and save files with one-time permission) and `history.rs` (route history).
+- **Core and AI access:** `crates/obd-core/src/optimize.rs` (optimized connection), `blackbox.rs` and `error.rs`; `crates/obd-ai/src/saved.rs` and the `debug/` folder (`export.rs`, `read.rs`, `redact.rs`, `writer.rs`).
 ### Trip screen: from the Start button to the report
 
 ```mermaid
