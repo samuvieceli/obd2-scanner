@@ -135,9 +135,18 @@ export function sendContext() {
   ).catch(() => undefined);
 }
 
+type TextNode = { textContent: string | null; childNodes?: ArrayLike<TextNode> };
+
+/** Text of a node with a space between its parts ("Name" + "PID 0x04", not "NamePID 0x04"). */
+function spacedText(node: TextNode | undefined): string {
+  if (!node) return "";
+  const parts = node.childNodes && node.childNodes.length ? Array.from(node.childNodes, spacedText) : [node.textContent ?? ""];
+  return parts.join(" ");
+}
+
 /** What the person read on the control: a checkbox has its text in its `<label>`. */
-export function controlLabel(el: Pick<HTMLElement, "getAttribute" | "textContent"> & { labels?: ArrayLike<{ textContent: string | null }> | null }): string {
-  const own = el.getAttribute("aria-label") || el.textContent || el.labels?.[0]?.textContent || el.getAttribute("title") || "";
+export function controlLabel(el: Pick<HTMLElement, "getAttribute" | "textContent"> & { labels?: ArrayLike<TextNode> | null }): string {
+  const own = el.getAttribute("aria-label") || el.textContent || spacedText(el.labels?.[0]) || el.getAttribute("title") || "";
   const text = own.replace(/\s+/g, " ").trim();
   return text.length > MAX_LABEL ? `${text.slice(0, MAX_LABEL)}…` : text;
 }

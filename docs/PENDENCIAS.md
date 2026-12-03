@@ -38,6 +38,9 @@ Cada linha traz uma decisão para o dono do projeto. Atualize o status para `abe
 | 03/12/2026 | Interface | Tema Noite: clarear o texto apagado (contraste 3,7:1, abaixo do mínimo 4,5:1)? | Clarear um pouco (ex.: #d0605a), mantendo o vermelho para a visão noturna. | aberta |
 | 03/12/2026 | Interface | O resumo da viagem deve abrir sozinho e tomar o foco ao desligar o motor? | Mostrar um aviso com botão "Ver resumo" em vez de abrir por cima. | aberta |
 | 03/12/2026 | Interface | Dar aos gráficos uma descrição em texto para leitor de tela (nome, último, mínimo, máximo)? | Sim, é pequeno e não muda a tela. | aberta |
+| 03/12/2026 | Conexão | Lembrar o protocolo do carro entre uma abertura e outra do programa (pedir primeiro o último protocolo, com busca automática se falhar)? | Sim: no Onix, a busca automática levou 6,3 s dos 8,9 s da conexão; com o protocolo lembrado cairia para cerca de 3 s. | aberta |
+| 03/12/2026 | Depuração | Gravar no diário do Modo depuração cada alerta que apareceu na tela (parâmetro, valor e limite)? | Sim: hoje não dá para saber, pelo diário, se um alerta tocou durante a sessão. | aberta |
+| 03/12/2026 | Relatório | Deixar fora do mínimo e do máximo do relatório os quadros com ignição ligada e motor parado? | Sim: nesses segundos a central manda valores de repouso (sonda 1,275 V, lambda 0,454) que aparecem como extremos. | aberta |
 
 ## Achados de menor potencial da auditoria
 

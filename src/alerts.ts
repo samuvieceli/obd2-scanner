@@ -15,6 +15,14 @@ const outCount = new Map<string, number>();
 const countedAt = new Map<string, number | undefined>();
 /** Readings in a row that must be outside the limits. */
 const CONFIRM = 2;
+/** Time of the first reading of the current run outside the limits, per key (s). */
+const outSince = new Map<string, number>();
+/**
+ * Long-term fuel trims only matter when they stay off: some engines (GM) report
+ * the learned value of the current load cell, which jumps for a second or two
+ * on a healthy car. These need this many seconds outside the limits.
+ */
+const SUSTAIN_S: Record<string, number> = { ltft_b1: 5, ltft_b2: 5 };
 
 let audio: AudioContext | null = null;
 
@@ -53,6 +61,7 @@ function check() {
       if (activeAlerts.delete(rule.key)) changed = true;
       outCount.delete(rule.key);
       countedAt.delete(rule.key);
+      outSince.delete(rule.key);
       continue;
     }
     // Battery below the limit is normal while cranking: ignore when the
@@ -74,7 +83,11 @@ function check() {
     countedAt.set(rule.key, readAt);
     const seen = out ? (outCount.get(rule.key) ?? 0) + (fresh ? 1 : 0) : 0;
     outCount.set(rule.key, seen);
-    if (out && seen >= CONFIRM && !activeAlerts.has(rule.key)) {
+    if (!out) outSince.delete(rule.key);
+    else if (!outSince.has(rule.key) && readAt !== undefined) outSince.set(rule.key, readAt);
+    const since = outSince.get(rule.key);
+    const sustained = !SUSTAIN_S[rule.key] || (since !== undefined && readAt !== undefined && readAt - since >= SUSTAIN_S[rule.key]);
+    if (out && seen >= CONFIRM && sustained && !activeAlerts.has(rule.key)) {
       activeAlerts.add(rule.key);
       changed = true;
       // A jump in a replay passes over old values: no toast or beep for them.

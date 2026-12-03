@@ -38,6 +38,9 @@ Each row contains a decision for the project owner. Set its status to `open`, `a
 | 2026-12-03 | Interface | Night theme: lighten the dim text (contrast 3.7:1, below the 4.5:1 minimum)? | Lighten it a little (e.g. #d0605a), keeping the red for night vision. | open |
 | 2026-12-03 | Interface | Should the trip summary open by itself and take the focus when the engine is turned off? | Show a notice with a "See summary" button instead of opening on top. | open |
 | 2026-12-03 | Interface | Give charts a text description for screen readers (name, last, minimum, maximum)? | Yes, it is small and does not change the screen. | open |
+| 2026-12-03 | Connection | Remember the car's protocol between program launches (ask for the last protocol first, with the automatic search if it fails)? | Yes: on the Onix, the automatic search took 6.3 s of the 8.9 s connection; with the remembered protocol it would drop to about 3 s. | open |
+| 2026-12-03 | Debug | Write each alert shown on screen (parameter, value and limit) to the Debug mode diary? | Yes: today the diary does not show whether an alert went off during the session. | open |
+| 2026-12-03 | Report | Leave frames with the ignition on and the engine stopped out of the report's minimum and maximum? | Yes: in those seconds the ECU sends rest values (oxygen sensor 1.275 V, lambda 0.454) that show up as extremes. | open |
 
 ## Lower-impact audit findings
 

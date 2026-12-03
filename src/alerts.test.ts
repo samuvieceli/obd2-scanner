@@ -84,3 +84,28 @@ describe("low battery alert after the engine stops", () => {
     expect(alerts.activeAlerts.has("battery_voltage")).toBe(false);
   });
 });
+
+describe("long-term fuel trim", () => {
+  it("ignores a dip of a second or two (GM reports the trim of the current load cell)", async () => {
+    const { alerts, send } = await setup();
+    for (let i = 0; i < 26; i++) send({ ltft_b1: -16.4, rpm: 1700 }, 80); // about 2 s, as in a real Onix drive
+    send({ ltft_b1: -5.5, rpm: 1700 }, 80);
+    expect(alerts.activeAlerts.has("ltft_b1")).toBe(false);
+  });
+
+  it("fires when it stays outside the limits for 5 s", async () => {
+    const { alerts, send } = await setup();
+    for (let i = 0; i < 60; i++) send({ ltft_b1: -18, rpm: 1700 }, 80);
+    expect(alerts.activeAlerts.has("ltft_b1")).toBe(false);
+    for (let i = 0; i < 6; i++) send({ ltft_b1: -18, rpm: 1700 }, 80);
+    expect(alerts.activeAlerts.has("ltft_b1")).toBe(true);
+  });
+
+  it("starts the 5 s again after coming back inside the limits", async () => {
+    const { alerts, send } = await setup();
+    for (let i = 0; i < 50; i++) send({ ltft_b1: -18, rpm: 1700 }, 80);
+    send({ ltft_b1: -5, rpm: 1700 }, 80);
+    for (let i = 0; i < 50; i++) send({ ltft_b1: -18, rpm: 1700 }, 80);
+    expect(alerts.activeAlerts.has("ltft_b1")).toBe(false);
+  });
+});

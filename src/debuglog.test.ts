@@ -122,6 +122,12 @@ describe("debug diary clicks", () => {
     expect(controlLabel(control({}, "", "  Rotação do motor\n "))).toBe("Rotação do motor");
   });
 
+  it("keeps a space between the parts of the label", () => {
+    const text = (s: string) => ({ textContent: s });
+    const label = { textContent: "Carga calculada do motorPID 0x04 · %", childNodes: [text("Carga calculada do motor"), { textContent: "PID 0x04 · %", childNodes: [text("PID 0x04 · %")] }] };
+    expect(controlLabel({ getAttribute: () => null, textContent: "", labels: [label] })).toBe("Carga calculada do motor PID 0x04 · %");
+  });
+
   it("prefers the control's own name and falls back to its title", () => {
     expect(controlLabel(control({ "aria-label": "Fechar" }, "", "outro"))).toBe("Fechar");
     expect(controlLabel(control({ title: "Dica" }, ""))).toBe("Dica");
