@@ -25,6 +25,8 @@ Cada linha traz uma decisão para o dono do projeto. Atualize o status para `abe
 | 02/12/2026 | Alertas | Ler sempre, em ritmo lento, os parâmetros com alerta ligado (temperatura do motor, bateria) mesmo quando saem do painel? | Sim: na sessão real de 02/12 a temperatura e a bateria ficaram sem leitura e os alertas delas não tinham como avisar. | recusada |
 | 02/12/2026 | Salvamento | Gravar sempre velocidade e temperatura do motor, mesmo fora do painel, como a caixa-preta faz? | Sim: a gravação real de 02/12 (17 min) ficou sem distância porque a velocidade estava fora do painel. | recusada |
 | 02/12/2026 | Salvamento | Guardar a central de origem de cada leitura só quando ela muda? | Sim: a gravação real de 02/12 ficaria 55% menor (6,4 MB para 2,9 MB), sem perder informação. | feita |
+| 03/12/2026 | Conexão | Bluetooth LE: quando o adaptador não usa nenhum serviço conhecido de OBD, perguntar antes de mandar comandos para um serviço desconhecido? | Sim: perguntar uma vez por aparelho e lembrar a resposta. | aberta |
+| 03/12/2026 | Conexão | Fazer o simulador imitar duas centrais respondendo e o atraso que o dígito de resposta causa, para testar a volta ao modo padrão sem carro? | Sim: muda só testes e demonstração. | aberta |
 | 03/12/2026 | Salvamento | Quando uma viagem salva está sem amostras, a cópia de segurança deve pular só essa viagem (e avisar qual) em vez de falhar inteira? | Sim: hoje uma única viagem danificada impede qualquer cópia com viagens. | aberta |
 | 03/12/2026 | Salvamento | Limpar no início do programa o relatório temporário do PDF (contém o chassi) que sobra após uma queda? | Sim: hoje ele só é apagado no próximo PDF. | aberta |
 | 03/12/2026 | Diagnóstico | Manter na tela o último resultado da mistura durante acelerada forte e freio-motor, como o manual e o código prometem, ou corrigir o manual? | Manter na tela (por até 1 minuto, como a marcha lenta e o catalisador); hoje o aviso some e volta a cada ultrapassagem. | aberta |
@@ -48,6 +50,10 @@ Cada linha traz uma decisão para o dono do projeto. Atualize o status para `abe
 - **Itens salvos para a IA:** uma fonte local danificada pode interromper a sincronização das demais cópias.
 - **Varredura visual do CI:** o runner Windows falhou ao conectar ao WebView2, embora o teste de instalação e o CI obrigatório tenham passado.
 - **Dependências:** o alerta [Dependabot #1](https://github.com/samuvieceli/obd2-scanner/security/dependabot/1) aponta uma versão de `glib` usada pela pilha gráfica Linux. O aplicativo é distribuído para Windows e seu código não chama a API afetada diretamente.
+- **Bluetooth LE:** se o adaptador sai do alcance, a queda pode só ser notada pelo tempo esgotado dos pedidos, e não na hora.
+- **Velocidade da porta serial:** a detecção aceita qualquer `>` na resposta; com ruído na velocidade errada, pode escolher a velocidade errada e a conexão falha (basta tentar de novo).
+- **Wi-Fi:** sem keepalive, um adaptador que some sem fechar a conexão só é notado pelo tempo esgotado.
+- **Teste do adaptador:** uma falha ao devolver o adaptador ao normal depois do teste não é informada (o `ATZ` seguinte resolve).
 - **Chassi (VIN):** caminhões pesados e motos da América do Norte de 2010 em diante podem ter número na 7ª posição; o ano do modelo sai 30 anos mais velho. Não afeta carros brasileiros.
 - **Códigos de falha:** C0035 e C0050 mostram só o significado da lista antiga (os vizinhos C0040 e C0045 já mostram os dois); C0075 tem o texto em inglês emendado; códigos P3xxx sem descrição recebem a dica de sistema da faixa P0; as dicas "apague os códigos e veja quais voltam" poderiam lembrar de salvar o quadro congelado antes.
 - **Teste de bateria:** os limites da partida (10,0 V e 9,6 V) são de bateria comum; uma AGM de carro start-stop envelhecida pode passar como boa.

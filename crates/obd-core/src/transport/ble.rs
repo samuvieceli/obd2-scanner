@@ -40,13 +40,18 @@ const KNOWN_LONG_SERVICES: [u128; 3] = [
 ];
 /// Standard services that never carry adapter data.
 const IGNORED_SERVICES: [u16; 4] = [0x1800, 0x1801, 0x180A, 0x180F];
-/// Firmware update services (Nordic DFU, Nordic legacy DFU, TI OAD): they
-/// also have write and notify characteristics, and writing OBD commands
-/// there must never happen.
-const FIRMWARE_UPDATE_SERVICES: [u128; 3] = [
+/// Firmware update services (Nordic DFU, Nordic legacy DFU, TI OAD, Dialog
+/// SUOTA, Silicon Labs OTA, Cypress/Infineon bootloader, Zephyr MCUmgr SMP):
+/// they also have write and notify characteristics, and writing OBD
+/// commands there must never happen.
+const FIRMWARE_UPDATE_SERVICES: [u128; 7] = [
     0x0000FE59_0000_1000_8000_00805F9B34FB,
     0x00001530_1212_EFDE_1523_785FEABCD123,
     0xF000FFC0_0451_4000_B000_000000000000,
+    0x0000FEF5_0000_1000_8000_00805F9B34FB,
+    0x1D14D6EE_FD63_4FA1_BFA4_8F47B42119F0,
+    0x00060000_F8CE_11E4_ABF4_0002A5D5C51B,
+    0x8D53DC1D_1DB7_4CD3_868B_8A527460AA84,
 ];
 /// Conservative write size: fits the default BLE MTU (23 bytes − 3).
 const CHUNK: usize = 20;
@@ -457,6 +462,17 @@ mod tests {
             CharPropFlags::WRITE | CharPropFlags::NOTIFY,
         )];
         assert!(pick_characteristics(&only_dfu).is_none());
+        // Every listed update service, even with UART-like properties.
+        for svc in FIRMWARE_UPDATE_SERVICES {
+            let c = Characteristic {
+                service_uuid: uuid::Uuid::from_u128(svc),
+                ..dfu(
+                    0xDA2E7828_FBCE_4E01_AE9E_261174997C48,
+                    CharPropFlags::WRITE_WITHOUT_RESPONSE | CharPropFlags::NOTIFY,
+                )
+            };
+            assert!(pick_characteristics(&[c]).is_none());
+        }
     }
 
     #[test]

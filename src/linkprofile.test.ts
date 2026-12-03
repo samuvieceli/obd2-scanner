@@ -191,6 +191,9 @@ describe("connection profile files", () => {
     const f = toLinkFile(recipe(), { ...recipe().fit, model: " Onix\n  Plus ", adapterName: "x".repeat(99) });
     expect(f.fit.model).toBe("Onix Plus");
     expect(f.fit.adapterName).toHaveLength(60);
+    // The joined name also fits, so the file can be read back.
+    expect(f.name.length).toBeLessThanOrEqual(60);
+    expect("recipe" in parseLinkFile(text(f))).toBe(true);
   });
 
   it("imports its own file when the adapter, make and model names are long", () => {

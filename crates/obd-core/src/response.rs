@@ -63,13 +63,15 @@ pub fn check_errors(lines: &[String]) -> Result<()> {
     let has_data = all_text
         .iter()
         .any(|l| parse_hex_line(l).is_some() || is_frame_line(l));
+    // K-line init failures print "BUS INIT: ...ERROR" before it: the more
+    // useful "car not answering" must not be hidden by that "ERROR".
+    if all_text.iter().any(|l| l.contains("UNABLE TO CONNECT")) {
+        return Err(ObdError::UnableToConnect);
+    }
     for l in &all_text {
         let l = l.as_str();
         if l == "?" {
             return Err(ObdError::UnknownCommand);
-        }
-        if l.contains("UNABLE TO CONNECT") {
-            return Err(ObdError::UnableToConnect);
         }
         // These mean the data on screen may be truncated or corrupt even
         // when some hex is present: report them so the request is retried.
@@ -203,8 +205,9 @@ pub fn assemble_messages(lines: &[String]) -> Vec<Vec<u8>> {
 /// With headers off, two units sending long answers at the same time (for
 /// example engine and gearbox for `03` or `0902`) show up as interleaved
 /// frames that cannot be told apart: a new length line arrives before the
-/// previous message is complete. The caller then asks again with headers on
-/// and uses [`assemble_can_with_headers`].
+/// previous message is complete, or another unit's single frame arrives in
+/// the middle of it. The caller then asks again with headers on and uses
+/// [`assemble_can_with_headers`].
 pub fn has_interleaved_frames(lines: &[String]) -> bool {
     // (declared length, bytes received so far) of the message in progress.
     let mut open: Option<(usize, usize)> = None;
@@ -215,10 +218,12 @@ pub fn has_interleaved_frames(lines: &[String]) -> bool {
                 return true;
             }
             open = Some((usize::from_str_radix(&compacted, 16).unwrap_or(0), 0));
-        } else if let Some((_, rest)) = split_frame_index(line)
-            && let (Some((_, got)), Some(bytes)) = (open.as_mut(), parse_hex_line(rest))
-        {
-            *got += bytes.len();
+        } else if let Some((_, rest)) = split_frame_index(line) {
+            if let (Some((_, got)), Some(bytes)) = (open.as_mut(), parse_hex_line(rest)) {
+                *got += bytes.len();
+            }
+        } else if parse_hex_line(line).is_some() && open.is_some_and(|(len, got)| got < len) {
+            return true;
         }
     }
     false
@@ -333,6 +338,17 @@ mod tests {
     }
 
     #[test]
+    fn unable_to_connect_wins_over_the_bus_init_error() {
+        let got = check_errors(&clean_lines(
+            "BUS INIT: ...ERROR\rUNABLE TO CONNECT\r>",
+            "0100",
+        ));
+        assert!(matches!(got, Err(ObdError::UnableToConnect)));
+        let got = check_errors(&clean_lines("BUS INIT: ...ERROR\r>", "0100"));
+        assert!(matches!(got, Err(ObdError::Bus(_))));
+    }
+
+    #[test]
     fn parses_hex_with_and_without_spaces() {
         assert_eq!(
             parse_hex_line("41 0C 1A F8"),
@@ -411,6 +427,19 @@ mod tests {
         assert!(has_interleaved_frames(&off));
         let clean = lines(&["00A", "0: 43 04 01 33 02 20", "1: 03 00 11 00 00 00 00"]);
         assert!(!has_interleaved_frames(&clean));
+        // Another unit's single frame in the middle of the engine's long
+        // answer: without headers the engine message would be lost.
+        let single_inside = lines(&["00A", "0: 43 04 01 33 02 20", "43 00", "1: 03 00 11 00"]);
+        assert!(has_interleaved_frames(&single_inside));
+        // Before or after a complete long answer it is not a mix.
+        let around = lines(&[
+            "43 00",
+            "00A",
+            "0: 43 04 01 33 02 20",
+            "1: 03 00 11 00",
+            "43 00",
+        ]);
+        assert!(!has_interleaved_frames(&around));
 
         let on = lines(&[
             "7E8 10 0A 43 04 01 33 02 20",

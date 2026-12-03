@@ -19,4 +19,5 @@
 | Botão "Salvar PDF direto" | Gere um relatório, salve pelo botão e abra o arquivo gravado. | Auditorias de 02/12/2026 | a testar |
 | Bluetooth LE com hardware real | Conecte, desconecte, provoque uma expiração ao abrir a conexão e tente conectar de novo. | Auditorias de 02/12/2026 | a testar |
 | Confirmação de parada para apagar códigos | Em ambiente de teste, use o adaptador real para conferir a leitura de giro e velocidade com o carro parado. Faça a primeira verificação com o simulador para preservar os códigos do veículo. | Auditoria OBD2 | a testar |
+| Perfil otimizado com a ignição desligada | Com um perfil otimizado escolhido, conecte com a ignição desligada, ligue o motor e confira se o selo volta a "otimizado" sozinho. | Auditoria de conexão 03/12/2026 | a testar |
 | Leitor de tela e cores (auditoria de 03/12) | Com o Narrador do Windows ligado, provoque um erro e confira se ele é lido na hora; envie um comando no Terminal e confira se só a resposta é lida. No tema claro, veja se o menu ativo, os chips e os códigos de falha ficam legíveis. | Auditoria de interface de 03/12/2026 | a testar |
