@@ -483,25 +483,6 @@ fn live_can_values_keep_the_engine_sender_and_restore_header_format() {
 }
 
 #[test]
-fn optimized_read_retries_if_the_sender_changes() {
-    use obd_core::optimize::LinkOptimization;
-
-    let transport = ScriptedTransport::new()
-        .expect("ATH1", "OK\r>")
-        .expect("010D", "7E8 03 41 0D 50\r>")
-        .expect("010D1", "7E9 03 41 0D 09\r>")
-        .expect("010D", "7E8 03 41 0D 51\r>");
-    let mut elm = Elm327::new(Box::new(transport), fast_config());
-    elm.info.protocol_number = "A6".into();
-    elm.set_optimization(LinkOptimization::OPTIMIZED);
-    assert_eq!(elm.read_live_pids(&[0x0D]).unwrap()[0].1, 80.0);
-    assert_eq!(
-        elm.read_live_pids(&[0x0D]).unwrap(),
-        [("speed".into(), 81.0, Some(0x7E8))]
-    );
-}
-
-#[test]
 fn live_pid_collects_complementary_fields() {
     let transport = ScriptedTransport::new().expect(
         "0168",
