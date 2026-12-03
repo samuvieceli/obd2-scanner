@@ -5,7 +5,8 @@ import { api, type AdapterInfo, type AdapterReport, type BleDevice, type Connect
 import { t } from "../i18n";
 import { emit, invalidateLiveReadings, isDemo, on, resetLiveData, setProblemPanel, state } from "../store";
 import { busy, button, clear, errorText, h, infoTip, section, toast } from "../ui";
-import { addProfileForVin, matchVin, prefs, profile, savePrefs, useStandardProfile } from "../prefs";
+import { addProfileForVin, addProfileWithoutVin, adoptVin, matchVin, prefs, profile, savePrefs, setActiveProfile } from "../prefs";
+import { chooseCar } from "./car-choice";
 import { adapterPlace, rememberProtocol, withRememberedProtocol } from "../protocolmemory";
 import { isRecord } from "../storage";
 import { normalizeVin, vehicleChange } from "../vin";
@@ -15,44 +16,74 @@ import { loadMaker } from "../maker";
 import { currentHistoryVehicle } from "../history";
 import { applyLinkProfile, carIdentified, linkChoiceField, linkModeBadge, openLinkTestChoice } from "./link-optimization";
 
-/** Picks the vehicle profile of the connected car and says so. */
-let offeredVin: { connectionId: number; vin: string } | null = null;
+/** The car question already asked on this connection (one per car). */
+let askedCar: { connectionId: number; vin: string | null } | null = null;
 
-export function reportVin(value: string | null) {
-  // The virtual car's VIN must not be learned by (or switch) a real profile.
-  const vin = normalizeVin(value);
-  if (isDemo()) return;
-  if (!vin) {
-    keepProtocol();
-    void api.debugHistoryVehicle(currentHistoryVehicle()).catch(() => undefined);
-    carIdentified();
-    return;
-  }
-  const m = matchVin(vin);
-  if (m.kind === "switched") toast(t("profiles.switched", { name: m.profile.name }), "ok");
+/** Saving of this connection decided: tells the screens that care (black box, trip). */
+function settleCar(choice: typeof state.carSave) {
+  if (state.carSave === choice) return;
+  state.carSave = choice;
+  emit("car-save");
+}
+
+function afterCarSettled() {
   emit("history");
   void api.debugHistoryVehicle(currentHistoryVehicle()).catch(() => undefined);
-  if (m.kind !== "unknown") {
-    keepProtocol();
-    carIdentified();
-    return;
-  }
-  const { connectionId, linkRevision } = state;
-  if (offeredVin?.connectionId === connectionId && offeredVin.vin === vin) return;
-  offeredVin = { connectionId, vin };
-  useStandardProfile();
-  void ask(t("archive.createProfileQuestion", { vin }), {
-    title: t("archive.identify"),
-    okLabel: t("archive.createProfile"),
-    cancelLabel: t("archive.useDefault"),
-  }).then((create) => {
-    if (!currentLink(connectionId, linkRevision) || normalizeVin(state.vehicle?.identity.vin) !== vin || isDemo()) return;
-    if (create) {
-      addProfileForVin(vin);
-      // Right after creating the car profile: offer to optimize its connection.
-      carIdentified();
+  if (state.carSave !== "saving") return;
+  keepProtocol();
+  // Right after the car profile is known: offer to optimize its connection.
+  carIdentified();
+}
+
+/**
+ * Settles the vehicle profile of the connected car. A known VIN picks its
+ * profile by itself. A new VIN, or no VIN at all, asks the person which car
+ * it is (or to save nothing); until then nothing of this connection is kept.
+ */
+export function reportVin(value: string | null) {
+  // The virtual car's VIN must not be learned by (or switch) a real profile.
+  if (isDemo()) return;
+  const vin = normalizeVin(value);
+  if (vin) {
+    const m = matchVin(vin);
+    if (m.kind === "switched") toast(t("profiles.switched", { name: m.profile.name }), "ok");
+    if (m.kind !== "unknown") {
+      askedCar = { connectionId: state.connectionId, vin };
+      settleCar("saving");
+      afterCarSettled();
+      return;
     }
-    keepProtocol();
+  }
+  const { connectionId } = state;
+  if (askedCar?.connectionId === connectionId && askedCar.vin === vin) return;
+  askedCar = { connectionId, vin };
+  settleCar("pending");
+  afterCarSettled();
+  void chooseCar(vin).then((choice) => {
+    const sameCar = state.connection === "connected" && state.connectionId === connectionId &&
+      normalizeVin(state.vehicle?.identity.vin) === vin && !isDemo();
+    if (!sameCar) {
+      // The car changed while the question was open: ask again for the new one.
+      if (askedCar?.connectionId === connectionId && askedCar.vin === vin) askedCar = null;
+      return;
+    }
+    if (choice === "off") {
+      settleCar("off");
+      toast(t("carSave.offToast"), "info");
+    } else if (choice === "new") {
+      const created = vin ? addProfileForVin(vin) : addProfileWithoutVin();
+      settleCar("saving");
+      toast(t("carSave.created", { name: created.name }), "ok");
+    } else if (vin ? adoptVin(choice.profileId, vin) : prefs().profiles.some((p) => p.id === choice.profileId)) {
+      if (!vin) setActiveProfile(choice.profileId);
+      settleCar("saving");
+      toast(t(vin ? "carSave.adopted" : "profiles.switched", { name: profile().name }), "ok");
+    } else {
+      // The profile got a VIN or was removed meanwhile: nothing is saved.
+      settleCar("off");
+      toast(t("carSave.offToast"), "info");
+    }
+    afterCarSettled();
   }).catch((err) => toast(errorText(err), "error"));
 }
 
@@ -125,9 +156,13 @@ async function confirmSameVehicle() {
   endDriveForOtherVehicle();
   void finishJourneyForOtherVehicle();
   resetLiveData();
-  useStandardProfile();
   toast(t("profiles.otherCarConfirmed"), "info");
   emit("connection");
+  // Another car that gives no VIN: which profile it is, or save nothing.
+  // The old car's identity no longer describes the connected one.
+  state.vehicle = null;
+  askedCar = null;
+  reportVin(null);
   if (recording && state.recording.activeId === recording) {
     const status = await api.stopRecording(recording).catch((error) => {
       toast(errorText(error), "error");
@@ -186,7 +221,7 @@ let protocolPlace: string | null = null;
 
 /** Keeps the protocol found for this adapter and the car profile now in use. */
 function keepProtocol() {
-  if (isDemo() || state.vehicleError || !state.adapter) return;
+  if (isDemo() || state.carSave !== "saving" || state.vehicleError || !state.adapter) return;
   const p = prefs();
   const memory = rememberProtocol(p.protocolMemory, profile().id, protocolPlace, state.adapter.protocol_number);
   if (memory !== p.protocolMemory) savePrefs({ protocolMemory: memory });
@@ -201,6 +236,7 @@ export async function identifyVehicleAfterConnect() {
   if (!current()) return;
   const trip = activeJourney;
   const vin = normalizeVin(info?.identity.vin);
+  let sameTripCar = false;
   if (trip) {
     const previousVin = normalizeVin(trip.meta.vehicleVin);
     const same = previousVin && vin ? previousVin === vin : await ask(t("profiles.sameCarQuestion"), {
@@ -213,18 +249,26 @@ export async function identifyVehicleAfterConnect() {
     });
     if (!current()) return;
     if (activeJourney === trip) {
-      if (same) trip.meta.vehicleVin = vin ?? previousVin;
-      else {
+      if (same) {
+        trip.meta.vehicleVin = vin ?? previousVin;
+        sameTripCar = !vin;
+      } else {
         await finishJourneyForOtherVehicle();
         if (!current()) return;
-        if (!vin) useStandardProfile();
       }
     }
   }
   if (info) {
     state.vehicle = info;
-    reportVin(info.identity.vin);
     void loadMaker();
+  }
+  if (sameTripCar) {
+    // No VIN, but the person said it is the car of the running trip.
+    askedCar = { connectionId, vin: null };
+    settleCar("saving");
+    afterCarSettled();
+  } else {
+    reportVin(info?.identity.vin ?? null);
   }
   state.identifyingVehicle = false;
   emit("connection");
@@ -321,6 +365,8 @@ export function markDisconnected() {
   vehicleSearchSince = null;
   reconnectOff = null;
   state.connection = "disconnected";
+  state.carSave = "pending";
+  askedCar = null;
   state.identifyingVehicle = false;
   state.link = null;
   state.adapter = null;
@@ -748,6 +794,7 @@ export function mount(root: HTMLElement) {
       state.demoEngineOff = false;
       state.readingPaused = false;
       state.connection = "connected";
+      state.carSave = "pending";
       state.adapter = res.adapter;
       state.linkRevision = res.linkRevision;
       state.vehicleError = res.vehicleError;

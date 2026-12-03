@@ -35,9 +35,13 @@ export function currentHistoryVehicle(): HistoryVehicle {
   const demo = isDemo();
   const active = profile();
   const vin = demo ? null : normalizeVin(state.vehicle?.identity.vin);
+  // Without a VIN, the active profile is this car's only once the person
+  // chose it for this connection (or nothing is connected: the screens show
+  // the active car).
+  const chosen = state.connection !== "connected" || state.carSave === "saving";
   const selected = vin
     ? prefs().profiles.find((item) => item.id !== STANDARD_PROFILE && normalizeVin(item.vin) === vin)
-    : active.id !== STANDARD_PROFILE && (active.id !== FIRST_PROFILE || !!normalizeVin(active.vin)) ? active : undefined;
+    : active.id !== STANDARD_PROFILE && chosen ? active : undefined;
   return {
     vin,
     profileId: selected?.id ?? null,

@@ -1344,7 +1344,10 @@ async fn add_recording_diagnostics(
             let mut r = state.recorder.lock().unwrap();
             let is_active = r.active_id() == Some(id.as_str());
             let attached = r.attach(&id, &mut snapshot);
-            let demo = r.last.as_ref().is_some_and(|s| s.is_demo());
+            let demo = r.last.as_ref().is_some_and(|s| s.is_demo())
+                || r.last_capture
+                    .as_ref()
+                    .is_some_and(|(capture, _, _)| capture.id == id && capture.vehicle.demo);
             (attached, is_active, demo)
         };
         if is_active || (attached && demo) {
@@ -1492,12 +1495,18 @@ async fn export_session(
     path: String,
     recording_id: Option<String>,
 ) -> CmdResult<Option<CmdError>> {
-    let (id, session) = {
+    let (id, session, unsaved) = {
         let r = state.recorder.lock().unwrap();
         let id = r
             .last_capture
             .as_ref()
             .map(|(capture, _, _)| capture.id.clone());
+        // Not kept in the history (demo or a car the window does not save):
+        // the exported file is the only copy, nothing to mark as kept.
+        let unsaved = r
+            .last_capture
+            .as_ref()
+            .is_some_and(|(capture, _, _)| capture.vehicle.demo);
         if recording_id.is_some() && id != recording_id {
             return Err(CmdError::other("no_recording", "recording changed"));
         }
@@ -1506,6 +1515,7 @@ async fn export_session(
             r.last
                 .clone()
                 .ok_or_else(|| CmdError::other("no_recording", "nothing recorded yet"))?,
+            unsaved,
         )
     };
     let extensions = match format.as_str() {
@@ -1518,6 +1528,7 @@ async fn export_session(
         write_recording(&session, &format, &path)?;
         debug::saved("recording_export", &path);
         if !session.is_demo()
+            && !unsaved
             && let Some(id) = id
         {
             let error = history::keep_exported_recording(&app.state::<AppState>(), &id).err();

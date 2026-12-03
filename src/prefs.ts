@@ -210,6 +210,9 @@ export function parsePrefs(raw: unknown): Prefs {
       mafFactor: Number.isFinite(merged.mafFactor) && merged.mafFactor > 0 ? merged.mafFactor : 1,
     };
   });
+  // "Padrão" belongs to the demo only and lives while it is open: one left
+  // behind (program closed during the demo, an older version) is dropped.
+  profiles = profiles.filter((p) => p.id !== STANDARD_PROFILE);
   if (!profiles.length) profiles = [newProfile(t("profiles.defaultName"), FIRST_PROFILE)];
   const active = profiles.some((p) => p.id === stored.activeProfile) ? stored.activeProfile! : profiles[0].id;
   return {
@@ -355,12 +358,57 @@ export function setActiveProfile(id: string) {
   emit("profile");
 }
 
-export function useStandardProfile() {
-  const { profiles } = prefs();
-  if (!profiles.some((p) => p.id === STANDARD_PROFILE)) {
-    savePrefs({ profiles: [...profiles, newProfile(t("archive.defaultProfile"), STANDARD_PROFILE)] });
-  }
+/** Profile in use before the demo opened, put back when it closes. */
+let beforeDemo: string | null = null;
+
+/**
+ * The demo uses "Padrão", a profile made fresh for it: nothing the person
+ * changes there touches a real car, and it is gone when the demo closes.
+ */
+export function enterDemoProfile() {
+  if (beforeDemo !== null) return;
+  const { profiles, activeProfile } = prefs();
+  beforeDemo = activeProfile;
+  savePrefs({ profiles: [...profiles.filter((p) => p.id !== STANDARD_PROFILE), newProfile(t("archive.defaultProfile"), STANDARD_PROFILE)] });
   setActiveProfile(STANDARD_PROFILE);
+}
+
+export function leaveDemoProfile() {
+  if (beforeDemo === null) return;
+  const previous = beforeDemo;
+  beforeDemo = null;
+  const profiles = prefs().profiles.filter((p) => p.id !== STANDARD_PROFILE);
+  const active = profiles.find((p) => p.id === previous) ?? profiles[0];
+  savePrefs({ profiles, activeProfile: active.id });
+  emit("profile");
+}
+
+/** Profiles a car without a known VIN may be: real ones whose VIN was never read. */
+export function profilesWithoutVin(): Profile[] {
+  return prefs().profiles.filter((p) => p.id !== STANDARD_PROFILE && !normalizeVin(p.vin));
+}
+
+/**
+ * Gives `vin` to a profile that has none yet ("Meu carro" before its first
+ * connection) and makes it active. Refused when another profile owns that
+ * VIN or this one already has another: one car, one profile.
+ */
+export function adoptVin(id: string, vin: string): boolean {
+  const target = prefs().profiles.find((p) => p.id === id);
+  if (!target || target.id === STANDARD_PROFILE || normalizeVin(target.vin)) return false;
+  if (prefs().profiles.some((p) => normalizeVin(p.vin) === vin)) return false;
+  saveProfile({ vin }, id);
+  setActiveProfile(id);
+  emit("profile");
+  return true;
+}
+
+/** New profile for a car that gives no VIN, made active. */
+export function addProfileWithoutVin(): Profile {
+  const created = newProfile(t("profiles.newName", { n: prefs().profiles.length + 1 }), crypto.randomUUID());
+  savePrefs({ profiles: [...prefs().profiles, created], activeProfile: created.id });
+  emit("profile");
+  return created;
 }
 
 /** What to tell the user after the connected car's VIN became known. */
@@ -380,13 +428,14 @@ export function matchVin(vin: string): VinMatch {
   return { kind: "unknown" };
 }
 
-export function addProfileForVin(vin: string) {
+export function addProfileForVin(vin: string): Profile {
   const known = prefs().profiles.find((p) => p.id !== STANDARD_PROFILE && normalizeVin(p.vin) === vin);
   if (known) {
     setActiveProfile(known.id);
-    return;
+    return known;
   }
   const created = { ...newProfile(t("profiles.newName", { n: prefs().profiles.length + 1 }), crypto.randomUUID()), vin };
   savePrefs({ profiles: [...prefs().profiles, created], activeProfile: created.id });
   emit("profile");
+  return created;
 }

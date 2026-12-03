@@ -3,7 +3,7 @@
 // spreadsheet (CSV) and image card. Saved recordings can be analysed the
 // same way. The automatic trip history (every drive) is at the bottom.
 import { pickExport, pickRecording } from "../file-dialog";
-import { api } from "../api";
+import { api, type Session } from "../api";
 import { drivesOf, fuelGroup, usualKmPerL } from "../drives";
 import { fmtNum, getLang, pidText, t } from "../i18n";
 import { fuelReading, validFuelSnapshot } from "../fuel-calculation";
@@ -12,9 +12,11 @@ import { advantage, analyze, applyCuts, averageOf, compare, keepOnly, logFromFra
 import { evaluate, overall, type CheckItem } from "../precheck";
 import { active, activeTotals, canReadTrip, endJourney, noteFuelMethod, setJourneyTotals, startJourney, tripProfileMatches } from "../journey-live";
 import { deleteJourney, listJourneys, loadLog, saveJourney, type JourneyMeta } from "../journey-store";
-import { prefs, profile } from "../prefs";
+import { STANDARD_PROFILE, prefs, profile, type Profile } from "../prefs";
+import { normalizeVin } from "../vin";
+import { ask } from "@tauri-apps/plugin-dialog";
 import { copyCard, drawCard } from "../share";
-import { emit, isDemo, isSupported, on, readKeys, recentValues, state } from "../store";
+import { emit, isDemo, isSupported, notSaving, on, readKeys, recentValues, state } from "../store";
 import { busy, button, clear, displayValue, errorText, fmtValue, h, infoTip, section, timestampForFile, toast, unitOf } from "../ui";
 import { coverageNote, coverageText, driveHistorySection, distanceText, economyText, moneyText, volumeText } from "./drive-history";
 import { fuelCoverage } from "../fuel-coverage";
@@ -127,6 +129,37 @@ function kv(rows: Row[]): HTMLElement {
   );
 }
 
+/**
+ * The car a recording file belongs to, before it becomes a trip: never the
+ * demo's, the profile of the VIN saved in the file, or (no VIN in the file)
+ * the active car once the person confirms it. Null: not imported.
+ */
+export async function importOwner(session: Session): Promise<Profile | null> {
+  if (session.adapter.includes("(Demo") || session.adapter === "Demo") {
+    toast(t("carSave.importDemo"), "info");
+    return null;
+  }
+  const vin = normalizeVin(session.vehicle?.vin);
+  if (vin) {
+    const owner = prefs().profiles.find((p) => p.id !== STANDARD_PROFILE && normalizeVin(p.vin) === vin);
+    if (!owner) toast(t("carSave.importNoProfile", { vin }), "info");
+    else if (owner.id !== profile().id) toast(t("carSave.importOther", { name: owner.name }), "info");
+    return owner ?? null;
+  }
+  const active = profile();
+  if (active.id === STANDARD_PROFILE) {
+    toast(t("carSave.importInDemo"), "info");
+    return null;
+  }
+  const yes = await ask(t("carSave.importNoVinQuestion", { name: active.name }), {
+    title: t("journey.import"),
+    okLabel: t("carSave.yes"),
+    cancelLabel: t("carSave.no"),
+  }).catch(() => false);
+  if (!yes) toast(t("carSave.importNoVinNo"), "info");
+  return yes ? active : null;
+}
+
 export function mount(root: HTMLElement) {
   const page = h("div", { class: "page journey" });
   root.append(page);
@@ -220,9 +253,11 @@ export function mount(root: HTMLElement) {
     nowBox.append(
       h("p", null, t("journey.startHelp")),
       isDemo() ? h("p", { class: "muted small" }, t("demoMode.journey")) : "",
+      !isDemo() && state.connection === "connected" && notSaving()
+        ? h("p", { class: "muted small" }, t(state.carSave === "off" ? "carSave.unsaved" : "carSave.pending")) : "",
       h("div", { class: "row wrap" }, startBtn, checkBtn),
       checkBox,
-      !canReadTrip() && !isDemo() && !state.playback
+      !canReadTrip() && !notSaving() && !state.playback
         ? h("p", { class: "muted small" }, t("journey.needConnection"), " ", h("a", { href: "#/connection" }, t("common.goToConnection"))) : "",
       h("p", { class: "muted small" }, t("journey.laptopHelp")),
     );
@@ -236,7 +271,8 @@ export function mount(root: HTMLElement) {
     if (!path || Array.isArray(path)) return;
     await busy(btn, async () => {
       const session = await api.loadSession(path);
-      const p = profile();
+      const p = await importOwner(session);
+      if (!p) return;
       const s = validFuelSnapshot(session.fuel_snapshot) ? session.fuel_snapshot : undefined;
       const startedAt = session.started_at_unix_ms || Date.now();
       const meta: JourneyMeta = {
@@ -645,6 +681,9 @@ export function mount(root: HTMLElement) {
   let lastLive = 0;
   const offs = [
     on("connection", () => {
+      if (!checking) renderNow();
+    }),
+    on("car-save", () => {
       if (!checking) renderNow();
     }),
     on("journey", () => {

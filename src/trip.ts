@@ -2,7 +2,7 @@
 import { api } from "./api";
 import { isCalc } from "./calc";
 import { fuelInterval, fuelReading, instantEconomy, validFuelSnapshot, type FuelMethod, type FuelSnapshot } from "./fuel-calculation";
-import { emit, hasLiveReadings, isDemo, on, pushCalculated, readKeys, recentFuelValues, state } from "./store";
+import { emit, hasLiveReadings, notSaving, on, pushCalculated, readKeys, recentFuelValues, state } from "./store";
 import { prefs, profile, savePrefs, saveProfile, type Profile } from "./prefs";
 import { advanceFill, closeFill, loadFill, observeFill, saveFill, startFill, type FillResult, type FillTracker } from "./refuel";
 import { advance, advanceTotals, EngineOffGate, loadMeters, MAX_STEP_S, resetMeter, saveMeters, type TripId, type TripMeters } from "./trips";
@@ -77,15 +77,16 @@ const engineOff = new EngineOffGate();
 let metersFor = "";
 let tripMeters: TripMeters | null = null;
 let lastSave = 0;
-/** Trip A/B of the virtual car (memory only, forgotten when the program closes). */
+/** Trip A/B of a car not being saved: the demo, or a car whose profile is not settled
+ *  or that the person chose not to save (memory only, see `notSaving`). */
 let demoMeters: TripMeters | null = null;
 const EMPTY_STORE = { getItem: () => null };
 const SAVE_EVERY_MS = 10_000;
 
 /** Trip A and B of the active vehicle profile. */
 export function meters(): TripMeters {
-  // The virtual car counts on a throwaway meter: never saved, never added to the real one.
-  if (isDemo()) return (demoMeters ??= loadMeters("\0demo", EMPTY_STORE));
+  // A car not being saved counts on a throwaway meter: never saved, never added to a real one.
+  if (notSaving()) return (demoMeters ??= loadMeters("\0demo", EMPTY_STORE));
   const id = profile().id;
   if (!tripMeters || metersFor !== id) {
     if (tripMeters) saveMeters(metersFor, tripMeters);
@@ -102,14 +103,14 @@ let fill: FillTracker | null = null;
 let demoFill: FillTracker | null = null;
 
 function setFill(f: FillTracker | null) {
-  if (isDemo()) demoFill = f;
+  if (notSaving()) demoFill = f;
   else fill = f;
 }
 
 /** The running pump calibration of the active profile, if any. */
 export function fillTracker(): FillTracker | null {
   // Pump calibration of the virtual car is memory only too.
-  if (isDemo()) return demoFill;
+  if (notSaving()) return demoFill;
   const id = profile().id;
   if (fillFor !== id) {
     if (fillFor) saveFill(fillFor, fill);
@@ -157,7 +158,7 @@ export function finishFill(pumpL: number): FillResult | null {
     else change.mafFactor = Math.round(next * 1000) / 1000;
   }
   // The virtual car shows the result but never changes the profile's calibration.
-  if (!isDemo()) saveProfile(change);
+  if (!notSaving()) saveProfile(change);
   // The tank is full again: the next comparison starts here.
   setFill(startFill(f.method));
   persist();
@@ -172,7 +173,7 @@ export function calibratedFills(method: "maf" | "map"): number {
 
 /** "Restaurar padrão": back to the default correction, forgetting the fills. */
 export function resetCalibration(method: "maf" | "map") {
-  if (isDemo()) return;
+  if (notSaving()) return;
   const p = profile();
   saveProfile({ ...(method === "map" ? { volumetricEff: 0.85 } : { mafFactor: 1 }), fills: p.fills.filter((r) => r.method !== method) });
   emit("profile");
@@ -180,7 +181,7 @@ export function resetCalibration(method: "maf" | "map") {
 
 /** Save the method after observing it; a support bit alone may be wrong. */
 function learnMethod(method: FuelMethod | null) {
-  if (!state.adapter || state.playback || isDemo()) return;
+  if (!state.adapter || state.playback || notSaving()) return;
   if (method && method !== profile().fuelMethod && (method === "pid" || profile().fuelMethod !== "pid")) {
     saveProfile({ fuelMethod: method });
   }
@@ -294,6 +295,11 @@ export function initTrip() {
   };
   on("fuel-inputs", updateFuelPolling);
   on("connection", () => {
+    // Throwaway meters (demo, car not saved) start empty on every connection.
+    if (state.connection === "connecting") {
+      demoMeters = null;
+      demoFill = null;
+    }
     if (!state.playback && !hasLiveReadings()) clearInstantReadings();
     if (state.connection !== "connected") persist();
   });

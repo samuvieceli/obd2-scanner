@@ -43,6 +43,7 @@ afterEach(() => {
 it("a second click on Test my connection does not queue a second measurement", async () => {
   vi.stubGlobal("document", { body: fake() });
   state.connection = "connected";
+  state.carSave = "saving";
   state.adapter = { ...adapter };
   state.connectionId = 3;
   state.recording.recording = false;
@@ -64,6 +65,7 @@ it("a second click on Test my connection does not queue a second measurement", a
 it("does not save a link test after the same connection reconnects", async () => {
   vi.stubGlobal("document", { body: fake() });
   state.connection = "connected";
+  state.carSave = "saving";
   state.adapter = { ...adapter, transport: "COM3" };
   state.connectionId = 4;
   state.linkRevision = 1;
@@ -81,6 +83,7 @@ it("keeps the selected connection profile selected after retesting it", async ()
   vi.stubGlobal("document", { body: fake() });
   vi.stubGlobal("localStorage", { setItem: vi.fn() });
   state.connection = "connected";
+  state.carSave = "saving";
   state.adapter = { ...adapter, transport: "COM3" };
   state.connectionId = 5;
   const old = profileFromTest(report, adapterKey(state.adapter), profile(), 1);
@@ -98,6 +101,7 @@ it("persists and applies the Complete winner even when Standard had been selecte
   const setItem = vi.fn();
   vi.stubGlobal("localStorage", { setItem });
   state.connection = "connected";
+  state.carSave = "saving";
   state.adapter = { ...adapter, transport: "COM3" };
   state.connectionId = 6;
   savePrefs({ linkProfiles: [], linkChoice: "standard" });
@@ -124,6 +128,7 @@ it("does not activate a winner if the preferences cannot be saved", async () => 
   vi.stubGlobal("document", { body: fake() });
   vi.stubGlobal("localStorage", { setItem: () => { throw new Error("full"); } });
   state.connection = "connected";
+  state.carSave = "saving";
   state.adapter = { ...adapter, transport: "COM3" };
   state.connectionId = 7;
   const previous = prefs();

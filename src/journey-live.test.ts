@@ -38,6 +38,7 @@ async function setup() {
   const other = prefs.newProfile("Carro B", "car-b");
   prefs.savePrefs({ profiles: [original, other] });
   store.state.connection = "connected";
+  store.state.carSave = "saving";
   store.state.adapter = {
     transport: "Test adapter", version: "ELM327", protocol: "CAN", protocol_number: "6", likely_clone: false,
     supported_pids: [0x0c, 0x0d, 0x52], unsupported_at: [],
