@@ -63,7 +63,8 @@ export function fuelReading(v: Record<string, number>, s?: FuelSnapshot): FuelRe
   if (validFlow(v.fuel_rate) && v.fuel_rate <= MAX_PLAUSIBLE_LPH) return { lph: v.fuel_rate, method: "pid" };
   if (v.rpm === 0) return { lph: 0, method: null };
   if (!s || isDieselFuel(s.fuel)) return undefined;
-  const method = validFlow(v.maf) ? "maf" : "map";
+  // MAF 0 with the engine running is a glitch (one such reading in a real session), not zero air.
+  const method = validFlow(v.maf) && v.maf > 0 ? "maf" : "map";
   const air = method === "maf" ? v.maf : airFromMap(v, s.displacementL);
   if (air === undefined) return undefined;
   // Slowing down in gear the injection is cut: air still flows, fuel does not.

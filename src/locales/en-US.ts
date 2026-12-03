@@ -638,6 +638,7 @@ const enUS: Messages = {
       warn: "Attention",
       bad: "Problem",
       unknown: "Not checked",
+      partial: "Incomplete",
     },
     steps: {
       info: {

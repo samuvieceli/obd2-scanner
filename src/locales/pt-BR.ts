@@ -636,6 +636,7 @@ const ptBR = {
       warn: "Atenção",
       bad: "Problema",
       unknown: "Não verificado",
+      partial: "Incompleto",
     },
     steps: {
       info: {

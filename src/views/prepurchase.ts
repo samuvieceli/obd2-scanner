@@ -114,8 +114,13 @@ export function mount(root: HTMLElement) {
 
 const LIGHT_CLASS: Record<Light, string> = { ok: "badge-ok", warn: "badge-warn", bad: "badge-danger", unknown: "" };
 
-function lightBadge(l: Light): HTMLElement {
-  return h("span", { class: `badge ${LIGHT_CLASS[l]}` }, t(`prepurchase.light.${l}`));
+function lightBadge(l: Light | "partial"): HTMLElement {
+  return h("span", { class: `badge ${l === "partial" ? "" : LIGHT_CLASS[l]}` }, t(`prepurchase.light.${l}`));
+}
+
+/** Overall light of a saved check, "partial" when green but much was not checked (as on screen and in the report). */
+function savedBadge(c: SavedCheck): HTMLElement {
+  return lightBadge(c.light === "ok" ? summaryKey(c.items) : c.light);
 }
 
 function stepper(current: Step, done: Set<Step>): HTMLElement {
@@ -249,7 +254,7 @@ function historyCard(draw: () => void): HTMLElement {
           h(
             "tbody",
             null,
-            h("tr", null, h("th", { scope: "row" }, t("prepurchase.history.overall")), chosen.map((c) => h("td", null, lightBadge(c.light)))),
+            h("tr", null, h("th", { scope: "row" }, t("prepurchase.history.overall")), chosen.map((c) => h("td", null, savedBadge(c)))),
             compareChecks(chosen).map((r) =>
               h("tr", null, h("th", { scope: "row" }, t(`prepurchase.items.${r.id}.title`)), r.lights.map((l) => h("td", null, lightBadge(l)))),
             ),
@@ -294,7 +299,7 @@ function historyCard(draw: () => void): HTMLElement {
               ),
               h("td", null, fmtDate(c.at)),
               h("td", null, h("strong", null, c.name || "—"), c.vin ? h("div", { class: "muted small mono" }, c.vin) : null),
-              h("td", null, lightBadge(c.light)),
+              h("td", null, savedBadge(c)),
               h(
                 "td",
                 { class: "actions" },
