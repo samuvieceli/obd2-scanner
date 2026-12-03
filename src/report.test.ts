@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { setLang, t } from "./i18n";
+import { pidText, setLang, t } from "./i18n";
 import type { RecordingReport } from "./api";
 import { buildReportHtml, clock } from "./views/report";
 
@@ -46,6 +46,41 @@ describe("diagnostic report from a recording", () => {
   it("a damaged recording file still gives a report", () => {
     const bad = [null, 5, { vehicle: 5 }, { vehicle: {} }, { dtcs: { stored: [null] } }, { readiness: { monitors: [null] } }, { freeze: { values: [null, 1] } }];
     expect(() => buildReportHtml(report({ diagnostics: bad as unknown as RecordingReport["diagnostics"] }))).not.toThrow();
+  });
+
+  it("shows the missing mixture input and separates startup and running ranges", () => {
+    setLang("pt-BR");
+    const html = buildReportHtml(report({
+      mixture_evaluated: false,
+      stats: [
+        { key: "rpm", unit: "rpm", min: 0, max: 900, avg: 500, count: 3,
+          phases: { stopped_or_starting: { min: 0, max: 200 }, running: { min: 900, max: 900 } } },
+        { key: "closed_loop_b1", unit: "", min: 0, max: 1, avg: 0.6, count: 3 },
+        { key: "stft_b1", unit: "%", min: 0, max: 5, avg: 2, count: 3 },
+        { key: "ltft_b1", unit: "%", min: 0, max: 5, avg: 2, count: 3 },
+      ],
+    }));
+    expect(html).toContain(t("report.noFindings"));
+    expect(html).toContain(t("report.mixtureMissing", { parameters: pidText("coolant_temp").name }));
+    expect(html).toContain(t("report.phase.stopped_or_starting"));
+    expect(html).toContain(t("report.phase.running"));
+    expect(html).not.toContain(t("report.phase.unknown"));
+  });
+
+  it("labels Mode 06 at startup and readiness at the end with times from an older recording", () => {
+    const mode06 = {
+      mid: 1, tid: 1, uas_id: 1, value: 1, min: 0, max: 2, passed: true,
+      unit: "", scaled: true,
+    } as NonNullable<RecordingReport["diagnostics"][number]["mode06"]>[number];
+    const readiness = { compression_ignition: false, dtc_count: 0, mil_on: false, monitors: [] };
+    const html = buildReportHtml(report({
+      diagnostics: [{ t_ms: 1804, mode06: [mode06], readiness }, { t_ms: 599_000, readiness }],
+    }));
+    expect(html).toContain(t("report.readAtEnd") + " " + t("report.readAtElapsed", { time: "9:59" }));
+    expect(html).toContain(t("report.readAtStart") + " " + t("report.readAtElapsed", { time: "0:02" }));
+    const onlyEnd = buildReportHtml(report({ diagnostics: [{ moment: "end", readiness }] }));
+    expect(onlyEnd).toContain(t("report.readAtEnd"));
+    expect(onlyEnd).not.toContain(t("report.readAtStart"));
   });
 
   it("shows codes read at the start and those that appeared by the end", () => {

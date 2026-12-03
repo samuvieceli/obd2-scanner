@@ -632,7 +632,7 @@ flowchart LR
     decide --> ask["Gerar relatório?"]
     ask -- sim --> sum
     pick["Seletor de arquivo local"] --> validate["Validação no Rust"] --> pages["Leituras em lotes para a janela"]
-    rec -- "botão Relatório" --> sum["report.rs:<br/>mínimo, média, máximo,<br/>cobertura, provas,<br/>indícios e gráficos"]
+    rec -- "botão Relatório" --> sum["report.rs:<br/>média e extremos por fase,<br/>cobertura agrupada, provas,<br/>indícios e limites da avaliação"]
     sum --> html["Relatório<br/>(Salvar PDF / imprimir / HTML)"]
     sum -- "carro real" --> history
     debug["Depuração encerrada"] --> history
@@ -708,7 +708,7 @@ flowchart LR
 
 ### Modo depuração (diário para a IA)
 
-Desligado por padrão. Ligado pela barra superior ou em **Configurações → Modo depuração**, cada vez que o programa abre nasce uma **sessão** na pasta `depuracao/`. Quem anota não espera o disco: cada parte do programa entrega o acontecimento a uma fila, e uma linha de trabalho separada filtra (privacidade), mede o tempo de cada resposta do adaptador e grava uma vez por segundo. Nenhum comando novo vai ao carro.
+Desligado por padrão. Ligado pela barra superior ou em **Configurações → Modo depuração**, cada vez que o programa abre nasce uma **sessão** na pasta `depuracao/`. Quem anota não espera o disco: cada parte do programa entrega o acontecimento a uma fila, e uma linha de trabalho separada filtra (privacidade), mede o tempo de cada resposta do adaptador e grava uma vez por segundo. O início de um alerta de leitura ao vivo e seu retorno à faixa normal entram nessa mesma fila. Nenhum comando novo vai ao carro.
 
 ```mermaid
 flowchart LR

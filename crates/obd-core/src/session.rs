@@ -578,6 +578,13 @@ pub enum PerformanceAbort {
     Connection,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DiagnosticMoment {
+    Start,
+    End,
+}
+
 /// Diagnostic reads taken at one moment of a recording. Each part is kept
 /// exactly as the program showed it (the shapes are in `src/api.ts`), so the
 /// report can show it again later, even with the car far away. A part that
@@ -587,6 +594,8 @@ pub struct Snapshot {
     /// Milliseconds since the start of the recording (set by the recorder).
     #[serde(default)]
     pub t_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moment: Option<DiagnosticMoment>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vehicle: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -953,6 +962,7 @@ mod tests {
         s.marks.push(900);
         s.diagnostics.push(Snapshot {
             t_ms: 10,
+            moment: Some(DiagnosticMoment::Start),
             dtcs: Some(serde_json::json!({"stored": [{"code": "P0171"}]})),
             ..Default::default()
         });

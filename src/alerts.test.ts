@@ -13,6 +13,11 @@ async function setup() {
   localSettings();
   vi.doMock("./ui", () => ({ toast: vi.fn(), fmtValue: (_k: string, v: number) => String(v), unitOf: () => "" }));
   vi.doMock("./blackbox", () => ({ alertTriggered: vi.fn() }));
+  const debugEvent = vi.fn();
+  vi.doMock("./debuglog", async (original) => ({
+    ...await original<typeof import("./debuglog")>(),
+    debugEvent,
+  }));
   const store = await import("./store");
   const alerts = await import("./alerts");
   alerts.initAlerts();
@@ -21,7 +26,7 @@ async function setup() {
     t += step;
     store.pushFrame({ t_ms: t, values, missing: [], deferred: [], rate_hz: 1 } as unknown as LiveFrame);
   };
-  return { alerts, send };
+  return { alerts, send, state: store.state, debugEvent };
 }
 
 afterEach(() => {
@@ -29,6 +34,7 @@ afterEach(() => {
   vi.resetModules();
   vi.doUnmock("./ui");
   vi.doUnmock("./blackbox");
+  vi.doUnmock("./debuglog");
 });
 
 describe("low battery alert", () => {
@@ -51,6 +57,39 @@ describe("low battery alert", () => {
     send({ battery_voltage: 10.5 });
     send({ battery_voltage: 10.5 });
     expect(alerts.activeAlerts.has("battery_voltage")).toBe(true);
+  });
+});
+
+describe("alert diary", () => {
+  it("records a live alert and its recovery once, without logging readings in between", async () => {
+    const { send, state, debugEvent } = await setup();
+    state.connection = "connected";
+    send({ rpm: 7000 });
+    expect(debugEvent).not.toHaveBeenCalled();
+    send({ rpm: 7100 });
+    send({ rpm: 7200 });
+    send({ rpm: 6450 }); // Within hysteresis, still active.
+    send({ rpm: 6200 });
+    send({ rpm: 6100 });
+    expect(debugEvent.mock.calls).toEqual([
+      ["ui", "alert triggered", { key: "rpm", value: 7100, limit: 6500, at_unix_ms: expect.any(Number) }],
+      ["ui", "alert cleared", { key: "rpm", value: 6200, below: null, above: 6500, at_unix_ms: expect.any(Number) }],
+    ]);
+  });
+
+  it("does not record alerts from the demonstration or replay", async () => {
+    const { send, state, debugEvent } = await setup();
+    state.connection = "connected";
+    state.adapter = { transport: "Demo" } as typeof state.adapter;
+    send({ rpm: 7000 });
+    send({ rpm: 7100 });
+    send({ rpm: 6000 });
+    state.adapter = null;
+    state.playback = {} as typeof state.playback;
+    send({ rpm: 7000 });
+    send({ rpm: 7100 });
+    send({ rpm: 6000 });
+    expect(debugEvent).not.toHaveBeenCalled();
   });
 });
 
