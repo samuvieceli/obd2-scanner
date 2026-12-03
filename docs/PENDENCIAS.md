@@ -27,6 +27,10 @@ Cada linha traz uma decisão para o dono do projeto. Atualize o status para `abe
 | 02/12/2026 | Salvamento | Guardar a central de origem de cada leitura só quando ela muda? | Sim: a gravação real de 02/12 ficaria 55% menor (6,4 MB para 2,9 MB), sem perder informação. | feita |
 | 03/12/2026 | Salvamento | Quando uma viagem salva está sem amostras, a cópia de segurança deve pular só essa viagem (e avisar qual) em vez de falhar inteira? | Sim: hoje uma única viagem danificada impede qualquer cópia com viagens. | aberta |
 | 03/12/2026 | Salvamento | Limpar no início do programa o relatório temporário do PDF (contém o chassi) que sobra após uma queda? | Sim: hoje ele só é apagado no próximo PDF. | aberta |
+| 03/12/2026 | Interface | Traduzir os nomes de arquivo sugeridos ao salvar (hoje sempre em português, ex.: obd2-viagem)? | Sim, para en-US/en-GB; manter os nomes que o programa reconhece ao abrir. | aberta |
+| 03/12/2026 | Interface | Tema Noite: clarear o texto apagado (contraste 3,7:1, abaixo do mínimo 4,5:1)? | Clarear um pouco (ex.: #d0605a), mantendo o vermelho para a visão noturna. | aberta |
+| 03/12/2026 | Interface | O resumo da viagem deve abrir sozinho e tomar o foco ao desligar o motor? | Mostrar um aviso com botão "Ver resumo" em vez de abrir por cima. | aberta |
+| 03/12/2026 | Interface | Dar aos gráficos uma descrição em texto para leitor de tela (nome, último, mínimo, máximo)? | Sim, é pequeno e não muda a tela. | aberta |
 
 ## Achados de menor potencial da auditoria
 

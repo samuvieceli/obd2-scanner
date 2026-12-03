@@ -11,6 +11,9 @@ const WORDS: [RegExp, string][] = [
   [/"check engine" light/g, "engine warning light"],
   [/\bcheck engine light\b/g, "engine warning light"],
   [/\bCheck engine light\b/g, "Engine warning light"],
+  [/\bcheck-engine light\b/g, "engine warning light"],
+  [/\bCheck-engine light\b/g, "Engine warning light"],
+  [/\b([Tt])ravel(ed|ing|er|ers)\b/g, "$1ravell$2"],
   [/\bgasoline\b/g, "petrol"],
   [/\bGasoline\b/g, "Petrol"],
   [/\b([Ll])iter(s?)\b/g, "$1itre$2"],
@@ -30,7 +33,7 @@ const WORDS: [RegExp, string][] = [
   [/\bparking brake set\b/g, "handbrake on"],
   [/\bhighway\b/g, "motorway"],
   [/\bpassing\b/g, "overtaking"],
-  [/\b([Rr]ecogni|[Ss]tandardi|[Nn]ormali|[Hh]armoni|[Ss]peciali|[Oo]rgani|[Mm]inimi|[Mm]aximi|[Ss]ummari|[Cc]ustomi|[Pp]rioriti|[Oo]ptimi)z(e|ed|es|ing|ation)\b/g, "$1s$2"],
+  [/\b([Rr]ecogni|[Ss]tandardi|[Nn]ormali|[Hh]armoni|[Ss]peciali|[Oo]rgani|[Mm]inimi|[Mm]aximi|[Ss]ummari|[Cc]ustomi|[Pp]rioriti|[Oo]ptimi|[Aa]uthori)z(e|ed|es|ing|ation)\b/g, "$1s$2"],
   [/\b([Aa])nalyz(e|ed|es|ing)\b/g, "$1nalys$2"],
 ];
 

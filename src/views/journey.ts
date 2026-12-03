@@ -288,7 +288,7 @@ export function mount(root: HTMLElement) {
                 type: "checkbox",
                 checked: picked.includes(m.id),
                 title: t("journey.compare.pick"),
-                "aria-label": t("journey.compare.pick"),
+                "aria-label": `${t("journey.compare.pick")}: ${journeyTitle(m)}`,
                 onchange: (ev: Event) => {
                   const on_ = (ev.target as HTMLInputElement).checked;
                   picked = on_ ? [...picked.filter((x) => x !== m.id), m.id].slice(-2) : picked.filter((x) => x !== m.id);

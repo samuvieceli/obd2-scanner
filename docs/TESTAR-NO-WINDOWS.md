@@ -6,7 +6,7 @@
 
 | Item | Como testar | Quem pediu | Status |
 | --- | --- | --- | --- |
-| Instalar sobre a versão antiga | Instale a versão nova sobre a antiga e veja se os dados anteriores aparecem ao abrir. | Auditorias de 02/12/2026 | a testar |
+| Instalar sobre a versão antiga | Instale a versão nova sobre a antiga e veja se os dados anteriores aparecem ao abrir. Se o acesso da IA estava ligado, confira também se o Claude Desktop continua vendo o OBD2 Scanner (a desinstalação da versão antiga pode tirar essa ligação). | Auditorias de 02/12/2026 | a testar |
 | Desinstalar | Desinstale e confira se a pasta do programa e os atalhos sumiram e as configurações continuam no computador. | Auditorias de 02/12/2026 | a testar |
 | Portátil em pasta com espaços e acentos | Extraia para essa pasta, abra e confira se os dados ficam junto do executável. | Auditorias de 02/12/2026 | a testar |
 | Zoom do Windows em 125% e 150% | Abra as telas nos dois níveis e procure cortes ou controles fora da janela. | Auditorias de 02/12/2026 | a testar |
@@ -19,3 +19,4 @@
 | Botão "Salvar PDF direto" | Gere um relatório, salve pelo botão e abra o arquivo gravado. | Auditorias de 02/12/2026 | a testar |
 | Bluetooth LE com hardware real | Conecte, desconecte, provoque uma expiração ao abrir a conexão e tente conectar de novo. | Auditorias de 02/12/2026 | a testar |
 | Confirmação de parada para apagar códigos | Em ambiente de teste, use o adaptador real para conferir a leitura de giro e velocidade com o carro parado. Faça a primeira verificação com o simulador para preservar os códigos do veículo. | Auditoria OBD2 | a testar |
+| Leitor de tela e cores (auditoria de 03/12) | Com o Narrador do Windows ligado, provoque um erro e confira se ele é lido na hora; envie um comando no Terminal e confira se só a resposta é lida. No tema claro, veja se o menu ativo, os chips e os códigos de falha ficam legíveis. | Auditoria de interface de 03/12/2026 | a testar |
