@@ -403,7 +403,7 @@ flowchart LR
 Arquivos de apoio que não têm caixa própria no desenho, para quem procura no código:
 
 - **Telas menores e partes de telas (`src/views/`):** `ai-access.ts` (Acesso da IA, em Configurações), `debug-mode.ts` (Modo depuração), `history.ts` (histórico de trajetos), `link-optimization.ts` (Conexão otimizada), `parameter-modes.ts` (visões do Painel: quadro congelado, testes e identificação) e `playback-fault.ts` (aviso de falha na reprodução).
-- **Módulos (`src/`):** `main.ts` (início do programa e menu), `ui.ts` (peças de tela comuns), `blackbox.ts` (caixa-preta), `awake.ts` (manter a tela ligada e o computador acordado), `debuglog.ts` (diário do modo depuração), `linkprofile.ts` (perfil da conexão otimizada), `playback-faults.ts` (falhas na reprodução), `vin.ts` (chassi), `file-dialog.ts` (janelas de abrir e salvar) e `plot-size.ts` (tamanho dos gráficos).
+- **Módulos (`src/`):** `main.ts` (início do programa e menu), `ui.ts` (peças de tela comuns), `blackbox.ts` (caixa-preta), `awake.ts` (manter a tela ligada e o computador acordado), `debuglog.ts` (diário do modo depuração), `linkprofile.ts` (perfil da conexão otimizada), `protocolmemory.ts` (protocolo lembrado por adaptador e carro), `playback-faults.ts` (falhas na reprodução), `vin.ts` (chassi), `file-dialog.ts` (janelas de abrir e salvar) e `plot-size.ts` (tamanho dos gráficos).
 - **App em Rust (`src-tauri/src/`):** `files.rs` (abrir e salvar arquivos com permissão de uso único) e `history.rs` (histórico de trajetos).
 - **Núcleo e acesso da IA:** `crates/obd-core/src/optimize.rs` (conexão otimizada), `blackbox.rs` e `error.rs`; `crates/obd-ai/src/saved.rs` e a pasta `debug/` (`export.rs`, `read.rs`, `redact.rs`, `writer.rs`).
 

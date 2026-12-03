@@ -17,6 +17,7 @@ import { isStringArray } from "./storage";
 import { equivalentFuel, isFuelRegion, migrateFuel, type FuelRegion, type FuelType } from "./fuels";
 import type { FillResult, FuelMethod } from "./refuel";
 import { validProfiles, validRecipes, type LinkChoice, type LinkProfile, type LinkRecipe } from "./linkprofile";
+import { validProtocolMemory, type ProtocolMemory } from "./protocolmemory";
 export type { FuelType };
 
 const isLimit = (v: unknown) => v === null || (typeof v === "number" && Number.isFinite(v));
@@ -115,6 +116,8 @@ export interface Prefs {
   linkChoice: LinkChoice;
   /** Ready-made connection profiles imported from files (not yet tied to a car). */
   linkLibrary: LinkRecipe[];
+  /** Protocol found last time per car profile and adapter (protocolmemory.ts). */
+  protocolMemory: ProtocolMemory;
 }
 
 export const DEFAULT_ALERTS: AlertRule[] = [
@@ -225,6 +228,7 @@ export function parsePrefs(raw: unknown): Prefs {
     linkProfiles: validProfiles(stored.linkProfiles),
     linkChoice: typeof stored.linkChoice === "string" && stored.linkChoice ? stored.linkChoice : "auto",
     linkLibrary: validRecipes(stored.linkLibrary),
+    protocolMemory: validProtocolMemory(stored.protocolMemory, profiles.map((p) => p.id)),
     // Older versions only knew Brazilian fuels.
     fuelRegion: isFuelRegion(stored.fuelRegion) ? stored.fuelRegion : stored.profiles || stored.fuel ? "br" : LANG_FUELS[getLang()],
   };

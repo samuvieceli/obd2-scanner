@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use obd_core::ObdError;
 use obd_core::dtc::Dtc;
-use obd_core::elm327::{Elm327, ElmConfig};
+use obd_core::elm327::{Elm327, ElmConfig, LogDirection};
 use obd_core::readiness::MonitorState;
 use obd_core::simulator::{DEMO_VIN, Simulator, SimulatorOptions};
 use obd_core::transport::scripted::ScriptedTransport;
@@ -410,7 +410,6 @@ fn trouble_code_availability_requires_a_reply() {
 
 #[test]
 fn invalid_connection_options_are_rejected_before_any_io() {
-    use obd_core::elm327::LogDirection;
     use std::sync::{Arc, Mutex};
 
     for config in [
@@ -1105,4 +1104,135 @@ fn finishing_the_reading_gives_the_adapter_back_with_standard_addressing() {
     assert_eq!(sent[before..], ["ATSH7DF", "ATCRA", "ATFCSM0"]);
     elm.finish_live_reading(); // nothing left to restore: sends nothing more
     assert_eq!(log.lock().unwrap().len(), sent.len());
+}
+
+/// Connects to the simulator (a CAN 11/500 car) remembering `remembered` and
+/// returns the adapter info and the commands sent.
+fn connect_remembering(
+    remembered: &str,
+    quirky: bool,
+) -> (obd_core::elm327::AdapterInfo, Vec<String>) {
+    let sim = Simulator::new(SimulatorOptions {
+        quirky,
+        ..Default::default()
+    });
+    let config = ElmConfig {
+        remembered_protocol: remembered.into(),
+        ..fast_config()
+    };
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let log = sent.clone();
+    let mut elm = Elm327::new(Box::new(sim), config);
+    elm.set_logger(Box::new(move |direction, text| {
+        if direction == LogDirection::Tx {
+            log.lock().unwrap().push(text.to_owned());
+        }
+    }));
+    let info = elm.initialize().expect("initialize").clone();
+    let sent = sent.lock().unwrap().clone();
+    (info, sent)
+}
+
+#[test]
+fn remembered_protocol_skips_the_automatic_search() {
+    for quirky in [false, true] {
+        let (info, sent) = connect_remembering("A6", quirky);
+        assert_eq!(info.remembered_protocol, Some(true));
+        assert_eq!(info.protocol_number, "6");
+        assert!(info.supported_pids.contains(&0x0C));
+        let tp = sent.iter().position(|c| c == "ATTP6").expect("ATTP6 sent");
+        let first = sent.iter().position(|c| c == "0100").expect("0100 sent");
+        assert!(tp < first, "{sent:?}");
+        // Only the temporary choice: nothing saved in the adapter but the
+        // automatic mode of the setup (rule P2).
+        assert!(
+            sent.iter()
+                .filter(|c| c.starts_with("ATSP"))
+                .all(|c| c == "ATSP0")
+        );
+        assert_eq!(sent.iter().filter(|c| *c == "0100").count(), 1, "{sent:?}");
+    }
+}
+
+#[test]
+fn wrong_remembered_protocol_falls_back_to_the_automatic_search() {
+    // Same adapter, another car: protocol 7 (CAN 29/500) gets no answer.
+    for remembered in ["7", "3"] {
+        let (info, sent) = connect_remembering(remembered, false);
+        assert_eq!(info.remembered_protocol, Some(false));
+        assert_eq!(info.protocol_number, "A6");
+        assert!(info.supported_pids.contains(&0x0C));
+        let tp = sent
+            .iter()
+            .position(|c| *c == format!("ATTP{remembered}"))
+            .unwrap();
+        let back = sent.iter().rposition(|c| c == "ATSP0").unwrap();
+        assert!(tp < back, "{sent:?}");
+        assert_eq!(sent.iter().filter(|c| *c == "0100").count(), 2, "{sent:?}");
+    }
+}
+
+#[test]
+fn no_or_invalid_remembered_protocol_searches_as_before() {
+    for remembered in ["", "0", "Z", "ATZ"] {
+        let (info, sent) = connect_remembering(remembered, false);
+        assert_eq!(info.remembered_protocol, None);
+        assert_eq!(info.protocol_number, "A6");
+        assert!(!sent.iter().any(|c| c.starts_with("ATTP")), "{sent:?}");
+    }
+}
+
+#[test]
+fn chosen_protocol_ignores_the_remembered_one() {
+    let sim = Simulator::new(SimulatorOptions::default());
+    let config = ElmConfig {
+        protocol: "6".into(),
+        remembered_protocol: "7".into(),
+        ..fast_config()
+    };
+    let mut elm = Elm327::new(Box::new(sim), config);
+    let info = elm.initialize().expect("initialize");
+    assert_eq!(info.remembered_protocol, None);
+    assert_eq!(info.protocol_number, "6");
+}
+
+#[test]
+fn remembered_protocol_refused_by_a_clone_searches_as_before() {
+    let t = ScriptedTransport::new()
+        .expect("ATZ", "ELM327 v1.5\r\r>")
+        .expect("ATI", "ELM327 v1.5\r\r>")
+        .expect("ATTP7", "?\r\r>")
+        .expect("0100", "SEARCHING...\r41 00 BE 1F A8 13\r\r>")
+        .expect("ATDPN", "A7\r\r>")
+        .expect("ATDP", "AUTO, ISO 15765-4 (CAN 29/500)\r\r>")
+        .expect("0120", "NO DATA\r\r>");
+    let config = ElmConfig {
+        remembered_protocol: "7".into(),
+        ..fast_config()
+    };
+    let mut elm = Elm327::new(Box::new(t), config);
+    let info = elm.initialize().unwrap();
+    assert_eq!(info.remembered_protocol, None);
+    assert_eq!(info.protocol_number, "A7");
+}
+
+#[test]
+fn remembered_protocol_on_a_real_can_29_car() {
+    // Onix-like car: CAN 29/500 answers right away on the remembered protocol.
+    let t = ScriptedTransport::new()
+        .expect("ATZ", "ELM327 v2.3\r\r>")
+        .expect("ATI", "ELM327 v2.3\r\r>")
+        .expect("ATTP7", "OK\r\r>")
+        .expect("0100", "41 00 BE 3F A8 13\r\r>")
+        .expect("ATDPN", "7\r\r>")
+        .expect("ATDP", "ISO 15765-4 (CAN 29/500)\r\r>")
+        .expect("0120", "NO DATA\r\r>");
+    let config = ElmConfig {
+        remembered_protocol: "7".into(),
+        ..fast_config()
+    };
+    let mut elm = Elm327::new(Box::new(t), config);
+    let info = elm.initialize().unwrap();
+    assert_eq!(info.remembered_protocol, Some(true));
+    assert!(info.is_can());
 }

@@ -28,6 +28,7 @@ function prefsWith(): Prefs {
     linkProfiles: [],
     linkChoice: "auto",
     linkLibrary: [],
+    protocolMemory: { "p1\nserial:COM3": "7" },
   };
 }
 
@@ -39,6 +40,9 @@ describe("debug diary settings", () => {
     expect(text).not.toContain("Moto");
     expect(text).not.toContain("9BWZZZ");
     expect(text).not.toContain("Apelido pessoal");
+    expect(text).not.toContain("COM3");
+    expect(snap.rememberedProtocols).toEqual(["7"]);
+    expect(snap).not.toHaveProperty("protocolMemory");
     expect(snap.autoReconnect).toBe(true);
     expect(snap.lang).toBe("pt-BR");
     const vehicles = snap.vehicles as { active: boolean; hasVin: boolean; alerts: unknown }[];
