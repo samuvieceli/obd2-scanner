@@ -46,5 +46,6 @@ Resumo para um agente novo (Claude, Codex ou outro) saber o que está em andamen
 | 03/12/2026 | Interface | O resumo da viagem deve abrir sozinho e tomar o foco ao desligar o motor? | Mostrar um aviso com botão "Ver resumo" em vez de abrir por cima. | aberta |
 | 03/12/2026 | Interface | Dar aos gráficos uma descrição em texto para leitor de tela (nome, último, mínimo, máximo)? | Sim, é pequeno e não muda a tela. | aberta |
 | 03/12/2026 | Conexão | Lembrar o protocolo do carro entre uma abertura e outra do programa (pedir primeiro o último protocolo, com busca automática se falhar)? | Sim: no Onix, a busca automática levou 6,3 s dos 8,9 s da conexão; com o protocolo lembrado cairia para cerca de 3 s. | aberta |
+| 03/12/2026 | CodeQL | Depois de aprovar o PR do `codeql.yml`: desligar a configuração padrão do CodeQL (Settings > Code security > CodeQL analysis) antes do merge, para não rodar duas análises. | Sim: o CodeQL passa a pular PR só de docs, cancelar execuções antigas e analisar o Rust em PR só quando o Rust mudou (~6 min a menos). Voltar atrás: apagar o arquivo e religar a padrão. | aberta |
 
 Linhas com status `feita` ou `recusada` e os achados de menor potencial das auditorias ficam em `docs/PENDENCIAS-HISTORICO.md`. Ao resolver uma linha, mova-a para lá.
