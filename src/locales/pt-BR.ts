@@ -1982,7 +1982,7 @@ const ptBR = {
     verdictOptimized: "O modo otimizado é mais rápido e não falhou. O perfil foi salvo e já está em uso.",
     verdictStandard: "O modo otimizado não compensou neste adaptador e carro. O perfil foi salvo com o modo padrão, para o programa não perguntar de novo.",
     verdictDemo: "No modo demonstração o resultado é só para ver: nenhum perfil é salvo.",
-    verdictChanged: "A conexão mudou durante o teste (outro adaptador ou outra conexão): o resultado é só para ver e nenhum perfil foi salvo.",
+    verdictChanged: "A conexão ou o perfil do carro mudou. Nenhum perfil de otimização foi salvo.",
     saved: "Perfil salvo: {name}",
     profiles: "Perfis salvos",
     noProfiles: "Nenhum perfil salvo ainda. Conecte ao carro e use \"Testar minha conexão\".",

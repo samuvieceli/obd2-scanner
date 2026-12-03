@@ -216,6 +216,12 @@ export async function openLinkTest() {
   if (testing) return;
   testing = true;
   const demo = isDemo();
+  const linkRevision = state.linkRevision;
+  const car = profile();
+  const vin = state.vehicle?.identity.vin;
+  const fit = hereFit();
+  const sameContext = () => state.connection === "connected" && state.connectionId === connectionId &&
+    state.linkRevision === linkRevision && state.adapter === a && profile().id === car.id && state.vehicle?.identity.vin === vin;
   try {
     if ((state.recording.recording || state.journeyActive) && !(await ask(t("linkOpt.testBusyAsk"), { kind: "warning" }))) {
       testing = false;
@@ -226,8 +232,9 @@ export async function openLinkTest() {
     toast(errorText(error), "error");
     return;
   }
-  if (state.connection !== "connected" || connectionId !== state.connectionId) {
+  if (!sameContext()) {
     testing = false;
+    toast(t("linkOpt.verdictChanged"), "info");
     return;
   }
   let cancelled = false;
@@ -240,7 +247,7 @@ export async function openLinkTest() {
   const cancel = button(t("linkOpt.testCancel"), () => {
     cancelled = true;
     cancel.disabled = true;
-    void api.cancelLinkTest();
+    void api.cancelLinkTest().catch((error) => toast(errorText(error), "error"));
   }, "ghost");
   const box = h(
     "dialog",
@@ -255,14 +262,17 @@ export async function openLinkTest() {
     .testLinkSpeed(connectionId)
     .then(async (report) => {
       clear(body);
+      if (cancelled) {
+        body.append(h("p", { role: "status" }, t("linkOpt.testCancelled")));
+        return;
+      }
       body.append(h("h3", null, t("linkOpt.testResultTitle")), h("ul", null, resultLines(report)));
       const optimized = !isStandardRule(report.recommended);
-      if (demo || connectionId !== state.connectionId) {
+      if (demo || !sameContext()) {
         body.append(h("p", { class: "muted" }, t(demo ? "linkOpt.verdictDemo" : "linkOpt.verdictChanged")));
         return;
       }
-      const car = profile();
-      const saved = profileFromTest(report, adapterKey(a), car, Date.now(), hereFit() ?? undefined);
+      const saved = profileFromTest(report, adapterKey(a), car, Date.now(), fit ?? undefined);
       savePrefs({ linkProfiles: withProfile(prefs().linkProfiles, saved) });
       if (car.id !== STANDARD_PROFILE) saveProfile({ linkDecision: optimized ? "optimize" : "standard" }, car.id);
       body.append(

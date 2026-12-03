@@ -258,7 +258,9 @@ flowchart TD
     E -- Não --> O
     E -- Sim --> P
     T[Testar minha conexão] --> R[Rodadas: padrão, otimizado, padrão, otimizado]
-    R --> S[Salva o perfil com a forma recomendada]
+    R --> V{Mesmo carro e conexão, teste concluído?}
+    V -- Sim --> S[Salva o perfil com a forma recomendada]
+    V -- Não --> X[Não salva perfil]
     S --> B
     K[Otimizações prontas: embutidas no programa ou importadas de arquivo] --> M{Mesma versão do adaptador, protocolo e marca?}
     M -- "Sim: a pessoa confirma" --> S2[Copia como perfil deste adaptador e carro]
@@ -268,7 +270,7 @@ flowchart TD
     S -- Exportar --> F
 ```
 
-Legenda: o "dígito 1" no fim do pedido (por exemplo `010C0D1`) avisa o adaptador que só uma central vai responder, então ele não espera as outras. Só vale para pedidos cuja resposta cabe numa única mensagem do carro (até 7 bytes). Nenhum comando novo é gravado no adaptador nem no carro. As **otimizações prontas** (`linkbase.ts`) e os arquivos importados só trazem as duas opções de leitura, nunca comandos; cada uma tem um selo de confiança (*Testado por você*, *por nós*, *por outra pessoa* ou *Não testado*) e passa pela mesma conferência ao conectar.
+Legenda: o "dígito 1" no fim do pedido (por exemplo `010C0D1`) avisa o adaptador que só uma central vai responder, então ele não espera as outras. Só vale para pedidos cuja resposta cabe numa única mensagem do carro (até 7 bytes). No teste, repetir o pedido sem o dígito recupera a leitura e conta como falha da otimização. Nenhum comando novo é gravado no adaptador nem no carro. As **otimizações prontas** (`linkbase.ts`) e os arquivos importados só trazem as duas opções de leitura, nunca comandos; cada uma tem um selo de confiança (*Testado por você*, *por nós*, *por outra pessoa* ou *Não testado*) e passa pela mesma conferência ao conectar.
 
 ---
 
@@ -292,7 +294,7 @@ flowchart LR
         prepurchase["Checagem pré-compra<br/>assistente em 5 etapas<br/>views/prepurchase.ts"]
         charts["Gráficos"]
         diagnostics["Códigos de falha<br/>+ Modo 06"]
-        vehicle["Veículo e prontidão<br/>+ centrais"]
+        vehicle["Veículo e prontidão<br/>consulta atual ao abrir + centrais"]
         terminal["Terminal AT"]
         sessions["Gravações e relatórios"]
         glossary["Glossário"]
@@ -364,7 +366,7 @@ flowchart LR
     hud --> warmup & mini
     diagnostics & charts --> share
     charts --> presets & calc & trip
-    charts -- "gravação aberta: zoom sincronizado e lacunas" --> playback
+    charts -- "gravação aberta: zoom sincronizado, linha interrompida em cada lacuna" --> playback
     store --> calc
     diagnostics --> m06hints
     dashboard --> summary

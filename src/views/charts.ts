@@ -58,7 +58,6 @@ export async function recordedSeries(session: Session, keys: string[], current: 
   let blocks = 0;
   for (let start = 0; start < frames.length && current(); start += stride) {
     const bins = keys.map((): RecordedBin => ({}));
-    const hasExplicitGap = keys.map(() => false);
     for (let i = start; i < Math.min(start + stride, frames.length); i++) {
       const f = frames[i];
       const calc = useDerived ? calcValues(valuesAt(f), context) : undefined;
@@ -68,14 +67,12 @@ export async function recordedSeries(session: Session, keys: string[], current: 
         const v = f.values[key] ?? calc?.[key];
         const previous = lastRead[k];
         if (v === undefined || !Number.isFinite(v)) {
-          // Bound explicit gaps to the same resolution as the sampled overview.
-          if (previous !== undefined && time > previous && !hasExplicitGap[k] && f.missing?.includes(key)) {
+          if (previous !== undefined && time > previous && f.missing?.includes(key)) {
             appendBin(series[k], bins[k]);
             bins[k] = {};
             series[k].t.push(time);
             series[k].v.push(null);
             lastRead[k] = undefined;
-            hasExplicitGap[k] = true;
           }
           continue;
         }

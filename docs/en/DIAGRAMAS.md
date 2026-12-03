@@ -258,7 +258,9 @@ flowchart TD
     E -- No --> O
     E -- Yes --> P
     T[Test my connection] --> R[Rounds: standard, optimized, standard, optimized]
-    R --> S[Saves the profile with the recommended way]
+    R --> V{Same car and connection, test complete?}
+    V -- Yes --> S[Saves the profile with the recommended way]
+    V -- No --> X[Does not save a profile]
     S --> B
     K[Ready-made optimizations: built into the program or imported from a file] --> M{Same adapter version, protocol and make?}
     M -- "Yes: the person confirms" --> S2[Copied as the profile of this adapter and car]
@@ -268,7 +270,7 @@ flowchart TD
     S -- Export --> F
 ```
 
-Caption: the "digit 1" at the end of a request (for example `010C0D1`) tells the adapter that only one control unit will answer, so it does not wait for the others. It is only used for requests whose answer fits in a single message from the car (up to 7 bytes). No new command is written to the adapter or to the car. The **ready-made optimizations** (`linkbase.ts`) and imported files only carry the two reading options, never commands; each one has a trust label (*Tested by you*, *by us*, *by someone else* or *Not tested*) and goes through the same check when connecting.
+Caption: the "digit 1" at the end of a request (for example `010C0D1`) tells the adapter that only one control unit will answer, so it does not wait for the others. It is only used for requests whose answer fits in a single message from the car (up to 7 bytes). During the test, retrying without the digit recovers the reading and counts as an optimization failure. No new command is written to the adapter or to the car. The **ready-made optimizations** (`linkbase.ts`) and imported files only carry the two reading options, never commands; each one has a trust label (*Tested by you*, *by us*, *by someone else* or *Not tested*) and goes through the same check when connecting.
 
 ---
 
@@ -292,7 +294,7 @@ flowchart LR
         prepurchase["Pre-purchase check<br/>5-step assistant<br/>views/prepurchase.ts"]
         charts["Charts"]
         diagnostics["Trouble codes<br/>+ Mode 06"]
-        vehicle["Vehicle & readiness<br/>+ control units"]
+        vehicle["Vehicle & readiness<br/>fresh check on opening + control units"]
         terminal["AT terminal"]
         sessions["Recordings & reports"]
         glossary["Glossary"]
@@ -364,7 +366,7 @@ flowchart LR
     hud --> warmup & mini
     diagnostics & charts --> share
     charts --> presets & calc & trip
-    charts -- "open recording: synchronized zoom and gaps" --> playback
+    charts -- "open recording: synchronized zoom, line breaks at every gap" --> playback
     store --> calc
     diagnostics --> m06hints
     dashboard --> summary

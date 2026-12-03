@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { api, type AdapterInfo, type LinkTestReport } from "./api";
+import { prefs } from "./prefs";
 import { state } from "./store";
 import { openLinkTest } from "./views/link-optimization";
 
@@ -33,7 +34,10 @@ const report = {
   recommended: { shortGroups: false, responseCount: false },
 } as unknown as LinkTestReport;
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 it("a second click on Test my connection does not queue a second measurement", async () => {
   vi.stubGlobal("document", { body: fake() });
@@ -52,5 +56,22 @@ it("a second click on Test my connection does not queue a second measurement", a
   // After it ends, a new test is allowed again.
   await openLinkTest();
   expect(run).toHaveBeenCalledTimes(2);
-  vi.unstubAllGlobals();
+  finish(report);
+  await new Promise((ok) => setTimeout(ok, 0));
+});
+
+it("does not save a link test after the same connection reconnects", async () => {
+  vi.stubGlobal("document", { body: fake() });
+  state.connection = "connected";
+  state.adapter = { ...adapter, transport: "COM3" };
+  state.connectionId = 4;
+  state.linkRevision = 1;
+  const before = prefs().linkProfiles;
+  let finish!: (r: LinkTestReport) => void;
+  vi.spyOn(api, "testLinkSpeed").mockImplementation(() => new Promise((ok) => (finish = ok)));
+  await openLinkTest();
+  state.linkRevision++;
+  finish(report);
+  await new Promise((ok) => setTimeout(ok, 0));
+  expect(prefs().linkProfiles).toBe(before);
 });

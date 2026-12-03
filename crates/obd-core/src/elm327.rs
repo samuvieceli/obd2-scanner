@@ -292,6 +292,7 @@ pub struct Elm327 {
     /// Digit answers that failed where a plain request worked.
     digit_strikes: u8,
     digit_good: u32,
+    digit_retried: bool,
     /// Set when the profile was turned off while reading.
     optimization_event: Option<&'static str>,
     /// Units that answered the last live request (0 = unknown, no headers).
@@ -347,6 +348,7 @@ impl Elm327 {
             digit_checked: HashMap::new(),
             digit_strikes: 0,
             digit_good: 0,
+            digit_retried: false,
             optimization_event: None,
             last_live_senders: 0,
         }
@@ -770,6 +772,7 @@ impl Elm327 {
             Err(e) if search && self.config.protocol == "0" && Self::worth_retrying(&e) => {
                 match self.try_protocols_one_by_one() {
                     Ok(first) => first,
+                    Err(error @ ObdError::AdapterReset) => return Err(error),
                     Err(error) if self.link_lost() => return Err(error),
                     Err(_) => return Err(e),
                 }
@@ -777,13 +780,8 @@ impl Elm327 {
             Err(e) => return Err(e),
         };
         let mut supported = Vec::new();
-        if first.iter().all(|message| message.len() < 6) {
-            return Err(ObdError::Parse(
-                "incomplete vehicle support response".into(),
-            ));
-        }
         let mut unconfirmed_pid_from = None;
-        for m in first.iter().filter(|m| m.len() >= 6) {
+        for m in first {
             supported.extend(decode_supported(0x00, &m[2..]));
         }
 
@@ -928,7 +926,14 @@ impl Elm327 {
             return Err(ObdError::AdapterReset);
         }
         check_errors(&lines)?;
-        filter_responses(assemble_messages(&lines), 0x01, &[0x00])
+        let mut messages = filter_responses(assemble_messages(&lines), 0x01, &[0x00])?;
+        messages.retain(|message| message.len() >= 6);
+        if messages.is_empty() {
+            return Err(ObdError::Parse(
+                "incomplete vehicle support response".into(),
+            ));
+        }
+        Ok(messages)
     }
 
     /// Tries the protocol found on this car last time, without the automatic
@@ -953,7 +958,7 @@ impl Elm327 {
             .search_timeout_ms
             .min(self.config.command_timeout_ms.saturating_mul(3).max(5_000));
         match self.first_contact(wait) {
-            Ok(first) if first.iter().any(|message| message.len() >= 6) => {
+            Ok(first) => {
                 self.info.remembered_protocol = Some(true);
                 return Ok(Some(first));
             }
@@ -975,7 +980,11 @@ impl Elm327 {
     fn worth_retrying(e: &ObdError) -> bool {
         matches!(
             e,
-            ObdError::UnableToConnect | ObdError::NoData | ObdError::Bus(_) | ObdError::Timeout
+            ObdError::UnableToConnect
+                | ObdError::NoData
+                | ObdError::Bus(_)
+                | ObdError::Timeout
+                | ObdError::Parse(_)
         )
     }
 
@@ -996,6 +1005,7 @@ impl Elm327 {
             }
             match self.first_contact(per_try) {
                 Ok(f) => return Ok(f),
+                Err(e @ ObdError::AdapterReset) => return Err(e),
                 Err(e) if self.link_lost() => return Err(e),
                 Err(e) => last = e,
             }
@@ -1221,6 +1231,7 @@ impl Elm327 {
     /// seen answered by one unit; a failed digit answer is asked again
     /// without it, and repeated failures turn the profile off.
     pub fn read_live_pids(&mut self, pids: &[u8]) -> Result<Vec<(String, f64, Option<u32>)>> {
+        self.digit_retried = false;
         if pids.is_empty() {
             return Err(ObdError::NoData);
         }
@@ -1264,6 +1275,7 @@ impl Elm327 {
             ) => false,
             Err(_) => return with_digit,
         };
+        self.digit_retried = true;
         let plain = self.read_live_once(pids, false)?;
         if optimize::complete_from(pids, &plain).is_some() {
             self.digit_strikes += 1;
@@ -1281,6 +1293,10 @@ impl Elm327 {
             }
         }
         Ok(plain)
+    }
+
+    pub(crate) fn digit_retried(&self) -> bool {
+        self.digit_retried
     }
 
     /// One live request, with or without the response-count digit.

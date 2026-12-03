@@ -171,9 +171,13 @@ export function mount(root: HTMLElement) {
   }, "primary");
   const readyBtn = button(t("vehicle.readReadiness"), async () => {
     const connectionId = state.connectionId;
+    const linkRevision = state.linkRevision;
     const adapter = state.adapter;
+    state.readiness = null;
+    renderReady();
     const r = await busy(readyBtn, () => api.readReadiness());
-    if (r && state.connectionId === connectionId && state.adapter === adapter && state.connection === "connected") {
+    if (r && state.connectionId === connectionId && state.linkRevision === linkRevision &&
+      state.adapter === adapter && state.connection === "connected") {
       state.readiness = r;
       renderReady();
     }
@@ -189,10 +193,9 @@ export function mount(root: HTMLElement) {
     section(t("ecus.title"), h("p", { class: "muted small" }, t("ecus.intro")), ecuBtn, ecuBox),
   );
   renderInfo();
-  renderReady();
   renderEcus();
-  // The summary is the point of this screen: read the readiness on opening, once per connection.
-  if (!state.readiness && !state.playback) readyBtn.click();
+  if (!state.playback && !state.link && !state.vehicleError) readyBtn.click();
+  else if (state.playback) renderReady();
 }
 
 /** Identification records of a unit, with the VIN from mode 09 first when

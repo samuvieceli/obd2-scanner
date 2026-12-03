@@ -234,7 +234,7 @@ pub struct LinkTestRound {
     /// Middle request time, in milliseconds.
     pub median_ms: f64,
     pub requests: u32,
-    /// Requests that failed or missed a PID.
+    /// Requests that failed, missed a PID or needed a retry without the digit.
     pub failures: u32,
 }
 
@@ -324,11 +324,14 @@ fn measure(
                         })
                         .count();
                     tally.readings += read as u32;
-                    if read < group.len() {
+                    if read < group.len() || elm.digit_retried() {
                         tally.failures += 1;
                     }
                 }
-                Err(e @ (ObdError::NotConnected | ObdError::Connection(_))) => return Err(e),
+                Err(
+                    e @ (ObdError::NotConnected | ObdError::Connection(_) | ObdError::AdapterReset),
+                ) => return Err(e),
+                Err(e) if elm.link_lost() => return Err(e),
                 Err(_) => tally.failures += 1,
             }
             if elm.optimization() != mode {
@@ -363,7 +366,10 @@ pub fn run_link_test_cancellable(
     let result = measure_both_ways(elm, budget, cancel);
     if matches!(
         result,
-        Err(ObdError::NotConnected | ObdError::Connection(_) | ObdError::Io(_))
+        Err(ObdError::NotConnected
+            | ObdError::Connection(_)
+            | ObdError::Io(_)
+            | ObdError::AdapterReset)
     ) {
         // The link is gone: only remember what was asked; the check runs
         // again when the program reconnects.
@@ -473,10 +479,12 @@ mod tests {
         elm.info.protocol_number = "A6".into();
         elm.set_optimization(LinkOptimization::OPTIMIZED);
         assert_eq!(elm.read_live_pids(&[0x0D]).unwrap()[0].1, 80.0);
+        assert!(!elm.digit_retried());
         assert_eq!(
             elm.read_live_pids(&[0x0D]).unwrap(),
             [("speed".into(), 81.0, Some(0x7E8))]
         );
+        assert!(elm.digit_retried());
     }
 
     #[test]
