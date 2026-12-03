@@ -601,7 +601,8 @@ export const api = {
   addRecordingDiagnostics: (id: string, snapshot: DiagnosticSnapshot, linkRevision: number) =>
     invoke<boolean>("add_recording_diagnostics", { id, snapshot, linkRevision }),
   /** Report of the recording saved at `path`, or of the last recording. */
-  recordingReport: (path?: string) => invoke<RecordingReport>("recording_report", { path: path ?? null }),
+  recordingReport: (path?: string, recordingId?: string) =>
+    invoke<RecordingReport>("recording_report", { path: path ?? null, recordingId: recordingId ?? null }),
   recordingStatus: () => invoke<RecordingStatus>("get_recording_status"),
   createRecordingReport: (path?: string, recordingId?: string) =>
     invoke<{ report: RecordingReport; historyItem: HistoryEntry | null; historyError: CmdError | null }>(

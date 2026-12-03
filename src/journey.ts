@@ -245,6 +245,7 @@ export function analyze(log: JourneyLog, opts: AnalyzeOptions = {}): JourneyAnal
   let inAccel = false;
   let inBrake = false;
   let firstRunT: number | undefined;
+  let warmupContinuous = true;
   let trimSum = 0;
   let ltftSum = 0;
   let ltftN = 0;
@@ -252,34 +253,37 @@ export function analyze(log: JourneyLog, opts: AnalyzeOptions = {}): JourneyAnal
 
   for (let i = 0; i < rows.length; i++) {
     const resumed = breaks.has(i);
-    if (resumed) hotSince = undefined;
+    const t = rows[i][0] ?? 0;
+    const dt = i === 0 ? 0 : t - (rows[i - 1][0] ?? 0);
+    const continuous = !resumed && dt > 0 && dt <= MAX_STEP_S;
     const v = vals[i];
     const lph = lphAt(i);
+    if (!continuous || v.coolant_temp === undefined) hotSince = undefined;
+    if (i && !continuous && firstRunT !== undefined) warmupContinuous = false;
     if (a.coolantStart === undefined && v.coolant_temp !== undefined) a.coolantStart = v.coolant_temp;
     if (v.coolant_temp !== undefined) {
       a.maxCoolant = Math.max(a.maxCoolant ?? -Infinity, v.coolant_temp);
       // P4: one odd reading is not overheating; count how long it lasts.
-      const t = rows[i][0] ?? 0;
       if (v.coolant_temp >= HOT_C) {
         hotSince ??= t;
         a.hotS = Math.max(a.hotS ?? 0, t - hotSince);
       } else hotSince = undefined;
     }
     const running = engineRunning(v.rpm, lph);
-    if (running && firstRunT === undefined) firstRunT = rows[i][0] ?? 0;
+    if (running && firstRunT === undefined) firstRunT = t;
     if (
       running &&
+      warmupContinuous &&
       a.warmupS === undefined &&
       a.coolantStart !== undefined &&
       a.coolantStart < WARM_C &&
       v.coolant_temp !== undefined &&
       v.coolant_temp >= WARM_C
     )
-      a.warmupS = (rows[i][0] ?? 0) - (firstRunT ?? 0);
+      a.warmupS = t - (firstRunT ?? t);
 
     if (i === 0) continue;
-    const dt = (rows[i][0] ?? 0) - (rows[i - 1][0] ?? 0);
-    if (resumed || !(dt > 0 && dt <= MAX_STEP_S)) {
+    if (!continuous) {
       if (dt > 0) a.gapS += dt;
       inAccel = inBrake = false;
       continue;

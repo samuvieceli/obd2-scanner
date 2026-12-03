@@ -2,8 +2,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, type AdapterInfo, type VehicleInfo } from "./api";
 import { drivesOf } from "./drives";
 import { newProfile, profile, savePrefs } from "./prefs";
+import { active, canReadTrip, endJourney, startJourney } from "./journey-live";
 import { pushFrame, state } from "./store";
-import { IGNITION_HINT_AFTER_MS, ignitionHintDue, markDisconnected, noteConnectStage, recheckVehicle } from "./views/connection";
+import { IGNITION_HINT_AFTER_MS, identifyVehicleAfterConnect, ignitionHintDue, markDisconnected, noteConnectStage, recheckVehicle } from "./views/connection";
 import { initDriveSummary } from "./views/drive-summary";
 import { relocalizeDtcs } from "./views/diagnostics";
 
@@ -102,15 +103,15 @@ it("suggests the ignition only after the car has been silent for a while", () =>
 
 describe("a car without VIN after a reconnection", () => {
   const vin = "9BWAB45UXRT000123";
-  const setup = (answer: boolean) => {
+  const setup = (answer: boolean, profileVin: string | null = vin) => {
     vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
-    const carProfile = { ...newProfile("Carro um", "one"), vin };
+    const carProfile = { ...newProfile("Carro um", "one"), vin: profileVin };
     savePrefs({ profiles: [carProfile], activeProfile: carProfile.id });
     state.connection = "connected";
     state.connectionId = 7;
     state.adapter = adapter;
     state.vehicle = {
-      adapter, identity: { vin, calibration_id: null, ecu_name: null }, vinInfo: null, batteryVoltage: null,
+      adapter, identity: { vin: profileVin, calibration_id: null, ecu_name: null }, vinInfo: null, batteryVoltage: null,
     };
     state.recording = { ...state.recording, recording: true, activeId: "rec-1" };
     dialog.ask.mockResolvedValueOnce(answer);
@@ -139,5 +140,41 @@ describe("a car without VIN after a reconnection", () => {
     expect(stop).toHaveBeenCalledWith("rec-1");
     expect(state.recording.recording).toBe(false);
     expect(profile().id).not.toBe(carProfile.id);
+  });
+
+  it("leaves a manually selected profile without VIN if the driver confirms another car", async () => {
+    const { carProfile, stop } = setup(false, null);
+    await recheckVehicle(adapter);
+    await settle();
+    expect(stop).toHaveBeenCalledWith("rec-1");
+    expect(profile().id).not.toBe(carProfile.id);
+  });
+
+  it.each([true, false])("waits for confirmation before resuming a trip on a new manual link (%s)", async (same) => {
+    const { carProfile } = setup(same);
+    state.identifyingVehicle = false;
+    vi.spyOn(api, "setLive").mockResolvedValue(undefined);
+    await startJourney();
+    const trip = active;
+    expect(trip?.meta.vehicleVin).toBe(vin);
+
+    markDisconnected();
+    state.connection = "connected";
+    ++state.connectionId;
+    state.adapter = adapter;
+    state.identifyingVehicle = true;
+    let respond!: (value: boolean) => void;
+    dialog.ask.mockReset().mockImplementationOnce(() => new Promise<boolean>((resolve) => { respond = resolve; }));
+    const identifying = identifyVehicleAfterConnect();
+    await settle();
+    expect(canReadTrip()).toBe(false);
+    expect(active).toBe(trip);
+    respond(same);
+    await identifying;
+
+    expect(canReadTrip()).toBe(true);
+    expect(active).toBe(same ? trip : null);
+    expect(profile().id === carProfile.id).toBe(same);
+    await endJourney(true);
   });
 });

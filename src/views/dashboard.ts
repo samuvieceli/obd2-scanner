@@ -85,7 +85,10 @@ export async function toggleRecording({ prompt = true } = {}) {
     if (prompt) await promptAfterRecording(recording);
   }
   // A recording only gets frames while reading: start reading with it.
-  if (starting && !state.polling && !state.playback) await startPolling(true);
+  if (starting && !state.polling && !state.playback) {
+    await startPolling(true).catch((error) => toast(errorText(error), "error"));
+  }
+  return recording;
 }
 
 /** Marks this moment of the recording (button or Space key). */

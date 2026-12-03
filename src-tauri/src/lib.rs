@@ -1343,22 +1343,26 @@ async fn add_recording_diagnostics(
 /// of the last recording when `path` is empty.
 #[tauri::command]
 async fn recording_report(
+    app: AppHandle,
     state: State<'_, AppState>,
     path: Option<String>,
+    recording_id: Option<String>,
 ) -> CmdResult<obd_core::report::RecordingReport> {
     let path = path
         .as_deref()
         .map(|p| files::read_grant(&state, p, true))
         .transpose()?;
-    let last = match path {
-        Some(_) => None,
-        None => Some(last_recording(&state)?),
-    };
     blocking(move || {
-        let session = match (last, path) {
-            (Some(s), _) => s,
-            (None, Some(path)) => Arc::new(read_session(&path)?),
-            (None, None) => return Err(CmdError::other("no_recording", "nothing recorded yet")),
+        let state = app.state::<AppState>();
+        let session = if let Some(path) = path {
+            Arc::new(read_session(&path)?)
+        } else {
+            last_recording(&state, recording_id.as_deref()).or_else(|error| match recording_id {
+                Some(id) => {
+                    history::load_recording(&state, &format!("recording:{id}")).map(Arc::new)
+                }
+                None => Err(error),
+            })?
         };
         Ok(obd_core::report::RecordingReport::from_session(&session))
     })
@@ -1366,11 +1370,17 @@ async fn recording_report(
 }
 
 /// The last recording (shared, not copied).
-fn last_recording(state: &State<'_, AppState>) -> CmdResult<Arc<Session>> {
-    state
-        .recorder
-        .lock()
-        .unwrap()
+fn last_recording(state: &AppState, expected: Option<&str>) -> CmdResult<Arc<Session>> {
+    let recorder = state.recorder.lock().unwrap();
+    if expected.is_some_and(|id| {
+        recorder
+            .last_capture
+            .as_ref()
+            .is_none_or(|(capture, _, _)| capture.id != id)
+    }) {
+        return Err(CmdError::other("no_recording", "recording changed"));
+    }
+    recorder
         .last
         .clone()
         .ok_or_else(|| CmdError::other("no_recording", "nothing recorded yet"))
@@ -1853,5 +1863,43 @@ mod tests {
         let error = check_format_version(&session).unwrap_err();
         assert_eq!(error.code, "file_damaged");
         assert!(error.message.contains("newer version"));
+    }
+
+    #[test]
+    fn a_report_for_a_specific_recording_never_takes_a_newer_recording() {
+        let state = AppState::default();
+        let record = |adapter: &str| {
+            let mut recorder = state.recorder.lock().unwrap();
+            recorder.start(
+                Session {
+                    adapter: adapter.into(),
+                    ..Default::default()
+                },
+                history::HistoryVehicle::default(),
+            );
+            let id = recorder.active_id().unwrap().to_owned();
+            recorder.push(obd_core::session::Frame {
+                values: [("rpm", 1000.0)].into(),
+                ..Default::default()
+            });
+            recorder.stop();
+            id
+        };
+
+        let test_drive = record("Test drive");
+        assert_eq!(
+            last_recording(&state, Some(&test_drive)).unwrap().adapter,
+            "Test drive"
+        );
+        let newer = record("Newer recording");
+        assert!(last_recording(&state, Some(&test_drive)).is_err());
+        assert_eq!(
+            last_recording(&state, Some(&newer)).unwrap().adapter,
+            "Newer recording"
+        );
+        assert_eq!(
+            last_recording(&state, None).unwrap().adapter,
+            "Newer recording"
+        );
     }
 }

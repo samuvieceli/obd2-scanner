@@ -103,16 +103,25 @@ export function backupSection() {
     clear(panel);
     const cars = parsePrefsCount(backup);
     const run = (mode: RestoreMode) => async () => {
-      if (restoring) return;
+      if (restoring || state.restoringBackup) return;
       restoring = true;
+      let locked = false;
       try {
         if (mode === "replace" && !(await ask(t("backup.replaceConfirm"), { title: t("backup.title"), okLabel: t("backup.replace"), cancelLabel: t("common.cancel") }))) {
           restoring = false;
           return;
         }
+        if (state.restoringBackup || state.connection !== "disconnected" || state.recording.recording || state.journeyActive) {
+          toast(t("backup.restoreWhileActive"), "info");
+          restoring = false;
+          return;
+        }
+        state.restoringBackup = true;
+        locked = true;
         await restore(backup, mode);
         clear(panel);
       } catch (error) {
+        if (locked) state.restoringBackup = false;
         restoring = false;
         toast(t("backup.restoreFailed", { reason: errorText(error) }), "error");
       }

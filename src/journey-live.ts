@@ -11,6 +11,7 @@ import { deleteJourney, listJourneys, loadLog, saveJourney, saveJourneyBatch, ty
 import { profile } from "./prefs";
 import { speedSpikes, SpeedFilter } from "./speedcheck";
 import { captureFuelSnapshot } from "./trip";
+import { normalizeVin } from "./vin";
 import { emit, isDemo, isSupported, on, readKeys, recentFuelValues, setProblemPanel, state } from "./store";
 
 const SAVE_EVERY_MS = 30_000;
@@ -130,7 +131,7 @@ async function checkpoint() {
 }
 
 export function canReadTrip(): boolean {
-  return state.connection === "connected" && !state.link && !state.vehicleError && !state.playback && !isDemo();
+  return state.connection === "connected" && !state.identifyingVehicle && !state.link && !state.vehicleError && !state.playback && !isDemo();
 }
 
 export function tripProfileMatches(): boolean {
@@ -141,13 +142,15 @@ export async function startJourney(): Promise<void> {
   if (active || starting || !canReadTrip()) return;
   const p = profile();
   const fuelSnapshot = captureFuelSnapshot();
-  const adapter = state.adapter;
+  const connectionId = state.connectionId;
+  const linkRevision = state.linkRevision;
+  const sameLink = () => state.connectionId === connectionId && state.linkRevision === linkRevision;
   starting = true;
   try {
-    await api.setLive(readKeys(true), true);
-    if (!canReadTrip() || state.adapter !== adapter || profile().id !== p.id) {
-      if (canReadTrip() && state.adapter === adapter) {
-        await api.setLive(readKeys(), state.polling).catch(() => undefined);
+    await api.setLive(readKeys(true), true, undefined, connectionId);
+    if (!canReadTrip() || !sameLink() || profile().id !== p.id) {
+      if (canReadTrip() && sameLink()) {
+        await api.setLive(readKeys(), state.polling, undefined, connectionId).catch(() => undefined);
       }
       throw { code: "journey_start_changed", message: "Trip context changed" };
     }
@@ -170,6 +173,7 @@ export async function startJourney(): Promise<void> {
       method: null,
       calibrated: false,
       active: true,
+      vehicleVin: normalizeVin(state.vehicle?.identity.vin),
       distanceKm: 0,
       runningS: 0,
     },
@@ -217,12 +221,13 @@ export async function endJourney(keepShort = false): Promise<{ meta: JourneyMeta
   state.journeyActive = false;
   state.journeyFuel = null;
   meta.active = false;
+  delete meta.vehicleVin;
   meta.endedAt = Date.now();
   meta.ethanolPercent = averageOf(log, "ethanol_percent");
   setJourneyTotals(meta, log);
   emit("journey");
   // Stop reading the extra parameters (keeps reading the dashboard's).
-  if (state.polling) await api.setLive(readKeys(), true).catch(() => undefined);
+  if (state.polling) void api.setLive(readKeys(), true, undefined, state.connectionId).catch(() => undefined);
   if (tooShort) return null;
   const saved = await persist(trip);
   return { meta, log, saved };
@@ -284,9 +289,10 @@ function pauseSampling(after = state.lastFrameT ?? -Infinity) {
 function resumeIfNeeded() {
   if (!active || !tripProfileMatches() || !canReadTrip() || state.polling || state.readingPaused) return;
   const trip = active;
-  const adapter = state.adapter;
-  void api.setLive(readKeys(), true).then(() => {
-    if (active !== trip || state.adapter !== adapter || !canReadTrip()) return;
+  const connectionId = state.connectionId;
+  const linkRevision = state.linkRevision;
+  void api.setLive(readKeys(), true, undefined, connectionId).then(() => {
+    if (active !== trip || state.connectionId !== connectionId || state.linkRevision !== linkRevision || !canReadTrip() || !tripProfileMatches() || state.readingPaused) return;
     state.polling = true;
     emit("connection");
   }).catch(() => undefined);
@@ -303,6 +309,7 @@ export async function initJourney() {
       if (Date.now() - lastMs > STALE_MS) {
         // A trip left open for days ends at its last recorded sample.
         setJourneyTotals(open, log);
+        delete open.vehicleVin;
         Object.assign(open, { active: false, endedAt: lastMs, ethanolPercent: averageOf(log, "ethanol_percent") });
         if (log.rows.length < MIN_SAMPLES) await deleteJourney(open.id);
         else await saveJourney(open);

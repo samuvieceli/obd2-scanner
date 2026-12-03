@@ -82,49 +82,57 @@ export function reconnectOffText(): string {
 }
 
 /** Same-car question open for this connection (one at a time). */
-let askingSameCar: number | null = null;
+let askingSameCar: { id: number; revision: number } | null = null;
+
+const currentLink = (id: number, revision: number) =>
+  state.connection === "connected" && state.connectionId === id && state.linkRevision === revision;
+
+function finishJourneyForOtherVehicle() {
+  return endJourney(true).then((ended) => {
+    if (ended && !ended.saved) toast(t("journey.storageFailed"), "error");
+  }).catch((error) => toast(errorText(error), "error"));
+}
 
 /**
  * A car that gives no VIN after a reconnection cannot be told from another
  * one. The drive, the trip and the recording go on while the person
  * answers; "another car" ends them and leaves the old car's profile.
  */
-async function confirmSameVehicle(hadVin: boolean) {
-  const connectionId = state.connectionId;
-  if (askingSameCar === connectionId) return;
-  askingSameCar = connectionId;
-  const recording = state.recording.recording;
+async function confirmSameVehicle() {
+  const prompt = { id: state.connectionId, revision: state.linkRevision };
+  if (askingSameCar?.id === prompt.id && askingSameCar.revision === prompt.revision) return;
+  askingSameCar = prompt;
+  const recording = state.recording.activeId;
   const same = await ask(`${t("profiles.sameCarQuestion")}${recording ? `\n\n${t("profiles.sameCarRecording")}` : ""}`, {
     title: t("profiles.sameCarTitle"),
     okLabel: t("profiles.sameCarYes"),
     cancelLabel: t("profiles.sameCarNo"),
-  }).catch(() => true);
-  if (askingSameCar === connectionId) askingSameCar = null;
-  if (state.connection !== "connected" || state.connectionId !== connectionId) return;
+  }).catch((error) => {
+    toast(errorText(error), "error");
+    return false;
+  });
+  if (askingSameCar === prompt) askingSameCar = null;
+  if (!currentLink(prompt.id, prompt.revision)) return;
   if (same) {
     toast(t("profiles.sameCarKept"), "ok");
     return;
   }
   endDriveForOtherVehicle();
-  void endJourney(true).then((ended) => {
-    if (ended && !ended.saved) toast(t("journey.storageFailed"), "error");
-  }).catch((error) => toast(errorText(error), "error"));
-  if (state.recording.recording) {
-    const status = await api.stopRecording(state.recording.activeId).catch((error) => {
+  void finishJourneyForOtherVehicle();
+  resetLiveData();
+  useStandardProfile();
+  toast(t("profiles.otherCarConfirmed"), "info");
+  emit("connection");
+  if (recording && state.recording.activeId === recording) {
+    const status = await api.stopRecording(recording).catch((error) => {
       toast(errorText(error), "error");
       return undefined;
     });
-    if (status) {
+    if (status && currentLink(prompt.id, prompt.revision) && state.recording.activeId === recording) {
       state.recording = status;
       emit("recording");
     }
   }
-  if (state.connection !== "connected" || state.connectionId !== connectionId) return;
-  resetLiveData();
-  invalidateLiveReadings();
-  if (hadVin) useStandardProfile();
-  toast(t("profiles.otherCarConfirmed"), "info");
-  emit("connection");
 }
 
 /**
@@ -139,22 +147,21 @@ export async function recheckVehicle(reconnectedAdapter: AdapterInfo | null) {
   if (isDemo() || state.connection !== "connected") return;
   if (reconnectedAdapter) state.adapter = reconnectedAdapter;
   const attempt = state.connectionId;
+  const revision = state.linkRevision;
   const adapter = state.adapter;
   const info = await api.readVehicleInfo().catch(() => undefined);
-  if (state.connection !== "connected" || attempt !== state.connectionId || state.adapter !== adapter) return;
+  if (!currentLink(attempt, revision) || state.adapter !== adapter) return;
   const change = vehicleChange(state.vehicle?.identity.vin, info?.identity.vin);
   if (change === "unknown") {
     // No VIN now: the same car cannot be told from another. Ask instead of
     // ending what is running; the answer does not hold the live readings.
     const hadVin = !!normalizeVin(state.vehicle?.identity.vin);
-    if (hadVin || state.recording.recording || driveInProgress() || activeJourney) void confirmSameVehicle(hadVin);
+    if (hadVin || state.recording.recording || driveInProgress() || activeJourney) void confirmSameVehicle();
     return;
   }
   if (change !== "same") {
     endDriveForOtherVehicle();
-    void endJourney(true).then((ended) => {
-      if (ended && !ended.saved) toast(t("journey.storageFailed"), "error");
-    }).catch((error) => toast(errorText(error), "error"));
+    void finishJourneyForOtherVehicle();
   }
   if (!info) return;
   if (change === "changed") {
@@ -167,6 +174,44 @@ export async function recheckVehicle(reconnectedAdapter: AdapterInfo | null) {
     void loadMaker();
     emit("connection");
   }
+}
+
+/** A new manual link must identify its car before an unfinished trip can resume. */
+export async function identifyVehicleAfterConnect() {
+  if (!state.identifyingVehicle || state.connection !== "connected" || state.vehicleError || state.link) return;
+  const { connectionId, linkRevision, adapter } = state;
+  const current = () => state.identifyingVehicle && currentLink(connectionId, linkRevision) && state.adapter === adapter && !state.link;
+  const info = await api.readVehicleInfo().catch(() => undefined);
+  if (!current()) return;
+  const trip = activeJourney;
+  const vin = normalizeVin(info?.identity.vin);
+  if (trip) {
+    const previousVin = normalizeVin(trip.meta.vehicleVin);
+    const same = previousVin && vin ? previousVin === vin : await ask(t("profiles.sameCarQuestion"), {
+      title: t("profiles.sameCarTitle"),
+      okLabel: t("profiles.sameCarYes"),
+      cancelLabel: t("profiles.sameCarNo"),
+    }).catch((error) => {
+      toast(errorText(error), "error");
+      return false;
+    });
+    if (!current()) return;
+    if (activeJourney === trip) {
+      if (same) trip.meta.vehicleVin = vin ?? previousVin;
+      else {
+        await finishJourneyForOtherVehicle();
+        if (!current()) return;
+        if (!vin) useStandardProfile();
+      }
+    }
+  }
+  if (info) {
+    state.vehicle = info;
+    reportVin(info.identity.vin);
+    void loadMaker();
+  }
+  state.identifyingVehicle = false;
+  emit("connection");
 }
 
 /** Clone failures the demo can imitate (see simulator.rs). */
@@ -234,6 +279,7 @@ export function markDisconnected() {
   vehicleSearchSince = null;
   reconnectOff = null;
   state.connection = "disconnected";
+  state.identifyingVehicle = false;
   state.link = null;
   state.adapter = null;
   state.polling = false;
@@ -628,6 +674,10 @@ export function mount(root: HTMLElement) {
   };
 
   const doConnect = async () => {
+    if (state.restoringBackup) {
+      toast(t("backup.restoring"), "info");
+      return;
+    }
     let target: ConnectionTarget;
     if (form.kind === "serial") target = { kind: "serial", port: form.port, baud_rate: form.baud };
     else if (form.kind === "tcp") target = { kind: "tcp", host: form.host, port: form.tcpPort };
@@ -659,21 +709,13 @@ export function mount(root: HTMLElement) {
       state.vehicleError = res.vehicleError;
       toast(t("connection.connected", { transport: res.adapter.transport }), "ok");
       void applyLinkProfile();
-      if (!res.vehicleError) {
-        // VIN → vehicle profile, in the background. Ignored if the user
-        // disconnected or connected elsewhere in the meantime.
-        const adapter = res.adapter;
-        api
-          .readVehicleInfo()
-          .then((v) => {
-            if (state.connection !== "connected" || attempt !== state.connectionId || state.adapter !== adapter) return;
-            state.vehicle = v;
-            reportVin(v.identity.vin);
-            // The model year may change which manufacturer parameters apply.
-            void loadMaker();
-          })
-          .catch(() => undefined);
-      }
+      state.identifyingVehicle = !isDemo();
+      if (state.identifyingVehicle) void identifyVehicleAfterConnect();
+      else if (!res.vehicleError) void api.readVehicleInfo().then((info) => {
+        if (!currentLink(attempt, res.linkRevision) || state.adapter !== res.adapter) return;
+        state.vehicle = info;
+        void loadMaker();
+      }).catch(() => undefined);
     } else {
       markDisconnected();
       return;
@@ -710,6 +752,7 @@ export function mount(root: HTMLElement) {
           state.adapter = info;
           state.vehicleError = null;
           emit("connection");
+          void identifyVehicleAfterConnect();
         }
       }, "primary");
       card.append(
