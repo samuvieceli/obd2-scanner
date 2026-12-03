@@ -1,7 +1,7 @@
 name: CodeQL
 
 # Verificação de segurança do CodeQL ("configuração avançada"). Substitui a configuração padrão
-# do GitHub, com as mesmas linguagens e o mesmo conjunto de regras (default). Não é exigida
+# do GitHub, com as mesmas linguagens e o conjunto de regras padrão. Não é exigida
 # pela trava da main; serve de aviso. Mais rápida em PR sem perder cobertura:
 #  - PR só de documentação não roda (documentos não são analisados);
 #  - envio novo no mesmo PR cancela a execução antiga;
@@ -84,7 +84,6 @@ jobs:
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
-          queries: default
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           category: "/language:${{ matrix.language }}"
@@ -106,7 +105,6 @@ jobs:
         with:
           languages: rust
           build-mode: none
-          queries: default
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           category: "/language:rust"
