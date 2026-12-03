@@ -50,6 +50,15 @@ export function linkStatus(): OptimizationStatus | null {
 
 const reasonText = (r: OptimizationReason) => t(`linkOpt.reason.${r}`);
 
+function currentLinkContext() {
+  const { connectionId, linkRevision, adapter } = state;
+  const carId = profile().id;
+  const vin = state.vehicle?.identity.vin;
+  return () => state.connection === "connected" && state.connectionId === connectionId &&
+    state.linkRevision === linkRevision && state.adapter === adapter &&
+    profile().id === carId && state.vehicle?.identity.vin === vin;
+}
+
 function setStatus(connectionId: number, status: OptimizationStatus) {
   current = { connectionId, status };
   emit("link");
@@ -106,7 +115,7 @@ async function useRecipe(r: LinkRecipe, carId: string) {
   const a = state.adapter;
   if (!a || state.connection !== "connected" || isDemo()) return;
   const saved = adoptRecipe(r, adapterKey(a), carId);
-  savePrefs({ linkProfiles: withProfile(prefs().linkProfiles, saved) });
+  savePrefs({ linkProfiles: withProfile(prefs().linkProfiles, saved), linkChoice: "auto" });
   if (carId !== STANDARD_PROFILE) saveProfile({ linkDecision: isStandardRule(r.rule) ? "standard" : "optimize" }, carId);
   toast(t("linkOpt.ready.using", { name: r.name }), "ok");
   emit("link");
@@ -145,21 +154,20 @@ function trustBadge(trust: LinkTrust): HTMLElement {
 
 /** Three or four answers, so a small window of our own (the system one has two buttons). */
 function openQuestion(carId: string, ready: LinkRecipe | null) {
+  const sameContext = currentLinkContext();
   const box = h("dialog", { class: "card sheet", "aria-labelledby": "link-ask-title", oncancel: (e: Event) => e.preventDefault() });
   const done = () => {
     box.close();
     box.remove();
   };
-  const now = button(t("linkOpt.ask.now"), () => {
+  const confirm = (action: () => void) => () => {
     done();
-    saveProfile({ linkDecision: "optimize" }, carId);
-    openLinkTest();
-  }, ready ? "secondary" : "primary");
+    if (sameContext()) action();
+    else toast(t("linkOpt.verdictChanged"), "info");
+  };
+  const now = button(t("linkOpt.ask.now"), confirm(() => { void openLinkTest(); }), ready ? "secondary" : "primary");
   const useReady = ready
-    ? button(t("linkOpt.ready.use"), () => {
-        done();
-        void useRecipe(ready, carId);
-      }, "primary")
+    ? button(t("linkOpt.ready.use"), confirm(() => { void useRecipe(ready, carId); }), "primary")
     : null;
   box.append(
     h("h2", { id: "link-ask-title" }, t(ready ? "linkOpt.ready.title" : "linkOpt.ask.title")),
@@ -176,10 +184,7 @@ function openQuestion(carId: string, ready: LinkRecipe | null) {
       { class: "row wrap" },
       useReady,
       now,
-      button(t("linkOpt.ask.standard"), () => {
-        done();
-        saveProfile({ linkDecision: "standard" }, carId);
-      }, "secondary"),
+      button(t("linkOpt.ask.standard"), confirm(() => saveProfile({ linkDecision: "standard" }, carId)), "secondary"),
       button(t("linkOpt.ask.later"), done, "ghost"),
     ),
     h("p", { class: "muted small" }, t("linkOpt.ask.laterNote")),
@@ -216,6 +221,9 @@ export async function openLinkTest() {
   if (testing) return;
   testing = true;
   const demo = isDemo();
+  const car = profile();
+  const fit = hereFit();
+  const sameContext = currentLinkContext();
   try {
     if ((state.recording.recording || state.journeyActive) && !(await ask(t("linkOpt.testBusyAsk"), { kind: "warning" }))) {
       testing = false;
@@ -226,8 +234,9 @@ export async function openLinkTest() {
     toast(errorText(error), "error");
     return;
   }
-  if (state.connection !== "connected" || connectionId !== state.connectionId) {
+  if (!sameContext()) {
     testing = false;
+    toast(t("linkOpt.verdictChanged"), "info");
     return;
   }
   let cancelled = false;
@@ -240,7 +249,7 @@ export async function openLinkTest() {
   const cancel = button(t("linkOpt.testCancel"), () => {
     cancelled = true;
     cancel.disabled = true;
-    void api.cancelLinkTest();
+    void api.cancelLinkTest().catch((error) => toast(errorText(error), "error"));
   }, "ghost");
   const box = h(
     "dialog",
@@ -255,15 +264,21 @@ export async function openLinkTest() {
     .testLinkSpeed(connectionId)
     .then(async (report) => {
       clear(body);
+      if (cancelled) {
+        body.append(h("p", { role: "status" }, t("linkOpt.testCancelled")));
+        return;
+      }
       body.append(h("h3", null, t("linkOpt.testResultTitle")), h("ul", null, resultLines(report)));
       const optimized = !isStandardRule(report.recommended);
-      if (demo || connectionId !== state.connectionId) {
+      if (demo || !sameContext()) {
         body.append(h("p", { class: "muted" }, t(demo ? "linkOpt.verdictDemo" : "linkOpt.verdictChanged")));
         return;
       }
-      const car = profile();
-      const saved = profileFromTest(report, adapterKey(a), car, Date.now(), hereFit() ?? undefined);
-      savePrefs({ linkProfiles: withProfile(prefs().linkProfiles, saved) });
+      const saved = profileFromTest(report, adapterKey(a), car, Date.now(), fit ?? undefined);
+      const previous = prefs();
+      const linkProfiles = withProfile(previous.linkProfiles, saved);
+      const selected = previous.linkProfiles.find((p) => p.id === previous.linkChoice);
+      savePrefs({ linkProfiles, linkChoice: selected && !linkProfiles.includes(selected) ? saved.id : previous.linkChoice });
       if (car.id !== STANDARD_PROFILE) saveProfile({ linkDecision: optimized ? "optimize" : "standard" }, car.id);
       body.append(
         h("div", { class: `alert ${optimized ? "alert-ok" : "alert-warning"}` }, h("p", null, t(optimized ? "linkOpt.verdictOptimized" : "linkOpt.verdictStandard"))),
@@ -326,12 +341,18 @@ async function useFromList(r: LinkRecipe) {
     toast(t("linkOpt.testNeedsConnection"), "info");
     return;
   }
+  const carId = profile().id;
+  const sameContext = currentLinkContext();
   const here = hereFit();
   if (here && !fitMatches(r.fit, here)) {
     const ok = await ask(t("linkOpt.ready.mismatch", { name: r.name, adapter: fitAdapter(here), car: fitCar(here) }), { kind: "warning" });
     if (!ok) return;
   }
-  await useRecipe(r, profile().id);
+  if (!sameContext()) {
+    toast(t("linkOpt.verdictChanged"), "info");
+    return;
+  }
+  await useRecipe(r, carId);
 }
 
 /** Export: the person checks the names that go in the file and sees all of it before saving. */

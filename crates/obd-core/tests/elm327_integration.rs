@@ -316,6 +316,23 @@ fn falls_back_to_trying_protocols_one_by_one() {
 }
 
 #[test]
+fn incomplete_support_bitmap_does_not_end_protocol_search() {
+    let t = ScriptedTransport::new()
+        .expect("ATZ", "ELM327 v1.5\r\r>")
+        .expect("ATI", "ELM327 v1.5\r\r>")
+        .expect("0100", "41 00 80\r>")
+        .expect("ATTP6", "OK\r>")
+        .expect("0100", "41 00 00\r>")
+        .expect("ATTP8", "OK\r>")
+        .expect("0100", "41 00 00 10 00 00\r>")
+        .expect("ATDPN", "8\r>");
+    let mut elm = Elm327::new(Box::new(t), fast_config());
+    elm.initialize().unwrap();
+    assert_eq!(elm.info.protocol_number, "8");
+    assert!(elm.info.supported_pids.contains(&0x0C));
+}
+
+#[test]
 fn multi_pid_request_against_simulator() {
     let mut elm = demo(false);
     let values = elm

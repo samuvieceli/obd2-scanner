@@ -1,5 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { api, type AdapterInfo, type LinkTestReport } from "./api";
+import { adapterKey, profileFromTest } from "./linkprofile";
+import { prefs, profile, savePrefs } from "./prefs";
 import { state } from "./store";
 import { openLinkTest } from "./views/link-optimization";
 
@@ -33,7 +35,10 @@ const report = {
   recommended: { shortGroups: false, responseCount: false },
 } as unknown as LinkTestReport;
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 it("a second click on Test my connection does not queue a second measurement", async () => {
   vi.stubGlobal("document", { body: fake() });
@@ -52,5 +57,37 @@ it("a second click on Test my connection does not queue a second measurement", a
   // After it ends, a new test is allowed again.
   await openLinkTest();
   expect(run).toHaveBeenCalledTimes(2);
-  vi.unstubAllGlobals();
+  finish(report);
+  await new Promise((ok) => setTimeout(ok, 0));
+});
+
+it("does not save a link test after the same connection reconnects", async () => {
+  vi.stubGlobal("document", { body: fake() });
+  state.connection = "connected";
+  state.adapter = { ...adapter, transport: "COM3" };
+  state.connectionId = 4;
+  state.linkRevision = 1;
+  const before = prefs().linkProfiles;
+  let finish!: (r: LinkTestReport) => void;
+  vi.spyOn(api, "testLinkSpeed").mockImplementation(() => new Promise((ok) => (finish = ok)));
+  await openLinkTest();
+  state.linkRevision++;
+  finish(report);
+  await new Promise((ok) => setTimeout(ok, 0));
+  expect(prefs().linkProfiles).toBe(before);
+});
+
+it("keeps the selected connection profile selected after retesting it", async () => {
+  vi.stubGlobal("document", { body: fake() });
+  state.connection = "connected";
+  state.adapter = { ...adapter, transport: "COM3" };
+  state.connectionId = 5;
+  const old = profileFromTest(report, adapterKey(state.adapter), profile(), 1);
+  savePrefs({ linkProfiles: [old], linkChoice: old.id });
+  vi.spyOn(api, "testLinkSpeed").mockResolvedValue(report);
+  await openLinkTest();
+  await new Promise((ok) => setTimeout(ok, 0));
+  expect(prefs().linkProfiles).toHaveLength(1);
+  expect(prefs().linkChoice).toBe(prefs().linkProfiles[0].id);
+  expect(prefs().linkChoice).not.toBe(old.id);
 });

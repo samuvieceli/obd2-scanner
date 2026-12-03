@@ -4,7 +4,7 @@ import { drivesOf } from "./drives";
 import { newProfile, profile, savePrefs } from "./prefs";
 import { active, canReadTrip, endJourney, startJourney } from "./journey-live";
 import { pushFrame, state } from "./store";
-import { IGNITION_HINT_AFTER_MS, identifyVehicleAfterConnect, ignitionHintDue, markDisconnected, noteConnectStage, recheckVehicle } from "./views/connection";
+import { IGNITION_HINT_AFTER_MS, identifyVehicleAfterConnect, ignitionHintDue, markDisconnected, noteConnectStage, parseConnectionForm, recheckVehicle } from "./views/connection";
 import { initDriveSummary } from "./views/drive-summary";
 import { relocalizeDtcs } from "./views/diagnostics";
 
@@ -42,6 +42,17 @@ it("preserves unavailable trouble-code categories when changing their language",
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it("recovers damaged connection settings without losing valid fields", () => {
+  expect(parseConnectionForm({
+    kind: "tcp", host: null, tcpPort: "35001", baud: -1,
+    config: { protocol: "7", command_timeout_ms: 0, search_timeout_ms: 4500, multi_pid: false },
+  })).toMatchObject({
+    kind: "tcp", host: "192.168.0.10", tcpPort: 35000, baud: 0,
+    config: { protocol: "7", command_timeout_ms: 2000, search_timeout_ms: 4500, multi_pid: false },
+  });
+  expect(parseConnectionForm(null)).toEqual(parseConnectionForm({ kind: "unexpected", config: [] }));
 });
 
 it("accepts a vehicle reply after the reconnect event replaces the adapter", async () => {

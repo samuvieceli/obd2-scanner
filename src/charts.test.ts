@@ -56,4 +56,14 @@ describe("recorded chart samples", () => {
     ]), ["rpm"], () => true);
     expect(data.get("rpm")).toEqual({ t: [0, 0.1, 0.3], v: [810, null, 830] });
   });
+
+  it("keeps consecutive missing intervals separated by a reading in the same bin", async () => {
+    const frames = Array.from({ length: 6001 }, (_, i): Session["frames"][number] => ({
+      t_ms: i * 100,
+      values: i === 1 || i === 3 ? {} : { rpm: 800 + i },
+      ...(i === 1 || i === 3 ? { missing: ["rpm"] } : {}),
+    }));
+    const data = await recordedSeries(session(frames), ["rpm"], () => true);
+    expect(data.get("rpm")?.v.slice(0, 5)).toEqual([800, null, 802, null, 804]);
+  });
 });

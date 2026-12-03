@@ -7,6 +7,7 @@ import { emit, invalidateLiveReadings, isDemo, on, resetLiveData, setProblemPane
 import { busy, button, clear, errorText, h, infoTip, section, toast } from "../ui";
 import { addProfileForVin, matchVin, prefs, profile, savePrefs, useStandardProfile } from "../prefs";
 import { adapterPlace, rememberProtocol, withRememberedProtocol } from "../protocolmemory";
+import { isRecord } from "../storage";
 import { normalizeVin, vehicleChange } from "../vin";
 import { driveInProgress, endDriveForOtherVehicle } from "./drive-summary";
 import { active as activeJourney, endJourney } from "../journey-live";
@@ -22,6 +23,7 @@ export function reportVin(value: string | null) {
   const vin = normalizeVin(value);
   if (isDemo()) return;
   if (!vin) {
+    keepProtocol();
     void api.debugHistoryVehicle(currentHistoryVehicle()).catch(() => undefined);
     carIdentified();
     return;
@@ -31,10 +33,11 @@ export function reportVin(value: string | null) {
   emit("history");
   void api.debugHistoryVehicle(currentHistoryVehicle()).catch(() => undefined);
   if (m.kind !== "unknown") {
+    keepProtocol();
     carIdentified();
     return;
   }
-  const connectionId = state.connectionId;
+  const { connectionId, linkRevision } = state;
   if (offeredVin?.connectionId === connectionId && offeredVin.vin === vin) return;
   offeredVin = { connectionId, vin };
   useStandardProfile();
@@ -43,12 +46,13 @@ export function reportVin(value: string | null) {
     okLabel: t("archive.createProfile"),
     cancelLabel: t("archive.useDefault"),
   }).then((create) => {
-    if (create && state.connection === "connected" && state.connectionId === connectionId &&
-      normalizeVin(state.vehicle?.identity.vin) === vin && !isDemo()) {
+    if (!currentLink(connectionId, linkRevision) || normalizeVin(state.vehicle?.identity.vin) !== vin || isDemo()) return;
+    if (create) {
       addProfileForVin(vin);
       // Right after creating the car profile: offer to optimize its connection.
       carIdentified();
     }
+    keepProtocol();
   }).catch((err) => toast(errorText(err), "error"));
 }
 
@@ -177,7 +181,6 @@ export async function recheckVehicle(reconnectedAdapter: AdapterInfo | null) {
   }
 }
 
-/** A new manual link must identify its car before an unfinished trip can resume. */
 /** Adapter of the current connection, for the remembered protocol (null in the demo). */
 let protocolPlace: string | null = null;
 
@@ -189,6 +192,7 @@ function keepProtocol() {
   if (memory !== p.protocolMemory) savePrefs({ protocolMemory: memory });
 }
 
+/** A new manual link must identify its car before an unfinished trip can resume. */
 export async function identifyVehicleAfterConnect() {
   if (!state.identifyingVehicle || state.connection !== "connected" || state.vehicleError || state.link) return;
   const { connectionId, linkRevision, adapter } = state;
@@ -223,8 +227,6 @@ export async function identifyVehicleAfterConnect() {
     void loadMaker();
   }
   state.identifyingVehicle = false;
-  // After the car is known: the profile may have changed to the one of its VIN.
-  keepProtocol();
   emit("connection");
 }
 
@@ -268,13 +270,38 @@ const PROTOCOLS: [string, string][] = [
   ["9", "ISO 15765-4 CAN (29 bit, 250 kbaud)"],
 ];
 
+/** Keep recognized settings from other versions and recover damaged fields individually. */
+export function parseConnectionForm(raw: unknown): Form {
+  const form = isRecord(raw) ? raw : {};
+  const config = isRecord(form.config) ? form.config : {};
+  const defaults = DEFAULT_FORM.config;
+  const text = (v: unknown, fallback: string) => typeof v === "string" ? v : fallback;
+  const integer = (v: unknown, min: number, max: number, fallback: number) =>
+    typeof v === "number" && Number.isInteger(v) && v >= min && v <= max ? v : fallback;
+  return {
+    kind: form.kind === "serial" || form.kind === "tcp" || form.kind === "ble" ? form.kind : DEFAULT_FORM.kind,
+    port: text(form.port, DEFAULT_FORM.port),
+    baud: integer(form.baud, 0, 0xffffffff, DEFAULT_FORM.baud),
+    host: text(form.host, DEFAULT_FORM.host),
+    tcpPort: integer(form.tcpPort, 1, 65535, DEFAULT_FORM.tcpPort),
+    bleId: text(form.bleId, DEFAULT_FORM.bleId),
+    bleName: text(form.bleName, DEFAULT_FORM.bleName),
+    quirky: typeof form.quirky === "boolean" ? form.quirky : DEFAULT_FORM.quirky,
+    config: {
+      command_timeout_ms: integer(config.command_timeout_ms, 1, 60_000, defaults.command_timeout_ms),
+      reset_timeout_ms: integer(config.reset_timeout_ms, 1, 60_000, defaults.reset_timeout_ms),
+      search_timeout_ms: integer(config.search_timeout_ms, 1, 60_000, defaults.search_timeout_ms),
+      protocol: typeof config.protocol === "string" && /^A?[0-9A-C]$/.test(config.protocol) ? config.protocol : defaults.protocol,
+      elm_timeout_hex: typeof config.elm_timeout_hex === "string" && /^[0-9a-f]{2}$/i.test(config.elm_timeout_hex) ? config.elm_timeout_hex : defaults.elm_timeout_hex,
+      multi_pid: typeof config.multi_pid === "boolean" ? config.multi_pid : defaults.multi_pid,
+    },
+  };
+}
+
 function loadForm(): Form {
   try {
     const v = localStorage.getItem("connectionForm");
-    if (v) {
-      const f = JSON.parse(v) as Partial<Form>;
-      return { ...DEFAULT_FORM, ...f, config: { ...DEFAULT_FORM.config, ...(f.config ?? {}) } };
-    }
+    if (v) return parseConnectionForm(JSON.parse(v));
   } catch {
     /* ignore */
   }
@@ -290,6 +317,7 @@ function saveForm(f: Form) {
 }
 
 export function markDisconnected() {
+  protocolPlace = null;
   vehicleSearchSince = null;
   reconnectOff = null;
   state.connection = "disconnected";
