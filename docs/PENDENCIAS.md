@@ -2,6 +2,17 @@
 
 Cada linha traz uma decisão para o dono do projeto. Atualize o status para `aberta`, `aprovada`, `recusada` ou `feita`.
 
+## Estado para quem assume (03/12/2026)
+
+Resumo para um agente novo (Claude, Codex ou outro) saber o que está em andamento antes de pegar uma linha da tabela.
+
+- **PRs das auditorias de 03/12:** #174 a #180 já estão na `main` (documentação, biblioteca `pin-project-lite`, interface e idiomas, salvamento, fórmulas e diagnóstico, conexão, Claude Desktop da Microsoft Store).
+- **PR aberto [#181](https://github.com/samuvieceli/obd2-scanner/pull/181)** (alerta de LTFT só após 5 s fora do limite, sessão real do Onix): espera o OK do dono para o merge. Ele também acrescenta três linhas a esta tabela (lembrar o protocolo, alertas no diário de depuração, relatório sem motor parado). Não refaça esse trabalho: espere o merge ou comente no próprio PR.
+- **Versão 0.9.0-beta:** o rascunho no GitHub ainda é da `main` de 01/12 (`eb67a76`) e **não deve ser publicado** sem pedido do dono. Para refazê-lo, só depois do CI da `main` verde (ver `docs/DECISOES-RECENTES.md`).
+- **Antes do próximo teste no carro:** o programa instalado no computador do dono é anterior à `main` (gravação no formato antigo, sem as correções de 03/12). O dono deve instalar a versão mais nova do CI (artefato `obd2-scanner-windows-pacotes`).
+- **Ações que só o dono faz no GitHub:** dispensar o [alerta Dependabot nº 1](https://github.com/samuvieceli/obd2-scanner/security/dependabot/1) (`glib`, só da versão Linux) como "Vulnerable code is not actually used"; pôr o rótulo `aprovado-pelo-dono` em PRs de regras, `.github/` ou verificador.
+- **Linhas desta tabela:** só implemente uma linha com status `aprovada`. As `aberta` esperam a decisão do dono; o que depende de carro ou Windows está em `docs/TESTAR-NO-WINDOWS.md`. Relatórios completos das auditorias ficam fora do repositório, na pasta do projeto do dono (`obd2/analises/`).
+
 | Data | Tema | Decisão pedida | Recomendação | Status |
 | --- | --- | --- | --- | --- |
 | 02/12/2026 | Conexão | Acrescentar aviso "Ligue a ignição" após cerca de 10 s? | Sim, se o tempo for confirmado no Windows e no carro. | aberta |
@@ -60,3 +71,7 @@ Cada linha traz uma decisão para o dono do projeto. Atualize o status para `abe
 - **Chassi (VIN):** caminhões pesados e motos da América do Norte de 2010 em diante podem ter número na 7ª posição; o ano do modelo sai 30 anos mais velho. Não afeta carros brasileiros.
 - **Códigos de falha:** C0035 e C0050 mostram só o significado da lista antiga (os vizinhos C0040 e C0045 já mostram os dois); C0075 tem o texto em inglês emendado; códigos P3xxx sem descrição recebem a dica de sistema da faixa P0; as dicas "apague os códigos e veja quais voltam" poderiam lembrar de salvar o quadro congelado antes.
 - **Teste de bateria:** os limites da partida (10,0 V e 9,6 V) são de bateria comum; uma AGM de carro start-stop envelhecida pode passar como boa.
+- **Salvamento (03/12):** o diário de depuração exportado leva o nome do carro no nome do `.zip`; uma gravação do carro virtual pode ser importada como viagem do carro real; salvar ou copiar PNG não avisa quando a imagem não é gerada; a exportação ZIP da depuração usa um nome temporário fixo; a caixa-preta não limita gravações fixadas e lê cada arquivo inteiro para listar; no modo "substituir" da cópia de segurança, viagens e abastecimentos de carros removidos ficam órfãos (inofensivos).
+- **Conexão (03/12):** uma linha de 11 bits com cabeçalho seguida de "CAN ERROR" é recusada inteira; o `Reset` do simulador não volta os cabeçalhos ao padrão; corrida rara entre duas aplicações de perfil quando o chassi troca o carro logo ao conectar.
+- **Interface (03/12):** pontos onde a lentidão apareceria primeiro em PC fraco (formatador de números, busca no catálogo, gráficos); duas tabelas fora de `.table-wrap`; avisos curtos ficam atrás de janela aberta; ícone "i" sem papel acessível e pequeno; bordas de campos com pouco contraste; "Predefinições:" poderia ser "Gráficos prontos:"; textos de L/h e km/L sem número não mudam para galão/mpg; a tela não avisa que o CSV é sempre métrico; histórico do Terminal sem limite.
+- **Uso real (03/12):** ao começar a gravar, o programa relê o chassi e as centrais (~0,5 s); ~1,6 s sem pedidos entre "conectado" e a leitura ao vivo; cliques entram no diário com até 1 s de atraso.
