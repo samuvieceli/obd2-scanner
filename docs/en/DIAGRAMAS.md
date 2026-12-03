@@ -619,7 +619,7 @@ flowchart LR
 
 ### Recording and report
 
-When recording, the program keeps the parameters read (those of the dashboard and the extra ones chosen in the charts) and, along with them, a "photo" of the diagnosis: at the start, the car's data, the trouble codes with the freeze frame, readiness and Mode 06; at the end, the codes and readiness again (a code can appear in the middle of the trip). All of this is read-only. The report is generated afterwards, only if you ask, from the last recording or from a saved JSON file.
+When recording, the program keeps the parameters read (those of the dashboard and the extra ones chosen in the charts) and, along with them, a "photo" of the diagnosis: at the start, the car's data, the trouble codes with the freeze frame, readiness and Mode 06; at the end, the codes and readiness again (the report compares the two checks and shows if either one is unavailable or incomplete). All of this is read-only. The report is generated afterwards, only if you ask, from the last recording or from a saved JSON file.
 
 ```mermaid
 flowchart LR

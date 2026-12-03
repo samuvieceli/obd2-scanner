@@ -60,8 +60,12 @@ describe("diagnostic report from a recording", () => {
         { key: "ltft_b1", unit: "%", min: 0, max: 5, avg: 2, count: 3 },
       ],
     }));
-    expect(html).toContain(t("report.noFindings"));
-    expect(html).toContain(t("report.mixtureMissing", { parameters: pidText("coolant_temp").name }));
+    const summary = html.match(/<section class="findings-summary">(.+?)<\/section>/)?.[1] ?? "";
+    const missing = t("report.mixtureMissing", { parameters: pidText("coolant_temp").name });
+    expect(summary).toContain(missing);
+    expect(summary).toContain(t("report.noFindings"));
+    expect(summary.indexOf(missing)).toBeLessThan(summary.indexOf(t("report.noFindings")));
+    expect(html).toContain(".findings-summary,tr{break-inside:avoid}");
     expect(html).toContain(t("report.phase.stopped_or_starting"));
     expect(html).toContain(t("report.phase.running"));
     expect(html).not.toContain(t("report.phase.unknown"));
@@ -94,11 +98,33 @@ describe("diagnostic report from a recording", () => {
     );
     expect(html).toContain("P0300");
     expect(html).toContain("P0171");
+    expect(html).toContain(t("report.newCodes"));
+    expect(html).toContain(t("report.newCodesFound"));
     // P0300 was there at the start: listed once in the code lists only...
     const [lists, combined] = html.split(t("findings.dtcPatterns"));
     expect(lists.split("P0300").length - 1).toBe(1);
     // ...and the start and end codes are judged together: lean + misfire.
     expect(combined).toContain("P0171, P0300");
+  });
+
+  it("identifies a missing or partial code check without calling end codes new", () => {
+    const dtcs = { stored: [code("P0300")], pending: [], permanent: [] };
+    const start = { moment: "start" as const, dtcs };
+    const end = { moment: "end" as const, dtcs };
+    for (const [diagnostics, message] of [
+      [[end], "report.codesStartUnavailable"],
+      [[start], "report.codesEndUnavailable"],
+      [[{ ...start, dtcs: { ...dtcs, pendingAvailable: false } }, end], "report.codesStartPartial"],
+      [[start, { ...end, dtcs: { ...dtcs, storedAvailable: false } }], "report.codesEndPartial"],
+    ] as const) {
+      const html = buildReportHtml(report({ diagnostics: [...diagnostics] }));
+      expect(html).toContain(t(message));
+      expect(html).toContain("P0300");
+      expect(html).not.toContain(t("report.newCodesFound"));
+      expect(html).not.toContain(t("report.noNewCodes"));
+    }
+    const html = buildReportHtml(report({ diagnostics: [start, end] }));
+    expect(html).toContain(t("report.noNewCodes"));
   });
 
   it("separates scanner alerts from vehicle events and includes precise runs", () => {
