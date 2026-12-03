@@ -500,7 +500,7 @@ export function mount(root: HTMLElement) {
         return;
       }
       setJourneyTotals(m, l);
-      await saveJourney(m);
+      if (!(await saveJourney(m))) toast(t("journey.storageFailed"), "error");
       renderAnalysis(m, fullLog);
     };
     draw();

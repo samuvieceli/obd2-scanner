@@ -305,7 +305,9 @@ export function planRestore(backup: BackupFile, mode: RestoreMode, current: Rest
   }
   const journeys = backup.journeys
     .filter((j) => !current.journeyIds.has(j.meta.id))
-    .map((j) => ({ ...j, meta: { ...j.meta, profileId: car(j.meta.profileId) } }));
+    // A trip of a car missing from the file goes to the file's active car,
+    // never to a car here that only happens to share its id ("default").
+    .map((j) => ({ ...j, meta: { ...j.meta, profileId: idMap.get(j.meta.profileId) ?? car(incoming.activeProfile) } }));
   const { history } = planHistory(current.history ?? emptyHistory(), backup, (id) => idMap.get(id));
   return { prefs, storage, journeys, history, cars: replacing ? incoming.profiles.length : added };
 }

@@ -412,6 +412,9 @@ impl Recorder {
             capture.vehicle.observed_vin(snapshot_vin(snap));
         }
         session.vehicle.vin = capture.vehicle.vin.clone();
+        // Same as `stop`: without it a recovered recording loses the unit
+        // and range of its manufacturer parameters.
+        describe_maker_keys(&mut session);
         let duration = session.frames.last().map_or(0, |frame| frame.t_ms);
         self.last_capture = Some((
             capture,

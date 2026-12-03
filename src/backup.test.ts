@@ -106,6 +106,12 @@ describe("restoring", () => {
     expect(plan.storage).toEqual({ "trips:x": '{"a":1}' });
   });
 
+  it("a trip of a car missing from the file goes to the file's active car, not to a local car with the same id", () => {
+    const mine = prefsWith(car("default", "Carro daqui"));
+    const plan = planRestore(file(trip("j1", "default")), "merge", empty(mine));
+    expect(plan.journeys.map((j) => j.meta.profileId)).toEqual(["a"]);
+  });
+
   it("merge never overwrites the meters of a car that has them", () => {
     const mine = prefsWith(car("a", "Onix"));
     const plan = planRestore(file(), "merge", { ...empty(mine), storageKeys: new Set(["trips:a"]) });

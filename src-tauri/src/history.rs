@@ -273,8 +273,10 @@ fn prune(root: &Path) -> CmdResult<()> {
             .entry((entry.vehicle.key(), entry.kind))
             .or_insert(0);
         *count += 1;
+        // One entry Windows keeps locked (antivirus, open file) must not
+        // stop the others from being pruned; it is tried again next time.
         if *count > RETAIN_RECENT {
-            remove_item(root, &entry)?;
+            let _ = remove_item(root, &entry);
         }
     }
     Ok(())
