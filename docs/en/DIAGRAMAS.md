@@ -632,7 +632,7 @@ flowchart LR
     decide --> ask["Generate report?"]
     ask -- yes --> sum
     pick["Local file picker"] --> validate["Rust validates"] --> pages["Batched readings for the window"]
-    rec -- "Report button" --> sum["report.rs:<br/>minimum, average, maximum,<br/>hints from the whole trip,<br/>charts"]
+    rec -- "Report button" --> sum["report.rs:<br/>average and ranges by phase,<br/>grouped coverage, runs,<br/>findings and assessment limits"]
     sum --> html["Report<br/>(Save PDF / print / HTML)"]
     sum -- "real vehicle" --> history
     debug["Completed debug session"] --> history
@@ -708,7 +708,7 @@ flowchart LR
 
 ### Debug mode (diary for the AI)
 
-Off by default. When turned on in the top bar or in **Settings → Debug mode**, each time the program opens a **session** starts in the `depuracao/` folder. Whoever writes something down does not wait for the disk: each part of the program hands the event to a queue, and a separate worker filters it (privacy), measures how long each adapter answer took and writes once a second. No new command goes to the car.
+Off by default. When turned on in the top bar or in **Settings → Debug mode**, each time the program opens a **session** starts in the `depuracao/` folder. Whoever writes something down does not wait for the disk: each part of the program hands the event to a queue, and a separate worker filters it (privacy), measures how long each adapter answer took and writes once a second. When an alert from live readings starts or returns to the normal range, an entry goes into the same queue. No new command goes to the car.
 
 ```mermaid
 flowchart LR

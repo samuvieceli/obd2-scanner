@@ -507,6 +507,7 @@ async function receiveSession(load: Promise<SessionLoad>): Promise<Session> {
 export interface DiagnosticSnapshot {
   /** Milliseconds since the start of the recording (set by the program). */
   t_ms?: number;
+  moment?: "start" | "end";
   vehicle?: VehicleInfo;
   dtcs?: DtcReport;
   freeze?: FreezeFrame;
@@ -515,6 +516,11 @@ export interface DiagnosticSnapshot {
 }
 
 /** Summary of a recording for the diagnostic report (crates/obd-core/src/report.rs). */
+interface ReportRange {
+  min: number;
+  max: number;
+}
+
 export interface RecordingReport {
   app_version: string;
   started_at_unix_ms: number;
@@ -530,9 +536,11 @@ export interface RecordingReport {
   stats: {
     key: string; unit: string; min: number; avg: number; max: number; count: number;
     time_avg?: number | null; covered_s?: number; sources?: number[]; unknown_sources?: number;
+    phases?: { running?: ReportRange; stopped_or_starting?: ReportRange; unknown?: ReportRange };
   }[];
   coverage?: { from_s: number; to_s: number; keys: string[]; precise_frames: number; frames: number }[];
   findings: (Finding & { first_s: number; last_s: number; seconds: number; episodes?: number })[];
+  mixture_evaluated?: boolean;
   charts: { key: string; unit: string; t: number[]; v: number[] }[];
 }
 

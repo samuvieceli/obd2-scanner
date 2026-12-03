@@ -50,8 +50,8 @@ Summary so a new agent (Claude, Codex or another) knows what is in progress befo
 | 2026-12-03 | Interface | Should the trip summary open by itself and take the focus when the engine is turned off? | Show a notice with a "See summary" button instead of opening on top. | open |
 | 2026-12-03 | Interface | Give charts a text description for screen readers (name, last, minimum, maximum)? | Yes, it is small and does not change the screen. | open |
 | 2026-12-03 | Connection | Remember the car's protocol between program launches (ask for the last protocol first, with the automatic search if it fails)? | Yes: on the Onix, the automatic search took 6.3 s of the 8.9 s connection; with the remembered protocol it would drop to about 3 s. | open |
-| 2026-12-03 | Debug | Write each alert shown on screen (parameter, value and limit) to the Debug mode diary? | Yes: today the diary does not show whether an alert went off during the session. | open |
-| 2026-12-03 | Report | Leave frames with the ignition on and the engine stopped out of the report's minimum and maximum? | Yes: in those seconds the ECU sends rest values (oxygen sensor 1.275 V, lambda 0.454) that show up as extremes. | open |
+| 2026-12-03 | Debug | Write each alert shown on screen (parameter, value and limit) to the Debug mode diary? | The diary shows when a live alert fires and when the value returns to the normal range. | done |
+| 2026-12-03 | Report | Leave frames with the ignition on and the engine stopped out of the report's minimum and maximum? | The summary shows separate ranges for an engine that is stopped or starting and one that is running. | done |
 
 ## Lower-impact audit findings
 

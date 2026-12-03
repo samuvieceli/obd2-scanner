@@ -1,11 +1,12 @@
 // Threshold alerts: warn once when a value leaves its safe range, with an
 // optional beep, and again only after it has come back (hysteresis).
 import { pidText, t } from "./i18n";
-import { emit, on, recentValues, state } from "./store";
+import { emit, isDemo, on, recentValues, state } from "./store";
 import { prefs, profile } from "./prefs";
 import { fmtValue, toast, unitOf } from "./ui";
 import { isSeeking } from "./playback";
 import { alertTriggered } from "./blackbox";
+import { debugEvent } from "./debuglog";
 
 /** Keys currently outside their limits. */
 export const activeAlerts = new Set<string>();
@@ -40,6 +41,11 @@ function beep() {
   } catch {
     /* no audio device */
   }
+}
+
+function noteAlert(text: string, data: { key: string; value: number; limit?: number; below?: number | null; above?: number | null }) {
+  if (state.connection !== "connected" || state.playback || isDemo()) return;
+  debugEvent("ui", text, { ...data, at_unix_ms: Date.now() });
 }
 
 function check() {
@@ -98,9 +104,11 @@ function check() {
         "error",
       );
       if (p.alertSound) beep();
+      noteAlert("alert triggered", { key: rule.key, value: v, limit });
       alertTriggered(rule.key);
     } else if (back && activeAlerts.has(rule.key)) {
       activeAlerts.delete(rule.key);
+      noteAlert("alert cleared", { key: rule.key, value: v, below: rule.below, above: rule.above });
       changed = true;
     }
   }

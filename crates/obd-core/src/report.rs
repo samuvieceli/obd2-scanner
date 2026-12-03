@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 
 use crate::elm327::VehicleIdentity;
-use crate::interpret::{Interpreter, Severity};
+use crate::interpret::{Interpreter, RUNNING_RPM, Severity};
 use crate::session::{Session, Snapshot};
 
 /// Parameters drawn in the report, in this order of preference.
@@ -47,6 +47,23 @@ pub struct ParamStats {
     pub covered_s: f64,
     pub sources: Vec<u32>,
     pub unknown_sources: usize,
+    pub phases: PhaseRanges,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Range {
+    pub min: f64,
+    pub max: f64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+pub struct PhaseRanges {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stopped_or_starting: Option<Range>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub running: Option<Range>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unknown: Option<Range>,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -110,6 +127,7 @@ pub struct RecordingReport {
     pub coverage: Vec<Coverage>,
     /// Most serious first, then by first appearance.
     pub findings: Vec<TripFinding>,
+    pub mixture_evaluated: bool,
     pub charts: Vec<ChartSeries>,
 }
 
@@ -135,6 +153,7 @@ impl RecordingReport {
                 covered_s: v.covered_ms as f64 / 1000.0,
                 sources: v.sources.into_iter().collect(),
                 unknown_sources: v.unknown_sources,
+                phases: v.phases,
             })
             .collect();
         let charts = CHART_KEYS
@@ -148,6 +167,7 @@ impl RecordingReport {
                 v,
             })
             .collect();
+        let (findings, mixture_evaluated) = trip_findings(s);
         Self {
             app_version: s.app_version.clone(),
             started_at_unix_ms: s.started_at_unix_ms,
@@ -162,7 +182,8 @@ impl RecordingReport {
             diagnostics: s.diagnostics.clone(),
             stats,
             coverage: coverage(s),
-            findings: trip_findings(s),
+            findings,
+            mixture_evaluated,
             charts,
         }
     }
@@ -179,6 +200,7 @@ struct Totals {
     covered_ms: u64,
     sources: BTreeSet<u32>,
     unknown_sources: usize,
+    phases: PhaseRanges,
 }
 
 // Don't estimate values through interruptions or between isolated samples.
@@ -190,8 +212,10 @@ type Point = (f64, f64);
 fn stats(s: &Session) -> Vec<(&str, Totals)> {
     let mut acc: BTreeMap<&str, Totals> = BTreeMap::new();
     let mut precise = false;
+    let mut rpm = None;
     for f in &s.frames {
         if f.precise && !precise {
+            rpm = None;
             for (key, totals) in &mut acc {
                 if *key != "speed" {
                     totals.last = None;
@@ -204,6 +228,15 @@ fn stats(s: &Session) -> Vec<(&str, Totals)> {
                 totals.last = None;
             }
         }
+        if f.missing.iter().any(|key| key == "rpm") {
+            rpm = None;
+        }
+        if let Some(&value) = f.values.get("rpm") {
+            rpm = (0.0..16_000.0).contains(&value).then_some((f.t_ms, value));
+        }
+        let phase_rpm = rpm
+            .filter(|(t, _)| f.t_ms.saturating_sub(*t) <= COVERAGE_MAX_GAP_MS)
+            .map(|(_, value)| value);
         for (k, v) in &f.values {
             if !v.is_finite() {
                 continue;
@@ -215,6 +248,14 @@ fn stats(s: &Session) -> Vec<(&str, Totals)> {
             });
             e.min = e.min.min(*v);
             e.max = e.max.max(*v);
+            let phase = match phase_rpm {
+                Some(rpm) if rpm >= RUNNING_RPM => &mut e.phases.running,
+                Some(_) => &mut e.phases.stopped_or_starting,
+                None => &mut e.phases.unknown,
+            };
+            let range = phase.get_or_insert(Range { min: *v, max: *v });
+            range.min = range.min.min(*v);
+            range.max = range.max.max(*v);
             e.sum += v;
             e.count += 1;
             if let Some((t, previous)) = e.last {
@@ -271,7 +312,21 @@ fn coverage(s: &Session) -> Vec<Coverage> {
             }
         }
     }
-    bins
+    let mut merged: Vec<Coverage> = Vec::new();
+    for bin in bins {
+        match merged.last_mut() {
+            Some(previous)
+                if previous.keys == bin.keys
+                    && (previous.precise_frames == 0) == (bin.precise_frames == 0) =>
+            {
+                previous.to_s = bin.to_s;
+                previous.frames += bin.frames;
+                previous.precise_frames += bin.precise_frames;
+            }
+            _ => merged.push(bin),
+        }
+    }
+    merged
 }
 
 /// Lowest and highest value of each time slice, in time order.
@@ -321,16 +376,20 @@ fn chart(s: &Session, key: &str) -> Option<(Vec<f64>, Vec<f64>)> {
 /// Replays the recording through the interpretation rules, checking them
 /// every second of recording time as live reading does, and keeps every
 /// finding seen along the way.
-pub fn trip_findings(s: &Session) -> Vec<TripFinding> {
+fn trip_findings(s: &Session) -> (Vec<TripFinding>, bool) {
     let mut interpreter = Interpreter::new();
     let mut seen: Vec<TripFinding> = Vec::new();
     let mut next_eval = EVALUATE_EVERY_MS;
     let mut last_eval = None;
-    let collect = |interpreter: &mut Interpreter, t_ms: u64, seen: &mut Vec<TripFinding>| {
+    let mut mixture_evaluated = false;
+    let mut collect = |interpreter: &mut Interpreter, t_ms: u64, seen: &mut Vec<TripFinding>| {
         let t_s = t_ms as f64 / 1000.0;
         interpreter.mark_missing(t_s, &[]);
-        for f in interpreter
-            .evaluate()
+        let findings = interpreter.evaluate();
+        mixture_evaluated |= findings
+            .iter()
+            .any(|f| f.id.starts_with("mixture_") && !f.id.starts_with("mixture_unverified_"));
+        for f in findings
             .into_iter()
             .filter(|f| f.severity > Severity::Ok && interpreter.confirmed_now(&f.id))
         {
@@ -382,7 +441,7 @@ pub fn trip_findings(s: &Session) -> Vec<TripFinding> {
     }
     // Stable sort: same severity keeps the order of first appearance.
     seen.sort_by_key(|f| std::cmp::Reverse(f.severity));
-    seen
+    (seen, mixture_evaluated)
 }
 
 #[cfg(test)]
@@ -486,6 +545,108 @@ mod tests {
     }
 
     #[test]
+    fn separates_startup_extrema_and_does_not_guess_with_missing_or_old_rpm() {
+        let frame = |t_ms, rpm, oxygen| {
+            let mut values: Vec<(&str, f64)> = vec![("o2_b1s1", oxygen)];
+            if let Some(rpm) = rpm {
+                values.push(("rpm", rpm));
+            }
+            Frame {
+                t_ms,
+                values: values.into_iter().collect(),
+                ..Frame::default()
+            }
+        };
+        let mut missing = frame(1600, None, 0.8);
+        missing.missing = vec!["rpm".into()].into_boxed_slice();
+        let s = session(vec![
+            frame(0, Some(0.0), 1.275),
+            frame(300, Some(200.0), 1.2),
+            frame(1000, Some(800.0), 0.2),
+            frame(1500, None, 0.4),
+            missing,
+            frame(2000, Some(900.0), 0.5),
+            frame(5000, None, 1.0),
+        ]);
+        let r = RecordingReport::from_session(&s);
+        let oxygen = r.stats.iter().find(|s| s.key == "o2_b1s1").unwrap();
+        assert_eq!(
+            oxygen.phases.stopped_or_starting,
+            Some(Range {
+                min: 1.2,
+                max: 1.275
+            })
+        );
+        assert_eq!(oxygen.phases.running, Some(Range { min: 0.2, max: 0.5 }));
+        assert_eq!(oxygen.phases.unknown, Some(Range { min: 0.8, max: 1.0 }));
+        assert_eq!((oxygen.count, oxygen.max), (7, 1.275));
+        assert!(
+            r.charts
+                .iter()
+                .any(|c| c.key == "o2_b1s1" && c.v.contains(&1.275))
+        );
+    }
+
+    #[test]
+    fn combines_only_adjacent_coverage_with_the_same_sensors_and_mode() {
+        let frame = |t_ms, precise| Frame {
+            t_ms,
+            precise,
+            values: [("speed", 30.0)].into(),
+            ..Frame::default()
+        };
+        let s = session(vec![
+            frame(0, false),
+            frame(60_000, false),
+            frame(180_000, false),
+            frame(240_000, true),
+            frame(300_000, true),
+        ]);
+        let bins = coverage(&s);
+        assert_eq!(bins.len(), 4);
+        assert_eq!(
+            (bins[0].from_s, bins[0].to_s, bins[0].frames),
+            (0.0, 120.0, 2)
+        );
+        assert!(bins[1].keys.is_empty());
+        assert_eq!((bins[2].from_s, bins[2].to_s), (180.0, 240.0));
+        assert_eq!(
+            (bins[3].from_s, bins[3].to_s, bins[3].precise_frames),
+            (240.0, 300.0, 2)
+        );
+    }
+
+    #[test]
+    fn absence_of_mixture_findings_distinguishes_missing_data_from_a_normal_check() {
+        let drive = |coolant| {
+            session(
+                (0..90)
+                    .map(|i| {
+                        let mut values = vec![
+                            ("rpm", 1800.0),
+                            ("closed_loop_b1", 1.0),
+                            ("stft_b1", 0.0),
+                            ("ltft_b1", 0.0),
+                        ];
+                        if coolant {
+                            values.push(("coolant_temp", 90.0));
+                        }
+                        Frame {
+                            t_ms: i * 1000,
+                            values: values.into_iter().collect(),
+                            ..Frame::default()
+                        }
+                    })
+                    .collect(),
+            )
+        };
+        assert!(!RecordingReport::from_session(&drive(false)).mixture_evaluated);
+        let report = RecordingReport::from_session(&drive(true));
+        assert!(report.mixture_evaluated);
+        assert!(!report.findings.iter().any(|f| f.id.starts_with("mixture_")));
+    }
+
+    #[test]
     fn long_charts_are_thinned_but_keep_peaks() {
         let frames = (0..10_000u64)
             .map(|i| Frame {
@@ -515,7 +676,7 @@ mod tests {
             });
         }
         let s = session(frames);
-        let found = trip_findings(&s);
+        let (found, _) = trip_findings(&s);
         let hot = found
             .iter()
             .find(|f| f.id.starts_with("coolant"))

@@ -134,7 +134,7 @@ pub const STALE_S: f64 = 5.0;
 /// limit grows with the usual time between readings, up to this.
 const STALE_MAX_S: f64 = 15.0;
 /// Above this the engine runs; below [`STOPPED_RPM`] it has stopped.
-const RUNNING_RPM: f64 = 400.0;
+pub(crate) const RUNNING_RPM: f64 = 400.0;
 const STOPPED_RPM: f64 = 300.0;
 /// Engine warm enough for mixture and oxygen sensor rules.
 const WARM_C: f64 = 75.0;

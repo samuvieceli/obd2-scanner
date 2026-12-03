@@ -23,10 +23,19 @@ export function clock(s: number): string {
   return hh ? `${hh}:${String(mm).padStart(2, "0")}:${ss}` : `${mm}:${ss}`;
 }
 
-/** Newest snapshot that has `part`, with the moment it was read. */
 function newest<K extends keyof DiagnosticSnapshot>(list: DiagnosticSnapshot[], part: K) {
-  for (let i = list.length - 1; i >= 0; i--) if (list[i][part] != null) return { snap: list[i], at: i === 0 ? "start" : "end" };
+  for (let i = list.length - 1; i >= 0; i--) if (list[i][part] != null) return list[i];
   return null;
+}
+
+function readWhen(snap: DiagnosticSnapshot, legacyMoment?: DiagnosticSnapshot["moment"]): string {
+  const moment = snap.moment ?? legacyMoment;
+  const phase = moment ? t(moment === "start" ? "report.readAtStart" : "report.readAtEnd") : "";
+  const time = typeof snap.t_ms === "number" && Number.isFinite(snap.t_ms) && snap.t_ms >= 0
+    ? t("report.readAtElapsed", { time: clock(snap.t_ms / 1000) })
+    : "";
+  const when = [phase, time].filter(Boolean).join(" ");
+  return when ? "<p class=\"muted\">" + e(when) + "</p>" : "";
 }
 
 /**
@@ -150,10 +159,14 @@ export function buildReportHtml(r: RecordingReport, name?: string): string {
   // Readiness: the newest read (monitors can complete during the trip).
   parts.push(`<h2>${e(t("vehicle.readiness"))}</h2>`);
   const ready = newest(diag, "readiness");
-  if (ready?.snap.readiness) {
-    const rd = ready.snap.readiness;
+  if (ready?.readiness) {
+    const rd = ready.readiness;
+    const earlierRead = diag.slice(0, diag.indexOf(ready)).some((snap) => snap.readiness || snap.vehicle || snap.mode06?.length);
+    const legacyMoment = ready.vehicle || ready.mode06?.length ? "start"
+      : !r.automatic && earlierRead ? "end"
+      : undefined;
     parts.push(
-      `<p class="muted">${e(t(ready.at === "start" ? "report.readAtStart" : "report.readAtEnd"))}</p>`,
+      readWhen(ready, legacyMoment),
       table([
         [t("vehicle.mil"), rd.mil_on ? t("vehicle.milOn") : t("vehicle.milOff")],
         [t("vehicle.dtcCount"), String(rd.dtc_count)],
@@ -163,9 +176,10 @@ export function buildReportHtml(r: RecordingReport, name?: string): string {
   } else parts.push(notSaved);
 
   // Mode 06: failed tests first.
-  if (first.mode06?.length) {
-    const sorted = [...first.mode06].sort((a, b) => Number(a.passed) - Number(b.passed) || a.mid - b.mid);
-    parts.push(`<h2>${e(t("mode06.title"))}</h2>`);
+  const monitors = diag.find((snap) => snap.mode06?.length);
+  if (monitors?.mode06) {
+    const sorted = [...monitors.mode06].sort((a, b) => Number(a.passed) - Number(b.passed) || a.mid - b.mid);
+    parts.push(`<h2>${e(t("mode06.title"))}</h2>`, readWhen(monitors, "start"));
     parts.push(
       table(
         sorted.map((x) => [
@@ -194,6 +208,19 @@ export function buildReportHtml(r: RecordingReport, name?: string): string {
         .join("")}</ul><p class="muted">${e(t("dashboard.findingsDisclaimer"))}</p>`,
     );
   } else parts.push(`<p class="muted">${e(t(r.frames ? "report.noFindings" : "report.noReadings"))}</p>`);
+  if (r.frames && r.mixture_evaluated === false) {
+    const has = (key: string) => r.stats.some((s) => s.key === key);
+    const missing = ["coolant_temp", "rpm", "closed_loop_b1"].filter((key) => !has(key));
+    const trims = [["stft_b1", "ltft_b1"], ["stft_b2", "ltft_b2"]];
+    if (!trims.some((bank) => bank.every(has))) {
+      const bank = trims.find((bank) => bank.some(has)) ?? trims[0];
+      missing.push(...bank.filter((key) => !has(key)));
+    }
+    const message = missing.length
+      ? t("report.mixtureMissing", { parameters: missing.map((key) => pidText(key).name).join(", ") })
+      : t("report.mixtureInsufficient");
+    parts.push("<p class=\"muted\">" + e(message) + "</p>");
+  }
 
   const tests = (r.events ?? []).filter((event): event is Exclude<RecordedEvent, AutoEvent> =>
     "performance" in event && event.performance != null);
@@ -240,12 +267,19 @@ export function buildReportHtml(r: RecordingReport, name?: string): string {
   parts.push(
     r.stats.length
       ? `<p class="muted">${e(t("report.averageMethod"))}</p><table class="stats"><tr>${[
-        "param", "min", "avg", "max", "readings", "covered", "source",
+        "param", "ranges", "avg", "readings", "covered", "source",
       ].map((key) => `<th>${e(t(`report.${key}`))}</th>`).join("")}</tr>${r.stats
         .map((s) => {
           const u = unitOf(s.key);
           const status = s.key === "closed_loop_b1";
           const cell = (x: number) => `${e(fmtValue(s.key, x))}${u ? ` ${e(u)}` : ""}`;
+          const range = ({ min, max }: { min: number; max: number }) => min === max ? cell(min) : cell(min) + " – " + cell(max);
+          const ranges = s.phases
+            ? (["running", "stopped_or_starting", "unknown"] as const).flatMap((phase) => {
+              const values = s.phases?.[phase];
+              return values ? [e(t("report.phase." + phase)) + " · " + range(values)] : [];
+            }).join("<br>")
+            : range(s);
           const avg = status
             ? t("report.closedLoopShare", { value: fmtNum(100 * (s.time_avg ?? s.avg), 1) })
             : cell(s.time_avg ?? s.avg);
@@ -253,7 +287,7 @@ export function buildReportHtml(r: RecordingReport, name?: string): string {
           const source = s.key === "battery_voltage" ? t("report.sourceAdapter")
             : senders ? `${t("report.sourceCan", { address: senders })}${s.unknown_sources ? ` + ${t("report.sourceUnknown")}` : ""}`
               : t("report.sourceUnknown");
-          return `<tr><th>${e(pidText(s.key).name)}</th><td>${status ? "—" : cell(s.min)}</td><td>${status ? e(avg) : avg}</td><td>${status ? "—" : cell(s.max)}</td><td>${e(fmtNum(s.count, 0))}</td><td>${s.covered_s === undefined ? "—" : e(`${fmtNum(s.covered_s, 1)} s`)}</td><td>${e(source)}</td></tr>`;
+          return `<tr><th>${e(pidText(s.key).name)}</th><td>${status ? "—" : ranges}</td><td>${status ? e(avg) : avg}</td><td>${e(fmtNum(s.count, 0))}</td><td>${s.covered_s === undefined ? "—" : e(`${fmtNum(s.covered_s, 1)} s`)}</td><td>${e(source)}</td></tr>`;
         })
         .join("")}</table>`
       : `<p class="muted">${e(t("report.noReadings"))}</p>`,
@@ -267,7 +301,7 @@ export const REPORT_CSS = `
 body{font-family:system-ui,"Segoe UI",sans-serif;color:#111;background:#fff;margin:32px;max-width:900px}
 h1{margin:0 0 4px;font-size:24px}h2{margin-top:28px;border-bottom:2px solid #0e7490;padding-bottom:4px;font-size:18px;color:#0e7490}
 h3{font-size:15px;margin:16px 0 6px}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #ddd;padding:6px 8px;text-align:left;vertical-align:top}
-th{width:45%;font-weight:600}.stats th{width:auto}.stats td{white-space:nowrap}.stats td:last-child{white-space:normal;overflow-wrap:anywhere}.muted{color:#666}li{margin:4px 0}
+th{width:45%;font-weight:600}.stats th{width:auto}.stats td{white-space:nowrap}.stats td:nth-child(2),.stats td:nth-child(3),.stats td:last-child{white-space:normal;overflow-wrap:anywhere}.muted{color:#666}li{margin:4px 0}
 .sev-critical{color:#b91c1c;font-weight:600}.sev-warning{color:#b45309}
 figure{margin:12px 0 18px;break-inside:avoid}figcaption{font-weight:600;font-size:14px;margin-bottom:4px}svg{width:100%;height:auto;display:block}
 @media print{body{margin:12mm}h2,h3{break-after:avoid}.dtc-group:has(>p),tr{break-inside:avoid}}`;
