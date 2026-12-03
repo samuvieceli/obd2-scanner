@@ -69,7 +69,8 @@ export function toast(message: string, kind: "info" | "ok" | "error" = "info") {
   // and out of its alert range), and at most a few are kept.
   if ([...toastBox.children].some((c) => c.textContent === message && !c.classList.contains("hide"))) return;
   while (toastBox.childElementCount >= MAX_TOASTS) toastBox.firstElementChild?.remove();
-  const el = h("div", { class: `toast toast-${kind}` }, message);
+  // Errors interrupt the screen reader instead of waiting their turn.
+  const el = h("div", { class: `toast toast-${kind}`, role: kind === "error" ? "alert" : null }, message);
   toastBox.append(el);
   setTimeout(() => el.classList.add("hide"), kind === "error" ? 7000 : 4000);
   setTimeout(() => el.remove(), kind === "error" ? 7600 : 4600);

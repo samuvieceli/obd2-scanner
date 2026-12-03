@@ -2341,6 +2341,7 @@ const ptBR = {
     file_type: "O programa só salva arquivos dos tipos oferecidos na janela de salvar (por exemplo .csv, .json, .html, .pdf ou .png). Escolha o arquivo de novo.",
     file_damaged: "Este arquivo não é uma gravação deste programa ou está danificado ({message}).",
     internal: "Erro interno: {message}",
+    bootFailed: "O programa não terminou de abrir ({message}). Feche-o e abra de novo.",
     noTauri: "Este é o aplicativo de desktop: abra-o pelo instalador ou com \"npm run tauri dev\".",
   },
   findings: {

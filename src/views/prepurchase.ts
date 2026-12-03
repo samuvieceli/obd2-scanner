@@ -283,7 +283,7 @@ function historyCard(draw: () => void): HTMLElement {
                 null,
                 h("input", {
                   type: "checkbox",
-                  "aria-label": t("prepurchase.history.compare"),
+                  "aria-label": `${t("prepurchase.history.compare")}: ${c.name || fmtDate(c.at)}`,
                   checked: compareIds.includes(c.id),
                   onchange: (ev: Event) => {
                     const on_ = (ev.target as HTMLInputElement).checked;

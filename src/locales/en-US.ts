@@ -2343,6 +2343,7 @@ const enUS: Messages = {
     file_type: "The program only saves the file types offered in the save window (for example .csv, .json, .html, .pdf or .png). Choose the file again.",
     file_damaged: "This file is not a recording from this program, or it is damaged ({message}).",
     internal: "Internal error: {message}",
+    bootFailed: "The program did not finish starting ({message}). Close it and open it again.",
     noTauri: "This is the desktop app: open it from the installer or with \"npm run tauri dev\".",
   },
   findings: {
