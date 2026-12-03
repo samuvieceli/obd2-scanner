@@ -85,8 +85,15 @@ struct Running {
     tx: SyncSender<Msg>,
     handle: Option<JoinHandle<()>>,
     started: Instant,
+    expires_at: Option<u64>,
     id: String,
     shared: Arc<Shared>,
+}
+
+impl Running {
+    fn accepts_events_at(&self, now: u64) -> bool {
+        self.expires_at.is_none_or(|end| now < end)
+    }
 }
 
 /// What the settings screen shows about the running diary.
@@ -127,15 +134,40 @@ impl Recorder {
         self.start_with(root, privacy, info, Limits::default())
     }
 
+    /// Starts or renews a session whose events stop at `expires_at` (UTC ms).
+    pub fn start_until(
+        &self,
+        root: &Path,
+        privacy: Privacy,
+        info: Value,
+        expires_at: u64,
+    ) -> Result<String> {
+        self.start_session(root, privacy, info, Limits::default(), Some(expires_at))
+    }
+
     pub fn start_with(
+        &self,
+        root: &Path,
+        privacy: Privacy,
+        info: Value,
+        limits: Limits,
+    ) -> Result<String> {
+        self.start_session(root, privacy, info, limits, None)
+    }
+
+    fn start_session(
         &self,
         root: &Path,
         privacy: Privacy,
         mut info: Value,
         limits: Limits,
+        expires_at: Option<u64>,
     ) -> Result<String> {
         let mut guard = self.running.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(r) = guard.as_ref() {
+        if let Some(r) = guard.as_mut() {
+            if expires_at.is_some() {
+                r.expires_at = expires_at;
+            }
             return Ok(r.id.clone());
         }
         std::fs::create_dir_all(root)?;
@@ -181,6 +213,7 @@ impl Recorder {
             tx,
             handle: Some(handle),
             started: Instant::now(),
+            expires_at,
             id: id.clone(),
             shared,
         });
@@ -191,7 +224,9 @@ impl Recorder {
 
     /// Whether a session is being written.
     pub fn is_on(&self) -> bool {
-        self.running.lock().is_ok_and(|g| g.is_some())
+        self.running
+            .lock()
+            .is_ok_and(|g| g.as_ref().is_some_and(|r| r.accepts_events_at(now_ms())))
     }
 
     pub fn status(&self) -> Status {
@@ -207,6 +242,10 @@ impl Recorder {
     pub fn record(&self, cat: Cat, dir: Option<Dir>, text: &str, data: Option<Value>) {
         let Ok(g) = self.running.lock() else { return };
         let Some(r) = g.as_ref() else { return };
+        let now = now_ms();
+        if !r.accepts_events_at(now) {
+            return;
+        }
         let mut text = text.to_owned();
         if text.len() > MAX_TEXT {
             let mut cut = MAX_TEXT;
@@ -217,7 +256,7 @@ impl Recorder {
             text.push_str(" …[cortado]");
         }
         let e = Event {
-            t: iso_ms(now_ms()),
+            t: iso_ms(now),
             ms: r.started.elapsed().as_millis() as u64,
             cat,
             dir,
@@ -233,6 +272,7 @@ impl Recorder {
     fn send(&self, msg: Msg) {
         if let Ok(g) = self.running.lock()
             && let Some(r) = g.as_ref()
+            && (matches!(&msg, Msg::Flush(_)) || r.accepts_events_at(now_ms()))
         {
             let _ = r.tx.send(msg);
         }
@@ -489,6 +529,33 @@ mod tests {
         assert!(rx.dur_ms.unwrap() >= 15, "{rx:?}");
         assert!(ev.iter().all(|e| !e.text.contains("Samuel")));
         assert!(ev.iter().all(|e| e.text != "ignored while off"));
+    }
+
+    #[test]
+    fn expired_diary_stops_accepting_events_before_it_closes() {
+        let root = folder("expires");
+        let rec = Recorder::new();
+        let id = rec
+            .start_until(&root, Privacy::Private, json!({}), now_ms() + 60_000)
+            .unwrap();
+        rec.record(Cat::Ui, None, "before expiration", None);
+
+        assert_eq!(
+            rec.start_until(&root, Privacy::Private, json!({}), now_ms())
+                .unwrap(),
+            id
+        );
+        assert!(!rec.is_on());
+        rec.record(Cat::Ui, None, "after expiration", None);
+        rec.stop();
+        rec.stop();
+
+        let ev = lines(&root.join(&id));
+        assert!(ev.iter().any(|e| e.text == "before expiration"));
+        assert!(ev.iter().all(|e| e.text != "after expiration"));
+        assert_eq!(ev.iter().filter(|e| e.text == "session ended").count(), 1);
+        assert_eq!(rec.status().session, None);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import { newProfile, type Prefs } from "./prefs";
-import { controlLabel, debugEvent, flushDebugEvents, pauseDebugEvents, secretsOf, setDebugOn, settingsSnapshot } from "./debuglog";
+import { controlLabel, debugEvent, debugOn, flushDebugEvents, initDebug, pauseDebugEvents, secretsOf, setDebugOn, settingsSnapshot } from "./debuglog";
 
 const invoke = vi.hoisted(() => vi.fn());
+const listen = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
+vi.mock("@tauri-apps/api/event", () => ({ listen }));
 
 function prefsWith(): Prefs {
   const a = { ...newProfile("Carro do Samuel", "p1"), vin: "9BWZZZ377VT004251" };
@@ -74,6 +76,34 @@ it("drains queued and in-flight UI events in accepted batches before stopping", 
     expect(batches[0][0].text).toBe("screen dashboard");
     expect(batches[1].at(-1)?.text).toBe("stop clicked");
     expect(invoke.mock.calls[0][0]).toBe("debug_context");
+  } finally {
+    setDebugOn(false);
+    console.error = consoleError;
+    vi.unstubAllGlobals();
+  }
+});
+
+it("stops accepting UI events when the active diary expires", async () => {
+  const consoleError = console.error;
+  vi.stubGlobal("window", { addEventListener: vi.fn() });
+  vi.stubGlobal("document", { addEventListener: vi.fn() });
+  vi.stubGlobal("location", { hash: "#/dashboard" });
+  let expire!: (event: { payload: string }) => void;
+  listen.mockImplementation(async (_event, callback) => { expire = callback; });
+  invoke.mockReset().mockImplementation(async (command: string) =>
+    command === "debug_status" ? { writer: { session: "new" } } : undefined,
+  );
+  try {
+    await initDebug();
+    expect(debugOn()).toBe(true);
+    expire({ payload: "old" });
+    expect(debugOn()).toBe(true);
+    debugEvent("ui", "still queued");
+    expire({ payload: "new" });
+    debugEvent("ui", "after expiration");
+    await flushDebugEvents();
+    expect(debugOn()).toBe(false);
+    expect(invoke.mock.calls.some(([command]) => command === "debug_events")).toBe(false);
   } finally {
     setDebugOn(false);
     console.error = consoleError;

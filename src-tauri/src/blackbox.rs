@@ -169,30 +169,41 @@ pub fn save(dir: &Path, s: &Session) -> std::io::Result<PathBuf> {
     Ok(path)
 }
 
-fn pinned(dir: &Path) -> BTreeSet<String> {
-    read_pinned(dir).unwrap_or_default()
-}
-
 /// The pinned names; `None` when the list exists but cannot be read (locked
 /// by an antivirus): then nothing may be deleted, it could be pinned. A list
 /// whose text is damaged is set aside (`.danificado`) and replaced by one
 /// that pins every recording present now, so nothing is lost and the folder
 /// can be pruned and edited again from then on.
 fn read_pinned(dir: &Path) -> Option<BTreeSet<String>> {
-    match std::fs::read_to_string(dir.join(PINNED_FILE)) {
-        Ok(t) => match serde_json::from_str(&t) {
+    // Callers hold RETENTION because a read may repair the index.
+    let path = dir.join(PINNED_FILE);
+    let backup = path.with_extension("danificado");
+    match std::fs::read(&path) {
+        Ok(bytes) => match serde_json::from_slice(&bytes) {
             Ok(names) => Some(names),
-            Err(_) => repair_pinned(dir),
+            Err(_) => {
+                // Keep the damaged index in place until its replacement is ready.
+                crate::files::write_atomic(&backup, &bytes).ok()?;
+                repair_pinned(dir)
+            }
         },
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(BTreeSet::new()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => match backup.try_exists() {
+            // Older versions moved the index aside before writing its replacement.
+            Ok(true) => repair_pinned(dir),
+            Ok(false) => Some(BTreeSet::new()),
+            Err(_) => None,
+        },
         Err(_) => None,
     }
 }
 
 fn repair_pinned(dir: &Path) -> Option<BTreeSet<String>> {
-    let path = dir.join(PINNED_FILE);
-    std::fs::rename(&path, path.with_extension("danificado")).ok()?;
-    let all: BTreeSet<String> = files(dir).into_iter().map(|(name, _)| name).collect();
+    let mut all = BTreeSet::new();
+    for entry in std::fs::read_dir(dir).ok()? {
+        if let Some(name) = recording_name(&entry.ok()?) {
+            all.insert(name);
+        }
+    }
     save_pinned(dir, &all).ok()?;
     Some(all)
 }
@@ -203,17 +214,18 @@ fn save_pinned(dir: &Path, names: &BTreeSet<String>) -> std::io::Result<()> {
     crate::files::write_atomic(&dir.join(PINNED_FILE), json.as_bytes())
 }
 
+fn recording_name(entry: &std::fs::DirEntry) -> Option<String> {
+    let name = entry.file_name().to_string_lossy().into_owned();
+    (name.starts_with("falha-") && name.ends_with(".json")).then_some(name)
+}
+
 /// The recording files, newest first, with their size.
 fn files(dir: &Path) -> Vec<(String, u64)> {
     let mut out: Vec<(String, u64)> = std::fs::read_dir(dir)
         .into_iter()
         .flatten()
         .flatten()
-        .filter_map(|e| {
-            let name = e.file_name().to_string_lossy().into_owned();
-            (name.starts_with("falha-") && name.ends_with(".json"))
-                .then(|| (name, e.metadata().map(|m| m.len()).unwrap_or(0)))
-        })
+        .filter_map(|e| recording_name(&e).map(|name| (name, e.metadata().map_or(0, |m| m.len()))))
         .collect();
     // The name holds the start time: a longer number is a later time.
     out.sort_by(|a, b| {
@@ -265,8 +277,11 @@ pub struct AutoRecording {
 }
 
 pub fn list(dir: &Path) -> Vec<AutoRecording> {
-    let keep = pinned(dir);
-    files(dir)
+    let (keep, entries) = {
+        let _retention = RETENTION.lock().unwrap_or_else(|e| e.into_inner());
+        (read_pinned(dir).unwrap_or_default(), files(dir))
+    };
+    entries
         .into_iter()
         .filter_map(|(name, bytes)| {
             let path = dir.join(&name);
@@ -478,13 +493,18 @@ mod tests {
             save(&dir, &session(1_000 + i, "P0301")).unwrap();
         }
         // Half-written list (power lost while saving it).
-        std::fs::write(dir.join(PINNED_FILE), "[\"falha-10").unwrap();
+        let damaged = b"[\"falha-10\xFF";
+        std::fs::write(dir.join(PINNED_FILE), damaged).unwrap();
+        assert!(list(&dir).iter().all(|r| r.pinned));
         prune(&dir);
         assert_eq!(files(&dir).len(), KEEP_FILES + 3);
         // The damaged list is kept aside and a usable one replaces it: the
         // recordings of that moment stay pinned, pinning works again and
         // later recordings follow the normal limit.
-        assert!(dir.join("fixadas.danificado").exists());
+        assert_eq!(
+            std::fs::read(dir.join("fixadas.danificado")).unwrap(),
+            damaged
+        );
         let oldest = file_name(&session(1_000, "P0301"));
         update_pin(&dir, oldest.clone(), false).unwrap();
         for i in 0..KEEP_FILES as u64 + 3 {
@@ -494,6 +514,38 @@ mod tests {
         // 32 still pinned + the 30 newest of the unpinned ones.
         assert_eq!(files(&dir).len(), KEEP_FILES + 2 + KEEP_FILES);
         assert!(files(&dir).iter().all(|(n, _)| n != &oldest));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn interrupted_pin_repair_protects_every_existing_recording() {
+        let dir = folder("interrupted-pin-repair");
+        for i in 0..KEEP_FILES as u64 + 1 {
+            save(&dir, &session(1_000 + i, "P0301")).unwrap();
+        }
+        std::fs::write(dir.join("fixadas.danificado"), b"[").unwrap();
+
+        prune(&dir);
+        let recordings = list(&dir);
+        assert_eq!(recordings.len(), KEEP_FILES + 1);
+        assert!(recordings.iter().all(|r| r.pinned));
+        assert!(dir.join(PINNED_FILE).is_file());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn failed_pin_repair_leaves_the_index_and_recordings_in_place() {
+        let dir = folder("failed-pin-repair");
+        for i in 0..KEEP_FILES as u64 + 1 {
+            save(&dir, &session(1_000 + i, "P0301")).unwrap();
+        }
+        let index = dir.join(PINNED_FILE);
+        std::fs::write(&index, b"[").unwrap();
+        std::fs::create_dir(dir.join("fixadas.danificado")).unwrap();
+
+        prune(&dir);
+        assert_eq!(std::fs::read(index).unwrap(), b"[");
+        assert_eq!(files(&dir).len(), KEEP_FILES + 1);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

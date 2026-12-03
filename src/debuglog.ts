@@ -8,6 +8,7 @@
 // and chassis numbers are sent apart as "secrets", so the Rust privacy
 // filter hides them wherever they show up.
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { getLang } from "./i18n";
 import { prefs, type Prefs } from "./prefs";
 
@@ -33,6 +34,8 @@ let timer: ReturnType<typeof setInterval> | null = null;
 let hooked = false;
 let sending: Promise<void> | undefined;
 let context = Promise.resolve();
+let session: string | null = null;
+let expired: string | null = null;
 const listeners = new Set<() => void>();
 
 /** Whether the diary is being written. */
@@ -57,8 +60,10 @@ export function debugEvent(cat: DebugCat, text: string, data?: unknown) {
 export function flushDebugEvents(): Promise<void> {
   sending ??= (async () => {
     while (queue.length) {
+      const activeSession = session;
       const events = queue.splice(0, MAX_BATCH);
       await context;
+      if (!on || session !== activeSession) continue;
       await invoke("debug_events", { events }).catch(() => {
         /* the diary is best effort */
       });
@@ -123,7 +128,11 @@ export function sendContext() {
     storageKeys,
   });
   const secrets = secretsOf(p);
-  context = context.then(() => invoke<void>("debug_context", { settings, secrets })).catch(() => undefined);
+  const activeSession = session;
+  context = context.then(() => on && session === activeSession
+    ? invoke<void>("debug_context", { settings, secrets })
+    : undefined,
+  ).catch(() => undefined);
 }
 
 /** What the person read on the control: a checkbox has its text in its `<label>`. */
@@ -176,7 +185,9 @@ export function resumeDebugEvents() {
 }
 
 /** Turns the screen side of the diary on or off. */
-export function setDebugOn(value: boolean) {
+export function setDebugOn(value: boolean, sessionId: string | null = null) {
+  if (value && sessionId !== null && sessionId === expired) return;
+  session = value ? sessionId : null;
   if (value === on) return;
   on = accepting = value;
   if (on) {
@@ -187,6 +198,7 @@ export function setDebugOn(value: boolean) {
   } else {
     if (timer) clearInterval(timer);
     timer = null;
+    queue = [];
   }
   listeners.forEach((f) => f());
 }
@@ -194,8 +206,12 @@ export function setDebugOn(value: boolean) {
 /** At start-up: is the diary already being written (debug mode left on)? */
 export async function initDebug() {
   try {
+    await listen<string>("debug-auto-off", ({ payload }) => {
+      expired = payload;
+      if (session === payload) setDebugOn(false);
+    }).catch(() => undefined);
     const st = await invoke<{ writer: { session: string | null } }>("debug_status");
-    setDebugOn(!!st.writer.session);
+    setDebugOn(!!st.writer.session, st.writer.session);
   } catch {
     /* no data folder: debug mode unavailable */
   }
