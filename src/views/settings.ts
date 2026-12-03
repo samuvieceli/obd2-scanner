@@ -8,7 +8,7 @@ import { baseUnitOf, busy, button, clear, h, infoTip, section, toast, unitOf } f
 import { aiSection } from "./ai-access";
 import { debugSection } from "./debug-mode";
 import { backupSection } from "./backup";
-import { DEFAULT_ALERTS, FIRST_PROFILE, STANDARD_PROFILE, newProfile, prefs, profile, savePrefs, saveProfile, setActiveProfile, setFuelRegion, type AlertRule, type FuelType, type Profile } from "../prefs";
+import { DEFAULT_ALERTS, STANDARD_PROFILE, newProfile, prefs, profile, savePrefs, saveProfile, setActiveProfile, setFuelRegion, type AlertRule, type FuelType, type Profile } from "../prefs";
 import { calibratedFills, resetCalibration } from "../trip";
 import { changeLanguage, displayUnit, fromDisplay, saveUnits, toDisplay, UNIT_CHOICES, UNIT_PRESETS, units, type UnitPrefs } from "../units";
 import { pidText } from "../i18n";
@@ -17,9 +17,8 @@ import { FUEL_REGIONS, FUELS, isFuelRegion, regionFuels } from "../fuels";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { setBlackboxEnabled } from "../blackbox";
 import { active as activeJourney } from "../journey-live";
-import { listJourneys } from "../journey-store";
-import { loadPerfResults } from "../perf";
-import { drivesOf } from "../drives";
+import { deleteProfile, isEmpty, profileData, type ProfileData } from "../profile-data";
+import { ask } from "@tauri-apps/plugin-dialog";
 
 const REPO_URL = "https://github.com/samuvieceli/obd2-scanner";
 
@@ -60,6 +59,16 @@ function engineFields(p: Profile, num: NumField): HTMLElement[] {
     );
   }
   return out;
+}
+
+/** Plain list of what deleting `p` takes with it. */
+function removeSummary(p: Profile, d: ProfileData): string {
+  const lines = [
+    [d.journeys.length, "journeys"], [d.drives, "drives"], [d.perf, "perf"], [d.fills, "fills"],
+    [d.history.length, "history"], [d.blackbox.length, "blackbox"], [d.links, "links"], [d.meters ? 1 : 0, "meters"],
+  ] as const;
+  const items = lines.filter(([n]) => n > 0).map(([n, key]) => `• ${t(`profiles.removeItems.${key}`, { n })}`);
+  return `${t("profiles.removeQuestion", { name: p.name })}\n\n${items.join("\n")}\n\n${t("profiles.removeNoUndo")}`;
 }
 
 /** Vehicle profiles: one per car, with the data used by the calculations. */
@@ -131,19 +140,31 @@ function profilesSection(offs: (() => void)[]): HTMLElement {
               }
               removeArmed = false;
               await busy(event.currentTarget as HTMLButtonElement, async () => {
-                const journeys = await listJourneys({ strict: true });
-                if (profile().id !== p.id) return;
-                if (activeJourney?.meta.profileId === p.id || journeys.some((journey) => journey.profileId === p.id)
-                 || loadPerfResults().some((result) => (result.profileId ?? FIRST_PROFILE) === p.id) || drivesOf(p.id).length) {
-                  toast(t("profiles.removeWithHistory"), "info");
+                if (activeJourney?.meta.profileId === p.id) {
+                  toast(t("profiles.removeTripOpen"), "info");
                   return;
                 }
-                const rest = prefs().profiles.filter((x) => x.id !== p.id);
-                if (rest.length) {
-                  savePrefs({ profiles: rest });
-                  setActiveProfile(rest[0].id);
-                  render();
+                // Everything this car owns goes with it: nothing is left without a car.
+                const data = await profileData(p).catch(() => null);
+                if (profile().id !== p.id) return;
+                if (!data) {
+                  toast(t("profiles.removeListFailed"), "error");
+                  return;
                 }
+                if (!isEmpty(data) && !(await ask(removeSummary(p, data), {
+                  title: t("profiles.removeTitle"),
+                  kind: "warning",
+                  okLabel: t("profiles.removeAll"),
+                  cancelLabel: t("common.cancel"),
+                }).catch(() => false))) return;
+                if (!(await deleteProfile(p, data))) {
+                  toast(t("profiles.removeFailed"), "error");
+                  return;
+                }
+                toast(t("profiles.removed", { name: p.name }), "ok");
+                emit("history");
+                emit("profile");
+                render();
               });
             }, "ghost")
           : null,
@@ -172,12 +193,6 @@ function profilesSection(offs: (() => void)[]): HTMLElement {
         { class: "kv-row vin-row" },
         h("span", { class: "muted" }, t("profiles.vin"), " ", infoTip(t("profiles.vinHelp"))),
         h("span", { class: "mono" }, p.vin ?? t("profiles.vinUnknown")),
-        p.vin
-          ? button(t("profiles.vinForget"), () => {
-              saveProfile({ vin: null });
-              render();
-            }, "ghost")
-          : null,
       ),
       h(
         "label",

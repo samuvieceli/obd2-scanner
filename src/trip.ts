@@ -89,7 +89,7 @@ export function meters(): TripMeters {
   if (notSaving()) return (demoMeters ??= loadMeters("\0demo", EMPTY_STORE));
   const id = profile().id;
   if (!tripMeters || metersFor !== id) {
-    if (tripMeters) saveMeters(metersFor, tripMeters);
+    if (tripMeters && prefs().profiles.some((p) => p.id === metersFor)) saveMeters(metersFor, tripMeters);
     tripMeters = loadMeters(id);
     metersFor = id;
   }
@@ -113,7 +113,7 @@ export function fillTracker(): FillTracker | null {
   if (notSaving()) return demoFill;
   const id = profile().id;
   if (fillFor !== id) {
-    if (fillFor) saveFill(fillFor, fill);
+    if (fillFor && prefs().profiles.some((p) => p.id === fillFor)) saveFill(fillFor, fill);
     fill = loadFill(id);
     fillFor = id;
   }
@@ -188,8 +188,10 @@ function learnMethod(method: FuelMethod | null) {
 }
 
 function persist() {
-  if (tripMeters) saveMeters(metersFor, tripMeters);
-  if (fillFor) saveFill(fillFor, fill);
+  // A deleted profile's meters must not come back (see profile-data.ts).
+  const exists = (id: string) => prefs().profiles.some((p) => p.id === id);
+  if (tripMeters && exists(metersFor)) saveMeters(metersFor, tripMeters);
+  if (fillFor && exists(fillFor)) saveFill(fillFor, fill);
   lastSave = Date.now();
 }
 
