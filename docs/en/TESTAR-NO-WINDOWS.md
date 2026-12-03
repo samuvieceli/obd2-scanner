@@ -6,7 +6,7 @@
 
 | Item | How to test | Requested by | Status |
 | --- | --- | --- | --- |
-| Install over an older version | Install the new version over the old one and confirm that existing data appears. | 2026-12-02 audits | to test |
+| Install over an older version | Install the new version over the old one and confirm that existing data appears. If AI access was on, also check that Claude Desktop still sees OBD2 Scanner (uninstalling the old version may remove that link). | 2026-12-02 audits | to test |
 | Uninstall | Uninstall and check that the program folder and shortcuts disappear and settings remain. | 2026-12-02 audits | to test |
 | Portable version in a path with spaces and accents | Extract into that path, open the app, and check that data stays next to the executable. | 2026-12-02 audits | to test |
 | Windows scaling at 125% and 150% | Open screens at both scales and look for clipped content or controls outside the window. | 2026-12-02 audits | to test |
