@@ -275,6 +275,86 @@ fn ignition_off_reports_unable_to_connect() {
     ));
 }
 
+/// Adapter set up, then the car silent (ignition off): every `0100` gets
+/// `reply`. Returns the adapter and the log of commands sent from then on.
+fn silent_car(remembered: &str, reply: &str) -> (Elm327, Arc<Mutex<Vec<String>>>) {
+    let mut t = ScriptedTransport::new()
+        .expect("ATZ", "\r\rELM327 v2.3\r\r>")
+        .expect("ATE0", "OK\r\r>")
+        .expect("ATL0", "OK\r\r>")
+        .expect("ATS1", "OK\r\r>")
+        .expect("ATH0", "OK\r\r>")
+        .expect("ATAT1", "OK\r\r>")
+        .expect("ATI", "ELM327 v2.3\r\r>")
+        .expect("ATSP0", "OK\r\r>");
+    for _ in 0..12 {
+        t = t.expect("0100", reply);
+    }
+    for p in ["6", "7", "8", "1", "9", "2", "3", "4", "5"] {
+        t = t.expect(&format!("ATTP{p}"), "OK\r\r>");
+    }
+    let config = ElmConfig {
+        remembered_protocol: remembered.into(),
+        ..fast_config()
+    };
+    let mut elm = Elm327::new(Box::new(t), config);
+    elm.setup_adapter().unwrap();
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let log = sent.clone();
+    elm.set_logger(Box::new(move |direction, text| {
+        if direction == LogDirection::Tx {
+            log.lock().unwrap().push(text.to_owned());
+        }
+    }));
+    (elm, sent)
+}
+
+#[test]
+fn quick_search_stops_when_the_car_is_silent() {
+    // Ignition off: the automatic search fails and the connection does not
+    // go on to try each protocol one by one (7.7 s lost in a real session).
+    for reply in [
+        "SEARCHING...\rUNABLE TO CONNECT\r\r>",
+        "SEARCHING...\rNO DATA\r\r>",
+    ] {
+        let (mut elm, sent) = silent_car("", reply);
+        assert!(elm.find_vehicle().is_err());
+        let sent = sent.lock().unwrap().clone();
+        assert_eq!(sent.iter().filter(|c| *c == "0100").count(), 1, "{sent:?}");
+        assert!(!sent.iter().any(|c| c.starts_with("ATTP")), "{sent:?}");
+    }
+}
+
+#[test]
+fn quick_search_still_tries_the_remembered_protocol_first() {
+    let (mut elm, sent) = silent_car("7", "NO DATA\r\r>");
+    assert!(elm.find_vehicle().is_err());
+    assert_eq!(elm.info.remembered_protocol, Some(false));
+    let sent = sent.lock().unwrap().clone();
+    let attp: Vec<_> = sent.iter().filter(|c| c.starts_with("ATTP")).collect();
+    assert_eq!(attp, ["ATTP7"], "{sent:?}");
+    // Remembered protocol, then the automatic search: two tries, no more.
+    assert_eq!(sent.iter().filter(|c| *c == "0100").count(), 2, "{sent:?}");
+}
+
+#[test]
+fn try_again_still_tries_each_protocol() {
+    // "Try again" is for a car whose ignition is on but that the automatic
+    // search does not find: plan B stays there.
+    let (mut elm, sent) = silent_car("", "SEARCHING...\rUNABLE TO CONNECT\r\r>");
+    assert!(matches!(
+        elm.connect_vehicle(),
+        Err(ObdError::UnableToConnect)
+    ));
+    let sent = sent.lock().unwrap().clone();
+    assert_eq!(
+        sent.iter().filter(|c| c.starts_with("ATTP")).count(),
+        9,
+        "{sent:?}"
+    );
+    assert_eq!(sent.last().map(String::as_str), Some("ATSP0"), "{sent:?}");
+}
+
 #[test]
 fn legacy_protocol_dtcs_and_multi_ecu() {
     // ISO 9141-2 car: DTCs padded with zeros, two ECUs answer 0100.

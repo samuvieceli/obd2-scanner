@@ -566,7 +566,10 @@ async fn connect(
                 stage: "vehicle",
             },
         );
-        let vehicle_error = elm.connect_vehicle().err().map(CmdError::from);
+        // Quick search: a silent car is almost always the ignition still
+        // off. The worker then retries on its own for a while, and "Try
+        // again" (ignition on) also tries each protocol one by one.
+        let vehicle_error = elm.find_vehicle().err().map(CmdError::from);
         if elm.link_lost() {
             return Err(vehicle_error.unwrap_or_else(|| CmdError::from(ObdError::NotConnected)));
         }

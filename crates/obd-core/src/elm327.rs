@@ -122,6 +122,17 @@ pub struct AdapterInfo {
     pub remembered_protocol: Option<bool>,
 }
 
+/// How hard [`Elm327::discover_vehicle`] looks for the car.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Search {
+    /// Only the protocol set now (check after an interruption).
+    Known,
+    /// Remembered protocol and automatic search.
+    Quick,
+    /// As `Quick`, then each protocol one by one (plan B).
+    Full,
+}
+
 /// Version strings used by clones: ELM Electronics never released 1.5,
 /// 2.0 (as "v2.0" clones), 2.1 or 2.2 under those names.
 pub fn looks_like_clone(version: &str) -> bool {
@@ -744,9 +755,23 @@ impl Elm327 {
 
     /// Step 2: talk to the vehicle (ignition must be on), detect the protocol
     /// and read the supported PIDs.
+    ///
+    /// Full search: the remembered protocol, the automatic search and, if the
+    /// car still does not answer, each protocol one by one (plan B). Used by
+    /// "Try again", when the person says the ignition is on.
     pub fn connect_vehicle(&mut self) -> Result<&AdapterInfo> {
         self.config.validate()?;
-        self.discover_vehicle(self.config.search_timeout_ms, true)
+        self.discover_vehicle(self.config.search_timeout_ms, Search::Full)
+    }
+
+    /// Quick search: the remembered protocol and the automatic search only.
+    /// When the car is silent this is almost always the ignition still off,
+    /// and trying each protocol one by one would only waste seconds (7.7 s
+    /// in a real session). Used at the first connection and by the automatic
+    /// retries while the car does not answer; plan B is left to "Try again".
+    pub fn find_vehicle(&mut self) -> Result<&AdapterInfo> {
+        self.config.validate()?;
+        self.discover_vehicle(self.config.search_timeout_ms, Search::Quick)
     }
 
     /// Checks the current protocol without a full search after an interruption.
@@ -757,19 +782,20 @@ impl Elm327 {
             .config
             .command_timeout_ms
             .max(self.config.search_timeout_ms.min(5_000));
-        self.discover_vehicle(timeout, false)
+        self.discover_vehicle(timeout, Search::Known)
     }
 
-    fn discover_vehicle(&mut self, timeout_ms: u64, search: bool) -> Result<&AdapterInfo> {
+    fn discover_vehicle(&mut self, timeout_ms: u64, search: Search) -> Result<&AdapterInfo> {
         self.standard_addressing()?;
-        let remembered = if search && self.config.protocol == "0" {
+        let automatic = self.config.protocol == "0";
+        let remembered = if search != Search::Known && automatic {
             self.try_remembered_protocol()?
         } else {
             None
         };
         let first = match remembered.map_or_else(|| self.first_contact(timeout_ms), Ok) {
             Ok(f) => f,
-            Err(e) if search && self.config.protocol == "0" && Self::worth_retrying(&e) => {
+            Err(e) if search == Search::Full && automatic && Self::worth_retrying(&e) => {
                 match self.try_protocols_one_by_one() {
                     Ok(first) => first,
                     Err(error @ ObdError::AdapterReset) => return Err(error),

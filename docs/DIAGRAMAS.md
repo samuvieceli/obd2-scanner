@@ -226,7 +226,7 @@ stateDiagram-v2
     Normal --> VerificandoAdaptador: reinício ou falha persistente
     VerificandoAdaptador --> Normal: central confirmou resposta válida
     VerificandoAdaptador --> AguardandoVeiculo: adaptador responde
-    AguardandoVeiculo --> AguardandoVeiculo: nova consulta após cinco segundos com leitura ativa
+    AguardandoVeiculo --> AguardandoVeiculo: nova consulta após cinco segundos com leitura ativa (ou nos dois minutos depois de conectar)
     AguardandoVeiculo --> Normal: resposta OBD válida
     VerificandoAdaptador --> Reconectando: adaptador inacessível
     Normal --> Reconectando: transporte caiu
@@ -236,6 +236,8 @@ stateDiagram-v2
     Reconectando --> Desconectado: prazo de três minutos ou cancelamento
     Desconectado --> [*]
 ```
+
+Ao conectar, a primeira busca é rápida: o protocolo lembrado e a busca automática do adaptador. Se o carro não responde, quase sempre é a ignição desligada, então o programa não testa os protocolos um por um nessa hora e já mostra o aviso. Nos dois minutos seguintes ele procura o carro sozinho a cada cinco segundos, mesmo sem leitura ao vivo, e conecta assim que a ignição é ligada. **Tentar de novo** faz a busca completa, com os protocolos um por um (para carro que não aparece na busca automática).
 
 Na reconexão, o programa localiza a porta pelo número de série do USB ou pelo endereço do Bluetooth clássico. Se a identificação estiver ausente ou for ambígua (comum em cabo USB clone sem número de série), a tela avisa ao conectar que não há reconexão automática, e é preciso selecionar a porta manualmente. Depois de reconectar, o chassi (VIN) confirma o carro; se o carro não informa o chassi, a tela pergunta se é o mesmo carro, e a gravação continua enquanto isso.
 
