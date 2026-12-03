@@ -1979,7 +1979,7 @@ const ptBR = {
     rateStandard: "Modo padrão: {rate} leituras por segundo",
     rateOptimized: "Modo otimizado: {rate} leituras por segundo ({gain})",
     failures: "Falhas no modo otimizado: {n} em {total} pedidos",
-    verdictOptimized: "O modo otimizado é mais rápido e não falhou. O perfil foi salvo e já está em uso.",
+    verdictOptimized: "O modo otimizado atingiu os critérios de velocidade e estabilidade. O perfil foi salvo. Confira na tela de conexão qual modo está ativo.",
     verdictStandard: "O modo otimizado não compensou neste adaptador e carro. O perfil foi salvo com o modo padrão, para o programa não perguntar de novo.",
     verdictDemo: "No modo demonstração o resultado é só para ver: nenhum perfil é salvo.",
     verdictChanged: "A conexão ou o perfil do carro mudou. Nenhum perfil de otimização foi salvo.",

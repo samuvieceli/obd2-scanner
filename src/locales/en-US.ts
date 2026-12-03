@@ -1981,7 +1981,7 @@ const enUS: Messages = {
     rateStandard: "Standard mode: {rate} readings per second",
     rateOptimized: "Optimized mode: {rate} readings per second ({gain})",
     failures: "Failures in optimized mode: {n} of {total} requests",
-    verdictOptimized: "The optimized mode is faster and did not fail. The profile was saved and is in use.",
+    verdictOptimized: "Optimized mode met the speed and stability criteria. The profile was saved. Check the connection screen to see which mode is active.",
     verdictStandard: "The optimized mode was not worth it with this adapter and car. The profile was saved with standard mode, so the program does not ask again.",
     verdictDemo: "In demo mode the result is just for viewing: no profile is saved.",
     verdictChanged: "The connection or vehicle profile changed. No optimization profile was saved.",
