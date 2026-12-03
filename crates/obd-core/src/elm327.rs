@@ -6,7 +6,7 @@
 //! * Commands that a clone does not support (`?`) are skipped during setup.
 //! * A raw traffic log callback feeds the AT terminal in the UI.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -251,6 +251,7 @@ pub struct Elm327 {
     /// A command ended without a prompt. Verify the stream before reusing it.
     needs_sync: bool,
     last_was_identity: bool,
+    reply_tail: Vec<u8>,
     /// Set when the transport failed (port closed, Bluetooth dropped).
     link_lost: bool,
     /// Set while the adapter is addressed to one unit for manufacturer
@@ -264,7 +265,7 @@ pub struct Elm327 {
     /// Profile asked for, kept to check it again after a reconnection.
     wanted_optimization: LinkOptimization,
     /// Single-frame groups seen answered by one unit: they may get the digit.
-    digit_checked: HashSet<Vec<u8>>,
+    digit_checked: HashMap<Vec<u8>, u32>,
     /// Digit answers that failed where a plain request worked.
     digit_strikes: u8,
     digit_good: u32,
@@ -314,12 +315,13 @@ impl Elm327 {
             logger: None,
             needs_sync: false,
             last_was_identity: false,
+            reply_tail: Vec::new(),
             link_lost: false,
             addressing: None,
             addressing_ready: true,
             optimization: LinkOptimization::STANDARD,
             wanted_optimization: LinkOptimization::STANDARD,
-            digit_checked: HashSet::new(),
+            digit_checked: HashMap::new(),
             digit_strikes: 0,
             digit_good: 0,
             optimization_event: None,
@@ -348,8 +350,8 @@ impl Elm327 {
         self.wanted_optimization = wanted;
     }
 
-    pub(crate) fn mark_digit_checked(&mut self, pids: &[u8]) {
-        self.digit_checked.insert(pids.to_vec());
+    pub(crate) fn mark_digit_checked(&mut self, pids: &[u8], sender: u32) {
+        self.digit_checked.insert(pids.to_vec(), sender);
     }
 
     /// Reason code once the profile was turned off while reading
@@ -440,6 +442,15 @@ impl Elm327 {
 
     /// Sends a command and returns the raw text up to the `>` prompt.
     pub fn raw_command(&mut self, cmd: &str, timeout: Duration) -> Result<String> {
+        self.raw_command_before(cmd, timeout, None)
+    }
+
+    fn raw_command_before(
+        &mut self,
+        cmd: &str,
+        timeout: Duration,
+        write_before: Option<Instant>,
+    ) -> Result<String> {
         if cmd.trim().is_empty() || !cmd.bytes().all(|b| (b' '..=b'~').contains(&b)) {
             return Err(ObdError::Refused("blocked_unknown"));
         }
@@ -463,7 +474,10 @@ impl Elm327 {
         let deadline = self.command_deadline(timeout)?;
         let r = self.transport.clear_input();
         self.io(r)?;
-        self.write_command(cmd, deadline)?;
+        self.write_command(
+            cmd,
+            write_before.map_or(deadline, |limit| deadline.min(limit)),
+        )?;
         self.read_reply(deadline, None)
     }
 
@@ -478,6 +492,7 @@ impl Elm327 {
         let remaining = self.remaining(deadline)?;
         self.log(LogDirection::Tx, cmd);
         self.needs_sync = true;
+        self.reply_tail.clear();
         self.last_was_identity = cmd
             .bytes()
             .filter(|&byte| byte != b' ')
@@ -504,8 +519,14 @@ impl Elm327 {
             } else {
                 remaining
             };
-            let r = self.transport.read(&mut buf, slice);
-            let n = self.io(r)?;
+            let n = if self.reply_tail.is_empty() {
+                let r = self.transport.read(&mut buf, slice);
+                self.io(r)?
+            } else {
+                let tail = std::mem::take(&mut self.reply_tail);
+                buf[..tail.len()].copy_from_slice(&tail);
+                tail.len()
+            };
             total += n;
             // No real answer is this long: a broken or hostile adapter
             // streaming text without end must not fill memory.
@@ -513,11 +534,14 @@ impl Elm327 {
                 self.log(LogDirection::Info, "answer too long, ignored");
                 return Err(ObdError::Parse("reply too long".into()));
             }
+            let mut consumed = 0;
             for part in buf[..n].split_inclusive(|&byte| byte == b'>') {
+                consumed += part.len();
                 out.extend_from_slice(part);
                 if part.last() == Some(&b'>') {
                     if probe.is_none_or(|cmd| self.matches_probe(cmd, &out)) {
                         self.needs_sync = false;
+                        self.reply_tail.extend_from_slice(&buf[consumed..n]);
                         break 'reply;
                     }
                     out.clear();
@@ -785,13 +809,17 @@ impl Elm327 {
             let data = match self.request(0x01, &[pid]) {
                 Ok(messages) => messages
                     .into_iter()
-                    .find(|message| message.len() >= 2 + def.bytes),
+                    .filter(|message| message.len() >= 2 + def.bytes)
+                    .collect::<Vec<_>>(),
                 Err(error) if self.link_lost() => return Err(error),
-                Err(_) => None,
+                Err(_) => Vec::new(),
             };
             for field in crate::pid::defs_for(pid) {
-                if let Some(message) = &data {
-                    if !field.supports_data(&message[2..]) {
+                if !data.is_empty() {
+                    if !data
+                        .iter()
+                        .any(|message| field.supports_data(&message[2..]))
+                    {
                         unsupported_pid_keys.push(field.key.to_owned());
                     }
                 } else if field.support_mask != 0 {
@@ -1134,19 +1162,20 @@ impl Elm327 {
         if !digit_allowed {
             return self.read_live_once(pids, false);
         }
-        if !self.digit_checked.contains(pids) {
+        let Some(sender) = self.digit_checked.get(pids).copied() else {
             let got = self.read_live_once(pids, false)?;
             if self.last_live_senders == 1
-                && matches!(optimize::complete_from(pids, &got), Some(Some(_)))
+                && let Some(Some(sender)) = optimize::complete_from(pids, &got)
             {
-                self.digit_checked.insert(pids.to_vec());
+                self.mark_digit_checked(pids, sender);
             }
             return Ok(got);
-        }
+        };
         let with_digit = self.read_live_once(pids, true);
         let refused = match &with_digit {
             Ok(got)
-                if self.last_live_senders == 1 && optimize::complete_from(pids, got).is_some() =>
+                if self.last_live_senders == 1
+                    && optimize::complete_from(pids, got) == Some(Some(sender)) =>
             {
                 self.digit_good += 1;
                 if self.digit_good >= DIGIT_FORGIVE {
@@ -1236,13 +1265,12 @@ impl Elm327 {
     fn decode_live_group(
         message: &[u8],
         pids: &[u8],
-        seen: &mut Vec<u8>,
+        seen: &mut Vec<String>,
     ) -> Result<Option<Vec<(String, f64)>>> {
         if message.first() != Some(&0x41) {
             return Ok(None);
         }
         let mut readings = Vec::new();
-        let mut decoded = Vec::new();
         let mut rest = &message[1..];
         while let Some((&pid, data)) = rest.split_first() {
             if pid == 0 && data.iter().all(|byte| *byte == 0) {
@@ -1254,16 +1282,16 @@ impl Elm327 {
             let Some((data, tail)) = data.split_at_checked(first.bytes) else {
                 return Ok(None);
             };
-            if !seen.contains(&pid) && !decoded.contains(&pid) {
-                let before = readings.len();
-                Self::append_pid_values(pid, data, &mut readings)?;
-                if readings.len() > before {
-                    decoded.push(pid);
-                }
-            }
+            Self::append_pid_values(pid, data, &mut readings)?;
             rest = tail;
         }
-        seen.extend(decoded);
+        readings.retain(|(key, _)| {
+            if seen.contains(key) {
+                return false;
+            }
+            seen.push(key.clone());
+            true
+        });
         Ok(Some(readings))
     }
 
@@ -1296,22 +1324,38 @@ impl Elm327 {
             .ok_or_else(|| ObdError::Parse(format!("PID {pid:02X} not in catalog")))?;
         let msgs = self.request(0x01, &[pid])?;
         let mut out = Vec::new();
-        let data = if def.support_mask == 0 {
+        if def.support_mask == 0 {
             // Without headers the sender is unknown: prefer the first answer
             // that holds the whole value (a short one from another unit
             // must not hide the engine's).
-            msgs.iter()
+            let data = msgs
+                .iter()
                 .map(|m| &m[2..])
                 .find(|data| data.len() >= def.offset + def.len)
-                .unwrap_or(&msgs[0][2..])
+                .unwrap_or(&msgs[0][2..]);
+            Self::append_pid_values(pid, data, &mut out)?;
         } else {
-            // Use the same complete ECU response as field discovery.
-            msgs.iter()
+            let mut complete = false;
+            for data in msgs
+                .iter()
                 .map(|m| &m[2..])
-                .find(|data| data.len() >= def.bytes)
-                .ok_or_else(|| ObdError::Parse(format!("PID {pid:02X}: incomplete response")))?
-        };
-        Self::append_pid_values(pid, data, &mut out)?;
+                .filter(|data| data.len() >= def.bytes)
+            {
+                complete = true;
+                let mut readings = Vec::new();
+                Self::append_pid_values(pid, data, &mut readings)?;
+                for (key, value) in readings {
+                    if !out.iter().any(|(seen, _)| *seen == key) {
+                        out.push((key, value));
+                    }
+                }
+            }
+            if !complete {
+                return Err(ObdError::Parse(format!(
+                    "PID {pid:02X}: incomplete response"
+                )));
+            }
+        }
         if out.is_empty() {
             return Err(ObdError::NoData);
         }
@@ -1443,13 +1487,19 @@ impl Elm327 {
     /// car standing still: refused with [`ObdError::Refused`]`("engine_running")`
     /// otherwise, or when the car does not say (see [`Self::engine_running`]).
     pub fn clear_dtcs(&mut self) -> Result<()> {
-        if self.engine_running()? {
+        // Bound both checks together, without shortening the wait for the clear itself.
+        let deadline = self.command_deadline(Duration::from_secs(2))?;
+        let previous = self.deadline.replace(deadline);
+        let running = self.engine_running();
+        self.deadline = previous;
+        if running? {
             return Err(ObdError::Refused("engine_running"));
         }
+        self.remaining(deadline)?;
         // Some units take seconds to erase: a short wait would report a
         // failure for a clear that did happen (and invite a second one).
         let wait = Duration::from_millis(self.config.command_timeout_ms.max(CLEAR_TIMEOUT_MS));
-        let lines = clean_lines(&self.raw_command("04", wait)?, "04");
+        let lines = clean_lines(&self.raw_command_before("04", wait, Some(deadline))?, "04");
         check_errors(&lines)?;
         let mut msgs = assemble_messages(&lines);
         // "Response pending" (7F 04 78): the unit is still erasing and will
@@ -1508,7 +1558,28 @@ impl Elm327 {
             .iter()
             .find(|d| d.pid == pid)
             .ok_or_else(|| ObdError::Parse(format!("PID {pid:02X} not in catalog")))?;
-        let msgs = self.request(0x01, &[pid])?;
+        self.standard_addressing()?;
+        self.restore_standard_headers()?;
+        let cmd = format!("01{pid:02X}");
+        let raw = self.raw_command(&cmd, Duration::from_millis(self.config.command_timeout_ms))?;
+        if !raw.ends_with('>') {
+            return Err(ObdError::Refused("engine_unknown"));
+        }
+        let lines = clean_lines(&raw, &cmd);
+        if lines.iter().any(|line| is_reset_banner(line)) {
+            return Err(ObdError::AdapterReset);
+        }
+        for line in &lines {
+            check_errors(std::slice::from_ref(line))?;
+        }
+        let messages = assemble_messages(&lines);
+        if messages
+            .iter()
+            .any(|message| message.starts_with(&[0x7F, 0x01]))
+        {
+            return Err(ObdError::Refused("engine_unknown"));
+        }
+        let msgs = filter_responses(messages, 0x01, &[pid])?;
         let mut best: Option<PidValue> = None;
         for m in &msgs {
             let value = def.decode_value(&m[2..])?;
@@ -1784,8 +1855,15 @@ impl Elm327 {
     pub fn read_vin(&mut self) -> Option<String> {
         let can = self.info.is_can();
         let messages = self.request(0x09, &[0x02]).ok()?;
-        assemble_mode09_string(&messages, can)
-            .filter(|vin| vin.len() == 17 && vin.bytes().all(|b| b.is_ascii_alphanumeric()))
+        if can {
+            messages.iter().find_map(|message| {
+                assemble_mode09_string(std::slice::from_ref(message), true)
+                    .filter(|vin| crate::vin::valid_vehicle_vin(vin))
+            })
+        } else {
+            assemble_mode09_string(&messages, false)
+                .filter(|vin| crate::vin::valid_vehicle_vin(vin))
+        }
     }
 
     /// VIN, calibration ID and ECU name (mode 09). Missing items stay `None`.
@@ -1838,7 +1916,7 @@ impl Elm327 {
         let calibrations = read(9, 0x04);
         let vins = read(9, 0x02);
         let senders = names.iter().chain(&calibrations).chain(&vins);
-        let sender = senders
+        let preferred = senders
             .clone()
             .map(|(id, _)| *id)
             .find(|id| is_engine_sender(*id))
@@ -1849,6 +1927,23 @@ impl Elm327 {
                 })
             })
             .or_else(|| senders.map(|(id, _)| *id).min())?;
+        let vin_for = |candidate| {
+            vins.iter()
+                .filter(|(id, _)| *id == candidate)
+                .find_map(|(_, bytes)| {
+                    assemble_mode09_string(std::slice::from_ref(bytes), true)
+                        .filter(|vin| crate::vin::valid_vehicle_vin(vin))
+                })
+        };
+        let sender = if vin_for(preferred).is_some() {
+            preferred
+        } else {
+            vins.iter()
+                .map(|(id, _)| *id)
+                .find(|id| vin_for(*id).is_some())
+                .unwrap_or(preferred)
+        };
+        let vin = vin_for(sender);
         let from_sender = |messages: Vec<(u32, Vec<u8>)>| {
             messages
                 .into_iter()
@@ -1856,8 +1951,6 @@ impl Elm327 {
                 .map(|(_, m)| m)
                 .collect::<Vec<_>>()
         };
-        let vin = assemble_mode09_string(&from_sender(vins), true)
-            .filter(|vin| vin.len() == 17 && vin.bytes().all(|b| b.is_ascii_alphanumeric()));
         let calibration_id = assemble_mode09_string(&from_sender(calibrations), true);
         let ecu_name = assemble_mode09_string(&from_sender(names), true);
         let mut byte = |pid| {

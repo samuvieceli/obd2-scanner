@@ -483,6 +483,18 @@ fn live_can_values_keep_the_engine_sender_and_restore_header_format() {
 }
 
 #[test]
+fn live_pid_collects_complementary_fields() {
+    let transport = ScriptedTransport::new().expect(
+        "0168",
+        "41 68 02 00 4A 00 00 00 00\r41 68 04 00 00 50 00 00 00\r>",
+    );
+    let mut elm = Elm327::new(Box::new(transport), fast_config());
+    let values = elm.read_pid_values(0x68).unwrap();
+    assert!(values.contains(&("intake_temp_b1s2".into(), 34.0)));
+    assert!(values.contains(&("intake_temp_b1s3".into(), 40.0)));
+}
+
+#[test]
 fn vehicle_identity_does_not_mix_engine_and_transmission() {
     let transport = ScriptedTransport::new()
         .expect("ATH1", "OK\r>")
@@ -578,7 +590,10 @@ fn turbo_readings_distinguish_missing_fields_valid_zero_and_short_answers() {
     assert!(matches!(elm.read_pid_values(0x72), Err(ObdError::NoData)));
     assert_eq!(
         elm.read_pid_values(0x72).unwrap(),
-        [("wastegate_cmd_a".into(), 50.196)]
+        [
+            ("wastegate_cmd_a".into(), 50.196),
+            ("wastegate_a".into(), 100.0)
+        ]
     );
 }
 
@@ -786,6 +801,27 @@ fn any_engine_rotation_or_vehicle_movement_blocks_clearing() {
 }
 
 #[test]
+fn clear_rejects_incomplete_or_conflicting_standstill_readings() {
+    for (reply, error) in [
+        ("41 0C 00 00\r", "timeout"),
+        ("41 0C 00 00\r7F 01 22\r>", "refused"),
+        ("41 0C 00 00\rCAN ERROR\r>", "bus"),
+    ] {
+        let transport = ScriptedTransport::new().expect("010C", reply);
+        let mut elm = Elm327::new(Box::new(transport), fast_config());
+        let result = elm.clear_dtcs().unwrap_err();
+        match error {
+            "timeout" => assert!(matches!(
+                result,
+                ObdError::Timeout | ObdError::Refused("engine_unknown")
+            )),
+            "refused" => assert!(matches!(result, ObdError::Refused("engine_unknown"))),
+            _ => assert!(matches!(result, ObdError::Bus(_))),
+        }
+    }
+}
+
+#[test]
 fn clear_needs_a_confirmation_from_a_unit() {
     let stopped = |reply: &str| {
         ScriptedTransport::new()
@@ -961,6 +997,9 @@ fn clear_waits_for_a_unit_that_answers_response_pending() {
         Box::new(stopped("04\r7F 04 78\r\r>\u{1}44\r\r>")),
         fast_config(),
     );
+    assert!(elm.clear_dtcs().is_ok());
+    // Some transports deliver both prompt-delimited replies in one read.
+    let mut elm = Elm327::new(Box::new(stopped("04\r7F 04 78\r\r>44\r\r>")), fast_config());
     assert!(elm.clear_dtcs().is_ok());
     // Still pending at the end of the wait: not confirmed.
     let mut elm = Elm327::new(Box::new(stopped("04\r7F 04 78\r\r>")), fast_config());

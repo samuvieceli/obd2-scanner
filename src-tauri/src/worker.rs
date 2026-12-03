@@ -377,8 +377,8 @@ impl Link {
     }
 
     fn vehicle_back(&mut self, ctx: &mut Ctx, state: &'static str, attempt: u32) {
-        if state == "reconnected" {
-            self.verify_vehicle();
+        if state == "reconnected" && self.verify_vehicle() {
+            ctx.reset_fault_checks = true;
         }
         let now = Instant::now();
         if let Some(wait) = self.waiting.take()
@@ -411,16 +411,16 @@ impl Link {
         });
     }
 
-    fn verify_vehicle(&mut self) {
+    fn verify_vehicle(&mut self) -> bool {
         let state = self.app.state::<crate::AppState>();
         if self.elm.info.transport.starts_with("Demo") {
-            return;
+            return false;
         }
         let previous_vin = state.identity.lock().unwrap().vin.clone();
         let current_vin = self.elm.read_vin();
         let vehicle = vehicle_after_reconnect(previous_vin.as_deref(), current_vin.as_deref());
         if vehicle == VehicleAfterReconnect::Same {
-            return;
+            return false;
         }
         // The black box keeps the minutes of one car only: what it has so
         // far is saved now, even if the person later says it is the same car.
@@ -435,6 +435,7 @@ impl Link {
         }
         // Unconfirmed (no VIN now): the recording goes on and the screen asks
         // the person whether it is the same car (see recheckVehicle).
+        true
     }
 
     /// Records transport health. ECU silence is tracked separately by cycle.
@@ -661,6 +662,7 @@ struct Ctx {
     short_groups: bool,
     /// Polling cycles in a row where nothing answered.
     empty_cycles: u32,
+    reset_fault_checks: bool,
 }
 
 #[derive(Default)]
@@ -695,6 +697,7 @@ impl Ctx {
             smaller_groups: HashSet::new(),
             short_groups: false,
             empty_cycles: 0,
+            reset_fault_checks: false,
         }
     }
 
@@ -1591,7 +1594,11 @@ impl FaultChecks {
         ctx: &mut Ctx,
         recorder: &Arc<Mutex<Recorder>>,
     ) -> Flow {
+        if std::mem::take(&mut ctx.reset_fault_checks) {
+            *self = Self::new();
+        }
         let now = Instant::now();
+        let generation = link.generation;
         let mut read_lists = false;
         if self.status_refused < CHECK_GIVE_UP && now >= self.next_status {
             self.next_status = now + STATUS_EVERY;
@@ -1605,48 +1612,50 @@ impl FaultChecks {
         }
         // Without the quick question, the lists themselves are the check.
         let no_status = self.status_refused >= CHECK_GIVE_UP;
-        if self.watch.needs_baseline() && no_status {
+        if no_status && now >= self.next_pending {
             read_lists = true;
         }
-        if !read_lists
-            && !self.watch.needs_baseline()
-            && self.pending_refused < CHECK_GIVE_UP
-            && now >= self.next_pending
-        {
+        let codes =
+            |list: &[obd_core::dtc::Dtc]| list.iter().map(|d| d.0.clone()).collect::<Vec<_>>();
+        let mut pending = None;
+        let mut pending_codes = None;
+        if (read_lists || now >= self.next_pending) && self.pending_refused < CHECK_GIVE_UP {
             self.next_pending = now + PENDING_EVERY;
             match Self::ask(link, rx, ctx, &mut self.pending_refused, |e| {
-                e.read_pending_dtcs()
+                e.read_pending_dtcs_checked()?.ok_or(ObdError::NoData)
             }) {
                 Err(()) => return Flow::Stop,
                 Ok(Some(list)) => {
-                    let codes: Vec<String> = list.into_iter().map(|d| d.0).collect();
-                    read_lists = self.watch.pending_changed(&codes) || no_status;
+                    let detected_codes = codes(&list);
+                    read_lists |= self.watch.pending_changed(&detected_codes);
+                    pending_codes = Some(detected_codes);
+                    pending = Some(list);
                 }
                 Ok(None) => self.next_pending = now + PENDING_SLOW,
             }
+        } else if read_lists {
+            self.next_pending = now + PENDING_EVERY;
         }
-        if !read_lists {
+        if link.generation != generation {
             return Flow::Go;
         }
-        let mut refused = 0;
-        let stored = match Self::ask(link, rx, ctx, &mut refused, |e| e.read_stored_dtcs()) {
-            Err(()) => return Flow::Stop,
-            Ok(Some(l)) => l,
-            Ok(None) => return Flow::Go,
-        };
-        let pending = if self.pending_refused >= CHECK_GIVE_UP {
-            Vec::new()
-        } else {
-            match Self::ask(link, rx, ctx, &mut self.pending_refused, |e| {
-                e.read_pending_dtcs()
+        let stored = if read_lists {
+            match Self::ask(link, rx, ctx, &mut 0, |e| {
+                e.read_stored_dtcs_checked()?.ok_or(ObdError::NoData)
             }) {
                 Err(()) => return Flow::Stop,
-                Ok(Some(l)) => l,
-                Ok(None) => return Flow::Go,
+                Ok(list) => list,
             }
+        } else {
+            None
         };
-        let codes = |l: &[obd_core::dtc::Dtc]| l.iter().map(|d| d.0.clone()).collect::<Vec<_>>();
-        let faults = self.watch.codes(&codes(&stored), &codes(&pending));
+        if link.generation != generation {
+            return Flow::Go;
+        }
+        let stored_codes = stored.as_deref().map(codes);
+        let faults = self
+            .watch
+            .update_codes(stored_codes.as_deref(), pending_codes.as_deref());
         if faults.is_empty() {
             return Flow::Go;
         }
@@ -1714,8 +1723,8 @@ impl FaultChecks {
         };
         let snap = Snapshot {
             dtcs: serde_json::to_value(crate::describe_codes(
-                Some(&stored),
-                Some(&pending),
+                stored.as_deref(),
+                pending.as_deref(),
                 permanent.as_deref(),
                 &lang,
                 brand,

@@ -615,6 +615,7 @@ const ptBR = {
     },
   },
   prepurchase: {
+    vehicleChanged: "A conexão usada nesta checagem mudou. Veja o resultado parcial ou comece uma nova checagem para o carro conectado.",
     title: "Checagem pré-compra",
     intro: "Vai comprar um carro usado? Esta checagem lê o que as centrais do carro sabem e mostra, com um semáforo, o que está bem, o que merece atenção e o que é problema. Leva uns 10 minutos, mais a volta de teste se você quiser.",
     howTitle: "Como funciona",
@@ -776,6 +777,7 @@ const ptBR = {
       finishNow: "Encerrar a marcha lenta agora",
     },
     drive: {
+      analyze: "Analisar a gravação do teste",
       safety: "Quem dirige não deve mexer no computador. O programa grava sozinho: peça para outra pessoa acompanhar ou só toque em \"Terminar\" depois de parar o carro.",
       do: {
         a: "Toque em \"Começar a volta\" com o carro ainda parado.",
@@ -1989,6 +1991,8 @@ const ptBR = {
     },
   },
   backup: {
+    restoreWhileActive: "Encerre a conexão, a gravação e a viagem em andamento antes de restaurar a cópia.",
+    restoring: "Aguarde o término da restauração para conectar.",
     title: "Cópia de segurança",
     intro: "Salva em um arquivo os seus carros, calibrações da bomba, limites de alerta, perfis de conexão, unidades, viagens, resultados dos testes de desempenho, avaliações de pré-compra e o histórico de trajetos, para você não perder nada ao trocar de computador, passar do instalador para o portátil ou desinstalar. Só as gravações não entram (elas já são exportadas em CSV ou JSON).",
     withTrips: "Incluir as viagens salvas",
@@ -2021,6 +2025,7 @@ const ptBR = {
     },
   },
   profiles: {
+    removeWithHistory: "Este perfil ainda tem viagens ou resultados de desempenho. Exclua esses registros antes de apagar o perfil.",
     defaultName: "Meu carro",
     title: "Veículos (perfis)",
     intro: "Cada carro tem o seu perfil, com combustível, motor, alertas e resultados de desempenho próprios. Ao conectar, o programa reconhece o carro pelo número do chassi (VIN) e troca de perfil sozinho.",

@@ -82,6 +82,8 @@ export const state = {
   connection: "disconnected" as "disconnected" | "connecting" | "connected",
   connectionId: 0,
   linkRevision: 0,
+  identifyingVehicle: false,
+  restoringBackup: false,
   adapter: null as AdapterInfo | null,
   vehicleError: null as CmdError | null,
   /** Recovery or reconnection in progress, null when the link is fine. */

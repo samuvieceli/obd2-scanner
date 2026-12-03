@@ -68,13 +68,15 @@ pub fn read(dir: &Path, max: usize) -> Vec<Access> {
 
 /// Erases the log.
 pub fn clear(dir: &Path) -> Result<()> {
-    for name in [FILE, OLD_FILE] {
-        match std::fs::remove_file(dir.join(name)) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
-            _ => {}
-        }
-    }
-    Ok(())
+    let current = crate::store::remove_if_present(&dir.join(FILE));
+    let previous = crate::store::remove_if_present(&dir.join(OLD_FILE));
+    current.and(previous)
+}
+
+pub(crate) fn has_entries(dir: &Path) -> bool {
+    [FILE, OLD_FILE]
+        .iter()
+        .any(|name| crate::store::present(&dir.join(name)))
 }
 
 #[cfg(test)]

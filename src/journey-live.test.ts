@@ -81,7 +81,7 @@ describe("live trips", () => {
 
     await expect(starting).rejects.toMatchObject({ code: "journey_start_changed" });
     expect(journey.active).toBeNull();
-    expect(io.setLive).toHaveBeenLastCalledWith(store.readKeys(), false);
+    expect(io.setLive).toHaveBeenLastCalledWith(store.readKeys(), false, undefined, store.state.connectionId);
     expect(io.saveJourney).not.toHaveBeenCalled();
   });
 

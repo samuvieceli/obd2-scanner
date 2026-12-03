@@ -66,6 +66,8 @@ interface Run {
   freeze?: FreezeFrame;
   /** Steps already done (or skipped). */
   done: Set<Step>;
+  origin?: { connectionId: number; linkRevision: number; demo: boolean };
+  driveId?: string;
 }
 
 /** The check in progress survives leaving the screen (not closing the app). */
@@ -75,14 +77,23 @@ let viewing: SavedCheck | null = null;
 
 const newRun = (): Run => ({ id: String(Date.now()), name: "", step: "info", data: {}, dtcText: {}, done: new Set() });
 
+const vehicleReady = () =>
+  state.connection === "connected" && !state.link && !state.vehicleError && !state.identifyingVehicle && !state.playback;
+
+const matchesOrigin = (r: Run) =>
+  vehicleReady() && r.origin?.connectionId === state.connectionId && r.origin.linkRevision === state.linkRevision;
+
 export function mount(root: HTMLElement) {
   const page = h("div", { class: "page" });
   root.append(page);
   let cleanup: (() => void) | void;
+  const currentLink = () => vehicleReady() ? `${state.connectionId}:${state.linkRevision}` : null;
+  let renderedLink = currentLink();
   const draw = () => {
     cleanup?.();
     cleanup = undefined;
     clear(page);
+    renderedLink = currentLink();
     page.append(h("h1", null, t("prepurchase.title")));
     if (viewing) cleanup = savedView(page, viewing, draw);
     else if (!run) cleanup = startView(page, draw);
@@ -90,8 +101,7 @@ export function mount(root: HTMLElement) {
   };
   draw();
   const offConn = on("connection", () => {
-    // Steps that read the car show "not connected" when the link ends.
-    if (run && run.step !== "info" && run.step !== "result" && state.connection !== "connected" && !state.link) draw();
+    if (run && run.step !== "info" && run.step !== "result" && renderedLink !== currentLink()) draw();
   });
   return () => {
     offConn();
@@ -345,6 +355,7 @@ function stepView(page: HTMLElement, r: Run, draw: () => void): (() => void) | v
   page.append(box);
   if (r.step !== "result") page.append(footer);
   const go = (next: Step, finished: Step = r.step) => {
+    if (run !== r || !box.isConnected) return;
     r.done.add(finished);
     r.step = next;
     draw();
@@ -354,13 +365,22 @@ function stepView(page: HTMLElement, r: Run, draw: () => void): (() => void) | v
     box.append(h("div", { class: "alert" }, h("p", null, t("guided.needsLive"))));
     return;
   }
-  if (needsCar && state.connection !== "connected") {
+  if (needsCar && r.origin && !matchesOrigin(r)) {
+    box.append(
+      h("p", { class: "alert alert-warning", role: "status" }, t("prepurchase.vehicleChanged")),
+      h("div", { class: "actions" }, button(t("prepurchase.toResult"), () => go("result"), "ghost"),
+        button(t("prepurchase.result.newCheck"), () => { run = newRun(); draw(); }, "primary")),
+    );
+    return;
+  }
+  if (needsCar && !vehicleReady()) {
     box.append(
       notConnected(),
       h("div", { class: "actions" }, button(t("prepurchase.toResult"), () => go("result"), "ghost")),
     );
     return;
   }
+  if (needsCar) r.origin ??= { connectionId: state.connectionId, linkRevision: state.linkRevision, demo: isDemo() };
   switch (r.step) {
     case "info":
       return infoStep(box, r, go);
@@ -439,8 +459,10 @@ function infoStep(box: HTMLElement, r: Run, go: Go) {
 // 2. Engine off --------------------------------------------------------------
 
 async function demoCommand(cmd: "ATSIMOFF" | "ATSIMON" | "ATSIMIDLE" | "ATSIMDRIVE") {
+  const connectionId = state.connectionId;
   try {
     await api.sendRaw(cmd, 1000);
+    if (state.connectionId !== connectionId || !isDemo()) return;
     if (cmd === "ATSIMOFF" || cmd === "ATSIMON") state.demoEngineOff = cmd === "ATSIMOFF";
   } catch (e) {
     toast(errorText(e), "error");
@@ -451,6 +473,7 @@ function offStep(box: HTMLElement, r: Run, go: Go) {
   const lang = getLang();
   const progress = h("ul", { class: "pp-reads" });
   const resultEl = h("div");
+  const current = () => box.isConnected && matchesOrigin(r);
   const line = (key: string) => {
     const li = h("li", { class: "pending" }, t(`prepurchase.off.reads.${key}`));
     progress.append(li);
@@ -460,13 +483,15 @@ function offStep(box: HTMLElement, r: Run, go: Go) {
     };
   };
   const attempt = async <T>(key: string, read: () => Promise<T>, note?: (v: T) => string | undefined): Promise<T | undefined> => {
+    if (!current()) return undefined;
     const end = line(key);
     try {
       const v = await read();
+      if (!current()) return undefined;
       end(true, note?.(v));
       return v;
     } catch (e) {
-      end(false, errorText(e));
+      if (current()) end(false, errorText(e));
       return undefined;
     }
   };
@@ -476,30 +501,36 @@ function offStep(box: HTMLElement, r: Run, go: Go) {
     clear(resultEl);
     const d = r.data;
     const counters = await attempt("counters", () => api.readPids([...COUNTERS, "rpm"]), (v) => t("prepurchase.off.countersFound", { n: Object.keys(v).filter((k) => k !== "rpm").length }));
+    if (!current()) return;
     d.counters = counters ? Object.fromEntries(Object.entries(counters).filter(([k]) => k !== "rpm")) : d.counters;
     d.engineWasRunning = (counters?.rpm ?? 0) > 300;
     const vehicle = await attempt("vehicle", api.readVehicleInfo, (v) => v.identity.vin ?? t("prepurchase.off.noVin"));
+    if (!current()) return;
     if (vehicle) {
       state.vehicle = vehicle;
       d.ecuVin = vehicle.identity.vin;
       d.restV = vehicle.batteryVoltage ?? undefined;
     }
     const dtcs = await attempt("dtcs", () => api.readDtcs(lang), (v) => t("prepurchase.off.codesFound", { n: v.stored.length + v.pending.length + v.permanent.length }));
+    if (!current()) return;
     if (dtcs) {
       state.dtcs = dtcs;
       d.dtcs = dtcs;
       rememberCodes(r, [...dtcs.stored, ...dtcs.pending, ...dtcs.permanent]);
     }
     if (dtcs?.stored.length) {
-      r.freeze = await attempt("freeze", () => api.readFreezeFrame(lang));
-      if (r.freeze) state.freeze = r.freeze;
+      const freeze = await attempt("freeze", () => api.readFreezeFrame(lang));
+      if (!current()) return;
+      if (freeze) state.freeze = r.freeze = freeze;
     }
     const readiness = await attempt("readiness", api.readReadiness);
+    if (!current()) return;
     if (readiness) {
       state.readiness = readiness;
       d.readiness = readiness;
     }
     const units = await attempt("units", api.scanEcus, (v) => t("prepurchase.off.unitsFound", { n: v.length }));
+    if (!current()) return;
     if (units) {
       state.ecus = units;
       d.units = units.map((u) => ({ address: u.address, role: u.role, vin: u.vin ?? u.ids.find((i) => i.key === "vin")?.value ?? null }));
@@ -568,6 +599,7 @@ function idleStep(box: HTMLElement, r: Run, go: Go): () => void {
   let phase: "start" | "idle" | "reading" | "done" = "start";
   let steadyHigh = 0;
   let finished = false;
+  const current = () => box.isConnected && matchesOrigin(r);
 
   const statusEl = h("div");
   const liveEl = h("p", { class: "muted small" });
@@ -622,7 +654,7 @@ function idleStep(box: HTMLElement, r: Run, go: Go): () => void {
   };
 
   const finish = async () => {
-    if (finished) return;
+    if (finished || !current()) return;
     finished = true;
     phase = "reading";
     render();
@@ -635,22 +667,28 @@ function idleStep(box: HTMLElement, r: Run, go: Go): () => void {
     polling.restore();
     const lang = getLang();
     try {
-      d.mode06 = await api.readMode06();
-      state.mode06 = d.mode06;
+      const mode06 = await api.readMode06(r.origin?.connectionId);
+      if (!current()) return;
+      state.mode06 = d.mode06 = mode06;
     } catch {
       /* not every car answers Mode 06 */
     }
+    if (!current()) return;
     try {
-      d.dtcsAfter = await api.readDtcs(lang);
+      const dtcs = await api.readDtcs(lang);
+      if (!current()) return;
+      d.dtcsAfter = dtcs;
       rememberCodes(r, [...d.dtcsAfter.stored, ...d.dtcsAfter.pending, ...d.dtcsAfter.permanent]);
     } catch {
       /* kept from the first read */
     }
+    if (!current()) return;
     phase = "done";
     go("drive", "idle");
   };
 
   const onFrame = () => {
+    if (!current()) return;
     const tS = state.lastFrameT;
     const v = freshValue(vKey);
     const rpm = freshValue("rpm");
@@ -698,13 +736,14 @@ function idleStep(box: HTMLElement, r: Run, go: Go): () => void {
     render();
   };
   const onDropped = () => {
+    if (!current()) return;
     if (state.lastDeferred.includes(vKey) && vKey === "battery_voltage" && isSupported("module_voltage")) {
       vKey = "module_voltage";
       void polling.set(keys());
     }
   };
   const onFindings = () => {
-    if (phase === "idle") idle.addFindings(state.findings);
+    if (current() && phase === "idle") idle.addFindings(state.findings);
   };
   const onLink = () => {
     if (state.link?.state === "recovering" || state.link?.state === "reconnecting") battery.adapterReset();
@@ -740,7 +779,7 @@ function idleStep(box: HTMLElement, r: Run, go: Go): () => void {
   return () => {
     offs.forEach((f) => f());
     if (!finished) polling.restore();
-    if (isDemo()) void demoCommand("ATSIMDRIVE");
+    if (matchesOrigin(r) && r.origin?.demo) void demoCommand("ATSIMDRIVE");
   };
 }
 
@@ -748,46 +787,63 @@ function idleStep(box: HTMLElement, r: Run, go: Go): () => void {
 
 function driveStep(box: HTMLElement, r: Run, go: Go): () => void {
   const statusEl = h("div");
-  const ownRecording = () => state.recording.recording && driveStartedAt !== null && state.recording.startedAtUnixMs === driveStartedAt;
-  let driveStartedAt: number | null = r.data.drive ? null : (driveRecording ?? null);
+  const current = () => box.isConnected && matchesOrigin(r);
+  const ownRecording = () => state.recording.recording && !!r.driveId && state.recording.activeId === r.driveId;
+  let working = false;
+
+  const action = async (event: Event, task: () => Promise<void>) => {
+    if (working || !current()) return;
+    working = true;
+    try {
+      await busy(event.currentTarget as HTMLButtonElement, task);
+    } finally {
+      working = false;
+      if (current()) render();
+    }
+  };
 
   const render = () => {
     clear(statusEl);
     if (ownRecording()) {
-      const s = (Date.now() - (driveStartedAt ?? Date.now())) / 1000;
+      const s = (Date.now() - (state.recording.startedAtUnixMs ?? Date.now())) / 1000;
       statusEl.append(
         h("p", null, h("span", { class: "pp-rec-dot", "aria-hidden": "true" }), " ", t("prepurchase.drive.recording", { min: fmtNum(s / 60, 0) })),
-        button(t("prepurchase.drive.stop"), (ev) => void busy(ev.currentTarget as HTMLButtonElement, stop), "primary"),
+        button(t("prepurchase.drive.stop"), (ev) => void action(ev, stop), "primary", { disabled: working }),
       );
-    } else if (state.recording.recording) {
+    } else if (!r.driveId && state.recording.recording) {
       statusEl.append(h("p", { class: "warn-text" }, t("prepurchase.drive.otherRecording")));
     } else {
       statusEl.append(
         h(
           "div",
           { class: "actions" },
-          button(t("prepurchase.drive.start"), (ev) => void busy(ev.currentTarget as HTMLButtonElement, start), "primary"),
+          r.driveId
+            ? button(t("prepurchase.drive.analyze"), (ev) => void action(ev, stop), "primary", { disabled: working })
+            : button(t("prepurchase.drive.start"), (ev) => void action(ev, start), "primary", { disabled: working }),
           button(t("prepurchase.drive.skip"), () => {
             r.data.drive = undefined;
             go("result", "drive");
-          }, "ghost"),
+          }, "ghost", { disabled: working }),
         ),
       );
     }
   };
 
   const start = async () => {
-    await toggleRecording();
-    driveStartedAt = state.recording.startedAtUnixMs;
-    driveRecording = driveStartedAt;
-    render();
+    if (state.recording.recording) return;
+    const status = await toggleRecording();
+    if (matchesOrigin(r) && status?.recording && status.activeId) r.driveId = status.activeId;
   };
 
   const stop = async () => {
+    const id = r.driveId;
+    if (!id) return;
     if (ownRecording()) await toggleRecording({ prompt: false });
-    driveRecording = null;
+    if (!current()) return;
     await diagnosticsSaved();
-    const rep = await api.recordingReport();
+    if (!current()) return;
+    const rep = await api.recordingReport(undefined, id);
+    if (!current()) return;
     const end = rep.diagnostics.length > 1 ? rep.diagnostics[rep.diagnostics.length - 1] : undefined;
     const coolant = rep.stats.find((s) => s.key === "coolant_temp");
     r.data.drive = {
@@ -829,9 +885,6 @@ function driveStep(box: HTMLElement, r: Run, go: Go): () => void {
   };
 }
 
-/** Start time of the test-drive recording, kept while the screen is left. */
-let driveRecording: number | null = null;
-
 // 5. Result ----------------------------------------------------------------
 
 function resultStep(box: HTMLElement, r: Run, draw: () => void) {
@@ -847,7 +900,7 @@ function resultStep(box: HTMLElement, r: Run, draw: () => void) {
     dtcText: r.dtcText,
   };
   // The virtual car's result is shown but never enters the history.
-  const demo = isDemo();
+  const demo = r.origin?.demo ?? false;
   if (!demo) saveCheck(saved);
   r.done.add("result");
   box.append(

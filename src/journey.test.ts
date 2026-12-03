@@ -148,6 +148,19 @@ describe("trip analysis", () => {
     expect(a.tips.find((t) => t.id === "hot")?.params).toEqual({ c: 110 });
   });
 
+  it("does not infer continuous temperature or warm-up across missing data", () => {
+    const keys = ["coolant_temp"];
+    const noSamples = analyze({ keys, rows: [[0, 1, 108], [60, 1, 108]] });
+    const noTemperature = analyze({ keys, rows: [[0, 1, 108], [1, 1, null], [6, 1, 108]] });
+    for (const result of [noSamples, noTemperature]) {
+      expect(result.hotS).toBe(0);
+      expect(result.tips.map((tip) => tip.id)).not.toContain("hot");
+    }
+    const warmAfterGap = analyze({ keys, rows: [[0, 1, 65], [300, 1, 71]] });
+    expect(warmAfterGap.gapS).toBe(300);
+    expect(warmAfterGap.warmupS).toBeUndefined();
+  });
+
   it("flags a lean mixture only with a warm engine in closed loop", () => {
     const lean = repeat(300, { speed: 60, rpm: 2000, engine_load: 40, lph: 3, coolant_temp: 90, closed_loop_b1: 1, stft_b1: 8, ltft_b1: 9 });
     // Open loop samples with wild trims are ignored.

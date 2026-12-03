@@ -617,6 +617,7 @@ const enUS: Messages = {
     },
   },
   prepurchase: {
+    vehicleChanged: "The connection used for this check has changed. View the partial result or start a new check for the connected car.",
     title: "Pre-purchase check",
     intro: "Buying a used car? This check reads what the car's computers know and shows, with a traffic light, what is fine, what needs attention and what is a problem. It takes about 10 minutes, plus the test drive if you want one.",
     howTitle: "How it works",
@@ -778,6 +779,7 @@ const enUS: Messages = {
       finishNow: "Finish the idle now",
     },
     drive: {
+      analyze: "Analyze the test recording",
       safety: "The driver must not use the computer. The program records on its own: have someone else ride along, or only press \"Finish\" after stopping the car.",
       do: {
         a: "Press \"Start the drive\" with the car still parked.",
@@ -1991,6 +1993,8 @@ const enUS: Messages = {
     },
   },
   backup: {
+    restoreWhileActive: "End the connection, recording, and trip in progress before restoring the backup.",
+    restoring: "Wait for the restore to finish before connecting.",
     title: "Backup copy",
     intro: "Saves your cars, pump calibrations, alert limits, connection profiles, units, trips, performance test results, pre-purchase checks and the drive history in one file, so nothing is lost when you change computer, move from the installer to the portable version or uninstall. Only recordings are left out (they already export as CSV or JSON).",
     withTrips: "Include saved trips",
@@ -2023,6 +2027,7 @@ const enUS: Messages = {
     },
   },
   profiles: {
+    removeWithHistory: "This profile still has trips or performance results. Delete those entries before removing the profile.",
     defaultName: "My car",
     title: "Vehicles (profiles)",
     intro: "Each car has its own profile, with its own fuel, engine, alerts and performance results. When connecting, the program recognizes the car by its VIN and switches profile by itself.",

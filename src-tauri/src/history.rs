@@ -572,21 +572,20 @@ pub(crate) fn remove_debug_archives(
     state: &AppState,
     only: Option<&str>,
     keep: Option<&str>,
+    revoke: &dyn Fn(&str) -> CmdResult<()>,
 ) -> CmdResult<()> {
-    crate::ai::with_saved_removal(state, |revoke| {
-        let _archive = state.history_io.lock().unwrap();
-        let root = root(state)?;
-        for item in list(&root)? {
-            let (kind, id) = item.parts()?;
-            if kind == Kind::Debug && only.is_none_or(|wanted| wanted == id) && Some(id) != keep {
-                if item.saved {
-                    revoke(&item.id)?;
-                }
-                remove_item(&root, &item)?;
+    let _archive = state.history_io.lock().unwrap();
+    let root = root(state)?;
+    for item in list(&root)? {
+        let (kind, id) = item.parts()?;
+        if kind == Kind::Debug && only.is_none_or(|wanted| wanted == id) && Some(id) != keep {
+            if item.saved {
+                revoke(&item.id)?;
             }
+            remove_item(&root, &item)?;
         }
-        Ok(())
-    })
+    }
+    Ok(())
 }
 
 #[tauri::command]

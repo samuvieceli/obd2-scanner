@@ -102,7 +102,8 @@ export class Drive {
     const step = dt > 0 && dt <= MAX_STEP_S ? dt : 0;
     this.t += step;
     const speed = this.speed.push(this.t, v.speed, speedReadAt);
-    if (!running) {
+    const moving = speed !== undefined && speed > MOVING_KMH;
+    if (!running && !moving) {
       if (!this.started) return undefined;
       if (rpm !== undefined) this.stoppedFor += step;
       if (this.stoppedFor >= STOP_HOLD_S) return this.finish("engine_off", now);
@@ -111,22 +112,22 @@ export class Drive {
     this.started = true;
     this.stoppedFor = 0;
     const s = this.s;
-    s.runningS += step;
-    if (speed !== undefined && speed > MOVING_KMH) s.movingS += step;
-    else if (speed !== undefined) s.idleS += step;
-    const measured = fuelInterval(step, speed, lph);
+    if (running) s.runningS += step;
+    if (moving) s.movingS += step;
+    else if (running && speed !== undefined) s.idleS += step;
+    const measured = fuelInterval(step, speed, running ? lph : rpm === 0 ? 0 : undefined);
     s.distanceKm += measured.distanceKm;
     s.fuelKm += measured.fuelKm;
     s.economyFuelL += measured.economyFuelL;
     if (measured.fuelL !== undefined) {
       s.fuelL += measured.fuelL;
-      s.fuelTimeS += step;
+      if (running) s.fuelTimeS += step;
     }
     s.maxSpeed = max(s.maxSpeed, speed);
     s.maxRpm = max(s.maxRpm, rpm);
     s.maxCoolant = max(s.maxCoolant, v.coolant_temp);
     // Skip the first seconds: the voltage settles after the start.
-    if (s.runningS > 10) s.minBatteryRunning = min(s.minBatteryRunning, v.battery_voltage);
+    if (running && s.runningS > 10) s.minBatteryRunning = min(s.minBatteryRunning, v.battery_voltage);
     return undefined;
   }
 

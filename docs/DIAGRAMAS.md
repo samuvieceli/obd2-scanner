@@ -198,8 +198,8 @@ flowchart TB
     chk -- "apagar códigos (04, 14)" --> no2["Recusado: use o botão<br/>Apagar códigos"]
     chk -- "grava, testa peças ou reinicia<br/>central (2E, 31, 27, 11, 08...)" --> no3["Recusado"]
     chk -- "cabeçalho fora de diagnóstico, adaptador enviando sozinho<br/>(ATSH 2A0, ATFCSH, ATRTR, ATCP...) ou dois AT colados" --> no6["Recusado"]
-    btn["Botão Apagar códigos"] --> confirm["Confirmação"] --> eng{"Pergunta ao carro agora:<br/>giro e velocidade"}
-    eng -- "giro zero e velocidade zero" --> clear["Envia 04"] --> reread["Lê os códigos de novo<br/>e mostra se sumiram"]
+    btn["Botão Apagar códigos"] --> confirm["Confirmação"] --> eng{"Pergunta ao carro agora:<br/>giro e velocidade, respostas completas"}
+    eng -- "giro e velocidade zero no prazo" --> clear["Envia 04"] --> reread["Lê os códigos de novo<br/>e mostra se sumiram"]
     eng -- "motor girando<br/>ou carro andando" --> no4["Recusado: desligue o motor"]
     eng -- "faltou uma leitura" --> no5["Recusado: confirme a ignição ligada"]
     send -- "AT que muda a configuração<br/>(ATZ, ATH1, ATSH...)" --> mark["Anota: configuração mudou"]
@@ -416,7 +416,7 @@ flowchart LR
 
 Os cortes ficam guardados junto com a viagem (o campo `cuts`), sem apagar as linhas originais: desfazer é só esvaziar a lista. A checagem antes da estrada pede ao adaptador, por uns segundos, rotação, temperatura e tensão (`state.extraKeys` em `store.ts`), lê os códigos de falha e a prontidão e depois devolve a leitura como estava.
 
-O programa grava uma amostra por segundo com velocidade, rotação, carga, borboleta, temperatura, correções de combustível, malha fechada, etanol (flex) e os sinais de consumo que a análise usa. A viagem usa os ajustes do início e calcula a média com velocidade e vazão válidas no mesmo intervalo. A leitura zero conta. Lacunas e pausas ficam fora dos totais. Trocar de perfil pausa a coleta até voltar ao perfil original.
+O programa grava uma amostra por segundo com velocidade, rotação, carga, borboleta, temperatura, correções de combustível, malha fechada, etanol (flex) e os sinais de consumo que a análise usa. A viagem usa os ajustes do início e calcula a média com velocidade e vazão válidas no mesmo intervalo. O aviso de temperatura usa apenas amostras quentes contínuas. A leitura zero conta. Lacunas e pausas ficam fora dos totais. Trocar de perfil pausa a coleta até voltar ao perfil original.
 
 ### Checagem pré-compra: das leituras ao semáforo
 

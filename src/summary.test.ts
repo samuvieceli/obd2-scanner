@@ -56,6 +56,19 @@ describe("post-trip summary", () => {
     expect(s.maxSpeed).toBe(40);
   });
 
+  it("includes electric driving and does not end a hybrid drive while moving", () => {
+    const d = new Drive();
+    drive(d, 120, { rpm: 1500, speed: 60 }, 6);
+    expect(drive(d, 90, { rpm: 0, speed: 60 })).toBeUndefined();
+    drive(d, 30, { rpm: 1500, speed: 60 }, 6);
+    const s = d.finish("disconnected")!;
+    expect(s.movingS).toBe(240);
+    expect(s.runningS).toBe(150);
+    expect(s.fuelTimeS).toBe(150);
+    expect(s.distanceKm).toBeCloseTo(4);
+    expect(s.fuelKm).toBeCloseTo(4);
+  });
+
   it("ignores gaps and missing RPM, and ends on disconnect", () => {
     const d = new Drive();
     drive(d, 150, { rpm: 900, speed: 0 });

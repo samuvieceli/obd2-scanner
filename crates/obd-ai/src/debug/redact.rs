@@ -14,6 +14,7 @@
 //!   whoever is debugging;
 //! - the Windows user name inside folder paths (`C:\Users\samue\...` →
 //!   `C:\Users\[usuário]\...`);
+//! - the whole destination path of saved files, whose names may hold a profile name;
 //! - the last half of Bluetooth addresses (`00:1D:A5:68:98:8A` →
 //!   `00:1D:A5:xx:xx:xx`): the first half names the maker of the chip,
 //!   useful to recognize a clone.
@@ -121,12 +122,19 @@ impl Redactor {
                 e.text = mask_hex(&e.text);
             }
         }
-        e.text = self.text(&e.text);
         if let Some(data) = e.data.as_mut() {
+            if e.cat == Cat::System
+                && e.text == "file saved"
+                && let Some(fields) = data.as_object_mut()
+                && let Some(path) = fields.get_mut("path")
+            {
+                *path = HIDDEN.into();
+            }
             self.filter.learn(data);
             self.filter.apply(data);
             self.strings(data);
         }
+        e.text = self.text(&e.text);
     }
 
     /// One text, outside the order of the diary (session details).
@@ -308,6 +316,24 @@ mod tests {
             dur_ms: None,
             data: None,
         }
+    }
+
+    #[test]
+    fn saved_destinations_do_not_depend_on_known_profile_names() {
+        let path = r"D:\Dados\OBD2_Gravação_Ana_2026-12-02.json";
+        let mut event = Event {
+            cat: Cat::System,
+            dir: None,
+            text: "file saved".into(),
+            data: Some(json!({"kind": "recording_export", "path": path})),
+            ..elm(Dir::Info, "")
+        };
+        Redactor::new(Privacy::Full).event(&mut event);
+        assert_eq!(event.data.as_ref().unwrap()["path"], path);
+        Redactor::new(Privacy::Private).event(&mut event);
+        let data = event.data.unwrap();
+        assert_eq!(data["path"], HIDDEN);
+        assert_eq!(data["kind"], "recording_export");
     }
 
     /// The VIN's characters spelled anywhere in `text`, as letters or as

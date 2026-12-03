@@ -31,6 +31,8 @@ export interface JourneyMeta {
   cuts?: Cut[];
   /** Still being recorded. */
   active?: boolean;
+  /** Vehicle identity of the live connection when the trip started, while still active. */
+  vehicleVin?: string | null;
   /** Totals for the list, filled when the trip ends. */
   distanceKm: number;
   fuelKm?: number;

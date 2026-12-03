@@ -18,3 +18,4 @@
 | Older clones (v1.5 and v2.1) | Test both clones with the optimized profile and check that readings arrive and the connection recovers. | 2026-12-02 audits | to test |
 | Direct Save PDF button | Generate a report, save it with the button, and open the resulting file. | 2026-12-02 audits | to test |
 | Bluetooth LE with real hardware | Connect, disconnect, let a connection attempt time out, and try connecting again. | 2026-12-02 audits | to test |
+| Standstill confirmation before clearing codes | In a test environment, use the actual adapter to verify RPM and speed readings while the car is stationary. Start with the simulator to preserve the car's codes. | OBD2 audit | to test |

@@ -428,14 +428,14 @@ async function boot() {
     state.portableData = info.portableData;
     // A recording interrupted last time (program closed or crashed while
     // recording) comes back as the last recording, ready to export.
-    void api.recoveredRecording().then(async (frames) => {
-      if (!frames) return;
+    void api.recoveredRecording().catch(() => null).then(async (frames) => {
+      const previous = state.recording;
       const recording = await api.recordingStatus();
-      if (recording.recording || state.recording.recording) return;
-      state.recoveredFrames = frames;
+      if (state.recording !== previous) return;
       state.recording = recording;
+      if (frames && !recording.recording) state.recoveredFrames = frames;
       emit("recording");
-      toast(t("sessions.recovered", { frames }), "info");
+      if (frames && !recording.recording) toast(t("sessions.recovered", { frames }), "info");
     }).catch(() => undefined);
   } catch (e) {
     toast(errorText(e), "error");
@@ -472,13 +472,18 @@ async function boot() {
         state.link = s;
         emit("link");
         emit("connection");
-        await connection.recheckVehicle(s.adapter);
+        if (state.identifyingVehicle) {
+          if (s.adapter) state.adapter = s.adapter;
+        } else {
+          await connection.recheckVehicle(s.adapter);
+        }
         if (state.connection !== "connected" || state.connectionId !== s.connectionId || state.link !== s) return;
       } else if (s.adapter) {
         state.adapter = s.adapter;
       }
       state.link = null;
       state.vehicleError = null;
+      if (state.identifyingVehicle) void connection.identifyVehicleAfterConnect();
       if ((!hadSupportList || state.problemPanel) && state.polling) {
         void api.setLive(readKeys(), true).catch((error) => toast(errorText(error), "error"));
       }
@@ -510,7 +515,7 @@ async function boot() {
 
   initTrip();
   initDriveSummary();
-  void initJourney();
+  await initJourney();
   initSearch(ROUTES.map((r) => r.id));
   initMini();
   initTrimCollector();

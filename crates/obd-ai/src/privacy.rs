@@ -55,6 +55,9 @@ const SENSITIVE_WORDS: &[&str] = &[
     "lon",
     "lng",
     "location",
+    "geolocation",
+    "coordinates",
+    "coordinate",
     "gps",
     "route",
     "track",
@@ -247,10 +250,11 @@ impl Filter {
                 let id_pair = matches!(old.get("key"), Some(Value::String(k)) if sensitive_key(k));
                 let mut out = Map::new();
                 for (k, mut x) in old {
-                    // A sensitive key with a value is dropped; one holding a
-                    // group (`vinInfo`) is opened and its private parts go,
-                    // so make and year inside it stay.
-                    if (sensitive_key(&k) && !x.is_object()) || (id_pair && k == "value") {
+                    // VIN info also carries the nonidentifying vehicle summary.
+                    let vin_info = matches!(k.as_str(), "vinInfo" | "vin_info") && x.is_object();
+                    // A measurement can keep private data in statistics or chart
+                    // points alongside `key`, not just the identity field `value`.
+                    if (sensitive_key(&k) && !vin_info) || (id_pair && k != "key") {
                         continue;
                     }
                     self.apply(&mut x);

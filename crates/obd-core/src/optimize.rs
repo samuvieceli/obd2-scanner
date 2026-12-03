@@ -205,19 +205,23 @@ fn check_digit(elm: &mut Elm327) -> std::result::Result<(), &'static str> {
         match complete_from(&group, &got) {
             None => return Err(reason::CHECK_FAILED),
             Some(None) => return Err(reason::NO_HEADERS),
-            from => sender = from.flatten(),
+            Some(Some(id)) if sender.is_some_and(|previous| previous != id) => {
+                return Err(reason::CHECK_FAILED);
+            }
+            Some(Some(id)) => sender = Some(id),
         }
     }
+    let sender = sender.ok_or(reason::NO_HEADERS)?;
     for _ in 0..5 {
         match elm.read_live_once(&group, true) {
             Ok(got)
                 if elm.last_live_senders() == 1
-                    && complete_from(&group, &got) == Some(Some(sender).flatten()) => {}
+                    && complete_from(&group, &got) == Some(Some(sender)) => {}
             Err(ObdError::UnknownCommand) => return Err(reason::REFUSED),
             _ => return Err(reason::CHECK_FAILED),
         }
     }
-    elm.mark_digit_checked(&group);
+    elm.mark_digit_checked(&group, sender);
     Ok(())
 }
 
@@ -454,6 +458,26 @@ fn measure_both_ways(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn optimized_read_retries_if_the_sender_changes() {
+        use crate::elm327::ElmConfig;
+        use crate::transport::scripted::ScriptedTransport;
+
+        let transport = ScriptedTransport::new()
+            .expect("ATH1", "OK\r>")
+            .expect("010D", "7E8 03 41 0D 50\r>")
+            .expect("010D1", "7E9 03 41 0D 09\r>")
+            .expect("010D", "7E8 03 41 0D 51\r>");
+        let mut elm = Elm327::new(Box::new(transport), ElmConfig::default());
+        elm.info.protocol_number = "A6".into();
+        elm.set_optimization(LinkOptimization::OPTIMIZED);
+        assert_eq!(elm.read_live_pids(&[0x0D]).unwrap()[0].1, 80.0);
+        assert_eq!(
+            elm.read_live_pids(&[0x0D]).unwrap(),
+            [("speed".into(), 81.0, Some(0x7E8))]
+        );
+    }
 
     #[test]
     fn answer_sizes_and_single_frame_groups() {

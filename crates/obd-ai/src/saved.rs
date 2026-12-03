@@ -9,7 +9,9 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 use crate::debug::read::DebugCapture;
-use crate::store::{Store, new_id, valid_id, write_atomic};
+use crate::store::{
+    Store, new_id, present, remove_directory, remove_if_present, valid_id, write_atomic,
+};
 use crate::{Error, Result};
 
 const INDEX: &str = "historico.bin";
@@ -165,15 +167,14 @@ pub fn remove_local(store: &Store, local_id: &str) -> Result<()> {
 }
 
 pub(crate) fn reset(dir: &Path) -> Result<()> {
-    for result in [
-        std::fs::remove_file(dir.join(INDEX)),
-        std::fs::remove_dir_all(dir.join(FOLDER)),
-    ] {
-        if let Err(err) = result {
-            if err.kind() != std::io::ErrorKind::NotFound {
-                return Err(err.into());
-            }
-        }
-    }
-    Ok(())
+    let index = dir.join(INDEX);
+    let staged = remove_if_present(&index.with_extension("tmp"));
+    let index = remove_if_present(&index);
+    let contents = remove_directory(&dir.join(FOLDER));
+    index.and(contents).and(staged)
+}
+
+pub(crate) fn has_reset_artifacts(dir: &Path) -> bool {
+    let index = dir.join(INDEX);
+    present(&index) || present(&index.with_extension("tmp")) || present(&dir.join(FOLDER))
 }

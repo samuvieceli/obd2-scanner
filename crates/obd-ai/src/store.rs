@@ -18,8 +18,9 @@
 //! filter runs when the AI asks, so changing the switch takes effect at
 //! once, without copying everything again.
 
+use std::fs::{File, OpenOptions, TryLockError};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use obd_core::session::Session;
 use serde::{Deserialize, Serialize};
@@ -32,6 +33,8 @@ const CONFIG_FILE: &str = "config.json";
 const KEY_FILE: &str = "chave.bin";
 const INDEX_FILE: &str = "indice.bin";
 const RECORDINGS_DIR: &str = "gravacoes";
+pub(crate) const ACCESS_LOCK: &str = "access.lock";
+const LOCK_TIMEOUT: Duration = Duration::from_secs(5);
 /// Name of the AI folder inside the program's data folder.
 pub const DIR: &str = "ia";
 /// Most space the copies may take; past it the oldest recordings that are
@@ -130,6 +133,34 @@ pub struct Store {
 }
 
 impl Store {
+    /// One lock shared by the app and every MCP process. Reset leaves this
+    /// file in place so existing and new handles always lock the same file.
+    pub fn lock(dir: &Path) -> Result<File> {
+        let lock = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(dir.join(ACCESS_LOCK))?;
+        let start = Instant::now();
+        loop {
+            match lock.try_lock() {
+                Ok(()) => return Ok(lock),
+                Err(TryLockError::Error(error)) => return Err(error.into()),
+                Err(TryLockError::WouldBlock) if start.elapsed() < LOCK_TIMEOUT => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(TryLockError::WouldBlock) => {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        "the AI folder is busy",
+                    )
+                    .into());
+                }
+            }
+        }
+    }
+
     /// Opens the folder, creating it and its key the first time. Fails with
     /// [`Error::KeyUnreadable`] when the key belongs to another Windows user
     /// or computer: then [`Store::reset`] starts over.
@@ -166,15 +197,26 @@ impl Store {
     /// Deletes the key, the list and every copy (the settings and the log
     /// stay). The next [`Store::open`] makes a new key.
     pub fn reset(dir: &Path) -> Result<()> {
-        for name in [KEY_FILE, INDEX_FILE] {
-            remove_if_present(&dir.join(name))?;
-        }
-        if let Err(e) = std::fs::remove_dir_all(dir.join(RECORDINGS_DIR))
-            && e.kind() != std::io::ErrorKind::NotFound
-        {
-            return Err(e.into());
-        }
-        crate::saved::reset(dir)
+        let key = remove_if_present(&dir.join(KEY_FILE));
+        let index_path = dir.join(INDEX_FILE);
+        let index = remove_if_present(&index_path);
+        let staged = remove_if_present(&index_path.with_extension("tmp"));
+        let recordings = remove_directory(&dir.join(RECORDINGS_DIR));
+        let saved = crate::saved::reset(dir);
+        key.and(index).and(staged).and(recordings).and(saved)
+    }
+
+    pub fn has_key(dir: &Path) -> bool {
+        present(&dir.join(KEY_FILE))
+    }
+
+    pub fn has_reset_artifacts(dir: &Path) -> bool {
+        let index = dir.join(INDEX_FILE);
+        present(&index)
+            || present(&index.with_extension("tmp"))
+            || present(&dir.join(RECORDINGS_DIR))
+            || crate::saved::has_reset_artifacts(dir)
+            || crate::log::has_entries(dir)
     }
 
     pub fn dir(&self) -> &Path {
@@ -234,6 +276,11 @@ impl Store {
                 && e.duration_s == duration_s
         };
         if let Some(e) = list.iter_mut().find(|e| same(e)) {
+            if !marked
+                && (e.source == Source::Imported || (e.marked && source == Source::Automatic))
+            {
+                return Ok(e.clone());
+            }
             let file_name = format!("{}.bin", e.id);
             let plain = zeroize::Zeroizing::new(serde_json::to_vec(&session.file())?);
             let sealed = self.key.seal(&file_name, &plain)?;
@@ -418,7 +465,18 @@ pub(crate) fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn remove_if_present(path: &Path) -> Result<()> {
+pub(crate) fn present(path: &Path) -> bool {
+    path.try_exists().unwrap_or(true)
+}
+
+pub(crate) fn remove_directory(path: &Path) -> Result<()> {
+    match std::fs::remove_dir_all(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+        _ => Ok(()),
+    }
+}
+
+pub(crate) fn remove_if_present(path: &Path) -> Result<()> {
     match std::fs::remove_file(path) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
         _ => Ok(()),
@@ -537,9 +595,32 @@ pub(crate) mod tests {
         // Reads saved after the recording stopped reach the copy.
         let mut later = s.clone();
         later.diagnostics.push(Default::default());
-        let c = store.add(&later, "", Source::Recording, false).unwrap();
-        assert!(c.marked, "adding again never unmarks");
+        let automatic = store.add(&later, "", Source::Automatic, false).unwrap();
+        assert_eq!(automatic.id, b.id);
+        assert!(automatic.marked);
+        assert!(store.load(&a.id).unwrap().diagnostics.is_empty());
+        let c = store.add(&later, "", Source::Imported, true).unwrap();
+        assert!(c.marked, "an explicit re-import stays marked");
         assert_eq!(store.load(&a.id).unwrap().diagnostics.len(), 1);
+    }
+
+    #[test]
+    fn partial_reset_detects_residue_and_can_be_retried() {
+        let d = folder("partial-reset");
+        let store = Store::open(&d, &SystemProtector).unwrap();
+        let _lock = Store::lock(&d).unwrap();
+        std::fs::remove_dir(d.join(RECORDINGS_DIR)).unwrap();
+        std::fs::write(d.join(RECORDINGS_DIR), b"residue").unwrap();
+        drop(store);
+
+        assert!(Store::reset(&d).is_err());
+        assert!(!Store::has_key(&d));
+        assert!(Store::has_reset_artifacts(&d));
+        assert!(d.join(ACCESS_LOCK).is_file());
+
+        std::fs::remove_file(d.join(RECORDINGS_DIR)).unwrap();
+        Store::reset(&d).unwrap();
+        assert!(!Store::has_reset_artifacts(&d));
     }
 
     #[test]

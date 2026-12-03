@@ -11,8 +11,8 @@
 //! itself off after `obd_ai::debug::AUTO_OFF_DAYS` days.
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Condvar, Mutex};
 use std::time::Duration;
 
 use obd_ai::debug::read::{self, SessionEntry};
@@ -22,7 +22,7 @@ use obd_ai::{Config, Privacy};
 use obd_core::elm327::LogDirection;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::history::{self, HistoryVehicle};
 use crate::{AppState, CmdError, CmdResult, PortableData, blocking};
@@ -36,6 +36,10 @@ struct CaptureScope {
 }
 
 static CAPTURE: Mutex<Option<CaptureScope>> = Mutex::new(None);
+// Serialize configuration and the lifetime of the writer. The monitor waits
+// for either the current deadline or a change to the setting.
+static DEADLINE: Mutex<Option<u64>> = Mutex::new(None);
+static DEADLINE_CHANGED: Condvar = Condvar::new();
 
 /// A diary shared by several cars belongs to the unidentified group.
 /// A diary that includes a simulator is left out of vehicle history.
@@ -87,7 +91,7 @@ pub(crate) fn debug_history_vehicle(vehicle: HistoryVehicle) {
     note_history_vehicle(vehicle);
 }
 
-/// Debug mode was found past its time at start-up and turned off: the
+/// Debug mode was found past its time and turned off: the
 /// settings screen tells the user once.
 static AUTO_TURNED_OFF: AtomicBool = AtomicBool::new(false);
 
@@ -144,9 +148,8 @@ fn hide_os_user() {
     }
 }
 
-/// A file the program wrote: what it is and where it went. The full path is
-/// kept (the Windows user name inside it is hidden by the diary's privacy
-/// filter); the contents of the file are never copied into the diary.
+/// A file the program wrote. The diary keeps the type and hides the path in
+/// Private mode. File contents are not included.
 pub fn saved(kind: &str, path: &Path) {
     if !DIARY.is_on() {
         return;
@@ -266,19 +269,73 @@ pub fn start_if_on(app: &AppHandle) {
         return;
     };
     let ai_dir = state.ai_dir.lock().unwrap().clone();
-    let mut cfg = DebugConfig::load(&root);
-    if cfg.active(now_ms()) {
-        let _ = DIARY.start(&root, privacy(ai_dir.as_deref()), session_info(app));
-        hide_os_user();
-    } else if cfg.enabled {
-        cfg.enabled = false;
-        let _ = cfg.save(&root);
-        AUTO_TURNED_OFF.store(true, Ordering::Relaxed);
+    {
+        let mut deadline = DEADLINE.lock().unwrap();
+        let cfg = DebugConfig::load(&root);
+        if cfg.enabled {
+            *deadline = Some(cfg.auto_off_at());
+            if cfg.active(now_ms()) {
+                let _ = DIARY.start_until(
+                    &root,
+                    privacy(ai_dir.as_deref()),
+                    session_info(app),
+                    cfg.auto_off_at(),
+                );
+                hide_os_user();
+            } else {
+                let _ = expire_if_due(app, &root, &mut deadline, now_ms());
+            }
+        }
     }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let mut deadline = DEADLINE.lock().unwrap();
+        loop {
+            let Some(end) = *deadline else {
+                deadline = DEADLINE_CHANGED.wait(deadline).unwrap();
+                continue;
+            };
+            let now = now_ms();
+            if now >= end {
+                let _ = expire_if_due(&app, &root, &mut deadline, now);
+            } else {
+                // Recheck the wall clock after suspension or a clock change.
+                let wait = Duration::from_millis((end - now).min(30_000));
+                (deadline, _) = DEADLINE_CHANGED.wait_timeout(deadline, wait).unwrap();
+            }
+        }
+    });
 }
 
 /// End of the program: everything written, files closed.
 pub(crate) fn stop(state: &AppState) -> CmdResult<()> {
+    let mut deadline = DEADLINE.lock().unwrap();
+    *deadline = None;
+    DEADLINE_CHANGED.notify_one();
+    stop_session(state, history::now_ms())
+}
+
+fn expire_if_due(
+    app: &AppHandle,
+    root: &Path,
+    deadline: &mut Option<u64>,
+    now: u64,
+) -> CmdResult<()> {
+    let Some(end) = deadline.filter(|&end| now >= end) else {
+        return Ok(());
+    };
+    *deadline = None;
+    AUTO_TURNED_OFF.store(true, Ordering::Relaxed);
+    if let Some(session) = DIARY.status().session {
+        let _ = app.emit("debug-auto-off", session);
+    }
+    let closed = stop_session(&app.state::<AppState>(), end);
+    let mut cfg = DebugConfig::load(root);
+    cfg.enabled = false;
+    cfg.save(root).map_err(io_error).and(closed)
+}
+
+fn stop_session(state: &AppState, ended_at: u64) -> CmdResult<()> {
     let (id, vehicle) = {
         let mut capture = CAPTURE.lock().unwrap();
         let id = DIARY.status().session;
@@ -286,7 +343,7 @@ pub(crate) fn stop(state: &AppState) -> CmdResult<()> {
         (id, capture.take().unwrap_or_default().vehicle)
     };
     if let Some(id) = id {
-        history::archive_debug(state, &id, vehicle, history::now_ms())?;
+        history::archive_debug(state, &id, vehicle, ended_at)?;
     }
     Ok(())
 }
@@ -314,7 +371,7 @@ pub(crate) struct DebugStatus {
     enabled: bool,
     since_unix_ms: u64,
     auto_off_unix_ms: u64,
-    /// Turned off by itself at this start (shown once).
+    /// Turned off by itself (shown once).
     auto_turned_off: bool,
     writer: Status,
     sessions: Vec<SessionEntry>,
@@ -334,7 +391,7 @@ fn status(root: &Path, ai_dir: Option<&Path>) -> DebugStatus {
     let sessions = read::list(root);
     let ai = ai_dir.map(Config::load).unwrap_or_default();
     DebugStatus {
-        enabled: cfg.enabled,
+        enabled: cfg.active(now_ms()),
         since_unix_ms: cfg.since_unix_ms,
         auto_off_unix_ms: cfg.auto_off_at(),
         auto_turned_off: AUTO_TURNED_OFF.swap(false, Ordering::Relaxed),
@@ -350,10 +407,21 @@ fn status(root: &Path, ai_dir: Option<&Path>) -> DebugStatus {
 }
 
 #[tauri::command]
-pub(crate) async fn debug_status(state: State<'_, AppState>) -> CmdResult<DebugStatus> {
+pub(crate) async fn debug_status(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> CmdResult<DebugStatus> {
     let root = folder(&state)?;
     let ai_dir = state.ai_dir.lock().unwrap().clone();
-    blocking(move || Ok(status(&root, ai_dir.as_deref()))).await
+    blocking(move || {
+        let mut deadline = DEADLINE.lock().unwrap();
+        let history_error = expire_if_due(&app, &root, &mut deadline, now_ms()).err();
+        Ok(DebugStatus {
+            history_error,
+            ..status(&root, ai_dir.as_deref())
+        })
+    })
+    .await
 }
 
 /// Turns debug mode on (a session starts at once) or off (the session ends;
@@ -368,16 +436,27 @@ pub(crate) async fn debug_set(
     let root = folder(&state)?;
     let ai_dir = state.ai_dir.lock().unwrap().clone();
     blocking(move || {
+        let state = app.state::<AppState>();
+        let mut deadline = DEADLINE.lock().unwrap();
+        let now = now_ms();
+        let expiry_error = expire_if_due(&app, &root, &mut deadline, now).err();
         let cfg = DebugConfig {
             enabled,
-            since_unix_ms: if enabled { now_ms() } else { 0 },
+            since_unix_ms: if enabled { now } else { 0 },
         };
         cfg.save(&root).map_err(io_error)?;
+        *deadline = enabled.then(|| cfg.auto_off_at());
+        DEADLINE_CHANGED.notify_one();
         let history_error = if enabled {
             let mut capture = CAPTURE.lock().unwrap();
             let already_started = DIARY.is_on();
             DIARY
-                .start(&root, privacy(ai_dir.as_deref()), session_info(&app))
+                .start_until(
+                    &root,
+                    privacy(ai_dir.as_deref()),
+                    session_info(&app),
+                    cfg.auto_off_at(),
+                )
                 .map_err(io_error)?;
             if !already_started {
                 *capture = vehicle.map(|vehicle| CaptureScope {
@@ -389,10 +468,10 @@ pub(crate) async fn debug_set(
             }
             None
         } else {
-            stop(&app.state::<AppState>()).err()
+            stop_session(&state, now).err()
         };
         Ok(DebugStatus {
-            history_error,
+            history_error: expiry_error.or(history_error),
             ..status(&root, ai_dir.as_deref())
         })
     })
@@ -495,11 +574,13 @@ pub(crate) async fn debug_delete(app: AppHandle, id: Option<String>) -> CmdResul
         {
             return Err(io_error(obd_ai::Error::NotFound));
         }
-        history::remove_debug_archives(&state, id.as_deref(), current.as_deref())?;
-        match id {
-            Some(id) => read::delete(&root, &id).map_err(io_error)?,
-            None => read::delete_all(&root, current.as_deref()).map_err(io_error)?,
-        }
+        crate::ai::with_saved_removal(&state, |revoke| {
+            history::remove_debug_archives(&state, id.as_deref(), current.as_deref(), revoke)?;
+            match id {
+                Some(id) => read::delete(&root, &id).map_err(io_error),
+                None => read::delete_all(&root, current.as_deref()).map_err(io_error),
+            }
+        })?;
         Ok(status(&root, ai_dir.as_deref()))
     })
     .await

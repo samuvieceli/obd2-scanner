@@ -41,7 +41,7 @@ async function changeDebugMode(on: boolean) {
     });
     if (!ok) return;
     const started = await api.debugSet(true, currentHistoryVehicle());
-    setDebugOn(!!started.writer.session);
+    setDebugOn(!!started.writer.session, started.writer.session);
     return;
   }
 

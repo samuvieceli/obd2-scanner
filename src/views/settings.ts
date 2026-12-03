@@ -4,12 +4,12 @@ import { fmtNum, getLang, LANGS, t, type Lang } from "../i18n";
 import { openSafetyNotice } from "./safety";
 import { emit, on, state } from "../store";
 import { applyTheme, getTheme, THEME_SWATCH, THEMES, type Theme } from "../theme";
-import { baseUnitOf, button, clear, h, infoTip, section, toast, unitOf } from "../ui";
+import { baseUnitOf, busy, button, clear, h, infoTip, section, toast, unitOf } from "../ui";
 import { aiSection } from "./ai-access";
 import { debugSection } from "./debug-mode";
 import { backupSection } from "./backup";
 import { historySection } from "./history";
-import { DEFAULT_ALERTS, STANDARD_PROFILE, newProfile, prefs, profile, savePrefs, saveProfile, setActiveProfile, setFuelRegion, type AlertRule, type FuelType, type Profile } from "../prefs";
+import { DEFAULT_ALERTS, FIRST_PROFILE, STANDARD_PROFILE, newProfile, prefs, profile, savePrefs, saveProfile, setActiveProfile, setFuelRegion, type AlertRule, type FuelType, type Profile } from "../prefs";
 import { calibratedFills, resetCalibration } from "../trip";
 import { changeLanguage, displayUnit, fromDisplay, saveUnits, toDisplay, UNIT_CHOICES, UNIT_PRESETS, units, type UnitPrefs } from "../units";
 import { pidText } from "../i18n";
@@ -17,6 +17,10 @@ import { CURRENCY } from "../cost";
 import { FUEL_REGIONS, FUELS, isFuelRegion, regionFuels } from "../fuels";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { setBlackboxEnabled } from "../blackbox";
+import { active as activeJourney } from "../journey-live";
+import { listJourneys } from "../journey-store";
+import { loadPerfResults } from "../perf";
+import { drivesOf } from "../drives";
 
 const REPO_URL = "https://github.com/samuvieceli/obd2-scanner";
 
@@ -113,7 +117,7 @@ function profilesSection(offs: (() => void)[]): HTMLElement {
           render();
         }, "secondary"),
         all.length > 1
-          ? button(t("profiles.remove"), () => {
+          ? button(t("profiles.remove"), async (event) => {
               // A plain confirm() would block the app window: ask by double click instead.
               if (!removeArmed) {
                 removeArmed = true;
@@ -122,10 +126,21 @@ function profilesSection(offs: (() => void)[]): HTMLElement {
                 return;
               }
               removeArmed = false;
-              const rest = all.filter((x) => x.id !== p.id);
-              savePrefs({ profiles: rest });
-              setActiveProfile(rest[0].id);
-              render();
+              await busy(event.currentTarget as HTMLButtonElement, async () => {
+                const journeys = await listJourneys({ strict: true });
+                if (profile().id !== p.id) return;
+                if (activeJourney?.meta.profileId === p.id || journeys.some((journey) => journey.profileId === p.id)
+                 || loadPerfResults().some((result) => (result.profileId ?? FIRST_PROFILE) === p.id) || drivesOf(p.id).length) {
+                  toast(t("profiles.removeWithHistory"), "info");
+                  return;
+                }
+                const rest = prefs().profiles.filter((x) => x.id !== p.id);
+                if (rest.length) {
+                  savePrefs({ profiles: rest });
+                  setActiveProfile(rest[0].id);
+                  render();
+                }
+              });
             }, "ghost")
           : null,
       ),
