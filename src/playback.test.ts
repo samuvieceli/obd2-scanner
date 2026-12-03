@@ -88,6 +88,19 @@ describe("fault playback", () => {
     expect(player()).toMatchObject({ playing: true, posMs: 100, faultIndex: null });
   });
 
+  it("keeps a trailing manual mark on the timeline and reaches the exact end", () => {
+    startPlayback("trailing mark", { ...recording, events: [], marks: [NaN, 725] });
+    expect(player().durationMs).toBe(725);
+    seek(725);
+    vi.advanceTimersByTime(1);
+    expect(player()).toMatchObject({ posMs: 725, idx: recording.frames.length, faultIndex: null });
+    vi.advanceTimersByTime(50);
+    expect(player().playing).toBe(false);
+    togglePlay();
+    vi.advanceTimersByTime(1);
+    expect(player()).toMatchObject({ posMs: 0, idx: 1, playing: true });
+  });
+
   it("uses each sensor's last finite sample and shows only a matching ECU snapshot", () => {
     const [confirmed, pending, wrongCode] = faults;
     expect(faultSamples(recording, confirmed)).toEqual([

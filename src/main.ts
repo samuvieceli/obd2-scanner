@@ -228,9 +228,12 @@ function renderLink() {
   );
 }
 
-function clock(ms: number): string {
+function clock(ms: number, precise = false): string {
   const s = Math.floor(ms / 1000);
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  const hours = Math.floor(s / 3600);
+  const fraction = precise ? fmtNum(Math.floor((ms % 1000) / 100) / 10, 1).slice(1) : "";
+  if (hours) return `${hours}:${String(Math.floor(s / 60) % 60).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}${fraction}`;
 }
 
 let slider: HTMLInputElement | null = null;
@@ -269,10 +272,24 @@ function renderPlayer() {
     slider = h("input", {
       type: "range",
       min: "0",
-      step: "100",
+      step: "1",
       class: "grow",
       "aria-label": t("playback.position"),
-      oninput: () => (dragging = true),
+      oninput: () => {
+        dragging = true;
+        renderPlayer();
+      },
+      onpointercancel: () => {
+        dragging = false;
+        renderPlayer();
+      },
+      onkeydown: (event: KeyboardEvent) => {
+        const offset = event.key === "ArrowLeft" || event.key === "ArrowDown" ? -1000
+          : event.key === "ArrowRight" || event.key === "ArrowUp" ? 1000 : 0;
+        if (!offset) return;
+        event.preventDefault();
+        if (!dragging) seek(p.posMs + offset);
+      },
       onchange: (e: Event) => {
         dragging = false;
         seek(Number((e.target as HTMLInputElement).value));
@@ -324,7 +341,11 @@ function renderPlayer() {
   }
   slider.max = String(p.durationMs);
   if (!dragging) slider.value = String(p.posMs);
-  posLabel!.textContent = `${clock(p.posMs)} / ${clock(p.durationMs)}`;
+  const precise = p.durationMs < 10_000;
+  const position = clock(dragging ? Number(slider.value) : p.posMs, precise);
+  const total = clock(p.durationMs, precise);
+  posLabel!.textContent = `${position} / ${total}`;
+  slider.setAttribute("aria-valuetext", t("playback.positionValue", { position, total }));
   playBtn!.textContent = p.playing ? t("playback.pause") : t("playback.play");
 }
 

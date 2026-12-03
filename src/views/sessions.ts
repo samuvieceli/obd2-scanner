@@ -6,7 +6,7 @@ import { api, type AutoRecording, type Session } from "../api";
 import { fmtNum, getLang, t } from "../i18n";
 import { isDemo, on, state } from "../store";
 import { busy, button, clear, errorText, h, lockBackground, section, timestampForFile, toast } from "../ui";
-import { startPlayback } from "../playback";
+import { startPlayback, stopPlayback } from "../playback";
 import { savingDiagnostics } from "../recording-diagnostics";
 import { exportLastRecording, generateRecordingReport } from "../history";
 import { toggleRecording } from "./dashboard";
@@ -80,9 +80,7 @@ export function mount(root: HTMLElement) {
   };
   const openBtn = button(t("sessions.openCharts"), async () => {
     const r = await pick();
-    if (!r) return;
-    state.viewSession = r;
-    location.hash = "#/charts";
+    if (r) viewRecordingCharts(r.name, r.session);
   }, "secondary");
   const replayBtn = button(t("sessions.replay"), async () => {
     const r = await pick();
@@ -150,9 +148,7 @@ export function mount(root: HTMLElement) {
         }, "primary"),
         button(t("sessions.openCharts"), async () => {
           const s = await load();
-          if (!s) return;
-          state.viewSession = { name: r.name, session: s };
-          location.hash = "#/charts";
+          if (s) viewRecordingCharts(r.name, s);
         }, "secondary"),
         button(t("blackbox.report"), () => showReport(r.path, r.name).catch((e) => toast(errorText(e), "error")), "secondary"),
         pinBtn,
@@ -238,6 +234,17 @@ export function mount(root: HTMLElement) {
     clearInterval(tick);
     offs.forEach((f) => f());
   };
+}
+
+/** Opens a recording for inspection in Charts. */
+export function viewRecordingCharts(name: string, session: Session) {
+  if (!session.frames.length) {
+    toast(t("sessions.replayEmpty"), "info");
+    return;
+  }
+  stopPlayback();
+  state.viewSession = { name, session };
+  location.hash = "#/charts";
 }
 
 /** Replays a recording independently of the live acquisition. */
