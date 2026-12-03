@@ -598,8 +598,9 @@ pub(crate) async fn ai_clear_log(state: State<'_, AppState>) -> CmdResult<()> {
 }
 
 /// Where Claude Desktop keeps its settings on Windows: the classic install
-/// (`%APPDATA%\Claude`) and the Microsoft Store one (inside its package
-/// folder). Only folders that exist (Claude Desktop installed).
+/// (`%APPDATA%\Claude`) and the packaged one (Microsoft Store or MSIX
+/// installer), inside its package folder. Only folders that exist (Claude
+/// Desktop installed).
 fn claude_settings_files() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     if let Some(appdata) = std::env::var_os("APPDATA") {
@@ -609,7 +610,7 @@ fn claude_settings_files() -> Vec<PathBuf> {
         && let Ok(rd) = std::fs::read_dir(PathBuf::from(local).join("Packages"))
     {
         for e in rd.flatten() {
-            if e.file_name().to_string_lossy().starts_with("Claude_") {
+            if is_claude_package(&e.file_name().to_string_lossy()) {
                 dirs.push(e.path().join("LocalCache").join("Roaming").join("Claude"));
             }
         }
@@ -618,6 +619,18 @@ fn claude_settings_files() -> Vec<PathBuf> {
         .filter(|d| d.is_dir())
         .map(|d| d.join("claude_desktop_config.json"))
         .collect()
+}
+
+/// A Windows package folder of Claude Desktop: `<publisher>.Claude_<id>`
+/// (today `AnthropicPBC.Claude_fnn82j28hfe8t`) or `Claude_<id>`. The name
+/// before `_` must be exactly `Claude` after the publisher, so other apps
+/// with "Claude" in the name (e.g. `Foo.ClaudeHelper_…`) do not count.
+fn is_claude_package(folder: &str) -> bool {
+    let Some((name, id)) = folder.split_once('_') else {
+        return false;
+    };
+    let app = name.rsplit('.').next().unwrap_or(name);
+    !id.is_empty() && app.eq_ignore_ascii_case("Claude")
 }
 
 fn read_json(path: &Path) -> Option<Value> {
@@ -839,6 +852,21 @@ mod tests {
         assert!(!remove_from_claude(&f, exe));
         assert!(!remove_from_claude(&d.join("missing.json"), exe));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn finds_claude_desktop_package_folders() {
+        // Real folder names of Claude Desktop installed as a package.
+        assert!(is_claude_package("AnthropicPBC.Claude_fnn82j28hfe8t"));
+        assert!(is_claude_package("Anthropic.Claude_abc123"));
+        assert!(is_claude_package("Claude_pzs8sxrjxfjjc"));
+        assert!(is_claude_package("anthropicpbc.claude_fnn82j28hfe8t"));
+        // Other apps are left alone.
+        assert!(!is_claude_package("OpenAI.Codex_2p2nqsd0c76g0"));
+        assert!(!is_claude_package("Foo.ClaudeHelper_123"));
+        assert!(!is_claude_package("Foo.MyClaude_123"));
+        assert!(!is_claude_package("Claude"));
+        assert!(!is_claude_package("Claude_"));
     }
 
     #[test]
