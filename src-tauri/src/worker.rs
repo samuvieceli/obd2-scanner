@@ -134,6 +134,11 @@ const RETRY_SPACING: Duration = Duration::from_secs(2);
 const PING_EVERY: Duration = Duration::from_secs(10);
 /// Pause after the car stopped answering (ignition off), before trying again.
 const VEHICLE_SILENT_PAUSE: Duration = Duration::from_secs(5);
+/// The car did not answer when the connection opened: the worker keeps
+/// looking for it this long, even with no live reading, so it connects on its
+/// own once the ignition is turned on. Not forever: an adapter left in the
+/// car would keep calling it. "Try again" still works after that.
+const AUTO_RETRY_FOR: Duration = Duration::from_secs(120);
 
 impl Worker {
     /// `reopen` enables automatic reconnection.
@@ -162,7 +167,7 @@ impl Worker {
                     vehicle,
                     first_sample_after_recovery: None,
                     waiting: (!vehicle_ready)
-                        .then(|| VehicleWait::new("recovered", Instant::now())),
+                        .then(|| VehicleWait::at_connection(Instant::now())),
                     cancelled: stop,
                     paused_until: None,
                     generation: 0,
@@ -251,6 +256,9 @@ struct VehicleWait {
     started: Instant,
     next: Instant,
     recovered_state: &'static str,
+    /// Until then the car is looked for even with no live reading (the car
+    /// did not answer when the connection opened).
+    look_until: Option<Instant>,
 }
 
 impl VehicleWait {
@@ -259,7 +267,22 @@ impl VehicleWait {
             started: now,
             next: now + VEHICLE_SILENT_PAUSE,
             recovered_state,
+            look_until: None,
         }
+    }
+
+    /// Car silent when the connection opened.
+    fn at_connection(now: Instant) -> Self {
+        Self {
+            look_until: Some(now + AUTO_RETRY_FOR),
+            ..Self::new("recovered", now)
+        }
+    }
+
+    /// Time for the next look: always while reading live data, and for a
+    /// while after a connection opened with the car silent.
+    fn due(&self, polling: bool, now: Instant) -> bool {
+        now >= self.next && (polling || self.look_until.is_some_and(|until| now < until))
     }
 }
 
@@ -495,7 +518,14 @@ impl Link {
         };
         wait.next = Instant::now() + VEHICLE_SILENT_PAUSE;
         let state = wait.recovered_state;
-        match self.elm.reconnect_vehicle().map(|_| ()) {
+        // The car never answered on this connection: no protocol to check
+        // yet, so search for it (without trying each protocol one by one).
+        let found = if self.elm.info.known_protocol().is_none() {
+            self.elm.find_vehicle().map(|_| ())
+        } else {
+            self.elm.reconnect_vehicle().map(|_| ())
+        };
+        match found {
             Ok(()) => self.vehicle_back(ctx, state, 0, true),
             Err(error) if is_fatal(&error) || self.elm.link_lost() => {
                 return self.reconnect(rx, ctx, Some(error.into()));
@@ -1138,11 +1168,10 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
             && !terminal_setup
             && link.waiting.is_none();
         let probe_due = !terminal_setup
-            && ctx.polling
             && link
                 .waiting
                 .as_ref()
-                .is_some_and(|wait| Instant::now() >= wait.next);
+                .is_some_and(|wait| wait.due(ctx.polling, Instant::now()));
         // Wait for work when idle, only peek while polling.
         let first = if active || probe_due {
             match rx.try_recv() {
@@ -1761,6 +1790,20 @@ impl FaultChecks {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_car_silent_at_connection_is_looked_for_for_a_while_without_live_reading() {
+        let now = Instant::now();
+        let wait = VehicleWait::at_connection(now);
+        assert!(!wait.due(false, now), "waits the pause first");
+        assert!(wait.due(false, now + VEHICLE_SILENT_PAUSE));
+        assert!(!wait.due(false, now + AUTO_RETRY_FOR), "not forever");
+        assert!(wait.due(true, now + AUTO_RETRY_FOR), "live reading keeps looking");
+        // A car that went silent later is looked for only while reading.
+        let later = VehicleWait::new("recovered", now);
+        assert!(!later.due(false, now + VEHICLE_SILENT_PAUSE));
+        assert!(later.due(true, now + VEHICLE_SILENT_PAUSE));
+    }
 
     #[test]
     fn a_car_without_vin_after_a_reconnection_is_asked_about_not_dropped() {

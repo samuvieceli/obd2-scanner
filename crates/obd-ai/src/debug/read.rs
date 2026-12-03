@@ -229,6 +229,13 @@ const ADAPTER_MESSAGES: &[&str] = &[
     "ERR",
 ];
 
+/// An `ERRnn` line of the adapter (e.g. `ERR94`), not the word "ERROR".
+fn is_numbered_err(line: &str) -> bool {
+    line.trim()
+        .strip_prefix("ERR")
+        .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+}
+
 /// One event in a short line, for the context around an error.
 pub fn short(e: &Event) -> String {
     let dir = match e.dir {
@@ -287,6 +294,10 @@ pub(crate) fn summarize(id: &str, info: Value, events: impl IntoIterator<Item = 
                 for m in ADAPTER_MESSAGES {
                     let hit = if *m == "?" {
                         upper.lines().any(|l| l.trim() == "?")
+                    } else if *m == "ERR" {
+                        // Only the adapter's numbered error (`ERR94`): the
+                        // "ERR" inside "CAN ERROR" was counted twice.
+                        upper.lines().any(is_numbered_err)
                     } else {
                         upper.contains(m)
                     };
@@ -431,6 +442,33 @@ pub(crate) mod tests {
         rec.flush(Duration::from_secs(5));
         rec.stop();
         (root, id)
+    }
+
+    #[test]
+    fn error_words_are_not_counted_again_as_numbered_errors() {
+        // Answers of a real connection with the ignition off: "CAN ERROR"
+        // and "BUS INIT: ...ERROR" are not the adapter's "ERRnn".
+        let answers = [
+            "CAN ERROR",
+            "BUS INIT: ...ERROR",
+            "SEARCHING...\nUNABLE TO CONNECT",
+            "ERR94",
+            "41 0C 1A F8",
+        ];
+        let events = answers.iter().map(|text| {
+            serde_json::from_value::<Event>(json!({
+                "t": "2026-12-03T20:16:00.000Z", "ms": 0, "cat": "elm", "dir": "rx", "text": text,
+            }))
+            .unwrap()
+        });
+        let s = summarize("x", json!({}), events);
+        let m = &s["adapter"]["adapter_messages"];
+        assert_eq!(m["ERR"], 1, "{m}");
+        assert_eq!(m["CAN ERROR"], 1, "{m}");
+        assert_eq!(m["BUS INIT"], 1, "{m}");
+        assert_eq!(m["UNABLE TO CONNECT"], 1, "{m}");
+        assert!(is_numbered_err(" ERR94 "));
+        assert!(!is_numbered_err("ERROR") && !is_numbered_err("ERR"));
     }
 
     #[test]
