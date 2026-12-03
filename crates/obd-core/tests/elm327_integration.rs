@@ -590,7 +590,10 @@ fn turbo_readings_distinguish_missing_fields_valid_zero_and_short_answers() {
     assert!(matches!(elm.read_pid_values(0x72), Err(ObdError::NoData)));
     assert_eq!(
         elm.read_pid_values(0x72).unwrap(),
-        [("wastegate_cmd_a".into(), 50.196)]
+        [
+            ("wastegate_cmd_a".into(), 50.196),
+            ("wastegate_a".into(), 100.0)
+        ]
     );
 }
 
