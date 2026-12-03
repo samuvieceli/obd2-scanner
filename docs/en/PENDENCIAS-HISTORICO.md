@@ -15,6 +15,7 @@ Decisions already settled (`done` or `declined`) and lower-impact audit findings
 | 2026-12-03 | Connection | Bluetooth LE: when the adapter uses no known OBD service, ask before sending commands to an unknown service? | Yes: ask once per device and remember the answer. | declined |
 | 2026-12-03 | Saving | When a saved trip has no samples, should the backup skip only that trip (and say which) instead of failing as a whole? | Yes: today one damaged trip blocks any backup that includes trips. | done |
 | 2026-12-03 | Saving | Clear at startup the temporary PDF report (it holds the VIN) left behind after a crash? | Yes: today it is only removed at the next PDF. | done |
+| 2026-12-02 | CI | Approve the silent installation test on Windows? | Track the result as an informational check. | done |
 
 ## Lower-impact audit findings
 

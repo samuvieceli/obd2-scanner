@@ -198,8 +198,8 @@ jobs:
         run: ./tools/package-windows.ps1
       # Instala o .exe em silêncio numa pasta com espaços e acentos, abre, desinstala
       # e confere que nada sobrou; depois abre o portátil. Não publica nada.
+      # Obrigatório desde 03/12/2026 (decisão do dono): uma falha barra o CI.
       - name: Testar instalação, desinstalação e portátil
-        continue-on-error: true
         timeout-minutes: 5
         shell: pwsh
         run: ./tools/testar-instalador.ps1
