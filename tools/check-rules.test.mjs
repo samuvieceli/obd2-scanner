@@ -30,12 +30,12 @@ describe("verificador de regras", () => {
     expect(msiTargets("src-tauri/tauri.conf.json", '{"bundle": {"active": true}}')).toHaveLength(1);
   });
   it("T18: PR que mexe em regras só passa com o rótulo do dono, e PR comum não precisa dele", () => {
-    for (const f of ["AGENTS.md", "docs/REGRAS-DO-PROJETO.md", "docs/en/DECISOES-RECENTES.md", ".github/workflows/ci.yml", "tools/check-rules.test.mjs", "tools/verificar.mjs"]) {
+    for (const f of ["AGENTS.md", "docs/REGRAS-DO-PROJETO.md", "docs/en/DECISOES-RECENTES.md", ".github/workflows/ci.yml", "tools/check-rules.test.mjs", "tools/verificar.mjs", "docs/ia/claude.md"]) {
       expect(touchesGuarded([f]), f).toBe(true);
       expect(ownerApproval([f], [])).toHaveLength(1);
       expect(ownerApproval([f], ["aprovado-pelo-dono"])).toEqual([]);
     }
-    expect(ownerApproval(["src/App.tsx", "docs/COMO-USAR.md", "tools/qa-windows.mjs"], [])).toEqual([]);
+    expect(ownerApproval(["src/App.tsx", "docs/COMO-USAR.md", "docs/PENDENCIAS-HISTORICO.md", "tools/qa-windows.mjs"], [])).toEqual([]);
   });
   it("cita regra inexistente", () => {
     const rules = "| P1 | a |\n| T2 | b |";

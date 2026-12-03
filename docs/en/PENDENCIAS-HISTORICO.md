@@ -1,0 +1,34 @@
+# Pending decisions history
+
+Decisions already settled (`done` or `declined`) and lower-impact audit findings, moved out of [PENDENCIAS.md](PENDENCIAS.md) so the AIs read only what is open. Only look here when you need the history.
+
+| Date | Topic | Decision requested | Recommendation | Status |
+| --- | --- | --- | --- | --- |
+| 2026-12-02 | Alerts | Always read, at a slow pace, the parameters with an alert on (engine temperature, battery) even when they leave the dashboard? | Yes: in the real session of 2026-12-02 temperature and battery went unread, so their alerts could not fire. | declined |
+| 2026-12-02 | Saving | Always record speed and engine temperature, even when they are not on the dashboard, as the black box does? | Yes: the real 17-minute recording of 2026-12-02 has no distance because speed was not on the dashboard. | declined |
+| 2026-12-02 | Saving | Store the source ECU of each reading only when it changes? | Yes: the real recording of 2026-12-02 would be 55% smaller (6.4 MB to 2.9 MB) with no information lost. | done |
+| 2026-12-03 | Debug | Write each alert shown on screen (parameter, value and limit) to the Debug mode diary? | The diary shows when a live alert fires and when the value returns to the normal range. | done |
+| 2026-12-03 | Report | Leave frames with the ignition on and the engine stopped out of the report's minimum and maximum? | The summary shows separate ranges for an engine that is stopped or starting and one that is running. | done |
+
+## Lower-impact audit findings
+
+- **Freeze frame:** a secondary control unit's sensor map may prevent the fallback query to the unit that recorded the fault.
+- **Wi-Fi:** hostnames with multiple addresses only use the first returned IP. Entering an IP address directly avoids the issue.
+- **Saved trips:** if IndexedDB rejects a name, note, or cut edit, the screen may show the change until reopened without reporting the failure.
+- **Local history:** if deleting a folder fails after deleting its metadata, files may remain without a cleanup action in history.
+- **Debug mode:** failure to open the diary folder can leave the preference enabled while the recorder is inactive. The stated 200 MB limit also excludes automatic copies in local history.
+- **PDF reports:** simultaneous exports share their temporary directory. Either can delete the other's temporary files.
+- **Saved AI items:** one damaged local source may interrupt synchronization of the other copies.
+- **CI visual scan:** the Windows runner could not connect to WebView2, even though the installer test and required CI passed.
+- **Dependencies:** [Dependabot alert #1](https://github.com/samuvieceli/obd2-scanner/security/dependabot/1) identifies a version of `glib` in the Linux graphics stack. The app is distributed for Windows and its code does not directly call the affected API.
+- **Bluetooth LE:** if the adapter goes out of range, the loss may only be noticed through request timeouts, not right away.
+- **Serial port speed:** detection accepts any `>` in the reply; with noise at the wrong speed it may pick the wrong speed and the connection fails (trying again works).
+- **Wi-Fi:** without keepalive, an adapter that disappears without closing the connection is only noticed through timeouts.
+- **Adapter test:** a failure to put the adapter back to normal after the test is not reported (the next `ATZ` fixes it).
+- **VIN:** North American heavy trucks and motorcycles from 2010 on may have a digit in position 7; the model year then comes out 30 years older. Brazilian cars are not affected.
+- **Trouble codes:** C0035 and C0050 show only the old-list meaning (neighbours C0040 and C0045 already show both); C0075 has run-together English text; P3xxx codes without a description get the P0 range system hint; the "clear the codes and see which come back" tips could remind to save the freeze frame first.
+- **Battery test:** the cranking limits (10.0 V and 9.6 V) are for a regular battery; an aged AGM battery of a start-stop car may pass as good.
+- **Saving (2026-12-03):** the exported debug diary carries the car name in the `.zip` file name; a virtual-car recording can be imported as a real-car trip; saving or copying a PNG gives no notice when the image is not produced; the debug ZIP export uses a fixed temporary name; the black box does not limit pinned recordings and reads each file in full to list them; in the backup "replace" mode, trips and fill-ups of removed cars are left orphaned (harmless).
+- **Connection (2026-12-03):** an 11-bit line with header followed by "CAN ERROR" is rejected as a whole; the simulator `Reset` does not restore headers to default; rare race between two profile applications when the VIN switches the car right after connecting.
+- **Interface (2026-12-03):** spots where slowness would show first on a weak PC (number formatter, catalogue lookup, charts); two tables outside `.table-wrap`; toasts stay behind an open dialog; "i" icon without an accessible role and small; low-contrast field borders; "Predefinições:" could be "Gráficos prontos:"; L/h and km/L texts without a number are not converted to gallons/mpg; the screen does not say CSV is always metric; Terminal history has no limit.
+- **Real use (2026-12-03):** when recording starts, the program reads the VIN and ECUs again (~0.5 s); ~1.6 s without requests between "connected" and live reading; clicks reach the diary up to 1 s late.
