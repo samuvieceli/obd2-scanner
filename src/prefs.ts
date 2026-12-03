@@ -120,6 +120,28 @@ function load(): Prefs {
   }
 }
 
+const isText = (v: unknown): v is string => typeof v === "string";
+const positive = (v: unknown, fallback: number) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : fallback);
+const isRecordLike = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+
+/** Each unit kept only when it is one this program knows. */
+function validUnits(raw: unknown, base: UnitPrefs): UnitPrefs {
+  const units = { ...base };
+  if (!isRecordLike(raw)) return units;
+  // Every unit the program knows appears in one of the ready-made sets.
+  const presets = Object.values(UNIT_PRESETS);
+  for (const key of Object.keys(base) as (keyof UnitPrefs)[]) {
+    if (presets.some((preset) => preset[key] === raw[key])) (units as Record<string, unknown>)[key] = raw[key];
+  }
+  return units;
+}
+
+/** Fuel prices: only finite positive numbers (or null = not given). */
+function validPrices(raw: unknown): Prices {
+  if (!isRecordLike(raw)) return {};
+  return Object.fromEntries(Object.entries(raw).filter(([, v]) => v === null || (typeof v === "number" && Number.isFinite(v) && v > 0))) as Prices;
+}
+
 /** Turns whatever was saved (older versions, damaged entries, a backup file) into usable preferences. */
 export function parsePrefs(raw: unknown): Prefs {
   const stored: Stored = raw && typeof raw === "object" ? (raw as Stored) : {};
@@ -133,12 +155,24 @@ export function parsePrefs(raw: unknown): Prefs {
     profiles = [first];
   }
   // Fill fields an older or damaged file lacks, so no screen meets "undefined".
-  profiles = profiles.map((p, i) => {
-    const base = newProfile(t("profiles.newName", { n: i + 1 }), p?.id || `p${i}`);
-    const merged = { ...base, ...p };
+  // A hand-edited or damaged file (or backup) may carry any type in any field:
+  // each one is checked so no screen breaks on it at every start.
+  const seen = new Set<string>();
+  profiles = profiles.filter((p) => isRecordLike(p)).map((p, i) => {
+    let id = isText(p.id) && p.id ? p.id : `p${i}`;
+    while (seen.has(id)) id = `${id}-${i}`;
+    seen.add(id);
+    const base = newProfile(t("profiles.newName", { n: i + 1 }), id);
+    const merged = { ...base, ...p, id };
     return {
       ...merged,
-      fuel: migrateFuel(merged.fuel),
+      name: isText(merged.name) && merged.name.trim() ? merged.name : base.name,
+      vin: isText(merged.vin) && merged.vin ? merged.vin : null,
+      displacementL: positive(merged.displacementL, base.displacementL),
+      volumetricEff: positive(merged.volumetricEff, base.volumetricEff),
+      fuelMethod: merged.fuelMethod === "pid" || merged.fuelMethod === "maf" || merged.fuelMethod === "map" ? merged.fuelMethod : null,
+      makerModel: isText(merged.makerModel) ? merged.makerModel : null,
+      fuel: migrateFuel(isText(merged.fuel) ? merged.fuel : undefined),
       // Entries checked one by one: one damaged rule or fill must not break
       // the screens that list them (Settings would open blank).
       alerts: Array.isArray(merged.alerts) ? merged.alerts.filter(isAlertRule) : base.alerts,
@@ -146,6 +180,7 @@ export function parsePrefs(raw: unknown): Prefs {
       mafFactor: Number.isFinite(merged.mafFactor) && merged.mafFactor > 0 ? merged.mafFactor : 1,
     };
   });
+  if (!profiles.length) profiles = [newProfile(t("profiles.defaultName"), FIRST_PROFILE)];
   const active = profiles.some((p) => p.id === stored.activeProfile) ? stored.activeProfile! : profiles[0].id;
   return {
     alertsEnabled: stored.alertsEnabled ?? true,
@@ -155,10 +190,10 @@ export function parsePrefs(raw: unknown): Prefs {
     blackboxAlerts: stored.blackboxAlerts ?? false,
     tripComputer: stored.tripComputer === true,
     // First run: the units usual for the language the program opened in.
-    units: { ...UNIT_PRESETS[LANG_UNITS[getLang()]], ...(stored.units ?? {}) },
+    units: validUnits(stored.units, UNIT_PRESETS[LANG_UNITS[getLang()]]),
     profiles,
     activeProfile: active,
-    fuelPrices: stored.fuelPrices ?? {},
+    fuelPrices: validPrices(stored.fuelPrices),
     linkProfiles: validProfiles(stored.linkProfiles),
     linkChoice: typeof stored.linkChoice === "string" && stored.linkChoice ? stored.linkChoice : "auto",
     linkLibrary: validRecipes(stored.linkLibrary),

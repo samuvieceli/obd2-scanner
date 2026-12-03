@@ -196,6 +196,12 @@ describe("connection profile files", () => {
     expect("recipe" in parseLinkFile(text(f))).toBe(true);
   });
 
+  it("imports its own file when the adapter, make and model names are long", () => {
+    const fit = { ...recipe().fit, adapterName: "a".repeat(60), make: "Mercedes-Benz", model: "Sprinter 415 CDI Furgão Teto Alto" };
+    const r = parseLinkFile(text(toLinkFile(recipe(), fit)), Date.UTC(2026, 11, 3));
+    expect("recipe" in r).toBe(true);
+  });
+
   it("reads a file back as someone else's measurement", () => {
     const now = Date.UTC(2026, 11, 2);
     const r = parseLinkFile(text(file()), now);
