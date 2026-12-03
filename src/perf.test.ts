@@ -31,6 +31,17 @@ describe("PerfDetector", () => {
     expect(Math.abs(r[0].timeS - 100 / 12)).toBeLessThan(0.1);
   });
 
+  it("finds the launch instant even when the adapter repeats the first moving speed", () => {
+    const d = new PerfDetector();
+    // Moves from t = 2.75 at 12 km/h per second; the reading at 3.5 s repeats the one at 3.0 s.
+    const real = (t: number) => (t < 2.75 ? 0 : Math.min(120, (t - 2.75) * 12));
+    const out: PerfResult[] = [];
+    for (let t = 0; t <= 13; t += 0.5) out.push(...d.push(t, t === 3.5 ? real(3) : real(t)));
+    const r = out.filter((x) => x.test === "0-100");
+    expect(r).toHaveLength(1);
+    expect(Math.abs(r[0].timeS - 100 / 12)).toBeLessThan(0.05);
+  });
+
   it("times 40-80 after a steady cruise and a kick", () => {
     const d = new PerfDetector();
     // Cruise at 35 km/h for 3 s, then 5 km/h per second → 40 at t = 4, 80 at t = 12.

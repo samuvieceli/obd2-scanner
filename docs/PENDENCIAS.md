@@ -27,6 +27,11 @@ Cada linha traz uma decisão para o dono do projeto. Atualize o status para `abe
 | 02/12/2026 | Salvamento | Guardar a central de origem de cada leitura só quando ela muda? | Sim: a gravação real de 02/12 ficaria 55% menor (6,4 MB para 2,9 MB), sem perder informação. | feita |
 | 03/12/2026 | Salvamento | Quando uma viagem salva está sem amostras, a cópia de segurança deve pular só essa viagem (e avisar qual) em vez de falhar inteira? | Sim: hoje uma única viagem danificada impede qualquer cópia com viagens. | aberta |
 | 03/12/2026 | Salvamento | Limpar no início do programa o relatório temporário do PDF (contém o chassi) que sobra após uma queda? | Sim: hoje ele só é apagado no próximo PDF. | aberta |
+| 03/12/2026 | Diagnóstico | Manter na tela o último resultado da mistura durante acelerada forte e freio-motor, como o manual e o código prometem, ou corrigir o manual? | Manter na tela (por até 1 minuto, como a marcha lenta e o catalisador); hoje o aviso some e volta a cada ultrapassagem. | aberta |
+| 03/12/2026 | Alertas | Subir o alerta padrão de bateria alta de 15,2 V para 15,5 V? | Sim: carros com recuperação de energia na frenagem passam de 15 V por alguns segundos de propósito, e o diagnóstico automático já tolera isso. | aberta |
+| 03/12/2026 | Checagem antes da estrada | Usar no alternador os mesmos limites do teste guiado da bateria? | Sim: hoje 15,1 V é "problema" numa tela e "atenção" na outra. | aberta |
+| 03/12/2026 | Diagnóstico | Ajustar regras para start-stop (carência do alternador), partida no frio (abaixo de 10 °C), troca de combustível no flex, regeneração do DPF e corte de combustível no teste de sondas? | Conferir com gravações reais antes de mudar limites. | aberta |
+| 03/12/2026 | Dados | Confirmar na norma J1979 a escala do PID 0x73 (pressão do escapamento, hoje 0,01 kPa por bit)? | Conferir na norma antes de mudar. | aberta |
 | 03/12/2026 | Interface | Traduzir os nomes de arquivo sugeridos ao salvar (hoje sempre em português, ex.: obd2-viagem)? | Sim, para en-US/en-GB; manter os nomes que o programa reconhece ao abrir. | aberta |
 | 03/12/2026 | Interface | Tema Noite: clarear o texto apagado (contraste 3,7:1, abaixo do mínimo 4,5:1)? | Clarear um pouco (ex.: #d0605a), mantendo o vermelho para a visão noturna. | aberta |
 | 03/12/2026 | Interface | O resumo da viagem deve abrir sozinho e tomar o foco ao desligar o motor? | Mostrar um aviso com botão "Ver resumo" em vez de abrir por cima. | aberta |
@@ -43,3 +48,6 @@ Cada linha traz uma decisão para o dono do projeto. Atualize o status para `abe
 - **Itens salvos para a IA:** uma fonte local danificada pode interromper a sincronização das demais cópias.
 - **Varredura visual do CI:** o runner Windows falhou ao conectar ao WebView2, embora o teste de instalação e o CI obrigatório tenham passado.
 - **Dependências:** o alerta [Dependabot #1](https://github.com/samuvieceli/obd2-scanner/security/dependabot/1) aponta uma versão de `glib` usada pela pilha gráfica Linux. O aplicativo é distribuído para Windows e seu código não chama a API afetada diretamente.
+- **Chassi (VIN):** caminhões pesados e motos da América do Norte de 2010 em diante podem ter número na 7ª posição; o ano do modelo sai 30 anos mais velho. Não afeta carros brasileiros.
+- **Códigos de falha:** C0035 e C0050 mostram só o significado da lista antiga (os vizinhos C0040 e C0045 já mostram os dois); C0075 tem o texto em inglês emendado; códigos P3xxx sem descrição recebem a dica de sistema da faixa P0; as dicas "apague os códigos e veja quais voltam" poderiam lembrar de salvar o quadro congelado antes.
+- **Teste de bateria:** os limites da partida (10,0 V e 9,6 V) são de bateria comum; uma AGM de carro start-stop envelhecida pode passar como boa.

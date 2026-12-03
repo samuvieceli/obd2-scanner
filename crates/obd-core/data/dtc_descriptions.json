@@ -2619,10 +2619,6 @@
 "en": "Left Rear Wheel Speed Sensor Circuit Intermittent",
 "pt": "Sensor de velocidade da roda traseira esquerda: circuito com sinal intermitente"
 },
-"C0060": {
-"en": "Right Rear Wheel Speed Sensor Circuit",
-"pt": "Sensor de velocidade da roda traseira direita: circuito"
-},
 "C0061": {
 "en": "Lateral Acceleration Sensor",
 "pt": "Sensor de aceleração lateral"
@@ -5437,7 +5433,7 @@
 },
 "P0015": {
 "en": "\"B\" Camshaft Position - Timing Over-Retarded (Bank 1)",
-"pt": "Atuador de posição do comando de válvulas, escape/direita/parte traseira, bloco 1 - ignição atrasada"
+"pt": "Sincronismo do comando de escape atrasado demais (banco 1)"
 },
 "P0016": {
 "en": "Crankshaft/camshaft position correlation (bank 1 sensor A)",
@@ -5445,15 +5441,15 @@
 },
 "P0017": {
 "en": "Crankshaft Position - Camshaft Position Correlation (Bank 1 Sensor B)",
-"pt": "Posição do virabrequim/posição do comando de válvulas, bloco 1 sensor B - correlação"
+"pt": "Correlação entre posição do virabrequim e do comando (banco 1 sensor B)"
 },
 "P0018": {
 "en": "Crankshaft Position - Camshaft Position Correlation (Bank 2 Sensor A)",
-"pt": "Posição do virabrequim/posição do comando de válvulas, bloco 2 sensor A - correlação"
+"pt": "Correlação entre posição do virabrequim e do comando (banco 2 sensor A)"
 },
 "P0019": {
 "en": "Crankshaft Position - Camshaft Position Correlation (Bank 2 Sensor B)",
-"pt": "Posição do virabrequim/posição do comando de válvulas, bloco 2 sensor B - correlação"
+"pt": "Correlação entre posição do virabrequim e do comando (banco 2 sensor B)"
 },
 "P001A": {
 "en": "A Camshaft Profile Actuator A Control Circuit/Open Bank 1",
@@ -5481,27 +5477,27 @@
 },
 "P0020": {
 "en": "\"A\" Camshaft Position Actuator Circuit (Bank 2)",
-"pt": "Atuador de posição do comando de válvulas, admissão/esquerda/parte dianteira, bloco 2 - circuito defeituoso"
+"pt": "Circuito do atuador de posição do comando de admissão (banco 2)"
 },
 "P0021": {
 "en": "\"A\" Camshaft Position - Timing Over-Advanced or System Performance (Bank 2)",
-"pt": "Posição do comando de válvulas, admissão/esquerda/parte dianteira, bloco 2 - ignição avançada/funcionamento do sistema"
+"pt": "Sincronismo do comando de admissão adiantado demais ou desempenho do sistema (banco 2)"
 },
 "P0022": {
 "en": "\"A\" Camshaft Position - Timing Over-Retarded (Bank 2)",
-"pt": "Posição do comando de válvulas, admissão/esquerda/parte dianteira, bloco 2 - ignição atrasada"
+"pt": "Sincronismo do comando de admissão atrasado demais (banco 2)"
 },
 "P0023": {
 "en": "\"B\" Camshaft Position Actuator Circuit (Bank 2)",
-"pt": "Atuador de posição do comando de válvulas, escape/direita/parte traseira, bloco 2 - circuito defeituoso"
+"pt": "Circuito do atuador de posição do comando de escape (banco 2)"
 },
 "P0024": {
 "en": "\"B\" Camshaft Position - Timing Over-Advanced or System Performance (Bank 2)",
-"pt": "Posição do comando de válvulas, escape/direita/parte traseira, bloco 2 - ignição avançada/funcionamento do sistema"
+"pt": "Sincronismo do comando de escape adiantado demais ou desempenho do sistema (banco 2)"
 },
 "P0025": {
 "en": "\"B\" Camshaft Position - Timing Over-Retarded (Bank 2)",
-"pt": "Posição do comando de válvulas, escape/direita/parte traseira, bloco 2 - ignição atrasada"
+"pt": "Sincronismo do comando de escape atrasado demais (banco 2)"
 },
 "P0026": {
 "en": "Intake Valve Control Solenoid Circuit Range/Performance (Bank 1)",
@@ -6837,7 +6833,7 @@
 },
 "P0173": {
 "en": "Fuel Trim Bank 2",
-"pt": "Ajuste de Combustível Banco 2"
+"pt": "Ajuste de combustível do banco 2: falha"
 },
 "P0174": {
 "en": "System too lean (bank 2)",
@@ -7597,7 +7593,7 @@
 },
 "P0231": {
 "en": "Fuel Pump Secondary Circuit Low",
-"pt": "Circuito Secundário da Bomba de Combustível"
+"pt": "Circuito secundário da bomba de combustível: sinal baixo"
 },
 "P0232": {
 "en": "Fuel Pump Secondary Circuit High",
@@ -11933,43 +11929,43 @@
 },
 "P0670": {
 "en": "Glow Plug Module Control Circuit",
-"pt": "Circuito do Módulo de Controle do Conector da Vela /Aberto"
+"pt": "Módulo das velas aquecedoras (diesel): circuito de controle"
 },
 "P0671": {
 "en": "Cylinder 1 Glow Plug Circuit",
-"pt": "Circuito do Conector da Vela Cilindro 1 /Aberto"
+"pt": "Vela aquecedora do cilindro 1 (diesel): circuito"
 },
 "P0672": {
 "en": "Cylinder 2 Glow Plug Circuit",
-"pt": "Circuito do Conector da Vela Cilindro 2 /Aberto"
+"pt": "Vela aquecedora do cilindro 2 (diesel): circuito"
 },
 "P0673": {
 "en": "Cylinder 3 Glow Plug Circuit",
-"pt": "Circuito do Conector da Vela Cilindro 3 /Aberto"
+"pt": "Vela aquecedora do cilindro 3 (diesel): circuito"
 },
 "P0674": {
 "en": "Cylinder 4 Glow Plug Circuit",
-"pt": "Circuito do Conector da Vela Cilindro 4 /Aberto"
+"pt": "Vela aquecedora do cilindro 4 (diesel): circuito"
 },
 "P0675": {
 "en": "Cylinder 5 Glow Plug Circuit",
-"pt": "Circuito do Conector da Vela Cilindro 5 /Aberto"
+"pt": "Vela aquecedora do cilindro 5 (diesel): circuito"
 },
 "P0676": {
 "en": "Cylinder 6 Glow Plug Circuit",
-"pt": "Circuito do Conector da Vela Cilindro 6 /Aberto"
+"pt": "Vela aquecedora do cilindro 6 (diesel): circuito"
 },
 "P0677": {
 "en": "Cylinder 7 Glow Plug Circuit",
-"pt": "Circuito do Conector da Vela Cilindro 7 /Aberto"
+"pt": "Vela aquecedora do cilindro 7 (diesel): circuito"
 },
 "P0678": {
 "en": "Cylinder 8 Glow Plug Circuit",
-"pt": "Circuito do Conector da Vela Cilindro 8 /Aberto"
+"pt": "Vela aquecedora do cilindro 8 (diesel): circuito"
 },
 "P0679": {
 "en": "Cylinder 9 Glow Plug Circuit",
-"pt": "Circuito do Conector da Vela Cilindro 9 /Aberto"
+"pt": "Vela aquecedora do cilindro 9 (diesel): circuito"
 },
 "P067A": {
 "en": "Glow Plug 4 Control Circuit Low",
@@ -11997,15 +11993,15 @@
 },
 "P0680": {
 "en": "Cylinder 10 Glow Plug Circuit",
-"pt": "Circuito do Conector da Vela Cilindro 10 /Aberto"
+"pt": "Vela aquecedora do cilindro 10 (diesel): circuito"
 },
 "P0681": {
 "en": "Cylinder 11 Glow Plug Circuit",
-"pt": "Circuito do Conector da Vela Cilindro 11 /Aberto"
+"pt": "Vela aquecedora do cilindro 11 (diesel): circuito"
 },
 "P0682": {
 "en": "Cylinder 12 Glow Plug Circuit",
-"pt": "Circuito do Conector da Vela Cilindro 12 /Aberto"
+"pt": "Vela aquecedora do cilindro 12 (diesel): circuito"
 },
 "P0683": {
 "en": "Glow Plug Control Module to PCM Communication Circuit",
@@ -20273,7 +20269,7 @@
 },
 "P2015": {
 "en": "Intake Manifold Runner Position Sensor/Switch Circuit Range/Performance (Bank 1)",
-"pt": "Banco 1 a) Faixa/Desempenho do Circuito do Sensor/Interruptor de Posição do Rotor do Coletor de Admissão"
+"pt": "Sensor/interruptor de posição das borboletas do coletor de admissão: circuito fora da faixa ou com desempenho ruim (banco 1)"
 },
 "P2016": {
 "en": "Intake Manifold Runner Position Sensor/Switch Circuit Low (Bank 1)",
@@ -20537,11 +20533,11 @@
 },
 "P2057": {
 "en": "Reductant Injection Valve Circuit Low (Bank 2 Unit 2)",
-"pt": "Circuito Aberto da Redundância do Injetor Banco 2 Unidade 2 - Sinal Baixo"
+"pt": "Válvula injetora do agente redutor (ARLA 32), banco 2 unidade 2: circuito com sinal baixo"
 },
 "P2058": {
 "en": "Reductant Injection Valve Circuit High (Bank 2 Unit 2)",
-"pt": "Circuito Aberto da Redundância do Injetor Banco 2 Unidade 2 - Sinal Alto"
+"pt": "Válvula injetora do agente redutor (ARLA 32), banco 2 unidade 2: circuito com sinal alto"
 },
 "P2059": {
 "en": "Reductant Injection Air Pump Control Circuit/Open",
@@ -34167,10 +34163,6 @@
 "en": "Turbocharger Compressor Outlet Temperature Sensor Circuit Range/Performance",
 "pt": "Sensor de temperatura de saída do compressor do turbocompressor: circuito fora da faixa/desempenho"
 },
-"P3263": {
-"en": "Volume sensor or mass air flow A - out of range",
-"pt": "Sensor de volume ou massa de ar A: fora da faixa"
-},
 "P3400": {
 "en": "Cylinder Deactivation System Bank 1",
 "pt": "Sistema de Desativação do Cilindro Banco 1"
@@ -37881,11 +37873,11 @@
 },
 "U0533": {
 "en": "Invalid Data Received From Side Obstacle Detection Control Module Left",
-"pt": "Dados inválidos recebidos de módulo de detecção de obstáculos laterais A"
+"pt": "Dados inválidos recebidos do módulo de detecção de obstáculos laterais esquerdo"
 },
 "U0534": {
 "en": "Invalid Data Received From Side Obstacle Detection Control Module Right",
-"pt": "Dados inválidos recebidos de módulo de detecção de obstáculos laterais B"
+"pt": "Dados inválidos recebidos do módulo de detecção de obstáculos laterais direito"
 },
 "U0535": {
 "en": "Invalid Data Received From Convenience Recall Module",

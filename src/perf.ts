@@ -216,9 +216,10 @@ export class PerfDetector {
       if (run) {
         run.distanceM += stepM;
         run.samples++;
-        // Standing start, second moving sample: now the initial acceleration
+        // Standing start, first sample faster than the launch one (a slow
+        // adapter can repeat the same speed): now the initial acceleration
         // is known, so extrapolate back to the instant speed was zero.
-        if (run.launch && run.samples === 2 && v > run.launch.v) {
+        if (run.launch && v > run.launch.v) {
           const a = (v - run.launch.v) / (t - run.launch.t);
           const t0 = run.launch.t - run.launch.v / a;
           const startT = Math.min(run.launch.t, Math.max(run.launch.stillT, t0));
