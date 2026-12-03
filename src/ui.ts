@@ -78,6 +78,23 @@ export function toast(message: string, kind: "info" | "ok" | "error" = "info") {
   setTimeout(() => el.remove(), kind === "error" ? 7600 : 4600);
 }
 
+/** A message with one button (for example "Desfazer"); stays long enough to be reached. */
+export function toastAction(message: string, label: string, onclick: () => void) {
+  if (!toastBox) {
+    toastBox = h("div", { class: "toasts", role: "status", "aria-live": "polite" });
+    document.body.append(toastBox);
+  }
+  while (toastBox.childElementCount >= MAX_TOASTS) toastBox.firstElementChild?.remove();
+  const el = h("div", { class: "toast toast-ok row wrap" }, h("span", { class: "grow" }, message));
+  el.append(button(label, () => {
+    el.remove();
+    onclick();
+  }, "secondary"));
+  toastBox.append(el);
+  setTimeout(() => el.classList.add("hide"), 9000);
+  setTimeout(() => el.remove(), 9600);
+}
+
 let backgroundLocks = 0;
 
 /**

@@ -270,6 +270,32 @@ function writeNamedPanel(title: string, keys: string[], original?: SavedPanel): 
   return panel;
 }
 
+/** Copy with a free title ("X (cópia)", "X (cópia 2)"…); the copy goes right after the original. */
+export function duplicateNamedPanel(panel: SavedPanel, copyWord: string): SavedPanel | "missing" {
+  const current = prefs();
+  const index = current.savedPanels.indexOf(panel);
+  if (index < 0) return "missing";
+  const used = new Set(current.savedPanels.map((existing) => panelNameKey(existing.title)));
+  const base = panel.title.slice(0, PANEL_TITLE_MAX - copyWord.length - 6);
+  let title = `${base} (${copyWord})`;
+  for (let n = 2; used.has(panelNameKey(title)); n++) title = `${base} (${copyWord} ${n})`;
+  const copy = { title, keys: [...panel.keys] };
+  const savedPanels = [...current.savedPanels];
+  savedPanels.splice(index + 1, 0, copy);
+  replacePrefs({ ...current, savedPanels });
+  return copy;
+}
+
+/** Puts a just-deleted panel back at its old position (the "Desfazer" button). */
+export function restoreNamedPanel(panel: SavedPanel, index: number): SavedPanel | "duplicate" {
+  const current = prefs();
+  if (current.savedPanels.some((existing) => panelNameKey(existing.title) === panelNameKey(panel.title))) return "duplicate";
+  const savedPanels = [...current.savedPanels];
+  savedPanels.splice(Math.min(index, savedPanels.length), 0, panel);
+  replacePrefs({ ...current, savedPanels });
+  return panel;
+}
+
 export function removeNamedPanel(panel: SavedPanel): boolean {
   const current = prefs();
   if (!current.savedPanels.includes(panel)) return false;

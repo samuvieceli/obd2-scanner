@@ -102,3 +102,30 @@ it("saves multiple named layouts and reads them again after restarting", async (
     vi.resetModules();
   }
 });
+
+it("duplicates a layout with a free title and restores a deleted one at its old position", async () => {
+  let stored = JSON.stringify({ savedPanels: [
+    { title: "Mistura", keys: ["rpm", "maf"] },
+    { title: "Mistura (cópia)", keys: ["rpm"] },
+    { title: "Rotação", keys: ["rpm"] },
+  ] });
+  vi.stubGlobal("localStorage", { getItem: () => stored, setItem: (_key: string, value: string) => { stored = value; } });
+  try {
+    vi.resetModules();
+    const { duplicateNamedPanel, prefs, removeNamedPanel, restoreNamedPanel } = await import("./prefs");
+    const [first] = prefs().savedPanels;
+    const copy = duplicateNamedPanel(first, "cópia");
+    expect(copy).toEqual({ title: "Mistura (cópia 2)", keys: ["rpm", "maf"] });
+    expect(prefs().savedPanels.map((panel) => panel.title)).toEqual(["Mistura", "Mistura (cópia 2)", "Mistura (cópia)", "Rotação"]);
+    expect(duplicateNamedPanel({ ...first }, "cópia")).toBe("missing");
+
+    const [, , middle] = prefs().savedPanels;
+    expect(removeNamedPanel(middle)).toBe(true);
+    expect(restoreNamedPanel(middle, 2)).toBe(middle);
+    expect(prefs().savedPanels.map((panel) => panel.title)).toEqual(["Mistura", "Mistura (cópia 2)", "Mistura (cópia)", "Rotação"]);
+    expect(restoreNamedPanel({ title: " rotação ", keys: ["rpm"] }, 0)).toBe("duplicate");
+  } finally {
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  }
+});

@@ -3,7 +3,7 @@ import { canAddress } from "../units";
 import { api } from "../api";
 import { pidText, t } from "../i18n";
 import { confirmedParameterKeys, DEFAULT_KEYS, displayKeys, emit, hasLiveReadings, hasLiveSource, invalidateLiveReadings, isDemo, isLiveAvailable, isSupported, meta, on, readKeys, setDashboardPanel, setLiveKeys, setProblemPanel, shownValue, state, supportStatus, vehicleParametersReady } from "../store";
-import { warmBadge, busy, button, clear, displayValue, errorText, fmtValue, h, infoTip, notConnected, pidMatches, pidPickerText, pidTip, toast, unitOf } from "../ui";
+import { warmBadge, busy, button, clear, displayValue, errorText, fmtValue, h, infoTip, notConnected, pidMatches, pidPickerText, pidTip, toast, toastAction, unitOf } from "../ui";
 import type { Category } from "../api";
 import { findingList } from "./findings";
 import { makerPicker } from "./maker-picker";
@@ -25,7 +25,7 @@ import { ask } from "@tauri-apps/plugin-dialog";
 import { lastDrive, showSummary } from "./drive-summary";
 import { CURRENCY, tripCost } from "../cost";
 import { flexPair, isDieselFuel, type FuelId } from "../fuels";
-import { PANEL_TITLE_MAX, prefs, profile, removeNamedPanel, saveNamedPanel, saveProfile, updateNamedPanel, type SavedPanel } from "../prefs";
+import { PANEL_TITLE_MAX, duplicateNamedPanel, prefs, profile, removeNamedPanel, restoreNamedPanel, saveNamedPanel, saveProfile, updateNamedPanel, type SavedPanel } from "../prefs";
 import { saveDiagnostics } from "../recording-diagnostics";
 import { currentHistoryVehicle, promptAfterRecording } from "../history";
 import { canSaveLastMinutes, recordingStoppedNotice, saveLastMinutes } from "../blackbox";
@@ -143,6 +143,7 @@ function openSavePanel(container: HTMLElement, keys: string[], saved: () => void
   dialog.append(h("form", { onsubmit: submit },
     h("h2", { id: "dashboard-panel-dialog-title" }, t("dashboard.savedPanels.save")),
     h("label", { class: "field mt" }, h("span", { class: "label" }, t("dashboard.savedPanels.name")), name),
+    h("p", { class: "muted small" }, t("dashboard.savedPanels.count", { n: keys.length })),
     error,
     h("div", { class: "row wrap mt" },
       h("button", { type: "submit", class: "btn btn-primary" }, t("dashboard.savedPanels.save")),
@@ -155,18 +156,21 @@ function openSavePanel(container: HTMLElement, keys: string[], saved: () => void
   name.focus();
 }
 
-function openPanelEditor(container: HTMLElement, original: SavedPanel, changed: (panel: SavedPanel | null) => void) {
+/** `rename` shows only the title; otherwise title and parameters can be changed. */
+function openPanelEditor(container: HTMLElement, original: SavedPanel, changed: (panel: SavedPanel | null) => void, rename = false) {
   const selected = new Set(original.keys);
   const available = vehicleParametersReady() ? confirmedParameterKeys() : state.catalog.map((parameter) => parameter.key);
   const keys = [...new Set([...original.keys, ...available])];
   const name = h("input", { type: "text", value: original.title, required: true, maxLength: PANEL_TITLE_MAX });
   const error = h("p", { role: "alert", class: "small" });
+  const count = h("p", { class: "muted small", role: "status" });
   const dialog = h("dialog", { class: "card sheet", "aria-labelledby": "edit-saved-panel-title" });
   const list = h("fieldset", { class: "pid-picker-list" });
   const search = h("input", {
     type: "search", class: "grow", placeholder: t("dashboard.pickerSearch"),
     "aria-label": t("dashboard.pickerSearch"), oninput: () => renderParameters(),
   });
+  const renderCount = () => { count.textContent = t("dashboard.savedPanels.count", { n: selected.size }); };
   const renderParameters = () => {
     const visible = keys.filter((key) => pidMatches(key, search.value));
     list.replaceChildren(h("legend", null, t("dashboard.choose")),
@@ -177,46 +181,34 @@ function openPanelEditor(container: HTMLElement, original: SavedPanel, changed: 
           onchange: (event: Event) => {
             if ((event.target as HTMLInputElement).checked) selected.add(key);
             else selected.delete(key);
+            renderCount();
           },
         }), pidPickerText(key),
       )) : [h("p", { class: "muted small" }, t("dashboard.pickerNone"))]),
     );
   };
   renderParameters();
-  const finish = (panel: SavedPanel | null) => {
-    dialog.close();
-    changed(panel);
-    toast(t(panel ? "dashboard.savedPanels.updated" : "dashboard.savedPanels.deleted"), "ok");
-  };
+  renderCount();
   const submit = (event: Event) => {
     event.preventDefault();
     try {
       const result = updateNamedPanel(original, name.value, [...selected]);
-      if (typeof result !== "string") finish(result);
-      else error.textContent = t(`dashboard.savedPanels.${result}`);
-    } catch {
-      error.textContent = t("dashboard.savedPanels.writeFailed");
-    }
-  };
-  const remove = async () => {
-    const confirmed = await ask(t("dashboard.savedPanels.confirmDelete", { name: original.title }), {
-      kind: "warning", okLabel: t("dashboard.savedPanels.delete"), cancelLabel: t("common.cancel"),
-    }).catch(() => false);
-    if (!confirmed || !dialog.open) return;
-    try {
-      if (removeNamedPanel(original)) finish(null);
-      else error.textContent = t("dashboard.savedPanels.missing");
+      if (typeof result !== "string") {
+        dialog.close();
+        changed(result);
+        toast(t("dashboard.savedPanels.updated"), "ok");
+      } else error.textContent = t(`dashboard.savedPanels.${result}`);
     } catch {
       error.textContent = t("dashboard.savedPanels.writeFailed");
     }
   };
   dialog.append(h("form", { onsubmit: submit },
-    h("h2", { id: "edit-saved-panel-title" }, t("dashboard.savedPanels.edit")),
+    h("h2", { id: "edit-saved-panel-title" }, t(rename ? "dashboard.savedPanels.rename" : "dashboard.savedPanels.editParameters")),
     h("label", { class: "field mt" }, h("span", { class: "label" }, t("dashboard.savedPanels.name")), name),
-    h("div", { class: "row" }, search), list, error,
+    rename ? "" : [count, h("div", { class: "row" }, search), list],
+    error,
     h("div", { class: "row wrap mt" },
       h("button", { type: "submit", class: "btn btn-primary" }, t("dashboard.savedPanels.saveChanges")),
-      button(t("dashboard.savedPanels.delete"), () => void remove(), "danger"),
       button(t("common.cancel"), () => dialog.close(), "ghost"),
     ),
   ));
@@ -226,9 +218,75 @@ function openPanelEditor(container: HTMLElement, original: SavedPanel, changed: 
   name.focus();
 }
 
-function editPanelButton(panel: SavedPanel, edit: () => void) {
-  return button(t("dashboard.savedPanels.edit"), edit, "ghost", {
-    "aria-label": t("dashboard.savedPanels.editNamed", { name: panel.title }),
+/** Deletes without a question; the "Desfazer" button puts the panel back where it was. */
+function deletePanel(panel: SavedPanel, changed: (panel: SavedPanel | null) => void, refresh: () => void) {
+  const index = prefs().savedPanels.indexOf(panel);
+  try {
+    if (!removeNamedPanel(panel)) {
+      toast(t("dashboard.savedPanels.missing"), "error");
+      return;
+    }
+  } catch {
+    toast(t("dashboard.savedPanels.writeFailed"), "error");
+    return;
+  }
+  changed(null);
+  toastAction(t("dashboard.savedPanels.deletedNamed", { name: panel.title }), t("dashboard.savedPanels.undo"), () => {
+    try {
+      if (typeof restoreNamedPanel(panel, index) === "string") toast(t("dashboard.savedPanels.duplicate"), "error");
+      else {
+        refresh();
+        toast(t("dashboard.savedPanels.restored"), "ok");
+      }
+    } catch {
+      toast(t("dashboard.savedPanels.writeFailed"), "error");
+    }
+  });
+}
+
+function openPanelMenu(container: HTMLElement, panel: SavedPanel, actions: Record<"rename" | "edit" | "duplicate" | "remove", () => void>) {
+  const dialog = h("dialog", { class: "card sheet", "aria-labelledby": "panel-menu-title" });
+  const run = (action: () => void) => () => {
+    dialog.close();
+    action();
+  };
+  dialog.append(
+    h("h2", { id: "panel-menu-title", "data-debug-private": "true" }, panel.title),
+    h("p", { class: "muted small" }, t("dashboard.savedPanels.count", { n: panel.keys.length })),
+    h("div", { class: "row wrap mt" },
+      button(t("dashboard.savedPanels.rename"), run(actions.rename), "secondary"),
+      button(t("dashboard.savedPanels.editParameters"), run(actions.edit), "secondary"),
+      button(t("dashboard.savedPanels.duplicateAction"), run(actions.duplicate), "secondary"),
+      button(t("dashboard.savedPanels.delete"), run(actions.remove), "danger"),
+      button(t("common.cancel"), () => dialog.close(), "ghost"),
+    ),
+  );
+  dialog.addEventListener("close", () => dialog.remove(), { once: true });
+  container.append(dialog);
+  dialog.showModal();
+}
+
+/** The "Opções" button of one saved panel: rename, edit, copy or delete. */
+function panelMenuButton(page: HTMLElement, panel: SavedPanel, changed: (panel: SavedPanel | null) => void, refresh: () => void) {
+  const copy = () => {
+    try {
+      const result = duplicateNamedPanel(panel, t("dashboard.savedPanels.copyWord"));
+      if (typeof result === "string") toast(t("dashboard.savedPanels.missing"), "error");
+      else {
+        refresh();
+        toast(t("dashboard.savedPanels.duplicated", { name: result.title }), "ok");
+      }
+    } catch {
+      toast(t("dashboard.savedPanels.writeFailed"), "error");
+    }
+  };
+  return button(t("dashboard.savedPanels.options"), () => openPanelMenu(page, panel, {
+    rename: () => openPanelEditor(page, panel, changed, true),
+    edit: () => openPanelEditor(page, panel, changed),
+    duplicate: copy,
+    remove: () => deletePanel(panel, changed, refresh),
+  }), "ghost", {
+    "aria-label": t("dashboard.savedPanels.optionsNamed", { name: panel.title }),
     "data-debug-private": "true",
   });
 }
@@ -241,10 +299,12 @@ export function mount(root: HTMLElement) {
     const renderSaved = () => {
       const panels = prefs().savedPanels;
       saved.hidden = !panels.length;
-      saved.replaceChildren(h("h2", null, t("dashboard.savedPanels.group")), ...panels.map((panel) =>
-        h("div", { class: "row wrap" }, h("span", null, panel.title),
-          editPanelButton(panel, () => openPanelEditor(page, panel, renderSaved))),
-      ));
+      saved.replaceChildren(h("h2", null, t("dashboard.savedPanels.group")),
+        h("p", { class: "muted small" }, t("dashboard.savedPanels.offlineHelp")),
+        ...panels.map((panel) =>
+          h("div", { class: "row wrap" }, h("span", null, panel.title),
+            panelMenuButton(page, panel, renderSaved, renderSaved)),
+        ));
     };
     renderSaved();
     page.append(h("h1", null, t("dashboard.title")), notConnected(), saved);
@@ -321,8 +381,11 @@ export function mount(root: HTMLElement) {
   let problemOpen = state.problemPanel !== null;
   let changingProblem = false;
   const confirmed = (key: string) => !state.adapter || isSupported(key);
-  const applyPanel = async (keys: string[], selected: boolean, savedTitle: string | null = null) => {
+  /** Name of the saved panel whose parameters were just changed by hand (drives the "Atualizar" notice). */
+  let modifiedFrom: string | null = null;
+  const applyPanel = async (keys: string[], selected: boolean, savedTitle: string | null = null, from: string | null = null) => {
     if (changingProblem) return;
+    modifiedFrom = from;
     problemOpen = false;
     setDashboardPanel(keys, selected, savedTitle);
     if (state.connection !== "connected") return;
@@ -362,7 +425,7 @@ export function mount(root: HTMLElement) {
     }
     const list = h("div", { class: "pid-picker-list" });
     const makerBox = h("div", { class: "maker-box" });
-    const apply = (keys: string[]) => void applyPanel(keys, true);
+    const apply = (keys: string[]) => void applyPanel(keys, true, null, state.savedPanelTitle ?? modifiedFrom);
     const check = async () => {
       if (makerProbe) {
         makerProbe.abort();
@@ -493,10 +556,12 @@ export function mount(root: HTMLElement) {
   // Ready-made layouts: one click replaces the chosen parameters.
   const presetRow = h("div", { class: "chips preset-row", role: "group", "aria-label": t("dashboard.presets") });
   const savedRow = h("div", { class: "chips preset-row", role: "group", "aria-label": t("dashboard.savedPanels.group"), hidden: true });
+  const noticeRow = h("div", { class: "card row wrap", role: "status", hidden: true });
   const renderPresets = () => {
     const focused = savedRow.contains(document.activeElement) ? document.activeElement?.textContent : null;
     clear(presetRow);
     clear(savedRow);
+    clear(noticeRow);
     const all = state.catalog.map((m) => m.key);
     const panels = prefs().savedPanels;
     const activeTitle = state.problemPanel ? null : panels.find((panel) => panel.title === state.savedPanelTitle)?.title;
@@ -526,9 +591,17 @@ export function mount(root: HTMLElement) {
         ),
       );
     }
-    savedRow.hidden = !panels.length;
-    if (savedRow.hidden) return;
+    savedRow.hidden = false;
     savedRow.append(h("span", { class: "muted small" }, t("dashboard.savedPanels.group")));
+    const currentKeys = state.liveKeys.filter(isLiveAvailable);
+    savedRow.append(button(t("dashboard.savedPanels.save"), () => {
+      if (currentKeys.length) openSavePanel(page, currentKeys, () => {
+        modifiedFrom = null;
+        renderPresets();
+        toast(t("dashboard.savedPanels.saved"), "ok");
+      });
+    }, "secondary", { disabled: !currentKeys.length, title: t("dashboard.savedPanels.saveHelp") }));
+    if (!panels.length) savedRow.append(h("span", { class: "muted small" }, t("dashboard.savedPanels.empty")));
     for (const panel of panels) {
       const available = vehicleParametersReady() && panel.keys.some(isSupported);
       const chosen = panel.title === activeTitle;
@@ -542,7 +615,7 @@ export function mount(root: HTMLElement) {
         title: available ? panel.title : t("dashboard.savedPanels.unavailable"),
         onclick: () => void applyPanel(panel.keys, false, panel.title),
       }, panel.title);
-      const edit = editPanelButton(panel, () => openPanelEditor(page, panel, (updated) => {
+      const changed = (updated: SavedPanel | null) => {
         if (state.savedPanelTitle === panel.title) {
           state.savedPanelTitle = updated?.title ?? null;
           const keysChanged = updated && (updated.keys.length !== panel.keys.length ||
@@ -554,11 +627,44 @@ export function mount(root: HTMLElement) {
             }
           }
         }
+        if (modifiedFrom === panel.title) modifiedFrom = updated?.title ?? null;
         renderPresets();
-      }));
-      savedRow.append(h("div", { class: "row wrap" }, chip, edit));
+      };
+      savedRow.append(h("div", { class: "row wrap" }, chip,
+        available ? "" : h("span", { class: "muted small" }, t("dashboard.savedPanels.unavailableShort")),
+        panelMenuButton(page, panel, changed, renderPresets)));
       if (focused === panel.title && available) chip.focus({ preventScroll: true });
     }
+    // The parameters of a saved panel were changed by hand: offer to keep the change.
+    const modified = modifiedFrom && state.selectedPanelActive && !state.problemPanel
+      ? panels.find((panel) => panel.title === modifiedFrom) : undefined;
+    noticeRow.hidden = !modified;
+    if (!modified) return;
+    noticeRow.append(
+      h("span", { class: "grow" }, t("dashboard.savedPanels.modified", { name: modified.title })),
+      button(t("dashboard.savedPanels.updateNamed", { name: modified.title }), () => {
+        try {
+          const result = updateNamedPanel(modified, modified.title, currentKeys);
+          if (typeof result === "string") toast(t(`dashboard.savedPanels.${result}`), "error");
+          else {
+            modifiedFrom = null;
+            toast(t("dashboard.savedPanels.updated"), "ok");
+          }
+        } catch {
+          toast(t("dashboard.savedPanels.writeFailed"), "error");
+        }
+        renderPresets();
+      }, "primary"),
+      button(t("dashboard.savedPanels.saveAsNew"), () => openSavePanel(page, currentKeys, () => {
+        modifiedFrom = null;
+        renderPresets();
+        toast(t("dashboard.savedPanels.saved"), "ok");
+      }), "secondary"),
+      button(t("dashboard.savedPanels.dismiss"), () => {
+        modifiedFrom = null;
+        renderPresets();
+      }, "ghost"),
+    );
   };
 
   const problemOptions = PROBLEM_IDS.map((id) => h("option", { value: id }, t(`dashboard.problem.panels.${id}.name`)));
@@ -948,6 +1054,7 @@ export function mount(root: HTMLElement) {
     h("div", { class: "page-head" }, h("h1", null, t("dashboard.title"), " ", warmEl), h("div", { class: "toolbar" }, styleSeg, state.playback ? [] : [markButton(), lastBtn, problemButton, chooseBtn, recBtn, pollBtn])),
     state.playback ? "" : presetRow,
     state.playback ? "" : savedRow,
+    state.playback ? "" : noticeRow,
     state.playback ? "" : problemBox,
     picker,
     layout,

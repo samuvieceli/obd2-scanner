@@ -351,7 +351,7 @@ flowchart LR
     dashboard --> gauge & trip & alerts & presets & warmup & findings & makerts
     dashboard --> selected
     presets --> selected
-    dashboard --> savedLayouts["My layouts<br/>create, edit and delete user layouts"] --> prefs
+    dashboard --> savedLayouts["My layouts<br/>create, rename, edit, duplicate, delete and undo"] --> prefs
     diagnostics --> dtcadvice
     diagnostics --> dtcpat
     settings --> safetydlg
