@@ -115,7 +115,7 @@ async function useRecipe(r: LinkRecipe, carId: string) {
   const a = state.adapter;
   if (!a || state.connection !== "connected" || isDemo()) return;
   const saved = adoptRecipe(r, adapterKey(a), carId);
-  savePrefs({ linkProfiles: withProfile(prefs().linkProfiles, saved) });
+  savePrefs({ linkProfiles: withProfile(prefs().linkProfiles, saved), linkChoice: "auto" });
   if (carId !== STANDARD_PROFILE) saveProfile({ linkDecision: isStandardRule(r.rule) ? "standard" : "optimize" }, carId);
   toast(t("linkOpt.ready.using", { name: r.name }), "ok");
   emit("link");
@@ -275,7 +275,10 @@ export async function openLinkTest() {
         return;
       }
       const saved = profileFromTest(report, adapterKey(a), car, Date.now(), fit ?? undefined);
-      savePrefs({ linkProfiles: withProfile(prefs().linkProfiles, saved) });
+      const previous = prefs();
+      const linkProfiles = withProfile(previous.linkProfiles, saved);
+      const selected = previous.linkProfiles.find((p) => p.id === previous.linkChoice);
+      savePrefs({ linkProfiles, linkChoice: selected && !linkProfiles.includes(selected) ? saved.id : previous.linkChoice });
       if (car.id !== STANDARD_PROFILE) saveProfile({ linkDecision: optimized ? "optimize" : "standard" }, car.id);
       body.append(
         h("div", { class: `alert ${optimized ? "alert-ok" : "alert-warning"}` }, h("p", null, t(optimized ? "linkOpt.verdictOptimized" : "linkOpt.verdictStandard"))),

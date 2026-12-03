@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { api, type AdapterInfo, type LinkTestReport } from "./api";
-import { prefs } from "./prefs";
+import { adapterKey, profileFromTest } from "./linkprofile";
+import { prefs, profile, savePrefs } from "./prefs";
 import { state } from "./store";
 import { openLinkTest } from "./views/link-optimization";
 
@@ -74,4 +75,19 @@ it("does not save a link test after the same connection reconnects", async () =>
   finish(report);
   await new Promise((ok) => setTimeout(ok, 0));
   expect(prefs().linkProfiles).toBe(before);
+});
+
+it("keeps the selected connection profile selected after retesting it", async () => {
+  vi.stubGlobal("document", { body: fake() });
+  state.connection = "connected";
+  state.adapter = { ...adapter, transport: "COM3" };
+  state.connectionId = 5;
+  const old = profileFromTest(report, adapterKey(state.adapter), profile(), 1);
+  savePrefs({ linkProfiles: [old], linkChoice: old.id });
+  vi.spyOn(api, "testLinkSpeed").mockResolvedValue(report);
+  await openLinkTest();
+  await new Promise((ok) => setTimeout(ok, 0));
+  expect(prefs().linkProfiles).toHaveLength(1);
+  expect(prefs().linkChoice).toBe(prefs().linkProfiles[0].id);
+  expect(prefs().linkChoice).not.toBe(old.id);
 });

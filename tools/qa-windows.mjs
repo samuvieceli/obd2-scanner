@@ -96,10 +96,12 @@ async function testPlayback(page, data) {
       t_ms: Math.round(i * 1000 / 3), values: { rpm: i === 2700 ? 4321 : 1800, speed: 36 },
     })),
   }));
-  await page.getByRole("navigation").getByRole("link", { name: "Configurações", exact: true }).click();
-  const profiles = page.getByRole("combobox").filter({ has: page.locator('option[value="profile:qa-replay"]') });
-  await profiles.selectOption("profile:qa-replay");
-  await page.getByRole("button", { name: "Reproduzir gravação", exact: true }).click();
+  const nav = page.getByRole("navigation");
+  await nav.getByRole("link", { name: "Configurações", exact: true }).click();
+  await nav.getByRole("link", { name: "Gravações e relatórios", exact: true }).click();
+  const history = page.locator("section").filter({ has: page.getByRole("heading", { name: "Histórico", exact: true }) });
+  await history.getByRole("combobox").selectOption("profile:qa-replay");
+  await history.getByRole("button", { name: "Reproduzir gravação", exact: true }).click();
   const player = page.getByRole("slider", { name: "Posição na gravação" });
   await player.waitFor();
   await page.getByRole("button", { name: "Pausar", exact: true }).click();
@@ -260,6 +262,10 @@ async function smoke(page, run, data, options) {
   await rate.waitFor();
   await rpm.waitFor();
   console.log("Demonstração conectada e RPM recebido pela interface.");
+  await open("Veículo e prontidão");
+  await page.getByText(/É um indício: cada inspeção tem suas regras/).waitFor();
+  await open("Painel ao vivo");
+  console.log("Prontidão lida ao abrir a tela na demonstração.");
   const enableTrip = button("Ativar computador de bordo");
   const disableTrip = button("Desativar computador de bordo");
   await enableTrip.waitFor();
