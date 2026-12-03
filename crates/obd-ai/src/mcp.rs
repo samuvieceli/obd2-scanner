@@ -62,6 +62,7 @@ impl<'a> Server<'a> {
             if n == 0 {
                 return Ok(());
             }
+            let mut access_lock = None;
             let reply = if buf.len() > MAX_LINE && buf.last() != Some(&b'\n') {
                 // Too long: skip the rest of that line.
                 let mut rest = Vec::new();
@@ -80,7 +81,12 @@ impl<'a> Server<'a> {
                     continue;
                 }
                 match serde_json::from_str::<Value>(text) {
-                    Ok(msg) => self.handle(&msg),
+                    Ok(msg) => {
+                        if msg["method"] == "tools/call" && msg.get("id").is_some() {
+                            access_lock = Store::lock(&self.dir).ok();
+                        }
+                        self.handle(&msg, access_lock.is_some())
+                    }
                     Err(_) => Some(error(Value::Null, -32700, "parse error")),
                 }
             };
@@ -90,11 +96,13 @@ impl<'a> Server<'a> {
                 output.write_all(&line)?;
                 output.flush()?;
             }
+            // Consent remains stable through the last byte of the reply.
+            drop(access_lock);
         }
     }
 
     /// The reply to one message; `None` for notifications (no `id`).
-    pub fn handle(&self, msg: &Value) -> Option<Value> {
+    fn handle(&self, msg: &Value, access_locked: bool) -> Option<Value> {
         let Some(obj) = msg.as_object() else {
             return Some(error(Value::Null, -32600, "expected one JSON-RPC object"));
         };
@@ -120,7 +128,17 @@ impl<'a> Server<'a> {
                 {
                     return Some(error(id, -32602, "unknown tool"));
                 }
-                ok(id, self.call(&params))
+                ok(
+                    id,
+                    if access_locked {
+                        self.call(&params)
+                    } else {
+                        json!({
+                            "content": [{"type": "text", "text": "AI data is unavailable: access is off or the AI folder is busy."}],
+                            "isError": true
+                        })
+                    },
+                )
             }
             _ => error(id, -32601, "method not found"),
         })
@@ -149,8 +167,8 @@ impl<'a> Server<'a> {
             } else {
                 Err(ToolError::Disabled)
             };
-        // A long diagnostic query can finish after the owner's permission
-        // changes. Require the original permission up to delivery.
+        // Also fail closed if another program edits settings without taking
+        // the shared lock.
         if result.is_ok() && Config::load(&self.dir) != cfg {
             result = Err(ToolError::Disabled);
         }
@@ -158,15 +176,21 @@ impl<'a> Server<'a> {
             .get("id")
             .and_then(Value::as_str)
             .filter(|id| crate::store::valid_id(id) || crate::debug::valid_session(id));
-        let logged = log::append(
-            &self.dir,
-            &Access {
-                t_unix_ms: now_ms(),
-                tool: tool.chars().take(40).collect(),
-                recording: recording.map(str::to_owned),
-                ok: result.is_ok(),
-            },
-        );
+        let logged = if !cfg.enabled && !Store::has_key(&self.dir) {
+            // Once reset has removed the copies and log, refused calls in
+            // the old Claude process must not recreate the log.
+            Ok(())
+        } else {
+            log::append(
+                &self.dir,
+                &Access {
+                    t_unix_ms: now_ms(),
+                    tool: tool.chars().take(40).collect(),
+                    recording: recording.map(str::to_owned),
+                    ok: result.is_ok(),
+                },
+            )
+        };
         match result {
             Ok(v) if logged.is_ok() => {
                 json!({"content": [{"type": "text", "text": v.to_string()}], "isError": false})
@@ -422,6 +446,69 @@ mod tests {
     }
 
     #[test]
+    fn a_reply_holds_the_shared_lock_through_delivery() {
+        struct LockedOutput {
+            other: std::fs::File,
+            bytes: Vec<u8>,
+        }
+        impl Write for LockedOutput {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                assert!(matches!(
+                    self.other.try_lock(),
+                    Err(std::fs::TryLockError::WouldBlock)
+                ));
+                self.bytes.write(bytes)
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                assert!(matches!(
+                    self.other.try_lock(),
+                    Err(std::fs::TryLockError::WouldBlock)
+                ));
+                Ok(())
+            }
+        }
+
+        let d = folder("mcp-consent-lock");
+        let store = Store::open(&d, &SystemProtector).unwrap();
+        let e = store
+            .add(&session(1, ""), "", Source::Imported, true)
+            .unwrap();
+        Config {
+            enabled: true,
+            ..Config::default()
+        }
+        .save(&d)
+        .unwrap();
+        drop(Store::lock(&d).unwrap());
+        let mut output = LockedOutput {
+            other: std::fs::File::options()
+                .read(true)
+                .write(true)
+                .open(d.join(crate::store::ACCESS_LOCK))
+                .unwrap(),
+            bytes: Vec::new(),
+        };
+        let call = req(
+            1,
+            "tools/call",
+            json!({"name": "get_recording", "arguments": {"id": e.id}}),
+        );
+        let input = format!("{call}\n");
+        Server::new(&d, &SystemProtector)
+            .serve(input.as_bytes(), &mut output)
+            .unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output.bytes).unwrap()["result"]["isError"],
+            false
+        );
+        {
+            let _lock = Store::lock(&d).unwrap();
+            store.set_marked(&e.id, false).unwrap();
+        }
+        assert_eq!(run(&d, &[call])[0]["result"]["isError"], true);
+    }
+
+    #[test]
     fn a_failed_access_log_withholds_the_recording() {
         let d = folder("mcp-log-error");
         let store = Store::open(&d, &SystemProtector).unwrap();
@@ -566,6 +653,8 @@ mod tests {
                     "vin": vin,
                     "profile": name,
                     "location": {"lat": -20.0, "lon": -45.0},
+                    "stats": [{"key": "longitude", "mean": -45.0}],
+                    "charts": [{"key": "latitude", "points": [[0, -20.0]]}],
                     "revision": revision,
                 })),
             )
@@ -625,10 +714,11 @@ mod tests {
             let content = result["result"]["content"][0]["text"].as_str().unwrap();
             assert!(!content.contains(vin) && !content.contains(name) && !content.contains("-45"));
             if kind == Kind::Report {
-                assert_eq!(
-                    serde_json::from_str::<Value>(content).unwrap()["report"]["revision"],
-                    2
-                );
+                let report: Value = serde_json::from_str(content).unwrap();
+                assert_eq!(report["report"]["revision"], 2);
+                assert!(report["report"]["location"].is_null());
+                assert!(report["report"]["stats"][0]["mean"].is_null());
+                assert!(report["report"]["charts"][0]["points"].is_null());
             }
         }
         assert_eq!(

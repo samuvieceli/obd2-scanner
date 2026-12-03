@@ -8,17 +8,17 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 
 use obd_ai::crypto::SystemProtector;
 use obd_ai::log::Access;
 use obd_ai::mcp::Server;
 use obd_ai::store::Source;
-use obd_ai::{Config, Entry, Error, Scope, Store, saved};
+use obd_ai::{Config, Entry, Error, Privacy, Scope, Store, saved};
 use obd_core::report::RecordingReport;
 use obd_core::session::Session;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager, State};
 
@@ -67,9 +67,6 @@ fn folder_arg(rest: &[OsString]) -> Option<PathBuf> {
 // Program side: the settings screen and the copies of the recordings.
 // ---------------------------------------------------------------------------
 
-/// Only one change to the AI folder at a time (the list is read, changed
-/// and written back).
-static WRITE: Mutex<()> = Mutex::new(());
 static CONSENT_GENERATION: AtomicU64 = AtomicU64::new(0);
 
 /// Name of the entry in Claude Desktop's settings.
@@ -93,6 +90,13 @@ fn folder(state: &AppState) -> CmdResult<PathBuf> {
         .unwrap()
         .clone()
         .ok_or_else(|| CmdError::other("ai_folder", "no data folder"))
+}
+
+fn access_lock(dir: &Path, create_folder: bool) -> CmdResult<std::fs::File> {
+    if create_folder {
+        std::fs::create_dir_all(dir).map_err(|e| store_error(e.into()))?;
+    }
+    Store::lock(dir).map_err(store_error)
 }
 
 fn saved_item(entry: crate::history::HistoryEntry) -> saved::LocalItem {
@@ -160,17 +164,19 @@ pub(crate) fn schedule_saved_sync(app: AppHandle) {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let Ok(dir) = folder(&state) else { return };
-        let _writer = WRITE.lock().unwrap_or_else(|error| error.into_inner());
         if check_consent(&dir, generation).is_err() {
             return;
         }
-        let config = Config::load(&dir);
-        if config.scope != Scope::Saved {
-            return;
-        }
-        let result = Store::open_existing(&dir, &SystemProtector)
-            .map_err(store_error)
-            .and_then(|store| sync_saved(&state, &store, &config));
+        let result = (|| {
+            let _writer = access_lock(&dir, false)?;
+            check_consent(&dir, generation)?;
+            let config = Config::load(&dir);
+            if config.scope != Scope::Saved {
+                return Ok(());
+            }
+            let store = Store::open_existing(&dir, &SystemProtector).map_err(store_error)?;
+            sync_saved(&state, &store, &config)
+        })();
         if let Err(error) = result {
             crate::debug::error(
                 "saved AI items could not be synchronized",
@@ -185,7 +191,10 @@ pub(crate) fn with_saved_removal<T>(
     state: &AppState,
     remove: impl FnOnce(&dyn Fn(&str) -> CmdResult<()>) -> CmdResult<T>,
 ) -> CmdResult<T> {
-    let _writer = WRITE.lock().unwrap_or_else(|error| error.into_inner());
+    let Ok(dir) = folder(state) else {
+        return remove(&|_| Ok(()));
+    };
+    let _writer = access_lock(&dir, true)?;
     remove(&|id| withdraw_saved(state, id))
 }
 
@@ -224,7 +233,12 @@ pub fn copy_now(dir: Option<PathBuf>, session: &Session, source: Source, generat
     if session.frames.is_empty() || session.is_demo() {
         return;
     }
-    let _w = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+    if check_consent(&dir, generation).is_err() {
+        return;
+    }
+    let Ok(_writer) = access_lock(&dir, false) else {
+        return;
+    };
     if check_consent(&dir, generation).is_err() {
         return;
     }
@@ -244,6 +258,8 @@ pub(crate) struct AiStatus {
     /// The list of copies cannot be read (damaged file). Turning access off
     /// and deleting everything still work.
     index_damaged: bool,
+    /// A previous cleanup removed the key but left files to remove.
+    cleanup_pending: bool,
     /// Copies of saved items (recordings, reports, debug sessions) kept for
     /// the "saved items" scope; they are not in `recordings`.
     saved_copies: usize,
@@ -258,7 +274,8 @@ fn status(dir: &Path) -> CmdResult<AiStatus> {
     let config = Config::load(dir);
     // A list that cannot be read must never hide the switch and the delete
     // button (P19): the screen then shows a warning and keeps them.
-    let (recordings, key_lost, index_damaged, saved_copies) = if dir.join("chave.bin").exists() {
+    let has_key = Store::has_key(dir);
+    let (recordings, key_lost, index_damaged, saved_copies) = if has_key {
         match Store::open_existing(dir, &SystemProtector) {
             Ok(store) => {
                 let saved = saved::count(&store);
@@ -283,6 +300,7 @@ fn status(dir: &Path) -> CmdResult<AiStatus> {
         recordings: recordings.into_iter().rev().collect(),
         key_lost,
         index_damaged,
+        cleanup_pending: !has_key && Store::has_reset_artifacts(dir),
         saved_copies,
         folder: dir.display().to_string(),
         claude_snippet: serde_json::to_string_pretty(&json!({"mcpServers": {SERVER_NAME: entry}}))
@@ -306,33 +324,80 @@ pub(crate) async fn ai_status(state: State<'_, AppState>) -> CmdResult<AiStatus>
     blocking(move || status(&dir)).await
 }
 
+/// One user action, applied to the current settings under the access lock.
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub(crate) enum ConfigChange {
+    Enabled {
+        enabled: bool,
+        #[serde(default)]
+        warning_accepted: bool,
+    },
+    Scope {
+        scope: Scope,
+    },
+    Privacy {
+        privacy: Privacy,
+    },
+}
+
+impl ConfigChange {
+    fn apply(self, config: &mut Config) -> CmdResult<()> {
+        match self {
+            Self::Enabled {
+                enabled,
+                warning_accepted,
+            } => {
+                if enabled && !warning_accepted {
+                    return Err(CmdError::other("ai_warning", "warning not accepted"));
+                }
+                config.enabled = enabled;
+                config.warning_accepted = enabled && warning_accepted;
+            }
+            Self::Scope { scope } => config.scope = scope,
+            Self::Privacy { privacy } => config.privacy = privacy,
+        }
+        Ok(())
+    }
+}
+
 /// Saves the settings. Turning access on needs the warning accepted and
 /// creates the folder and its key.
 #[tauri::command]
 pub(crate) async fn ai_set_config(
     app: AppHandle,
     state: State<'_, AppState>,
-    mut config: Config,
+    change: ConfigChange,
 ) -> CmdResult<AiStatus> {
     let dir = folder(&state)?;
     blocking(move || {
-        let _w = WRITE.lock().unwrap_or_else(|e| e.into_inner());
-        // Changed only in Settings → Debug mode: a screen showing an older
-        // copy of the settings must not undo it.
+        let _writer = access_lock(&dir, true)?;
         let previous = Config::load(&dir);
-        config.debug_sessions = previous.debug_sessions;
-        if config.enabled {
-            if !config.warning_accepted {
-                return Err(CmdError::other("ai_warning", "warning not accepted"));
+        let mut config = previous.clone();
+        change.apply(&mut config)?;
+        if config.enabled && !previous.enabled {
+            if !Store::has_key(&dir) && Store::has_reset_artifacts(&dir) {
+                return Err(CmdError::other(
+                    "ai_folder",
+                    "complete the cleanup before enabling AI access",
+                ));
             }
-            let store = Store::open(&dir, &SystemProtector).map_err(store_error)?;
+            Store::open(&dir, &SystemProtector).map_err(store_error)?;
+        }
+        if config.enabled
+            && config.scope == Scope::Saved
+            && (!previous.enabled || previous.scope != Scope::Saved)
+        {
+            let store = Store::open_existing(&dir, &SystemProtector).map_err(store_error)?;
             sync_saved(&app.state::<AppState>(), &store, &config)?;
         }
         config.save(&dir).map_err(store_error)?;
         if config.enabled != previous.enabled {
             CONSENT_GENERATION.fetch_add(1, Ordering::Release);
         }
-        crate::debug::privacy_changed(config.privacy);
+        if config.privacy != previous.privacy {
+            crate::debug::privacy_changed(config.privacy);
+        }
         status(&dir)
     })
     .await
@@ -347,7 +412,7 @@ pub(crate) async fn ai_set_debug_sessions(
 ) -> CmdResult<()> {
     let dir = folder(&state)?;
     blocking(move || {
-        let _w = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+        let _writer = access_lock(&dir, true)?;
         let mut config = Config::load(&dir);
         config.debug_sessions = on;
         if on && config.enabled && config.scope == Scope::Saved {
@@ -369,7 +434,7 @@ fn enabled(dir: &Path) -> CmdResult<()> {
 }
 
 fn with_store<T>(dir: &Path, f: impl FnOnce(&Store) -> obd_ai::Result<T>) -> CmdResult<T> {
-    let _w = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+    let _writer = access_lock(dir, false)?;
     let store = Store::open_existing(dir, &SystemProtector).map_err(store_error)?;
     f(&store).map_err(store_error)
 }
@@ -388,7 +453,7 @@ fn copy_import(
     label: &str,
     source: Source,
 ) -> CmdResult<()> {
-    let _w = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+    let _writer = access_lock(dir, false)?;
     check_consent(dir, generation)?;
     let store = Store::open_existing(dir, &SystemProtector).map_err(store_error)?;
     if session.is_demo() && matches!(source, Source::Imported) {
@@ -500,7 +565,7 @@ pub(crate) async fn ai_remove(state: State<'_, AppState>, id: String) -> CmdResu
 pub(crate) async fn ai_reset(state: State<'_, AppState>) -> CmdResult<AiStatus> {
     let dir = folder(&state)?;
     blocking(move || {
-        let _w = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+        let _writer = access_lock(&dir, true)?;
         // "Delete everything" (P19): back to the defaults (off, marked,
         // private, no debug sessions), so turning access on again asks every
         // confirmation again, and the access log goes too.
@@ -508,8 +573,9 @@ pub(crate) async fn ai_reset(state: State<'_, AppState>) -> CmdResult<AiStatus> 
         config.save(&dir).map_err(store_error)?;
         CONSENT_GENERATION.fetch_add(1, Ordering::Release);
         crate::debug::privacy_changed(config.privacy);
-        Store::reset(&dir).map_err(store_error)?;
-        obd_ai::log::clear(&dir).map_err(store_error)?;
+        let copies = Store::reset(&dir);
+        let log = obd_ai::log::clear(&dir);
+        copies.and(log).map_err(store_error)?;
         status(&dir)
     })
     .await
@@ -524,7 +590,11 @@ pub(crate) async fn ai_log(state: State<'_, AppState>) -> CmdResult<Vec<Access>>
 #[tauri::command]
 pub(crate) async fn ai_clear_log(state: State<'_, AppState>) -> CmdResult<()> {
     let dir = folder(&state)?;
-    blocking(move || obd_ai::log::clear(&dir).map_err(store_error)).await
+    blocking(move || {
+        let _writer = access_lock(&dir, true)?;
+        obd_ai::log::clear(&dir).map_err(store_error)
+    })
+    .await
 }
 
 /// Where Claude Desktop keeps its settings on Windows: the classic install
@@ -686,6 +756,28 @@ mod tests {
 
     fn args(list: &[&str]) -> Vec<OsString> {
         list.iter().map(OsString::from).collect()
+    }
+
+    #[test]
+    fn a_scope_change_preserves_revocation_and_private_mode() {
+        let mut config = Config {
+            debug_sessions: true,
+            ..Config::default()
+        };
+        let change: ConfigChange = serde_json::from_value(json!({
+            "type": "scope", "scope": "saved", "enabled": true, "privacy": "full"
+        }))
+        .unwrap();
+        change.apply(&mut config).unwrap();
+        assert!(!config.enabled);
+        assert_eq!(config.privacy, Privacy::Private);
+        assert!(config.debug_sessions);
+        assert_eq!(config.scope, Scope::Saved);
+
+        let enable: ConfigChange =
+            serde_json::from_value(json!({ "type": "enabled", "enabled": true })).unwrap();
+        assert!(enable.apply(&mut config).is_err());
+        assert!(!config.enabled);
     }
 
     #[test]

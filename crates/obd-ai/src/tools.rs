@@ -615,6 +615,32 @@ mod tests {
     }
 
     #[test]
+    fn location_measurements_are_visible_only_in_full() {
+        let (store, mut cfg, _, _) = setup("location");
+        let mut recording = session(25, VIN);
+        recording.frames[0].values = [("rpm", 1000.0), ("latitude_deg", -20.25)].into();
+        let item = store.add(&recording, "", Source::Imported, true).unwrap();
+        let args = json!({"id": item.id, "keys": ["latitude_deg", "rpm"]});
+        for (privacy, expected) in [
+            (Privacy::Private, Value::Null),
+            (Privacy::Full, json!(-20.25)),
+        ] {
+            cfg.privacy = privacy;
+            let record = call(&store, &cfg, "get_recording", &args).unwrap();
+            let latitude = record["parameters"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p["key"] == "latitude_deg")
+                .unwrap();
+            assert_eq!(latitude["min"], expected);
+            let series = call(&store, &cfg, "get_series", &args).unwrap();
+            assert_eq!(series["series"]["latitude_deg"][0], expected);
+            assert_eq!(series["series"]["rpm"][0], 1000.0);
+        }
+    }
+
+    #[test]
     fn series_are_thinned_and_bounded() {
         let (store, cfg, shared, _) = setup("series");
         let s = call(

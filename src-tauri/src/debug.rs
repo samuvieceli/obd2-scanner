@@ -148,9 +148,8 @@ fn hide_os_user() {
     }
 }
 
-/// A file the program wrote: what it is and where it went. The full path is
-/// kept (the Windows user name inside it is hidden by the diary's privacy
-/// filter); the contents of the file are never copied into the diary.
+/// A file the program wrote. The diary keeps the type and hides the path in
+/// Private mode. File contents are not included.
 pub fn saved(kind: &str, path: &Path) {
     if !DIARY.is_on() {
         return;
@@ -575,11 +574,13 @@ pub(crate) async fn debug_delete(app: AppHandle, id: Option<String>) -> CmdResul
         {
             return Err(io_error(obd_ai::Error::NotFound));
         }
-        history::remove_debug_archives(&state, id.as_deref(), current.as_deref())?;
-        match id {
-            Some(id) => read::delete(&root, &id).map_err(io_error)?,
-            None => read::delete_all(&root, current.as_deref()).map_err(io_error)?,
-        }
+        crate::ai::with_saved_removal(&state, |revoke| {
+            history::remove_debug_archives(&state, id.as_deref(), current.as_deref(), revoke)?;
+            match id {
+                Some(id) => read::delete(&root, &id).map_err(io_error),
+                None => read::delete_all(&root, current.as_deref()).map_err(io_error),
+            }
+        })?;
         Ok(status(&root, ai_dir.as_deref()))
     })
     .await

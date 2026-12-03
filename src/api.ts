@@ -281,6 +281,12 @@ export interface AiConfig {
   debug_sessions: boolean;
 }
 
+export type AiConfigChange =
+  | { type: "enabled"; enabled: false }
+  | { type: "enabled"; enabled: true; warning_accepted: true }
+  | { type: "scope"; scope: AiConfig["scope"] }
+  | { type: "privacy"; privacy: AiConfig["privacy"] };
+
 /** A recording copied (encrypted) into the AI folder. */
 export interface AiRecording {
   id: string;
@@ -303,6 +309,7 @@ export interface AiStatus {
   keyLost: boolean;
   /** The list of copies cannot be read: turning off and deleting still work. */
   indexDamaged: boolean;
+  cleanupPending: boolean;
   /** Copies of saved items, kept apart from `recordings`. */
   savedCopies: number;
   folder: string;
@@ -630,7 +637,7 @@ export const api = {
   deleteAutoRecording: (name: string) => invoke<void>("delete_auto_recording", { name }),
   autoRecordingsDir: () => invoke<string>("auto_recordings_dir"),
   aiStatus: () => invoke<AiStatus>("ai_status"),
-  aiSetConfig: (config: AiConfig) => invoke<AiStatus>("ai_set_config", { config }),
+  aiSetConfig: (change: AiConfigChange) => invoke<AiStatus>("ai_set_config", { change }),
   aiAddFile: (path: string) => invoke<AiStatus>("ai_add_file", { path }),
   aiImportAutomatic: () => invoke<number>("ai_import_automatic"),
   aiSetMarked: (id: string, marked: boolean) => invoke<AiStatus>("ai_set_marked", { id, marked }),

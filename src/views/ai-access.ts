@@ -8,7 +8,7 @@
 // VIN, the profile name and any location; "full" sends everything.
 import { ask } from "@tauri-apps/plugin-dialog";
 import { pickRecording } from "../file-dialog";
-import { api, type AiAccess, type AiConfig, type AiRecording, type AiStatus } from "../api";
+import { api, type AiAccess, type AiConfig, type AiConfigChange, type AiRecording, type AiStatus } from "../api";
 import { fmtNum, getLang, t } from "../i18n";
 import { busy, button, clear, errorText, h, infoTip, section, toast } from "../ui";
 
@@ -21,24 +21,43 @@ export function aiSection(): HTMLElement {
   const body = h("div", { class: "ai-access" });
   let st: AiStatus | null = null;
   let log: AiAccess[] | null = null;
+  let statusRequest = 0;
+  let configBusy = false;
 
   const apply = async (p: Promise<AiStatus>) => {
+    const request = ++statusRequest;
     try {
-      st = await p;
+      const status = await p;
+      if (request === statusRequest) st = status;
     } catch (e) {
       toast(errorText(e), "error");
+      if (request !== statusRequest) return;
+      const status = await api.aiStatus().catch(() => null);
+      if (status && request === statusRequest) st = status;
     }
-    render();
+    if (request === statusRequest) render();
   };
 
-  const setConfig = (change: Partial<AiConfig>) => st && apply(api.aiSetConfig({ ...st.config, ...change }));
+  async function configAction(action: () => Promise<void>) {
+    if (configBusy) return;
+    configBusy = true;
+    render();
+    try {
+      await action();
+    } finally {
+      configBusy = false;
+      render();
+    }
+  }
+
+  const setConfig = (change: AiConfigChange) => apply(api.aiSetConfig(change));
 
   async function toggle(on: boolean) {
     if (!st) return;
-    if (!on) return setConfig({ enabled: false });
+    if (!on) return setConfig({ type: "enabled", enabled: false });
     // The warning is shown every time access is turned on.
     if (await warn(t("ai.warning"), t("ai.warningAccept"))) {
-      await setConfig({ enabled: true, warning_accepted: true });
+      await setConfig({ type: "enabled", enabled: true, warning_accepted: true });
     } else {
       render();
     }
@@ -47,19 +66,19 @@ export function aiSection(): HTMLElement {
   async function chooseScope(scope: AiConfig["scope"]) {
     if (scope === "all" && !(await warn(t("ai.allConfirm"), t("ai.allAccept")))) return render();
     if (scope === "saved" && !(await warn(t("ai.savedConfirm"), t("ai.allAccept")))) return render();
-    await setConfig({ scope });
+    await setConfig({ type: "scope", scope });
   }
 
   async function choosePrivacy(privacy: AiConfig["privacy"]) {
     if (privacy === "full" && !(await warn(t("ai.fullConfirm"), t("ai.fullAccept")))) return render();
-    await setConfig({ privacy });
+    await setConfig({ type: "privacy", privacy });
   }
 
-  const radio = <T extends string>(name: string, value: T, current: T, label: string, help: string, pick: (v: T) => void) =>
+  const radio = <T extends string>(name: string, value: T, current: T, label: string, help: string, pick: (v: T) => Promise<void>) =>
     h(
       "label",
       { class: "check" },
-      h("input", { type: "radio", name, checked: value === current, onchange: () => pick(value) }),
+      h("input", { type: "radio", name, checked: value === current, disabled: configBusy, onchange: () => void configAction(() => pick(value)) }),
       h("span", null, label),
       infoTip(help),
     );
@@ -101,15 +120,12 @@ export function aiSection(): HTMLElement {
 
   function claudeBlock(s: AiStatus): HTMLElement {
     const setup = button(t("ai.claudeSetup"), () =>
-      void busy(setup, async () => {
-        try {
-          st = await api.aiSetupClaude();
+      void busy(setup, () =>
+        apply(api.aiSetupClaude().then((status) => {
           toast(t("ai.claudeDone"), "ok");
-        } catch (e) {
-          toast(errorText(e), "error");
-        }
-        render();
-      }),
+          return status;
+        })),
+      ),
     "primary");
     const copy = button(t("ai.claudeCopy"), () =>
       void navigator.clipboard.writeText(s.claudeSnippet).then(
@@ -200,24 +216,24 @@ export function aiSection(): HTMLElement {
     }
     const s = st;
     const c = s.config;
-    const reset = button(t("ai.reset"), async () => {
+    const reset = button(t("ai.reset"), () => void configAction(async () => {
       if (await warn(t("ai.resetConfirm"), t("ai.reset"))) await apply(api.aiReset());
-    }, "danger");
-    if (s.keyLost) {
-      body.append(h("p", { class: "warn-text" }, t("ai.keyLost")), reset);
-      return;
-    }
+    }), "danger", { disabled: configBusy });
+    if (s.keyLost) body.append(h("p", { class: "warn-text" }, t("ai.keyLost")));
     if (s.indexDamaged) body.append(h("p", { class: "warn-text" }, t("ai.indexDamaged")));
     body.append(
       h(
         "label",
         { class: "check" },
-        h("input", { type: "checkbox", checked: c.enabled, onchange: (e: Event) => void toggle((e.target as HTMLInputElement).checked) }),
+        h("input", {
+          type: "checkbox", checked: c.enabled, disabled: configBusy || (!c.enabled && (s.keyLost || s.cleanupPending)),
+          onchange: (e: Event) => void configAction(() => toggle((e.target as HTMLInputElement).checked)),
+        }),
         h("strong", null, t("ai.enable")),
         infoTip(t("ai.enableHelp")),
       ),
     );
-    if (c.enabled) {
+    if (c.enabled && !s.keyLost) {
       body.append(
         h(
           "fieldset",
@@ -240,7 +256,7 @@ export function aiSection(): HTMLElement {
       );
     }
     body.append(h("p", { class: "muted small" }, t("ai.limits")));
-    if (c.enabled || s.recordings.length || s.savedCopies > 0 || s.indexDamaged) body.append(reset);
+    if (c.enabled || s.recordings.length || s.savedCopies > 0 || s.indexDamaged || s.keyLost || s.cleanupPending) body.append(reset);
   }
 
   render();
