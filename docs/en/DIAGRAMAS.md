@@ -776,7 +776,7 @@ flowchart LR
 
 ## 9. Automatic checks (CI)
 
-GitHub checks PRs and commits pushed to `main`. Editing a PR description reruns the checklist. The checklist uses the checker from `main`, and a draft PR needs the handoff card (T5). Windows builds and checks the packages on `main` and for PRs that change packaging. A tag or a manual run on `main` prepares a draft with the approved packages for that exact commit. The owner publishes the draft with **Publish release**. Every step has a time limit, so nothing stays stuck. A PR that changes rules, AI instructions, workflows or the rule checker gets a warning and waits for the owner, with no auto-merge. Once a month, Dependabot proposes the GitHub Actions updates in a single PR.
+GitHub checks PRs and commits pushed to `main`. Editing a PR description reruns the checklist. The checklist uses the checker from `main`, and a draft PR needs the handoff card (T5). Windows runs the tests and, in parallel, builds and checks the packages on `main` and for PRs that change packaging. The core tests only repeat on Windows when the core changes. A tag or a manual run on `main` prepares a draft with the approved packages for that exact commit. The owner publishes the draft with **Publish release**. Every step has a time limit, so nothing stays stuck. A PR that changes rules, AI instructions, workflows or the rule checker gets a warning and waits for the owner, with no auto-merge. Once a month, Dependabot proposes the GitHub Actions updates in a single PR.
 
 ```mermaid
 flowchart LR
@@ -785,9 +785,10 @@ flowchart LR
         rules["Project rules<br/>and interface tests"] --> core["Rust tests<br/>when applicable"]
     end
     subgraph windows["Windows"]
-        wtest["Windows tests<br/>when applicable"] --> nsis["Checks .exe and .zip<br/>when packaging"]
+        wtest["Windows tests<br/>when applicable"]
+        nsis[".exe and .zip installer<br/>in parallel, when packaging"]
     end
-    core & nsis --> gate["CI aprovado"]
+    core & wtest & nsis --> gate["CI aprovado"]
     body["PR opened or updated"] --> checklist["Checklist do PR"]
     gate & checklist --> merge["Authorized merge"]
     tag["Version tag or<br/>manual run on main"] --> rcheck

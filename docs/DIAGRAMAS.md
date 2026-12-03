@@ -776,7 +776,7 @@ flowchart LR
 
 ## 9. Verificação automática (CI)
 
-O GitHub verifica os PRs e os commits enviados à `main`. Editar a descrição de um PR repete o checklist. O checklist usa o verificador da `main`, e um PR em rascunho precisa da ficha de passagem (T5). O Windows monta e testa os pacotes na `main` e nos PRs que alteram o empacotamento. Uma tag ou um disparo manual na `main` prepara um rascunho com os pacotes aprovados daquele mesmo commit. O dono publica o rascunho em **Publish release**. Cada etapa tem tempo máximo, para nada ficar travado. Um PR que mexe em regras, nas instruções das IAs, nos workflows ou no verificador recebe um aviso e espera o dono, sem merge automático. Uma vez por mês, o Dependabot propõe num PR só as atualizações das ações do GitHub.
+O GitHub verifica os PRs e os commits enviados à `main`. Editar a descrição de um PR repete o checklist. O checklist usa o verificador da `main`, e um PR em rascunho precisa da ficha de passagem (T5). O Windows roda os testes e, em paralelo, monta e testa os pacotes na `main` e nos PRs que alteram o empacotamento. Os testes do núcleo só se repetem no Windows quando o núcleo muda. Uma tag ou um disparo manual na `main` prepara um rascunho com os pacotes aprovados daquele mesmo commit. O dono publica o rascunho em **Publish release**. Cada etapa tem tempo máximo, para nada ficar travado. Um PR que mexe em regras, nas instruções das IAs, nos workflows ou no verificador recebe um aviso e espera o dono, sem merge automático. Uma vez por mês, o Dependabot propõe num PR só as atualizações das ações do GitHub.
 
 ```mermaid
 flowchart LR
@@ -785,9 +785,10 @@ flowchart LR
         rules["Regras do projeto<br/>e testes da interface"] --> core["Testes Rust<br/>quando aplicáveis"]
     end
     subgraph windows["Windows"]
-        wtest["Testes no Windows<br/>quando aplicáveis"] --> nsis["Confere .exe e .zip<br/>quando empacota"]
+        wtest["Testes no Windows<br/>quando aplicáveis"]
+        nsis["Instalador .exe e .zip<br/>em paralelo, quando empacota"]
     end
-    core & nsis --> gate["CI aprovado"]
+    core & wtest & nsis --> gate["CI aprovado"]
     body["PR aberto ou atualizado"] --> checklist["Checklist do PR"]
     gate & checklist --> merge["Merge autorizado"]
     tag["Tag de versão ou<br/>disparo manual na main"] --> rcheck
