@@ -8,7 +8,6 @@ import { baseUnitOf, busy, button, clear, h, infoTip, section, toast, unitOf } f
 import { aiSection } from "./ai-access";
 import { debugSection } from "./debug-mode";
 import { backupSection } from "./backup";
-import { historySection } from "./history";
 import { DEFAULT_ALERTS, FIRST_PROFILE, STANDARD_PROFILE, newProfile, prefs, profile, savePrefs, saveProfile, setActiveProfile, setFuelRegion, type AlertRule, type FuelType, type Profile } from "../prefs";
 import { calibratedFills, resetCalibration } from "../trip";
 import { changeLanguage, displayUnit, fromDisplay, saveUnits, toDisplay, UNIT_CHOICES, UNIT_PRESETS, units, type UnitPrefs } from "../units";
@@ -527,7 +526,6 @@ export function mount(root: HTMLElement) {
       h("div", { class: "field" }, h("span", { class: "label" }, t("settings.theme")), theme),
     ),
     profilesSection(offs),
-    historySection(offs),
     unitsSection(),
     connectionSection(),
     linkSettingsSection(offs),
@@ -563,6 +561,18 @@ export function mount(root: HTMLElement) {
           },
           "github.com/samuvieceli/obd2-scanner",
         ),
+      ),
+    ),
+  );
+  // Index of the blocks below: this page is long, so each title becomes a jump.
+  const titles = [...page.querySelectorAll<HTMLElement>(":scope > section > h2")];
+  titles.forEach((el, n) => (el.parentElement!.id = `settings-block-${n}`));
+  page.querySelector("h1")?.after(
+    h(
+      "nav",
+      { class: "chips settings-index", "aria-label": t("settings.jump") },
+      titles.map((el) =>
+        h("button", { type: "button", class: "chip", onclick: () => el.parentElement!.scrollIntoView({ block: "start" }) }, el.textContent ?? ""),
       ),
     ),
   );

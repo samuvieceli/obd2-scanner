@@ -6,6 +6,13 @@ const enUS: Messages = {
     name: "OBD2 Scanner",
     tagline: "Diagnostics with ELM327 adapters",
   },
+  navGroups: {
+    live: "Live",
+    trips: "Trips and tests",
+    car: "Car",
+    files: "Files",
+    help: "Help and settings",
+  },
   nav: {
     connection: "Connection",
     dashboard: "Live dashboard",
@@ -1797,6 +1804,7 @@ const enUS: Messages = {
     },
   },
   settings: {
+    jump: "Jump to:",
     connection: "Connection",
     title: "Settings",
     language: "Language",

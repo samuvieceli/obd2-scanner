@@ -10,6 +10,7 @@ import { startPlayback, stopPlayback } from "../playback";
 import { savingDiagnostics } from "../recording-diagnostics";
 import { exportLastRecording, generateRecordingReport } from "../history";
 import { toggleRecording } from "./dashboard";
+import { historySection } from "./history";
 import { canSaveLastMinutes, eventsText, saveLastMinutes } from "../blackbox";
 
 function duration(s: number): string {
@@ -179,6 +180,7 @@ export function mount(root: HTMLElement) {
     autoList.append(...(list.length ? list.map(autoItem) : [h("p", { class: "muted" }, t("blackbox.none"))]));
   };
 
+  const historyOffs: (() => void)[] = [];
   page.append(
     section(t("sessions.recordingTitle"), h("p", { class: "muted" }, t("sessions.recordingIntro")), recBtn, statusBox),
     section(
@@ -208,6 +210,7 @@ export function mount(root: HTMLElement) {
         h("div", { class: "option" }, openBtn, h("p", { class: "muted small" }, t("sessions.openDesc"))),
       ),
     ),
+    historySection(historyOffs),
     h("p", { class: "muted" }, t("sessions.historyMoved"), " ", h("a", { href: "#/journey" }, t("nav.journey"))),
   );
 
@@ -233,6 +236,7 @@ export function mount(root: HTMLElement) {
   return () => {
     clearInterval(tick);
     offs.forEach((f) => f());
+    historyOffs.forEach((f) => f());
   };
 }
 

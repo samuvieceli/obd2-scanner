@@ -103,10 +103,22 @@ function currentRoute(): string {
   return ROUTES.some((r) => r.id === id) ? id : "connection";
 }
 
+/** Menu groups, in order: the screens of each group are kept together. */
+const NAV_GROUPS: { id: string; routes: string[] }[] = [
+  { id: "live", routes: ["connection", "dashboard", "hud"] },
+  { id: "trips", routes: ["journey", "performance", "guided", "prepurchase", "charts"] },
+  { id: "car", routes: ["diagnostics", "vehicle", "terminal"] },
+  { id: "files", routes: ["sessions"] },
+  { id: "help", routes: ["glossary", "docs", "settings"] },
+];
+
 function renderNav() {
   clear(nav);
   const active = currentRoute();
+  const headingOf = new Map(NAV_GROUPS.map((g) => [g.routes[0], g.id]));
   for (const r of ROUTES) {
+    const group = headingOf.get(r.id);
+    if (group) nav.append(h("div", { class: "nav-group", "aria-hidden": "true" }, t(`navGroups.${group}`)));
     nav.append(
       h(
         "a",

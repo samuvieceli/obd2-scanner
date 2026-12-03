@@ -4,6 +4,13 @@ const ptBR = {
     name: "OBD2 Scanner",
     tagline: "Diagnóstico com adaptadores ELM327",
   },
+  navGroups: {
+    live: "Ao vivo",
+    trips: "Viagens e testes",
+    car: "Carro",
+    files: "Arquivos",
+    help: "Ajuda e ajustes",
+  },
   nav: {
     connection: "Conexão",
     dashboard: "Painel ao vivo",
@@ -1795,6 +1802,7 @@ const ptBR = {
     },
   },
   settings: {
+    jump: "Ir para:",
     connection: "Conexão",
     title: "Configurações",
     language: "Idioma",

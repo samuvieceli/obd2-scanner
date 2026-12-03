@@ -152,6 +152,8 @@ p { margin: 0 0 10px; line-height: 1.45; }
 .brand span { display: block; font-size: 0.75rem; color: var(--muted); }
 .nav { display: flex; flex-direction: column; gap: 2px; flex: 1; min-height: 0; overflow-y: auto; }
 .nav a { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 8px; color: var(--text); text-decoration: none; font-size: 0.93rem; }
+.nav-group { padding: 10px 10px 2px; font-size: 0.72rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.nav-group:first-child { padding-top: 2px; }
 .nav a:hover { background: var(--surface-2); }
 /* Text on a tint of its own color is mixed with --text so it keeps 4.5:1. */
 .nav a.active { background: color-mix(in srgb, var(--accent) 16%, transparent); color: color-mix(in srgb, var(--accent) 75%, var(--text)); font-weight: 600; }
