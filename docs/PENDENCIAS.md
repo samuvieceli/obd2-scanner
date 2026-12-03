@@ -25,3 +25,15 @@ Cada linha traz uma decisão para o dono do projeto. Atualize o status para `abe
 | 02/12/2026 | Alertas | Ler sempre, em ritmo lento, os parâmetros com alerta ligado (temperatura do motor, bateria) mesmo quando saem do painel? | Sim: na sessão real de 02/12 a temperatura e a bateria ficaram sem leitura e os alertas delas não tinham como avisar. | recusada |
 | 02/12/2026 | Salvamento | Gravar sempre velocidade e temperatura do motor, mesmo fora do painel, como a caixa-preta faz? | Sim: a gravação real de 02/12 (17 min) ficou sem distância porque a velocidade estava fora do painel. | recusada |
 | 02/12/2026 | Salvamento | Guardar a central de origem de cada leitura só quando ela muda? | Sim: a gravação real de 02/12 ficaria 55% menor (6,4 MB para 2,9 MB), sem perder informação. | feita |
+
+## Achados de menor potencial da auditoria
+
+- **Quadro congelado:** o mapa de sensores de uma central secundária pode impedir a tentativa alternativa da central que registrou a falha.
+- **Wi-Fi:** nomes de servidor com vários endereços só usam o primeiro IP retornado. Um endereço IP informado diretamente evita o problema.
+- **Viagens salvas:** se o IndexedDB recusar uma edição de nome, anotação ou recorte, a tela pode exibir a alteração até ser reaberta sem indicar a falha.
+- **Histórico local:** se a remoção de uma pasta falhar depois da remoção do metadado, podem sobrar arquivos sem uma ação de limpeza pelo histórico.
+- **Depuração:** uma falha ao abrir a pasta do diário pode deixar a preferência ligada enquanto o gravador está inativo. O limite anunciado de 200 MB também não inclui as cópias automáticas do histórico local.
+- **Relatórios PDF:** exportações simultâneas compartilham a pasta temporária. Uma pode apagar os arquivos temporários da outra.
+- **Itens salvos para a IA:** uma fonte local danificada pode interromper a sincronização das demais cópias.
+- **Varredura visual do CI:** o runner Windows falhou ao conectar ao WebView2, embora o teste de instalação e o CI obrigatório tenham passado.
+- **Dependências:** o alerta [Dependabot #1](https://github.com/samuvieceli/obd2-scanner/security/dependabot/1) aponta uma versão de `glib` usada pela pilha gráfica Linux. O aplicativo é distribuído para Windows e seu código não chama a API afetada diretamente.

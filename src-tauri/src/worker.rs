@@ -1108,9 +1108,6 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
         if link.cancelled.load(Ordering::Relaxed) {
             return;
         }
-        if std::mem::take(&mut ctx.reset_fault_checks) {
-            checks = FaultChecks::new();
-        }
         if interpreter_generation != link.generation {
             interpreter = Interpreter::new();
             interpreter_generation = link.generation;
@@ -1597,6 +1594,9 @@ impl FaultChecks {
         ctx: &mut Ctx,
         recorder: &Arc<Mutex<Recorder>>,
     ) -> Flow {
+        if std::mem::take(&mut ctx.reset_fault_checks) {
+            *self = Self::new();
+        }
         let now = Instant::now();
         let generation = link.generation;
         let mut read_lists = false;

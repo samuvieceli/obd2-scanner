@@ -25,3 +25,15 @@ Each row contains a decision for the project owner. Set its status to `open`, `a
 | 2026-12-02 | Alerts | Always read, at a slow pace, the parameters with an alert on (engine temperature, battery) even when they leave the dashboard? | Yes: in the real session of 2026-12-02 temperature and battery went unread, so their alerts could not fire. | declined |
 | 2026-12-02 | Saving | Always record speed and engine temperature, even when they are not on the dashboard, as the black box does? | Yes: the real 17-minute recording of 2026-12-02 has no distance because speed was not on the dashboard. | declined |
 | 2026-12-02 | Saving | Store the source ECU of each reading only when it changes? | Yes: the real recording of 2026-12-02 would be 55% smaller (6.4 MB to 2.9 MB) with no information lost. | done |
+
+## Lower-impact audit findings
+
+- **Freeze frame:** a secondary control unit's sensor map may prevent the fallback query to the unit that recorded the fault.
+- **Wi-Fi:** hostnames with multiple addresses only use the first returned IP. Entering an IP address directly avoids the issue.
+- **Saved trips:** if IndexedDB rejects a name, note, or cut edit, the screen may show the change until reopened without reporting the failure.
+- **Local history:** if deleting a folder fails after deleting its metadata, files may remain without a cleanup action in history.
+- **Debug mode:** failure to open the diary folder can leave the preference enabled while the recorder is inactive. The stated 200 MB limit also excludes automatic copies in local history.
+- **PDF reports:** simultaneous exports share their temporary directory. Either can delete the other's temporary files.
+- **Saved AI items:** one damaged local source may interrupt synchronization of the other copies.
+- **CI visual scan:** the Windows runner could not connect to WebView2, even though the installer test and required CI passed.
+- **Dependencies:** [Dependabot alert #1](https://github.com/samuvieceli/obd2-scanner/security/dependabot/1) identifies a version of `glib` in the Linux graphics stack. The app is distributed for Windows and its code does not directly call the affected API.

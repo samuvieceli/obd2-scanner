@@ -453,6 +453,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn vehicle_vin_rejects_placeholders_and_excluded_letters() {
+        for placeholder in [
+            "00000000000000000",
+            "fffffffffffffffff",
+            "9BQI12345AB123456",
+        ] {
+            assert!(!valid_vehicle_vin(placeholder));
+        }
+        assert!(valid_vehicle_vin("1m8gdm9axkp042788"));
+    }
+
+    #[test]
     fn check_digit_of_known_vin() {
         // Example VIN widely used in documentation.
         assert_eq!(check_digit("1M8GDM9AXKP042788"), Some('X'));

@@ -294,14 +294,16 @@ impl FaultWatch {
                 }
             }
         }
+        if std::mem::take(&mut self.mil_turned_on) && faults.is_empty() {
+            faults.push(Fault {
+                kind: "mil",
+                code: stored
+                    .and_then(|list| list.first())
+                    .cloned()
+                    .unwrap_or_default(),
+            });
+        }
         if let Some(stored) = stored {
-            if std::mem::take(&mut self.mil_turned_on) && self.stored.is_some() && faults.is_empty()
-            {
-                faults.push(Fault {
-                    kind: "mil",
-                    code: stored.first().cloned().unwrap_or_default(),
-                });
-            }
             self.stored = Some(stored.iter().cloned().collect());
         }
         if let Some(pending) = pending {
@@ -544,6 +546,10 @@ mod tests {
         w.codes(&s(&["P0420"]), &[]);
         w.status(true, 1);
         assert_eq!(w.codes(&s(&["P0420"]), &[])[0].kind, "mil");
+        // The transition is valid even if no code list answers.
+        w.status(false, 0);
+        w.status(true, 1);
+        assert_eq!(w.update_codes(None, None)[0].kind, "mil");
         // Already on when the reading started: not a fault.
         let mut w = FaultWatch::new();
         w.status(true, 1);

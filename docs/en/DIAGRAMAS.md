@@ -198,8 +198,8 @@ flowchart TB
     chk -- "clear codes (04, 14)" --> no2["Refused: use the<br/>Clear codes button"]
     chk -- "writes, tests parts or restarts a<br/>control unit (2E, 31, 27, 11, 08...)" --> no3["Refused"]
     chk -- "non-diagnostic header, adapter sending on its own<br/>(ATSH 2A0, ATFCSH, ATRTR, ATCP...) or two ATs glued" --> no6["Refused"]
-    btn["Clear codes button"] --> confirm["Confirmation"] --> eng{"Asks the car now:<br/>RPM and speed"}
-    eng -- "zero RPM and zero speed" --> clear["Sends 04"] --> reread["Reads the codes again<br/>and shows whether they went away"]
+    btn["Clear codes button"] --> confirm["Confirmation"] --> eng{"Asks the car now:<br/>RPM and speed, complete replies"}
+    eng -- "zero RPM and speed within the deadline" --> clear["Sends 04"] --> reread["Reads the codes again<br/>and shows whether they went away"]
     eng -- "engine turning<br/>or car moving" --> no4["Refused: switch the engine off"]
     eng -- "a reading is missing" --> no5["Refused: check that the ignition is on"]
     send -- "AT that changes the configuration<br/>(ATZ, ATH1, ATSH...)" --> mark["Notes: configuration changed"]
@@ -416,7 +416,7 @@ flowchart LR
 
 The cuts are saved together with the trip (the `cuts` field), without deleting the original lines: undoing is just emptying the list. The pre-trip check asks the adapter, for a few seconds, for RPM, temperature and voltage (`state.extraKeys` in `store.ts`), reads the trouble codes and readiness and then puts the reading back as it was.
 
-The program records one sample per second with speed, RPM, load, throttle, temperature, fuel trims, closed loop, ethanol content (flex) and the fuel signals the analysis uses. The trip uses the settings captured at the start and calculates fuel economy from valid speed and fuel flow in the same interval. Zero readings count. Gaps and pauses are left out of the totals. Switching profiles pauses recording until the original profile is active again.
+The program records one sample per second with speed, RPM, load, throttle, temperature, fuel trims, closed loop, ethanol content (flex) and the fuel signals the analysis uses. The trip uses the settings captured at the start and calculates fuel economy from valid speed and fuel flow in the same interval. The temperature warning uses only continuous hot samples. Zero readings count. Gaps and pauses are left out of the totals. Switching profiles pauses recording until the original profile is active again.
 
 ### Pre-purchase check: from the readings to the traffic light
 

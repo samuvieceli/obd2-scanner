@@ -18,3 +18,4 @@
 | Clones antigos (v1.5 e v2.1) | Teste cada clone no perfil otimizado e confira se as leituras chegam e a conexão se recupera. | Auditorias de 02/12/2026 | a testar |
 | Botão "Salvar PDF direto" | Gere um relatório, salve pelo botão e abra o arquivo gravado. | Auditorias de 02/12/2026 | a testar |
 | Bluetooth LE com hardware real | Conecte, desconecte, provoque uma expiração ao abrir a conexão e tente conectar de novo. | Auditorias de 02/12/2026 | a testar |
+| Confirmação de parada para apagar códigos | Em ambiente de teste, use o adaptador real para conferir a leitura de giro e velocidade com o carro parado. Faça a primeira verificação com o simulador para preservar os códigos do veículo. | Auditoria OBD2 | a testar |
