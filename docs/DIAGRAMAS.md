@@ -180,6 +180,7 @@ flowchart LR
     list --> glossary["Busca e Glossário<br/>serviço, identificador, endereço CAN e bit"]
     keys --> worker["worker.rs: no fim de cada ciclo,<br/>um pedido por grupo"]
     worker --> addr["ATSH + ATCRA<br/>(endereço de uma central)"] --> ask["21 xx ou 22 xxxx<br/>(só leitura)"] --> dec["maker.rs decodifica<br/>(bits, escala, unidade)"]
+    named["Painel salvo: título e parâmetros"] --> dec
     dec --> screen["Cartões, gráficos<br/>e gravações"]
     ask --> back["Próximo pedido padrão:<br/>ATSH 7DF + ATCRA<br/>(volta ao normal)"]
 ```

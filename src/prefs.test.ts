@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { parsePrefs } from "./prefs";
 
 describe("damaged preferences", () => {
@@ -30,4 +30,39 @@ describe("damaged preferences", () => {
   it("never ends up without a car", () => {
     expect(parsePrefs({ profiles: [null, 3] }).profiles).toHaveLength(1);
   });
+
+  it("fills in the saved layouts on upgrade and ignores damaged layout entries", () => {
+    expect(parsePrefs({}).savedPanels).toEqual([]);
+    expect(parsePrefs({ savedPanels: [
+      { title: " Mistura ", keys: ["rpm", "stft_b1", "rpm"] },
+      { title: "mistura", keys: ["speed"] },
+      { title: " ", keys: ["rpm"] },
+      { title: "Ruim", keys: [42] },
+      { title: "Vazio", keys: [" "] },
+    ] }).savedPanels).toEqual([{ title: "Mistura", keys: ["rpm", "stft_b1"] }]);
+  });
+});
+
+it("saves multiple named layouts and reads them again after restarting", async () => {
+  let stored: string | null = null;
+  const write = vi.fn((_key: string, value: string) => { stored = value; });
+  vi.stubGlobal("localStorage", { getItem: () => stored, setItem: write });
+  try {
+    vi.resetModules();
+    const { saveNamedPanel } = await import("./prefs");
+    expect(saveNamedPanel("Mistura", ["rpm", "stft_b1"])).toBe("saved");
+    expect(saveNamedPanel(" Arrefecimento ", ["rpm", "coolant_temp"])).toBe("saved");
+    expect(saveNamedPanel("miSTURA", ["speed"])).toBe("duplicate");
+    expect(saveNamedPanel("Novo", [])).toBe("invalid");
+    expect(write).toHaveBeenCalledTimes(2);
+    vi.resetModules();
+    const { prefs } = await import("./prefs");
+    expect(prefs().savedPanels).toEqual([
+      { title: "Mistura", keys: ["rpm", "stft_b1"] },
+      { title: "Arrefecimento", keys: ["rpm", "coolant_temp"] },
+    ]);
+  } finally {
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  }
 });

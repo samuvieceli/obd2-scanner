@@ -94,6 +94,7 @@ export const state = {
   liveKeys: savedLiveKeys ?? [...DEFAULT_KEYS],
   selectedKeys: loadKeys("selectedPanelKeys") ?? savedLiveKeys ?? [...DEFAULT_KEYS],
   selectedPanelActive: readJson("selectedPanelActive", (value): value is boolean => typeof value === "boolean", false),
+  savedPanelTitle: null as string | null,
   problemPanel: null as ProblemId | null,
   answeredLiveKeys: new Set<string>(),
   /** Parameters chosen on the Charts screen; null = follow the dashboard. */
@@ -267,7 +268,8 @@ export function setLiveKeys(keys: string[]) {
 }
 
 /** Save manual edits separately so ready-made panels can be used temporarily. */
-export function setDashboardPanel(keys: string[], selected: boolean) {
+export function setDashboardPanel(keys: string[], selected: boolean, savedTitle: string | null = null) {
+  state.savedPanelTitle = savedTitle;
   setProblemPanel(null);
   if (selected) state.selectedKeys = keys;
   // Persist the migrated selection before the first preset overwrites liveKeys.

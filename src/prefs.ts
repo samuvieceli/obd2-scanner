@@ -12,6 +12,7 @@ import { emit } from "./store";
 import { getLang, LANGS, t, type Lang } from "./i18n";
 import { LANG_FUELS, LANG_UNITS, UNIT_PRESETS } from "./unit-presets";
 import { normalizeVin } from "./vin";
+import { isStringArray } from "./storage";
 
 import { equivalentFuel, isFuelRegion, migrateFuel, type FuelRegion, type FuelType } from "./fuels";
 import type { FillResult, FuelMethod } from "./refuel";
@@ -64,6 +65,30 @@ export interface Profile {
   linkDecision?: "optimize" | "standard";
 }
 
+export interface SavedPanel {
+  title: string;
+  keys: string[];
+}
+
+export const PANEL_TITLE_MAX = 80;
+const panelTitle = (title: string) => title.trim().normalize("NFC");
+const panelNameKey = (title: string) => panelTitle(title).toLowerCase();
+
+export function validSavedPanels(raw: unknown): SavedPanel[] {
+  if (!Array.isArray(raw)) return [];
+  const panels = new Map<string, SavedPanel>();
+  for (const value of raw) {
+    if (!isRecordLike(value) || typeof value.title !== "string" || !isStringArray(value.keys)) continue;
+    const title = panelTitle(value.title);
+    const keys = [...new Set(value.keys.filter((key) => key.trim() !== ""))];
+    const name = panelNameKey(title);
+    if (title && title.length <= PANEL_TITLE_MAX && keys.length && !panels.has(name)) {
+      panels.set(name, { title, keys });
+    }
+  }
+  return [...panels.values()];
+}
+
 export interface Prefs {
   alertsEnabled: boolean;
   alertSound: boolean;
@@ -72,6 +97,8 @@ export interface Prefs {
   units: UnitPrefs;
   profiles: Profile[];
   activeProfile: string;
+  /** User-named dashboard layouts; only parameter identifiers, shared across cars. */
+  savedPanels: SavedPanel[];
   /** Price per litre at the pump, by fuel, for the trip cost (null = not given). */
   fuelPrices: Prices;
   /** Where the car is filled up: which fuels are listed (follows the language). */
@@ -193,6 +220,7 @@ export function parsePrefs(raw: unknown): Prefs {
     units: validUnits(stored.units, UNIT_PRESETS[LANG_UNITS[getLang()]]),
     profiles,
     activeProfile: active,
+    savedPanels: validSavedPanels(stored.savedPanels),
     fuelPrices: validPrices(stored.fuelPrices),
     linkProfiles: validProfiles(stored.linkProfiles),
     linkChoice: typeof stored.linkChoice === "string" && stored.linkChoice ? stored.linkChoice : "auto",
@@ -213,6 +241,16 @@ export function prefs(): Prefs {
 export function replacePrefs(next: Prefs) {
   localStorage.setItem("prefs", JSON.stringify(next));
   cache = next;
+}
+
+/** Save only on explicit submission. A failed write leaves the previous panels intact. */
+export function saveNamedPanel(title: string, keys: string[]): "saved" | "invalid" | "duplicate" {
+  const [panel] = validSavedPanels([{ title, keys }]);
+  if (!panel) return "invalid";
+  const current = prefs();
+  if (current.savedPanels.some((existing) => panelNameKey(existing.title) === panelNameKey(panel.title))) return "duplicate";
+  replacePrefs({ ...current, savedPanels: [...current.savedPanels, panel] });
+  return "saved";
 }
 
 export function savePrefs(change: Partial<Prefs>) {

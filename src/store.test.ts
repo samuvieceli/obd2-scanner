@@ -51,6 +51,29 @@ describe("selected dashboard parameters", () => {
     expect(next.state.liveKeys).toEqual([]);
   });
 
+  it("opens a named layout without replacing the manual selection or requesting unsupported sensors", async () => {
+    localSettings();
+    const { state, setDashboardPanel, displayKeys, readKeys } = await import("./store");
+    state.adapter = {
+      version: "ELM327", protocol: "CAN", protocol_number: "6", transport: "test", likely_clone: false,
+      supported_pids: [0x0c, 0x05], unsupported_at: [],
+    };
+    state.catalog = [
+      { key: "coolant_temp", pid: 0x05 },
+      { key: "rpm", pid: 0x0c },
+      { key: "speed", pid: 0x0d },
+    ].map((entry) => ({ ...entry, unit: "", min: 0, max: 100, category: "engine" as const }));
+    state.connection = "connected";
+    setDashboardPanel(["rpm"], true);
+    setDashboardPanel(["coolant_temp", "speed"], false, "Arrefecimento");
+    expect(state.savedPanelTitle).toBe("Arrefecimento");
+    expect(displayKeys()).toEqual(["coolant_temp"]);
+    expect(readKeys()).not.toContain("speed");
+    setDashboardPanel(state.selectedKeys, true);
+    expect(state.savedPanelTitle).toBeNull();
+    expect(displayKeys()).toEqual(["rpm"]);
+  });
+
   it("requests only confirmed problem signals and restores the previous readings when focus ends", async () => {
     localSettings();
     const { state, setDashboardPanel, setChartKeys, setProblemPanel, readKeys, displayKeys } = await import("./store");

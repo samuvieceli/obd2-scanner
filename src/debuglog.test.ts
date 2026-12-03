@@ -17,6 +17,7 @@ function prefsWith(): Prefs {
     units: {} as Prefs["units"],
     profiles: [a, b],
     activeProfile: "p1",
+    savedPanels: [{ title: "Apelido pessoal", keys: ["rpm"] }],
     fuelPrices: {} as Prefs["fuelPrices"],
     fuelRegion: "br",
     blackbox: true,
@@ -35,6 +36,7 @@ describe("debug diary settings", () => {
     expect(text).not.toContain("Samuel");
     expect(text).not.toContain("Moto");
     expect(text).not.toContain("9BWZZZ");
+    expect(text).not.toContain("Apelido pessoal");
     expect(snap.autoReconnect).toBe(true);
     expect(snap.lang).toBe("pt-BR");
     const vehicles = snap.vehicles as { active: boolean; hasVin: boolean }[];
@@ -45,6 +47,11 @@ describe("debug diary settings", () => {
   it("hands the names and chassis numbers over as secrets to hide", () => {
     expect(secretsOf(prefsWith())).toEqual(["Carro do Samuel", "9BWZZZ377VT004251", "Moto"]);
   });
+});
+
+it("does not include the window label for clicks on user-named panels", () => {
+  const getAttribute = (name: string) => name === "data-debug-private" ? "true" : null;
+  expect(controlLabel({ getAttribute, textContent: "Apelido pessoal" })).toBe("[oculto]");
 });
 
 it("drains queued and in-flight UI events in accepted batches before stopping", async () => {

@@ -167,6 +167,20 @@ describe("restoring", () => {
     expect(plan.storage["trips:a"]).toBeDefined();
   });
 
+  it("restores named panels from complete backups and leaves them out of anonymous ones", () => {
+    const mine = { ...prefsWith(car("a", "Local")), savedPanels: [{ title: "Meu painel", keys: ["rpm"] }] };
+    const fromFile = { ...mine, savedPanels: [
+      { title: "MEU PAINEL", keys: ["oil_temp"] }, { title: "Estrada", keys: ["speed"] },
+    ] };
+    const { backup } = reread(make(fromFile));
+    expect(planRestore(backup, "merge", empty(mine)).prefs.savedPanels)
+      .toEqual([mine.savedPanels[0], fromFile.savedPanels[1]]);
+    expect(planRestore(backup, "replace", empty(mine)).prefs.savedPanels).toEqual(fromFile.savedPanels);
+    const { backup: anonymous } = reread(make(fromFile, [], true));
+    expect(parsePrefs(anonymous.prefs).savedPanels).toEqual([]);
+    expect(planRestore(anonymous, "replace", empty(mine)).prefs.savedPanels).toEqual(mine.savedPanels);
+  });
+
   it("reports a failed preferences write and keeps current settings in memory", () => {
     const before = prefs();
     vi.stubGlobal("localStorage", { setItem: () => { throw new Error("quota"); } });
