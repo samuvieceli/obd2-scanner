@@ -169,7 +169,10 @@ export function aiSection(): HTMLElement {
       h("div", { class: "row" }, add, saved ? null : auto),
       recordings.length
         ? h("ul", { class: "plain-list" }, recordings.map((r) => recordingRow(r, all)))
-        : h("p", { class: "muted small" }, t("ai.noRecordings")),
+        : saved && s.savedCopies > 0
+          ? null
+          : h("p", { class: "muted small" }, t("ai.noRecordings")),
+      saved && s.savedCopies > 0 ? h("p", { class: "muted small" }, t("ai.savedShared", { n: s.savedCopies })) : null,
     );
   }
 
