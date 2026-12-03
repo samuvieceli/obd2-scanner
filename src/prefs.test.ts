@@ -43,6 +43,42 @@ describe("damaged preferences", () => {
   });
 });
 
+it("edits and deletes only an existing user layout, and keeps other layouts on disk", async () => {
+  let stored = JSON.stringify({ savedPanels: [
+    { title: "Mistura", keys: ["rpm", "maf"] },
+    { title: "Rotação", keys: ["rpm"] },
+  ] });
+  const write = vi.fn((_key: string, value: string) => { stored = value; });
+  vi.stubGlobal("localStorage", { getItem: () => stored, setItem: write });
+  try {
+    vi.resetModules();
+    const { prefs, removeNamedPanel, updateNamedPanel } = await import("./prefs");
+    const [original, other] = prefs().savedPanels;
+    expect(updateNamedPanel(original, " rotação ", ["speed"])).toBe("duplicate");
+    expect(updateNamedPanel(original, "Vazio", [])).toBe("invalid");
+    expect(removeNamedPanel({ title: "Completo", keys: ["rpm"] })).toBe(false);
+    expect(updateNamedPanel({ ...original }, "Cópia", ["speed"])).toBe("missing");
+    expect(write).not.toHaveBeenCalled();
+
+    const updated = updateNamedPanel(original, " mistura ", original.keys);
+    expect(updated).toEqual({ title: "mistura", keys: ["rpm", "maf"] });
+    expect(removeNamedPanel(original)).toBe(false);
+    const changed = updateNamedPanel(prefs().savedPanels[0], "Mistura em viagem", ["rpm", "speed", "speed"]);
+    expect(changed).toEqual({ title: "Mistura em viagem", keys: ["rpm", "speed"] });
+    write.mockImplementationOnce(() => { throw new Error("disk full"); });
+    expect(() => removeNamedPanel(other)).toThrow("disk full");
+    expect(prefs().savedPanels).toHaveLength(2);
+    expect(removeNamedPanel(other)).toBe(true);
+
+    vi.resetModules();
+    const restored = await import("./prefs");
+    expect(restored.prefs().savedPanels).toEqual([changed]);
+  } finally {
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  }
+});
+
 it("saves multiple named layouts and reads them again after restarting", async () => {
   let stored: string | null = null;
   const write = vi.fn((_key: string, value: string) => { stored = value; });

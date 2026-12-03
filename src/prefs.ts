@@ -245,12 +245,32 @@ export function replacePrefs(next: Prefs) {
 
 /** Save only on explicit submission. A failed write leaves the previous panels intact. */
 export function saveNamedPanel(title: string, keys: string[]): "saved" | "invalid" | "duplicate" {
+  const result = writeNamedPanel(title, keys);
+  return typeof result === "string" && result !== "missing" ? result : "saved";
+}
+
+export function updateNamedPanel(original: SavedPanel, title: string, keys: string[]) {
+  return writeNamedPanel(title, keys, original);
+}
+
+function writeNamedPanel(title: string, keys: string[], original?: SavedPanel): SavedPanel | "invalid" | "duplicate" | "missing" {
   const [panel] = validSavedPanels([{ title, keys }]);
   if (!panel) return "invalid";
   const current = prefs();
-  if (current.savedPanels.some((existing) => panelNameKey(existing.title) === panelNameKey(panel.title))) return "duplicate";
-  replacePrefs({ ...current, savedPanels: [...current.savedPanels, panel] });
-  return "saved";
+  if (original && !current.savedPanels.includes(original)) return "missing";
+  if (current.savedPanels.some((existing) => existing !== original && panelNameKey(existing.title) === panelNameKey(panel.title))) return "duplicate";
+  const savedPanels = original
+    ? current.savedPanels.map((existing) => existing === original ? panel : existing)
+    : [...current.savedPanels, panel];
+  replacePrefs({ ...current, savedPanels });
+  return panel;
+}
+
+export function removeNamedPanel(panel: SavedPanel): boolean {
+  const current = prefs();
+  if (!current.savedPanels.includes(panel)) return false;
+  replacePrefs({ ...current, savedPanels: current.savedPanels.filter((existing) => existing !== panel) });
+  return true;
 }
 
 export function savePrefs(change: Partial<Prefs>) {

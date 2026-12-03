@@ -25,7 +25,7 @@ import { ask } from "@tauri-apps/plugin-dialog";
 import { lastDrive, showSummary } from "./drive-summary";
 import { CURRENCY, tripCost } from "../cost";
 import { flexPair, isDieselFuel, type FuelId } from "../fuels";
-import { PANEL_TITLE_MAX, prefs, profile, saveNamedPanel, saveProfile } from "../prefs";
+import { PANEL_TITLE_MAX, prefs, profile, removeNamedPanel, saveNamedPanel, saveProfile, updateNamedPanel, type SavedPanel } from "../prefs";
 import { saveDiagnostics } from "../recording-diagnostics";
 import { currentHistoryVehicle, promptAfterRecording } from "../history";
 import { canSaveLastMinutes, recordingStoppedNotice, saveLastMinutes } from "../blackbox";
@@ -155,11 +155,99 @@ function openSavePanel(container: HTMLElement, keys: string[], saved: () => void
   name.focus();
 }
 
+function openPanelEditor(container: HTMLElement, original: SavedPanel, changed: (panel: SavedPanel | null) => void) {
+  const selected = new Set(original.keys);
+  const available = vehicleParametersReady() ? confirmedParameterKeys() : state.catalog.map((parameter) => parameter.key);
+  const keys = [...new Set([...original.keys, ...available])];
+  const name = h("input", { type: "text", value: original.title, required: true, maxLength: PANEL_TITLE_MAX });
+  const error = h("p", { role: "alert", class: "small" });
+  const dialog = h("dialog", { class: "card sheet", "aria-labelledby": "edit-saved-panel-title" });
+  const list = h("fieldset", { class: "pid-picker-list" });
+  const search = h("input", {
+    type: "search", class: "grow", placeholder: t("dashboard.pickerSearch"),
+    "aria-label": t("dashboard.pickerSearch"), oninput: () => renderParameters(),
+  });
+  const renderParameters = () => {
+    const visible = keys.filter((key) => pidMatches(key, search.value));
+    list.replaceChildren(h("legend", null, t("dashboard.choose")),
+      ...(visible.length ? visible.map((key) => h("label", { class: "check" },
+        h("input", {
+          type: "checkbox",
+          checked: selected.has(key),
+          onchange: (event: Event) => {
+            if ((event.target as HTMLInputElement).checked) selected.add(key);
+            else selected.delete(key);
+          },
+        }), pidPickerText(key),
+      )) : [h("p", { class: "muted small" }, t("dashboard.pickerNone"))]),
+    );
+  };
+  renderParameters();
+  const finish = (panel: SavedPanel | null) => {
+    dialog.close();
+    changed(panel);
+    toast(t(panel ? "dashboard.savedPanels.updated" : "dashboard.savedPanels.deleted"), "ok");
+  };
+  const submit = (event: Event) => {
+    event.preventDefault();
+    try {
+      const result = updateNamedPanel(original, name.value, [...selected]);
+      if (typeof result !== "string") finish(result);
+      else error.textContent = t(`dashboard.savedPanels.${result}`);
+    } catch {
+      error.textContent = t("dashboard.savedPanels.writeFailed");
+    }
+  };
+  const remove = async () => {
+    const confirmed = await ask(t("dashboard.savedPanels.confirmDelete", { name: original.title }), {
+      kind: "warning", okLabel: t("dashboard.savedPanels.delete"), cancelLabel: t("common.cancel"),
+    }).catch(() => false);
+    if (!confirmed || !dialog.open) return;
+    try {
+      if (removeNamedPanel(original)) finish(null);
+      else error.textContent = t("dashboard.savedPanels.missing");
+    } catch {
+      error.textContent = t("dashboard.savedPanels.writeFailed");
+    }
+  };
+  dialog.append(h("form", { onsubmit: submit },
+    h("h2", { id: "edit-saved-panel-title" }, t("dashboard.savedPanels.edit")),
+    h("label", { class: "field mt" }, h("span", { class: "label" }, t("dashboard.savedPanels.name")), name),
+    h("div", { class: "row" }, search), list, error,
+    h("div", { class: "row wrap mt" },
+      h("button", { type: "submit", class: "btn btn-primary" }, t("dashboard.savedPanels.saveChanges")),
+      button(t("dashboard.savedPanels.delete"), () => void remove(), "danger"),
+      button(t("common.cancel"), () => dialog.close(), "ghost"),
+    ),
+  ));
+  dialog.addEventListener("close", () => dialog.remove(), { once: true });
+  container.append(dialog);
+  dialog.showModal();
+  name.focus();
+}
+
+function editPanelButton(panel: SavedPanel, edit: () => void) {
+  return button(t("dashboard.savedPanels.edit"), edit, "ghost", {
+    "aria-label": t("dashboard.savedPanels.editNamed", { name: panel.title }),
+    "data-debug-private": "true",
+  });
+}
+
 export function mount(root: HTMLElement) {
   const page = h("div", { class: "page" });
   root.append(page);
   if (!hasLiveSource()) {
-    page.append(h("h1", null, t("dashboard.title")), notConnected());
+    const saved = h("div", { class: "card" });
+    const renderSaved = () => {
+      const panels = prefs().savedPanels;
+      saved.hidden = !panels.length;
+      saved.replaceChildren(h("h2", null, t("dashboard.savedPanels.group")), ...panels.map((panel) =>
+        h("div", { class: "row wrap" }, h("span", null, panel.title),
+          editPanelButton(panel, () => openPanelEditor(page, panel, renderSaved))),
+      ));
+    };
+    renderSaved();
+    page.append(h("h1", null, t("dashboard.title")), notConnected(), saved);
     return;
   }
 
@@ -452,7 +540,21 @@ export function mount(root: HTMLElement) {
         title: available ? panel.title : t("dashboard.savedPanels.unavailable"),
         onclick: () => void applyPanel(panel.keys, false, panel.title),
       }, panel.title);
-      savedRow.append(chip);
+      const edit = editPanelButton(panel, () => openPanelEditor(page, panel, (updated) => {
+        if (state.savedPanelTitle === panel.title) {
+          state.savedPanelTitle = updated?.title ?? null;
+          const keysChanged = updated && (updated.keys.length !== panel.keys.length ||
+            updated.keys.some((key, index) => key !== panel.keys[index]));
+          if (keysChanged && updated) {
+            setLiveKeys(updated.keys);
+            if (state.connection === "connected" && !state.problemPanel && !state.playback) {
+              void api.setLive(readKeys(), state.polling).catch((error) => toast(errorText(error), "error"));
+            }
+          }
+        }
+        renderPresets();
+      }));
+      savedRow.append(h("div", { class: "row wrap" }, chip, edit));
       if (focused === panel.title && available) chip.focus({ preventScroll: true });
     }
   };
