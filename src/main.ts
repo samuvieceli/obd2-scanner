@@ -8,7 +8,7 @@ import { getLang, LANGS, onLangChange, t, type Lang } from "./i18n";
 import { emit, invalidateLiveReadings, isDemo, on, pushFrame, pushLog, readKeys, state } from "./store";
 import { clear, h, installTooltips, toast, errorText } from "./ui";
 import { applyTheme, getTheme, type Theme } from "./theme";
-import { prefs, setActiveProfile } from "./prefs";
+import { enterDemoProfile, leaveDemoProfile, prefs, setActiveProfile } from "./prefs";
 import { changeLanguage } from "./units";
 import { initAlerts } from "./alerts";
 import { initBlackbox } from "./blackbox";
@@ -382,9 +382,12 @@ function layout() {
   const profileSelect = h(
     "select",
     {
+      id: "side-profile",
       class: "lang-select",
       "aria-label": t("profiles.active"),
       title: t("profiles.active"),
+      // Fixed while a car (or the demo) is connected: see views/settings.ts.
+      disabled: state.connection !== "disconnected",
       onchange: (e: Event) => setActiveProfile((e.target as HTMLSelectElement).value),
     },
     p.profiles.map((x) => h("option", { value: x.id, selected: x.id === p.activeProfile }, x.name)),
@@ -475,6 +478,14 @@ async function boot() {
   } catch (e) {
     toast(errorText(e), "error");
   }
+  // The demo works on its own "Padrão" profile; the car's profile comes back
+  // when it closes. Registered first so every other screen sees the right one.
+  on("connection", () => {
+    if (state.connection === "connected" && isDemo()) enterDemoProfile();
+    else leaveDemoProfile();
+    const picker = document.getElementById("side-profile") as HTMLSelectElement | null;
+    if (picker) picker.disabled = state.connection !== "disconnected";
+  });
   await events.liveFrame((f) => {
     if (state.playback || state.connection !== "connected" || f.connection_id !== state.connectionId || state.link?.state === "reconnected") return;
     pushFrame(f);

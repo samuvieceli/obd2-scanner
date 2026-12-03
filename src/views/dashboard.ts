@@ -2,7 +2,7 @@ import { canAddress } from "../units";
 // Live dashboard: value cards for the selected parameters + interpretation.
 import { api } from "../api";
 import { pidText, t } from "../i18n";
-import { confirmedParameterKeys, DEFAULT_KEYS, displayKeys, emit, hasLiveReadings, hasLiveSource, invalidateLiveReadings, isDemo, isLiveAvailable, isSupported, meta, on, readKeys, setDashboardPanel, setLiveKeys, setProblemPanel, shownValue, state, supportStatus, vehicleParametersReady } from "../store";
+import { confirmedParameterKeys, DEFAULT_KEYS, displayKeys, emit, hasLiveReadings, hasLiveSource, invalidateLiveReadings, isDemo, isLiveAvailable, notSaving, isSupported, meta, on, readKeys, setDashboardPanel, setLiveKeys, setProblemPanel, shownValue, state, supportStatus, vehicleParametersReady } from "../store";
 import { warmBadge, busy, button, clear, displayValue, errorText, fmtValue, h, infoTip, notConnected, pidMatches, pidPickerText, pidTip, toast, toastAction, unitOf } from "../ui";
 import type { Category } from "../api";
 import { findingList } from "./findings";
@@ -67,7 +67,8 @@ export async function toggleRecording({ prompt = true } = {}) {
   const connectionId = state.connectionId;
   const activeId = state.recording.activeId;
   const recording = starting
-    ? await api.startRecording(connectionId, currentHistoryVehicle(), captureFuelSnapshot())
+    // A car not being saved records like the demo: no history, file only.
+    ? await api.startRecording(connectionId, { ...currentHistoryVehicle(), demo: notSaving() }, captureFuelSnapshot())
     : await api.stopRecording(activeId);
   if (state.connectionId !== connectionId) return;
   state.recording = recording;

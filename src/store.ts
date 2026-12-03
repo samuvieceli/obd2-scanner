@@ -25,7 +25,7 @@ import type {
 } from "./api";
 import { isStringArray, readJson, writeJson } from "./storage";
 
-export type Topic = "maker" | "connection" | "frame" | "findings" | "log" | "recording" | "live-keys" | "fuel-inputs" | "session" | "playback" | "trip" | "seek" | "alerts" | "profile" | "link" | "units" | "dtcs" | "journey" | "blackbox" | "history";
+export type Topic = "maker" | "connection" | "frame" | "findings" | "log" | "recording" | "live-keys" | "fuel-inputs" | "session" | "playback" | "trip" | "seek" | "alerts" | "profile" | "link" | "units" | "dtcs" | "journey" | "blackbox" | "history" | "car-save";
 
 export interface Series {
   t: number[];
@@ -83,6 +83,12 @@ export const state = {
   connectionId: 0,
   linkRevision: 0,
   identifyingVehicle: false,
+  /**
+   * Whether what this connection produces may be saved: "pending" until the
+   * car's profile is settled (VIN matched or the person answered), "saving"
+   * into the active profile, "off" when the person chose not to save this car.
+   */
+  carSave: "pending" as "pending" | "saving" | "off",
   restoringBackup: false,
   adapter: null as AdapterInfo | null,
   vehicleError: null as CmdError | null,
@@ -187,6 +193,15 @@ export const isMakerKey = (key: string) => key.startsWith("mfr_");
  */
 export function isDemo(): boolean {
   return !!state.adapter?.transport.startsWith("Demo");
+}
+
+/**
+ * Nothing this connection produces is kept: the demo, a car whose profile is
+ * not settled yet, or one the person chose not to save. While disconnected it
+ * is false, so the screens show the active profile's own data.
+ */
+export function notSaving(): boolean {
+  return isDemo() || (state.connection === "connected" && state.carSave !== "saving");
 }
 
 export function adapterIsCan(): boolean {

@@ -523,18 +523,20 @@ stateDiagram-v2
 
 ## 7. Vehicle profiles and units
 
-Each car has a profile (fuel, engine size, alerts, performance results). The program recognizes the car by its VIN. The units only change what appears on the screen: inside, everything stays in the OBD2 metric system.
+Each car has a profile (fuel, engine size, alerts, performance results). The program recognizes the car by its VIN. Nothing is saved until the car's profile is settled, and while the car is connected the profile cannot be switched. The units only change what appears on the screen: inside, everything stays in the OBD2 metric system.
 
 ```mermaid
 flowchart TB
     connect["Connect"] --> vin["Read the VIN"]
     vin --> q1{"Does a profile have<br/>this VIN?"}
     q1 -- yes --> switch["Activates that profile"]
-    q1 -- no --> q2{"Create a profile<br/>for this VIN?"}
-    q2 -- yes --> learn["Creates a profile for this VIN"]
-    q2 -- no --> default["Uses Default and groups<br/>history by VIN"]
-    vin -- unavailable --> manual["Selected profile or<br/>Unidentified"]
-    switch & learn --> use["Consumption, alerts and performance<br/>use that car's data"]
+    q1 -- no --> ask{"Which car is this?<br/>(nothing saved until answered)"}
+    vin -- unavailable --> ask
+    ask -- "create profile" --> learn["Creates a profile<br/>(with the VIN, if any)"]
+    ask -- "profile without VIN yet" --> adopt["That profile keeps the VIN"]
+    ask -- "do not save" --> off["Shows the readings,<br/>keeps nothing"]
+    switch & learn & adopt --> use["Consumption, alerts, performance and history<br/>use only that car's data"]
+    demo["Demo mode"] --> padrao["Clean Default profile,<br/>removed on exit; nothing saved"]
 
     raw["Value from the car<br/>(metric: km/h, °C, kPa)"] --> conv["units.ts<br/>converts only when displaying"]
     conv --> screen["Screen: mph, °F, psi, bar,<br/>miles, gallons, mpg..."]

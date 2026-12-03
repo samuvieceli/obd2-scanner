@@ -90,10 +90,14 @@ function profilesSection(offs: (() => void)[]): HTMLElement {
           },
         }),
       );
+    // With a car connected the profile is that car's (or the demo's): fixed
+    // until disconnecting, so its data cannot land in another profile.
+    const locked = state.connection !== "disconnected";
     const picker = h(
       "select",
       {
         id: "profile-pick",
+        disabled: locked,
         onchange: (e: Event) => {
           // Another car: a half-confirmed removal must not carry over to it.
           removeArmed = false;
@@ -105,17 +109,18 @@ function profilesSection(offs: (() => void)[]): HTMLElement {
     );
     box.append(
       h("p", { class: "muted small" }, t("profiles.intro")),
+      locked ? h("p", { class: "muted small" }, t("carSave.pickerLocked")) : "",
       h(
         "div",
         { class: "row" },
         h("label", { class: "field grow", for: "profile-pick" }, h("span", null, t("profiles.active")), picker),
-        button(t("profiles.add"), () => {
+        locked ? null : button(t("profiles.add"), () => {
           const created = newProfile(t("profiles.newName", { n: all.length + 1 }));
           savePrefs({ profiles: [...all, created] });
           setActiveProfile(created.id);
           render();
         }, "secondary"),
-        all.length > 1
+        all.length > 1 && !locked
           ? button(t("profiles.remove"), async (event) => {
               // A plain confirm() would block the app window: ask by double click instead.
               if (!removeArmed) {
@@ -210,7 +215,14 @@ function profilesSection(offs: (() => void)[]): HTMLElement {
   };
   let removeArmed = false;
   render();
-  offs.push(on("profile", render));
+  // Only connecting or disconnecting changes the lock: no re-render (and lost
+  // typing) on the other connection news.
+  let wasLocked = state.connection !== "disconnected";
+  offs.push(on("profile", render), on("connection", () => {
+    const now = state.connection !== "disconnected";
+    if (now !== wasLocked) render();
+    wasLocked = now;
+  }));
   return section(t("profiles.title"), box);
 }
 

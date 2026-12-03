@@ -3,7 +3,7 @@
 import { ask } from "@tauri-apps/plugin-dialog";
 import { api, type PerformanceEvent } from "../api";
 import { fmtNum, getLang, t } from "../i18n";
-import { freshValue, hasLiveSource, invalidateLiveReadings, isDemo, on, readKeys, state } from "../store";
+import { freshValue, hasLiveSource, invalidateLiveReadings, notSaving, on, readKeys, state } from "../store";
 import { MAX_PERF_RESULTS, PERF_TESTS, PerfDetector, chosenTest, loadPerfResults, savePerfResults, type PerfAbort, type PerfResult, type PerfTestId } from "../perf";
 import { button, clear, errorText, h, leaveOnDisconnect, notConnected, toast } from "../ui";
 import { FIRST_PROFILE, profile, saveProfile } from "../prefs";
@@ -53,7 +53,7 @@ export function mount(root: HTMLElement) {
   let speedTimes: number[] = [];
 
   const note = (event: PerformanceEvent, isPrecise = precise) => {
-    if (!live || isDemo()) return;
+    if (!live || notSaving()) return;
     const recordingId = state.recording.recording ? state.recording.activeId : null;
     void api.performanceEvent(connectionId, recordingId, chosen, isPrecise, event).catch(() => undefined);
   };
@@ -288,7 +288,7 @@ export function mount(root: HTMLElement) {
     }
     if (done.length && precise) endAttempt();
     // A replayed recording or the virtual car shows its times but does not enter this car's history.
-    if (done.length && (state.playback || isDemo())) {
+    if (done.length && (state.playback || notSaving())) {
       for (const r of done) {
         const def = PERF_TESTS.find((d) => d.id === r.test)!;
         toast(t("perf.done", { test: testLabel(def.from, def.to), time: fmtTime(r) }), "info");

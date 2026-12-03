@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "./i18n";
 import type { RecordingStatus } from "./api";
 import { currentHistoryVehicle, historyFileName, historyVehicleKey, historyVehicleName, promptAfterRecording, type HistoryVehicle } from "./history";
-import { FIRST_PROFILE, STANDARD_PROFILE, matchVin, newProfile, profile, savePrefs, useStandardProfile } from "./prefs";
+import { FIRST_PROFILE, STANDARD_PROFILE, enterDemoProfile, leaveDemoProfile, matchVin, newProfile, prefs, profile, saveProfile, savePrefs } from "./prefs";
+import { state } from "./store";
 
 const mocked = vi.hoisted(() => ({
   ask: vi.fn(),
@@ -41,6 +42,10 @@ beforeEach(() => {
   vi.resetAllMocks();
   setLang("pt-BR");
   savePrefs({ profiles: [newProfile("Meu carro", FIRST_PROFILE)], activeProfile: FIRST_PROFILE });
+  state.connection = "disconnected";
+  state.carSave = "pending";
+  state.adapter = null;
+  state.vehicle = null;
   mocked.createRecordingReport.mockResolvedValue({ report: {}, historyError: null, historyItem: null });
 });
 
@@ -51,8 +56,17 @@ describe("local history", () => {
     expect(historyVehicleKey({ ...vehicle, vin: null, profileId: STANDARD_PROFILE })).toBe("unidentified");
   });
 
-  it("keeps the automatic first profile unidentified when it has no VIN", () => {
+  it("gives a car without VIN to the active profile only after the person chose it", () => {
+    // Nothing connected: the screens show the active car.
+    expect(currentHistoryVehicle()).toMatchObject({ vin: null, profileId: FIRST_PROFILE, profileName: "Meu carro" });
+    state.connection = "connected";
+    state.adapter = { transport: "Serial COM3" } as typeof state.adapter;
+    // Connected, question not answered (or "do not save"): no profile.
     expect(currentHistoryVehicle()).toMatchObject({ vin: null, profileId: null, profileName: null });
+    state.carSave = "off";
+    expect(currentHistoryVehicle()).toMatchObject({ profileId: null });
+    state.carSave = "saving";
+    expect(currentHistoryVehicle()).toMatchObject({ vin: null, profileId: FIRST_PROFILE });
   });
 
   it("uses the unique first profile VIN for unnamed historical entries and their export names", () => {
@@ -80,13 +94,22 @@ describe("local history", () => {
     expect(historyVehicleName(vehicle)).toBe("Padrão");
   });
 
-  it("selects a separate Standard profile and preserves a VIN on the original profile", () => {
+  it("gives the demo a fresh Padrão profile and puts the car back when it closes", () => {
     const previous = { ...newProfile("Carro anterior", FIRST_PROFILE), vin: vehicle.vin };
     savePrefs({ profiles: [previous], activeProfile: previous.id });
-    useStandardProfile();
+    enterDemoProfile();
     expect(profile()).toMatchObject({ id: STANDARD_PROFILE, name: "Padrão", vin: null });
-    expect(matchVin(vehicle.vin!)).toEqual({ kind: "switched", profile: previous });
+    // Changes made during the demo never reach the real car...
+    saveProfile({ fuel: "diesel", name: "Mexido na demo" });
+    expect(prefs().profiles.find((p) => p.id === previous.id)).toEqual(previous);
+    leaveDemoProfile();
+    // ...and "Padrão" is gone with them.
     expect(profile()).toEqual(previous);
+    expect(prefs().profiles.map((p) => p.id)).toEqual([previous.id]);
+    enterDemoProfile();
+    expect(profile()).toMatchObject({ id: STANDARD_PROFILE, name: "Padrão", fuel: "auto" });
+    leaveDemoProfile();
+    expect(matchVin(vehicle.vin!)).toEqual({ kind: "same" });
   });
 
   it("preserves type, profile, times with offsets, and duration in export names", () => {

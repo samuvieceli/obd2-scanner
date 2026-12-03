@@ -7,7 +7,7 @@ import { fmtNum, getLang, pidText, t } from "../i18n";
 import { prefs, profile } from "../prefs";
 import { addDrive, driveCoverage, driveEconomy, driveHasFuel, storedDrive, type DriveOrigin } from "../drives";
 import { copyCard, drawCard, type Line } from "../share";
-import { emit, hasLiveReadings, isDemo, on, recentValues, state } from "../store";
+import { emit, hasLiveReadings, notSaving, on, recentValues, state } from "../store";
 import { Drive, type DriveSummary } from "../summary";
 import { captureFuelSnapshot, replayFuelSnapshot, trip } from "../trip";
 import { isSeeking } from "../playback";
@@ -155,7 +155,9 @@ export function initDriveSummary() {
     const result = drive.push(dt, now, trip.lph, Date.now(), state.speedReadT);
     if (!wasStarted && drive.started) {
       const p = profile();
-      origin = { profileId: p.id, fuel: p.fuel, ethanolPercent: state.latest.ethanol_percent, demo: isDemo() };
+      // A drive that starts before the car's profile is settled (or of a car
+      // the person chose not to save) is shown but not kept.
+      origin = { profileId: p.id, fuel: p.fuel, ethanolPercent: state.latest.ethanol_percent, demo: notSaving() };
     }
     if (result) finished(result);
   });

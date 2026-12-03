@@ -34,7 +34,7 @@ import {
 } from "../linkprofile";
 import { makerModels } from "../maker";
 import { prefs, profile, replacePrefs, savePrefs, saveProfile, STANDARD_PROFILE } from "../prefs";
-import { emit, isDemo, on, state } from "../store";
+import { emit, isDemo, notSaving, on, state } from "../store";
 import { button, clear, errorText, h, infoTip, section, toast } from "../ui";
 
 /** Connection profile in use on the current connection (null = not connected). */
@@ -92,6 +92,7 @@ export async function applyLinkProfile(): Promise<void> {
 
 /** The connected car is known now: ask once whether to optimize its connection. */
 export function carIdentified() {
+  if (notSaving()) return;
   identified = state.connectionId;
   void maybeAsk();
 }
@@ -113,7 +114,7 @@ export function allRecipes(): LinkRecipe[] {
 /** Ties a ready-made profile to the connected adapter and the current car, and uses it. */
 async function useRecipe(r: LinkRecipe, carId: string) {
   const a = state.adapter;
-  if (!a || state.connection !== "connected" || isDemo()) return;
+  if (!a || state.connection !== "connected" || notSaving()) return;
   const saved = adoptRecipe(r, adapterKey(a), carId);
   const previous = prefs();
   try {
@@ -276,6 +277,8 @@ export async function openLinkTest(mode: LinkTestMode = "basic") {
   if (testing) return;
   testing = true;
   const demo = isDemo();
+  // A car not being saved (profile not settled, "do not save") keeps no result either.
+  const unsaved = notSaving();
   const car = profile();
   const fit = hereFit();
   const sameContext = currentLinkContext();
@@ -325,8 +328,8 @@ export async function openLinkTest(mode: LinkTestMode = "basic") {
       }
       body.append(h("h3", null, t("linkOpt.testResultTitle")), h("ul", null, resultLines(report)));
       const optimized = !isStandardRule(report.recommended);
-      if (demo || !sameContext()) {
-        body.append(h("p", { class: "muted" }, t(demo ? "linkOpt.verdictDemo" : "linkOpt.verdictChanged")));
+      if (unsaved || !sameContext()) {
+        body.append(h("p", { class: "muted" }, t(demo ? "linkOpt.verdictDemo" : unsaved ? "carSave.verdictUnsaved" : "linkOpt.verdictChanged")));
         return;
       }
       const saved = profileFromTest(report, adapterKey(a), car, Date.now(), fit ?? undefined);
@@ -409,7 +412,7 @@ export function linkChoiceField(): HTMLElement {
 }
 
 /** Whether a ready-made profile can be put to use now (a real car is connected). */
-const canUseNow = () => state.connection === "connected" && !!state.adapter && !isDemo();
+const canUseNow = () => state.connection === "connected" && !!state.adapter && !notSaving();
 
 /** "Use on this car": asks first when it was measured with another adapter or car. */
 async function useFromList(r: LinkRecipe, confirmFit = false) {

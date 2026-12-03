@@ -12,7 +12,7 @@ import { profile } from "./prefs";
 import { speedSpikes, SpeedFilter } from "./speedcheck";
 import { captureFuelSnapshot } from "./trip";
 import { normalizeVin } from "./vin";
-import { emit, isDemo, isSupported, on, readKeys, recentFuelValues, setProblemPanel, state } from "./store";
+import { emit, isSupported, notSaving, on, readKeys, recentFuelValues, setProblemPanel, state } from "./store";
 
 const SAVE_EVERY_MS = 30_000;
 /** A trip left open longer than this without new samples is closed when the program opens. */
@@ -131,7 +131,7 @@ async function checkpoint() {
 }
 
 export function canReadTrip(): boolean {
-  return state.connection === "connected" && !state.identifyingVehicle && !state.link && !state.vehicleError && !state.playback && !isDemo();
+  return state.connection === "connected" && !state.identifyingVehicle && !state.link && !state.vehicleError && !state.playback && !notSaving();
 }
 
 export function tripProfileMatches(): boolean {

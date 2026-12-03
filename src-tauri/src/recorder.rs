@@ -147,7 +147,9 @@ impl Recorder {
         }
         let mut s = template;
         s.started_at_unix_ms = now_ms();
-        vehicle.demo = s.is_demo();
+        // The window marks a car it does not save (profile not settled, "do
+        // not save") like the demo; the virtual car itself is always caught.
+        vehicle.demo |= s.is_demo();
         vehicle.observed_vin(s.vehicle.vin.as_deref());
         let capture = Capture::new(vehicle, s.started_at_unix_ms);
         if !capture.vehicle.demo {

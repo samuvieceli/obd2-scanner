@@ -21,6 +21,8 @@ vi.mock("./maker", async (original) => ({
   loadMaker: vi.fn(async () => {}),
 }));
 vi.mock("./views/link-optimization", () => ({ carIdentified: vi.fn() }));
+const carChoice = vi.hoisted(() => ({ chooseCar: vi.fn(async (): Promise<import("./views/car-choice").CarChoice> => "off") }));
+vi.mock("./views/car-choice", () => carChoice);
 const dialog = vi.hoisted(() => ({ ask: vi.fn(async () => true) }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ ask: dialog.ask }));
 
@@ -90,6 +92,7 @@ it("keeps a completed demo drive out of history when disconnect clears the adapt
   initDriveSummary();
   for (const transport of ["Demo", "test transport"]) {
     state.connection = "connected";
+    state.carSave = "saving";
     state.polling = true;
     state.adapter = { ...adapter, transport };
     for (let t = 0; t <= 126; t++) {
@@ -120,6 +123,7 @@ describe("a car without VIN after a reconnection", () => {
     savePrefs({ profiles: [carProfile], activeProfile: carProfile.id });
     state.connection = "connected";
     state.connectionId = 7;
+    state.carSave = "saving";
     state.adapter = adapter;
     state.vehicle = {
       adapter, identity: { vin: profileVin, calibration_id: null, ecu_name: null }, vinInfo: null, batteryVoltage: null,
@@ -144,21 +148,35 @@ describe("a car without VIN after a reconnection", () => {
     expect(profile().id).toBe(carProfile.id);
   });
 
-  it("ends the recording and leaves the profile when it is another car", async () => {
+  it("ends the recording and saves nothing more in the old profile when it is another car", async () => {
     const { carProfile, stop } = setup(false);
+    let answer!: (choice: import("./views/car-choice").CarChoice) => void;
+    carChoice.chooseCar.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
     await recheckVehicle(adapter);
     await settle();
     expect(stop).toHaveBeenCalledWith("rec-1");
     expect(state.recording.recording).toBe(false);
-    expect(profile().id).not.toBe(carProfile.id);
+    // Asked which car it is; nothing is saved while the question is open.
+    expect(carChoice.chooseCar).toHaveBeenLastCalledWith(null);
+    expect(state.carSave).toBe("pending");
+    expect(canReadTrip()).toBe(false);
+    answer("off");
+    await settle();
+    expect(state.carSave).toBe("off");
+    // The old car's profile does not take the other car's data.
+    expect(profile().id).toBe(carProfile.id);
+    expect(canReadTrip()).toBe(false);
   });
 
-  it("leaves a manually selected profile without VIN if the driver confirms another car", async () => {
+  it("puts another car without VIN in its own profile when the driver asks for one", async () => {
     const { carProfile, stop } = setup(false, null);
+    carChoice.chooseCar.mockResolvedValueOnce("new");
     await recheckVehicle(adapter);
     await settle();
     expect(stop).toHaveBeenCalledWith("rec-1");
     expect(profile().id).not.toBe(carProfile.id);
+    expect(profile().vin).toBeNull();
+    expect(state.carSave).toBe("saving");
   });
 
   it.each([true, false])("waits for confirmation before resuming a trip on a new manual link (%s)", async (same) => {
@@ -176,12 +194,15 @@ describe("a car without VIN after a reconnection", () => {
     state.identifyingVehicle = true;
     let respond!: (value: boolean) => void;
     dialog.ask.mockReset().mockImplementationOnce(() => new Promise<boolean>((resolve) => { respond = resolve; }));
+    // Another car: the driver creates its own profile.
+    carChoice.chooseCar.mockResolvedValueOnce("new");
     const identifying = identifyVehicleAfterConnect();
     await settle();
     expect(canReadTrip()).toBe(false);
     expect(active).toBe(trip);
     respond(same);
     await identifying;
+    await settle();
 
     expect(canReadTrip()).toBe(true);
     expect(active).toBe(same ? trip : null);

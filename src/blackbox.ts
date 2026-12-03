@@ -8,7 +8,7 @@
 import { api, events, type AutoEvent, type BlackBoxNews } from "./api";
 import { getLang, pidText, t } from "./i18n";
 import { prefs, savePrefs } from "./prefs";
-import { emit, isDemo, on, readKeys, state } from "./store";
+import { emit, notSaving, on, readKeys, state } from "./store";
 import { errorText, toast } from "./ui";
 
 export { ESSENTIAL_KEYS } from "./store";
@@ -42,7 +42,9 @@ export function eventsText(list: AutoEvent[]): string {
 async function sync() {
   if (state.connection !== "connected") return;
   try {
-    await api.setBlackbox(state.blackbox, getLang());
+    // Not saving this car (demo, profile not settled, "do not save"): the
+    // Rust side keeps nothing, so no clip of it can be written later.
+    await api.setBlackbox(state.blackbox && !notSaving(), getLang());
   } catch {
     /* the worker may be closing */
   }
@@ -65,7 +67,7 @@ export async function setBlackboxEnabled(on_: boolean) {
 }
 
 export function canSaveLastMinutes(): boolean {
-  return state.blackbox && state.polling && state.connection === "connected" && !state.playback && !isDemo();
+  return state.blackbox && state.polling && state.connection === "connected" && !state.playback && !notSaving();
 }
 
 /** "Save the last 60 seconds" button. */
@@ -123,5 +125,6 @@ export function initBlackbox() {
   });
   // The language of the saved code descriptions follows the program's.
   on("units", () => void sync());
+  on("car-save", () => void sync());
   void events.blackbox(news);
 }

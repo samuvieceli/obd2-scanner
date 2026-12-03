@@ -196,6 +196,7 @@ input:focus, select:focus { border-color: var(--accent); outline: none; }
 details summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
 details.advanced, details.help { margin: 6px 0 14px; padding: 8px 12px; background: var(--surface-2); border-radius: 8px; }
 .actions { display: flex; gap: 10px; margin-top: 8px; flex-wrap: wrap; }
+.actions.stack { flex-direction: column; align-items: stretch; }
 .toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; border-radius: 8px; padding: 8px 16px; font: inherit; font-weight: 600; border: 1px solid transparent; cursor: pointer; text-decoration: none; min-height: 38px; transition: background 0.12s, border-color 0.12s; }
