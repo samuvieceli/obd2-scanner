@@ -144,6 +144,8 @@ const enUS: Messages = {
   },
   /** Demonstration mode (virtual car): nothing of it is kept as the car's history. */
   carSave: {
+    recognized: "Car recognized by its engine unit: profile \"{name}\".",
+    notThisCar: "Not this car",
     title: "Which car is this?",
     newVin: "VIN {vin} does not have a profile yet.",
     noVin: "This car did not report its VIN, so the program cannot tell which profile it belongs to.",
@@ -747,6 +749,10 @@ const enUS: Messages = {
       next: "Always check the license plate history, get a pre-purchase inspection and take the car to a mechanic you trust.",
     },
     history: {
+      bought: "I bought this car",
+      boughtHelp: "Creates a vehicle profile with the VIN of this check. The check stays tied to that car and the next connection opens the profile by itself.",
+      boughtDone: "Profile \"{name}\" created with this car's VIN.",
+      isProfile: "It is your \"{name}\"",
       title: "Saved checks",
       empty: "No saved checks yet. Every finished check is kept here so you can compare the cars you looked at.",
       intro: "Tick two or three cars to compare them side by side.",
@@ -1670,6 +1676,7 @@ const enUS: Messages = {
     intro: "The three recent items of each type are available for each vehicle. Use Save to keep an item in history.",
     vehicle: "Vehicle",
     defaultProfile: "Default",
+    noProfile: "No profile",
     unidentified: "Unidentified",
     unknownDate: "Unknown date",
     none: "There are no items in history yet.",

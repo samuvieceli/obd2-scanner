@@ -1521,7 +1521,7 @@ fn feed_blackbox(app: &AppHandle, frame: Frame) -> bool {
     }
     let now = frame.t_ms;
     if let Some(clip) = b.data.push(frame) {
-        crate::blackbox::save_clip(app, clip, now, b.dir.clone());
+        crate::blackbox::save_clip(app, clip, now, b.dir.clone(), b.owner.clone());
     }
     true
 }
@@ -1532,7 +1532,7 @@ fn tick_blackbox(app: &AppHandle) {
     let mut b = state.blackbox.lock().unwrap();
     let now = b.now_ms();
     if let Some(clip) = b.data.tick(now) {
-        crate::blackbox::save_clip(app, clip, now, b.dir.clone());
+        crate::blackbox::save_clip(app, clip, now, b.dir.clone(), b.owner.clone());
     }
 }
 
@@ -1541,7 +1541,7 @@ fn finish_blackbox(app: &AppHandle) {
     let mut b = state.blackbox.lock().unwrap();
     let now = b.now_ms();
     if let Some(clip) = b.data.finish() {
-        crate::blackbox::save_clip(app, clip, now, b.dir.clone());
+        crate::blackbox::save_clip(app, clip, now, b.dir.clone(), b.owner.clone());
     }
 }
 

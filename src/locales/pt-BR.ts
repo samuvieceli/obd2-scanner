@@ -142,6 +142,8 @@ const ptBR = {
   },
   /** Demonstration mode (virtual car): nothing of it is kept as the car's history. */
   carSave: {
+    recognized: "Carro reconhecido pela central do motor: perfil \"{name}\".",
+    notThisCar: "Não é este carro",
     title: "Qual carro é este?",
     newVin: "O chassi {vin} ainda não tem um perfil.",
     noVin: "Este carro não informou o chassi (VIN), então o programa não sabe a qual perfil ele pertence.",
@@ -745,6 +747,10 @@ const ptBR = {
       next: "Sempre consulte a placa (Detran, Senatran), faça vistoria cautelar e leve a um mecânico de confiança.",
     },
     history: {
+      bought: "Comprei este carro",
+      boughtHelp: "Cria um perfil de veículo com o chassi desta avaliação. A avaliação fica ligada a esse carro e a próxima conexão abre o perfil sozinha.",
+      boughtDone: "Perfil \"{name}\" criado com o chassi deste carro.",
+      isProfile: "É o seu \"{name}\"",
       title: "Checagens salvas",
       empty: "Nenhuma checagem salva ainda. Cada checagem terminada fica guardada aqui para você comparar os carros que visitou.",
       intro: "Marque dois ou três carros para comparar lado a lado.",
@@ -1668,6 +1674,7 @@ const ptBR = {
     intro: "Os três itens recentes de cada tipo ficam disponíveis por veículo. Use Salvar para manter um item no histórico.",
     vehicle: "Veículo",
     defaultProfile: "Padrão",
+    noProfile: "Sem perfil",
     unidentified: "Sem identificação",
     unknownDate: "Data desconhecida",
     none: "Ainda não há itens no histórico.",

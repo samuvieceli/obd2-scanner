@@ -269,6 +269,8 @@ export interface AutoRecording {
   durationS: number;
   events: AutoEvent[];
   vin: string | null;
+  /** Vehicle profile the file belongs to (none in older files). */
+  owner: string | null;
   pinned: boolean;
   bytes: number;
 }
@@ -651,7 +653,7 @@ export const api = {
   saveReportPdf: (path: string, html: string, letter: boolean) =>
     invoke<void>("save_report_pdf", { path, html, letter }),
   /** Black box on or off, and the language of the codes it saves. */
-  setBlackbox: (enabled: boolean, lang: string) => invoke<void>("set_blackbox", { enabled, lang }),
+  setBlackbox: (enabled: boolean, lang: string, owner: string | null) => invoke<void>("set_blackbox", { enabled, lang, owner }),
   /** Keeps the last 60 seconds now: "saved", or "added" to a fault being recorded. */
   blackboxSaveNow: () => invoke<"saved" | "added" | "demo">("blackbox_save_now"),
   /** A value left its alert limits (alerts used as a black box trigger). */

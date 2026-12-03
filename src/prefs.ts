@@ -64,6 +64,8 @@ export interface Profile {
   makerExperimental?: boolean;
   /** Answer to "optimize the connection?" (unset = not answered / decide later). */
   linkDecision?: "optimize" | "standard";
+  /** How a car that gives no VIN is recognized (see `carFingerprint` in views/connection.ts). */
+  fingerprint?: string;
 }
 
 export interface SavedPanel {
@@ -202,6 +204,7 @@ export function parsePrefs(raw: unknown): Prefs {
       volumetricEff: positive(merged.volumetricEff, base.volumetricEff),
       fuelMethod: merged.fuelMethod === "pid" || merged.fuelMethod === "maf" || merged.fuelMethod === "map" ? merged.fuelMethod : null,
       makerModel: isText(merged.makerModel) ? merged.makerModel : null,
+      fingerprint: isText(merged.fingerprint) && merged.fingerprint.length <= 2000 ? merged.fingerprint : undefined,
       fuel: migrateFuel(isText(merged.fuel) ? merged.fuel : undefined),
       // Entries checked one by one: one damaged rule or fill must not break
       // the screens that list them (Settings would open blank).

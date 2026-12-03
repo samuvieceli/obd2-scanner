@@ -42,6 +42,9 @@ pub struct BlackBoxState {
     pub lang: String,
     /// Where the files go; `None` = nowhere to save (folder missing).
     pub dir: Option<PathBuf>,
+    /// Vehicle profile the clips belong to (set by the window with the car
+    /// it saves); kept in the file name, and each car keeps its own files.
+    pub owner: Option<String>,
 }
 
 impl Default for BlackBoxState {
@@ -52,6 +55,7 @@ impl Default for BlackBoxState {
             enabled: true,
             lang: "pt-BR".into(),
             dir: None,
+            owner: None,
         }
     }
 }
@@ -91,7 +95,13 @@ fn unix_ms() -> u64 {
 }
 
 /// Turns a finished clip into a file, off the calling thread, and tells the UI.
-pub fn save_clip(app: &AppHandle, clip: Clip, now_ms: u64, dir: Option<PathBuf>) {
+pub fn save_clip(
+    app: &AppHandle,
+    clip: Clip,
+    now_ms: u64,
+    dir: Option<PathBuf>,
+    owner: Option<String>,
+) {
     let app = app.clone();
     let mut template = crate::session_template(&app.state::<AppState>());
     template.started_at_unix_ms = unix_ms().saturating_sub(now_ms.saturating_sub(clip.start_ms));
@@ -116,7 +126,7 @@ pub fn save_clip(app: &AppHandle, clip: Clip, now_ms: u64, dir: Option<PathBuf>)
     std::thread::spawn(move || {
         let saved = dir
             .ok_or_else(|| std::io::Error::other("no data folder"))
-            .and_then(|d| save(&d, &session).inspect(|_| prune(&d)));
+            .and_then(|d| save(&d, &session, owner.as_deref()).inspect(|_| prune(&d)));
         // Already on a background thread: no second thread, no copy.
         crate::ai::copy_now(ai_dir, &session, obd_ai::store::Source::Automatic, consent);
         let news = match saved {
@@ -141,7 +151,25 @@ pub fn save_clip(app: &AppHandle, clip: Clip, now_ms: u64, dir: Option<PathBuf>)
 }
 
 /// File name: start time and the first reason (`falha-1764355200000-P0301.json`).
-fn file_name(s: &Session) -> String {
+/// Profile id as kept in a file name: letters, digits and `-` only.
+fn clean_owner(owner: &str) -> Option<String> {
+    let owner: String = owner
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+        .take(64)
+        .collect();
+    (!owner.is_empty()).then_some(owner)
+}
+
+/// The profile a file belongs to (`falha-…~<profile>.json`), if any.
+fn owner_of(name: &str) -> Option<&str> {
+    name.strip_suffix(".json")?
+        .rsplit_once('~')
+        .map(|(_, owner)| owner)
+        .filter(|owner| !owner.is_empty())
+}
+
+fn file_name(s: &Session, owner: Option<&str>) -> String {
     let reason = s
         .events
         .first()
@@ -157,12 +185,15 @@ fn file_name(s: &Session) -> String {
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
         .collect();
-    format!("falha-{}-{reason}.json", s.started_at_unix_ms)
+    match owner.and_then(clean_owner) {
+        Some(owner) => format!("falha-{}-{reason}~{owner}.json", s.started_at_unix_ms),
+        None => format!("falha-{}-{reason}.json", s.started_at_unix_ms),
+    }
 }
 
-pub fn save(dir: &Path, s: &Session) -> std::io::Result<PathBuf> {
+pub fn save(dir: &Path, s: &Session, owner: Option<&str>) -> std::io::Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
-    let path = dir.join(file_name(s));
+    let path = dir.join(file_name(s, owner));
     let json = s.try_to_json().map_err(std::io::Error::other)?;
     // Written beside it first, so a crash never leaves half a file.
     crate::files::write_atomic(&path, json.as_bytes())?;
@@ -249,14 +280,16 @@ pub fn prune(dir: &Path) {
     let Some(keep) = read_pinned(dir) else {
         return;
     };
-    let (mut count, mut bytes) = (0usize, 0u64);
+    // Limits per car: one car's faults never push out another car's files.
+    let mut used: std::collections::HashMap<String, (usize, u64)> = std::collections::HashMap::new();
     for (name, size) in files(dir) {
         if keep.contains(&name) {
             continue;
         }
-        count += 1;
-        bytes += size;
-        if count > KEEP_FILES || bytes > KEEP_BYTES {
+        let (count, bytes) = used.entry(owner_of(&name).unwrap_or_default().to_owned()).or_default();
+        *count += 1;
+        *bytes += size;
+        if *count > KEEP_FILES || *bytes > KEEP_BYTES {
             let _ = std::fs::remove_file(dir.join(&name));
         }
     }
@@ -272,6 +305,8 @@ pub struct AutoRecording {
     pub duration_s: f64,
     pub events: Vec<Event>,
     pub vin: Option<String>,
+    /// Vehicle profile the file belongs to (none in files saved before profiles were kept).
+    pub owner: Option<String>,
     pub pinned: bool,
     pub bytes: u64,
 }
@@ -294,6 +329,7 @@ pub fn list(dir: &Path) -> Vec<AutoRecording> {
                 started_at_unix_ms: s.started_at_unix_ms,
                 duration_s: s.duration_s(),
                 vin: s.vehicle.vin.clone(),
+                owner: owner_of(&name).map(str::to_owned),
                 events: s.events,
                 name,
                 bytes,
@@ -323,7 +359,13 @@ fn dir_of(state: &State<'_, AppState>) -> CmdResult<PathBuf> {
 /// Turns the black box on or off and sets the language of the saved codes.
 /// Turning it off saves what was being collected and forgets the rest.
 #[tauri::command]
-pub fn set_blackbox(app: AppHandle, state: State<'_, AppState>, enabled: bool, lang: String) {
+pub fn set_blackbox(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    enabled: bool,
+    lang: String,
+    owner: Option<String>,
+) {
     let mut b = state.blackbox.lock().unwrap();
     b.lang = lang;
     if b.enabled && !enabled {
@@ -333,10 +375,11 @@ pub fn set_blackbox(app: AppHandle, state: State<'_, AppState>, enabled: bool, l
         let clock = b.clock;
         b.restart(clock);
         if let Some(clip) = clip {
-            save_clip(&app, clip, now, dir);
+            save_clip(&app, clip, now, dir, b.owner.clone());
         }
     }
     b.enabled = enabled;
+    b.owner = owner.as_deref().and_then(clean_owner);
 }
 
 /// "Save the last 60 seconds": `saved`, `added` if a fault is being recorded,
@@ -365,7 +408,7 @@ pub fn blackbox_save_now(app: AppHandle, state: State<'_, AppState>) -> CmdResul
         .data
         .save_now(now)
         .ok_or_else(|| CmdError::other("blackbox_empty", "nothing read yet"))?;
-    save_clip(&app, clip, now, b.dir.clone());
+    save_clip(&app, clip, now, b.dir.clone(), b.owner.clone());
     Ok("saved")
 }
 
@@ -468,10 +511,10 @@ mod tests {
     fn saves_lists_and_keeps_the_newest_and_the_pinned() {
         let dir = folder("keep");
         for i in 0..KEEP_FILES as u64 + 5 {
-            save(&dir, &session(1_000 + i, "P0301")).unwrap();
+            save(&dir, &session(1_000 + i, "P0301"), None).unwrap();
         }
         // The oldest one is pinned: it survives the limit.
-        let oldest = file_name(&session(1_000, "P0301"));
+        let oldest = file_name(&session(1_000, "P0301"), None);
         save_pinned(&dir, &BTreeSet::from([oldest.clone()])).unwrap();
         prune(&dir);
         let l = list(&dir);
@@ -490,7 +533,7 @@ mod tests {
     fn damaged_pin_list_deletes_nothing_and_is_repaired() {
         let dir = folder("damaged-pins");
         for i in 0..KEEP_FILES as u64 + 3 {
-            save(&dir, &session(1_000 + i, "P0301")).unwrap();
+            save(&dir, &session(1_000 + i, "P0301"), None).unwrap();
         }
         // Half-written list (power lost while saving it).
         let damaged = b"[\"falha-10\xFF";
@@ -505,10 +548,10 @@ mod tests {
             std::fs::read(dir.join("fixadas.danificado")).unwrap(),
             damaged
         );
-        let oldest = file_name(&session(1_000, "P0301"));
+        let oldest = file_name(&session(1_000, "P0301"), None);
         update_pin(&dir, oldest.clone(), false).unwrap();
         for i in 0..KEEP_FILES as u64 + 3 {
-            save(&dir, &session(5_000 + i, "P0301")).unwrap();
+            save(&dir, &session(5_000 + i, "P0301"), None).unwrap();
         }
         prune(&dir);
         // 32 still pinned + the 30 newest of the unpinned ones.
@@ -521,7 +564,7 @@ mod tests {
     fn interrupted_pin_repair_protects_every_existing_recording() {
         let dir = folder("interrupted-pin-repair");
         for i in 0..KEEP_FILES as u64 + 1 {
-            save(&dir, &session(1_000 + i, "P0301")).unwrap();
+            save(&dir, &session(1_000 + i, "P0301"), None).unwrap();
         }
         std::fs::write(dir.join("fixadas.danificado"), b"[").unwrap();
 
@@ -537,7 +580,7 @@ mod tests {
     fn failed_pin_repair_leaves_the_index_and_recordings_in_place() {
         let dir = folder("failed-pin-repair");
         for i in 0..KEEP_FILES as u64 + 1 {
-            save(&dir, &session(1_000 + i, "P0301")).unwrap();
+            save(&dir, &session(1_000 + i, "P0301"), None).unwrap();
         }
         let index = dir.join(PINNED_FILE);
         std::fs::write(&index, b"[").unwrap();
@@ -550,11 +593,32 @@ mod tests {
     }
 
     #[test]
+    fn each_car_keeps_its_own_files() {
+        let dir = folder("owners");
+        for i in 0..KEEP_FILES as u64 {
+            save(&dir, &session(1_000 + i, "P0301"), Some("onix")).unwrap();
+        }
+        // Many faults of another car do not push out the Onix's files.
+        for i in 0..KEEP_FILES as u64 + 5 {
+            save(&dir, &session(9_000 + i, "P0420"), Some("compass")).unwrap();
+        }
+        prune(&dir);
+        let l = list(&dir);
+        let of = |owner: &str| l.iter().filter(|r| r.owner.as_deref() == Some(owner)).count();
+        assert_eq!(of("onix"), KEEP_FILES);
+        assert_eq!(of("compass"), KEEP_FILES);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn file_name_is_safe() {
         let mut s = session(5, "../P0301");
-        assert_eq!(file_name(&s), "falha-5-P0301.json");
+        assert_eq!(file_name(&s, None), "falha-5-P0301.json");
+        assert_eq!(file_name(&s, Some("../a b")), "falha-5-P0301~ab.json");
+        assert_eq!(owner_of("falha-5-P0301~ab.json"), Some("ab"));
+        assert_eq!(owner_of("falha-5-P0301.json"), None);
         s.events[0].code.clear();
         s.events[0].kind = "mil".into();
-        assert_eq!(file_name(&s), "falha-5-mil.json");
+        assert_eq!(file_name(&s, None), "falha-5-mil.json");
     }
 }

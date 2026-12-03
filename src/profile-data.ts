@@ -23,11 +23,13 @@ export interface ProfileData {
   blackbox: string[];
 }
 
-const owns = (p: Profile) => {
+/** An item saved with this profile id or this car's VIN belongs to `p`. */
+export function belongsTo(p: Profile, profileId: string | null | undefined, itemVin: string | null | undefined): boolean {
   const vin = normalizeVin(p.vin);
-  return (profileId: string | null | undefined, itemVin: string | null | undefined) =>
-    profileId === p.id || (!!vin && normalizeVin(itemVin) === vin);
-};
+  return profileId === p.id || (!!vin && normalizeVin(itemVin) === vin);
+}
+
+const owns = (p: Profile) => (profileId: string | null | undefined, itemVin: string | null | undefined) => belongsTo(p, profileId, itemVin);
 
 /** What `p` owns. Throws when a list cannot be read: deleting then would leave data behind. */
 export async function profileData(p: Profile): Promise<ProfileData> {
@@ -45,7 +47,7 @@ export async function profileData(p: Profile): Promise<ProfileData> {
     meters: localStorage.getItem(`trips:${p.id}`) !== null || localStorage.getItem(`fill:${p.id}`) !== null,
     links: prefs().linkProfiles.filter((l) => l.carProfile === p.id).length,
     history: history.filter((e: HistoryEntry) => mine(e.vehicle.profileId, e.vehicle.vin)).map((e) => e.id),
-    blackbox: blackbox.filter((r) => mine(null, r.vin)).map((r) => r.name),
+    blackbox: blackbox.filter((r) => mine(r.owner, r.vin)).map((r) => r.name),
   };
 }
 

@@ -13,7 +13,7 @@ import { markDisconnected, reportVin } from "./views/connection";
 import { initDriveSummary } from "./views/drive-summary";
 import { importOwner } from "./views/journey";
 
-vi.mock("./ui", async (original) => ({ ...await original<typeof import("./ui")>(), toast: vi.fn() }));
+vi.mock("./ui", async (original) => ({ ...await original<typeof import("./ui")>(), toast: vi.fn(), toastAction: vi.fn() }));
 vi.mock("./playback", async (original) => ({ ...await original<typeof import("./playback")>(), isSeeking: () => true }));
 vi.mock("./maker", async (original) => ({ ...await original<typeof import("./maker")>(), loadMaker: vi.fn(async () => {}) }));
 vi.mock("./views/link-optimization", () => ({ carIdentified: vi.fn() }));
@@ -127,6 +127,35 @@ describe("which car this is", () => {
     await settle();
     expect(carChoice.chooseCar).toHaveBeenCalledTimes(1);
     expect(state.carSave).toBe("off");
+  });
+
+  it("recognizes a car without VIN by its engine unit after the first answer", async () => {
+    savePrefs({ profiles: [{ ...newProfile("Onix", "onix"), vin: VIN }, newProfile("Fusca", "fusca")], activeProfile: "onix" });
+    const identity = { vin: null, calibration_id: "CAL123", ecu_name: "ECM-Engine" };
+    const old = (pids: number[]) => {
+      connect(null);
+      state.adapter = { ...adapter, supported_pids: pids };
+      state.vehicle = { ...vehicle(null), identity };
+    };
+    carChoice.chooseCar.mockResolvedValueOnce({ profileId: "fusca" });
+    old([12, 13, 5]);
+    reportVin(null);
+    await settle();
+    expect(profile().id).toBe("fusca");
+    expect(profile().fingerprint).toBe("CAL123|ECM-Engine|5,12,13");
+    // Next connection: no question, the Fusca by itself.
+    savePrefs({ activeProfile: "onix" });
+    carChoice.chooseCar.mockClear();
+    old([5, 12, 13]);
+    reportVin(null);
+    expect(carChoice.chooseCar).not.toHaveBeenCalled();
+    expect(profile().id).toBe("fusca");
+    expect(state.carSave).toBe("saving");
+    // Another unit (another car): asked again.
+    old([5, 12, 13]);
+    state.vehicle = { ...vehicle(null), identity: { ...identity, calibration_id: "OTHER" } };
+    reportVin(null);
+    expect(carChoice.chooseCar).toHaveBeenCalledWith(null);
   });
 
   it("keeps one VIN in one profile", () => {

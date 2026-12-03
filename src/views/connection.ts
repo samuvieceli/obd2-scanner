@@ -4,8 +4,8 @@ import { ask } from "@tauri-apps/plugin-dialog";
 import { api, type AdapterInfo, type AdapterReport, type BleDevice, type ConnectionTarget, type ConnectResult, type ElmConfig, type PortInfo } from "../api";
 import { t } from "../i18n";
 import { emit, invalidateLiveReadings, isDemo, on, resetLiveData, setProblemPanel, state } from "../store";
-import { busy, button, clear, errorText, h, infoTip, section, toast } from "../ui";
-import { addProfileForVin, addProfileWithoutVin, adoptVin, matchVin, prefs, profile, savePrefs, setActiveProfile } from "../prefs";
+import { busy, button, clear, errorText, h, infoTip, section, toast, toastAction } from "../ui";
+import { addProfileForVin, addProfileWithoutVin, adoptVin, matchVin, prefs, profile, profilesWithoutVin, savePrefs, saveProfile, setActiveProfile } from "../prefs";
 import { chooseCar } from "./car-choice";
 import { adapterPlace, rememberProtocol, withRememberedProtocol } from "../protocolmemory";
 import { isRecord } from "../storage";
@@ -36,14 +36,45 @@ function afterCarSettled() {
 }
 
 /**
+ * What tells apart a car that gives no VIN: the engine unit's calibration and
+ * name, and the parameters it answers. Null when the unit says nothing about
+ * itself (then the person is always asked).
+ */
+export function carFingerprint(): string | null {
+  const identity = state.vehicle?.identity;
+  const calibration = identity?.calibration_id?.trim() ?? "";
+  const name = identity?.ecu_name?.trim() ?? "";
+  if (!calibration && !name) return null;
+  const pids = [...(state.adapter?.supported_pids ?? [])].sort((a, b) => a - b).join(",");
+  return `${calibration}|${name}|${pids}`;
+}
+
+/**
  * Settles the vehicle profile of the connected car. A known VIN picks its
  * profile by itself. A new VIN, or no VIN at all, asks the person which car
  * it is (or to save nothing); until then nothing of this connection is kept.
  */
-export function reportVin(value: string | null) {
+export function reportVin(value: string | null, { recognize = true } = {}) {
   // The virtual car's VIN must not be learned by (or switch) a real profile.
   if (isDemo()) return;
   const vin = normalizeVin(value);
+  const fingerprint = vin ? null : carFingerprint();
+  if (!vin && recognize && fingerprint) {
+    // A car without VIN recognized by its engine unit: one profile only, or ask.
+    const known = profilesWithoutVin().filter((p) => p.fingerprint === fingerprint);
+    if (known.length === 1 && !(askedCar?.connectionId === state.connectionId && askedCar.vin === null)) {
+      setActiveProfile(known[0].id);
+      askedCar = { connectionId: state.connectionId, vin: null };
+      settleCar("saving");
+      toastAction(t("carSave.recognized", { name: known[0].name }), t("carSave.notThisCar"), () => {
+        if (state.connection !== "connected" || normalizeVin(state.vehicle?.identity.vin)) return;
+        askedCar = null;
+        reportVin(null, { recognize: false });
+      });
+      afterCarSettled();
+      return;
+    }
+  }
   if (vin) {
     const m = matchVin(vin);
     if (m.kind === "switched") toast(t("profiles.switched", { name: m.profile.name }), "ok");
@@ -72,10 +103,14 @@ export function reportVin(value: string | null) {
       toast(t("carSave.offToast"), "info");
     } else if (choice === "new") {
       const created = vin ? addProfileForVin(vin) : addProfileWithoutVin();
+      if (fingerprint) saveProfile({ fingerprint }, created.id);
       settleCar("saving");
       toast(t("carSave.created", { name: created.name }), "ok");
     } else if (vin ? adoptVin(choice.profileId, vin) : prefs().profiles.some((p) => p.id === choice.profileId)) {
-      if (!vin) setActiveProfile(choice.profileId);
+      if (!vin) {
+        setActiveProfile(choice.profileId);
+        if (fingerprint) saveProfile({ fingerprint }, choice.profileId);
+      }
       settleCar("saving");
       toast(t(vin ? "carSave.adopted" : "profiles.switched", { name: profile().name }), "ok");
     } else {
