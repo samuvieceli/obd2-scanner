@@ -25,6 +25,8 @@ Each row contains a decision for the project owner. Set its status to `open`, `a
 | 2026-12-02 | Alerts | Always read, at a slow pace, the parameters with an alert on (engine temperature, battery) even when they leave the dashboard? | Yes: in the real session of 2026-12-02 temperature and battery went unread, so their alerts could not fire. | declined |
 | 2026-12-02 | Saving | Always record speed and engine temperature, even when they are not on the dashboard, as the black box does? | Yes: the real 17-minute recording of 2026-12-02 has no distance because speed was not on the dashboard. | declined |
 | 2026-12-02 | Saving | Store the source ECU of each reading only when it changes? | Yes: the real recording of 2026-12-02 would be 55% smaller (6.4 MB to 2.9 MB) with no information lost. | done |
+| 2026-12-03 | Saving | When a saved trip has no samples, should the backup skip only that trip (and say which) instead of failing as a whole? | Yes: today one damaged trip blocks any backup that includes trips. | open |
+| 2026-12-03 | Saving | Clear at startup the temporary PDF report (it holds the VIN) left behind after a crash? | Yes: today it is only removed at the next PDF. | open |
 
 ## Lower-impact audit findings
 
