@@ -15,6 +15,7 @@ Decisões já resolvidas (`feita` ou `recusada`) e achados de menor potencial da
 | 03/12/2026 | Conexão | Bluetooth LE: quando o adaptador não usa nenhum serviço conhecido de OBD, perguntar antes de mandar comandos para um serviço desconhecido? | Sim: perguntar uma vez por aparelho e lembrar a resposta. | recusada |
 | 03/12/2026 | Salvamento | Quando uma viagem salva está sem amostras, a cópia de segurança deve pular só essa viagem (e avisar qual) em vez de falhar inteira? | Sim: hoje uma única viagem danificada impede qualquer cópia com viagens. | feita |
 | 03/12/2026 | Salvamento | Limpar no início do programa o relatório temporário do PDF (contém o chassi) que sobra após uma queda? | Sim: hoje ele só é apagado no próximo PDF. | feita |
+| 02/12/2026 | CI | Aprovar o teste de instalação silenciosa no Windows? | Acompanhar o resultado como informativo. | feita |
 
 ## Achados de menor potencial da auditoria
 
