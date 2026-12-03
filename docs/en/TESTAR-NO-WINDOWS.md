@@ -19,3 +19,4 @@
 | Direct Save PDF button | Generate a report, save it with the button, and open the resulting file. | 2026-12-02 audits | to test |
 | Bluetooth LE with real hardware | Connect, disconnect, let a connection attempt time out, and try connecting again. | 2026-12-02 audits | to test |
 | Standstill confirmation before clearing codes | In a test environment, use the actual adapter to verify RPM and speed readings while the car is stationary. Start with the simulator to preserve the car's codes. | OBD2 audit | to test |
+| Screen reader and colors (2026-12-03 audit) | With Windows Narrator on, cause an error and check that it is read at once; send a command in the Terminal and check that only the reply is read. In the light theme, check that the active menu item, chips and trouble codes are easy to read. | 2026-12-03 interface audit | to test |

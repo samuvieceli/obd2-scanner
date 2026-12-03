@@ -12,6 +12,7 @@ import { makerInfoAdvice, needsMakerInfo } from "../dtcadvice";
 import { eventLabel } from "../blackbox";
 import { canAddress } from "../units";
 import { PERF_TESTS } from "../perf";
+import { fmtDistance, testLabel } from "./performance";
 
 /** "m:ss" (or "h:mm:ss") since the start of the recording. */
 export function clock(s: number): string {
@@ -199,14 +200,14 @@ export function buildReportHtml(r: RecordingReport, name?: string): string {
   if (tests.length) {
     const rows = tests.map((ev) => {
       const test = PERF_TESTS.find((def) => def.id === ev.code);
-      const label = test ? `${test.from}–${test.to} km/h` : ev.code;
+      const label = test ? testLabel(test.from, test.to) : ev.code;
       const mode = t(ev.kind === "performance_precise" ? "report.preciseMode" : "report.standardMode");
       const p = ev.performance;
       const value = p.state === "finished"
         ? t("report.performanceFinished", {
           time: `${p.rate_deci_hz < 40 ? "≈ " : ""}${fmtNum(p.time_ms / 1000, p.rate_deci_hz >= 80 ? 2 : 1)}`,
           rate: fmtNum(p.rate_deci_hz / 10, 1),
-          distance: fmtNum(p.distance_dm / 10, 1),
+          distance: fmtDistance(p.distance_dm / 10),
         })
         : p.state === "discarded"
           ? t("report.performanceDiscarded", { reason: t(`perf.reasons.${p.reason}`) })

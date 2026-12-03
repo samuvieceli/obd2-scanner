@@ -753,7 +753,7 @@ const ptBR = {
       },
       countersFound: "{n} {n|contador informado|contadores informados} pelo carro",
       noVin: "o carro não informou o chassi",
-      codesFound: "{n} códigos",
+      codesFound: "{n} {n|código|códigos}",
       unitsFound: "{n} {n|central respondeu|centrais responderam}",
       engineRunning: "O motor estava ligado durante a leitura. A tensão da bateria em repouso não será avaliada; o resto vale normalmente.",
       firstLook: "Primeira impressão",
@@ -1661,7 +1661,7 @@ const ptBR = {
     result: "Resultado",
     preciseMode: "Preciso",
     standardMode: "Normal",
-    performanceFinished: "{time} s · {distance} m · {rate} leituras/s",
+    performanceFinished: "{time} s · {distance} · {rate} leituras/s",
     performanceDiscarded: "Descartada. {reason}",
     performance: {
       selected: "Prova escolhida",

@@ -755,7 +755,7 @@ const enUS: Messages = {
       },
       countersFound: "{n} {n|counter|counters} reported by the car",
       noVin: "the car did not report the VIN",
-      codesFound: "{n} codes",
+      codesFound: "{n} {n|code|codes}",
       unitsFound: "{n} control {n|unit|units} answered",
       engineRunning: "The engine was running during the read. The battery voltage at rest will not be judged; everything else is valid.",
       firstLook: "First impression",
@@ -1663,7 +1663,7 @@ const enUS: Messages = {
     result: "Result",
     preciseMode: "Precise",
     standardMode: "Normal",
-    performanceFinished: "{time} s · {distance} m · {rate} readings/s",
+    performanceFinished: "{time} s · {distance} · {rate} readings/s",
     performanceDiscarded: "Discarded. {reason}",
     performance: {
       selected: "Test selected",
@@ -2574,7 +2574,7 @@ const enUS: Messages = {
     intro: "Please read carefully. This notice appears the first time the program opens and can be reviewed in Settings → About.",
     items: {
       driving: { title: "Do not use it while driving.", text: "Do not operate the program or keep looking at the screen while the car is moving. Connect and set everything up while parked; while driving, let a passenger operate it." },
-      tests: { title: "Performance tests only in a safe place.", text: "Acceleration, overtaking and braking tests only on a closed area meant for it, never on streets or roads. Always obey traffic laws." },
+      tests: { title: "Performance tests only in a safe place.", text: "Acceleration, passing and braking tests only on a closed area meant for it, never on streets or roads. Always obey traffic laws." },
       hints: { title: "Diagnostics are hints, not a verdict.", text: "The program's explanations and suggestions help you understand the car, but they can be wrong and do not replace an inspection by a mechanic or auto electrician." },
       readOnly: { title: "The program only reads.", text: "It does not change the programming or settings of the car's control units. The only action is clearing trouble codes, and only when you ask: that also clears the check engine light and the readiness tests, without fixing the fault." },
       cables: { title: "Secure the adapter and cables.", text: "Nothing may hang loose near the pedals. Do not leave the adapter plugged in with the car off for many days: it can drain the battery." },
