@@ -120,7 +120,7 @@ export function p2CommandsInCode(rulesText, safetyRs) {
 
 /** Arquivos que mudam as regras do jogo: o dono precisa olhar (T18). */
 export const GUARDED_FILES =
-  /^(AGENTS\.md|CLAUDE\.md|GEMINI\.md|docs\/(en\/)?(REGRAS-DO-PROJETO|DECISOES-RECENTES)\.md|\.github\/|\.cursor\/|tools\/(check-rules|verificar))/;
+  /^(AGENTS\.md|CLAUDE\.md|GEMINI\.md|docs\/(en\/)?(REGRAS-DO-PROJETO|DECISOES-RECENTES)\.md|docs\/ia\/|\.github\/|\.cursor\/|tools\/(check-rules|verificar))/;
 
 // Regras que a IA precisa ler conforme a área mexida (T21). A mesma tabela está em AGENTS.md.
 export const AREA_RULES = [
