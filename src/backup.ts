@@ -13,7 +13,7 @@ import { isLang } from "./i18n";
 import type { JourneyLog } from "./journey";
 import { validFuelSnapshot, type FuelSnapshot } from "./fuel-calculation";
 import type { JourneyMeta } from "./journey-store";
-import { FIRST_PROFILE, STANDARD_PROFILE, parsePrefs, type Prefs, type Profile } from "./prefs";
+import { FIRST_PROFILE, STANDARD_PROFILE, parsePrefs, validSavedPanels, type Prefs, type Profile } from "./prefs";
 import { isFiniteNumber, isRecord, isStringArray } from "./storage";
 import { THEMES } from "./theme";
 import { normalizeVin } from "./vin";
@@ -104,6 +104,7 @@ export function buildBackup(input: {
     ? {
       ...input.prefs,
       profiles: input.prefs.profiles.map((p, i): Profile => ({ ...p, vin: null, name: input.carName(i + 1) })),
+      savedPanels: [],
       linkProfiles: [], linkLibrary: [], linkChoice: "auto",
     }
     : input.prefs;
@@ -241,6 +242,7 @@ export interface RestorePlan {
 export function planRestore(backup: BackupFile, mode: RestoreMode, current: RestoreCurrent): RestorePlan {
   const incoming = parsePrefs(backup.prefs);
   const replacing = mode === "replace";
+  const includesPanels = !backup.anonymous && isRecord(backup.prefs) && Array.isArray(backup.prefs.savedPanels);
   const idMap = new Map<string, string>();
   const profiles = current.prefs.profiles.filter((p) => !replacing || current.journeyProfileIds.has(p.id));
   const taken = new Set([...current.prefs.profiles, ...incoming.profiles].map((p) => p.id));
@@ -288,11 +290,13 @@ export function planRestore(backup: BackupFile, mode: RestoreMode, current: Rest
   const prefs: Prefs = replacing ? {
     ...incoming,
     profiles,
+    savedPanels: includesPanels ? incoming.savedPanels : current.prefs.savedPanels,
     activeProfile: car(incoming.activeProfile),
     linkProfiles: links,
   } : {
     ...current.prefs,
     profiles,
+    savedPanels: includesPanels ? validSavedPanels([...current.prefs.savedPanels, ...incoming.savedPanels]) : current.prefs.savedPanels,
     linkProfiles: [...current.prefs.linkProfiles, ...links.filter((x) => !haveLink.has(x.id))],
     linkLibrary: [...current.prefs.linkLibrary, ...incoming.linkLibrary.filter((x) => !haveRecipe.has(x.id))],
   };

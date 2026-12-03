@@ -25,7 +25,7 @@ import { ask } from "@tauri-apps/plugin-dialog";
 import { lastDrive, showSummary } from "./drive-summary";
 import { CURRENCY, tripCost } from "../cost";
 import { flexPair, isDieselFuel, type FuelId } from "../fuels";
-import { prefs, profile, saveProfile } from "../prefs";
+import { PANEL_TITLE_MAX, prefs, profile, saveNamedPanel, saveProfile } from "../prefs";
 import { saveDiagnostics } from "../recording-diagnostics";
 import { currentHistoryVehicle, promptAfterRecording } from "../history";
 import { canSaveLastMinutes, recordingStoppedNotice, saveLastMinutes } from "../blackbox";
@@ -120,6 +120,41 @@ function syncMark(b: HTMLButtonElement) {
 // each visited screen alive after leaving it (nothing removed it).
 on("recording", () => document.querySelectorAll<HTMLButtonElement>(".mark-btn").forEach(syncMark));
 
+function openSavePanel(container: HTMLElement, keys: string[], saved: () => void) {
+  const name = h("input", { type: "text", required: true, maxLength: PANEL_TITLE_MAX });
+  const error = h("p", { role: "alert", class: "small", hidden: true });
+  const dialog = h("dialog", { class: "card sheet", "aria-labelledby": "dashboard-panel-dialog-title" });
+  const submit = (event: Event) => {
+    event.preventDefault();
+    try {
+      const result = saveNamedPanel(name.value, keys);
+      if (result === "saved") {
+        dialog.close();
+        saved();
+        return;
+      }
+      error.textContent = t(result === "duplicate" ? "dashboard.savedPanels.duplicate" : "dashboard.savedPanels.invalid");
+    } catch {
+      error.textContent = t("dashboard.savedPanels.writeFailed");
+    }
+    error.hidden = false;
+    name.focus();
+  };
+  dialog.append(h("form", { onsubmit: submit },
+    h("h2", { id: "dashboard-panel-dialog-title" }, t("dashboard.savedPanels.save")),
+    h("label", { class: "field mt" }, h("span", { class: "label" }, t("dashboard.savedPanels.name")), name),
+    error,
+    h("div", { class: "row wrap mt" },
+      h("button", { type: "submit", class: "btn btn-primary" }, t("dashboard.savedPanels.save")),
+      button(t("common.cancel"), () => dialog.close(), "ghost"),
+    ),
+  ));
+  dialog.addEventListener("close", () => dialog.remove(), { once: true });
+  container.append(dialog);
+  dialog.showModal();
+  name.focus();
+}
+
 export function mount(root: HTMLElement) {
   const page = h("div", { class: "page" });
   root.append(page);
@@ -198,10 +233,10 @@ export function mount(root: HTMLElement) {
   let problemOpen = state.problemPanel !== null;
   let changingProblem = false;
   const confirmed = (key: string) => !state.adapter || isSupported(key);
-  const applyPanel = async (keys: string[], selected: boolean) => {
+  const applyPanel = async (keys: string[], selected: boolean, savedTitle: string | null = null) => {
     if (changingProblem) return;
     problemOpen = false;
-    setDashboardPanel(keys, selected);
+    setDashboardPanel(keys, selected, savedTitle);
     if (state.connection !== "connected") return;
     try {
       await api.setLive(readKeys(), state.polling);
@@ -319,6 +354,14 @@ export function mount(root: HTMLElement) {
         renderList();
       },
     });
+    const panelKeys = () => state.liveKeys.filter(isLiveAvailable);
+    const save = button(t("dashboard.savedPanels.save"), () => {
+      const keys = panelKeys();
+      if (keys.length) openSavePanel(page, keys, () => {
+        renderPresets();
+        toast(t("dashboard.savedPanels.saved"), "ok");
+      });
+    }, "secondary");
     picker.append(
       h(
         "div",
@@ -327,6 +370,7 @@ export function mount(root: HTMLElement) {
         button(t("dashboard.selectDefault"), () => apply(DEFAULT_KEYS.filter(confirmed)), "ghost"),
         button(t("dashboard.selectAll"), () => apply(confirmedParameterKeys()), "ghost"),
         button(t("dashboard.selectNone"), () => apply([]), "ghost"),
+        save,
       ),
       h(
         "div",
@@ -349,18 +393,25 @@ export function mount(root: HTMLElement) {
       makerBox,
     );
     refreshPicker = () => {
-      if (!picker.hidden) renderList();
+      if (picker.hidden) return;
+      save.disabled = !panelKeys().length;
+      renderList();
     };
-    renderList();
+    refreshPicker();
     if (focus) search.focus();
   };
 
   // Ready-made layouts: one click replaces the chosen parameters.
   const presetRow = h("div", { class: "chips preset-row", role: "group", "aria-label": t("dashboard.presets") });
+  const savedRow = h("div", { class: "chips preset-row", role: "group", "aria-label": t("dashboard.savedPanels.group"), hidden: true });
   const renderPresets = () => {
+    const focused = savedRow.contains(document.activeElement) ? document.activeElement?.textContent : null;
     clear(presetRow);
+    clear(savedRow);
     const all = state.catalog.map((m) => m.key);
-    const active = state.problemPanel ? undefined : state.selectedPanelActive ? "selected" : matchPreset(state.liveKeys, confirmed, all);
+    const panels = prefs().savedPanels;
+    const activeTitle = state.problemPanel ? null : panels.find((panel) => panel.title === state.savedPanelTitle)?.title;
+    const active = state.problemPanel || activeTitle ? undefined : state.selectedPanelActive ? "selected" : matchPreset(state.liveKeys, confirmed, all);
     presetRow.append(h("span", { class: "muted small" }, t("dashboard.presets")));
     const ids = ["selected", ...Object.keys(PRESETS) as PresetId[]] as const;
     for (const id of ids) {
@@ -385,6 +436,24 @@ export function mount(root: HTMLElement) {
           t(`dashboard.preset.${id}.name`),
         ),
       );
+    }
+    savedRow.hidden = !panels.length;
+    if (savedRow.hidden) return;
+    savedRow.append(h("span", { class: "muted small" }, t("dashboard.savedPanels.group")));
+    for (const panel of panels) {
+      const available = vehicleParametersReady() && panel.keys.some(isSupported);
+      const chosen = panel.title === activeTitle;
+      const chip = h("button", {
+        type: "button",
+        class: "chip saved-panel" + (chosen ? " on" : ""),
+        "aria-pressed": String(chosen),
+        "data-debug-private": "true",
+        disabled: !available,
+        title: available ? panel.title : t("dashboard.savedPanels.unavailable"),
+        onclick: () => void applyPanel(panel.keys, false, panel.title),
+      }, panel.title);
+      savedRow.append(chip);
+      if (focused === panel.title && available) chip.focus({ preventScroll: true });
     }
   };
 
@@ -766,7 +835,7 @@ export function mount(root: HTMLElement) {
   };
 
   // First visit after connecting: keep only what this car supports.
-  if (!state.problemPanel && !state.selectedPanelActive && !state.playback && state.adapter && state.liveKeys.every((k) => !isSupported(k) || k === "battery_voltage")) {
+  if (!state.problemPanel && !state.selectedPanelActive && !state.savedPanelTitle && !state.playback && state.adapter && state.liveKeys.every((k) => !isSupported(k) || k === "battery_voltage")) {
     setLiveKeys(DEFAULT_KEYS.filter(isSupported));
   }
 
@@ -774,6 +843,7 @@ export function mount(root: HTMLElement) {
   page.append(
     h("div", { class: "page-head" }, h("h1", null, t("dashboard.title"), " ", warmEl), h("div", { class: "toolbar" }, styleSeg, state.playback ? [] : [markButton(), lastBtn, problemButton, chooseBtn, recBtn, pollBtn])),
     state.playback ? "" : presetRow,
+    state.playback ? "" : savedRow,
     state.playback ? "" : problemBox,
     picker,
     layout,
@@ -811,6 +881,7 @@ export function mount(root: HTMLElement) {
     on("live-keys", () => refreshPicker()),
     on("maker", () => {
       renderCards();
+      renderPresets();
       refreshPicker();
     }),
     on("recording", renderToolbar),

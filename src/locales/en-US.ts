@@ -1146,6 +1146,16 @@ const enUS: Messages = {
   },
   dashboard: {
     presets: "Ready layouts:",
+    savedPanels: {
+      group: "My layouts",
+      save: "Save layout",
+      name: "Layout title",
+      duplicate: "A layout with this title already exists. Choose another.",
+      invalid: "Enter a title and keep at least one parameter selected.",
+      writeFailed: "The layout could not be saved on this computer.",
+      saved: "Layout saved.",
+      unavailable: "None of this layout's parameters are confirmed for the current car.",
+    },
     preset: {
       selected: { name: "Selected", help: "Restore the parameters you last selected by hand." },
       full: { name: "Full", help: "Every parameter the car reports. Clicking an already chosen preset again also comes back here." },

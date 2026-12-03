@@ -1144,6 +1144,16 @@ const ptBR = {
   },
   dashboard: {
     presets: "Painéis prontos:",
+    savedPanels: {
+      group: "Meus painéis",
+      save: "Salvar painel",
+      name: "Título do painel",
+      duplicate: "Já existe um painel com esse título. Escolha outro.",
+      invalid: "Digite um título e mantenha ao menos um parâmetro selecionado.",
+      writeFailed: "O painel não pôde ser salvo neste computador.",
+      saved: "Painel salvo.",
+      unavailable: "Nenhum parâmetro deste painel está confirmado para o carro atual.",
+    },
     preset: {
       selected: { name: "Selecionados", help: "Volta aos parâmetros da sua última seleção manual." },
       full: { name: "Completo", help: "Todos os parâmetros que o carro informa. Clicar de novo num painel pronto já escolhido também volta para este." },
