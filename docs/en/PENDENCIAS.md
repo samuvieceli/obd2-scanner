@@ -2,6 +2,17 @@
 
 Each row contains a decision for the project owner. Set its status to `open`, `approved`, `declined`, or `done`.
 
+## Status for whoever takes over (2026-12-03)
+
+Summary so a new agent (Claude, Codex or another) knows what is in progress before picking up a row of the table.
+
+- **PRs from the 2026-12-03 audits:** #174 to #180 are already on `main` (documentation, `pin-project-lite` library, interface and languages, saving, formulas and diagnosis, connection, Claude Desktop from the Microsoft Store).
+- **Open PR [#181](https://github.com/samuvieceli/obd2-scanner/pull/181)** (LTFT alert only after 5 s out of limits, real Onix session): waits for the owner's OK to merge. It also adds three rows to this table (remember the protocol, alerts in the debug diary, report without engine-off frames). Do not redo that work: wait for the merge or comment on the PR itself.
+- **Version 0.9.0-beta:** the GitHub draft is still from the 2026-12-01 `main` (`eb67a76`) and **must not be published** without the owner asking. Rebuild it only after `main` CI is green (see `docs/DECISOES-RECENTES.md`).
+- **Before the next car test:** the program installed on the owner's computer is older than `main` (old recording format, without the 2026-12-03 fixes). The owner should install the latest CI build (artifact `obd2-scanner-windows-pacotes`).
+- **Actions only the owner does on GitHub:** dismiss [Dependabot alert #1](https://github.com/samuvieceli/obd2-scanner/security/dependabot/1) (`glib`, Linux build only) as "Vulnerable code is not actually used"; add the `aprovado-pelo-dono` label to PRs touching rules, `.github/` or the checker.
+- **Rows of this table:** only implement a row whose status is `approved`. `open` rows wait for the owner's decision; what depends on the car or Windows is in `docs/TESTAR-NO-WINDOWS.md`. The full audit reports live outside the repository, in the owner's project folder (`obd2/analises/`).
+
 | Date | Topic | Decision requested | Recommendation | Status |
 | --- | --- | --- | --- | --- |
 | 2026-12-02 | Connection | Add a “Turn on the ignition” notice after about 10 seconds? | Yes, if the timing is verified on Windows and in the car. | open |
@@ -57,3 +68,7 @@ Each row contains a decision for the project owner. Set its status to `open`, `a
 - **VIN:** North American heavy trucks and motorcycles from 2010 on may have a digit in position 7; the model year then comes out 30 years older. Brazilian cars are not affected.
 - **Trouble codes:** C0035 and C0050 show only the old-list meaning (neighbours C0040 and C0045 already show both); C0075 has run-together English text; P3xxx codes without a description get the P0 range system hint; the "clear the codes and see which come back" tips could remind to save the freeze frame first.
 - **Battery test:** the cranking limits (10.0 V and 9.6 V) are for a regular battery; an aged AGM battery of a start-stop car may pass as good.
+- **Saving (2026-12-03):** the exported debug diary carries the car name in the `.zip` file name; a virtual-car recording can be imported as a real-car trip; saving or copying a PNG gives no notice when the image is not produced; the debug ZIP export uses a fixed temporary name; the black box does not limit pinned recordings and reads each file in full to list them; in the backup "replace" mode, trips and fill-ups of removed cars are left orphaned (harmless).
+- **Connection (2026-12-03):** an 11-bit line with header followed by "CAN ERROR" is rejected as a whole; the simulator `Reset` does not restore headers to default; rare race between two profile applications when the VIN switches the car right after connecting.
+- **Interface (2026-12-03):** spots where slowness would show first on a weak PC (number formatter, catalogue lookup, charts); two tables outside `.table-wrap`; toasts stay behind an open dialog; "i" icon without an accessible role and small; low-contrast field borders; "Predefinições:" could be "Gráficos prontos:"; L/h and km/L texts without a number are not converted to gallons/mpg; the screen does not say CSV is always metric; Terminal history has no limit.
+- **Real use (2026-12-03):** when recording starts, the program reads the VIN and ECUs again (~0.5 s); ~1.6 s without requests between "connected" and live reading; clicks reach the diary up to 1 s late.
