@@ -303,7 +303,7 @@ Cada código de falha já vem com a descrição. Algumas **combinações** dizem
 | P0300 ou falha em vários cilindros | Algo que os cilindros compartilham (combustível, entrada de ar, bobina única, sincronismo). Com código de sincronismo junto, ele sobe na lista. |
 | Falha em um cilindro só | Peças daquele cilindro: vela, bobina, bico, compressão. |
 | Catalisador (P0420/P0430) + falha, mistura ou sonda | Esses defeitos estragam ou imitam o catalisador: resolva-os antes de trocar o catalisador. |
-| Dois ou mais sensores com "circuito alto/baixo" (MAP, temperatura, borboleta, pedal, MAF...) | É raro vários sensores quebrarem juntos: suspeite da alimentação de 5 V que eles dividem (um sensor em curto derruba os outros), do terra ou do chicote. |
+| Dois ou mais sensores com "circuito alto/baixo" (MAP, temperatura, borboleta, pedal, MAF...) | É raro vários sensores quebrarem juntos: suspeite da alimentação de 5 V que eles dividem (um sensor em curto derruba os outros), do terra ou do chicote. O MAF junto com o sensor de temperatura do ar não conta como dois sensores: muitas vezes são uma peça só, com o mesmo conector. |
 | Dois ou mais códigos U (comunicação) | Tensão baixa, bateria desligada há pouco, fiação da rede ou alimentação de um módulo, antes de cada módulo com defeito. |
 | P0562/P0563 (tensão do sistema) + outros | Tensão fora do normal faz módulos registrarem códigos sem defeito real: resolva a parte elétrica, apague e veja quais voltam. |
 | P0016/P0017/P0018/P0019, dois ou mais | Mais de um comando fora de sincronia: corrente ou correia. Evite rodar até verificar. |

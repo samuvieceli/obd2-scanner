@@ -181,9 +181,16 @@ pub const BRANDS: [&str; 11] = [
 ];
 
 /// Maps a manufacturer name (e.g. from the VIN decoder, "Volkswagen (Brasil)")
-/// to a brand table key.
+/// to a brand table key. Motorcycles ("Honda Motos", "BMW Motorrad") get
+/// none: the tables are for the brand's cars.
 pub fn brand_from_manufacturer(manufacturer: &str) -> Option<&'static str> {
     let m = manufacturer.to_ascii_lowercase();
+    if ["motos", "motorrad", "motorcycle"]
+        .iter()
+        .any(|w| m.contains(w))
+    {
+        return None;
+    }
     BRANDS.iter().copied().find(|b| m.contains(b))
 }
 
@@ -243,7 +250,10 @@ fn system_of(code: &str, pt: bool) -> String {
                 Some('A') | Some('B') | Some('C') | Some('D') | Some('E') | Some('F')
                     if c.get(1) == Some(&'2') =>
                 {
-                    pick("fuel and air metering", "medição de combustível e ar (injeção)")
+                    pick(
+                        "fuel and air metering",
+                        "medição de combustível e ar (injeção)",
+                    )
                 }
                 _ => String::new(),
             };
@@ -598,6 +608,8 @@ mod tests {
         );
         assert_eq!(brand_from_manufacturer("Honda (USA)"), Some("honda"));
         assert_eq!(brand_from_manufacturer("Fiat (Brasil)"), None);
+        assert_eq!(brand_from_manufacturer("Honda Motos (Brasil)"), None);
+        assert_eq!(brand_from_manufacturer("BMW Motorrad (Brasil)"), None);
         let d = describe_for("P1259", "en-US", Some("honda"));
         assert_eq!(d.brand.as_deref(), Some("honda"));
         assert!(d.description.contains("VTEC"));

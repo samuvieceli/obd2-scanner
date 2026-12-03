@@ -25,6 +25,11 @@ Each row contains a decision for the project owner. Set its status to `open`, `a
 | 2026-12-02 | Alerts | Always read, at a slow pace, the parameters with an alert on (engine temperature, battery) even when they leave the dashboard? | Yes: in the real session of 2026-12-02 temperature and battery went unread, so their alerts could not fire. | declined |
 | 2026-12-02 | Saving | Always record speed and engine temperature, even when they are not on the dashboard, as the black box does? | Yes: the real 17-minute recording of 2026-12-02 has no distance because speed was not on the dashboard. | declined |
 | 2026-12-02 | Saving | Store the source ECU of each reading only when it changes? | Yes: the real recording of 2026-12-02 would be 55% smaller (6.4 MB to 2.9 MB) with no information lost. | done |
+| 2026-12-03 | Diagnosis | Keep the last mixture result on screen during hard acceleration and engine braking, as the manual and code comments promise, or fix the manual? | Keep it (for up to 1 minute, like idle and catalyst); today the notice disappears and comes back at every overtake. | open |
+| 2026-12-03 | Alerts | Raise the default high-battery alert from 15.2 V to 15.5 V? | Yes: cars with brake energy recovery go above 15 V for a few seconds on purpose, and the automatic diagnosis already allows for it. | open |
+| 2026-12-03 | Pre-trip check | Use the same alternator limits as the guided battery test? | Yes: today 15.1 V is "problem" on one screen and "attention" on the other. | open |
+| 2026-12-03 | Diagnosis | Adjust rules for start-stop (alternator grace period), cold starts (below 10 °C), fuel change on flex cars, DPF regeneration and fuel cut in the O2 sensor test? | Check against real recordings before changing limits. | open |
+| 2026-12-03 | Data | Confirm in J1979 the scaling of PID 0x73 (exhaust pressure, today 0.01 kPa per bit)? | Check the standard before changing it. | open |
 
 ## Lower-impact audit findings
 
@@ -37,3 +42,6 @@ Each row contains a decision for the project owner. Set its status to `open`, `a
 - **Saved AI items:** one damaged local source may interrupt synchronization of the other copies.
 - **CI visual scan:** the Windows runner could not connect to WebView2, even though the installer test and required CI passed.
 - **Dependencies:** [Dependabot alert #1](https://github.com/samuvieceli/obd2-scanner/security/dependabot/1) identifies a version of `glib` in the Linux graphics stack. The app is distributed for Windows and its code does not directly call the affected API.
+- **VIN:** North American heavy trucks and motorcycles from 2010 on may have a digit in position 7; the model year then comes out 30 years older. Brazilian cars are not affected.
+- **Trouble codes:** C0035 and C0050 show only the old-list meaning (neighbours C0040 and C0045 already show both); C0075 has run-together English text; P3xxx codes without a description get the P0 range system hint; the "clear the codes and see which come back" tips could remind to save the freeze frame first.
+- **Battery test:** the cranking limits (10.0 V and 9.6 V) are for a regular battery; an aged AGM battery of a start-stop car may pass as good.
