@@ -6,7 +6,7 @@
 // or the adapter). Without a profile nothing is sent: the program reads as
 // it always did.
 import { ask } from "@tauri-apps/plugin-dialog";
-import { api, events, type LinkTestReport, type OptimizationReason, type OptimizationStatus } from "../api";
+import { api, events, type LinkTestMode, type LinkTestReport, type LinkTestScenario, type OptimizationReason, type OptimizationStatus } from "../api";
 import { pickExport } from "../file-dialog";
 import { getLang, t } from "../i18n";
 import { BUILT_IN_PROFILES } from "../linkbase";
@@ -33,7 +33,7 @@ import {
   type LinkTrust,
 } from "../linkprofile";
 import { makerModels } from "../maker";
-import { prefs, profile, savePrefs, saveProfile, STANDARD_PROFILE } from "../prefs";
+import { prefs, profile, replacePrefs, savePrefs, saveProfile, STANDARD_PROFILE } from "../prefs";
 import { emit, isDemo, on, state } from "../store";
 import { button, clear, errorText, h, infoTip, section, toast } from "../ui";
 
@@ -115,7 +115,13 @@ async function useRecipe(r: LinkRecipe, carId: string) {
   const a = state.adapter;
   if (!a || state.connection !== "connected" || isDemo()) return;
   const saved = adoptRecipe(r, adapterKey(a), carId);
-  savePrefs({ linkProfiles: withProfile(prefs().linkProfiles, saved), linkChoice: "auto" });
+  const previous = prefs();
+  try {
+    replacePrefs({ ...previous, linkProfiles: withProfile(previous.linkProfiles, saved), linkChoice: "auto" });
+  } catch (error) {
+    toast(t("linkOpt.saveFailed"), "error");
+    return;
+  }
   if (carId !== STANDARD_PROFILE) saveProfile({ linkDecision: isStandardRule(r.rule) ? "standard" : "optimize" }, carId);
   toast(t("linkOpt.ready.using", { name: r.name }), "ok");
   emit("link");
@@ -165,7 +171,7 @@ function openQuestion(carId: string, ready: LinkRecipe | null) {
     if (sameContext()) action();
     else toast(t("linkOpt.verdictChanged"), "info");
   };
-  const now = button(t("linkOpt.ask.now"), confirm(() => { void openLinkTest(); }), ready ? "secondary" : "primary");
+  const now = button(t("linkOpt.ask.now"), confirm(openLinkTestChoice), ready ? "secondary" : "primary");
   const useReady = ready
     ? button(t("linkOpt.ready.use"), confirm(() => { void useRecipe(ready, carId); }), "primary")
     : null;
@@ -184,7 +190,11 @@ function openQuestion(carId: string, ready: LinkRecipe | null) {
       { class: "row wrap" },
       useReady,
       now,
-      button(t("linkOpt.ask.standard"), confirm(() => saveProfile({ linkDecision: "standard" }, carId)), "secondary"),
+      button(t("linkOpt.ask.standard"), confirm(() => {
+        savePrefs({ linkChoice: "standard" });
+        saveProfile({ linkDecision: "standard" }, carId);
+        void applyLinkProfile();
+      }), "secondary"),
       button(t("linkOpt.ask.later"), done, "ghost"),
     ),
     h("p", { class: "muted small" }, t("linkOpt.ask.laterNote")),
@@ -204,16 +214,61 @@ function resultLines(r: LinkTestReport): HTMLElement[] {
     lines.push(h("li", { class: "muted small" }, t("linkOpt.failures", { n: r.optimized.failures, total: r.optimized.requests })));
   }
   if (r.reason) lines.push(h("li", { class: "muted small" }, t("linkOpt.backToStandard", { reason: reasonText(r.reason) })));
-  return lines;
+  return [...lines, ...scenarioLines(r.scenarios ?? [])];
+}
+
+function scenarioLines(scenarios: LinkTestScenario[]): HTMLElement[] {
+  return scenarios.map((scenario) => h("li", null, h("strong", null, t(`linkOpt.scenario.${scenario.name}`)),
+      h("ul", null, scenario.candidates.map(({ rule, round, reason }) => {
+        const key = rule.shortGroups ? (rule.responseCount ? "both" : "short") : (rule.responseCount ? "digit" : "standard");
+        const name = t(`linkOpt.candidate.${key}`);
+        return h("li", { class: "small" }, reason ? `${name} · ${reasonText(reason)}` : t("linkOpt.scenarioResult", {
+          name, rate: rate(round.readingsPerS), latency: rate(round.p95Ms), failures: round.failures, total: round.requests,
+        }));
+      })),
+    ));
 }
 
 /** A test is being asked about or measured: a second click must not queue a second one. */
 let testing = false;
 
+export function openLinkTestChoice() {
+  if (testing) return;
+  if (state.connection !== "connected" || !state.adapter) {
+    toast(t("linkOpt.testNeedsConnection"), "info");
+    return;
+  }
+  testing = true;
+  const sameContext = currentLinkContext();
+  const done = () => {
+    testing = false;
+    box.close();
+    box.remove();
+  };
+  const start = (mode: LinkTestMode) => () => {
+    done();
+    if (sameContext()) void openLinkTest(mode);
+    else toast(t("linkOpt.verdictChanged"), "info");
+  };
+  const box = h("dialog", { class: "card sheet", "aria-labelledby": "link-test-choice-title", oncancel: (event: Event) => {
+    event.preventDefault();
+    done();
+  } },
+  h("h2", { id: "link-test-choice-title" }, t("linkOpt.test")),
+  h("p", null, t("linkOpt.basicHelp")),
+  button(t("linkOpt.basic"), start("basic"), "primary"),
+  h("p", null, t("linkOpt.completeHelp")),
+  button(t("linkOpt.complete"), start("complete"), "secondary"),
+  button(t("common.close"), done, "ghost"));
+  document.body.append(box);
+  box.showModal();
+}
+
 /** "Test my connection": measures both ways, saves the profile and uses it. */
-export async function openLinkTest() {
+export async function openLinkTest(mode: LinkTestMode = "basic") {
   const a = state.adapter;
   const connectionId = state.connectionId;
+  const linkRevision = state.linkRevision;
   if (!a || state.connection !== "connected") {
     toast(t("linkOpt.testNeedsConnection"), "info");
     return;
@@ -240,7 +295,7 @@ export async function openLinkTest() {
     return;
   }
   let cancelled = false;
-  const body = h("div", null, h("p", { role: "status" }, t("linkOpt.testRunning")));
+  const body = h("div", null, h("p", { role: "status" }, t(mode === "basic" ? "linkOpt.testRunning" : "linkOpt.completeRunning")));
   const close = button(t("common.close"), () => {
     box.close();
     box.remove();
@@ -261,7 +316,7 @@ export async function openLinkTest() {
   document.body.append(box);
   box.showModal();
   api
-    .testLinkSpeed(connectionId)
+    .testLinkSpeed(connectionId, linkRevision, mode)
     .then(async (report) => {
       clear(body);
       if (cancelled) {
@@ -278,7 +333,13 @@ export async function openLinkTest() {
       const previous = prefs();
       const linkProfiles = withProfile(previous.linkProfiles, saved);
       const selected = previous.linkProfiles.find((p) => p.id === previous.linkChoice);
-      savePrefs({ linkProfiles, linkChoice: selected && !linkProfiles.includes(selected) ? saved.id : previous.linkChoice });
+      const linkChoice = selected && !linkProfiles.includes(selected) ? saved.id : optimized ? "auto" : previous.linkChoice;
+      try {
+        replacePrefs({ ...previous, linkProfiles, linkChoice });
+      } catch {
+        body.append(h("p", { class: "alert alert-warning", role: "alert" }, t("linkOpt.saveFailed")));
+        return;
+      }
       if (car.id !== STANDARD_PROFILE) saveProfile({ linkDecision: optimized ? "optimize" : "standard" }, car.id);
       body.append(
         h("div", { class: `alert ${optimized ? "alert-ok" : "alert-warning"}` }, h("p", null, t(optimized ? "linkOpt.verdictOptimized" : "linkOpt.verdictStandard"))),
@@ -316,18 +377,33 @@ export function linkModeBadge(): HTMLElement | null {
 /** Which profile to use: automatic, always standard, or a saved one. */
 export function linkChoiceField(): HTMLElement {
   const p = prefs();
+  const adapter = state.adapter;
+  const saved = adapter && !isDemo() ? p.linkProfiles.filter((x) => x.carProfile === profile().id && x.adapter === adapterKey(adapter) && !isStandardRule(x.rule)) : [];
+  const compatible = hereFit();
+  const ready = canUseNow() && compatible ? readyFor(allRecipes(), compatible).filter((x) => !isStandardRule(x.rule)) : [];
+  const value = saved.some((x) => x.id === p.linkChoice) ? p.linkChoice : p.linkChoice === "auto" && saved.length ? "auto" : "standard";
   const select = h(
     "select",
     {
       id: "link-choice",
       onchange: (e: Event) => {
-        savePrefs({ linkChoice: (e.target as HTMLSelectElement).value });
+        const select = e.target as HTMLSelectElement;
+        const recipe = ready.find((x) => `ready:${x.id}` === select.value);
+        if (recipe) {
+          select.value = value;
+          void useFromList(recipe, true);
+          return;
+        }
+        savePrefs({ linkChoice: select.value });
         void applyLinkProfile();
       },
     },
-    h("option", { value: "auto", selected: p.linkChoice === "auto" }, t("linkOpt.choiceAuto")),
-    h("option", { value: "standard", selected: p.linkChoice === "standard" }, t("linkOpt.choiceStandard")),
-    p.linkProfiles.map((x) => h("option", { value: x.id, selected: p.linkChoice === x.id }, x.name)),
+    h("option", { value: "standard", selected: value === "standard" }, t("linkOpt.choiceStandard")),
+    saved.length || ready.length ? h("optgroup", { label: t("linkOpt.choiceOptimized") },
+      saved.length ? h("option", { value: "auto", selected: value === "auto" }, t("linkOpt.choiceAuto")) : null,
+      saved.map((x) => h("option", { value: x.id, selected: value === x.id }, x.name)),
+      ready.map((x) => h("option", { value: `ready:${x.id}` }, t("linkOpt.readyOption", { name: x.name }))),
+    ) : h("option", { disabled: true }, t("linkOpt.noOptimized")),
   );
   return h("label", { class: "field", for: "link-choice" }, h("span", null, t("linkOpt.choice"), " ", infoTip(t("linkOpt.choiceHelp"))), select);
 }
@@ -336,7 +412,7 @@ export function linkChoiceField(): HTMLElement {
 const canUseNow = () => state.connection === "connected" && !!state.adapter && !isDemo();
 
 /** "Use on this car": asks first when it was measured with another adapter or car. */
-async function useFromList(r: LinkRecipe) {
+async function useFromList(r: LinkRecipe, confirmFit = false) {
   if (!canUseNow()) {
     toast(t("linkOpt.testNeedsConnection"), "info");
     return;
@@ -344,8 +420,10 @@ async function useFromList(r: LinkRecipe) {
   const carId = profile().id;
   const sameContext = currentLinkContext();
   const here = hereFit();
-  if (here && !fitMatches(r.fit, here)) {
-    const ok = await ask(t("linkOpt.ready.mismatch", { name: r.name, adapter: fitAdapter(here), car: fitCar(here) }), { kind: "warning" });
+  if (here && (confirmFit || !fitMatches(r.fit, here))) {
+    const text = confirmFit ? t("linkOpt.ready.confirm", { adapter: fitAdapter(r.fit), car: fitCar(r.fit) })
+      : t("linkOpt.ready.mismatch", { name: r.name, adapter: fitAdapter(here), car: fitCar(here) });
+    const ok = await ask(text, { kind: "warning" }).catch(() => false);
     if (!ok) return;
   }
   if (!sameContext()) {
@@ -447,7 +525,7 @@ export function linkSettingsSection(offs: (() => void)[]): HTMLElement {
       h("p", { class: "muted small" }, t("linkOpt.intro")),
       h("div", { class: "row wrap" }, linkModeBadge()),
       linkChoiceField(),
-      h("div", { class: "row wrap" }, button(t("linkOpt.test"), openLinkTest, "primary"), infoTip(t("linkOpt.testHelp"))),
+      h("div", { class: "row wrap" }, button(t("linkOpt.test"), openLinkTestChoice, "primary"), infoTip(t("linkOpt.testHelp"))),
       h("p", { class: "muted small" }, t("linkOpt.safe")),
       h("h3", null, t("linkOpt.profiles")),
       list.length
@@ -461,6 +539,7 @@ export function linkSettingsSection(offs: (() => void)[]): HTMLElement {
               date: date(x.testedAt),
               rate: rate(x.optimizedRate !== null && !isStandardRule(x.rule) ? x.optimizedRate : x.standardRate),
             })),
+            x.scenarios?.length ? h("details", null, h("summary", null, t("linkOpt.testResultTitle")), h("ul", null, scenarioLines(x.scenarios))) : null,
             x.trust === "you" ? button(t("linkOpt.file.export"), () => openExport(x), "ghost", { title: t("linkOpt.file.exportHelp") }) : null,
             button(t("linkOpt.remove"), async () => {
               if (!(await ask(t("linkOpt.removeConfirm", { name: x.name }), { kind: "warning" }))) return;

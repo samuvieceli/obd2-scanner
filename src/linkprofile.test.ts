@@ -30,8 +30,8 @@ import {
 } from "./linkprofile";
 
 const report = (recommended = { shortGroups: true, responseCount: true }): LinkTestReport => ({
-  standard: { readingsPerS: 85.3, medianMs: 47, requests: 300, failures: 0 },
-  optimized: { readingsPerS: 118.8, medianMs: 13.7, requests: 600, failures: 0 },
+  standard: { readingsPerS: 85.3, medianMs: 47, p95Ms: 55, requests: 300, failures: 0 },
+  optimized: { readingsPerS: 118.8, medianMs: 13.7, p95Ms: 17, requests: 600, failures: 0 },
   recommended,
   gainPercent: 39.3,
   reason: null,
@@ -59,7 +59,8 @@ describe("connection profiles", () => {
     const p = profileFromTest(report(), adapter, onix, 1);
     expect(p.name).toBe("ELM327 v2.3 (COM3) - Onix 2022");
     expect(chosenProfile([p], "auto", "car1", adapter)).toBe(p);
-    expect(chosenProfile([p], p.id, "other", "other")).toBe(p);
+    expect(chosenProfile([p], p.id, "car1", adapter)).toBe(p);
+    expect(chosenProfile([p], p.id, "other", "other")).toBeNull();
     expect(chosenProfile([p], "gone", "car1", adapter)).toBeNull();
   });
 

@@ -6,9 +6,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use obd_core::elm327::{Elm327, ElmConfig, LogDirection};
-use obd_core::optimize::{self, LinkOptimization, reason};
+use obd_core::optimize::{self, LinkOptimization, LinkTestMode, reason};
 use obd_core::simulator::{Simulator, SimulatorOptions};
+use obd_core::transport::Transport;
 use obd_core::transport::scripted::ScriptedTransport;
+use std::sync::atomic::AtomicBool;
 
 fn fast_config() -> ElmConfig {
     ElmConfig {
@@ -230,4 +232,201 @@ fn link_test_that_loses_the_link_keeps_the_profile_asked_for() {
     let result = optimize::run_link_test(&mut elm, Duration::from_millis(200));
     assert!(result.is_err());
     assert_eq!(elm.wanted_optimization(), LinkOptimization::STANDARD);
+}
+
+#[derive(Clone, Copy)]
+enum Situation {
+    Waiting,
+    TwoUnits,
+    Intermittent,
+    Drop,
+}
+
+/// Adds timing and fault behavior around the same ELM simulator used by the app.
+struct BenchmarkAdapter {
+    simulator: Simulator,
+    situation: Situation,
+    next: Option<&'static [u8]>,
+    digit_requests: u32,
+}
+
+impl Transport for BenchmarkAdapter {
+    fn write_all(&mut self, data: &[u8]) -> obd_core::Result<()> {
+        let command = std::str::from_utf8(data).unwrap().trim();
+        if command.starts_with("01") && command.len() % 2 == 1 {
+            self.digit_requests += 1;
+            if matches!(self.situation, Situation::Drop) && self.digit_requests >= 8 {
+                return Err(std::io::Error::from(std::io::ErrorKind::ConnectionAborted).into());
+            }
+            if matches!(self.situation, Situation::Intermittent)
+                && self.digit_requests.is_multiple_of(7)
+            {
+                self.next = Some(b"NO DATA\r>");
+                return Ok(());
+            }
+        } else if command.starts_with("01") && command != "0100" {
+            std::thread::sleep(Duration::from_millis(8));
+        }
+        if matches!(self.situation, Situation::TwoUnits) && command == "010C0D" {
+            self.next = Some(b"7E8 06 41 0C 0F A0 0D 32\r7E9 03 41 0D 32\r>");
+            return Ok(());
+        }
+        self.simulator.write_all(data)
+    }
+
+    fn read(&mut self, buf: &mut [u8], timeout: Duration) -> obd_core::Result<usize> {
+        if let Some(reply) = self.next.take() {
+            let len = buf.len().min(reply.len());
+            buf[..len].copy_from_slice(&reply[..len]);
+            self.next = (!reply[len..].is_empty()).then_some(&reply[len..]);
+            return Ok(len);
+        }
+        self.simulator.read(buf, timeout)
+    }
+
+    fn clear_input(&mut self) -> obd_core::Result<()> {
+        self.next = None;
+        self.simulator.clear_input()
+    }
+
+    fn describe(&self) -> String {
+        "Benchmark simulator".into()
+    }
+}
+
+fn benchmark(situation: Situation) -> Elm327 {
+    let adapter = BenchmarkAdapter {
+        simulator: Simulator::new(SimulatorOptions::default()),
+        situation,
+        next: None,
+        digit_requests: 0,
+    };
+    let mut elm = Elm327::new(Box::new(adapter), fast_config());
+    elm.initialize().unwrap();
+    elm
+}
+
+fn complete(elm: &mut Elm327) -> optimize::LinkTestReport {
+    optimize::run_link_test_mode(
+        elm,
+        LinkTestMode::Complete,
+        Duration::from_millis(3600),
+        &AtomicBool::new(false),
+    )
+    .unwrap()
+}
+
+#[test]
+fn complete_simulates_fast_mixed_and_wide_loads_with_a_slow_adapter() {
+    let mut elm = benchmark(Situation::Waiting);
+    let report = complete(&mut elm);
+    assert_eq!(
+        report.scenarios.iter().map(|s| s.name).collect::<Vec<_>>(),
+        ["fast", "mixed", "wide"]
+    );
+    for scenario in &report.scenarios {
+        assert_eq!(scenario.candidates.len(), 4);
+        assert!(
+            scenario.candidates.iter().all(|c| c.round.requests >= 4),
+            "{scenario:?}"
+        );
+        assert!(
+            scenario
+                .candidates
+                .iter()
+                .all(|c| c.round.p95_ms >= c.round.median_ms)
+        );
+    }
+    assert!(report.recommended.response_count, "{report:?}");
+    assert_eq!(elm.optimization(), LinkOptimization::STANDARD);
+}
+
+#[test]
+fn complete_rejects_the_digit_when_two_units_respond() {
+    let mut elm = benchmark(Situation::TwoUnits);
+    let report = complete(&mut elm);
+    assert!(
+        report
+            .scenarios
+            .iter()
+            .all(|s| s.candidates[2].reason == Some(reason::SEVERAL_UNITS))
+    );
+    assert!(!report.recommended.response_count);
+}
+
+#[test]
+fn complete_counts_recovered_intermittent_failures() {
+    let mut elm = benchmark(Situation::Intermittent);
+    let report = complete(&mut elm);
+    assert!(
+        report
+            .scenarios
+            .iter()
+            .flat_map(|s| &s.candidates)
+            .any(|c| c.rule.response_count && c.round.failures > 0)
+    );
+    assert!(!report.recommended.response_count);
+}
+
+#[test]
+fn complete_rejects_a_refusing_clone_and_preserves_a_previous_profile_on_cancel() {
+    let (mut elm, sent) = demo(SimulatorOptions {
+        refuse_response_count: true,
+        ..Default::default()
+    });
+    optimize::apply(&mut elm, LinkOptimization::SHORT_GROUPS);
+    let report = complete(&mut elm);
+    assert!(
+        report
+            .scenarios
+            .iter()
+            .all(|s| s.candidates[3].reason == Some(reason::REFUSED))
+    );
+    assert!(!report.recommended.response_count);
+    taken(&sent);
+    let stopped = optimize::run_link_test_mode(
+        &mut elm,
+        LinkTestMode::Complete,
+        Duration::from_secs(72),
+        &AtomicBool::new(true),
+    );
+    assert!(matches!(
+        stopped,
+        Err(obd_core::ObdError::Refused(optimize::CANCELLED))
+    ));
+    assert!(taken(&sent).is_empty());
+    assert_eq!(elm.optimization(), LinkOptimization::SHORT_GROUPS);
+}
+
+#[test]
+fn complete_aborts_when_the_adapter_drops_in_an_optimized_round() {
+    let mut elm = benchmark(Situation::Drop);
+    let result = optimize::run_link_test_mode(
+        &mut elm,
+        LinkTestMode::Complete,
+        Duration::from_millis(3600),
+        &AtomicBool::new(false),
+    );
+    assert!(result.is_err());
+    assert!(elm.link_lost());
+    assert_eq!(elm.optimization(), LinkOptimization::STANDARD);
+    assert_eq!(elm.wanted_optimization(), LinkOptimization::STANDARD);
+}
+
+#[test]
+fn short_groups_are_validated_and_turn_off_after_repeated_missing_answers() {
+    let mut elm = can_adapter(
+        ScriptedTransport::new()
+            .expect("ATH1", "OK\r>")
+            .expect("010C0D", BOTH),
+    );
+    assert_eq!(
+        optimize::apply(&mut elm, LinkOptimization::SHORT_GROUPS).active,
+        LinkOptimization::SHORT_GROUPS
+    );
+    for _ in 0..3 {
+        assert!(elm.read_live_pids(&[0x0C, 0x0D]).is_err());
+    }
+    assert_eq!(elm.optimization(), LinkOptimization::STANDARD);
+    assert_eq!(elm.take_optimization_event(), Some(reason::FALLBACK));
 }

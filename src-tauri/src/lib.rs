@@ -86,6 +86,7 @@ struct AppState {
     terminal_changed_setup: AtomicBool,
     /// Set by the person to stop "Test my connection" (see optimize.rs).
     link_test_cancel: AtomicBool,
+    link_test_running: AtomicBool,
     /// Folder of the copies the AI may read (see ai.rs); `None` = no data folder.
     ai_dir: Mutex<Option<std::path::PathBuf>>,
     /// Folder of the debug mode diary (see debug.rs); `None` = no data folder.
@@ -1008,24 +1009,39 @@ async fn set_link_optimization(
     .await
 }
 
-/// "Test my connection": about 50 s of readings in the standard and in the
-/// optimized way, to fill a connection profile. Only reads.
+/// Measures connection profiles using only read requests.
 #[tauri::command]
 async fn test_link_speed(
     app: AppHandle,
     state: State<'_, AppState>,
     connection_id: u64,
+    link_revision: u64,
+    mode: obd_core::optimize::LinkTestMode,
 ) -> CmdResult<obd_core::optimize::LinkTestReport> {
+    use obd_core::optimize::LinkTestMode;
+    if state.link_test_running.swap(true, Ordering::AcqRel) {
+        return Err(ObdError::Refused("link_test_running").into());
+    }
     state.link_test_cancel.store(false, Ordering::Relaxed);
-    on_worker_for(&state, Some(connection_id), move |elm| {
+    let result = on_worker_for(&state, Some(connection_id), move |elm| {
         let app_state = app.state::<AppState>();
-        let report = obd_core::optimize::run_link_test_cancellable(
+        if app_state.link_revision.load(Ordering::Relaxed) != link_revision {
+            return Err(ObdError::NotConnected);
+        }
+        let budget = match mode {
+            LinkTestMode::Basic => 24,
+            LinkTestMode::Complete => 72,
+        };
+        let report = obd_core::optimize::run_link_test_mode(
             elm,
-            Duration::from_secs(48),
+            mode,
+            Duration::from_secs(budget),
             &app_state.link_test_cancel,
-        )?;
-        if !elm.info.transport.starts_with("Demo") {
-            debug::link("connection test", serde_json::to_value(&report).ok());
+        );
+        if let Ok(report) = &report
+            && !elm.info.transport.starts_with("Demo")
+        {
+            debug::link("connection test", serde_json::to_value(report).ok());
         }
         let status = obd_core::optimize::OptimizationStatus {
             wanted: elm.wanted_optimization(),
@@ -1033,9 +1049,11 @@ async fn test_link_speed(
             reason: None,
         };
         worker::report_optimization(&app, connection_id, elm, &status);
-        Ok(report)
+        report
     })
-    .await
+    .await;
+    state.link_test_running.store(false, Ordering::Release);
+    result
 }
 
 /// Stops "Test my connection" at its next request.

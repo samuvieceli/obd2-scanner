@@ -383,13 +383,13 @@ If **Adapter connected · waiting for the vehicle** appears, the adapter answere
 
 The status bar shows the total number of **valid samples per second**. One CAN request can return several samples. In large selections, RPM and speed get priority, and parameters such as temperature and fuel level are requested less frequently. The rate varies with the adapter, control unit, and selection.
 
-## 12a. Optimized connection (Test my connection)
+## 12a. Optimized connection (Optimize now)
 
-The program can learn the fastest way to read data with **your adapter in your car**. On the test car (Vgate iCar Pro 2S and Chevrolet Onix 2022), readings went from 85 to 119 per second.
+The program can learn how to read more quickly with **your adapter in your car**. In one test (Vgate iCar Pro 2S and Chevrolet Onix 2022), the rate rose from 85 to 119 readings per second.
 
-- **When the car profile is created** (after connecting to a CAN car), the program asks: **Optimize now** (about 1 minute, engine idling), **Use standard mode** or **Decide later** (asks again on the next connection). If there is a **ready-made optimization** for an adapter and a car like yours (same adapter version, same protocol and same car make), the question also offers **Use the ready-made optimization**. Use it only if your adapter and your car are the ones in the name shown.
-- **Test my connection** (**Connection** screen or **Settings → Optimized connection**): measures both ways of reading and saves a profile named after the adapter and the car, such as "ELM327 v2.3 (COM3) - My car". If the optimized mode is not worth it, the profile keeps standard mode and the program does not ask again. The test takes about 1 minute: if a recording or trip is in progress the program warns you first (they get no new data meanwhile), and the **Cancel test** button stops it at any time without changing your mode.
-- **Connection profile**: *Automatic* uses the profile of this adapter and car; you can also pick a saved profile or *Always standard mode*.
+- **Standard** uses regular readings. **Optimized** lets you select a saved or ready-made profile for the connected adapter and car. The program checks the profile before using it.
+- **Optimize now** offers **Basic test** (about 30 seconds) or **Complete test** (about 1 to 2 minutes). Basic compares standard mode with one optimized configuration. Complete compares standard mode, short groups, a single validated reply, and the combination in fast, mixed, and wide reading workloads. It looks at reading rate, losses, retries, and 95th-percentile latency. Keep the car stationary with the engine idling.
+- A completed test saves the profile and activates the optimization when it meets the criteria. Otherwise the tested pair stays on standard mode. The Complete measurements can be reopened under **Settings → Optimized connection**. If a recording or trip is in progress, the app warns that no new data will arrive during the test. Cancelling keeps the previous profile.
 - The notice **Optimized mode on** or **Standard mode** appears on the Connection screen and in Settings.
 - **Ready-made optimizations** (**Settings → Optimized connection**): profiles measured on real cars that come with the program (for now, Vgate iCar Pro 2S + Chevrolet Onix 2022) or that you imported. **Use on this car** turns one on for the connected adapter and car; if it was measured with another adapter or car, the program warns you first.
 - **Trust labels:** *Tested by you* (measured on this computer), *Tested by us* (measured on a real car by the people who make the program), *Tested by someone else* (came from a file) and *Not tested* (nobody measured it on a real car; hidden unless you tick the box to show it).
