@@ -45,5 +45,7 @@ Summary so a new agent (Claude, Codex or another) knows what is in progress befo
 | 2026-12-03 | Interface | Night theme: lighten the dim text (contrast 3.7:1, below the 4.5:1 minimum)? | Lighten it a little (e.g. #d0605a), keeping the red for night vision. | open |
 | 2026-12-03 | Interface | Should the trip summary open by itself and take the focus when the engine is turned off? | Show a notice with a "See summary" button instead of opening on top. | open |
 | 2026-12-03 | Interface | Give charts a text description for screen readers (name, last, minimum, maximum)? | Yes, it is small and does not change the screen. | open |
+| 2026-12-03 | Connection | Remember the car's protocol between program launches (ask for the last protocol first, with the automatic search if it fails)? | Yes: on the Onix, the automatic search took 6.3 s of the 8.9 s connection; with the remembered protocol it would drop to about 3 s. | open |
+| 2026-12-03 | CodeQL | After approving the `codeql.yml` PR: turn off GitHub's default CodeQL setup (Settings > Code security > CodeQL analysis) before merging, so two scans do not run. | Yes: CodeQL will skip docs-only PRs, cancel stale runs and scan Rust in PRs only when Rust changed (~6 min faster). To undo: delete the file and turn the default setup back on. | open |
 
 Rows with status `done` or `declined` and the lower-impact audit findings live in `docs/en/PENDENCIAS-HISTORICO.md`. When a row is settled, move it there.
