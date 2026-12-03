@@ -163,6 +163,10 @@ pub struct Simulator {
     spaces: bool,
     linefeeds: bool,
     searched: bool,
+    /// Protocol set with `ATSP` (kept across `ATZ`, like a real adapter).
+    saved_protocol: String,
+    /// Protocol in use: `ATTP` changes only this one. `"0"` or `"A…"` = automatic.
+    protocol: String,
     stored: Vec<&'static str>,
     pending: Vec<&'static str>,
     permanent: Vec<&'static str>,
@@ -204,6 +208,8 @@ impl Simulator {
             spaces: true,
             linefeeds: true,
             searched: false,
+            saved_protocol: "0".into(),
+            protocol: "0".into(),
             stored: vec!["P0301", "P0420"],
             pending: vec!["P0171"],
             permanent: vec!["P0420"],
@@ -497,10 +503,20 @@ impl Simulator {
         let Some(bytes) = crate::response::parse_hex_line(&cmd) else {
             return vec!["?".into()];
         };
+        // The simulated car speaks CAN 11/500 (protocol 6) only.
+        if let Some(fixed) = self.fixed_protocol()
+            && fixed != "6"
+        {
+            return vec![if matches!(fixed.as_str(), "7" | "8" | "9") {
+                "CAN ERROR".into()
+            } else {
+                "BUS INIT: ...ERROR".into()
+            }];
+        }
         let mut prefix = Vec::new();
         if !self.searched {
             self.searched = true;
-            if self.opts.quirky {
+            if self.opts.quirky && self.fixed_protocol().is_none() {
                 prefix.push("SEARCHING...".to_string());
             }
         }
@@ -510,6 +526,12 @@ impl Simulator {
         }
         prefix.extend(body);
         prefix
+    }
+
+    /// The protocol in use when it is not automatic.
+    fn fixed_protocol(&self) -> Option<String> {
+        let p = self.protocol.as_str();
+        (p != "0" && !p.starts_with('A')).then(|| p.to_string())
     }
 
     /// AT commands this adapter knows besides the ones handled one by one.
@@ -571,6 +593,7 @@ impl Simulator {
                 self.spaces = true;
                 self.linefeeds = true;
                 self.searched = false;
+                self.protocol = self.saved_protocol.clone();
                 vec![String::new(), "ELM327 v1.5".into()]
             }
             "I" => vec!["ELM327 v1.5".into()],
@@ -616,8 +639,26 @@ impl Simulator {
             "IGN" if !quirky => vec!["ON".into()],
             // Commands of each ELM327 version (see adapter_test.rs).
             a if Self::known_at(a, quirky) => ok(),
+            "DPN" if self.fixed_protocol().is_some() => vec!["6".into()],
+            "DP" if self.fixed_protocol().is_some() => vec!["ISO 15765-4 (CAN 11/500)".into()],
             "DPN" => vec!["A6".into()],
             "DP" => vec!["AUTO, ISO 15765-4 (CAN 11/500)".into()],
+            a if (a.starts_with("SP") || a.starts_with("TP")) && a.len() > 2 => {
+                let p = a[2..].to_string();
+                let valid = match p.as_bytes() {
+                    [d] | [b'A', d] => matches!(d, b'0'..=b'9' | b'A'..=b'C'),
+                    _ => false,
+                };
+                if !valid {
+                    return vec!["?".into()];
+                }
+                if a.starts_with("SP") {
+                    self.saved_protocol = p.clone();
+                }
+                self.protocol = p;
+                self.searched = false;
+                ok()
+            }
             "RV" => {
                 let e = self.engine();
                 vec![format!("{:.1}V", e.module_voltage + 0.1)]

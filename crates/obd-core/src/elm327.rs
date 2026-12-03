@@ -42,6 +42,11 @@ pub struct ElmConfig {
     /// Ask up to 6 PIDs in one request on CAN cars when the link supports it.
     /// Idea from ELMduino (MIT).
     pub multi_pid: bool,
+    /// Protocol this adapter found on this car last time (`"7"`...). With
+    /// `protocol` automatic, it is tried first with `ATTP` (not saved in the
+    /// adapter) and the normal automatic search follows if the car does not
+    /// answer. Empty or invalid = search as usual.
+    pub remembered_protocol: String,
 }
 
 impl Default for ElmConfig {
@@ -53,6 +58,7 @@ impl Default for ElmConfig {
             protocol: "0".into(),
             elm_timeout_hex: String::new(),
             multi_pid: true,
+            remembered_protocol: String::new(),
         }
     }
 }
@@ -109,6 +115,11 @@ pub struct AdapterInfo {
     /// Version string typical of clones (v1.5, v2.1, v2.2 were never sold
     /// by ELM Electronics). Informational only: clones work for most tasks.
     pub likely_clone: bool,
+    /// Remembered protocol at the last vehicle search: `Some(true)` it
+    /// answered (no automatic search), `Some(false)` it failed and the
+    /// automatic search was used, `None` not tried.
+    #[serde(default)]
+    pub remembered_protocol: Option<bool>,
 }
 
 /// Version strings used by clones: ELM Electronics never released 1.5,
@@ -123,6 +134,18 @@ pub fn looks_like_clone(version: &str) -> bool {
 fn is_reset_banner(line: &str) -> bool {
     let l = line.trim().to_ascii_uppercase();
     l.starts_with("ELM327") || l.contains("LV RESET")
+}
+
+/// A remembered protocol worth trying: one digit 1-9 or A-C (an `A` for
+/// "found automatically" in front is dropped). `"0"`, empty or anything else
+/// means none.
+fn remembered_protocol(text: &str) -> Option<String> {
+    let text = text.trim().to_ascii_uppercase();
+    let digit = match text.as_bytes() {
+        [b'A', d] | [d] => *d,
+        _ => return None,
+    };
+    matches!(digit, b'1'..=b'9' | b'A'..=b'C').then(|| (digit as char).to_string())
 }
 
 /// `ATDPN` answer: one protocol digit 1-9 or A-C, `A` first when automatic.
@@ -737,7 +760,12 @@ impl Elm327 {
 
     fn discover_vehicle(&mut self, timeout_ms: u64, search: bool) -> Result<&AdapterInfo> {
         self.standard_addressing()?;
-        let first = match self.first_contact(timeout_ms) {
+        let remembered = if search && self.config.protocol == "0" {
+            self.try_remembered_protocol()?
+        } else {
+            None
+        };
+        let first = match remembered.map_or_else(|| self.first_contact(timeout_ms), Ok) {
             Ok(f) => f,
             Err(e) if search && self.config.protocol == "0" && Self::worth_retrying(&e) => {
                 match self.try_protocols_one_by_one() {
@@ -901,6 +929,47 @@ impl Elm327 {
         }
         check_errors(&lines)?;
         filter_responses(assemble_messages(&lines), 0x01, &[0x00])
+    }
+
+    /// Tries the protocol found on this car last time, without the automatic
+    /// search. `ATTP` is not saved in the adapter (rule P2). If the car does
+    /// not answer, the adapter goes back to automatic search (`ATSP0`, as in
+    /// the setup) and `None` lets the normal search run.
+    fn try_remembered_protocol(&mut self) -> Result<Option<Vec<Vec<u8>>>> {
+        self.info.remembered_protocol = None;
+        let Some(protocol) = remembered_protocol(&self.config.remembered_protocol) else {
+            return Ok(None);
+        };
+        self.log(
+            LogDirection::Info,
+            &format!("trying remembered protocol {protocol}"),
+        );
+        if !self.at_optional(&format!("ATTP{protocol}"))? {
+            return Ok(None);
+        }
+        // K-line cars need a few seconds of bus initialization; CAN answers at once.
+        let wait = self
+            .config
+            .search_timeout_ms
+            .min(self.config.command_timeout_ms.saturating_mul(3).max(5_000));
+        match self.first_contact(wait) {
+            Ok(first) if first.iter().any(|message| message.len() >= 6) => {
+                self.info.remembered_protocol = Some(true);
+                return Ok(Some(first));
+            }
+            Err(error) if self.link_lost() || matches!(error, ObdError::AdapterReset) => {
+                return Err(error);
+            }
+            _ => {}
+        }
+        self.info.remembered_protocol = Some(false);
+        self.log(
+            LogDirection::Info,
+            &format!("remembered protocol {protocol} did not answer, searching"),
+        );
+        let sp = format!("ATSP{}", self.config.protocol);
+        self.at_optional(&sp)?;
+        Ok(None)
     }
 
     fn worth_retrying(e: &ObdError) -> bool {
@@ -1976,6 +2045,16 @@ impl Elm327 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remembered_protocol_accepts_only_one_real_protocol() {
+        assert_eq!(remembered_protocol("7").as_deref(), Some("7"));
+        assert_eq!(remembered_protocol(" a6 ").as_deref(), Some("6"));
+        assert_eq!(remembered_protocol("C").as_deref(), Some("C"));
+        for none in ["", "0", "A0", "D", "67", "?", "ATZ"] {
+            assert_eq!(remembered_protocol(none), None, "{none:?}");
+        }
+    }
 
     #[test]
     fn protocol_number_from_atdp_when_atdpn_fails() {
