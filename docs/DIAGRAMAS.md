@@ -619,7 +619,7 @@ flowchart LR
 
 ### Gravação e relatório
 
-Ao gravar, o programa guarda os parâmetros lidos (os do painel e os escolhidos a mais nos gráficos) e, junto, uma "foto" do diagnóstico: no começo, os dados do carro, os códigos de falha com o quadro congelado, a prontidão e o Modo 06; no fim, os códigos e a prontidão de novo (um código pode aparecer no meio do trajeto). Tudo isso é só leitura. O relatório é gerado depois, apenas se você pedir, a partir da última gravação ou de um arquivo JSON salvo.
+Ao gravar, o programa guarda os parâmetros lidos (os do painel e os escolhidos a mais nos gráficos) e, junto, uma "foto" do diagnóstico: no começo, os dados do carro, os códigos de falha com o quadro congelado, a prontidão e o Modo 06; no fim, os códigos e a prontidão de novo (o relatório compara as duas consultas e indica se alguma ficou indisponível ou incompleta). Tudo isso é só leitura. O relatório é gerado depois, apenas se você pedir, a partir da última gravação ou de um arquivo JSON salvo.
 
 ```mermaid
 flowchart LR

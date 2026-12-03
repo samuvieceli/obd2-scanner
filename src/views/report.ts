@@ -50,7 +50,15 @@ function cleanSnapshot(s: DiagnosticSnapshot): DiagnosticSnapshot {
   for (const k of ["vehicle", "dtcs", "freeze", "readiness"] as const) if (s[k] != null && !isObj(s[k])) delete out[k];
   if (out.vehicle && !isObj(out.vehicle.identity)) out.vehicle = { ...out.vehicle, identity: {} as NonNullable<DiagnosticSnapshot["vehicle"]>["identity"] };
   if (out.vehicle && out.vehicle.vinInfo != null && !isObj(out.vehicle.vinInfo)) out.vehicle = { ...out.vehicle, vinInfo: null };
-  if (out.dtcs) out.dtcs = { ...out.dtcs, stored: list(out.dtcs.stored), pending: list(out.dtcs.pending), permanent: list(out.dtcs.permanent) };
+  if (out.dtcs) out.dtcs = {
+    ...out.dtcs,
+    storedAvailable: Array.isArray(out.dtcs.stored) && out.dtcs.storedAvailable !== false,
+    pendingAvailable: Array.isArray(out.dtcs.pending) && out.dtcs.pendingAvailable !== false,
+    permanentSupported: Array.isArray(out.dtcs.permanent) && out.dtcs.permanentSupported !== false,
+    stored: list(out.dtcs.stored),
+    pending: list(out.dtcs.pending),
+    permanent: list(out.dtcs.permanent),
+  };
   if (out.freeze) out.freeze = { ...out.freeze, values: list(out.freeze.values) };
   if (out.readiness) out.readiness = { ...out.readiness, monitors: list(out.readiness.monitors) };
   if (s.mode06) out.mode06 = list(s.mode06).filter((x) => x && [x.value, x.min, x.max, x.mid].every((n) => typeof n === "number"));
@@ -104,15 +112,21 @@ export function buildReportHtml(r: RecordingReport, name?: string): string {
 
   // Trouble codes: as read at the start, plus any that showed up by the end.
   parts.push(`<h2>${e(t("dtc.title"))}</h2>`);
-  const startDtcs = first.dtcs;
-  const endDtcs = diag.length > 1 ? diag[diag.length - 1].dtcs : undefined;
-  if (startDtcs) {
+  const last = diag.at(-1);
+  const startDtcs = (diag.find((snap) => snap.moment === "start") ?? (first.moment === undefined ? first : undefined))?.dtcs;
+  const endDtcs = (diag.find((snap) => snap.moment === "end") ??
+    (!r.automatic && diag.length > 1 && last?.moment === undefined ? last : undefined))?.dtcs;
+  const codeLists = (codes: NonNullable<DiagnosticSnapshot["dtcs"]>) => {
     const list = (title: string, items: DtcInfo[], available?: boolean) => available === false
       ? `<div class="dtc-group"><h3>${e(title)}</h3><p>${e(t("dtc.unavailable"))}</p></div>`
       : `<div class="dtc-group"><h3>${e(title)} (${items.length})</h3>` +
       (items.length ? dtcList(items) : `<p>${e(t("dtc.noCodes"))}</p>`) + "</div>";
-    parts.push(list(t("dtc.stored"), startDtcs.stored, startDtcs.storedAvailable), list(t("dtc.pending"), startDtcs.pending, startDtcs.pendingAvailable), list(t("dtc.permanent"), startDtcs.permanent, startDtcs.permanentSupported));
-  } else parts.push(notSaved);
+    return [list(t("dtc.stored"), codes.stored, codes.storedAvailable),
+      list(t("dtc.pending"), codes.pending, codes.pendingAvailable),
+      list(t("dtc.permanent"), codes.permanent, codes.permanentSupported)];
+  };
+  if (startDtcs) parts.push(...codeLists(startDtcs));
+  else if (!endDtcs) parts.push(notSaved);
   // What the codes say together (start and end codes combined).
   const codeReports = [startDtcs, endDtcs].filter((x) => x !== undefined);
   const patterns = dtcPatterns(
@@ -135,14 +149,26 @@ export function buildReportHtml(r: RecordingReport, name?: string): string {
     ),
   ];
   if (makerCodes.length) parts.push(`<p class="sev-warning">${e(makerInfoAdvice(makerCodes, v?.vinInfo?.manufacturer))}</p>`);
-  if (endDtcs) {
-    const before = new Set(startDtcs ? [...startDtcs.stored, ...startDtcs.pending, ...startDtcs.permanent].map((d) => d.code) : []);
-    const seen = new Set<string>();
-    const fresh = [...endDtcs.stored, ...endDtcs.pending, ...endDtcs.permanent].filter((d) => !before.has(d.code) && !seen.has(d.code) && seen.add(d.code));
-    parts.push(
-      `<h3>${e(t("report.newCodes"))}</h3>`,
-      fresh.length ? `<p class="sev-warning">${e(t("report.newCodesFound"))}</p>${dtcList(fresh)}` : `<p>${e(t(endDtcs.storedAvailable === false || endDtcs.pendingAvailable === false ? "dtc.unavailable" : "report.noNewCodes"))}</p>`,
-    );
+  if (endDtcs || (!r.automatic && startDtcs)) {
+    parts.push(`<h3>${e(t("report.newCodes"))}</h3>`);
+    const comparePermanent = !!startDtcs?.permanentSupported && !!endDtcs?.permanentSupported;
+    const startIncomplete = !startDtcs?.storedAvailable || !startDtcs.pendingAvailable ||
+      (!!endDtcs?.permanentSupported && !startDtcs.permanentSupported);
+    const endIncomplete = !endDtcs?.storedAvailable || !endDtcs.pendingAvailable ||
+      (!!startDtcs?.permanentSupported && !endDtcs.permanentSupported);
+    if (!startDtcs || !endDtcs || startIncomplete || endIncomplete) {
+      if (startIncomplete) parts.push(`<p>${e(t(startDtcs ? "report.codesStartPartial" : "report.codesStartUnavailable"))}</p>`);
+      if (endIncomplete) parts.push(`<p>${e(t(endDtcs ? "report.codesEndPartial" : "report.codesEndUnavailable"))}</p>`);
+      if (endDtcs) parts.push(`<h3>${e(t("report.readAtEnd"))}</h3>`, ...codeLists(endDtcs));
+    } else {
+      const before = new Set([...startDtcs.stored, ...startDtcs.pending, ...(comparePermanent ? startDtcs.permanent : [])].map((d) => d.code));
+      const seen = new Set<string>();
+      const fresh = [...endDtcs.stored, ...endDtcs.pending, ...(comparePermanent ? endDtcs.permanent : [])]
+        .filter((d) => !before.has(d.code) && !seen.has(d.code) && seen.add(d.code));
+      parts.push(
+        fresh.length ? `<p class="sev-warning">${e(t("report.newCodesFound"))}</p>${dtcList(fresh)}` : `<p>${e(t("report.noNewCodes"))}</p>`,
+      );
+    }
   }
 
   // Freeze frames: the one read at the start and any the car took during
@@ -192,9 +218,24 @@ export function buildReportHtml(r: RecordingReport, name?: string): string {
   }
 
   // Findings along the whole trip.
-  parts.push(`<h2>${e(t("report.findings"))}</h2>`);
+  const findingsHeading = `<h2>${e(t("report.findings"))}</h2>`;
+  let mixtureNotice = "";
+  if (r.frames && r.mixture_evaluated === false) {
+    const has = (key: string) => r.stats.some((s) => s.key === key);
+    const missing = ["coolant_temp", "rpm", "closed_loop_b1"].filter((key) => !has(key));
+    const trims = [["stft_b1", "ltft_b1"], ["stft_b2", "ltft_b2"]];
+    if (!trims.some((bank) => bank.every(has))) {
+      const bank = trims.find((bank) => bank.some(has)) ?? trims[0];
+      missing.push(...bank.filter((key) => !has(key)));
+    }
+    const message = missing.length
+      ? t("report.mixtureMissing", { parameters: missing.map((key) => pidText(key).name).join(", ") })
+      : t("report.mixtureInsufficient");
+    mixtureNotice = `<p class="muted">${e(message)}</p>`;
+  }
   if (r.findings.length) {
     parts.push(
+      findingsHeading, mixtureNotice,
       `<ul>${r.findings
         .map(
           (f) =>
@@ -207,19 +248,8 @@ export function buildReportHtml(r: RecordingReport, name?: string): string {
         )
         .join("")}</ul><p class="muted">${e(t("dashboard.findingsDisclaimer"))}</p>`,
     );
-  } else parts.push(`<p class="muted">${e(t(r.frames ? "report.noFindings" : "report.noReadings"))}</p>`);
-  if (r.frames && r.mixture_evaluated === false) {
-    const has = (key: string) => r.stats.some((s) => s.key === key);
-    const missing = ["coolant_temp", "rpm", "closed_loop_b1"].filter((key) => !has(key));
-    const trims = [["stft_b1", "ltft_b1"], ["stft_b2", "ltft_b2"]];
-    if (!trims.some((bank) => bank.every(has))) {
-      const bank = trims.find((bank) => bank.some(has)) ?? trims[0];
-      missing.push(...bank.filter((key) => !has(key)));
-    }
-    const message = missing.length
-      ? t("report.mixtureMissing", { parameters: missing.map((key) => pidText(key).name).join(", ") })
-      : t("report.mixtureInsufficient");
-    parts.push("<p class=\"muted\">" + e(message) + "</p>");
+  } else {
+    parts.push(`<section class="findings-summary">${findingsHeading}${mixtureNotice}<p class="muted">${e(t(r.frames ? "report.noFindings" : "report.noReadings"))}</p></section>`);
   }
 
   const tests = (r.events ?? []).filter((event): event is Exclude<RecordedEvent, AutoEvent> =>
@@ -304,7 +334,7 @@ h3{font-size:15px;margin:16px 0 6px}table{border-collapse:collapse;width:100%}td
 th{width:45%;font-weight:600}.stats th{width:auto}.stats td{white-space:nowrap}.stats td:nth-child(2),.stats td:nth-child(3),.stats td:last-child{white-space:normal;overflow-wrap:anywhere}.muted{color:#666}li{margin:4px 0}
 .sev-critical{color:#b91c1c;font-weight:600}.sev-warning{color:#b45309}
 figure{margin:12px 0 18px;break-inside:avoid}figcaption{font-weight:600;font-size:14px;margin-bottom:4px}svg{width:100%;height:auto;display:block}
-@media print{body{margin:12mm}h2,h3{break-after:avoid}.dtc-group:has(>p),tr{break-inside:avoid}}`;
+@media print{body{margin:12mm}h2,h3{break-after:avoid}.dtc-group:has(>p),.findings-summary,tr{break-inside:avoid}}`;
 
 /** A whole report page: title, generation date and the given body. */
 export function reportPage(title: string, appVersion: string, body: string, css = ""): string {
