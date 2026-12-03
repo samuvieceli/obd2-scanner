@@ -226,7 +226,7 @@ stateDiagram-v2
     Normal --> CheckingAdapter: restart or persistent failure
     CheckingAdapter --> Normal: valid control unit reply
     CheckingAdapter --> WaitingForVehicle: adapter responds
-    WaitingForVehicle --> WaitingForVehicle: retry after five seconds while reading is active
+    WaitingForVehicle --> WaitingForVehicle: retry after five seconds while reading is active (or in the two minutes after connecting)
     WaitingForVehicle --> Normal: valid OBD reply
     CheckingAdapter --> Reconnecting: adapter unreachable
     Normal --> Reconnecting: transport lost
@@ -236,6 +236,8 @@ stateDiagram-v2
     Reconnecting --> Disconnected: three-minute deadline or cancellation
     Disconnected --> [*]
 ```
+
+When connecting, the first search is quick: the remembered protocol and the adapter's automatic search. If the car does not answer, it is almost always the ignition still off, so the app does not try each protocol one by one at that point and shows the notice right away. For the next two minutes it looks for the car on its own every five seconds, even without live reading, and connects as soon as the ignition is turned on. **Try again** runs the full search, with each protocol one by one (for a car the automatic search does not find).
 
 Reconnection locates the COM port by USB serial number or classic Bluetooth address. If that identity is missing or ambiguous (common on clone USB cables without a serial number), the screen says when connecting that there is no automatic reconnection, and the port must be selected manually. After reconnecting, the VIN confirms the car; if the car does not report its VIN, the screen asks whether it is the same car, and the recording goes on meanwhile.
 

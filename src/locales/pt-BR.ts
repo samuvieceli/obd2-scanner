@@ -448,7 +448,7 @@ const ptBR = {
     protocolDetected: "Protocolo do veículo",
     supportedPids: "Parâmetros suportados",
     kLineHint: "Carro mais antigo (em geral antes de 2008–2010, protocolos ISO 9141 ou KWP)? Esses carros usam a \"linha K\", e muitos adaptadores clones baratos não têm esse circuito. Se a ignição estiver ligada e mesmo assim não funcionar, o problema provavelmente é o adaptador: prefira um modelo de boa qualidade (OBDLink, Vgate iCar Pro, Veepeak).",
-    vehicleNoResponse: "O adaptador respondeu, mas o veículo não. Ligue a ignição (ou o motor) e clique em Tentar de novo.",
+    vehicleNoResponse: "O adaptador respondeu, mas o veículo não. Ligue a ignição (ou o motor): nos próximos 2 minutos o programa conecta sozinho. Se a ignição já estiver ligada, clique em Tentar de novo para testar os protocolos um por um.",
     vehicleWaiting: "O adaptador responde. Ligue a ignição ou o motor para o programa retomar as leituras.",
     ignitionHint: "O adaptador respondeu, mas o carro ainda não. Confira se a ignição está ligada (chave na posição de contato ou motor ligado).",
     ignitionHintMore: "O programa continua procurando o protocolo do carro e pode levar até 1 minuto. Se a ignição estava desligada, ligue-a agora: a busca segue sozinha. Se já estava ligada, aguarde ou clique em Cancelar e tente de novo.",

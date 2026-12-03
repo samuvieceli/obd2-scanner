@@ -450,7 +450,7 @@ const enUS: Messages = {
     protocolDetected: "Vehicle protocol",
     supportedPids: "Supported parameters",
     kLineHint: "Older car (usually before 2008–2010, ISO 9141 or KWP protocols)? These cars use the \"K-line\", and many cheap clone adapters lack that circuit. If the ignition is on and it still fails, the adapter is the likely cause: prefer a good-quality model (OBDLink, Vgate iCar Pro, Veepeak).",
-    vehicleNoResponse: "The adapter answered but the vehicle did not. Turn the ignition (or engine) on and click Try again.",
+    vehicleNoResponse: "The adapter answered but the vehicle did not. Turn the ignition (or engine) on: for the next 2 minutes the app connects on its own. If the ignition is already on, click Try again to try each protocol one by one.",
     vehicleWaiting: "The adapter responds. Turn on the ignition or engine to resume readings.",
     ignitionHint: "The adapter answered, but the car has not yet. Check that the ignition is on (key in the ON position or engine running).",
     ignitionHintMore: "The program keeps looking for the car's protocol, which can take up to 1 minute. If the ignition was off, turn it on now: the search goes on by itself. If it was already on, wait or click Cancel and try again.",

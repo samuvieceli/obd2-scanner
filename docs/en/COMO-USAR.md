@@ -379,7 +379,7 @@ For USB and classic Bluetooth, the app verifies the adapter's identity before re
 
 **Remembered protocol.** With the protocol set to **Automatic** (Advanced options), the app remembers the protocol that worked last time with the same adapter (port, Bluetooth or Wi-Fi address) and the same car profile. On the next connection it asks for that protocol first and skips the automatic search, which took about 6 seconds on the Onix. If the car does not answer on that protocol (another car on the same adapter, for example), the app goes back to the usual automatic search by itself. Nothing is written to the adapter or the car. Demo mode remembers nothing, and the backup without names leaves this list out.
 
-If **Adapter connected · waiting for the vehicle** appears, the adapter answered and the control unit is still out of reach. Turn on the ignition. While live reading is active, the app checks the known protocol at five-second intervals and resumes the dashboard and recording when it receives a valid response. On the Connection screen, **Try again** runs that check immediately. A communication failure leaves a gap in live charts.
+If **Adapter connected · waiting for the vehicle** appears, the adapter answered and the control unit is still out of reach. Turn on the ignition. In the first two minutes after connecting, the app looks for the car on its own every five seconds and connects as soon as the ignition is turned on, with no click needed. While live reading is active, the app checks the known protocol at five-second intervals and resumes the dashboard and recording when it receives a valid response. On the Connection screen, **Try again** runs that check immediately. A communication failure leaves a gap in live charts.
 
 The status bar shows the total number of **valid samples per second**. One CAN request can return several samples. In large selections, RPM and speed get priority, and parameters such as temperature and fuel level are requested less frequently. The rate varies with the adapter, control unit, and selection.
 
@@ -518,7 +518,7 @@ There is a **"Delete the application data"** box, unticked by default. Ticked, i
 | Symptom | What to do |
 | --- | --- |
 | "The adapter did not answer in time" | Wrong port or an adapter with no power. Check the COM port. Under *Advanced options*, increase the ATZ reset wait time. |
-| "Adapter OK, vehicle not responding" | Turn the ignition (or the engine) on and click **Try again**. On an older car (generally before 2008, ISO 9141/KWP protocols), many cheap clones lack the "K-line" circuit: switch to a good-quality adapter. |
+| "Adapter OK, vehicle not responding" | Turn the ignition (or the engine) on: in the first two minutes the app connects on its own. If the ignition was already on, click **Try again**: it tries each protocol one by one. On an older car (generally before 2008, ISO 9141/KWP protocols), many cheap clones lack the "K-line" circuit: switch to a good-quality adapter. |
 | "The port does not exist now" | The USB cable was unplugged or the Bluetooth pairing was removed. Click **Refresh** and choose the port again (pair again if needed). |
 | "The port is being used by another program" | Close other OBD apps and other windows of this program; disconnect the adapter from the phone. |
 | "Windows could not reach the Bluetooth adapter" | The adapter is out of the car, the ignition is off, it is far away or connected to a phone. Classic: if it continues, remove the pairing in Windows and pair again (PIN `1234` or `0000`). |
