@@ -130,7 +130,7 @@ Cautions: keep the laptop plugged into the car's socket and with the lid open (o
 
 ## 6f. Pre-purchase check
 
-The **Pre-purchase check** screen helps you look at a used car before buying it. It brings together the readings that reveal a car "dressed up" for sale and ends with a traffic light: **green** (nothing wrong in what OBD sees), **yellow** (points of attention) or **red** (problems). What the car does not answer appears as **Not checked**, never as green.
+The **Pre-purchase check** screen helps you look at a used car before buying it. It brings together the readings that reveal a car "dressed up" for sale and ends with a traffic light: **green** (nothing wrong in what OBD sees), **yellow** (points of attention) or **red** (problems). What the car does not answer appears as **Not checked**, never as green. If the connection changes during the check, start a new one or view the previous vehicle’s partial result.
 
 1. **Car details**: a nickname, the VIN from the document and the mileage on the dashboard. All optional, but the VIN and the mileage allow two important checks.
 2. **Engine off** (ignition on): the program reads the VIN stored in the control unit, the codes (confirmed, pending and permanent), the readiness self-tests, the counters since the last code clearing, the km driven with the check engine light on, the odometer (when the car reports it), the battery at rest and the VIN stored in each control unit.
@@ -352,7 +352,7 @@ In **Settings → Backup copy**, **Save backup copy** creates a `.json` file wit
 
 The file holds the chassis number (VIN) and the names of your cars. To share it, tick **Remove chassis number and names** (pre-purchase checks then also lose the listing name and the chassis numbers read). The shared copy also excludes connection profiles and optimizations, which can include car names and adapter identifiers.
 
-**Restore backup copy** opens the file, checks everything and shows a summary. **Merge with mine** adds what is missing. Matching chassis numbers identify the same car, and different numbers keep cars separate even if their profile IDs match. **Replace** uses the settings and cars from the backup after confirmation and keeps the profiles needed to access local trips. End the connection, recording, and any active trip before restoring. Both modes preserve existing trips and results and add the missing ones (each list keeps its usual limit: 300 performance results, 30 pre-purchase checks and 100 drives; beyond that, the newest stay). Backups made before this version still open normally, just without these results. After restoring, the program reloads by itself.
+**Restore backup copy** opens the file, checks everything and shows a summary. **Merge with mine** adds what is missing. Matching chassis numbers identify the same car, and different numbers keep cars separate even if their profile IDs match. **Replace** uses the settings and cars from the backup after confirmation and keeps the profiles needed to access local trips. End the connection, recording, and any active trip before restoring. Both modes preserve existing trips and results and add the missing ones (each list keeps its usual limit: 300 performance results, 30 pre-purchase checks and 100 drives; beyond that, the newest stay). Backups made before this version still open normally, just without these results. After restoring, the program reloads by itself. A profile with linked trips, drives, or performance tests cannot be deleted, so its history remains accessible.
 
 If a previously restored trip is missing its samples, a complete copy of the same trip can recover them. If the program cannot read trip samples for export, it reports the problem and stops the export.
 
@@ -452,7 +452,7 @@ What is written down: every command sent to the adapter and every answer, with h
 - **Notes where every file was saved**: PDFs, CSVs, JSONs, images, reports, recordings, black-box files and the diary's own `.zip` package appear in the diary with the full path (the path only, never the contents). In **Private** mode, the Windows user name inside the path is hidden.
 - **Privacy:** it uses the privacy switch of **Settings → AI**. In **Private** (default), the VIN (also when it comes coded inside the adapter's answer), the plate, the profile name, your Windows user name and the end of the Bluetooth address are hidden. When a diary is exported or read by AI in **Private**, interface and error events with labels or messages keep only the event type (for example, "click button: [oculto]"). This also protects sessions where privacy changed during recording.
 - **Space:** about 5 MB per hour of use; up to 50 MB per session and 200 MB in all (the oldest sessions go first).
-- It stays on when the program is reopened and **turns itself off after 7 days**.
+- It stays on when the program is reopened and **turns itself off after 7 days**, even while the program is open.
 - **Straight in Claude Desktop:** with AI access on ([13d](#13d-ai-claude-desktop)), check **Let Claude Desktop read the debug sessions**. Then just ask, for example: "look at the last debug session and tell me why the connection dropped". Each query shows in the access log.
 
 ## 13f. Vehicle and readiness
