@@ -523,18 +523,20 @@ stateDiagram-v2
 
 ## 7. Perfis de veículos e unidades
 
-Cada carro tem um perfil (combustível, cilindrada, alertas, resultados de desempenho). O programa reconhece o carro pelo chassi (VIN). As unidades só mudam o que aparece na tela: por dentro tudo continua no sistema métrico do OBD2.
+Cada carro tem um perfil (combustível, cilindrada, alertas, resultados de desempenho). O programa reconhece o carro pelo chassi (VIN). Nada é salvo até o perfil do carro estar definido, e com o carro conectado o perfil não pode ser trocado. As unidades só mudam o que aparece na tela: por dentro tudo continua no sistema métrico do OBD2.
 
 ```mermaid
 flowchart TB
     connect["Conectar"] --> vin["Ler o chassi (VIN)"]
     vin --> q1{"Algum perfil tem<br/>esse VIN?"}
     q1 -- sim --> switch["Ativa esse perfil"]
-    q1 -- não --> q2{"Criar perfil<br/>para este VIN?"}
-    q2 -- sim --> learn["Cria um perfil para esse VIN"]
-    q2 -- não --> default["Usa Padrão e separa<br/>o histórico por VIN"]
-    vin -- indisponível --> manual["Perfil escolhido ou<br/>Sem identificação"]
-    switch & learn --> use["Consumo, alertas e desempenho<br/>usam os dados desse carro"]
+    q1 -- não --> ask{"Qual carro é este?<br/>(nada é salvo até responder)"}
+    vin -- indisponível --> ask
+    ask -- "criar perfil" --> learn["Cria um perfil<br/>(com o VIN, se houver)"]
+    ask -- "perfil ainda sem VIN" --> adopt["Esse perfil guarda o VIN"]
+    ask -- "não salvar" --> off["Mostra as leituras,<br/>não guarda nada"]
+    switch & learn & adopt --> use["Consumo, alertas, desempenho e histórico<br/>usam só os dados desse carro"]
+    demo["Modo demonstração"] --> padrao["Perfil Padrão limpo,<br/>apagado ao sair; nada é salvo"]
 
     raw["Valor do carro<br/>(métrico: km/h, °C, kPa)"] --> conv["units.ts<br/>converte só na hora de mostrar"]
     conv --> screen["Tela: mph, °F, psi, bar,<br/>milhas, galões, mpg..."]
