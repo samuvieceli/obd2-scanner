@@ -11,6 +11,8 @@ Decisões já resolvidas (`feita` ou `recusada`) e achados de menor potencial da
 | 03/12/2026 | Relatório | Deixar fora do mínimo e do máximo do relatório os quadros com ignição ligada e motor parado? | O resumo mostra separadamente os extremos com motor parado ou em partida e com motor funcionando. | feita |
 | 03/12/2026 | Conexão | Lembrar o protocolo do carro entre uma abertura e outra do programa (pedir primeiro o último protocolo, com busca automática se falhar)? | Sim: no Onix, a busca automática levou 6,3 s dos 8,9 s da conexão; com o protocolo lembrado cairia para cerca de 3 s. | feita |
 
+| 03/12/2026 | Otimização da conexão | Apresentar Padrão, Otimizado e Otimizar agora, com teste Básico e Completo? | Sim. Validar perfis salvos ou prontos ao aplicar. No Completo, testar mais combinações de leitura dentro dos limites existentes, com cancelamento, comparação de estabilidade e volta ao padrão se necessário. | feita |
+
 ## Achados de menor potencial da auditoria
 
 - **Quadro congelado:** o mapa de sensores de uma central secundária pode impedir a tentativa alternativa da central que registrou a falha.

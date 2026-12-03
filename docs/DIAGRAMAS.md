@@ -257,9 +257,10 @@ flowchart TD
     D -- "Não: pede de novo sem o dígito" --> E{Três falhas?}
     E -- Não --> O
     E -- Sim --> P
-    T[Testar minha conexão] --> R[Rodadas: padrão, otimizado, padrão, otimizado]
-    R --> V{Mesmo carro e conexão, teste concluído?}
-    V -- Sim --> S[Salva o perfil com a forma recomendada]
+    T[Otimizar agora] --> TB[Básico: padrão e otimizado]
+    T --> TC[Completo: quatro configurações em três cargas de leitura]
+    TB & TC --> V{Mesmo carro e conexão, teste concluído?}
+    V -- Sim --> S[Salva o perfil e ativa a recomendação]
     V -- Não --> X[Não salva perfil]
     S --> B
     K[Otimizações prontas: embutidas no programa ou importadas de arquivo] --> M{Mesma versão do adaptador, protocolo e marca?}

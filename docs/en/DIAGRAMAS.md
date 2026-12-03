@@ -257,9 +257,10 @@ flowchart TD
     D -- "No: ask again without the digit" --> E{Three failures?}
     E -- No --> O
     E -- Yes --> P
-    T[Test my connection] --> R[Rounds: standard, optimized, standard, optimized]
-    R --> V{Same car and connection, test complete?}
-    V -- Yes --> S[Saves the profile with the recommended way]
+    T[Optimize now] --> TB[Basic: standard and optimized]
+    T --> TC[Complete: four configurations across three reading workloads]
+    TB & TC --> V{Same car and connection, test complete?}
+    V -- Yes --> S[Saves the profile and activates the recommendation]
     V -- No --> X[Does not save a profile]
     S --> B
     K[Ready-made optimizations: built into the program or imported from a file] --> M{Same adapter version, protocol and make?}

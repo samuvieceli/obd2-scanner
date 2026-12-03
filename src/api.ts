@@ -398,8 +398,17 @@ export interface OptimizationStatus {
 export interface LinkTestRound {
   readingsPerS: number;
   medianMs: number;
+  p95Ms: number;
   requests: number;
   failures: number;
+}
+
+export type LinkTestMode = "basic" | "complete";
+
+export interface LinkTestScenario {
+  name: "fast" | "mixed" | "wide";
+  pids: number[];
+  candidates: { rule: LinkOptimization; round: LinkTestRound; reason: OptimizationReason | null }[];
 }
 
 /** "Test my connection": standard and optimized ways measured on this adapter and car. */
@@ -410,6 +419,7 @@ export interface LinkTestReport {
   gainPercent: number | null;
   reason: OptimizationReason | null;
   pids: number[];
+  scenarios?: LinkTestScenario[];
 }
 
 export interface EcuInfo {
@@ -599,7 +609,8 @@ export const api = {
   testAdapter: () => invoke<AdapterReport>("test_adapter"),
   setLinkOptimization: (connectionId: number, wanted: LinkOptimization) =>
     invoke<OptimizationStatus>("set_link_optimization", { connectionId, wanted }),
-  testLinkSpeed: (connectionId: number) => invoke<LinkTestReport>("test_link_speed", { connectionId }),
+  testLinkSpeed: (connectionId: number, linkRevision: number, mode: LinkTestMode) =>
+    invoke<LinkTestReport>("test_link_speed", { connectionId, linkRevision, mode }),
   cancelLinkTest: () => invoke<void>("cancel_link_test"),
   scanEcus: () => invoke<EcuInfo[]>("scan_ecus"),
   readVehicleInfo: () => invoke<VehicleInfo>("read_vehicle_info"),

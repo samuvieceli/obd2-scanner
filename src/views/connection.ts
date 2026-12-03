@@ -13,7 +13,7 @@ import { driveInProgress, endDriveForOtherVehicle } from "./drive-summary";
 import { active as activeJourney, endJourney } from "../journey-live";
 import { loadMaker } from "../maker";
 import { currentHistoryVehicle } from "../history";
-import { applyLinkProfile, carIdentified, linkChoiceField, linkModeBadge, openLinkTest } from "./link-optimization";
+import { applyLinkProfile, carIdentified, linkChoiceField, linkModeBadge, openLinkTestChoice } from "./link-optimization";
 
 /** Picks the vehicle profile of the connected car and says so. */
 let offeredVin: { connectionId: number; vin: string } | null = null;
@@ -821,7 +821,7 @@ export function mount(root: HTMLElement) {
     const fill = () => {
       clear(box);
       box.append(
-        h("div", { class: "row wrap" }, linkModeBadge(), button(t("linkOpt.test"), openLinkTest, "ghost", { title: t("linkOpt.testHelp") })),
+        h("div", { class: "row wrap" }, linkModeBadge(), button(t("linkOpt.test"), openLinkTestChoice, "ghost", { title: t("linkOpt.testHelp") })),
         linkChoiceField(),
       );
     };

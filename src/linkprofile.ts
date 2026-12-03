@@ -8,7 +8,7 @@
 // profile only says HOW to ask for data (two on/off options): it carries no
 // adapter command, so a file from someone else cannot write anything to the
 // car or the adapter, and every profile is checked again at each connection.
-import type { AdapterInfo, LinkOptimization, LinkTestReport } from "./api";
+import type { AdapterInfo, LinkOptimization, LinkTestReport, LinkTestScenario } from "./api";
 import { isFiniteNumber, isRecord } from "./storage";
 
 /**
@@ -60,6 +60,8 @@ export interface LinkProfile extends LinkRecipe {
   carProfile: string;
   /** Ready-made profile it was copied from, if any. */
   from?: string;
+  /** Detailed measurements from a Complete test on this computer. */
+  scenarios?: LinkTestScenario[];
 }
 
 export const EMPTY_FIT: LinkFit = { adapterName: "", adapterVersion: "", protocol: "", make: "", model: "" };
@@ -83,8 +85,7 @@ export function adapterKey(a: Pick<AdapterInfo, "version" | "transport">): strin
 /** The profile to use now, or null for the standard mode. */
 export function chosenProfile(list: LinkProfile[], choice: LinkChoice, carProfile: string, adapter: string): LinkProfile | null {
   if (choice === "standard") return null;
-  if (choice !== "auto") return list.find((p) => p.id === choice) ?? null;
-  return list.find((p) => p.carProfile === carProfile && p.adapter === adapter) ?? null;
+  return list.find((p) => p.carProfile === carProfile && p.adapter === adapter && (choice === "auto" || p.id === choice)) ?? null;
 }
 
 /** "6" for "A6" or " 6 ": the protocol without the "found automatically" mark. */
@@ -160,6 +161,7 @@ export function profileFromTest(report: LinkTestReport, adapter: string, car: { 
     testedAt: now,
     standardRate: report.standard.readingsPerS,
     optimizedRate: report.optimized?.readingsPerS ?? null,
+    ...(report.scenarios?.length ? { scenarios: report.scenarios } : {}),
   };
 }
 
@@ -189,6 +191,22 @@ function isRecipe(x: unknown): x is LinkRecipe {
     && isFiniteNumber(x.testedAt) && isFiniteNumber(x.standardRate) && (x.optimizedRate === null || isFiniteNumber(x.optimizedRate));
 }
 
+const SCENARIOS: readonly string[] = ["fast", "mixed", "wide"];
+const TEST_REASONS: readonly string[] = ["not_can", "no_headers", "no_pids", "several_units", "refused", "check_failed", "fallback"];
+const nonnegative = (v: unknown): v is number => isFiniteNumber(v) && v >= 0;
+
+function validScenarios(value: unknown): value is LinkTestScenario[] {
+  return Array.isArray(value) && value.length <= SCENARIOS.length && value.every((scenario) =>
+    isRecord(scenario) && typeof scenario.name === "string" && SCENARIOS.includes(scenario.name) &&
+    Array.isArray(scenario.pids) && scenario.pids.length <= 12 &&
+    scenario.pids.every((pid) => nonnegative(pid) && Number.isInteger(pid) && pid <= 255) &&
+    Array.isArray(scenario.candidates) && scenario.candidates.length === 4 && scenario.candidates.every((c) =>
+      isRecord(c) && isRule(c.rule) && (c.reason === null || typeof c.reason === "string" && TEST_REASONS.includes(c.reason)) &&
+      isRecord(c.round) && [c.round.readingsPerS, c.round.medianMs, c.round.p95Ms, c.round.requests, c.round.failures].every(nonnegative),
+    ),
+  );
+}
+
 /** "ELM327 v2.3 (COM3)" → "ELM327 v2.3": the version part of an adapter key. */
 const versionOfKey = (key: string) => key.replace(/\s*\(.*$/, "").trim();
 
@@ -204,7 +222,8 @@ export function validProfiles(v: unknown): LinkProfile[] {
     const old = p.trust === undefined && p.fit === undefined;
     const x = old ? { ...p, trust: "you", fit: { ...EMPTY_FIT, adapterVersion: versionOfKey(p.adapter) } } : p;
     if (!isRecipe(x) || (x.from !== undefined && typeof x.from !== "string")) return [];
-    return [x as unknown as LinkProfile];
+    const { scenarios, ...profile } = x;
+    return [{ ...profile, ...(validScenarios(scenarios) ? { scenarios } : {}) } as unknown as LinkProfile];
   });
 }
 

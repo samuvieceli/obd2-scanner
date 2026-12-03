@@ -79,6 +79,7 @@ it("does not save a link test after the same connection reconnects", async () =>
 
 it("keeps the selected connection profile selected after retesting it", async () => {
   vi.stubGlobal("document", { body: fake() });
+  vi.stubGlobal("localStorage", { setItem: vi.fn() });
   state.connection = "connected";
   state.adapter = { ...adapter, transport: "COM3" };
   state.connectionId = 5;
@@ -90,4 +91,38 @@ it("keeps the selected connection profile selected after retesting it", async ()
   expect(prefs().linkProfiles).toHaveLength(1);
   expect(prefs().linkChoice).toBe(prefs().linkProfiles[0].id);
   expect(prefs().linkChoice).not.toBe(old.id);
+});
+
+it("persists and applies the Complete winner even when Standard had been selected", async () => {
+  vi.stubGlobal("document", { body: fake() });
+  const setItem = vi.fn();
+  vi.stubGlobal("localStorage", { setItem });
+  state.connection = "connected";
+  state.adapter = { ...adapter, transport: "COM3" };
+  state.connectionId = 6;
+  savePrefs({ linkProfiles: [], linkChoice: "standard" });
+  const recommended = { shortGroups: true, responseCount: false };
+  const test = vi.spyOn(api, "testLinkSpeed").mockResolvedValue({ ...report, recommended });
+  const apply = vi.spyOn(api, "setLinkOptimization").mockResolvedValue({ wanted: recommended, active: recommended, reason: null });
+  await openLinkTest("complete");
+  await vi.waitFor(() => expect(apply).toHaveBeenCalledWith(6, recommended));
+  expect(test).toHaveBeenCalledWith(6, state.linkRevision, "complete");
+  const saved = JSON.parse(setItem.mock.calls.at(-1)![1]);
+  expect(saved.linkProfiles[0].rule).toEqual(recommended);
+  expect(saved.linkChoice).toBe("auto");
+});
+
+it("does not activate a winner if the preferences cannot be saved", async () => {
+  vi.stubGlobal("document", { body: fake() });
+  vi.stubGlobal("localStorage", { setItem: () => { throw new Error("full"); } });
+  state.connection = "connected";
+  state.adapter = { ...adapter, transport: "COM3" };
+  state.connectionId = 7;
+  const previous = prefs();
+  vi.spyOn(api, "testLinkSpeed").mockResolvedValue({ ...report, recommended: { shortGroups: true, responseCount: false } });
+  const apply = vi.spyOn(api, "setLinkOptimization");
+  await openLinkTest("complete");
+  await new Promise((ok) => setTimeout(ok, 0));
+  expect(prefs()).toBe(previous);
+  expect(apply).not.toHaveBeenCalled();
 });

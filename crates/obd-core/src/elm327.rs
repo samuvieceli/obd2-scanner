@@ -1240,7 +1240,22 @@ impl Elm327 {
             && self.info.is_can()
             && optimize::fits_single_frame(pids);
         if !digit_allowed {
-            return self.read_live_once(pids, false);
+            let result = self.read_live_once(pids, false);
+            if self.optimization.short_groups && !self.optimization.response_count && pids.len() > 1
+            {
+                if result
+                    .as_ref()
+                    .is_ok_and(|got| optimize::count_read(pids, got) == pids.len())
+                {
+                    self.forgive_optimization_failure();
+                } else if !self.link_lost() {
+                    self.digit_strikes += 1;
+                    if self.digit_strikes >= DIGIT_STRIKES {
+                        self.disable_live_optimization();
+                    }
+                }
+            }
+            return result;
         }
         let Some(sender) = self.digit_checked.get(pids).copied() else {
             let got = self.read_live_once(pids, false)?;
@@ -1257,11 +1272,7 @@ impl Elm327 {
                 if self.last_live_senders == 1
                     && optimize::complete_from(pids, got) == Some(Some(sender)) =>
             {
-                self.digit_good += 1;
-                if self.digit_good >= DIGIT_FORGIVE {
-                    self.digit_good = 0;
-                    self.digit_strikes = 0;
-                }
+                self.forgive_optimization_failure();
                 return with_digit;
             }
             Ok(_) => false,
@@ -1284,12 +1295,7 @@ impl Elm327 {
                 "answer with the response-count digit failed, plain request worked",
             );
             if refused || self.digit_strikes >= DIGIT_STRIKES {
-                self.set_optimization(LinkOptimization::STANDARD);
-                self.optimization_event = Some(optimize::reason::FALLBACK);
-                self.log(
-                    LogDirection::Info,
-                    "connection profile turned off: back to standard mode",
-                );
+                self.disable_live_optimization();
             }
         }
         Ok(plain)
@@ -1297,6 +1303,23 @@ impl Elm327 {
 
     pub(crate) fn digit_retried(&self) -> bool {
         self.digit_retried
+    }
+
+    fn forgive_optimization_failure(&mut self) {
+        self.digit_good += 1;
+        if self.digit_good >= DIGIT_FORGIVE {
+            self.digit_good = 0;
+            self.digit_strikes = 0;
+        }
+    }
+
+    fn disable_live_optimization(&mut self) {
+        self.set_optimization(LinkOptimization::STANDARD);
+        self.optimization_event = Some(optimize::reason::FALLBACK);
+        self.log(
+            LogDirection::Info,
+            "connection profile turned off: back to standard mode",
+        );
     }
 
     /// One live request, with or without the response-count digit.

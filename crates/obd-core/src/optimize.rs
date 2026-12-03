@@ -58,6 +58,14 @@ impl LinkOptimization {
         short_groups: true,
         response_count: true,
     };
+    pub const SHORT_GROUPS: Self = Self {
+        short_groups: true,
+        response_count: false,
+    };
+    pub const RESPONSE_COUNT: Self = Self {
+        short_groups: false,
+        response_count: true,
+    };
 
     pub fn is_standard(&self) -> bool {
         *self == Self::STANDARD
@@ -152,6 +160,14 @@ pub(crate) fn complete_from(
 /// Checks `wanted` on this adapter and car and turns on what passed.
 /// Never fails: anything wrong leaves the standard behaviour, with a reason.
 pub fn apply(elm: &mut Elm327, wanted: LinkOptimization) -> OptimizationStatus {
+    apply_checked(elm, wanted, &AtomicBool::new(false))
+}
+
+fn apply_checked(
+    elm: &mut Elm327,
+    wanted: LinkOptimization,
+    cancel: &AtomicBool,
+) -> OptimizationStatus {
     elm.set_optimization(LinkOptimization::STANDARD);
     elm.set_wanted_optimization(wanted);
     let status = |active, reason| OptimizationStatus {
@@ -163,11 +179,16 @@ pub fn apply(elm: &mut Elm327, wanted: LinkOptimization) -> OptimizationStatus {
         status(wanted, None)
     } else if !elm.info.is_can() {
         status(LinkOptimization::STANDARD, Some(reason::NOT_CAN))
-    } else if !wanted.response_count {
-        status(wanted, None)
+    } else if wanted.short_groups && !elm.config.multi_pid {
+        status(LinkOptimization::STANDARD, Some(reason::NO_PIDS))
     } else {
         elm.set_optimization(wanted);
-        match check_digit(elm) {
+        let check = if wanted.response_count {
+            check_digit(elm, cancel)
+        } else {
+            check_short_groups(elm, cancel)
+        };
+        match check {
             Ok(()) => status(wanted, None),
             Err(why) => status(LinkOptimization::STANDARD, Some(why)),
         }
@@ -187,15 +208,49 @@ pub fn apply(elm: &mut Elm327, wanted: LinkOptimization) -> OptimizationStatus {
     result
 }
 
+pub(crate) fn count_read(pids: &[u8], got: &[(String, f64, Option<u32>)]) -> usize {
+    pids.iter()
+        .filter(|pid| {
+            got.iter().any(|(key, value, _)| {
+                value.is_finite() && crate::pid::find_by_key(key).is_some_and(|d| d.pid == **pid)
+            })
+        })
+        .count()
+}
+
+fn check_short_groups(
+    elm: &mut Elm327,
+    cancel: &AtomicBool,
+) -> std::result::Result<(), &'static str> {
+    let pids = check_pids(elm);
+    let group = single_frame_groups(&pids)
+        .into_iter()
+        .find(|g| g.len() > 1)
+        .ok_or(reason::NO_PIDS)?;
+    if cancel.load(Ordering::Relaxed) {
+        return Err(CANCELLED);
+    }
+    let got = elm
+        .read_live_once(&group, false)
+        .map_err(|_| reason::CHECK_FAILED)?;
+    if count_read(&group, &got) != group.len() {
+        return Err(reason::CHECK_FAILED);
+    }
+    Ok(())
+}
+
 /// Asks one single-frame group without and then with the digit; both must
 /// give every PID, from the same single unit.
-fn check_digit(elm: &mut Elm327) -> std::result::Result<(), &'static str> {
+fn check_digit(elm: &mut Elm327, cancel: &AtomicBool) -> std::result::Result<(), &'static str> {
     let pids = check_pids(elm);
     let Some(group) = single_frame_groups(&pids).into_iter().find(|g| g.len() > 1) else {
         return Err(reason::NO_PIDS);
     };
     let mut sender = None;
     for _ in 0..2 {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(CANCELLED);
+        }
         let got = elm
             .read_live_once(&group, false)
             .map_err(|_| reason::NO_PIDS)?;
@@ -213,6 +268,9 @@ fn check_digit(elm: &mut Elm327) -> std::result::Result<(), &'static str> {
     }
     let sender = sender.ok_or(reason::NO_HEADERS)?;
     for _ in 0..5 {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(CANCELLED);
+        }
         match elm.read_live_once(&group, true) {
             Ok(got)
                 if elm.last_live_senders() == 1
@@ -233,9 +291,35 @@ pub struct LinkTestRound {
     pub readings_per_s: f64,
     /// Middle request time, in milliseconds.
     pub median_ms: f64,
+    /// Latency below which 95% of requests completed.
+    pub p95_ms: f64,
     pub requests: u32,
     /// Requests that failed, missed a PID or needed a retry without the digit.
     pub failures: u32,
+}
+
+#[derive(Debug, Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LinkTestMode {
+    #[default]
+    Basic,
+    Complete,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkTestCandidate {
+    pub rule: LinkOptimization,
+    pub round: LinkTestRound,
+    pub reason: Option<&'static str>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkTestScenario {
+    pub name: &'static str,
+    pub pids: Vec<u8>,
+    pub candidates: Vec<LinkTestCandidate>,
 }
 
 /// Result of "Test my connection": both ways measured on this adapter and car.
@@ -252,6 +336,8 @@ pub struct LinkTestReport {
     pub reason: Option<&'static str>,
     /// PIDs measured.
     pub pids: Vec<u8>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub scenarios: Vec<LinkTestScenario>,
 }
 
 /// Smallest gain worth a profile, in percent.
@@ -272,6 +358,10 @@ impl Tally {
         let mut times = self.times.clone();
         times.sort_by(f64::total_cmp);
         let median_ms = times.get(times.len() / 2).copied().unwrap_or_default();
+        let p95_ms = times
+            .get((times.len() * 95).div_ceil(100).saturating_sub(1))
+            .copied()
+            .unwrap_or_default();
         let secs = self.elapsed.as_secs_f64();
         LinkTestRound {
             readings_per_s: if secs > 0.0 {
@@ -280,6 +370,7 @@ impl Tally {
                 0.0
             },
             median_ms: (median_ms * 10.0).round() / 10.0,
+            p95_ms: (p95_ms * 10.0).round() / 10.0,
             requests: times.len() as u32,
             failures: self.failures,
         }
@@ -296,7 +387,9 @@ fn measure(
     tally: &mut Tally,
     cancel: &AtomicBool,
 ) -> Result<bool> {
-    let groups: Vec<Vec<u8>> = if mode.short_groups {
+    let groups: Vec<Vec<u8>> = if !elm.config.multi_pid || !elm.info.is_can() {
+        pids.iter().map(|pid| vec![*pid]).collect()
+    } else if mode.short_groups {
         single_frame_groups(pids)
     } else {
         pids.chunks(MAX_PIDS_PER_REQUEST)
@@ -304,40 +397,35 @@ fn measure(
             .collect()
     };
     let start = Instant::now();
-    while start.elapsed() < budget {
-        for group in &groups {
-            if cancel.load(Ordering::Relaxed) {
-                tally.elapsed += start.elapsed();
-                return Err(ObdError::Refused(CANCELLED));
-            }
-            let asked = Instant::now();
-            let result = elm.read_live_pids(group);
-            tally.times.push(asked.elapsed().as_secs_f64() * 1000.0);
-            match result {
-                Ok(got) => {
-                    let read = group
-                        .iter()
-                        .filter(|pid| {
-                            got.iter().any(|(key, _, _)| {
-                                crate::pid::find_by_key(key).is_some_and(|d| d.pid == **pid)
-                            })
-                        })
-                        .count();
-                    tally.readings += read as u32;
-                    if read < group.len() || elm.digit_retried() {
-                        tally.failures += 1;
-                    }
+    for group in groups
+        .iter()
+        .cycle()
+        .take_while(|_| start.elapsed() < budget)
+    {
+        if cancel.load(Ordering::Relaxed) {
+            tally.elapsed += start.elapsed();
+            return Err(ObdError::Refused(CANCELLED));
+        }
+        let asked = Instant::now();
+        let result = elm.read_live_pids(group);
+        tally.times.push(asked.elapsed().as_secs_f64() * 1000.0);
+        match result {
+            Ok(got) => {
+                let read = count_read(group, &got);
+                tally.readings += read as u32;
+                if read < group.len() || elm.digit_retried() {
+                    tally.failures += 1;
                 }
-                Err(
-                    e @ (ObdError::NotConnected | ObdError::Connection(_) | ObdError::AdapterReset),
-                ) => return Err(e),
-                Err(e) if elm.link_lost() => return Err(e),
-                Err(_) => tally.failures += 1,
             }
-            if elm.optimization() != mode {
-                tally.elapsed += start.elapsed();
-                return Ok(false);
-            }
+            Err(
+                e @ (ObdError::NotConnected | ObdError::Connection(_) | ObdError::AdapterReset),
+            ) => return Err(e),
+            Err(e) if elm.link_lost() => return Err(e),
+            Err(_) => tally.failures += 1,
+        }
+        if elm.optimization() != mode {
+            tally.elapsed += start.elapsed();
+            return Ok(false);
         }
     }
     tally.elapsed += start.elapsed();
@@ -362,15 +450,31 @@ pub fn run_link_test_cancellable(
     budget: Duration,
     cancel: &AtomicBool,
 ) -> Result<LinkTestReport> {
+    run_link_test_mode(elm, LinkTestMode::Basic, budget, cancel)
+}
+
+pub fn run_link_test_mode(
+    elm: &mut Elm327,
+    mode: LinkTestMode,
+    budget: Duration,
+    cancel: &AtomicBool,
+) -> Result<LinkTestReport> {
+    check_cancel(cancel)?;
     let before = elm.wanted_optimization();
-    let result = measure_both_ways(elm, budget, cancel);
-    if matches!(
-        result,
-        Err(ObdError::NotConnected
-            | ObdError::Connection(_)
-            | ObdError::Io(_)
-            | ObdError::AdapterReset)
-    ) {
+    let result = match mode {
+        LinkTestMode::Basic => measure_both_ways(elm, budget, cancel),
+        LinkTestMode::Complete => measure_complete(elm, budget, cancel),
+    };
+    let _ = elm.take_optimization_event();
+    if elm.link_lost()
+        || matches!(
+            result,
+            Err(ObdError::NotConnected
+                | ObdError::Connection(_)
+                | ObdError::Io(_)
+                | ObdError::AdapterReset)
+        )
+    {
         // The link is gone: only remember what was asked; the check runs
         // again when the program reconnects.
         elm.set_optimization(LinkOptimization::STANDARD);
@@ -406,6 +510,7 @@ fn measure_both_ways(
     let mut reason = None;
     let mut tried = false;
     for step in 0..4 {
+        check_cancel(cancel)?;
         if step % 2 == 0 {
             apply(elm, LinkOptimization::STANDARD);
             measure(
@@ -418,7 +523,8 @@ fn measure_both_ways(
             )?;
             continue;
         }
-        let status = apply(elm, LinkOptimization::OPTIMIZED);
+        let status = apply_checked(elm, LinkOptimization::OPTIMIZED, cancel);
+        check_cancel(cancel)?;
         if let Some(why) = status.reason {
             reason = Some(why);
             break;
@@ -436,6 +542,7 @@ fn measure_both_ways(
             break;
         }
     }
+    check_cancel(cancel)?;
     let standard = standard.round();
     let optimized = tried.then(|| optimized.round());
     let gain_percent = optimized
@@ -443,10 +550,9 @@ fn measure_both_ways(
         .filter(|_| standard.readings_per_s > 0.0)
         .map(|o| ((o.readings_per_s / standard.readings_per_s - 1.0) * 1000.0).round() / 10.0);
     let worth = reason.is_none()
+        && stable(&standard)
         && gain_percent.is_some_and(|g| g >= MIN_GAIN_PERCENT)
-        && optimized
-            .as_ref()
-            .is_some_and(|o| f64::from(o.failures) <= f64::from(o.requests) * MAX_FAILURE_RATIO);
+        && optimized.as_ref().is_some_and(stable);
     Ok(LinkTestReport {
         standard,
         optimized,
@@ -458,12 +564,191 @@ fn measure_both_ways(
         gain_percent,
         reason,
         pids,
+        scenarios: Vec::new(),
     })
+}
+
+const COMPLETE_RULES: [LinkOptimization; 4] = [
+    LinkOptimization::STANDARD,
+    LinkOptimization::SHORT_GROUPS,
+    LinkOptimization::RESPONSE_COUNT,
+    LinkOptimization::OPTIMIZED,
+];
+
+fn check_cancel(cancel: &AtomicBool) -> Result<()> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(ObdError::Refused(CANCELLED));
+    }
+    Ok(())
+}
+
+fn complete_workloads(elm: &Elm327) -> Vec<(&'static str, Vec<u8>)> {
+    const MIXED: &[u8] = &[0x0D, 0x05, 0x0C, 0x10, 0x11, 0x0F, 0x42];
+    const WIDE: &[u8] = &[
+        0x0C, 0x0D, 0x05, 0x04, 0x11, 0x10, 0x0B, 0x0F, 0x42, 0x33, 0x46, 0x5E,
+    ];
+    let supported = &elm.info.supported_pids;
+    [
+        ("fast", &[0x0C, 0x0D][..]),
+        ("mixed", MIXED),
+        ("wide", WIDE),
+    ]
+    .into_iter()
+    .filter_map(|(name, pids)| {
+        let pids: Vec<_> = pids
+            .iter()
+            .copied()
+            .filter(|pid| supported.contains(pid))
+            .collect();
+        (!pids.is_empty()).then_some((name, pids))
+    })
+    .collect()
+}
+
+fn measure_complete(
+    elm: &mut Elm327,
+    budget: Duration,
+    cancel: &AtomicBool,
+) -> Result<LinkTestReport> {
+    check_cancel(cancel)?;
+    let workloads = complete_workloads(elm);
+    if workloads.is_empty() {
+        return Err(ObdError::NoData);
+    }
+    let slice = budget / (2 * (workloads.len() * COMPLETE_RULES.len()) as u32);
+    let mut totals: [Tally; 4] = std::array::from_fn(|_| Tally::default());
+    let mut scenarios = Vec::new();
+    for (name, pids) in workloads {
+        let mut tallies: [Tally; 4] = std::array::from_fn(|_| Tally::default());
+        let mut reasons = [None; 4];
+        // Reverse the order on the second pass to reduce the effect of drift.
+        for i in [0, 1, 2, 3, 3, 2, 1, 0] {
+            check_cancel(cancel)?;
+            if reasons[i].is_some() {
+                continue;
+            }
+            let status = apply_checked(elm, COMPLETE_RULES[i], cancel);
+            check_cancel(cancel)?;
+            if let Some(reason) = status.reason {
+                reasons[i] = Some(reason);
+            } else if !measure(
+                elm,
+                &pids,
+                COMPLETE_RULES[i],
+                slice,
+                &mut tallies[i],
+                cancel,
+            )? {
+                reasons[i] = Some(reason::FALLBACK);
+            }
+        }
+        let candidates = tallies
+            .into_iter()
+            .enumerate()
+            .map(|(i, tally)| {
+                let round = tally.round();
+                totals[i].readings += tally.readings;
+                totals[i].failures += tally.failures;
+                totals[i].elapsed += tally.elapsed;
+                totals[i].times.extend(tally.times);
+                LinkTestCandidate {
+                    rule: COMPLETE_RULES[i],
+                    round,
+                    reason: reasons[i],
+                }
+            })
+            .collect();
+        scenarios.push(LinkTestScenario {
+            name,
+            pids,
+            candidates,
+        });
+    }
+    check_cancel(cancel)?;
+    let rounds = totals.map(|total| total.round());
+    let (winner, gain_percent) = complete_winner(&scenarios);
+    let mut pids: Vec<_> = scenarios
+        .iter()
+        .flat_map(|s| s.pids.iter().copied())
+        .collect();
+    pids.sort_unstable();
+    pids.dedup();
+    Ok(LinkTestReport {
+        standard: rounds[0].clone(),
+        optimized: (winner != 0).then(|| rounds[winner].clone()),
+        recommended: COMPLETE_RULES[winner],
+        gain_percent,
+        reason: None,
+        pids,
+        scenarios,
+    })
+}
+
+fn stable(round: &LinkTestRound) -> bool {
+    round.requests >= 4
+        && round.readings_per_s > 0.0
+        && f64::from(round.failures) <= f64::from(round.requests) * MAX_FAILURE_RATIO
+}
+
+fn complete_winner(scenarios: &[LinkTestScenario]) -> (usize, Option<f64>) {
+    let mut winner = 0;
+    let mut best_gain = None;
+    for i in 1..COMPLETE_RULES.len() {
+        let mut sum = 0.0;
+        let qualifies = scenarios.iter().all(|scenario| {
+            let standard = &scenario.candidates[0].round;
+            let candidate = &scenario.candidates[i];
+            let round = &candidate.round;
+            if candidate.reason.is_some() || !stable(standard) || !stable(round) {
+                return false;
+            }
+            let ratio = round.readings_per_s / standard.readings_per_s;
+            sum += (ratio - 1.0) * 100.0;
+            ratio >= 0.9 && round.p95_ms <= (standard.p95_ms * 1.25).max(standard.p95_ms + 10.0)
+        });
+        let gain = sum / scenarios.len() as f64;
+        if qualifies && gain >= MIN_GAIN_PERCENT && best_gain.is_none_or(|best| gain > best) {
+            winner = i;
+            best_gain = Some(gain);
+        }
+    }
+    (winner, best_gain.map(|gain| (gain * 10.0).round() / 10.0))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn complete_requires_good_speed_and_latency_in_every_workload() {
+        let scenario = |rates: [f64; 4]| LinkTestScenario {
+            name: "mixed",
+            pids: vec![0x0C, 0x0D],
+            candidates: COMPLETE_RULES
+                .into_iter()
+                .zip(rates)
+                .map(|(rule, readings_per_s)| LinkTestCandidate {
+                    rule,
+                    reason: None,
+                    round: LinkTestRound {
+                        readings_per_s,
+                        requests: 40,
+                        median_ms: 12.0,
+                        p95_ms: 20.0,
+                        failures: 0,
+                    },
+                })
+                .collect(),
+        };
+        let mut cases = [
+            scenario([100.0, 115.0, 150.0, 180.0]),
+            scenario([100.0, 115.0, 80.0, 180.0]),
+        ];
+        cases[1].candidates[3].round.p95_ms = 80.0;
+        assert_eq!(complete_winner(&cases), (1, Some(15.0)));
+        cases[0].candidates[0].round.requests = 3;
+        assert_eq!(complete_winner(&cases), (0, None));
+    }
 
     #[test]
     fn optimized_read_retries_if_the_sender_changes() {

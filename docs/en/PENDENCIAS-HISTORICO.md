@@ -11,6 +11,8 @@ Decisions already settled (`done` or `declined`) and lower-impact audit findings
 | 2026-12-03 | Report | Leave frames with the ignition on and the engine stopped out of the report's minimum and maximum? | The summary shows separate ranges for an engine that is stopped or starting and one that is running. | done |
 | 2026-12-03 | Connection | Remember the car's protocol between program launches (ask for the last protocol first, with the automatic search if it fails)? | Yes: on the Onix, the automatic search took 6.3 s of the 8.9 s connection; with the remembered protocol it would drop to about 3 s. | done |
 
+| 2026-12-03 | Connection optimization | Offer Standard, Optimized, and Optimize now, with Basic and Complete tests? | Yes. Validate saved or ready-made profiles before applying them. In the Complete test, try more reading combinations within existing limits, with cancellation, stability comparisons and a return to standard when needed. | done |
+
 ## Lower-impact audit findings
 
 - **Freeze frame:** a secondary control unit's sensor map may prevent the fallback query to the unit that recorded the fault.
