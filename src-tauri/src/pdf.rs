@@ -6,7 +6,8 @@
 //! library and no print window. The report is loaded from a short-lived local
 //! file in a hidden window that has no access to the app (no permissions, no
 //! scripts, no network). Nothing is kept: the file and the window are removed
-//! when the PDF is done, or when it fails.
+//! when the PDF is done, or when it fails, and what a crash left behind is
+//! removed when the program starts again.
 
 use tauri::{AppHandle, State};
 
@@ -53,10 +54,15 @@ pub async fn save_report_pdf(
     .await
 }
 
-/// Where the intermediate files live; wiped on every use.
-#[cfg(windows)]
+/// Where the intermediate files live; wiped on every use and at start.
 fn work_dir() -> std::path::PathBuf {
     std::env::temp_dir().join("obd2-scanner-pdf")
+}
+
+/// Removes what a crash left in the work folder (the report page holds the
+/// chassis number). Called once when the program starts, before any PDF.
+pub fn clean_leftovers() {
+    let _ = std::fs::remove_dir_all(work_dir());
 }
 
 /// Prints `html` to a temporary PDF and returns its path.
@@ -222,5 +228,16 @@ mod tests {
             assert!(h > w);
             assert!(MARGIN * 2.0 < w);
         }
+    }
+
+    #[test]
+    fn leftovers_of_a_crash_are_removed_at_start() {
+        let dir = work_dir();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("left.html"), "<p>9BWZZZ377VT004251</p>").unwrap();
+        clean_leftovers();
+        assert!(!dir.exists());
+        // Nothing to remove is not an error.
+        clean_leftovers();
     }
 }

@@ -355,7 +355,7 @@ O arquivo contém o chassi (VIN) e os nomes dos carros. Para compartilhar, marqu
 
 **Restaurar cópia de segurança** abre o arquivo, confere tudo e mostra o resumo. **Juntar com o que tenho** acrescenta o que falta. Chassis iguais identificam o mesmo carro, e chassis diferentes mantêm os carros separados mesmo que os perfis tenham o mesmo identificador interno. **Substituir** usa as configurações e os carros da cópia após confirmação e conserva os perfis necessários para acessar as viagens locais. Encerre a conexão, a gravação e a viagem em andamento antes de restaurar. Os dois modos preservam as viagens e os resultados existentes e acrescentam os que faltam (cada lista continua com o mesmo limite de sempre: 300 resultados de desempenho, 30 avaliações de pré-compra e 100 trajetos; passando disso, ficam os mais recentes). Cópias feitas antes desta versão continuam abrindo normalmente, só sem esses resultados. Depois de restaurar, o programa recarrega sozinho. A exclusão de um perfil com viagens, trajetos ou testes de desempenho associados fica bloqueada para manter esse histórico acessível.
 
-Se uma viagem restaurada antes estiver sem amostras, uma cópia completa da mesma viagem pode recuperá-las. Se as amostras de uma viagem não puderem ser lidas, o programa avisa e interrompe a exportação.
+Se uma viagem restaurada antes estiver sem amostras, uma cópia completa da mesma viagem pode recuperá-las. Se as amostras de uma viagem não puderem ser lidas, o programa avisa e interrompe a exportação. Ao salvar a cópia de segurança, uma viagem salva que ficou sem amostras é deixada de fora e o aviso diz qual; as outras entram normalmente.
 
 ## 11. Idioma e unidades
 

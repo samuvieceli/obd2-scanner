@@ -1674,6 +1674,8 @@ pub fn run() {
         // ("create": false) so the portable version can keep its data beside
         // the program.
         .setup(move |app| {
+            // A report page left by a crash while saving a PDF holds the chassis.
+            pdf::clean_leftovers();
             let config = app
                 .config()
                 .app
