@@ -62,4 +62,25 @@ describe("confirmation", () => {
     send({ rpm: 7000 });
     expect(alerts.activeAlerts.has("rpm")).toBe(false);
   });
+
+  it("counts a slow parameter's single reading once, not once per frame", async () => {
+    const { alerts, send } = await setup();
+    send({ coolant_temp: 130, rpm: 900 }, 300);
+    send({ rpm: 900 }, 300); // coolant still recent, but not read again
+    send({ rpm: 900 }, 300);
+    expect(alerts.activeAlerts.has("coolant_temp")).toBe(false);
+    send({ coolant_temp: 130, rpm: 900 }, 300);
+    expect(alerts.activeAlerts.has("coolant_temp")).toBe(true);
+  });
+});
+
+describe("low battery alert after the engine stops", () => {
+  it("clears instead of staying on with the engine off", async () => {
+    const { alerts, send } = await setup();
+    send({ battery_voltage: 10.5, rpm: 800 });
+    send({ battery_voltage: 10.5, rpm: 800 });
+    expect(alerts.activeAlerts.has("battery_voltage")).toBe(true);
+    send({ battery_voltage: 11.5, rpm: 0 }); // normal while the starter turns
+    expect(alerts.activeAlerts.has("battery_voltage")).toBe(false);
+  });
 });

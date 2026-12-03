@@ -26,6 +26,7 @@ function dtcItem(d: DtcInfo): HTMLElement {
         h("span", { class: `badge ${d.generic ? "" : "badge-warn"}` }, d.generic ? t("dtc.generic") : t("dtc.specific")),
         d.brand ? h("span", { class: "badge" }, t("dtc.brandTable", { brand: d.brand.toUpperCase() })) : null,
       ),
+      d.brand && !d.generic ? h("p", { class: "muted small" }, t("dtc.brandTableNote")) : null,
       !d.translated && t("dtc.notTranslated") ? h("p", { class: "muted small" }, t("dtc.notTranslated")) : null,
       needsMakerInfo(d) ? h("p", { class: "small dtc-maker-info" }, makerInfoAdvice([d.code], state.vehicle?.vinInfo?.manufacturer)) : null,
     ),

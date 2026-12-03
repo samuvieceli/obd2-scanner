@@ -49,7 +49,9 @@ RESERVED = re.compile(r"reserv", re.I)
 VARIES_EN = "Meaning varies by carmaker."
 
 # Copies of another code's text in the old list, with no other source.
-REMOVE = {"C0261", "C0263", "C0264", "C0335", "C0336", "C0338"}
+REMOVE = {"C0261", "C0263", "C0264", "C0335", "C0336", "C0338",
+          # Audit 2026-12-03: C0060 repeats C0050; P3263 (carmaker range) echoes a P01xx text.
+          "C0060", "P3263"}
 
 # Body/chassis codes checked by hand whose two descriptions agree (only the
 # wording differs): left as they are.
@@ -177,6 +179,37 @@ PT_FIXES = {
     "P2630": "Sensor de oxigênio, ajuste da corrente de bombeamento (banco 2 sensor 1): sinal baixo",
     "P2631": "Sensor de oxigênio, ajuste da corrente de bombeamento (banco 2 sensor 1): sinal alto",
     "U0165": "Perda de comunicação com o módulo de controle do ar-condicionado traseiro",
+    # Audit 2026-12-03: meaning lost or wrong in Portuguese.
+    "P0015": "Sincronismo do comando de escape atrasado demais (banco 1)",
+    "P0017": "Correlação entre posição do virabrequim e do comando (banco 1 sensor B)",
+    "P0018": "Correlação entre posição do virabrequim e do comando (banco 2 sensor A)",
+    "P0019": "Correlação entre posição do virabrequim e do comando (banco 2 sensor B)",
+    "P0020": "Circuito do atuador de posição do comando de admissão (banco 2)",
+    "P0021": "Sincronismo do comando de admissão adiantado demais ou desempenho do sistema (banco 2)",
+    "P0022": "Sincronismo do comando de admissão atrasado demais (banco 2)",
+    "P0023": "Circuito do atuador de posição do comando de escape (banco 2)",
+    "P0024": "Sincronismo do comando de escape adiantado demais ou desempenho do sistema (banco 2)",
+    "P0025": "Sincronismo do comando de escape atrasado demais (banco 2)",
+    "P0173": "Ajuste de combustível do banco 2: falha",
+    "P0231": "Circuito secundário da bomba de combustível: sinal baixo",
+    "P2015": "Sensor/interruptor de posição das borboletas do coletor de admissão: circuito fora da faixa ou com desempenho ruim (banco 1)",
+    "P2057": "Válvula injetora do agente redutor (ARLA 32), banco 2 unidade 2: circuito com sinal baixo",
+    "P2058": "Válvula injetora do agente redutor (ARLA 32), banco 2 unidade 2: circuito com sinal alto",
+    "U0533": "Dados inválidos recebidos do módulo de detecção de obstáculos laterais esquerdo",
+    "U0534": "Dados inválidos recebidos do módulo de detecção de obstáculos laterais direito",
+    "P0670": "Módulo das velas aquecedoras (diesel): circuito de controle",
+    "P0671": "Vela aquecedora do cilindro 1 (diesel): circuito",
+    "P0672": "Vela aquecedora do cilindro 2 (diesel): circuito",
+    "P0673": "Vela aquecedora do cilindro 3 (diesel): circuito",
+    "P0674": "Vela aquecedora do cilindro 4 (diesel): circuito",
+    "P0675": "Vela aquecedora do cilindro 5 (diesel): circuito",
+    "P0676": "Vela aquecedora do cilindro 6 (diesel): circuito",
+    "P0677": "Vela aquecedora do cilindro 7 (diesel): circuito",
+    "P0678": "Vela aquecedora do cilindro 8 (diesel): circuito",
+    "P0679": "Vela aquecedora do cilindro 9 (diesel): circuito",
+    "P0680": "Vela aquecedora do cilindro 10 (diesel): circuito",
+    "P0681": "Vela aquecedora do cilindro 11 (diesel): circuito",
+    "P0682": "Vela aquecedora do cilindro 12 (diesel): circuito",
 }
 
 # Rocker arm actuators (variable valve lift): P2645-P2654 bank 1,

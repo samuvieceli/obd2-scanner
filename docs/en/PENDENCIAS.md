@@ -27,6 +27,11 @@ Each row contains a decision for the project owner. Set its status to `open`, `a
 | 2026-12-02 | Saving | Store the source ECU of each reading only when it changes? | Yes: the real recording of 2026-12-02 would be 55% smaller (6.4 MB to 2.9 MB) with no information lost. | done |
 | 2026-12-03 | Connection | Bluetooth LE: when the adapter uses no known OBD service, ask before sending commands to an unknown service? | Yes: ask once per device and remember the answer. | open |
 | 2026-12-03 | Connection | Make the simulator imitate two control units answering and the delay the response digit causes, to test the return to standard mode without a car? | Yes: it only changes tests and the demo. | open |
+| 2026-12-03 | Diagnosis | Keep the last mixture result on screen during hard acceleration and engine braking, as the manual and code comments promise, or fix the manual? | Keep it (for up to 1 minute, like idle and catalyst); today the notice disappears and comes back at every overtake. | open |
+| 2026-12-03 | Alerts | Raise the default high-battery alert from 15.2 V to 15.5 V? | Yes: cars with brake energy recovery go above 15 V for a few seconds on purpose, and the automatic diagnosis already allows for it. | open |
+| 2026-12-03 | Pre-trip check | Use the same alternator limits as the guided battery test? | Yes: today 15.1 V is "problem" on one screen and "attention" on the other. | open |
+| 2026-12-03 | Diagnosis | Adjust rules for start-stop (alternator grace period), cold starts (below 10 °C), fuel change on flex cars, DPF regeneration and fuel cut in the O2 sensor test? | Check against real recordings before changing limits. | open |
+| 2026-12-03 | Data | Confirm in J1979 the scaling of PID 0x73 (exhaust pressure, today 0.01 kPa per bit)? | Check the standard before changing it. | open |
 | 2026-12-03 | Interface | Translate the file names suggested when saving (today always Portuguese, e.g. obd2-viagem)? | Yes, for en-US/en-GB; keep the names the program recognizes when opening. | open |
 | 2026-12-03 | Interface | Night theme: lighten the dim text (contrast 3.7:1, below the 4.5:1 minimum)? | Lighten it a little (e.g. #d0605a), keeping the red for night vision. | open |
 | 2026-12-03 | Interface | Should the trip summary open by itself and take the focus when the engine is turned off? | Show a notice with a "See summary" button instead of opening on top. | open |
@@ -47,3 +52,6 @@ Each row contains a decision for the project owner. Set its status to `open`, `a
 - **Serial port speed:** detection accepts any `>` in the reply; with noise at the wrong speed it may pick the wrong speed and the connection fails (trying again works).
 - **Wi-Fi:** without keepalive, an adapter that disappears without closing the connection is only noticed through timeouts.
 - **Adapter test:** a failure to put the adapter back to normal after the test is not reported (the next `ATZ` fixes it).
+- **VIN:** North American heavy trucks and motorcycles from 2010 on may have a digit in position 7; the model year then comes out 30 years older. Brazilian cars are not affected.
+- **Trouble codes:** C0035 and C0050 show only the old-list meaning (neighbours C0040 and C0045 already show both); C0075 has run-together English text; P3xxx codes without a description get the P0 range system hint; the "clear the codes and see which come back" tips could remind to save the freeze frame first.
+- **Battery test:** the cranking limits (10.0 V and 9.6 V) are for a regular battery; an aged AGM battery of a start-stop car may pass as good.

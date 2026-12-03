@@ -119,7 +119,10 @@ export function dtcPatterns(r: DtcReport | null | undefined): Finding[] {
   // Several 5 V sensors at once, or the supply code itself.
   const sensors = Object.entries(REFERENCED).filter(([, codes]) => has(codes).length);
   const reference = has(REFERENCE);
-  if (sensors.length >= 2 || (reference.length && sensors.length)) {
+  // The air temperature sensor is often built into the MAF (one part, one plug,
+  // and the MAF is usually fed 12 V): that pair alone is not several sensors.
+  const parts = new Set(sensors.map(([k]) => (k === "maf" ? "iat" : k)));
+  if (parts.size >= 2 || (reference.length && sensors.length)) {
     out.push(
       pattern("sensor_reference", "warning", [...reference, ...sensors.flatMap(([, c]) => has(c))], ["shared_reference", "ground_fault", "harness_damage", "ecu_fault"]),
     );

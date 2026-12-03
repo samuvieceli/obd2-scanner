@@ -14,6 +14,9 @@ it("prefers reported fuel rate including zero, then falls back to calibrated MAF
   expect(estimated?.lph).toBeCloseTo(estimated!.baseLph! * fuel.volumetricEff);
   expect(fuelReading({ ...map, maf: 12 }, { ...fuel, fuel: "diesel" })).toBeUndefined();
   expect(fuelReading({ rpm: 0, maf: 12 }, fuel)?.lph).toBe(0);
+  // MAF 0 while running: falls back to manifold pressure, or no reading at all.
+  expect(fuelReading({ ...map, maf: 0 }, fuel)?.method).toBe("map");
+  expect(fuelReading({ rpm: 1900, maf: 0 }, fuel)).toBeUndefined();
   expect(fuelReading({ maf: 12 })).toBeUndefined();
 });
 
