@@ -2096,7 +2096,7 @@ const ptBR = {
     restored: "Cópia restaurada. O programa vai recarregar.",
     restoredWithFailures: "Cópia restaurada, mas algumas partes não puderam ser gravadas ({failed}). O programa vai recarregar.",
     restoreFailed: "Não foi possível restaurar a cópia. Motivo: {reason}.",
-    missingSamples: "Uma viagem salva está sem amostras. Restaure uma cópia completa dessa viagem ou desmarque a opção de incluir viagens.",
+    missingSamples: "{n} {n|viagem salva está sem amostras e ficou|viagens salvas estão sem amostras e ficaram} de fora: {names}.",
     refused: "Arquivo recusado: {reason}.",
     error: {
       size: "grande demais",

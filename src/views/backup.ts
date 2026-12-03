@@ -14,6 +14,7 @@ import { prefs, replacePrefs } from "../prefs";
 import { loadChecks, writeChecks } from "../prepurchase";
 import { state } from "../store";
 import { refreshRestoredTripEntry } from "../trip";
+import { journeyTitle } from "./journey-report";
 import { busy, button, clear, errorText, h, section, timestampForFile, toast } from "../ui";
 
 /** Results and drive history as saved in this computer. */
@@ -29,12 +30,15 @@ async function save(withTrips: boolean, anonymous: boolean) {
   if (!path) return;
   try {
     const journeys = [];
+    // A trip whose samples are gone stays out of the copy (and is named in the
+    // message) instead of blocking the whole copy.
+    const missing: string[] = [];
     if (withTrips) {
       for (const meta of await listJourneys({ strict: true })) {
         if (meta.active) continue;
         const log = await loadLog(meta.id, { strict: true });
-        if (!log) throw new Error(t("backup.missingSamples"));
-        journeys.push({ meta, log });
+        if (log) journeys.push({ meta, log });
+        else missing.push(journeyTitle(meta));
       }
     }
     const backup = buildBackup({
@@ -49,7 +53,9 @@ async function save(withTrips: boolean, anonymous: boolean) {
     const text = JSON.stringify(backup);
     if (new Blob([text]).size > BACKUP_MAX_BYTES) throw new Error(t("backup.refused", { reason: t("backup.error.size") }));
     await api.saveText(path, text);
-    toast(t("backup.saved", { path, trips: backup.journeys.length }), "ok");
+    const saved = t("backup.saved", { path, trips: backup.journeys.length });
+    if (missing.length) toast(`${saved} ${t("backup.missingSamples", { n: missing.length, names: missing.join("; ") })}`, "error");
+    else toast(saved, "ok");
   } catch (error) {
     toast(errorText(error), "error");
   }

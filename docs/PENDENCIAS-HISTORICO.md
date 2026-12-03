@@ -12,6 +12,9 @@ Decisões já resolvidas (`feita` ou `recusada`) e achados de menor potencial da
 | 03/12/2026 | Conexão | Lembrar o protocolo do carro entre uma abertura e outra do programa (pedir primeiro o último protocolo, com busca automática se falhar)? | Sim: no Onix, a busca automática levou 6,3 s dos 8,9 s da conexão; com o protocolo lembrado cairia para cerca de 3 s. | feita |
 
 | 03/12/2026 | Otimização da conexão | Apresentar Padrão, Otimizado e Otimizar agora, com teste Básico e Completo? | Sim. Validar perfis salvos ou prontos ao aplicar. No Completo, testar mais combinações de leitura dentro dos limites existentes, com cancelamento, comparação de estabilidade e volta ao padrão se necessário. | feita |
+| 03/12/2026 | Conexão | Bluetooth LE: quando o adaptador não usa nenhum serviço conhecido de OBD, perguntar antes de mandar comandos para um serviço desconhecido? | Sim: perguntar uma vez por aparelho e lembrar a resposta. | recusada |
+| 03/12/2026 | Salvamento | Quando uma viagem salva está sem amostras, a cópia de segurança deve pular só essa viagem (e avisar qual) em vez de falhar inteira? | Sim: hoje uma única viagem danificada impede qualquer cópia com viagens. | feita |
+| 03/12/2026 | Salvamento | Limpar no início do programa o relatório temporário do PDF (contém o chassi) que sobra após uma queda? | Sim: hoje ele só é apagado no próximo PDF. | feita |
 
 ## Achados de menor potencial da auditoria
 

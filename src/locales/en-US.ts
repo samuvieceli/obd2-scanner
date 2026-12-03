@@ -2098,7 +2098,7 @@ const enUS: Messages = {
     restored: "Backup restored. The program will reload.",
     restoredWithFailures: "Backup restored, but some parts could not be saved ({failed}). The program will reload.",
     restoreFailed: "Could not restore the backup. Reason: {reason}.",
-    missingSamples: "A saved trip is missing its samples. Restore a complete copy of that trip or turn off the option to include trips.",
+    missingSamples: "{n} saved {n|trip is|trips are} missing {n|its|their} samples and {n|was|were} left out: {names}.",
     refused: "File refused: {reason}.",
     error: {
       size: "too big",
