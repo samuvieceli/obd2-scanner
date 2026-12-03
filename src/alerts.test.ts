@@ -72,7 +72,7 @@ describe("alert diary", () => {
     send({ rpm: 6200 });
     send({ rpm: 6100 });
     expect(debugEvent.mock.calls).toEqual([
-      ["ui", "alert triggered", { key: "rpm", value: 7100, limit: 6500, at_unix_ms: expect.any(Number) }],
+      ["ui", "alert triggered", { key: "rpm", value: 7100, limit: 6500, audio: "unavailable", at_unix_ms: expect.any(Number) }],
       ["ui", "alert cleared", { key: "rpm", value: 6200, below: null, above: 6500, at_unix_ms: expect.any(Number) }],
     ]);
   });

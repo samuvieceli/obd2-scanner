@@ -2,14 +2,14 @@
 // src-tauri/src/debug.rs and crates/obd-ai/src/debug).
 //
 // While debug mode is on, the screens add to the diary: which screen was
-// opened, which button was pressed (its label, never what was typed in a
-// field), errors of the screens and failed commands, and a snapshot of the
+// opened, which controls were used, errors of the screens and failed
+// commands, and a snapshot of the
 // settings. Events are sent in groups about once a second. Profile names
 // and chassis numbers are sent apart as "secrets", so the Rust privacy
 // filter hides them wherever they show up.
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { getLang } from "./i18n";
+import { getLang, msgs } from "./i18n";
 import { prefs, type Prefs } from "./prefs";
 
 export type DebugCat = "ui" | "error" | "config" | "perf";
@@ -36,6 +36,7 @@ let sending: Promise<void> | undefined;
 let context = Promise.resolve();
 let session: string | null = null;
 let expired: string | null = null;
+let screen = "connection";
 const listeners = new Set<() => void>();
 
 /** Whether the diary is being written. */
@@ -93,7 +94,7 @@ export function settingsSnapshot(p: Prefs, extra: Record<string, unknown> = {}):
       fuelMethod: x.fuelMethod,
       mafFactor: x.mafFactor,
       calibrations: x.fills.length,
-      alerts: x.alerts.filter((a) => a.enabled).map((a) => a.key),
+      alerts: x.alerts.filter((a) => a.enabled).map(({ key, below, above }) => ({ key, below, above })),
       makerModel: x.makerModel ?? null,
       makerExperimental: !!x.makerExperimental,
       hasVin: !!x.vin,
@@ -152,22 +153,84 @@ export function controlLabel(el: Pick<HTMLElement, "getAttribute" | "textContent
   return text.length > MAX_LABEL ? `${text.slice(0, MAX_LABEL)}…` : text;
 }
 
+/** The router passes the ID of the screen it actually opened. */
+export function debugScreen(id: string) {
+  if (screen === id) return;
+  screen = id;
+  debugEvent("ui", `screen ${screen}`, { at_unix_ms: Date.now() });
+}
+
+const CLICK_CONTROLS = 'button, a[href], [role="button"], [role="tab"], summary, input[type="button"], input[type="submit"]';
+const CHANGE_CONTROLS = "input, select, textarea";
+
+let labelLanguage: ReturnType<typeof getLang> | undefined;
+const fixedLabels = new Set<string>();
+
+function publicControlLabel(label: string): string | undefined {
+  const lang = getLang();
+  if (labelLanguage !== lang) {
+    labelLanguage = lang;
+    fixedLabels.clear();
+    const add = (value: unknown) => {
+      if (typeof value === "string") fixedLabels.add(value);
+      else if (value && typeof value === "object") Object.values(value).forEach(add);
+    };
+    add(msgs());
+  }
+  // An exact match carries only text shipped with the app, even in private exports.
+  return fixedLabels.has(label) && label !== "[oculto]" ? label : undefined;
+}
+
+function traceControl(event: Event, selector: string) {
+  if (!accepting || !(event.target instanceof Element)) return;
+  const control = event.target.closest<HTMLElement>(selector);
+  if (!control) return;
+  const dialog = control.closest('dialog, [role="dialog"]');
+  const within = dialog ?? control.closest("main, nav, header") ?? document;
+  const kind = control.tagName.toLowerCase();
+  const action = control.getAttribute("data-debug-action");
+  const data = {
+    screen,
+    at_unix_ms: Date.now(),
+    action: action ?? undefined, // Assigned by the application, never from a field or user title.
+    scope: dialog ? "dialog" : within instanceof Element ? within.tagName.toLowerCase() : "window",
+    position: [...within.querySelectorAll(selector)].indexOf(control) + 1,
+    control: kind,
+  };
+  if (event.type === "click") {
+    // Private exports mask this legacy label, retaining the structured control location.
+    const label = control.closest('[data-debug-private="true"]') ? "[oculto]" : controlLabel(control);
+    debugEvent("ui", `click ${kind}: ${label || "?"}`, { ...data, app_label: publicControlLabel(label) });
+  } else if (event.type === "change") {
+    const input = control instanceof HTMLInputElement ? control : null;
+    const toggle = input && (input.type === "radio" || input.type === "checkbox");
+    debugEvent("ui", `change ${kind}`, {
+      ...data,
+      input_type: input?.type,
+      checked: toggle ? input.checked : undefined,
+      selected_index: control instanceof HTMLSelectElement ? control.selectedIndex : undefined,
+    });
+  } else {
+    debugEvent("ui", `${event.type} ${kind}`, {
+      ...data, open: event.type === "toggle" ? control.hasAttribute("open") : undefined,
+    });
+  }
+}
+
+export function debugNotice(kind: "info" | "ok" | "error") {
+  if (!accepting) return;
+  debugEvent("ui", "notice shown", { screen, kind, at_unix_ms: Date.now() });
+}
+
 /** Listens to screens, buttons and errors once (the hooks check `on`). */
 function hook() {
   if (hooked) return;
   hooked = true;
-  window.addEventListener("hashchange", () => debugEvent("ui", `screen ${location.hash.replace(/^#\//, "") || "connection"}`));
-  document.addEventListener(
-    "click",
-    (e) => {
-      const el = (e.target as HTMLElement | null)?.closest<HTMLElement>("button, a, [role=button], input[type=checkbox], input[type=radio], select");
-      if (!el) return;
-      const kind = el.tagName.toLowerCase();
-      const checked = el instanceof HTMLInputElement ? { checked: el.checked } : undefined;
-      debugEvent("ui", `click ${kind}: ${controlLabel(el) || el.getAttribute("name") || "?"}`, checked);
-    },
-    true,
-  );
+  document.addEventListener("click", (e) => traceControl(e, CLICK_CONTROLS), true);
+  document.addEventListener("change", (e) => traceControl(e, CHANGE_CONTROLS), true);
+  document.addEventListener("submit", (e) => traceControl(e, "form"), true);
+  document.addEventListener("toggle", (e) => traceControl(e, "dialog, details"), true);
+  document.addEventListener("cancel", (e) => traceControl(e, "dialog"), true);
   window.addEventListener("error", (e) =>
     debugEvent("error", `screen error: ${e.message}`, { source: e.filename, line: e.lineno, column: e.colno, stack: e.error?.stack }),
   );
@@ -203,7 +266,7 @@ export function setDebugOn(value: boolean, sessionId: string | null = null) {
   if (on) {
     hook();
     timer ??= setInterval(() => void flushDebugEvents(), SEND_EVERY_MS);
-    debugEvent("ui", `screen ${location.hash.replace(/^#\//, "") || "connection"}`);
+    debugEvent("ui", `screen ${screen}`, { at_unix_ms: Date.now() });
     sendContext();
   } else {
     if (timer) clearInterval(timer);

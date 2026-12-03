@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { newProfile, type Prefs } from "./prefs";
-import { controlLabel, debugEvent, debugOn, flushDebugEvents, initDebug, pauseDebugEvents, secretsOf, setDebugOn, settingsSnapshot } from "./debuglog";
+import { controlLabel, debugEvent, debugNotice, debugOn, debugScreen, flushDebugEvents, initDebug, pauseDebugEvents, secretsOf, setDebugOn, settingsSnapshot } from "./debuglog";
 
 const invoke = vi.hoisted(() => vi.fn());
 const listen = vi.hoisted(() => vi.fn());
@@ -8,7 +8,9 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen }));
 
 function prefsWith(): Prefs {
-  const a = { ...newProfile("Carro do Samuel", "p1"), vin: "9BWZZZ377VT004251" };
+  const a = { ...newProfile("Carro do Samuel", "p1"), vin: "9BWZZZ377VT004251",
+    alerts: [{ key: "ltft_b1", enabled: true, below: -15, above: 15 }],
+  };
   const b = newProfile("Moto", "p2");
   return {
     alertsEnabled: true,
@@ -39,9 +41,10 @@ describe("debug diary settings", () => {
     expect(text).not.toContain("Apelido pessoal");
     expect(snap.autoReconnect).toBe(true);
     expect(snap.lang).toBe("pt-BR");
-    const vehicles = snap.vehicles as { active: boolean; hasVin: boolean }[];
+    const vehicles = snap.vehicles as { active: boolean; hasVin: boolean; alerts: unknown }[];
     expect(vehicles.map((v) => v.active)).toEqual([true, false]);
     expect(vehicles[0].hasVin).toBe(true);
+    expect(vehicles[0].alerts).toEqual([{ key: "ltft_b1", below: -15, above: 15 }]);
   });
 
   it("hands the names and chassis numbers over as secrets to hide", () => {
@@ -58,7 +61,6 @@ it("drains queued and in-flight UI events in accepted batches before stopping", 
   const consoleError = console.error;
   vi.stubGlobal("window", { addEventListener: vi.fn() });
   vi.stubGlobal("document", { addEventListener: vi.fn() });
-  vi.stubGlobal("location", { hash: "#/dashboard" });
   let release!: () => void;
   invoke.mockImplementation((command: string) =>
     command === "debug_events" && !release
@@ -66,6 +68,7 @@ it("drains queued and in-flight UI events in accepted batches before stopping", 
       : Promise.resolve(),
   );
   try {
+    debugScreen("dashboard");
     setDebugOn(true);
     for (let i = 0; i < 550; i++) debugEvent("ui", `event ${i}`);
     const background = flushDebugEvents();
@@ -86,6 +89,29 @@ it("drains queued and in-flight UI events in accepted batches before stopping", 
   } finally {
     setDebugOn(false);
     console.error = consoleError;
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps the route and notice type with the time that they actually occurred", async () => {
+  vi.stubGlobal("window", { addEventListener: vi.fn() });
+  vi.stubGlobal("document", { addEventListener: vi.fn() });
+  invoke.mockClear().mockResolvedValue(undefined);
+  try {
+    debugScreen("connection");
+    setDebugOn(true, "trace");
+    debugScreen("dashboard");
+    debugScreen("dashboard");
+    debugNotice("error");
+    await pauseDebugEvents();
+    const batch = invoke.mock.calls.find(([command]) => command === "debug_events")?.[1];
+    expect(batch?.events).toEqual([
+      { cat: "ui", text: "screen connection", data: { at_unix_ms: expect.any(Number) } },
+      { cat: "ui", text: "screen dashboard", data: { at_unix_ms: expect.any(Number) } },
+      { cat: "ui", text: "notice shown", data: { at_unix_ms: expect.any(Number), kind: "error", screen: "dashboard" } },
+    ]);
+  } finally {
+    setDebugOn(false);
     vi.unstubAllGlobals();
   }
 });

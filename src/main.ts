@@ -22,7 +22,7 @@ import { SPEEDS, jumpToFault, seek, setSpeed, stopPlayback, togglePlay, type Pla
 import { fmtNum } from "./i18n";
 import { loadMaker } from "./maker";
 import { listenLinkOptimization } from "./views/link-optimization";
-import { debugOn, initDebug, onDebugChange, pauseDebugEvents, sendContext } from "./debuglog";
+import { debugOn, debugScreen, initDebug, onDebugChange, pauseDebugEvents, sendContext } from "./debuglog";
 
 import * as connection from "./views/connection";
 import * as dashboard from "./views/dashboard";
@@ -82,6 +82,7 @@ const nav = h("nav", { class: "nav" });
 const statusEl = h("div", { class: "status" });
 const debugBtn = h("button", {
   type: "button",
+  "data-debug-action": "debug-toggle",
   onclick: async () => {
     debugBtn.disabled = true;
     try {
@@ -109,7 +110,7 @@ function renderNav() {
     nav.append(
       h(
         "a",
-        { href: `#/${r.id}`, class: r.id === active ? "active" : "", "aria-current": r.id === active ? "page" : false },
+        { href: `#/${r.id}`, class: r.id === active ? "active" : "", "aria-current": r.id === active ? "page" : false, "data-debug-action": `nav-${r.id}` },
         icon(r.icon),
         h("span", null, t(`nav.${r.id}`)),
       ),
@@ -332,6 +333,7 @@ function renderView() {
   clear(content);
   renderNav();
   const route = ROUTES.find((r) => r.id === currentRoute())!;
+  debugScreen(route.id);
   // A new screen starts at its top, not where the last one was scrolled to
   // (layout() restores the position itself after a language change).
   content.scrollTop = 0;
@@ -565,6 +567,7 @@ async function boot() {
   });
   window.addEventListener("hashchange", renderView);
   onDebugChange(renderDebugShortcut);
+  debugScreen(currentRoute());
   await initDebug();
   await getCurrentWindow().onCloseRequested(pauseDebugEvents);
   layout();

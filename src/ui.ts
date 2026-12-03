@@ -6,6 +6,7 @@ import { meta, on, state } from "./store";
 import { stateLabel } from "./maker";
 import { score, type Entry } from "./search";
 import { CALC_UNITS } from "./calc";
+import { debugNotice } from "./debuglog";
 import { displayUnit, extraDecimals, toDisplay } from "./units";
 
 type Child = Node | string | number | null | undefined | false;
@@ -72,6 +73,7 @@ export function toast(message: string, kind: "info" | "ok" | "error" = "info") {
   // Errors interrupt the screen reader instead of waiting their turn.
   const el = h("div", { class: `toast toast-${kind}`, role: kind === "error" ? "alert" : null }, message);
   toastBox.append(el);
+  debugNotice(kind);
   setTimeout(() => el.classList.add("hide"), kind === "error" ? 7000 : 4000);
   setTimeout(() => el.remove(), kind === "error" ? 7600 : 4600);
 }

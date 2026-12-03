@@ -709,7 +709,7 @@ flowchart LR
 
 ### Debug mode (diary for the AI)
 
-Off by default. When turned on in the top bar or in **Settings → Debug mode**, each time the program opens a **session** starts in the `depuracao/` folder. Whoever writes something down does not wait for the disk: each part of the program hands the event to a queue, and a separate worker filters it (privacy), measures how long each adapter answer took and writes once a second. When an alert from live readings starts or returns to the normal range, an entry goes into the same queue. No new command goes to the car.
+Off by default. When turned on in the top bar or in **Settings → Debug mode**, each time the program opens a **session** starts in the `depuracao/` folder. Whoever writes something down does not wait for the disk: each part of the program hands the event to a queue, and a separate worker filters it (privacy), measures how long each adapter answer took and writes once a second. The app history records screens, controls, forms, dialogs and notices with their event times. When an alert from live readings starts or returns to the normal range, an entry goes into the same queue. No new command goes to the car.
 
 ```mermaid
 flowchart LR
