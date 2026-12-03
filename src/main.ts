@@ -572,4 +572,8 @@ async function boot() {
   initSafety();
 }
 
-boot();
+// A failure while starting must not leave a blank window.
+boot().catch((e) => {
+  console.error(e);
+  app.append(h("div", { class: "empty", role: "alert" }, h("p", null, t("errors.bootFailed", { message: errorText(e) }))));
+});

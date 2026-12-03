@@ -10,14 +10,14 @@ import { FIRST_PROFILE, profile, saveProfile } from "../prefs";
 import { displayUnit, toDisplay } from "../units";
 
 /** Test name, with the mph equivalent when speeds are shown in mph. */
-function testLabel(from: number, to: number): string {
+export function testLabel(from: number, to: number): string {
   const base = `${from}–${to} km/h`;
   if (displayUnit("km/h") !== "mph") return base;
   const mph = (v: number) => fmtNum(toDisplay("km/h", v), 0);
   return `${base} (${mph(from)}–${mph(to)} mph)`;
 }
 
-function fmtDistance(m: number): string {
+export function fmtDistance(m: number): string {
   return displayUnit("km") === "mi" ? `${fmtNum(m * 3.28084, 0)} ft` : `${fmtNum(m, 1)} m`;
 }
 

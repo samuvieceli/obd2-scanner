@@ -200,7 +200,7 @@ export function mount(root: HTMLElement) {
     if (state.link) return;
     const connectionId = state.connectionId;
     const linkRevision = state.linkRevision;
-    const ok = await ask(t("dtc.clearConfirm"), { title: t("dtc.clearConfirmTitle"), kind: "warning", okLabel: t("dtc.clearCodes"), cancelLabel: t("common.cancel") });
+    const ok = await ask(t("dtc.clearConfirm"), { title: t("dtc.clearConfirmTitle"), kind: "warning", okLabel: t("dtc.clearCodes"), cancelLabel: t("common.cancel") }).catch(() => false);
     if (!ok || connectionId !== state.connectionId || linkRevision !== state.linkRevision || state.link || state.connection !== "connected") return;
     const res = await busy(clearBtn, async () => {
       try {

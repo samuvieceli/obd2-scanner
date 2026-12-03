@@ -7,7 +7,7 @@ import { historyProfileIds, type BackupHistory } from "../backup-history";
 import { BACKUP_MAX_BYTES, backupStorage, buildBackup, parseBackup, planRestore, type BackupFile, type RestoreMode } from "../backup";
 import { loadDrives, saveDrives } from "../drives";
 import { pickExport } from "../file-dialog";
-import { t } from "../i18n";
+import { getLang, t } from "../i18n";
 import { listJourneys, loadLog, restoreMissingLog, saveJourney } from "../journey-store";
 import { loadPerfResults, savePerfResults } from "../perf";
 import { prefs, replacePrefs } from "../prefs";
@@ -128,7 +128,7 @@ export function backupSection() {
     };
     panel.append(
       h("div", { class: "alert" },
-        h("p", null, t("backup.found", { date: new Date(backup.createdAt).toLocaleString(), cars, trips: backup.journeys.length })),
+        h("p", null, t("backup.found", { date: new Date(backup.createdAt).toLocaleString(getLang(), { dateStyle: "short", timeStyle: "short" }), cars, trips: backup.journeys.length })),
         h("p", { class: "small" }, t("backup.foundResults", { perf: backup.perfResults.length, checks: backup.prepurchaseChecks.length, drives: backup.drives.length })),
         backup.anonymous ? h("p", { class: "small" }, t("backup.foundAnonymous")) : null,
         skipped ? h("p", { class: "small" }, t("backup.skipped", { n: skipped })) : null,

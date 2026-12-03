@@ -381,7 +381,7 @@ function alertsSection(offs: (() => void)[]): HTMLElement {
         step: "any",
         value: v === null ? "" : String(Number(toDisplay(base, v).toFixed(2))),
         placeholder: "—",
-        "aria-label": t(`settings.alert${which === "below" ? "Below" : "Above"}`),
+        "aria-label": `${pidText(rules[i].key).name}: ${t(`settings.alert${which === "below" ? "Below" : "Above"}`)}`,
         onchange: (e: Event) => {
           const raw = (e.target as HTMLInputElement).value.trim().replace(",", ".");
           const n = Number(raw);
@@ -419,7 +419,7 @@ function alertsSection(offs: (() => void)[]): HTMLElement {
                 h("input", {
                   type: "checkbox",
                   checked: r.enabled,
-                  "aria-label": t("settings.alertOn"),
+                  "aria-label": `${pidText(r.key).name}: ${t("settings.alertOn")}`,
                   onchange: (e: Event) => update(i, { enabled: (e.target as HTMLInputElement).checked }),
                 }),
               ),

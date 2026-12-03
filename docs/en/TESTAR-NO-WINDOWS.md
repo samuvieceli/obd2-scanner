@@ -6,7 +6,7 @@
 
 | Item | How to test | Requested by | Status |
 | --- | --- | --- | --- |
-| Install over an older version | Install the new version over the old one and confirm that existing data appears. | 2026-12-02 audits | to test |
+| Install over an older version | Install the new version over the old one and confirm that existing data appears. If AI access was on, also check that Claude Desktop still sees OBD2 Scanner (uninstalling the old version may remove that link). | 2026-12-02 audits | to test |
 | Uninstall | Uninstall and check that the program folder and shortcuts disappear and settings remain. | 2026-12-02 audits | to test |
 | Portable version in a path with spaces and accents | Extract into that path, open the app, and check that data stays next to the executable. | 2026-12-02 audits | to test |
 | Windows scaling at 125% and 150% | Open screens at both scales and look for clipped content or controls outside the window. | 2026-12-02 audits | to test |
@@ -20,3 +20,4 @@
 | Bluetooth LE with real hardware | Connect, disconnect, let a connection attempt time out, and try connecting again. | 2026-12-02 audits | to test |
 | Standstill confirmation before clearing codes | In a test environment, use the actual adapter to verify RPM and speed readings while the car is stationary. Start with the simulator to preserve the car's codes. | OBD2 audit | to test |
 | Optimized profile with the ignition off | With an optimized profile chosen, connect with the ignition off, start the engine and check that the badge goes back to "optimized" on its own. | 2026-12-03 connection audit | to test |
+| Screen reader and colors (2026-12-03 audit) | With Windows Narrator on, cause an error and check that it is read at once; send a command in the Terminal and check that only the reply is read. In the light theme, check that the active menu item, chips and trouble codes are easy to read. | 2026-12-03 interface audit | to test |
