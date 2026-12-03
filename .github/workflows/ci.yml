@@ -12,6 +12,12 @@ on:
 permissions:
   contents: read
 
+# Sem informação de depuração nos testes: binários menores, ligação mais rápida e cache
+# bem menor para baixar no Windows. Não muda o instalador (perfil release).
+env:
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+
 # Cancela execuções antigas do mesmo PR para economizar minutos
 concurrency:
   # Na main cada commit tem o seu CI (o Release exige o CI aprovado do commit exato)
@@ -28,6 +34,7 @@ jobs:
       package_windows: ${{ steps.paths.outputs.package_windows }}
       scan_screens: ${{ steps.paths.outputs.scan_screens }}
       rules_touched: ${{ steps.paths.outputs.rules_touched }}
+      core_windows: ${{ steps.paths.outputs.core_windows }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -44,10 +51,12 @@ jobs:
           package_windows=true
           scan_screens=true
           rules_touched=false
+          core_windows=true
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
             docs_only=true
             package_windows=false
             scan_screens=false
+            core_windows=false
             # Compara o merge que será testado e inclui caminhos removidos por renomeação.
             git diff --name-only --no-renames -z "$BASE" HEAD > "$RUNNER_TEMP/ci-paths"
             while IFS= read -r -d '' path; do
@@ -57,6 +66,10 @@ jobs:
               case "$path" in
                 AGENTS.md|README.md|CLAUDE.md|GEMINI.md|docs/*|.cursor/rules/*|.github/copilot-instructions.md|.github/ISSUE_TEMPLATE/*) ;;
                 *) docs_only=false ;;
+              esac
+              # O núcleo e o acesso da IA já rodam no Linux; no Windows, só quando mudam (a main roda sempre).
+              case "$path" in
+                crates/*|Cargo.toml|Cargo.lock|rust-toolchain*|.cargo/*) core_windows=true ;;
               esac
               case "$path" in
                 packaging/*|LICENSE|tools/package-windows.ps1|tools/testar-instalador.ps1|.github/workflows/ci.yml|.github/workflows/release.yml|Cargo.toml|Cargo.lock|package.json|package-lock.json|vite.config.*|src-tauri/*.json|src-tauri/Cargo.toml|src-tauri/build.rs|src-tauri/windows/*|src-tauri/icons/*)
@@ -70,6 +83,7 @@ jobs:
           echo "package_windows=$package_windows" >> "$GITHUB_OUTPUT"
           echo "scan_screens=$scan_screens" >> "$GITHUB_OUTPUT"
           echo "rules_touched=$rules_touched" >> "$GITHUB_OUTPUT"
+          echo "core_windows=$core_windows" >> "$GITHUB_OUTPUT"
           if [[ "$rules_touched" == true ]]; then
             msg="Este PR mexe em regras, instruções das IAs, workflows ou no verificador. Sem merge automático: o Checklist do PR só fica verde quando o dono pôr o rótulo aprovado-pelo-dono (T18)."
             echo "::warning title=Regras ou CI alterados::$msg"
@@ -113,10 +127,12 @@ jobs:
       - run: npm run typecheck
       - run: npm test
 
-  windows-installer:
-    name: ${{ github.event_name == 'pull_request' && 'Testes no Windows' || 'Instalador Windows' }}
+  # Testes no Windows (perfil de testes). Na main, guarda um cache só destes testes,
+  # pequeno, para os PRs baixarem rápido.
+  windows-tests:
+    name: Testes no Windows
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 30
     needs: changes
     if: needs.changes.outputs.docs_only != 'true'
     steps:
@@ -128,6 +144,7 @@ jobs:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
+          key: testes
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
@@ -135,28 +152,53 @@ jobs:
           cache: npm
       - run: npm ci
       - run: cargo test -p obd-core --all-features
+        if: needs.changes.outputs.core_windows == 'true'
       # No Windows a chave é guardada pelo DPAPI de verdade
       - run: cargo test -p obd-ai
-
+        if: needs.changes.outputs.core_windows == 'true'
       - name: Gerar interface para os testes do app
-        if: needs.changes.outputs.package_windows == 'false'
         run: npm run build
-      - name: Gerar instalador
-        if: needs.changes.outputs.package_windows == 'true'
-        run: npm run tauri build
-
       # Testes do app (gravação, caixa-preta, arquivos): precisam do WebView2,
       # que só o Windows tem pronto, e da pasta dist/ criada acima.
       - run: cargo test -p obd2-scanner --lib
+      - name: Varrer telas em Demonstração (informativo)
+        if: needs.changes.outputs.scan_screens == 'true'
+        timeout-minutes: 20
+        continue-on-error: true
+        run: npm run qa:telas
 
+  # Instalador: só na main e nos PRs que mexem no empacotamento. Roda em paralelo com os testes,
+  # com cache próprio (perfil release), para não pesar no cache dos testes.
+  windows-installer:
+    name: Instalador Windows
+    runs-on: windows-latest
+    timeout-minutes: 40
+    needs: changes
+    if: needs.changes.outputs.package_windows == 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: instalador
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - name: Gerar instalador
+        run: npm run tauri build
       - name: Montar e conferir os pacotes Windows
-        if: needs.changes.outputs.package_windows == 'true'
         shell: pwsh
         run: ./tools/package-windows.ps1
       # Instala o .exe em silêncio numa pasta com espaços e acentos, abre, desinstala
       # e confere que nada sobrou; depois abre o portátil. Não publica nada.
       - name: Testar instalação, desinstalação e portátil
-        if: needs.changes.outputs.package_windows == 'true'
         continue-on-error: true
         timeout-minutes: 5
         shell: pwsh
@@ -168,29 +210,18 @@ jobs:
           path: target/dist-release/
           if-no-files-found: error
 
-      # Sobras do teste do instalador (WebView2 aberto) podem impedir a janela de teste da varredura.
-      - name: Encerrar processos que sobraram do teste do instalador
-        if: always() && needs.changes.outputs.scan_screens == 'true'
-        shell: pwsh
-        run: |
-          Get-Process -Name 'msedgewebview2', 'OBD2-Scanner' -ErrorAction SilentlyContinue |
-            Stop-Process -Force -ErrorAction SilentlyContinue
-      - name: Varrer telas em Demonstração (informativo)
-        if: needs.changes.outputs.scan_screens == 'true'
-        timeout-minutes: 20
-        continue-on-error: true
-        run: npm run qa:telas
-
   required:
     name: CI aprovado
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: [changes, core-tests, windows-installer]
+    needs: [changes, core-tests, windows-tests, windows-installer]
     if: ${{ always() }}
     env:
       CHANGES: ${{ needs.changes.result }}
       CORE: ${{ needs.core-tests.result }}
-      WINDOWS: ${{ needs.windows-installer.result }}
+      WINDOWS: ${{ needs.windows-tests.result }}
+      INSTALLER: ${{ needs.windows-installer.result }}
+      PACKAGE: ${{ needs.changes.outputs.package_windows }}
       DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
     steps:
       - name: Exigir sucesso das verificações aplicáveis
@@ -200,8 +231,12 @@ jobs:
             echo "Classificação de arquivos e verificações Linux precisam passar." >&2
             exit 1
           fi
+          if [[ "$INSTALLER" != success && ! ("$PACKAGE" != true && "$INSTALLER" == skipped) ]]; then
+            echo "Resultado do instalador inesperado: $INSTALLER (empacotar: $PACKAGE)." >&2
+            exit 1
+          fi
           if [[ "$WINDOWS" == success || ("$DOCS_ONLY" == true && "$WINDOWS" == skipped) ]]; then
             exit 0
           fi
-          echo "Resultado do Windows inesperado: $WINDOWS (somente documentação: $DOCS_ONLY)." >&2
+          echo "Resultado dos testes no Windows inesperado: $WINDOWS (somente documentação: $DOCS_ONLY)." >&2
           exit 1
