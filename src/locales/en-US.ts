@@ -1382,6 +1382,15 @@ const enUS: Messages = {
     lookupInvalid: "Type a code like P0301, C0035, B0001 or U0100.",
   },
   vehicle: {
+    summary: {
+      ready: "Ready for inspection: the {done} tests this car runs are complete, with no warning light or codes.",
+      wait: "Not yet: {done} of {total} tests complete.",
+      waitHow: "Missing: {names}. Drive normally for a few days, with cold starts and some highway driving, and do not clear codes or disconnect the battery meanwhile.",
+      fault: "Not ready: the warning light is on or there are fault codes.",
+      faultHow: "Open the Fault codes screen and fix the problem before the inspection.",
+      unknown: "This car did not report any readiness monitors.",
+      note: "This is an indication: each inspection has its own rules (some places accept one incomplete test).",
+    },
     title: "Vehicle & readiness",
     readInfo: "Read information",
     readReadiness: "Read readiness",

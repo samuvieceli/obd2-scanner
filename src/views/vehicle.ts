@@ -5,6 +5,7 @@ import { fmtNum, msgs, t } from "../i18n";
 import { state } from "../store";
 import { busy, button, clear, h, infoTip, notConnected, section } from "../ui";
 import { loadMaker } from "../maker";
+import { readinessSummary } from "../readiness-summary";
 
 const place = (name: string) => (msgs().places as Record<string, string>)[name] ?? name;
 
@@ -68,7 +69,17 @@ export function mount(root: HTMLElement) {
     clear(readyBox);
     const r = state.readiness;
     if (!r) return;
+    const sum = readinessSummary(r);
+    const names = sum.incomplete.map((k) => t(`monitors.${k}.name`)).join(", ");
     readyBox.append(
+      h(
+        "div",
+        { class: `alert ${sum.verdict === "ready" ? "alert-ok" : sum.verdict === "unknown" ? "" : "alert-warning"}`, role: "status" },
+        h("strong", null, t(`vehicle.summary.${sum.verdict}`, { done: sum.done, total: sum.total })),
+        sum.verdict === "wait" ? h("span", null, t("vehicle.summary.waitHow", { names })) : null,
+        sum.verdict === "fault" ? h("span", null, t("vehicle.summary.faultHow")) : null,
+        h("span", { class: "muted small" }, t("vehicle.summary.note")),
+      ),
       kv([
         [t("vehicle.mil"), h("span", { class: r.mil_on ? "badge badge-danger" : "badge badge-ok" }, r.mil_on ? t("vehicle.milOn") : t("vehicle.milOff"))],
         [t("vehicle.dtcCount"), String(r.dtc_count)],
@@ -180,6 +191,8 @@ export function mount(root: HTMLElement) {
   renderInfo();
   renderReady();
   renderEcus();
+  // The summary is the point of this screen: read the readiness on opening, once per connection.
+  if (!state.readiness && !state.playback) readyBtn.click();
 }
 
 /** Identification records of a unit, with the VIN from mode 09 first when

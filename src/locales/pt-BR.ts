@@ -1380,6 +1380,15 @@ const ptBR = {
     lookupInvalid: "Digite um código no formato P0301, C0035, B0001 ou U0100.",
   },
   vehicle: {
+    summary: {
+      ready: "Pronto para inspeção: os {done} testes que este carro faz estão completos, sem luz de injeção acesa nem códigos.",
+      wait: "Ainda não: {done} de {total} testes completos.",
+      waitHow: "Faltam: {names}. Dirija normalmente por alguns dias, com partidas a frio e trechos de estrada, e não apague códigos nem desligue a bateria nesse período.",
+      fault: "Não está pronto: há luz de injeção acesa ou códigos de falha.",
+      faultHow: "Veja a tela Códigos de falha e resolva o defeito antes da inspeção.",
+      unknown: "Este carro não informou monitores de prontidão.",
+      note: "É um indício: cada inspeção tem suas regras (alguns locais aceitam um teste incompleto).",
+    },
     title: "Veículo e prontidão",
     readInfo: "Ler informações",
     readReadiness: "Ler prontidão",
