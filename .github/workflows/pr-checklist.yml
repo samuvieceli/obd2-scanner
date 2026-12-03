@@ -2,7 +2,7 @@ name: Checklist
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled, ready_for_review, converted_to_draft]
 
 permissions:
   contents: read
@@ -22,6 +22,14 @@ jobs:
           # Histórico completo para saber quais arquivos o PR mexe (linha "Regras lidas:", T21).
           fetch-depth: 0
           persist-credentials: false
+      # O verificador vem da main, não do PR: um PR não consegue afrouxar a própria trava (T18, T22).
+      # Os arquivos conferidos continuam sendo os do PR (pasta de trabalho acima).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: .verificador-main
+          sparse-checkout: tools
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 26
@@ -32,11 +40,13 @@ jobs:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           # T18: PR de regras/CI só passa com o rótulo posto pelo dono
           PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
-        run: node tools/check-rules.mjs
+          # T5: PR em rascunho traz a ficha de passagem
+          PR_DRAFT: ${{ github.event.pull_request.draft }}
+        run: node .verificador-main/tools/check-rules.mjs
       # O Dependabot não preenche o modelo; as regras mecânicas continuam valendo.
       - name: Conferir as regras (PR do Dependabot)
         if: github.event.pull_request.user.login == 'dependabot[bot]'
         env:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
-        run: node tools/check-rules.mjs
+        run: node .verificador-main/tools/check-rules.mjs

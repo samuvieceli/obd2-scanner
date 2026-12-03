@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { declaredRules, ownerApproval, touchesGuarded, requiredRules, p2CommandsInCode, pullRequestChecklist, ruleIdsMatch, whoChecksCovers, agentsLength, elmWriteInUi, externalResources, missingEnglishCopies, msiTargets, pointerFiles, ptPtTerms, runAll, unknownRuleCodes } from "./check-rules.mjs";
+import { declaredRules, handoffCard, HANDOFF_FIELDS, ownerApproval, touchesGuarded, requiredRules, p2CommandsInCode, pullRequestChecklist, ruleIdsMatch, whoChecksCovers, agentsLength, elmWriteInUi, externalResources, missingEnglishCopies, msiTargets, pointerFiles, ptPtTerms, runAll, unknownRuleCodes } from "./check-rules.mjs";
 
 describe("verificador de regras", () => {
   it("T19: acha documento sem cópia em inglês, e não reclama quando há", () => {
@@ -117,9 +117,26 @@ describe("verificador de regras", () => {
         .replace("- [ ] Li ", "- [x] Li "));
       expect(pullRequestChecklist(body, template)).toEqual([]);
       expect(declaredRules(body, ["src/docs.ts", "src/locales/pt-BR.ts"])).toEqual([]);
+      const draft = execFileSync(process.execPath, [cli, "--corpo", "HEAD", "--rascunho"], { cwd, encoding: "utf8" });
+      expect(draft.endsWith(body)).toBe(true);
+      expect(pullRequestChecklist(draft, template)).toEqual([]);
+      expect(handoffCard(draft, true)).toHaveLength(1);
+      expect(handoffCard(draft.replace(/^(- [^:\n]+:) $/gm, "$1 nada"), true)).toEqual([]);
     } finally {
       rmSync(cwd, { recursive: true, force: true });
     }
+  });
+  it("T5: rascunho traz a ficha de passagem; PR pronto não precisa", () => {
+    const card = "## Estado para retomar\n" + HANDOFF_FIELDS.map((f) => `- ${f}: algo`).join("\n") + "\n\n## O que muda e por quê\n";
+    expect(handoffCard(card, true)).toEqual([]);
+    expect(handoffCard(card.replace("- Feito: algo", "- **Feito:** algo"), true)).toEqual([]);
+    expect(handoffCard("sem ficha", false)).toEqual([]);
+    expect(handoffCard(null, false)).toEqual([]);
+    expect(handoffCard("sem ficha", true)[0]).toContain("- Responsável: ");
+    expect(handoffCard(card.replace("- Falta: algo", "- Falta: "), true)[0]).toContain("Falta");
+    expect(handoffCard(card.replace("- Falta: algo", ""), true)).toHaveLength(1);
+    expect(handoffCard("<!--\n" + card + "-->", true)).toHaveLength(1);
+    expect(handoffCard(card.replace("## O que muda e por quê\n", "") .replace("- Esperando: algo", "## Outra\n- Esperando: algo"), true)).toHaveLength(1);
   });
   it("T21: regras exigidas pela área mexida", () => {
     expect(requiredRules(["crates/obd-core/src/elm.rs"])).toEqual(["P1", "P2", "P8"]);

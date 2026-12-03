@@ -2,16 +2,15 @@
 
 Cada linha traz uma decisão para o dono do projeto. Atualize o status para `aberta`, `aprovada`, `recusada` ou `feita`.
 
-## Estado para quem assume (03/12/2026)
+## Estado para quem assume
 
 Resumo para um agente novo (Claude, Codex ou outro) saber o que está em andamento antes de pegar uma linha da tabela.
 
-- **PRs das auditorias de 03/12:** #174 a #180 já estão na `main` (documentação, biblioteca `pin-project-lite`, interface e idiomas, salvamento, fórmulas e diagnóstico, conexão, Claude Desktop da Microsoft Store).
-- **PR aberto [#181](https://github.com/samuvieceli/obd2-scanner/pull/181)** (alerta de LTFT só após 5 s fora do limite, sessão real do Onix): espera o OK do dono para o merge. Ele também acrescenta três linhas a esta tabela (lembrar o protocolo, alertas no diário de depuração, relatório sem motor parado). Não refaça esse trabalho: espere o merge ou comente no próprio PR.
+- **Em andamento:** o que alguma IA está fazendo agora são os PRs em rascunho abertos (cada um com a ficha de passagem, T5). Liste com o comando de `AGENTS.md`, seção "Trabalho em paralelo, créditos e retomada". Este arquivo não guarda essa lista, para não ficar desatualizado.
 - **Versão 0.9.0-beta:** o rascunho no GitHub ainda é da `main` de 01/12 (`eb67a76`) e **não deve ser publicado** sem pedido do dono. Para refazê-lo, só depois do CI da `main` verde (ver `docs/DECISOES-RECENTES.md`).
 - **Antes do próximo teste no carro:** o programa instalado no computador do dono é anterior à `main` (gravação no formato antigo, sem as correções de 03/12). O dono deve instalar a versão mais nova do CI (artefato `obd2-scanner-windows-pacotes`).
 - **Ações que só o dono faz no GitHub:** dispensar o [alerta Dependabot nº 1](https://github.com/samuvieceli/obd2-scanner/security/dependabot/1) (`glib`, só da versão Linux) como "Vulnerable code is not actually used"; pôr o rótulo `aprovado-pelo-dono` em PRs de regras, `.github/` ou verificador.
-- **Linhas desta tabela:** só implemente uma linha com status `aprovada`. As `aberta` esperam a decisão do dono; o que depende de carro ou Windows está em `docs/TESTAR-NO-WINDOWS.md`. Relatórios completos das auditorias ficam fora do repositório, na pasta do projeto do dono (`obd2/analises/`).
+- **Linhas desta tabela:** acrescente linhas novas só no fim. Só implemente uma linha com status `aprovada`. As `aberta` esperam a decisão do dono; o que depende de carro ou Windows está em `docs/TESTAR-NO-WINDOWS.md`. Relatórios completos das auditorias ficam fora do repositório, na pasta do projeto do dono (`obd2/analises/`).
 
 | Data | Tema | Decisão pedida | Recomendação | Status |
 | --- | --- | --- | --- | --- |

@@ -81,7 +81,7 @@ As 10 regras que mais importam. O resto do arquivo explica cada regra com detalh
 | T2 | **O trabalho autorizado segue até a integração.** Funções, ampliação de dados e correções no escopo aprovado entram na `main` pelo fluxo T18. A aprovação vale por todo o escopo. |
 | T3 | **Auditoria em modo de leitura.** Confira cada apontamento no código e reporte o resultado. Revisores podem trabalhar em paralelo. Uma correção confirmada segue se estiver dentro do trabalho autorizado. Uma proposta que amplie o escopo segue T17. |
 | T4 | **Decisões grandes viram notificação**, com explicação para leigo, mesmo quando o dono do projeto está ausente. O resto segue sozinho. |
-| T5 | **Retomada de trabalho.** Ao interromper, registre a pasta, a branch, o commit-base, o progresso, as verificações e o próximo passo. Ao retomar, confira alterações novas e continue dentro da autorização existente. Faça commit e push no escopo autorizado. |
+| T5 | **Trabalho sempre salvo e retomável.** A IA não recebe aviso de que os créditos estão acabando, então salva sem esperar aviso: commit e envio a cada etapa e no máximo a cada ~20 minutos de edição. No primeiro envio, abre o PR em rascunho com a ficha de passagem (responsável, escopo aprovado, feito, falta, verificações, esperando). A IA que parou tem prioridade por 6 horas desde o último envio; depois, qualquer IA pode assumir sem perguntar, em branch própria, se houver ficha e escopo aprovado, e avisa o dono (decisão do dono, 03/12/2026). Detalhes em `AGENTS.md`. |
 | T17 | **Propostas prontas para o dono e para outra IA.** Uma função nova ou ampliação de escopo exige aprovação antes da implementação. A proposta traz (1) um resumo em linguagem simples, com opções e recomendação, e (2) um bloco técnico autocontido para segunda revisão, com contexto, arquivos, riscos e testes previstos. |
 | T18 | **Edições isoladas e integração por Pull Request.** Cada tarefa com edição usa pasta de trabalho e branch próprias, com um responsável pela escrita e o prefixo da IA (`claude/`, `codex/`, `gemini/`, `copilot/`). Antes de começar, a IA confere os PRs abertos para não mexer nos mesmos arquivos. O PR documenta escopo, testes e pendências. O merge na `main` é só por **squash** (um commit por PR) e exige **CI aprovado** e **Checklist do PR** na versão atual do PR. A branch não precisa estar atualizada com a `main`; o CI completo roda na `main` depois de cada merge. O trabalho autorizado usa merge automático, e a IA não fica consultando o CI em laço. **Exceção:** PR que mexe em regras, nas decisões recentes, nas instruções das IAs, em `.github/` ou no verificador espera o dono colocar o rótulo `aprovado-pelo-dono`. Com a automação habilitada, esse gesto autoriza o squash da versão exata aprovada assim que **CI aprovado** e **Checklist do PR** passarem. Alterar a versão exige nova aprovação. O dono pode retirar o rótulo enquanto o PR espera. A automação só pode ser habilitada quando os agentes usam identidade separada da conta do dono. Até lá, o merge é manual. |
 
@@ -139,7 +139,8 @@ Nem toda regra é vigiada por um robô. Esta tabela diz o que está realmente ga
 | P16, P17 | **Revisão** |
 | P18, P19 | **Teste** (Rust e interface) e **Revisão** |
 | T1, T4, T15, T17 | **Dono** |
-| T2, T3, T5, T6, T7, T9, T10, T13, T14 | **Revisão** |
+| T2, T3, T6, T7, T9, T10, T13, T14 | **Revisão** |
+| T5 | **CI** (rascunho sem a ficha de passagem é recusado) e **Revisão** |
 | T8 | **Revisão** (cada PR traz o teste) |
 | T11, T12 | **Revisão** e checklist do PR |
 | T16 | **CI** (pacotes do commit aprovado) e **Dono** (publicação) |
@@ -147,7 +148,7 @@ Nem toda regra é vigiada por um robô. Esta tabela diz o que está realmente ga
 | T19 | **CI** (arquivos e identificadores), **Teste** (`docs.test.ts`, estrutura) e **Revisão** (sentido das traduções) |
 | T20 | **CI** (`check-rules`: sem `.msi`) |
 | T21 | **CI** (`check-rules`: arquivos de apontamento existem e o PR declara as regras da área mexida) |
-| T22 | **CI** (itens do modelo presentes e leitura marcada) e **Revisão** (itens aplicáveis e evidências) |
+| T22 | **CI** (itens do modelo presentes e leitura marcada, com o verificador da `main`) e **Revisão** (itens aplicáveis e evidências) |
 | T23 | **Revisão** (o coordenador cobra threads paradas) e **Dono** |
 | T24 | **Dono** (aprovação do degrau caro) e **Revisão** |
 

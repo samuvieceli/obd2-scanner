@@ -1,3 +1,5 @@
+<!-- PR em rascunho: comece com a ficha "## Estado para retomar" (T5). Corpo pronto: node tools/check-rules.mjs --corpo --rascunho -->
+
 ## O que muda e por quê
 
 <!-- Explique em linguagem simples, para quem não programa. -->

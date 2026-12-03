@@ -81,7 +81,7 @@ The 10 rules that matter most. The rest of the file explains each rule in detail
 | T2 | **Authorized work continues through merge.** Features, data expansions and fixes within the approved scope go into `main` through the T18 workflow. Approval covers the entire scope. |
 | T3 | **Read-only audit.** Check each finding against the code and report the result. Reviewers can work in parallel. A confirmed fix can proceed when it is within the authorized work. A proposal that expands the scope follows T17. |
 | T4 | **Big decisions become a notification**, explained for a layperson, even when the project owner is away. The rest carries on by itself. |
-| T5 | **Resuming work.** When pausing, record the working directory, branch, base commit, progress, checks and next step. When resuming, check for new changes and continue within the existing authorization. Commit and push within the authorized scope. |
+| T5 | **Work always saved and resumable.** The AI gets no warning that its credits are running out, so it saves without waiting for one: commit and push after every step and at least every ~20 minutes of editing. On the first push it opens a draft PR with the handoff card (owner, approved scope, done, next, checks, waiting on). The AI that stopped has priority for 6 hours after its last push; after that, any AI may take over without asking, on its own branch, if the card exists and the scope is approved, and it tells the owner (owner's decision, 2026-12-03). Details in `AGENTS.md`. |
 | T17 | **Proposals ready for the owner and another AI.** A new feature or scope expansion requires approval before implementation. The proposal includes (1) a plain-language summary with options and a recommendation and (2) a self-contained technical section for a second review, with context, files, risks and planned tests. |
 | T18 | **Isolated edits and integration by Pull Request.** Each task that changes files gets its own working directory and branch, with one writer responsible and the AI's prefix (`claude/`, `codex/`, `gemini/`, `copilot/`). Before starting, the AI checks the open PRs so it does not change the same files. The PR documents scope, tests and outstanding work. Merging into `main` is **squash** only (one commit per PR) and requires **CI aprovado** and **Checklist do PR** for the current version of the PR. The branch does not need to be up to date with `main`; the full CI runs on `main` after every merge. Authorized work uses auto-merge, and the AI does not poll CI in a loop. **Exception:** a PR that changes rules, recent decisions, AI instructions, `.github/` or the checker waits for the owner to add the `aprovado-pelo-dono` label. When the automation is enabled, the label authorizes squashing the exact approved version once **CI aprovado** and **Checklist do PR** pass. Any change to the version requires fresh approval. The owner can remove the label while the PR is waiting. The automation may only be enabled when agents use an identity separate from the owner's account. Until then, merging is manual. |
 
@@ -139,7 +139,8 @@ Not every rule is watched by a robot. This table says what is really guaranteed 
 | P16, P17 | **Review** |
 | P18, P19 | **Test** (Rust and interface) and **Review** |
 | T1, T4, T15, T17 | **Owner** |
-| T2, T3, T5, T6, T7, T9, T10, T13, T14 | **Review** |
+| T2, T3, T6, T7, T9, T10, T13, T14 | **Review** |
+| T5 | **CI** (a draft without the handoff card is rejected) and **Review** |
 | T8 | **Review** (every PR brings its test) |
 | T11, T12 | **Review** and the PR checklist |
 | T16 | **CI** (packages from the approved commit) and **Owner** (publication) |
@@ -147,7 +148,7 @@ Not every rule is watched by a robot. This table says what is really guaranteed 
 | T19 | **CI** (files and identifiers), **Test** (`docs.test.ts`, structure) and **Review** (meaning of translations) |
 | T20 | **CI** (`check-rules`: no `.msi`) |
 | T21 | **CI** (`check-rules`: the pointer files exist and the PR lists the rules for the area changed) |
-| T22 | **CI** (template items present and reading checked) and **Review** (applicable items and evidence) |
+| T22 | **CI** (template items present and reading checked, using the checker from `main`) and **Review** (applicable items and evidence) |
 | T23 | **Review** (the coordinator chases stalled threads) and **Owner** |
 | T24 | **Owner** (approval of the expensive step) and **Review** |
 

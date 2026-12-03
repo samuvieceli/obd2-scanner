@@ -218,15 +218,36 @@ export function pullRequestChecklist(body, template) {
   return problems;
 }
 
+/** T5: campos da ficha de passagem que todo PR rascunho traz, na ordem. */
+export const HANDOFF_FIELDS = ["Responsável", "Escopo aprovado", "Feito", "Falta", "Verificações", "Esperando"];
+export const HANDOFF_TITLE = "## Estado para retomar";
+
+/** T5: PR em rascunho traz a ficha de passagem preenchida (PR pronto não precisa). */
+export function handoffCard(body, draft) {
+  if (!draft) return [];
+  const text = (body ?? "").replace(/<!--[\s\S]*?(?:-->|$)/g, "");
+  const start = text.split(/\r?\n/).findIndex((line) => line.trim() === HANDOFF_TITLE);
+  const skeleton = [HANDOFF_TITLE, ...HANDOFF_FIELDS.map((f) => `- ${f}: `)].join("\n");
+  if (start < 0) return ["PR em rascunho: inclua a ficha de passagem (T5), preenchida:\n" + skeleton];
+  const lines = [];
+  for (const line of text.split(/\r?\n/).slice(start + 1)) {
+    if (/^#{1,2}[ \t]/.test(line)) break;
+    lines.push(line);
+  }
+  const empty = HANDOFF_FIELDS.filter((field) => !lines.some((line) => new RegExp(`^- (\\*\\*)?${field}:(\\*\\*)?\\s*\\S`).test(line)));
+  return empty.length ? [`PR em rascunho: preencha na ficha "${HANDOFF_TITLE.slice(3)}" (T5): ${empty.join(", ")} (escreva "nada" se não houver)`] : [];
+}
+
 function checklistLine(item, index) {
   return `- [${index === 0 ? "x" : " "}] ${item.text}`;
 }
 
-function prBody(template, paths) {
+function prBody(template, paths, draft = false) {
   const [first] = checklistSection(template) ?? [];
   if (!first?.text.startsWith("Li ")) throw new Error("O modelo de PR precisa começar o checklist com a leitura das regras.");
-  return template.replace(/^Regras lidas:[^\r\n]*/m, `Regras lidas: ${requiredRules(paths).join(", ")}`.trimEnd())
+  const body = template.replace(/^Regras lidas:[^\r\n]*/m, `Regras lidas: ${requiredRules(paths).join(", ")}`.trimEnd())
     .replace(`- [ ] ${first.text}`, checklistLine(first, 0));
+  return draft ? [HANDOFF_TITLE, "", ...HANDOFF_FIELDS.map((f) => `- ${f}: `), "", body].join("\n") : body;
 }
 
 function walk(dir, ext, base = dir) {
@@ -258,6 +279,7 @@ export function runAll(root) {
   if (process.env.PR_BODY !== undefined) {
     problems.push(...pullRequestChecklist(process.env.PR_BODY, r(".github/pull_request_template.md")));
     if (process.env.PR_BASE) problems.push(...declaredRules(process.env.PR_BODY, changedPaths(root, process.env.PR_BASE)));
+    problems.push(...handoffCard(process.env.PR_BODY, process.env.PR_DRAFT === "true"));
   }
   if (process.env.PR_BASE && process.env.PR_LABELS !== undefined) {
     problems.push(...ownerApproval(changedPaths(root, process.env.PR_BASE), process.env.PR_LABELS.split(",").filter(Boolean)));
@@ -267,9 +289,12 @@ export function runAll(root) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv[2] === "--corpo") {
+  // `node tools/check-rules.mjs --corpo [base] [--rascunho]`: corpo de PR pronto (com a ficha T5 se for rascunho).
   const root = process.cwd();
   const template = readFileSync(join(root, ".github/pull_request_template.md"), "utf8");
-  process.stdout.write(prBody(template, changedPaths(root, process.argv[3] ?? "origin/main", null)));
+  const args = process.argv.slice(3);
+  const base = args.find((a) => !a.startsWith("--")) ?? "origin/main";
+  process.stdout.write(prBody(template, changedPaths(root, base, null), args.includes("--rascunho")));
 } else if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv[2] === "--regras") {
   // `node tools/check-rules.mjs --regras [base]`: quais regras ler para as mudanças desta branch.
   const needed = requiredRules(changedPaths(process.cwd(), process.argv[3] ?? "origin/main", null));
