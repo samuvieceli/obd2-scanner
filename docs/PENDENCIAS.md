@@ -25,6 +25,8 @@ Cada linha traz uma decisão para o dono do projeto. Atualize o status para `abe
 | 02/12/2026 | Alertas | Ler sempre, em ritmo lento, os parâmetros com alerta ligado (temperatura do motor, bateria) mesmo quando saem do painel? | Sim: na sessão real de 02/12 a temperatura e a bateria ficaram sem leitura e os alertas delas não tinham como avisar. | recusada |
 | 02/12/2026 | Salvamento | Gravar sempre velocidade e temperatura do motor, mesmo fora do painel, como a caixa-preta faz? | Sim: a gravação real de 02/12 (17 min) ficou sem distância porque a velocidade estava fora do painel. | recusada |
 | 02/12/2026 | Salvamento | Guardar a central de origem de cada leitura só quando ela muda? | Sim: a gravação real de 02/12 ficaria 55% menor (6,4 MB para 2,9 MB), sem perder informação. | feita |
+| 03/12/2026 | Conexão | Bluetooth LE: quando o adaptador não usa nenhum serviço conhecido de OBD, perguntar antes de mandar comandos para um serviço desconhecido? | Sim: perguntar uma vez por aparelho e lembrar a resposta. | aberta |
+| 03/12/2026 | Conexão | Fazer o simulador imitar duas centrais respondendo e o atraso que o dígito de resposta causa, para testar a volta ao modo padrão sem carro? | Sim: muda só testes e demonstração. | aberta |
 
 ## Achados de menor potencial da auditoria
 
@@ -37,3 +39,7 @@ Cada linha traz uma decisão para o dono do projeto. Atualize o status para `abe
 - **Itens salvos para a IA:** uma fonte local danificada pode interromper a sincronização das demais cópias.
 - **Varredura visual do CI:** o runner Windows falhou ao conectar ao WebView2, embora o teste de instalação e o CI obrigatório tenham passado.
 - **Dependências:** o alerta [Dependabot #1](https://github.com/samuvieceli/obd2-scanner/security/dependabot/1) aponta uma versão de `glib` usada pela pilha gráfica Linux. O aplicativo é distribuído para Windows e seu código não chama a API afetada diretamente.
+- **Bluetooth LE:** se o adaptador sai do alcance, a queda pode só ser notada pelo tempo esgotado dos pedidos, e não na hora.
+- **Velocidade da porta serial:** a detecção aceita qualquer `>` na resposta; com ruído na velocidade errada, pode escolher a velocidade errada e a conexão falha (basta tentar de novo).
+- **Wi-Fi:** sem keepalive, um adaptador que some sem fechar a conexão só é notado pelo tempo esgotado.
+- **Teste do adaptador:** uma falha ao devolver o adaptador ao normal depois do teste não é informada (o `ATZ` seguinte resolve).

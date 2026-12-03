@@ -247,7 +247,8 @@ export function toLinkFile(r: LinkRecipe, fit: LinkFit = r.fit): LinkFile {
   return {
     format: LINK_FILE_FORMAT,
     version: LINK_FILE_VERSION,
-    name: fitName(clean),
+    // Each part fits; joined, the name may not (the import checks it).
+    name: fitName(clean).slice(0, MAX_TEXT),
     fit: clean,
     rule: { shortGroups: r.rule.shortGroups, responseCount: r.rule.responseCount },
     measured: { date: dayOf(r.testedAt), standardRate: round1(r.standardRate), optimizedRate: r.optimizedRate === null ? null : round1(r.optimizedRate) },

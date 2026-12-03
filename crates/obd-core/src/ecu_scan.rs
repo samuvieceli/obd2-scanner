@@ -152,7 +152,8 @@ fn scan_inner(elm: &mut Elm327) -> Result<Vec<EcuInfo>> {
         }
         let count = decode_supported(0x00, &data[2..6])
             .iter()
-            .filter(|p| **p <= 0x20)
+            // 0x20 only says "the next range is supported".
+            .filter(|p| **p < 0x20)
             .count();
         if !ecus.iter().any(|e| e.address == address) {
             ecus.push(EcuInfo {

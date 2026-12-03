@@ -64,8 +64,10 @@ export async function applyLinkProfile(): Promise<void> {
   const chosen = isDemo() ? null : chosenProfile(p.linkProfiles, p.linkChoice, profile().id, adapterKey(a));
   const wanted = chosen?.rule ?? STANDARD_RULE;
   const now = linkStatus();
-  if (isStandardRule(wanted) && (!now || isStandardRule(now.active))) {
-    // Nothing to change: the adapter is never told anything new.
+  if (isStandardRule(wanted) && (!now || (isStandardRule(now.active) && isStandardRule(now.wanted)))) {
+    // Nothing to change: the adapter is never told anything new. A profile
+    // the adapter still wants (turned off for now, after a fallback or with
+    // the car silent) is cleared, or a reconnection would turn it on again.
     setStatus(connectionId, { wanted, active: STANDARD_RULE, reason: null });
     return;
   }

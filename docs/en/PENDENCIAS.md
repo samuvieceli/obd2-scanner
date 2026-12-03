@@ -25,6 +25,8 @@ Each row contains a decision for the project owner. Set its status to `open`, `a
 | 2026-12-02 | Alerts | Always read, at a slow pace, the parameters with an alert on (engine temperature, battery) even when they leave the dashboard? | Yes: in the real session of 2026-12-02 temperature and battery went unread, so their alerts could not fire. | declined |
 | 2026-12-02 | Saving | Always record speed and engine temperature, even when they are not on the dashboard, as the black box does? | Yes: the real 17-minute recording of 2026-12-02 has no distance because speed was not on the dashboard. | declined |
 | 2026-12-02 | Saving | Store the source ECU of each reading only when it changes? | Yes: the real recording of 2026-12-02 would be 55% smaller (6.4 MB to 2.9 MB) with no information lost. | done |
+| 2026-12-03 | Connection | Bluetooth LE: when the adapter uses no known OBD service, ask before sending commands to an unknown service? | Yes: ask once per device and remember the answer. | open |
+| 2026-12-03 | Connection | Make the simulator imitate two control units answering and the delay the response digit causes, to test the return to standard mode without a car? | Yes: it only changes tests and the demo. | open |
 
 ## Lower-impact audit findings
 
@@ -37,3 +39,7 @@ Each row contains a decision for the project owner. Set its status to `open`, `a
 - **Saved AI items:** one damaged local source may interrupt synchronization of the other copies.
 - **CI visual scan:** the Windows runner could not connect to WebView2, even though the installer test and required CI passed.
 - **Dependencies:** [Dependabot alert #1](https://github.com/samuvieceli/obd2-scanner/security/dependabot/1) identifies a version of `glib` in the Linux graphics stack. The app is distributed for Windows and its code does not directly call the affected API.
+- **Bluetooth LE:** if the adapter goes out of range, the loss may only be noticed through request timeouts, not right away.
+- **Serial port speed:** detection accepts any `>` in the reply; with noise at the wrong speed it may pick the wrong speed and the connection fails (trying again works).
+- **Wi-Fi:** without keepalive, an adapter that disappears without closing the connection is only noticed through timeouts.
+- **Adapter test:** a failure to put the adapter back to normal after the test is not reported (the next `ATZ` fixes it).
