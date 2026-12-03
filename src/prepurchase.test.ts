@@ -288,6 +288,10 @@ describe("saved checks", () => {
     expect(byId({ dtcsAfter: report(["P0301"]) }).stored.light).toBe("bad");
     // The unit counts codes it could not list.
     expect(byId({ dtcs: report(), readiness: { ...ready(), dtc_count: 2 } }).stored).toMatchObject({ light: "warn", text: "countOnly" });
+    // The list could not be read at all, but the light or the count still warn.
+    expect(byId({ readiness: { ...ready(), dtc_count: 1 } }).stored).toMatchObject({ light: "warn", text: "countOnly" });
+    expect(byId({ readiness: ready([], true) }).stored).toMatchObject({ light: "warn", text: "milOnly" });
+    expect(byId({ readiness: ready() }).stored.light).toBe("unknown");
     // A start sampled twice proves little.
     expect(byId({ crank: { volts: 10.9, samples: 2 } }).crank).toMatchObject({ light: "unknown", text: "fewSamples" });
     // Odometer 0 = not reported; all-zero VIN = no VIN; case does not make a unit "swapped".

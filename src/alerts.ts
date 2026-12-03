@@ -11,6 +11,8 @@ import { alertTriggered } from "./blackbox";
 export const activeAlerts = new Set<string>();
 /** Consecutive readings outside the limits, per key: one odd reading is not an alert. */
 const outCount = new Map<string, number>();
+/** Time of the last reading counted, per key: slow parameters stay in several frames. */
+const countedAt = new Map<string, number | undefined>();
 /** Readings in a row that must be outside the limits. */
 const CONFIRM = 2;
 
@@ -50,17 +52,27 @@ function check() {
       // No longer read: its alert cannot be confirmed any more.
       if (activeAlerts.delete(rule.key)) changed = true;
       outCount.delete(rule.key);
+      countedAt.delete(rule.key);
       continue;
     }
     // Battery below the limit is normal while cranking: ignore when the
     // engine is off or the starter is turning.
-    if (rule.key === "battery_voltage" && rule.below !== null && v < rule.below && now.rpm !== undefined && now.rpm < 500) continue;
+    // A low-battery alert from before does not stay on, nor count, with the engine off.
+    if (rule.key === "battery_voltage" && rule.below !== null && v < rule.below && now.rpm !== undefined && now.rpm < 500) {
+      if (activeAlerts.delete(rule.key)) changed = true;
+      outCount.delete(rule.key);
+      continue;
+    }
     const out = (rule.above !== null && v > rule.above) || (rule.below !== null && v < rule.below);
     // Hysteresis: leave the alert state only 2% inside the limit.
     const margin = Math.max(Math.abs(rule.above ?? rule.below ?? 0) * 0.02, 0.1);
     const back =
       (rule.above === null || v < rule.above - margin) && (rule.below === null || v > rule.below + margin);
-    const seen = out ? (outCount.get(rule.key) ?? 0) + 1 : 0;
+    // Count a new reading only once, not every frame it is still recent in.
+    const readAt = state.history.get(rule.key)?.t.at(-1);
+    const fresh = !countedAt.has(rule.key) || countedAt.get(rule.key) !== readAt;
+    countedAt.set(rule.key, readAt);
+    const seen = out ? (outCount.get(rule.key) ?? 0) + (fresh ? 1 : 0) : 0;
     outCount.set(rule.key, seen);
     if (out && seen >= CONFIRM && !activeAlerts.has(rule.key)) {
       activeAlerts.add(rule.key);

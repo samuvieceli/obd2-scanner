@@ -636,6 +636,7 @@ const ptBR = {
       warn: "Atenção",
       bad: "Problema",
       unknown: "Não verificado",
+      partial: "Incompleto",
     },
     steps: {
       info: {
@@ -1339,6 +1340,7 @@ const ptBR = {
     lookup: "Consultar um código",
     lookupPlaceholder: "Ex.: P0301",
     brandTable: "Tabela {brand}",
+    brandTableNote: "Texto de uma lista geral da marca: o significado pode mudar conforme o modelo, o motor, o ano e o país do carro. Confirme com um scanner da marca ou o manual de serviço.",
     notTranslated: "Descrição ainda sem tradução, mostrada em inglês.",
     makerInfo: "{codes}: código próprio da montadora. O programa não tem uma lista confiável com o significado exato dele. Para saber o que ele indica, pesquise o código junto com a marca e o modelo do carro (por exemplo, \"{example}\" e o modelo), consulte o manual de serviço ou pergunte na concessionária ou em uma oficina especializada na marca.",
     makerInfoBrand: "{codes}: código próprio da {brand}. O programa não tem uma lista confiável com o significado exato dos códigos próprios dessa marca. Para saber o que ele indica, pesquise o código junto com a marca e o modelo do carro (por exemplo, \"{example}\" e o modelo), consulte o manual de serviço ou pergunte na concessionária ou em uma oficina especializada na {brand}.",
@@ -2477,7 +2479,7 @@ const ptBR = {
     fuel_quality: { name: "Combustível ruim ou pressão baixa", check: "Abasteça em outro posto e veja se melhora; uma oficina mede a pressão." },
     coil_pack: { name: "Bobina única ou cabos de vela", check: "Uma bobina que alimenta vários cilindros falha em todos eles." },
     heater_fuse: { name: "Fusível ou relé do aquecedor das sondas", check: "Costuma ser um fusível só para todas as sondas." },
-    shared_reference: { name: "Um sensor em curto derrubando a alimentação de 5 V dos outros", check: "Com a ignição desligada, desligue um sensor por vez: quando o defeituoso sai, os outros voltam ao normal. Melhor com um eletricista automotivo." },
+    shared_reference: { name: "Um sensor em curto derrubando a alimentação de 5 V dos outros", check: "Desconecte um sensor por vez com a ignição desligada, depois ligue a ignição e releia os outros: quando o defeituoso está fora, os outros voltam ao normal. Melhor com um eletricista automotivo." },
     ground_fault: { name: "Terra (aterramento) dos sensores com mau contato", check: "Procure terminais oxidados ou soltos no bloco do motor e perto da central." },
     harness_damage: { name: "Chicote danificado", check: "Fio raspando no motor ou no escapamento, roído por rato, ou conector com água." },
     ecu_fault: { name: "Central do motor com defeito", check: "É a hipótese menos provável: descarte as outras antes." },

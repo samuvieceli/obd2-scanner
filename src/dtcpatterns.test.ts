@@ -71,6 +71,9 @@ describe("code patterns", () => {
   it("several 5 V sensors together point to their shared supply", () => {
     expect(one("dtc_sensor_reference", "P0108", "P0123").causes?.[0]).toBe("shared_reference");
     expect(ids("P0642", "P0117")).toContain("dtc_sensor_reference");
+    // MAF and its built-in air temperature sensor are one part, not "several sensors".
+    expect(ids("P0102", "P0113")).not.toContain("dtc_sensor_reference");
+    expect(ids("P0102", "P0113", "P0108")).toContain("dtc_sensor_reference");
     // Two codes of the same sensor are just that sensor.
     expect(ids("P0122", "P0123")).toEqual([]);
   });

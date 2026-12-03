@@ -252,7 +252,12 @@ function permanent(d: CheckData): CheckItem {
 
 function storedCodes(d: CheckData): CheckItem {
   const dtcs = firstCodes(d);
-  if (!dtcs) return item("stored", "codes", "unknown", {}, "notRead");
+  if (!dtcs) {
+    // The list could not be read, but the light or the count still tell something.
+    if ((d.readiness?.dtc_count ?? 0) > 0) return item("stored", "codes", "warn", { n: d.readiness!.dtc_count }, "countOnly");
+    if (d.readiness?.mil_on) return item("stored", "codes", "warn", {}, "milOnly");
+    return item("stored", "codes", "unknown", {}, "notRead");
+  }
   const stored = codesOf(dtcs.stored);
   if (stored.length) return item("stored", "codes", "bad", { n: stored.length }, "bad", stored);
   // Light on without a generic code: usually a carmaker's own code.

@@ -303,7 +303,7 @@ Each trouble code already comes with its description. Some **combinations** say 
 | P0300 or misfire on several cylinders | Something the cylinders share (fuel, air leak, shared coil, timing). With a timing code too, timing moves up the list. |
 | Misfire on one cylinder only | That cylinder's parts: plug, coil, injector, compression. |
 | Catalyst (P0420/P0430) + misfire, mixture or O2 sensor | Those faults damage or imitate the converter: fix them before replacing the converter. |
-| Two or more sensors with "circuit high/low" (MAP, temperature, throttle, pedal, MAF...) | Sensors rarely fail together: suspect the 5 V supply they share (one shorted sensor pulls down the others), the ground or the harness. |
+| Two or more sensors with "circuit high/low" (MAP, temperature, throttle, pedal, MAF...) | Sensors rarely fail together: suspect the 5 V supply they share (one shorted sensor pulls down the others), the ground or the harness. The MAF together with the air temperature sensor does not count as two sensors: they are often one part with the same plug. |
 | Two or more U (communication) codes | Low voltage, a recently disconnected battery, network wiring or a module's power, before every module being faulty. |
 | P0562/P0563 (system voltage) + others | Abnormal voltage makes modules log codes with no real fault: fix the electrical side, clear and see which come back. |
 | P0016/P0017/P0018/P0019, two or more | More than one camshaft out of step: chain or belt. Avoid driving until checked. |

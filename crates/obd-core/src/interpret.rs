@@ -1153,6 +1153,9 @@ impl Interpreter {
         if let Some(up) = self.window("o2_b1s1", 20.0)
             && base
             && !self.fuel_cut(20.0)
+            // Full load runs rich in open loop on purpose (without PID 03 the
+            // loop state is unknown): a sensor staying rich is then normal.
+            && self.window("engine_load", 20.0).is_none_or(|l| l.max < 80.0)
             && up.dt >= 16.0
             && up.max - up.min < 0.3
         {
@@ -2002,6 +2005,16 @@ mod tests {
         let mut i = Interpreter::new();
         let open = with(&WARM_IDLE, &[("closed_loop_b1", 0.0), ("o2_b1s1", 0.8)]);
         assert!(!has(&feed(&mut i, 0, 22, &open), "o2_not_switching"));
+        // Full load without PID 03: rich on purpose.
+        let mut i = Interpreter::new();
+        let full: Vec<_> = with(
+            &WARM_IDLE,
+            &[("rpm", 4500.0), ("engine_load", 100.0), ("o2_b1s1", 0.85)],
+        )
+        .into_iter()
+        .filter(|(k, _)| *k != "closed_loop_b1")
+        .collect();
+        assert!(!has(&feed(&mut i, 0, 25, &full), "o2_not_switching"));
     }
 
     fn cruise_with_o2(down_switches: bool) -> Vec<Finding> {
