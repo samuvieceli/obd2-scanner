@@ -85,6 +85,8 @@ export interface AdapterInfo {
   unconfirmed_pid_keys?: string[];
   unsupported_at: string[];
   likely_clone: boolean;
+  /** Remembered protocol at the last search: true answered, false failed (searched), null not tried. */
+  remembered_protocol?: boolean | null;
 }
 
 export type ConnectionTarget =
@@ -107,6 +109,8 @@ export interface ElmConfig {
   protocol: string;
   elm_timeout_hex: string;
   multi_pid: boolean;
+  /** Protocol found last time with this adapter and car, tried first ("" = none; see protocolmemory.ts). */
+  remembered_protocol?: string;
 }
 
 export interface ConnectResult {

@@ -167,6 +167,18 @@ describe("restoring", () => {
     expect(plan.storage["trips:a"]).toBeDefined();
   });
 
+  it("keeps remembered protocols with their car, and leaves adapters out of anonymous copies", () => {
+    const fromFile = { ...prefsWith(car("a", "Onix", VIN_A), car("b", "Gol")), protocolMemory: { "a\nserial:COM3": "7", "b\nserial:COM3": "6" } };
+    const { backup } = reread(make(fromFile));
+    // Here, the file's "a" is this computer's "x" (same chassis number): its protocol follows it.
+    const mine = prefsWith(car("x", "Meu carro", VIN_A));
+    const plan = planRestore(backup, "replace", { ...empty(mine), journeyProfileIds: new Set(["x"]) });
+    expect(plan.prefs.protocolMemory).toEqual({ "x\nserial:COM3": "7", "b\nserial:COM3": "6" });
+    expect(planRestore(backup, "merge", empty(mine)).prefs.protocolMemory).toEqual({});
+    const anonymous = JSON.stringify(make(fromFile, [], true));
+    expect(anonymous).not.toContain("COM3");
+  });
+
   it("restores named panels from complete backups and leaves them out of anonymous ones", () => {
     const mine = { ...prefsWith(car("a", "Local")), savedPanels: [{ title: "Meu painel", keys: ["rpm"] }] };
     const fromFile = { ...mine, savedPanels: [

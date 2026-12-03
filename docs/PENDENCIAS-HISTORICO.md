@@ -9,6 +9,7 @@ Decisões já resolvidas (`feita` ou `recusada`) e achados de menor potencial da
 | 02/12/2026 | Salvamento | Guardar a central de origem de cada leitura só quando ela muda? | Sim: a gravação real de 02/12 ficaria 55% menor (6,4 MB para 2,9 MB), sem perder informação. | feita |
 | 03/12/2026 | Depuração | Gravar no diário do Modo depuração cada alerta que apareceu na tela (parâmetro, valor e limite)? | O diário mostra quando o alerta da leitura ao vivo dispara e quando o valor volta à faixa normal. | feita |
 | 03/12/2026 | Relatório | Deixar fora do mínimo e do máximo do relatório os quadros com ignição ligada e motor parado? | O resumo mostra separadamente os extremos com motor parado ou em partida e com motor funcionando. | feita |
+| 03/12/2026 | Conexão | Lembrar o protocolo do carro entre uma abertura e outra do programa (pedir primeiro o último protocolo, com busca automática se falhar)? | Sim: no Onix, a busca automática levou 6,3 s dos 8,9 s da conexão; com o protocolo lembrado cairia para cerca de 3 s. | feita |
 
 ## Achados de menor potencial da auditoria
 

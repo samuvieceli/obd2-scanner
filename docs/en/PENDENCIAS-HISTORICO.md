@@ -9,6 +9,7 @@ Decisions already settled (`done` or `declined`) and lower-impact audit findings
 | 2026-12-02 | Saving | Store the source ECU of each reading only when it changes? | Yes: the real recording of 2026-12-02 would be 55% smaller (6.4 MB to 2.9 MB) with no information lost. | done |
 | 2026-12-03 | Debug | Write each alert shown on screen (parameter, value and limit) to the Debug mode diary? | The diary shows when a live alert fires and when the value returns to the normal range. | done |
 | 2026-12-03 | Report | Leave frames with the ignition on and the engine stopped out of the report's minimum and maximum? | The summary shows separate ranges for an engine that is stopped or starting and one that is running. | done |
+| 2026-12-03 | Connection | Remember the car's protocol between program launches (ask for the last protocol first, with the automatic search if it fails)? | Yes: on the Onix, the automatic search took 6.3 s of the 8.9 s connection; with the remembered protocol it would drop to about 3 s. | done |
 
 ## Lower-impact audit findings
 
