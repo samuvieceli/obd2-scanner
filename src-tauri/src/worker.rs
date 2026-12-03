@@ -1616,8 +1616,9 @@ impl FaultChecks {
             read_lists = true;
         }
         let codes =
-            |list: Vec<obd_core::dtc::Dtc>| list.into_iter().map(|d| d.0).collect::<Vec<_>>();
+            |list: &[obd_core::dtc::Dtc]| list.iter().map(|d| d.0.clone()).collect::<Vec<_>>();
         let mut pending = None;
+        let mut pending_codes = None;
         if (read_lists || now >= self.next_pending) && self.pending_refused < CHECK_GIVE_UP {
             self.next_pending = now + PENDING_EVERY;
             match Self::ask(link, rx, ctx, &mut self.pending_refused, |e| {
@@ -1625,8 +1626,9 @@ impl FaultChecks {
             }) {
                 Err(()) => return Flow::Stop,
                 Ok(Some(list)) => {
-                    let list = codes(list);
-                    read_lists |= self.watch.pending_changed(&list);
+                    let detected_codes = codes(&list);
+                    read_lists |= self.watch.pending_changed(&detected_codes);
+                    pending_codes = Some(detected_codes);
                     pending = Some(list);
                 }
                 Ok(None) => self.next_pending = now + PENDING_SLOW,
@@ -1642,7 +1644,7 @@ impl FaultChecks {
                 e.read_stored_dtcs_checked()?.ok_or(ObdError::NoData)
             }) {
                 Err(()) => return Flow::Stop,
-                Ok(list) => list.map(codes),
+                Ok(list) => list,
             }
         } else {
             None
@@ -1650,9 +1652,10 @@ impl FaultChecks {
         if link.generation != generation {
             return Flow::Go;
         }
+        let stored_codes = stored.as_deref().map(codes);
         let faults = self
             .watch
-            .update_codes(stored.as_deref(), pending.as_deref());
+            .update_codes(stored_codes.as_deref(), pending_codes.as_deref());
         if faults.is_empty() {
             return Flow::Go;
         }
@@ -1720,8 +1723,8 @@ impl FaultChecks {
         };
         let snap = Snapshot {
             dtcs: serde_json::to_value(crate::describe_codes(
-                Some(&stored),
-                Some(&pending),
+                stored.as_deref(),
+                pending.as_deref(),
                 permanent.as_deref(),
                 &lang,
                 brand,
