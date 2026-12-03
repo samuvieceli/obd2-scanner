@@ -440,7 +440,7 @@ A IA só consegue **ler**: não apaga, não muda configurações e não manda ne
 
 ## 13e. Modo depuração (para achar falhas com uma IA)
 
-Com **Iniciar depuração**, na barra superior, ou em **Configurações → Modo depuração**, você liga um "diário" que anota tudo o que o programa faz por dentro. Serve para quando algo der errado, por exemplo no primeiro teste com um adaptador novo: o adaptador não conecta, a conexão cai ou um sensor não aparece. Vem **desligado**.
+Com **Iniciar depuração**, na barra superior, ou em **Configurações → Modo depuração**, você liga um diário que anota a comunicação com o adaptador e o percurso pelas telas do aplicativo. Serve para quando algo der errado, por exemplo no primeiro teste com um adaptador novo: o adaptador não conecta, a conexão cai ou um sensor não aparece. Vem **desligado**.
 
 1. Marque **Ligar o modo depuração** e confirme o aviso.
 2. Use o programa normalmente: conecte, leia, grave. No topo da tela aparece **Parar depuração** enquanto ele estiver anotando.
@@ -449,6 +449,7 @@ Com **Iniciar depuração**, na barra superior, ou em **Configurações → Modo
 
 O que fica anotado: cada comando enviado ao adaptador e cada resposta, com o tempo que levou; portas e aparelhos Bluetooth encontrados; quedas e reconexões; erros e travamentos; telas abertas e botões apertados (nunca o que você digita); configurações; versões do programa, do Windows e do WebView2; leituras por segundo.
 
+- **Percurso no aplicativo:** o diário registra telas, cliques, alterações de controles, envio de formulários, janelas nativas do aplicativo e avisos, com o horário em que ocorreram. Os eventos identificam controles sem guardar o que você digitou. Os alertas de leitura ao vivo também registram o limite usado e se o som pôde ser agendado.
 - **Não manda nada a mais ao carro nem ao adaptador**: ele só anota o que já acontece. Se você ligar o modo depuração com o adaptador já conectado, o diário começa com uma anotação "já conectado" com o que o programa sabe da conexão (adaptador, protocolo, porta).
 - **Alertas de limite**: o diário registra o parâmetro, o valor e o limite quando um alerta da leitura ao vivo dispara. Registra também o retorno à faixa normal. Cada mudança gera uma anotação, sem repetir os valores a cada leitura.
 - **Anota onde cada arquivo foi salvo**: PDF, CSV, JSON, imagens, relatórios, gravações, caixa-preta e o pacote `.zip` do próprio diário aparecem no diário com o caminho completo (só o caminho, nunca o conteúdo). No modo **Privado**, o nome de usuário do Windows dentro do caminho é escondido.

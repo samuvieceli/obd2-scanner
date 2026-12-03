@@ -440,7 +440,7 @@ The AI can only **read**: it cannot delete, change settings or send any command 
 
 ## 13e. Debug mode (to find faults with an AI)
 
-Use **Start debugging** in the top bar or **Settings → Debug mode** to turn on a "diary" that writes down everything the program does inside. It is for when something goes wrong, for example on the first test with a new adapter: the adapter will not connect, the connection drops or a sensor is missing. It is **off** by default.
+Use **Start debugging** in the top bar or **Settings → Debug mode** to turn on a diary that records adapter communication and the path through the app screens. It is for when something goes wrong, for example on the first test with a new adapter: the adapter will not connect, the connection drops or a sensor is missing. It is **off** by default.
 
 1. Check **Turn debug mode on** and confirm the warning.
 2. Use the program as usual: connect, read, record. **Stop debugging** shows at the top of the screen while it is writing.
@@ -450,6 +450,7 @@ Use **Start debugging** in the top bar or **Settings → Debug mode** to turn on
 What is written down: every command sent to the adapter and every answer, with how long it took; ports and Bluetooth devices found; drops and reconnections; errors and crashes; screens opened and buttons pressed (never what you type); settings; versions of the program, Windows and WebView2; readings per second.
 
 - **Threshold alerts**: the diary records the parameter, value and threshold when a live alert fires. It also records when the value returns to the normal range. Each change makes one entry, with no entry for every reading.
+- **Path through the app:** the diary timestamps screens, clicks, control changes, form submissions, app dialogs, and notices. Entries identify controls without storing what you typed. Live reading alerts also record their threshold and whether the audio could be scheduled.
 - **Nothing extra is sent to the car or the adapter**: it only writes down what already happens. If you turn debug mode on with the adapter already connected, the diary starts with an "already connected" note with what the program knows about the connection (adapter, protocol, port).
 - **Notes where every file was saved**: PDFs, CSVs, JSONs, images, reports, recordings, black-box files and the diary's own `.zip` package appear in the diary with the full path (the path only, never the contents). In **Private** mode, the Windows user name inside the path is hidden.
 - **Privacy:** it uses the privacy switch of **Settings → AI**. In **Private** (default), the VIN (also when it comes coded inside the adapter's answer), the plate, the profile name, your Windows user name and the end of the Bluetooth address are hidden. When a diary is exported or read by AI in **Private**, interface and error events with labels or messages keep only the event type (for example, "click button: [oculto]"). This also protects sessions where privacy changed during recording.

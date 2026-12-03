@@ -710,7 +710,7 @@ flowchart LR
 
 ### Modo depuração (diário para a IA)
 
-Desligado por padrão. Ligado pela barra superior ou em **Configurações → Modo depuração**, cada vez que o programa abre nasce uma **sessão** na pasta `depuracao/`. Quem anota não espera o disco: cada parte do programa entrega o acontecimento a uma fila, e uma linha de trabalho separada filtra (privacidade), mede o tempo de cada resposta do adaptador e grava uma vez por segundo. O início de um alerta de leitura ao vivo e seu retorno à faixa normal entram nessa mesma fila. Nenhum comando novo vai ao carro.
+Desligado por padrão. Ligado pela barra superior ou em **Configurações → Modo depuração**, cada vez que o programa abre nasce uma **sessão** na pasta `depuracao/`. Quem anota não espera o disco: cada parte do programa entrega o acontecimento a uma fila, e uma linha de trabalho separada filtra (privacidade), mede o tempo de cada resposta do adaptador e grava uma vez por segundo. O percurso no aplicativo registra telas, controles, formulários, janelas e avisos com o horário da ação. O início de um alerta de leitura ao vivo e seu retorno à faixa normal entram nessa mesma fila. Nenhum comando novo vai ao carro.
 
 ```mermaid
 flowchart LR

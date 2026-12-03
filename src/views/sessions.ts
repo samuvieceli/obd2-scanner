@@ -91,7 +91,7 @@ export function mount(root: HTMLElement) {
 
   // Report: made only when asked, from the last recording or a saved one.
   const showReport = (path?: string, name?: string) => generateRecordingReport(path, undefined, name);
-  const lastReportBtn = button(t("sessions.reportLast"), () => busy(lastReportBtn, () => showReport()), "primary");
+  const lastReportBtn = button(t("sessions.reportLast"), () => busy(lastReportBtn, () => showReport()), "primary", { "data-debug-action": "open-last-report" });
   const fileReportBtn = button(t("sessions.reportFile"), async () => {
     const path = await pickRecording();
     if (!path) return;
@@ -300,6 +300,7 @@ export function openReport(html: string, fileName?: string, keep?: () => Promise
   const saveHtml = () => saveAs("html", (path) => api.saveText(path, html));
   const pdfBtn = button(t("sessions.reportPdf"), () => busy(pdfBtn, () => saveAs("pdf", (path) => api.saveReportPdf(path, html, getLang() === "en-US"))), "primary", {
     title: t("sessions.reportPdfDesc"),
+    "data-debug-action": "save-report-pdf",
   });
   const keepBtn = button(t("archive.save"), async () => {
     if (keep && await busy(keepBtn, async () => { await keep(); return true; })) {
@@ -314,8 +315,8 @@ export function openReport(html: string, fileName?: string, keep?: () => Promise
       "div",
       { class: "report-bar" },
       pdfBtn,
-      button(t("sessions.reportPrint"), print, "secondary", { title: t("sessions.reportPrintDesc") }),
-      button(t("sessions.reportHtml"), saveHtml, "secondary"),
+      button(t("sessions.reportPrint"), print, "secondary", { title: t("sessions.reportPrintDesc"), "data-debug-action": "print-report" }),
+      button(t("sessions.reportHtml"), saveHtml, "secondary", { "data-debug-action": "save-report-html" }),
       folderBtn,
       keep && !saved ? keepBtn : null,
       button(t("common.close"), close, "ghost"),

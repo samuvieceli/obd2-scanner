@@ -291,18 +291,18 @@ export function mount(root: HTMLElement) {
   const pollBtn = button("", async () => {
     await busy(pollBtn, () => startPolling(!state.polling));
     renderToolbar();
-  }, "primary");
+  }, "primary", { "data-debug-action": "toggle-live-readings" });
   const recBtn = button("", async () => {
     await busy(recBtn, toggleRecording);
     renderToolbar();
-  }, "secondary", { "data-rec": "" });
+  }, "secondary", { "data-rec": "", "data-debug-action": "toggle-recording" });
   // Black box: keep the last minutes now (the driver felt something odd).
   const lastBtn = button(t("blackbox.saveLast"), () => void saveLastMinutes(), "ghost", { title: t("blackbox.saveLastHelp") });
   const chooseBtn = button(t("dashboard.choose"), () => {
     picker.hidden = !picker.hidden;
     if (!picker.hidden) renderPicker(true);
     else makerProbe?.abort();
-  }, "ghost");
+  }, "ghost", { "data-debug-action": "choose-dashboard-parameters" });
 
   const renderToolbar = () => {
     pollBtn.textContent = readingLabel();
@@ -410,6 +410,7 @@ export function mount(root: HTMLElement) {
                 { class: `check ${supported || checked ? "" : "disabled"}`, title: pidText(key).desc },
                 h("input", {
                   type: "checkbox",
+                  "data-debug-action": `dashboard-parameter-${key}`,
                   disabled: !supported && !checked,
                   checked,
                   onchange: (e: Event) => {
@@ -536,6 +537,7 @@ export function mount(root: HTMLElement) {
         class: "chip saved-panel" + (chosen ? " on" : ""),
         "aria-pressed": String(chosen),
         "data-debug-private": "true",
+        "data-debug-action": "open-saved-dashboard",
         disabled: !available,
         title: available ? panel.title : t("dashboard.savedPanels.unavailable"),
         onclick: () => void applyPanel(panel.keys, false, panel.title),

@@ -38,12 +38,13 @@ function beep() {
     osc.connect(gain).connect(audio.destination);
     osc.start();
     osc.stop(audio.currentTime + 0.35);
+    return audio.state === "running" ? "scheduled" : "suspended";
   } catch {
-    /* no audio device */
+    return "unavailable";
   }
 }
 
-function noteAlert(text: string, data: { key: string; value: number; limit?: number; below?: number | null; above?: number | null }) {
+function noteAlert(text: string, data: { key: string; value: number; limit?: number; below?: number | null; above?: number | null; audio?: string }) {
   if (state.connection !== "connected" || state.playback || isDemo()) return;
   debugEvent("ui", text, { ...data, at_unix_ms: Date.now() });
 }
@@ -103,8 +104,8 @@ function check() {
         t("alerts.toast", { name: pidText(rule.key).name, value: `${fmtValue(rule.key, v)} ${unitOf(rule.key)}`, limit: `${fmtValue(rule.key, limit)} ${unitOf(rule.key)}` }),
         "error",
       );
-      if (p.alertSound) beep();
-      noteAlert("alert triggered", { key: rule.key, value: v, limit });
+      const audio = p.alertSound ? beep() : "disabled";
+      noteAlert("alert triggered", { key: rule.key, value: v, limit, audio });
       alertTriggered(rule.key);
     } else if (back && activeAlerts.has(rule.key)) {
       activeAlerts.delete(rule.key);
