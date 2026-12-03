@@ -7,7 +7,7 @@
 // tells the user what happened. Reads only: nothing is written to the car.
 import { api, events, type AutoEvent, type BlackBoxNews } from "./api";
 import { getLang, pidText, t } from "./i18n";
-import { prefs, savePrefs } from "./prefs";
+import { prefs, profile, savePrefs } from "./prefs";
 import { emit, notSaving, on, readKeys, state } from "./store";
 import { errorText, toast } from "./ui";
 
@@ -44,7 +44,8 @@ async function sync() {
   try {
     // Not saving this car (demo, profile not settled, "do not save"): the
     // Rust side keeps nothing, so no clip of it can be written later.
-    await api.setBlackbox(state.blackbox && !notSaving(), getLang());
+    // The clips are kept under the profile of the car being saved.
+    await api.setBlackbox(state.blackbox && !notSaving(), getLang(), notSaving() ? null : profile().id);
   } catch {
     /* the worker may be closing */
   }

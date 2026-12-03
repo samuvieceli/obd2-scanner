@@ -69,16 +69,21 @@ describe("local history", () => {
     expect(currentHistoryVehicle()).toMatchObject({ vin: null, profileId: FIRST_PROFILE });
   });
 
-  it("uses the unique first profile VIN for unnamed historical entries and their export names", () => {
+  it("shows every item of a car under its current name, in one group", () => {
     const first = { ...newProfile("Meu Onix", FIRST_PROFILE), vin: vehicle.vin };
     const other = { ...newProfile("Outro carro", "other"), vin: "9BWAB45UXRT000124" };
     savePrefs({ profiles: [first, other], activeProfile: other.id });
     expect(historyVehicleName(vehicle)).toBe("Meu Onix");
-    expect(historyVehicleName({ ...vehicle, profileId: FIRST_PROFILE, profileName: "Nome gravado" })).toBe("Nome gravado");
-    expect(historyVehicleKey(vehicle)).toBe(`vin:${vehicle.vin}`);
+    // Renamed since the recording: the current name wins.
+    expect(historyVehicleName({ ...vehicle, profileId: FIRST_PROFILE, profileName: "Nome gravado" })).toBe("Meu Onix");
+    // Found by VIN or by profile id: the same group.
+    expect(historyVehicleKey(vehicle)).toBe(`profile:${FIRST_PROFILE}`);
+    expect(historyVehicleKey({ ...vehicle, vin: null, profileId: FIRST_PROFILE })).toBe(historyVehicleKey(vehicle));
     expect(historyVehicleKey({ ...vehicle, vin: other.vin })).not.toBe(historyVehicleKey(vehicle));
-    expect(historyVehicleName({ ...vehicle, vin: other.vin })).toBe("Padrão");
+    expect(historyVehicleName({ ...vehicle, vin: "9BWAB45UXRT000125" })).toBe("Sem perfil");
     expect(historyVehicleName({ ...vehicle, vin: null })).toBe("Sem identificação");
+    // A deleted profile keeps the name recorded with the item.
+    expect(historyVehicleName({ ...vehicle, vin: null, profileId: "gone", profileName: "Carro antigo" })).toBe("Carro antigo");
 
     const name = historyFileName({
       kind: "recording", vehicle,
@@ -87,11 +92,11 @@ describe("local history", () => {
     expect(name).toMatch(/^OBD2_Gravação_Meu-Onix_/);
   });
 
-  it("leaves the original fallback when more than one profile has the same VIN", () => {
+  it("does not guess the car when more than one profile has the same VIN", () => {
     const first = { ...newProfile("Meu Onix", FIRST_PROFILE), vin: vehicle.vin };
     const duplicate = { ...first, id: "duplicate", name: "Outro nome" };
     savePrefs({ profiles: [first, duplicate] });
-    expect(historyVehicleName(vehicle)).toBe("Padrão");
+    expect(historyVehicleName(vehicle)).toBe("Sem perfil");
   });
 
   it("gives the demo a fresh Padrão profile and puts the car back when it closes", () => {

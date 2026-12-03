@@ -12,6 +12,8 @@ import { exportLastRecording, generateRecordingReport } from "../history";
 import { toggleRecording } from "./dashboard";
 import { historySection } from "./history";
 import { canSaveLastMinutes, eventsText, saveLastMinutes } from "../blackbox";
+import { belongsTo } from "../profile-data";
+import { profile } from "../prefs";
 
 function duration(s: number): string {
   const m = Math.floor(s / 60);
@@ -171,7 +173,9 @@ export function mount(root: HTMLElement) {
     const seq = ++autoSeq;
     let list: AutoRecording[] = [];
     try {
-      list = await api.listAutoRecordings();
+      // Only the active car's clips: another car's faults never show here.
+      const car = profile();
+      list = (await api.listAutoRecordings()).filter((r) => belongsTo(car, r.owner, r.vin));
     } catch {
       /* no data folder: the list stays empty */
     }

@@ -2,7 +2,7 @@ import { ask } from "@tauri-apps/plugin-dialog";
 import { api, type RecordingStatus } from "./api";
 import { pickExport } from "./file-dialog";
 import { getLang, t } from "./i18n";
-import { FIRST_PROFILE, STANDARD_PROFILE, prefs, profile } from "./prefs";
+import { STANDARD_PROFILE, prefs, profile, type Profile } from "./prefs";
 import { normalizeVin } from "./vin";
 import { diagnosticsSaved } from "./recording-diagnostics";
 import { emit, isDemo, state } from "./store";
@@ -51,21 +51,36 @@ export function currentHistoryVehicle(): HistoryVehicle {
   };
 }
 
+/**
+ * The profile an archived item belongs to now: by its profile id, else by its
+ * VIN when exactly one profile has it. Renaming a car or reading its VIN later
+ * then shows every item under the car's current name, in one group.
+ */
+function ownerProfile(vehicle: HistoryVehicle): Profile | undefined {
+  if (vehicle.demo) return undefined;
+  const byId = vehicle.profileId && vehicle.profileId !== STANDARD_PROFILE
+    ? prefs().profiles.find((item) => item.id === vehicle.profileId)
+    : undefined;
+  if (byId) return byId;
+  const vin = normalizeVin(vehicle.vin);
+  if (!vin) return undefined;
+  const matches = prefs().profiles.filter((item) => item.id !== STANDARD_PROFILE && normalizeVin(item.vin) === vin);
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
 export function historyVehicleKey(vehicle: HistoryVehicle): string {
+  const owner = ownerProfile(vehicle);
+  if (owner) return `profile:${owner.id}`;
   if (vehicle.vin) return `vin:${vehicle.vin}`;
   if (vehicle.profileId && vehicle.profileId !== STANDARD_PROFILE) return `profile:${vehicle.profileId}`;
   return "unidentified";
 }
 
 export function historyVehicleName(vehicle: HistoryVehicle): string {
+  const owner = ownerProfile(vehicle);
+  if (owner) return owner.name;
   if (vehicle.profileName) return vehicle.profileName;
-  const vin = normalizeVin(vehicle.vin);
-  if (vin && !vehicle.profileId && !vehicle.demo) {
-    // Older archives dropped the first profile's name and ID. The VIN still identifies the car.
-    const matches = prefs().profiles.filter((item) => item.id !== STANDARD_PROFILE && normalizeVin(item.vin) === vin);
-    if (matches.length === 1 && matches[0].id === FIRST_PROFILE && matches[0].name) return matches[0].name;
-  }
-  return t(vehicle.vin ? "archive.defaultProfile" : "archive.unidentified");
+  return t(vehicle.vin ? "archive.noProfile" : "archive.unidentified");
 }
 
 function dateFormat(timeZone: string | null, opts: Intl.DateTimeFormatOptions, locale: string) {

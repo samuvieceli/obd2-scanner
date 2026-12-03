@@ -13,7 +13,8 @@
 // ../prepurchase.ts; this file gathers the reads and draws the screen.
 import { api, type DtcInfo, type FreezeFrame } from "../api";
 import { fmtNum, getLang, pidText, t } from "../i18n";
-import { freshValue, isDemo, isSupported, on, state } from "../store";
+import { emit, freshValue, isDemo, isSupported, on, state } from "../store";
+import { newProfile, prefs, savePrefs } from "../prefs";
 import { BatteryTest } from "../battery";
 import {
   IdleCollector,
@@ -307,6 +308,7 @@ function historyCard(draw: () => void): HTMLElement {
                   viewing = c;
                   draw();
                 }, "ghost"),
+                boughtButton(c, draw),
                 button(t("prepurchase.history.delete"), async () => {
                   if (!(await confirmAsk(t("prepurchase.history.deleteConfirm", { name: c.name || fmtDate(c.at) })))) return;
                   deleteCheck(c.id);
@@ -322,6 +324,25 @@ function historyCard(draw: () => void): HTMLElement {
   );
   renderCompare();
   return card;
+}
+
+/**
+ * "Comprei este carro": the evaluated car (known by the VIN read or typed)
+ * becomes one of your vehicles. Its checks stay tied to that VIN, so they
+ * belong to the new profile; the next connection opens it by itself.
+ */
+function boughtButton(c: SavedCheck, draw: () => void): HTMLElement | null {
+  const vin = normalizeVin(c.vin);
+  if (!vin) return null;
+  const owner = prefs().profiles.find((p) => normalizeVin(p.vin) === vin);
+  if (owner) return h("span", { class: "muted small" }, t("prepurchase.history.isProfile", { name: owner.name }));
+  return button(t("prepurchase.history.bought"), () => {
+    const created = { ...newProfile(c.name.trim().slice(0, 40) || t("profiles.newName", { n: prefs().profiles.length + 1 }), crypto.randomUUID()), vin };
+    savePrefs({ profiles: [...prefs().profiles, created] });
+    emit("profile");
+    toast(t("prepurchase.history.boughtDone", { name: created.name }), "ok");
+    draw();
+  }, "ghost", { title: t("prepurchase.history.boughtHelp") });
 }
 
 function savedView(page: HTMLElement, c: SavedCheck, draw: () => void) {
