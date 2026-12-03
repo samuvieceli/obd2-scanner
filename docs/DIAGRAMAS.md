@@ -353,7 +353,7 @@ flowchart LR
     dashboard --> gauge & trip & alerts & presets & warmup & findings & makerts
     dashboard --> selected
     presets --> selected
-    dashboard --> savedLayouts["Meus painéis<br/>criar, editar e excluir os próprios painéis"] --> prefs
+    dashboard --> savedLayouts["Meus painéis<br/>criar, renomear, editar, duplicar, excluir e desfazer"] --> prefs
     diagnostics --> dtcadvice
     diagnostics --> dtcpat
     settings --> safetydlg
