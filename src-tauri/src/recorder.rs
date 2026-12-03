@@ -150,7 +150,10 @@ impl Recorder {
         // The window marks a car it does not save (profile not settled, "do
         // not save") like the demo; the virtual car itself is always caught.
         vehicle.demo |= s.is_demo();
-        vehicle.observed_vin(s.vehicle.vin.as_deref());
+        vehicle.demo |= !vehicle.accepts_observed_vin(s.vehicle.vin.as_deref());
+        if !vehicle.demo {
+            vehicle.observed_vin(s.vehicle.vin.as_deref());
+        }
         let capture = Capture::new(vehicle, s.started_at_unix_ms);
         if !capture.vehicle.demo {
             self.backup = self
@@ -271,6 +274,9 @@ impl Recorder {
             && let Some(capture) = self.active_capture.as_mut()
             && capture.id == id
         {
+            if !capture.vehicle.accepts_observed_vin(snapshot_vin(snap)) {
+                return false;
+            }
             snap.t_ms = t_ms.unwrap_or_else(|| start.elapsed().as_millis() as u64);
             if let Some(vin) = snapshot_vin(snap) {
                 capture.vehicle.observed_vin(Some(vin));
@@ -284,6 +290,9 @@ impl Recorder {
         }
         match (self.last.as_mut(), self.last_capture.as_mut()) {
             (Some(s), Some((capture, _, duration))) if capture.id == id => {
+                if !capture.vehicle.accepts_observed_vin(snapshot_vin(snap)) {
+                    return false;
+                }
                 // Copied only if an export is reading it right now.
                 let s = Arc::make_mut(s);
                 snap.t_ms = t_ms.unwrap_or(*duration);
@@ -400,6 +409,80 @@ impl Recorder {
             .collect();
         found.sort();
         found.into_iter().map(|(_, path)| path).collect()
+    }
+
+    /// Deletes safety copies and the in-memory source of reports for one car.
+    /// Hold the archive lock while calling this so crash recovery cannot
+    /// recreate history for the profile being removed.
+    pub(crate) fn remove_profile_backups(
+        &mut self,
+        vehicle: &HistoryVehicle,
+    ) -> crate::CmdResult<()> {
+        if self
+            .active_capture
+            .as_ref()
+            .is_some_and(|capture| capture.vehicle.belongs_to(vehicle))
+        {
+            return Err(crate::CmdError::other(
+                "file",
+                "recording still in progress",
+            ));
+        }
+        let io_error = |error| crate::CmdError::other("file", error);
+        if let Some(dir) = &self.backup_dir {
+            for entry in std::fs::read_dir(dir).map_err(io_error)? {
+                let entry = entry.map_err(io_error)?;
+                if !entry.file_name().to_str().is_some_and(is_backup_name) {
+                    continue;
+                }
+                let path = entry.path();
+                if self
+                    .backup
+                    .as_ref()
+                    .is_some_and(|backup| backup.path == path)
+                {
+                    continue;
+                }
+                crate::files::verify_target(&path, false)?;
+                let mut line = String::new();
+                BufReader::new(File::open(&path).map_err(io_error)?)
+                    .take(4 * 1024 * 1024)
+                    .read_line(&mut line)
+                    .map_err(io_error)?;
+                let header: BackupHeader = serde_json::from_str(&line)
+                    .map_err(|error| crate::CmdError::other("file", error))?;
+                let owner = header
+                    .capture
+                    .map(|capture| capture.vehicle)
+                    .unwrap_or_else(|| HistoryVehicle {
+                        vin: header.session.vehicle.vin,
+                        ..Default::default()
+                    });
+                if owner.belongs_to(vehicle) {
+                    std::fs::remove_file(&path).map_err(io_error)?;
+                }
+            }
+        }
+        if self
+            .last_capture
+            .as_ref()
+            .is_some_and(|(capture, _, _)| capture.vehicle.belongs_to(vehicle))
+        {
+            self.last_capture = None;
+            self.last = None;
+            self.recovered_from = None;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn rename_profile(&mut self, profile: &HistoryVehicle) {
+        for capture in self
+            .active_capture
+            .iter_mut()
+            .chain(self.last_capture.as_mut().map(|(capture, _, _)| capture))
+        {
+            capture.vehicle.rename_if_owned(profile);
+        }
     }
 
     /// Loads an unfinished safety copy (see [`Recorder::pending_backups`])
@@ -871,6 +954,37 @@ mod tests {
         assert_eq!(next.last.as_ref().unwrap().frames[0].values["rpm"], 800.0);
         next.clear_backup(&first);
         assert!(next.pending_backups().is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn profile_removal_clears_its_pending_backup_and_last_recording_only() {
+        let dir = folder("remove-profile");
+        let mut recorder = Recorder::with_backup(dir.clone());
+        let other = HistoryVehicle {
+            profile_id: Some("other".into()),
+            ..Default::default()
+        };
+        let removed = HistoryVehicle {
+            profile_id: Some("removed".into()),
+            ..Default::default()
+        };
+        recorder.start(Session::default(), other.clone());
+        recorder.push(frame(800.0));
+        recorder.stop();
+        recorder.start(Session::default(), removed.clone());
+        recorder.push(frame(900.0));
+        recorder.stop();
+        assert_eq!(recorder.pending_backups().len(), 2);
+        recorder.remove_profile_backups(&removed).unwrap();
+        assert!(recorder.last.is_none() && recorder.last_capture.is_none());
+        let pending = recorder.pending_backups();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(recorder.recover_from(&pending[0]), Some(1));
+        assert_eq!(
+            recorder.last_capture.as_ref().unwrap().0.vehicle.profile_id,
+            other.profile_id
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 

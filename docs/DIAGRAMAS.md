@@ -536,7 +536,7 @@ flowchart TB
     ask -- "perfil ainda sem VIN" --> adopt["Esse perfil guarda o VIN"]
     ask -- "não salvar" --> off["Mostra as leituras,<br/>não guarda nada"]
     switch & learn & adopt --> use["Consumo, alertas, desempenho e histórico<br/>usam só os dados desse carro"]
-    demo["Modo demonstração"] --> padrao["Perfil Padrão limpo,<br/>apagado ao sair; nada é salvo"]
+    demo["Modo demonstração"] --> padrao["Perfil Padrão em memória,<br/>descartado ao sair"]
 
     raw["Valor do carro<br/>(métrico: km/h, °C, kPa)"] --> conv["units.ts<br/>converte só na hora de mostrar"]
     conv --> screen["Tela: mph, °F, psi, bar,<br/>milhas, galões, mpg..."]
@@ -638,14 +638,14 @@ flowchart LR
     snap1 & frames & snap2 --> rec[("Gravação em memória")]
     rec -- "carro real" --> queue["Fila limitada"] --> backup[("Backup JSONL")]
     stop --> decide["Salvar ou Agora não"]
-    rec -- "carro real" --> history[("Histórico por veículo<br/>VIN, perfil ou Sem identificação")]
+    rec -- "perfil confirmado e gravação autorizada" --> history[("Histórico por veículo<br/>VIN do perfil ou ID do perfil")]
     decide --> ask["Gerar relatório?"]
     ask -- sim --> sum
     pick["Seletor de arquivo local"] --> validate["Validação no Rust"] --> pages["Leituras em lotes para a janela"]
     rec -- "botão Relatório" --> sum["report.rs:<br/>média e extremos por fase,<br/>cobertura agrupada, provas,<br/>indícios e limites da avaliação"]
     sum --> html["Relatório<br/>(Salvar PDF / imprimir / HTML)"]
-    sum -- "carro real" --> history
-    debug["Depuração encerrada"] --> history
+    sum -- "dono confirmado e gravação autorizada" --> history
+    debug["Diário encerrado<br/>com um perfil confirmado"] --> history
     old[("Gravação de versão antiga")] -. "sem códigos<br/>e prontidão" .-> sum
 ```
 

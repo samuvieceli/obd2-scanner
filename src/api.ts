@@ -622,6 +622,8 @@ export const api = {
   startRecording: (connectionId: number, vehicle: HistoryVehicle, fuelSnapshot: NonNullable<Session["fuel_snapshot"]>) =>
     invoke<RecordingStatus>("start_recording", { connectionId, vehicle, fuelSnapshot }),
   stopRecording: (recordingId: string | null) => invoke<RecordingStatus>("stop_recording", { recordingId }),
+  setRecordingSuspended: (connectionId: number, linkRevision: number, suspended: boolean) =>
+    invoke<void>("set_recording_suspended", { connectionId, linkRevision, suspended }),
   addMark: () => invoke<RecordingStatus>("add_mark"),
   addRecordingDiagnostics: (id: string, snapshot: DiagnosticSnapshot, linkRevision: number) =>
     invoke<boolean>("add_recording_diagnostics", { id, snapshot, linkRevision }),
@@ -629,13 +631,14 @@ export const api = {
   recordingReport: (path?: string, recordingId?: string) =>
     invoke<RecordingReport>("recording_report", { path: path ?? null, recordingId: recordingId ?? null }),
   recordingStatus: () => invoke<RecordingStatus>("get_recording_status"),
-  createRecordingReport: (path?: string, recordingId?: string) =>
+  recordingFileIdentity: (path: string) => invoke<{ adapter: string; vin: string | null }>("recording_file_identity", { path }),
+  createRecordingReport: (path?: string, recordingId?: string, vehicle?: HistoryVehicle, previewOnly = false) =>
     invoke<{ report: RecordingReport; historyItem: HistoryEntry | null; historyError: CmdError | null }>(
-      "create_recording_report", { path: path ?? null, recordingId: recordingId ?? null },
+      "create_recording_report", { path: path ?? null, recordingId: recordingId ?? null, vehicle: vehicle ?? null, previewOnly },
     ),
   exportSession: (format: "csv" | "csv_br" | "json", path: string, recordingId: string | null = null) =>
     invoke<CmdError | null>("export_session", { format, path, recordingId }),
-  historyList: () => invoke<HistoryEntry[]>("history_list"),
+  historyList: (strict = false) => invoke<HistoryEntry[]>("history_list", { strict }),
   historyRevealPath: (id: string) => invoke<string>("history_reveal_path", { id }),
   historyDelete: (id: string) => invoke<void>("history_delete", { id }),
   historySave: (id: string) => invoke<HistoryEntry>("history_save", { id }),
@@ -653,18 +656,21 @@ export const api = {
   saveReportPdf: (path: string, html: string, letter: boolean) =>
     invoke<void>("save_report_pdf", { path, html, letter }),
   /** Black box on or off, and the language of the codes it saves. */
-  setBlackbox: (enabled: boolean, lang: string, owner: string | null) => invoke<void>("set_blackbox", { enabled, lang, owner }),
+  setBlackbox: (enabled: boolean, lang: string, owner: string | null, connectionId: number, linkRevision: number) =>
+    invoke<void>("set_blackbox", { enabled, lang, owner, connectionId, linkRevision }),
   /** Keeps the last 60 seconds now: "saved", or "added" to a fault being recorded. */
   blackboxSaveNow: () => invoke<"saved" | "added" | "demo">("blackbox_save_now"),
   /** A value left its alert limits (alerts used as a black box trigger). */
   blackboxAlert: (key: string) => invoke<boolean>("blackbox_alert", { key }),
-  listAutoRecordings: () => invoke<AutoRecording[]>("list_auto_recordings"),
+  listAutoRecordings: (strict = false) => invoke<AutoRecording[]>("list_auto_recordings", { strict }),
   pinAutoRecording: (name: string, pinned: boolean) => invoke<void>("pin_auto_recording", { name, pinned }),
   deleteAutoRecording: (name: string) => invoke<void>("delete_auto_recording", { name }),
   autoRecordingsDir: () => invoke<string>("auto_recordings_dir"),
   aiStatus: () => invoke<AiStatus>("ai_status"),
   aiSetConfig: (change: AiConfigChange) => invoke<AiStatus>("ai_set_config", { change }),
-  aiAddFile: (path: string) => invoke<AiStatus>("ai_add_file", { path }),
+  aiAddFile: (path: string, vehicle: HistoryVehicle) => invoke<AiStatus>("ai_add_file", { path, vehicle }),
+  aiRemoveProfileData: (vehicle: HistoryVehicle) => invoke<void>("ai_remove_profile_data", { vehicle }),
+  aiRenameProfile: (vehicle: HistoryVehicle) => invoke<void>("ai_rename_profile", { vehicle }),
   aiImportAutomatic: () => invoke<number>("ai_import_automatic"),
   aiSetMarked: (id: string, marked: boolean) => invoke<AiStatus>("ai_set_marked", { id, marked }),
   aiRemove: (id: string) => invoke<AiStatus>("ai_remove", { id }),
@@ -675,7 +681,8 @@ export const api = {
   debugStatus: () => invoke<DebugStatus>("debug_status"),
   aiSetDebugSessions: (on: boolean) => invoke<void>("ai_set_debug_sessions", { on }),
   debugSet: (enabled: boolean, vehicle?: HistoryVehicle) => invoke<DebugStatus>("debug_set", { enabled, vehicle }),
-  debugHistoryVehicle: (vehicle: HistoryVehicle) => invoke<void>("debug_history_vehicle", { vehicle }),
+  debugHistoryVehicle: (vehicle: HistoryVehicle, connectionId: number, linkRevision: number) =>
+    invoke<void>("debug_history_vehicle", { vehicle, connectionId, linkRevision }),
   debugExport: (ids: string[], path: string) => invoke<number>("debug_export", { ids, path }),
   /** One session, or (no id) every one but the session being written. */
   debugDelete: (id?: string) => invoke<DebugStatus>("debug_delete", { id: id ?? null }),

@@ -1,7 +1,7 @@
 // Threshold alerts: warn once when a value leaves its safe range, with an
 // optional beep, and again only after it has come back (hysteresis).
 import { pidText, t } from "./i18n";
-import { emit, isDemo, on, recentValues, state } from "./store";
+import { emit, notSaving, on, recentValues, state } from "./store";
 import { prefs, profile } from "./prefs";
 import { fmtValue, toast, unitOf } from "./ui";
 import { isSeeking } from "./playback";
@@ -45,7 +45,7 @@ function beep() {
 }
 
 function noteAlert(text: string, data: { key: string; value: number; limit?: number; below?: number | null; above?: number | null; audio?: string }) {
-  if (state.connection !== "connected" || state.playback || isDemo()) return;
+  if (state.connection !== "connected" || state.playback || notSaving()) return;
   debugEvent("ui", text, { ...data, at_unix_ms: Date.now() });
 }
 
@@ -118,10 +118,17 @@ function check() {
 
 export function initAlerts() {
   on("frame", check);
+  const clearAlerts = () => {
+    outCount.clear();
+    countedAt.clear();
+    outSince.clear();
+    if (!activeAlerts.size) return;
+    activeAlerts.clear();
+    emit("alerts");
+  };
+  on("profile", clearAlerts);
+  on("car-save", clearAlerts);
   on("connection", () => {
-    if (state.connection !== "connected" && activeAlerts.size) {
-      activeAlerts.clear();
-      emit("alerts");
-    }
+    if (state.connection !== "connected") clearAlerts();
   });
 }

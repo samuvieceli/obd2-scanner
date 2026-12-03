@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "./i18n";
 import type { RecordingStatus } from "./api";
-import { currentHistoryVehicle, historyFileName, historyVehicleKey, historyVehicleName, promptAfterRecording, type HistoryVehicle } from "./history";
+import { currentHistoryVehicle, generateRecordingReport, historyFileName, historyVehicleKey, historyVehicleName, promptAfterRecording, type HistoryVehicle } from "./history";
 import { FIRST_PROFILE, STANDARD_PROFILE, enterDemoProfile, leaveDemoProfile, matchVin, newProfile, prefs, profile, saveProfile, savePrefs } from "./prefs";
 import { state } from "./store";
 
@@ -92,11 +92,39 @@ describe("local history", () => {
     expect(name).toMatch(/^OBD2_Gravação_Meu-Onix_/);
   });
 
-  it("does not guess the car when more than one profile has the same VIN", () => {
+  it("keeps the VIN on one profile without discarding the other profile", () => {
     const first = { ...newProfile("Meu Onix", FIRST_PROFILE), vin: vehicle.vin };
     const duplicate = { ...first, id: "duplicate", name: "Outro nome" };
     savePrefs({ profiles: [first, duplicate] });
-    expect(historyVehicleName(vehicle)).toBe("Sem perfil");
+    expect(historyVehicleName(vehicle)).toBe("Meu Onix");
+    expect(prefs().profiles.find((p) => p.id === "duplicate")?.vin).toBeNull();
+  });
+
+  it("requests only a preview while a real connection has saving switched off", async () => {
+    state.connection = "connected";
+    state.carSave = "off";
+    await generateRecordingReport(undefined, status.lastId ?? undefined);
+    expect(mocked.createRecordingReport).toHaveBeenCalledWith(undefined, status.lastId, undefined, true);
+    expect(mocked.openReport).toHaveBeenCalledWith(expect.any(String), undefined, undefined, undefined, true);
+  });
+
+  it("never writes the demo profile or settings to window storage", () => {
+    const write = vi.fn();
+    vi.stubGlobal("localStorage", { getItem: () => null, setItem: write });
+    try {
+      enterDemoProfile();
+      saveProfile({ fuel: "diesel" });
+      savePrefs({ blackbox: true });
+      expect(profile()).toMatchObject({ id: STANDARD_PROFILE, fuel: "diesel" });
+      expect(write).not.toHaveBeenCalled();
+      leaveDemoProfile();
+      expect(profile().id).toBe(FIRST_PROFILE);
+      expect(profile().fuel).not.toBe("diesel");
+      expect(write).not.toHaveBeenCalled();
+    } finally {
+      leaveDemoProfile();
+      vi.unstubAllGlobals();
+    }
   });
 
   it("gives the demo a fresh Padrão profile and puts the car back when it closes", () => {
@@ -133,7 +161,7 @@ describe("local history", () => {
     await promptAfterRecording(status);
     expect(mocked.ask).toHaveBeenCalledTimes(2);
     expect(mocked.historySave).not.toHaveBeenCalled();
-    expect(mocked.createRecordingReport).toHaveBeenCalledWith(undefined, status.lastId);
+    expect(mocked.createRecordingReport).toHaveBeenCalledWith(undefined, status.lastId, undefined, false);
     expect(mocked.openReport).toHaveBeenCalledOnce();
   });
 

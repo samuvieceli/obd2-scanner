@@ -1,10 +1,10 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, type AdapterInfo, type VehicleInfo } from "./api";
 import { drivesOf } from "./drives";
 import { newProfile, profile, savePrefs } from "./prefs";
 import { active, canReadTrip, endJourney, startJourney } from "./journey-live";
 import { pushFrame, state } from "./store";
-import { IGNITION_HINT_AFTER_MS, identifyVehicleAfterConnect, ignitionHintDue, markDisconnected, noteConnectStage, parseConnectionForm, recheckVehicle } from "./views/connection";
+import { IGNITION_HINT_AFTER_MS, identifyVehicleAfterConnect, ignitionHintDue, markDisconnected, noteConnectStage, parseConnectionForm, recheckVehicle, suspendCarForLinkChange } from "./views/connection";
 import { initDriveSummary } from "./views/drive-summary";
 import { relocalizeDtcs } from "./views/diagnostics";
 
@@ -20,7 +20,7 @@ vi.mock("./maker", async (original) => ({
   ...await original<typeof import("./maker")>(),
   loadMaker: vi.fn(async () => {}),
 }));
-vi.mock("./views/link-optimization", () => ({ carIdentified: vi.fn() }));
+vi.mock("./views/link-optimization", () => ({ carIdentified: vi.fn(), applyLinkProfile: vi.fn(async () => {}) }));
 const carChoice = vi.hoisted(() => ({ chooseCar: vi.fn(async (): Promise<import("./views/car-choice").CarChoice> => "off") }));
 vi.mock("./views/car-choice", () => carChoice);
 const dialog = vi.hoisted(() => ({ ask: vi.fn(async () => true) }));
@@ -30,6 +30,10 @@ const adapter: AdapterInfo = {
   version: "ELM327", protocol: "CAN", protocol_number: "6", transport: "test transport",
   likely_clone: false, supported_pids: [], unsupported_at: [],
 };
+
+beforeEach(() => {
+  vi.stubGlobal("document", { querySelectorAll: () => [] });
+});
 
 it("preserves unavailable trouble-code categories when changing their language", async () => {
   state.dtcs = {
@@ -65,6 +69,7 @@ it("accepts a vehicle reply after the reconnect event replaces the adapter", asy
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
   savePrefs({ profiles: [oldProfile, nextProfile], activeProfile: oldProfile.id });
   state.connection = "connected";
+  state.carSave = "saving";
   state.adapter = adapter;
   const vehicle = (vin: string, source: AdapterInfo): VehicleInfo => ({
     adapter: source, identity: { vin, calibration_id: null, ecu_name: null },
@@ -133,13 +138,17 @@ describe("a car without VIN after a reconnection", () => {
     vi.spyOn(api, "readVehicleInfo").mockResolvedValue({
       adapter, identity: { vin: null, calibration_id: null, ecu_name: null }, vinInfo: null, batteryVoltage: null,
     });
+    const suspended = vi.spyOn(api, "setRecordingSuspended").mockResolvedValue(undefined);
     const stop = vi.spyOn(api, "stopRecording").mockResolvedValue({ ...state.recording, recording: false, activeId: null });
-    return { carProfile, stop };
+    return { carProfile, stop, suspended };
   };
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
   it("keeps the recording and the profile when it is the same car", async () => {
     const { carProfile, stop } = setup(true);
+    suspendCarForLinkChange();
+    expect(state.carSave).toBe("pending");
+    expect(canReadTrip()).toBe(false);
     await recheckVehicle(adapter);
     await settle();
     expect(dialog.ask).toHaveBeenCalled();
@@ -157,7 +166,7 @@ describe("a car without VIN after a reconnection", () => {
     expect(stop).toHaveBeenCalledWith("rec-1");
     expect(state.recording.recording).toBe(false);
     // Asked which car it is; nothing is saved while the question is open.
-    expect(carChoice.chooseCar).toHaveBeenLastCalledWith(null);
+    expect(carChoice.chooseCar).toHaveBeenLastCalledWith(null, undefined, expect.any(AbortSignal));
     expect(state.carSave).toBe("pending");
     expect(canReadTrip()).toBe(false);
     answer("off");
@@ -166,6 +175,48 @@ describe("a car without VIN after a reconnection", () => {
     // The old car's profile does not take the other car's data.
     expect(profile().id).toBe(carProfile.id);
     expect(canReadTrip()).toBe(false);
+  });
+
+  it("suspends sampling until the identity is confirmed on a manual reread", async () => {
+    const { carProfile, stop, suspended } = setup(true);
+    let answer!: (same: boolean) => void;
+    dialog.ask.mockReset().mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    const rechecking = recheckVehicle(null, true);
+    await settle();
+    expect(state.recheckingVehicle).toBe(true);
+    expect(state.carSave).toBe("pending");
+    expect(canReadTrip()).toBe(false);
+    expect(suspended).toHaveBeenCalledTimes(1);
+    expect(suspended).toHaveBeenLastCalledWith(state.connectionId, state.linkRevision, true);
+    answer(true);
+    await rechecking;
+    expect(state.recheckingVehicle).toBe(false);
+    expect(canReadTrip()).toBe(true);
+    expect(suspended).toHaveBeenLastCalledWith(state.connectionId, state.linkRevision, false);
+    expect(stop).not.toHaveBeenCalled();
+    expect(profile().id).toBe(carProfile.id);
+  });
+
+  it("requires confirmation when a reread would move an established connection to another VIN", async () => {
+    const { carProfile, stop, suspended } = setup(false);
+    const otherVin = "9BWAB45UXRT000124";
+    const other = { ...newProfile("Carro dois", "two"), vin: otherVin };
+    savePrefs({ profiles: [carProfile, other] });
+    vi.mocked(api.readVehicleInfo).mockResolvedValue({
+      adapter, identity: { vin: otherVin, calibration_id: null, ecu_name: null }, vinInfo: null, batteryVoltage: null,
+    });
+    let answer!: (accept: boolean) => void;
+    dialog.ask.mockReset().mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    const rechecking = recheckVehicle(null, true);
+    await settle();
+    expect(stop).toHaveBeenCalledWith("rec-1");
+    expect(state.carSave).toBe("pending");
+    expect(profile().id).toBe(carProfile.id);
+    answer(false);
+    await rechecking;
+    expect(state.carSave).toBe("off");
+    expect(profile().id).toBe(carProfile.id);
+    expect(suspended).toHaveBeenCalledTimes(1);
   });
 
   it("puts another car without VIN in its own profile when the driver asks for one", async () => {

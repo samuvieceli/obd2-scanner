@@ -29,66 +29,105 @@ use crate::{AppState, CmdError, CmdResult, PortableData, blocking};
 
 /// The diary of this run of the program.
 pub static DIARY: Recorder = Recorder::new();
-#[derive(Default)]
-struct CaptureScope {
-    vehicle: HistoryVehicle,
-    mixed: bool,
-}
-
-static CAPTURE: Mutex<Option<CaptureScope>> = Mutex::new(None);
+static CAPTURE: Mutex<Option<HistoryVehicle>> = Mutex::new(None);
 // Serialize configuration and the lifetime of the writer. The monitor waits
 // for either the current deadline or a change to the setting.
 static DEADLINE: Mutex<Option<u64>> = Mutex::new(None);
 static DEADLINE_CHANGED: Condvar = Condvar::new();
 
-/// A diary shared by several cars belongs to the unidentified group.
-/// A diary that includes a simulator is left out of vehicle history.
-pub(crate) fn note_history_vehicle(vehicle: HistoryVehicle) {
-    let mut current = CAPTURE.lock().unwrap();
-    if !DIARY.is_on() {
-        return;
-    }
-    current
-        .get_or_insert_with(CaptureScope::default)
-        .observe(vehicle);
+/// Closes the previous vehicle's diary before the link can take new readings.
+pub(crate) fn suspend_vehicle_capture(state: &AppState) {
+    suspend_vehicle_capture_scoped(state, None);
 }
 
-impl CaptureScope {
-    fn observe(&mut self, vehicle: HistoryVehicle) {
-        let current = &mut self.vehicle;
-        let demo = current.demo || vehicle.demo;
-        let conflicting = match (&current.vin, &vehicle.vin) {
-            (Some(a), Some(b)) => a != b,
-            (None, None) => match (&current.profile_id, &vehicle.profile_id) {
-                (Some(a), Some(b)) => a != b,
-                _ => false,
-            },
-            _ => false,
-        };
-        self.mixed |= conflicting;
-        if self.mixed {
-            current.vin = None;
-            current.profile_id = None;
-            current.profile_name = None;
-        } else {
-            if !vehicle.demo
-                && (current.vin.is_none() && vehicle.vin.is_some()
-                    || current.profile_id.is_none()
-                        && current.vin.is_none()
-                        && vehicle.profile_id.is_some())
-            {
-                *current = vehicle;
-            } else if current.time_zone.is_none() {
-                current.time_zone = vehicle.time_zone;
-            }
-        }
-        current.demo = demo;
+pub(crate) fn suspend_vehicle_capture_scoped(state: &AppState, revision: Option<u64>) {
+    let _deadline = DEADLINE.lock().unwrap();
+    if revision.is_none_or(|revision| state.link_revision.load(Ordering::Relaxed) == revision) {
+        let _ = stop_session(state, now_ms());
     }
+}
+
+fn debug_vehicle(
+    app: &AppHandle,
+    state: &AppState,
+    end: Option<u64>,
+    vehicle: HistoryVehicle,
+) -> CmdResult<()> {
+    let vehicle = vehicle.normalized();
+    let connected = state.worker.lock().unwrap().is_some();
+    let real_car = connected
+        && state
+            .adapter
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|adapter| !adapter.transport.starts_with("Demo"));
+    let owner = real_car && !vehicle.demo && vehicle.identified_profile_id().is_some();
+    if !owner {
+        return stop_session(state, now_ms());
+    }
+    let Some(end) = end.filter(|end| *end > now_ms()) else {
+        return Ok(());
+    };
+    {
+        let mut capture = CAPTURE.lock().unwrap();
+        if DIARY.is_on()
+            && capture
+                .as_ref()
+                .is_some_and(|old| old.profile_id == vehicle.profile_id && old.vin == vehicle.vin)
+        {
+            *capture = Some(vehicle);
+            return Ok(());
+        }
+    }
+    stop_session(state, now_ms())?;
+    let root = folder(state)?;
+    let ai_dir = state.ai_dir.lock().unwrap().clone();
+    let mut capture = CAPTURE.lock().unwrap();
+    let owner =
+        serde_json::to_vec(&vehicle).map_err(|error| CmdError::other("debug_folder", error))?;
+    DIARY
+        .start_owned_until(
+            &root,
+            privacy(ai_dir.as_deref()),
+            session_info(app),
+            end,
+            &owner,
+        )
+        .map_err(io_error)?;
+    if let Some(vin) = &vehicle.vin {
+        DIARY.add_vin(vin);
+    }
+    *capture = Some(vehicle);
+    hide_os_user();
+    note_existing_connection(state);
+    Ok(())
 }
 
 #[tauri::command]
-pub(crate) fn debug_history_vehicle(vehicle: HistoryVehicle) {
-    note_history_vehicle(vehicle);
+pub(crate) async fn debug_history_vehicle(
+    app: AppHandle,
+    vehicle: HistoryVehicle,
+    connection_id: u64,
+    link_revision: u64,
+) -> CmdResult<()> {
+    blocking(move || {
+        let deadline = DEADLINE.lock().unwrap();
+        let state = app.state::<AppState>();
+        if !current_link(&state, connection_id, link_revision) {
+            return Ok(());
+        }
+        debug_vehicle(&app, &state, *deadline, vehicle)
+    })
+    .await
+}
+
+fn current_link(state: &AppState, connection_id: u64, link_revision: u64) -> bool {
+    let worker = state.worker.lock().unwrap();
+    state.link_revision.load(Ordering::Relaxed) == link_revision
+        && worker
+            .as_ref()
+            .is_some_and(|worker| worker.connection_id == connection_id)
 }
 
 /// Debug mode was found past its time and turned off: the
@@ -111,30 +150,14 @@ pub fn elm(dir: LogDirection, text: &str) {
     DIARY.record(Cat::Elm, Some(dir), text, None);
 }
 
-/// The virtual car is connected: it must not write in the diary (rule P18).
-static DEMO_CONNECTED: AtomicBool = AtomicBool::new(false);
-
-/// Tells the diary whether the virtual car is the one connected now.
-pub(crate) fn set_demo_connected(on: bool) {
-    DEMO_CONNECTED.store(on, Ordering::Relaxed);
-}
-
-fn demo_connected() -> bool {
-    DEMO_CONNECTED.load(Ordering::Relaxed)
-}
-
 /// Opening the adapter, state of the link.
 pub fn link(text: &str, data: Option<Value>) {
-    if !demo_connected() {
-        DIARY.record(Cat::Link, None, text, data);
-    }
+    DIARY.record(Cat::Link, None, text, data);
 }
 
 /// An error worth looking at.
 pub fn error(text: &str, data: Option<Value>) {
-    if !demo_connected() {
-        DIARY.record(Cat::Error, None, text, data);
-    }
+    DIARY.record(Cat::Error, None, text, data);
 }
 
 /// Hides the Windows user name wherever it appears (also in folders outside
@@ -164,15 +187,13 @@ pub fn saved(kind: &str, path: &Path) {
 
 /// Speed of the readings.
 pub fn perf(text: &str, data: Value) {
-    if !demo_connected() {
-        DIARY.record(Cat::Perf, None, text, Some(data));
-    }
+    DIARY.record(Cat::Perf, None, text, Some(data));
 }
 
 /// Whether the diary is being written (to skip building costly details).
 /// False while the virtual car is connected.
 pub fn on() -> bool {
-    DIARY.is_on() && !demo_connected()
+    DIARY.is_on()
 }
 
 /// The privacy switch of the AI access, which the diary follows.
@@ -261,28 +282,20 @@ pub fn install_panic_hook() {
     }));
 }
 
-/// At start-up: opens a session when debug mode is on, or turns it off when
-/// its days are over.
+/// At start-up: restores the preference and deadline. Writing waits until a
+/// real vehicle profile is identified.
 pub fn start_if_on(app: &AppHandle) {
     let state = app.state::<AppState>();
     let Some(root) = state.debug_dir.lock().unwrap().clone() else {
         return;
     };
-    let ai_dir = state.ai_dir.lock().unwrap().clone();
+    let _ = recover_vehicle_captures(&state);
     {
         let mut deadline = DEADLINE.lock().unwrap();
         let cfg = DebugConfig::load(&root);
         if cfg.enabled {
             *deadline = Some(cfg.auto_off_at());
-            if cfg.active(now_ms()) {
-                let _ = DIARY.start_until(
-                    &root,
-                    privacy(ai_dir.as_deref()),
-                    session_info(app),
-                    cfg.auto_off_at(),
-                );
-                hide_os_user();
-            } else {
+            if !cfg.active(now_ms()) {
                 let _ = expire_if_due(app, &root, &mut deadline, now_ms());
             }
         }
@@ -340,10 +353,73 @@ fn stop_session(state: &AppState, ended_at: u64) -> CmdResult<()> {
         let mut capture = CAPTURE.lock().unwrap();
         let id = DIARY.status().session;
         DIARY.stop();
-        (id, capture.take().unwrap_or_default().vehicle)
+        (id, capture.take())
     };
-    if let Some(id) = id {
+    if let (Some(id), Some(vehicle)) = (id, vehicle) {
         history::archive_debug(state, &id, vehicle, ended_at)?;
+    }
+    Ok(())
+}
+
+/// After an interrupted process, index diaries by the owner written before
+/// their first event. Older unowned sessions are outside per-vehicle data.
+pub(crate) fn recover_vehicle_captures(state: &AppState) -> CmdResult<()> {
+    let _deadline = DEADLINE.lock().unwrap();
+    let root = folder(state)?;
+    let entries = match std::fs::read_dir(&root) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(CmdError::other("debug_folder", error)),
+    };
+    let active = DIARY.status().session;
+    for entry in entries {
+        let entry = entry.map_err(|error| CmdError::other("debug_folder", error))?;
+        let name = entry.file_name();
+        let Some(id) = name.to_str().filter(|id| debug::valid_session(id)) else {
+            continue;
+        };
+        if active.as_deref() == Some(id) || history::has_debug_archive(state, id)? {
+            continue;
+        }
+        let path = entry.path().join(Recorder::OWNER_FILE);
+        if !path
+            .try_exists()
+            .map_err(|error| CmdError::other("debug_folder", error))?
+        {
+            continue;
+        }
+        crate::files::verify_target(&path, false)?;
+        let owner = std::fs::read(&path).map_err(|error| CmdError::other("debug_folder", error))?;
+        let vehicle: HistoryVehicle = serde_json::from_slice(&owner)
+            .map_err(|error| CmdError::other("debug_folder", error))?;
+        if !vehicle.has_owner() {
+            return Err(CmdError::other(
+                "debug_folder",
+                "session has no vehicle owner",
+            ));
+        }
+        let start = read::info(&root, id).map_err(io_error)?["started_at_unix_ms"]
+            .as_u64()
+            .unwrap_or(0);
+        let end = start.saturating_add(read::events(&root, id).last().map_or(0, |event| event.ms));
+        history::archive_debug(state, id, vehicle, end)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn rename_active_vehicle(state: &AppState, profile: &HistoryVehicle) -> CmdResult<()> {
+    let _deadline = DEADLINE.lock().unwrap();
+    let mut capture = CAPTURE.lock().unwrap();
+    if let (Some(owner), Some(session)) = (capture.as_mut(), DIARY.status().session) {
+        let mut renamed = owner.clone();
+        if renamed.rename_if_owned(profile) {
+            let path = folder(state)?.join(session).join(Recorder::OWNER_FILE);
+            let content = serde_json::to_vec(&renamed)
+                .map_err(|error| CmdError::other("debug_folder", error))?;
+            crate::files::write_atomic(&path, &content)
+                .map_err(|error| CmdError::other("debug_folder", error))?;
+            *owner = renamed;
+        }
     }
     Ok(())
 }
@@ -438,6 +514,18 @@ pub(crate) async fn debug_set(
     blocking(move || {
         let state = app.state::<AppState>();
         let mut deadline = DEADLINE.lock().unwrap();
+        if state
+            .adapter
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|a| a.transport.starts_with("Demo"))
+        {
+            return Err(CmdError::other(
+                "debug_folder",
+                "debug settings cannot change during a demo",
+            ));
+        }
         let now = now_ms();
         let expiry_error = expire_if_due(&app, &root, &mut deadline, now).err();
         let cfg = DebugConfig {
@@ -448,25 +536,7 @@ pub(crate) async fn debug_set(
         *deadline = enabled.then(|| cfg.auto_off_at());
         DEADLINE_CHANGED.notify_one();
         let history_error = if enabled {
-            let mut capture = CAPTURE.lock().unwrap();
-            let already_started = DIARY.is_on();
-            DIARY
-                .start_until(
-                    &root,
-                    privacy(ai_dir.as_deref()),
-                    session_info(&app),
-                    cfg.auto_off_at(),
-                )
-                .map_err(io_error)?;
-            if !already_started {
-                *capture = vehicle.map(|vehicle| CaptureScope {
-                    vehicle,
-                    mixed: false,
-                });
-                hide_os_user();
-                note_existing_connection(&app.state::<AppState>());
-            }
-            None
+            debug_vehicle(&app, &state, *deadline, vehicle.unwrap_or_default()).err()
         } else {
             stop_session(&state, now).err()
         };
@@ -507,7 +577,16 @@ const MAX_UI_BATCH: usize = 500;
 /// Screens opened, buttons pressed, errors of the screens. Sent in groups
 /// about once a second, only while debug mode is on.
 #[tauri::command]
-pub(crate) fn debug_events(events: Vec<UiEvent>) {
+pub(crate) fn debug_events(
+    state: State<'_, AppState>,
+    events: Vec<UiEvent>,
+    connection_id: u64,
+    link_revision: u64,
+) {
+    let _deadline = DEADLINE.lock().unwrap();
+    if !current_link(&state, connection_id, link_revision) || !on() {
+        return;
+    }
     for e in events.into_iter().take(MAX_UI_BATCH) {
         let cat = match e.cat.as_str() {
             "error" => Cat::Error,
@@ -522,7 +601,17 @@ pub(crate) fn debug_events(events: Vec<UiEvent>) {
 /// Settings of the screens (language, units, theme...) and the names to
 /// hide (profile names, plates). Sent at start and when they change.
 #[tauri::command]
-pub(crate) fn debug_context(settings: Value, secrets: Vec<String>) {
+pub(crate) fn debug_context(
+    state: State<'_, AppState>,
+    settings: Value,
+    secrets: Vec<String>,
+    connection_id: u64,
+    link_revision: u64,
+) {
+    let _deadline = DEADLINE.lock().unwrap();
+    if !current_link(&state, connection_id, link_revision) || !on() {
+        return;
+    }
     for s in secrets.iter().take(100) {
         DIARY.add_name(s);
     }
@@ -538,6 +627,15 @@ pub(crate) async fn debug_export(
     ids: Vec<String>,
     path: String,
 ) -> CmdResult<u64> {
+    if state
+        .adapter
+        .lock()
+        .unwrap()
+        .as_ref()
+        .is_some_and(|a| a.transport.starts_with("Demo"))
+    {
+        return Err(CmdError::other("debug_folder", "cannot export from a demo"));
+    }
     let root = folder(&state)?;
     let ai_dir = state.ai_dir.lock().unwrap().clone();
     let dest = crate::files::write_grant(&state, &path, &["zip"])?;
@@ -592,11 +690,9 @@ mod demo_tests {
 
     #[test]
     fn the_virtual_car_does_not_write_in_the_diary() {
-        set_demo_connected(true);
         assert!(!on());
         link("demo link", None);
         error("demo error", None);
         perf("demo perf", serde_json::json!({}));
-        set_demo_connected(false);
     }
 }

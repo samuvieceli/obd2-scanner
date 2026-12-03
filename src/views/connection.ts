@@ -1,23 +1,29 @@
 // Connection screen: choose transport, connect, show adapter information.
 import { stopPlayback } from "../playback";
 import { ask } from "@tauri-apps/plugin-dialog";
-import { api, type AdapterInfo, type AdapterReport, type BleDevice, type ConnectionTarget, type ConnectResult, type ElmConfig, type PortInfo } from "../api";
+import { api, type AdapterInfo, type AdapterReport, type BleDevice, type ConnectionTarget, type ConnectResult, type ElmConfig, type PortInfo, type VehicleInfo } from "../api";
 import { t } from "../i18n";
-import { emit, invalidateLiveReadings, isDemo, on, resetLiveData, setProblemPanel, state } from "../store";
-import { busy, button, clear, errorText, h, infoTip, section, toast, toastAction } from "../ui";
-import { addProfileForVin, addProfileWithoutVin, adoptVin, matchVin, prefs, profile, profilesWithoutVin, savePrefs, saveProfile, setActiveProfile } from "../prefs";
+import { emit, invalidateLiveReadings, isDemo, notSaving, on, resetLiveData, setProblemPanel, state } from "../store";
+import { busy, button, clear, errorText, h, infoTip, section, toast } from "../ui";
+import { addProfileForVin, addProfileWithoutVin, adoptVin, matchVin, prefs, profile, profilesWithoutVin, savePrefs, saveProfile, setActiveProfile, STANDARD_PROFILE } from "../prefs";
 import { chooseCar } from "./car-choice";
 import { adapterPlace, rememberProtocol, withRememberedProtocol } from "../protocolmemory";
 import { isRecord } from "../storage";
-import { normalizeVin, vehicleChange } from "../vin";
+import { normalizeVin } from "../vin";
 import { driveInProgress, endDriveForOtherVehicle } from "./drive-summary";
 import { active as activeJourney, endJourney } from "../journey-live";
 import { loadMaker } from "../maker";
 import { currentHistoryVehicle } from "../history";
 import { applyLinkProfile, carIdentified, linkChoiceField, linkModeBadge, openLinkTestChoice } from "./link-optimization";
 
-/** The car question already asked on this connection (one per car). */
-let askedCar: { connectionId: number; vin: string | null } | null = null;
+/** The car question and its answer belong to one physical link and VIN. */
+let askedCar: { connectionId: number; linkRevision: number; vin: string | null; cancel: AbortController } | null = null;
+
+function clearCarQuestion() {
+  const previous = askedCar;
+  askedCar = null;
+  previous?.cancel.abort();
+}
 
 /** Saving of this connection decided: tells the screens that care (black box, trip). */
 function settleCar(choice: typeof state.carSave) {
@@ -26,20 +32,34 @@ function settleCar(choice: typeof state.carSave) {
   emit("car-save");
 }
 
+let debugOwnerUpdate = Promise.resolve();
+let recordingGateUpdate = Promise.resolve();
+
+function setRecordingSuspended(connectionId: number, linkRevision: number, suspended: boolean) {
+  const update = recordingGateUpdate.then(() => api.setRecordingSuspended(connectionId, linkRevision, suspended));
+  recordingGateUpdate = update.catch(() => undefined);
+  return update;
+}
+
 function afterCarSettled() {
   emit("history");
-  void api.debugHistoryVehicle(currentHistoryVehicle()).catch(() => undefined);
+  const { connectionId, linkRevision } = state;
+  debugOwnerUpdate = debugOwnerUpdate.then(async () => {
+    if (currentLink(connectionId, linkRevision)) {
+      await api.debugHistoryVehicle({ ...currentHistoryVehicle(), demo: notSaving() }, connectionId, linkRevision);
+    }
+  }).catch(() => undefined);
   if (state.carSave !== "saving") return;
+  if (!state.recheckingVehicle) {
+    void setRecordingSuspended(connectionId, linkRevision, false).catch(() => undefined);
+  }
   keepProtocol();
   // Right after the car profile is known: offer to optimize its connection.
+  void applyLinkProfile();
   carIdentified();
 }
 
-/**
- * What tells apart a car that gives no VIN: the engine unit's calibration and
- * name, and the parameters it answers. Null when the unit says nothing about
- * itself (then the person is always asked).
- */
+/** Central information that helps suggest a car when it gives no VIN. */
 export function carFingerprint(): string | null {
   const identity = state.vehicle?.identity;
   const calibration = identity?.calibration_id?.trim() ?? "";
@@ -49,55 +69,32 @@ export function carFingerprint(): string | null {
   return `${calibration}|${name}|${pids}`;
 }
 
-/**
- * Settles the vehicle profile of the connected car. A known VIN picks its
- * profile by itself. A new VIN, or no VIN at all, asks the person which car
- * it is (or to save nothing); until then nothing of this connection is kept.
- */
-export function reportVin(value: string | null, { recognize = true } = {}) {
-  // The virtual car's VIN must not be learned by (or switch) a real profile.
-  if (isDemo()) return;
+/** Known VINs select their profile. All other identities require confirmation. */
+export function reportVin(value: string | null) {
+  if (isDemo() || state.connection !== "connected") return;
   const vin = normalizeVin(value);
-  const fingerprint = vin ? null : carFingerprint();
-  if (!vin && recognize && fingerprint) {
-    // A car without VIN recognized by its engine unit: one profile only, or ask.
-    const known = profilesWithoutVin().filter((p) => p.fingerprint === fingerprint);
-    if (known.length === 1 && !(askedCar?.connectionId === state.connectionId && askedCar.vin === null)) {
-      setActiveProfile(known[0].id);
-      askedCar = { connectionId: state.connectionId, vin: null };
-      settleCar("saving");
-      toastAction(t("carSave.recognized", { name: known[0].name }), t("carSave.notThisCar"), () => {
-        if (state.connection !== "connected" || normalizeVin(state.vehicle?.identity.vin)) return;
-        askedCar = null;
-        reportVin(null, { recognize: false });
-      });
-      afterCarSettled();
-      return;
-    }
-  }
+  const { connectionId, linkRevision } = state;
+  if (askedCar?.connectionId === connectionId && askedCar.linkRevision === linkRevision && askedCar.vin === vin) return;
+  clearCarQuestion();
+  const question = { connectionId, linkRevision, vin, cancel: new AbortController() };
+  askedCar = question;
   if (vin) {
     const m = matchVin(vin);
     if (m.kind === "switched") toast(t("profiles.switched", { name: m.profile.name }), "ok");
     if (m.kind !== "unknown") {
-      askedCar = { connectionId: state.connectionId, vin };
       settleCar("saving");
       afterCarSettled();
       return;
     }
   }
-  const { connectionId } = state;
-  if (askedCar?.connectionId === connectionId && askedCar.vin === vin) return;
-  askedCar = { connectionId, vin };
+  const fingerprint = vin ? null : carFingerprint();
+  const matching = fingerprint ? profilesWithoutVin().filter((p) => p.fingerprint === fingerprint) : [];
+  const suggestedId = matching.length === 1 ? matching[0].id : undefined;
   settleCar("pending");
   afterCarSettled();
-  void chooseCar(vin).then((choice) => {
-    const sameCar = state.connection === "connected" && state.connectionId === connectionId &&
-      normalizeVin(state.vehicle?.identity.vin) === vin && !isDemo();
-    if (!sameCar) {
-      // The car changed while the question was open: ask again for the new one.
-      if (askedCar?.connectionId === connectionId && askedCar.vin === vin) askedCar = null;
-      return;
-    }
+  void chooseCar(vin, suggestedId, question.cancel.signal).then((choice) => {
+    if (askedCar !== question || !currentLink(connectionId, linkRevision) || isDemo() ||
+      normalizeVin(state.vehicle?.identity.vin) !== vin) return;
     if (choice === "off") {
       settleCar("off");
       toast(t("carSave.offToast"), "info");
@@ -106,15 +103,14 @@ export function reportVin(value: string | null, { recognize = true } = {}) {
       if (fingerprint) saveProfile({ fingerprint }, created.id);
       settleCar("saving");
       toast(t("carSave.created", { name: created.name }), "ok");
-    } else if (vin ? adoptVin(choice.profileId, vin) : prefs().profiles.some((p) => p.id === choice.profileId)) {
+    } else if (vin ? adoptVin(choice.profileId, vin) : prefs().profiles.some((p) => p.id === choice.profileId && p.id !== STANDARD_PROFILE)) {
       if (!vin) {
         setActiveProfile(choice.profileId);
-        if (fingerprint) saveProfile({ fingerprint }, choice.profileId);
+        if (fingerprint && !normalizeVin(profile().vin)) saveProfile({ fingerprint }, choice.profileId);
       }
       settleCar("saving");
       toast(t(vin ? "carSave.adopted" : "profiles.switched", { name: profile().name }), "ok");
     } else {
-      // The profile got a VIN or was removed meanwhile: nothing is saved.
       settleCar("off");
       toast(t("carSave.offToast"), "info");
     }
@@ -152,11 +148,19 @@ export function reconnectOffText(): string {
   return reconnectOff ? t(`link.reconnectOff.${reconnectOff}`) : "";
 }
 
-/** Same-car question open for this connection (one at a time). */
-let askingSameCar: { id: number; revision: number } | null = null;
-
 const currentLink = (id: number, revision: number) =>
   state.connection === "connected" && state.connectionId === id && state.linkRevision === revision;
+
+let identityCheck: { connectionId: number; previousSave: typeof state.carSave } | null = null;
+
+/** Suspend the window's data producers as soon as the worker loses contact. */
+export function suspendCarForLinkChange() {
+  if (isDemo() || state.identifyingVehicle || state.recheckingVehicle) return;
+  identityCheck = { connectionId: state.connectionId, previousSave: state.carSave };
+  clearCarQuestion();
+  state.recheckingVehicle = true;
+  settleCar("pending");
+}
 
 function finishJourneyForOtherVehicle() {
   return endJourney(true).then((ended) => {
@@ -164,17 +168,8 @@ function finishJourneyForOtherVehicle() {
   }).catch((error) => toast(errorText(error), "error"));
 }
 
-/**
- * A car that gives no VIN after a reconnection cannot be told from another
- * one. The drive, the trip and the recording go on while the person
- * answers; "another car" ends them and leaves the old car's profile.
- */
-async function confirmSameVehicle() {
-  const prompt = { id: state.connectionId, revision: state.linkRevision };
-  if (askingSameCar?.id === prompt.id && askingSameCar.revision === prompt.revision) return;
-  askingSameCar = prompt;
-  const recording = state.recording.activeId;
-  const same = await ask(`${t("profiles.sameCarQuestion")}${recording ? `\n\n${t("profiles.sameCarRecording")}` : ""}`, {
+function confirmVehicle(question: string, recording: string | null) {
+  return ask(`${question}${recording ? `\n\n${t("profiles.sameCarRecording")}` : ""}`, {
     title: t("profiles.sameCarTitle"),
     okLabel: t("profiles.sameCarYes"),
     cancelLabel: t("profiles.sameCarNo"),
@@ -182,72 +177,92 @@ async function confirmSameVehicle() {
     toast(errorText(error), "error");
     return false;
   });
-  if (askingSameCar === prompt) askingSameCar = null;
-  if (!currentLink(prompt.id, prompt.revision)) return;
-  if (same) {
-    toast(t("profiles.sameCarKept"), "ok");
-    return;
-  }
-  endDriveForOtherVehicle();
-  void finishJourneyForOtherVehicle();
-  resetLiveData();
-  toast(t("profiles.otherCarConfirmed"), "info");
-  emit("connection");
-  // Another car that gives no VIN: which profile it is, or save nothing.
-  // The old car's identity no longer describes the connected one.
-  state.vehicle = null;
-  askedCar = null;
-  reportVin(null);
-  if (recording && state.recording.activeId === recording) {
-    const status = await api.stopRecording(recording).catch((error) => {
-      toast(errorText(error), "error");
-      return undefined;
-    });
-    if (status && currentLink(prompt.id, prompt.revision) && state.recording.activeId === recording) {
-      state.recording = status;
-      emit("recording");
-    }
-  }
 }
 
-/**
- * After a reconnection: asks the car for its VIN again before keeping the
- * link to the vehicle profile. A different car ends the running drive, drops
- * the old car's readings and picks (or offers) the profile of the new one. A
- * car that now gives no VIN cannot be told from another one: when there is
- * something to lose (a recording, a drive, a trip or a profile known by VIN),
- * the person is asked whether it is the same car.
- */
-export async function recheckVehicle(reconnectedAdapter: AdapterInfo | null) {
-  if (isDemo() || state.connection !== "connected") return;
+/** Revalidates identity on reconnect and when the driver reads it again. */
+export async function recheckVehicle(reconnectedAdapter: AdapterInfo | null, manual = false): Promise<VehicleInfo | undefined> {
+  if (state.connection !== "connected" || (manual && state.identifyingVehicle)) return;
   if (reconnectedAdapter) state.adapter = reconnectedAdapter;
-  const attempt = state.connectionId;
-  const revision = state.linkRevision;
-  const adapter = state.adapter;
-  const info = await api.readVehicleInfo().catch(() => undefined);
-  if (!currentLink(attempt, revision) || state.adapter !== adapter) return;
-  const change = vehicleChange(state.vehicle?.identity.vin, info?.identity.vin);
-  if (change === "unknown") {
-    // No VIN now: the same car cannot be told from another. Ask instead of
-    // ending what is running; the answer does not hold the live readings.
-    const hadVin = !!normalizeVin(state.vehicle?.identity.vin);
-    if (hadVin || state.recording.recording || driveInProgress() || activeJourney) void confirmSameVehicle();
-    return;
-  }
-  if (change !== "same") {
-    endDriveForOtherVehicle();
-    void finishJourneyForOtherVehicle();
-  }
-  if (!info) return;
-  if (change === "changed") {
-    resetLiveData();
-    invalidateLiveReadings();
-  }
-  state.vehicle = info;
-  reportVin(info.identity.vin);
-  if (change === "changed") {
+  const { connectionId, linkRevision, adapter } = state;
+  if (isDemo()) {
+    const info = await api.readVehicleInfo();
+    if (!currentLink(connectionId, linkRevision) || state.adapter !== adapter) return;
+    state.vehicle = info;
     void loadMaker();
-    emit("connection");
+    return info;
+  }
+
+  const previousSave = identityCheck?.connectionId === connectionId ? identityCheck.previousSave : state.carSave;
+  const previousVin = normalizeVin(state.vehicle?.identity.vin) ??
+    (previousSave === "saving" ? normalizeVin(profile().vin) : null);
+  const recording = state.recording.activeId;
+  const check = { connectionId, previousSave };
+  identityCheck = check;
+  const current = () => identityCheck === check && currentLink(connectionId, linkRevision) && state.adapter === adapter;
+  clearCarQuestion();
+  state.recheckingVehicle = true;
+  settleCar("pending");
+  emit("connection");
+
+  try {
+    if (manual) await setRecordingSuspended(connectionId, linkRevision, true);
+    if (!current()) return;
+    const info = await api.readVehicleInfo();
+    if (!current()) return;
+    const vin = normalizeVin(info.identity.vin);
+    const sameVin = vin !== null && vin === previousVin;
+    let keep = sameVin && previousSave !== "pending";
+    if (!vin && previousSave === "saving") {
+      keep = await confirmVehicle(t("profiles.sameCarQuestion"), recording);
+      if (!current()) return;
+    }
+    if (manual && previousSave === "off") keep = true;
+    if (!keep && (recording || driveInProgress() || activeJourney || previousSave === "saving")) {
+      endDriveForOtherVehicle();
+      if (recording && state.recording.activeId === recording) {
+        const status = await api.stopRecording(recording);
+        if (!current()) return;
+        if (state.recording.activeId === recording) {
+          state.recording = status;
+          emit("recording");
+        }
+      }
+      await finishJourneyForOtherVehicle();
+      if (!current()) return;
+    }
+    const vinChanged = !keep && !!vin && !!previousVin && previousVin !== vin;
+    const acceptVin = !vinChanged ||
+      await ask(t("carSave.changedVinQuestion", { previous: previousVin, vin }), {
+        title: t("carSave.title"), okLabel: t("carSave.yes"), cancelLabel: t("carSave.no"),
+      }).catch(() => false);
+    if (!current()) return;
+
+    if (!keep) resetLiveData();
+    state.vehicle = info;
+    void loadMaker();
+    state.recheckingVehicle = false;
+    if (keep || !acceptVin) {
+      const choice = keep ? previousSave : "off";
+      askedCar = { connectionId, linkRevision, vin, cancel: new AbortController() };
+      settleCar(choice);
+      afterCarSettled();
+      if (keep && !sameVin && choice === "saving") toast(t("profiles.sameCarKept"), "ok");
+    } else {
+      reportVin(vin);
+    }
+    return info;
+  } catch (error) {
+    if (current()) {
+      settleCar("off");
+      afterCarSettled();
+      toast(errorText(error), "error");
+    }
+  } finally {
+    if (current()) {
+      identityCheck = null;
+      state.recheckingVehicle = false;
+      emit("connection");
+    }
   }
 }
 
@@ -268,7 +283,7 @@ export async function identifyVehicleAfterConnect() {
   const { connectionId, linkRevision, adapter } = state;
   const current = () => state.identifyingVehicle && currentLink(connectionId, linkRevision) && state.adapter === adapter && !state.link;
   const info = await api.readVehicleInfo().catch(() => undefined);
-  if (!current()) return;
+  if (!current() || !info) return;
   const trip = activeJourney;
   const vin = normalizeVin(info?.identity.vin);
   let sameTripCar = false;
@@ -299,7 +314,8 @@ export async function identifyVehicleAfterConnect() {
   }
   if (sameTripCar) {
     // No VIN, but the person said it is the car of the running trip.
-    askedCar = { connectionId, vin: null };
+    if (trip) setActiveProfile(trip.meta.profileId);
+    askedCar = { connectionId, linkRevision, vin: null, cancel: new AbortController() };
     settleCar("saving");
     afterCarSettled();
   } else {
@@ -388,8 +404,9 @@ function loadForm(): Form {
 }
 
 function saveForm(f: Form) {
+  if (f.kind === "demo") return;
   try {
-    localStorage.setItem("connectionForm", JSON.stringify(f));
+    localStorage.setItem("connectionForm", JSON.stringify({ ...f, quirky: false }));
   } catch {
     /* ignore */
   }
@@ -401,8 +418,10 @@ export function markDisconnected() {
   reconnectOff = null;
   state.connection = "disconnected";
   state.carSave = "pending";
-  askedCar = null;
+  clearCarQuestion();
+  identityCheck = null;
   state.identifyingVehicle = false;
+  state.recheckingVehicle = false;
   state.link = null;
   state.adapter = null;
   state.polling = false;
@@ -432,6 +451,7 @@ export function mount(root: HTMLElement) {
   let ports: PortInfo[] = [];
   let bleDevices: BleDevice[] = [];
   let scanning = false;
+  let demoFirstStepsHidden: boolean | undefined;
   let showAllBle = false;
 
   const page = h("div", { class: "page" });
@@ -470,11 +490,16 @@ export function mount(root: HTMLElement) {
     } catch {
       /* show it */
     }
+    if (isDemo()) hidden = demoFirstStepsHidden ?? hidden;
+    else demoFirstStepsHidden = undefined;
     const setHidden = (v: boolean) => {
-      try {
-        localStorage.setItem("firstStepsHidden", v ? "1" : "0");
-      } catch {
-        /* only for this session */
+      if (isDemo()) demoFirstStepsHidden = v;
+      else {
+        try {
+          localStorage.setItem("firstStepsHidden", v ? "1" : "0");
+        } catch {
+          /* only for this session */
+        }
       }
       render();
     };
@@ -797,6 +822,10 @@ export function mount(root: HTMLElement) {
   };
 
   const doConnect = async () => {
+    if (state.deletingProfile) {
+      toast(t("carSave.profileDeleting"), "info");
+      return;
+    }
     if (state.restoringBackup) {
       toast(t("backup.restoring"), "info");
       return;
@@ -873,12 +902,20 @@ export function mount(root: HTMLElement) {
     );
     if (state.vehicleError) {
       const retry = button(t("connection.retryVehicle"), async () => {
-        const info = await busy(retry, () => api.retryVehicle());
-        if (info && state.connection === "connected" && state.adapter === a) {
+        const { connectionId, linkRevision } = state;
+        const established = !isDemo() && !state.identifyingVehicle;
+        const info = await busy(retry, async () => {
+          if (established) await setRecordingSuspended(connectionId, linkRevision, true);
+          if (currentLink(connectionId, linkRevision)) return api.retryVehicle();
+        });
+        if (info && currentLink(connectionId, linkRevision) && state.adapter === a) {
           state.adapter = info;
           state.vehicleError = null;
-          emit("connection");
-          void identifyVehicleAfterConnect();
+          if (established) void recheckVehicle(info);
+          else {
+            emit("connection");
+            void identifyVehicleAfterConnect();
+          }
         }
       }, "primary");
       card.append(

@@ -35,7 +35,7 @@ const reread = (b: BackupFile) => {
   return r;
 };
 
-const empty = (prefs: Prefs) => ({ prefs, journeyIds: new Set<string>(), journeyProfileIds: new Set<string>(), storageKeys: new Set<string>() });
+const empty = (prefs: Prefs) => ({ prefs, journeyOwners: new Map<string, string>(), storageKeys: new Set<string>() });
 
 describe("backup file", () => {
   it("round-trips settings, cars and trips", () => {
@@ -48,12 +48,15 @@ describe("backup file", () => {
   });
 
   it("can leave out chassis numbers and names to be shared", () => {
-    const prefs = prefsWith(car("a", "Onix da Ana", VIN_A));
+    const prefs = prefsWith({ ...car("a", "Onix da Ana", VIN_A), fingerprint: "private-ecu-fingerprint" });
     prefs.linkProfiles = [{ name: "Adaptador - Onix da Ana" }] as Prefs["linkProfiles"];
-    const text = JSON.stringify(make(prefs, [trip("j1", "a")], true));
+    const journey = trip("j1", "a");
+    journey.meta.vehicleVin = VIN_A;
+    const text = JSON.stringify(make(prefs, [journey], true));
     expect(text).not.toContain(VIN_A);
     expect(text).not.toContain("Onix da Ana");
     expect(text).not.toContain("Praia");
+    expect(text).not.toContain("private-ecu-fingerprint");
     expect(parsePrefs((reread(make(prefs, [], true)).backup).prefs).profiles[0].name).toBe("Carro 1");
     expect(reread(make(prefs, [], true)).backup.prefs).toMatchObject({ linkProfiles: [] });
   });
@@ -98,7 +101,7 @@ describe("restoring", () => {
 
   it("merge adds missing cars and trips and keeps what is here", () => {
     const mine = prefsWith(car("x", "Meu carro", VIN_A));
-    const plan = planRestore(file(trip("j1", "a"), trip("j2", "b")), "merge", { ...empty(mine), journeyIds: new Set(["j2"]) });
+    const plan = planRestore(file(trip("j1", "a"), trip("j2", "b")), "merge", { ...empty(mine), journeyOwners: new Map([["j2", "b"]]) });
     // "a" has the same chassis number as the car here: same car, not a copy.
     expect(plan.prefs.profiles.map((p) => p.id)).toEqual(["x", "b"]);
     expect(plan.cars).toBe(1);
@@ -113,9 +116,22 @@ describe("restoring", () => {
     expect(plan.orphans).toBe(1);
   });
 
+  it("does not let repaired duplicate IDs claim another car's items", () => {
+    const mine = prefsWith(car("local", "Local"));
+    const broken = { ...mine, profiles: [car("x", "Ambíguo"), car("x", "Também ambíguo"), car("x-1", "Onix", VIN_A)] };
+    const backup = { ...make(broken, [trip("unknown", "x"), trip("known", "x-1")]), storage: {} };
+    const plan = planRestore(backup, "merge", empty(mine));
+    expect(plan.prefs.profiles.map(({ id, name, vin }) => ({ id, name, vin }))).toEqual([
+      { id: "local", name: "Local", vin: null }, { id: "x-1", name: "Onix", vin: VIN_A },
+    ]);
+    expect(plan.journeys.map((j) => j.meta.id)).toEqual(["known"]);
+    expect(plan.orphans).toBe(1);
+  });
+
   it("never makes two profiles with one VIN and never erases a VIN here", () => {
     const mine = prefsWith(car("here", "Onix", VIN_A));
-    const twice = make(prefsWith(car("x", "Onix 1", VIN_A), car("y", "Onix 2", VIN_A)), [trip("j1", "y")]);
+    const fromFile = { ...mine, profiles: [car("x", "Onix 1", VIN_A), car("y", "Onix 2", VIN_A)] };
+    const twice = make(fromFile, [trip("j1", "y")]);
     const merged = planRestore(twice, "merge", empty(mine));
     expect(merged.prefs.profiles.filter((p) => p.vin === VIN_A).map((p) => p.id)).toEqual(["here"]);
     expect(merged.journeys[0].meta.profileId).toBe("here");
@@ -137,6 +153,13 @@ describe("restoring", () => {
     expect(plan.storage).toEqual({});
   });
 
+  it("fills an existing car's missing VIN in merge mode and keeps its settings", () => {
+    const mine = prefsWith(car("a", "Nome local"));
+    const plan = planRestore(file(trip("j1", "a")), "merge", empty(mine));
+    expect(plan.prefs.profiles[0]).toMatchObject({ id: "a", name: "Nome local", vin: VIN_A });
+    expect(plan.journeys[0].meta.profileId).toBe("a");
+  });
+
   it("keeps different cars separate when their legacy IDs match", () => {
     const localVin = "9BWAB45UXRT000124";
     const mine = prefsWith(car("default", "Meu carro", localVin));
@@ -149,17 +172,27 @@ describe("restoring", () => {
     expect(planRestore(backup, "merge", empty(plan.prefs)).cars).toBe(0);
   });
 
+  it("does not assume that the default ID of a different installation identifies the same car", () => {
+    const mine = prefsWith(car("default", "Aqui"));
+    const backup = make(prefsWith(car("default", "Outro", VIN_A)), [trip("j1", "default")]);
+    const plan = planRestore(backup, "merge", empty(mine));
+    expect(plan.prefs.profiles[0]).toEqual(mine.profiles[0]);
+    expect(plan.prefs.profiles[1]).toMatchObject({ vin: VIN_A });
+    expect(plan.journeys[0].meta.profileId).toBe(plan.prefs.profiles[1].id);
+    expect(planRestore(backup, "merge", empty(plan.prefs)).cars).toBe(0);
+  });
+
   it("never turns two cars of the file into one car here, and finds them again when restored twice", () => {
     // Here, "b" has the chassis number of the file's "a"; the file also has its own "b".
     const mine = prefsWith(car("b", "Meu carro", VIN_A));
     const backup = make(prefsWith(car("a", "Onix", VIN_A), car("b", "Gol")), [trip("j1", "a"), trip("j2", "b")]);
     for (const mode of ["merge", "replace"] as const) {
-      const first = planRestore(backup, mode, { ...empty(mine), journeyProfileIds: new Set(["b"]) });
+      const first = planRestore(backup, mode, empty(mine));
       const [a, b] = first.journeys.map((j) => j.meta.profileId);
       expect(a).toBe("b");
       expect(b).not.toBe("b");
       expect(first.prefs.profiles.find((p) => p.id === "b")?.vin).toBe(VIN_A);
-      const again = planRestore(backup, mode, { ...empty(first.prefs), journeyProfileIds: new Set([a, b]) });
+      const again = planRestore(backup, mode, empty(first.prefs));
       expect(again.cars).toBe(mode === "merge" ? 0 : 2);
       expect(again.prefs.profiles.map((p) => p.id).sort()).toEqual(first.prefs.profiles.map((p) => p.id).sort());
     }
@@ -176,10 +209,48 @@ describe("restoring", () => {
     expect(again.cars).toBe(0);
   });
 
+  it("keeps all cars and trips in an anonymous file separate from matching local IDs", () => {
+    const mine = prefsWith(car("a", "Local", VIN_A), car("b", "Outro local"));
+    const shared = reread(make(mine, [trip("shared", "a"), trip("other", "b")], true)).backup;
+    const plan = planRestore(shared, "merge", { ...empty(mine), journeyOwners: new Map([["shared", "a"]]) });
+    const added = plan.prefs.profiles.slice(2);
+    expect(added.map((p) => p.vin)).toEqual([null, null]);
+    expect(added.map((p) => p.id)).not.toEqual(["a", "b"]);
+    expect(plan.journeys.map((j) => j.meta.profileId)).toEqual(added.map((p) => p.id));
+    expect(plan.journeys.map((j) => j.meta.id)).not.toContain("shared");
+    const journeyOwners = new Map(plan.journeys.map((j) => [j.meta.id, j.meta.profileId]));
+    const retried = planRestore(shared, "merge", { ...empty(plan.prefs), journeyOwners });
+    expect(retried.cars).toBe(0);
+    expect(retried.journeys).toEqual([]);
+    expect(retried.journeyRepairs).toHaveLength(2);
+    const anotherFile = reread(make(mine, [trip("shared", "a"), trip("other", "b")], true)).backup;
+    expect(planRestore(anotherFile, "merge", empty(plan.prefs)).cars).toBe(2);
+  });
+
+  it("does not trust VINs or fingerprints present in a file marked anonymous", () => {
+    const mine = prefsWith(car("a", "Local", VIN_A));
+    const original = make(prefsWith({ ...car("a", "Importado", VIN_A), fingerprint: "ecu" }));
+    const tampered = { ...original, anonymous: true };
+    const plan = planRestore(tampered, "merge", empty(mine));
+    expect(plan.prefs.profiles[0]).toEqual(mine.profiles[0]);
+    expect(plan.prefs.profiles[1]).toMatchObject({ vin: null, fingerprint: undefined });
+  });
+
+  it("repairs samples only when the trip ID and mapped owner both match", () => {
+    const mine = prefsWith(car("x", "Meu carro", VIN_A), car("z", "Outro"));
+    const journeyOwners = new Map([["same", "x"], ["different", "z"], ["orphan", "x"]]);
+    const plan = planRestore(file(trip("same", "a"), trip("different", "a"), trip("orphan", "z")), "merge", {
+      ...empty(mine), journeyOwners,
+    });
+    expect(plan.journeys).toEqual([]);
+    expect(plan.journeyRepairs).toEqual([{ id: "same", profileId: "x", log: trip("same", "a").log }]);
+    expect(plan.orphans).toBe(2);
+  });
+
   it("replace takes settings from the file and preserves existing trips and their profiles", () => {
     const mine = prefsWith(car("x", "Meu carro"));
     const plan = planRestore(file(trip("j1", "a"), trip("j2", "a")), "replace", {
-      ...empty(mine), journeyIds: new Set(["j1"]), journeyProfileIds: new Set(["x"]),
+      ...empty(mine), journeyOwners: new Map([["j1", "x"]]),
     });
     expect(plan.prefs.profiles.map((p) => p.id)).toEqual(["x", "a", "b"]);
     expect(plan.journeys.map((j) => j.meta.id)).toEqual(["j2"]);
@@ -191,11 +262,26 @@ describe("restoring", () => {
     const { backup } = reread(make(fromFile));
     // Here, the file's "a" is this computer's "x" (same chassis number): its protocol follows it.
     const mine = prefsWith(car("x", "Meu carro", VIN_A));
-    const plan = planRestore(backup, "replace", { ...empty(mine), journeyProfileIds: new Set(["x"]) });
+    const plan = planRestore(backup, "replace", empty(mine));
     expect(plan.prefs.protocolMemory).toEqual({ "x\nserial:COM3": "7", "b\nserial:COM3": "6" });
     expect(planRestore(backup, "merge", empty(mine)).prefs.protocolMemory).toEqual({});
     const anonymous = JSON.stringify(make(fromFile, [], true));
     expect(anonymous).not.toContain("COM3");
+  });
+
+  it("counts per-car storage and remembered protocols that have no owner in the file", () => {
+    const original = file();
+    const backup = {
+      ...original,
+      storage: { ...original.storage, "trips:elsewhere": '{"a":1}' },
+      prefs: { ...parsePrefs(original.prefs), protocolMemory: { "elsewhere\nserial:COM3": "7" } },
+    };
+    for (const mode of ["replace", "merge"] as const) {
+      const plan = planRestore(backup, mode, empty(prefsWith(car("elsewhere", "Local"))));
+      expect(plan.storage["trips:elsewhere"]).toBeUndefined();
+      expect(plan.prefs.protocolMemory["elsewhere\nserial:COM3"]).toBeUndefined();
+      expect(plan.orphans).toBe(2);
+    }
   });
 
   it("restores named panels from complete backups and leaves them out of anonymous ones", () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildBackup, parseBackup, planRestore, type BackupFile } from "./backup";
-import { cleanCheck, cleanDrive, cleanPerfResult, emptyHistory, historyProfileIds, type BackupHistory } from "./backup-history";
+import { cleanCheck, cleanDrive, cleanPerfResult, emptyHistory, type BackupHistory } from "./backup-history";
 import { MAX_DRIVES, type StoredDrive } from "./drives";
 import { MAX_PERF_RESULTS, PERF_TESTS, type PerfResult } from "./perf";
 import { newProfile, parsePrefs, type Prefs } from "./prefs";
@@ -43,7 +43,7 @@ function reread(b: unknown) {
 }
 
 const current = (prefs: Prefs, h: BackupHistory = emptyHistory()) => ({
-  prefs, journeyIds: new Set<string>(), journeyProfileIds: new Set(historyProfileIds(h)), storageKeys: new Set<string>(), history: h,
+  prefs, journeyOwners: new Map<string, string>(), storageKeys: new Set<string>(), history: h,
 });
 
 describe("results in the backup file", () => {
@@ -120,12 +120,15 @@ describe("restoring results", () => {
     expect(plan.history.prepurchaseChecks.map((c) => c.id)).toEqual(["c0", "c1"]);
   });
 
-  it("gives results saved before car profiles to the file's first car", () => {
-    const file = reread(make(prefsWith(car("default", "Outro", VIN_B)), history({ perfResults: [perf(5)] }))).backup;
+  it("counts results that have no confirmed owner instead of attributing them to the first car", () => {
+    const file = reread(make(prefsWith(car("default", "Outro", VIN_B)), history({
+      perfResults: [perf(5)], drives: [drive(1, "missing")], prepurchaseChecks: [{ ...check("c1", 1), vin: undefined }],
+    }))).backup;
     const plan = planRestore(file, "merge", current(prefsWith(car("default", "Meu", VIN_A))));
     const added = plan.prefs.profiles.find((p) => p.vin === VIN_B);
     expect(added?.id).not.toBe("default");
-    expect(plan.history.perfResults[0].profileId).toBe(added?.id);
+    expect(plan.history).toEqual(emptyHistory());
+    expect(plan.orphans).toBe(3);
   });
 
   it("replace never deletes or changes results and keeps the cars they belong to", () => {

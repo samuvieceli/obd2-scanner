@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { emit, state } from "./store";
 import { newProfile, type Prefs } from "./prefs";
 import { controlLabel, debugEvent, debugNotice, debugOn, debugScreen, flushDebugEvents, initDebug, pauseDebugEvents, secretsOf, setDebugOn, settingsSnapshot } from "./debuglog";
 
@@ -6,6 +7,13 @@ const invoke = vi.hoisted(() => vi.fn());
 const listen = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen }));
+
+beforeEach(() => {
+  state.connection = "connected";
+  state.carSave = "saving";
+  state.connectionId = 12;
+  state.linkRevision = 3;
+});
 
 function prefsWith(): Prefs {
   const a = { ...newProfile("Carro do Samuel", "p1"), vin: "9BWZZZ377VT004251",
@@ -28,7 +36,7 @@ function prefsWith(): Prefs {
     linkProfiles: [],
     linkChoice: "auto",
     linkLibrary: [],
-    protocolMemory: { "p1\nserial:COM3": "7" },
+    protocolMemory: { "p1\nserial:COM3": "7", "p2\nserial:COM4": "6" },
   };
 }
 
@@ -46,7 +54,7 @@ describe("debug diary settings", () => {
     expect(snap.autoReconnect).toBe(true);
     expect(snap.lang).toBe("pt-BR");
     const vehicles = snap.vehicles as { active: boolean; hasVin: boolean; alerts: unknown }[];
-    expect(vehicles.map((v) => v.active)).toEqual([true, false]);
+    expect(vehicles.map((v) => v.active)).toEqual([true]);
     expect(vehicles[0].hasVin).toBe(true);
     expect(vehicles[0].alerts).toEqual([{ key: "ltft_b1", below: -15, above: 15 }]);
   });
@@ -128,7 +136,7 @@ it("stops accepting UI events when the active diary expires", async () => {
   let expire!: (event: { payload: string }) => void;
   listen.mockImplementation(async (_event, callback) => { expire = callback; });
   invoke.mockReset().mockImplementation(async (command: string) =>
-    command === "debug_status" ? { writer: { session: "new" } } : undefined,
+    command === "debug_status" ? { enabled: true, writer: { session: "new" } } : undefined,
   );
   try {
     await initDebug();
@@ -144,6 +152,35 @@ it("stops accepting UI events when the active diary expires", async () => {
   } finally {
     setDebugOn(false);
     console.error = consoleError;
+    vi.unstubAllGlobals();
+  }
+});
+
+it("drops queued events when the car becomes uncertain and sends only the new scope", async () => {
+  vi.stubGlobal("window", { addEventListener: vi.fn() });
+  vi.stubGlobal("document", { addEventListener: vi.fn() });
+  listen.mockResolvedValue(() => undefined);
+  invoke.mockClear().mockImplementation(async (command: string) =>
+    command === "debug_status" ? { enabled: true, writer: { session: "scoped" } } : undefined,
+  );
+  try {
+    await initDebug();
+    emit("connection");
+    debugEvent("ui", "outgoing car");
+    state.carSave = "pending";
+    state.linkRevision++;
+    emit("car-save");
+    debugEvent("ui", "car still unknown");
+    state.carSave = "saving";
+    emit("car-save");
+    debugEvent("ui", "confirmed car");
+    await flushDebugEvents();
+    const batches = invoke.mock.calls.filter(([command]) => command === "debug_events");
+    expect(batches).toEqual([["debug_events", {
+      connectionId: 12, linkRevision: 4, events: [{ cat: "ui", text: "confirmed car" }],
+    }]]);
+  } finally {
+    setDebugOn(false);
     vi.unstubAllGlobals();
   }
 });

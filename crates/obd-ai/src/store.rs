@@ -114,6 +114,9 @@ pub struct Entry {
     pub marked: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vin: Option<String>,
+    /// Stable local owner; never shown to the AI.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_id: Option<String>,
     /// Size of the encrypted file.
     pub bytes: u64,
 }
@@ -263,6 +266,17 @@ impl Store {
         source: Source,
         marked: bool,
     ) -> Result<Entry> {
+        self.add_for_profile(session, label, source, marked, None)
+    }
+
+    pub fn add_for_profile(
+        &self,
+        session: &Session,
+        label: &str,
+        source: Source,
+        marked: bool,
+        profile_id: Option<&str>,
+    ) -> Result<Entry> {
         let mut list = self.list()?;
         let vin = session.vehicle.vin.clone().filter(|v| !v.trim().is_empty());
         let duration_s = session
@@ -273,6 +287,7 @@ impl Store {
             e.started_at_unix_ms == session.started_at_unix_ms
                 && e.frames == session.frames.len()
                 && e.vin == vin
+                && e.profile_id.as_deref() == profile_id
                 && e.duration_s == duration_s
         };
         if let Some(e) = list.iter_mut().find(|e| same(e)) {
@@ -315,6 +330,7 @@ impl Store {
             frames: session.frames.len(),
             marked,
             vin,
+            profile_id: profile_id.map(str::to_owned),
             bytes: sealed.len() as u64,
         };
         list.push(entry.clone());
@@ -326,6 +342,24 @@ impl Store {
             let _ = remove_if_present(&self.recording_path(&e.id)?);
         }
         Ok(entry)
+    }
+
+    /// Revokes copies owned by the deleted car and retries safely after a
+    /// partial filesystem failure.
+    pub fn remove_profile(&self, profile_id: &str) -> Result<()> {
+        let mut list = self.list()?;
+        for entry in list
+            .iter()
+            .filter(|entry| entry.profile_id.as_deref() == Some(profile_id))
+        {
+            remove_if_present(&self.recording_path(&entry.id)?)?;
+        }
+        let count = list.len();
+        list.retain(|entry| entry.profile_id.as_deref() != Some(profile_id));
+        if list.len() != count {
+            self.save_list(&list)?;
+        }
+        Ok(())
     }
 
     /// Marks or unmarks a recording for the AI.
@@ -515,6 +549,23 @@ pub(crate) mod tests {
             })
             .collect();
         s
+    }
+
+    #[test]
+    fn identical_recordings_without_a_vin_keep_separate_profile_owners() {
+        let dir = folder("owners");
+        let store = Store::open(&dir, &SystemProtector).unwrap();
+        let session = session(1, "");
+        let first = store
+            .add_for_profile(&session, "First", Source::Imported, true, Some("one"))
+            .unwrap();
+        let second = store
+            .add_for_profile(&session, "Second", Source::Imported, true, Some("two"))
+            .unwrap();
+        assert_ne!(first.id, second.id);
+        store.remove_profile("one").unwrap();
+        assert_eq!(store.list().unwrap(), vec![second]);
+        assert!(!store.recording_path(&first.id).unwrap().exists());
     }
 
     /// A protector that cannot open anything (another Windows user).

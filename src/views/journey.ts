@@ -12,9 +12,8 @@ import { advantage, analyze, applyCuts, averageOf, compare, keepOnly, logFromFra
 import { evaluate, overall, type CheckItem } from "../precheck";
 import { active, activeTotals, canReadTrip, endJourney, noteFuelMethod, setJourneyTotals, startJourney, tripProfileMatches } from "../journey-live";
 import { deleteJourney, listJourneys, loadLog, saveJourney, type JourneyMeta } from "../journey-store";
-import { STANDARD_PROFILE, prefs, profile, type Profile } from "../prefs";
-import { normalizeVin } from "../vin";
-import { ask } from "@tauri-apps/plugin-dialog";
+import { prefs, profile } from "../prefs";
+import { canImportVehicleData, importOwner as resolveImportOwner } from "../recording-owner";
 import { copyCard, drawCard } from "../share";
 import { emit, isDemo, isSupported, notSaving, on, readKeys, recentValues, state } from "../store";
 import { busy, button, clear, displayValue, errorText, fmtValue, h, infoTip, section, timestampForFile, toast, unitOf } from "../ui";
@@ -134,30 +133,8 @@ function kv(rows: Row[]): HTMLElement {
  * demo's, the profile of the VIN saved in the file, or (no VIN in the file)
  * the active car once the person confirms it. Null: not imported.
  */
-export async function importOwner(session: Session): Promise<Profile | null> {
-  if (session.adapter.includes("(Demo") || session.adapter === "Demo") {
-    toast(t("carSave.importDemo"), "info");
-    return null;
-  }
-  const vin = normalizeVin(session.vehicle?.vin);
-  if (vin) {
-    const owner = prefs().profiles.find((p) => p.id !== STANDARD_PROFILE && normalizeVin(p.vin) === vin);
-    if (!owner) toast(t("carSave.importNoProfile", { vin }), "info");
-    else if (owner.id !== profile().id) toast(t("carSave.importOther", { name: owner.name }), "info");
-    return owner ?? null;
-  }
-  const active = profile();
-  if (active.id === STANDARD_PROFILE) {
-    toast(t("carSave.importInDemo"), "info");
-    return null;
-  }
-  const yes = await ask(t("carSave.importNoVinQuestion", { name: active.name }), {
-    title: t("journey.import"),
-    okLabel: t("carSave.yes"),
-    cancelLabel: t("carSave.no"),
-  }).catch(() => false);
-  if (!yes) toast(t("carSave.importNoVinNo"), "info");
-  return yes ? active : null;
+export function importOwner(session: Session) {
+  return resolveImportOwner({ adapter: session.adapter, vin: session.vehicle?.vin });
 }
 
 export function mount(root: HTMLElement) {
@@ -206,6 +183,7 @@ export function mount(root: HTMLElement) {
       const since = new Date(active.meta.startedAt).toLocaleString(getLang(), { dateStyle: "short", timeStyle: "short" });
       liveEl = h("div");
       const endBtn = button(t("journey.end"), async () => {
+        if (!canImportVehicleData()) return toast(t("carSave.importBlocked"), "info");
         const ended = await busy(endBtn, () => endJourney());
         renderNow();
         if (ended?.saved) {
@@ -267,6 +245,7 @@ export function mount(root: HTMLElement) {
   let deleting: string | null = null;
 
   const importRecording = async (btn: HTMLButtonElement) => {
+    if (!canImportVehicleData()) return toast(t("carSave.importBlocked"), "info");
     const path = await pickRecording();
     if (!path || Array.isArray(path)) return;
     await busy(btn, async () => {
@@ -302,6 +281,7 @@ export function mount(root: HTMLElement) {
       meta.endedAt = startedAt + (log.rows.at(-1)?.[0] ?? 0) * 1000;
       meta.ethanolPercent = averageOf(log, "ethanol_percent");
       setJourneyTotals(meta, log);
+      if (!canImportVehicleData() || !prefs().profiles.some((owner) => owner.id === p.id && owner.vin === p.vin)) return;
       if (!(await saveJourney(meta, log))) toast(t("journey.storageFailed"), "error");
       openId = meta.id;
       await renderMain(meta, log);
@@ -384,7 +364,7 @@ export function mount(root: HTMLElement) {
     clear(mainBox);
     const log = applyCuts(fullLog, m.cuts);
     const a = analysisOf(m, log);
-    const saveMeta = () => void saveJourney(m);
+    const saveMeta = () => { if (canImportVehicleData()) void saveJourney(m); };
     const nameIn = h("input", {
       type: "text",
       value: m.name,
@@ -409,8 +389,9 @@ export function mount(root: HTMLElement) {
 
     const report = () => openReport(buildJourneyReportHtml(m, a, log, state.appVersion), "obd2-viagem");
     const csv = async () => {
+      if (!canImportVehicleData()) return toast(t("carSave.importBlocked"), "info");
       const path = await pickExport(`obd2-viagem-${timestampForFile()}.csv`);
-      if (!path) return;
+      if (!path || !canImportVehicleData()) return;
       try {
         await api.saveText(path, buildJourneyCsv(m, log));
         toast(t("common.saved", { path }), "ok");
@@ -527,6 +508,7 @@ export function mount(root: HTMLElement) {
     const fromIn = slider(0, (v) => (from = Math.min(v, to - 10)), t("journey.trim.from"));
     const toIn = slider(end, (v) => (to = Math.max(v, from + 10)), t("journey.trim.to"));
     const apply = async (cuts: Cut[] | undefined) => {
+      if (!canImportVehicleData()) return toast(t("carSave.importBlocked"), "info");
       const before = m.cuts;
       m.cuts = cuts;
       const l = applyCuts(fullLog, cuts);

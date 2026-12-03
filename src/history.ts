@@ -5,7 +5,8 @@ import { getLang, t } from "./i18n";
 import { STANDARD_PROFILE, prefs, profile, type Profile } from "./prefs";
 import { normalizeVin } from "./vin";
 import { diagnosticsSaved } from "./recording-diagnostics";
-import { emit, isDemo, state } from "./store";
+import { emit, notSaving, state } from "./store";
+import { canImportVehicleData, profileForRecordingVin, recordingIsDemo } from "./recording-owner";
 import { errorText, toast } from "./ui";
 import { buildReportHtml } from "./views/report";
 import { openReport } from "./views/sessions";
@@ -32,13 +33,13 @@ export interface HistoryEntry {
 }
 
 export function currentHistoryVehicle(): HistoryVehicle {
-  const demo = isDemo();
+  const demo = notSaving();
   const active = profile();
   const vin = demo ? null : normalizeVin(state.vehicle?.identity.vin);
   // Without a VIN, the active profile is this car's only once the person
   // chose it for this connection (or nothing is connected: the screens show
   // the active car).
-  const chosen = state.connection !== "connected" || state.carSave === "saving";
+  const chosen = !demo && state.connection !== "connecting";
   const selected = vin
     ? prefs().profiles.find((item) => item.id !== STANDARD_PROFILE && normalizeVin(item.vin) === vin)
     : active.id !== STANDARD_PROFILE && chosen ? active : undefined;
@@ -130,24 +131,36 @@ export function historyFileName(item: Pick<HistoryEntry, "kind" | "vehicle" | "s
 }
 
 export async function keepHistoryItem(id: string) {
+  if (!canImportVehicleData()) return;
   await api.historySave(id);
   emit("history");
 }
 
-export function openHistoryReport(report: Parameters<typeof buildReportHtml>[0], item: HistoryEntry | null, name?: string) {
+export function openHistoryReport(report: Parameters<typeof buildReportHtml>[0], item: HistoryEntry | null, name?: string, previewOnly = false) {
   const keep = item ? () => keepHistoryItem(item.id) : undefined;
-  openReport(buildReportHtml(report, name), item ? historyFileName(item) : undefined, keep, item?.saved);
+  openReport(buildReportHtml(report, name), item ? historyFileName(item) : undefined, keep, item?.saved, previewOnly);
 }
 
 export async function generateRecordingReport(path?: string, recordingId?: string, name?: string) {
+  let vehicle: HistoryVehicle | undefined;
+  let previewOnly = !canImportVehicleData() || (!path && !recordingId && state.recording.lastHistoryVehicle?.demo === true);
+  if (path && !previewOnly) {
+    const identity = await api.recordingFileIdentity(path);
+    const owner = canImportVehicleData() && !recordingIsDemo(identity) ? profileForRecordingVin(identity) : undefined;
+    if (owner) vehicle = { vin: owner.vin, profileId: owner.id, profileName: owner.name, timeZone: null, demo: false };
+    else previewOnly = true;
+  }
+  if (previewOnly) toast(t("carSave.reportPreview"), "info");
   if (!path) await diagnosticsSaved();
-  const result = await api.createRecordingReport(path, recordingId);
+  previewOnly ||= !canImportVehicleData();
+  const result = await api.createRecordingReport(path, recordingId, previewOnly ? undefined : vehicle, previewOnly);
   if (result.historyError) toast(errorText(result.historyError), "error");
   if (result.historyItem) emit("history");
-  openHistoryReport(result.report, result.historyItem, name);
+  openHistoryReport(result.report, result.historyItem, name, previewOnly || !result.historyItem);
 }
 
 export async function exportLastRecording(status: RecordingStatus, format: "csv" | "csv_br" | "json") {
+  if (!canImportVehicleData() || status.lastHistoryVehicle?.demo) return;
   await diagnosticsSaved();
   const end = status.lastEndedAtUnixMs ?? Date.now();
   const filename = historyFileName({
@@ -158,7 +171,7 @@ export async function exportLastRecording(status: RecordingStatus, format: "csv"
     durationMs: status.lastCaptureDurationMs ?? Math.round(status.lastDurationS * 1000),
   });
   const path = await pickExport(`${filename}.${format === "json" ? "json" : "csv"}`);
-  if (path) {
+  if (path && canImportVehicleData()) {
     const error = await api.exportSession(format, path, status.lastId);
     emit("history");
     toast(t("common.saved", { path }), "ok");
@@ -173,12 +186,12 @@ export async function promptAfterRecording(status: RecordingStatus) {
   const demo = status.lastHistoryVehicle?.demo;
   if (status.historyError) toast(errorText(status.historyError), "error");
   try {
-    if (await ask(t(demo || status.historyError ? "archive.saveFileQuestion" : "archive.saveRecordingQuestion"), {
+    if (!demo && canImportVehicleData() && await ask(t(status.historyError ? "archive.saveFileQuestion" : "archive.saveRecordingQuestion"), {
       title: t("archive.recording"),
       okLabel: t("archive.save"),
       cancelLabel: t("archive.notNow"),
     })) {
-      if (demo || status.historyError) await exportLastRecording(status, "json");
+      if (status.historyError) await exportLastRecording(status, "json");
       else {
         await keepHistoryItem(`recording:${id}`);
         // Also a copy wherever the person wants it (the file has the full VIN).

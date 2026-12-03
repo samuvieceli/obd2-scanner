@@ -13,7 +13,9 @@ import { isLang } from "./i18n";
 import type { JourneyLog } from "./journey";
 import { validFuelSnapshot, type FuelSnapshot } from "./fuel-calculation";
 import type { JourneyMeta } from "./journey-store";
+import { validProfiles } from "./linkprofile";
 import { FIRST_PROFILE, STANDARD_PROFILE, parsePrefs, validSavedPanels, type Prefs, type Profile } from "./prefs";
+import { validProtocolMemory } from "./protocolmemory";
 import { isFiniteNumber, isRecord, isStringArray } from "./storage";
 import { THEMES } from "./theme";
 import { normalizeVin } from "./vin";
@@ -47,6 +49,8 @@ export interface BackupFile extends BackupHistory {
   appVersion: string;
   /** Chassis numbers and names of cars and trips were removed (to share the file). */
   anonymous: boolean;
+  /** Distinguishes independent anonymous exports even when created together. */
+  backupId?: string;
   /** The main preferences, as the program keeps them. */
   prefs: unknown;
   /** Other small entries of the window storage, as saved there (text). */
@@ -103,7 +107,7 @@ export function buildBackup(input: {
   const prefs: Prefs = anonymous
     ? {
       ...input.prefs,
-      profiles: input.prefs.profiles.map((p, i): Profile => ({ ...p, vin: null, name: input.carName(i + 1) })),
+      profiles: input.prefs.profiles.map((p, i): Profile => ({ ...p, vin: null, fingerprint: undefined, name: input.carName(i + 1) })),
       savedPanels: [],
       linkProfiles: [], linkLibrary: [], linkChoice: "auto",
       // Adapter ports, Bluetooth ids and addresses stay out of an anonymous copy.
@@ -116,9 +120,10 @@ export function buildBackup(input: {
     createdAt: (input.now ?? new Date()).toISOString(),
     appVersion: input.appVersion,
     anonymous,
+    ...(anonymous ? { backupId: crypto.randomUUID() } : {}),
     prefs,
     storage: input.storage,
-    journeys: anonymous ? input.journeys.map(({ meta, log }) => ({ meta: { ...meta, name: "", note: "" }, log })) : input.journeys,
+    journeys: anonymous ? input.journeys.map(({ meta, log }) => ({ meta: cleanMeta({ ...meta, name: "", note: "" }), log })) : input.journeys,
     ...(anonymous ? anonymousHistory(input.history ?? emptyHistory()) : (input.history ?? emptyHistory())),
   };
 }
@@ -206,7 +211,11 @@ export function parseBackup(text: string): { backup: BackupFile; skipped: number
   }
   const { history, skipped: skippedResults } = parseHistory(v);
   return {
-    backup: { format: BACKUP_FORMAT, version: BACKUP_VERSION, createdAt: v.createdAt, appVersion: v.appVersion, anonymous: v.anonymous === true, prefs: v.prefs, storage, journeys, ...history },
+    backup: {
+      format: BACKUP_FORMAT, version: BACKUP_VERSION, createdAt: v.createdAt, appVersion: v.appVersion,
+      anonymous: v.anonymous === true, backupId: validBackupId(v.backupId) ? v.backupId : undefined,
+      prefs: v.prefs, storage, journeys, ...history,
+    },
     skipped,
     skippedResults,
   };
@@ -214,10 +223,8 @@ export function parseBackup(text: string): { backup: BackupFile; skipped: number
 
 export interface RestoreCurrent {
   prefs: Prefs;
-  /** Ids of the trips already saved. */
-  journeyIds: ReadonlySet<string>;
-  /** Profiles needed to keep existing trips and results visible and associated with the right car. */
-  journeyProfileIds: ReadonlySet<string>;
+  /** Id and owner of each trip already saved. */
+  journeyOwners: ReadonlyMap<string, string>;
   /** Names of the storage entries already there. */
   storageKeys: ReadonlySet<string>;
   /** Results and drive history already saved (missing: none). */
@@ -228,12 +235,29 @@ export interface RestorePlan {
   prefs: Prefs;
   storage: Record<string, string>;
   journeys: BackupJourney[];
+  /** Samples for previously restored trips that still have the same owner. */
+  journeyRepairs: { id: string; profileId: string; log: JourneyLog }[];
   /** Results and drive history to save: what is here plus what was missing. */
   history: BackupHistory;
   /** Cars of the file added as new (merge) or all cars (replace). */
   cars: number;
-  /** Trips of the file left out because their car is not in the file. */
+  /** Items of the file left out because their owner could not be verified. */
   orphans: number;
+}
+
+function validBackupId(v: unknown): v is string {
+  return typeof v === "string" && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(v);
+}
+
+/** Older files have no export ID. Include the source profiles in their stable scope. */
+function backupScope(backup: BackupFile, profileIds: readonly string[]): string {
+  if (validBackupId(backup.backupId)) return backup.backupId.toLowerCase();
+  let hash = 2166136261;
+  for (const part of [backup.createdAt, ...profileIds, ...backup.journeys.map((j) => j.meta.id)]) {
+    for (let i = 0; i < part.length; i++) hash = Math.imul(hash ^ part.charCodeAt(i), 16777619);
+    hash = Math.imul(hash ^ 0xff, 16777619);
+  }
+  return `legacy-${(hash >>> 0).toString(36)}`;
 }
 
 /**
@@ -244,23 +268,35 @@ export interface RestorePlan {
  * mode overwrites trips.
  */
 export function planRestore(backup: BackupFile, mode: RestoreMode, current: RestoreCurrent): RestorePlan {
-  const incoming = parsePrefs(backup.prefs);
   const replacing = mode === "replace";
-  const includesPanels = !backup.anonymous && isRecord(backup.prefs) && Array.isArray(backup.prefs.savedPanels);
+  const rawPrefs = isRecord(backup.prefs) ? backup.prefs : {};
+  const includesPanels = !backup.anonymous && Array.isArray(rawPrefs.savedPanels);
+  // Keep VIN aliases from the file even when parsing its preferences removed a duplicate VIN.
+  const rawProfiles = Array.isArray(rawPrefs.profiles) ? rawPrefs.profiles : [];
+  const validOrigin = (p: unknown): p is Record<string, unknown> & { id: string } =>
+    isRecord(p) && isText(p.id) && !!p.id && p.id !== STANDARD_PROFILE;
+  const sourceProfiles = rawProfiles.filter(validOrigin);
+  const sourceVins = new Map<string, string | null>();
+  const ambiguousIds = new Set<string>();
+  for (const p of sourceProfiles) {
+    if (sourceVins.has(p.id)) ambiguousIds.add(p.id);
+    sourceVins.set(p.id, normalizeVin(isText(p.vin) ? p.vin : null));
+  }
+  const incoming = parsePrefs({ ...rawPrefs, profiles: sourceProfiles.filter((p) => !ambiguousIds.has(p.id)) });
+  const sourceCars = incoming.profiles.filter((p) => sourceVins.has(p.id) && !ambiguousIds.has(p.id));
+  const scope = backupScope(backup, sourceCars.map((p) => p.id));
   const idMap = new Map<string, string>();
   // Cars here are never dropped, not even by "replace": their recordings,
   // meters and results would be left without a car.
   const profiles = [...current.prefs.profiles];
-  const taken = new Set([...current.prefs.profiles, ...incoming.profiles].map((p) => p.id));
+  const sourceIds = new Set(sourceCars.map((p) => p.id));
   const claimed = new Set<string>();
   let added = 0;
-  for (const p of incoming.profiles) {
-    const vin = normalizeVin(p.vin);
-    // These IDs are shared by different installations. Scope them to the
-    // anonymous backup so importing the same file again reuses its profile.
-    const incomingId = backup.anonymous && !vin && (p.id === FIRST_PROFILE || p.id === STANDARD_PROFILE)
-      ? `anonymous:${backup.createdAt}:${p.id}`
-      : p.id;
+  for (const [index, p] of sourceCars.entries()) {
+    const vin = backup.anonymous ? null : sourceVins.get(p.id) ?? null;
+    // Anonymous IDs and the shared first-profile ID cannot identify a local car.
+    const incomingId = backup.anonymous ? `anonymous-${scope}-${index + 1}`
+      : p.id === FIRST_PROFILE ? `backup-${scope}-${index + 1}` : p.id;
     // A car here takes at most one car of the file: two cars of the file
     // must never become one (the second one's settings would overwrite it).
     const fits = (c: Profile) => {
@@ -269,7 +305,8 @@ export function planRestore(backup: BackupFile, mode: RestoreMode, current: Rest
     };
     // The id given when the file's id names another car here: always the
     // same for the same file, so restoring it again finds that car.
-    const copyId = `copy:${backup.createdAt}:${incomingId}`;
+    let copyId = `copy-${scope}-${index + 1}`;
+    while (sourceIds.has(copyId) || profiles.some((c) => c.id === copyId && !fits(c))) copyId += "-x";
     const byId = profiles.find((c) => c.id === incomingId);
     // One VIN, one car: a VIN already here (or already taken from this file)
     // is always that car, never a second profile with the same VIN.
@@ -281,20 +318,21 @@ export function planRestore(backup: BackupFile, mode: RestoreMode, current: Rest
     const same = sameVin ||
       (byId && fits(byId) ? byId : undefined) ||
       (byId ? profiles.find((c) => c.id === copyId && fits(c)) : undefined);
-    let id = same?.id ?? incomingId;
-    if (!same && byId) {
-      id = copyId;
-      while (taken.has(id)) id = crypto.randomUUID();
-      taken.add(id);
-    }
+    const id = same?.id ?? (byId ? copyId : incomingId);
     claimed.add(id);
     idMap.set(p.id, id);
     if (same) {
       // The file's settings win, but a VIN here is never erased (a copy
       // without chassis numbers would otherwise detach this car's history).
-      if (replacing) profiles[profiles.indexOf(same)] = { ...p, id, vin: vin ?? same.vin };
+      if (replacing || (!same.vin && vin)) {
+        const settings = replacing ? p : same;
+        profiles[profiles.indexOf(same)] = {
+          ...settings, id, vin: vin ?? same.vin,
+          fingerprint: backup.anonymous ? same.fingerprint : settings.fingerprint,
+        };
+      }
     } else {
-      profiles.push({ ...p, id });
+      profiles.push({ ...p, id, vin, fingerprint: backup.anonymous ? undefined : p.fingerprint });
       added++;
     }
   }
@@ -302,38 +340,66 @@ export function planRestore(backup: BackupFile, mode: RestoreMode, current: Rest
   const haveLink = new Set(current.prefs.linkProfiles.map((x) => x.id));
   const haveRecipe = new Set(current.prefs.linkLibrary.map((x) => x.id));
   // Per-car entries of a car the file does not have stay out: their id could name another car here.
-  const links = incoming.linkProfiles.filter((x) => idMap.has(x.carProfile)).map((x) => ({ ...x, carProfile: car(x.carProfile) }));
+  let orphans = 0;
+  const links = (backup.anonymous ? [] : validProfiles(rawPrefs.linkProfiles)).flatMap((link) => {
+    const owner = idMap.get(link.carProfile);
+    if (owner) return [{ ...link, carProfile: owner }];
+    orphans++;
+    return [];
+  });
+  const rawProtocols = isRecord(rawPrefs.protocolMemory) ? rawPrefs.protocolMemory : {};
+  const protocolCars = Object.keys(rawProtocols).map((key) => key.split("\n", 1)[0]);
+  const protocols = backup.anonymous ? {} : validProtocolMemory(rawProtocols, protocolCars);
+  const mappedProtocols = Object.fromEntries(Object.entries(protocols).flatMap(([key, protocol]) => {
+    const [carId, place] = key.split("\n");
+    const owner = idMap.get(carId);
+    if (owner) return [[`${owner}\n${place}`, protocol]];
+    orphans++;
+    return [];
+  }));
+  const retainedLinks = current.prefs.linkProfiles.filter((link) => !claimed.has(link.carProfile));
+  const retainedProtocols = Object.fromEntries(Object.entries(current.prefs.protocolMemory).filter(([key]) => !claimed.has(key.split("\n", 1)[0])));
   const prefs: Prefs = replacing ? {
     ...incoming,
     profiles,
     savedPanels: includesPanels ? incoming.savedPanels : current.prefs.savedPanels,
-    activeProfile: car(incoming.activeProfile),
-    linkProfiles: links,
-    protocolMemory: Object.fromEntries(Object.entries(incoming.protocolMemory).flatMap(([key, protocol]) => {
-      const [carId, place] = key.split("\n");
-      return idMap.has(carId) ? [[`${car(carId)}\n${place}`, protocol]] : [];
-    })),
+    activeProfile: idMap.get(incoming.activeProfile) ?? current.prefs.activeProfile,
+    linkProfiles: [...retainedLinks, ...links.filter((link) => !retainedLinks.some((keep) => keep.id === link.id))],
+    linkChoice: links.some((link) => link.id === incoming.linkChoice) ? incoming.linkChoice : "auto",
+    linkLibrary: backup.anonymous ? current.prefs.linkLibrary : incoming.linkLibrary,
+    protocolMemory: validProtocolMemory({ ...retainedProtocols, ...mappedProtocols }, profiles.map((p) => p.id)),
   } : {
     ...current.prefs,
     profiles,
     savedPanels: includesPanels ? validSavedPanels([...current.prefs.savedPanels, ...incoming.savedPanels]) : current.prefs.savedPanels,
     linkProfiles: [...current.prefs.linkProfiles, ...links.filter((x) => !haveLink.has(x.id))],
-    linkLibrary: [...current.prefs.linkLibrary, ...incoming.linkLibrary.filter((x) => !haveRecipe.has(x.id))],
+    linkLibrary: backup.anonymous ? current.prefs.linkLibrary : [...current.prefs.linkLibrary, ...incoming.linkLibrary.filter((x) => !haveRecipe.has(x.id))],
   };
   const storage: Record<string, string> = {};
   for (const [key, value] of Object.entries(backup.storage)) {
     const prefix = carPrefix(key);
     if (!prefix && !replacing) continue;
-    if (prefix && !idMap.has(key.slice(prefix.length))) continue;
+    if (prefix && !idMap.has(key.slice(prefix.length))) {
+      orphans++;
+      continue;
+    }
     const target = prefix ? prefix + car(key.slice(prefix.length)) : key;
     if (replacing || !current.storageKeys.has(target)) storage[target] = value;
   }
-  const fresh = backup.journeys.filter((j) => !current.journeyIds.has(j.meta.id));
-  // A trip of a car missing from the file stays out: giving it to another
-  // car (the active one, or one here that only shares its id) would mix them.
-  const journeys = fresh
-    .filter((j) => idMap.has(j.meta.profileId))
-    .map((j) => ({ ...j, meta: { ...j.meta, profileId: idMap.get(j.meta.profileId)! } }));
-  const { history } = planHistory(current.history ?? emptyHistory(), backup, (id) => idMap.get(id));
-  return { prefs, storage, journeys, history, cars: replacing ? incoming.profiles.length : added, orphans: fresh.length - journeys.length };
+  const journeys: BackupJourney[] = [];
+  const journeyRepairs: RestorePlan["journeyRepairs"] = [];
+  for (const [index, { meta, log }] of backup.journeys.entries()) {
+    const owner = idMap.get(meta.profileId);
+    const id = backup.anonymous ? `anonymous-${scope}-trip-${index + 1}` : meta.id;
+    const existingOwner = current.journeyOwners.get(id);
+    if (!owner || (existingOwner !== undefined && existingOwner !== owner)) {
+      orphans++;
+    } else if (existingOwner === undefined) {
+      journeys.push({ meta: { ...meta, id, profileId: owner }, log });
+    } else if (log) {
+      journeyRepairs.push({ id, profileId: owner, log });
+    }
+  }
+  const results = planHistory(current.history ?? emptyHistory(), backup, (id) => idMap.get(id));
+  return { prefs, storage, journeys, journeyRepairs, history: results.history, cars: replacing ? sourceCars.length : added, orphans: orphans + results.orphans };
 }

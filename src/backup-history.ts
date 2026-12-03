@@ -13,6 +13,7 @@ import { MAX_PERF_RESULTS, PERF_TESTS, type PerfResult } from "./perf";
 import { FIRST_PROFILE } from "./prefs";
 import { MAX_CHECKS, SECTIONS, type CheckItem, type Light, type SavedCheck } from "./prepurchase";
 import { isFiniteNumber, isRecord, isStringArray } from "./storage";
+import { normalizeVin } from "./vin";
 
 export interface BackupHistory {
   perfResults: PerfResult[];
@@ -171,8 +172,8 @@ export function anonymousHistory(h: BackupHistory): BackupHistory {
 export interface HistoryPlan {
   /** The full lists to save (what is here plus what was missing). */
   history: BackupHistory;
-  /** How many entries of the file were added. */
-  added: number;
+  /** Entries that cannot be attributed to a car. */
+  orphans: number;
 }
 
 /** `current` plus the entries of `incoming` it lacks, oldest first, newest `max` kept. */
@@ -186,8 +187,7 @@ function addMissing<T>(current: T[], incoming: T[], id: (x: T) => string, at: (x
   });
   // A stable sort keeps the order of entries saved at the same moment.
   const list = [...current, ...fresh].sort((a, b) => at(a) - at(b)).slice(-max);
-  const kept = new Set(list);
-  return { list, added: fresh.filter((x) => kept.has(x)).length };
+  return list;
 }
 
 /**
@@ -199,22 +199,20 @@ function addMissing<T>(current: T[], incoming: T[], id: (x: T) => string, at: (x
  */
 export function planHistory(current: BackupHistory, incoming: BackupHistory, car: (id: string) => string | undefined): HistoryPlan {
   const withCar = <T extends { profileId?: string }>(list: T[]) => list.flatMap((x) => {
-    const id = car(x.profileId ?? FIRST_PROFILE);
+    const id = x.profileId ? car(x.profileId) : undefined;
     return id === undefined ? [] : [{ ...x, profileId: id }];
   });
   const perfIn = withCar(incoming.perfResults);
   const perfId = (r: PerfResult) => `${r.profileId ?? FIRST_PROFILE}|${r.test}|${r.at}|${r.timeS}`;
   const perf = addMissing(current.perfResults, perfIn, perfId, (r) => r.at, MAX_PERF_RESULTS);
-  const checks = addMissing(current.prepurchaseChecks, incoming.prepurchaseChecks, (c) => c.id, (c) => c.at, MAX_CHECKS);
+  const checksIn = incoming.prepurchaseChecks.filter((c) => normalizeVin(c.vin));
+  const checks = addMissing(current.prepurchaseChecks, checksIn, (c) => c.id, (c) => c.at, MAX_CHECKS);
   const drivesIn = withCar(incoming.drives);
   const drives = addMissing(current.drives, drivesIn, (d) => `${d.profileId}|${d.endedAt}`, (d) => d.endedAt, MAX_DRIVES);
   return {
-    history: { perfResults: perf.list, prepurchaseChecks: checks.list, drives: drives.list },
-    added: perf.added + checks.added + drives.added,
+    history: { perfResults: perf, prepurchaseChecks: checks, drives },
+    orphans: incoming.perfResults.length - perfIn.length
+      + incoming.prepurchaseChecks.length - checksIn.length
+      + incoming.drives.length - drivesIn.length,
   };
-}
-
-/** Cars (profile ids) that results already here belong to. */
-export function historyProfileIds(h: BackupHistory): string[] {
-  return [...h.perfResults.map((r) => r.profileId ?? FIRST_PROFILE), ...h.drives.map((d) => d.profileId)];
 }

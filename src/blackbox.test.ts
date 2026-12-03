@@ -18,6 +18,8 @@ describe("black box", () => {
     state.connection = "connected";
     state.blackbox = true;
     state.playback = null;
+    state.polling = true;
+    state.carSave = "saving";
   });
 
   it("names each kind of event in plain words", () => {
@@ -40,6 +42,18 @@ describe("black box", () => {
     alertTriggered("battery_voltage", 2_000);
     alertTriggered("coolant_temp", 1_000 + ALERT_COOLDOWN_MS);
     expect(calls).toEqual(["coolant_temp", "battery_voltage", "coolant_temp"]);
+  });
+
+  it("suppresses alerts while the vehicle is unconfirmed or not being saved", () => {
+    savePrefs({ blackboxAlerts: true });
+    state.carSave = "pending";
+    alertTriggered("intake_temp", 0);
+    state.carSave = "off";
+    alertTriggered("intake_temp", 1);
+    expect(calls).toEqual([]);
+    state.carSave = "saving";
+    alertTriggered("intake_temp", 2);
+    expect(calls).toEqual(["intake_temp"]);
   });
 
   it("adds the essential parameters the car supports to the reading", () => {

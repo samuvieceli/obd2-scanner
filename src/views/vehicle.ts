@@ -1,10 +1,9 @@
 // Vehicle information (VIN, ECU, adapter) and readiness monitors.
 import { api, type EcuInfo } from "../api";
-import { reportVin } from "./connection";
+import { recheckVehicle } from "./connection";
 import { fmtNum, msgs, t } from "../i18n";
 import { state } from "../store";
 import { busy, button, clear, h, infoTip, notConnected, section } from "../ui";
-import { loadMaker } from "../maker";
 import { readinessSummary } from "../readiness-summary";
 
 const place = (name: string) => (msgs().places as Record<string, string>)[name] ?? name;
@@ -159,15 +158,7 @@ export function mount(root: HTMLElement) {
   }, "primary");
 
   const infoBtn = button(t("vehicle.readInfo"), async () => {
-    const connectionId = state.connectionId;
-    const adapter = state.adapter;
-    const v = await busy(infoBtn, () => api.readVehicleInfo());
-    if (v && state.connectionId === connectionId && state.adapter === adapter && state.connection === "connected") {
-      state.vehicle = v;
-      void loadMaker();
-      renderInfo();
-      reportVin(v.identity.vin);
-    }
+    if (await busy(infoBtn, () => recheckVehicle(null, true))) renderInfo();
   }, "primary");
   const readyBtn = button(t("vehicle.readReadiness"), async () => {
     const connectionId = state.connectionId;

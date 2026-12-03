@@ -2,13 +2,13 @@
 import { linkSettingsSection } from "./link-optimization";
 import { fmtNum, getLang, LANGS, t, type Lang } from "../i18n";
 import { openSafetyNotice } from "./safety";
-import { emit, on, state } from "../store";
+import { emit, isDemo, notSaving, on, state } from "../store";
 import { applyTheme, getTheme, THEME_SWATCH, THEMES, type Theme } from "../theme";
-import { baseUnitOf, busy, button, clear, h, infoTip, section, toast, unitOf } from "../ui";
+import { baseUnitOf, busy, button, clear, errorText, h, infoTip, section, toast, unitOf } from "../ui";
 import { aiSection } from "./ai-access";
 import { debugSection } from "./debug-mode";
 import { backupSection } from "./backup";
-import { DEFAULT_ALERTS, STANDARD_PROFILE, newProfile, prefs, profile, savePrefs, saveProfile, setActiveProfile, setFuelRegion, type AlertRule, type FuelType, type Profile } from "../prefs";
+import { DEFAULT_ALERTS, STANDARD_PROFILE, newProfile, prefs, profile, replacePrefs, savePrefs, saveProfile as updateProfile, setActiveProfile, setFuelRegion, type AlertRule, type FuelType, type Profile } from "../prefs";
 import { calibratedFills, resetCalibration } from "../trip";
 import { changeLanguage, displayUnit, fromDisplay, saveUnits, toDisplay, UNIT_CHOICES, UNIT_PRESETS, units, type UnitPrefs } from "../units";
 import { pidText } from "../i18n";
@@ -19,10 +19,21 @@ import { setBlackboxEnabled } from "../blackbox";
 import { active as activeJourney } from "../journey-live";
 import { deleteProfile, isEmpty, profileData, type ProfileData } from "../profile-data";
 import { ask } from "@tauri-apps/plugin-dialog";
+import { api } from "../api";
+import { canImportVehicleData } from "../recording-owner";
 
 const REPO_URL = "https://github.com/samuvieceli/obd2-scanner";
+let profileRenameSync = Promise.resolve();
 
 type NumField = (label: string, help: string, value: number, step: number, min: number, max: number, set: (v: number) => void) => HTMLElement;
+
+function saveProfile(change: Partial<Profile>) {
+  if (state.deletingProfile || state.restoringBackup || (notSaving() && !isDemo())) {
+    toast(t("carSave.importBlocked"), "info");
+    return;
+  }
+  updateProfile(change);
+}
 
 /**
  * How this car's consumption is calculated, and only the engine data that
@@ -108,6 +119,7 @@ function profilesSection(offs: (() => void)[]): HTMLElement {
         id: "profile-pick",
         disabled: locked,
         onchange: (e: Event) => {
+          if (state.deletingProfile || state.restoringBackup || state.connection !== "disconnected") return;
           // Another car: a half-confirmed removal must not carry over to it.
           removeArmed = false;
           setActiveProfile((e.target as HTMLSelectElement).value);
@@ -124,6 +136,7 @@ function profilesSection(offs: (() => void)[]): HTMLElement {
         { class: "row" },
         h("label", { class: "field grow", for: "profile-pick" }, h("span", null, t("profiles.active")), picker),
         locked ? null : button(t("profiles.add"), () => {
+          if (state.deletingProfile || state.restoringBackup || state.connection !== "disconnected") return;
           const created = newProfile(t("profiles.newName", { n: all.length + 1 }));
           savePrefs({ profiles: [...all, created] });
           setActiveProfile(created.id);
@@ -140,31 +153,43 @@ function profilesSection(offs: (() => void)[]): HTMLElement {
               }
               removeArmed = false;
               await busy(event.currentTarget as HTMLButtonElement, async () => {
+                if (state.connection !== "disconnected" || state.deletingProfile || state.restoringBackup) return;
                 if (activeJourney?.meta.profileId === p.id) {
                   toast(t("profiles.removeTripOpen"), "info");
                   return;
                 }
                 // Everything this car owns goes with it: nothing is left without a car.
-                const data = await profileData(p).catch(() => null);
-                if (profile().id !== p.id) return;
-                if (!data) {
-                  toast(t("profiles.removeListFailed"), "error");
-                  return;
+                state.deletingProfile = true;
+                try {
+                  const data = await profileData(p).catch(() => null);
+                  if (profile().id !== p.id) return;
+                  if (!data) {
+                    toast(t("profiles.removeListFailed"), "error");
+                    return;
+                  }
+                  if (!isEmpty(data) && !(await ask(removeSummary(p, data), {
+                    title: t("profiles.removeTitle"),
+                    kind: "warning",
+                    okLabel: t("profiles.removeAll"),
+                    cancelLabel: t("common.cancel"),
+                  }).catch(() => false))) return;
+                  if (profile().id !== p.id || state.connection !== "disconnected") return;
+                  if (!(await deleteProfile(p, data))) {
+                    toast(t("profiles.removeFailed"), "error");
+                    return;
+                  }
+                  const recording = await api.recordingStatus().catch(() => undefined);
+                  if (recording) {
+                    state.recording = recording;
+                    emit("recording");
+                  }
+                  toast(t("profiles.removed", { name: p.name }), "ok");
+                  emit("history");
+                  emit("profile");
+                  render();
+                } finally {
+                  state.deletingProfile = false;
                 }
-                if (!isEmpty(data) && !(await ask(removeSummary(p, data), {
-                  title: t("profiles.removeTitle"),
-                  kind: "warning",
-                  okLabel: t("profiles.removeAll"),
-                  cancelLabel: t("common.cancel"),
-                }).catch(() => false))) return;
-                if (!(await deleteProfile(p, data))) {
-                  toast(t("profiles.removeFailed"), "error");
-                  return;
-                }
-                toast(t("profiles.removed", { name: p.name }), "ok");
-                emit("history");
-                emit("profile");
-                render();
               });
             }, "ghost")
           : null,
@@ -180,8 +205,17 @@ function profilesSection(offs: (() => void)[]): HTMLElement {
           maxlength: 40,
           onchange: (e: Event) => {
             const name = (e.target as HTMLInputElement).value.trim();
-            if (name) {
-              saveProfile({ name });
+            if (name && canImportVehicleData() && profile().id === p.id && p.id !== STANDARD_PROFILE) {
+              const current = prefs();
+              try {
+                replacePrefs({ ...current, profiles: current.profiles.map((item) => item.id === p.id ? { ...item, name } : item) });
+              } catch (error) {
+                toast(errorText(error), "error");
+                render();
+                return;
+              }
+              profileRenameSync = profileRenameSync.then(() => api.aiRenameProfile({ profileId: p.id, profileName: name, vin: p.vin, timeZone: null, demo: false }))
+                .catch((error) => toast(errorText(error), "error"));
               emit("profile");
               render();
             }
@@ -512,7 +546,7 @@ export function mount(root: HTMLElement) {
   root.append(page);
   const lang = h(
     "select",
-    { onchange: (e: Event) => changeLanguage((e.target as HTMLSelectElement).value as Lang) },
+    { disabled: isDemo(), onchange: (e: Event) => changeLanguage((e.target as HTMLSelectElement).value as Lang) },
     LANGS.map((l) => h("option", { value: l.id, selected: l.id === getLang() }, l.label)),
   );
   const swatch = (id: Theme) =>
@@ -532,7 +566,7 @@ export function mount(root: HTMLElement) {
           class: "theme-card",
           "aria-checked": String(id === getTheme()),
           onclick: () => {
-            applyTheme(id);
+            applyTheme(id, !isDemo());
             cards.forEach((c) => c.setAttribute("aria-checked", String(c === card)));
           },
         },
@@ -560,8 +594,7 @@ export function mount(root: HTMLElement) {
     alertsSection(offs),
     blackboxSection(),
     backupSection(),
-    aiSection(),
-    debugSection(offs),
+    ...(isDemo() ? [] : [aiSection(), debugSection(offs)]),
     section(
       t("settings.about"),
       h("p", null, h("strong", null, t("app.name")), " — ", t("settings.version", { version: state.appVersion })),

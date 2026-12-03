@@ -11,6 +11,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getLang, msgs } from "./i18n";
 import { prefs, type Prefs } from "./prefs";
+import { notSaving, on as observe, state } from "./store";
 
 export type DebugCat = "ui" | "error" | "config" | "perf";
 
@@ -37,7 +38,24 @@ let context = Promise.resolve();
 let session: string | null = null;
 let expired: string | null = null;
 let screen = "connection";
+let scopeGeneration = 0;
+let currentScope = "";
 const listeners = new Set<() => void>();
+
+function debugScope() {
+  if (state.connection !== "connected" || notSaving()) return null;
+  return { connectionId: state.connectionId, linkRevision: state.linkRevision };
+}
+
+function syncScope() {
+  const scope = debugScope();
+  const key = scope ? `${scope.connectionId}:${scope.linkRevision}:${prefs().activeProfile}` : "";
+  if (currentScope === key) return;
+  currentScope = key;
+  scopeGeneration++;
+  queue = [];
+  if (scope) sendContext();
+}
 
 /** Whether the diary is being written. */
 export function debugOn(): boolean {
@@ -52,7 +70,7 @@ export function onDebugChange(f: () => void): () => void {
 
 /** Notes one event (nothing when debug mode is off). */
 export function debugEvent(cat: DebugCat, text: string, data?: unknown) {
-  if (!accepting) return;
+  if (!accepting || !debugScope()) return;
   if (queue.length >= MAX_QUEUE) queue.shift();
   queue.push(data === undefined ? { cat, text } : { cat, text, data });
 }
@@ -62,10 +80,12 @@ export function flushDebugEvents(): Promise<void> {
   sending ??= (async () => {
     while (queue.length) {
       const activeSession = session;
+      const scope = debugScope();
+      const generation = scopeGeneration;
       const events = queue.splice(0, MAX_BATCH);
       await context;
-      if (!on || session !== activeSession) continue;
-      await invoke("debug_events", { events }).catch(() => {
+      if (!on || !scope || !debugScope() || session !== activeSession || generation !== scopeGeneration) continue;
+      await invoke("debug_events", { events, ...scope }).catch(() => {
         /* the diary is best effort */
       });
     }
@@ -83,13 +103,13 @@ export function settingsSnapshot(p: Prefs, extra: Record<string, unknown> = {}):
   return {
     ...rest,
     // Connection profiles without their names (they carry the car's name).
-    linkProfiles: linkProfiles.map((x) => ({ adapter: x.adapter, trust: x.trust, from: x.from ?? null, rule: x.rule, testedAt: x.testedAt, standardRate: x.standardRate, optimizedRate: x.optimizedRate })),
+    linkProfiles: linkProfiles.filter((x) => x.carProfile === p.activeProfile).map((x) => ({ adapter: x.adapter, trust: x.trust, from: x.from ?? null, rule: x.rule, testedAt: x.testedAt, standardRate: x.standardRate, optimizedRate: x.optimizedRate })),
     // Imported ready-made profiles: what they were measured with, not who sent them.
     linkLibrary: linkLibrary.map((x) => ({ fit: x.fit, rule: x.rule, testedAt: x.testedAt })),
     // Remembered protocols without the port, Bluetooth id or address of the adapter.
-    rememberedProtocols: Object.values(protocolMemory),
-    vehicles: profiles.map((x) => ({
-      active: x.id === p.activeProfile,
+    rememberedProtocols: Object.entries(protocolMemory).filter(([key]) => key.startsWith(`${p.activeProfile}\n`)).map(([, protocol]) => protocol),
+    vehicles: profiles.filter((x) => x.id === p.activeProfile).map((x) => ({
+      active: true,
       fuel: x.fuel,
       displacementL: x.displacementL,
       volumetricEff: x.volumetricEff,
@@ -113,7 +133,8 @@ export function secretsOf(p: Prefs): string[] {
 
 /** Sends the settings snapshot (at start and after a change of settings). */
 export function sendContext() {
-  if (!accepting) return;
+  const scope = debugScope();
+  if (!accepting || !scope) return;
   const p = prefs();
   let theme: string | null = null;
   let storageKeys: string[] = [];
@@ -132,8 +153,9 @@ export function sendContext() {
   });
   const secrets = secretsOf(p);
   const activeSession = session;
-  context = context.then(() => on && session === activeSession
-    ? invoke<void>("debug_context", { settings, secrets })
+  const generation = scopeGeneration;
+  context = context.then(() => on && debugScope() && session === activeSession && generation === scopeGeneration
+    ? invoke<void>("debug_context", { settings, secrets, ...scope })
     : undefined,
   ).catch(() => undefined);
 }
@@ -281,12 +303,16 @@ export function setDebugOn(value: boolean, sessionId: string | null = null) {
 /** At start-up: is the diary already being written (debug mode left on)? */
 export async function initDebug() {
   try {
+    observe("connection", syncScope);
+    observe("profile", syncScope);
+    observe("car-save", syncScope);
+    observe("link", syncScope);
     await listen<string>("debug-auto-off", ({ payload }) => {
       expired = payload;
-      if (session === payload) setDebugOn(false);
+      if (session === payload || session === null) setDebugOn(false);
     }).catch(() => undefined);
-    const st = await invoke<{ writer: { session: string | null } }>("debug_status");
-    setDebugOn(!!st.writer.session, st.writer.session);
+    const st = await invoke<{ enabled: boolean; writer: { session: string | null } }>("debug_status");
+    setDebugOn(st.enabled, st.writer.session);
   } catch {
     /* no data folder: debug mode unavailable */
   }

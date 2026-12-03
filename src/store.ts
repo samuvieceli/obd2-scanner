@@ -83,6 +83,7 @@ export const state = {
   connectionId: 0,
   linkRevision: 0,
   identifyingVehicle: false,
+  recheckingVehicle: false,
   /**
    * Whether what this connection produces may be saved: "pending" until the
    * car's profile is settled (VIN matched or the person answered), "saving"
@@ -90,6 +91,7 @@ export const state = {
    */
   carSave: "pending" as "pending" | "saving" | "off",
   restoringBackup: false,
+  deletingProfile: false,
   adapter: null as AdapterInfo | null,
   vehicleError: null as CmdError | null,
   /** Recovery or reconnection in progress, null when the link is fine. */
@@ -255,7 +257,7 @@ export function hasLiveSource(): boolean {
 
 /** True while the connected vehicle is able to send live readings. */
 export function hasLiveReadings(): boolean {
-  return state.connection === "connected" && state.polling && !state.link && !state.vehicleError;
+  return state.connection === "connected" && state.polling && !state.recheckingVehicle && !state.link && !state.vehicleError;
 }
 
 function selectedLiveKeys(): string[] {
@@ -278,7 +280,7 @@ export function setProblemPanel(id: ProblemId | null) {
 
 export function setLiveKeys(keys: string[]) {
   state.liveKeys = keys;
-  writeJson("liveKeys", keys);
+  if (!isDemo()) writeJson("liveKeys", keys);
   emit("live-keys");
 }
 
@@ -288,15 +290,16 @@ export function setDashboardPanel(keys: string[], selected: boolean, savedTitle:
   setProblemPanel(null);
   if (selected) state.selectedKeys = keys;
   // Persist the migrated selection before the first preset overwrites liveKeys.
-  writeJson("selectedPanelKeys", state.selectedKeys);
+  if (!isDemo()) writeJson("selectedPanelKeys", state.selectedKeys);
   state.selectedPanelActive = selected;
-  writeJson("selectedPanelActive", selected);
+  if (!isDemo()) writeJson("selectedPanelActive", selected);
   setLiveKeys(keys);
 }
 
 /** Keeps the chart choice and makes sure those parameters are read too. */
 export function setChartKeys(keys: string[] | null) {
   state.chartKeys = keys;
+  if (isDemo()) return;
   try {
     if (keys) localStorage.setItem("chartKeys", JSON.stringify(keys));
     else localStorage.removeItem("chartKeys");

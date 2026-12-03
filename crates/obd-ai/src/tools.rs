@@ -95,6 +95,7 @@ fn recording_entry(item: &Item) -> Entry {
         frames: item.local.frames,
         marked: false,
         vin: item.local.vin.clone(),
+        profile_id: None,
         bytes: 0,
     }
 }

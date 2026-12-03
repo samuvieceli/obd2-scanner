@@ -14,6 +14,7 @@ import { historySection } from "./history";
 import { canSaveLastMinutes, eventsText, saveLastMinutes } from "../blackbox";
 import { belongsTo } from "../profile-data";
 import { profile } from "../prefs";
+import { canImportVehicleData } from "../recording-owner";
 
 function duration(s: number): string {
   const m = Math.floor(s / 60);
@@ -48,7 +49,7 @@ export function mount(root: HTMLElement) {
     statusBox.append(
       h("p", { class: "muted" }, r.lastFrames ? t("sessions.last", { frames: r.lastFrames, duration: duration(r.lastDurationS) }) : t("sessions.none")),
     );
-    exportBtns.forEach((b) => (b.disabled = !r.lastFrames));
+    exportBtns.forEach((b) => (b.disabled = !r.lastFrames || r.lastHistoryVehicle?.demo === true || !canImportVehicleData()));
     lastReportBtn.disabled = !r.lastFrames;
   };
 
@@ -267,7 +268,7 @@ export function replay(name: string, session: Session) {
 }
 
 /** Shows a report over the screen, with save as PDF, print and save (HTML). */
-export function openReport(html: string, fileName?: string, keep?: () => Promise<void>, saved = false) {
+export function openReport(html: string, fileName?: string, keep?: () => Promise<void>, saved = false, previewOnly = false) {
   const frame = h("iframe", { class: "report-frame", title: t("sessions.reportTitle"), sandbox: "allow-same-origin allow-modals" });
   const close = () => {
     overlay.remove();
@@ -278,14 +279,16 @@ export function openReport(html: string, fileName?: string, keep?: () => Promise
     if (ev.key === "Escape") close();
   };
   const print = () => {
+    if (!canImportVehicleData()) return;
     frame.contentWindow?.focus();
     frame.contentWindow?.print();
   };
   /** Asks where to save, writes the file and, for a saved report, archives it. */
   const saveAs = async (extension: "html" | "pdf", write: (path: string) => Promise<void>) => {
+    if (!canImportVehicleData()) return;
     const name = fileName && keep ? fileName : `${fileName ?? "obd2-relatorio"}-${timestampForFile()}`;
     const path = await pickExport(`${name}.${extension}`);
-    if (!path) return;
+    if (!path || !canImportVehicleData()) return;
     try {
       await write(path);
       toast(t("common.saved", { path }), "ok");
@@ -318,6 +321,7 @@ export function openReport(html: string, fileName?: string, keep?: () => Promise
     "data-debug-action": "save-report-pdf",
   });
   const keepBtn = button(t("archive.save"), async () => {
+    if (!canImportVehicleData()) return;
     if (keep && await busy(keepBtn, async () => { await keep(); return true; })) {
       keepBtn.disabled = true;
       keepBtn.textContent = t("archive.saved");
@@ -329,11 +333,11 @@ export function openReport(html: string, fileName?: string, keep?: () => Promise
     h(
       "div",
       { class: "report-bar" },
-      pdfBtn,
-      button(t("sessions.reportPrint"), print, "secondary", { title: t("sessions.reportPrintDesc"), "data-debug-action": "print-report" }),
-      button(t("sessions.reportHtml"), saveHtml, "secondary", { "data-debug-action": "save-report-html" }),
+      previewOnly ? null : pdfBtn,
+      previewOnly ? null : button(t("sessions.reportPrint"), print, "secondary", { title: t("sessions.reportPrintDesc"), "data-debug-action": "print-report" }),
+      previewOnly ? null : button(t("sessions.reportHtml"), saveHtml, "secondary", { "data-debug-action": "save-report-html" }),
       folderBtn,
-      keep && !saved ? keepBtn : null,
+      keep && !saved && !previewOnly ? keepBtn : null,
       button(t("common.close"), close, "ghost"),
     ),
     frame,
@@ -343,5 +347,6 @@ export function openReport(html: string, fileName?: string, keep?: () => Promise
   document.addEventListener("keydown", onKey);
   frame.addEventListener("load", () => frame.contentDocument?.addEventListener("keydown", onKey));
   frame.srcdoc = html;
-  pdfBtn.focus();
+  if (previewOnly) frame.focus();
+  else pdfBtn.focus();
 }

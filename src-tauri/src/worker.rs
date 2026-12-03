@@ -59,8 +59,15 @@ pub enum PollingMode {
 pub struct Worker {
     pub connection_id: u64,
     cancelled: Arc<AtomicBool>,
+    recording_gate: Arc<Mutex<RecordingGate>>,
     tx: Sender<Msg>,
     handle: Option<JoinHandle<()>>,
+}
+
+#[derive(Default)]
+struct RecordingGate {
+    revision: u64,
+    suspended: bool,
 }
 
 /// Event sent to the UI after every polling cycle.
@@ -153,6 +160,15 @@ impl Worker {
     ) -> Self {
         let (tx, rx) = mpsc::channel::<Msg>();
         let stop = cancelled.clone();
+        let revision = app
+            .state::<crate::AppState>()
+            .link_revision
+            .load(Ordering::Acquire);
+        let recording_gate = Arc::new(Mutex::new(RecordingGate {
+            revision,
+            suspended: false,
+        }));
+        let capture_gate = recording_gate.clone();
         elm.set_cancellation(stop.clone());
         let mut vehicle = VehicleHealth::default();
         vehicle.record_cycle(vehicle_ready, vehicle_ready, Instant::now());
@@ -166,9 +182,9 @@ impl Worker {
                     health: LinkHealth::new(),
                     vehicle,
                     first_sample_after_recovery: None,
-                    waiting: (!vehicle_ready)
-                        .then(|| VehicleWait::at_connection(Instant::now())),
+                    waiting: (!vehicle_ready).then(|| VehicleWait::at_connection(Instant::now())),
                     cancelled: stop,
+                    recording_gate: capture_gate,
                     paused_until: None,
                     generation: 0,
                     connection_id,
@@ -183,6 +199,7 @@ impl Worker {
         Self {
             connection_id,
             cancelled,
+            recording_gate,
             tx,
             handle: Some(handle),
         }
@@ -202,6 +219,19 @@ impl Worker {
         self.tx
             .send(Msg::SetLive(keys, on, mode))
             .map_err(|_| ObdError::NotConnected)
+    }
+
+    pub(crate) fn recording_suspended(&self) -> bool {
+        self.recording_gate.lock().unwrap().suspended
+    }
+
+    pub(crate) fn set_recording_suspended(&self, suspended: bool, revision: u64) -> bool {
+        let mut gate = self.recording_gate.lock().unwrap();
+        if gate.revision != revision {
+            return false;
+        }
+        gate.suspended = suspended;
+        true
     }
 }
 
@@ -232,6 +262,7 @@ struct Link {
     first_sample_after_recovery: Option<(Instant, Option<Duration>)>,
     waiting: Option<VehicleWait>,
     cancelled: Arc<AtomicBool>,
+    recording_gate: Arc<Mutex<RecordingGate>>,
     /// No polling until then (the car stopped answering).
     paused_until: Option<Instant>,
     /// Counts recoveries and reconnections, so a polling cycle can tell
@@ -292,7 +323,7 @@ enum VehicleAfterReconnect {
     Same,
     Other,
     /// The car gives no VIN now: it cannot be told from another one, so the
-    /// person is asked instead of ending the recording.
+    /// recording remains suspended until the person confirms.
     Unconfirmed,
 }
 
@@ -362,6 +393,11 @@ impl Link {
     }
 
     fn wait_for_vehicle(&mut self, error: ObdError, recovered_state: &'static str) {
+        self.app
+            .state::<crate::AppState>()
+            .link_revision
+            .fetch_add(1, Ordering::Relaxed);
+        self.suspend_capture();
         self.generation += 1;
         self.paused_until = None;
         let now = Instant::now();
@@ -391,7 +427,7 @@ impl Link {
         attempt: u32,
         recheck_profile: bool,
     ) {
-        if state == "reconnected" && self.verify_vehicle() {
+        if self.verify_vehicle() {
             ctx.reset_fault_checks = true;
         }
         let now = Instant::now();
@@ -439,20 +475,29 @@ impl Link {
         if vehicle == VehicleAfterReconnect::Same {
             return false;
         }
-        // The black box keeps the minutes of one car only: what it has so
-        // far is saved now, even if the person later says it is the same car.
-        finish_blackbox(&self.app);
-        state.blackbox.lock().unwrap().data = obd_core::blackbox::BlackBox::new();
+        self.suspend_capture();
         if vehicle == VehicleAfterReconnect::Other {
             state.stop_active_recording(&self.app);
-            *state.identity.lock().unwrap() = obd_core::elm327::VehicleIdentity {
-                vin: current_vin,
-                ..Default::default()
-            };
         }
-        // Unconfirmed (no VIN now): the recording goes on and the screen asks
-        // the person whether it is the same car (see recheckVehicle).
+        *state.identity.lock().unwrap() = obd_core::elm327::VehicleIdentity {
+            vin: current_vin,
+            ..Default::default()
+        };
         true
+    }
+
+    fn suspend_capture(&self) {
+        if self.elm.info.transport.starts_with("Demo") {
+            return;
+        }
+        let state = self.app.state::<crate::AppState>();
+        let revision = state.link_revision.load(Ordering::Acquire);
+        *self.recording_gate.lock().unwrap() = RecordingGate {
+            revision,
+            suspended: true,
+        };
+        crate::blackbox::suspend_vehicle_capture(&self.app, &state);
+        crate::debug::suspend_vehicle_capture(&state);
     }
 
     /// Records transport health. ECU silence is tracked separately by cycle.
@@ -477,6 +522,11 @@ impl Link {
     }
 
     fn recover(&mut self, rx: &Receiver<Msg>, ctx: &mut Ctx, adapter_restarted: bool) -> Flow {
+        self.app
+            .state::<crate::AppState>()
+            .link_revision
+            .fetch_add(1, Ordering::Relaxed);
+        self.suspend_capture();
         self.generation += 1;
         self.emit(self.status("recovering"));
         if let Err(error) = self.elm.verify_adapter() {
@@ -552,6 +602,7 @@ impl Link {
             .state::<crate::AppState>()
             .link_revision
             .fetch_add(1, Ordering::Relaxed);
+        self.suspend_capture();
         let deadline = Instant::now() + health::RECONNECT_GIVE_UP;
         let mut last =
             cause.unwrap_or_else(|| CmdError::from(ObdError::Connection("link lost".into())));
@@ -1427,10 +1478,8 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
                 precise: ctx.mode == PollingMode::Precise,
                 missing: missing.clone().into_boxed_slice(),
             };
-            if let Ok(mut r) = recorder.lock() {
-                r.push(frame.clone());
-            }
-            feed_blackbox(&link.app, frame)
+            feed_recording(recorder, &link.recording_gate, &frame);
+            !link.recording_gate.lock().unwrap().suspended && feed_blackbox(&link.app, frame)
         };
         if crate::debug::on() {
             perf_cycles += 1;
@@ -1508,6 +1557,14 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
 fn note_link(s: &LinkStatus) {
     if crate::debug::on() {
         crate::debug::link(&format!("link {}", s.state), serde_json::to_value(s).ok());
+    }
+}
+
+fn feed_recording(recorder: &Mutex<Recorder>, gate: &Mutex<RecordingGate>, frame: &Frame) {
+    if let Ok(mut recorder) = recorder.lock()
+        && !gate.lock().unwrap().suspended
+    {
+        recorder.push(frame.clone());
     }
 }
 
@@ -1798,7 +1855,10 @@ mod tests {
         assert!(!wait.due(false, now), "waits the pause first");
         assert!(wait.due(false, now + VEHICLE_SILENT_PAUSE));
         assert!(!wait.due(false, now + AUTO_RETRY_FOR), "not forever");
-        assert!(wait.due(true, now + AUTO_RETRY_FOR), "live reading keeps looking");
+        assert!(
+            wait.due(true, now + AUTO_RETRY_FOR),
+            "live reading keeps looking"
+        );
         // A car that went silent later is looked for only while reading.
         let later = VehicleWait::new("recovered", now);
         assert!(!later.due(false, now + VEHICLE_SILENT_PAUSE));
@@ -1819,9 +1879,44 @@ mod tests {
         );
         // A VIN where there was none: maybe another car, as before.
         assert_eq!(vehicle_after_reconnect(None, Some(vin)), Other);
-        // No VIN now: the recording goes on and the screen asks.
+        // No VIN now: the screen must confirm before the recording resumes.
         assert_eq!(vehicle_after_reconnect(None, None), Unconfirmed);
         assert_eq!(vehicle_after_reconnect(Some(vin), None), Unconfirmed);
+    }
+
+    #[test]
+    fn recording_skips_samples_while_identity_is_unconfirmed() {
+        let (tx, _) = std::sync::mpsc::channel();
+        let worker = Worker {
+            connection_id: 1,
+            cancelled: Arc::new(AtomicBool::new(false)),
+            recording_gate: Arc::new(Mutex::new(RecordingGate::default())),
+            tx,
+            handle: None,
+        };
+        let recorder = Mutex::new(Recorder::default());
+        recorder.lock().unwrap().start(
+            obd_core::session::Session::default(),
+            crate::history::HistoryVehicle::default(),
+        );
+        let sample = |rpm| Frame {
+            values: [("rpm", rpm)].into(),
+            ..Default::default()
+        };
+        feed_recording(&recorder, &worker.recording_gate, &sample(700.0));
+        assert!(worker.set_recording_suspended(true, 0));
+        assert!(worker.recording_suspended());
+        worker.recording_gate.lock().unwrap().revision += 1;
+        assert!(!worker.set_recording_suspended(false, 0));
+        feed_recording(&recorder, &worker.recording_gate, &sample(1400.0));
+        assert!(worker.set_recording_suspended(false, 1));
+        feed_recording(&recorder, &worker.recording_gate, &sample(900.0));
+
+        let mut recorder = recorder.lock().unwrap();
+        let frames = &recorder.stop().unwrap().frames;
+        assert_eq!(frames.len(), 2);
+        assert_eq!(frames[0].values.get("rpm"), Some(&700.0));
+        assert_eq!(frames[1].values.get("rpm"), Some(&900.0));
     }
 
     #[test]
@@ -1847,6 +1942,7 @@ mod tests {
         let worker = Worker {
             connection_id: 1,
             cancelled: Arc::new(AtomicBool::new(false)),
+            recording_gate: Arc::new(Mutex::new(RecordingGate::default())),
             tx,
             handle: None,
         };

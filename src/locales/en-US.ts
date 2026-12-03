@@ -144,6 +144,11 @@ const enUS: Messages = {
   },
   /** Demonstration mode (virtual car): nothing of it is kept as the car's history. */
   carSave: {
+    suggested: "The engine unit looks like the one in profile \"{name}\". Confirm the car before saving.",
+    changedVinQuestion: "The VIN changed from {previous} to {vin}. Can you confirm this is another car?",
+    importBlocked: "Exit demo mode or end the connection without saving before saving this data.",
+    reportPreview: "You can preview this report. Saving requires a vehicle profile and permission to save the recording.",
+    profileDeleting: "Wait for the profile deletion to finish before connecting.",
     recognized: "Car recognized by its engine unit: profile \"{name}\".",
     notThisCar: "Not this car",
     title: "Which car is this?",
@@ -837,6 +842,7 @@ const enUS: Messages = {
     },
     result: {
       saved: "Check saved in the history. It shows at the start of this screen to compare with other cars.",
+      previewOnly: "You can preview this check. Saving requires a valid VIN and permission to save during this connection.",
       newCheck: "Check another car",
       backStart: "Back to the start",
     },
@@ -2120,7 +2126,8 @@ const enUS: Messages = {
     },
   },
   backup: {
-    orphans: "{n} trip(s) of the backup were left out because their car is not in the backup.",
+    orphans: "{n} item(s) in the backup were skipped because their vehicle could not be confirmed.",
+    saveWhileUnsaved: "Exit the demo or end the connection without saving before creating a backup.",
     restoreWhileActive: "End the connection, recording, and trip in progress before restoring the backup.",
     restoring: "Wait for the restore to finish before connecting.",
     title: "Backup copy",
@@ -2187,8 +2194,8 @@ const enUS: Messages = {
     vinUnknown: "waiting for the first connection",
     switched: "Car recognized: profile \"{name}\" selected.",
     sameCarTitle: "Is it the same car?",
-    sameCarQuestion: "The adapter reconnected, but the car did not report its VIN. Without it, the program cannot confirm that it is the same car as before. Is it the same car?",
-    sameCarRecording: "The recording goes on while you decide. If it is another car, it ends now.",
+    sameCarQuestion: "The car did not report its VIN on this read. Can you confirm it is the same car as before?",
+    sameCarRecording: "The recording pauses while you decide. It resumes if you confirm it is the same car.",
     sameCarYes: "Yes, same car",
     sameCarNo: "No, another car",
     sameCarKept: "OK: the recording, the trip and the car profile go on.",

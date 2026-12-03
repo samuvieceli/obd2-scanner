@@ -121,6 +121,8 @@ impl Default for Recorder {
 }
 
 impl Recorder {
+    /// Ownership belongs to the local app and stays outside exported diary data.
+    pub const OWNER_FILE: &'static str = "vehicle-owner.json";
     pub const fn new() -> Self {
         Self {
             running: Mutex::new(None),
@@ -142,7 +144,32 @@ impl Recorder {
         info: Value,
         expires_at: u64,
     ) -> Result<String> {
-        self.start_session(root, privacy, info, Limits::default(), Some(expires_at))
+        self.start_session(
+            root,
+            privacy,
+            info,
+            Limits::default(),
+            Some(expires_at),
+            None,
+        )
+    }
+
+    pub fn start_owned_until(
+        &self,
+        root: &Path,
+        privacy: Privacy,
+        info: Value,
+        expires_at: u64,
+        owner: &[u8],
+    ) -> Result<String> {
+        self.start_session(
+            root,
+            privacy,
+            info,
+            Limits::default(),
+            Some(expires_at),
+            Some(owner),
+        )
     }
 
     pub fn start_with(
@@ -152,7 +179,7 @@ impl Recorder {
         info: Value,
         limits: Limits,
     ) -> Result<String> {
-        self.start_session(root, privacy, info, limits, None)
+        self.start_session(root, privacy, info, limits, None, None)
     }
 
     fn start_session(
@@ -162,6 +189,7 @@ impl Recorder {
         mut info: Value,
         limits: Limits,
         expires_at: Option<u64>,
+        owner: Option<&[u8]>,
     ) -> Result<String> {
         let mut guard = self.running.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(r) = guard.as_mut() {
@@ -189,7 +217,16 @@ impl Recorder {
             m.insert("privacy".into(), serde_json::to_value(privacy)?);
         }
         redactor.value(&mut info);
-        std::fs::write(dir.join(INFO_FILE), serde_json::to_vec_pretty(&info)?)?;
+        let prepared = std::fs::write(dir.join(INFO_FILE), serde_json::to_vec_pretty(&info)?)
+            .and_then(|()| {
+                owner.map_or(Ok(()), |owner| {
+                    std::fs::write(dir.join(Self::OWNER_FILE), owner)
+                })
+            });
+        if let Err(error) = prepared {
+            let _ = std::fs::remove_dir_all(&dir);
+            return Err(error.into());
+        }
         prune_root(root, &id, limits.root);
 
         let (tx, rx) = mpsc::sync_channel(QUEUE);
@@ -493,6 +530,27 @@ mod tests {
     }
 
     #[test]
+    fn a_scoped_diary_writes_its_owner_outside_the_exposed_diary_info() {
+        let root = folder("owner");
+        let rec = Recorder::new();
+        let owner = br#"{"profileId":"only-local"}"#;
+        let id = rec
+            .start_owned_until(&root, Privacy::Private, json!({}), now_ms() + 60_000, owner)
+            .unwrap();
+        rec.stop();
+        assert_eq!(
+            std::fs::read(root.join(&id).join(Recorder::OWNER_FILE)).unwrap(),
+            owner
+        );
+        assert!(
+            !read::info(&root, &id)
+                .unwrap()
+                .to_string()
+                .contains("only-local")
+        );
+    }
+
+    #[test]
     fn writes_times_answers_and_filters() {
         let root = folder("write");
         let rec = Recorder::new();
@@ -586,7 +644,12 @@ mod tests {
             .map(|e| e.data.as_ref().unwrap().to_string())
             .collect();
         assert_eq!(saved.len(), 2);
-        assert!(saved.iter().all(|s| !s.contains("Samuel") && !s.contains("samue\\")), "{saved:?}");
+        assert!(
+            saved
+                .iter()
+                .all(|s| !s.contains("Samuel") && !s.contains("samue\\")),
+            "{saved:?}"
+        );
         assert!(saved.iter().all(|s| s.contains("pdf")));
     }
 

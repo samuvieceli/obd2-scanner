@@ -37,3 +37,36 @@ it("reports an aborted deletion and retries both stores in one transaction", asy
   expect(deleteLog.mock.calls).toEqual([["trip-1"], ["trip-1"]]);
   expect(deleteBatches.mock.calls).toEqual([["trip range"], ["trip range"]]);
 });
+
+it("checks ownership again in the transaction before repairing missing samples", async () => {
+  vi.resetModules();
+  const add = vi.fn();
+  let saved = { profileId: "other", active: false };
+  const transaction = vi.fn(() => {
+    const meta = { result: saved };
+    const log = { result: undefined, onsuccess: () => {} };
+    const tx = {
+      objectStore: (name: string) => name === "journeys" ? { get: () => meta } : { get: () => log, add },
+      oncomplete: () => {},
+    };
+    queueMicrotask(() => {
+      log.onsuccess();
+      tx.oncomplete();
+    });
+    return tx;
+  });
+  vi.stubGlobal("indexedDB", {
+    open: () => {
+      const request = { result: { transaction }, onsuccess: () => {} };
+      queueMicrotask(() => request.onsuccess());
+      return request;
+    },
+  });
+  const { restoreMissingLog } = await import("./journey-store");
+  const log = { keys: ["rpm"], rows: [[0, 1.2, 800]] };
+  await expect(restoreMissingLog("trip", "car", log)).resolves.toBe(false);
+  expect(add).not.toHaveBeenCalled();
+  saved = { profileId: "car", active: false };
+  await expect(restoreMissingLog("trip", "car", log)).resolves.toBe(true);
+  expect(add).toHaveBeenCalledExactlyOnceWith({ id: "trip", log });
+});
