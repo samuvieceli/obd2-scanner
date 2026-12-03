@@ -6,6 +6,13 @@ const enUS: Messages = {
     name: "OBD2 Scanner",
     tagline: "Diagnostics with ELM327 adapters",
   },
+  navGroups: {
+    live: "Live",
+    trips: "Trips and tests",
+    car: "Car",
+    files: "Files",
+    help: "Help and settings",
+  },
   nav: {
     connection: "Connection",
     dashboard: "Live dashboard",
@@ -1375,6 +1382,15 @@ const enUS: Messages = {
     lookupInvalid: "Type a code like P0301, C0035, B0001 or U0100.",
   },
   vehicle: {
+    summary: {
+      ready: "Ready for inspection: the {done} tests this car runs are complete, with no warning light or codes.",
+      wait: "Not yet: {done} of {total} tests complete.",
+      waitHow: "Missing: {names}. Drive normally for a few days, with cold starts and some highway driving, and do not clear codes or disconnect the battery meanwhile.",
+      fault: "Not ready: the warning light is on or there are fault codes.",
+      faultHow: "Open the Fault codes screen and fix the problem before the inspection.",
+      unknown: "This car did not report any readiness monitors.",
+      note: "This is an indication: each inspection has its own rules (some places accept one incomplete test).",
+    },
     title: "Vehicle & readiness",
     readInfo: "Read information",
     readReadiness: "Read readiness",
@@ -1408,6 +1424,19 @@ const enUS: Messages = {
     state: { complete: "Complete", incomplete: "Incomplete", not_supported: "Not supported" },
   },
   terminal: {
+    copy: "Copy conversation",
+    copied: "Conversation copied.",
+    copyFailed: "Could not copy. Select the text and press Ctrl+C.",
+    explain: {
+      noData: "The car did not answer this request (no data). It may not have this parameter, or the ignition is off.",
+      unableToConnect: "The adapter could not talk to the car. Turn the ignition on and try again.",
+      busInit: "Starting communication with the car failed. Check the ignition and the protocol.",
+      canError: "Error on the car's network (CAN). It may be the wrong protocol, ignition off or a poor adapter contact.",
+      bufferFull: "The adapter received more data than it can hold. Try a shorter request.",
+      stopped: "The adapter stopped the request. Send it again.",
+      searching: "The adapter is looking for the car's protocol; it can take a few seconds.",
+      unknown: "The adapter did not understand the command. Check what you typed.",
+    },
     restoreFailed: "The adapter could not be set up again when leaving the Terminal (the car may be off). Live data stays paused until you reconnect or use \"Try again\" with the ignition on.",
     readOnly: "Read-only: commands that write to the car or the adapter are refused. When you leave this screen, the program sets the adapter up again if a command changed its setup (ATZ, ATH1, ATSH...).",
     quickHelp: {
@@ -1797,6 +1826,7 @@ const enUS: Messages = {
     },
   },
   settings: {
+    jump: "Jump to:",
     connection: "Connection",
     title: "Settings",
     language: "Language",

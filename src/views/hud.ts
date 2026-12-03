@@ -1,6 +1,7 @@
 // Head-up display: a few huge values on a black screen, for reading while
 // driving. "Mirror" flips the image so it reads correctly when the phone or
 // tablet lies on the dashboard and reflects on the windshield.
+import { activeAlerts } from "../alerts";
 import { pidText, t } from "../i18n";
 import { displayKeys, hasLiveSource, on, shownValue, state } from "../store";
 import { warmBadge, button, clear, fmtValue, h, notConnected, toast, errorText, unitOf } from "../ui";
@@ -58,6 +59,7 @@ export function mount(root: HTMLElement) {
   const screen = h("div", { class: "hud-screen", tabindex: "0", "aria-live": "off" });
   const chips = h("div", { class: "chips" });
   const cells = new Map<string, HTMLElement>();
+  const boxes = new Map<string, HTMLElement>();
   const warmEl = h("span", { class: "warm-badge hud-warm", hidden: true });
 
   const pollBtn = button("", async () => {
@@ -130,6 +132,7 @@ export function mount(root: HTMLElement) {
   const renderScreen = () => {
     clear(screen);
     cells.clear();
+    boxes.clear();
     screen.append(warmEl);
     screen.dataset.count = String(keys.length);
     if (!keys.length) {
@@ -138,21 +141,18 @@ export function mount(root: HTMLElement) {
     }
     for (const k of keys) {
       const value = h("span", { class: "hud-value" });
-      screen.append(
-        h(
-          "div",
-          { class: "hud-cell" },
-          value,
-          h("span", { class: "hud-label" }, `${pidText(k).short} · ${unitOf(k)}`),
-        ),
-      );
+      const box = h("div", { class: "hud-cell" }, value, h("span", { class: "hud-label" }, `${pidText(k).short} · ${unitOf(k)}`));
+      screen.append(box);
       cells.set(k, value);
+      boxes.set(k, box);
     }
     update();
   };
 
   const update = () => {
     for (const [k, el] of cells) el.textContent = fmtValue(k, shownValue(k));
+    // The alert message (toast) is outside the full-screen area: show it on the value itself.
+    for (const [k, box] of boxes) box.classList.toggle("alarm", activeAlerts.has(k));
     warmBadge(warmEl, state);
   };
 
@@ -186,6 +186,7 @@ export function mount(root: HTMLElement) {
       renderToolbar();
       update();
     }),
+    on("alerts", update),
   ];
   void autoStartReading();
   return () => {

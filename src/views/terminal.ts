@@ -5,7 +5,23 @@ import { on, state } from "../store";
 import { button, errorText, h, notConnected, toast } from "../ui";
 
 const history: string[] = [];
-const output: { kind: "tx" | "rx" | "err"; text: string }[] = [];
+const output: { kind: "tx" | "rx" | "err" | "note"; text: string }[] = [];
+
+/** Plain-language meaning of the adapter's usual non-answers (key in terminal.explain). */
+export function explain(reply: string): string | null {
+  const r = reply.toUpperCase();
+  const table: [string, string][] = [
+    ["NO DATA", "noData"],
+    ["UNABLE TO CONNECT", "unableToConnect"],
+    ["BUS INIT", "busInit"],
+    ["CAN ERROR", "canError"],
+    ["BUFFER FULL", "bufferFull"],
+    ["STOPPED", "stopped"],
+    ["SEARCHING", "searching"],
+  ];
+  for (const [needle, key] of table) if (r.includes(needle)) return key;
+  return r.trim() === "?" ? "unknown" : null;
+}
 
 export function mount(root: HTMLElement) {
   const page = h("div", { class: "page" });
@@ -20,10 +36,11 @@ export function mount(root: HTMLElement) {
   // The screen is rewritten whole; only the newest reply is announced.
   const screen = h("pre", { class: "terminal" });
   const said = h("div", { class: "sr-only", "aria-live": "polite" });
+  const lineText = (o: (typeof output)[number]) => (o.kind === "tx" ? "> " : o.kind === "err" ? "! " : o.kind === "note" ? "  ↳ " : "") + o.text;
   const render = () => {
     screen.textContent = showAll
       ? state.logs.slice(-400).map((l) => (l.dir === "tx" ? "> " : l.dir === "rx" ? "" : "# ") + l.text).join("\n")
-      : output.map((o) => (o.kind === "tx" ? "> " : o.kind === "err" ? "! " : "") + o.text).join("\n");
+      : output.map(lineText).join("\n");
     screen.scrollTop = screen.scrollHeight;
   };
   const input = h("input", { type: "text", class: "mono grow", placeholder: t("terminal.placeholder"), autocomplete: "off", spellcheck: false, "aria-label": t("terminal.placeholder") });
@@ -37,6 +54,8 @@ export function mount(root: HTMLElement) {
     try {
       const r = await api.sendRaw(cmd);
       output.push({ kind: "rx", text: r || "—" });
+      const why = explain(r ?? "");
+      if (why) output.push({ kind: "note", text: t(`terminal.explain.${why}`) });
     } catch (e) {
       output.push({ kind: "err", text: errorText(e) });
     }
@@ -80,6 +99,12 @@ export function mount(root: HTMLElement) {
       { class: "row" },
       input,
       sendBtn,
+      button(t("terminal.copy"), () => {
+        navigator.clipboard.writeText(output.map(lineText).join("\n")).then(
+          () => toast(t("terminal.copied"), "ok"),
+          () => toast(t("terminal.copyFailed"), "error"),
+        );
+      }, "ghost"),
       button(t("terminal.clear"), () => {
         output.length = 0;
         render();

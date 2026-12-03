@@ -4,6 +4,13 @@ const ptBR = {
     name: "OBD2 Scanner",
     tagline: "Diagnóstico com adaptadores ELM327",
   },
+  navGroups: {
+    live: "Ao vivo",
+    trips: "Viagens e testes",
+    car: "Carro",
+    files: "Arquivos",
+    help: "Ajuda e ajustes",
+  },
   nav: {
     connection: "Conexão",
     dashboard: "Painel ao vivo",
@@ -1373,6 +1380,15 @@ const ptBR = {
     lookupInvalid: "Digite um código no formato P0301, C0035, B0001 ou U0100.",
   },
   vehicle: {
+    summary: {
+      ready: "Pronto para inspeção: os {done} testes que este carro faz estão completos, sem luz de injeção acesa nem códigos.",
+      wait: "Ainda não: {done} de {total} testes completos.",
+      waitHow: "Faltam: {names}. Dirija normalmente por alguns dias, com partidas a frio e trechos de estrada, e não apague códigos nem desligue a bateria nesse período.",
+      fault: "Não está pronto: há luz de injeção acesa ou códigos de falha.",
+      faultHow: "Veja a tela Códigos de falha e resolva o defeito antes da inspeção.",
+      unknown: "Este carro não informou monitores de prontidão.",
+      note: "É um indício: cada inspeção tem suas regras (alguns locais aceitam um teste incompleto).",
+    },
     title: "Veículo e prontidão",
     readInfo: "Ler informações",
     readReadiness: "Ler prontidão",
@@ -1406,6 +1422,19 @@ const ptBR = {
     state: { complete: "Completo", incomplete: "Incompleto", not_supported: "Não suportado" },
   },
   terminal: {
+    copy: "Copiar conversa",
+    copied: "Conversa copiada.",
+    copyFailed: "Não foi possível copiar. Selecione o texto e use Ctrl+C.",
+    explain: {
+      noData: "O carro não respondeu a esse pedido (sem dados). Ele pode não ter esse parâmetro, ou a ignição está desligada.",
+      unableToConnect: "O adaptador não conseguiu falar com o carro. Ligue a ignição e tente de novo.",
+      busInit: "Falha ao iniciar a comunicação com o carro. Confira a ignição e o protocolo.",
+      canError: "Erro na rede do carro (CAN). Pode ser protocolo errado, ignição desligada ou mau contato do adaptador.",
+      bufferFull: "O adaptador recebeu mais dados do que cabe. Tente um pedido mais curto.",
+      stopped: "O adaptador interrompeu o pedido. Envie de novo.",
+      searching: "O adaptador está procurando o protocolo do carro; pode levar alguns segundos.",
+      unknown: "O adaptador não entendeu o comando. Confira se digitou certo.",
+    },
     restoreFailed: "Não foi possível reconfigurar o adaptador ao sair do Terminal (o carro pode estar desligado). Os dados ao vivo ficam parados até você reconectar ou usar \"Tentar de novo\" com a ignição ligada.",
     readOnly: "Só leitura: comandos que gravam no carro ou no adaptador são recusados. Ao sair desta tela, o programa reconfigura o adaptador se algum comando tiver mudado a configuração dele (ATZ, ATH1, ATSH...).",
     quickHelp: {
@@ -1795,6 +1824,7 @@ const ptBR = {
     },
   },
   settings: {
+    jump: "Ir para:",
     connection: "Conexão",
     title: "Configurações",
     language: "Idioma",
