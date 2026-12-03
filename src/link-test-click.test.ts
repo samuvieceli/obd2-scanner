@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { api, type AdapterInfo, type LinkTestReport } from "./api";
 import { adapterKey, profileFromTest } from "./linkprofile";
-import { prefs, profile, savePrefs } from "./prefs";
+import { parsePrefs, prefs, profile, savePrefs } from "./prefs";
 import { state } from "./store";
 import { openLinkTest } from "./views/link-optimization";
 
@@ -102,13 +102,21 @@ it("persists and applies the Complete winner even when Standard had been selecte
   state.connectionId = 6;
   savePrefs({ linkProfiles: [], linkChoice: "standard" });
   const recommended = { shortGroups: true, responseCount: false };
-  const test = vi.spyOn(api, "testLinkSpeed").mockResolvedValue({ ...report, recommended });
+  const round = { readingsPerS: 125, medianMs: 12, p95Ms: 15, requests: 100, failures: 0 };
+  const scenarios: LinkTestReport["scenarios"] = [{ name: "fast", pids: [0x0C, 0x0D], candidates: [
+    { rule: { shortGroups: false, responseCount: false }, round, reason: null },
+    { rule: recommended, round, reason: null },
+    { rule: { shortGroups: false, responseCount: true }, round, reason: null },
+    { rule: { shortGroups: true, responseCount: true }, round, reason: null },
+  ] }];
+  const test = vi.spyOn(api, "testLinkSpeed").mockResolvedValue({ ...report, recommended, scenarios });
   const apply = vi.spyOn(api, "setLinkOptimization").mockResolvedValue({ wanted: recommended, active: recommended, reason: null });
   await openLinkTest("complete");
   await vi.waitFor(() => expect(apply).toHaveBeenCalledWith(6, recommended));
   expect(test).toHaveBeenCalledWith(6, state.linkRevision, "complete");
-  const saved = JSON.parse(setItem.mock.calls.at(-1)![1]);
+  const saved = parsePrefs(JSON.parse(setItem.mock.calls.at(-1)![1]));
   expect(saved.linkProfiles[0].rule).toEqual(recommended);
+  expect(saved.linkProfiles[0].scenarios).toEqual(scenarios);
   expect(saved.linkChoice).toBe("auto");
 });
 
