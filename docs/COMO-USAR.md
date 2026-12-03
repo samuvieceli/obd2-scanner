@@ -464,7 +464,7 @@ Na tela **Veículo e prontidão**, **Ler informações** mostra o chassi (VIN) e
 
 ## 13g. Terminal AT
 
-Para usuários avançados: a tela **Terminal AT** envia comandos direto ao adaptador (ex.: `ATRV` para a tensão, `010C` para a rotação) e mostra a resposta crua. Os **comandos rápidos** têm os mais úteis. Pause a leitura ao vivo para ver só os seus comandos. Comandos que gravariam no carro ou na memória do adaptador são recusados com uma explicação. Se algum comando mudar a configuração do adaptador (ex.: `ATZ`, `ATH1`, `ATSH`), a leitura ao vivo espera, e ao sair da tela o programa reconfigura o adaptador; se não conseguir (carro desligado), avisa, e **Tentar de novo** na tela Conexão refaz.
+Para usuários avançados: a tela **Terminal AT** envia comandos direto ao adaptador (ex.: `ATRV` para a tensão, `010C` para a rotação) e mostra a resposta crua. Os **comandos rápidos** têm os mais úteis. Respostas como `NO DATA` ou `?` ganham uma linha de explicação em português simples, e **Copiar conversa** põe tudo na área de transferência para mandar a alguém. Pause a leitura ao vivo para ver só os seus comandos. Comandos que gravariam no carro ou na memória do adaptador são recusados com uma explicação. Se algum comando mudar a configuração do adaptador (ex.: `ATZ`, `ATH1`, `ATSH`), a leitura ao vivo espera, e ao sair da tela o programa reconfigura o adaptador; se não conseguir (carro desligado), avisa, e **Tentar de novo** na tela Conexão refaz.
 
 ## 13h. Glossário
 

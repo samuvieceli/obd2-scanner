@@ -1415,6 +1415,19 @@ const enUS: Messages = {
     state: { complete: "Complete", incomplete: "Incomplete", not_supported: "Not supported" },
   },
   terminal: {
+    copy: "Copy conversation",
+    copied: "Conversation copied.",
+    copyFailed: "Could not copy. Select the text and press Ctrl+C.",
+    explain: {
+      noData: "The car did not answer this request (no data). It may not have this parameter, or the ignition is off.",
+      unableToConnect: "The adapter could not talk to the car. Turn the ignition on and try again.",
+      busInit: "Starting communication with the car failed. Check the ignition and the protocol.",
+      canError: "Error on the car's network (CAN). It may be the wrong protocol, ignition off or a poor adapter contact.",
+      bufferFull: "The adapter received more data than it can hold. Try a shorter request.",
+      stopped: "The adapter stopped the request. Send it again.",
+      searching: "The adapter is looking for the car's protocol; it can take a few seconds.",
+      unknown: "The adapter did not understand the command. Check what you typed.",
+    },
     restoreFailed: "The adapter could not be set up again when leaving the Terminal (the car may be off). Live data stays paused until you reconnect or use \"Try again\" with the ignition on.",
     readOnly: "Read-only: commands that write to the car or the adapter are refused. When you leave this screen, the program sets the adapter up again if a command changed its setup (ATZ, ATH1, ATSH...).",
     quickHelp: {

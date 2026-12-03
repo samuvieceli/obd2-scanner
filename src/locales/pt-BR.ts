@@ -1413,6 +1413,19 @@ const ptBR = {
     state: { complete: "Completo", incomplete: "Incompleto", not_supported: "Não suportado" },
   },
   terminal: {
+    copy: "Copiar conversa",
+    copied: "Conversa copiada.",
+    copyFailed: "Não foi possível copiar. Selecione o texto e use Ctrl+C.",
+    explain: {
+      noData: "O carro não respondeu a esse pedido (sem dados). Ele pode não ter esse parâmetro, ou a ignição está desligada.",
+      unableToConnect: "O adaptador não conseguiu falar com o carro. Ligue a ignição e tente de novo.",
+      busInit: "Falha ao iniciar a comunicação com o carro. Confira a ignição e o protocolo.",
+      canError: "Erro na rede do carro (CAN). Pode ser protocolo errado, ignição desligada ou mau contato do adaptador.",
+      bufferFull: "O adaptador recebeu mais dados do que cabe. Tente um pedido mais curto.",
+      stopped: "O adaptador interrompeu o pedido. Envie de novo.",
+      searching: "O adaptador está procurando o protocolo do carro; pode levar alguns segundos.",
+      unknown: "O adaptador não entendeu o comando. Confira se digitou certo.",
+    },
     restoreFailed: "Não foi possível reconfigurar o adaptador ao sair do Terminal (o carro pode estar desligado). Os dados ao vivo ficam parados até você reconectar ou usar \"Tentar de novo\" com a ignição ligada.",
     readOnly: "Só leitura: comandos que gravam no carro ou no adaptador são recusados. Ao sair desta tela, o programa reconfigura o adaptador se algum comando tiver mudado a configuração dele (ATZ, ATH1, ATSH...).",
     quickHelp: {
