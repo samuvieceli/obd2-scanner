@@ -106,6 +106,8 @@ export function buildBackup(input: {
       profiles: input.prefs.profiles.map((p, i): Profile => ({ ...p, vin: null, name: input.carName(i + 1) })),
       savedPanels: [],
       linkProfiles: [], linkLibrary: [], linkChoice: "auto",
+      // Adapter ports, Bluetooth ids and addresses stay out of an anonymous copy.
+      protocolMemory: {},
     }
     : input.prefs;
   return {
@@ -293,6 +295,10 @@ export function planRestore(backup: BackupFile, mode: RestoreMode, current: Rest
     savedPanels: includesPanels ? incoming.savedPanels : current.prefs.savedPanels,
     activeProfile: car(incoming.activeProfile),
     linkProfiles: links,
+    protocolMemory: Object.fromEntries(Object.entries(incoming.protocolMemory).map(([key, protocol]) => {
+      const [carId, place] = key.split("\n");
+      return [`${car(carId)}\n${place}`, protocol];
+    })),
   } : {
     ...current.prefs,
     profiles,

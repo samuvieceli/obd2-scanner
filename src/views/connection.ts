@@ -5,7 +5,8 @@ import { api, type AdapterInfo, type AdapterReport, type BleDevice, type Connect
 import { t } from "../i18n";
 import { emit, invalidateLiveReadings, isDemo, on, resetLiveData, setProblemPanel, state } from "../store";
 import { busy, button, clear, errorText, h, infoTip, section, toast } from "../ui";
-import { addProfileForVin, matchVin, prefs, savePrefs, useStandardProfile } from "../prefs";
+import { addProfileForVin, matchVin, prefs, profile, savePrefs, useStandardProfile } from "../prefs";
+import { adapterPlace, rememberProtocol, withRememberedProtocol } from "../protocolmemory";
 import { normalizeVin, vehicleChange } from "../vin";
 import { driveInProgress, endDriveForOtherVehicle } from "./drive-summary";
 import { active as activeJourney, endJourney } from "../journey-live";
@@ -177,6 +178,17 @@ export async function recheckVehicle(reconnectedAdapter: AdapterInfo | null) {
 }
 
 /** A new manual link must identify its car before an unfinished trip can resume. */
+/** Adapter of the current connection, for the remembered protocol (null in the demo). */
+let protocolPlace: string | null = null;
+
+/** Keeps the protocol found for this adapter and the car profile now in use. */
+function keepProtocol() {
+  if (isDemo() || state.vehicleError || !state.adapter) return;
+  const p = prefs();
+  const memory = rememberProtocol(p.protocolMemory, profile().id, protocolPlace, state.adapter.protocol_number);
+  if (memory !== p.protocolMemory) savePrefs({ protocolMemory: memory });
+}
+
 export async function identifyVehicleAfterConnect() {
   if (!state.identifyingVehicle || state.connection !== "connected" || state.vehicleError || state.link) return;
   const { connectionId, linkRevision, adapter } = state;
@@ -211,6 +223,8 @@ export async function identifyVehicleAfterConnect() {
     void loadMaker();
   }
   state.identifyingVehicle = false;
+  // After the car is known: the profile may have changed to the one of its VIN.
+  keepProtocol();
   emit("connection");
 }
 
@@ -691,7 +705,9 @@ export function mount(root: HTMLElement) {
     state.link = null;
     emit("link");
     emit("connection");
-    const res = await api.connect(target, form.config, form.quirky, prefs().autoReconnect, attempt).catch((error) => {
+    protocolPlace = adapterPlace(target);
+    const config = withRememberedProtocol(form.config, prefs().protocolMemory, profile().id, protocolPlace);
+    const res = await api.connect(target, config, form.quirky, prefs().autoReconnect, attempt).catch((error) => {
       if (attempt === state.connectionId) toast(errorText(error), "error");
       return undefined;
     });
