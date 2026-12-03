@@ -232,6 +232,8 @@ export interface RestorePlan {
   history: BackupHistory;
   /** Cars of the file added as new (merge) or all cars (replace). */
   cars: number;
+  /** Trips of the file left out because their car is not in the file. */
+  orphans: number;
 }
 
 /**
@@ -246,7 +248,9 @@ export function planRestore(backup: BackupFile, mode: RestoreMode, current: Rest
   const replacing = mode === "replace";
   const includesPanels = !backup.anonymous && isRecord(backup.prefs) && Array.isArray(backup.prefs.savedPanels);
   const idMap = new Map<string, string>();
-  const profiles = current.prefs.profiles.filter((p) => !replacing || current.journeyProfileIds.has(p.id));
+  // Cars here are never dropped, not even by "replace": their recordings,
+  // meters and results would be left without a car.
+  const profiles = [...current.prefs.profiles];
   const taken = new Set([...current.prefs.profiles, ...incoming.profiles].map((p) => p.id));
   const claimed = new Set<string>();
   let added = 0;
@@ -267,7 +271,14 @@ export function planRestore(backup: BackupFile, mode: RestoreMode, current: Rest
     // same for the same file, so restoring it again finds that car.
     const copyId = `copy:${backup.createdAt}:${incomingId}`;
     const byId = profiles.find((c) => c.id === incomingId);
-    const same = (vin && profiles.find((c) => !claimed.has(c.id) && normalizeVin(c.vin) === vin)) ||
+    // One VIN, one car: a VIN already here (or already taken from this file)
+    // is always that car, never a second profile with the same VIN.
+    const sameVin = vin ? profiles.find((c) => normalizeVin(c.vin) === vin) : undefined;
+    if (sameVin && claimed.has(sameVin.id)) {
+      idMap.set(p.id, sameVin.id);
+      continue;
+    }
+    const same = sameVin ||
       (byId && fits(byId) ? byId : undefined) ||
       (byId ? profiles.find((c) => c.id === copyId && fits(c)) : undefined);
     let id = same?.id ?? incomingId;
@@ -279,7 +290,9 @@ export function planRestore(backup: BackupFile, mode: RestoreMode, current: Rest
     claimed.add(id);
     idMap.set(p.id, id);
     if (same) {
-      if (replacing) profiles[profiles.indexOf(same)] = { ...p, id };
+      // The file's settings win, but a VIN here is never erased (a copy
+      // without chassis numbers would otherwise detach this car's history).
+      if (replacing) profiles[profiles.indexOf(same)] = { ...p, id, vin: vin ?? same.vin };
     } else {
       profiles.push({ ...p, id });
       added++;
@@ -288,16 +301,17 @@ export function planRestore(backup: BackupFile, mode: RestoreMode, current: Rest
   const car = (id: string) => idMap.get(id) ?? id;
   const haveLink = new Set(current.prefs.linkProfiles.map((x) => x.id));
   const haveRecipe = new Set(current.prefs.linkLibrary.map((x) => x.id));
-  const links = incoming.linkProfiles.map((x) => ({ ...x, carProfile: car(x.carProfile) }));
+  // Per-car entries of a car the file does not have stay out: their id could name another car here.
+  const links = incoming.linkProfiles.filter((x) => idMap.has(x.carProfile)).map((x) => ({ ...x, carProfile: car(x.carProfile) }));
   const prefs: Prefs = replacing ? {
     ...incoming,
     profiles,
     savedPanels: includesPanels ? incoming.savedPanels : current.prefs.savedPanels,
     activeProfile: car(incoming.activeProfile),
     linkProfiles: links,
-    protocolMemory: Object.fromEntries(Object.entries(incoming.protocolMemory).map(([key, protocol]) => {
+    protocolMemory: Object.fromEntries(Object.entries(incoming.protocolMemory).flatMap(([key, protocol]) => {
       const [carId, place] = key.split("\n");
-      return [`${car(carId)}\n${place}`, protocol];
+      return idMap.has(carId) ? [[`${car(carId)}\n${place}`, protocol]] : [];
     })),
   } : {
     ...current.prefs,
@@ -310,14 +324,16 @@ export function planRestore(backup: BackupFile, mode: RestoreMode, current: Rest
   for (const [key, value] of Object.entries(backup.storage)) {
     const prefix = carPrefix(key);
     if (!prefix && !replacing) continue;
+    if (prefix && !idMap.has(key.slice(prefix.length))) continue;
     const target = prefix ? prefix + car(key.slice(prefix.length)) : key;
     if (replacing || !current.storageKeys.has(target)) storage[target] = value;
   }
-  const journeys = backup.journeys
-    .filter((j) => !current.journeyIds.has(j.meta.id))
-    // A trip of a car missing from the file goes to the file's active car,
-    // never to a car here that only happens to share its id ("default").
-    .map((j) => ({ ...j, meta: { ...j.meta, profileId: idMap.get(j.meta.profileId) ?? car(incoming.activeProfile) } }));
+  const fresh = backup.journeys.filter((j) => !current.journeyIds.has(j.meta.id));
+  // A trip of a car missing from the file stays out: giving it to another
+  // car (the active one, or one here that only shares its id) would mix them.
+  const journeys = fresh
+    .filter((j) => idMap.has(j.meta.profileId))
+    .map((j) => ({ ...j, meta: { ...j.meta, profileId: idMap.get(j.meta.profileId)! } }));
   const { history } = planHistory(current.history ?? emptyHistory(), backup, (id) => idMap.get(id));
-  return { prefs, storage, journeys, history, cars: replacing ? incoming.profiles.length : added };
+  return { prefs, storage, journeys, history, cars: replacing ? incoming.profiles.length : added, orphans: fresh.length - journeys.length };
 }

@@ -93,6 +93,7 @@ async function restore(backup: BackupFile, mode: RestoreMode) {
     }
   }
   toast(t(failed ? "backup.restoredWithFailures" : "backup.restored", { failed }), failed ? "error" : "ok");
+  if (plan.orphans) toast(t("backup.orphans", { n: plan.orphans }), "info");
   // Every screen reads its settings at start: start again so none keeps old values.
   setTimeout(() => location.reload(), 1200);
 }

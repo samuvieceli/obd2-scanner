@@ -106,10 +106,29 @@ describe("restoring", () => {
     expect(plan.storage).toEqual({ "trips:x": '{"a":1}' });
   });
 
-  it("a trip of a car missing from the file goes to the file's active car, not to a local car with the same id", () => {
+  it("leaves out a trip of a car missing from the file instead of giving it to another car", () => {
     const mine = prefsWith(car("default", "Carro daqui"));
     const plan = planRestore(file(trip("j1", "default")), "merge", empty(mine));
-    expect(plan.journeys.map((j) => j.meta.profileId)).toEqual(["a"]);
+    expect(plan.journeys).toEqual([]);
+    expect(plan.orphans).toBe(1);
+  });
+
+  it("never makes two profiles with one VIN and never erases a VIN here", () => {
+    const mine = prefsWith(car("here", "Onix", VIN_A));
+    const twice = make(prefsWith(car("x", "Onix 1", VIN_A), car("y", "Onix 2", VIN_A)), [trip("j1", "y")]);
+    const merged = planRestore(twice, "merge", empty(mine));
+    expect(merged.prefs.profiles.filter((p) => p.vin === VIN_A).map((p) => p.id)).toEqual(["here"]);
+    expect(merged.journeys[0].meta.profileId).toBe("here");
+    // A copy without chassis numbers replacing this car keeps its VIN.
+    const anonymous = make(prefsWith(car("here", "Sem nome", null)));
+    const replaced = planRestore(anonymous, "replace", empty(mine));
+    expect(replaced.prefs.profiles.find((p) => p.id === "here")?.vin).toBe(VIN_A);
+  });
+
+  it("replace keeps the cars here, even those without trips or results", () => {
+    const mine = prefsWith(car("here", "Onix", VIN_A), car("other", "Compass", "9BWAB45UXRT000124"));
+    const plan = planRestore(file(), "replace", empty(mine));
+    expect(plan.prefs.profiles.map((p) => p.id)).toEqual(expect.arrayContaining(["here", "other"]));
   });
 
   it("merge never overwrites the meters of a car that has them", () => {
