@@ -15,7 +15,7 @@ import { cssVar } from "../theme";
 import { busy, button, clear, decimalsFor, displayValue, errorText, h, pidMatches, pidPickerText, pidTip, timestampForFile, toast, unitOf } from "../ui";
 import { fmtNum } from "../i18n";
 import { copyCard, drawCard } from "../share";
-import { jumpToFault, recordingKeys } from "../playback";
+import { jumpToFault, recordingDurationMs, recordingKeys } from "../playback";
 import { playbackFaults } from "../playback-faults";
 import { eventLabel } from "../blackbox";
 import { readingLabel, startPolling } from "./dashboard";
@@ -34,11 +34,22 @@ function allowsEstimates(session: Session): boolean {
 }
 
 const MAX_LINE_GAP_S = 10;
+type RecordedPoint = [index: number, value: number];
+type RecordedBin = { first?: RecordedPoint; last?: RecordedPoint; min?: RecordedPoint; max?: RecordedPoint };
 
 /** Keep the extremes in each interval so narrow peaks survive downsampling. */
-async function recordedSeries(session: Session, keys: string[], current: () => boolean): Promise<Map<string, Series>> {
+export async function recordedSeries(session: Session, keys: string[], current: () => boolean): Promise<Map<string, Series>> {
   const result = new Map(keys.map((key) => [key, { t: [], v: [] } as Series]));
   const frames = session.frames;
+  const lastRead: (number | undefined)[] = keys.map(() => undefined);
+  const series = keys.map((key) => result.get(key)!);
+  const appendBin = (s: Series, b: RecordedBin) => {
+    const points = [...new Set([b.first, b.min, b.max, b.last])].filter((p) => p !== undefined).sort((a, b) => a[0] - b[0]);
+    for (const [index, value] of points) {
+      s.t.push(frames[index].t_ms / 1000);
+      s.v.push(value);
+    }
+  };
   const stride = Math.max(1, Math.ceil(frames.length / 1500));
   const useDerived = keys.some(isCalc);
   const valuesAt = recordingValues();
@@ -46,43 +57,69 @@ async function recordedSeries(session: Session, keys: string[], current: () => b
   const blocksPerYield = Math.max(1, Math.floor(8192 / stride));
   let blocks = 0;
   for (let start = 0; start < frames.length && current(); start += stride) {
-    type Point = [number, number];
-    const bins = keys.map(() => ({ first: undefined, last: undefined, min: undefined, max: undefined } as { first?: Point; last?: Point; min?: Point; max?: Point }));
+    const bins = keys.map((): RecordedBin => ({}));
+    const hasExplicitGap = keys.map(() => false);
     for (let i = start; i < Math.min(start + stride, frames.length); i++) {
       const f = frames[i];
       const calc = useDerived ? calcValues(valuesAt(f), context) : undefined;
+      const time = f.t_ms / 1000;
       for (let k = 0; k < keys.length; k++) {
         const key = keys[k];
         const v = f.values[key] ?? calc?.[key];
-        if (v === undefined || !Number.isFinite(v)) continue;
+        const previous = lastRead[k];
+        if (v === undefined || !Number.isFinite(v)) {
+          // Bound explicit gaps to the same resolution as the sampled overview.
+          if (previous !== undefined && time > previous && !hasExplicitGap[k] && f.missing?.includes(key)) {
+            appendBin(series[k], bins[k]);
+            bins[k] = {};
+            series[k].t.push(time);
+            series[k].v.push(null);
+            lastRead[k] = undefined;
+            hasExplicitGap[k] = true;
+          }
+          continue;
+        }
+        if (previous !== undefined && time - previous > MAX_LINE_GAP_S) {
+          appendBin(series[k], bins[k]);
+          bins[k] = {};
+          series[k].t.push((previous + time) / 2);
+          series[k].v.push(null);
+        }
+        lastRead[k] = time;
         const bin = bins[k];
-        const point: Point = [i, v];
+        const point: RecordedPoint = [i, v];
         bin.first ??= point;
         bin.last = point;
         if (!bin.min || v < bin.min[1]) bin.min = point;
         if (!bin.max || v > bin.max[1]) bin.max = point;
       }
     }
-    for (let k = 0; k < keys.length; k++) {
-      const b = bins[k];
-      const s = result.get(keys[k])!;
-      const points = [...new Set([b.first, b.min, b.max, b.last])].filter((p) => p !== undefined).sort((a, b) => a[0] - b[0]);
-      // Slow sensors (read about once a second) have empty bins: only a real gap breaks the line.
-      if (!points.length && s.v.length && s.v.at(-1) !== null && frames[start].t_ms / 1000 - s.t[s.t.length - 1] > MAX_LINE_GAP_S) {
-        s.t.push(frames[start].t_ms / 1000);
-        s.v.push(null);
-      }
-      for (const [index, value] of points) {
-        s.t.push(frames[index].t_ms / 1000);
-        s.v.push(value);
-      }
-    }
+    bins.forEach((bin, index) => appendBin(series[index], bin));
     if (++blocks === blocksPerYield) {
       blocks = 0;
       await new Promise<void>((resolve) => setTimeout(resolve, 0));
     }
   }
   return result;
+}
+
+export function fitRecordingWindow(min: number, max: number, duration: number) {
+  const width = Math.min(duration, max - min);
+  if (!(width > 0) || !Number.isFinite(width)) return { min: 0, max: duration };
+  const from = Math.max(0, Math.min(min, duration - width));
+  return { min: from, max: from + width };
+}
+
+function recordingTime(seconds: number, digits = 0): string {
+  const factor = 10 ** digits;
+  const rounded = Math.round(Math.max(0, seconds) * factor);
+  const total = Math.floor(rounded / factor);
+  const fraction = digits ? fmtNum((rounded % factor) / factor, digits).slice(1) : "";
+  const clockSeconds = String(total % 60).padStart(2, "0");
+  const minutes = Math.floor(total / 60);
+  return minutes < 60
+    ? `${minutes}:${clockSeconds}${fraction}`
+    : `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")}:${clockSeconds}${fraction}`;
 }
 
 export function mount(root: HTMLElement) {
@@ -96,9 +133,11 @@ export function mount(root: HTMLElement) {
   if (recording) for (const key of CALC_KEYS) if (calcInputs(key, (k) => sampleKeys.has(k), allowsEstimates(recording))) sampleKeys.add(key);
   let seriesGeneration = 0;
   const faults = recording ? playbackFaults(recording) : [];
+  const duration = viewing ? recordingDurationMs(viewing.session, faults) / 1000 : 0;
+  let viewport = fitRecordingWindow(0, duration, duration);
   const faultTimes = new Set(faults.map((e) => e.t_ms));
   const marks = [
-    ...(recording?.marks ?? []).filter((ms) => !faultTimes.has(ms)).map((ms) => ({ s: ms / 1000, fault: undefined, faultIndex: -1 })),
+    ...(recording?.marks ?? []).filter((ms) => Number.isFinite(ms) && ms >= 0 && !faultTimes.has(ms)).map((ms) => ({ s: ms / 1000, fault: undefined, faultIndex: -1 })),
     ...faults.map((fault, faultIndex) => ({ s: fault.t_ms / 1000, fault, faultIndex })),
   ].sort((a, b) => a.s - b.s);
   const drawMarks = (u: uPlot) => {
@@ -163,7 +202,7 @@ export function mount(root: HTMLElement) {
     if (focused()) return displayKeys();
     const avail = available();
     const sel = stored();
-    if (sel) return sel.filter(has);
+    if (sel && (live() || !sel.length || sel.some(has))) return sel.filter(has);
     if (live()) return state.liveKeys.filter((k) => (state.selectedPanelActive ? has(k) : isSupported(k)) || state.history.has(k));
     return avail.slice(0, 4);
   };
@@ -305,6 +344,32 @@ export function mount(root: HTMLElement) {
 
   const sync = uPlot.sync("obd");
 
+  const applyTimeScale = (min: number, max: number) => {
+    plots.forEach((plot) => plot.setScale("x", { min, max: max > min ? max : min + 1 }));
+  };
+
+  const replayWindow = () => {
+    const p = state.playback;
+    if (!p) return;
+    const end = p.posMs / 1000;
+    let min = Math.max(0, end - windowS);
+    if (!windowS) for (const key of plots.keys()) min = Math.min(min, state.history.get(key)?.t[0] ?? end);
+    applyTimeScale(min, end);
+  };
+
+  const setRecordingWindow = (min: number, max: number) => {
+    viewport = fitRecordingWindow(min, max, duration);
+    applyTimeScale(viewport.min, viewport.max);
+    updateRangeControls();
+  };
+
+  const onRecordingSelection = (plot: uPlot) => {
+    const { left, width } = plot.select;
+    if (width <= 0 || duration <= 0) return;
+    setRecordingWindow(plot.posToVal(left, "x"), plot.posToVal(left + width, "x"));
+    plot.setSelect({ left: 0, top: 0, width: 0, height: 0 }, false);
+  };
+
   const buildPlots = () => {
     const generation = ++seriesGeneration;
     plots.forEach((p) => p.destroy());
@@ -329,12 +394,23 @@ export function mount(root: HTMLElement) {
       const gridColor = cssVar("--grid");
       const plot = responsivePlot(slot, {
         height: 170,
-        cursor: { sync: { key: sync.key }, drag: { x: true, y: false } },
+        cursor: {
+          sync: {
+            key: sync.key,
+            filters: viewing ? { pub: (type) => type === "mousemove" || type === "mouseleave" } : undefined,
+          },
+          drag: { x: true, y: false, setScale: !viewing },
+        },
         legend: { show: true },
         scales: { x: { time: false } },
-        hooks: { draw: [drawMarks] },
+        hooks: { draw: [drawMarks], setSelect: viewing ? [onRecordingSelection] : undefined },
         axes: [
-          { stroke: axisColor, grid: { stroke: gridColor }, ticks: { stroke: gridColor }, label: t("charts.time"), labelSize: 18, size: 36 },
+          {
+            stroke: axisColor, grid: { stroke: gridColor }, ticks: { stroke: gridColor },
+            label: t(viewing ? "charts.elapsedTime" : "charts.time"), labelSize: 18, size: 36,
+            values: viewing ? (_u, values, _axis, _space, increment) =>
+              values.map((v) => recordingTime(v, increment < 0.1 ? 2 : increment < 1 ? 1 : 0)) : undefined,
+          },
           {
             stroke: axisColor,
             grid: { stroke: gridColor },
@@ -344,20 +420,21 @@ export function mount(root: HTMLElement) {
           },
         ],
         series: [
-          { label: t("charts.time"), value: (_u, v) => (v == null ? "—" : fmtNum(v, 1)) },
+          { label: t(viewing ? "charts.elapsedTime" : "charts.time"), value: (_u, v) =>
+            v == null ? "—" : viewing ? recordingTime(v, 2) : fmtNum(v, 1) },
           {
             label: pidText(key).short,
             stroke: color,
             width: 2,
             fill: color + "22",
             spanGaps: false,
-            points: { show: false },
+            points: { show: viewing ? (_u, _i, first, last) => last - first < 35 : false },
             value: (_u, v) => (v == null ? "—" : `${fmtNum(v, decimalsFor(key))} ${unit}`),
           },
         ],
       }, dataFor(key));
-      sync.sub(plot);
       plots.set(key, plot);
+      if (viewing) slot.addEventListener("dblclick", () => setRecordingWindow(0, duration));
     });
     const missing = viewing ? sel.filter((key) => !sessionSeries.has(key)) : [];
     if (viewing && missing.length) {
@@ -365,11 +442,14 @@ export function mount(root: HTMLElement) {
         if (generation !== seriesGeneration) return;
         for (const [key, series] of collected) {
           sessionSeries.set(key, series);
-          plots.get(key)?.setData(dataFor(key));
+          plots.get(key)?.setData(dataFor(key), false);
         }
+        setRecordingWindow(viewport.min, viewport.max);
         syncControls();
       });
     }
+    if (viewing) setRecordingWindow(viewport.min, viewport.max);
+    else replayWindow();
     syncControls();
   };
 
@@ -379,7 +459,7 @@ export function mount(root: HTMLElement) {
     const shown = (v: Series["v"]) => v.map((x) => x === null ? null : displayValue(key, x));
     // Include the cursor or final marker when it falls beyond the last sample
     // of this sensor. Null extends the axis without presenting a new reading.
-    const end = Math.max(s.t.at(-1)!, viewing ? (marks.at(-1)?.s ?? 0) : (state.playback?.posMs ?? 0) / 1000, viewing ? 0 : (state.lastFrameT ?? 0));
+    const end = Math.max(s.t.at(-1)!, viewing ? duration : (state.playback?.posMs ?? 0) / 1000, viewing ? 0 : (state.lastFrameT ?? 0));
     let i = 0;
     if (windowS && !viewing) {
       i = s.t.length - 1;
@@ -394,9 +474,13 @@ export function mount(root: HTMLElement) {
     return [xs, ys];
   };
 
-  const refresh = () => {
+  const refresh = (changeReplayWindow = false) => {
     // An opened recording does not change; redrawing would undo the zoom.
-    if (!paused && !viewing) plots.forEach((p, key) => p.setData(dataFor(key)));
+    const replaying = !!state.playback;
+    if ((!paused || (replaying && changeReplayWindow)) && !viewing) {
+      plots.forEach((p, key) => p.setData(dataFor(key), !replaying));
+      if (replaying) replayWindow();
+    }
     syncControls();
   };
 
@@ -460,20 +544,46 @@ export function mount(root: HTMLElement) {
     "select",
     {
       "aria-label": t("charts.window"),
-      disabled: !!viewing,
+      disabled: !!viewing && !duration,
       onchange: (e: Event) => {
-        windowS = Number((e.target as HTMLSelectElement).value);
-        refresh();
+        const value = Number((e.target as HTMLSelectElement).value);
+        if (viewing) setRecordingWindow(value ? viewport.min : 0, value ? viewport.min + value : duration);
+        else {
+          windowS = value;
+          refresh(true);
+        }
       },
     },
+    viewing ? h("option", { value: "custom", disabled: true }, t("charts.customWindow")) : null,
     WINDOWS.map((w) =>
       h(
         "option",
-        { value: String(w), selected: w === windowS },
+        { value: String(w), selected: w === (viewing ? 0 : windowS) },
         w === 0 ? t("charts.all") : w < 60 ? t("charts.seconds", { n: w }) : t("charts.minutes", { n: w / 60 }),
       ),
     ),
   );
+  const visibleRange = h("output", { class: "muted small mono" });
+  const stepWindow = (direction: number) => {
+    const delta = direction * (viewport.max - viewport.min);
+    setRecordingWindow(viewport.min + delta, viewport.max + delta);
+  };
+  const previousWindow = button(t("charts.previousWindow"), () => stepWindow(-1), "ghost");
+  const nextWindow = button(t("charts.nextWindow"), () => stepWindow(1), "ghost");
+  const resetWindow = button(t("charts.fullRecording"), () => setRecordingWindow(0, duration), "secondary");
+  const updateRangeControls = () => {
+    const width = viewport.max - viewport.min;
+    const all = width >= duration - 0.000001;
+    const preset = WINDOWS.find((w) => w > 0 && Math.abs(width - w) < 0.000001);
+    windowSel.value = all ? "0" : preset === undefined ? "custom" : String(preset);
+    previousWindow.disabled = viewport.min <= 0.000001;
+    nextWindow.disabled = viewport.max >= duration - 0.000001;
+    resetWindow.disabled = all;
+    const digits = width < 1 && width > 0 ? 2 : width < 10 && width > 0 ? 1 : 0;
+    visibleRange.textContent = t("charts.visibleRange", {
+      from: recordingTime(viewport.min, digits), to: recordingTime(viewport.max, digits),
+    });
+  };
   const pauseBtn = button(t("charts.pause"), () => {
     paused = !paused;
     pauseBtn.textContent = paused ? t("charts.resume") : t("charts.pause");
@@ -529,15 +639,24 @@ export function mount(root: HTMLElement) {
     page.append(
       h(
         "div",
-        { class: "alert" },
-        h("span", null, t("charts.viewing", { name: viewing.name })),
+        { class: "card recording-chart-header" },
+        h("div", { class: "grow" },
+          h("strong", null, t("charts.viewing", { name: viewing.name })),
+          h("p", { class: "muted small" }, t("charts.recordingSummary", {
+            duration: recordingTime(duration, duration > 0 && duration < 10 ? 1 : 0),
+            frames: fmtNum(viewing.session.frames.length, 0),
+          })),
+        ),
         button(t("charts.backToLive"), () => {
           state.viewSession = null;
           location.hash = "#/charts";
           window.dispatchEvent(new HashChangeEvent("hashchange"));
         }, "ghost"),
       ),
+      h("div", { class: "row chart-range", role: "group", "aria-label": t("charts.window") },
+        visibleRange, previousWindow, nextWindow, resetWindow),
     );
+    updateRangeControls();
   } else if (live()) page.append(readingBanner);
   page.append(presetRow, h("div", { class: "field" }, h("span", { class: "label" }, t("charts.params")), chips), picker);
   if (marks.length && (viewing || faults.length)) {
@@ -550,16 +669,16 @@ export function mount(root: HTMLElement) {
         h(
           "div",
           { class: "chips" },
-          h(
+          viewing ? null : h(
             "button",
             {
               type: "button",
               class: "chip",
-              onclick: () =>
-                plots.forEach((p) => {
-                  const xs = p.data[0];
-                  if (xs.length) p.setScale("x", { min: xs[0], max: xs[xs.length - 1] });
-                }),
+              onclick: () => {
+                windowS = 0;
+                windowSel.value = "0";
+                refresh(true);
+              },
             },
             t("charts.all"),
           ),
@@ -572,10 +691,10 @@ export function mount(root: HTMLElement) {
                 title: mark.fault ? eventLabel(mark.fault) : t("marks.jump", { n: i + 1 }),
                 onclick: () => {
                   if (!viewing && mark.fault) jumpToFault(mark.faultIndex);
-                  else plots.forEach((p) => p.setScale("x", { min: Math.max(0, mark.s - 15), max: mark.s + 15 }));
+                  else setRecordingWindow(mark.s - 15, mark.s + 15);
                 },
               },
-              `${mark.fault ? `▼ ${eventLabel(mark.fault)}` : `★${i + 1}`} · ${fmtNum(mark.s, 1)} s`,
+              `${mark.fault ? `▼ ${eventLabel(mark.fault)}` : `★${i + 1}`} · ${viewing ? recordingTime(mark.s, 1) : `${fmtNum(mark.s, 1)} s`}`,
             ),
           ),
         ),

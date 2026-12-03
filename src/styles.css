@@ -302,6 +302,11 @@ details.advanced, details.help { margin: 6px 0 14px; padding: 8px 12px; backgrou
 .mark-chip { border-color: var(--danger); color: var(--danger); }
 .charts { display: flex; flex-direction: column; gap: 12px; }
 .chart-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 6px 4px; overflow: hidden; }
+.recording-chart-header { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 12px; }
+.recording-chart-header strong { overflow-wrap: anywhere; }
+.recording-chart-header p { margin: 4px 0 0; }
+.recording-chart-header > .btn { margin-bottom: 0; }
+.chart-range { align-items: center; margin-bottom: 12px; }
 .chart-title { padding: 0 10px 4px; font-size: 0.9rem; }
 .uplot { font-family: inherit; color: var(--text); }
 .uplot .u-legend { font-size: 0.8rem; color: var(--muted); }

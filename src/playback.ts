@@ -112,7 +112,6 @@ function tick() {
 export function startPlayback(name: string, session: Session) {
   stopPlayback(false);
   resetDisplayedReadings();
-  const frames = session.frames;
   const keys = recordingKeys(session);
   const faults = playbackFaults(session);
   state.playback = {
@@ -120,7 +119,7 @@ export function startPlayback(name: string, session: Session) {
     session,
     idx: 0,
     posMs: 0,
-    durationMs: Math.max(frames.at(-1)?.t_ms ?? 0, faults.at(-1)?.t_ms ?? 0),
+    durationMs: recordingDurationMs(session, faults),
     playing: true,
     speed: 1,
     keys,
@@ -134,6 +133,12 @@ export function startPlayback(name: string, session: Session) {
   lastTickAt = performance.now();
   timer = window.setInterval(tick, TICK_MS);
   emit("live-keys");
+}
+
+export function recordingDurationMs(session: Session, faults = playbackFaults(session)): number {
+  let end = Math.max(0, session.frames.at(-1)?.t_ms ?? 0, faults.at(-1)?.t_ms ?? 0);
+  for (const mark of session.marks ?? []) if (Number.isFinite(mark) && mark > end) end = mark;
+  return end;
 }
 
 export function recordingKeys(session: Session): string[] {

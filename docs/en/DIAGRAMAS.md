@@ -364,6 +364,7 @@ flowchart LR
     hud --> warmup & mini
     diagnostics & charts --> share
     charts --> presets & calc & trip
+    charts -- "open recording: synchronized zoom and gaps" --> playback
     store --> calc
     diagnostics --> m06hints
     dashboard --> summary
