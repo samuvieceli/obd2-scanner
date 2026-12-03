@@ -55,7 +55,7 @@ Conecte o computador à rede Wi-Fi do adaptador (ex.: `WiFi_OBDII`). Use o IP `1
 
 ## 5. Head-up display (HUD)
 
-Na tela **Head-up display (HUD)**, escolha até 4 parâmetros (eles vêm da lista do Painel ao vivo) e clique em **Tela cheia**. Os valores aparecem enormes em fundo preto, fáceis de ler de relance. **Esc** sai da tela cheia. Ative **Espelhado** se for apoiar a tela no painel do carro para refletir no para-brisa à noite (a imagem é invertida para ficar certa no reflexo). Por segurança, deixe a tela posicionada antes de sair dirigindo.
+Na tela **Head-up display (HUD)**, escolha até 4 parâmetros (eles vêm da lista do Painel ao vivo) e clique em **Tela cheia**. Os valores aparecem enormes em fundo preto, fáceis de ler de relance. **Esc** sai da tela cheia. Ative **Espelhado** se for apoiar a tela no painel do carro para refletir no para-brisa à noite (a imagem é invertida para ficar certa no reflexo). Por segurança, deixe a tela posicionada antes de sair dirigindo. Se um alerta de limite disparar (por exemplo, temperatura alta), o valor correspondente fica vermelho com uma moldura, porque a mensagem comum não aparece em tela cheia nem na mini janela.
 
 **Mini janela:** o botão **Mini janela** no HUD encolhe o programa para uma janelinha que fica **por cima das outras** (mapa, música, chamada), com os mesmos 3 ou 4 valores escolhidos no HUD. Se a leitura estiver parada, ela começa sozinha. Mova a janela pela barra do alto; **Voltar** (ou **Esc**) devolve o tamanho e o lugar de antes.
 

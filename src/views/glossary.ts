@@ -64,6 +64,7 @@ export function mount(root: HTMLElement) {
     if (mons.length) {
       body.append(section(t("glossary.monitorsTitle"), h("dl", { class: "glossary" }, mons.flatMap(([, m]) => [h("dt", null, m.name), h("dd", null, m.desc)]))));
     }
+    if (!body.childElementCount) body.append(h("p", { class: "muted", role: "status" }, t("search.none")));
   };
   search.addEventListener("input", render);
   const want = pending;

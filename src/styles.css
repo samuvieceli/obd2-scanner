@@ -368,6 +368,9 @@ details.advanced, details.help { margin: 6px 0 14px; padding: 8px 12px; backgrou
 .hud-screen:fullscreen { border-radius: 0; min-height: 100vh; padding: 4vh 4vw; }
 .hud-cell { overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; min-width: 0; }
 .hud-value { font-size: clamp(2.5rem, min(11cqw, 22vh), 12rem); font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; color: var(--hud); }
+.hud-cell.alarm .hud-value, .mini-row.alarm .mini-value { color: var(--danger); }
+.hud-cell.alarm { outline: 4px solid var(--danger); outline-offset: -4px; border-radius: 12px; }
+.mini-row.alarm { outline: 2px solid var(--danger); border-radius: 8px; }
 .hud-screen[data-count="1"] .hud-value { font-size: clamp(4rem, min(22cqw, 45vh), 22rem); }
 .hud-label { margin-top: 8px; font-size: clamp(1rem, 2.4vw, 2rem); color: #bfc7d1; }
 .hud-empty { color: #bfc7d1; text-align: center; font-size: 1.2rem; }

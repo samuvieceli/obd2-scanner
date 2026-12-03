@@ -6,6 +6,7 @@
 // (development) the window calls fail and only the compact layout is shown.
 import { getCurrentWindow, LogicalSize, PhysicalPosition, PhysicalSize } from "@tauri-apps/api/window";
 import config from "../../src-tauri/tauri.conf.json";
+import { activeAlerts } from "../alerts";
 import { pidText, t } from "../i18n";
 import { on, shownValue, state } from "../store";
 import { clear, fmtValue, h, unitOf, warmBadge } from "../ui";
@@ -82,21 +83,27 @@ export async function enterMini() {
   if (root) return;
   const keys = initialKeys();
   const cells = new Map<string, HTMLElement>();
+  const rows = new Map<string, HTMLElement>();
   const warm = h("span", { class: "warm-badge", hidden: true });
   const list = h("div", { class: "mini-values" });
   const render = () => {
     clear(list);
     cells.clear();
+    rows.clear();
     if (!keys.length) list.append(h("p", { class: "muted small" }, t("hud.pick")));
     for (const k of keys) {
       const v = h("span", { class: "mini-value" });
       cells.set(k, v);
-      list.append(h("div", { class: "mini-row" }, h("span", { class: "mini-label" }, pidText(k).short), v, h("span", { class: "mini-unit" }, unitOf(k))));
+      const row = h("div", { class: "mini-row" }, h("span", { class: "mini-label" }, pidText(k).short), v, h("span", { class: "mini-unit" }, unitOf(k)));
+      rows.set(k, row);
+      list.append(row);
     }
     update();
   };
   const update = () => {
     for (const [k, el] of cells) el.textContent = fmtValue(k, shownValue(k));
+    // The alert message (toast) is hidden in this small window: show it on the value.
+    for (const [k, row] of rows) row.classList.toggle("alarm", activeAlerts.has(k));
     warmBadge(warm, state);
   };
   root = h(
@@ -121,6 +128,7 @@ export async function enterMini() {
       if (!raf) raf = requestAnimationFrame(() => ((raf = 0), update()));
     }),
     on("connection", () => update()),
+    on("alerts", () => update()),
     () => cancelAnimationFrame(raf),
   ];
   windowTransition = windowTransition.then(() => shrink(Math.max(1, keys.length)));

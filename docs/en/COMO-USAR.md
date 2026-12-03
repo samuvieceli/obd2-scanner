@@ -55,7 +55,7 @@ Connect the computer to the adapter's Wi-Fi network (e.g. `WiFi_OBDII`). Use the
 
 ## 5. Head-up display (HUD)
 
-On the **Head-up display (HUD)** screen, choose up to 4 parameters (they come from the Live dashboard list) and click **Full screen**. The values appear huge on a black background, easy to read at a glance. **Esc** leaves full screen. Turn on **Mirrored** if you will rest the screen on the car's dashboard to reflect on the windshield at night (the image is flipped so it reads correctly in the reflection). For safety, place the screen before you drive off.
+On the **Head-up display (HUD)** screen, choose up to 4 parameters (they come from the Live dashboard list) and click **Full screen**. The values appear huge on a black background, easy to read at a glance. **Esc** leaves full screen. Turn on **Mirrored** if you will rest the screen on the car's dashboard to reflect on the windshield at night (the image is flipped so it reads correctly in the reflection). For safety, place the screen before you drive off. If a limit alert fires (for example, high temperature), the matching value turns red with a frame, because the usual message does not show in full screen or in the mini window.
 
 **Mini window:** the **Mini window** button on the HUD shrinks the program into a small window that stays **on top of the others** (map, music, call), with the same 3 or 4 values chosen on the HUD. If reading is stopped, it starts by itself. Move the window by the bar at the top; **Back** (or **Esc**) restores the previous size and place.
 
