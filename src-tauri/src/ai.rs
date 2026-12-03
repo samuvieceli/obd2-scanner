@@ -597,26 +597,62 @@ pub(crate) async fn ai_clear_log(state: State<'_, AppState>) -> CmdResult<()> {
     .await
 }
 
-/// Where Claude Desktop keeps its settings on Windows: the classic install
-/// (`%APPDATA%\Claude`) and the packaged one (Microsoft Store or MSIX
-/// installer), inside its package folder. Only folders that exist (Claude
-/// Desktop installed).
-fn claude_settings_files() -> Vec<PathBuf> {
-    let mut dirs = Vec::new();
-    if let Some(appdata) = std::env::var_os("APPDATA") {
-        dirs.push(PathBuf::from(appdata).join("Claude"));
+/// Where Claude Desktop keeps its settings on Windows, as `(current, old)`
+/// folders that exist. Newer packaged versions (Microsoft Store or MSIX
+/// installer) read `%LOCALAPPDATA%\Claude-Data\<package>`; the old places
+/// are the classic install (`%APPDATA%\Claude`) and the package's own
+/// `LocalCache\Roaming\Claude`, which the new versions ignore.
+fn claude_settings_dirs(
+    appdata: Option<PathBuf>,
+    local: Option<PathBuf>,
+) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let packages = |root: PathBuf| -> Vec<PathBuf> {
+        std::fs::read_dir(root)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| is_claude_package(&e.file_name().to_string_lossy()))
+            .map(|e| e.path())
+            .collect()
+    };
+    let mut current = Vec::new();
+    let mut old = Vec::new();
+    if let Some(appdata) = appdata {
+        old.push(appdata.join("Claude"));
     }
-    if let Some(local) = std::env::var_os("LOCALAPPDATA")
-        && let Ok(rd) = std::fs::read_dir(PathBuf::from(local).join("Packages"))
-    {
-        for e in rd.flatten() {
-            if is_claude_package(&e.file_name().to_string_lossy()) {
-                dirs.push(e.path().join("LocalCache").join("Roaming").join("Claude"));
-            }
+    if let Some(local) = local {
+        current.extend(packages(local.join("Claude-Data")));
+        for p in packages(local.join("Packages")) {
+            old.push(p.join("LocalCache").join("Roaming").join("Claude"));
         }
     }
+    let only_existing =
+        |v: Vec<PathBuf>| -> Vec<PathBuf> { v.into_iter().filter(|d| d.is_dir()).collect() };
+    (only_existing(current), only_existing(old))
+}
+
+/// The settings files Claude Desktop reads now: the new location when it
+/// exists, otherwise the old ones.
+fn claude_settings_files() -> Vec<PathBuf> {
+    let (current, old) = claude_settings_dirs(
+        std::env::var_os("APPDATA").map(PathBuf::from),
+        std::env::var_os("LOCALAPPDATA").map(PathBuf::from),
+    );
+    let dirs = if current.is_empty() { old } else { current };
     dirs.into_iter()
-        .filter(|d| d.is_dir())
+        .map(|d| d.join("claude_desktop_config.json"))
+        .collect()
+}
+
+/// Every place the entry may have been written (uninstall clean-up).
+fn all_claude_settings_files() -> Vec<PathBuf> {
+    let (current, old) = claude_settings_dirs(
+        std::env::var_os("APPDATA").map(PathBuf::from),
+        std::env::var_os("LOCALAPPDATA").map(PathBuf::from),
+    );
+    current
+        .into_iter()
+        .chain(old)
         .map(|d| d.join("claude_desktop_config.json"))
         .collect()
 }
@@ -736,7 +772,7 @@ fn remove_from_all_claude() {
         return;
     };
     let exe = exe.display().to_string();
-    for f in claude_settings_files() {
+    for f in all_claude_settings_files() {
         remove_from_claude(&f, &exe);
     }
 }
@@ -867,6 +903,34 @@ mod tests {
         assert!(!is_claude_package("Foo.MyClaude_123"));
         assert!(!is_claude_package("Claude"));
         assert!(!is_claude_package("Claude_"));
+    }
+
+    #[test]
+    fn new_claude_data_folder_wins_over_the_old_places() {
+        let d = std::env::temp_dir().join(format!("obd-ai-claude-dirs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let (appdata, local) = (d.join("Roaming"), d.join("Local"));
+        let pkg = "AnthropicPBC.Claude_abc";
+        let old = local
+            .join("Packages")
+            .join(pkg)
+            .join("LocalCache")
+            .join("Roaming")
+            .join("Claude");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::create_dir_all(local.join("Packages").join("Foo.ClaudeHelper_1")).unwrap();
+        // Only the old place: it is used.
+        let (cur, olds) = claude_settings_dirs(Some(appdata.clone()), Some(local.clone()));
+        assert!(cur.is_empty());
+        assert_eq!(olds, vec![old.clone()]);
+        // The new folder exists: it is the current one.
+        let new = local.join("Claude-Data").join("anthropicpbc.claude_abc");
+        std::fs::create_dir_all(&new).unwrap();
+        std::fs::create_dir_all(local.join("Claude-Data").join("other")).unwrap();
+        let (cur, olds) = claude_settings_dirs(Some(appdata), Some(local));
+        assert_eq!(cur, vec![new]);
+        assert_eq!(olds, vec![old]);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
