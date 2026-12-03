@@ -2,16 +2,15 @@
 
 Each row contains a decision for the project owner. Set its status to `open`, `approved`, `declined`, or `done`.
 
-## Status for whoever takes over (2026-12-03)
+## Status for whoever takes over
 
 Summary so a new agent (Claude, Codex or another) knows what is in progress before picking up a row of the table.
 
-- **PRs from the 2026-12-03 audits:** #174 to #180 are already on `main` (documentation, `pin-project-lite` library, interface and languages, saving, formulas and diagnosis, connection, Claude Desktop from the Microsoft Store).
-- **Open PR [#181](https://github.com/samuvieceli/obd2-scanner/pull/181)** (LTFT alert only after 5 s out of limits, real Onix session): waits for the owner's OK to merge. It also adds three rows to this table (remember the protocol, alerts in the debug diary, report without engine-off frames). Do not redo that work: wait for the merge or comment on the PR itself.
+- **In progress:** what an AI is working on right now is the open draft PRs (each with its handoff card, T5). List them with the command in `AGENTS.md`, section "Trabalho em paralelo, créditos e retomada". This file does not keep that list, so it never goes stale.
 - **Version 0.9.0-beta:** the GitHub draft is still from the 2026-12-01 `main` (`eb67a76`) and **must not be published** without the owner asking. Rebuild it only after `main` CI is green (see `docs/DECISOES-RECENTES.md`).
 - **Before the next car test:** the program installed on the owner's computer is older than `main` (old recording format, without the 2026-12-03 fixes). The owner should install the latest CI build (artifact `obd2-scanner-windows-pacotes`).
 - **Actions only the owner does on GitHub:** dismiss [Dependabot alert #1](https://github.com/samuvieceli/obd2-scanner/security/dependabot/1) (`glib`, Linux build only) as "Vulnerable code is not actually used"; add the `aprovado-pelo-dono` label to PRs touching rules, `.github/` or the checker.
-- **Rows of this table:** only implement a row whose status is `approved`. `open` rows wait for the owner's decision; what depends on the car or Windows is in `docs/TESTAR-NO-WINDOWS.md`. The full audit reports live outside the repository, in the owner's project folder (`obd2/analises/`).
+- **Rows of this table:** add new rows only at the end. Only implement a row whose status is `approved`. `open` rows wait for the owner's decision; what depends on the car or Windows is in `docs/TESTAR-NO-WINDOWS.md`. The full audit reports live outside the repository, in the owner's project folder (`obd2/analises/`).
 
 | Date | Topic | Decision requested | Recommendation | Status |
 | --- | --- | --- | --- | --- |
