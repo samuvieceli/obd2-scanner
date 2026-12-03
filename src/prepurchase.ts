@@ -508,7 +508,7 @@ export function writeChecks(list: SavedCheck[], store?: Pick<Storage, "setItem">
 
 /** Adds or replaces (same id) a check; the newest MAX_CHECKS are kept. */
 export function saveCheck(c: SavedCheck, store?: Pick<Storage, "getItem" | "setItem">) {
-  writeChecks([...loadChecks(store).filter((x) => x.id !== c.id), c], store);
+  return writeChecks([...loadChecks(store).filter((x) => x.id !== c.id), c], store);
 }
 
 export function deleteCheck(id: string, store?: Pick<Storage, "getItem" | "setItem">) {

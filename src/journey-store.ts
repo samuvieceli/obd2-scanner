@@ -127,18 +127,21 @@ export async function loadLog(id: string, { strict = false } = {}): Promise<Jour
   }
 }
 
-/** Repairs an earlier metadata-only restore without replacing local samples. */
-export async function restoreMissingLog(id: string, log: JourneyLog): Promise<boolean> {
+/** Adds missing samples only to a trip that still belongs to the same car. */
+export async function restoreMissingLog(id: string, profileId: string, log: JourneyLog): Promise<boolean> {
   try {
-    await run([META, LOGS], "readwrite", (tx) => {
+    return (await run([META, LOGS], "readwrite", (tx) => {
       const meta = tx.objectStore(META).get(id);
       const logs = tx.objectStore(LOGS);
       const existing = logs.get(id);
+      let sameTrip = false;
       existing.onsuccess = () => {
-        if (meta.result && !meta.result.active && !existing.result) logs.add({ id, log });
+        const saved = meta.result as JourneyMeta | undefined;
+        sameTrip = saved?.profileId === profileId && !saved.active;
+        if (sameTrip && !existing.result) logs.add({ id, log });
       };
-    });
-    return true;
+      return () => sameTrip;
+    })) ?? false;
   } catch {
     return false;
   }

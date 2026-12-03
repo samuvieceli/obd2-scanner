@@ -22,12 +22,12 @@ export function getTheme(): Theme {
   return "dark";
 }
 
-export function applyTheme(theme: Theme = getTheme()) {
+export function applyTheme(theme: Theme = getTheme(), remember = true) {
   const root = document.documentElement;
   if (theme === "system") root.removeAttribute("data-theme");
   else root.setAttribute("data-theme", theme);
   try {
-    localStorage.setItem("theme", theme);
+    if (remember) localStorage.setItem("theme", theme);
   } catch {
     /* ignore */
   }

@@ -6,7 +6,7 @@
 // changing units never changes stored data.
 import { fmtNum, getLang, setLang, setTextFilter, type Lang, type Params } from "./i18n";
 import { prefs, relabelProfileName, savePrefs, setFuelRegion } from "./prefs";
-import { emit } from "./store";
+import { emit, isDemo } from "./store";
 import { LANG_FUELS, LANG_UNITS, UNIT_PRESETS } from "./unit-presets";
 
 export interface UnitPrefs {
@@ -50,6 +50,7 @@ export function saveUnits(change: Partial<UnitPrefs>) {
  * region can still be adjusted afterwards in Settings. Every screen is redrawn at once.
  */
 export function changeLanguage(lang: Lang) {
+  if (isDemo()) return;
   const from = getLang();
   savePrefs({
     units: { ...UNIT_PRESETS[LANG_UNITS[lang]] },

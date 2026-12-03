@@ -35,6 +35,12 @@ impl FileGrants {
             .and_then(|i| self.0.remove(i))
             .is_some()
     }
+
+    fn contains(&self, path: &Path, write: bool) -> bool {
+        self.0
+            .iter()
+            .any(|(p, kind, at)| p == path && *kind == write && at.elapsed() < GRANT_TTL)
+    }
 }
 
 /// Refuse UNC, device paths and mapped network drives before any file I/O.
@@ -195,6 +201,27 @@ pub fn sweep_temp(dir: &Path, depth: u8) {
 pub fn read_grant(state: &AppState, path: &str, allow_blackbox: bool) -> CmdResult<PathBuf> {
     let p = local_file(path, &["json"])?;
     let granted = state.file_grants.lock().unwrap().consume(&p, false);
+    check_recording_grant(state, p, granted, allow_blackbox)
+}
+
+/// Inspect the selected file's identity before asking who owns it. The final
+/// action still consumes the original grant and validates the file again.
+pub fn inspect_recording_grant(
+    state: &AppState,
+    path: &str,
+    allow_blackbox: bool,
+) -> CmdResult<PathBuf> {
+    let p = local_file(path, &["json"])?;
+    let granted = state.file_grants.lock().unwrap().contains(&p, false);
+    check_recording_grant(state, p, granted, allow_blackbox)
+}
+
+fn check_recording_grant(
+    state: &AppState,
+    p: PathBuf,
+    granted: bool,
+    allow_blackbox: bool,
+) -> CmdResult<PathBuf> {
     if granted
         || (allow_blackbox
             && state

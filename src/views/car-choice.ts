@@ -3,23 +3,27 @@
 // connection is saved (store.ts, `notSaving`); the person may also choose to
 // save nothing, which is how an unknown car is used without a profile.
 import { t } from "../i18n";
-import { profilesWithoutVin } from "../prefs";
+import { prefs, profilesWithoutVin, STANDARD_PROFILE } from "../prefs";
 import { button, h } from "../ui";
 
-/** "new": create a profile; "off": save nothing; otherwise the id of a profile without VIN. */
+/** A VIN can only be adopted by a profile that has no VIN yet. */
 export type CarChoice = "new" | "off" | { profileId: string };
 
-export function chooseCar(vin: string | null): Promise<CarChoice> {
+export function chooseCar(vin: string | null, suggestedId: string | undefined, signal: AbortSignal): Promise<CarChoice> {
   return new Promise((resolve) => {
     let answered = false;
     const answer = (choice: CarChoice) => () => {
       if (answered) return;
       answered = true;
+      signal.removeEventListener("abort", cancel);
       box.close();
       box.remove();
       resolve(choice);
     };
-    const waiting = profilesWithoutVin();
+    const cancel = answer("off");
+    const eligible = vin ? profilesWithoutVin() : prefs().profiles.filter((p) => p.id !== STANDARD_PROFILE);
+    const suggested = eligible.find((p) => p.id === suggestedId);
+    const waiting = suggested ? [suggested, ...eligible.filter((p) => p !== suggested)] : eligible;
     const adopt = waiting.map((p) =>
       button(t(vin ? "carSave.adopt" : "carSave.adoptNoVin", { name: p.name }), answer({ profileId: p.id }), vin ? "secondary" : "primary"),
     );
@@ -37,6 +41,7 @@ export function chooseCar(vin: string | null): Promise<CarChoice> {
       },
       h("h2", { id: "car-choice-title" }, t("carSave.title")),
       h("p", null, vin ? t("carSave.newVin", { vin }) : t("carSave.noVin")),
+      suggested ? h("p", null, t("carSave.suggested", { name: suggested.name })) : null,
       h("p", { class: "muted small" }, t("carSave.waiting")),
       h("div", { class: "actions stack" }, ...(vin ? [create, ...adopt] : [...adopt, create])),
       h("p", { class: "muted small" }, t("carSave.offHelp")),
@@ -44,5 +49,6 @@ export function chooseCar(vin: string | null): Promise<CarChoice> {
     );
     document.body.append(box);
     box.showModal();
+    signal.addEventListener("abort", cancel, { once: true });
   });
 }

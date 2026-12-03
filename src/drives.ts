@@ -210,5 +210,5 @@ export function usualKmPerL(drives: StoredDrive[], group: FuelGroup): number | u
 
 /** Forgets one car's drives; the other cars keep theirs. */
 export function clearDrives(profileId: string) {
-  saveDrives(loadDrives().filter((d) => d.profileId !== profileId));
+  return saveDrives(loadDrives().filter((d) => d.profileId !== profileId));
 }

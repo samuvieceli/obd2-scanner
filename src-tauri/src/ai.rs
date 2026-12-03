@@ -8,7 +8,6 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use obd_ai::crypto::SystemProtector;
@@ -209,16 +208,6 @@ fn withdraw_saved(state: &AppState, id: &str) -> CmdResult<()> {
     }
 }
 
-/// Copies a recording into the AI folder when access is on (a recording
-/// the user made, or one the black box saved). Off the calling thread; a
-/// failure only means the AI will not see that recording.
-pub fn copy_if_enabled(dir: Option<PathBuf>, session: Arc<Session>, source: Source) {
-    if dir.is_some() && !session.frames.is_empty() {
-        let generation = consent_generation();
-        std::thread::spawn(move || copy_now(dir, &session, source, generation));
-    }
-}
-
 pub fn consent_generation() -> u64 {
     CONSENT_GENERATION.load(Ordering::Acquire)
 }
@@ -227,24 +216,28 @@ pub fn consent_generation() -> u64 {
 /// checked again under the lock, so a copy waiting while the user pressed
 /// "Apagar tudo da IA" is not written afterwards; and only an existing
 /// folder is used, never a new key.
-pub fn copy_now(dir: Option<PathBuf>, session: &Session, source: Source, generation: u64) {
-    let Some(dir) = dir else { return };
+pub fn copy_automatic(
+    dir: Option<PathBuf>,
+    session: &Session,
+    owner: &str,
+    path: &Path,
+    generation: u64,
+) -> CmdResult<()> {
+    let Some(dir) = dir else { return Ok(()) };
     // Never hand the AI the virtual car's data as if it were a real car's.
-    if session.frames.is_empty() || session.is_demo() {
-        return;
+    if session.frames.is_empty() || crate::history::is_demo_session(session) {
+        return Ok(());
     }
-    if check_consent(&dir, generation).is_err() {
-        return;
+    check_consent(&dir, generation)?;
+    let _writer = access_lock(&dir, false)?;
+    check_consent(&dir, generation)?;
+    if path.is_file() {
+        let store = Store::open_existing(&dir, &SystemProtector).map_err(store_error)?;
+        store
+            .add_for_profile(session, "", Source::Automatic, false, Some(owner))
+            .map_err(store_error)?;
     }
-    let Ok(_writer) = access_lock(&dir, false) else {
-        return;
-    };
-    if check_consent(&dir, generation).is_err() {
-        return;
-    }
-    if let Ok(store) = Store::open_existing(&dir, &SystemProtector) {
-        let _ = store.add(session, "", source, false);
-    }
+    Ok(())
 }
 
 /// What the settings screen shows.
@@ -451,28 +444,51 @@ fn copy_import(
     generation: u64,
     session: &Session,
     label: &str,
-    source: Source,
+    owner: &crate::history::HistoryVehicle,
 ) -> CmdResult<()> {
     let _writer = access_lock(dir, false)?;
     check_consent(dir, generation)?;
     let store = Store::open_existing(dir, &SystemProtector).map_err(store_error)?;
-    if session.is_demo() && matches!(source, Source::Imported) {
+    if crate::history::is_demo_session(session) {
         return Err(CmdError::other(
             "ai_demo",
             "demo recordings stay out of the AI folder",
         ));
     }
-    if !session.is_demo() {
-        store
-            .add(session, label, source, matches!(source, Source::Imported))
-            .map_err(store_error)?;
+    if !owner.owns_import(session) {
+        return Err(CmdError::other("file", "recording has no matching owner"));
     }
+    store
+        .add_for_profile(
+            session,
+            label,
+            Source::Imported,
+            true,
+            owner.identified_profile_id(),
+        )
+        .map_err(store_error)?;
     Ok(())
 }
 
 /// Adds a recording file (JSON) the user picked, marked for the AI.
 #[tauri::command]
-pub(crate) async fn ai_add_file(state: State<'_, AppState>, path: String) -> CmdResult<AiStatus> {
+pub(crate) async fn ai_add_file(
+    state: State<'_, AppState>,
+    path: String,
+    vehicle: crate::history::HistoryVehicle,
+) -> CmdResult<AiStatus> {
+    if state
+        .adapter
+        .lock()
+        .unwrap()
+        .as_ref()
+        .is_some_and(|adapter| adapter.transport.starts_with("Demo"))
+    {
+        return Err(CmdError::other(
+            "ai_demo",
+            "recordings cannot be copied during a demo",
+        ));
+    }
     let dir = folder(&state)?;
     let path = crate::files::read_grant(&state, &path, false)?;
     let generation = consent_generation();
@@ -483,7 +499,7 @@ pub(crate) async fn ai_add_file(state: State<'_, AppState>, path: String) -> Cmd
             .file_stem()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        copy_import(&dir, generation, &session, &label, Source::Imported)?;
+        copy_import(&dir, generation, &session, &label, &vehicle)?;
         status(&dir)
     })
     .await
@@ -493,6 +509,18 @@ pub(crate) async fn ai_add_file(state: State<'_, AppState>, path: String) -> Cmd
 /// how many were new.
 #[tauri::command]
 pub(crate) async fn ai_import_automatic(state: State<'_, AppState>) -> CmdResult<usize> {
+    if state
+        .adapter
+        .lock()
+        .unwrap()
+        .as_ref()
+        .is_some_and(|adapter| adapter.transport.starts_with("Demo"))
+    {
+        return Err(CmdError::other(
+            "ai_demo",
+            "recordings cannot be copied during a demo",
+        ));
+    }
     let dir = folder(&state)?;
     let generation = consent_generation();
     let auto_dir = state.blackbox.lock().unwrap().dir.clone();
@@ -516,20 +544,108 @@ pub(crate) async fn ai_import_automatic(state: State<'_, AppState>) -> CmdResult
         let before = with_store(&dir, |s| s.list())?.len();
         let mut failed = None;
         for p in files {
-            // A damaged file is skipped; the others still go in.
-            if let Ok(session) = crate::read_session(&p)
-                && let Err(e) = copy_import(&dir, generation, &session, "", Source::Automatic)
+            if let Some(owner) = p
+                .file_name()
+                .and_then(|name| name.to_str())
+                .and_then(crate::blackbox::owner_of)
+                && let Ok(session) = crate::read_session(&p)
+                && let Err(error) =
+                    copy_automatic(Some(dir.clone()), &session, &owner, &p, generation)
             {
-                failed = Some(e);
+                failed = Some(error);
             }
         }
         check_consent(&dir, generation)?;
         let after = with_store(&dir, |s| s.list())?.len();
         match failed {
-            Some(e) if after == before => Err(e),
-            // Only the ones that were not in the folder yet.
+            Some(error) if after == before => Err(error),
             _ => Ok(after.saturating_sub(before)),
         }
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn ai_remove_profile_data(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    vehicle: crate::history::HistoryVehicle,
+) -> CmdResult<()> {
+    let owner = vehicle
+        .identified_profile_id()
+        .ok_or_else(|| CmdError::other("file", "missing vehicle profile"))?
+        .to_owned();
+    let dir = folder(&state).ok();
+    blocking(move || {
+        let state = app.state::<AppState>();
+        {
+            let _archive = state.history_io.lock().unwrap();
+            state
+                .recorder
+                .lock()
+                .unwrap()
+                .remove_profile_backups(&vehicle)?;
+        }
+        let Some(dir) = dir else { return Ok(()) };
+        let _writer = access_lock(&dir, true)?;
+        match Store::open_existing(&dir, &SystemProtector) {
+            Ok(store) => store.remove_profile(&owner).map_err(store_error),
+            Err(Error::Disabled) => Ok(()),
+            Err(error) => Err(store_error(error)),
+        }
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn ai_rename_profile(
+    app: AppHandle,
+    vehicle: crate::history::HistoryVehicle,
+) -> CmdResult<()> {
+    let vehicle = vehicle.normalized();
+    let name = vehicle
+        .profile_name
+        .as_deref()
+        .filter(|name| !name.is_empty() && name.chars().count() <= 40)
+        .ok_or_else(|| CmdError::other("file", "missing profile name"))?;
+    if vehicle.identified_profile_id().is_none() || vehicle.demo {
+        return Err(CmdError::other("file", "missing vehicle profile"));
+    }
+    let name = name.to_owned();
+    blocking(move || {
+        let state = app.state::<AppState>();
+        if state
+            .adapter
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|adapter| adapter.transport.starts_with("Demo"))
+        {
+            return Err(CmdError::other(
+                "ai_demo",
+                "cannot rename a profile during a demo",
+            ));
+        }
+        let dir = folder(&state).ok();
+        let _writer = dir
+            .as_deref()
+            .map(|dir| access_lock(dir, true))
+            .transpose()?;
+        let ids = {
+            let _archive = state.history_io.lock().unwrap();
+            let ids = crate::history::rename_profile(&state, &vehicle)?;
+            state.recorder.lock().unwrap().rename_profile(&vehicle);
+            ids
+        };
+        crate::debug::rename_active_vehicle(&state, &vehicle)?;
+        if let Some(dir) = dir {
+            match Store::open_existing(&dir, &SystemProtector) {
+                Ok(store) => saved::rename_profile(&store, &ids, &name).map_err(store_error)?,
+                Err(Error::Disabled) => {}
+                Err(error) => return Err(store_error(error)),
+            }
+        }
+        Ok(())
     })
     .await
 }

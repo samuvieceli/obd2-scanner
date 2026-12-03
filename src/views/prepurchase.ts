@@ -13,8 +13,9 @@
 // ../prepurchase.ts; this file gathers the reads and draws the screen.
 import { api, type DtcInfo, type FreezeFrame } from "../api";
 import { fmtNum, getLang, pidText, t } from "../i18n";
-import { emit, freshValue, isDemo, isSupported, on, state } from "../store";
-import { newProfile, prefs, savePrefs } from "../prefs";
+import { freshValue, isDemo, isSupported, notSaving, on, state } from "../store";
+import { addProfileForVin, prefs } from "../prefs";
+import { canImportVehicleData } from "../recording-owner";
 import { BatteryTest } from "../battery";
 import {
   IdleCollector,
@@ -67,7 +68,7 @@ interface Run {
   freeze?: FreezeFrame;
   /** Steps already done (or skipped). */
   done: Set<Step>;
-  origin?: { connectionId: number; linkRevision: number; demo: boolean };
+  origin?: { connectionId: number; linkRevision: number; demo: boolean; unsaved: boolean };
   driveId?: string;
 }
 
@@ -333,15 +334,18 @@ function historyCard(draw: () => void): HTMLElement {
  */
 function boughtButton(c: SavedCheck, draw: () => void): HTMLElement | null {
   const vin = normalizeVin(c.vin);
-  if (!vin) return null;
+  if (!vin || !canImportVehicleData()) return null;
   const owner = prefs().profiles.find((p) => normalizeVin(p.vin) === vin);
   if (owner) return h("span", { class: "muted small" }, t("prepurchase.history.isProfile", { name: owner.name }));
   return button(t("prepurchase.history.bought"), () => {
-    const created = { ...newProfile(c.name.trim().slice(0, 40) || t("profiles.newName", { n: prefs().profiles.length + 1 }), crypto.randomUUID()), vin };
-    savePrefs({ profiles: [...prefs().profiles, created] });
-    emit("profile");
-    toast(t("prepurchase.history.boughtDone", { name: created.name }), "ok");
-    draw();
+    if (!canImportVehicleData()) return;
+    try {
+      const created = addProfileForVin(vin, c.name.trim().slice(0, 40), false);
+      toast(t("prepurchase.history.boughtDone", { name: created.name }), "ok");
+      draw();
+    } catch (error) {
+      toast(errorText(error), "error");
+    }
   }, "ghost", { title: t("prepurchase.history.boughtHelp") });
 }
 
@@ -406,7 +410,7 @@ function stepView(page: HTMLElement, r: Run, draw: () => void): (() => void) | v
     );
     return;
   }
-  if (needsCar) r.origin ??= { connectionId: state.connectionId, linkRevision: state.linkRevision, demo: isDemo() };
+  if (needsCar) r.origin ??= { connectionId: state.connectionId, linkRevision: state.linkRevision, demo: isDemo(), unsaved: notSaving() };
   switch (r.step) {
     case "info":
       return infoStep(box, r, go);
@@ -926,15 +930,16 @@ function resultStep(box: HTMLElement, r: Run, draw: () => void) {
     dtcText: r.dtcText,
   };
   // The virtual car's result is shown but never enters the history.
-  const demo = r.origin?.demo ?? false;
-  if (!demo) saveCheck(saved);
+  const demo = isDemo() || r.origin?.demo === true;
+  const canSave = !demo && !r.origin?.unsaved && !!saved.vin && canImportVehicleData();
+  const stored = canSave && saveCheck(saved);
   r.done.add("result");
   box.append(
-    h("p", { class: "muted small" }, t(demo ? "demoMode.prepurchase" : "prepurchase.result.saved")),
+    h("p", { class: "muted small" }, t(demo ? "demoMode.prepurchase" : stored ? "prepurchase.result.saved" : "prepurchase.result.previewOnly")),
     h(
       "div",
       { class: "actions" },
-      button(t("prepurchase.reportButton"), () => openReport(buildPrepurchaseHtml(saved, state.appVersion), "obd2-pre-compra"), "primary"),
+      button(t("prepurchase.reportButton"), () => openReport(buildPrepurchaseHtml(saved, state.appVersion), "obd2-pre-compra", undefined, false, !stored), "primary"),
       button(t("prepurchase.result.newCheck"), () => {
         run = newRun();
         draw();

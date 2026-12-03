@@ -3,7 +3,7 @@
 // tablet lies on the dashboard and reflects on the windshield.
 import { activeAlerts } from "../alerts";
 import { pidText, t } from "../i18n";
-import { displayKeys, hasLiveSource, on, shownValue, state } from "../store";
+import { displayKeys, hasLiveSource, isDemo, on, shownValue, state } from "../store";
 import { warmBadge, button, clear, fmtValue, h, notConnected, toast, errorText, unitOf } from "../ui";
 import { autoStartReading, markButton, readingLabel, startPolling } from "./dashboard";
 import { enterMini } from "./mini";
@@ -19,6 +19,7 @@ function load(key: string): string | null {
   }
 }
 function save(key: string, value: string) {
+  if (isDemo()) return;
   try {
     localStorage.setItem(key, value);
   } catch {

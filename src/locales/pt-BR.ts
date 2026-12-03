@@ -142,6 +142,11 @@ const ptBR = {
   },
   /** Demonstration mode (virtual car): nothing of it is kept as the car's history. */
   carSave: {
+    suggested: "A central parece ser a do perfil \"{name}\". Confirme o carro antes de salvar.",
+    changedVinQuestion: "O chassi lido mudou de {previous} para {vin}. Confirma que este é outro carro?",
+    importBlocked: "Saia da demonstração ou encerre a conexão sem gravação antes de salvar esses dados.",
+    reportPreview: "O relatório está disponível para visualização. Ele só pode ser salvo quando pertence a um perfil e a gravação está autorizada.",
+    profileDeleting: "Aguarde a exclusão do perfil para conectar.",
     recognized: "Carro reconhecido pela central do motor: perfil \"{name}\".",
     notThisCar: "Não é este carro",
     title: "Qual carro é este?",
@@ -835,6 +840,7 @@ const ptBR = {
     },
     result: {
       saved: "Checagem salva no histórico. Ela aparece no início desta tela para comparar com outros carros.",
+      previewOnly: "Checagem disponível para visualização. Para guardar, é preciso identificar o chassi e permitir gravações nesta conexão.",
       newCheck: "Checar outro carro",
       backStart: "Voltar ao início",
     },
@@ -2118,7 +2124,8 @@ const ptBR = {
     },
   },
   backup: {
-    orphans: "{n} viagem(ns) da cópia ficaram de fora porque o carro delas não está na cópia.",
+    orphans: "{n} item(ns) da cópia ficaram de fora porque não foi possível confirmar a qual carro pertencem.",
+    saveWhileUnsaved: "Saia da demonstração ou encerre a conexão sem gravação antes de criar a cópia.",
     restoreWhileActive: "Encerre a conexão, a gravação e a viagem em andamento antes de restaurar a cópia.",
     restoring: "Aguarde o término da restauração para conectar.",
     title: "Cópia de segurança",
@@ -2185,8 +2192,8 @@ const ptBR = {
     vinUnknown: "aguardando a primeira conexão",
     switched: "Carro reconhecido: perfil \"{name}\" selecionado.",
     sameCarTitle: "É o mesmo carro?",
-    sameCarQuestion: "O adaptador reconectou, mas o carro não informou o chassi (VIN). Sem ele, o programa não consegue confirmar que é o mesmo carro de antes. É o mesmo carro?",
-    sameCarRecording: "A gravação continua enquanto você decide. Se for outro carro, ela termina agora.",
+    sameCarQuestion: "Nesta leitura o carro não informou o chassi (VIN). Confirma que é o mesmo carro de antes?",
+    sameCarRecording: "A gravação fica pausada até você responder. Ela continua se você confirmar o mesmo carro.",
     sameCarYes: "Sim, é o mesmo carro",
     sameCarNo: "Não, é outro carro",
     sameCarKept: "Certo: a gravação, a viagem e o perfil do carro continuam.",

@@ -104,9 +104,14 @@ impl AppState {
 
     fn close_connection(&self, app: &AppHandle) {
         let old = self.worker.lock().unwrap().take();
+        debug::suspend_vehicle_capture(self);
         // Joining saves the final black box clip with the old adapter and car.
         drop(old);
-        debug::set_demo_connected(false);
+        {
+            let mut blackbox = self.blackbox.lock().unwrap();
+            blackbox.enabled = false;
+            blackbox.owner = None;
+        }
         self.stop_active_recording(app);
         *self.adapter.lock().unwrap() = None;
         *self.identity.lock().unwrap() = VehicleIdentity::default();
@@ -577,19 +582,12 @@ async fn connect(
         check_connection_attempt(&cancelled)?;
         elm.set_deadline(None);
         let adapter = elm.info.clone();
-        if matches!(request.target, ConnectionTarget::Demo) {
-            debug::note_history_vehicle(history::HistoryVehicle {
-                demo: true,
-                ..Default::default()
-            });
-        }
         if debug::on() && !matches!(request.target, ConnectionTarget::Demo) {
             debug::link(
                 "connected",
                 Some(serde_json::json!({ "adapter": adapter, "vehicle_error": vehicle_error })),
             );
         }
-        debug::set_demo_connected(matches!(request.target, ConnectionTarget::Demo));
         let connection_id = request.connection_id;
         let reconnect_off = match &request.target {
             ConnectionTarget::Serial { port, .. } if request.auto_reconnect && serial.is_none() => {
@@ -1101,10 +1099,19 @@ fn current_year() -> u16 {
 async fn read_vehicle_info(app: AppHandle, state: State<'_, AppState>) -> CmdResult<VehicleInfo> {
     let (adapter, identity, voltage) = on_worker(&state, move |elm| {
         let identity = elm.read_vehicle_identity();
+        let state = app.state::<AppState>();
+        let previous = state.identity.lock().unwrap().vin.clone();
+        if previous
+            .as_ref()
+            .zip(identity.vin.as_ref())
+            .is_some_and(|(old, new)| !old.eq_ignore_ascii_case(new))
+        {
+            state.stop_active_recording(&app);
+        }
         if let Some(v) = &identity.vin {
             debug::DIARY.add_vin(v);
         }
-        *app.state::<AppState>().identity.lock().unwrap() = identity.clone();
+        *state.identity.lock().unwrap() = identity.clone();
         Ok((elm.info.clone(), identity, elm.battery_voltage().ok()))
     })
     .await?;
@@ -1267,19 +1274,20 @@ async fn start_recording(
         let state = app.state::<AppState>();
         let _io = state.connection_io.lock().unwrap();
         check_connection_attempt(&attempt)?;
-        if state
-            .worker
-            .lock()
-            .unwrap()
-            .as_ref()
-            .is_none_or(|worker| worker.connection_id != connection_id)
-        {
-            return Err(ObdError::NotConnected.into());
-        }
+        let suspended = {
+            let worker = state.worker.lock().unwrap();
+            worker
+                .as_ref()
+                .filter(|worker| worker.connection_id == connection_id)
+                .ok_or(ObdError::NotConnected)?
+                .recording_suspended()
+        };
+        let mut vehicle = vehicle.unwrap_or_default().normalized();
+        vehicle.demo |= suspended || vehicle.identified_profile_id().is_none();
         let mut template = session_template(&state);
         template.fuel_snapshot = fuel_snapshot;
         let mut r = state.recorder.lock().unwrap();
-        r.start(template, vehicle.unwrap_or_default());
+        r.start(template, vehicle);
         if let Some(id) = r.active_id() {
             let mut scopes = state.recording_scope.lock().unwrap();
             if !scopes.iter().any(|(known, _)| known == id) {
@@ -1295,9 +1303,47 @@ async fn start_recording(
     .await
 }
 
+/// Pauses recording when the active link's vehicle is temporarily uncertain.
+#[tauri::command]
+fn set_recording_suspended(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    connection_id: u64,
+    link_revision: u64,
+    suspended: bool,
+) -> CmdResult<()> {
+    {
+        let worker = state.worker.lock().unwrap();
+        let worker = worker
+            .as_ref()
+            .filter(|worker| worker.connection_id == connection_id)
+            .ok_or(ObdError::NotConnected)?;
+        if state.link_revision.load(Ordering::Relaxed) != link_revision {
+            return Err(ObdError::NotConnected.into());
+        }
+        if !worker.set_recording_suspended(suspended, link_revision) {
+            return Err(ObdError::NotConnected.into());
+        }
+    }
+    if suspended {
+        debug::suspend_vehicle_capture_scoped(&state, Some(link_revision));
+        blackbox::suspend_vehicle_capture_scoped(&app, &state, Some(link_revision));
+    }
+    Ok(())
+}
+
 /// Marks this moment of the recording (the driver felt a problem).
 #[tauri::command]
 async fn add_mark(state: State<'_, AppState>) -> CmdResult<RecordingStatus> {
+    if state
+        .worker
+        .lock()
+        .unwrap()
+        .as_ref()
+        .is_some_and(Worker::recording_suspended)
+    {
+        return Err(ObdError::NotConnected.into());
+    }
     let mut r = state.recorder.lock().unwrap();
     r.mark()
         .ok_or_else(|| CmdError::other("not_recording", "no recording in progress"))?;
@@ -1329,8 +1375,13 @@ async fn add_recording_diagnostics(
 ) -> CmdResult<bool> {
     blocking(move || {
         let state = app.state::<AppState>();
-        let _archive = state.history_io.lock().unwrap();
         if state.link_revision.load(Ordering::Relaxed) != link_revision
+            || state
+                .worker
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(Worker::recording_suspended)
             || !state
                 .recording_scope
                 .lock()
@@ -1340,6 +1391,7 @@ async fn add_recording_diagnostics(
         {
             return Ok(false);
         }
+        let _archive = state.history_io.lock().unwrap();
         let (attached, is_active, demo) = {
             let mut r = state.recorder.lock().unwrap();
             let is_active = r.active_id() == Some(id.as_str());
@@ -1424,6 +1476,8 @@ async fn create_recording_report(
     state: State<'_, AppState>,
     path: Option<String>,
     recording_id: Option<String>,
+    vehicle: Option<history::HistoryVehicle>,
+    preview_only: Option<bool>,
 ) -> CmdResult<CreatedRecordingReport> {
     let path = path
         .as_deref()
@@ -1431,8 +1485,8 @@ async fn create_recording_report(
         .transpose()?;
     blocking(move || {
         let state = app.state::<AppState>();
-        let (id, session) = if let Some(path) = path {
-            (None, Arc::new(read_session(&path)?))
+        let (id, session, vehicle) = if let Some(path) = path {
+            (None, Arc::new(read_session(&path)?), vehicle)
         } else {
             let last = {
                 let recorder = state.recorder.lock().unwrap();
@@ -1446,24 +1500,33 @@ async fn create_recording_report(
                         recorder
                             .last
                             .clone()
-                            .map(|session| (capture.id.clone(), session))
+                            .map(|session| (capture.id.clone(), session, capture.vehicle.clone()))
                     })
             };
-            if let Some((id, session)) = last {
-                (Some(id), session)
+            if let Some((id, session, vehicle)) = last {
+                (Some(id), session, Some(vehicle))
             } else if let Some(id) = recording_id {
                 let session = history::load_recording(&state, &format!("recording:{id}"))?;
-                (Some(id), Arc::new(session))
+                (Some(id), Arc::new(session), None)
             } else {
                 return Err(CmdError::other("no_recording", "nothing recorded yet"));
             }
         };
         let report = obd_core::report::RecordingReport::from_session(&session);
-        let (history_item, history_error) =
-            match history::archive_report(&state, id.as_deref(), &session) {
+        let is_demo = state
+            .adapter
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|adapter| adapter.transport.starts_with("Demo"));
+        let (history_item, history_error) = if preview_only.unwrap_or(false) || is_demo {
+            (None, None)
+        } else {
+            match history::archive_report(&state, id.as_deref(), vehicle.as_ref(), &session) {
                 Ok(item) => (item, None),
                 Err(error) => (None, Some(error)),
-            };
+            }
+        };
         Ok(CreatedRecordingReport {
             report,
             history_item,
@@ -1495,6 +1558,15 @@ async fn export_session(
     path: String,
     recording_id: Option<String>,
 ) -> CmdResult<Option<CmdError>> {
+    if state
+        .adapter
+        .lock()
+        .unwrap()
+        .as_ref()
+        .is_some_and(|a| a.transport.starts_with("Demo"))
+    {
+        return Err(CmdError::other("file", "cannot export from a demo"));
+    }
     let (id, session, unsaved) = {
         let r = state.recorder.lock().unwrap();
         let id = r
@@ -1523,14 +1595,14 @@ async fn export_session(
         "json" => &["json"][..],
         _ => return Err(CmdError::other("format", "unknown export format")),
     };
+    if unsaved || history::is_demo_session(&session) {
+        return Err(CmdError::other("file", "this recording is memory-only"));
+    }
     let path = files::write_grant(&state, &path, extensions)?;
     blocking(move || {
         write_recording(&session, &format, &path)?;
         debug::saved("recording_export", &path);
-        if !session.is_demo()
-            && !unsaved
-            && let Some(id) = id
-        {
+        if let Some(id) = id {
             let error = history::keep_exported_recording(&app.state::<AppState>(), &id).err();
             if error.is_none() {
                 ai::schedule_saved_sync(app.clone());
@@ -1574,7 +1646,35 @@ fn check_format_version(session: &Session) -> CmdResult<()> {
     Ok(())
 }
 
-pub(crate) fn read_session(path: &std::path::Path) -> CmdResult<Session> {
+#[tauri::command]
+async fn recording_file_identity(
+    state: State<'_, AppState>,
+    path: String,
+) -> CmdResult<RecordingFileIdentity> {
+    let path = files::inspect_recording_grant(&state, &path, true)?;
+    blocking(move || {
+        #[derive(Deserialize)]
+        struct Header {
+            adapter: String,
+            #[serde(default)]
+            vehicle: VehicleIdentity,
+        }
+        let header: Header = read_recording_json(&path)?;
+        Ok(RecordingFileIdentity {
+            adapter: header.adapter,
+            vin: header.vehicle.vin,
+        })
+    })
+    .await
+}
+
+#[derive(Serialize)]
+struct RecordingFileIdentity {
+    adapter: String,
+    vin: Option<String>,
+}
+
+fn read_recording_json<T: serde::de::DeserializeOwned>(path: &std::path::Path) -> CmdResult<T> {
     use std::io::Read;
     let text = path
         .to_str()
@@ -1602,8 +1702,13 @@ pub(crate) fn read_session(path: &std::path::Path) -> CmdResult<Session> {
     if reader.get_ref().limit() == 0 {
         return Err(CmdError::other("file", "recording exceeds 500 MB"));
     }
-    check_format_version(&result)?;
     Ok(result)
+}
+
+pub(crate) fn read_session(path: &std::path::Path) -> CmdResult<Session> {
+    let session = read_recording_json(path)?;
+    check_format_version(&session)?;
+    Ok(session)
 }
 
 /// Interprets a window of recorded frames (used while replaying a recording,
@@ -1788,11 +1893,13 @@ pub fn run() {
             send_raw,
             restore_adapter,
             start_recording,
+            set_recording_suspended,
             stop_recording,
             add_mark,
             add_recording_diagnostics,
             recording_report,
             create_recording_report,
+            recording_file_identity,
             get_recording_status,
             recovered_recording,
             history::history_list,
@@ -1822,6 +1929,8 @@ pub fn run() {
             ai::ai_status,
             ai::ai_set_config,
             ai::ai_add_file,
+            ai::ai_remove_profile_data,
+            ai::ai_rename_profile,
             ai::ai_import_automatic,
             ai::ai_set_marked,
             ai::ai_remove,

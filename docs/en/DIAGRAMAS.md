@@ -536,7 +536,7 @@ flowchart TB
     ask -- "profile without VIN yet" --> adopt["That profile keeps the VIN"]
     ask -- "do not save" --> off["Shows the readings,<br/>keeps nothing"]
     switch & learn & adopt --> use["Consumption, alerts, performance and history<br/>use only that car's data"]
-    demo["Demo mode"] --> padrao["Clean Default profile,<br/>removed on exit; nothing saved"]
+    demo["Demo mode"] --> padrao["Default profile in memory,<br/>discarded on exit"]
 
     raw["Value from the car<br/>(metric: km/h, °C, kPa)"] --> conv["units.ts<br/>converts only when displaying"]
     conv --> screen["Screen: mph, °F, psi, bar,<br/>miles, gallons, mpg..."]
@@ -638,14 +638,14 @@ flowchart LR
     snap1 & frames & snap2 --> rec[("Recording in memory")]
     rec -- "real vehicle" --> queue["Limited queue"] --> backup[("JSONL backup")]
     stop --> decide["Save or Not now"]
-    rec -- "real vehicle" --> history[("History by vehicle<br/>VIN, profile, or Unidentified")]
+    rec -- "confirmed profile and saving allowed" --> history[("History by vehicle<br/>profile VIN or profile ID")]
     decide --> ask["Generate report?"]
     ask -- yes --> sum
     pick["Local file picker"] --> validate["Rust validates"] --> pages["Batched readings for the window"]
     rec -- "Report button" --> sum["report.rs:<br/>average and ranges by phase,<br/>grouped coverage, runs,<br/>findings and assessment limits"]
     sum --> html["Report<br/>(Save PDF / print / HTML)"]
-    sum -- "real vehicle" --> history
-    debug["Completed debug session"] --> history
+    sum -- "confirmed owner and saving allowed" --> history
+    debug["Completed debug diary<br/>with a confirmed profile"] --> history
     old[("Recording from an old version")] -. "without codes<br/>and readiness" .-> sum
 ```
 

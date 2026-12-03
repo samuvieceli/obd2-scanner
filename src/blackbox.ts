@@ -39,16 +39,15 @@ export function eventsText(list: AutoEvent[]): string {
 }
 
 /** Tells the Rust side (on connecting and when the setting changes). */
-async function sync() {
-  if (state.connection !== "connected") return;
-  try {
-    // Not saving this car (demo, profile not settled, "do not save"): the
-    // Rust side keeps nothing, so no clip of it can be written later.
-    // The clips are kept under the profile of the car being saved.
-    await api.setBlackbox(state.blackbox && !notSaving(), getLang(), notSaving() ? null : profile().id);
-  } catch {
-    /* the worker may be closing */
-  }
+let pendingSync = Promise.resolve();
+function sync() {
+  // Serialize updates so an older owner can never win over a newer one.
+  pendingSync = pendingSync.then(async () => {
+    if (state.connection !== "connected") return;
+    const owner = notSaving() ? null : profile().id;
+    await api.setBlackbox(state.blackbox && !!owner, getLang(), owner, state.connectionId, state.linkRevision);
+  }).catch(() => undefined);
+  return pendingSync;
 }
 
 /** Turns the black box on or off (Settings). */
@@ -86,7 +85,7 @@ export async function saveLastMinutes() {
 /** Called by alerts.ts when a value leaves its limits. */
 export function alertTriggered(key: string, now = Date.now()) {
   const p = prefs();
-  if (!state.blackbox || !p.blackboxAlerts || state.playback || state.connection !== "connected") return;
+  if (!canSaveLastMinutes() || !p.blackboxAlerts) return;
   const last = lastAlert.get(key);
   if (last !== undefined && now - last < ALERT_COOLDOWN_MS) return;
   lastAlert.set(key, now);
@@ -126,6 +125,9 @@ export function initBlackbox() {
   });
   // The language of the saved code descriptions follows the program's.
   on("units", () => void sync());
-  on("car-save", () => void sync());
+  on("car-save", () => {
+    lastAlert.clear();
+    void sync();
+  });
   void events.blackbox(news);
 }

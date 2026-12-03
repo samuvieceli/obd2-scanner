@@ -35,20 +35,31 @@ pub(crate) struct HistoryVehicle {
 }
 
 fn vin(value: &str) -> Option<String> {
-    let value = value.trim().to_ascii_uppercase();
+    let value: String = value
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .map(|c| c.to_ascii_uppercase())
+        .collect();
+    if value
+        .as_bytes()
+        .first()
+        .is_some_and(|first| value.bytes().all(|b| &b == first))
+    {
+        return None;
+    }
     obd_core::vin::decode_vin(&value, 2100)
         .valid_format
         .then_some(value)
 }
 
 impl HistoryVehicle {
-    fn identified_profile_id(&self) -> Option<&str> {
+    pub(crate) fn identified_profile_id(&self) -> Option<&str> {
         self.profile_id
             .as_deref()
             .filter(|id| !id.is_empty() && *id != "standard")
     }
 
-    fn normalized(mut self) -> Self {
+    pub(crate) fn normalized(mut self) -> Self {
         self.vin = self.vin.as_deref().and_then(vin);
         if self.identified_profile_id().is_none() {
             self.profile_id = None;
@@ -58,13 +69,54 @@ impl HistoryVehicle {
     }
 
     pub(crate) fn observed_vin(&mut self, observed: Option<&str>) {
-        if let Some(observed) = observed.and_then(vin) {
-            if self.vin.as_deref() != Some(observed.as_str()) {
-                self.profile_id = None;
-                self.profile_name = None;
-            }
+        if self.vin.is_none()
+            && let Some(observed) = observed.and_then(vin)
+        {
             self.vin = Some(observed);
         }
+    }
+
+    /// Do not change an owned capture's identity using a later read from the link.
+    pub(crate) fn accepts_observed_vin(&self, observed: Option<&str>) -> bool {
+        observed.and_then(vin).is_none_or(|observed| {
+            self.vin.as_deref().and_then(vin).as_ref() == Some(&observed)
+                || (self.vin.is_none() && self.identified_profile_id().is_none())
+        })
+    }
+
+    /// Imported files with VIN must match the VIN of the chosen profile.
+    /// Files without VIN can be associated only by an explicit profile choice.
+    pub(crate) fn owns_import(&self, session: &Session) -> bool {
+        !self.demo
+            && !is_demo_session(session)
+            && self.identified_profile_id().is_some()
+            && self.vin.as_deref().and_then(vin) == session.vehicle.vin.as_deref().and_then(vin)
+    }
+
+    pub(crate) fn has_owner(&self) -> bool {
+        !self.demo
+            && (self.identified_profile_id().is_some()
+                || self.vin.as_deref().and_then(vin).is_some())
+    }
+
+    pub(crate) fn belongs_to(&self, profile: &Self) -> bool {
+        if let Some(id) = self.identified_profile_id() {
+            return profile.identified_profile_id() == Some(id);
+        }
+        self.vin.as_deref().and_then(vin).is_some_and(|observed| {
+            profile.vin.as_deref().and_then(vin).as_ref() == Some(&observed)
+        })
+    }
+
+    pub(crate) fn rename_if_owned(&mut self, profile: &Self) -> bool {
+        if self.identified_profile_id().is_some()
+            && self.belongs_to(profile)
+            && self.profile_name != profile.profile_name
+        {
+            self.profile_name.clone_from(&profile.profile_name);
+            return true;
+        }
+        false
     }
 
     fn key(&self) -> String {
@@ -76,6 +128,10 @@ impl HistoryVehicle {
             "unidentified".into()
         }
     }
+}
+
+pub(crate) fn is_demo_session(session: &Session) -> bool {
+    session.is_demo() || session.adapter == "Demo"
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -234,14 +290,28 @@ fn entry(root: &Path, id: &str) -> CmdResult<HistoryEntry> {
 }
 
 fn list(root: &Path) -> CmdResult<Vec<HistoryEntry>> {
+    list_with_mode(root, false)
+}
+
+fn list_with_mode(root: &Path, strict: bool) -> CmdResult<Vec<HistoryEntry>> {
     let folders = match fs::read_dir(root) {
         Ok(folders) => folders,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(io_error(e)),
     };
     let mut entries = Vec::new();
-    for folder in folders.filter_map(Result::ok) {
-        if !folder.file_type().is_ok_and(|kind| kind.is_dir()) {
+    for folder in folders {
+        let folder = match folder {
+            Ok(folder) => folder,
+            Err(error) if strict => return Err(io_error(error)),
+            Err(_) => continue,
+        };
+        let file_type = match folder.file_type() {
+            Ok(file_type) => file_type,
+            Err(error) if strict => return Err(io_error(error)),
+            Err(_) => continue,
+        };
+        if !file_type.is_dir() {
             continue;
         }
         let source = folder.file_name();
@@ -249,7 +319,17 @@ fn list(root: &Path) -> CmdResult<Vec<HistoryEntry>> {
             continue;
         };
         for kind in [Kind::Recording, Kind::Report, Kind::Debug] {
-            if let Ok(item) = entry(root, &format!("{}:{source}", kind.tag())) {
+            let id = format!("{}:{source}", kind.tag());
+            if strict
+                && parts(&id).is_ok()
+                && folder
+                    .path()
+                    .join(kind.metadata())
+                    .try_exists()
+                    .map_err(io_error)?
+            {
+                entries.push(entry(root, &id)?);
+            } else if let Ok(item) = entry(root, &id) {
                 entries.push(item);
             }
         }
@@ -265,7 +345,7 @@ fn list(root: &Path) -> CmdResult<Vec<HistoryEntry>> {
     Ok(entries)
 }
 
-fn prune(root: &Path) -> CmdResult<()> {
+fn prune(state: &AppState, root: &Path) -> CmdResult<()> {
     files::sweep_temp(root, 2);
     let mut retained = HashMap::new();
     for entry in list(root)?.into_iter().filter(|entry| !entry.saved) {
@@ -276,7 +356,9 @@ fn prune(root: &Path) -> CmdResult<()> {
         // One entry Windows keeps locked (antivirus, open file) must not
         // stop the others from being pruned; it is tried again next time.
         if *count > RETAIN_RECENT {
-            let _ = remove_item(root, &entry);
+            if entry.kind != Kind::Debug || remove_original_debug(state, &entry).is_ok() {
+                let _ = remove_item(root, &entry);
+            }
         }
     }
     Ok(())
@@ -289,15 +371,20 @@ pub(crate) fn archive_recording(
     duration_ms: u64,
     session: &Session,
 ) -> CmdResult<()> {
-    if session.is_demo() || capture.vehicle.demo || session.frames.is_empty() {
+    if is_demo_session(session) || !capture.vehicle.has_owner() || session.frames.is_empty() {
         return Ok(());
     }
     let root = root(state)?;
     let entry = HistoryEntry::new(Kind::Recording, capture, ended_at_unix_ms, duration_ms);
-    store_session(&root, &entry, session)
+    store_session(state, &root, &entry, session)
 }
 
-fn store_session(root: &Path, item: &HistoryEntry, session: &Session) -> CmdResult<()> {
+fn store_session(
+    state: &AppState,
+    root: &Path,
+    item: &HistoryEntry,
+    session: &Session,
+) -> CmdResult<()> {
     let (kind, id) = item.parts()?;
     let folder = root.join(id);
     fs::create_dir_all(&folder).map_err(io_error)?;
@@ -312,15 +399,23 @@ fn store_session(root: &Path, item: &HistoryEntry, session: &Session) -> CmdResu
         item.revision = previous.revision;
     }
     write_json(&folder.join(kind.metadata()), &item)?;
-    prune(root)
+    prune(state, root)
 }
 
 pub(crate) fn archive_report(
     state: &AppState,
     recording: Option<&str>,
+    vehicle: Option<&HistoryVehicle>,
     session: &Session,
 ) -> CmdResult<Option<HistoryEntry>> {
-    if session.is_demo() || session.frames.is_empty() {
+    if is_demo_session(session)
+        || session.frames.is_empty()
+        || vehicle.is_some_and(|v| v.demo)
+        || recording.is_none()
+            && !vehicle.is_some_and(|owner| {
+                owner.owns_import(session) && owner.vin.as_deref().and_then(vin).is_some()
+            })
+    {
         return Ok(None);
     }
     let root = root(state)?;
@@ -329,6 +424,7 @@ pub(crate) fn archive_report(
         entry(&root, &format!("recording:{id}"))
             .or_else(|_| entry(&root, &format!("report:{id}")))
             .ok()
+            .filter(|source| source.vehicle.has_owner())
     }) {
         let (_, id) = source.parts()?;
         HistoryEntry {
@@ -339,8 +435,36 @@ pub(crate) fn archive_report(
             ..source
         }
     } else {
-        let mut vehicle = HistoryVehicle::default();
-        vehicle.observed_vin(session.vehicle.vin.as_deref());
+        let vehicle = if recording.is_some() {
+            let Some(vehicle) = vehicle.filter(|v| v.has_owner()).cloned() else {
+                return Ok(None);
+            };
+            if state
+                .recorder
+                .lock()
+                .unwrap()
+                .last_capture
+                .as_ref()
+                .is_none_or(|(capture, _, _)| Some(capture.id.as_str()) != recording)
+            {
+                return Ok(None);
+            }
+            vehicle
+        } else {
+            let Some(vin) = session
+                .vehicle
+                .vin
+                .as_deref()
+                .and_then(vin)
+                .filter(|_| vehicle.is_some_and(|owner| owner.owns_import(session)))
+            else {
+                return Ok(None);
+            };
+            HistoryVehicle {
+                vin: Some(vin),
+                ..Default::default()
+            }
+        };
         let capture = Capture::new(vehicle, session.started_at_unix_ms);
         let duration_ms = session.frames.last().map_or(0, |frame| frame.t_ms);
         HistoryEntry::new(
@@ -350,7 +474,7 @@ pub(crate) fn archive_report(
             duration_ms,
         )
     };
-    store_session(&root, &item, session)?;
+    store_session(state, &root, &item, session)?;
     Ok(Some(entry(&root, &item.id).unwrap_or(item)))
 }
 
@@ -377,6 +501,9 @@ pub(crate) fn append_diagnostics(
         let Ok(mut item) = entry(&root, &format!("{}:{id}", kind.tag())) else {
             continue;
         };
+        if !item.vehicle.accepts_observed_vin(vk.as_deref()) {
+            return Ok(false);
+        }
         if !attached {
             snap.t_ms = item.duration_ms;
         }
@@ -392,7 +519,7 @@ pub(crate) fn append_diagnostics(
         write_json(&folder.join(kind.metadata()), &item)?;
     }
     if vk.is_some() {
-        prune(&root)?;
+        prune(state, &root)?;
     }
     Ok(true)
 }
@@ -403,6 +530,24 @@ pub(crate) fn saved_items(state: &AppState) -> CmdResult<Vec<HistoryEntry>> {
         .into_iter()
         .filter(|entry| entry.saved)
         .collect())
+}
+
+/// The caller holds the archive lock. VIN-only reports keep their original
+/// ownership metadata, but their encrypted index can still show the new name.
+pub(crate) fn rename_profile(state: &AppState, profile: &HistoryVehicle) -> CmdResult<Vec<String>> {
+    let root = root(state)?;
+    let mut ids = Vec::new();
+    for mut item in list(&root)?
+        .into_iter()
+        .filter(|item| item.vehicle.belongs_to(profile))
+    {
+        if item.vehicle.rename_if_owned(profile) {
+            let (kind, source) = item.parts()?;
+            write_json(&root.join(source).join(kind.metadata()), &item)?;
+        }
+        ids.push(item.id);
+    }
+    Ok(ids)
 }
 
 pub(crate) fn load_recording(state: &AppState, id: &str) -> CmdResult<Session> {
@@ -445,7 +590,7 @@ pub(crate) fn archive_debug(
     vehicle: HistoryVehicle,
     ended_at_unix_ms: u64,
 ) -> CmdResult<()> {
-    if vehicle.demo || !debug::valid_session(id) {
+    if !vehicle.has_owner() || !debug::valid_session(id) {
         return Ok(());
     }
     let source = state
@@ -487,7 +632,16 @@ pub(crate) fn archive_debug(
     let mut item = item;
     item.saved = entry(&root, &item.id).is_ok_and(|e| e.saved);
     write_json(&group.join(Kind::Debug.metadata()), &item)?;
-    prune(&root)
+    prune(state, &root)
+}
+
+pub(crate) fn has_debug_archive(state: &AppState, id: &str) -> CmdResult<bool> {
+    let root = root(state)?;
+    let _archive = state.history_io.lock().unwrap();
+    root.join(id)
+        .join(Kind::Debug.metadata())
+        .try_exists()
+        .map_err(io_error)
 }
 
 fn mark_saved(root: &Path, id: &str) -> CmdResult<HistoryEntry> {
@@ -504,12 +658,38 @@ fn mark_saved(root: &Path, id: &str) -> CmdResult<HistoryEntry> {
 fn remove_item(root: &Path, item: &HistoryEntry) -> CmdResult<()> {
     let (kind, id) = item.parts()?;
     let folder = root.join(id);
-    fs::remove_file(folder.join(kind.metadata())).map_err(io_error)?;
-    if !folder.join(Kind::Recording.metadata()).exists()
-        && !folder.join(Kind::Report.metadata()).exists()
-        && !folder.join(Kind::Debug.metadata()).exists()
+    if [Kind::Recording, Kind::Report, Kind::Debug]
+        .into_iter()
+        .filter(|other| *other != kind)
+        .try_fold(false, |any, other| {
+            folder
+                .join(other.metadata())
+                .try_exists()
+                .map(|exists| any || exists)
+        })
+        .map_err(io_error)?
     {
+        fs::remove_file(folder.join(kind.metadata())).map_err(io_error)?;
+    } else {
         fs::remove_dir_all(folder).map_err(io_error)?;
+    }
+    Ok(())
+}
+
+fn remove_original_debug(state: &AppState, item: &HistoryEntry) -> CmdResult<()> {
+    let (kind, id) = item.parts()?;
+    if kind != Kind::Debug {
+        return Ok(());
+    }
+    if crate::debug::DIARY.status().session.as_deref() == Some(id) {
+        return Err(CmdError::other("debug_in_use", "session being written"));
+    }
+    if let Some(root) = state.debug_dir.lock().unwrap().as_ref() {
+        let dir = root.join(id);
+        if dir.try_exists().map_err(io_error)? {
+            files::verify_target(&dir.join(debug::INFO_FILE), false)?;
+            read::delete(root, id).map_err(io_error)?;
+        }
     }
     Ok(())
 }
@@ -525,9 +705,19 @@ pub(crate) fn mark_debug_saved(state: &AppState, id: &str) -> CmdResult<()> {
 }
 
 #[tauri::command]
-pub(crate) async fn history_list(state: State<'_, AppState>) -> CmdResult<Vec<HistoryEntry>> {
-    let root = root(&state)?;
-    blocking(move || list(&root)).await
+pub(crate) async fn history_list(
+    app: AppHandle,
+    strict: Option<bool>,
+) -> CmdResult<Vec<HistoryEntry>> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        if strict == Some(true) {
+            crate::debug::recover_vehicle_captures(&state)?;
+        }
+        let _archive = state.history_io.lock().unwrap();
+        list_with_mode(&root(&state)?, strict.unwrap_or(false))
+    })
+    .await
 }
 
 /// A file inside the folder of a history item, for "show in folder": the
@@ -564,6 +754,7 @@ pub(crate) async fn history_delete(app: AppHandle, id: String) -> CmdResult<()> 
             if item.saved {
                 revoke(&id)?;
             }
+            remove_original_debug(&state, &item)?;
             remove_item(&root, &item)
         })
     })
@@ -715,6 +906,13 @@ mod tests {
         capture.id
     }
 
+    fn profile_without_vin() -> HistoryVehicle {
+        HistoryVehicle {
+            profile_id: Some("default".into()),
+            ..Default::default()
+        }
+    }
+
     #[test]
     fn recording_and_report_keep_the_first_profile_under_its_vin() {
         let state = state();
@@ -729,7 +927,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        let report = archive_report(&state, Some(&id), &session(1))
+        let report = archive_report(&state, Some(&id), None, &session(1))
             .unwrap()
             .unwrap();
         for item in [entry(&root, &format!("recording:{id}")).unwrap(), report] {
@@ -744,7 +942,7 @@ mod tests {
     fn reveal_path_points_into_the_item_folder_and_refuses_unknown_ids() {
         let state = state();
         let root = root(&state).unwrap();
-        let id = record(&state, 1, HistoryVehicle::default());
+        let id = record(&state, 1, profile_without_vin());
         let path = reveal_path(&root, &format!("recording:{id}")).unwrap();
         let path = Path::new(&path);
         assert!(path.is_file());
@@ -789,7 +987,7 @@ mod tests {
         let stable = record(&state, 1, a.clone());
         let saved_id = format!("recording:{stable}");
         mark_saved(&root, &saved_id).unwrap();
-        let report = archive_report(&state, Some(&stable), &session(1))
+        let report = archive_report(&state, Some(&stable), None, &session(1))
             .unwrap()
             .unwrap();
         for i in 2..=6 {
@@ -829,19 +1027,28 @@ mod tests {
     }
 
     #[test]
-    fn late_diagnostics_keep_their_id_and_move_to_the_observed_vin() {
+    fn late_diagnostics_keep_their_id_and_reject_another_vin() {
         let state = state();
         let root = root(&state).unwrap();
-        let id = record(&state, 1, HistoryVehicle::default());
-        let report = archive_report(&state, Some(&id), &session(1))
+        let vehicle = HistoryVehicle {
+            vin: Some(VIN_A.into()),
+            ..profile_without_vin()
+        };
+        let id = record(&state, 1, vehicle);
+        let report = archive_report(&state, Some(&id), None, &session(1))
             .unwrap()
             .unwrap();
-        let other = record(&state, 2, HistoryVehicle::default());
+        let other = record(&state, 2, profile_without_vin());
         let snap = Snapshot {
             vehicle: Some(serde_json::json!({ "identity": { "vin": VIN_A } })),
             dtcs: Some(serde_json::json!({ "stored": [] })),
             ..Default::default()
         };
+        let different_car = Snapshot {
+            vehicle: Some(serde_json::json!({ "identity": { "vin": VIN_B } })),
+            ..Default::default()
+        };
+        assert!(!append_diagnostics(&state, &id, different_car, false).unwrap());
         assert!(append_diagnostics(&state, &id, snap, false).unwrap());
         for entry_id in [format!("recording:{id}"), report.id] {
             let recovered = load_recording(&state, &entry_id).unwrap();
@@ -863,7 +1070,7 @@ mod tests {
     fn a_damaged_diagnostics_file_does_not_block_the_recording() {
         let state = state();
         let root = root(&state).unwrap();
-        let id = record(&state, 1, HistoryVehicle::default());
+        let id = record(&state, 1, profile_without_vin());
         let file = root.join(&id).join("diagnostics.json");
         fs::write(&file, "[{\"t_ms\": 1").unwrap();
         let opened = load_recording(&state, &format!("recording:{id}")).unwrap();
@@ -887,7 +1094,7 @@ mod tests {
         let capture = Capture::new(HistoryVehicle::default(), 1);
         archive_recording(&state, &capture, 2, 1, &demo).unwrap();
         assert!(
-            archive_report(&state, Some(&capture.id), &demo)
+            archive_report(&state, Some(&capture.id), None, &demo)
                 .unwrap()
                 .is_none()
         );
@@ -895,6 +1102,59 @@ mod tests {
         assert!(!root.exists());
         assert!(parts("report:../../somewhere").is_err());
         assert!(parts("debug:../somewhere").is_err());
+    }
+
+    #[test]
+    fn memory_only_capture_never_enters_history_through_a_report() {
+        let state = state();
+        let capture = Capture::new(
+            HistoryVehicle {
+                demo: true,
+                ..profile_without_vin()
+            },
+            1,
+        );
+        let session = session(1);
+        archive_recording(&state, &capture, 2, 1, &session).unwrap();
+        assert!(
+            archive_report(&state, Some(&capture.id), Some(&capture.vehicle), &session)
+                .unwrap()
+                .is_none()
+        );
+        assert!(!root(&state).unwrap().exists());
+    }
+
+    #[test]
+    fn external_reports_require_a_confirmed_matching_vin_and_archive_only_the_vin() {
+        let state = state();
+        let owner = HistoryVehicle {
+            vin: Some(VIN_A.into()),
+            ..profile_without_vin()
+        };
+        let mut imported = session(1);
+        assert!(
+            archive_report(&state, None, Some(&profile_without_vin()), &imported)
+                .unwrap()
+                .is_none()
+        );
+        imported.vehicle.vin = Some(VIN_B.into());
+        assert!(
+            archive_report(&state, None, Some(&owner), &imported)
+                .unwrap()
+                .is_none()
+        );
+        imported.vehicle.vin = Some(VIN_A.into());
+        assert!(
+            archive_report(&state, None, None, &imported)
+                .unwrap()
+                .is_none()
+        );
+        let report = archive_report(&state, None, Some(&owner), &imported)
+            .unwrap()
+            .unwrap();
+        assert_eq!(report.vehicle.vin.as_deref(), Some(VIN_A));
+        assert_eq!(report.vehicle.profile_id, None);
+        fs::remove_dir_all(root(&state).unwrap()).unwrap();
     }
 
     #[test]
@@ -911,7 +1171,7 @@ mod tests {
         .unwrap();
         fs::write(debug_root.join(id).join("eventos-001.jsonl"), "").unwrap();
         *state.debug_dir.get_mut().unwrap() = Some(debug_root.clone());
-        archive_debug(&state, id, HistoryVehicle::default(), 500).unwrap();
+        archive_debug(&state, id, profile_without_vin(), 500).unwrap();
         fs::remove_dir_all(debug_root).unwrap();
         let item = entry(&root, &format!("debug:{id}")).unwrap();
         assert_eq!(item.duration_ms, 400);
@@ -922,6 +1182,35 @@ mod tests {
             read::info(&source, &session).unwrap()["started_at_unix_ms"],
             100
         );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn interrupted_owned_diary_is_recovered_and_its_original_can_be_deleted() {
+        let mut state = state();
+        let root = root(&state).unwrap();
+        let debug_root = root.with_extension("debug");
+        let id = "2026-11-30_12-00-00";
+        let original = debug_root.join(id);
+        fs::create_dir_all(&original).unwrap();
+        write_json(
+            &original.join(debug::INFO_FILE),
+            &serde_json::json!({ "started_at_unix_ms": 100 }),
+        )
+        .unwrap();
+        write_json(
+            &original.join(obd_ai::debug::writer::Recorder::OWNER_FILE),
+            &profile_without_vin(),
+        )
+        .unwrap();
+        *state.debug_dir.get_mut().unwrap() = Some(debug_root.clone());
+        crate::debug::recover_vehicle_captures(&state).unwrap();
+        let item = entry(&root, &format!("debug:{id}")).unwrap();
+        assert_eq!(item.vehicle.profile_id.as_deref(), Some("default"));
+        remove_original_debug(&state, &item).unwrap();
+        remove_item(&root, &item).unwrap();
+        assert!(!original.exists());
+        fs::remove_dir_all(debug_root).unwrap();
         fs::remove_dir_all(root).unwrap();
     }
 }

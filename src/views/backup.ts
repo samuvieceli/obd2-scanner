@@ -3,7 +3,7 @@
 // file, and brings them back (see backup.ts and backup-history.ts for the rules).
 import { ask } from "@tauri-apps/plugin-dialog";
 import { api } from "../api";
-import { historyProfileIds, type BackupHistory } from "../backup-history";
+import type { BackupHistory } from "../backup-history";
 import { BACKUP_MAX_BYTES, backupStorage, buildBackup, parseBackup, planRestore, type BackupFile, type RestoreMode } from "../backup";
 import { loadDrives, saveDrives } from "../drives";
 import { pickExport } from "../file-dialog";
@@ -12,7 +12,7 @@ import { listJourneys, loadLog, restoreMissingLog, saveJourney } from "../journe
 import { loadPerfResults, savePerfResults } from "../perf";
 import { prefs, replacePrefs } from "../prefs";
 import { loadChecks, writeChecks } from "../prepurchase";
-import { state } from "../store";
+import { notSaving, state } from "../store";
 import { refreshRestoredTripEntry } from "../trip";
 import { journeyTitle } from "./journey-report";
 import { busy, button, clear, errorText, h, section, timestampForFile, toast } from "../ui";
@@ -20,12 +20,18 @@ import { busy, button, clear, errorText, h, section, timestampForFile, toast } f
 /** Results and drive history as saved in this computer. */
 const savedHistory = (): BackupHistory => ({ perfResults: loadPerfResults(), prepurchaseChecks: loadChecks(), drives: loadDrives() });
 
+const backupSaveBlocked = () => state.connection === "connecting" || notSaving();
+
 function checkbox(label: string, checked: boolean) {
   const input = h("input", { type: "checkbox", checked });
   return { input, el: h("label", { class: "row" }, input, h("span", null, label)) };
 }
 
 async function save(withTrips: boolean, anonymous: boolean) {
+  if (backupSaveBlocked()) {
+    toast(t("backup.saveWhileUnsaved"), "info");
+    return;
+  }
   const path = await pickExport(`obd2-copia-${timestampForFile()}.json`);
   if (!path) return;
   try {
@@ -40,6 +46,10 @@ async function save(withTrips: boolean, anonymous: boolean) {
         if (log) journeys.push({ meta, log });
         else missing.push(journeyTitle(meta));
       }
+    }
+    if (backupSaveBlocked()) {
+      toast(t("backup.saveWhileUnsaved"), "info");
+      return;
     }
     const backup = buildBackup({
       prefs: prefs(),
@@ -63,12 +73,10 @@ async function save(withTrips: boolean, anonymous: boolean) {
 
 async function restore(backup: BackupFile, mode: RestoreMode) {
   const existing = await listJourneys({ strict: true });
-  const journeyIds = new Set(existing.map((j) => j.id));
   const history = savedHistory();
   const plan = planRestore(backup, mode, {
     prefs: prefs(),
-    journeyIds,
-    journeyProfileIds: new Set([...existing.map((j) => j.profileId), ...historyProfileIds(history)]),
+    journeyOwners: new Map(existing.map((j) => [j.id, j.profileId])),
     storageKeys: new Set(Object.keys(backupStorage(localStorage))),
     history,
   });
@@ -78,8 +86,8 @@ async function restore(backup: BackupFile, mode: RestoreMode) {
   for (const { meta, log } of plan.journeys) {
     if (!(await saveJourney({ ...meta, active: false }, log ?? undefined, { insertOnly: true }))) failed++;
   }
-  for (const { meta, log } of backup.journeys) {
-    if (log && journeyIds.has(meta.id) && !(await restoreMissingLog(meta.id, log))) failed++;
+  for (const { id, profileId, log } of plan.journeyRepairs) {
+    if (!(await restoreMissingLog(id, profileId, log))) failed++;
   }
   if (!savePerfResults(plan.history.perfResults)) failed++;
   if (!writeChecks(plan.history.prepurchaseChecks)) failed++;
@@ -118,7 +126,7 @@ export function backupSection() {
           restoring = false;
           return;
         }
-        if (state.restoringBackup || state.connection !== "disconnected" || state.recording.recording || state.journeyActive) {
+        if (state.restoringBackup || state.deletingProfile || state.connection !== "disconnected" || state.recording.recording || state.journeyActive) {
           toast(t("backup.restoreWhileActive"), "info");
           restoring = false;
           return;

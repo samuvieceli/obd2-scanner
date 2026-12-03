@@ -332,7 +332,7 @@ export function mount(root: HTMLElement) {
         onclick: () => {
           style = s;
           try {
-            localStorage.setItem("dashStyle", s);
+            if (!isDemo()) localStorage.setItem("dashStyle", s);
           } catch {
             /* not remembered */
           }

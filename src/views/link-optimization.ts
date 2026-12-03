@@ -70,7 +70,7 @@ export async function applyLinkProfile(): Promise<void> {
   const connectionId = state.connectionId;
   if (state.connection !== "connected" || !a) return;
   const p = prefs();
-  const chosen = isDemo() ? null : chosenProfile(p.linkProfiles, p.linkChoice, profile().id, adapterKey(a));
+  const chosen = notSaving() ? null : chosenProfile(p.linkProfiles, p.linkChoice, profile().id, adapterKey(a));
   const wanted = chosen?.rule ?? STANDARD_RULE;
   const now = linkStatus();
   if (isStandardRule(wanted) && (!now || (isStandardRule(now.active) && isStandardRule(now.wanted)))) {
@@ -491,6 +491,7 @@ function openExport(r: LinkRecipe) {
 
 /** Import: reads a profile file chosen by the person; it is checked before being kept. */
 function importFile() {
+  if (notSaving() || state.restoringBackup || state.deletingProfile) return toast(t("carSave.importBlocked"), "info");
   const input = h("input", { type: "file", accept: ".json,application/json", hidden: true });
   input.addEventListener("change", async () => {
     const file = input.files?.[0];
@@ -501,6 +502,7 @@ function importFile() {
       toast(t("linkOpt.file.refused", { reason: t(`linkOpt.file.error.${parsed.error}`) }), "error");
       return;
     }
+    if (notSaving() || state.restoringBackup || state.deletingProfile) return toast(t("carSave.importBlocked"), "info");
     savePrefs({ linkLibrary: withRecipe(prefs().linkLibrary, parsed.recipe) });
     toast(t("linkOpt.file.imported", { name: parsed.recipe.name }), "ok");
     emit("link");

@@ -188,6 +188,7 @@ function learnMethod(method: FuelMethod | null) {
 }
 
 function persist() {
+  if (notSaving()) return;
   // A deleted profile's meters must not come back (see profile-data.ts).
   const exists = (id: string) => prefs().profiles.some((p) => p.id === id);
   if (tripMeters && exists(metersFor)) saveMeters(metersFor, tripMeters);

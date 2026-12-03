@@ -143,6 +143,23 @@ pub fn has_revision(store: &Store, local: &LocalItem) -> Result<bool> {
     }))
 }
 
+/// Refreshes the profile label in the encrypted index without rewriting samples.
+pub fn rename_profile(store: &Store, ids: &[String], name: &str) -> Result<()> {
+    let ids: std::collections::HashSet<_> = ids.iter().collect();
+    let mut items = list(store)?;
+    let mut changed = false;
+    for item in &mut items {
+        if ids.contains(&item.local.local_id) && item.local.profile_name != name {
+            item.local.profile_name = name.to_owned();
+            changed = true;
+        }
+    }
+    if changed {
+        write(store, &store.dir.join(INDEX), INDEX, &items)?;
+    }
+    Ok(())
+}
+
 /// Withdraw a saved item by its internal history identifier.
 pub fn remove_local(store: &Store, local_id: &str) -> Result<()> {
     let mut items = list(store)?;
@@ -172,6 +189,49 @@ pub(crate) fn reset(dir: &Path) -> Result<()> {
     let index = remove_if_present(&index);
     let contents = remove_directory(&dir.join(FOLDER));
     index.and(contents).and(staged)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::crypto::SystemProtector;
+    use crate::store::tests::{folder, session};
+
+    #[test]
+    fn renaming_an_item_changes_only_its_encrypted_metadata() {
+        let dir = folder("rename-saved");
+        let store = Store::open(&dir, &SystemProtector).unwrap();
+        let item = LocalItem {
+            local_id: "one".into(),
+            kind: Kind::Recording,
+            revision: 1,
+            started_at_unix_ms: 1,
+            duration_ms: 0,
+            frames: 0,
+            profile_name: "Old".into(),
+            vin: None,
+        };
+        let sample = session(1, "9BWZZZ377VT004251");
+        keep(&store, item.clone(), Content::Recording(sample.clone())).unwrap();
+        keep(
+            &store,
+            LocalItem {
+                local_id: "two".into(),
+                ..item.clone()
+            },
+            Content::Recording(sample),
+        )
+        .unwrap();
+        let items = list(&store).unwrap();
+        let path = dir.join(FOLDER).join(format!("{}.bin", items[0].id));
+        let bytes = std::fs::read(&path).unwrap();
+        rename_profile(&store, &["one".into()], "New").unwrap();
+        let items = list(&store).unwrap();
+        assert_eq!(items[0].local.profile_name, "New");
+        assert_eq!(items[1].local.profile_name, "Old");
+        assert!(has_revision(&store, &item).unwrap());
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    }
 }
 
 pub(crate) fn has_reset_artifacts(dir: &Path) -> bool {

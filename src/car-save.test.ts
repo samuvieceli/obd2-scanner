@@ -16,10 +16,10 @@ import { importOwner } from "./views/journey";
 vi.mock("./ui", async (original) => ({ ...await original<typeof import("./ui")>(), toast: vi.fn(), toastAction: vi.fn() }));
 vi.mock("./playback", async (original) => ({ ...await original<typeof import("./playback")>(), isSeeking: () => true }));
 vi.mock("./maker", async (original) => ({ ...await original<typeof import("./maker")>(), loadMaker: vi.fn(async () => {}) }));
-vi.mock("./views/link-optimization", () => ({ carIdentified: vi.fn() }));
+vi.mock("./views/link-optimization", () => ({ carIdentified: vi.fn(), applyLinkProfile: vi.fn(async () => {}) }));
 const dialog = vi.hoisted(() => ({ ask: vi.fn(async () => true) }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ ask: dialog.ask }));
-const carChoice = vi.hoisted(() => ({ chooseCar: vi.fn(async (): Promise<import("./views/car-choice").CarChoice> => "off") }));
+const carChoice = vi.hoisted(() => ({ chooseCar: vi.fn<typeof import("./views/car-choice").chooseCar>(async () => "off") }));
 vi.mock("./views/car-choice", () => carChoice);
 
 const VIN = "9BWAB45UXRT000123";
@@ -59,6 +59,7 @@ beforeEach(() => {
   vi.stubGlobal("document", { addEventListener() {}, documentElement: {} });
   setLang("pt-BR");
   vi.spyOn(api, "debugHistoryVehicle").mockResolvedValue(undefined);
+  vi.spyOn(api, "setRecordingSuspended").mockResolvedValue(undefined);
   carChoice.chooseCar.mockReset().mockResolvedValue("off");
   savePrefs({ profiles: [newProfile("Meu carro", FIRST_PROFILE)], activeProfile: FIRST_PROFILE, protocolMemory: {} });
 });
@@ -75,7 +76,7 @@ describe("which car this is", () => {
     carChoice.chooseCar.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
     connect(VIN);
     reportVin(VIN);
-    expect(carChoice.chooseCar).toHaveBeenCalledWith(VIN);
+    expect(carChoice.chooseCar).toHaveBeenCalledWith(VIN, undefined, expect.any(AbortSignal));
     expect(state.carSave).toBe("pending");
     expect(notSaving()).toBe(true);
     expect(canReadTrip()).toBe(false);
@@ -101,7 +102,7 @@ describe("which car this is", () => {
     savePrefs({ profiles: [{ ...newProfile("Onix", "onix"), vin: VIN }], activeProfile: "onix" });
     connect(null);
     reportVin(null);
-    expect(carChoice.chooseCar).toHaveBeenCalledWith(null);
+    expect(carChoice.chooseCar).toHaveBeenCalledWith(null, undefined, expect.any(AbortSignal));
     await settle();
     // Answered "do not save": the Onix keeps nothing of this car.
     expect(state.carSave).toBe("off");
@@ -120,6 +121,20 @@ describe("which car this is", () => {
     expect(state.carSave).toBe("saving");
   });
 
+  it("allows explicitly choosing a known car that is temporarily not giving its VIN", async () => {
+    const onix = { ...newProfile("Onix", "onix"), vin: VIN };
+    savePrefs({ profiles: [newProfile("Meu carro", FIRST_PROFILE), onix], activeProfile: FIRST_PROFILE });
+    carChoice.chooseCar.mockResolvedValueOnce({ profileId: onix.id });
+    connect(null);
+    state.vehicle = { ...vehicle(null), identity: { vin: null, calibration_id: "CAL123", ecu_name: "ECM-Engine" } };
+    reportVin(null);
+    expect(state.carSave).toBe("pending");
+    await settle();
+    expect(state.carSave).toBe("saving");
+    expect(profile()).toEqual(onix);
+    expect(prefs().profiles).toHaveLength(2);
+  });
+
   it("asks once per connection, not at every new reading of the same car", async () => {
     connect(VIN);
     reportVin(VIN);
@@ -129,7 +144,7 @@ describe("which car this is", () => {
     expect(state.carSave).toBe("off");
   });
 
-  it("recognizes a car without VIN by its engine unit after the first answer", async () => {
+  it("suggests a car without VIN by its engine unit and waits for confirmation", async () => {
     savePrefs({ profiles: [{ ...newProfile("Onix", "onix"), vin: VIN }, newProfile("Fusca", "fusca")], activeProfile: "onix" });
     const identity = { vin: null, calibration_id: "CAL123", ecu_name: "ECM-Engine" };
     const old = (pids: number[]) => {
@@ -143,19 +158,45 @@ describe("which car this is", () => {
     await settle();
     expect(profile().id).toBe("fusca");
     expect(profile().fingerprint).toBe("CAL123|ECM-Engine|5,12,13");
-    // Next connection: no question, the Fusca by itself.
+    // The same central impression can belong to a different physical car.
     savePrefs({ activeProfile: "onix" });
     carChoice.chooseCar.mockClear();
     old([5, 12, 13]);
+    let confirm!: (choice: import("./views/car-choice").CarChoice) => void;
+    carChoice.chooseCar.mockImplementationOnce(() => new Promise((resolve) => { confirm = resolve; }));
     reportVin(null);
-    expect(carChoice.chooseCar).not.toHaveBeenCalled();
+    expect(carChoice.chooseCar).toHaveBeenCalledWith(null, "fusca", expect.any(AbortSignal));
+    expect(state.carSave).toBe("pending");
+    expect(profile().id).toBe("onix");
+    confirm({ profileId: "fusca" });
+    await settle();
     expect(profile().id).toBe("fusca");
     expect(state.carSave).toBe("saving");
     // Another unit (another car): asked again.
     old([5, 12, 13]);
     state.vehicle = { ...vehicle(null), identity: { ...identity, calibration_id: "OTHER" } };
     reportVin(null);
-    expect(carChoice.chooseCar).toHaveBeenCalledWith(null);
+    expect(carChoice.chooseCar).toHaveBeenLastCalledWith(null, undefined, expect.any(AbortSignal));
+    // Two profiles with the same fingerprint: there is no single suggestion.
+    savePrefs({ profiles: [...prefs().profiles, { ...newProfile("Fusca dois", "fusca2"), fingerprint: "CAL123|ECM-Engine|5,12,13" }] });
+    old([5, 12, 13]);
+    reportVin(null);
+    expect(carChoice.chooseCar).toHaveBeenLastCalledWith(null, undefined, expect.any(AbortSignal));
+  });
+
+  it("does not accept an old car choice after the physical link changes", async () => {
+    let respond!: (choice: import("./views/car-choice").CarChoice) => void;
+    carChoice.chooseCar.mockImplementationOnce(() => new Promise((resolve) => { respond = resolve; }));
+    connect(VIN);
+    reportVin(VIN);
+    const oldSignal = carChoice.chooseCar.mock.lastCall?.[2];
+    ++state.linkRevision;
+    reportVin(VIN);
+    expect(oldSignal?.aborted).toBe(true);
+    respond({ profileId: FIRST_PROFILE });
+    await settle();
+    expect(profile().vin).toBeNull();
+    expect(state.carSave).toBe("off");
   });
 
   it("keeps one VIN in one profile", () => {

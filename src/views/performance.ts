@@ -111,7 +111,7 @@ export function mount(root: HTMLElement) {
         onchange: () => {
           endAttempt("changed");
           chosen = def.id;
-          saveProfile({ perfTest: chosen }, me.id);
+          if (!notSaving()) saveProfile({ perfTest: chosen }, me.id);
           // A run in progress is dropped: start clean with the new test.
           detector = makeDetector();
           note({ state: "selected" });
@@ -323,6 +323,10 @@ export function mount(root: HTMLElement) {
   }, 250);
   const offs = [
     on("frame", onFrame),
+    on("car-save", () => {
+      endAttempt();
+      renderCards();
+    }),
     on("link", () => {
       if (!live) return;
       if (state.vehicleError || (state.link && ["recovering", "reconnecting"].includes(state.link.state))) {

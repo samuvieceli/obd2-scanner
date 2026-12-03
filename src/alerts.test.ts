@@ -64,6 +64,7 @@ describe("alert diary", () => {
   it("records a live alert and its recovery once, without logging readings in between", async () => {
     const { send, state, debugEvent } = await setup();
     state.connection = "connected";
+    state.carSave = "saving";
     send({ rpm: 7000 });
     expect(debugEvent).not.toHaveBeenCalled();
     send({ rpm: 7100 });
@@ -80,6 +81,7 @@ describe("alert diary", () => {
   it("does not record alerts from the demonstration or replay", async () => {
     const { send, state, debugEvent } = await setup();
     state.connection = "connected";
+    state.carSave = "saving";
     state.adapter = { transport: "Demo" } as typeof state.adapter;
     send({ rpm: 7000 });
     send({ rpm: 7100 });
@@ -89,6 +91,16 @@ describe("alert diary", () => {
     send({ rpm: 7000 });
     send({ rpm: 7100 });
     send({ rpm: 6000 });
+    expect(debugEvent).not.toHaveBeenCalled();
+  });
+
+  it.each(["pending", "off"] as const)("does not log an alert when saving is %s", async (choice) => {
+    const { alerts, send, state, debugEvent } = await setup();
+    state.connection = "connected";
+    state.carSave = choice;
+    send({ rpm: 7000 });
+    send({ rpm: 7100 });
+    expect(alerts.activeAlerts.has("rpm")).toBe(true);
     expect(debugEvent).not.toHaveBeenCalled();
   });
 });

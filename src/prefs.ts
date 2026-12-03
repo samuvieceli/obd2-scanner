@@ -215,7 +215,7 @@ export function parsePrefs(raw: unknown): Prefs {
   });
   // "Padrão" belongs to the demo only and lives while it is open: one left
   // behind (program closed during the demo, an older version) is dropped.
-  profiles = profiles.filter((p) => p.id !== STANDARD_PROFILE);
+  profiles = uniqueProfileVins(profiles.filter((p) => p.id !== STANDARD_PROFILE));
   if (!profiles.length) profiles = [newProfile(t("profiles.defaultName"), FIRST_PROFILE)];
   const active = profiles.some((p) => p.id === stored.activeProfile) ? stored.activeProfile! : profiles[0].id;
   return {
@@ -241,16 +241,33 @@ export function parsePrefs(raw: unknown): Prefs {
 }
 
 let cache: Prefs | null = null;
+let demoPrefs: Prefs | null = null;
+
+function uniqueProfileVins(profiles: Profile[]): Profile[] {
+  const seen = new Set<string>();
+  return profiles.map((p) => {
+    const vin = typeof p.vin === "string" ? normalizeVin(p.vin) : null;
+    const unique = vin && p.id !== STANDARD_PROFILE && !seen.has(vin) ? vin : null;
+    if (unique) seen.add(unique);
+    return unique === p.vin ? p : { ...p, vin: unique };
+  });
+}
 
 export function prefs(): Prefs {
+  if (demoPrefs) return demoPrefs;
   cache ??= load();
   return cache;
 }
 
 /** Puts restored preferences in place of the current ones (see backup.ts). */
 export function replacePrefs(next: Prefs) {
-  localStorage.setItem("prefs", JSON.stringify(next));
-  cache = next;
+  const checked = { ...next, profiles: uniqueProfileVins(next.profiles) };
+  if (demoPrefs) {
+    demoPrefs = checked;
+    return;
+  }
+  localStorage.setItem("prefs", JSON.stringify(checked));
+  cache = checked;
 }
 
 /** Save only on explicit submission. A failed write leaves the previous panels intact. */
@@ -310,7 +327,13 @@ export function removeNamedPanel(panel: SavedPanel): boolean {
 }
 
 export function savePrefs(change: Partial<Prefs>) {
-  cache = { ...prefs(), ...change };
+  const next = { ...prefs(), ...change };
+  if (change.profiles) next.profiles = uniqueProfileVins(change.profiles);
+  if (demoPrefs) {
+    demoPrefs = next;
+    return;
+  }
+  cache = next;
   try {
     localStorage.setItem("prefs", JSON.stringify(cache));
   } catch {
@@ -361,28 +384,24 @@ export function setActiveProfile(id: string) {
   emit("profile");
 }
 
-/** Profile in use before the demo opened, put back when it closes. */
-let beforeDemo: string | null = null;
-
 /**
  * The demo uses "Padrão", a profile made fresh for it: nothing the person
  * changes there touches a real car, and it is gone when the demo closes.
  */
 export function enterDemoProfile() {
-  if (beforeDemo !== null) return;
-  const { profiles, activeProfile } = prefs();
-  beforeDemo = activeProfile;
-  savePrefs({ profiles: [...profiles.filter((p) => p.id !== STANDARD_PROFILE), newProfile(t("archive.defaultProfile"), STANDARD_PROFILE)] });
-  setActiveProfile(STANDARD_PROFILE);
+  if (demoPrefs) return;
+  const current = prefs();
+  demoPrefs = {
+    ...current,
+    profiles: [...current.profiles, newProfile(t("archive.defaultProfile"), STANDARD_PROFILE)],
+    activeProfile: STANDARD_PROFILE,
+  };
+  emit("profile");
 }
 
 export function leaveDemoProfile() {
-  if (beforeDemo === null) return;
-  const previous = beforeDemo;
-  beforeDemo = null;
-  const profiles = prefs().profiles.filter((p) => p.id !== STANDARD_PROFILE);
-  const active = profiles.find((p) => p.id === previous) ?? profiles[0];
-  savePrefs({ profiles, activeProfile: active.id });
+  if (!demoPrefs) return;
+  demoPrefs = null;
   emit("profile");
 }
 
@@ -397,11 +416,12 @@ export function profilesWithoutVin(): Profile[] {
  * VIN or this one already has another: one car, one profile.
  */
 export function adoptVin(id: string, vin: string): boolean {
+  const normalized = normalizeVin(vin);
   const target = prefs().profiles.find((p) => p.id === id);
-  if (!target || target.id === STANDARD_PROFILE || normalizeVin(target.vin)) return false;
-  if (prefs().profiles.some((p) => normalizeVin(p.vin) === vin)) return false;
-  saveProfile({ vin }, id);
-  setActiveProfile(id);
+  if (!normalized || !target || target.id === STANDARD_PROFILE || normalizeVin(target.vin)) return false;
+  if (prefs().profiles.some((p) => normalizeVin(p.vin) === normalized)) return false;
+  const current = prefs();
+  replacePrefs({ ...current, activeProfile: id, profiles: current.profiles.map((p) => p.id === id ? { ...p, vin: normalized } : p) });
   emit("profile");
   return true;
 }
@@ -409,7 +429,8 @@ export function adoptVin(id: string, vin: string): boolean {
 /** New profile for a car that gives no VIN, made active. */
 export function addProfileWithoutVin(): Profile {
   const created = newProfile(t("profiles.newName", { n: prefs().profiles.length + 1 }), crypto.randomUUID());
-  savePrefs({ profiles: [...prefs().profiles, created], activeProfile: created.id });
+  const current = prefs();
+  replacePrefs({ ...current, profiles: [...current.profiles, created], activeProfile: created.id });
   emit("profile");
   return created;
 }
@@ -431,14 +452,16 @@ export function matchVin(vin: string): VinMatch {
   return { kind: "unknown" };
 }
 
-export function addProfileForVin(vin: string): Profile {
-  const known = prefs().profiles.find((p) => p.id !== STANDARD_PROFILE && normalizeVin(p.vin) === vin);
+export function addProfileForVin(vin: string, name?: string, activate = true): Profile {
+  const normalized = normalizeVin(vin);
+  const known = normalized ? prefs().profiles.find((p) => p.id !== STANDARD_PROFILE && p.vin === normalized) : undefined;
   if (known) {
-    setActiveProfile(known.id);
+    if (activate) setActiveProfile(known.id);
     return known;
   }
-  const created = { ...newProfile(t("profiles.newName", { n: prefs().profiles.length + 1 }), crypto.randomUUID()), vin };
-  savePrefs({ profiles: [...prefs().profiles, created], activeProfile: created.id });
+  const created = { ...newProfile(name || t("profiles.newName", { n: prefs().profiles.length + 1 }), crypto.randomUUID()), vin: normalized };
+  const current = prefs();
+  replacePrefs({ ...current, profiles: [...current.profiles, created], activeProfile: activate ? created.id : current.activeProfile });
   emit("profile");
   return created;
 }

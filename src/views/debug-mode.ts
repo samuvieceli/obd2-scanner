@@ -13,6 +13,7 @@ import { api, type DebugSession, type DebugStatus } from "../api";
 import { debugOn, flushDebugEvents, onDebugChange, pauseDebugEvents, resumeDebugEvents, setDebugOn } from "../debuglog";
 import { currentHistoryVehicle, historyFileName } from "../history";
 import { emit } from "../store";
+import { canImportVehicleData } from "../recording-owner";
 import { fmtNum, getLang, t } from "../i18n";
 import { busy, button, clear, errorText, h, infoTip, section, timestampForFile, toast } from "../ui";
 
@@ -20,11 +21,12 @@ const when = (ms: number) => new Date(ms).toLocaleString(getLang(), { dateStyle:
 const megabytes = (bytes: number) => fmtNum(bytes / (1024 * 1024), bytes < 10 * 1024 * 1024 ? 1 : 0);
 
 async function saveZip(ids: string[]) {
+  if (!canImportVehicleData()) return toast(t("carSave.importBlocked"), "info");
   const item = ids.length === 1
     ? (await api.historyList().catch(() => [])).find((entry) => entry.id === `debug:${ids[0]}`)
     : undefined;
   const path = await pickExport(`${item ? historyFileName(item) : `depuracao-obd2-${timestampForFile()}`}.zip`);
-  if (!path) return;
+  if (!path || !canImportVehicleData()) return;
   await flushDebugEvents();
   const bytes = await api.debugExport(ids, path);
   emit("history");
@@ -32,6 +34,7 @@ async function saveZip(ids: string[]) {
 }
 
 async function changeDebugMode(on: boolean) {
+  if (on && !canImportVehicleData()) return toast(t("carSave.importBlocked"), "info");
   if (on) {
     const ok = await ask(t("debug.warning"), {
       title: t("debug.title"),
@@ -41,7 +44,7 @@ async function changeDebugMode(on: boolean) {
     });
     if (!ok) return;
     const started = await api.debugSet(true, currentHistoryVehicle());
-    setDebugOn(!!started.writer.session, started.writer.session);
+    setDebugOn(started.enabled, started.writer.session);
     return;
   }
 

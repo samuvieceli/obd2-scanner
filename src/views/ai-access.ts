@@ -10,6 +10,8 @@ import { ask } from "@tauri-apps/plugin-dialog";
 import { pickRecording } from "../file-dialog";
 import { api, type AiAccess, type AiConfig, type AiConfigChange, type AiRecording, type AiStatus } from "../api";
 import { fmtNum, getLang, t } from "../i18n";
+import { canImportVehicleData, importOwner } from "../recording-owner";
+import { normalizeVin } from "../vin";
 import { busy, button, clear, errorText, h, infoTip, section, toast } from "../ui";
 
 const warn = (message: string, okLabel: string) =>
@@ -147,11 +149,23 @@ export function aiSection(): HTMLElement {
     const saved = s.config.scope === "saved";
     const recordings = saved ? s.recordings.filter((r) => r.source === "imported") : s.recordings;
     const add = button(t("ai.addFile"), async () => {
+      if (!canImportVehicleData()) return toast(t("carSave.importBlocked"), "info");
       const path = await pickRecording();
-      if (typeof path === "string") await busy(add, () => apply(api.aiAddFile(path)));
+      if (typeof path !== "string") return;
+      await busy(add, async () => {
+        try {
+          const identity = await api.recordingFileIdentity(path);
+          const owner = await importOwner(identity);
+          if (!owner || !canImportVehicleData()) return;
+          await apply(api.aiAddFile(path, { profileId: owner.id, profileName: owner.name, vin: normalizeVin(identity.vin), timeZone: null, demo: false }));
+        } catch (error) {
+          toast(errorText(error), "error");
+        }
+      });
     });
     const auto = button(t("ai.importAuto"), () =>
       void busy(auto, async () => {
+        if (!canImportVehicleData()) return toast(t("carSave.importBlocked"), "info");
         try {
           const n = await api.aiImportAutomatic();
           toast(t("ai.imported", { n }), "ok");

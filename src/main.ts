@@ -191,12 +191,12 @@ function renderDayNight() {
       }
     } else if (current !== "contrast" && current !== "night") {
       try {
-        localStorage.setItem("themeBeforeQuick", current);
+        if (!isDemo()) localStorage.setItem("themeBeforeQuick", current);
       } catch {
         /* not remembered */
       }
     }
-    applyTheme(next);
+    applyTheme(next, !isDemo());
   };
   for (const [target, icon] of [
     ["contrast", "☀"],
@@ -397,6 +397,7 @@ function layout() {
     {
       class: "lang-select",
       "aria-label": t("settings.language"),
+      disabled: isDemo(),
       title: t("settings.languageHelp"),
       onchange: (e: Event) => changeLanguage((e.target as HTMLSelectElement).value as Lang),
     },
@@ -487,11 +488,11 @@ async function boot() {
     if (picker) picker.disabled = state.connection !== "disconnected";
   });
   await events.liveFrame((f) => {
-    if (state.playback || state.connection !== "connected" || f.connection_id !== state.connectionId || state.link?.state === "reconnected") return;
+    if (state.playback || state.connection !== "connected" || f.connection_id !== state.connectionId || state.recheckingVehicle || state.link) return;
     pushFrame(f);
   });
   await events.findings(({ connectionId, list }) => {
-    if (state.playback || state.connection !== "connected" || connectionId !== state.connectionId || state.link?.state === "reconnected") return;
+    if (state.playback || state.connection !== "connected" || connectionId !== state.connectionId || state.recheckingVehicle || state.link) return;
     state.findings = list;
     emit("findings");
   });
@@ -514,7 +515,7 @@ async function boot() {
     }
     if (s.state === "recovered" || s.state === "reconnected") {
       const hadSupportList = (state.adapter?.supported_pids.length ?? 0) > 0;
-      if (s.state === "reconnected" && !isDemo()) {
+      if (!isDemo()) {
         state.link = s;
         emit("link");
         emit("connection");
@@ -537,9 +538,11 @@ async function boot() {
     } else if (s.state === "vehicle_silent") {
       state.link = null;
       state.vehicleError = s.error;
+      connection.suspendCarForLinkChange();
       toast(t("link.vehicle_silent"), "info");
     } else {
       state.link = s;
+      connection.suspendCarForLinkChange();
     }
     emit("link");
     emit("connection");

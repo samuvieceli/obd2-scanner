@@ -13,7 +13,7 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Condvar, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use obd_core::blackbox::{BlackBox, Clip};
@@ -28,6 +28,8 @@ pub const DIR: &str = "gravacoes-automaticas";
 /// List of pinned files (never deleted by the limit), inside [`DIR`].
 const PINNED_FILE: &str = "fixadas.json";
 static RETENTION: Mutex<()> = Mutex::new(());
+static PENDING_WRITES: Mutex<usize> = Mutex::new(0);
+static WRITES_FINISHED: Condvar = Condvar::new();
 pub const KEEP_FILES: usize = 30;
 pub const KEEP_BYTES: u64 = 200 * 1024 * 1024;
 
@@ -36,7 +38,7 @@ pub struct BlackBoxState {
     pub data: BlackBox,
     /// Clock of the frames: the worker's start (reset at each connection).
     pub clock: Instant,
-    /// On unless the user turned it off in Settings.
+    /// On only after the window confirmed a real vehicle profile.
     pub enabled: bool,
     /// Language of the code descriptions saved with a clip.
     pub lang: String,
@@ -52,7 +54,7 @@ impl Default for BlackBoxState {
         Self {
             data: BlackBox::new(),
             clock: Instant::now(),
-            enabled: true,
+            enabled: false,
             lang: "pt-BR".into(),
             dir: None,
             owner: None,
@@ -111,7 +113,7 @@ pub fn save_clip(
     let consent = crate::ai::consent_generation();
     // Demo mode: the black box notices faults but keeps no file, so the virtual
     // car never fills the 30-file list or pushes out a real car's recordings.
-    if session.is_demo() {
+    if crate::history::is_demo_session(&session) {
         let _ = app.emit(
             "blackbox",
             BlackBoxNews {
@@ -123,50 +125,89 @@ pub fn save_clip(
         );
         return;
     }
-    std::thread::spawn(move || {
-        let saved = dir
-            .ok_or_else(|| std::io::Error::other("no data folder"))
-            .and_then(|d| save(&d, &session, owner.as_deref()).inspect(|_| prune(&d)));
-        // Already on a background thread: no second thread, no copy.
-        crate::ai::copy_now(ai_dir, &session, obd_ai::store::Source::Automatic, consent);
-        let news = match saved {
-            Ok(path) => {
-                crate::debug::saved("blackbox", &path);
-                BlackBoxNews {
-                    state: "saved",
+    let Some(owner) = owner.filter(|owner| owner_component(owner).is_some()) else {
+        return;
+    };
+    *PENDING_WRITES.lock().unwrap() += 1;
+    let pending = PendingWrite;
+    let _ = std::thread::Builder::new()
+        .name("blackbox-save".into())
+        .spawn(move || {
+            let _pending = pending;
+            let saved = dir
+                .ok_or_else(|| std::io::Error::other("no data folder"))
+                .and_then(|d| save(&d, &session, Some(&owner)).inspect(|_| prune(&d)));
+            let news = match saved {
+                Ok(path) => {
+                    let _ = crate::ai::copy_automatic(ai_dir, &session, &owner, &path, consent);
+                    crate::debug::saved("blackbox", &path);
+                    BlackBoxNews {
+                        state: "saved",
+                        events,
+                        in_recording: false,
+                        name: path.file_name().map(|n| n.to_string_lossy().into_owned()),
+                    }
+                }
+                Err(_) => BlackBoxNews {
+                    state: "save_failed",
                     events,
                     in_recording: false,
-                    name: path.file_name().map(|n| n.to_string_lossy().into_owned()),
-                }
-            }
-            Err(_) => BlackBoxNews {
-                state: "save_failed",
-                events,
-                in_recording: false,
-                name: None,
-            },
-        };
-        let _ = app.emit("blackbox", news);
-    });
+                    name: None,
+                },
+            };
+            let _ = app.emit("blackbox", news);
+        });
+}
+
+struct PendingWrite;
+
+impl Drop for PendingWrite {
+    fn drop(&mut self) {
+        let mut pending = PENDING_WRITES.lock().unwrap();
+        *pending -= 1;
+        WRITES_FINISHED.notify_all();
+    }
 }
 
 /// File name: start time and the first reason (`falha-1764355200000-P0301.json`).
-/// Profile id as kept in a file name: letters, digits and `-` only.
-fn clean_owner(owner: &str) -> Option<String> {
-    let owner: String = owner
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
-        .take(64)
-        .collect();
-    (!owner.is_empty()).then_some(owner)
+/// Encodes a profile id without collisions or reserved file-name characters.
+fn owner_component(owner: &str) -> Option<String> {
+    if owner.is_empty() || owner == "standard" {
+        return None;
+    }
+    let mut encoded = String::new();
+    for byte in owner.bytes() {
+        if byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-' {
+            encoded.push(byte as char);
+        } else {
+            use std::fmt::Write;
+            let _ = write!(encoded, "%{byte:02x}");
+        }
+        if encoded.len() > 180 {
+            return None;
+        }
+    }
+    Some(encoded)
 }
 
 /// The profile a file belongs to (`falha-…~<profile>.json`), if any.
-fn owner_of(name: &str) -> Option<&str> {
-    name.strip_suffix(".json")?
+pub(crate) fn owner_of(name: &str) -> Option<String> {
+    let mut encoded = name
+        .strip_suffix(".json")?
         .rsplit_once('~')
-        .map(|(_, owner)| owner)
-        .filter(|owner| !owner.is_empty())
+        .map(|(_, owner)| owner.as_bytes().iter().copied())?;
+    let mut owner = Vec::new();
+    while let Some(byte) = encoded.next() {
+        if byte == b'%' {
+            let pair = [encoded.next()?, encoded.next()?];
+            owner.push(u8::from_str_radix(std::str::from_utf8(&pair).ok()?, 16).ok()?);
+        } else {
+            owner.push(byte);
+        }
+    }
+    String::from_utf8(owner)
+        .ok()
+        .filter(|id| !id.is_empty() && id != "standard")
 }
 
 fn file_name(s: &Session, owner: Option<&str>) -> String {
@@ -185,7 +226,7 @@ fn file_name(s: &Session, owner: Option<&str>) -> String {
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
         .collect();
-    match owner.and_then(clean_owner) {
+    match owner.and_then(owner_component) {
         Some(owner) => format!("falha-{}-{reason}~{owner}.json", s.started_at_unix_ms),
         None => format!("falha-{}-{reason}.json", s.started_at_unix_ms),
     }
@@ -281,12 +322,13 @@ pub fn prune(dir: &Path) {
         return;
     };
     // Limits per car: one car's faults never push out another car's files.
-    let mut used: std::collections::HashMap<String, (usize, u64)> = std::collections::HashMap::new();
+    let mut used: std::collections::HashMap<String, (usize, u64)> =
+        std::collections::HashMap::new();
     for (name, size) in files(dir) {
         if keep.contains(&name) {
             continue;
         }
-        let (count, bytes) = used.entry(owner_of(&name).unwrap_or_default().to_owned()).or_default();
+        let (count, bytes) = used.entry(owner_of(&name).unwrap_or_default()).or_default();
         *count += 1;
         *bytes += size;
         if *count > KEEP_FILES || *bytes > KEEP_BYTES {
@@ -318,24 +360,61 @@ pub fn list(dir: &Path) -> Vec<AutoRecording> {
     };
     entries
         .into_iter()
-        .filter_map(|(name, bytes)| {
-            let path = dir.join(&name);
-            // Only the header and the frame times are read: the readings
-            // are skipped, so the list opens quickly.
-            let s = Summary::from_json(&std::fs::read_to_string(&path).ok()?).ok()?;
-            Some(AutoRecording {
-                pinned: keep.contains(&name),
-                path: path.to_string_lossy().into_owned(),
-                started_at_unix_ms: s.started_at_unix_ms,
-                duration_s: s.duration_s(),
-                vin: s.vehicle.vin.clone(),
-                owner: owner_of(&name).map(str::to_owned),
-                events: s.events,
-                name,
-                bytes,
-            })
-        })
+        .filter_map(|(name, bytes)| read_entry(dir, name, bytes, &keep).ok())
         .collect()
+}
+
+fn read_entry(
+    dir: &Path,
+    name: String,
+    bytes: u64,
+    keep: &BTreeSet<String>,
+) -> CmdResult<AutoRecording> {
+    let path = dir.join(&name);
+    crate::files::verify_target(&path, false)?;
+    // Only the header and frame times are read.
+    let json = std::fs::read_to_string(&path).map_err(|e| CmdError::other("file", e))?;
+    let s = Summary::from_json(&json).map_err(|e| CmdError::other("file", e))?;
+    Ok(AutoRecording {
+        pinned: keep.contains(&name),
+        path: path.to_string_lossy().into_owned(),
+        started_at_unix_ms: s.started_at_unix_ms,
+        duration_s: s.duration_s(),
+        vin: s.vehicle.vin,
+        owner: owner_of(&name),
+        events: s.events,
+        name,
+        bytes,
+    })
+}
+
+fn list_strict(dir: &Path) -> CmdResult<Vec<AutoRecording>> {
+    // A disconnect may have just queued the final clip. Include it when
+    // inventorying a car for deletion.
+    let pending = PENDING_WRITES.lock().unwrap();
+    let _pending = WRITES_FINISHED
+        .wait_while(pending, |pending| *pending != 0)
+        .unwrap();
+    let _retention = RETENTION.lock().unwrap_or_else(|e| e.into_inner());
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(CmdError::other("file", error)),
+    };
+    let keep = read_pinned(dir)
+        .ok_or_else(|| CmdError::other("file", "unreadable pinned recordings index"))?;
+    let mut recordings = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|e| CmdError::other("file", e))?;
+        if let Some(name) = recording_name(&entry) {
+            let bytes = entry
+                .metadata()
+                .map_err(|e| CmdError::other("file", e))?
+                .len();
+            recordings.push(read_entry(dir, name, bytes, &keep)?);
+        }
+    }
+    Ok(recordings)
 }
 
 /// A file of the folder, refusing anything that is not one of its recordings.
@@ -365,21 +444,82 @@ pub fn set_blackbox(
     enabled: bool,
     lang: String,
     owner: Option<String>,
-) {
+    connection_id: u64,
+    link_revision: u64,
+) -> CmdResult<()> {
+    let worker = state.worker.lock().unwrap();
+    if worker
+        .as_ref()
+        .is_none_or(|worker| worker.connection_id != connection_id)
+        || state
+            .link_revision
+            .load(std::sync::atomic::Ordering::Relaxed)
+            != link_revision
+    {
+        return Ok(());
+    }
+    drop(worker);
+    let real = state
+        .adapter
+        .lock()
+        .unwrap()
+        .as_ref()
+        .is_some_and(|a| !a.transport.starts_with("Demo"));
+    let owner = owner.filter(|owner| owner_component(owner).is_some() && real && enabled);
+    let enabled = owner.is_some();
     let mut b = state.blackbox.lock().unwrap();
+    if state
+        .link_revision
+        .load(std::sync::atomic::Ordering::Relaxed)
+        != link_revision
+    {
+        return Ok(());
+    }
     b.lang = lang;
-    if b.enabled && !enabled {
+    if b.enabled && b.owner != owner {
         let now = b.now_ms();
         let dir = b.dir.clone();
         let clip = b.data.finish();
         let clock = b.clock;
         b.restart(clock);
-        if let Some(clip) = clip {
+        if !enabled && let Some(clip) = clip {
             save_clip(&app, clip, now, dir, b.owner.clone());
         }
     }
     b.enabled = enabled;
-    b.owner = owner.as_deref().and_then(clean_owner);
+    b.owner = owner;
+    Ok(())
+}
+
+/// Flushes only the old car's frames and refuses new frames until the next
+/// owner is confirmed. Call before replacing its adapter or identity.
+pub(crate) fn suspend_vehicle_capture(app: &AppHandle, state: &AppState) {
+    suspend_vehicle_capture_scoped(app, state, None);
+}
+
+pub(crate) fn suspend_vehicle_capture_scoped(
+    app: &AppHandle,
+    state: &AppState,
+    revision: Option<u64>,
+) {
+    let mut b = state.blackbox.lock().unwrap();
+    if revision.is_some_and(|rev| {
+        state
+            .link_revision
+            .load(std::sync::atomic::Ordering::Relaxed)
+            != rev
+    }) {
+        return;
+    }
+    let now = b.now_ms();
+    let clip = b.data.finish();
+    let clock = b.clock;
+    b.restart(clock);
+    b.enabled = false;
+    let owner = b.owner.take();
+    if let Some(clip) = clip {
+        save_clip(app, clip, now, b.dir.clone(), owner);
+    }
 }
 
 /// "Save the last 60 seconds": `saved`, `added` if a fault is being recorded,
@@ -430,9 +570,28 @@ pub fn blackbox_alert(state: State<'_, AppState>, key: String) -> bool {
 }
 
 #[tauri::command]
-pub async fn list_auto_recordings(state: State<'_, AppState>) -> CmdResult<Vec<AutoRecording>> {
+pub async fn list_auto_recordings(
+    state: State<'_, AppState>,
+    strict: Option<bool>,
+) -> CmdResult<Vec<AutoRecording>> {
+    if state
+        .adapter
+        .lock()
+        .unwrap()
+        .as_ref()
+        .is_some_and(|a| a.transport.starts_with("Demo"))
+    {
+        return Ok(Vec::new());
+    }
     let dir = dir_of(&state)?;
-    crate::blocking(move || Ok(list(&dir))).await
+    crate::blocking(move || {
+        if strict.unwrap_or(false) {
+            list_strict(&dir)
+        } else {
+            Ok(list(&dir))
+        }
+    })
+    .await
 }
 
 #[tauri::command]
@@ -604,7 +763,11 @@ mod tests {
         }
         prune(&dir);
         let l = list(&dir);
-        let of = |owner: &str| l.iter().filter(|r| r.owner.as_deref() == Some(owner)).count();
+        let of = |owner: &str| {
+            l.iter()
+                .filter(|r| r.owner.as_deref() == Some(owner))
+                .count()
+        };
         assert_eq!(of("onix"), KEEP_FILES);
         assert_eq!(of("compass"), KEEP_FILES);
         let _ = std::fs::remove_dir_all(&dir);
@@ -614,11 +777,25 @@ mod tests {
     fn file_name_is_safe() {
         let mut s = session(5, "../P0301");
         assert_eq!(file_name(&s, None), "falha-5-P0301.json");
-        assert_eq!(file_name(&s, Some("../a b")), "falha-5-P0301~ab.json");
-        assert_eq!(owner_of("falha-5-P0301~ab.json"), Some("ab"));
+        assert_eq!(
+            file_name(&s, Some("../a b")),
+            "falha-5-P0301~%2e%2e%2fa%20b.json"
+        );
+        assert_eq!(owner_of("falha-5-P0301~ab.json").as_deref(), Some("ab"));
         assert_eq!(owner_of("falha-5-P0301.json"), None);
         s.events[0].code.clear();
         s.events[0].kind = "mil".into();
         assert_eq!(file_name(&s, None), "falha-5-mil.json");
+    }
+
+    #[test]
+    fn restored_profile_ids_round_trip_without_collisions() {
+        let session = session(5, "P0301");
+        let restored = "copy:2026-12-03T23:15:00.000Z:carro-É";
+        let other = "copy-2026-12-03T23-15-00-000Z-carro-É";
+        let name = file_name(&session, Some(restored));
+        assert!(!name.contains(':'));
+        assert_eq!(owner_of(&name).as_deref(), Some(restored));
+        assert_ne!(name, file_name(&session, Some(other)));
     }
 }
