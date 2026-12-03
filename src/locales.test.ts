@@ -88,5 +88,7 @@ describe("translations", () => {
     expect(british("The check engine light usually turns on too.")).toBe("The engine warning light usually turns on too.");
     expect(british("Normalized air mass; recognize it")).toBe("Normalised air mass; recognise it");
     expect(british("Tire Pressure Sensor Center")).toBe("Tyre Pressure Sensor Centre");
+    expect(british("Check-engine light turned on; the check-engine light")).toBe("Engine warning light turned on; the engine warning light");
+    expect(british("Distance traveled; authorize it")).toBe("Distance travelled; authorise it");
   });
 });

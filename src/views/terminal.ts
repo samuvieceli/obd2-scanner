@@ -17,7 +17,9 @@ export function mount(root: HTMLElement) {
   }
   let showAll = false;
   let histPos = history.length;
-  const screen = h("pre", { class: "terminal", "aria-live": "polite" });
+  // The screen is rewritten whole; only the newest reply is announced.
+  const screen = h("pre", { class: "terminal" });
+  const said = h("div", { class: "sr-only", "aria-live": "polite" });
   const render = () => {
     screen.textContent = showAll
       ? state.logs.slice(-400).map((l) => (l.dir === "tx" ? "> " : l.dir === "rx" ? "" : "# ") + l.text).join("\n")
@@ -38,6 +40,7 @@ export function mount(root: HTMLElement) {
     } catch (e) {
       output.push({ kind: "err", text: errorText(e) });
     }
+    said.textContent = output[output.length - 1].text;
     if (output.length > 500) output.splice(0, output.length - 500);
     render();
   };
@@ -71,6 +74,7 @@ export function mount(root: HTMLElement) {
       quick.map((q) => button(q, () => send(q), "ghost", { class: "btn btn-ghost btn-sm mono", title: t(`terminal.quickHelp.${q}`) })),
     ),
     screen,
+    said,
     h(
       "div",
       { class: "row" },

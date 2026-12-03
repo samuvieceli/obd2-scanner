@@ -754,7 +754,7 @@ const ptBR = {
       },
       countersFound: "{n} {n|contador informado|contadores informados} pelo carro",
       noVin: "o carro não informou o chassi",
-      codesFound: "{n} códigos",
+      codesFound: "{n} {n|código|códigos}",
       unitsFound: "{n} {n|central respondeu|centrais responderam}",
       engineRunning: "O motor estava ligado durante a leitura. A tensão da bateria em repouso não será avaliada; o resto vale normalmente.",
       firstLook: "Primeira impressão",
@@ -1663,7 +1663,7 @@ const ptBR = {
     result: "Resultado",
     preciseMode: "Preciso",
     standardMode: "Normal",
-    performanceFinished: "{time} s · {distance} m · {rate} leituras/s",
+    performanceFinished: "{time} s · {distance} · {rate} leituras/s",
     performanceDiscarded: "Descartada. {reason}",
     performance: {
       selected: "Prova escolhida",
@@ -2343,6 +2343,7 @@ const ptBR = {
     file_type: "O programa só salva arquivos dos tipos oferecidos na janela de salvar (por exemplo .csv, .json, .html, .pdf ou .png). Escolha o arquivo de novo.",
     file_damaged: "Este arquivo não é uma gravação deste programa ou está danificado ({message}).",
     internal: "Erro interno: {message}",
+    bootFailed: "O programa não terminou de abrir ({message}). Feche-o e abra de novo.",
     noTauri: "Este é o aplicativo de desktop: abra-o pelo instalador ou com \"npm run tauri dev\".",
   },
   findings: {

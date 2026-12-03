@@ -30,6 +30,10 @@ Each row contains a decision for the project owner. Set its status to `open`, `a
 | 2026-12-03 | Pre-trip check | Use the same alternator limits as the guided battery test? | Yes: today 15.1 V is "problem" on one screen and "attention" on the other. | open |
 | 2026-12-03 | Diagnosis | Adjust rules for start-stop (alternator grace period), cold starts (below 10 °C), fuel change on flex cars, DPF regeneration and fuel cut in the O2 sensor test? | Check against real recordings before changing limits. | open |
 | 2026-12-03 | Data | Confirm in J1979 the scaling of PID 0x73 (exhaust pressure, today 0.01 kPa per bit)? | Check the standard before changing it. | open |
+| 2026-12-03 | Interface | Translate the file names suggested when saving (today always Portuguese, e.g. obd2-viagem)? | Yes, for en-US/en-GB; keep the names the program recognizes when opening. | open |
+| 2026-12-03 | Interface | Night theme: lighten the dim text (contrast 3.7:1, below the 4.5:1 minimum)? | Lighten it a little (e.g. #d0605a), keeping the red for night vision. | open |
+| 2026-12-03 | Interface | Should the trip summary open by itself and take the focus when the engine is turned off? | Show a notice with a "See summary" button instead of opening on top. | open |
+| 2026-12-03 | Interface | Give charts a text description for screen readers (name, last, minimum, maximum)? | Yes, it is small and does not change the screen. | open |
 
 ## Lower-impact audit findings
 
