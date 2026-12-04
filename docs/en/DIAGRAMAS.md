@@ -646,6 +646,8 @@ flowchart LR
     decide --> ask["Generate report?"]
     ask -- yes --> sum
     pick["Local file picker"] --> validate["Rust validates"] --> pages["Batched readings for the window"]
+    history & pages --> charts["View on charts<br/>Zoom and synchronized windows"]
+    charts --> stats["Statistics for the visible window<br/>and the entire recording"]
     rec -- "Report button" --> sum["report.rs:<br/>average and ranges by phase,<br/>grouped coverage, runs,<br/>findings and assessment limits"]
     sum --> html["Report<br/>(Save PDF / print / HTML)"]
     sum -- "confirmed owner and saving allowed" --> history
