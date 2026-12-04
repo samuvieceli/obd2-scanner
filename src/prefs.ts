@@ -16,7 +16,7 @@ import { isStringArray } from "./storage";
 
 import { equivalentFuel, isFuelRegion, migrateFuel, type FuelRegion, type FuelType } from "./fuels";
 import type { FillResult, FuelMethod } from "./refuel";
-import { validProfiles, validRecipes, type LinkChoice, type LinkProfile, type LinkRecipe } from "./linkprofile";
+import { validLinkChoices, validProfiles, validRecipes, type LinkProfile, type LinkRecipe, type SavedLinkChoice } from "./linkprofile";
 import { validProtocolMemory, type ProtocolMemory } from "./protocolmemory";
 export type { FuelType };
 
@@ -115,7 +115,7 @@ export interface Prefs {
   /** Connection profiles measured by "Test my connection" (linkprofile.ts). */
   linkProfiles: LinkProfile[];
   /** "auto" (profile of this adapter and car), "standard" or a profile id. */
-  linkChoice: LinkChoice;
+  linkChoices: SavedLinkChoice[];
   /** Ready-made connection profiles imported from files (not yet tied to a car). */
   linkLibrary: LinkRecipe[];
   /** Protocol found last time per car profile and adapter (protocolmemory.ts). */
@@ -142,7 +142,7 @@ export function newProfile(name: string, id = `p${Date.now().toString(36)}`): Pr
 
 
 /** Preferences saved by versions without profiles kept the car data at the top level. */
-type Stored = Partial<Prefs> & Partial<Omit<Profile, "id" | "name" | "vin">>;
+type Stored = Partial<Prefs> & Partial<Omit<Profile, "id" | "name" | "vin">> & { linkChoice?: unknown };
 
 function load(): Prefs {
   try {
@@ -218,6 +218,9 @@ export function parsePrefs(raw: unknown): Prefs {
   profiles = uniqueProfileVins(profiles.filter((p) => p.id !== STANDARD_PROFILE));
   if (!profiles.length) profiles = [newProfile(t("profiles.defaultName"), FIRST_PROFILE)];
   const active = profiles.some((p) => p.id === stored.activeProfile) ? stored.activeProfile! : profiles[0].id;
+  const linkProfiles = validProfiles(stored.linkProfiles);
+  const linkChoices = validLinkChoices(stored.linkChoices, linkProfiles, stored.linkChoice)
+    .filter((entry) => profiles.some((p) => p.id === entry.carProfile));
   return {
     alertsEnabled: stored.alertsEnabled ?? true,
     alertSound: stored.alertSound ?? true,
@@ -231,8 +234,8 @@ export function parsePrefs(raw: unknown): Prefs {
     activeProfile: active,
     savedPanels: validSavedPanels(stored.savedPanels),
     fuelPrices: validPrices(stored.fuelPrices),
-    linkProfiles: validProfiles(stored.linkProfiles),
-    linkChoice: typeof stored.linkChoice === "string" && stored.linkChoice ? stored.linkChoice : "auto",
+    linkProfiles,
+    linkChoices,
     linkLibrary: validRecipes(stored.linkLibrary),
     protocolMemory: validProtocolMemory(stored.protocolMemory, profiles.map((p) => p.id)),
     // Older versions only knew Brazilian fuels.

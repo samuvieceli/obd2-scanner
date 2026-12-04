@@ -68,6 +68,7 @@ struct AppState {
     connection_attempt: Mutex<Arc<AtomicBool>>,
     connection_io: Mutex<()>,
     link_revision: AtomicU64,
+    optimization_update: AtomicU64,
     file_grants: Mutex<files::FileGrants>,
     session_load_io: Mutex<()>,
     transfers: Mutex<files::Transfers>,
@@ -202,6 +203,19 @@ where
     T: Send + 'static,
     F: FnOnce(&mut Elm327) -> Result<T, ObdError> + Send + 'static,
 {
+    on_worker_job(state, connection_id, false, f).await
+}
+
+async fn on_worker_job<T, F>(
+    state: &State<'_, AppState>,
+    connection_id: Option<u64>,
+    interrupts_live: bool,
+    f: F,
+) -> CmdResult<T>
+where
+    T: Send + 'static,
+    F: FnOnce(&mut Elm327) -> Result<T, ObdError> + Send + 'static,
+{
     const QUEUED: u8 = 0;
     const RUNNING: u8 = 1;
     const EXPIRED: u8 = 2;
@@ -216,7 +230,7 @@ where
         // Hand the job over now; wait for the answer without holding the lock.
         let (tx, rx) = std::sync::mpsc::channel();
         let job_phase = phase.clone();
-        w.call_async(move |elm| {
+        w.call_async(interrupts_live, move |elm| {
             if Instant::now() >= deadline
                 || job_phase
                     .compare_exchange(QUEUED, RUNNING, Ordering::Relaxed, Ordering::Relaxed)
@@ -1008,12 +1022,21 @@ async fn set_link_optimization(
     app: AppHandle,
     state: State<'_, AppState>,
     connection_id: u64,
+    link_revision: u64,
     wanted: obd_core::optimize::LinkOptimization,
-) -> CmdResult<obd_core::optimize::OptimizationStatus> {
-    on_worker_for(&state, Some(connection_id), move |elm| {
+) -> CmdResult<worker::OptimizationEvent> {
+    on_worker_job(&state, Some(connection_id), true, move |elm| {
+        let state = app.state::<AppState>();
+        if state.link_revision.load(Ordering::Relaxed) != link_revision {
+            return Err(ObdError::NotConnected);
+        }
         let status = obd_core::optimize::apply(elm, wanted);
-        worker::report_optimization(&app, connection_id, elm, &status);
-        Ok(status)
+        Ok(worker::optimization_update(
+            &app,
+            connection_id,
+            link_revision,
+            status,
+        ))
     })
     .await
 }
@@ -1032,7 +1055,7 @@ async fn test_link_speed(
         return Err(ObdError::Refused("link_test_running").into());
     }
     state.link_test_cancel.store(false, Ordering::Relaxed);
-    let result = on_worker_for(&state, Some(connection_id), move |elm| {
+    let result = on_worker_job(&state, Some(connection_id), true, move |elm| {
         let app_state = app.state::<AppState>();
         if app_state.link_revision.load(Ordering::Relaxed) != link_revision {
             return Err(ObdError::NotConnected);
@@ -1041,11 +1064,12 @@ async fn test_link_speed(
             LinkTestMode::Basic => 24,
             LinkTestMode::Complete => 72,
         };
-        let report = obd_core::optimize::run_link_test_mode(
+        let report = obd_core::optimize::run_link_test_with_schedule(
             elm,
             mode,
             Duration::from_secs(budget),
             &app_state.link_test_cancel,
+            &mut worker::LiveLinkTestSchedule::default(),
         );
         if let Ok(report) = &report
             && !elm.info.transport.starts_with("Demo")
@@ -1057,7 +1081,7 @@ async fn test_link_speed(
             active: elm.optimization(),
             reason: None,
         };
-        worker::report_optimization(&app, connection_id, elm, &status);
+        worker::report_optimization(&app, connection_id, link_revision, elm, &status);
         report
     })
     .await;

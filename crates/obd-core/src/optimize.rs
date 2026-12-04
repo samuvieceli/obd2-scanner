@@ -243,9 +243,21 @@ fn check_short_groups(
 /// give every PID, from the same single unit.
 fn check_digit(elm: &mut Elm327, cancel: &AtomicBool) -> std::result::Result<(), &'static str> {
     let pids = check_pids(elm);
-    let Some(group) = single_frame_groups(&pids).into_iter().find(|g| g.len() > 1) else {
-        return Err(reason::NO_PIDS);
-    };
+    let group = if elm.config.multi_pid {
+        single_frame_groups(&pids)
+            .into_iter()
+            .find(|group| group.len() > 1)
+    } else {
+        None
+    }
+    .or_else(|| {
+        pids.iter()
+            .chain(&elm.info.supported_pids)
+            .copied()
+            .find(|pid| fits_single_frame(&[*pid]))
+            .map(|pid| vec![pid])
+    })
+    .ok_or(reason::NO_PIDS)?;
     let mut sender = None;
     for _ in 0..2 {
         if cancel.load(Ordering::Relaxed) {
@@ -377,6 +389,36 @@ impl Tally {
     }
 }
 
+pub type LinkTestReadings = Vec<(String, f64, Option<u32>)>;
+
+/// The app supplies its live polling planner, with fresh state for every round.
+pub trait LinkTestSchedule {
+    fn reset(&mut self, pids: &[u8], mode: LinkOptimization, multi: bool);
+    fn next_groups(&mut self, elm: &Elm327, now: Instant) -> Vec<Vec<u8>>;
+    fn observe(&mut self, _: &[u8], _: &Result<LinkTestReadings>, _: Instant) {}
+}
+
+#[derive(Default)]
+struct FixedSchedule(Vec<Vec<u8>>);
+
+impl LinkTestSchedule for FixedSchedule {
+    fn reset(&mut self, pids: &[u8], mode: LinkOptimization, multi: bool) {
+        self.0 = if !multi {
+            pids.iter().map(|pid| vec![*pid]).collect()
+        } else if mode.short_groups {
+            single_frame_groups(pids)
+        } else {
+            pids.chunks(MAX_PIDS_PER_REQUEST)
+                .map(<[u8]>::to_vec)
+                .collect()
+        };
+    }
+
+    fn next_groups(&mut self, _: &Elm327, _: Instant) -> Vec<Vec<u8>> {
+        self.0.clone()
+    }
+}
+
 /// Reads `pids` the way `mode` says for `budget`, adding to `tally`.
 /// Returns false when the optimized way was turned off on the way.
 fn measure(
@@ -386,46 +428,46 @@ fn measure(
     budget: Duration,
     tally: &mut Tally,
     cancel: &AtomicBool,
+    schedule: &mut impl LinkTestSchedule,
 ) -> Result<bool> {
-    let groups: Vec<Vec<u8>> = if !elm.config.multi_pid || !elm.info.is_can() {
-        pids.iter().map(|pid| vec![*pid]).collect()
-    } else if mode.short_groups {
-        single_frame_groups(pids)
-    } else {
-        pids.chunks(MAX_PIDS_PER_REQUEST)
-            .map(<[u8]>::to_vec)
-            .collect()
-    };
+    schedule.reset(pids, mode, elm.config.multi_pid && elm.info.is_can());
     let start = Instant::now();
-    for group in groups
-        .iter()
-        .cycle()
-        .take_while(|_| start.elapsed() < budget)
-    {
-        if cancel.load(Ordering::Relaxed) {
-            tally.elapsed += start.elapsed();
-            return Err(ObdError::Refused(CANCELLED));
+    'cycles: while start.elapsed() < budget {
+        check_cancel(cancel)?;
+        let groups = schedule.next_groups(elm, Instant::now());
+        if groups.is_empty() {
+            std::thread::sleep(
+                Duration::from_millis(10).min(budget.saturating_sub(start.elapsed())),
+            );
+            continue;
         }
-        let asked = Instant::now();
-        let result = elm.read_live_pids(group);
-        tally.times.push(asked.elapsed().as_secs_f64() * 1000.0);
-        match result {
-            Ok(got) => {
-                let read = count_read(group, &got);
-                tally.readings += read as u32;
-                if read < group.len() || elm.digit_retried() {
-                    tally.failures += 1;
-                }
+        for group in &groups {
+            if start.elapsed() >= budget {
+                break 'cycles;
             }
-            Err(
-                e @ (ObdError::NotConnected | ObdError::Connection(_) | ObdError::AdapterReset),
-            ) => return Err(e),
-            Err(e) if elm.link_lost() => return Err(e),
-            Err(_) => tally.failures += 1,
-        }
-        if elm.optimization() != mode {
-            tally.elapsed += start.elapsed();
-            return Ok(false);
+            check_cancel(cancel)?;
+            let asked = Instant::now();
+            let result = elm.read_live_pids(group);
+            tally.times.push(asked.elapsed().as_secs_f64() * 1000.0);
+            schedule.observe(group, &result, asked);
+            match result {
+                Ok(got) => {
+                    let read = count_read(group, &got);
+                    tally.readings += read as u32;
+                    if read < group.len() || elm.digit_retried() {
+                        tally.failures += 1;
+                    }
+                }
+                Err(
+                    e @ (ObdError::NotConnected | ObdError::Connection(_) | ObdError::AdapterReset),
+                ) => return Err(e),
+                Err(e) if elm.link_lost() => return Err(e),
+                Err(_) => tally.failures += 1,
+            }
+            if elm.optimization() != mode {
+                tally.elapsed += start.elapsed();
+                return Ok(false);
+            }
         }
     }
     tally.elapsed += start.elapsed();
@@ -459,11 +501,22 @@ pub fn run_link_test_mode(
     budget: Duration,
     cancel: &AtomicBool,
 ) -> Result<LinkTestReport> {
+    run_link_test_with_schedule(elm, mode, budget, cancel, &mut FixedSchedule::default())
+}
+
+pub fn run_link_test_with_schedule(
+    elm: &mut Elm327,
+    mode: LinkTestMode,
+    budget: Duration,
+    cancel: &AtomicBool,
+    schedule: &mut impl LinkTestSchedule,
+) -> Result<LinkTestReport> {
     check_cancel(cancel)?;
     let before = elm.wanted_optimization();
+    let active_before = elm.optimization();
     let result = match mode {
-        LinkTestMode::Basic => measure_both_ways(elm, budget, cancel),
-        LinkTestMode::Complete => measure_complete(elm, budget, cancel),
+        LinkTestMode::Basic => measure_both_ways(elm, budget, cancel, schedule),
+        LinkTestMode::Complete => measure_complete(elm, budget, cancel, schedule),
     };
     let _ = elm.take_optimization_event();
     if elm.link_lost()
@@ -480,7 +533,8 @@ pub fn run_link_test_mode(
         elm.set_optimization(LinkOptimization::STANDARD);
         elm.set_wanted_optimization(before);
     } else {
-        apply(elm, before);
+        apply(elm, active_before);
+        elm.set_wanted_optimization(before);
     }
     let report = result?;
     elm.log_info(&format!(
@@ -499,6 +553,7 @@ fn measure_both_ways(
     elm: &mut Elm327,
     budget: Duration,
     cancel: &AtomicBool,
+    schedule: &mut impl LinkTestSchedule,
 ) -> Result<LinkTestReport> {
     let pids = check_pids(elm);
     if pids.is_empty() {
@@ -520,6 +575,7 @@ fn measure_both_ways(
                 round,
                 &mut standard,
                 cancel,
+                schedule,
             )?;
             continue;
         }
@@ -537,6 +593,7 @@ fn measure_both_ways(
             round,
             &mut optimized,
             cancel,
+            schedule,
         )? {
             reason = Some(reason::FALLBACK);
             break;
@@ -609,6 +666,7 @@ fn measure_complete(
     elm: &mut Elm327,
     budget: Duration,
     cancel: &AtomicBool,
+    schedule: &mut impl LinkTestSchedule,
 ) -> Result<LinkTestReport> {
     check_cancel(cancel)?;
     let workloads = complete_workloads(elm);
@@ -638,6 +696,7 @@ fn measure_complete(
                 slice,
                 &mut tallies[i],
                 cancel,
+                schedule,
             )? {
                 reasons[i] = Some(reason::FALLBACK);
             }

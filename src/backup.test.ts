@@ -1,10 +1,40 @@
 import { describe, expect, it, vi } from "vitest";
 import { BACKUP_FORMAT, backupStorage, buildBackup, parseBackup, planRestore, type BackupFile, type BackupJourney } from "./backup";
+import { chosenProfile, linkChoiceFor, profileFromTest, withLinkChoice } from "./linkprofile";
+import type { LinkTestReport } from "./api";
 import { newProfile, parsePrefs, prefs, replacePrefs, type Prefs } from "./prefs";
 import { initTrip, meters, refreshRestoredTripEntry } from "./trip";
 import { loadMeters, saveMeters } from "./trips";
 
 const VIN_A = "9BWAB45UXRT000123";
+
+it("restores Standard for the matching car and adapter, including legacy backups", () => {
+  const onix = car("source", "Onix", VIN_A);
+  const gol = car("gol", "Gol");
+  const mine = prefsWith(car("local", "Onix", VIN_A));
+  const adapter = "ELM327 (COM3)";
+  const rule = { shortGroups: true, responseCount: false };
+  const report = { standard: { readingsPerS: 30 }, recommended: rule } as LinkTestReport;
+  const onixLink = profileFromTest(report, adapter, onix, 1);
+  const golLink = profileFromTest(report, adapter, gol, 2);
+  const incoming = { ...prefsWith(onix, gol), linkProfiles: [onixLink, golLink] };
+  const modern = make({ ...incoming, linkChoices: withLinkChoice([], onix.id, adapter, "standard") });
+  const { linkChoices: _choices, ...legacy } = incoming;
+
+  for (const [backup, otherChoice] of [
+    [modern, "auto"],
+    [{ ...modern, prefs: { ...legacy, linkChoice: "standard" } }, "standard"],
+  ] as const) {
+    const { prefs } = planRestore(backup, "replace", empty(mine));
+    const choice = linkChoiceFor(prefs.linkChoices, "local", adapter);
+    expect(choice).toBe("standard");
+    expect(chosenProfile(prefs.linkProfiles, choice, "local", adapter)).toBeNull();
+    expect(linkChoiceFor(prefs.linkChoices, "gol", adapter)).toBe(otherChoice);
+    expect(linkChoiceFor(prefs.linkChoices, "local", "other adapter")).toBe("auto");
+  }
+  expect(make({ ...incoming, linkChoices: withLinkChoice([], onix.id, adapter, "standard") }, [], true).prefs)
+    .toMatchObject({ linkProfiles: [], linkChoices: [] });
+});
 
 function prefsWith(...profiles: ReturnType<typeof newProfile>[]): Prefs {
   return parsePrefs({ profiles, activeProfile: profiles[0].id, linkProfiles: [], linkLibrary: [] });

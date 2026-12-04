@@ -108,7 +108,7 @@ flowchart LR
     T --> serial["serial.rs<br/>cabo USB e Bluetooth clássico<br/>(aparece como porta COM)"]
     serial -. "qual porta COM<br/>é a de saída?" .-> btp["bt_ports.rs<br/>lê o registro do Windows:<br/>porta de saída x entrada<br/>e nome do adaptador"]
     T --> ble["ble.rs<br/>Bluetooth LE<br/>(iOS-Vlink, Vgate...)"]
-    T --> tcp["tcp.rs<br/>Wi-Fi<br/>(192.168.0.10:35000)"]
+    T --> tcp["tcp.rs<br/>Wi-Fi<br/>tenta os endereços do host no mesmo prazo"]
     T --> sim["simulator.rs<br/>carro virtual<br/>(modo demonstração)"]
     T --> scripted["scripted.rs<br/>respostas gravadas<br/>(só nos testes)"]
     T --> closed["Closed<br/>porta já fechada<br/>(durante a reconexão)"]
@@ -226,7 +226,7 @@ stateDiagram-v2
     Normal --> VerificandoAdaptador: reinício ou falha persistente
     VerificandoAdaptador --> Normal: central confirmou resposta válida
     VerificandoAdaptador --> AguardandoVeiculo: adaptador responde
-    AguardandoVeiculo --> AguardandoVeiculo: nova consulta após cinco segundos com leitura ativa (ou nos dois minutos depois de conectar)
+    AguardandoVeiculo --> AguardandoVeiculo: nova consulta após cinco segundos com leitura ativa (ou nos dois minutos após abrir ou reabrir o adaptador)
     AguardandoVeiculo --> Normal: resposta OBD válida
     VerificandoAdaptador --> Reconectando: adaptador inacessível
     Normal --> Reconectando: transporte caiu
@@ -239,24 +239,26 @@ stateDiagram-v2
 
 Ao conectar, a primeira busca é rápida: o protocolo lembrado e a busca automática do adaptador. Se o carro não responde, quase sempre é a ignição desligada, então o programa não testa os protocolos um por um nessa hora e já mostra o aviso. Nos dois minutos seguintes ele procura o carro sozinho a cada cinco segundos, mesmo sem leitura ao vivo, e conecta assim que a ignição é ligada. **Tentar de novo** faz a busca completa, com os protocolos um por um (para carro que não aparece na busca automática).
 
-Na reconexão, o programa localiza a porta pelo número de série do USB ou pelo endereço do Bluetooth clássico. Se a identificação estiver ausente ou for ambígua (comum em cabo USB clone sem número de série), a tela avisa ao conectar que não há reconexão automática, e é preciso selecionar a porta manualmente. Depois de reconectar, o chassi (VIN) confirma o carro; se o carro não informa o chassi, a tela pergunta se é o mesmo carro, e a gravação continua enquanto isso.
+Na reconexão, o programa localiza a porta pelo número de série do USB ou pelo endereço do Bluetooth clássico. Se a identificação estiver ausente ou for ambígua (comum em cabo USB clone sem número de série), a tela avisa ao conectar que não há reconexão automática, e é preciso selecionar a porta manualmente. Se o adaptador reabrir antes de a ignição ligar, o programa procura o carro por mais dois minutos mesmo sem leitura ao vivo. Depois de reconectar, o chassi (VIN) confirma o carro. Se o chassi não vier, a tela pergunta se é o mesmo carro e a coleta espera a resposta.
 
 Com o adaptador parado (sem leitura ao vivo), um `ATRV` silencioso a cada 10 s percebe a queda cedo. No modo demonstração dá para provocar cada falha (Conexão → "Simular falhas de adaptador clone").
 
 ### Conexão otimizada: perfil por adaptador + carro
 
-O botão **Testar minha conexão** mede duas formas de ler e guarda a melhor num perfil daquele adaptador com aquele carro. Sem perfil, nada muda. Se algo der errado, o programa volta sozinho ao modo padrão e anota no diário de depuração.
+**Otimizar agora** compara formas de leitura usando o mesmo agrupamento, intervalos e divisão de pedidos do painel ao vivo. O teste descarta o quadro interrompido. O programa guarda a escolha e o resultado para o adaptador e o carro.
 
 ```mermaid
 flowchart TD
-    A[Conectou] --> B{Há perfil deste adaptador e carro?}
+    A[Conectou ou reconectou em Padrão] --> I{Carro confirmado?}
+    I -- Não --> P
+    I -- Sim --> B{Otimização escolhida para este adaptador e carro?}
     B -- Não --> P[Modo padrão: até 6 parâmetros por pedido]
-    B -- Sim --> C[Conferência: mesmo pedido sem e com o dígito 1]
-    C -- "Tudo certo, uma só central" --> O[Modo otimizado: pedidos curtos + dígito 1]
+    B -- Sim --> C[Confere as opções do perfil no adaptador]
+    C -- "Opções passaram" --> O[Modo otimizado]
     C -- "Recusado, cortado ou duas centrais" --> P
     O --> D{Resposta com o dígito veio completa?}
     D -- Sim --> O
-    D -- "Não: pede de novo sem o dígito" --> E{Três falhas?}
+    D -- "Não: pede de novo sem o dígito" --> E{Recusa, duas centrais ou três falhas?}
     E -- Não --> O
     E -- Sim --> P
     T[Otimizar agora] --> TB[Básico: padrão e otimizado]
@@ -273,7 +275,7 @@ flowchart TD
     S -- Exportar --> F
 ```
 
-Legenda: o "dígito 1" no fim do pedido (por exemplo `010C0D1`) avisa o adaptador que só uma central vai responder, então ele não espera as outras. Só vale para pedidos cuja resposta cabe numa única mensagem do carro (até 7 bytes). No teste, repetir o pedido sem o dígito recupera a leitura e conta como falha da otimização. Nenhum comando novo é gravado no adaptador nem no carro. As **otimizações prontas** (`linkbase.ts`) e os arquivos importados só trazem as duas opções de leitura, nunca comandos; cada uma tem um selo de confiança (*Testado por você*, *por nós*, *por outra pessoa* ou *Não testado*) e passa pela mesma conferência ao conectar.
+Legenda: o "dígito 1" no fim do pedido (por exemplo `010C0D1`) avisa o adaptador que só uma central vai responder, então ele não espera as outras. Só vale para pedidos cuja resposta cabe numa única mensagem do carro (até 7 bytes). Um pedido com um só parâmetro também pode ser validado. No teste, repetir o pedido sem o dígito recupera a leitura e conta como falha da otimização. Nenhum comando novo é gravado no adaptador nem no carro. As **otimizações prontas** (`linkbase.ts`) e os arquivos importados só trazem as duas opções de leitura, nunca comandos; cada uma tem um selo de confiança (*Testado por você*, *por nós*, *por outra pessoa* ou *Não testado*) e passa pela mesma conferência ao conectar.
 
 ---
 

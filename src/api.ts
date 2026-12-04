@@ -391,6 +391,12 @@ export interface LinkOptimization {
 /** Why a wanted connection profile is not (or no longer) in use. */
 export type OptimizationReason = "not_can" | "no_headers" | "no_pids" | "several_units" | "refused" | "check_failed" | "fallback";
 
+export interface OptimizationUpdate extends OptimizationStatus {
+  connectionId: number;
+  linkRevision: number;
+  update: number;
+}
+
 export interface OptimizationStatus {
   wanted: LinkOptimization;
   active: LinkOptimization;
@@ -609,8 +615,8 @@ export const api = {
   /** Reads these parameters once; those the car lacks are left out. */
   readPids: (keys: string[]) => invoke<Record<string, number>>("read_pids", { keys }),
   testAdapter: () => invoke<AdapterReport>("test_adapter"),
-  setLinkOptimization: (connectionId: number, wanted: LinkOptimization) =>
-    invoke<OptimizationStatus>("set_link_optimization", { connectionId, wanted }),
+  setLinkOptimization: (connectionId: number, linkRevision: number, wanted: LinkOptimization) =>
+    invoke<OptimizationUpdate>("set_link_optimization", { connectionId, linkRevision, wanted }),
   testLinkSpeed: (connectionId: number, linkRevision: number, mode: LinkTestMode) =>
     invoke<LinkTestReport>("test_link_speed", { connectionId, linkRevision, mode }),
   cancelLinkTest: () => invoke<void>("cancel_link_test"),
@@ -689,8 +695,8 @@ export const api = {
 };
 
 export const events = {
-  linkOptimization: (f: (e: OptimizationStatus & { connectionId: number }) => void): Promise<UnlistenFn> =>
-    listen<OptimizationStatus & { connectionId: number }>("link-optimization", (e) => f(e.payload)),
+  linkOptimization: (f: (e: OptimizationUpdate) => void): Promise<UnlistenFn> =>
+    listen<OptimizationUpdate>("link-optimization", (e) => f(e.payload)),
   liveFrame: (f: (e: LiveFrame) => void): Promise<UnlistenFn> => listen<LiveFrame>("live-frame", (e) => f(e.payload)),
   findings: (f: (e: { connectionId: number; list: Finding[] }) => void): Promise<UnlistenFn> =>
     listen<{ connectionId: number; list: Finding[] }>("findings", (e) => f(e.payload)),

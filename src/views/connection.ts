@@ -49,13 +49,14 @@ function afterCarSettled() {
       await api.debugHistoryVehicle({ ...currentHistoryVehicle(), demo: notSaving() }, connectionId, linkRevision);
     }
   }).catch(() => undefined);
+  // An unconfirmed or refused car uses the standard mode.
+  void applyLinkProfile();
   if (state.carSave !== "saving") return;
   if (!state.recheckingVehicle) {
     void setRecordingSuspended(connectionId, linkRevision, false).catch(() => undefined);
   }
   keepProtocol();
   // Right after the car profile is known: offer to optimize its connection.
-  void applyLinkProfile();
   carIdentified();
 }
 
@@ -205,7 +206,10 @@ export async function recheckVehicle(reconnectedAdapter: AdapterInfo | null, man
   emit("connection");
 
   try {
-    if (manual) await setRecordingSuspended(connectionId, linkRevision, true);
+    if (manual) {
+      await setRecordingSuspended(connectionId, linkRevision, true);
+      if (current()) await applyLinkProfile();
+    }
     if (!current()) return;
     const info = await api.readVehicleInfo();
     if (!current()) return;

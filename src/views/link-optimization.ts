@@ -6,7 +6,7 @@
 // or the adapter). Without a profile nothing is sent: the program reads as
 // it always did.
 import { ask } from "@tauri-apps/plugin-dialog";
-import { api, events, type LinkTestMode, type LinkTestReport, type LinkTestScenario, type OptimizationReason, type OptimizationStatus } from "../api";
+import { api, events, type LinkTestMode, type LinkTestReport, type LinkTestScenario, type OptimizationReason, type OptimizationUpdate } from "../api";
 import { pickExport } from "../file-dialog";
 import { getLang, t } from "../i18n";
 import { BUILT_IN_PROFILES } from "../linkbase";
@@ -19,6 +19,7 @@ import {
   isCanProtocol,
   isStandardRule,
   LINK_FILE_MAX_BYTES,
+  linkChoiceFor,
   linkFileName,
   parseLinkFile,
   profileFromTest,
@@ -26,6 +27,7 @@ import {
   shouldAskToOptimize,
   STANDARD_RULE,
   toLinkFile,
+  withLinkChoice,
   withProfile,
   withRecipe,
   type LinkFit,
@@ -33,19 +35,20 @@ import {
   type LinkTrust,
 } from "../linkprofile";
 import { makerModels } from "../maker";
-import { prefs, profile, replacePrefs, savePrefs, saveProfile, STANDARD_PROFILE } from "../prefs";
+import { prefs, profile, replacePrefs, savePrefs, STANDARD_PROFILE } from "../prefs";
 import { emit, isDemo, notSaving, on, state } from "../store";
 import { button, clear, errorText, h, infoTip, section, toast } from "../ui";
 
 /** Connection profile in use on the current connection (null = not connected). */
-let current: { connectionId: number; status: OptimizationStatus } | null = null;
+let current: OptimizationUpdate | null = null;
 /** Connection where the car was identified (the question waits for it). */
-let identified = -1;
+let identified: string | null = null;
 /** Connection where the question was already shown. */
-let asked = -1;
+let asked: string | null = null;
 
-export function linkStatus(): OptimizationStatus | null {
-  return current?.connectionId === state.connectionId && state.connection === "connected" ? current.status : null;
+export function linkStatus(): OptimizationUpdate | null {
+  return current?.connectionId === state.connectionId && current.linkRevision === state.linkRevision &&
+    state.connection === "connected" ? current : null;
 }
 
 const reasonText = (r: OptimizationReason) => t(`linkOpt.reason.${r}`);
@@ -59,41 +62,58 @@ function currentLinkContext() {
     profile().id === carId && state.vehicle?.identity.vin === vin;
 }
 
-function setStatus(connectionId: number, status: OptimizationStatus) {
-  current = { connectionId, status };
+function setStatus(status: OptimizationUpdate): boolean {
+  if (status.connectionId !== state.connectionId || status.linkRevision !== state.linkRevision ||
+    (linkStatus()?.update ?? -1) >= status.update) return false;
+  current = status;
   emit("link");
+  return true;
 }
 
-/** Sends the chosen profile to the adapter (only when it differs from the standard mode). */
-export async function applyLinkProfile(): Promise<void> {
-  const a = state.adapter;
-  const connectionId = state.connectionId;
-  if (state.connection !== "connected" || !a) return;
-  const p = prefs();
-  const chosen = notSaving() ? null : chosenProfile(p.linkProfiles, p.linkChoice, profile().id, adapterKey(a));
-  const wanted = chosen?.rule ?? STANDARD_RULE;
-  const now = linkStatus();
-  if (isStandardRule(wanted) && (!now || (isStandardRule(now.active) && isStandardRule(now.wanted)))) {
-    // Nothing to change: the adapter is never told anything new. A profile
-    // the adapter still wants (turned off for now, after a fallback or with
-    // the car silent) is cleared, or a reconnection would turn it on again.
-    setStatus(connectionId, { wanted, active: STANDARD_RULE, reason: null });
-    return;
+let pending = Promise.resolve();
+let pendingRevision = "";
+let latestRequest = 0;
+
+/** Apply choices in order. A late validation cannot override the last choice. */
+export function applyLinkProfile(): Promise<void> {
+  const { adapter, connectionId, linkRevision } = state;
+  if (state.connection !== "connected" || !adapter) return Promise.resolve();
+  const revision = `${connectionId}:${linkRevision}`;
+  if (pendingRevision !== revision) {
+    pendingRevision = revision;
+    pending = Promise.resolve();
   }
-  try {
-    const status = await api.setLinkOptimization(connectionId, wanted);
-    if (connectionId !== state.connectionId) return;
-    setStatus(connectionId, status);
-    if (status.reason) toast(t("linkOpt.backToStandard", { reason: reasonText(status.reason) }), "info");
-  } catch (error) {
-    if (connectionId === state.connectionId) toast(errorText(error), "error");
-  }
+  const request = ++latestRequest;
+  const same = () => request === latestRequest && state.connection === "connected" &&
+    state.connectionId === connectionId && state.linkRevision === linkRevision && state.adapter === adapter;
+  pending = pending.then(async () => {
+    if (!same()) return;
+    const p = prefs();
+    const carId = profile().id;
+    const key = adapterKey(adapter);
+    const choice = linkChoiceFor(p.linkChoices, carId, key);
+    const chosen = notSaving() ? null : chosenProfile(p.linkProfiles, choice, carId, key);
+    const wanted = chosen?.rule ?? STANDARD_RULE;
+    if (isDemo()) {
+      setStatus({ connectionId, linkRevision, update: 0, wanted, active: STANDARD_RULE, reason: null });
+      return;
+    }
+    try {
+      // Standard only clears the worker's rule; it sends nothing to the adapter.
+      const status = await api.setLinkOptimization(connectionId, linkRevision, wanted);
+      if (!same() || !setStatus(status)) return;
+      if (status.reason) toast(t("linkOpt.backToStandard", { reason: reasonText(status.reason) }), "info");
+    } catch (error) {
+      if (same()) toast(errorText(error), "error");
+    }
+  });
+  return pending;
 }
 
 /** The connected car is known now: ask once whether to optimize its connection. */
 export function carIdentified() {
   if (notSaving()) return;
-  identified = state.connectionId;
+  identified = `${state.connectionId}:${state.linkRevision}`;
   void maybeAsk();
 }
 
@@ -118,12 +138,12 @@ async function useRecipe(r: LinkRecipe, carId: string) {
   const saved = adoptRecipe(r, adapterKey(a), carId);
   const previous = prefs();
   try {
-    replacePrefs({ ...previous, linkProfiles: withProfile(previous.linkProfiles, saved), linkChoice: "auto" });
+    replacePrefs({ ...previous, linkProfiles: withProfile(previous.linkProfiles, saved),
+      linkChoices: withLinkChoice(previous.linkChoices, carId, saved.adapter, "auto") });
   } catch (error) {
     toast(t("linkOpt.saveFailed"), "error");
     return;
   }
-  if (carId !== STANDARD_PROFILE) saveProfile({ linkDecision: isStandardRule(r.rule) ? "standard" : "optimize" }, carId);
   toast(t("linkOpt.ready.using", { name: r.name }), "ok");
   emit("link");
   await applyLinkProfile();
@@ -132,12 +152,17 @@ async function useRecipe(r: LinkRecipe, carId: string) {
 async function maybeAsk() {
   const a = state.adapter;
   const connectionId = state.connectionId;
-  if (!a || state.connection !== "connected" || identified !== connectionId || asked === connectionId) return;
+  if (!a || state.connection !== "connected" || notSaving() || identified !== `${connectionId}:${state.linkRevision}`) return;
   const car = profile();
-  const hasProfile = prefs().linkProfiles.some((x) => x.carProfile === car.id && x.adapter === adapterKey(a));
+  const key = adapterKey(a);
+  const pair = JSON.stringify([connectionId, car.id, key]);
+  if (asked === pair) return;
+  const p = prefs();
+  const hasProfile = p.linkProfiles.some((x) => x.carProfile === car.id && x.adapter === key);
+  const decision = linkChoiceFor(p.linkChoices, car.id, key) === "standard" ? "standard" : undefined;
   const can = isCanProtocol(a.protocol_number);
-  if (!shouldAskToOptimize({ demo: isDemo(), can, standardCar: car.id === STANDARD_PROFILE, decision: car.linkDecision, hasProfile })) return;
-  asked = connectionId;
+  if (!shouldAskToOptimize({ demo: isDemo(), can, standardCar: car.id === STANDARD_PROFILE, decision, hasProfile })) return;
+  asked = pair;
   const here = hereFit();
   openQuestion(car.id, here ? readyFor(allRecipes(), here)[0] ?? null : null);
 }
@@ -192,8 +217,8 @@ function openQuestion(carId: string, ready: LinkRecipe | null) {
       useReady,
       now,
       button(t("linkOpt.ask.standard"), confirm(() => {
-        savePrefs({ linkChoice: "standard" });
-        saveProfile({ linkDecision: "standard" }, carId);
+        if (!state.adapter || notSaving()) return;
+        savePrefs({ linkChoices: withLinkChoice(prefs().linkChoices, carId, adapterKey(state.adapter), "standard") });
         void applyLinkProfile();
       }), "secondary"),
       button(t("linkOpt.ask.later"), done, "ghost"),
@@ -328,22 +353,22 @@ export async function openLinkTest(mode: LinkTestMode = "basic") {
       }
       body.append(h("h3", null, t("linkOpt.testResultTitle")), h("ul", null, resultLines(report)));
       const optimized = !isStandardRule(report.recommended);
-      if (unsaved || !sameContext()) {
+      if (unsaved || notSaving() || !sameContext()) {
         body.append(h("p", { class: "muted" }, t(demo ? "linkOpt.verdictDemo" : unsaved ? "carSave.verdictUnsaved" : "linkOpt.verdictChanged")));
         return;
       }
       const saved = profileFromTest(report, adapterKey(a), car, Date.now(), fit ?? undefined);
       const previous = prefs();
       const linkProfiles = withProfile(previous.linkProfiles, saved);
-      const selected = previous.linkProfiles.find((p) => p.id === previous.linkChoice);
-      const linkChoice = selected && !linkProfiles.includes(selected) ? saved.id : optimized ? "auto" : previous.linkChoice;
+      const choice = linkChoiceFor(previous.linkChoices, car.id, saved.adapter);
+      const linkChoice = optimized ? (choice !== "standard" && choice !== "auto" ? saved.id : "auto") : "standard";
+      const linkChoices = withLinkChoice(previous.linkChoices, car.id, saved.adapter, linkChoice);
       try {
-        replacePrefs({ ...previous, linkProfiles, linkChoice });
+        replacePrefs({ ...previous, linkProfiles, linkChoices });
       } catch {
         body.append(h("p", { class: "alert alert-warning", role: "alert" }, t("linkOpt.saveFailed")));
         return;
       }
-      if (car.id !== STANDARD_PROFILE) saveProfile({ linkDecision: optimized ? "optimize" : "standard" }, car.id);
       body.append(
         h("div", { class: `alert ${optimized ? "alert-ok" : "alert-warning"}` }, h("p", null, t(optimized ? "linkOpt.verdictOptimized" : "linkOpt.verdictStandard"))),
         h("p", { class: "muted small" }, t("linkOpt.saved", { name: saved.name })),
@@ -381,15 +406,22 @@ export function linkModeBadge(): HTMLElement | null {
 export function linkChoiceField(): HTMLElement {
   const p = prefs();
   const adapter = state.adapter;
-  const saved = adapter && !isDemo() ? p.linkProfiles.filter((x) => x.carProfile === profile().id && x.adapter === adapterKey(adapter) && !isStandardRule(x.rule)) : [];
+  const carId = profile().id;
+  const key = adapter ? adapterKey(adapter) : "";
+  const choice = linkChoiceFor(p.linkChoices, carId, key);
+  const available = canUseNow();
+  const saved = available ? p.linkProfiles.filter((x) => x.carProfile === carId && x.adapter === key && !isStandardRule(x.rule)) : [];
   const compatible = hereFit();
-  const ready = canUseNow() && compatible ? readyFor(allRecipes(), compatible).filter((x) => !isStandardRule(x.rule)) : [];
-  const value = saved.some((x) => x.id === p.linkChoice) ? p.linkChoice : p.linkChoice === "auto" && saved.length ? "auto" : "standard";
+  const ready = available && compatible ? readyFor(allRecipes(), compatible).filter((x) => !isStandardRule(x.rule)) : [];
+  const value = saved.some((x) => x.id === choice) ? choice : choice === "auto" && saved.length ? "auto" : "standard";
+  const sameContext = currentLinkContext();
   const select = h(
     "select",
     {
       id: "link-choice",
+      disabled: !available,
       onchange: (e: Event) => {
+        if (!sameContext() || !canUseNow()) return;
         const select = e.target as HTMLSelectElement;
         const recipe = ready.find((x) => `ready:${x.id}` === select.value);
         if (recipe) {
@@ -397,7 +429,7 @@ export function linkChoiceField(): HTMLElement {
           void useFromList(recipe, true);
           return;
         }
-        savePrefs({ linkChoice: select.value });
+        savePrefs({ linkChoices: withLinkChoice(prefs().linkChoices, carId, key, select.value) });
         void applyLinkProfile();
       },
     },
@@ -549,7 +581,8 @@ export function linkSettingsSection(offs: (() => void)[]): HTMLElement {
             button(t("linkOpt.remove"), async () => {
               if (!(await ask(t("linkOpt.removeConfirm", { name: x.name }), { kind: "warning" }))) return;
               const p = prefs();
-              savePrefs({ linkProfiles: p.linkProfiles.filter((y) => y.id !== x.id), linkChoice: p.linkChoice === x.id ? "auto" : p.linkChoice });
+              savePrefs({ linkProfiles: p.linkProfiles.filter((y) => y.id !== x.id),
+                linkChoices: p.linkChoices.filter((entry) => entry.choice !== x.id) });
               emit("link");
               void applyLinkProfile();
             }, "ghost"),
@@ -604,9 +637,9 @@ on("profile", () => {
 /** Starts listening for the profile being turned off while reading. */
 export async function listenLinkOptimization() {
   await events.linkOptimization((e) => {
-    if (e.connectionId !== state.connectionId) return;
+    if (e.connectionId !== state.connectionId || e.linkRevision !== state.linkRevision) return;
     const before = linkStatus();
-    setStatus(e.connectionId, { wanted: e.wanted, active: e.active, reason: e.reason });
+    if (!setStatus(e)) return;
     if (e.reason === "fallback" && before && !isStandardRule(before.active)) {
       toast(t("linkOpt.fallbackToast", { reason: reasonText(e.reason) }), "info");
     }

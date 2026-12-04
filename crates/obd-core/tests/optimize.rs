@@ -148,6 +148,54 @@ fn a_cut_check_answer_keeps_the_standard_mode() {
 }
 
 #[test]
+fn a_valid_plain_reply_from_two_units_turns_the_profile_off() {
+    let mut script = ScriptedTransport::new()
+        .expect("ATH1", "OK\r>")
+        .expect("010C0D", BOTH)
+        .expect("010C0D", BOTH);
+    for _ in 0..5 {
+        script = script.expect("010C0D1", BOTH);
+    }
+    let mut elm = can_adapter(
+        script
+            .expect("010C0D1", "7E8 04 41 0C 0F A0\r\r>")
+            .expect("010C0D", "7E8 04 41 0C 0F A0\r7E9 03 41 0D 32\r\r>"),
+    );
+    assert_eq!(
+        optimize::apply(&mut elm, LinkOptimization::OPTIMIZED).active,
+        LinkOptimization::OPTIMIZED
+    );
+    let got = elm.read_live_pids(&[0x0C, 0x0D]).unwrap();
+    assert_eq!(got.len(), 2);
+    assert_ne!(got[0].2, got[1].2);
+    assert_eq!(elm.optimization(), LinkOptimization::STANDARD);
+    assert_eq!(elm.take_optimization_event(), Some(reason::FALLBACK));
+}
+
+#[test]
+fn response_count_can_be_validated_with_a_single_supported_pid() {
+    const SPEED: &str = "7E8 03 41 0D 32\r\r>";
+    for multi_pid in [true, false] {
+        let mut script = ScriptedTransport::new()
+            .expect("ATH1", "OK\r>")
+            .expect("010D", SPEED)
+            .expect("010D", SPEED);
+        for _ in 0..6 {
+            script = script.expect("010D1", SPEED);
+        }
+        let mut elm = can_adapter(script);
+        elm.info.supported_pids = vec![0x0D];
+        elm.config.multi_pid = multi_pid;
+        assert_eq!(
+            optimize::apply(&mut elm, LinkOptimization::RESPONSE_COUNT).active,
+            LinkOptimization::RESPONSE_COUNT
+        );
+        assert_eq!(elm.read_live_pids(&[0x0D]).unwrap().len(), 1);
+        assert_eq!(elm.take_optimization_event(), None);
+    }
+}
+
+#[test]
 fn repeated_bad_digit_answers_turn_the_profile_off_while_reading() {
     let mut t = ScriptedTransport::new()
         .expect("ATH1", "OK\r>")

@@ -108,7 +108,7 @@ flowchart LR
     T --> serial["serial.rs<br/>USB cable and classic Bluetooth<br/>(shows up as a COM port)"]
     serial -. "which COM port<br/>is the outgoing one?" .-> btp["bt_ports.rs<br/>reads the Windows registry:<br/>outgoing x incoming port<br/>and the adapter's name"]
     T --> ble["ble.rs<br/>Bluetooth LE<br/>(iOS-Vlink, Vgate...)"]
-    T --> tcp["tcp.rs<br/>Wi-Fi<br/>(192.168.0.10:35000)"]
+    T --> tcp["tcp.rs<br/>Wi-Fi<br/>tries the host addresses within one deadline"]
     T --> sim["simulator.rs<br/>virtual car<br/>(demo mode)"]
     T --> scripted["scripted.rs<br/>recorded answers<br/>(tests only)"]
     T --> closed["Closed<br/>port already closed<br/>(during reconnection)"]
@@ -226,7 +226,7 @@ stateDiagram-v2
     Normal --> CheckingAdapter: restart or persistent failure
     CheckingAdapter --> Normal: valid control unit reply
     CheckingAdapter --> WaitingForVehicle: adapter responds
-    WaitingForVehicle --> WaitingForVehicle: retry after five seconds while reading is active (or in the two minutes after connecting)
+    WaitingForVehicle --> WaitingForVehicle: retry after five seconds while reading is active (or in the two minutes after opening or reopening the adapter)
     WaitingForVehicle --> Normal: valid OBD reply
     CheckingAdapter --> Reconnecting: adapter unreachable
     Normal --> Reconnecting: transport lost
@@ -239,24 +239,26 @@ stateDiagram-v2
 
 When connecting, the first search is quick: the remembered protocol and the adapter's automatic search. If the car does not answer, it is almost always the ignition still off, so the app does not try each protocol one by one at that point and shows the notice right away. For the next two minutes it looks for the car on its own every five seconds, even without live reading, and connects as soon as the ignition is turned on. **Try again** runs the full search, with each protocol one by one (for a car the automatic search does not find).
 
-Reconnection locates the COM port by USB serial number or classic Bluetooth address. If that identity is missing or ambiguous (common on clone USB cables without a serial number), the screen says when connecting that there is no automatic reconnection, and the port must be selected manually. After reconnecting, the VIN confirms the car; if the car does not report its VIN, the screen asks whether it is the same car, and the recording goes on meanwhile.
+Reconnection locates the COM port by USB serial number or classic Bluetooth address. If that identity is missing or ambiguous (common on clone USB cables without a serial number), the screen says when connecting that there is no automatic reconnection, and the port must be selected manually. If the adapter reopens before the ignition is switched on, the app looks for the car for another two minutes even without live reading. After reconnecting, the VIN confirms the car. If the VIN does not arrive, the screen asks whether it is the same car and collection waits for the answer.
 
 With the adapter idle (no live reading), a silent `ATRV` every 10 s notices the drop early. In demo mode each failure can be provoked (Connection → "Simulate clone adapter failures").
 
 ### Optimized connection: profile per adapter + car
 
-The **Test my connection** button measures two ways of reading and keeps the better one in a profile for that adapter with that car. Without a profile, nothing changes. If anything goes wrong, the program goes back to standard mode by itself and notes it in the debug diary.
+**Optimize now** compares ways of reading with the same grouping, intervals and request splitting as the live dashboard. The test discards the interrupted frame. The app keeps the choice and the result for that adapter and car.
 
 ```mermaid
 flowchart TD
-    A[Connected] --> B{Profile for this adapter and car?}
+    A[Connected or reconnected in Standard] --> I{Car confirmed?}
+    I -- No --> P
+    I -- Yes --> B{Optimization selected for this adapter and car?}
     B -- No --> P[Standard mode: up to 6 parameters per request]
-    B -- Yes --> C[Check: same request without and with digit 1]
-    C -- "All fine, a single unit" --> O[Optimized mode: short requests + digit 1]
+    B -- Yes --> C[Check the profile options on this adapter]
+    C -- "Options passed" --> O[Optimized mode]
     C -- "Refused, cut or two units" --> P
     O --> D{Answer with the digit complete?}
     D -- Yes --> O
-    D -- "No: ask again without the digit" --> E{Three failures?}
+    D -- "No: ask again without the digit" --> E{Refusal, two units or three failures?}
     E -- No --> O
     E -- Yes --> P
     T[Optimize now] --> TB[Basic: standard and optimized]
@@ -273,7 +275,7 @@ flowchart TD
     S -- Export --> F
 ```
 
-Caption: the "digit 1" at the end of a request (for example `010C0D1`) tells the adapter that only one control unit will answer, so it does not wait for the others. It is only used for requests whose answer fits in a single message from the car (up to 7 bytes). During the test, retrying without the digit recovers the reading and counts as an optimization failure. No new command is written to the adapter or to the car. The **ready-made optimizations** (`linkbase.ts`) and imported files only carry the two reading options, never commands; each one has a trust label (*Tested by you*, *by us*, *by someone else* or *Not tested*) and goes through the same check when connecting.
+Caption: the "digit 1" at the end of a request (for example `010C0D1`) tells the adapter that only one control unit will answer, so it does not wait for the others. It is only used for requests whose answer fits in a single message from the car (up to 7 bytes). A request with a single parameter can also be validated. During the test, retrying without the digit recovers the reading and counts as an optimization failure. No new command is written to the adapter or to the car. The **ready-made optimizations** (`linkbase.ts`) and imported files only carry the two reading options, never commands; each one has a trust label (*Tested by you*, *by us*, *by someone else* or *Not tested*) and goes through the same check when connecting.
 
 ---
 

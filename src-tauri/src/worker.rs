@@ -42,7 +42,7 @@ pub type Reopen =
 type Job = Box<dyn FnOnce(&mut Elm327) + Send>;
 
 enum Msg {
-    Run(Job),
+    Run { job: Job, interrupts_live: bool },
     SetLive(Vec<String>, bool, PollingMode),
     Stop,
 }
@@ -110,8 +110,29 @@ pub struct LinkStatus {
 #[serde(rename_all = "camelCase")]
 pub struct OptimizationEvent {
     pub connection_id: u64,
+    pub link_revision: u64,
+    pub update: u64,
     #[serde(flatten)]
     pub status: optimize::OptimizationStatus,
+}
+
+pub(crate) fn optimization_update(
+    app: &AppHandle,
+    connection_id: u64,
+    link_revision: u64,
+    status: optimize::OptimizationStatus,
+) -> OptimizationEvent {
+    let update = app
+        .state::<crate::AppState>()
+        .optimization_update
+        .fetch_add(1, Ordering::Relaxed)
+        + 1;
+    OptimizationEvent {
+        connection_id,
+        link_revision,
+        update,
+        status,
+    }
 }
 
 /// Writes the connection profile state in the debug diary (never for the
@@ -119,6 +140,7 @@ pub struct OptimizationEvent {
 pub(crate) fn report_optimization(
     app: &AppHandle,
     connection_id: u64,
+    link_revision: u64,
     elm: &Elm327,
     status: &optimize::OptimizationStatus,
 ) {
@@ -127,10 +149,7 @@ pub(crate) fn report_optimization(
     }
     let _ = app.emit(
         "link-optimization",
-        OptimizationEvent {
-            connection_id,
-            status: status.clone(),
-        },
+        optimization_update(app, connection_id, link_revision, status.clone()),
     );
 }
 
@@ -182,7 +201,8 @@ impl Worker {
                     health: LinkHealth::new(),
                     vehicle,
                     first_sample_after_recovery: None,
-                    waiting: (!vehicle_ready).then(|| VehicleWait::at_connection(Instant::now())),
+                    waiting: (!vehicle_ready)
+                        .then(|| VehicleWait::after_open("recovered", Instant::now())),
                     cancelled: stop,
                     recording_gate: capture_gate,
                     paused_until: None,
@@ -206,12 +226,15 @@ impl Worker {
     }
 
     /// Queues `f` to run on the worker thread (between live-data reads).
-    pub fn call_async<F>(&self, f: F) -> Result<(), ObdError>
+    pub fn call_async<F>(&self, interrupts_live: bool, f: F) -> Result<(), ObdError>
     where
         F: FnOnce(&mut Elm327) + Send + 'static,
     {
         self.tx
-            .send(Msg::Run(Box::new(f)))
+            .send(Msg::Run {
+                job: Box::new(f),
+                interrupts_live,
+            })
             .map_err(|_| ObdError::NotConnected)
     }
 
@@ -271,18 +294,7 @@ struct Link {
     connection_id: u64,
 }
 
-/// A connection profile to check again now that the car answers: one the
-/// person wants (not the standard mode) that is off. Checking reads the car,
-/// so a profile asked for while the car was silent (connection opened with
-/// the ignition off, link reopened without the car) could not be turned on
-/// then. A profile the person turned off is standard in `wanted` and stays off.
-fn profile_due(
-    wanted: optimize::LinkOptimization,
-    active: optimize::LinkOptimization,
-) -> Option<optimize::LinkOptimization> {
-    (!wanted.is_standard() && active.is_standard()).then_some(wanted)
-}
-
+#[derive(Clone, Copy)]
 struct VehicleWait {
     started: Instant,
     next: Instant,
@@ -302,12 +314,18 @@ impl VehicleWait {
         }
     }
 
-    /// Car silent when the connection opened.
-    fn at_connection(now: Instant) -> Self {
+    /// The adapter opened or reopened, but the car has yet to answer.
+    fn after_open(recovered_state: &'static str, now: Instant) -> Self {
         Self {
             look_until: Some(now + AUTO_RETRY_FOR),
-            ..Self::new("recovered", now)
+            ..Self::new(recovered_state, now)
         }
+    }
+
+    fn after_check(previous: Option<Self>, now: Instant) -> Self {
+        let mut wait = previous.unwrap_or_else(|| Self::new("recovered", now));
+        wait.next = now + VEHICLE_SILENT_PAUSE;
+        wait
     }
 
     /// Time for the next look: always while reading live data, and for a
@@ -363,7 +381,18 @@ impl Link {
     /// Tells the screen (and the debug diary) which connection profile is
     /// in use now, after a check or a fallback to the standard mode.
     fn optimization_changed(&self, status: optimize::OptimizationStatus) {
-        report_optimization(&self.app, self.connection_id, &self.elm, &status);
+        let revision = self
+            .app
+            .state::<crate::AppState>()
+            .link_revision
+            .load(Ordering::Relaxed);
+        report_optimization(&self.app, self.connection_id, revision, &self.elm, &status);
+    }
+
+    fn clear_optimization(&mut self) {
+        if !self.elm.wanted_optimization().is_standard() {
+            optimize::apply(&mut self.elm, optimize::LinkOptimization::STANDARD);
+        }
     }
 
     fn emit(&self, s: LinkStatus) {
@@ -392,12 +421,13 @@ impl Link {
         *state.adapter.lock().unwrap() = Some(self.elm.info.clone());
     }
 
-    fn wait_for_vehicle(&mut self, error: ObdError, recovered_state: &'static str) {
+    fn wait_for_vehicle(&mut self, error: ObdError, wait: VehicleWait) {
         self.app
             .state::<crate::AppState>()
             .link_revision
             .fetch_add(1, Ordering::Relaxed);
         self.suspend_capture();
+        self.clear_optimization();
         self.generation += 1;
         self.paused_until = None;
         let now = Instant::now();
@@ -410,7 +440,7 @@ impl Link {
                 }),
             );
         }
-        self.waiting = Some(VehicleWait::new(recovered_state, now));
+        self.waiting = Some(wait);
         self.emit(LinkStatus {
             next_in_s: VEHICLE_SILENT_PAUSE.as_secs(),
             error: Some(error.into()),
@@ -418,15 +448,8 @@ impl Link {
         });
     }
 
-    /// The car answers again. `recheck_profile`: check the wanted
-    /// connection profile again (false when the caller has just checked it).
-    fn vehicle_back(
-        &mut self,
-        ctx: &mut Ctx,
-        state: &'static str,
-        attempt: u32,
-        recheck_profile: bool,
-    ) {
+    /// Resume in Standard while the window confirms the vehicle's identity.
+    fn vehicle_back(&mut self, ctx: &mut Ctx, state: &'static str, attempt: u32) {
         if self.verify_vehicle() {
             ctx.reset_fault_checks = true;
         }
@@ -449,13 +472,6 @@ impl Link {
         ctx.failures.clear();
         ctx.next_sample.clear();
         ctx.empty_cycles = 0;
-        if recheck_profile
-            && let Some(wanted) =
-                profile_due(self.elm.wanted_optimization(), self.elm.optimization())
-        {
-            let status = optimize::apply(&mut self.elm, wanted);
-            self.optimization_changed(status);
-        }
         self.publish_adapter();
         self.emit(LinkStatus {
             attempt,
@@ -527,6 +543,7 @@ impl Link {
             .link_revision
             .fetch_add(1, Ordering::Relaxed);
         self.suspend_capture();
+        self.clear_optimization();
         self.generation += 1;
         self.emit(self.status("recovering"));
         if let Err(error) = self.elm.verify_adapter() {
@@ -552,12 +569,13 @@ impl Link {
             other => other,
         };
         self.health.reset();
+        let wait = VehicleWait::after_check(self.waiting, Instant::now());
         match result {
-            Ok(()) => self.vehicle_back(ctx, "recovered", 0, false),
+            Ok(()) => self.vehicle_back(ctx, wait.recovered_state, 0),
             Err(error) if is_fatal(&error) || self.elm.link_lost() => {
                 return self.reconnect(rx, ctx, Some(error.into()));
             }
-            Err(error) => self.wait_for_vehicle(error, "recovered"),
+            Err(error) => self.wait_for_vehicle(error, wait),
         }
         Flow::Go
     }
@@ -576,7 +594,7 @@ impl Link {
             self.elm.reconnect_vehicle().map(|_| ())
         };
         match found {
-            Ok(()) => self.vehicle_back(ctx, state, 0, true),
+            Ok(()) => self.vehicle_back(ctx, state, 0),
             Err(error) if is_fatal(&error) || self.elm.link_lost() => {
                 return self.reconnect(rx, ctx, Some(error.into()));
             }
@@ -614,7 +632,6 @@ impl Link {
             return Flow::Stop;
         }
         let previous = self.elm.info.clone();
-        let previous_optimization = self.elm.wanted_optimization();
         let mut attempt = 0;
         while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
             attempt += 1;
@@ -629,7 +646,7 @@ impl Link {
             while let Some(left) = until.checked_duration_since(Instant::now()) {
                 match rx.recv_timeout(left) {
                     Ok(Msg::Stop) | Err(RecvTimeoutError::Disconnected) => return Flow::Stop,
-                    Ok(Msg::Run(job)) => drop(job),
+                    Ok(Msg::Run { .. }) => {}
                     Ok(Msg::SetLive(keys, on, mode)) => ctx.configure(keys, on, mode),
                     Err(RecvTimeoutError::Timeout) => break,
                 }
@@ -684,18 +701,14 @@ impl Link {
             self.health.reset();
             ctx.observed.clear();
             ctx.smaller_groups.clear();
-            // The new adapter starts in the standard mode: ask for the
-            // profile again, so it is remembered (and shown) even when the
-            // car is silent and the check cannot pass yet.
-            if !previous_optimization.is_standard() {
-                let status = optimize::apply(&mut self.elm, previous_optimization);
-                self.optimization_changed(status);
-            }
             match result {
-                Ok(()) => self.vehicle_back(ctx, "reconnected", attempt, false),
+                Ok(()) => self.vehicle_back(ctx, "reconnected", attempt),
                 Err(error) => {
                     self.publish_adapter();
-                    self.wait_for_vehicle(error, "reconnected");
+                    self.wait_for_vehicle(
+                        error,
+                        VehicleWait::after_open("reconnected", Instant::now()),
+                    );
                 }
             }
             return Flow::Go;
@@ -819,6 +832,38 @@ impl Ctx {
         }
     }
 
+    fn finish_group(
+        &mut self,
+        group: &Group,
+        result: &Result<GroupReadings, ObdError>,
+        now: Instant,
+    ) -> bool {
+        let split = should_split_group(group, result);
+        if split {
+            self.smaller_groups.insert(group.pids.clone());
+        } else {
+            self.schedule_next(group, now);
+        }
+        split
+    }
+
+    fn record_missing(
+        &mut self,
+        info: &AdapterInfo,
+        key: &str,
+        answered: bool,
+        now: Instant,
+    ) -> bool {
+        let support = key_support(info, key);
+        let observed = self.observed.contains(key);
+        let confirmed = support == Some(true) || observed;
+        // If nothing answered, leave established OBD parameters to the
+        // quiet-vehicle backoff. Already deferred probes still move their deadline.
+        let failures = self.failures.entry(key.to_owned()).or_default();
+        (answered || support.is_none() || observed || failures.count >= MAX_FAILURES)
+            && failures.record(confirmed, now)
+    }
+
     fn schedule_next(&mut self, group: &Group, now: Instant) {
         for key in &group.keys {
             // Small selections are used for precise and guided measurements.
@@ -869,7 +914,7 @@ struct Group {
     keys: Vec<String>,
 }
 
-type GroupReadings = Vec<(String, f64, Option<u32>)>;
+type GroupReadings = optimize::LinkTestReadings;
 
 fn read_group(elm: &mut Elm327, group: &Group) -> Result<GroupReadings, ObdError> {
     match (group.maker, group.pids.as_slice()) {
@@ -1019,6 +1064,81 @@ fn polling_groups(ctx: &mut Ctx, keys: &[String], multi: bool, now: Instant) -> 
     groups
 }
 
+/// Uses the same grouping, intervals and failure state as the dashboard, but
+/// keeps benchmark rounds away from the live frame and recording state.
+pub(crate) struct LiveLinkTestSchedule {
+    ctx: Ctx,
+    multi: bool,
+    groups: Vec<Group>,
+    missing: Vec<String>,
+    answered: bool,
+}
+
+impl Default for LiveLinkTestSchedule {
+    fn default() -> Self {
+        Self {
+            ctx: Ctx::new(Instant::now()),
+            multi: false,
+            groups: Vec::new(),
+            missing: Vec::new(),
+            answered: false,
+        }
+    }
+}
+
+impl optimize::LinkTestSchedule for LiveLinkTestSchedule {
+    fn reset(&mut self, pids: &[u8], mode: optimize::LinkOptimization, multi: bool) {
+        *self = Self::default();
+        self.multi = multi;
+        self.ctx.short_groups = multi && mode.short_groups;
+        self.ctx.set_live(
+            pids.iter()
+                .filter_map(|&pid| pid::find(pid).map(|def| def.key.to_owned()))
+                .collect(),
+        );
+    }
+
+    fn next_groups(&mut self, elm: &Elm327, now: Instant) -> Vec<Vec<u8>> {
+        for key in self.missing.drain(..) {
+            self.ctx.record_missing(&elm.info, &key, self.answered, now);
+        }
+        self.answered = false;
+        let keys = self.ctx.live.clone();
+        self.groups = polling_groups(&mut self.ctx, &keys, self.multi, now);
+        self.groups.iter().map(|group| group.pids.clone()).collect()
+    }
+
+    fn observe(&mut self, pids: &[u8], result: &Result<GroupReadings, ObdError>, started: Instant) {
+        let Some(group) = self.groups.iter().find(|group| group.pids == pids) else {
+            return;
+        };
+        let split = self.ctx.finish_group(group, result, started);
+        for key in &group.keys {
+            if result.as_ref().is_ok_and(|got| {
+                got.iter()
+                    .any(|(k, value, _)| k == key && value.is_finite())
+            }) {
+                self.answered = true;
+                self.ctx.observed.insert(key.clone());
+                self.ctx.failures.remove(key);
+            } else if !split
+                && (result.is_ok()
+                    || result.as_ref().is_err_and(|error| {
+                        if matches!(error, ObdError::UnableToConnect) {
+                            return false;
+                        }
+                        matches!(
+                            Outcome::of_error(error),
+                            Outcome::Answered | Outcome::Suspicious
+                        )
+                    }))
+            {
+                self.missing.push(key.clone());
+            }
+        }
+    }
+}
+
 /// Always schedule speed; spend the rest of this cycle on the least
 /// recently attempted group. On CAN a known-good group can share the speed
 /// request, which leaves more bus time for the next cycle.
@@ -1074,9 +1194,16 @@ fn apply(msg: Msg, link: &mut Link, rx: &Receiver<Msg>, ctx: &mut Ctx) -> bool {
         return false;
     }
     match msg {
-        Msg::Run(job) => {
+        Msg::Run {
+            job,
+            interrupts_live,
+        } => {
             let contacts = link.elm.vehicle_contacts();
             job(&mut link.elm);
+            if interrupts_live {
+                // Throw away a partially sampled frame interrupted by the test.
+                ctx.live_revision += 1;
+            }
             if link.cancelled.load(Ordering::Relaxed) {
                 return false;
             }
@@ -1087,7 +1214,7 @@ fn apply(msg: Msg, link: &mut Link, rx: &Receiver<Msg>, ctx: &mut Ctx) -> bool {
             if link.elm.vehicle_contacts() != contacts
                 && let Some(wait) = &link.waiting
             {
-                link.vehicle_back(ctx, wait.recovered_state, 0, true);
+                link.vehicle_back(ctx, wait.recovered_state, 0);
             }
         }
         Msg::SetLive(keys, on, mode) => {
@@ -1191,6 +1318,7 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
         if rate_revision != ctx.live_revision {
             rate_revision = ctx.live_revision;
             rate = SampleRate::new(Instant::now());
+            last_cycle = Instant::now();
             last_perf = Instant::now();
             perf_cycles = 0;
             perf_samples.clear();
@@ -1326,13 +1454,8 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
                 perf_total_wait += elapsed;
                 perf_slowest = perf_slowest.max(elapsed);
             }
-            let split = should_split_group(&group, &result);
-            if split {
-                ctx.smaller_groups.insert(group.pids.clone());
-                will_split_group = true;
-            } else {
-                ctx.schedule_next(&group, request_started);
-            }
+            let split = ctx.finish_group(&group, &result, request_started);
+            will_split_group |= split;
             attempted.extend(group.keys.iter().cloned());
             vehicle_attempted |= !group.pids.is_empty()
                 || (group.maker.is_some()
@@ -1399,7 +1522,10 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
             now,
         ) && !will_split_group
         {
-            link.wait_for_vehicle(ObdError::UnableToConnect, "recovered");
+            link.wait_for_vehicle(
+                ObdError::UnableToConnect,
+                VehicleWait::new("recovered", now),
+            );
             continue;
         }
         if vehicle_answered
@@ -1416,19 +1542,7 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
             );
         }
         for key in refused {
-            let support = key_support(&link.elm.info, &key);
-            let observed = ctx.observed.contains(&key);
-            let confirmed = support == Some(true) || observed;
-            // If nothing answered, leave established OBD parameters to the
-            // usual quiet-vehicle backoff. A probe that already runs slowly
-            // must move its deadline even if it was the only request.
-            let failures = ctx.failures.entry(key.clone()).or_default();
-            if (!values.is_empty()
-                || support.is_none()
-                || observed
-                || failures.count >= MAX_FAILURES)
-                && failures.record(confirmed, now)
-            {
+            if ctx.record_missing(&link.elm.info, &key, !values.is_empty(), now) {
                 deferred.push(key);
             }
         }
@@ -1851,7 +1965,7 @@ mod tests {
     #[test]
     fn a_car_silent_at_connection_is_looked_for_for_a_while_without_live_reading() {
         let now = Instant::now();
-        let wait = VehicleWait::at_connection(now);
+        let wait = VehicleWait::after_open("recovered", now);
         assert!(!wait.due(false, now), "waits the pause first");
         assert!(wait.due(false, now + VEHICLE_SILENT_PAUSE));
         assert!(!wait.due(false, now + AUTO_RETRY_FOR), "not forever");
@@ -1859,7 +1973,14 @@ mod tests {
             wait.due(true, now + AUTO_RETRY_FOR),
             "live reading keeps looking"
         );
-        // A car that went silent later is looked for only while reading.
+        let reopened = VehicleWait::after_open("reconnected", now);
+        assert!(reopened.due(false, now + VEHICLE_SILENT_PAUSE));
+        assert!(!reopened.due(false, now + AUTO_RETRY_FOR));
+        let checked = VehicleWait::after_check(Some(reopened), now + Duration::from_secs(20));
+        assert_eq!(checked.recovered_state, "reconnected");
+        assert!(checked.due(false, now + Duration::from_secs(20) + VEHICLE_SILENT_PAUSE));
+        assert!(!checked.due(false, now + AUTO_RETRY_FOR));
+        // With an open adapter, a later silence is probed only while reading.
         let later = VehicleWait::new("recovered", now);
         assert!(!later.due(false, now + VEHICLE_SILENT_PAUSE));
         assert!(later.due(true, now + VEHICLE_SILENT_PAUSE));
@@ -1917,23 +2038,6 @@ mod tests {
         assert_eq!(frames.len(), 2);
         assert_eq!(frames[0].values.get("rpm"), Some(&700.0));
         assert_eq!(frames[1].values.get("rpm"), Some(&900.0));
-    }
-
-    #[test]
-    fn a_profile_is_checked_again_when_the_car_answers() {
-        use optimize::LinkOptimization as L;
-        // Asked for while the car was silent: the check failed, try again.
-        assert_eq!(profile_due(L::OPTIMIZED, L::STANDARD), Some(L::OPTIMIZED));
-        // Already on: nothing to do.
-        assert_eq!(profile_due(L::OPTIMIZED, L::OPTIMIZED), None);
-        // The person chose the standard mode: it stays.
-        assert_eq!(profile_due(L::STANDARD, L::STANDARD), None);
-        // Only part of the profile on (no digit): nothing to check.
-        let short = L {
-            short_groups: true,
-            response_count: false,
-        };
-        assert_eq!(profile_due(short, short), None);
     }
 
     #[test]
@@ -2051,6 +2155,40 @@ mod tests {
             [3, 3, 2]
         );
         assert_eq!(smaller[2].pids, full[1].pids);
+    }
+
+    #[test]
+    fn benchmark_uses_the_dashboard_cadence_and_splits_failed_groups() {
+        use optimize::LinkTestSchedule;
+        let mut elm = Elm327::new(
+            Box::new(obd_core::simulator::Simulator::new(Default::default())),
+            Default::default(),
+        );
+        elm.initialize().unwrap();
+        let now = Instant::now();
+        let mut schedule = LiveLinkTestSchedule::default();
+        schedule.reset(
+            &[0x0C, 0x0D, 0x05, 0x04, 0x11],
+            optimize::LinkOptimization::STANDARD,
+            true,
+        );
+        let [group]: [Vec<u8>; 1] = schedule.next_groups(&elm, now).try_into().unwrap();
+        schedule.observe(&group, &Err(ObdError::NoData), now);
+        let split = schedule.next_groups(&elm, now);
+        assert_eq!(split.len(), 2);
+        assert_eq!(split.concat(), group);
+        for request in &split {
+            let result = elm.read_live_pids(request);
+            assert!(result.is_ok());
+            schedule.observe(request, &result, now);
+        }
+        assert!(!schedule.next_groups(&elm, now).concat().contains(&0x05));
+        assert!(
+            schedule
+                .next_groups(&elm, now + Duration::from_secs(1))
+                .concat()
+                .contains(&0x05)
+        );
     }
 
     #[test]
