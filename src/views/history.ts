@@ -51,7 +51,7 @@ export function historySection(offs: (() => void)[]) {
         ? [run(t("archive.openReport"), async () => openHistoryReport(await api.historyReadReport(item.id), item))]
         : [
             run(t("sessions.replay"), async () => replay(name, await api.historyLoadRecording(item.id))),
-            run(t("sessions.openCharts"), async () => viewRecordingCharts(name, await api.historyLoadRecording(item.id))),
+            run(t("sessions.openCharts"), async () => viewRecordingCharts(name, await api.historyLoadRecording(item.id), item)),
             run(t("archive.makeReport"), () => generateRecordingReport(undefined, item.id.slice("recording:".length))),
             run(t("sessions.json"), exportFile("json")),
             run(t("sessions.csvBr"), exportFile("csv_br")),

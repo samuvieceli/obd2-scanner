@@ -648,6 +648,7 @@ flowchart LR
     pick["Seletor de arquivo local"] --> validate["Validação no Rust"] --> pages["Leituras em lotes para a janela"]
     history & pages --> charts["Ver nos gráficos<br/>Zoom e janelas sincronizadas"]
     charts --> stats["Estatísticas do trecho visível<br/>e da gravação inteira"]
+    charts -- "gravação do histórico" --> annotations["Marcadores e excertos<br/>guardados junto da gravação"]
     rec -- "botão Relatório" --> sum["report.rs:<br/>média e extremos por fase,<br/>cobertura agrupada, provas,<br/>indícios e limites da avaliação"]
     sum --> html["Relatório<br/>(Salvar PDF / imprimir / HTML)"]
     sum -- "dono confirmado e gravação autorizada" --> history

@@ -171,6 +171,19 @@ pub(crate) struct HistoryEntry {
     archived_at_unix_ms: u64,
     #[serde(default)]
     pub revision: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub annotations: Vec<RecordingAnnotation>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub(crate) enum RecordingAnnotation {
+    Marker { time_ms: u64, name: String },
+    Excerpt { start_ms: u64, end_ms: u64 },
 }
 
 impl HistoryEntry {
@@ -185,6 +198,7 @@ impl HistoryEntry {
             saved: false,
             archived_at_unix_ms: now_ms(),
             revision: 1,
+            annotations: Vec::new(),
         }
     }
 
@@ -380,6 +394,7 @@ fn store_session(
     if let Ok(previous) = entry(root, &item.id) {
         item.saved = previous.saved;
         item.revision = previous.revision;
+        item.annotations = previous.annotations;
     }
     write_json(&folder.join(kind.metadata()), &item)?;
     prune(state, root)
@@ -415,6 +430,7 @@ pub(crate) fn archive_report(
             id: format!("report:{id}"),
             archived_at_unix_ms: now_ms(),
             saved: false,
+            annotations: Vec::new(),
             ..source
         }
     } else {
@@ -778,6 +794,54 @@ pub(crate) async fn history_save(app: AppHandle, id: String) -> CmdResult<Histor
     .await
 }
 
+fn add_annotation(
+    root: &Path,
+    id: &str,
+    mut annotation: RecordingAnnotation,
+) -> CmdResult<Vec<RecordingAnnotation>> {
+    let mut item = entry(root, id)?;
+    let (kind, source) = parts(id)?;
+    if kind != Kind::Recording || !item.vehicle.has_owner() {
+        return Err(not_found());
+    }
+    let valid = match &mut annotation {
+        RecordingAnnotation::Marker { time_ms, name } => {
+            *name = name.trim().chars().take(120).collect();
+            *time_ms <= item.duration_ms
+        }
+        RecordingAnnotation::Excerpt { start_ms, end_ms } => {
+            *start_ms < *end_ms && *end_ms <= item.duration_ms
+        }
+    };
+    if !valid {
+        return Err(CmdError::other("file", "annotation outside the recording"));
+    }
+    if !item.annotations.contains(&annotation) {
+        item.annotations.push(annotation);
+        // Keep the recording when the temporary history is pruned.
+        item.saved = true;
+        write_json(&root.join(source).join(kind.metadata()), &item)?;
+    }
+    Ok(item.annotations)
+}
+
+#[tauri::command]
+pub(crate) async fn history_add_annotation(
+    app: AppHandle,
+    id: String,
+    annotation: RecordingAnnotation,
+) -> CmdResult<Vec<RecordingAnnotation>> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        if state.is_demo() {
+            return Err(not_found());
+        }
+        let _archive = state.history_io.lock().unwrap();
+        add_annotation(&root(&state)?, &id, annotation)
+    })
+    .await
+}
+
 #[tauri::command]
 pub(crate) async fn history_load_recording(
     app: AppHandle,
@@ -894,6 +958,59 @@ mod tests {
             profile_id: Some("default".into()),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn recording_annotations_keep_the_source_and_follow_its_deletion() {
+        let state = state();
+        let root = root(&state).unwrap();
+        let source = record(&state, 1, profile_without_vin());
+        let id = format!("recording:{source}");
+        let path = root.join(&source).join("session.json");
+        let original = fs::read(&path).unwrap();
+        let marker = RecordingAnnotation::Marker {
+            time_ms: 200,
+            name: " Retomada ".into(),
+        };
+        let excerpt = RecordingAnnotation::Excerpt {
+            start_ms: 100,
+            end_ms: 900,
+        };
+        assert_eq!(add_annotation(&root, &id, marker.clone()).unwrap().len(), 1);
+        assert_eq!(add_annotation(&root, &id, marker).unwrap().len(), 1);
+        assert_eq!(
+            add_annotation(&root, &id, excerpt.clone()).unwrap().len(),
+            2
+        );
+        assert!(
+            add_annotation(
+                &root,
+                &id,
+                RecordingAnnotation::Excerpt {
+                    start_ms: 900,
+                    end_ms: 1_001,
+                }
+            )
+            .is_err()
+        );
+        assert_eq!(fs::read(path).unwrap(), original);
+        let item = entry(&root, &id).unwrap();
+        assert!(item.saved);
+        assert_eq!(
+            item.annotations[0],
+            RecordingAnnotation::Marker {
+                time_ms: 200,
+                name: "Retomada".into(),
+            }
+        );
+        let report = archive_report(&state, Some(&source), None, &session(1))
+            .unwrap()
+            .unwrap();
+        assert!(report.annotations.is_empty());
+        assert!(add_annotation(&root, &report.id, excerpt).is_err());
+        remove_item(&root, &item).unwrap();
+        assert!(entry(&root, &id).is_err());
+        assert!(entry(&root, &report.id).is_ok());
     }
 
     #[test]

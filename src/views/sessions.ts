@@ -8,7 +8,7 @@ import { isDemo, on, state } from "../store";
 import { busy, button, clear, errorText, h, lockBackground, section, timestampForFile, toast } from "../ui";
 import { startPlayback, stopPlayback } from "../playback";
 import { savingDiagnostics } from "../recording-diagnostics";
-import { exportLastRecording, generateRecordingReport } from "../history";
+import { exportLastRecording, generateRecordingReport, type HistoryEntry } from "../history";
 import { toggleRecording } from "./dashboard";
 import { historySection } from "./history";
 import { canSaveLastMinutes, eventsText, saveLastMinutes } from "../blackbox";
@@ -246,13 +246,13 @@ export function mount(root: HTMLElement) {
 }
 
 /** Opens a recording for inspection in Charts. */
-export function viewRecordingCharts(name: string, session: Session) {
+export function viewRecordingCharts(name: string, session: Session, archive?: HistoryEntry) {
   if (!session.frames.length) {
     toast(t("sessions.replayEmpty"), "info");
     return;
   }
   stopPlayback();
-  state.viewSession = { name, session };
+  state.viewSession = { name, session, archive };
   location.hash = "#/charts";
 }
 
