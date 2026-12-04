@@ -398,6 +398,8 @@ pub struct FuelSnapshot {
     pub volumetric_eff: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turbo: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_map: Option<bool>,
     pub maf_factor: f64,
     pub maf_calibrated: bool,
     pub map_calibrated: bool,
@@ -958,6 +960,7 @@ mod tests {
             displacement_l: Some(1.6),
             volumetric_eff: Some(0.85),
             turbo: None,
+            allow_map: None,
             maf_factor: 1.0,
             maf_calibrated: false,
             map_calibrated: true,

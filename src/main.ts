@@ -13,6 +13,7 @@ import { changeLanguage } from "./units";
 import { initAlerts } from "./alerts";
 import { initBlackbox } from "./blackbox";
 import { initTrip } from "./trip";
+import { initEnginePrompt } from "./views/engine-settings";
 import { initDriveSummary } from "./views/drive-summary";
 import { initSearch, openSearch } from "./views/search";
 import { initMini } from "./views/mini";
@@ -563,6 +564,7 @@ async function boot() {
   });
 
   initTrip();
+  initEnginePrompt();
   initDriveSummary();
   await initJourney();
   initSearch(ROUTES.map((r) => r.id));

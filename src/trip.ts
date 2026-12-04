@@ -1,11 +1,11 @@
 // Connects the trip computer and pump calibration to the live readings.
 import { api } from "./api";
 import { isCalc } from "./calc";
-import { fuelInterval, fuelReading, instantEconomy, hasMapSample, validFuelSnapshot, type FuelMethod, type FuelSnapshot } from "./fuel-calculation";
-import { emit, hasLiveReadings, isDemo, notSaving, on, pushCalculated, readKeys, recentFuelValues, state, supportStatus } from "./store";
+import { fuelInterval, fuelReading, instantEconomy, hasMapSample, mapOnly, mapReference, validFuelSnapshot, type FuelMethod, type FuelSnapshot } from "./fuel-calculation";
+import { emit, hasLiveReadings, isDemo, needsMapProbe, notSaving, on, pushCalculated, readKeys, recentFuelValues, state, supportStatus } from "./store";
 import { prefs, profile, saveEngineSettings, savePrefs, saveProfile, type Profile } from "./prefs";
-import { isDieselFuel } from "./fuels";
-import { advanceFill, closeFill, loadFill, observeFill, saveFill, startFill, type FillResult, type FillTracker } from "./refuel";
+import { isDieselFuel, regionFuels } from "./fuels";
+import { advanceFill, closeFill, HISTORY, loadFill, observeFill, observeMapFill, sameFuelMix, saveFill, startFill, type FillResult, type FillTracker, type FuelMix } from "./refuel";
 import { advance, advanceTotals, EngineOffGate, loadMeters, MAX_STEP_S, resetMeter, saveMeters, type TripId, type TripMeters } from "./trips";
 import { SpeedFilter } from "./speedcheck";
 
@@ -14,18 +14,27 @@ let snapshot: FuelSnapshot | undefined;
 
 const UNSAVED_FUEL = { fuel: "auto", displacementL: null, volumetricEff: null, turbo: null, mafFactor: 1, mafCalibrated: false, mapCalibrated: false } as const;
 
+export function dieselVehicle(): boolean {
+  const code = state.vehicle?.identity.fuel_type;
+  return isDieselFuel(profile().fuel) || !!code && [4, 19, 23].includes(code);
+}
+
 export function captureFuelSnapshot(): FuelSnapshot {
   const p = profile();
   const fuelRegion = prefs().fuelRegion;
   if (notSaving() && !isDemo()) return { ...UNSAVED_FUEL, fuelRegion };
-  if (snapshotFor === p && snapshot?.fuelRegion === fuelRegion) return snapshot;
+  const fuel = dieselVehicle() && !isDieselFuel(p.fuel) ? regionFuels(fuelRegion).find(isDieselFuel) ?? p.fuel : p.fuel;
+  const allowMap = p.fuelMethod !== "maf" && p.fuelMethod !== "pid"
+    && supportStatus("fuel_rate") !== "supported" && supportStatus("maf") !== "supported";
+  if (snapshotFor === p && snapshot?.fuelRegion === fuelRegion && snapshot.fuel === fuel && snapshot.allowMap === allowMap) return snapshot;
   snapshotFor = p;
   snapshot = {
-    fuel: p.fuel,
+    fuel,
     fuelRegion,
     displacementL: p.displacementL,
     volumetricEff: p.volumetricEff,
     turbo: p.turbo,
+    allowMap,
     mafFactor: p.mafFactor,
     mafCalibrated: calibratedFills("maf") > 0,
     mapCalibrated: calibratedFills("map") > 0,
@@ -120,6 +129,7 @@ export function fillTracker(): FillTracker | null {
   if (fillFor !== id) {
     if (fillFor && prefs().profiles.some((p) => p.id === fillFor)) saveFill(fillFor, fill);
     fill = loadFill(id);
+    if (fill?.method === "map") fill.longGap = true;
     fillFor = id;
   }
   return fill;
@@ -129,17 +139,18 @@ export function fillTracker(): FillTracker | null {
 export function calibrationMethod(): "maf" | "map" | null {
   const p = profile();
   const m = p.fuelMethod ?? trip.source;
-  if (notSaving() || isDieselFuel(p.fuel)) return null;
-  if (m === "map" && (p.displacementL === null || p.volumetricEff === null)) return null;
+  if (notSaving() || dieselVehicle()) return null;
+  if (m === "map" && p.displacementL === null) return null;
+  if (m === "map" && !captureFuelSnapshot().allowMap) return null;
   return m === "maf" || m === "map" ? m : null;
 }
 
 /** "Tanque cheio": starts adding up the calculated litres. */
 export function startFillTracker() {
   const method = calibrationMethod();
-  if (!method) return;
+  if (!method || method === "map" && !hasLiveReadings()) return;
   fillTracker();
-  setFill(startFill(method));
+  setFill(newTank(method));
   persist();
   emit("trip");
 }
@@ -151,26 +162,60 @@ export function cancelFill() {
   emit("trip");
 }
 
-/**
- * "Abasteci": compares the pump litres with the calculation, updates the
- * correction when the result is trustworthy and starts the next tank.
- */
-export function finishFill(pumpL: number): FillResult | null {
+function fuelMix(v = recentFuelValues()): FuelMix {
+  const { fuel } = profile();
+  const ethanol = v.ethanol_percent;
+  return {
+    fuel, region: prefs().fuelRegion,
+    ...(fuel === "auto" && ethanol >= 0 && ethanol <= 100 ? { ethanol } : {}),
+  };
+}
+
+function newTank(method: "maf" | "map"): FillTracker {
+  const f = startFill(method);
+  if (method === "map") {
+    f.displacementL = profile().displacementL ?? undefined;
+    f.mix = fuelMix();
+  }
+  return f;
+}
+
+/** An outlier is only a preview until the person accepts or discards it. */
+export function finishFill(pumpL: number, expected = fillTracker(), outlier?: "accept" | "discard"): FillResult | null {
   const f = fillTracker();
-  if (!f || f.method !== calibrationMethod()) return null;
+  if (!f || f !== expected || f.method !== calibrationMethod() || !Number.isFinite(pumpL) || pumpL <= 0) return null;
   const p = profile();
-  const current = correction(f.method);
-  if (current === null) return null;
-  const { result, correction: next } = closeFill(f, pumpL, current, p.fills);
-  const change: Partial<typeof p> = { fills: [...p.fills, result].slice(-20) };
-  if (next !== undefined) {
+  const map = f.method === "map";
+  const endingMix = fuelMix();
+  if (map && (!hasLiveReadings() || p.displacementL !== f.displacementL
+    || Date.now() - (f.lastSampleAt ?? f.since) > MAX_STEP_S * 1000)) f.longGap = true;
+  if (map && f.mix && !sameFuelMix(f.mix, endingMix)) f.fuelChanged = true;
+  const candidate = closeFill(f, pumpL, correction(f.method), p.fills, Date.now(), {
+    turbo: p.turbo, previousMix: p.mapLastFuel, confirmOutlier: outlier === "accept",
+  });
+  const result: FillResult = outlier === "discard" && candidate.result.used
+    ? { ...candidate.result, used: false, reason: "outlier" } : candidate.result;
+  if (result.reason === "outlier" && outlier === undefined) return result;
+  const change: Partial<Profile> = {};
+  if (map) {
+    change.mapLastFuel = endingMix;
+    if (result.used) {
+      const matching = p.fills.filter((r) => r.method === "map" && r.used
+        && result.mix && r.mix && sameFuelMix(result.mix, r.mix));
+      const recent = [...matching, result].slice(-HISTORY);
+      change.fills = [...p.fills.filter((r) => r.method === "maf"), ...recent];
+    }
+  } else {
+    change.fills = [...p.fills.filter((r) => r.method === "map"), ...[...p.fills.filter((r) => r.method === "maf"), result].slice(-20)];
+  }
+  const next = candidate.correction;
+  if (result.used && next !== undefined) {
     if (f.method === "map") change.volumetricEff = Math.round(next * 1000) / 1000;
     else change.mafFactor = Math.round(next * 1000) / 1000;
   }
-  // The virtual car shows the result but never changes the profile's calibration.
-  if (!notSaving()) saveProfile(change);
+  saveProfile(change);
   // The tank is full again: the next comparison starts here.
-  setFill(startFill(f.method));
+  setFill(newTank(f.method));
   persist();
   emit("profile");
   return result;
@@ -185,7 +230,6 @@ export function calibratedFills(method: "maf" | "map"): number {
 export function resetCalibration(method: "maf" | "map") {
   if (notSaving()) return;
   if (method === "map") {
-    if (fillTracker()?.method === "map") cancelFill();
     saveEngineSettings({ volumetricEff: null });
     return;
   }
@@ -216,7 +260,10 @@ function persist() {
 /** Refresh a restored value before the next checkpoint or window unload. */
 export function refreshRestoredTripEntry(key: string) {
   if (tripMeters && key === `trips:${metersFor}`) tripMeters = loadMeters(metersFor);
-  if (fillFor && key === `fill:${fillFor}`) fill = loadFill(fillFor);
+  if (fillFor && key === `fill:${fillFor}`) {
+    fill = loadFill(fillFor);
+    if (fill?.method === "map") fill.longGap = true;
+  }
 }
 
 export function setTripRunning(id: TripId, running: boolean) {
@@ -253,6 +300,7 @@ export async function setTripComputer(enabled: boolean) {
   savePrefs({ tripComputer: enabled });
   try {
     if (state.connection === "connected" && !state.playback) await api.setLive(readKeys(), state.polling);
+    if (!enabled && fill?.method === "map") fill.longGap = true;
   } catch (error) {
     savePrefs({ tripComputer: previous });
     throw error;
@@ -268,13 +316,18 @@ function onFrame() {
   const computer = prefs().tripComputer;
   const focused = !state.playback && (state.problemPanel !== null || state.extraKeys.length > 0);
   const chart = !focused && state.chartKeys?.some(isCalc);
+  const v = recentFuelValues();
+  if (!state.playback && !focused && mapOnly(supportStatus) && hasMapSample(v)) {
+    learnMethod("map");
+    if (needsMapProbe()) emit("map-sample");
+  }
   if (!state.playback && (focused || !(computer || chart || state.journeyActive))) {
+    if (fill?.method === "map" && !notSaving()) fill.longGap = true;
     if (lastT !== null) clearInstantReadings();
     return;
   }
   // Only values still being read: no phantom distance or fuel from a speed
   // or air flow that stopped updating.
-  const v = recentFuelValues();
   const t = state.lastFrameT;
   if (t === undefined) return;
   const dt = lastT === null ? 0 : t - lastT;
@@ -289,8 +342,6 @@ function onFrame() {
   if (!state.playback) {
     const observed = reading?.method;
     if (observed === "pid" || observed === "maf") learnMethod(observed);
-    else if (context && !isDieselFuel(context.fuel)
-      && supportStatus("fuel_rate") === "unsupported" && supportStatus("maf") === "unsupported" && hasMapSample(v)) learnMethod("map");
   }
   // Kept like a car value so the Charts screen can draw it.
   if (computer || chart || state.playback) pushCalculated(t, { calc_fuel_flow: lph, calc_economy: trip.kmpl });
@@ -301,7 +352,11 @@ function onFrame() {
   } else if (computer) {
     advance(meters(), dt, speed, lph, v.rpm, engineOff);
     const f = fillTracker();
-    if (f) {
+    if (f?.method === "map" && context) {
+      if (context.displacementL !== f.displacementL) f.longGap = true;
+      observeMapFill(f, fuelMix(v), Date.now());
+      advanceFill(f, dt, speed, mapReference(v, context));
+    } else if (f) {
       observeFill(f, Date.now(), v.rpm, speed);
       advanceFill(f, dt, speed, reading?.method === f.method ? reading.baseLph : reading?.lph === 0 && v.rpm === 0 ? 0 : undefined);
     }
@@ -314,20 +369,23 @@ function onFrame() {
 export function initTrip() {
   on("frame", onFrame);
   const updateFuelPolling = () => {
-    if (hasLiveReadings() && !state.playback && !state.problemPanel && !state.extraKeys.length
-        && (prefs().tripComputer || state.journeyActive || state.chartKeys?.some(isCalc))) {
+    if (hasLiveReadings() && !state.playback && !state.problemPanel && !state.extraKeys.length) {
       void api.setLive(readKeys(), true).catch(() => undefined);
     }
   };
   on("fuel-inputs", updateFuelPolling);
+  on("car-save", updateFuelPolling);
   on("connection", () => {
     // Throwaway meters (demo, car not saved) start empty on every connection.
     if (state.connection === "connecting") {
       demoMeters = null;
       demoFill = null;
     }
-    if (!state.playback && !hasLiveReadings()) clearInstantReadings();
-    if (state.connection !== "connected") persist();
+    if (!state.playback && !hasLiveReadings()) {
+      clearInstantReadings();
+      if (fill?.method === "map") fill.longGap = true;
+      persist();
+    }
   });
   let plannedProfile = { id: profile().id, fuel: profile().fuel };
   on("profile", () => {
@@ -349,6 +407,7 @@ export function initTrip() {
   on("playback", () => {
     if (!!state.playback !== replaying) {
       replaying = !!state.playback;
+      if (replaying && fill?.method === "map") fill.longGap = true;
       resetTrip();
     }
   });

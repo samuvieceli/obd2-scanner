@@ -580,7 +580,7 @@ flowchart LR
 
 ### How consumption is calculated and the calibration from refueling
 
-The **Trip computer** starts off. Once enabled, `trip.ts` updates Trip A/B and saves the observed source in the profile. `fuel-calculation.ts` supplies fuel flow for Charts and the Trip screen. The program reuses existing signals, tries a fallback when the preferred source fails and samples ethanol content less often. For pump calibration, `refuel.ts` compares the pump's liters with the estimate to correct volumetric efficiency (MAP) or an overall factor (MAF). A manual recording carries the fuel settings from the start for replay and import.
+The **Trip computer** starts off. Once enabled, `trip.ts` updates Trip A/B and saves the observed source in the profile. `fuel-calculation.ts` supplies fuel flow for Charts and the Trip screen. The program reuses existing signals and samples ethanol content less often. The first valid reading on a MAP-only car can prompt for engine details. With displacement entered, `refuel.ts` compares the pump volume with an internal reference at 100% VE. The cycle needs at least 50 km, uninterrupted readings and the same fuel. A result more than 25% from the mean needs confirmation. For MAF, the program calibrates the existing overall factor. A manual recording carries the fuel settings from the start for replay and import.
 
 ```mermaid
 flowchart TB

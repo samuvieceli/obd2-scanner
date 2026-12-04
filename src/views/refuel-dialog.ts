@@ -6,6 +6,7 @@ import { displayUnit, fromDisplay, toDisplay } from "../units";
 import { MIN_CALC_L, MIN_KM, type FillResult } from "../refuel";
 import { correction, fillTracker, finishFill } from "../trip";
 import { profile } from "../prefs";
+import { ask } from "@tauri-apps/plugin-dialog";
 
 let open: HTMLElement | null = null;
 
@@ -26,11 +27,14 @@ export const distanceText = (km: number) => `${fmtNum(toDisplay("km", km), 0)} $
 /** Lower limits of a calibration, in the chosen units. */
 const limits = () => ({ minDist: distanceText(MIN_KM), minVol: volumeText(MIN_CALC_L) });
 
-function resultText(r: FillResult): string {
+function resultText(r: FillResult, first: boolean): string {
   const vars = { pump: volumeText(r.pumpL), calc: volumeText(r.calcL), dist: distanceText(r.distanceKm), pct: fmtNum(r.estimate * 100, 0), ...limits() };
-  if (!r.used) return t(`refuel.rejected.${r.reason ?? "short"}`, vars);
+  if (!r.used) {
+    if (r.method === "map" && (r.reason === "short" || r.reason === "outOfRange" || r.reason === "gaps")) return t(`refuel.rejected.map_${r.reason}`, vars);
+    return t(`refuel.rejected.${r.reason ?? "short"}`, vars);
+  }
   const p = profile();
-  return t(`refuel.applied.${r.method}`, { ...vars, now: fmtNum((r.method === "map" ? p.volumetricEff ?? 0 : p.mafFactor) * 100, 0) });
+  return t(first ? "refuel.mapFirst" : `refuel.applied.${r.method}`, { ...vars, now: fmtNum((r.method === "map" ? p.volumetricEff ?? 0 : p.mafFactor) * 100, 0) });
 }
 
 export function openRefuelDialog() {
@@ -38,12 +42,11 @@ export function openRefuelDialog() {
   if (!f) return;
   close();
   const current = correction(f.method);
-  if (current === null) return;
-  const calcL = f.baseL * current;
-  const short = f.distanceKm < MIN_KM || calcL < MIN_CALC_L;
+  const calcL = current === null ? null : f.baseL * current;
+  const short = f.distanceKm + 1e-9 < MIN_KM || (f.method === "maf" && calcL !== null && calcL < MIN_CALC_L);
   const unit = displayUnit("L");
   const input = h("input", { type: "text", inputmode: "decimal", placeholder: fmtNum(0, 1), "aria-label": t("refuel.pumpLitres", { unit }) }) as HTMLInputElement;
-  const confirm = () => {
+  const confirm = async () => {
     // Typed in the chosen unit (litres or gallons), kept in litres.
     const v = fromDisplay("L", Number(input.value.trim().replace(",", ".")));
     if (!Number.isFinite(v) || v < 0.5 || v > 200) {
@@ -51,9 +54,15 @@ export function openRefuelDialog() {
       input.focus();
       return;
     }
-    const r = finishFill(v);
+    let r = finishFill(v, f);
     close();
-    if (r) toast(resultText(r), r.used ? "ok" : "info");
+    if (r?.reason === "outlier") {
+      const ok = await ask(t("refuel.confirmOutlier", { pct: fmtNum(r.estimate * 100, 0) }), {
+        kind: "warning", okLabel: t("refuel.useFill"), cancelLabel: t("refuel.discardFill"),
+      }).catch(() => false);
+      r = finishFill(v, f, ok ? "accept" : "discard");
+    }
+    if (r) toast(resultText(r, current === null), r.used ? "ok" : "info");
   };
   input.addEventListener("keydown", (e) => {
     if (e.key === "Enter") confirm();
@@ -79,11 +88,11 @@ export function openRefuelDialog() {
         h("dd", null, new Date(f.since).toLocaleDateString(getLang())),
         h("dt", null, t("trip.distance")),
         h("dd", null, distanceText(f.distanceKm)),
-        h("dt", null, t("refuel.calculated")),
-        h("dd", null, volumeText(calcL)),
+        calcL === null ? null : h("dt", null, t("refuel.calculated")),
+        calcL === null ? null : h("dd", null, volumeText(calcL)),
       ),
       h("p", { class: "alert small" }, t("refuel.fillRule")),
-      short ? h("p", { class: "alert" }, t("refuel.tooShort", limits())) : h("p", { class: "muted small" }, t("refuel.askHint")),
+      short ? h("p", { class: "alert" }, t(f.method === "map" ? "refuel.mapTooShort" : "refuel.tooShort", limits())) : h("p", { class: "muted small" }, t("refuel.askHint")),
       h("label", { class: "field" }, h("span", null, t("refuel.pumpLitres", { unit })), input),
       h("div", { class: "row" }, button(t("refuel.confirm"), confirm, "primary"), button(t("common.cancel"), close, "ghost")),
     ),

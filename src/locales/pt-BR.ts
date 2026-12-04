@@ -254,6 +254,10 @@ const ptBR = {
     },
     engineTitle: "Motor e mistura",
     engine: {
+    promptTitle: "Dados do motor",
+    promptHelp: "Este carro usa o sensor MAP para estimar o consumo. Informe os dados que souber. Você pode preencher o restante depois, em Configurações.",
+    promptDiesel: "Informe os dados do motor que souber. Você pode deixar os campos vazios e preenchê-los depois, em Configurações.",
+    skip: "Pular",
       startTemp: "Temperatura do motor na saída",
       warmup: "Tempo até {c} °C",
       warmupHelp: "Motor frio gasta mais: a central coloca combustível a mais até ele esquentar. Em trajetos curtos isso pesa muito.",
@@ -562,6 +566,12 @@ const ptBR = {
     calibratedTurbo: "Consumo calibrado pelo abastecimento. Em motor turbo, pode variar.",
   },
   refuel: {
+    progressDistance: "Desde o tanque cheio: {dist}.",
+    mapTooShort: "Para calibrar, rode pelo menos {minDist} com o programa lendo o carro.",
+    confirmOutlier: "Este abastecimento indica EV de {pct}%, mais de 25% diferente da média anterior. Usar este abastecimento?",
+    useFill: "Usar abastecimento",
+    discardFill: "Descartar",
+    mapFirst: "Eficiência volumétrica calibrada em {now}%. A contagem do próximo tanque já começou.",
     title: "Ajuste pelo abastecimento",
     advanced: "Avançado: ajuste pelo abastecimento",
     help: {
@@ -593,6 +603,11 @@ const ptBR = {
       maf: "Ajuste feito: a bomba deu {pump} e o programa calculou {calc} em {dist}. Fator de correção agora em {now}%. A contagem do próximo tanque já começou.",
     },
     rejected: {
+      map_short: "Ciclo curto demais ({dist}). São precisos pelo menos {minDist} e leituras válidas para calibrar. A contagem recomeçou.",
+      map_gaps: "Ciclo incompleto. O programa perdeu a conexão ou parte das leituras. A contagem recomeçou.",
+      map_outOfRange: "A diferença é grande demais ({pct}%). Confira se a cilindrada está certa, se o motor é turbo, se os dois abastecimentos completaram o tanque e se houve troca de combustível.",
+      fuelChanged: "O combustível mudou. Este abastecimento ficou fora da média e a contagem recomeçou.",
+      outlier: "Abastecimento descartado. A média ficou como estava.",
       short: "Trecho curto demais ({dist}, {calc} calculados) para ajustar com segurança: são precisos pelo menos {minDist} e {minVol}. O ajuste não mudou e a contagem recomeçou.",
       gaps: "Faltaram leituras do carro em parte do trajeto, então o ajuste não mudou. A contagem recomeçou.",
       outOfRange: "Resultado fora do esperado ({pct}%). Provavelmente parte do trajeto não foi lida ou um dos abastecimentos não parou no primeiro desarme da bomba. O ajuste não mudou e a contagem recomeçou.",
