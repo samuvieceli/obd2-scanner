@@ -23,6 +23,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use obd_core::session::Session;
+use obd_core::vin::normalize_vehicle_vin;
 use serde::{Deserialize, Serialize};
 
 use crate::crypto::{Key, KeyProtector};
@@ -345,17 +346,27 @@ impl Store {
     }
 
     /// Revokes copies owned by the deleted car and retries safely after a
-    /// partial filesystem failure.
-    pub fn remove_profile(&self, profile_id: &str) -> Result<()> {
+    /// partial filesystem failure. Only legacy copies without a profile ID
+    /// may be matched by VIN.
+    pub fn remove_profile(&self, profile_id: &str, vin: Option<&str>) -> Result<()> {
+        let vin = vin.and_then(normalize_vehicle_vin);
+        let belongs_to_profile = |entry: &Entry| match entry.profile_id.as_deref() {
+            Some(owner) => owner == profile_id,
+            None => vin.as_ref().is_some_and(|vin| {
+                entry
+                    .vin
+                    .as_deref()
+                    .and_then(normalize_vehicle_vin)
+                    .as_ref()
+                    == Some(vin)
+            }),
+        };
         let mut list = self.list()?;
-        for entry in list
-            .iter()
-            .filter(|entry| entry.profile_id.as_deref() == Some(profile_id))
-        {
+        for entry in list.iter().filter(|entry| belongs_to_profile(entry)) {
             remove_if_present(&self.recording_path(&entry.id)?)?;
         }
         let count = list.len();
-        list.retain(|entry| entry.profile_id.as_deref() != Some(profile_id));
+        list.retain(|entry| !belongs_to_profile(entry));
         if list.len() != count {
             self.save_list(&list)?;
         }
@@ -563,9 +574,99 @@ pub(crate) mod tests {
             .add_for_profile(&session, "Second", Source::Imported, true, Some("two"))
             .unwrap();
         assert_ne!(first.id, second.id);
-        store.remove_profile("one").unwrap();
+        store.remove_profile("one", None).unwrap();
         assert_eq!(store.list().unwrap(), vec![second]);
         assert!(!store.recording_path(&first.id).unwrap().exists());
+    }
+
+    #[test]
+    fn deletion_matches_legacy_vin_but_respects_explicit_profile_ownership() {
+        let dir = folder("legacy-vin");
+        let store = Store::open(&dir, &SystemProtector).unwrap();
+        let vin = "9BGKS48U0DG123456";
+        let legacy = store
+            .add(
+                &session(1, "9bg-ks48u0dg 123456"),
+                "Legacy",
+                Source::Imported,
+                true,
+            )
+            .unwrap();
+        let owned = store
+            .add_for_profile(
+                &session(2, ""),
+                "Owned",
+                Source::Automatic,
+                false,
+                Some("one"),
+            )
+            .unwrap();
+        let other_profile = store
+            .add_for_profile(
+                &session(3, vin),
+                "Other",
+                Source::Imported,
+                true,
+                Some("two"),
+            )
+            .unwrap();
+        let other_vin = store
+            .add(
+                &session(4, "9BGKS48U0DG654321"),
+                "Different VIN",
+                Source::Imported,
+                true,
+            )
+            .unwrap();
+        let no_vin = store
+            .add(&session(5, ""), "No VIN", Source::Imported, true)
+            .unwrap();
+        let placeholder = store
+            .add(
+                &session(6, "00000000000000000"),
+                "Placeholder",
+                Source::Imported,
+                true,
+            )
+            .unwrap();
+
+        store.remove_profile("one", Some(vin)).unwrap();
+        store
+            .remove_profile("one", Some("00000000000000000"))
+            .unwrap();
+
+        assert_eq!(
+            store.list().unwrap(),
+            vec![other_profile, other_vin, no_vin, placeholder]
+        );
+        for removed in [legacy, owned] {
+            assert!(matches!(store.load(&removed.id), Err(Error::NotFound)));
+            assert!(!store.recording_path(&removed.id).unwrap().exists());
+        }
+    }
+
+    #[test]
+    fn retries_legacy_deletion_after_a_partial_io_failure() {
+        let dir = folder("legacy-retry");
+        let store = Store::open(&dir, &SystemProtector).unwrap();
+        let vin = "9BGKS48U0DG123456";
+        let first = store
+            .add(&session(1, vin), "First", Source::Imported, true)
+            .unwrap();
+        let second = store
+            .add(&session(2, vin), "Second", Source::Imported, true)
+            .unwrap();
+        let blocked = store.recording_path(&second.id).unwrap();
+        std::fs::remove_file(&blocked).unwrap();
+        std::fs::create_dir(&blocked).unwrap();
+
+        assert!(store.remove_profile("one", Some(vin)).is_err());
+        assert!(!store.recording_path(&first.id).unwrap().exists());
+        assert_eq!(store.list().unwrap().len(), 2);
+
+        std::fs::remove_dir(blocked).unwrap();
+        store.remove_profile("one", Some(vin)).unwrap();
+        assert!(store.list().unwrap().is_empty());
     }
 
     /// A protector that cannot open anything (another Windows user).

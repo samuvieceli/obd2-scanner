@@ -50,6 +50,16 @@ pub fn valid_vehicle_vin(vin: &str) -> bool {
         && chars.all(|c| transliterate(c).is_some())
 }
 
+/// Normalizes a VIN from stored metadata, rejecting placeholders and invalid characters.
+pub fn normalize_vehicle_vin(vin: &str) -> Option<String> {
+    let normalized: String = vin
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .map(|c| c.to_ascii_uppercase())
+        .collect();
+    valid_vehicle_vin(&normalized).then_some(normalized)
+}
+
 /// Computes the check digit (position 9) of a 17-char VIN.
 pub fn check_digit(vin: &str) -> Option<char> {
     const WEIGHTS: [u32; 17] = [8, 7, 6, 5, 4, 3, 2, 10, 0, 9, 8, 7, 6, 5, 4, 3, 2];

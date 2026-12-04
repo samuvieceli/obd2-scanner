@@ -707,6 +707,7 @@ Desligado por padrão. Ligado em **Configurações → IA**, o programa guarda u
 flowchart LR
     rec["Gravações, relatórios e depurações salvos<br/>ou gravações importadas"] -- "confere o acesso antes de copiar" --> enc["Criptografa<br/>(chave guardada<br/>pelo Windows)"]
     enc --> folder[("Pasta ia/<br/>cópias e índices criptografados")]
+    excluir["Excluir perfil de veículo"] -- "remove cópias pelo perfil<br/>ou pelo VIN quando falta o perfil" --> folder
     cfg["Configurações → IA<br/>escopo e privacidade"] --> server
     claude(["Claude Desktop"]) -- "pergunta<br/>(sem rede)" --> server["OBD2 Scanner --mcp<br/>8 perguntas só de leitura<br/>(gravações, relatórios e depurações)"]
     folder --> server
