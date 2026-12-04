@@ -10,6 +10,8 @@ export interface FuelSnapshot {
   displacementL: number | null;
   volumetricEff: number | null;
   turbo?: boolean | null;
+  /** Whether MAP is a source for this car. Older recordings allowed a fallback. */
+  allowMap?: boolean;
   mafFactor: number;
   mafCalibrated: boolean;
   mapCalibrated: boolean;
@@ -20,6 +22,7 @@ export function validFuelSnapshot(s?: FuelSnapshot | null): s is FuelSnapshot {
     && (s.displacementL === null || validDisplacement(s.displacementL) !== null)
     && (s.volumetricEff === null || validEfficiency(s.volumetricEff, s.turbo ?? null) !== null)
     && (s.turbo == null || typeof s.turbo === "boolean")
+    && (s.allowMap === undefined || typeof s.allowMap === "boolean")
     && Number.isFinite(s.mafFactor) && s.mafFactor > 0
     && typeof s.mafCalibrated === "boolean" && typeof s.mapCalibrated === "boolean";
 }
@@ -46,6 +49,20 @@ export function validFlow(value?: number | null): value is number {
 export function hasMapSample(v: Record<string, number>): boolean {
   return validFlow(v.rpm) && v.rpm > 0 && validFlow(v.intake_map) && v.intake_map > 0
     && Number.isFinite(v.intake_temp) && v.intake_temp > -273.15;
+}
+
+export function mapOnly(
+  support: (key: string) => "supported" | "unsupported" | "unconfirmed",
+): boolean {
+  return support("fuel_rate") === "unsupported" && support("maf") === "unsupported"
+    && FUEL_INPUTS[2].keys.every((key) => support(key) === "supported");
+}
+
+/** Internal fuel flow at 100% VE for pump calibration. */
+export function mapReference(v: Record<string, number>, s: FuelSnapshot): number | undefined {
+  const reading = fuelReading(v, { ...s, volumetricEff: 1 });
+  if (reading?.method === "map" || (v.rpm === 0 && v.speed === 0)) return reading?.lph;
+  return undefined;
 }
 
 function airFromMap(v: Record<string, number>, displacementL: number): number | undefined {
@@ -75,6 +92,7 @@ export function fuelReading(v: Record<string, number>, s?: FuelSnapshot): FuelRe
   if (!s || isDieselFuel(s.fuel)) return undefined;
   // MAF 0 with the engine running is a glitch (one such reading in a real session), not zero air.
   const method = validFlow(v.maf) && v.maf > 0 ? "maf" : "map";
+  if (method === "map" && s.allowMap === false) return undefined;
   const displacement = validDisplacement(s.displacementL);
   const correction = method === "maf" ? s.mafFactor : validEfficiency(s.volumetricEff, s.turbo ?? null);
   const air = method === "maf" ? v.maf : displacement === null ? undefined : airFromMap(v, displacement);

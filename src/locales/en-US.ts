@@ -256,6 +256,10 @@ const enUS: Messages = {
     },
     engineTitle: "Engine and mixture",
     engine: {
+    promptTitle: "Engine details",
+    promptHelp: "This car uses the MAP sensor to estimate fuel consumption. Enter the details you know. You can fill in the rest later in Settings.",
+    promptDiesel: "Enter the engine details you know. You can leave the fields blank and fill them in later in Settings.",
+    skip: "Skip",
       startTemp: "Engine temperature at the start",
       warmup: "Time to reach {c} °C",
       warmupHelp: "A cold engine uses more: the computer adds extra fuel until it warms up. On short trips this weighs a lot.",
@@ -564,6 +568,12 @@ const enUS: Messages = {
     calibratedTurbo: "Fuel consumption calibrated at the pump. It may vary with a turbo engine.",
   },
   refuel: {
+    progressDistance: "Since the full tank: {dist}.",
+    mapTooShort: "To calibrate, drive at least {minDist} with the program reading the car.",
+    confirmOutlier: "This fill-up gives a VE of {pct}%, more than 25% away from the previous average. Use this fill-up?",
+    useFill: "Use fill-up",
+    discardFill: "Discard",
+    mapFirst: "Volumetric efficiency calibrated to {now}%. The next tank has started.",
     title: "Calibrate at the pump",
     advanced: "Advanced: calibrate at the pump",
     help: {
@@ -595,6 +605,11 @@ const enUS: Messages = {
       maf: "Calibrated: the pump gave {pump} and the program calculated {calc} over {dist}. Correction factor is now {now}%. Counting for the next tank has started.",
     },
     rejected: {
+      map_short: "The cycle was too short ({dist}). Calibration needs at least {minDist} and valid readings. The count restarted.",
+      map_gaps: "Incomplete cycle. The program lost the connection or some readings. The count restarted.",
+      map_outOfRange: "The difference is too large ({pct}%). Check the displacement and turbo setting, whether the tank was filled both times, and whether the fuel changed.",
+      fuelChanged: "The fuel changed. This fill-up was left out of the average and the count restarted.",
+      outlier: "Fill-up discarded. The average was kept.",
       short: "Too short ({dist}, {calc} calculated) to calibrate safely: it takes at least {minDist} and {minVol}. Nothing changed and counting started again.",
       gaps: "Car readings were missing for part of the way, so nothing changed. Counting started again.",
       outOfRange: "Unexpected result ({pct}%). Part of the way was probably not read, or one of the fills did not stop at the first click-off. Nothing changed and counting started again.",

@@ -31,5 +31,5 @@ export const validEfficiency = (value: unknown, turbo: boolean | null) => bounde
 
 export function parseDecimal(text: string): number {
   const value = text.trim().replace(",", ".");
-  return /^\d+(\.\d+)?$/.test(value) ? Number(value) : NaN;
+  return /^(\d+(\.\d*)?|\.\d+)$/.test(value) ? Number(value) : NaN;
 }

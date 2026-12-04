@@ -15,7 +15,7 @@ import { normalizeVin } from "./vin";
 import { isStringArray } from "./storage";
 
 import { equivalentFuel, isFuelRegion, migrateFuel, type FuelRegion, type FuelType } from "./fuels";
-import type { FillResult, FuelMethod } from "./refuel";
+import { validFuelMix, type FillResult, type FuelMethod, type FuelMix } from "./refuel";
 import { validLinkChoices, validProfiles, validRecipes, type LinkProfile, type LinkRecipe, type SavedLinkChoice } from "./linkprofile";
 import { validProtocolMemory, type ProtocolMemory } from "./protocolmemory";
 import { validDisplacement, validEfficiency, type EngineSettings } from "./engine-settings";
@@ -28,7 +28,9 @@ function isAlertRule(v: unknown): v is AlertRule {
 }
 function isFill(v: unknown): v is FillResult {
   const f = v as FillResult;
-  return !!f && typeof f === "object" && (f.method === "maf" || f.method === "map") && typeof f.used === "boolean" && [f.at, f.distanceKm, f.pumpL, f.calcL, f.estimate].every((x) => typeof x === "number" && Number.isFinite(x));
+  return !!f && typeof f === "object" && (f.method === "maf" || f.method === "map") && typeof f.used === "boolean"
+    && (f.mix === undefined || validFuelMix(f.mix))
+    && [f.at, f.distanceKm, f.pumpL, f.calcL, f.estimate].every((x) => typeof x === "number" && Number.isFinite(x));
 }
 
 export interface AlertRule {
@@ -48,6 +50,10 @@ export interface Profile extends EngineSettings {
   fuel: FuelType;
   /** Fuel calculation this car allows, learned when reading it (null = not read yet). */
   fuelMethod: FuelMethod | null;
+  /** Whether the first MAP-only question has been offered, including when skipped. */
+  enginePromptSeen?: true;
+  /** Fuel at the end of the last completed MAP cycle. */
+  mapLastFuel?: FuelMix;
   /** Correction of the MAF-based consumption (1 = none), see refuel.ts. */
   mafFactor: number;
   /** Past pump calibrations, newest last. */
@@ -209,6 +215,8 @@ export function parsePrefs(raw: unknown): Prefs {
       volumetricEff,
       turbo,
       fuelMethod: merged.fuelMethod === "pid" || merged.fuelMethod === "maf" || merged.fuelMethod === "map" ? merged.fuelMethod : null,
+      enginePromptSeen: merged.enginePromptSeen === true ? true : undefined,
+      mapLastFuel: validFuelMix(merged.mapLastFuel) ? merged.mapLastFuel : undefined,
       makerModel: isText(merged.makerModel) ? merged.makerModel : null,
       fingerprint: isText(merged.fingerprint) && merged.fingerprint.length <= 2000 ? merged.fingerprint : undefined,
       fuel: migrateFuel(isText(merged.fuel) ? merged.fuel : undefined),

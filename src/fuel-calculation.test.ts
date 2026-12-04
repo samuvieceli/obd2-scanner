@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { fuelReading, recordingValues, validFuelSnapshot, type FuelSnapshot } from "./fuel-calculation";
+import { fuelReading, mapReference, recordingValues, validFuelSnapshot, type FuelSnapshot } from "./fuel-calculation";
 
 const fuel = { fuel: "auto", fuelRegion: "br", displacementL: 1.6, volumetricEff: 0.85, mafFactor: 1.1, mafCalibrated: true, mapCalibrated: false } satisfies FuelSnapshot;
 
@@ -58,4 +58,15 @@ it("leaves MAP consumption unavailable without both engine values, keeping MAF a
   }
   expect(fuelReading(v, { ...fuel, volumetricEff: 1.6, turbo: true })?.method).toBe("map");
   expect(fuelReading(v, { ...fuel, volumetricEff: 1.6, turbo: false })).toBeUndefined();
+});
+
+it("uses the hidden MAP reference only for calibration and respects a recorded source", () => {
+  const v = { rpm: 2000, intake_map: 80, intake_temp: 20 };
+  const before = { ...fuel, volumetricEff: null, allowMap: true };
+  const after = { ...before, volumetricEff: 0.9, mapCalibrated: true };
+  expect(mapReference(v, before)).toBeCloseTo(fuelReading(v, after)!.lph / 0.9);
+  expect(mapReference(v, { ...before, displacementL: null })).toBeUndefined();
+  expect(fuelReading(v, before)).toBeUndefined();
+  expect(fuelReading(v, { ...after, allowMap: false })).toBeUndefined();
+  expect(fuelReading({ ...v, maf: 12 }, { ...after, allowMap: false })?.method).toBe("maf");
 });

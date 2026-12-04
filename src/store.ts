@@ -1,6 +1,6 @@
 // Application state shared by all screens, with a tiny publish/subscribe.
 import { calcInputs, isCalc } from "./calc";
-import { FUEL_INPUTS, fuelInputs, valueMaxAge } from "./fuel-calculation";
+import { FUEL_INPUTS, fuelInputs, mapOnly, valueMaxAge } from "./fuel-calculation";
 import { isDieselFuel, type FuelType } from "./fuels";
 import { journeyInputs } from "./journey";
 import type { HistoryEntry } from "./history";
@@ -26,7 +26,7 @@ import type {
 } from "./api";
 import { isStringArray, readJson, writeJson } from "./storage";
 
-export type Topic = "maker" | "connection" | "frame" | "findings" | "log" | "recording" | "live-keys" | "fuel-inputs" | "fuel-source" | "session" | "playback" | "trip" | "seek" | "alerts" | "profile" | "link" | "units" | "dtcs" | "journey" | "blackbox" | "history" | "car-save";
+export type Topic = "maker" | "connection" | "frame" | "findings" | "log" | "recording" | "live-keys" | "fuel-inputs" | "fuel-source" | "map-sample" | "session" | "playback" | "trip" | "seek" | "alerts" | "profile" | "link" | "units" | "dtcs" | "journey" | "blackbox" | "history" | "car-save";
 
 export interface Series {
   t: number[];
@@ -251,6 +251,12 @@ export function confirmedParameterKeys(): string[] {
   return [...new Set(["battery_voltage", ...state.catalog.map((item) => item.key), ...state.maker.keys()])].filter(isSupported);
 }
 
+export function needsMapProbe(): boolean {
+  const p = profile();
+  return vehicleParametersReady() && !p.enginePromptSeen && p.fuelMethod !== "pid" && p.fuelMethod !== "maf"
+    && mapOnly(vehicleSupportStatus) && !notSaving();
+}
+
 /** True when live values are available: a connection or a replayed recording. */
 export function hasLiveSource(): boolean {
   return state.connection === "connected" || !!state.playback;
@@ -320,6 +326,7 @@ export function readKeys(includeJourney = state.journeyActive && (!state.journey
     return state.extraKeys.length ? state.extraKeys.filter(supports) : problemPanelKeys(state.problemPanel, supports);
   }
   const out = new Set(state.liveKeys.filter(state.selectedPanelActive ? available : supports));
+  if (needsMapProbe()) for (const key of FUEL_INPUTS[2].keys) out.add(key);
   const fuel = profile().fuel;
   const journeyFuel = state.journeyFuel?.fuel ?? fuel;
   const estimates = !isDieselFuel(fuel);

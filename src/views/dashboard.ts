@@ -18,13 +18,13 @@ function fmtEconomy(kmPerL: number): string {
   const [v, unit] = consumption(kmPerL);
   return `${fmtNum(v, 1)} ${unit}`;
 }
-import { calibratedFills, calibrationMethod, cancelFill, captureFuelSnapshot, fillTracker, meters, replayFuelSnapshot, resetTrip, resetTripMeter, setTripComputer, setTripRunning, startFillTracker, trip } from "../trip";
+import { calibratedFills, calibrationMethod, cancelFill, captureFuelSnapshot, dieselVehicle, fillTracker, meters, replayFuelSnapshot, resetTrip, resetTripMeter, setTripComputer, setTripRunning, startFillTracker, trip } from "../trip";
 import { distanceText, openRefuelDialog, volumeText } from "./refuel-dialog";
 import { TRIP_IDS, average, averageSpeed, type TripId } from "../trips";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { lastDrive, showSummary } from "./drive-summary";
 import { CURRENCY, tripCost } from "../cost";
-import { flexPair, isDieselFuel, type FuelId } from "../fuels";
+import { flexPair, type FuelId } from "../fuels";
 import { PANEL_TITLE_MAX, duplicateNamedPanel, prefs, profile, removeNamedPanel, restoreNamedPanel, saveNamedPanel, saveProfile, updateNamedPanel, type SavedPanel } from "../prefs";
 import { saveDiagnostics } from "../recording-diagnostics";
 import { currentHistoryVehicle, promptAfterRecording } from "../history";
@@ -854,7 +854,7 @@ export function mount(root: HTMLElement) {
     if (key === actionsFor) return;
     actionsFor = key;
     clear(tripActions);
-    if (!playback && isDieselFuel(profile().fuel) && !!state.adapter && !isSupported("fuel_rate")) {
+    if (!playback && dieselVehicle() && !!state.adapter && !isSupported("fuel_rate")) {
       tripActions.append(h("p", { class: "muted small" }, t("trip.dieselNoRate")));
     }
     if (flexBlind) {
@@ -955,7 +955,7 @@ export function mount(root: HTMLElement) {
     const speedText = (v: number | undefined) => (v !== undefined ? `${fmtNum(toDisplay("km/h", v), 0)} ${displayUnit("km/h")}` : "—");
     if (!state.playback) {
       const p = profile();
-      const map = trip.source === "map" || (trip.source === null && p.fuelMethod === "map" && !isDieselFuel(p.fuel));
+      const map = trip.source === "map" || (trip.source === null && p.fuelMethod === "map" && !dieselVehicle());
       if (receiving && map && (p.displacementL === null || p.volumetricEff === null)) instant = t("engine.unavailable");
       // Trip A and Trip B side by side, the instant consumption shared above.
       const m = meters();
@@ -994,9 +994,10 @@ export function mount(root: HTMLElement) {
       );
       const f = fillTracker();
       const correction = f?.method === "map" ? p.volumetricEff : p.mafFactor;
-      if (f && f.method === calibrationMethod() && correction !== null)
+      if (f && f.method === calibrationMethod())
         tripBox.append(
-          h("p", { class: "muted small" }, t("refuel.progress", { dist: distanceText(f.distanceKm), vol: volumeText(f.baseL * correction) })),
+          h("p", { class: "muted small" }, correction === null ? t("refuel.progressDistance", { dist: distanceText(f.distanceKm) })
+            : t("refuel.progress", { dist: distanceText(f.distanceKm), vol: volumeText(f.baseL * correction) })),
         );
       if (receiving && map && p.displacementL === null && !notSaving()) {
         tripBox.append(button(t("engine.enterDisplacement"), goToDisplacement, "ghost"));

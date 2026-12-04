@@ -580,7 +580,7 @@ flowchart LR
 
 ### Como o consumo é calculado e o ajuste pelo abastecimento
 
-O **Computador de bordo** começa desligado. Com ele ativo, `trip.ts` atualiza Trip A/B e guarda a fonte observada no perfil. `fuel-calculation.ts` fornece a leitura de vazão para os gráficos e a tela Viagem. O programa reaproveita sinais existentes, tenta uma alternativa quando a fonte preferida falha e consulta o teor de etanol mais devagar. No ajuste pelo abastecimento, `refuel.ts` compara os litros da bomba com os estimados para corrigir a eficiência volumétrica (MAP) ou um fator geral (MAF). Uma gravação manual leva os ajustes de consumo do início para uso na reprodução e importação.
+O **Computador de bordo** começa desligado. Com ele ativo, `trip.ts` atualiza Trip A/B e guarda a fonte observada no perfil. `fuel-calculation.ts` fornece a leitura de vazão para os gráficos e a tela Viagem. O programa reaproveita sinais existentes e consulta o teor de etanol mais devagar. Na primeira leitura válida de um carro só com MAP, pode perguntar pelos dados do motor. Com a cilindrada preenchida, `refuel.ts` compara os litros da bomba com uma referência interna a 100% de EV. O ciclo precisa de pelo menos 50 km, leitura contínua e o mesmo combustível. Um resultado mais de 25% diferente da média exige confirmação. Para MAF, o programa calibra o fator geral existente. Uma gravação manual leva os ajustes de consumo do início para uso na reprodução e importação.
 
 ```mermaid
 flowchart TB
@@ -593,7 +593,7 @@ flowchart TB
     sum --> fill["Abasteci: janela pede<br/>os litros da bomba"]
     fill --> check{"≥ 50 km, ≥ 3 L,<br/>sem falhas de leitura,<br/>resultado na faixa?"}
     check -- não --> ignore["Avisa e não muda nada"]
-    check -- sim --> avg["Média dos últimos 5 abastecimentos<br/>(pesada pelos km)"]
+    check -- sim --> avg["Média dos últimos 5 abastecimentos<br/>(distância pondera o ajuste MAF)"]
     avg -- "carro só com MAP" --> map
     avg -- "carro com MAF (Avançado)" --> maf
     ignore & avg --> restart["Recomeça a soma<br/>(o tanque está cheio de novo)"]
