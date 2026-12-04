@@ -101,6 +101,13 @@ async function testPlayback(page, data) {
   await nav.getByRole("link", { name: "Gravações e relatórios", exact: true }).click();
   const history = page.locator("section").filter({ has: page.getByRole("heading", { name: "Histórico", exact: true }) });
   await history.getByRole("combobox").selectOption("profile:qa-replay");
+  await history.getByRole("button", { name: "Gerar relatório", exact: true }).click();
+  const report = page.getByRole("dialog", { name: "Relatório de diagnóstico" });
+  await page.frameLocator("iframe.report-frame").locator("h1").first().click();
+  assert.equal(await report.locator("iframe").evaluate((el) => document.activeElement === el), true);
+  await page.keyboard.press("Escape");
+  await report.waitFor({ state: "hidden" });
+  console.log("Escape fecha o relatório com o foco dentro dele.");
   await history.getByRole("button", { name: "Reproduzir gravação", exact: true }).click();
   const player = page.getByRole("slider", { name: "Posição na gravação" });
   await player.waitFor();
@@ -119,7 +126,7 @@ async function testPlayback(page, data) {
   console.log("Gravação de 15 minutos reaberta pelo Histórico, com saltos do fim para o início.");
 }
 
-async function testPrepurchase(page, longDrive) {
+async function testPrepurchase(page) {
   const open = (name) => page.getByRole("navigation").getByRole("link", { name, exact: true }).click();
   const button = (name) => page.getByRole("button", { name, exact: true });
   await open("Conexão");
@@ -135,32 +142,12 @@ async function testPrepurchase(page, longDrive) {
   await button("Dar partida no motor virtual").click();
   await page.getByRole("heading", { name: "Motor em marcha lenta" }).waitFor();
   await button("Pular esta etapa").click();
-  await button("Começar a volta").click();
-  await button("Terminar a volta").waitFor();
-  const readings = page.getByText(/^Gravando: [1-9]\d*(?:\.\d{3})* leituras?$/);
-  await open("Gravações e relatórios");
-  await readings.waitFor();
-  if (longDrive) {
-    // The Rust simulator and recorder use real elapsed time.
-    for (let minute = 1; minute <= 15; minute++) {
-      await delay(60_000);
-      console.log(`Volta simulada longa: ${minute}/15 min.`);
-    }
-    const count = Number((await readings.textContent()).replace(/\D/g, ""));
-    assert.ok(count >= 1000, `A volta longa gravou apenas ${count} leituras.`);
-    console.log(`Volta longa registrou ${count.toLocaleString("pt-BR")} leituras.`);
-  }
-  await open("Checagem pré-compra");
-  await button("Terminar a volta").click();
-  await page.getByText("Modo demonstração: este resultado não foi guardado no histórico.", { exact: true })
-    .waitFor({ timeout: 30_000 });
-  await button("Relatório (PDF)").click();
-  const heading = page.frameLocator("iframe.report-frame").getByRole("heading", { name: "Relatório de checagem pré-compra" });
-  await heading.waitFor();
-  await heading.click();
-  await page.keyboard.press("Escape");
-  await page.locator(".report-overlay").waitFor({ state: "hidden" });
-  console.log("Checagem pré-compra percorreu motor desligado, partida, volta simulada e relatório.");
+  await button("Pular a volta de teste").waitFor();
+  assert.equal(await button("Começar a volta").count(), 0);
+  await button("Pular a volta de teste").click();
+  await page.getByText("Modo demonstração: este resultado não foi guardado no histórico.", { exact: true }).waitFor();
+  assert.equal(await button("Relatório (PDF)").count(), 0);
+  console.log("Checagem pré-compra mostra o resultado da demonstração sem gravar a volta ou gerar um relatório.");
 }
 
 async function webViewEndpoint(data, app) {
@@ -407,22 +394,17 @@ async function smoke(page, run, data, options) {
   await button("Conectar").click();
   await button("Desconectar").waitFor();
   await open("Gravações e relatórios");
-  await button("Iniciar gravação").click();
-  await page.getByText(/Gravando: [1-9][0-9]* leitura/).waitFor();
+  assert.equal(await button("Iniciar gravação").isDisabled(), true);
+  assert.equal(await button("Relatório da última gravação").isDisabled(), true);
+  await open("Gráficos");
+  assert.equal(await button("Copiar imagem").isDisabled(), true);
   await open("Conexão");
   await button("Desconectar").click();
   await button("Conectar").waitFor();
-  await open("Gravações e relatórios");
-  await button("Relatório da última gravação").click();
-  const report = page.getByRole("dialog", { name: "Relatório de diagnóstico" });
-  await page.frameLocator("iframe.report-frame").locator("h1").first().click();
-  assert.equal(await report.locator("iframe").evaluate((el) => document.activeElement === el), true);
-  await page.keyboard.press("Escape");
-  await report.waitFor({ state: "hidden" });
-  console.log("Escape fecha o relatório com o foco dentro dele.");
+  console.log("Demonstração bloqueia gravação, relatório e cópia de gráficos.");
   await testPlayback(page, data);
   await testBackup(page, run);
-  await testPrepurchase(page, options["long-drive"]);
+  await testPrepurchase(page);
   assert.deepEqual(errors, [], "Erros de JavaScript na janela do scanner.");
 }
 
@@ -502,7 +484,7 @@ export async function runQa(options, check, command) {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const { values: options } = parseArgs({
-    options: { manual: { type: "boolean" }, reuse: { type: "boolean" }, screenshot: { type: "boolean" }, "long-drive": { type: "boolean" } },
+    options: { manual: { type: "boolean" }, reuse: { type: "boolean" }, screenshot: { type: "boolean" } },
   });
   await runQa(options, smoke, "qa:windows");
 }

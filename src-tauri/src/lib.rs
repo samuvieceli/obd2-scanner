@@ -118,6 +118,14 @@ impl AppState {
         self.terminal_changed_setup.store(false, Ordering::Relaxed);
     }
 
+    fn is_demo(&self) -> bool {
+        self.adapter
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|adapter| adapter.transport.starts_with("Demo"))
+    }
+
     fn finish_recording(&self, expected: Option<&str>) -> Option<RecordingStatus> {
         // Order the initial archive and any late diagnostics, but release the
         // live recorder before streaming large sessions to disk.
@@ -1285,6 +1293,12 @@ async fn start_recording(
         let mut vehicle = vehicle.unwrap_or_default().normalized();
         vehicle.demo |= suspended || vehicle.identified_profile_id().is_none();
         let mut template = session_template(&state);
+        if history::is_demo_session(&template) {
+            return Err(CmdError::other(
+                "demo_artifact",
+                "recording unavailable in demo mode",
+            ));
+        }
         template.fuel_snapshot = fuel_snapshot;
         let mut r = state.recorder.lock().unwrap();
         r.start(template, vehicle);
@@ -1440,6 +1454,12 @@ async fn recording_report(
                 None => Err(error),
             })?
         };
+        if state.is_demo() || history::is_demo_session(&session) {
+            return Err(CmdError::other(
+                "demo_artifact",
+                "reports unavailable in demo mode",
+            ));
+        }
         Ok(obd_core::report::RecordingReport::from_session(&session))
     })
     .await
@@ -1512,14 +1532,14 @@ async fn create_recording_report(
                 return Err(CmdError::other("no_recording", "nothing recorded yet"));
             }
         };
+        if state.is_demo() || history::is_demo_session(&session) {
+            return Err(CmdError::other(
+                "demo_artifact",
+                "reports unavailable in demo mode",
+            ));
+        }
         let report = obd_core::report::RecordingReport::from_session(&session);
-        let is_demo = state
-            .adapter
-            .lock()
-            .unwrap()
-            .as_ref()
-            .is_some_and(|adapter| adapter.transport.starts_with("Demo"));
-        let (history_item, history_error) = if preview_only.unwrap_or(false) || is_demo {
+        let (history_item, history_error) = if preview_only.unwrap_or(false) {
             (None, None)
         } else {
             match history::archive_report(&state, id.as_deref(), vehicle.as_ref(), &session) {
@@ -1558,14 +1578,11 @@ async fn export_session(
     path: String,
     recording_id: Option<String>,
 ) -> CmdResult<Option<CmdError>> {
-    if state
-        .adapter
-        .lock()
-        .unwrap()
-        .as_ref()
-        .is_some_and(|a| a.transport.starts_with("Demo"))
-    {
-        return Err(CmdError::other("file", "cannot export from a demo"));
+    if state.is_demo() {
+        return Err(CmdError::other(
+            "demo_artifact",
+            "exports unavailable in demo mode",
+        ));
     }
     let (id, session, unsaved) = {
         let r = state.recorder.lock().unwrap();

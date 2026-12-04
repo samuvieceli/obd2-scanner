@@ -181,7 +181,7 @@ const enUS: Messages = {
     blackbox: "Demo mode: the black box does not save files with the virtual car's data.",
     prepurchase: "Demo mode: this result was not kept in the history.",
     journey: "Trips cannot be saved in demo mode. Connect to a real car to record trips.",
-    note: "Demo mode: trips, trip meters, fuel calibration, the vehicle profile, the black box and AI access keep nothing from this virtual car.",
+    note: "Demo mode: virtual car readings are shown on screen only. Recordings, reports and exports are unavailable.",
   },
   journey: {
     title: "Trip",
@@ -2452,6 +2452,7 @@ const enUS: Messages = {
     ai_folder: "Could not use the AI folder: {message}",
     ai_warning: "Confirm the warning before turning on AI access.",
     ai_off: "Turn on AI access before adding recordings.",
+    demo_artifact: "Demo mode only shows virtual car readings on screen.",
     ai_demo: "Demo recordings stay out of the AI folder.",
     ai_claude: "Could not change Claude Desktop's settings: {message}",
     ai_claude_damaged: "Claude Desktop's settings are in a format the program does not understand, so they were not changed. Use \"Copy settings\" and paste them yourself.",

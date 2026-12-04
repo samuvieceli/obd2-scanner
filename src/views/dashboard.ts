@@ -64,10 +64,11 @@ export function readingLabel(): string {
 
 export async function toggleRecording({ prompt = true } = {}) {
   const starting = !state.recording.recording;
+  if (starting && isDemo()) return;
   const connectionId = state.connectionId;
   const activeId = state.recording.activeId;
   const recording = starting
-    // A car not being saved records like the demo: no history, file only.
+    // A car without a confirmed owner does not enter the history.
     ? await api.startRecording(connectionId, { ...currentHistoryVehicle(), demo: notSaving() }, captureFuelSnapshot())
     : await api.stopRecording(activeId);
   if (state.connectionId !== connectionId) return;
@@ -369,6 +370,7 @@ export function mount(root: HTMLElement) {
     pollBtn.textContent = readingLabel();
     pollBtn.className = `btn ${state.polling ? "btn-secondary" : "btn-primary"}`;
     recBtn.textContent = state.recording.recording ? t("dashboard.stopRecord") : t("dashboard.record");
+    recBtn.disabled = isDemo() && !state.recording.recording;
     recBtn.className = `btn ${state.recording.recording ? "btn-danger" : "btn-secondary"}`;
     lastBtn.hidden = !canSaveLastMinutes();
   };

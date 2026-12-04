@@ -4,7 +4,7 @@ import { responsivePlot } from "../plot-size";
 import { pickExport } from "../file-dialog";
 import { api, type Session } from "../api";
 import { pidText, t } from "../i18n";
-import { confirmedParameterKeys, displayKeys, isLiveAvailable, isMakerKey, isSupported, on, readKeys, setChartKeys, state, vehicleParametersReady, type Series } from "../store";
+import { confirmedParameterKeys, displayKeys, isDemo, isLiveAvailable, isMakerKey, isSupported, on, readKeys, setChartKeys, state, vehicleParametersReady, type Series } from "../store";
 import { CALC_KEYS, calcInputs, isCalc } from "../calc";
 import { recordingValues, validFuelSnapshot } from "../fuel-calculation";
 import { isDieselFuel } from "../fuels";
@@ -14,6 +14,7 @@ import { CHART_PRESETS, chartPresetKeys, matchChartPreset, type ChartPresetId } 
 import { cssVar } from "../theme";
 import { busy, button, clear, decimalsFor, displayValue, errorText, h, pidMatches, pidPickerText, pidTip, timestampForFile, toast, unitOf } from "../ui";
 import { fmtNum } from "../i18n";
+import { recordingIsDemo } from "../recording-owner";
 import { copyCard, drawCard } from "../share";
 import { jumpToFault, recordingDurationMs, recordingKeys } from "../playback";
 import { playbackFaults } from "../playback-faults";
@@ -511,15 +512,21 @@ export function mount(root: HTMLElement) {
     return out;
   };
 
+  const canExport = () => !isDemo() && (!recording || !recordingIsDemo(recording));
+
   const exportPng = async () => {
+    if (!canExport()) return;
+    const connectionId = state.connectionId;
     const out = composeCharts();
     if (!out) return;
     const blob = await new Promise<Blob | null>((r) => out.toBlob(r, "image/png"));
-    if (!blob) return;
+    if (!blob || state.connectionId !== connectionId) return;
     const path = await pickExport(`obd2-grafico-${timestampForFile()}.png`);
-    if (!path) return;
+    if (!path || isDemo() || state.connectionId !== connectionId) return;
     try {
-      await api.saveFile(path, Array.from(new Uint8Array(await blob.arrayBuffer())));
+      const bytes = Array.from(new Uint8Array(await blob.arrayBuffer()));
+      if (!canExport() || state.connectionId !== connectionId) return;
+      await api.saveFile(path, bytes);
       toast(t("common.saved", { path }), "ok");
     } catch (e) {
       toast(errorText(e), "error");
@@ -527,6 +534,7 @@ export function mount(root: HTMLElement) {
   };
 
   const copyPng = async () => {
+    if (!canExport()) return;
     const out = composeCharts();
     if (!out) return;
     const lines = selected().map((k) => {
@@ -601,8 +609,8 @@ export function mount(root: HTMLElement) {
   const syncControls = () => {
     const data = hasSamples();
     pauseBtn.disabled = !paused && !data;
-    copyBtn.disabled = !data;
-    exportBtn.disabled = !data;
+    copyBtn.disabled = !data || !canExport();
+    exportBtn.disabled = !data || !canExport();
 
     const connected = state.connection === "connected";
     let hint = "";
