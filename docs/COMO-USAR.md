@@ -470,6 +470,8 @@ O que fica anotado: cada comando enviado ao adaptador e cada resposta, com o tem
 
 ## 13f. Veículo e prontidão
 
+Para consultar as **Posições das sondas lambda**, use **Ler informações**. O programa lista os bancos e sensores declarados pela central no PID 13, quando esse dado está disponível. Para ver a pressão do coletor pelo PID 87, procure **MAP A** ou **MAP B** em **Painel ao vivo → Escolher parâmetros**. Cada canal aparece conforme a disponibilidade informada pela central.
+
 Na tela **Veículo e prontidão**, a prontidão é lida ao abrir a tela e começa com um resumo: **pronto para inspeção**, **ainda não** (com os testes que faltam e o que fazer) ou **não está pronto** (luz acesa ou códigos). É um indício; cada inspeção tem suas regras. **Ler informações** mostra o chassi (VIN) e o que ele diz (fabricante, país, ano-modelo), o adaptador, o protocolo, a tensão da bateria e o que está no [§13a](#13a-norma-obd-combustível-e-chassi). **Ler prontidão** mostra a **luz de injeção** (acesa ou apagada), quantos códigos confirmados há e os **monitores de prontidão**: os autotestes que a central faz nos sistemas de emissão (catalisador, sondas, EGR...). Eles ficam **incompletos** depois que os códigos são apagados ou a bateria é desligada, e voltam a **completo** após alguns dias de uso normal. Inspeções veiculares costumam exigir que estejam completos; na compra de um usado, muitos incompletos podem indicar códigos apagados há pouco.
 
 ## 13g. Terminal AT

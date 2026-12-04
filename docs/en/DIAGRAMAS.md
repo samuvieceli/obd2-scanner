@@ -299,7 +299,7 @@ flowchart LR
         prepurchase["Pre-purchase check<br/>5-step assistant<br/>views/prepurchase.ts"]
         charts["Charts"]
         diagnostics["Trouble codes<br/>+ Mode 06"]
-        vehicle["Vehicle & readiness<br/>fresh check on opening + control units"]
+        vehicle["Vehicle & readiness<br/>control units and oxygen sensor locations (PID 13)"]
         terminal["AT terminal"]
         sessions["Recordings & reports"]
         glossary["Glossary"]

@@ -126,7 +126,7 @@ The workshop guides studied cover the **2020–2021 Onix Plus 1.0 Turbo** with p
 
 - **Turbo:** on the Onix Plus studied, one sensor monitors pressure at the intercooler outlet, before the throttle.
   MAP measures pressure in the intake manifold, after the throttle. Compare them as separate readings in
-  **Intake and turbo** on the Dashboard and **Turbo** in Charts. The standard MAP PID is `010B`.
+  **Intake and turbo** on the Dashboard and **Turbo** in Charts. MAP can come from PID `010B` or channels A and B of PID `0187`, which the 2022 Onix ECU advertised.
   To get manifold pressure relative to the atmosphere, subtract barometric pressure (`0133`) from MAP.
   Compare commanded and actual pressure for the same channel of PID `0170` where available.
 - **Injection:** the ethanol content sensor sends a signal to the engine controller and the fuel system has a

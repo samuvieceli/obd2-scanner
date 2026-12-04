@@ -16,7 +16,7 @@ const FRONT_O2_B1 = ["lambda_b1s1", "wb_lambda_s1", "o2_b1s1"];
 const REAR_O2_B1 = ["lambda_b1s2", "wb_lambda_s2", "o2_b1s2"];
 const FUEL_SUPPLY = ["ethanol_percent", "fuel_pressure"];
 // Boost and manifold pressure may come from sensors on opposite sides of the throttle.
-const TURBO: Entry[] = ["boost_pressure_a", "intake_map", "boost_pressure_cmd_a", "baro_pressure",
+const TURBO: Entry[] = ["boost_pressure_a", ["intake_map", "intake_map_a"], "intake_map_b", "boost_pressure_cmd_a", "baro_pressure",
   "wastegate_cmd_a", "wastegate_a", "wastegate_cmd_b", "wastegate_b"];
 
 export const PRESETS: Record<PresetId, Entry[]> = {

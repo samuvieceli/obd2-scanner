@@ -126,7 +126,7 @@ e na Tracker 1.0 turbo 2021–2024. Ano-modelo, motor e versão da central ajuda
 
 - **Turbo:** no Onix Plus estudado, um sensor acompanha a pressão na saída do intercooler, antes da borboleta.
   O MAP mede a pressão no coletor, depois da borboleta. No painel **Admissão e turbo** e no gráfico **Turbo**,
-  compare as leituras separadamente. O PID padrão do MAP é `010B`. Para obter a pressão do coletor em relação
+  compare as leituras separadamente. O MAP pode vir pelo PID `010B` ou pelos canais A e B do PID `0187`, que a central do Onix 2022 anunciou. Para obter a pressão do coletor em relação
   à atmosfera, subtraia a leitura barométrica (`0133`) do MAP. Compare alvo e pressão real no mesmo canal do PID `0170` quando disponível.
 - **Injeção:** o sensor de teor de etanol envia um sinal à central e o sistema tem um sensor de pressão de
   alimentação de combustível. O painel **Injeção e combustível** e o gráfico **Mistura (injeção)** mostram o teor de etanol
