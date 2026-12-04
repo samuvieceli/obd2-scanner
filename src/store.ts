@@ -3,6 +3,7 @@ import { calcInputs, isCalc } from "./calc";
 import { FUEL_INPUTS, fuelInputs, valueMaxAge } from "./fuel-calculation";
 import { isDieselFuel, type FuelType } from "./fuels";
 import { journeyInputs } from "./journey";
+import type { HistoryEntry } from "./history";
 import { prefs, profile } from "./prefs";
 import { problemPanelKeys, type ProblemId } from "./presets";
 import type {
@@ -138,7 +139,7 @@ export const state = {
   vehicle: null as VehicleInfo | null,
   ecus: null as EcuInfo[] | null,
   /** A recording opened from disk, shown on the Charts screen. */
-  viewSession: null as { name: string; session: Session } | null,
+  viewSession: null as { name: string; session: Session; archive?: HistoryEntry } | null,
   /** A recording being replayed as if it were live (see playback.ts). */
   playback: null as import("./playback").Playback | null,
   appVersion: "",

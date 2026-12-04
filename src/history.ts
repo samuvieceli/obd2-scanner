@@ -21,6 +21,10 @@ export interface HistoryVehicle {
 
 export type HistoryKind = "recording" | "report" | "debug";
 
+export type RecordingAnnotation =
+  | { kind: "marker"; timeMs: number; name: string }
+  | { kind: "excerpt"; startMs: number; endMs: number };
+
 export interface HistoryEntry {
   id: string;
   kind: HistoryKind;
@@ -30,6 +34,7 @@ export interface HistoryEntry {
   durationMs: number;
   saved: boolean;
   revision: number;
+  annotations?: RecordingAnnotation[];
 }
 
 export function currentHistoryVehicle(): HistoryVehicle {

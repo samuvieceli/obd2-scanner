@@ -4,7 +4,7 @@ import { responsivePlot } from "../plot-size";
 import { pickExport } from "../file-dialog";
 import { api, type Session } from "../api";
 import { pidText, t } from "../i18n";
-import { confirmedParameterKeys, displayKeys, isDemo, isLiveAvailable, isMakerKey, isSupported, on, readKeys, setChartKeys, state, vehicleParametersReady, type Series } from "../store";
+import { confirmedParameterKeys, displayKeys, emit, isDemo, isLiveAvailable, isMakerKey, isSupported, on, readKeys, setChartKeys, state, vehicleParametersReady, type Series } from "../store";
 import { CALC_KEYS, calcInputs, isCalc } from "../calc";
 import { recordingValues, validFuelSnapshot } from "../fuel-calculation";
 import { isDieselFuel } from "../fuels";
@@ -14,7 +14,8 @@ import { CHART_PRESETS, chartPresetKeys, matchChartPreset, type ChartPresetId } 
 import { cssVar } from "../theme";
 import { busy, button, clear, decimalsFor, displayValue, errorText, h, pidMatches, pidPickerText, pidTip, timestampForFile, toast, unitOf } from "../ui";
 import { fmtNum } from "../i18n";
-import { recordingIsDemo } from "../recording-owner";
+import { canImportVehicleData, recordingIsDemo } from "../recording-owner";
+import type { RecordingAnnotation } from "../history";
 import { copyCard, drawCard } from "../share";
 import { jumpToFault, recordingDurationMs, recordingKeys } from "../playback";
 import { playbackFaults } from "../playback-faults";
@@ -140,6 +141,11 @@ export function mount(root: HTMLElement) {
   root.append(page);
 
   const viewing = state.viewSession;
+  const archive = viewing?.archive;
+  let annotations = archive?.annotations ?? [];
+  let savingAnnotation = false;
+  let excerpt: RecordingRange | undefined;
+  let markerTime: number | undefined;
   const recording = viewing?.session ?? state.playback?.session;
   const sessionSeries = new Map<string, Series>();
   const overviewSeries = new Map<string, Series>();
@@ -163,7 +169,8 @@ export function mount(root: HTMLElement) {
     ...faults.map((fault, faultIndex) => ({ s: fault.t_ms / 1000, fault, faultIndex })),
   ].sort((a, b) => a.s - b.s);
   const drawMarks = (u: uPlot) => {
-    if (!marks.length) return;
+    const savedMarks = annotations.filter((annotation) => annotation.kind === "marker");
+    if (!marks.length && !savedMarks.length) return;
     const ctx = u.ctx;
     const { top, height, left, width } = u.bbox;
     const dpr = uPlot.pxRatio;
@@ -196,6 +203,15 @@ export function mount(root: HTMLElement) {
         ctx.fillText(`★${i + 1}`, x + 4 * dpr, top + 12 * dpr);
       }
     });
+    ctx.strokeStyle = cssVar("--c1") || "#22d3ee";
+    for (const { timeMs } of savedMarks) {
+      const x = u.valToPos(timeMs / 1000, "x", true);
+      if (!Number.isFinite(x) || x < left || x > left + width) continue;
+      ctx.beginPath();
+      ctx.moveTo(x, top);
+      ctx.lineTo(x, top + height);
+      ctx.stroke();
+    }
     ctx.restore();
   };
   const live = () => !viewing && !state.playback;
@@ -383,8 +399,9 @@ export function mount(root: HTMLElement) {
     if (!viewing) return;
     const generation = ++seriesGeneration;
     const keys = [...plots.keys()];
-    const missing = count === 1 ? keys.filter((key) => !overviewSeries.has(key)) : keys;
-    const range = count === 1 ? undefined : viewport;
+    const overview = count === 1 && !excerpt;
+    const missing = overview ? keys.filter((key) => !overviewSeries.has(key)) : keys;
+    const range = overview ? undefined : viewport;
     const update = () => {
       plots.forEach((plot, key) => plot.setData(dataFor(key), false));
       applyTimeScale(viewport.min, viewport.max);
@@ -408,13 +425,15 @@ export function mount(root: HTMLElement) {
   };
 
   const setRecordingWindow = () => {
-    viewport = recordingWindow(duration, count, index, offset);
+    viewport = excerpt ?? recordingWindow(duration, count, index, offset);
+    markerTime = undefined;
     updateRecordingPlots();
     updateRangeControls();
     updateStatistics();
   };
 
   const showAt = (time: number, windows: number) => {
+    excerpt = undefined;
     count = windows;
     index = duration ? Math.max(0, Math.min(count - 1, Math.floor(time / duration * count))) : 0;
     offset = 0;
@@ -434,8 +453,8 @@ export function mount(root: HTMLElement) {
       for (const key of missing) fullStatistics.set(key, all.then((data) => data.get(key) ?? null));
     }
     const all = Promise.all(keys.map((key) => fullStatistics.get(key)!));
-    const visible = count === 1 ? all : recordingStatistics(
-      viewing.session, keys, viewport, viewport.max === duration, current,
+    const visible = count === 1 && !excerpt ? all : recordingStatistics(
+      viewing.session, keys, viewport, !!excerpt || viewport.max === duration, current,
     ).then((data) => keys.map((key) => data.get(key) ?? null));
     const fields = ["count", "min", "max", "mean", "median", "deviation", "p5", "p95"] as const;
     keys.forEach((key, i) => {
@@ -464,7 +483,8 @@ export function mount(root: HTMLElement) {
     if (width <= 0 || duration <= 0) return;
     const from = plot.posToVal(left, "x");
     const to = plot.posToVal(left + width, "x");
-    if (to > from) showAt((from + to) / 2, Math.max(1, Math.min(maxCount, 2 ** Math.round(Math.log2(duration / (to - from))))));
+    if (archive) saveExcerpt({ min: from, max: to });
+    else if (to > from) showAt((from + to) / 2, Math.max(1, Math.min(maxCount, 2 ** Math.round(Math.log2(duration / (to - from))))));
     plot.setSelect({ left: 0, top: 0, width: 0, height: 0 }, false);
   };
 
@@ -548,8 +568,15 @@ export function mount(root: HTMLElement) {
           else if (event.key === "ArrowRight") stepWindow(1);
           else if (event.key === "1") moveWindow(-1);
           else if (event.key === "2") moveWindow(1);
+          else if (archive && event.key.toLowerCase() === "m") {
+            if (!event.repeat) addMarker();
+          }
           else return;
           event.preventDefault();
+        });
+        plot.over.addEventListener("pointermove", (event) => {
+          const value = plot.posToVal(event.clientX - plot.over.getBoundingClientRect().left, "x");
+          if (Number.isFinite(value)) markerTime = value;
         });
         slot.addEventListener("wheel", (event) => {
           if (!event.ctrlKey || !event.deltaY) return;
@@ -678,12 +705,70 @@ export function mount(root: HTMLElement) {
     ),
   );
   const visibleRange = h("output", { class: "muted small mono" });
+  const annotationList = h("div", { class: "chips" });
+  const markerName = h("input", { type: "text", maxLength: 120, placeholder: t("charts.markerName"), "aria-label": t("charts.markerName") });
+  const addMarker = () => {
+    if (!archive) return;
+    const point = markerTime ?? (viewport.min + viewport.max) / 2;
+    void saveAnnotation({
+      kind: "marker", name: markerName.value.trim(),
+      timeMs: Math.round(Math.max(0, Math.min(point * 1000, archive.durationMs))),
+    });
+  };
+  const saveExcerpt = (range: RecordingRange) => {
+    if (!archive) return;
+    const startMs = Math.max(0, Math.round(range.min * 1000));
+    const endMs = Math.min(archive.durationMs, Math.round(range.max * 1000));
+    if (endMs > startMs) void saveAnnotation({ kind: "excerpt", startMs, endMs });
+  };
+  const markerButton = button(t("charts.addMarker"), addMarker, "secondary");
+  const excerptButton = button(t("charts.saveExcerpt"), () => saveExcerpt(viewport), "secondary");
+  const refreshAnnotations = () => {
+    const disabled = savingAnnotation || !canImportVehicleData();
+    markerButton.disabled = markerName.disabled = disabled;
+    excerptButton.disabled = disabled || !duration;
+    annotationList.replaceChildren(...annotations.map((annotation) => {
+      if (annotation.kind === "marker") {
+        const time = annotation.timeMs / 1000;
+        return button(`${recordingTime(time, 2)} · ${annotation.name || t("charts.unnamedMarker")}`, () => {
+          showAt(time, Math.min(maxCount, Math.max(2, count)));
+          markerTime = time;
+        }, "ghost");
+      }
+      const min = annotation.startMs / 1000;
+      const max = annotation.endMs / 1000;
+      return button(t("charts.excerptRange", { from: recordingTime(min, 2), to: recordingTime(max, 2) }), () => {
+        excerpt = { min, max };
+        setRecordingWindow();
+      }, "ghost");
+    }));
+  };
+  async function saveAnnotation(annotation: RecordingAnnotation) {
+    if (!archive || !viewing || savingAnnotation || !canImportVehicleData() || recordingIsDemo(viewing.session)) return;
+    savingAnnotation = true;
+    refreshAnnotations();
+    try {
+      annotations = await api.historyAddAnnotation(archive.id, annotation);
+      archive.annotations = annotations;
+      archive.saved = true;
+      if (annotation.kind === "marker") markerName.value = "";
+      if (!disposed) plots.forEach((plot) => plot.redraw());
+      emit("history");
+    } catch (error) {
+      toast(errorText(error), "error");
+    } finally {
+      savingAnnotation = false;
+      if (!disposed) refreshAnnotations();
+    }
+  }
   const stepWindow = (direction: number) => {
+    excerpt = undefined;
     index = Math.max(0, Math.min(count - 1, index + direction));
     offset = 0;
     setRecordingWindow();
   };
   const moveWindow = (direction: number) => {
+    excerpt = undefined;
     const start = Math.max(0, Math.min((count - 1) * 10, index * 10 + offset + direction));
     index = Math.floor(start / 10);
     offset = start % 10;
@@ -700,9 +785,9 @@ export function mount(root: HTMLElement) {
     nextWindow.disabled = index >= count - 1;
     zoomIn.disabled = count >= maxCount;
     zoomOut.disabled = count === 1;
-    resetWindow.disabled = count === 1;
+    resetWindow.disabled = count === 1 && !excerpt;
     const digits = width < 1 && width > 0 ? 2 : width < 10 && width > 0 ? 1 : 0;
-    visibleRange.textContent = t("charts.visibleRange", {
+    visibleRange.textContent = t(excerpt ? "charts.excerptRange" : "charts.visibleRange", {
       index: index + 1, count,
       from: recordingTime(viewport.min, digits), to: recordingTime(viewport.max, digits),
     });
@@ -781,6 +866,12 @@ export function mount(root: HTMLElement) {
         h("span", { class: "muted small" }, t("charts.windowKeys"))),
     );
     updateRangeControls();
+    if (archive) {
+      refreshAnnotations();
+      page.append(h("div", { class: "field" },
+        h("div", { class: "row wrap" }, markerName, markerButton, excerptButton),
+        h("p", { class: "muted small" }, t("charts.annotationHelp")), annotationList));
+    }
   } else if (live()) page.append(readingBanner);
   page.append(presetRow, h("div", { class: "field" }, h("span", { class: "label" }, t("charts.params")), chips), picker);
   if (marks.length && (viewing || faults.length)) {
@@ -845,6 +936,7 @@ export function mount(root: HTMLElement) {
     on("maker", renderAll),
     // Connecting tells which parameters the car answers.
     on("connection", () => {
+      if (archive) refreshAnnotations();
       if (selected().join() !== [...plots.keys()].join()) {
         renderAll();
         return;

@@ -3,7 +3,7 @@ import { invoke as tauriInvoke, type InvokeArgs } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { debugEvent } from "./debuglog";
 import { british } from "./locales/en-GB";
-import type { HistoryEntry, HistoryVehicle } from "./history";
+import type { HistoryEntry, HistoryVehicle, RecordingAnnotation } from "./history";
 
 /** Calls Rust; a failed command is also noted in the debug diary (when on). */
 function invoke<T>(cmd: string, args?: InvokeArgs): Promise<T> {
@@ -648,6 +648,8 @@ export const api = {
   historyRevealPath: (id: string) => invoke<string>("history_reveal_path", { id }),
   historyDelete: (id: string) => invoke<void>("history_delete", { id }),
   historySave: (id: string) => invoke<HistoryEntry>("history_save", { id }),
+  historyAddAnnotation: (id: string, annotation: RecordingAnnotation) =>
+    invoke<RecordingAnnotation[]>("history_add_annotation", { id, annotation }),
   historyLoadRecording: (id: string) => receiveSession(invoke<SessionLoad>("history_load_recording", { id })),
   historyReadReport: (id: string) => invoke<RecordingReport>("history_read_report", { id }),
   historyExport: (id: string, format: "csv" | "csv_br" | "json" | "zip", path: string) =>
