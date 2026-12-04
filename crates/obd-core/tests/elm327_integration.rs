@@ -591,6 +591,28 @@ fn live_pid_collects_complementary_fields() {
 }
 
 #[test]
+fn extended_map_discovers_and_reads_only_the_reported_channel() {
+    let transport = ScriptedTransport::new()
+        .expect("0100", "41 00 00 00 00 01\r>")
+        .expect("ATDPN", "A7\r>")
+        .expect("ATDP", "AUTO, ISO 15765-4 (CAN 29/500)\r>")
+        .expect("0120", "41 20 00 00 00 01\r>")
+        .expect("0140", "41 40 00 00 00 01\r>")
+        .expect("0160", "41 60 00 00 00 01\r>")
+        .expect("0180", "41 80 02 00 00 00\r>")
+        .expect("0187", "41 87 02 0C 80 12 C0\r>")
+        .expect("0187", "41 87 02 0C 80 12 C8\r>");
+    let mut elm = Elm327::new(Box::new(transport), fast_config());
+    elm.connect_vehicle().unwrap();
+    assert_eq!(elm.info.pid_support(0x87, "intake_map_a"), Some(false));
+    assert_eq!(elm.info.pid_support(0x87, "intake_map_b"), Some(true));
+    assert_eq!(
+        elm.read_pid_values(0x87).unwrap(),
+        [("intake_map_b".into(), 150.25)]
+    );
+}
+
+#[test]
 fn vehicle_identity_does_not_mix_engine_and_transmission() {
     let transport = ScriptedTransport::new()
         .expect("ATH1", "OK\r>")
@@ -605,15 +627,24 @@ fn vehicle_identity_does_not_mix_engine_and_transmission() {
         .expect("0902", "NO DATA\r>")
         .expect("011C", "7E9 03 41 1C 01\r7E8 03 41 1C 1D\r>")
         .expect("0151", "7E8 03 41 51 03\r>")
+        .expect("0113", "7E9 03 41 13 FF\r7E8 03 41 13 13\r>")
         .expect("ATH0", "OK\r>");
     let mut elm = Elm327::new(Box::new(transport), fast_config());
     elm.info.protocol_number = "A6".into();
+    elm.info.supported_pids = vec![0x13];
     let identity = elm.read_vehicle_identity();
     assert_eq!(identity.ecu_address, Some(0x7E8));
     assert_eq!(identity.ecu_name.as_deref(), Some("ECM"));
     assert_eq!(identity.calibration_id.as_deref(), Some("ENG"));
     assert_eq!(identity.obd_standard, Some(29));
     assert_eq!(identity.fuel_type, Some(3));
+    let locations: Vec<_> = identity
+        .oxygen_sensor_locations
+        .unwrap()
+        .into_iter()
+        .map(|location| (location.bank, location.sensor))
+        .collect();
+    assert_eq!(locations, [(1, 1), (1, 2), (2, 1)]);
 }
 
 #[test]

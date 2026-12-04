@@ -299,7 +299,7 @@ flowchart LR
         prepurchase["Checagem pré-compra<br/>assistente em 5 etapas<br/>views/prepurchase.ts"]
         charts["Gráficos"]
         diagnostics["Códigos de falha<br/>+ Modo 06"]
-        vehicle["Veículo e prontidão<br/>consulta atual ao abrir + centrais"]
+        vehicle["Veículo e prontidão<br/>centrais e posições das sondas (PID 13)"]
         terminal["Terminal AT"]
         sessions["Gravações e relatórios"]
         glossary["Glossário"]

@@ -41,6 +41,9 @@ export function mount(root: HTMLElement) {
     const v = state.vehicle;
     if (!v) return;
     const vi = v.vinInfo;
+    const oxygenSensors = v.identity.oxygen_sensor_locations
+      ?.map(({ bank, sensor }) => t("vehicle.oxygenSensorLocation", { bank, sensor }))
+      .join(", ");
     const engine = state.playback ? replayFuelSnapshot() : !notSaving() || isDemo() ? captureFuelSnapshot() : undefined;
     infoBox.append(
       vi
@@ -60,6 +63,7 @@ export function mount(root: HTMLElement) {
         [t("vehicle.ecuName"), v.identity.ecu_name],
         [t("vehicle.obdStandard"), coded("obdStandards", v.identity.obd_standard, t("vehicle.obdStandardTip"))],
         [t("vehicle.fuelType"), coded("fuelTypes", v.identity.fuel_type, t("vehicle.fuelTypeTip"))],
+        [t("vehicle.oxygenSensors"), oxygenSensors === "" ? t("vehicle.noOxygenSensors") : oxygenSensors],
         [t("vehicle.adapter"), `${v.adapter.version} — ${v.adapter.transport}`],
         [t("vehicle.protocol"), v.adapter.protocol],
         [t("vehicle.voltage"), v.batteryVoltage != null ? `${fmtNum(v.batteryVoltage, 1)} V` : null],

@@ -234,7 +234,23 @@ pub enum LogDirection {
 
 pub type Logger = Box<dyn FnMut(LogDirection, &str) + Send>;
 
-/// Vehicle identification read through mode 09, plus two mode 01 PIDs that
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct OxygenSensorLocation {
+    pub bank: u8,
+    pub sensor: u8,
+}
+
+fn oxygen_sensor_locations(bitmap: u8) -> Vec<OxygenSensorLocation> {
+    (0..8)
+        .filter(|bit| bitmap & (1 << bit) != 0)
+        .map(|bit| OxygenSensorLocation {
+            bank: bit / 4 + 1,
+            sensor: bit % 4 + 1,
+        })
+        .collect()
+}
+
+/// Vehicle identification read through mode 09, plus mode 01 PIDs that
 /// describe the car rather than measure it.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct VehicleIdentity {
@@ -251,6 +267,9 @@ pub struct VehicleIdentity {
     /// gasoline). Many flex cars do not support it.
     #[serde(default)]
     pub fuel_type: Option<u8>,
+    /// Positions declared by PID 13. A missing reply means unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oxygen_sensor_locations: Option<Vec<OxygenSensorLocation>>,
 }
 
 /// Where a manufacturer request goes (see [`crate::maker`]). Standard OBD
@@ -2026,6 +2045,7 @@ impl Elm327 {
             let msgs = me.request(0x01, &[pid]).ok()?;
             msgs.iter().find_map(|m| m.get(2).copied())
         };
+        let probe_locations = self.info.pid_support(0x13, "oxygen_sensor_locations") != Some(false);
         VehicleIdentity {
             vin: self.read_vin(),
             calibration_id: read(self, 0x04),
@@ -2033,10 +2053,16 @@ impl Elm327 {
             ecu_address: None,
             obd_standard: byte(self, 0x1C),
             fuel_type: byte(self, 0x51),
+            oxygen_sensor_locations: if probe_locations {
+                byte(self, 0x13).map(oxygen_sensor_locations)
+            } else {
+                None
+            },
         }
     }
 
     fn read_headed_identity(&mut self) -> Option<VehicleIdentity> {
+        let probe_locations = self.info.pid_support(0x13, "oxygen_sensor_locations") != Some(false);
         let mut read = |mode: u8, pid: u8| {
             self.live_can_messages(&format!("{mode:02X}{pid:02X}"))
                 .ok()
@@ -2099,6 +2125,11 @@ impl Elm327 {
             ecu_address: Some(sender),
             obd_standard: byte(0x1C),
             fuel_type: byte(0x51),
+            oxygen_sensor_locations: if probe_locations {
+                byte(0x13).map(oxygen_sensor_locations)
+            } else {
+                None
+            },
         })
     }
 

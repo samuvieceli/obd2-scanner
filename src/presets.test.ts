@@ -83,6 +83,11 @@ describe("chart presets", () => {
     supported.delete("intake_map");
     expect(presetKeys("turbo", has)).toEqual(["boost_pressure_a", ...expected.slice(1)]);
     expect(chartPresetKeys("turbo", has)).toEqual(["boost_pressure_a", ...expected.slice(1)]);
+    supported.add("intake_map_a");
+    supported.add("intake_map_b");
+    const extended = ["boost_pressure_a", "intake_map_a", "intake_map_b", ...expected.slice(1)];
+    expect(presetKeys("turbo", has)).toEqual(extended);
+    expect(chartPresetKeys("turbo", has)).toEqual(extended);
   });
 
   it("includes ethanol content and supply pressure only where available", () => {

@@ -185,6 +185,7 @@ export interface VehicleIdentity {
   obd_standard?: number | null;
   /** PID 51 code (e.g. 9 = bifuel running gasoline), when the car answers it. */
   fuel_type?: number | null;
+  oxygen_sensor_locations?: { bank: number; sensor: number }[] | null;
 }
 
 export interface VinInfo {

@@ -1021,6 +1021,32 @@ pub static PIDS: &[PidDef] = &[
         temp_wide,
         0x08
     ),
+    pidx!(
+        0x87,
+        "intake_map_a",
+        "kPa",
+        0.0,
+        400.0,
+        5,
+        1,
+        2,
+        Air,
+        |d| ab(d) / 32.0,
+        0x01
+    ),
+    pidx!(
+        0x87,
+        "intake_map_b",
+        "kPa",
+        0.0,
+        400.0,
+        5,
+        3,
+        2,
+        Air,
+        |d| ab(d) / 32.0,
+        0x02
+    ),
     pid!(
         0x8E,
         "friction_torque",
@@ -1255,6 +1281,22 @@ mod tests {
             find_by_key("def_level")
                 .unwrap()
                 .decode_value(&[8, 130, 65]),
+            Err(ObdError::Parse(_))
+        ));
+    }
+
+    #[test]
+    fn extended_map_scales_both_channels_and_rejects_missing_data() {
+        let both = [3, 0x0C, 0x81, 0x12, 0xC8];
+        assert_eq!(decode("intake_map_a", &both), 100.031);
+        assert_eq!(decode("intake_map_b", &both), 150.25);
+        let channel_b = find_by_key("intake_map_b").unwrap();
+        assert!(matches!(
+            channel_b.decode_value(&[1, 0x0C, 0x81, 0, 0]),
+            Err(ObdError::NoData)
+        ));
+        assert!(matches!(
+            channel_b.decode_value(&[2, 0x0C, 0x81, 0]),
             Err(ObdError::Parse(_))
         ));
     }
