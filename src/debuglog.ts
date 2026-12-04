@@ -113,6 +113,8 @@ export function settingsSnapshot(p: Prefs, extra: Record<string, unknown> = {}):
       fuel: x.fuel,
       displacementL: x.displacementL,
       volumetricEff: x.volumetricEff,
+      turbo: x.turbo,
+      mapCalibrated: x.volumetricEff !== null && x.fills.some((f) => f.used && f.method === "map"),
       fuelMethod: x.fuelMethod,
       mafFactor: x.mafFactor,
       calibrations: x.fills.length,

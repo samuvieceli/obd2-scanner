@@ -379,6 +379,14 @@ fn get_recording(entry: &Entry, s: &Session) -> Value {
         "adapter": s.adapter,
         "protocol": s.protocol,
         "vehicle": vehicle(s.vehicle.vin.as_deref()),
+        "engine": s.fuel_snapshot.as_ref().map(|f| json!({
+            "displacement_l": f.displacement_l,
+            "volumetric_efficiency": f.volumetric_eff,
+            "turbo": f.turbo,
+            "volumetric_efficiency_source": f.volumetric_eff.map(|_| {
+                if f.map_calibrated { "calibrated" } else { "user_entered" }
+            }),
+        })),
         "ecu": {"calibration_id": s.vehicle.calibration_id, "name": s.vehicle.ecu_name,
                 "obd_standard": s.vehicle.obd_standard, "fuel_type": s.vehicle.fuel_type},
         "parameters": params,

@@ -18,6 +18,7 @@ import { equivalentFuel, isFuelRegion, migrateFuel, type FuelRegion, type FuelTy
 import type { FillResult, FuelMethod } from "./refuel";
 import { validLinkChoices, validProfiles, validRecipes, type LinkProfile, type LinkRecipe, type SavedLinkChoice } from "./linkprofile";
 import { validProtocolMemory, type ProtocolMemory } from "./protocolmemory";
+import { validDisplacement, validEfficiency, type EngineSettings } from "./engine-settings";
 export type { FuelType };
 
 const isLimit = (v: unknown) => v === null || (typeof v === "number" && Number.isFinite(v));
@@ -39,16 +40,12 @@ export interface AlertRule {
   enabled: boolean;
 }
 
-export interface Profile {
+export interface Profile extends EngineSettings {
   id: string;
   name: string;
   /** Vehicle identification number, learned on the first connection. */
   vin: string | null;
   fuel: FuelType;
-  /** Engine displacement in liters, for cars without a MAF sensor. */
-  displacementL: number;
-  /** Volumetric efficiency (0-1) used with the displacement. */
-  volumetricEff: number;
   /** Fuel calculation this car allows, learned when reading it (null = not read yet). */
   fuelMethod: FuelMethod | null;
   /** Correction of the MAF-based consumption (1 = none), see refuel.ts. */
@@ -137,7 +134,7 @@ export const FIRST_PROFILE = "default";
 export const STANDARD_PROFILE = "standard";
 
 export function newProfile(name: string, id = `p${Date.now().toString(36)}`): Profile {
-  return { id, name, vin: null, fuel: "auto", displacementL: 1.6, volumetricEff: 0.85, fuelMethod: null, mafFactor: 1, fills: [], alerts: structuredClone(DEFAULT_ALERTS) };
+  return { id, name, vin: null, fuel: "auto", displacementL: null, volumetricEff: null, turbo: null, fuelMethod: null, mafFactor: 1, fills: [], alerts: structuredClone(DEFAULT_ALERTS) };
 }
 
 
@@ -153,7 +150,6 @@ function load(): Prefs {
 }
 
 const isText = (v: unknown): v is string => typeof v === "string";
-const positive = (v: unknown, fallback: number) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : fallback);
 const isRecordLike = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 
 /** Each unit kept only when it is one this program knows. */
@@ -181,8 +177,8 @@ export function parsePrefs(raw: unknown): Prefs {
   if (!profiles) {
     const first = newProfile(t("profiles.defaultName"), FIRST_PROFILE);
     if (stored.fuel) first.fuel = migrateFuel(stored.fuel);
-    if (stored.displacementL) first.displacementL = stored.displacementL;
-    if (stored.volumetricEff) first.volumetricEff = stored.volumetricEff;
+    first.displacementL = stored.displacementL === 1.6 ? null : validDisplacement(stored.displacementL);
+    first.volumetricEff = stored.volumetricEff === 0.85 ? null : validEfficiency(stored.volumetricEff, null);
     if (stored.alerts) first.alerts = stored.alerts;
     profiles = [first];
   }
@@ -196,12 +192,22 @@ export function parsePrefs(raw: unknown): Prefs {
     seen.add(id);
     const base = newProfile(t("profiles.newName", { n: i + 1 }), id);
     const merged = { ...base, ...p, id };
+    const turbo = typeof merged.turbo === "boolean" ? merged.turbo : null;
+    const fills = Array.isArray(merged.fills) ? merged.fills.filter(isFill) : [];
+    // Previous versions stored their defaults as ordinary values.
+    const legacy = !Object.hasOwn(p, "turbo");
+    const displacementL = validDisplacement(legacy && merged.displacementL === 1.6 ? null : merged.displacementL);
+    const volumetricEff = validEfficiency(
+      legacy && merged.volumetricEff === 0.85 && !fills.some((f) => f.method === "map" && f.used) ? null : merged.volumetricEff,
+      turbo,
+    );
     return {
       ...merged,
       name: isText(merged.name) && merged.name.trim() ? merged.name : base.name,
       vin: isText(merged.vin) && merged.vin ? merged.vin : null,
-      displacementL: positive(merged.displacementL, base.displacementL),
-      volumetricEff: positive(merged.volumetricEff, base.volumetricEff),
+      displacementL,
+      volumetricEff,
+      turbo,
       fuelMethod: merged.fuelMethod === "pid" || merged.fuelMethod === "maf" || merged.fuelMethod === "map" ? merged.fuelMethod : null,
       makerModel: isText(merged.makerModel) ? merged.makerModel : null,
       fingerprint: isText(merged.fingerprint) && merged.fingerprint.length <= 2000 ? merged.fingerprint : undefined,
@@ -209,7 +215,7 @@ export function parsePrefs(raw: unknown): Prefs {
       // Entries checked one by one: one damaged rule or fill must not break
       // the screens that list them (Settings would open blank).
       alerts: Array.isArray(merged.alerts) ? merged.alerts.filter(isAlertRule) : base.alerts,
-      fills: Array.isArray(merged.fills) ? merged.fills.filter(isFill) : [],
+      fills: volumetricEff === null ? fills.filter((f) => f.method !== "map") : fills,
       mafFactor: Number.isFinite(merged.mafFactor) && merged.mafFactor > 0 ? merged.mafFactor : 1,
     };
   });
@@ -354,6 +360,21 @@ export function saveProfile(change: Partial<Profile>, id = profile().id) {
   savePrefs({ profiles: prefs().profiles.map((p) => (p.id === id ? { ...p, ...change } : p)) });
 }
 
+export function saveEngineSettings(change: Partial<EngineSettings>, id = profile().id) {
+  const p = prefs().profiles.find((entry) => entry.id === id);
+  if (!p) return;
+  const next = { ...p, ...change };
+  const volumetricEff = validEfficiency(next.volumetricEff, next.turbo);
+  saveProfile({
+    ...change,
+    displacementL: validDisplacement(next.displacementL),
+    volumetricEff,
+    ...(Object.hasOwn(change, "volumetricEff") || volumetricEff === null
+      ? { fills: p.fills.filter((f) => f.method !== "map") } : {}),
+  }, id);
+  emit("profile");
+}
+
 /**
  * Lists the fuels of another region and moves every car to the same kind of
  * fuel sold there (regular gasoline stays regular gasoline, diesel stays
@@ -396,7 +417,12 @@ export function enterDemoProfile() {
   const current = prefs();
   demoPrefs = {
     ...current,
-    profiles: [...current.profiles, newProfile(t("archive.defaultProfile"), STANDARD_PROFILE)],
+    profiles: [...current.profiles, {
+      ...newProfile(t("archive.defaultProfile"), STANDARD_PROFILE),
+      displacementL: 1.6,
+      volumetricEff: 0.85,
+      turbo: false,
+    }],
     activeProfile: STANDARD_PROFILE,
   };
   emit("profile");

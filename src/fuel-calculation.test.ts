@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
-import { fuelReading, recordingValues, type FuelSnapshot } from "./fuel-calculation";
+import { fuelReading, recordingValues, validFuelSnapshot, type FuelSnapshot } from "./fuel-calculation";
 
-const fuel: FuelSnapshot = { fuel: "auto", fuelRegion: "br", displacementL: 1.6, volumetricEff: 0.85, mafFactor: 1.1, mafCalibrated: true, mapCalibrated: false };
+const fuel = { fuel: "auto", fuelRegion: "br", displacementL: 1.6, volumetricEff: 0.85, mafFactor: 1.1, mafCalibrated: true, mapCalibrated: false } satisfies FuelSnapshot;
 
 it("prefers reported fuel rate including zero, then falls back to calibrated MAF or MAP", () => {
   const map = { rpm: 2000, intake_map: 50, intake_temp: 30 };
@@ -46,4 +46,16 @@ it("counts no fuel while slowing down in gear (fuel cut-off) when air data is us
 
 it("descarta vazão absurda (0xFFFF) em vez de somar ao consumo", () => {
   expect(fuelReading({ rpm: 2000, fuel_rate: 3276.75 })).toBeUndefined();
+});
+
+it("leaves MAP consumption unavailable without both engine values, keeping MAF and fuel rate", () => {
+  const v = { rpm: 2000, intake_map: 80, intake_temp: 20 };
+  for (const s of [{ ...fuel, displacementL: null }, { ...fuel, volumetricEff: null }]) {
+    expect(validFuelSnapshot(s)).toBe(true);
+    expect(fuelReading(v, s)).toBeUndefined();
+    expect(fuelReading({ ...v, maf: 12 }, s)).toEqual(fuelReading({ ...v, maf: 12 }, fuel));
+    expect(fuelReading({ ...v, fuel_rate: 6 }, s)).toEqual({ lph: 6, method: "pid" });
+  }
+  expect(fuelReading(v, { ...fuel, volumetricEff: 1.6, turbo: true })?.method).toBe("map");
+  expect(fuelReading(v, { ...fuel, volumetricEff: 1.6, turbo: false })).toBeUndefined();
 });

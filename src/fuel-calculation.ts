@@ -1,4 +1,5 @@
 import { FUEL_IDS, fuelProps, isDieselFuel, isFuelRegion, type FuelRegion, type FuelType } from "./fuels";
+import { validDisplacement, validEfficiency } from "./engine-settings";
 
 export type FuelMethod = "pid" | "maf" | "map";
 
@@ -6,8 +7,9 @@ export type FuelMethod = "pid" | "maf" | "map";
 export interface FuelSnapshot {
   fuel: FuelType;
   fuelRegion: FuelRegion;
-  displacementL: number;
-  volumetricEff: number;
+  displacementL: number | null;
+  volumetricEff: number | null;
+  turbo?: boolean | null;
   mafFactor: number;
   mafCalibrated: boolean;
   mapCalibrated: boolean;
@@ -15,7 +17,10 @@ export interface FuelSnapshot {
 
 export function validFuelSnapshot(s?: FuelSnapshot | null): s is FuelSnapshot {
   return !!s && (s.fuel === "auto" || FUEL_IDS.includes(s.fuel)) && isFuelRegion(s.fuelRegion)
-    && [s.displacementL, s.volumetricEff, s.mafFactor].every((v) => Number.isFinite(v) && v > 0)
+    && (s.displacementL === null || validDisplacement(s.displacementL) !== null)
+    && (s.volumetricEff === null || validEfficiency(s.volumetricEff, s.turbo ?? null) !== null)
+    && (s.turbo == null || typeof s.turbo === "boolean")
+    && Number.isFinite(s.mafFactor) && s.mafFactor > 0
     && typeof s.mafCalibrated === "boolean" && typeof s.mapCalibrated === "boolean";
 }
 
@@ -36,6 +41,11 @@ export function valueMaxAge(key: string): number {
 
 export function validFlow(value?: number | null): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+export function hasMapSample(v: Record<string, number>): boolean {
+  return validFlow(v.rpm) && v.rpm > 0 && validFlow(v.intake_map) && v.intake_map > 0
+    && Number.isFinite(v.intake_temp) && v.intake_temp > -273.15;
 }
 
 function airFromMap(v: Record<string, number>, displacementL: number): number | undefined {
@@ -65,15 +75,17 @@ export function fuelReading(v: Record<string, number>, s?: FuelSnapshot): FuelRe
   if (!s || isDieselFuel(s.fuel)) return undefined;
   // MAF 0 with the engine running is a glitch (one such reading in a real session), not zero air.
   const method = validFlow(v.maf) && v.maf > 0 ? "maf" : "map";
-  const air = method === "maf" ? v.maf : airFromMap(v, s.displacementL);
-  if (air === undefined) return undefined;
+  const displacement = validDisplacement(s.displacementL);
+  const correction = method === "maf" ? s.mafFactor : validEfficiency(s.volumetricEff, s.turbo ?? null);
+  const air = method === "maf" ? v.maf : displacement === null ? undefined : airFromMap(v, displacement);
+  if (air === undefined || correction === null) return undefined;
   // Slowing down in gear the injection is cut: air still flows, fuel does not.
   // Only when the load is read (the parameter is then requested with the air data).
   if (validFlow(v.engine_load) && v.engine_load < FUEL_CUT_LOAD && validFlow(v.rpm) && v.rpm > FUEL_CUT_RPM) return { lph: 0, method, baseLph: 0 };
   const ethanol = v.ethanol_percent;
   const { afr, density } = fuelProps(s.fuel, validFlow(ethanol) && ethanol <= 100 ? ethanol : undefined, s.fuelRegion);
   const baseLph = ((air / afr) * 3600) / density;
-  const lph = baseLph * (method === "maf" ? s.mafFactor : s.volumetricEff);
+  const lph = baseLph * correction;
   return validFlow(lph) && lph <= MAX_PLAUSIBLE_LPH ? { lph, method, baseLph } : undefined;
 }
 
