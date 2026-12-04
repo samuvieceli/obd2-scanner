@@ -6,6 +6,7 @@
 
 | Item | Como testar | Quem pediu | Status |
 | --- | --- | --- | --- |
+| Zoom, janelas e estatísticas da gravação | Em **Ver nos gráficos**, abra um JSON conhecido e selecione dois parâmetros. Use **+**, **−** e **Ctrl + rolagem**. Confira a numeração, os intervalos iguais e os botões **◀ ▶**. Com o gráfico em foco, teste **← → 1 2** e compare as duas linhas de estatísticas com o JSON. Confirme que as teclas funcionam normalmente com o foco na busca. No carro, repita com uma gravação real com lacunas entre leituras. | Melhorias da reprodução, pacote 1 | a testar |
 | Instalar sobre a versão antiga | Instale a versão nova sobre a antiga e veja se os dados anteriores aparecem ao abrir. Se o acesso da IA estava ligado, confira também se o Claude Desktop continua vendo o OBD2 Scanner (a desinstalação da versão antiga pode tirar essa ligação). | Auditorias de 02/12/2026 | a testar |
 | Configurar o Claude Desktop da Microsoft Store | Com o Claude Desktop instalado pela Microsoft Store (ou pelo instalador novo), abra Configurações > IA, aperte "Configurar o Claude Desktop", reinicie o Claude Desktop e veja se o OBD2 Scanner aparece nele. | Bug de 03/12/2026. O Claude Desktop da loja agora lê %LOCALAPPDATA%\Claude-Data\...; o app grava lá (PR de 03/12) | a testar |
 | Desinstalar | Desinstale e confira se a pasta do programa e os atalhos sumiram e as configurações continuam no computador. | Auditorias de 02/12/2026 | a testar |

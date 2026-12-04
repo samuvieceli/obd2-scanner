@@ -6,6 +6,7 @@
 
 | Item | How to test | Requested by | Status |
 | --- | --- | --- | --- |
+| Recording zoom, windows and statistics | Open a known JSON in **View on charts** and select two parameters. Try **+**, **−**, and **Ctrl + scroll**. Check window numbering, equal ranges, and the **◀ ▶** buttons. With the chart focused, try **← → 1 2** and compare both statistics rows with the JSON. Check that keys behave normally with the search field focused. In the car, repeat with a real recording containing gaps. | Playback improvements, package 1 | to test |
 | Install over an older version | Install the new version over the old one and confirm that existing data appears. If AI access was on, also check that Claude Desktop still sees OBD2 Scanner (uninstalling the old version may remove that link). | 2026-12-02 audits | to test |
 | Set up Microsoft Store Claude Desktop | With Claude Desktop installed from the Microsoft Store (or the new installer), open Settings > AI, press "Set up Claude Desktop", restart Claude Desktop and check that OBD2 Scanner shows up in it. | 2026-12-03 bug. The Store Claude Desktop now reads %LOCALAPPDATA%\Claude-Data\...; the app writes there (PR of 12-03) | to test |
 | Uninstall | Uninstall and check that the program folder and shortcuts disappear and settings remain. | 2026-12-02 audits | to test |

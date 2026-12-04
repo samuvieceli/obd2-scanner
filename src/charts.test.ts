@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Session } from "./api";
-import { fitRecordingWindow, recordedSeries } from "./views/charts";
+import { fitRecordingWindow, recordedSeries, recordingWindow } from "./views/charts";
+import { recordingStatistics } from "./recording-statistics";
 
 const session = (frames: Session["frames"]): Session => ({
   format_version: 2,
@@ -14,11 +15,39 @@ const session = (frames: Session["frames"]): Session => ({
 });
 
 describe("time window in an open recording", () => {
+  it("partitions the entire duration into equal windows and can shift by a tenth", () => {
+    expect(recordingWindow(360, 12, 2)).toEqual({ min: 60, max: 90 });
+    expect(recordingWindow(360, 12, 2, 1)).toEqual({ min: 63, max: 93 });
+    expect(recordingWindow(360, 12, 11)).toEqual({ min: 330, max: 360 });
+    expect(recordingWindow(0, 1, 0)).toEqual({ min: 0, max: 0 });
+  });
   it("fits a section against either end without losing duration", () => {
     expect(fitRecordingWindow(-13, 17, 120)).toEqual({ min: 0, max: 30 });
     expect(fitRecordingWindow(109, 139, 120)).toEqual({ min: 90, max: 120 });
     expect(fitRecordingWindow(10, 40, 14)).toEqual({ min: 0, max: 14 });
     expect(fitRecordingWindow(0, 0, 0)).toEqual({ min: 0, max: 0 });
+  });
+});
+
+describe("recording statistics", () => {
+  it("uses original finite readings and counts a boundary in just one window", async () => {
+    const samples = session([
+      { t_ms: 0, values: { rpm: 2 } },
+      { t_ms: 100, values: { rpm: 4 } },
+      { t_ms: 200, values: { rpm: Number.NaN } },
+      { t_ms: 300, values: { rpm: 6 } },
+      { t_ms: 400, values: { rpm: 8 } },
+    ]);
+    const all = await recordingStatistics(samples, ["rpm", "speed"]);
+    expect(all.get("rpm")).toEqual({
+      count: 4, min: 2, max: 8, mean: 5, median: 5, deviation: Math.sqrt(5), p5: 2.3, p95: 7.699999999999999,
+    });
+    expect(all.get("speed")).toBeNull();
+    const before = await recordingStatistics(samples, ["rpm"], { min: 0, max: 0.3 }, false);
+    const after = await recordingStatistics(samples, ["rpm"], { min: 0.3, max: 0.4 });
+    expect(before.get("rpm")).toMatchObject({ count: 2, min: 2, max: 4 });
+    expect(after.get("rpm")).toMatchObject({ count: 2, min: 6, max: 8 });
+    expect((await recordingStatistics(samples, ["rpm"], { min: 0.2, max: 0.2 })).get("rpm")).toBeNull();
   });
 });
 

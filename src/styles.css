@@ -310,6 +310,9 @@ details.advanced, details.help { margin: 6px 0 14px; padding: 8px 12px; backgrou
 .recording-chart-header p { margin: 4px 0 0; }
 .recording-chart-header > .btn { margin-bottom: 0; }
 .chart-range { align-items: center; margin-bottom: 12px; }
+.recording-statistics { overflow-x: auto; margin-top: 8px; }
+.recording-statistics table { font-size: 0.82rem; font-variant-numeric: tabular-nums; }
+.recording-statistics th, .recording-statistics td { padding: 4px 8px; white-space: nowrap; }
 .chart-title { padding: 0 10px 4px; font-size: 0.9rem; }
 .uplot { font-family: inherit; color: var(--text); }
 .uplot .u-legend { font-size: 0.8rem; color: var(--muted); }
