@@ -9,6 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use obd_ai::debug::{self, read};
 use obd_core::session::{Session, Snapshot};
+use obd_core::vin::normalize_vehicle_vin as vin;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
 
@@ -32,24 +33,6 @@ pub(crate) struct HistoryVehicle {
     pub time_zone: Option<String>,
     // Set by the debug UI when the vehicle at capture was the simulator.
     pub demo: bool,
-}
-
-fn vin(value: &str) -> Option<String> {
-    let value: String = value
-        .chars()
-        .filter(|c| !c.is_whitespace() && *c != '-')
-        .map(|c| c.to_ascii_uppercase())
-        .collect();
-    if value
-        .as_bytes()
-        .first()
-        .is_some_and(|first| value.bytes().all(|b| &b == first))
-    {
-        return None;
-    }
-    obd_core::vin::decode_vin(&value, 2100)
-        .valid_format
-        .then_some(value)
 }
 
 impl HistoryVehicle {

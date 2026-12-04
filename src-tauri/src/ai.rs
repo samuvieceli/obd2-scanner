@@ -589,7 +589,9 @@ pub(crate) async fn ai_remove_profile_data(
         let Some(dir) = dir else { return Ok(()) };
         let _writer = access_lock(&dir, true)?;
         match Store::open_existing(&dir, &SystemProtector) {
-            Ok(store) => store.remove_profile(&owner).map_err(store_error),
+            Ok(store) => store
+                .remove_profile(&owner, vehicle.vin.as_deref())
+                .map_err(store_error),
             Err(Error::Disabled) => Ok(()),
             Err(error) => Err(store_error(error)),
         }

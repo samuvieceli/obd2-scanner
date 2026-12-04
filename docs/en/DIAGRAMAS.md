@@ -707,6 +707,7 @@ Off by default. When turned on in **Settings → AI**, the program keeps an **en
 flowchart LR
     rec["Saved recordings, reports and debug sessions<br/>or imported recordings"] -- "checks access before copying" --> enc["Encrypts<br/>(key kept<br/>by Windows)"]
     enc --> folder[("ia/ folder<br/>encrypted copies and indexes")]
+    delete["Delete vehicle profile"] -- "removes copies by profile<br/>or by VIN if the profile is missing" --> folder
     cfg["Settings → AI<br/>scope and privacy"] --> server
     claude(["Claude Desktop"]) -- "question<br/>(no network)" --> server["OBD2 Scanner --mcp<br/>8 read-only questions<br/>(recordings, reports and debug sessions)"]
     folder --> server
