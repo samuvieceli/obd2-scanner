@@ -253,8 +253,8 @@ export function confirmedParameterKeys(): string[] {
 
 export function needsMapProbe(): boolean {
   const p = profile();
-  return vehicleParametersReady() && !notSaving() && !p.enginePromptSeen
-    && p.fuelMethod !== "pid" && p.fuelMethod !== "maf" && mapOnly(vehicleSupportStatus);
+  return vehicleParametersReady() && !p.enginePromptSeen && p.fuelMethod !== "pid" && p.fuelMethod !== "maf"
+    && mapOnly(vehicleSupportStatus) && !notSaving();
 }
 
 /** True when live values are available: a connection or a replayed recording. */

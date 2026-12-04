@@ -67,6 +67,19 @@ it.each([[pids.maf, "test"], [pids.fuel_rate, "test"], [undefined, "Demo synthet
   },
 );
 
+it("does not estimate or calibrate MAP fuel for a diesel profile", async () => {
+  const car = await setup();
+  car.savePrefs({ tripComputer: true });
+  car.saveProfile({ fuel: "diesel" });
+  car.saveEngineSettings({ displacementL: 2, volumetricEff: 0.9 });
+  car.frame(map);
+  expect(car.dieselVehicle()).toBe(true);
+  expect(car.trip.lph).toBeUndefined();
+  expect(car.calibrationMethod()).toBeNull();
+  car.startFillTracker();
+  expect(car.fillTracker()).toBeNull();
+});
+
 it("calibrates a blank EV, keeps the old snapshot, and discards a missed connection", async () => {
   const car = await setup();
   car.savePrefs({ tripComputer: true });
