@@ -34,7 +34,7 @@ function prefsWith(): Prefs {
     blackboxAlerts: false,
     tripComputer: false,
     linkProfiles: [],
-    linkChoice: "auto",
+    linkChoices: [{ carProfile: "p1", adapter: "COM3", choice: "standard" }],
     linkLibrary: [],
     protocolMemory: { "p1\nserial:COM3": "7", "p2\nserial:COM4": "6" },
   };
@@ -51,6 +51,7 @@ describe("debug diary settings", () => {
     expect(text).not.toContain("COM3");
     expect(snap.rememberedProtocols).toEqual(["7"]);
     expect(snap).not.toHaveProperty("protocolMemory");
+    expect(snap).not.toHaveProperty("linkChoices");
     expect(snap.autoReconnect).toBe(true);
     expect(snap.lang).toBe("pt-BR");
     const vehicles = snap.vehicles as { active: boolean; hasVin: boolean; alerts: unknown }[];

@@ -78,7 +78,7 @@ export async function deleteProfile(p: Profile, d: ProfileData): Promise<boolean
       profiles,
       activeProfile: current.activeProfile === p.id ? profiles[0].id : current.activeProfile,
       linkProfiles: current.linkProfiles.filter((l) => l.carProfile !== p.id),
-      linkChoice: current.linkProfiles.some((l) => l.carProfile === p.id && l.id === current.linkChoice) ? "auto" : current.linkChoice,
+      linkChoices: current.linkChoices.filter((entry) => entry.carProfile !== p.id),
       protocolMemory: Object.fromEntries(Object.entries(current.protocolMemory).filter(([key]) => !key.startsWith(`${p.id}\n`))),
     });
     return true;

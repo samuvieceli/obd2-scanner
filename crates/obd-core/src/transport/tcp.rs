@@ -21,8 +21,8 @@ impl TcpTransport {
             ObdError::Port("wifi_unreachable", format!("{host}:{port}: {e}"))
         };
         let deadline = Instant::now() + timeout;
-        let addr = if let Ok(ip) = host.parse::<IpAddr>() {
-            SocketAddr::new(ip, port)
+        let addresses = if let Ok(ip) = host.parse::<IpAddr>() {
+            vec![SocketAddr::new(ip, port)]
         } else {
             let (tx, rx) = mpsc::sync_channel(1);
             let host = host.to_owned();
@@ -31,20 +31,15 @@ impl TcpTransport {
                 .spawn(move || {
                     let result = (host.as_str(), port)
                         .to_socket_addrs()
-                        .map(|mut addrs| addrs.next());
+                        .map(Iterator::collect::<Vec<_>>);
                     let _ = tx.send(result);
                 })
                 .map_err(|e| unreachable(&e))?;
             rx.recv_timeout(timeout)
                 .map_err(|e| unreachable(&e))?
                 .map_err(|e| unreachable(&e))?
-                .ok_or_else(|| unreachable(&"address not found"))?
         };
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            return Err(unreachable(&"connection timed out"));
-        }
-        let stream = TcpStream::connect_timeout(&addr, remaining).map_err(|e| unreachable(&e))?;
+        let stream = connect_addresses(&addresses, deadline).map_err(|e| unreachable(&e))?;
         stream.set_nodelay(true)?;
         stream.set_write_timeout(Some(timeout.max(Duration::from_millis(1))))?;
         Ok(Self {
@@ -52,6 +47,26 @@ impl TcpTransport {
             label: format!("Wi-Fi {host}:{port}"),
         })
     }
+}
+
+fn connect_addresses(addresses: &[SocketAddr], deadline: Instant) -> std::io::Result<TcpStream> {
+    let mut last = std::io::Error::new(ErrorKind::AddrNotAvailable, "address not found");
+    for (index, address) in addresses.iter().enumerate() {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(std::io::Error::new(
+                ErrorKind::TimedOut,
+                "connection timed out",
+            ));
+        }
+        // Leave time for the other addresses if the OS waits for this one.
+        let share = remaining / (addresses.len() - index) as u32;
+        match TcpStream::connect_timeout(address, share.max(Duration::from_nanos(1))) {
+            Ok(stream) => return Ok(stream),
+            Err(error) => last = error,
+        }
+    }
+    Err(last)
 }
 
 impl Transport for TcpTransport {
@@ -130,6 +145,19 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         (listener, port)
+    }
+
+    #[test]
+    fn tries_the_next_address_when_the_first_is_unreachable() {
+        let (listener, _) = local();
+        let reachable = listener.local_addr().unwrap();
+        let refused = SocketAddr::new(reachable.ip(), 0);
+        let stream = connect_addresses(
+            &[refused, reachable],
+            Instant::now() + Duration::from_secs(1),
+        )
+        .unwrap();
+        assert_eq!(stream.peer_addr().unwrap(), reachable);
     }
 
     #[test]

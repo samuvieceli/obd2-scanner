@@ -99,7 +99,7 @@ export function flushDebugEvents(): Promise<void> {
  * numbers: profiles keep only what changes how the car is read.
  */
 export function settingsSnapshot(p: Prefs, extra: Record<string, unknown> = {}): Record<string, unknown> {
-  const { profiles, activeProfile: _active, fuelPrices: _prices, savedPanels: _panels, linkProfiles, linkLibrary, protocolMemory, ...rest } = p;
+  const { profiles, activeProfile: _active, fuelPrices: _prices, savedPanels: _panels, linkProfiles, linkLibrary, linkChoices: _linkChoices, protocolMemory, ...rest } = p;
   return {
     ...rest,
     // Connection profiles without their names (they carry the car's name).

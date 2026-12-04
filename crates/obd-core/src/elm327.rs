@@ -1314,13 +1314,13 @@ impl Elm327 {
         };
         self.digit_retried = true;
         let plain = self.read_live_once(pids, false)?;
-        if optimize::complete_from(pids, &plain).is_some() {
+        if optimize::count_read(pids, &plain) == pids.len() {
             self.digit_strikes += 1;
             self.log(
                 LogDirection::Info,
                 "answer with the response-count digit failed, plain request worked",
             );
-            if refused || self.digit_strikes >= DIGIT_STRIKES {
+            if refused || self.last_live_senders > 1 || self.digit_strikes >= DIGIT_STRIKES {
                 self.disable_live_optimization();
             }
         }

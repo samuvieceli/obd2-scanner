@@ -13,7 +13,7 @@ import { isLang } from "./i18n";
 import type { JourneyLog } from "./journey";
 import { validFuelSnapshot, type FuelSnapshot } from "./fuel-calculation";
 import type { JourneyMeta } from "./journey-store";
-import { validProfiles } from "./linkprofile";
+import { validLinkChoices, validProfiles } from "./linkprofile";
 import { FIRST_PROFILE, STANDARD_PROFILE, parsePrefs, validSavedPanels, type Prefs, type Profile } from "./prefs";
 import { validProtocolMemory } from "./protocolmemory";
 import { isFiniteNumber, isRecord, isStringArray } from "./storage";
@@ -109,7 +109,7 @@ export function buildBackup(input: {
       ...input.prefs,
       profiles: input.prefs.profiles.map((p, i): Profile => ({ ...p, vin: null, fingerprint: undefined, name: input.carName(i + 1) })),
       savedPanels: [],
-      linkProfiles: [], linkLibrary: [], linkChoice: "auto",
+      linkProfiles: [], linkLibrary: [], linkChoices: [],
       // Adapter ports, Bluetooth ids and addresses stay out of an anonymous copy.
       protocolMemory: {},
     }
@@ -341,9 +341,16 @@ export function planRestore(backup: BackupFile, mode: RestoreMode, current: Rest
   const haveRecipe = new Set(current.prefs.linkLibrary.map((x) => x.id));
   // Per-car entries of a car the file does not have stay out: their id could name another car here.
   let orphans = 0;
-  const links = (backup.anonymous ? [] : validProfiles(rawPrefs.linkProfiles)).flatMap((link) => {
+  const importedLinks = backup.anonymous ? [] : validProfiles(rawPrefs.linkProfiles);
+  const links = importedLinks.flatMap((link) => {
     const owner = idMap.get(link.carProfile);
     if (owner) return [{ ...link, carProfile: owner }];
+    orphans++;
+    return [];
+  });
+  const choices = (backup.anonymous ? [] : validLinkChoices(rawPrefs.linkChoices, importedLinks, rawPrefs.linkChoice)).flatMap((entry) => {
+    const owner = idMap.get(entry.carProfile);
+    if (owner) return [{ ...entry, carProfile: owner }];
     orphans++;
     return [];
   });
@@ -358,21 +365,26 @@ export function planRestore(backup: BackupFile, mode: RestoreMode, current: Rest
     return [];
   }));
   const retainedLinks = current.prefs.linkProfiles.filter((link) => !claimed.has(link.carProfile));
+  const retainedChoices = current.prefs.linkChoices.filter((entry) => backup.anonymous || !claimed.has(entry.carProfile));
+  const replacedLinks = [...retainedLinks, ...links.filter((link) => !retainedLinks.some((keep) => keep.id === link.id))];
+  const mergedLinks = [...current.prefs.linkProfiles, ...links.filter((link) => !haveLink.has(link.id))];
+  const mergedChoices = choices.filter((entry) => !current.prefs.linkProfiles.some((link) => link.carProfile === entry.carProfile && link.adapter === entry.adapter));
   const retainedProtocols = Object.fromEntries(Object.entries(current.prefs.protocolMemory).filter(([key]) => !claimed.has(key.split("\n", 1)[0])));
   const prefs: Prefs = replacing ? {
     ...incoming,
     profiles,
     savedPanels: includesPanels ? incoming.savedPanels : current.prefs.savedPanels,
     activeProfile: idMap.get(incoming.activeProfile) ?? current.prefs.activeProfile,
-    linkProfiles: [...retainedLinks, ...links.filter((link) => !retainedLinks.some((keep) => keep.id === link.id))],
-    linkChoice: links.some((link) => link.id === incoming.linkChoice) ? incoming.linkChoice : "auto",
+    linkProfiles: replacedLinks,
+    linkChoices: validLinkChoices([...retainedChoices, ...choices], replacedLinks),
     linkLibrary: backup.anonymous ? current.prefs.linkLibrary : incoming.linkLibrary,
     protocolMemory: validProtocolMemory({ ...retainedProtocols, ...mappedProtocols }, profiles.map((p) => p.id)),
   } : {
     ...current.prefs,
     profiles,
     savedPanels: includesPanels ? validSavedPanels([...current.prefs.savedPanels, ...incoming.savedPanels]) : current.prefs.savedPanels,
-    linkProfiles: [...current.prefs.linkProfiles, ...links.filter((x) => !haveLink.has(x.id))],
+    linkProfiles: mergedLinks,
+    linkChoices: validLinkChoices([...current.prefs.linkChoices, ...mergedChoices], mergedLinks),
     linkLibrary: backup.anonymous ? current.prefs.linkLibrary : [...current.prefs.linkLibrary, ...incoming.linkLibrary.filter((x) => !haveRecipe.has(x.id))],
   };
   const storage: Record<string, string> = {};

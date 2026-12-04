@@ -69,6 +69,40 @@ export const EMPTY_FIT: LinkFit = { adapterName: "", adapterVersion: "", protoco
 /** "auto": the profile of this adapter and car, if any. "standard": never. Or a profile id. */
 export type LinkChoice = string;
 
+export interface SavedLinkChoice {
+  carProfile: string;
+  adapter: string;
+  choice: LinkChoice;
+}
+
+export function linkChoiceFor(choices: readonly SavedLinkChoice[], carProfile: string, adapter: string): LinkChoice {
+  return choices.find((entry) => entry.carProfile === carProfile && entry.adapter === adapter)?.choice ?? "auto";
+}
+
+/** Automatic is the default, so it needs no stored entry. */
+export function withLinkChoice(choices: readonly SavedLinkChoice[], carProfile: string, adapter: string, choice: LinkChoice): SavedLinkChoice[] {
+  const remaining = choices.filter((entry) => entry.carProfile !== carProfile || entry.adapter !== adapter);
+  return choice === "auto" ? remaining : [...remaining, { carProfile, adapter, choice }];
+}
+
+export function validLinkChoices(raw: unknown, profiles: readonly LinkProfile[], legacy?: unknown): SavedLinkChoice[] {
+  // Older preferences stored one global switch or a single profile ID.
+  if (!Array.isArray(raw)) {
+    if (typeof legacy !== "string") return [];
+    return validLinkChoices(profiles.filter((p) => legacy === "standard" || legacy === p.id)
+      .map((p) => ({ carProfile: p.carProfile, adapter: p.adapter, choice: legacy })), profiles);
+  }
+  const choices: SavedLinkChoice[] = [];
+  for (const entry of raw) {
+    if (!isRecord(entry) || typeof entry.carProfile !== "string" || !entry.carProfile ||
+      typeof entry.adapter !== "string" || !entry.adapter || typeof entry.choice !== "string") continue;
+    const { carProfile, adapter, choice } = entry;
+    if (choice !== "standard" && !profiles.some((p) => p.id === choice && p.carProfile === carProfile && p.adapter === adapter)) continue;
+    if (!choices.some((p) => p.carProfile === carProfile && p.adapter === adapter)) choices.push({ carProfile, adapter, choice });
+  }
+  return choices;
+}
+
 export const STANDARD_RULE: LinkOptimization = { shortGroups: false, responseCount: false };
 
 export const isStandardRule = (r: LinkOptimization) => !r.shortGroups && !r.responseCount;

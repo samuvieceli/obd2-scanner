@@ -1,9 +1,9 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { api, type AdapterInfo, type LinkTestReport } from "./api";
-import { adapterKey, profileFromTest } from "./linkprofile";
+import { api, type AdapterInfo, type LinkTestReport, type OptimizationUpdate } from "./api";
+import { adapterKey, linkChoiceFor, profileFromTest, STANDARD_RULE, withLinkChoice } from "./linkprofile";
 import { parsePrefs, prefs, profile, savePrefs } from "./prefs";
 import { state } from "./store";
-import { openLinkTest } from "./views/link-optimization";
+import { applyLinkProfile, linkStatus, openLinkTest } from "./views/link-optimization";
 
 // A fake page: the test only needs to know how often the measuring starts.
 const fake = () => ({
@@ -30,6 +30,11 @@ const adapter: AdapterInfo = {
   version: "ELM327", protocol: "CAN", protocol_number: "6", transport: "Demo",
   likely_clone: false, supported_pids: [], unsupported_at: [],
 };
+const short = { shortGroups: true, responseCount: false };
+const update = (wanted: OptimizationUpdate["wanted"], order = 1): OptimizationUpdate => ({
+  connectionId: state.connectionId, linkRevision: state.linkRevision, update: order,
+  wanted, active: wanted, reason: null,
+});
 const report = {
   standard: { readingsPerS: 80 }, optimized: null, gainPercent: null, reason: null,
   recommended: { shortGroups: false, responseCount: false },
@@ -86,14 +91,17 @@ it("keeps the selected connection profile selected after retesting it", async ()
   state.carSave = "saving";
   state.adapter = { ...adapter, transport: "COM3" };
   state.connectionId = 5;
-  const old = profileFromTest(report, adapterKey(state.adapter), profile(), 1);
-  savePrefs({ linkProfiles: [old], linkChoice: old.id });
-  vi.spyOn(api, "testLinkSpeed").mockResolvedValue(report);
+  const tested = { ...report, recommended: short };
+  const old = profileFromTest(tested, adapterKey(state.adapter), profile(), 1);
+  savePrefs({ linkProfiles: [old], linkChoices: withLinkChoice([], old.carProfile, old.adapter, old.id) });
+  vi.spyOn(api, "testLinkSpeed").mockResolvedValue(tested);
+  vi.spyOn(api, "setLinkOptimization").mockResolvedValue(update(short));
   await openLinkTest();
   await new Promise((ok) => setTimeout(ok, 0));
   expect(prefs().linkProfiles).toHaveLength(1);
-  expect(prefs().linkChoice).toBe(prefs().linkProfiles[0].id);
-  expect(prefs().linkChoice).not.toBe(old.id);
+  const choice = linkChoiceFor(prefs().linkChoices, old.carProfile, old.adapter);
+  expect(choice).toBe(prefs().linkProfiles[0].id);
+  expect(choice).not.toBe(old.id);
 });
 
 it("persists and applies the Complete winner even when Standard had been selected", async () => {
@@ -104,7 +112,9 @@ it("persists and applies the Complete winner even when Standard had been selecte
   state.carSave = "saving";
   state.adapter = { ...adapter, transport: "COM3" };
   state.connectionId = 6;
-  savePrefs({ linkProfiles: [], linkChoice: "standard" });
+  const key = adapterKey(state.adapter);
+  const car = profile().id;
+  savePrefs({ linkProfiles: [], linkChoices: withLinkChoice([], car, key, "standard") });
   const recommended = { shortGroups: true, responseCount: false };
   const round = { readingsPerS: 125, medianMs: 12, p95Ms: 15, requests: 100, failures: 0 };
   const scenarios: LinkTestReport["scenarios"] = [{ name: "fast", pids: [0x0C, 0x0D], candidates: [
@@ -114,14 +124,37 @@ it("persists and applies the Complete winner even when Standard had been selecte
     { rule: { shortGroups: true, responseCount: true }, round, reason: null },
   ] }];
   const test = vi.spyOn(api, "testLinkSpeed").mockResolvedValue({ ...report, recommended, scenarios });
-  const apply = vi.spyOn(api, "setLinkOptimization").mockResolvedValue({ wanted: recommended, active: recommended, reason: null });
+  const apply = vi.spyOn(api, "setLinkOptimization").mockResolvedValue(update(recommended));
   await openLinkTest("complete");
-  await vi.waitFor(() => expect(apply).toHaveBeenCalledWith(6, recommended));
+  await vi.waitFor(() => expect(apply).toHaveBeenCalledWith(6, state.linkRevision, recommended));
   expect(test).toHaveBeenCalledWith(6, state.linkRevision, "complete");
   const saved = parsePrefs(JSON.parse(setItem.mock.calls.at(-1)![1]));
   expect(saved.linkProfiles[0].rule).toEqual(recommended);
   expect(saved.linkProfiles[0].scenarios).toEqual(scenarios);
-  expect(saved.linkChoice).toBe("auto");
+  expect(linkChoiceFor(saved.linkChoices, car, key)).toBe("auto");
+});
+
+it("applies Standard last when an optimized validation is already in flight", async () => {
+  vi.stubGlobal("localStorage", { setItem: vi.fn() });
+  state.connection = "connected";
+  state.carSave = "saving";
+  state.adapter = { ...adapter, transport: "COM3" };
+  state.connectionId = 8;
+  state.linkRevision = 1;
+  const saved = profileFromTest({ ...report, recommended: short }, adapterKey(state.adapter), profile(), 1);
+  savePrefs({ linkProfiles: [saved], linkChoices: [] });
+  let finish!: (result: OptimizationUpdate) => void;
+  const send = vi.spyOn(api, "setLinkOptimization")
+    .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }))
+    .mockResolvedValueOnce(update(STANDARD_RULE, 2));
+  const checking = applyLinkProfile();
+  await vi.waitFor(() => expect(send).toHaveBeenCalledWith(8, 1, short));
+  savePrefs({ linkChoices: withLinkChoice([], saved.carProfile, saved.adapter, "standard") });
+  const standard = applyLinkProfile();
+  finish(update(short));
+  await Promise.all([checking, standard]);
+  expect(send).toHaveBeenLastCalledWith(8, 1, STANDARD_RULE);
+  expect(linkStatus()?.active).toEqual(STANDARD_RULE);
 });
 
 it("does not activate a winner if the preferences cannot be saved", async () => {

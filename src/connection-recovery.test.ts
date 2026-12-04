@@ -5,6 +5,7 @@ import { newProfile, profile, savePrefs } from "./prefs";
 import { active, canReadTrip, endJourney, startJourney } from "./journey-live";
 import { pushFrame, state } from "./store";
 import { IGNITION_HINT_AFTER_MS, identifyVehicleAfterConnect, ignitionHintDue, markDisconnected, noteConnectStage, parseConnectionForm, recheckVehicle, suspendCarForLinkChange } from "./views/connection";
+import { applyLinkProfile } from "./views/link-optimization";
 import { initDriveSummary } from "./views/drive-summary";
 import { relocalizeDtcs } from "./views/diagnostics";
 
@@ -169,8 +170,11 @@ describe("a car without VIN after a reconnection", () => {
     expect(carChoice.chooseCar).toHaveBeenLastCalledWith(null, undefined, expect.any(AbortSignal));
     expect(state.carSave).toBe("pending");
     expect(canReadTrip()).toBe(false);
+    const appliedWhileOff = vi.fn();
+    vi.mocked(applyLinkProfile).mockImplementationOnce(async () => appliedWhileOff(state.carSave));
     answer("off");
     await settle();
+    expect(appliedWhileOff).toHaveBeenCalledWith("off");
     expect(state.carSave).toBe("off");
     // The old car's profile does not take the other car's data.
     expect(profile().id).toBe(carProfile.id);
