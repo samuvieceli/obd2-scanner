@@ -394,8 +394,10 @@ fn deserialize_frames<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Frame>, D::
 pub struct FuelSnapshot {
     pub fuel: String,
     pub fuel_region: String,
-    pub displacement_l: f64,
-    pub volumetric_eff: f64,
+    pub displacement_l: Option<f64>,
+    pub volumetric_eff: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turbo: Option<bool>,
     pub maf_factor: f64,
     pub maf_calibrated: bool,
     pub map_calibrated: bool,
@@ -953,8 +955,9 @@ mod tests {
         s.fuel_snapshot = Some(FuelSnapshot {
             fuel: "auto".into(),
             fuel_region: "br".into(),
-            displacement_l: 1.6,
-            volumetric_eff: 0.85,
+            displacement_l: Some(1.6),
+            volumetric_eff: Some(0.85),
+            turbo: None,
             maf_factor: 1.0,
             maf_calibrated: false,
             map_calibrated: true,

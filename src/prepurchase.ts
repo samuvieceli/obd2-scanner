@@ -488,6 +488,7 @@ export interface SavedCheck {
   items: CheckItem[];
   /** Trouble code descriptions as read, by code (for the report). */
   dtcText?: Record<string, string>;
+  engine?: import("./engine-settings").EngineFacts;
 }
 
 export const MAX_CHECKS = 30;

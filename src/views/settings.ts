@@ -8,7 +8,8 @@ import { baseUnitOf, busy, button, clear, errorText, h, infoTip, section, toast,
 import { aiSection } from "./ai-access";
 import { debugSection } from "./debug-mode";
 import { backupSection } from "./backup";
-import { DEFAULT_ALERTS, STANDARD_PROFILE, newProfile, prefs, profile, replacePrefs, savePrefs, saveProfile as updateProfile, setActiveProfile, setFuelRegion, type AlertRule, type FuelType, type Profile } from "../prefs";
+import { DEFAULT_ALERTS, STANDARD_PROFILE, newProfile, prefs, profile, replacePrefs, saveEngineSettings, savePrefs, saveProfile as updateProfile, setActiveProfile, setFuelRegion, type AlertRule, type FuelType, type Profile } from "../prefs";
+import { engineInputs, focusEngineField } from "./engine-settings";
 import { calibratedFills, resetCalibration } from "../trip";
 import { changeLanguage, displayUnit, fromDisplay, saveUnits, toDisplay, UNIT_CHOICES, UNIT_PRESETS, units, type UnitPrefs } from "../units";
 import { pidText } from "../i18n";
@@ -25,8 +26,6 @@ import { canImportVehicleData } from "../recording-owner";
 const REPO_URL = "https://github.com/samuvieceli/obd2-scanner";
 let profileRenameSync = Promise.resolve();
 
-type NumField = (label: string, help: string, value: number, step: number, min: number, max: number, set: (v: number) => void) => HTMLElement;
-
 function saveProfile(change: Partial<Profile>) {
   if (state.deletingProfile || state.restoringBackup || (notSaving() && !isDemo())) {
     toast(t("carSave.importBlocked"), "info");
@@ -35,35 +34,40 @@ function saveProfile(change: Partial<Profile>) {
   updateProfile(change);
 }
 
-/**
- * How this car's consumption is calculated, and only the engine data that
- * calculation uses: displacement and volumetric efficiency for MAP-only cars,
- * the MAF correction factor for cars with a MAF sensor.
- */
-function engineFields(p: Profile, num: NumField): HTMLElement[] {
+function engineFields(p: Profile): HTMLElement[] {
   const m = p.fuelMethod;
+  const demo = isDemo();
+  const canEdit = () => !notSaving() && !state.deletingProfile && !state.restoringBackup && profile().id === p.id;
+  const fields = engineInputs(p, { disabled: !canEdit() });
+  fields.displacement.id = "engine-displacement";
+  const mapFills = calibratedFills("map");
   const out: HTMLElement[] = [
     h("div", { class: "kv-row" }, h("span", { class: "muted" }, t("profiles.method.label"), " ", infoTip(t("profiles.method.help"))), h("strong", null, t(`profiles.method.${m ?? "unknown"}`))),
+    h("form", { onsubmit: (event: Event) => {
+      event.preventDefault();
+      if (canEdit()) saveEngineSettings(fields.read(), p.id);
+    } },
+      fields.node,
+      h("div", { class: "row wrap calibration-row" },
+        h("span", { class: "badge" }, t(demo ? "engine.demo" : p.volumetricEff === null ? "engine.missingEfficiency" : mapFills ? "engine.calibrated" : "engine.manual")),
+        demo ? null : h("button", { class: "btn btn-secondary", type: "submit", disabled: !canEdit() }, t("engine.save")),
+        demo ? null : button(t("engine.restore"), async () => {
+          if (!canEdit()) return;
+          const ok = await ask(t("engine.restoreConfirm"), { kind: "warning", okLabel: t("engine.restore"), cancelLabel: t("common.cancel") }).catch(() => false);
+          if (ok && canEdit()) resetCalibration("map");
+        }, "ghost", { type: "button", disabled: !canEdit() }),
+      ),
+    ),
   ];
   if (m === null) out.push(h("p", { class: "muted small" }, t("profiles.method.unknownHint")));
-  if (m === "map" || m === null) {
-    out.push(
-      h(
-        "div",
-        { class: "row" },
-        num(t("settings.displacement"), t("settings.displacementHelp"), p.displacementL, 0.1, 0.6, 8, (v) => saveProfile({ displacementL: v })),
-        m === "map" ? num(t("settings.efficiency"), t("settings.efficiencyHelp"), Math.round(p.volumetricEff * 100), 1, 50, 120, (v) => saveProfile({ volumetricEff: v / 100 })) : null,
-      ),
-    );
-  }
-  if (m === "map" || m === "maf") {
+  if (m === "maf" && !demo) {
     const n = calibratedFills(m);
     out.push(
       h(
         "div",
         { class: "row wrap calibration-row" },
         h("span", { class: "muted" }, t(`profiles.correction.${m}`), " ", infoTip(t(`profiles.correction.${m}Help`))),
-        m === "maf" ? h("strong", null, `${fmtNum(p.mafFactor * 100, 0)}%`) : null,
+        h("strong", null, `${fmtNum(p.mafFactor * 100, 0)}%`),
         h("span", { class: `badge ${n ? "badge-ok" : ""}` }, n ? t("refuel.calibrated", { n }) : t("refuel.notCalibrated")),
         button(t("profiles.correction.reset"), () => resetCalibration(m), "ghost"),
       ),
@@ -89,27 +93,6 @@ function profilesSection(offs: (() => void)[]): HTMLElement {
     clear(box);
     const p = profile();
     const all = prefs().profiles;
-    const num = (label: string, help: string, value: number, step: number, min: number, max: number, set: (v: number) => void) =>
-      h(
-        "label",
-        { class: "field" },
-        h("span", null, label, " ", infoTip(help)),
-        h("input", {
-          type: "number",
-          step,
-          min,
-          max,
-          value: String(value),
-          onchange: (e: Event) => {
-            const input = e.target as HTMLInputElement;
-            const v = Number(input.value);
-            if (input.value.trim() !== "" && Number.isFinite(v) && v >= min && v <= max) return set(v);
-            // Not saved: show the value that stays, and say why.
-            input.value = String(value);
-            toast(t("common.outOfRange", { min, max }), "error");
-          },
-        }),
-      );
     // With a car connected the profile is that car's (or the demo's): fixed
     // until disconnecting, so its data cannot land in another profile.
     const locked = state.connection !== "disconnected";
@@ -259,7 +242,7 @@ function profilesSection(offs: (() => void)[]): HTMLElement {
           fuelChoices(p.fuel).map((f) => h("option", { value: f, selected: f === p.fuel }, t(`settings.fuels.${f}`))),
         ),
       ),
-      ...engineFields(p, num),
+      ...engineFields(p),
     );
   };
   let removeArmed = false;
@@ -267,7 +250,7 @@ function profilesSection(offs: (() => void)[]): HTMLElement {
   // Only connecting or disconnecting changes the lock: no re-render (and lost
   // typing) on the other connection news.
   let wasLocked = state.connection !== "disconnected";
-  offs.push(on("profile", render), on("connection", () => {
+  offs.push(on("profile", render), on("fuel-source", render), on("car-save", render), on("connection", () => {
     const now = state.connection !== "disconnected";
     if (now !== wasLocked) render();
     wasLocked = now;
@@ -544,6 +527,7 @@ export function mount(root: HTMLElement) {
   const offs: (() => void)[] = [];
   const page = h("div", { class: "page" });
   root.append(page);
+  focusEngineField(page);
   const lang = h(
     "select",
     { disabled: isDemo(), onchange: (e: Event) => changeLanguage((e.target as HTMLSelectElement).value as Lang) },

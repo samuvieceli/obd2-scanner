@@ -1,5 +1,49 @@
 import { describe, expect, it, vi } from "vitest";
-import { parsePrefs } from "./prefs";
+import { newProfile, parsePrefs } from "./prefs";
+import { parseDecimal } from "./engine-settings";
+
+it("starts blank, recognizes legacy defaults and validates the turbo range per profile", () => {
+  expect(newProfile("Novo")).toMatchObject({ displacementL: null, volumetricEff: null, turbo: null });
+  expect(parseDecimal("1,6")).toBe(parseDecimal("1.6"));
+  const { profiles } = parsePrefs({ profiles: [
+    { id: "old", displacementL: 1.6, volumetricEff: 0.85 },
+    { id: "old-edited", displacementL: 2, volumetricEff: 0.9 },
+    { id: "manual", displacementL: 1.6, volumetricEff: 0.85, turbo: null },
+    { id: "turbo", displacementL: 0.6, volumetricEff: 1.8, turbo: true },
+    { id: "invalid", displacementL: 8.1, volumetricEff: 1.3, turbo: false },
+  ] });
+  expect(profiles.map(({ displacementL, volumetricEff, turbo }) => [displacementL, volumetricEff, turbo])).toEqual([
+    [null, null, null], [2, 0.9, null], [1.6, 0.85, null], [0.6, 1.8, true], [null, null, false],
+  ]);
+});
+
+it("keeps demo values in memory and resets EV on only the selected profile", async () => {
+  let stored: string | null = null;
+  const write = vi.fn((_key: string, value: string) => { stored = value; });
+  vi.stubGlobal("localStorage", { getItem: () => stored, setItem: write });
+  try {
+    vi.resetModules();
+    const { enterDemoProfile, leaveDemoProfile, newProfile, profile, prefs, savePrefs } = await import("./prefs");
+    const { resetCalibration } = await import("./trip");
+    const other = newProfile("Outro", "other");
+    const fill = { at: 1, method: "map", distanceKm: 70, pumpL: 6, calcL: 6, estimate: 0.9, used: true } as const;
+    savePrefs({ profiles: [
+      { ...profile(), displacementL: 2, turbo: true, volumetricEff: 1.3, fills: [fill, { ...fill, method: "maf" }] },
+      { ...other, displacementL: 1, volumetricEff: 0.9, fills: [fill] },
+    ] });
+    const before = stored;
+    enterDemoProfile();
+    expect(profile()).toMatchObject({ displacementL: 1.6, volumetricEff: 0.85, turbo: false });
+    expect(stored).toBe(before);
+    leaveDemoProfile();
+    resetCalibration("map");
+    expect(profile()).toMatchObject({ displacementL: 2, volumetricEff: null, turbo: true, fills: [{ method: "maf" }] });
+    expect(prefs().profiles[1]).toMatchObject({ volumetricEff: 0.9, fills: [fill] });
+  } finally {
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  }
+});
 
 describe("damaged preferences", () => {
   it("replaces fields of the wrong type instead of keeping them", () => {
@@ -12,8 +56,8 @@ describe("damaged preferences", () => {
     const [first] = p.profiles;
     expect(typeof first.name).toBe("string");
     expect(first.vin).toBeNull();
-    expect(first.displacementL).toBe(1.6);
-    expect(first.volumetricEff).toBe(0.85);
+    expect(first.displacementL).toBeNull();
+    expect(first.volumetricEff).toBeNull();
     expect(first.fuelMethod).toBeNull();
     expect(first.makerModel).toBeNull();
     expect(Object.keys(p.units).sort()).toEqual(["consumption", "distance", "pressure", "speed", "temp", "torque", "volume"]);

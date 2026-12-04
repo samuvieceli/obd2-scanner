@@ -588,7 +588,7 @@ flowchart TB
     q1 -- yes --> pid["Consumption straight from the control unit<br/>(no calibration)"]
     q1 -- no --> q2{"MAF sensor?"}
     q2 -- yes --> maf["MAF air ÷ air/fuel ratio<br/>× correction factor (default 100%)"]
-    q2 -- no --> map["MAP pressure + RPM + temperature<br/>× engine size × volumetric efficiency (default 85%)"]
+    q2 -- no --> map["MAP pressure + RPM + temperature<br/>× displacement × VE (both entered)"]
     full["Tank full"] --> sum["Adds up the calculated liters<br/>and the km, only with the program reading"]
     sum --> fill["Refueled: window asks for<br/>the pump's liters"]
     fill --> check{"≥ 50 km, ≥ 3 L,<br/>no reading failures,<br/>result in range?"}

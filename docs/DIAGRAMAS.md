@@ -525,7 +525,7 @@ stateDiagram-v2
 
 ## 7. Perfis de veículos e unidades
 
-Cada carro tem um perfil (combustível, cilindrada, alertas, resultados de desempenho). O programa reconhece o carro pelo chassi (VIN). Nada é salvo até o perfil do carro estar definido, e com o carro conectado o perfil não pode ser trocado. As unidades só mudam o que aparece na tela: por dentro tudo continua no sistema métrico do OBD2.
+Cada carro tem um perfil com combustível, dados do motor, alertas e resultados de desempenho. Cilindrada e EV começam vazias. O programa reconhece o carro pelo chassi (VIN). Nada é salvo até o perfil do carro estar definido, e com o carro conectado o perfil não pode ser trocado. As unidades só mudam o que aparece na tela: por dentro tudo continua no sistema métrico do OBD2.
 
 ```mermaid
 flowchart TB
@@ -588,7 +588,7 @@ flowchart TB
     q1 -- sim --> pid["Consumo direto da central<br/>(sem ajuste)"]
     q1 -- não --> q2{"Sensor MAF?"}
     q2 -- sim --> maf["Ar do MAF ÷ relação ar/combustível<br/>× fator de correção (padrão 100%)"]
-    q2 -- não --> map["Pressão MAP + rotação + temperatura<br/>× cilindrada × eficiência volumétrica (padrão 85%)"]
+    q2 -- não --> map["Pressão MAP + rotação + temperatura<br/>× cilindrada × EV (ambas informadas)"]
     full["Tanque cheio"] --> sum["Soma os litros calculados<br/>e os km, só com o programa lendo"]
     sum --> fill["Abasteci: janela pede<br/>os litros da bomba"]
     fill --> check{"≥ 50 km, ≥ 3 L,<br/>sem falhas de leitura,<br/>resultado na faixa?"}

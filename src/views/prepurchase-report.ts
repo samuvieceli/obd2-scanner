@@ -4,6 +4,8 @@ import { getLang, t } from "../i18n";
 import { escapeHtml as e } from "../ui";
 import { SECTIONS, missingKeyItems, summaryKey, type CheckItem, type Light, type SavedCheck } from "../prepurchase";
 import { findingLine } from "./findings";
+import { engineFacts } from "./engine-settings";
+import { validEngineFacts } from "../engine-settings";
 
 /** Text of an item with its numbers formatted. */
 export function itemText(i: CheckItem): string {
@@ -30,6 +32,7 @@ export function buildPrepurchaseHtml(c: SavedCheck, appVersion = ""): string {
   rows.push([t("prepurchase.report.date"), new Date(c.at).toLocaleString(lang)]);
   if (c.vin) rows.push([t("vehicle.vin"), c.vin]);
   if (c.dashKm !== undefined) rows.push([t("prepurchase.report.dashKm"), t("prepurchase.report.km", { km: Math.round(c.dashKm) })]);
+  if (validEngineFacts(c.engine)) rows.push(...engineFacts(c.engine, c.engine.mapCalibrated));
   parts.push(`<table>${rows.map(([k, v]) => `<tr><th>${e(k)}</th><td>${e(v)}</td></tr>`).join("")}</table>`);
 
   const missing = missingKeyItems(c.items);

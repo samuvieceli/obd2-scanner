@@ -1,9 +1,10 @@
 // Connects the trip computer and pump calibration to the live readings.
 import { api } from "./api";
 import { isCalc } from "./calc";
-import { fuelInterval, fuelReading, instantEconomy, validFuelSnapshot, type FuelMethod, type FuelSnapshot } from "./fuel-calculation";
-import { emit, hasLiveReadings, notSaving, on, pushCalculated, readKeys, recentFuelValues, state } from "./store";
-import { prefs, profile, savePrefs, saveProfile, type Profile } from "./prefs";
+import { fuelInterval, fuelReading, instantEconomy, hasMapSample, validFuelSnapshot, type FuelMethod, type FuelSnapshot } from "./fuel-calculation";
+import { emit, hasLiveReadings, isDemo, notSaving, on, pushCalculated, readKeys, recentFuelValues, state, supportStatus } from "./store";
+import { prefs, profile, saveEngineSettings, savePrefs, saveProfile, type Profile } from "./prefs";
+import { isDieselFuel } from "./fuels";
 import { advanceFill, closeFill, loadFill, observeFill, saveFill, startFill, type FillResult, type FillTracker } from "./refuel";
 import { advance, advanceTotals, EngineOffGate, loadMeters, MAX_STEP_S, resetMeter, saveMeters, type TripId, type TripMeters } from "./trips";
 import { SpeedFilter } from "./speedcheck";
@@ -11,9 +12,12 @@ import { SpeedFilter } from "./speedcheck";
 let snapshotFor: Profile | undefined;
 let snapshot: FuelSnapshot | undefined;
 
+const UNSAVED_FUEL = { fuel: "auto", displacementL: null, volumetricEff: null, turbo: null, mafFactor: 1, mafCalibrated: false, mapCalibrated: false } as const;
+
 export function captureFuelSnapshot(): FuelSnapshot {
   const p = profile();
   const fuelRegion = prefs().fuelRegion;
+  if (notSaving() && !isDemo()) return { ...UNSAVED_FUEL, fuelRegion };
   if (snapshotFor === p && snapshot?.fuelRegion === fuelRegion) return snapshot;
   snapshotFor = p;
   snapshot = {
@@ -21,6 +25,7 @@ export function captureFuelSnapshot(): FuelSnapshot {
     fuelRegion,
     displacementL: p.displacementL,
     volumetricEff: p.volumetricEff,
+    turbo: p.turbo,
     mafFactor: p.mafFactor,
     mafCalibrated: calibratedFills("maf") > 0,
     mapCalibrated: calibratedFills("map") > 0,
@@ -29,7 +34,7 @@ export function captureFuelSnapshot(): FuelSnapshot {
 }
 
 /** The correction in use for a calculation: volumetric efficiency or MAF factor. */
-export function correction(method: "maf" | "map"): number {
+export function correction(method: "maf" | "map"): number | null {
   const p = profile();
   return method === "map" ? p.volumetricEff : p.mafFactor;
 }
@@ -122,7 +127,10 @@ export function fillTracker(): FillTracker | null {
 
 /** Whether this profile offers the pump calibration, and for which calculation. */
 export function calibrationMethod(): "maf" | "map" | null {
-  const m = fillTracker()?.method ?? trip.source ?? profile().fuelMethod;
+  const p = profile();
+  const m = p.fuelMethod ?? trip.source;
+  if (notSaving() || isDieselFuel(p.fuel)) return null;
+  if (m === "map" && (p.displacementL === null || p.volumetricEff === null)) return null;
   return m === "maf" || m === "map" ? m : null;
 }
 
@@ -149,9 +157,11 @@ export function cancelFill() {
  */
 export function finishFill(pumpL: number): FillResult | null {
   const f = fillTracker();
-  if (!f) return null;
+  if (!f || f.method !== calibrationMethod()) return null;
   const p = profile();
-  const { result, correction: next } = closeFill(f, pumpL, correction(f.method), p.fills);
+  const current = correction(f.method);
+  if (current === null) return null;
+  const { result, correction: next } = closeFill(f, pumpL, current, p.fills);
   const change: Partial<typeof p> = { fills: [...p.fills, result].slice(-20) };
   if (next !== undefined) {
     if (f.method === "map") change.volumetricEff = Math.round(next * 1000) / 1000;
@@ -174,16 +184,23 @@ export function calibratedFills(method: "maf" | "map"): number {
 /** "Restaurar padrão": back to the default correction, forgetting the fills. */
 export function resetCalibration(method: "maf" | "map") {
   if (notSaving()) return;
+  if (method === "map") {
+    if (fillTracker()?.method === "map") cancelFill();
+    saveEngineSettings({ volumetricEff: null });
+    return;
+  }
   const p = profile();
-  saveProfile({ ...(method === "map" ? { volumetricEff: 0.85 } : { mafFactor: 1 }), fills: p.fills.filter((r) => r.method !== method) });
+  saveProfile({ mafFactor: 1, fills: p.fills.filter((r) => r.method !== method) });
   emit("profile");
 }
 
 /** Save the method after observing it; a support bit alone may be wrong. */
 function learnMethod(method: FuelMethod | null) {
   if (!state.adapter || state.playback || notSaving()) return;
-  if (method && method !== profile().fuelMethod && (method === "pid" || profile().fuelMethod !== "pid")) {
+  const previous = profile().fuelMethod;
+  if (method && method !== previous && (method === "pid" || previous === null || previous === "map" && method === "maf")) {
     saveProfile({ fuelMethod: method });
+    emit("fuel-source");
   }
 }
 
@@ -262,12 +279,19 @@ function onFrame() {
   if (t === undefined) return;
   const dt = lastT === null ? 0 : t - lastT;
   lastT = t;
-  const reading = fuelReading(v, state.playback ? replayFuelSnapshot() : captureFuelSnapshot());
+  const context = state.playback ? replayFuelSnapshot() : captureFuelSnapshot();
+  const reading = fuelReading(v, context);
   const lph = reading?.lph;
   trip.lph = lph;
   trip.source = reading?.method ?? null;
   const speed = speedFilter.push(t, v.speed, state.speedReadT);
   trip.kmpl = instantEconomy(lph, speed);
+  if (!state.playback) {
+    const observed = reading?.method;
+    if (observed === "pid" || observed === "maf") learnMethod(observed);
+    else if (context && !isDieselFuel(context.fuel)
+      && supportStatus("fuel_rate") === "unsupported" && supportStatus("maf") === "unsupported" && hasMapSample(v)) learnMethod("map");
+  }
   // Kept like a car value so the Charts screen can draw it.
   if (computer || chart || state.playback) pushCalculated(t, { calc_fuel_flow: lph, calc_economy: trip.kmpl });
   if (state.playback) {
@@ -275,7 +299,6 @@ function onFrame() {
       advanceTotals(trip, dt, fuelInterval(dt, speed, lph));
     }
   } else if (computer) {
-    learnMethod(trip.source);
     advance(meters(), dt, speed, lph, v.rpm, engineOff);
     const f = fillTracker();
     if (f) {

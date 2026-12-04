@@ -14,7 +14,7 @@
 import { api, type DtcInfo, type FreezeFrame } from "../api";
 import { fmtNum, getLang, pidText, t } from "../i18n";
 import { freshValue, isDemo, isSupported, notSaving, on, state } from "../store";
-import { addProfileForVin, prefs } from "../prefs";
+import { addProfileForVin, prefs, profile, STANDARD_PROFILE } from "../prefs";
 import { canImportVehicleData } from "../recording-owner";
 import { BatteryTest } from "../battery";
 import {
@@ -43,6 +43,8 @@ import { toggleRecording } from "./dashboard";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { openReport } from "./sessions";
 import { buildPrepurchaseHtml, itemDetails, itemText } from "./prepurchase-report";
+import { engineFacts } from "./engine-settings";
+import { validEngineFacts } from "../engine-settings";
 
 /** Yes/no question in the program's own dialog (a browser confirm() would block the window). */
 const confirmAsk = (message: string) =>
@@ -362,6 +364,7 @@ function savedView(page: HTMLElement, c: SavedCheck, draw: () => void) {
       }, "ghost"),
     ),
     summaryCard(c.items),
+    engineCard(c) ?? "",
     itemList(c.items, c.dtcText ?? {}),
     limitsCard(),
   );
@@ -922,8 +925,24 @@ function driveStep(box: HTMLElement, r: Run, go: Go): () => void {
 
 // 5. Result ----------------------------------------------------------------
 
+function engineCard(check: SavedCheck, demo = false) {
+  if (!validEngineFacts(check.engine)) return null;
+  const facts = engineFacts(check.engine, check.engine.mapCalibrated, demo);
+  return facts.length ? h("dl", { class: "kv" }, facts.flatMap(([label, value]) => [h("dt", null, label), h("dd", null, value)])) : null;
+}
+
 function resultStep(box: HTMLElement, r: Run, draw: () => void) {
   const items = evaluate(r.data);
+  const demo = isDemo() || r.origin?.demo === true;
+  const vin = normalizeVin(r.data.ecuVin ?? r.data.docVin);
+  const car = demo ? (profile().id === STANDARD_PROFILE ? profile() : undefined)
+    : r.origin?.unsaved || !vin ? undefined : prefs().profiles.find((p) => p.vin === vin);
+  const engine = car && {
+    displacementL: car.displacementL,
+    volumetricEff: car.volumetricEff,
+    turbo: car.turbo,
+    mapCalibrated: car.fills.some((f) => f.used && f.method === "map"),
+  };
   const saved: SavedCheck = {
     id: r.id,
     at: Date.now(),
@@ -933,9 +952,9 @@ function resultStep(box: HTMLElement, r: Run, draw: () => void) {
     light: overall(items),
     items,
     dtcText: r.dtcText,
+    engine,
   };
   // The virtual car's result is shown but never enters the history.
-  const demo = isDemo() || r.origin?.demo === true;
   const canSave = !demo && !r.origin?.unsaved && !!saved.vin && canImportVehicleData();
   const stored = canSave && saveCheck(saved);
   r.done.add("result");
@@ -955,6 +974,7 @@ function resultStep(box: HTMLElement, r: Run, draw: () => void) {
       }, "ghost"),
     ),
     summaryCard(items),
+    engineCard(saved, demo) ?? "",
     itemList(items, r.dtcText),
     limitsCard(),
   );

@@ -12,6 +12,7 @@ import { MAX_DRIVES, type StoredDrive } from "./drives";
 import { MAX_PERF_RESULTS, PERF_TESTS, type PerfResult } from "./perf";
 import { FIRST_PROFILE } from "./prefs";
 import { MAX_CHECKS, SECTIONS, type CheckItem, type Light, type SavedCheck } from "./prepurchase";
+import { validEngineFacts } from "./engine-settings";
 import { isFiniteNumber, isRecord, isStringArray } from "./storage";
 import { normalizeVin } from "./vin";
 
@@ -95,7 +96,7 @@ export function cleanCheck(v: unknown): SavedCheck | undefined {
   if (items.length !== v.items.length) return undefined;
   return {
     id: v.id, at: v.at, name: v.name, light: v.light, items,
-    ...optional<SavedCheck>(v, { vin: (x) => isText(x, 40), dashKm: isFiniteNumber, dtcText: textRecord }),
+    ...optional<SavedCheck>(v, { vin: (x) => isText(x, 40), dashKm: isFiniteNumber, dtcText: textRecord, engine: validEngineFacts }),
   };
 }
 

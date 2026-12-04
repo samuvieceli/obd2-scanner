@@ -30,14 +30,16 @@ function resultText(r: FillResult): string {
   const vars = { pump: volumeText(r.pumpL), calc: volumeText(r.calcL), dist: distanceText(r.distanceKm), pct: fmtNum(r.estimate * 100, 0), ...limits() };
   if (!r.used) return t(`refuel.rejected.${r.reason ?? "short"}`, vars);
   const p = profile();
-  return t(`refuel.applied.${r.method}`, { ...vars, now: fmtNum((r.method === "map" ? p.volumetricEff : p.mafFactor) * 100, 0) });
+  return t(`refuel.applied.${r.method}`, { ...vars, now: fmtNum((r.method === "map" ? p.volumetricEff ?? 0 : p.mafFactor) * 100, 0) });
 }
 
 export function openRefuelDialog() {
   const f = fillTracker();
   if (!f) return;
   close();
-  const calcL = f.baseL * correction(f.method);
+  const current = correction(f.method);
+  if (current === null) return;
+  const calcL = f.baseL * current;
   const short = f.distanceKm < MIN_KM || calcL < MIN_CALC_L;
   const unit = displayUnit("L");
   const input = h("input", { type: "text", inputmode: "decimal", placeholder: fmtNum(0, 1), "aria-label": t("refuel.pumpLitres", { unit }) }) as HTMLInputElement;

@@ -28,6 +28,7 @@ import { flexPair, isDieselFuel, type FuelId } from "../fuels";
 import { PANEL_TITLE_MAX, duplicateNamedPanel, prefs, profile, removeNamedPanel, restoreNamedPanel, saveNamedPanel, saveProfile, updateNamedPanel, type SavedPanel } from "../prefs";
 import { saveDiagnostics } from "../recording-diagnostics";
 import { currentHistoryVehicle, promptAfterRecording } from "../history";
+import { goToDisplacement } from "./engine-settings";
 import { canSaveLastMinutes, recordingStoppedNotice, saveLastMinutes } from "../blackbox";
 import { PRESETS, PROBLEM_IDS, matchPreset, presetAfterClick, presetKeys, problemPanelKeys, type PresetId, type ProblemId } from "../presets";
 
@@ -953,6 +954,9 @@ export function mount(root: HTMLElement) {
     };
     const speedText = (v: number | undefined) => (v !== undefined ? `${fmtNum(toDisplay("km/h", v), 0)} ${displayUnit("km/h")}` : "—");
     if (!state.playback) {
+      const p = profile();
+      const map = trip.source === "map" || (trip.source === null && p.fuelMethod === "map" && !isDieselFuel(p.fuel));
+      if (receiving && map && (p.displacementL === null || p.volumetricEff === null)) instant = t("engine.unavailable");
       // Trip A and Trip B side by side, the instant consumption shared above.
       const m = meters();
       const cost = (fuelL: number) => tripCost(fuelL, profile().fuel, state.latest.ethanol_percent, prefs().fuelPrices, prefs().fuelRegion).cost;
@@ -989,11 +993,20 @@ export function mount(root: HTMLElement) {
         ),
       );
       const f = fillTracker();
-      if (f && f.method === calibrationMethod())
+      const correction = f?.method === "map" ? p.volumetricEff : p.mafFactor;
+      if (f && f.method === calibrationMethod() && correction !== null)
         tripBox.append(
-          h("p", { class: "muted small" }, t("refuel.progress", { dist: distanceText(f.distanceKm), vol: volumeText(f.baseL * (f.method === "map" ? profile().volumetricEff : profile().mafFactor)) })),
+          h("p", { class: "muted small" }, t("refuel.progress", { dist: distanceText(f.distanceKm), vol: volumeText(f.baseL * correction) })),
         );
-      if (receiving && trip.source) tripBox.append(h("p", { class: "muted small" }, t(`trip.source.${trip.source}`)));
+      if (receiving && map && p.displacementL === null && !notSaving()) {
+        tripBox.append(button(t("engine.enterDisplacement"), goToDisplacement, "ghost"));
+      }
+      if (receiving && trip.source) {
+        const status = isDemo() ? t("engine.demo") : trip.source === "map"
+          ? t(calibratedFills("map") ? p.turbo ? "engine.calibratedTurbo" : "engine.calibratedMap" : p.turbo ? "engine.estimatedTurbo" : "engine.estimated")
+          : t(`trip.source.${trip.source}`);
+        tripBox.append(h("p", { class: "muted small" }, status));
+      }
       return;
     }
     {

@@ -2,9 +2,11 @@
 import { api, type EcuInfo } from "../api";
 import { recheckVehicle } from "./connection";
 import { fmtNum, msgs, t } from "../i18n";
-import { state } from "../store";
+import { isDemo, notSaving, on, state } from "../store";
 import { busy, button, clear, h, infoTip, notConnected, section } from "../ui";
 import { readinessSummary } from "../readiness-summary";
+import { captureFuelSnapshot, replayFuelSnapshot } from "../trip";
+import { engineFacts } from "./engine-settings";
 
 const place = (name: string) => (msgs().places as Record<string, string>)[name] ?? name;
 
@@ -39,6 +41,7 @@ export function mount(root: HTMLElement) {
     const v = state.vehicle;
     if (!v) return;
     const vi = v.vinInfo;
+    const engine = state.playback ? replayFuelSnapshot() : !notSaving() || isDemo() ? captureFuelSnapshot() : undefined;
     infoBox.append(
       vi
         ? kv([
@@ -60,6 +63,7 @@ export function mount(root: HTMLElement) {
         [t("vehicle.adapter"), `${v.adapter.version} — ${v.adapter.transport}`],
         [t("vehicle.protocol"), v.adapter.protocol],
         [t("vehicle.voltage"), v.batteryVoltage != null ? `${fmtNum(v.batteryVoltage, 1)} V` : null],
+        ...(engine ? engineFacts({ ...engine, turbo: engine.turbo ?? null }, engine.mapCalibrated, isDemo()) : []),
       ]),
     );
   };
@@ -187,6 +191,9 @@ export function mount(root: HTMLElement) {
   renderEcus();
   if (!state.playback && !state.link && !state.vehicleError) readyBtn.click();
   else if (state.playback) renderReady();
+  const offProfile = on("profile", renderInfo);
+  const offSave = on("car-save", renderInfo);
+  return () => { offProfile(); offSave(); };
 }
 
 /** Identification records of a unit, with the VIN from mode 09 first when
