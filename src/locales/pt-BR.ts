@@ -179,7 +179,7 @@ const ptBR = {
     blackbox: "Modo demonstração: a caixa-preta não grava arquivos com dados do carro virtual.",
     prepurchase: "Modo demonstração: este resultado não foi guardado no histórico.",
     journey: "No modo demonstração a viagem não pode ser guardada. Conecte-se a um carro de verdade para gravar viagens.",
-    note: "Modo demonstração: viagens, hodômetros parciais, calibração do consumo, perfil do veículo, caixa-preta e acesso da IA não guardam nada deste carro virtual.",
+    note: "Modo demonstração: as leituras do carro virtual aparecem apenas na tela. Gravações, relatórios e exportações ficam indisponíveis.",
   },
   journey: {
     title: "Viagem",
@@ -2450,6 +2450,7 @@ const ptBR = {
     ai_folder: "Não foi possível usar a pasta da IA: {message}",
     ai_warning: "Confirme o aviso antes de ligar o acesso da IA.",
     ai_off: "Ligue o acesso da IA antes de adicionar gravações.",
+    demo_artifact: "A demonstração só exibe as leituras do carro virtual na tela.",
     ai_demo: "Gravações do modo demonstração ficam fora da pasta da IA.",
     ai_claude: "Não foi possível alterar as configurações do Claude Desktop: {message}",
     ai_claude_damaged: "As configurações do Claude Desktop não estão num formato que o programa entende, então não foram alteradas. Use \"Copiar configuração\" e cole você mesmo.",

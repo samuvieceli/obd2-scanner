@@ -2,7 +2,7 @@
 import { ask } from "@tauri-apps/plugin-dialog";
 import { api, type DtcInfo, type TestResult } from "../api";
 import { fmtNum, getLang, pidText, t } from "../i18n";
-import { emit, on, state } from "../store";
+import { emit, isDemo, on, state } from "../store";
 import { dtcPatterns } from "../dtcpatterns";
 import { mode06Hints } from "../mode06hints";
 import { copyCard, drawCard, type Line } from "../share";
@@ -162,6 +162,7 @@ export function mount(root: HTMLElement) {
 
   // Picture of the codes (and the freeze frame, if read) for a mechanic.
   const shareBtn = button(t("share.copy"), async () => {
+    if (isDemo()) return;
     const r = state.dtcs;
     if (!r) {
       toast(t("share.readFirst"), "info");
@@ -187,7 +188,7 @@ export function mount(root: HTMLElement) {
     }
     lines.push({ text: t("share.dtcNote"), muted: true, gap: true });
     await copyCard(drawCard(t("dtc.title"), lines), "obd2-codigos");
-  }, "ghost", { title: t("share.help") });
+  }, "ghost", { title: t("share.help"), disabled: isDemo() });
 
   const readBtn = button(t("dtc.readCodes"), async () => {
     const connectionId = state.connectionId;

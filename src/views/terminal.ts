@@ -1,7 +1,7 @@
 // AT terminal: send raw commands to the adapter.
 import { api } from "../api";
 import { t } from "../i18n";
-import { on, state } from "../store";
+import { isDemo, on, state } from "../store";
 import { button, errorText, h, notConnected, toast } from "../ui";
 
 const history: string[] = [];
@@ -22,6 +22,15 @@ export function explain(reply: string): string | null {
   for (const [needle, key] of table) if (r.includes(needle)) return key;
   return r.trim() === "?" ? "unknown" : null;
 }
+
+let demoOutput = false;
+on("connection", () => {
+  const demo = isDemo();
+  if (demoOutput === demo) return;
+  demoOutput = demo;
+  output.length = 0;
+  history.length = 0;
+});
 
 export function mount(root: HTMLElement) {
   const page = h("div", { class: "page" });
@@ -47,16 +56,19 @@ export function mount(root: HTMLElement) {
   const send = async (cmd: string) => {
     cmd = cmd.trim();
     if (!cmd) return;
+    const connectionId = state.connectionId;
     history.push(cmd);
     histPos = history.length;
     output.push({ kind: "tx", text: cmd });
     render();
     try {
       const r = await api.sendRaw(cmd);
+      if (state.connectionId !== connectionId) return;
       output.push({ kind: "rx", text: r || "—" });
       const why = explain(r ?? "");
       if (why) output.push({ kind: "note", text: t(`terminal.explain.${why}`) });
     } catch (e) {
+      if (state.connectionId !== connectionId) return;
       output.push({ kind: "err", text: errorText(e) });
     }
     said.textContent = output[output.length - 1].text;
@@ -100,11 +112,12 @@ export function mount(root: HTMLElement) {
       input,
       sendBtn,
       button(t("terminal.copy"), () => {
+        if (isDemo()) return;
         navigator.clipboard.writeText(output.map(lineText).join("\n")).then(
           () => toast(t("terminal.copied"), "ok"),
           () => toast(t("terminal.copyFailed"), "error"),
         );
-      }, "ghost"),
+      }, "ghost", { disabled: isDemo() }),
       button(t("terminal.clear"), () => {
         output.length = 0;
         render();

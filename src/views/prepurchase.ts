@@ -834,7 +834,12 @@ function driveStep(box: HTMLElement, r: Run, go: Go): () => void {
 
   const render = () => {
     clear(statusEl);
-    if (ownRecording()) {
+    if (r.origin?.demo) {
+      statusEl.append(
+        h("p", { class: "muted small" }, t("demoMode.note")),
+        button(t("prepurchase.drive.skip"), () => go("result", "drive"), "secondary"),
+      );
+    } else if (ownRecording()) {
       const s = (Date.now() - (state.recording.startedAtUnixMs ?? Date.now())) / 1000;
       statusEl.append(
         h("p", null, h("span", { class: "pp-rec-dot", "aria-hidden": "true" }), " ", t("prepurchase.drive.recording", { min: fmtNum(s / 60, 0) })),
@@ -939,7 +944,7 @@ function resultStep(box: HTMLElement, r: Run, draw: () => void) {
     h(
       "div",
       { class: "actions" },
-      button(t("prepurchase.reportButton"), () => openReport(buildPrepurchaseHtml(saved, state.appVersion), "obd2-pre-compra", undefined, false, !stored), "primary"),
+      demo ? null : button(t("prepurchase.reportButton"), () => openReport(buildPrepurchaseHtml(saved, state.appVersion), "obd2-pre-compra", undefined, false, !stored), "primary"),
       button(t("prepurchase.result.newCheck"), () => {
         run = newRun();
         draw();

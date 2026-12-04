@@ -5,7 +5,7 @@ import { getLang, t } from "./i18n";
 import { STANDARD_PROFILE, prefs, profile, type Profile } from "./prefs";
 import { normalizeVin } from "./vin";
 import { diagnosticsSaved } from "./recording-diagnostics";
-import { emit, notSaving, state } from "./store";
+import { emit, isDemo, notSaving, state } from "./store";
 import { canImportVehicleData, profileForRecordingVin, recordingIsDemo } from "./recording-owner";
 import { errorText, toast } from "./ui";
 import { buildReportHtml } from "./views/report";
@@ -142,16 +142,19 @@ export function openHistoryReport(report: Parameters<typeof buildReportHtml>[0],
 }
 
 export async function generateRecordingReport(path?: string, recordingId?: string, name?: string) {
+  if (isDemo()) return;
   let vehicle: HistoryVehicle | undefined;
   let previewOnly = !canImportVehicleData() || (!path && !recordingId && state.recording.lastHistoryVehicle?.demo === true);
   if (path && !previewOnly) {
     const identity = await api.recordingFileIdentity(path);
-    const owner = canImportVehicleData() && !recordingIsDemo(identity) ? profileForRecordingVin(identity) : undefined;
+    if (recordingIsDemo(identity)) return toast(t("demoMode.note"), "info");
+    const owner = canImportVehicleData() ? profileForRecordingVin(identity) : undefined;
     if (owner) vehicle = { vin: owner.vin, profileId: owner.id, profileName: owner.name, timeZone: null, demo: false };
     else previewOnly = true;
   }
   if (previewOnly) toast(t("carSave.reportPreview"), "info");
   if (!path) await diagnosticsSaved();
+  if (isDemo()) return;
   previewOnly ||= !canImportVehicleData();
   const result = await api.createRecordingReport(path, recordingId, previewOnly ? undefined : vehicle, previewOnly);
   if (result.historyError) toast(errorText(result.historyError), "error");

@@ -413,6 +413,10 @@ function saveForm(f: Form) {
 }
 
 export function markDisconnected() {
+  if (isDemo()) {
+    resetLiveData();
+    state.logs.length = 0;
+  }
   protocolPlace = null;
   vehicleSearchSince = null;
   reconnectOff = null;

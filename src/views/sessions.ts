@@ -39,7 +39,7 @@ export function mount(root: HTMLElement) {
     const r = state.recording;
     recBtn.textContent = r.recording ? t("sessions.stop") : t("sessions.start");
     recBtn.className = `btn ${r.recording ? "btn-danger" : "btn-primary"}`;
-    recBtn.disabled = state.connection !== "connected" && !r.recording;
+    recBtn.disabled = !r.recording && (isDemo() || state.connection !== "connected");
     if (r.recording) statusBox.append(h("p", { class: "rec-text" }, t("sessions.recording", { frames: r.frames })));
     if (r.recording && r.full) statusBox.append(h("div", { class: "alert alert-warning" }, t("sessions.full")));
     if (r.recording && r.backupFailed) statusBox.append(h("div", { class: "alert alert-warning" }, t("sessions.backupFailed")));
@@ -50,7 +50,7 @@ export function mount(root: HTMLElement) {
       h("p", { class: "muted" }, r.lastFrames ? t("sessions.last", { frames: r.lastFrames, duration: duration(r.lastDurationS) }) : t("sessions.none")),
     );
     exportBtns.forEach((b) => (b.disabled = !r.lastFrames || r.lastHistoryVehicle?.demo === true || !canImportVehicleData()));
-    lastReportBtn.disabled = !r.lastFrames;
+    lastReportBtn.disabled = !r.lastFrames || isDemo() || r.lastHistoryVehicle?.demo === true;
   };
 
   const doExport = async (format: "csv" | "csv_br" | "json") => {
