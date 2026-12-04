@@ -4,6 +4,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { debugEvent } from "./debuglog";
 import { british } from "./locales/en-GB";
 import type { HistoryEntry, HistoryVehicle, RecordingAnnotation } from "./history";
+import type { AnalysisBackup } from "./backup";
 
 /** Calls Rust; a failed command is also noted in the debug diary (when on). */
 function invoke<T>(cmd: string, args?: InvokeArgs): Promise<T> {
@@ -650,6 +651,14 @@ export const api = {
   historySave: (id: string) => invoke<HistoryEntry>("history_save", { id }),
   historyAddAnnotation: (id: string, annotation: RecordingAnnotation) =>
     invoke<RecordingAnnotation[]>("history_add_annotation", { id, annotation }),
+  historyCreateAnalysis: (recordingId: string | null, debugId: string | null, portuguese: boolean) =>
+    invoke<HistoryEntry>("history_create_analysis", { recordingId, debugId, portuguese }),
+  historyExportAnalysis: (id: string, complete: boolean, path: string) =>
+    invoke<void>("history_export_analysis", { id, complete, path }),
+  historyAnalysisBackup: (profileIds: string[]) =>
+    invoke<AnalysisBackup[]>("history_analysis_backup", { profileIds }),
+  historyRestoreAnalysis: (backup: AnalysisBackup, vehicle: HistoryVehicle) =>
+    invoke<void>("history_restore_analysis", { backup, vehicle }),
   historyLoadRecording: (id: string) => receiveSession(invoke<SessionLoad>("history_load_recording", { id })),
   historyReadReport: (id: string) => invoke<RecordingReport>("history_read_report", { id }),
   historyExport: (id: string, format: "csv" | "csv_br" | "json" | "zip", path: string) =>

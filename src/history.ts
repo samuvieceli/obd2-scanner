@@ -10,6 +10,8 @@ import { canImportVehicleData, profileForRecordingVin, recordingIsDemo } from ".
 import { errorText, toast } from "./ui";
 import { buildReportHtml } from "./views/report";
 import { openReport } from "./views/sessions";
+import { debugOn } from "./debuglog";
+import { offerAnalysis } from "./analysis-export";
 
 export interface HistoryVehicle {
   vin: string | null;
@@ -19,7 +21,7 @@ export interface HistoryVehicle {
   demo: boolean;
 }
 
-export type HistoryKind = "recording" | "report" | "debug";
+export type HistoryKind = "recording" | "report" | "debug" | "analysis";
 
 export type RecordingAnnotation =
   | { kind: "marker"; timeMs: number; name: string }
@@ -35,6 +37,7 @@ export interface HistoryEntry {
   saved: boolean;
   revision: number;
   annotations?: RecordingAnnotation[];
+  analysisSizes?: { compact: number; complete: number };
 }
 
 export function currentHistoryVehicle(): HistoryVehicle {
@@ -192,6 +195,7 @@ export async function promptAfterRecording(status: RecordingStatus) {
   const id = status.lastId;
   if (!id || !status.lastFrames) return;
   const demo = status.lastHistoryVehicle?.demo;
+  const other = !demo && debugOn() ? (await api.debugStatus().catch(() => null))?.writer.session : null;
   if (status.historyError) toast(errorText(status.historyError), "error");
   try {
     if (!demo && canImportVehicleData() && await ask(t(status.historyError ? "archive.saveFileQuestion" : "archive.saveRecordingQuestion"), {
@@ -222,4 +226,5 @@ export async function promptAfterRecording(status: RecordingStatus) {
   } catch (error) {
     toast(errorText(error), "error");
   }
+  if (!demo) await offerAnalysis("recording", id, other ?? undefined);
 }

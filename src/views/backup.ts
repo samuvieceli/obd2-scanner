@@ -51,11 +51,15 @@ async function save(withTrips: boolean, anonymous: boolean) {
       toast(t("backup.saveWhileUnsaved"), "info");
       return;
     }
+    const preferences = prefs();
+    const analyses = anonymous ? [] : await api.historyAnalysisBackup(preferences.profiles.map((profile) => profile.id));
+    if (backupSaveBlocked()) return;
     const backup = buildBackup({
-      prefs: prefs(),
+      prefs: preferences,
       storage: backupStorage(localStorage),
       journeys,
       history: savedHistory(),
+      analyses,
       appVersion: state.appVersion,
       anonymous,
       carName: (n) => t("profiles.newName", { n }),
@@ -92,6 +96,16 @@ async function restore(backup: BackupFile, mode: RestoreMode) {
   if (!savePerfResults(plan.history.perfResults)) failed++;
   if (!writeChecks(plan.history.prepurchaseChecks)) failed++;
   if (!saveDrives(plan.history.drives)) failed++;
+  for (const item of plan.analyses) {
+    const owner = plan.prefs.profiles.find((profile) => profile.id === item.profileId)!;
+    try {
+      await api.historyRestoreAnalysis(item, {
+        profileId: owner.id, profileName: owner.name, vin: owner.vin, timeZone: null, demo: false,
+      });
+    } catch {
+      failed++;
+    }
+  }
   for (const [key, value] of Object.entries(plan.storage)) {
     try {
       localStorage.setItem(key, value);
