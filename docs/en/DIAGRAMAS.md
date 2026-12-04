@@ -653,6 +653,8 @@ flowchart LR
     sum --> html["Report<br/>(Save PDF / print / HTML)"]
     sum -- "confirmed owner and saving allowed" --> history
     debug["Completed debug diary<br/>with a confirmed profile"] --> history
+    history -- "recording or diary from the same vehicle" --> analysis["AI privacy setting<br/>Markdown summary and tables"]
+    analysis --> pair["COMPACT and COMPLETE<br/>History, copy and standard backup"]
     old[("Recording from an old version")] -. "without codes<br/>and readiness" .-> sum
 ```
 

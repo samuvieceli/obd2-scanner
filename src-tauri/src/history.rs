@@ -141,6 +141,7 @@ pub(crate) enum Kind {
     Recording,
     Report,
     Debug,
+    Analysis,
 }
 
 impl Kind {
@@ -149,6 +150,7 @@ impl Kind {
             Self::Recording => "recording",
             Self::Report => "report",
             Self::Debug => "debug",
+            Self::Analysis => "analysis",
         }
     }
 
@@ -173,6 +175,15 @@ pub(crate) struct HistoryEntry {
     pub revision: u64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub annotations: Vec<RecordingAnnotation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub analysis_sizes: Option<AnalysisSizes>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AnalysisSizes {
+    compact: u64,
+    complete: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
@@ -199,6 +210,7 @@ impl HistoryEntry {
             archived_at_unix_ms: now_ms(),
             revision: 1,
             annotations: Vec::new(),
+            analysis_sizes: None,
         }
     }
 
@@ -216,6 +228,7 @@ fn parts(id: &str) -> CmdResult<(Kind, &str)> {
         Some(("recording", id)) if valid_uuid(id) => Ok((Kind::Recording, id)),
         Some(("report", id)) if valid_uuid(id) => Ok((Kind::Report, id)),
         Some(("debug", id)) if debug::valid_session(id) => Ok((Kind::Debug, id)),
+        Some(("analysis", id)) if valid_uuid(id) => Ok((Kind::Analysis, id)),
         _ => Err(not_found()),
     }
 }
@@ -315,7 +328,7 @@ fn list_with_mode(root: &Path, strict: bool) -> CmdResult<Vec<HistoryEntry>> {
         let Some(source) = source.to_str() else {
             continue;
         };
-        for kind in [Kind::Recording, Kind::Report, Kind::Debug] {
+        for kind in [Kind::Recording, Kind::Report, Kind::Debug, Kind::Analysis] {
             let id = format!("{}:{source}", kind.tag());
             if strict
                 && parts(&id).is_ok()
@@ -568,7 +581,7 @@ pub(crate) fn saved_debug_source(state: &AppState, id: &str) -> CmdResult<(PathB
 fn load_from(root: &Path, id: &str) -> CmdResult<Session> {
     let entry = entry(root, id)?;
     let (kind, source) = entry.parts()?;
-    if kind == Kind::Debug {
+    if !matches!(kind, Kind::Recording | Kind::Report) {
         return Err(not_found());
     }
     let folder = root.join(source);
@@ -657,7 +670,7 @@ fn mark_saved(root: &Path, id: &str) -> CmdResult<HistoryEntry> {
 fn remove_item(root: &Path, item: &HistoryEntry) -> CmdResult<()> {
     let (kind, id) = item.parts()?;
     let folder = root.join(id);
-    if [Kind::Recording, Kind::Report, Kind::Debug]
+    if [Kind::Recording, Kind::Report, Kind::Debug, Kind::Analysis]
         .into_iter()
         .filter(|other| *other != kind)
         .try_fold(false, |any, other| {
@@ -740,6 +753,307 @@ fn reveal_path(root: &Path, id: &str) -> CmdResult<String> {
         .join(kind.metadata())
         .display()
         .to_string())
+}
+
+const COMPACT_MD: &str = "COMPACTO.md";
+const COMPLETE_MD: &str = "COMPLETO.md";
+
+/// Both documents and their metadata appear in the history together.
+fn store_analysis(
+    root: &Path,
+    mut item: HistoryEntry,
+    mut write: impl FnMut(&mut BufWriter<File>, bool) -> CmdResult<()>,
+) -> CmdResult<HistoryEntry> {
+    let (_, id) = item.parts()?;
+    let folder = root.join(id);
+    let staging = root.join(format!("{id}.{}.tmp", uuid::Uuid::new_v4()));
+    fs::create_dir_all(root).map_err(io_error)?;
+    files::verify_target(&staging, true)?;
+    if folder.try_exists().map_err(io_error)? {
+        return Err(io_error("analysis already exists"));
+    }
+    fs::create_dir(&staging).map_err(io_error)?;
+    let result = (|| {
+        let mut write_document = |name, complete| {
+            let path = staging.join(name);
+            let mut out = BufWriter::new(File::create(path).map_err(io_error)?);
+            write(&mut out, complete)?;
+            out.flush().map_err(io_error)?;
+            out.get_ref().sync_all().map_err(io_error)?;
+            Ok::<_, CmdError>(out.get_ref().metadata().map_err(io_error)?.len())
+        };
+        item.analysis_sizes = Some(AnalysisSizes {
+            compact: write_document(COMPACT_MD, false)?,
+            complete: write_document(COMPLETE_MD, true)?,
+        });
+        item.saved = true;
+        write_json(&staging.join(Kind::Analysis.metadata()), &item)?;
+        fs::rename(&staging, folder).map_err(io_error)?;
+        Ok(item)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_dir_all(staging);
+    }
+    result
+}
+
+fn analysis_owner<'a>(
+    recording: Option<&'a HistoryEntry>,
+    debug: Option<&'a HistoryEntry>,
+) -> CmdResult<&'a HistoryVehicle> {
+    match (recording, debug) {
+        (Some(a), Some(b))
+            if a.vehicle.identified_profile_id().is_some()
+                && a.vehicle.identified_profile_id() == b.vehicle.identified_profile_id()
+                && (a.vehicle.vin.is_none()
+                    || b.vehicle.vin.is_none()
+                    || a.vehicle.vin == b.vehicle.vin)
+                && a.started_at_unix_ms < b.ended_at_unix_ms
+                && b.started_at_unix_ms < a.ended_at_unix_ms =>
+        {
+            Ok(&a.vehicle)
+        }
+        (Some(item), None) | (None, Some(item))
+            if item.vehicle.identified_profile_id().is_some() =>
+        {
+            Ok(&item.vehicle)
+        }
+        _ => Err(not_found()),
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn history_create_analysis(
+    app: AppHandle,
+    recording_id: Option<String>,
+    debug_id: Option<String>,
+    portuguese: bool,
+) -> CmdResult<HistoryEntry> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        if state.is_demo() {
+            return Err(not_found());
+        }
+        let root = root(&state)?;
+        let _archive = state.history_io.lock().unwrap();
+        let load = |id: Option<String>, kind| {
+            id.map(|id| {
+                let item = entry(&root, &id)?;
+                if item.kind != kind {
+                    return Err(not_found());
+                }
+                Ok(item)
+            })
+            .transpose()
+        };
+        let recording = load(recording_id, Kind::Recording)?;
+        let debug = load(debug_id, Kind::Debug)?;
+        let vehicle = analysis_owner(recording.as_ref(), debug.as_ref())?;
+        let started = recording
+            .iter()
+            .chain(debug.iter())
+            .map(|item| item.started_at_unix_ms)
+            .min()
+            .ok_or_else(not_found)?;
+        let ended = recording
+            .iter()
+            .chain(debug.iter())
+            .map(|item| item.ended_at_unix_ms)
+            .max()
+            .ok_or_else(not_found)?;
+        let session = recording
+            .as_ref()
+            .map(|item| load_from(&root, &item.id))
+            .transpose()?;
+        if session.as_ref().is_some_and(is_demo_session) {
+            return Err(not_found());
+        }
+        let debug_id = debug
+            .as_ref()
+            .map(|item| item.parts().map(|(_, id)| id))
+            .transpose()?;
+        let debug_dir = debug_id.map(|id| root.join(id));
+        let privacy = state
+            .ai_dir
+            .lock()
+            .unwrap()
+            .as_deref()
+            .map(obd_ai::Config::load)
+            .unwrap_or_default()
+            .privacy;
+        let export = crate::analysis_export::Export {
+            vehicle,
+            session: session.as_ref(),
+            annotations: recording
+                .as_ref()
+                .map_or(&[], |item| item.annotations.as_slice()),
+            debug: debug_dir.as_deref().zip(debug_id),
+            privacy,
+            portuguese,
+        };
+        let summary = export.summary()?;
+        let capture = Capture::new(vehicle.clone(), started);
+        let item = HistoryEntry::new(
+            Kind::Analysis,
+            &capture,
+            ended,
+            ended.saturating_sub(started),
+        );
+        store_analysis(&root, item, |out, complete| {
+            export.write(out, &summary, complete)
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn history_export_analysis(
+    app: AppHandle,
+    id: String,
+    complete: bool,
+    path: String,
+) -> CmdResult<()> {
+    let state = app.state::<AppState>();
+    let dest = files::write_grant(&state, &path, &["md"])?;
+    blocking(move || {
+        let state = app.state::<AppState>();
+        if state.is_demo() {
+            return Err(not_found());
+        }
+        let _archive = state.history_io.lock().unwrap();
+        let root = root(&state)?;
+        let item = entry(&root, &id)?;
+        let (kind, source) = item.parts()?;
+        if kind != Kind::Analysis {
+            return Err(not_found());
+        }
+        let path = root
+            .join(source)
+            .join(if complete { COMPLETE_MD } else { COMPACT_MD });
+        files::verify_target(&path, false)?;
+        files::copy_atomic(&path, &dest).map_err(io_error)
+    })
+    .await
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AnalysisBackup {
+    id: String,
+    profile_id: String,
+    started_at_unix_ms: u64,
+    ended_at_unix_ms: u64,
+    compact: String,
+    complete: String,
+}
+
+const ANALYSIS_BACKUP_LIMIT: u64 = 256 * 1024 * 1024;
+
+#[tauri::command]
+pub(crate) async fn history_analysis_backup(
+    app: AppHandle,
+    profile_ids: Vec<String>,
+) -> CmdResult<Vec<AnalysisBackup>> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        if state.is_demo() {
+            return Err(not_found());
+        }
+        let root = root(&state)?;
+        let _archive = state.history_io.lock().unwrap();
+        let mut bytes = 0u64;
+        let mut result = Vec::new();
+        for item in list_with_mode(&root, true)?
+            .into_iter()
+            .filter(|item| item.kind == Kind::Analysis)
+        {
+            let Some(owner) = item
+                .vehicle
+                .identified_profile_id()
+                .filter(|owner| profile_ids.iter().any(|id| id == owner))
+            else {
+                continue;
+            };
+            let (_, id) = item.parts()?;
+            let read = |name| {
+                let path = root.join(id).join(name);
+                files::verify_target(&path, false)?;
+                fs::read_to_string(path).map_err(io_error)
+            };
+            let sizes = item.analysis_sizes.as_ref().ok_or_else(not_found)?;
+            bytes = bytes
+                .saturating_add(sizes.compact)
+                .saturating_add(sizes.complete);
+            if bytes > ANALYSIS_BACKUP_LIMIT {
+                return Err(CmdError::other(
+                    "file_size",
+                    "Markdown backup exceeds the size limit",
+                ));
+            }
+            result.push(AnalysisBackup {
+                id: id.to_owned(),
+                profile_id: owner.to_owned(),
+                started_at_unix_ms: item.started_at_unix_ms,
+                ended_at_unix_ms: item.ended_at_unix_ms,
+                compact: read(COMPACT_MD)?,
+                complete: read(COMPLETE_MD)?,
+            });
+        }
+        Ok(result)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn history_restore_analysis(
+    app: AppHandle,
+    backup: AnalysisBackup,
+    vehicle: HistoryVehicle,
+) -> CmdResult<()> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        let vehicle = vehicle.normalized();
+        if state.is_demo()
+            || vehicle.demo
+            || vehicle.identified_profile_id() != Some(backup.profile_id.as_str())
+            || !valid_uuid(&backup.id)
+            || backup.started_at_unix_ms > backup.ended_at_unix_ms
+            || backup.compact.is_empty()
+            || backup.complete.is_empty()
+            || (backup.compact.len() + backup.complete.len()) as u64 > ANALYSIS_BACKUP_LIMIT
+        {
+            return Err(not_found());
+        }
+        let root = root(&state)?;
+        let _archive = state.history_io.lock().unwrap();
+        let capture = Capture {
+            id: backup.id,
+            vehicle,
+            started_at_unix_ms: backup.started_at_unix_ms,
+        };
+        let item = HistoryEntry::new(
+            Kind::Analysis,
+            &capture,
+            backup.ended_at_unix_ms,
+            backup.ended_at_unix_ms - backup.started_at_unix_ms,
+        );
+        if let Ok(existing) = entry(&root, &item.id) {
+            if !existing.vehicle.belongs_to(&item.vehicle) {
+                return Err(not_found());
+            }
+            return Ok(());
+        }
+        store_analysis(&root, item, |out, complete| {
+            out.write_all(if complete {
+                backup.complete.as_bytes()
+            } else {
+                backup.compact.as_bytes()
+            })
+            .map_err(io_error)
+        })
+        .map(|_| ())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -958,6 +1272,54 @@ mod tests {
             profile_id: Some("default".into()),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn analysis_pairs_only_overlapping_sources_of_the_same_profile() {
+        let mut recording = HistoryEntry::new(
+            Kind::Recording,
+            &Capture::new(profile_without_vin(), 100),
+            1_000,
+            900,
+        );
+        let mut diary = HistoryEntry::new(
+            Kind::Debug,
+            &Capture::new(profile_without_vin(), 200),
+            500,
+            300,
+        );
+        assert!(analysis_owner(Some(&recording), Some(&diary)).is_ok());
+        diary.vehicle.profile_id = Some("other".into());
+        assert!(analysis_owner(Some(&recording), Some(&diary)).is_err());
+        diary.vehicle = profile_without_vin();
+        recording.ended_at_unix_ms = 200;
+        assert!(analysis_owner(Some(&recording), Some(&diary)).is_err());
+    }
+
+    #[test]
+    fn analysis_archive_publishes_both_documents_or_neither() {
+        let state = state();
+        let root = root(&state).unwrap();
+        let capture = Capture::new(profile_without_vin(), 100);
+        let item = HistoryEntry::new(Kind::Analysis, &capture, 200, 100);
+        let failure = store_analysis(&root, item.clone(), |out, complete| {
+            if complete {
+                return Err(io_error("second file failed"));
+            }
+            out.write_all(b"compact").map_err(io_error)
+        });
+        assert!(failure.is_err() && list(&root).unwrap().is_empty());
+        assert!(!root.join(&capture.id).exists());
+        let item = store_analysis(&root, item, |out, complete| {
+            out.write_all(if complete { b"complete" } else { b"compact" })
+                .map_err(io_error)
+        })
+        .unwrap();
+        let sizes = item.analysis_sizes.as_ref().unwrap();
+        assert_eq!((sizes.compact, sizes.complete), (7, 8));
+        assert!(entry(&root, &item.id).unwrap().saved);
+        remove_item(&root, &item).unwrap();
+        assert!(!root.join(&capture.id).exists());
     }
 
     #[test]

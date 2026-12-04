@@ -12,7 +12,8 @@ import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { api, type DebugSession, type DebugStatus } from "../api";
 import { debugOn, flushDebugEvents, onDebugChange, pauseDebugEvents, resumeDebugEvents, setDebugOn } from "../debuglog";
 import { currentHistoryVehicle, historyFileName } from "../history";
-import { emit } from "../store";
+import { offerAnalysis } from "../analysis-export";
+import { emit, state } from "../store";
 import { canImportVehicleData } from "../recording-owner";
 import { fmtNum, getLang, t } from "../i18n";
 import { busy, button, clear, errorText, h, infoTip, section, timestampForFile, toast } from "../ui";
@@ -49,6 +50,7 @@ async function changeDebugMode(on: boolean) {
   }
 
   const current = (await api.debugStatus()).writer.session;
+  const recording = state.recording.activeId;
   try {
     await pauseDebugEvents();
     const stopped = await api.debugSet(false);
@@ -59,6 +61,7 @@ async function changeDebugMode(on: boolean) {
     resumeDebugEvents();
     throw error;
   }
+  if (current) await offerAnalysis("debug", current, recording ?? undefined);
   if (current && await ask(t("debug.saveStopped"), {
     title: t("debug.title"),
     okLabel: t("debug.saveZip"),

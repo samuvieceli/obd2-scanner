@@ -5,6 +5,7 @@
 //! blocking thread so the window never freezes.
 
 pub mod ai;
+mod analysis_export;
 mod blackbox;
 mod debug;
 mod files;
@@ -1948,6 +1949,10 @@ pub fn run() {
             history::history_reveal_path,
             history::history_save,
             history::history_add_annotation,
+            history::history_create_analysis,
+            history::history_export_analysis,
+            history::history_analysis_backup,
+            history::history_restore_analysis,
             history::history_load_recording,
             history::history_read_report,
             history::history_export,

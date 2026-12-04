@@ -13,8 +13,9 @@ import { emit, on, state } from "../store";
 import { busy, button, clear, errorText, h, section, toast } from "../ui";
 import { normalizeVin } from "../vin";
 import { replay, viewRecordingCharts } from "./sessions";
+import { analysisSizes, copyAnalysis, promptSavedAnalysis } from "../analysis-export";
 
-const kinds: HistoryKind[] = ["recording", "report", "debug"];
+const kinds: HistoryKind[] = ["recording", "report", "debug", "analysis"];
 
 export function historySection(offs: (() => void)[]) {
   const details = h("div", { class: "auto-list" });
@@ -45,7 +46,9 @@ export function historySection(offs: (() => void)[]) {
       emit("history");
       toast(t("common.saved", { path }), "ok");
     };
-    const actions = item.kind === "debug"
+    const actions = item.kind === "analysis"
+      ? [run(t("analysis.copyCompact"), () => copyAnalysis(item, false)), run(t("analysis.copyComplete"), () => copyAnalysis(item, true))]
+      : item.kind === "debug"
       ? [run(t("archive.exportZip"), exportFile("zip"))]
       : item.kind === "report"
         ? [run(t("archive.openReport"), async () => openHistoryReport(await api.historyReadReport(item.id), item))]
@@ -67,8 +70,10 @@ export function historySection(offs: (() => void)[]) {
           end: historyDate(item.endedAtUnixMs, timeZone),
           duration: historyDuration(item.durationMs),
         })),
+        item.kind === "analysis" ? h("div", { class: "muted small" }, analysisSizes(item)) : null,
       ),
       h("div", { class: "row wrap" }, ...actions,
+        item.kind === "recording" || item.kind === "debug" ? run(t("analysis.generate"), () => promptSavedAnalysis(item)) : null,
         run(t("archive.openFolder"), async () => {
           try {
             await revealItemInDir(await api.historyRevealPath(item.id));

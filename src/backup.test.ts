@@ -68,6 +68,22 @@ const reread = (b: BackupFile) => {
 const empty = (prefs: Prefs) => ({ prefs, journeyOwners: new Map<string, string>(), storageKeys: new Set<string>() });
 
 describe("backup file", () => {
+  it("restores analysis pairs only to the matched profile and omits them from anonymous backups", () => {
+    const source = prefsWith(car("source", "Onix", VIN_A));
+    const item = {
+      id: "053a6995-52e4-40ab-82bc-708095c36aa9", profileId: "source",
+      startedAtUnixMs: 100, endedAtUnixMs: 200,
+      compact: "# OBD2 Scanner · COMPACTO\nOnix", complete: "# OBD2 Scanner · COMPLETO\nOnix",
+    };
+    const input = { prefs: source, storage: {}, journeys: [], analyses: [item], appVersion: "test", carName: () => "Carro" };
+    const { backup } = reread(buildBackup({ ...input, anonymous: false }));
+    const current = empty(prefsWith(car("local", "Onix", VIN_A), car("source", "Outro", "9BWAB45UXRT000124")));
+    expect(planRestore(backup, "merge", current).analyses).toEqual([{ ...item, profileId: "local" }]);
+    expect(reread(buildBackup({ ...input, anonymous: true })).backup.analyses).toBeUndefined();
+    const wrong = reread({ ...backup, analyses: [{ ...item, profileId: "unmapped" }] }).backup;
+    expect(planRestore(wrong, "merge", current).analyses).toEqual([]);
+  });
+
   it("round-trips settings, cars and trips", () => {
     const prefs = prefsWith(car("a", "Onix", VIN_A));
     const { backup, skipped } = reread(make(prefs, [trip("j1", "a")]));

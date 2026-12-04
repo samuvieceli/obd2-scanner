@@ -98,14 +98,15 @@ fn access_lock(dir: &Path, create_folder: bool) -> CmdResult<std::fs::File> {
     Store::lock(dir).map_err(store_error)
 }
 
-fn saved_item(entry: crate::history::HistoryEntry) -> saved::LocalItem {
+fn saved_item(entry: crate::history::HistoryEntry) -> Option<saved::LocalItem> {
     use crate::history::Kind;
-    saved::LocalItem {
+    Some(saved::LocalItem {
         local_id: entry.id,
         kind: match entry.kind {
             Kind::Recording => saved::Kind::Recording,
             Kind::Report => saved::Kind::Report,
             Kind::Debug => saved::Kind::Debug,
+            Kind::Analysis => return None,
         },
         revision: entry.revision,
         started_at_unix_ms: entry.started_at_unix_ms,
@@ -113,7 +114,7 @@ fn saved_item(entry: crate::history::HistoryEntry) -> saved::LocalItem {
         frames: 0,
         profile_name: entry.vehicle.profile_name.unwrap_or_default(),
         vin: entry.vehicle.vin,
-    }
+    })
 }
 
 /// Called with the writer lock held. The MCP process never opens the
@@ -122,8 +123,10 @@ fn sync_saved(state: &AppState, store: &Store, config: &Config) -> CmdResult<()>
     if !config.enabled || config.scope != Scope::Saved {
         return Ok(());
     }
-    for entry in crate::history::saved_items(state)? {
-        let mut item = saved_item(entry);
+    for mut item in crate::history::saved_items(state)?
+        .into_iter()
+        .filter_map(saved_item)
+    {
         if item.kind == saved::Kind::Debug && !config.debug_sessions {
             continue;
         }

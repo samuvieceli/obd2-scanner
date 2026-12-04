@@ -38,6 +38,24 @@ export interface BackupJourney {
   log: JourneyLog | null;
 }
 
+export interface AnalysisBackup {
+  id: string;
+  profileId: string;
+  startedAtUnixMs: number;
+  endedAtUnixMs: number;
+  compact: string;
+  complete: string;
+}
+
+function validAnalysis(value: unknown): value is AnalysisBackup {
+  return isRecord(value) && typeof value.id === "string" && validBackupId(value.id) &&
+    isText(value.profileId, 120) && value.profileId !== STANDARD_PROFILE && value.profileId !== "" &&
+    isFiniteNumber(value.startedAtUnixMs) && Number.isSafeInteger(value.startedAtUnixMs) && value.startedAtUnixMs >= 0 &&
+    isFiniteNumber(value.endedAtUnixMs) && Number.isSafeInteger(value.endedAtUnixMs) && value.endedAtUnixMs >= value.startedAtUnixMs &&
+    typeof value.compact === "string" && value.compact.startsWith("# OBD2 Scanner · ") &&
+    typeof value.complete === "string" && value.complete.startsWith("# OBD2 Scanner · ");
+}
+
 /**
  * Version 1 is kept: the result lists are new optional fields, so copies made
  * before them still open (empty lists) and older programs ignore them.
@@ -56,6 +74,7 @@ export interface BackupFile extends BackupHistory {
   /** Other small entries of the window storage, as saved there (text). */
   storage: Record<string, string>;
   journeys: BackupJourney[];
+  analyses?: AnalysisBackup[];
 }
 
 export type BackupError = "size" | "json" | "format" | "version" | "fields";
@@ -97,6 +116,7 @@ export function buildBackup(input: {
   journeys: BackupJourney[];
   /** Performance results, pre-purchase checks and drive history. */
   history?: BackupHistory;
+  analyses?: AnalysisBackup[];
   appVersion: string;
   now?: Date;
   anonymous: boolean;
@@ -124,6 +144,7 @@ export function buildBackup(input: {
     prefs,
     storage: input.storage,
     journeys: anonymous ? input.journeys.map(({ meta, log }) => ({ meta: cleanMeta({ ...meta, name: "", note: "" }), log })) : input.journeys,
+    ...(!anonymous && input.analyses?.length ? { analyses: input.analyses } : {}),
     ...(anonymous ? anonymousHistory(input.history ?? emptyHistory()) : (input.history ?? emptyHistory())),
   };
 }
@@ -210,14 +231,22 @@ export function parseBackup(text: string): { backup: BackupFile; skipped: number
     } else skipped++;
   }
   const { history, skipped: skippedResults } = parseHistory(v);
+  const analyses = v.anonymous !== true && Array.isArray(v.analyses) ? v.analyses : [];
+  const analysisIds = new Set<string>();
+  const validAnalyses = analyses.filter((item) => {
+    if (!validAnalysis(item) || analysisIds.has(item.id)) return false;
+    analysisIds.add(item.id);
+    return true;
+  });
   return {
     backup: {
       format: BACKUP_FORMAT, version: BACKUP_VERSION, createdAt: v.createdAt, appVersion: v.appVersion,
       anonymous: v.anonymous === true, backupId: validBackupId(v.backupId) ? v.backupId : undefined,
       prefs: v.prefs, storage, journeys, ...history,
+      ...(validAnalyses.length ? { analyses: validAnalyses } : {}),
     },
     skipped,
-    skippedResults,
+    skippedResults: skippedResults + analyses.length - validAnalyses.length,
   };
 }
 
@@ -239,6 +268,7 @@ export interface RestorePlan {
   journeyRepairs: { id: string; profileId: string; log: JourneyLog }[];
   /** Results and drive history to save: what is here plus what was missing. */
   history: BackupHistory;
+  analyses: AnalysisBackup[];
   /** Cars of the file added as new (merge) or all cars (replace). */
   cars: number;
   /** Items of the file left out because their owner could not be verified. */
@@ -413,5 +443,13 @@ export function planRestore(backup: BackupFile, mode: RestoreMode, current: Rest
     }
   }
   const results = planHistory(current.history ?? emptyHistory(), backup, (id) => idMap.get(id));
-  return { prefs, storage, journeys, journeyRepairs, history: results.history, cars: replacing ? sourceCars.length : added, orphans: orphans + results.orphans };
+  const analyses = backup.anonymous ? [] : (backup.analyses ?? []).flatMap((item) => {
+    const profileId = idMap.get(item.profileId);
+    if (!profileId || profileId === STANDARD_PROFILE) {
+      orphans++;
+      return [];
+    }
+    return [{ ...item, profileId }];
+  });
+  return { prefs, storage, journeys, journeyRepairs, history: results.history, analyses, cars: replacing ? sourceCars.length : added, orphans: orphans + results.orphans };
 }
