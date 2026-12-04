@@ -1,9 +1,9 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { api, type AdapterInfo, type LinkTestReport, type OptimizationUpdate } from "./api";
+import { api, events, type AdapterInfo, type LinkTestReport, type OptimizationUpdate } from "./api";
 import { adapterKey, linkChoiceFor, profileFromTest, STANDARD_RULE, withLinkChoice } from "./linkprofile";
 import { parsePrefs, prefs, profile, savePrefs } from "./prefs";
 import { state } from "./store";
-import { applyLinkProfile, linkStatus, openLinkTest } from "./views/link-optimization";
+import { applyLinkProfile, linkStatus, listenLinkOptimization, openLinkTest } from "./views/link-optimization";
 
 // A fake page: the test only needs to know how often the measuring starts.
 const fake = () => ({
@@ -155,6 +155,36 @@ it("applies Standard last when an optimized validation is already in flight", as
   await Promise.all([checking, standard]);
   expect(send).toHaveBeenLastCalledWith(8, 1, STANDARD_RULE);
   expect(linkStatus()?.active).toEqual(STANDARD_RULE);
+});
+
+it("ignores an older result and events from the previous link revision", async () => {
+  vi.stubGlobal("localStorage", { setItem: vi.fn() });
+  state.connection = "connected";
+  state.carSave = "saving";
+  state.adapter = { ...adapter, transport: "COM3" };
+  state.connectionId = 9;
+  state.linkRevision = 1;
+  const saved = profileFromTest({ ...report, recommended: short }, adapterKey(state.adapter), profile(), 1);
+  savePrefs({ linkProfiles: [saved], linkChoices: [] });
+  let event!: (result: OptimizationUpdate) => void;
+  vi.spyOn(events, "linkOptimization").mockImplementation(async (callback) => {
+    event = callback;
+    return () => {};
+  });
+  await listenLinkOptimization();
+  let finish!: (result: OptimizationUpdate) => void;
+  const send = vi.spyOn(api, "setLinkOptimization")
+    .mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+  const checking = applyLinkProfile();
+  await vi.waitFor(() => expect(send).toHaveBeenCalled());
+  event({ ...update(short, 2), active: STANDARD_RULE, reason: "fallback" });
+  finish(update(short));
+  await checking;
+  expect(linkStatus()?.active).toEqual(STANDARD_RULE);
+  const stale = update(short, 3);
+  state.linkRevision++;
+  event(stale);
+  expect(linkStatus()).toBeNull();
 });
 
 it("does not activate a winner if the preferences cannot be saved", async () => {

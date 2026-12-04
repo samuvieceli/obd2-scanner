@@ -294,6 +294,7 @@ struct Link {
     connection_id: u64,
 }
 
+#[derive(Clone, Copy)]
 struct VehicleWait {
     started: Instant,
     next: Instant,
@@ -319,6 +320,12 @@ impl VehicleWait {
             look_until: Some(now + AUTO_RETRY_FOR),
             ..Self::new(recovered_state, now)
         }
+    }
+
+    fn after_check(previous: Option<Self>, now: Instant) -> Self {
+        let mut wait = previous.unwrap_or_else(|| Self::new("recovered", now));
+        wait.next = now + VEHICLE_SILENT_PAUSE;
+        wait
     }
 
     /// Time for the next look: always while reading live data, and for a
@@ -562,14 +569,13 @@ impl Link {
             other => other,
         };
         self.health.reset();
+        let wait = VehicleWait::after_check(self.waiting, Instant::now());
         match result {
-            Ok(()) => self.vehicle_back(ctx, "recovered", 0),
+            Ok(()) => self.vehicle_back(ctx, wait.recovered_state, 0),
             Err(error) if is_fatal(&error) || self.elm.link_lost() => {
                 return self.reconnect(rx, ctx, Some(error.into()));
             }
-            Err(error) => {
-                self.wait_for_vehicle(error, VehicleWait::new("recovered", Instant::now()))
-            }
+            Err(error) => self.wait_for_vehicle(error, wait),
         }
         Flow::Go
     }
@@ -1970,6 +1976,10 @@ mod tests {
         let reopened = VehicleWait::after_open("reconnected", now);
         assert!(reopened.due(false, now + VEHICLE_SILENT_PAUSE));
         assert!(!reopened.due(false, now + AUTO_RETRY_FOR));
+        let checked = VehicleWait::after_check(Some(reopened), now + Duration::from_secs(20));
+        assert_eq!(checked.recovered_state, "reconnected");
+        assert!(checked.due(false, now + Duration::from_secs(20) + VEHICLE_SILENT_PAUSE));
+        assert!(!checked.due(false, now + AUTO_RETRY_FOR));
         // With an open adapter, a later silence is probed only while reading.
         let later = VehicleWait::new("recovered", now);
         assert!(!later.due(false, now + VEHICLE_SILENT_PAUSE));
