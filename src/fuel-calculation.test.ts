@@ -69,4 +69,7 @@ it("uses the hidden MAP reference only for calibration and respects a recorded s
   expect(fuelReading(v, before)).toBeUndefined();
   expect(fuelReading(v, { ...after, allowMap: false })).toBeUndefined();
   expect(fuelReading({ ...v, maf: 12 }, { ...after, allowMap: false })?.method).toBe("maf");
+  // Hybrid/coasting with engine off (rpm === 0, speed > 0) returns 0 reference flow.
+  expect(mapReference({ rpm: 0, speed: 40 }, before)).toBe(0);
+  expect(mapReference({ rpm: 0 }, before)).toBe(0);
 });

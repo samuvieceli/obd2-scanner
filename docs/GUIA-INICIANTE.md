@@ -1,6 +1,6 @@
 # Guia para iniciantes: ver, alterar, testar e manter o código
 
-Este guia é para quem nunca programou. Ele explica, passo a passo e no Windows, como ver o código do OBD2 Scanner, fazer pequenas alterações, testar o programa e manter tudo sincronizado com o GitHub (onde o código fica guardado e onde o Claude também trabalha).
+Este guia é para quem nunca programou. Ele explica, passo a passo e no Windows, como ver o código do OBD2 Scanner, fazer pequenas alterações, testar o programa e manter tudo sincronizado com o GitHub (onde o código fica guardado e onde os agentes de IA também trabalham).
 
 ---
 
@@ -10,7 +10,7 @@ Este guia é para quem nunca programou. Ele explica, passo a passo e no Windows,
 | --- | --- |
 | **Repositório** | A pasta do projeto, com todo o histórico de mudanças. Fica no GitHub e pode ter uma cópia no seu computador. |
 | **Commit** | Um "salvamento com descrição" de um conjunto de mudanças. Ex.: "Corrige texto da tela de conexão". |
-| **Branch** (ramo) | Uma linha de trabalho separada. A principal se chama `main`. O Claude trabalha em outra (o nome muda a cada tarefa e começa com `claude/`; é a que aparece no PR aberto) para você revisar antes de juntar. |
+| **Branch** (ramo) | Uma linha de trabalho separada. A principal se chama `main`. Cada IA trabalha em outra (o nome muda a cada tarefa e começa com o prefixo da IA: `claude/`, `codex/`, `gemini/` ou `copilot/`; é a que aparece no PR aberto) para você revisar antes de juntar. |
 | **Pull request (PR)** | O pedido para juntar uma branch na `main`. É onde você vê o que mudou e aprova. |
 | **Merge** | Juntar a branch na `main`, depois de aprovar o PR. |
 
@@ -20,7 +20,7 @@ Este guia é para quem nunca programou. Ele explica, passo a passo e no Windows,
 
 ## 2. Só olhar o código (sem instalar nada)
 
-Abra https://github.com/samuvieceli/obd2-scanner no navegador. Para ver a versão mais nova, antes do merge, troque a branch no botão do canto superior esquerdo da lista de arquivos (onde está escrito `main`) para a branch do PR aberto (começa com `claude/`).
+Abra https://github.com/samuvieceli/obd2-scanner no navegador. Para ver a versão mais nova, antes do merge, troque a branch no botão do canto superior esquerdo da lista de arquivos (onde está escrito `main`) para a branch do PR aberto (começa com `claude/`, `codex/`, `gemini/` ou `copilot/`).
 
 Mapa das pastas:
 
@@ -69,7 +69,7 @@ No VS Code, instale também as extensões **rust-analyzer** e **Tauri** (ícone 
 3. Escolha uma pasta (por exemplo, `Documentos`). Quando perguntar, clique em **Abrir**.
 4. Se pedir login no GitHub, faça. Ele só pede uma vez.
 
-**Para ver o trabalho mais novo do Claude** (antes do merge): clique no nome da branch no canto inferior esquerdo do VS Code (aparece `main`) e escolha a branch do PR aberto (`origin/claude/...`). Depois do merge do PR, volte para `main`.
+**Para ver o trabalho mais novo do agente de IA** (antes do merge): clique no nome da branch no canto inferior esquerdo do VS Code (aparece `main`) e escolha a branch do PR aberto (`origin/claude/...`, `origin/codex/...`, `origin/gemini/...` ou `origin/copilot/...`). Depois do merge do PR, volte para `main`.
 
 ---
 
@@ -157,19 +157,19 @@ O roteiro automatizado também verifica a restauração de cópias, o Terminal, 
 **Em qual branch fazer commit?**
 
 - Mudanças pequenas suas (textos, cores): direto na `main` está ok.
-- Enquanto o PR do Claude estiver aberto, evite mexer nos mesmos arquivos que ele. Se quiser ajustar algo do PR, peça no chat ou faça o commit na branch do PR (a que começa com `claude/`) e me avise.
+- Enquanto o PR do agente estiver aberto, evite mexer nos mesmos arquivos que ele. Se quiser ajustar algo do PR, peça no chat ou faça o commit na branch do PR (a que começa com `claude/`, `codex/`, `gemini/` ou `copilot/`) e avise na conversa.
 
 ---
 
-## 9. Trabalhando junto com o Claude
+## 9. Trabalhando junto com agentes de IA
 
 1. Você pede a mudança no chat do projeto.
-2. O Claude faz as alterações em uma pasta de trabalho e uma branch próprias, roda os testes e abre ou atualiza um **pull request**.
-3. Quando a mudança faz parte de um pedido aprovado, o agente pode integrar com **CI aprovado** e **Checklist do PR**, inclusive pelo merge automático (T2, T18). PRs que mexem nas regras, nas instruções das IAs ou no CI esperam você: confira e clique em **Squash and merge**. Se o pedido amplia o escopo, ele apresenta a proposta para você aprovar. Confira as mudanças na aba **Files changed**.
+2. O agente (Claude, Codex, Gemini ou Copilot) faz as alterações em uma pasta de trabalho e uma branch próprias, roda os testes e abre ou atualiza um **pull request**.
+3. Quando a mudança faz parte de um pedido aprovado, o agente pode integrar com **CI aprovado** e **Checklist do PR**, inclusive pelo merge automático (T2, T18). PRs que mexem nas regras, nas instruções das IAs ou CI esperam você: confira e clique em **Squash and merge**. Se o pedido amplia o escopo, ele apresenta a proposta para você aprovar. Confira as mudanças na aba **Files changed**.
 4. Depois do merge e do CI da `main`, os pacotes de teste ficam em **Actions → Artifacts → obd2-scanner-windows-pacotes**.
 5. No VS Code, volte para a branch `main` e clique em **Sync** para ficar atualizado.
 
-**Regra de ouro:** sempre clique em **Sync** antes de começar a mexer e depois de fazer commit. Assim, você e o Claude estão sempre na mesma versão.
+**Regra de ouro:** sempre clique em **Sync** antes de começar a mexer e depois de fazer commit. Assim, você e os agentes estão sempre na mesma versão.
 
 ---
 
@@ -177,7 +177,7 @@ O roteiro automatizado também verifica a restauração de cópias, o Terminal, 
 
 A página **Releases** do GitHub é onde qualquer pessoa baixa o instalador. Uma versão nova é feita assim:
 
-1. A versão nova fica escrita em três arquivos (`package.json`, `src-tauri/tauri.conf.json` e `Cargo.toml`, no campo `version`) e as novidades ficam em `docs/release-notes/vX.Y.Z.md` (português e inglês no mesmo arquivo). Uma versão de teste leva um hífen, como `0.9.0-beta`: ela sai como **pré-lançamento** (pre-release). Pode pedir ao Claude no chat: "prepare a versão 1.1".
+1. A versão nova fica escrita em três arquivos (`package.json`, `src-tauri/tauri.conf.json` e `Cargo.toml`, no campo `version`) e as novidades ficam em `docs/release-notes/vX.Y.Z.md` (português e inglês no mesmo arquivo). Uma versão de teste leva um hífen, como `0.9.0-beta`: ela sai como **pré-lançamento** (pre-release). Pode pedir ao agente no chat: "prepare a versão 1.1".
 2. Faça o merge do PR na `main` e aguarde **CI aprovado** no commit dessa branch.
 3. Crie a **tag** da versão (por exemplo, `v1.0.0`) no commit aprovado. Outra opção é abrir **Actions → Release → Run workflow**, com a `main` selecionada. Nesse caminho, a tag é criada quando você publica o rascunho.
 4. O fluxo **Release** confere o commit e reaproveita os pacotes .exe e .zip da execução aprovada do CI. Se os pacotes não estiverem disponíveis, confira o CI na aba **Actions**. Depois de verificados, os pacotes entram no rascunho da versão.
@@ -205,7 +205,7 @@ Com a variável desativada, vale o merge manual. Se um PR continuar aberto após
 | --- | --- |
 | `npm` ou `cargo` "não é reconhecido" | Reinicie o computador depois de instalar Node.js e Rust. Feche e reabra o VS Code. |
 | Erro com `link.exe` ou `MSVC` ao compilar | Faltam as Ferramentas de Build do Visual Studio com "Desenvolvimento para desktop com C++" (passo 3.4). |
-| O **Sync** fala em **conflito** | Você e o Claude mudaram a mesma linha. Não force nada: peça ajuda no chat, informando o arquivo. |
+| O **Sync** fala em **conflito** | Você e o agente de IA mudaram a mesma linha. Não force nada: peça ajuda no chat, informando o arquivo. |
 | Fiz uma bagunça e quero voltar | Antes do commit: **Descartar Alterações** (seção 6). Depois do commit: peça ajuda no chat; nada se perde, porque o histórico guarda tudo. |
 | O programa abre em branco | Feche, rode `npm install` de novo e depois `npm run tauri dev`. |
 | O Windows avisa "editor desconhecido" ao instalar | Normal: o instalador ainda não é assinado. Clique em **Mais informações → Executar assim mesmo**. |

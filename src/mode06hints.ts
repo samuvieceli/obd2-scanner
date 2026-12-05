@@ -33,39 +33,70 @@ export const NEAR_LIMIT = 0.1;
 interface Counts {
   avg?: number;
   recent?: number;
+  failed?: boolean;
 }
 
-const COUNT_UAS = 0x24;
+const COUNT_UAS = new Set([0x01, 0x24]);
+const CYL_CAUSES = ["spark_plug", "ignition_coil", "injector_cyl", "compression_cyl"];
+const SHARED_CAUSES = ["fuel_quality", "vacuum_leak", "coil_pack", "timing_off"];
 
 function misfireHints(list: TestResult[]): Finding[] {
   const cyl = new Map<number, Counts>();
+  let generalFailed = false;
   for (const r of list) {
-    if (r.group !== "misfire_cyl" || r.uas_id !== COUNT_UAS) continue;
+    if (!r.scaled) continue;
+    if (r.group === "misfire_general") {
+      if (!r.passed) generalFailed = true;
+      continue;
+    }
+    if (r.group !== "misfire_cyl") continue;
+    if (!COUNT_UAS.has(r.uas_id) && r.passed) continue;
     const c = cyl.get(r.index) ?? {};
-    if (r.tid === 0x0b) c.avg = r.value;
-    if (r.tid === 0x0c) c.recent = r.value;
+    if (COUNT_UAS.has(r.uas_id)) {
+      if (r.tid === 0x0b) c.avg = r.value;
+      if (r.tid === 0x0c) c.recent = r.value;
+    }
+    if (!r.passed) c.failed = true;
     cyl.set(r.index, c);
   }
-  if (cyl.size < 2) return [];
-  const score = (c: Counts) => Math.max((c.avg ?? 0) / MISFIRE_AVG, (c.recent ?? 0) / MISFIRE_RECENT);
-  const bad = [...cyl].filter(([, c]) => score(c) >= 1);
-  if (!bad.length) return [];
   const values = (n: number, c: Counts) => ({ cyl: n, avg: c.avg ?? 0, recent: c.recent ?? 0 });
-  if (bad.length === 1) {
-    const [n, c] = bad[0];
-    const others = [...cyl].filter(([k]) => k !== n).map(([, o]) => score(o));
-    const mean = others.reduce((a, b) => a + b, 0) / others.length;
-    if (score(c) >= STANDOUT * mean)
-      return [{ id: "misfire_cylinder", severity: "warning", values: values(n, c), causes: ["spark_plug", "ignition_coil", "injector_cyl", "compression_cyl"] }];
+  const score = (c: Counts) => Math.max((c.avg ?? 0) / MISFIRE_AVG, (c.recent ?? 0) / MISFIRE_RECENT);
+
+  // Explicit ECU failure (!r.passed) takes priority over count heuristics.
+  const failed = [...cyl].filter(([, c]) => c.failed);
+  if (failed.length === 1) {
+    const [n, c] = failed[0];
+    return [{ id: "misfire_cylinder", severity: "warning", values: values(n, c), causes: CYL_CAUSES }];
   }
-  // Several cylinders (or one barely ahead of the others).
-  const count = [...cyl.values()].filter((c) => score(c) >= 0.5).length;
-  if (count < 2) {
-    // Only one cylinder is really bad: report it alone, not "1 cylinders".
-    const [n, c] = bad.reduce((a, b) => (score(b[1]) > score(a[1]) ? b : a));
-    return [{ id: "misfire_cylinder", severity: "warning", values: values(n, c), causes: ["spark_plug", "ignition_coil", "injector_cyl", "compression_cyl"] }];
+  if (failed.length > 1) {
+    return [{ id: "misfire_multiple", severity: "warning", values: { count: failed.length }, causes: SHARED_CAUSES }];
   }
-  return [{ id: "misfire_multiple", severity: "warning", values: { count }, causes: ["fuel_quality", "vacuum_leak", "coil_pack", "timing_off"] }];
+
+  if (cyl.size >= 2) {
+    const bad = [...cyl].filter(([, c]) => score(c) >= 1);
+    if (bad.length) {
+      if (bad.length === 1) {
+        const [n, c] = bad[0];
+        const others = [...cyl].filter(([k]) => k !== n).map(([, o]) => score(o));
+        const mean = others.reduce((a, b) => a + b, 0) / others.length;
+        if (score(c) >= STANDOUT * mean)
+          return [{ id: "misfire_cylinder", severity: "warning", values: values(n, c), causes: CYL_CAUSES }];
+      }
+      // Several cylinders (or one barely ahead of the others).
+      const count = [...cyl.values()].filter((c) => score(c) >= 0.5).length;
+      if (count < 2) {
+        // Only one cylinder is really bad: report it alone, not "1 cylinders".
+        const [n, c] = bad.reduce((a, b) => (score(b[1]) > score(a[1]) ? b : a));
+        return [{ id: "misfire_cylinder", severity: "warning", values: values(n, c), causes: CYL_CAUSES }];
+      }
+      return [{ id: "misfire_multiple", severity: "warning", values: { count }, causes: SHARED_CAUSES }];
+    }
+  }
+
+  if (generalFailed) {
+    return [{ id: "misfire_general", severity: "warning", values: {}, causes: SHARED_CAUSES }];
+  }
+  return [];
 }
 
 function catalystHints(list: TestResult[], misfires: boolean): Finding[] {

@@ -27,7 +27,7 @@ const LEAN = ["P0171", "P0174"];
 const RICH = ["P0172", "P0175"];
 const CATALYST = ["P0420", "P0421", "P0430", "P0431"];
 /** Upstream/downstream O2 sensor circuits and response (not heaters). */
-const O2 = /^P01(3[0-4]|3[6-9]|40|5[0-4]|5[6-9]|60)$/;
+const O2 = /^(?:P01(3[0-4]|3[6-9]|40|5[0-4]|5[6-9]|60)|P209[6-9]|P219[5-8])$/;
 /** Sensors fed by the computer's 5 V supply: circuit low / high codes. */
 const REFERENCED: Record<string, string[]> = {
   maf: ["P0102", "P0103"],
@@ -91,7 +91,11 @@ export function dtcPatterns(r: DtcReport | null | undefined): Finding[] {
 
   // Misfires.
   if (lean.length && anyMisfire.length) {
-    out.push(pattern("lean_misfire", "warning", [...lean, ...anyMisfire], ["vacuum_leak", "fuel_pressure_low", "injectors_clogged", "fuel_quality"]));
+    const causes =
+      misfires.length === 1 && !random.length
+        ? ["vacuum_leak", "fuel_pressure_low", "injector_cyl", "injectors_clogged", "fuel_quality", "spark_plug", "ignition_coil"]
+        : ["vacuum_leak", "fuel_pressure_low", "injectors_clogged", "fuel_quality"];
+    out.push(pattern("lean_misfire", "warning", [...lean, ...anyMisfire], causes));
   } else if (random.length || misfires.length >= 2) {
     let f = pattern("misfire_multiple", "warning", anyMisfire, ["fuel_quality", "vacuum_leak", "coil_pack", "timing_off", "compression_low"]);
     if (timing.length) f = clue({ ...f, codes: [...f.codes!, ...timing].sort() }, "timing_codes", ["timing_off"]);

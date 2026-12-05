@@ -125,6 +125,11 @@ describe("trip analysis", () => {
     expect(a.coastShare).toBeCloseTo(120 / 600, 1);
     expect(a.highRpmShare).toBeCloseTo(120 / 630, 1);
     expect(a.tips.map((t) => t.id)).toEqual(expect.arrayContaining(["coasting", "highRpm"]));
+
+    // When load/throttle are missing for part of moving time, coastShare divides by coastKnownS, not movingS.
+    const noLoad = repeat(600, { speed: 60, rpm: 2000, lph: 3, ...warm });
+    const partialCoast = analyze(log([...coast, ...noLoad]));
+    expect(partialCoast.coastShare).toBeCloseTo(1, 2);
   });
 
   it("follows the warm-up and the fuel used with a cold engine", () => {
@@ -187,6 +192,16 @@ describe("trip analysis", () => {
     const s = seriesOf(big, "speed", 200);
     expect(s.v.length).toBeLessThanOrEqual(200);
     expect(Math.max(...s.v)).toBe(150);
+
+    // Resets window on explicit breaks and large time gaps (> MAX_STEP_S) so gaps never create mid-gap points.
+    const withGap = log(cruise(120, 60, 3));
+    for (let i = 60; i < withGap.rows.length; i++) withGap.rows[i][0] = (withGap.rows[i][0] as number) + 3600;
+    const eg = economySeries(withGap, 50);
+    expect(eg.t.every((t) => t < 60 || t > 3660)).toBe(true);
+
+    const withBreak = log(cruise(80, 60, 3));
+    withBreak.breaks = [20];
+    expect(economySeries(withBreak, 50).t.every((t) => t > 20)).toBe(true);
   });
 
   it("turns recording frames into one sample per second, keeping values that came in other frames", () => {

@@ -26,7 +26,7 @@ import type {
 } from "./api";
 import { isStringArray, readJson, writeJson } from "./storage";
 
-export type Topic = "maker" | "connection" | "frame" | "findings" | "log" | "recording" | "live-keys" | "fuel-inputs" | "fuel-source" | "map-sample" | "session" | "playback" | "trip" | "seek" | "alerts" | "profile" | "link" | "units" | "dtcs" | "journey" | "blackbox" | "history" | "car-save";
+export type Topic = "maker" | "connection" | "frame" | "findings" | "log" | "recording" | "live-keys" | "fuel-inputs" | "fuel-source" | "map-sample" | "session" | "playback" | "trip" | "seek" | "alerts" | "profile" | "link" | "units" | "dtcs" | "journey" | "blackbox" | "history" | "car-save" | "test-state";
 
 export interface Series {
   t: number[];
@@ -510,6 +510,19 @@ export function resetDisplayedReadings() {
   state.minmax = {};
   state.history.clear();
   state.findings = [];
+}
+
+const activeTests = new Set<string>();
+
+export function setTestActive(id: string, active: boolean) {
+  const before = activeTests.size > 0;
+  if (active) activeTests.add(id);
+  else activeTests.delete(id);
+  if ((activeTests.size > 0) !== before) emit("test-state");
+}
+
+export function hasActiveTest(): boolean {
+  return activeTests.size > 0;
 }
 
 export function resetLiveData() {

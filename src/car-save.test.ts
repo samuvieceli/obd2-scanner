@@ -10,7 +10,7 @@ import { FIRST_PROFILE, STANDARD_PROFILE, adoptVin, newProfile, parsePrefs, pref
 import { notSaving, pushFrame, state } from "./store";
 import { meters } from "./trip";
 import { markDisconnected, reportVin } from "./views/connection";
-import { initDriveSummary } from "./views/drive-summary";
+import { initDriveSummary, lastDrive } from "./views/drive-summary";
 import { importOwner } from "./views/journey";
 
 vi.mock("./ui", async (original) => ({ ...await original<typeof import("./ui")>(), toast: vi.fn(), toastAction: vi.fn() }));
@@ -210,13 +210,19 @@ describe("which car this is", () => {
 
 describe("nothing is saved while the car is not settled", () => {
   it("drops a drive of a car not being saved and keeps one of a settled car", () => {
-    initDriveSummary();
-    for (const choice of ["pending", "off", "saving"] as const) {
-      connect(VIN);
-      state.carSave = choice;
-      drive();
-      markDisconnected();
-      expect(drivesOf(FIRST_PROFILE)).toHaveLength(choice === "saving" ? 1 : 0);
+    const dispose = initDriveSummary();
+    try {
+      for (const choice of ["pending", "off", "saving"] as const) {
+        connect(VIN);
+        state.carSave = choice;
+        drive();
+        markDisconnected();
+        expect(drivesOf(FIRST_PROFILE)).toHaveLength(choice === "saving" ? 1 : 0);
+        if (choice !== "saving") expect(lastDrive).toBeNull();
+        else expect(lastDrive).not.toBeNull();
+      }
+    } finally {
+      dispose();
     }
   });
 

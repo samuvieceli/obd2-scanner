@@ -18,4 +18,15 @@ describe("calculated parameters", () => {
     expect(isCalc("calc_economy")).toBe(true);
     expect(isCalc("rpm")).toBe(false);
   });
+  it("includes optional engine_load (and rpm for MAF) for fuel cut-off when air-based", () => {
+    expect(calcInputs("calc_fuel_flow", has(["maf", "rpm", "engine_load"]))).toEqual(["maf", "engine_load", "rpm"]);
+    expect(calcInputs("calc_economy", has(["rpm", "intake_map", "intake_temp", "engine_load", "speed"]))).toEqual([
+      "rpm",
+      "intake_map",
+      "intake_temp",
+      "engine_load",
+      "speed",
+    ]);
+    expect(calcInputs("calc_fuel_flow", has(["fuel_rate", "engine_load"]))).toEqual(["fuel_rate"]);
+  });
 });

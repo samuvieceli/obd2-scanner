@@ -5,7 +5,7 @@ import type uPlot from "uplot";
 import { responsivePlot } from "../plot-size";
 import { api, type MonitorState } from "../api";
 import { fmtNum, pidText, t } from "../i18n";
-import { freshValue, hasLiveSource, isSupported, on, readKeys, state } from "../store";
+import { emit, freshValue, hasLiveSource, isSupported, on, readKeys, setTestActive, state } from "../store";
 import { BatteryTest, overall, type BatteryResult, type Grade, type Reading } from "../battery";
 import { LOAD_BINS, MIN_SAMPLES, RPM_BINS, TrimMap, gradeTrim, type Pattern } from "../trims";
 import { O2Test, RPM_RANGE, WARM_C, WINDOW_S, type O2Result, type Verdict } from "../o2test";
@@ -33,31 +33,59 @@ export function mount(root: HTMLElement) {
   }
 
   const tabs = h("div", { class: "tabs", role: "tablist" });
-  const box = h("div", { role: "tabpanel" });
+  const box = h("div", { id: "guided-panel", role: "tabpanel" });
   page.append(tabs, box);
   let cleanup: (() => void) | void;
+  const tabButtons = new Map<string, HTMLButtonElement>();
 
   const open = (id: string) => {
     cleanup?.();
     lastTab = id;
-    clear(tabs);
-    for (const test of TESTS) {
-      tabs.append(
-        h(
-          "button",
-          { type: "button", role: "tab", class: test.id === id ? "tab active" : "tab", "aria-selected": test.id === id, onclick: () => open(test.id) },
-          t(`guided.tabs.${test.id}`),
-        ),
-      );
+    for (const [tid, btn] of tabButtons) {
+      const active = tid === id;
+      btn.className = active ? "tab active" : "tab";
+      btn.setAttribute("aria-selected", String(active));
+      btn.tabIndex = active ? 0 : -1;
     }
+    box.setAttribute("aria-labelledby", `guided-tab-${id}`);
     clear(box);
     cleanup = (TESTS.find((x) => x.id === id) ?? TESTS[0]).panel(box);
   };
+  for (const test of TESTS) {
+    const btn = h(
+      "button",
+      {
+        id: `guided-tab-${test.id}`,
+        type: "button",
+        role: "tab",
+        "aria-controls": "guided-panel",
+        onclick: () => open(test.id),
+      },
+      t(`guided.tabs.${test.id}`),
+    );
+    tabButtons.set(test.id, btn);
+    tabs.append(btn);
+  }
+  tabs.addEventListener("keydown", (e) => {
+    const idx = TESTS.findIndex((x) => x.id === lastTab);
+    let nextIdx = -1;
+    if (e.key === "ArrowRight" || e.key === "ArrowDown") nextIdx = (idx + 1) % TESTS.length;
+    else if (e.key === "ArrowLeft" || e.key === "ArrowUp") nextIdx = (idx - 1 + TESTS.length) % TESTS.length;
+    else if (e.key === "Home") nextIdx = 0;
+    else if (e.key === "End") nextIdx = TESTS.length - 1;
+    if (nextIdx < 0) return;
+    e.preventDefault();
+    const next = TESTS[nextIdx].id;
+    open(next);
+    tabButtons.get(next)?.focus();
+  });
   open(lastTab);
+  setTestActive("guided", !state.playback);
   const offConn = leaveOnDisconnect(t("guided.interrupted"));
   return () => {
     offConn();
     cleanup?.();
+    setTestActive("guided", false);
   };
 }
 
@@ -83,7 +111,10 @@ export function focusPolling() {
       current = id;
       try {
         await api.setLive(keys, true, "guided", connectionId);
-        if (!restored && sameConnection()) state.polling = true;
+        if (!restored && sameConnection()) {
+          state.polling = true;
+          emit("connection");
+        }
       } catch (e) {
         toast(errorText(e), "error");
       }
@@ -94,6 +125,7 @@ export function focusPolling() {
       if (!sameConnection()) return;
       api.setLive(readKeys(), wasPolling, undefined, connectionId).catch(() => undefined);
       state.polling = wasPolling;
+      emit("connection");
     },
   };
 }
@@ -141,9 +173,18 @@ function batteryPanel(box: HTMLElement): () => void {
         )
       : null;
 
+  let renderedPhase = "";
+  let progressEl: HTMLProgressElement | null = null;
   const render = () => {
     const st = test.status();
     const r = test.result;
+    const phaseKey = `${st.step}:${st.charge}:${st.hold ?? ""}:${st.progress > 0}:${Boolean(r.rest)}:${Boolean(r.crank)}:${Boolean(r.idle)}:${Boolean(r.loaded)}:${r.crank === null ? r.crankMissed : ""}:${isDemo()}`;
+    if (phaseKey === renderedPhase) {
+      if (progressEl && st.progress > 0) progressEl.value = st.progress;
+      return;
+    }
+    renderedPhase = phaseKey;
+    progressEl = null;
     const order = ["rest", "crank", "charge"] as const;
     const idx = st.step === "done" ? 3 : order.indexOf(st.step);
     clear(stepsEl);
@@ -155,7 +196,10 @@ function batteryPanel(box: HTMLElement): () => void {
         const sub = demoCharge ? `battery.demo.${st.charge}` : step === "charge" ? `battery.steps.charge.${st.charge}` : `battery.steps.${step}.do`;
         body.push(h("p", null, t(sub)));
         if (st.hold && !demoCharge) body.push(h("p", { class: "warn-text small" }, t(`battery.hold.${st.hold}`)));
-        if (st.progress > 0) body.push(h("progress", { max: 1, value: st.progress }));
+        if (st.progress > 0) {
+          progressEl = h("progress", { max: 1, value: st.progress });
+          body.push(progressEl);
+        }
       }
       if (step === "rest") body.push(readingLine(r.rest, "rest"));
       if (step === "crank") {
@@ -390,6 +434,9 @@ function o2Panel(box: HTMLElement): () => void {
   };
 
   // Readiness and "since codes were cleared": what reveals codes erased before a sale.
+  let disposed = false;
+  const connectionId = state.connectionId;
+  let readinessDone = !live;
   let catalystMonitor: MonitorState | undefined;
   const renderHistory = () => {
     clear(historyEl);
@@ -398,7 +445,11 @@ function o2Panel(box: HTMLElement): () => void {
     if (catalystMonitor) items.push(h("li", null, t("o2test.monitor", { state: t(`vehicle.state.${catalystMonitor}`) })));
     if (clearInfo.distance_since_clear !== undefined) items.push(h("li", null, t("o2test.sinceClearKm", { km: fmtNum(clearInfo.distance_since_clear, 0) })));
     if (clearInfo.warmups_since_clear !== undefined) items.push(h("li", null, t("o2test.sinceClearWarmups", { n: fmtNum(clearInfo.warmups_since_clear, 0) })));
-    historyEl.append(items.length ? h("ul", null, ...items) : h("p", { class: "muted" }, t(live ? "common.loading" : "o2test.historyLive")));
+    historyEl.append(
+      items.length
+        ? h("ul", null, ...items)
+        : h("p", { class: "muted" }, t(!live ? "o2test.historyLive" : readinessDone ? "o2test.historyUnavailable" : "common.loading")),
+    );
     // The distance tells best whether the codes were cleared lately; an
     // incomplete monitor alone also happens long after a clear.
     const km = clearInfo.distance_since_clear;
@@ -482,13 +533,20 @@ function o2Panel(box: HTMLElement): () => void {
     api
       .readReadiness()
       .then((r) => {
+        if (disposed || state.connectionId !== connectionId) return;
+        readinessDone = true;
         catalystMonitor = r.monitors.find((m) => m.key === "catalyst")?.state;
         renderHistory();
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (disposed || state.connectionId !== connectionId) return;
+        readinessDone = true;
+        renderHistory();
+      });
   }
   const offs = [on("frame", onFrame)];
   return () => {
+    disposed = true;
     offs.forEach((f) => f());
     plot.destroy();
     if (live) polling.restore();

@@ -3,7 +3,7 @@ import uPlot from "uplot";
 import { responsivePlot } from "../plot-size";
 import { pickExport } from "../file-dialog";
 import { api, type Session } from "../api";
-import { pidText, t } from "../i18n";
+import { pidText, t, getLang } from "../i18n";
 import { confirmedParameterKeys, displayKeys, emit, isDemo, isLiveAvailable, isMakerKey, isSupported, on, readKeys, setChartKeys, state, vehicleParametersReady, type Series } from "../store";
 import { CALC_KEYS, calcInputs, isCalc } from "../calc";
 import { recordingValues, validFuelSnapshot } from "../fuel-calculation";
@@ -15,22 +15,101 @@ import { cssVar } from "../theme";
 import { busy, button, clear, decimalsFor, displayValue, errorText, h, pidMatches, pidPickerText, pidTip, timestampForFile, toast, unitOf } from "../ui";
 import { fmtNum } from "../i18n";
 import { canImportVehicleData, recordingIsDemo } from "../recording-owner";
-import type { RecordingAnnotation } from "../history";
+import { historyFileName, type RecordingAnnotation } from "../history";
 import { copyCard, drawCard } from "../share";
-import { jumpToFault, recordingDurationMs, recordingKeys } from "../playback";
+import { jumpToFault, recordingDurationMs, recordingKeys, seek } from "../playback";
 import { playbackFaults } from "../playback-faults";
 import { eventLabel } from "../blackbox";
 import { readingLabel, startPolling } from "./dashboard";
 import { recordingFrameIndex, recordingStatistics, type ReadingStatistics, type RecordingRange } from "../recording-statistics";
 
 const PALETTE = ["--c1", "--c2", "--c3", "--c4", "--c5", "--c6"];
+const FALLBACK_COLORS = ["#22d3ee", "#a78bfa", "#f59e0b"];
 const WINDOWS = [30, 60, 300, 900, 0]; // seconds, 0 = all
+export const MAX_OVERLAY_SERIES = 3;
+export type ChartViewMode = "stacked" | "overlay";
 
 const CATEGORY_ORDER = ["engine", "fuel", "air", "temperature", "emissions", "electrical", "vehicle"];
 
 let windowS = 60;
+let viewMode: ChartViewMode = "stacked";
 /** Choice for a recording (opened or replayed); live data uses state.chartKeys. */
 let recChosen: string[] | null = null;
+let recSession: Session | undefined;
+
+export function overlayKeys(keys: string[]): string[] {
+  return keys.slice(0, MAX_OVERLAY_SERIES);
+}
+
+export interface OverlayConfigOpts {
+  viewing: boolean;
+  axisColor: string;
+  gridColor: string;
+  colors: string[];
+  timeLabel: string;
+  timeValue: (v: number | null) => string;
+  xAxisValues?: uPlot.Axis.Values;
+  labelOf: (key: string) => string;
+  unitOfKey: (key: string) => string;
+  decimalsOf: (key: string) => number;
+}
+
+export function buildOverlayConfig(keys: string[], opts: OverlayConfigOpts): {
+  keys: string[];
+  scales: uPlot.Scales;
+  axes: uPlot.Axis[];
+  series: uPlot.Series[];
+} {
+  const capped = overlayKeys(keys);
+  const scales: uPlot.Scales = { x: { time: false } };
+  const axes: uPlot.Axis[] = [
+    {
+      stroke: opts.axisColor,
+      grid: { stroke: opts.gridColor },
+      ticks: { stroke: opts.gridColor },
+      label: opts.timeLabel,
+      labelSize: 18,
+      size: 36,
+      values: opts.xAxisValues,
+    },
+  ];
+  const series: uPlot.Series[] = [
+    { label: opts.timeLabel, value: (_u, v) => opts.timeValue(v) },
+  ];
+  capped.forEach((key, i) => {
+    const scale = `y${i}`;
+    const color = opts.colors[i] ?? FALLBACK_COLORS[i % FALLBACK_COLORS.length];
+    const unit = opts.unitOfKey(key);
+    const decimals = opts.decimalsOf(key);
+    scales[scale] = { auto: true };
+    axes.push({
+      scale,
+      side: i === 0 ? 3 : 1,
+      stroke: color,
+      grid: i === 0 ? { stroke: opts.gridColor } : { show: false },
+      ticks: { stroke: opts.gridColor },
+      size: 56,
+      values: (_u, vals) => vals.map((v) => fmtNum(v, Math.min(decimals, 2))),
+    });
+    series.push({
+      label: unit ? `${opts.labelOf(key)} (${unit})` : opts.labelOf(key),
+      scale,
+      stroke: color,
+      width: 2,
+      spanGaps: false,
+      points: { show: opts.viewing ? (_u, _i, first, last) => last - first < 35 : false },
+      value: (_u, v) => (v == null ? "—" : `${fmtNum(v, decimals)}${unit ? ` ${unit}` : ""}`),
+    });
+  });
+  return { keys: capped, scales, axes, series };
+}
+
+export function cleanupPlots(plots: Iterable<uPlot>, sync: Pick<uPlot.SyncPubSub, "unsub">) {
+  for (const plot of plots) {
+    sync.unsub(plot);
+    plot.destroy();
+  }
+}
 
 function allowsEstimates(session: Session): boolean {
   return validFuelSnapshot(session.fuel_snapshot) && !isDieselFuel(session.fuel_snapshot.fuel);
@@ -147,6 +226,10 @@ export function mount(root: HTMLElement) {
   let excerpt: RecordingRange | undefined;
   let markerTime: number | undefined;
   const recording = viewing?.session ?? state.playback?.session;
+  if (recording !== recSession) {
+    recSession = recording;
+    recChosen = null;
+  }
   const sessionSeries = new Map<string, Series>();
   const overviewSeries = new Map<string, Series>();
   const sampleKeys = new Set(recording ? recordingKeys(recording) : []);
@@ -164,53 +247,71 @@ export function mount(root: HTMLElement) {
   const fullStatistics = new Map<string, Promise<ReadingStatistics | null>>();
   const statisticsRows = new Map<string, HTMLElement>();
   const faultTimes = new Set(faults.map((e) => e.t_ms));
+  const recordingMarkSet = new Set((recording?.marks ?? []).filter((ms) => Number.isFinite(ms) && ms >= 0));
   const marks = [
-    ...(recording?.marks ?? []).filter((ms) => Number.isFinite(ms) && ms >= 0 && !faultTimes.has(ms)).map((ms) => ({ s: ms / 1000, fault: undefined, faultIndex: -1 })),
+    ...[...recordingMarkSet].filter((ms) => !faultTimes.has(ms)).map((ms) => ({ s: ms / 1000, fault: undefined, faultIndex: -1 })),
     ...faults.map((fault, faultIndex) => ({ s: fault.t_ms / 1000, fault, faultIndex })),
   ].sort((a, b) => a.s - b.s);
   const drawMarks = (u: uPlot) => {
     const savedMarks = annotations.filter((annotation) => annotation.kind === "marker");
-    if (!marks.length && !savedMarks.length) return;
+    const sessionMarks = [...recordingMarkSet].sort((a, b) => a - b);
+    const sessionEvents = (recording?.events ?? [])
+      .filter((ev) => Number.isFinite(ev.t_ms) && ev.t_ms >= 0 && !(ev.kind === "manual" && recordingMarkSet.has(ev.t_ms)))
+      .sort((a, b) => a.t_ms - b.t_ms);
+    if (!sessionMarks.length && !sessionEvents.length && !savedMarks.length) return;
     const ctx = u.ctx;
     const { top, height, left, width } = u.bbox;
     const dpr = uPlot.pxRatio;
-    const markColor = cssVar("--danger") || "#ef4444";
+    const maxS = viewing ? Infinity : (state.playback?.posMs ?? 0) / 1000;
+    const infoColor = cssVar("--info") || "#60a5fa";
+    const dangerColor = cssVar("--danger") || "#f87171";
+    const warnColor = cssVar("--warn") || "#fbbf24";
+    const markerColor = cssVar("--c1") || "#22d3ee";
     ctx.save();
-    ctx.strokeStyle = markColor;
-    ctx.fillStyle = markColor;
     ctx.lineWidth = dpr * 1.5;
     ctx.setLineDash([6 * dpr, 4 * dpr]);
     ctx.textAlign = "left";
     ctx.textBaseline = "alphabetic";
     ctx.font = `${11 * dpr}px system-ui, sans-serif`;
-    let previousTime = -1;
-    marks.forEach((mark, i) => {
-      if (mark.s === previousTime || (!viewing && mark.s > (state.playback?.posMs ?? 0) / 1000)) return;
-      previousTime = mark.s;
-      const x = Math.round(u.valToPos(mark.s, "x", true));
-      if (!Number.isFinite(x) || x < left || x > left + width) return;
+    const drawLine = (x: number, color: string) => {
+      ctx.strokeStyle = color;
+      ctx.fillStyle = color;
       ctx.beginPath();
       ctx.moveTo(x, top);
       ctx.lineTo(x, top + height);
       ctx.stroke();
-      if (mark.fault) {
+    };
+    sessionMarks.forEach((ms, i) => {
+      const s = ms / 1000;
+      if (s > maxS) return;
+      const x = Math.round(u.valToPos(s, "x", true));
+      if (!Number.isFinite(x) || x < left || x > left + width) return;
+      drawLine(x, infoColor);
+      ctx.fillText(`★${i + 1}`, x + 4 * dpr, top + 12 * dpr);
+    });
+    let prevEventKey = "";
+    for (const ev of sessionEvents) {
+      const s = ev.t_ms / 1000;
+      if (s > maxS) continue;
+      const isFault = ev.kind === "dtc_stored" || ev.kind === "dtc_pending" || ev.kind === "mil";
+      const dedupeKey = `${s}:${isFault ? "d" : "w"}`;
+      if (dedupeKey === prevEventKey) continue;
+      prevEventKey = dedupeKey;
+      const x = Math.round(u.valToPos(s, "x", true));
+      if (!Number.isFinite(x) || x < left || x > left + width) continue;
+      drawLine(x, isFault ? dangerColor : warnColor);
+      if (isFault) {
         ctx.beginPath();
         ctx.moveTo(x - 5 * dpr, top + 2 * dpr);
         ctx.lineTo(x + 5 * dpr, top + 2 * dpr);
         ctx.lineTo(x, top + 10 * dpr);
         ctx.fill();
-      } else {
-        ctx.fillText(`★${i + 1}`, x + 4 * dpr, top + 12 * dpr);
       }
-    });
-    ctx.strokeStyle = cssVar("--c1") || "#22d3ee";
+    }
     for (const { timeMs } of savedMarks) {
       const x = u.valToPos(timeMs / 1000, "x", true);
       if (!Number.isFinite(x) || x < left || x > left + width) continue;
-      ctx.beginPath();
-      ctx.moveTo(x, top);
-      ctx.lineTo(x, top + height);
-      ctx.stroke();
+      drawLine(x, markerColor);
     }
     ctx.restore();
   };
@@ -229,6 +330,11 @@ export function mount(root: HTMLElement) {
 
   let paused = false;
   const plots = new Map<string, uPlot>();
+  let overlayPlot: uPlot | null = null;
+  let overlayActiveKeys: string[] = [];
+  let builtKeys: string[] = [];
+  const activePlots = (): uPlot[] => (overlayPlot ? [overlayPlot] : [...plots.values()]);
+  const activeKeys = (): string[] => (overlayPlot ? overlayActiveKeys : [...plots.keys()]);
   const chartBox = h("div", { class: "charts" });
   const chips = h("div", { class: "chips" });
   const presetRow = h("div", { class: "chips preset-row", role: "group", "aria-label": t("charts.presets") });
@@ -380,10 +486,10 @@ export function mount(root: HTMLElement) {
     buildPlots();
   };
 
-  const sync = uPlot.sync("obd");
+  const sync = uPlot.sync("obd-charts");
 
   const applyTimeScale = (min: number, max: number) => {
-    plots.forEach((plot) => plot.setScale("x", { min, max: max > min ? max : min + 1 }));
+    for (const plot of activePlots()) plot.setScale("x", { min, max: max > min ? max : min + 1 });
   };
 
   const replayWindow = () => {
@@ -391,19 +497,28 @@ export function mount(root: HTMLElement) {
     if (!p) return;
     const end = p.posMs / 1000;
     let min = Math.max(0, end - windowS);
-    if (!windowS) for (const key of plots.keys()) min = Math.min(min, state.history.get(key)?.t[0] ?? end);
+    if (!windowS) for (const key of activeKeys()) min = Math.min(min, state.history.get(key)?.t[0] ?? end);
     applyTimeScale(min, end);
+  };
+
+  const overlayDataFor = (keys: string[]): uPlot.AlignedData => {
+    const tables = keys.map((k) => dataFor(k));
+    if (!tables.length) return [[]];
+    if (tables.length === 1) return tables[0];
+    if (tables.every((tbl) => tbl[0].length === 0)) return [[], ...tables.map(() => [])];
+    return uPlot.join(tables);
   };
 
   const updateRecordingPlots = () => {
     if (!viewing) return;
     const generation = ++seriesGeneration;
-    const keys = [...plots.keys()];
+    const keys = activeKeys();
     const overview = count === 1 && !excerpt;
     const missing = overview ? keys.filter((key) => !overviewSeries.has(key)) : keys;
     const range = overview ? undefined : viewport;
     const update = () => {
-      plots.forEach((plot, key) => plot.setData(dataFor(key), false));
+      if (overlayPlot) overlayPlot.setData(overlayDataFor(overlayActiveKeys), false);
+      else plots.forEach((plot, key) => plot.setData(dataFor(key), false));
       applyTimeScale(viewport.min, viewport.max);
       syncControls();
     };
@@ -488,12 +603,61 @@ export function mount(root: HTMLElement) {
     plot.setSelect({ left: 0, top: 0, width: 0, height: 0 }, false);
   };
 
+  const attachPlotInteractions = (slot: HTMLElement, plot: uPlot) => {
+    let downX: number | null = null;
+    plot.over.addEventListener("pointerdown", (event) => {
+      downX = event.clientX;
+    });
+    plot.over.addEventListener("click", (event) => {
+      if (viewing || !state.playback) return;
+      if (downX !== null && Math.abs(event.clientX - downX) >= 5) return;
+      if (plot.select.width > 0) return;
+      const x = event.clientX - plot.over.getBoundingClientRect().left;
+      const tPos = plot.posToVal(x, "x");
+      if (Number.isFinite(tPos) && tPos >= 0) seek(tPos * 1000);
+    });
+    if (!viewing) return;
+    slot.addEventListener("mousedown", () => slot.focus({ preventScroll: true }), true);
+    slot.addEventListener("keydown", (event) => {
+      if (event.target !== slot || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      if (event.key === "ArrowLeft") stepWindow(-1);
+      else if (event.key === "ArrowRight") stepWindow(1);
+      else if (event.key === "1") moveWindow(-1);
+      else if (event.key === "2") moveWindow(1);
+      else if (archive && event.key.toLowerCase() === "m") {
+        if (!event.repeat) addMarker();
+      } else return;
+      event.preventDefault();
+    });
+    plot.over.addEventListener("pointermove", (event) => {
+      const value = plot.posToVal(event.clientX - plot.over.getBoundingClientRect().left, "x");
+      if (Number.isFinite(value)) markerTime = value;
+    });
+    slot.addEventListener("wheel", (event) => {
+      if (!event.ctrlKey || !event.deltaY) return;
+      event.preventDefault();
+      const x = event.clientX - plot.over.getBoundingClientRect().left;
+      zoom(event.deltaY < 0 ? 1 : -1, plot.posToVal(x, "x"));
+    }, { passive: false });
+    slot.addEventListener("dblclick", () => showAt(0, 1));
+  };
+
+  const destroyCurrentPlots = () => {
+    cleanupPlots(activePlots(), sync);
+    plots.clear();
+    overlayPlot = null;
+    overlayActiveKeys = [];
+    builtKeys = [];
+  };
+
+  let initialBuild = 0;
   const buildPlots = () => {
+    cancelAnimationFrame(initialBuild);
+    initialBuild = 0;
     ++seriesGeneration;
     ++statisticsGeneration;
     statisticsRows.clear();
-    plots.forEach((p) => p.destroy());
-    plots.clear();
+    destroyCurrentPlots();
     clear(chartBox);
     const sel = selected();
     for (const key of sessionSeries.keys()) if (!sel.includes(key)) sessionSeries.delete(key);
@@ -503,23 +667,56 @@ export function mount(root: HTMLElement) {
       syncControls();
       return;
     }
-    sel.forEach((key, i) => {
-      const color = cssVar(PALETTE[i % PALETTE.length]) || "#22d3ee";
-      const unit = unitOf(key);
+    const axisColor = cssVar("--muted");
+    const gridColor = cssVar("--grid");
+    const xValues = viewing
+      ? (_u: uPlot, values: number[], _axis: number, _space: number, increment: number) =>
+          values.map((v) => recordingTime(v, increment < 0.1 ? 2 : increment < 1 ? 1 : 0))
+      : undefined;
+    const xSeriesValue = (v: number | null) => (v == null ? "—" : viewing ? recordingTime(v, 2) : fmtNum(v, 1));
+
+    if (viewMode === "overlay") {
+      overlayActiveKeys = overlayKeys(sel);
+      builtKeys = [...overlayActiveKeys];
+      const colors = overlayActiveKeys.map((_, i) => cssVar(PALETTE[i % PALETTE.length]) || FALLBACK_COLORS[i % FALLBACK_COLORS.length]);
+      const cfg = buildOverlayConfig(overlayActiveKeys, {
+        viewing: !!viewing,
+        axisColor,
+        gridColor,
+        colors,
+        timeLabel: t(viewing ? "charts.elapsedTime" : "charts.time"),
+        timeValue: xSeriesValue,
+        xAxisValues: xValues,
+        labelOf: (k) => pidText(k).short,
+        unitOfKey: unitOf,
+        decimalsOf: decimalsFor,
+      });
+      const legendItems = cfg.keys.map((k, i) => {
+        const unit = unitOf(k);
+        return h(
+          "span",
+          { class: "chart-legend-item" },
+          h("span", { class: "chart-legend-swatch", style: `background:${colors[i]}` }),
+          h("strong", null, pidText(k).name),
+          unit ? h("span", { class: "muted" }, ` (${unit})`) : null,
+          pidTip(k),
+        );
+      });
       const wrap = h("div", { class: "chart-card" });
-      const title = h("div", { class: "chart-title" }, h("strong", null, pidText(key).name), h("span", { class: "muted" }, unit ? ` (${unit})` : ""), pidTip(key));
-      const slot = h("div", viewing ? { tabIndex: 0, role: "region", "aria-label": pidText(key).name } : {});
-      wrap.append(title, slot);
+      const title = h("div", { class: "chart-title chart-overlay-legend" }, ...legendItems);
+      const limitNote = sel.length > MAX_OVERLAY_SERIES ? h("p", { class: "muted small chart-overlay-note" }, t("charts.overlayLimit")) : null;
+      const slot = h("div", viewing ? { tabIndex: 0, role: "region", "aria-label": cfg.keys.map((k) => pidText(k).name).join(", ") } : {});
+      wrap.append(title, limitNote ?? "", slot);
       if (viewing) {
-        const result = h("div", { class: "recording-statistics" });
-        statisticsRows.set(key, result);
-        wrap.append(result);
+        for (const key of cfg.keys) {
+          const result = h("div", { class: "recording-statistics" });
+          statisticsRows.set(key, result);
+          wrap.append(h("div", { class: "muted small chart-overlay-stat-head" }, pidText(key).name), result);
+        }
       }
       chartBox.append(wrap);
-      const axisColor = cssVar("--muted");
-      const gridColor = cssVar("--grid");
-      const plot = responsivePlot(slot, {
-        height: 170,
+      overlayPlot = responsivePlot(slot, {
+        height: 260,
         cursor: {
           sync: {
             key: sync.key,
@@ -528,65 +725,70 @@ export function mount(root: HTMLElement) {
           drag: { x: true, y: false, setScale: !viewing },
         },
         legend: { show: true },
-        scales: { x: { time: false } },
+        scales: cfg.scales,
         hooks: { draw: [drawMarks], setSelect: viewing ? [onRecordingSelection] : undefined },
-        axes: [
-          {
-            stroke: axisColor, grid: { stroke: gridColor }, ticks: { stroke: gridColor },
-            label: t(viewing ? "charts.elapsedTime" : "charts.time"), labelSize: 18, size: 36,
-            values: viewing ? (_u, values, _axis, _space, increment) =>
-              values.map((v) => recordingTime(v, increment < 0.1 ? 2 : increment < 1 ? 1 : 0)) : undefined,
+        axes: cfg.axes,
+        series: cfg.series,
+      }, overlayDataFor(cfg.keys));
+      attachPlotInteractions(slot, overlayPlot);
+    } else {
+      builtKeys = [...sel];
+      sel.forEach((key, i) => {
+        const color = cssVar(PALETTE[i % PALETTE.length]) || "#22d3ee";
+        const unit = unitOf(key);
+        const wrap = h("div", { class: "chart-card" });
+        const title = h("div", { class: "chart-title" }, h("strong", null, pidText(key).name), h("span", { class: "muted" }, unit ? ` (${unit})` : ""), pidTip(key));
+        const slot = h("div", viewing ? { tabIndex: 0, role: "region", "aria-label": pidText(key).name } : {});
+        wrap.append(title, slot);
+        if (viewing) {
+          const result = h("div", { class: "recording-statistics" });
+          statisticsRows.set(key, result);
+          wrap.append(result);
+        }
+        chartBox.append(wrap);
+        const plot = responsivePlot(slot, {
+          height: 170,
+          cursor: {
+            sync: {
+              key: sync.key,
+              filters: viewing ? { pub: (type) => type === "mousemove" || type === "mouseleave" } : undefined,
+            },
+            drag: { x: true, y: false, setScale: !viewing },
           },
-          {
-            stroke: axisColor,
-            grid: { stroke: gridColor },
-            ticks: { stroke: gridColor },
-            size: 56,
-            values: (_u, vals) => vals.map((v) => fmtNum(v, Math.min(decimalsFor(key), 2))),
-          },
-        ],
-        series: [
-          { label: t(viewing ? "charts.elapsedTime" : "charts.time"), value: (_u, v) =>
-            v == null ? "—" : viewing ? recordingTime(v, 2) : fmtNum(v, 1) },
-          {
-            label: pidText(key).short,
-            stroke: color,
-            width: 2,
-            fill: color + "22",
-            spanGaps: false,
-            points: { show: viewing ? (_u, _i, first, last) => last - first < 35 : false },
-            value: (_u, v) => (v == null ? "—" : `${fmtNum(v, decimalsFor(key))} ${unit}`),
-          },
-        ],
-      }, dataFor(key));
-      plots.set(key, plot);
-      if (viewing) {
-        slot.addEventListener("mousedown", () => slot.focus({ preventScroll: true }), true);
-        slot.addEventListener("keydown", (event) => {
-          if (event.target !== slot || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-          if (event.key === "ArrowLeft") stepWindow(-1);
-          else if (event.key === "ArrowRight") stepWindow(1);
-          else if (event.key === "1") moveWindow(-1);
-          else if (event.key === "2") moveWindow(1);
-          else if (archive && event.key.toLowerCase() === "m") {
-            if (!event.repeat) addMarker();
-          }
-          else return;
-          event.preventDefault();
-        });
-        plot.over.addEventListener("pointermove", (event) => {
-          const value = plot.posToVal(event.clientX - plot.over.getBoundingClientRect().left, "x");
-          if (Number.isFinite(value)) markerTime = value;
-        });
-        slot.addEventListener("wheel", (event) => {
-          if (!event.ctrlKey || !event.deltaY) return;
-          event.preventDefault();
-          const x = event.clientX - plot.over.getBoundingClientRect().left;
-          zoom(event.deltaY < 0 ? 1 : -1, plot.posToVal(x, "x"));
-        }, { passive: false });
-        slot.addEventListener("dblclick", () => showAt(0, 1));
-      }
-    });
+          legend: { show: true },
+          scales: { x: { time: false } },
+          hooks: { draw: [drawMarks], setSelect: viewing ? [onRecordingSelection] : undefined },
+          axes: [
+            {
+              stroke: axisColor, grid: { stroke: gridColor }, ticks: { stroke: gridColor },
+              label: t(viewing ? "charts.elapsedTime" : "charts.time"), labelSize: 18, size: 36,
+              values: xValues,
+            },
+            {
+              stroke: axisColor,
+              grid: { stroke: gridColor },
+              ticks: { stroke: gridColor },
+              size: 56,
+              values: (_u, vals) => vals.map((v) => fmtNum(v, Math.min(decimalsFor(key), 2))),
+            },
+          ],
+          series: [
+            { label: t(viewing ? "charts.elapsedTime" : "charts.time"), value: (_u, v) => xSeriesValue(v) },
+            {
+              label: pidText(key).short,
+              stroke: color,
+              width: 2,
+              fill: color + "22",
+              spanGaps: false,
+              points: { show: viewing ? (_u, _i, first, last) => last - first < 35 : false },
+              value: (_u, v) => (v == null ? "—" : `${fmtNum(v, decimalsFor(key))} ${unit}`),
+            },
+          ],
+        }, dataFor(key));
+        plots.set(key, plot);
+        attachPlotInteractions(slot, plot);
+      });
+    }
     if (viewing) setRecordingWindow();
     else replayWindow();
     syncControls();
@@ -613,22 +815,35 @@ export function mount(root: HTMLElement) {
     return [xs, ys];
   };
 
+  let pendingSeek = false;
+  let lastPlaybackPos = state.playback?.posMs;
   const refresh = (changeReplayWindow = false) => {
     // An opened recording does not change; redrawing would undo the zoom.
+    const force = changeReplayWindow || pendingSeek;
+    pendingSeek = false;
     const replaying = !!state.playback;
-    if ((!paused || (replaying && changeReplayWindow)) && !viewing) {
-      plots.forEach((p, key) => p.setData(dataFor(key), !replaying));
+    if ((!paused || (replaying && force)) && !viewing) {
+      if (overlayPlot) overlayPlot.setData(overlayDataFor(overlayActiveKeys), !replaying);
+      else plots.forEach((p, key) => p.setData(dataFor(key), !replaying));
       if (replaying) replayWindow();
     }
     syncControls();
   };
 
-  const hasSamples = () => [...plots.values()].some((p) => p.data[1].some((value) => value != null));
+  const hasSamples = () => activePlots().some((p) => p.data.slice(1).some((seriesData) => seriesData.some((value) => value != null)));
 
   /** All visible charts stacked in one picture, each with its title. */
   const composeCharts = (): HTMLCanvasElement | null => {
     if (!hasSamples()) return null;
-    const canvases = [...plots.entries()].map(([k, p]) => ({ key: k, canvas: p.root.querySelector("canvas") as HTMLCanvasElement }));
+    const canvases = overlayPlot
+      ? [{
+          title: overlayActiveKeys.map((k) => `${pidText(k).name}${unitOf(k) ? ` (${unitOf(k)})` : ""}`).join(" · "),
+          canvas: overlayPlot.root.querySelector("canvas") as HTMLCanvasElement,
+        }]
+      : [...plots.entries()].map(([k, p]) => ({
+          title: `${pidText(k).name}${unitOf(k) ? ` (${unitOf(k)})` : ""}`,
+          canvas: p.root.querySelector("canvas") as HTMLCanvasElement,
+        }));
     const scale = uPlot.pxRatio;
     const titleH = Math.round(28 * scale);
     const padding = Math.round(8 * scale);
@@ -644,8 +859,7 @@ export function mount(root: HTMLElement) {
     let y = padding;
     for (const c of canvases) {
       ctx.fillStyle = cssVar("--text") || "#fff";
-      const unit = unitOf(c.key);
-      ctx.fillText(`${pidText(c.key).name}${unit ? ` (${unit})` : ""}`, 12 * scale, y + 18 * scale);
+      ctx.fillText(c.title, 12 * scale, y + 18 * scale);
       y += titleH;
       ctx.drawImage(c.canvas, 0, y);
       y += c.canvas.height;
@@ -752,7 +966,7 @@ export function mount(root: HTMLElement) {
       archive.annotations = annotations;
       archive.saved = true;
       if (annotation.kind === "marker") markerName.value = "";
-      if (!disposed) plots.forEach((plot) => plot.redraw());
+      if (!disposed) activePlots().forEach((plot) => plot.redraw());
       emit("history");
     } catch (error) {
       toast(errorText(error), "error");
@@ -779,6 +993,43 @@ export function mount(root: HTMLElement) {
   const zoomIn = button("+", () => zoom(1), "ghost", { "aria-label": t("charts.zoomIn") });
   const zoomOut = button("−", () => zoom(-1), "ghost", { "aria-label": t("charts.zoomOut") });
   const resetWindow = button(t("charts.fullRecording"), () => showAt(0, 1), "secondary");
+  const defaultExcerptFormat = getLang() === "pt-BR" ? "csv_br" : "csv";
+  const excerptFormatSel = h(
+    "select",
+    { "aria-label": t("charts.exportExcerptFormat") },
+    h("option", { value: "csv_br", selected: defaultExcerptFormat === "csv_br" }, t("sessions.csvBr")),
+    h("option", { value: "csv", selected: defaultExcerptFormat === "csv" }, t("sessions.csv")),
+    h("option", { value: "json" }, t("sessions.json")),
+  );
+  const canExportExcerpt = () => canExport() && duration > 0 && (!!archive || (state.recording.lastFrames > 0 && !state.recording.lastHistoryVehicle?.demo));
+  const exportExcerpt = async () => {
+    if (!viewing || !canExportExcerpt()) return;
+    const format = excerptFormatSel.value as "csv" | "csv_br" | "json";
+    const startMs = Math.max(0, Math.round(viewport.min * 1000));
+    const endMs = Math.min(Math.round(duration * 1000), Math.round(viewport.max * 1000));
+    if (endMs <= startMs) return;
+    const baseName = archive ? historyFileName(archive) : `obd2-trecho-${timestampForFile()}`;
+    const ext = format === "json" ? "json" : "csv";
+    const path = await pickExport(`${baseName}-${Math.round(viewport.min)}s-${Math.round(viewport.max)}s.${ext}`);
+    if (!path || !canExportExcerpt()) return;
+    try {
+      if (archive) {
+        await api.historyExportExcerpt(archive.id, format, path, startMs, endMs, true);
+      } else {
+        const error = await api.exportLastExcerpt(format, path, startMs, endMs, true);
+        if (error) {
+          toast(errorText(error), "error");
+          return;
+        }
+      }
+      toast(t("common.saved", { path }), "ok");
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  };
+  const exportExcerptBtn = button(t("charts.exportExcerpt"), () => busy(exportExcerptBtn, exportExcerpt), "secondary", {
+    title: t("charts.exportExcerptHelp"),
+  });
   const updateRangeControls = () => {
     const width = viewport.max - viewport.min;
     previousWindow.disabled = index === 0 && offset === 0;
@@ -786,12 +1037,39 @@ export function mount(root: HTMLElement) {
     zoomIn.disabled = count >= maxCount;
     zoomOut.disabled = count === 1;
     resetWindow.disabled = count === 1 && !excerpt;
+    exportExcerptBtn.disabled = !canExportExcerpt() || viewport.max <= viewport.min;
+    excerptFormatSel.disabled = !canExportExcerpt();
     const digits = width < 1 && width > 0 ? 2 : width < 10 && width > 0 ? 1 : 0;
     visibleRange.textContent = t(excerpt ? "charts.excerptRange" : "charts.visibleRange", {
       index: index + 1, count,
       from: recordingTime(viewport.min, digits), to: recordingTime(viewport.max, digits),
     });
   };
+  const stackedBtn = h("button", {
+    type: "button",
+    "aria-pressed": String(viewMode === "stacked"),
+    onclick: () => {
+      if (viewMode === "stacked") return;
+      viewMode = "stacked";
+      syncModeButtons();
+      buildPlots();
+    },
+  }, t("charts.stacked"));
+  const overlayBtn = h("button", {
+    type: "button",
+    "aria-pressed": String(viewMode === "overlay"),
+    onclick: () => {
+      if (viewMode === "overlay") return;
+      viewMode = "overlay";
+      syncModeButtons();
+      buildPlots();
+    },
+  }, t("charts.overlay"));
+  const syncModeButtons = () => {
+    stackedBtn.setAttribute("aria-pressed", String(viewMode === "stacked"));
+    overlayBtn.setAttribute("aria-pressed", String(viewMode === "overlay"));
+  };
+  const modeToggle = h("div", { class: "seg", role: "group", "aria-label": t("charts.viewMode") }, stackedBtn, overlayBtn);
   const pauseBtn = button(t("charts.pause"), () => {
     paused = !paused;
     pauseBtn.textContent = paused ? t("charts.resume") : t("charts.pause");
@@ -814,13 +1092,17 @@ export function mount(root: HTMLElement) {
     pauseBtn.disabled = !paused && !data;
     copyBtn.disabled = !data || !canExport();
     exportBtn.disabled = !data || !canExport();
+    if (viewing) {
+      exportExcerptBtn.disabled = !canExportExcerpt() || viewport.max <= viewport.min;
+      excerptFormatSel.disabled = !canExportExcerpt();
+    }
 
     const connected = state.connection === "connected";
     let hint = "";
     if (live()) {
       if (!connected) hint = t("charts.connectToRead");
       else if (!state.polling) hint = t(data ? "charts.historyOnly" : "charts.readingOff");
-      else if (!data && plots.size) hint = t("charts.waitingData");
+      else if (!data && builtKeys.length) hint = t("charts.waitingData");
     }
     if (readingText.textContent !== hint) readingText.textContent = hint;
     readingBanner.hidden = !hint;
@@ -836,6 +1118,7 @@ export function mount(root: HTMLElement) {
     h(
       "div",
       { class: "toolbar" },
+      modeToggle,
       viewing ? null : h("label", { class: "inline" }, h("span", null, t("charts.window")), windowSel),
       viewing ? null : pauseBtn,
       copyBtn,
@@ -861,8 +1144,9 @@ export function mount(root: HTMLElement) {
           window.dispatchEvent(new HashChangeEvent("hashchange"));
         }, "ghost"),
       ),
-      h("div", { class: "row chart-range", role: "group", "aria-label": t("charts.window") },
+      h("div", { class: "row wrap chart-range", role: "group", "aria-label": t("charts.window") },
         visibleRange, zoomOut, zoomIn, previousWindow, nextWindow, resetWindow,
+        excerptFormatSel, exportExcerptBtn,
         h("span", { class: "muted small" }, t("charts.windowKeys"))),
     );
     updateRangeControls();
@@ -919,25 +1203,34 @@ export function mount(root: HTMLElement) {
   page.append(chartBox);
   renderPresets();
   renderChips();
-  const initialBuild = requestAnimationFrame(buildPlots);
+  initialBuild = requestAnimationFrame(buildPlots);
 
   let raf = 0;
+  const scheduleRefresh = () => {
+    if (!raf) raf = requestAnimationFrame(() => ((raf = 0), refresh()));
+  };
   const onTheme = () => buildPlots();
   window.addEventListener("themechange", onTheme);
   const offs = [
-    on("frame", () => {
-      if (!raf) raf = requestAnimationFrame(() => ((raf = 0), refresh()));
+    on("frame", scheduleRefresh),
+    on("seek", () => {
+      pendingSeek = true;
+      scheduleRefresh();
     }),
     // Seeking a replayed recording rebuilds the history from scratch.
     on("playback", () => {
-      if (!raf) raf = requestAnimationFrame(() => ((raf = 0), refresh()));
+      if (state.playback && state.playback.posMs !== lastPlaybackPos) {
+        lastPlaybackPos = state.playback.posMs;
+        pendingSeek = true;
+      }
+      scheduleRefresh();
     }),
     on("live-keys", renderAll),
     on("maker", renderAll),
     // Connecting tells which parameters the car answers.
     on("connection", () => {
       if (archive) refreshAnnotations();
-      if (selected().join() !== [...plots.keys()].join()) {
+      if (selected().join() !== builtKeys.join()) {
         renderAll();
         return;
       }
@@ -954,6 +1247,6 @@ export function mount(root: HTMLElement) {
     window.removeEventListener("themechange", onTheme);
     cancelAnimationFrame(initialBuild);
     cancelAnimationFrame(raf);
-    plots.forEach((p) => p.destroy());
+    destroyCurrentPlots();
   };
 }

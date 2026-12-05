@@ -54,11 +54,9 @@ impl Pedido {
     }
 }
 
-/// Um pedido por PID do modo 01, mais o `0900`.
+/// Um pedido por PID do modo 01.
 pub fn montar_pedidos(pids: &[(u8, usize)]) -> Vec<Pedido> {
-    let mut unicos: Vec<Pedido> = pids.iter().map(|p| Pedido::novo(1, vec![*p])).collect();
-    unicos.push(Pedido::novo(9, vec![(0x00, 4)]));
-    unicos
+    pids.iter().map(|p| Pedido::novo(1, vec![*p])).collect()
 }
 
 /// Tamanho de grupo que junta os PIDs enquanto a resposta cabe numa única
@@ -167,7 +165,7 @@ pub fn classificar(raw: &str, enviado: &str, p: &Pedido) -> (Resultado, usize, V
     }
     let sem_dados = linhas.iter().any(|l| compacta(l).contains("NODATA"));
     let mensagens = assemble_messages(&linhas);
-    let (mut respostas, mut cortada) = (0, false);
+    let (mut respostas, mut completa, mut parcial) = (0, false, false);
     let mut valores = Vec::new();
     for m in mensagens
         .iter()
@@ -176,9 +174,10 @@ pub fn classificar(raw: &str, enviado: &str, p: &Pedido) -> (Resultado, usize, V
         respostas += 1;
         let mut i = 1;
         let mut lidos = Vec::new();
+        let mut ok = true;
         for &(pid, n) in &p.pids {
             if m.get(i) != Some(&pid) || i + 1 + n > m.len() {
-                cortada = true;
+                ok = false;
                 break;
             }
             let v = m[i + 1..i + 1 + n]
@@ -187,8 +186,16 @@ pub fn classificar(raw: &str, enviado: &str, p: &Pedido) -> (Resultado, usize, V
             lidos.push((format!("{:02X}{pid:02X}", p.modo), v));
             i += 1 + n;
         }
-        if valores.is_empty() {
-            valores = lidos;
+        if ok {
+            if !completa {
+                valores = lidos;
+                completa = true;
+            }
+        } else {
+            parcial = true;
+            if !completa && lidos.len() > valores.len() {
+                valores = lidos;
+            }
         }
     }
     let resultado = if respostas == 0 && sem_dados {
@@ -205,7 +212,7 @@ pub fn classificar(raw: &str, enviado: &str, p: &Pedido) -> (Resultado, usize, V
         }
     } else if respostas == 0 {
         Resultado::Erro
-    } else if cortada {
+    } else if !completa && parcial {
         Resultado::Cortada
     } else {
         Resultado::Ok
@@ -390,7 +397,7 @@ pub struct Medida<'a> {
     pub elm: &'a mut Elm327,
     /// PIDs do modo 01 suportados pelo carro.
     pub pids: Vec<(u8, usize)>,
-    /// Um pedido por PID (mais o `0900`).
+    /// Um pedido por PID do modo 01.
     pub unicos: Vec<Pedido>,
 }
 
@@ -1006,6 +1013,40 @@ mod testes {
             classificar("41 0C 1A F8 0D\r\r>", "010C0D", &grupo).0,
             Resultado::Cortada
         );
+        // Resposta parcial de outra central antes da resposta completa do motor.
+        let (r, n, v) = classificar(
+            "41 0C 1A F8\r41 0C 1A F8 0D 32\r\r>",
+            "010C0D",
+            &grupo,
+        );
+        assert_eq!(
+            (r, n, v),
+            (
+                Resultado::Ok,
+                2,
+                vec![("010C".to_string(), 6904.0), ("010D".to_string(), 50.0)]
+            )
+        );
+        let (r, n, v) = classificar(
+            "41 0D 32\r41 0C 1A F8 0D 32\r\r>",
+            "010C0D",
+            &grupo,
+        );
+        assert_eq!((r, n, v.len()), (Resultado::Ok, 2, 2));
+    }
+
+    #[test]
+    fn montar_pedidos_exclui_0900_para_comparacao_modo01() {
+        let pedidos: Vec<String> = montar_pedidos(PIDS_MODO01)
+            .into_iter()
+            .map(|p| p.cmd)
+            .collect();
+        let grupos1: Vec<String> = montar_grupos(PIDS_MODO01, 1)
+            .into_iter()
+            .map(|p| p.cmd)
+            .collect();
+        assert_eq!(pedidos, grupos1);
+        assert!(!pedidos.iter().any(|c| c == "0900"));
     }
 
     #[test]

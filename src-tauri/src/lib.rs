@@ -531,9 +531,18 @@ fn open_adapter(
                 )
             };
             remaining(Duration::MAX)?;
-            if *baud_rate != 0 {
-                log(*baud_rate);
-                let t = obd_core::transport::serial::SerialTransport::open(port, *baud_rate)?;
+            let fixed_baud = if *baud_rate != 0 {
+                Some(*baud_rate)
+            } else if obd_core::transport::serial::is_bluetooth(port) {
+                // On Bluetooth the COM baud rate does not matter, so probing 5
+                // speeds only wastes seconds and can confuse clone radios.
+                Some(COMMON_BAUD_RATES[0])
+            } else {
+                None
+            };
+            if let Some(rate) = fixed_baud {
+                log(rate);
+                let t = obd_core::transport::serial::SerialTransport::open(port, rate)?;
                 return Ok(setup(Box::new(t))?);
             }
             // One opening: the quick speed probe runs on the same port.
@@ -544,10 +553,8 @@ fn open_adapter(
                 Err(e) if retryable(&e) => e,
                 Err(e) => return Err(e.into()),
             };
-            // No quick answer: a full ATZ at every other speed, but only on a
-            // cable. On Bluetooth the speed does not matter, and reopening
-            // just reconnects the radio for nothing.
-            if found.is_some() || obd_core::transport::serial::is_bluetooth(port) {
+            // No quick answer: a full ATZ at every other speed, only on a cable.
+            if found.is_some() {
                 return Err(last.into());
             }
             for &rate in &COMMON_BAUD_RATES[1..] {
@@ -1595,6 +1602,166 @@ async fn get_recording_status(state: State<'_, AppState>) -> CmdResult<Recording
 }
 
 /// Saves the last recording. `format`: `csv`, `csv_br` or `json`.
+pub(crate) fn check_not_demo_export(state: &AppState) -> CmdResult<()> {
+    if state.is_demo() {
+        return Err(CmdError::other(
+            "demo_artifact",
+            "exports unavailable in demo mode",
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn ai_privacy(state: &AppState) -> obd_ai::Privacy {
+    state
+        .ai_dir
+        .lock()
+        .unwrap()
+        .as_deref()
+        .map(obd_ai::Config::load)
+        .unwrap_or_default()
+        .privacy
+}
+
+pub(crate) fn excerpt_extensions(format: &str) -> CmdResult<&'static [&'static str]> {
+    match format {
+        "csv" | "csv_br" => Ok(&["csv"]),
+        "json" => Ok(&["json"]),
+        "md" => Ok(&["md"]),
+        _ => Err(CmdError::other("format", "unknown export format")),
+    }
+}
+
+pub(crate) fn parse_csv_style(csv_style: &str) -> CmdResult<CsvStyle> {
+    match csv_style {
+        "csv" => Ok(CsvStyle::Standard),
+        "csv_br" => Ok(CsvStyle::ExcelBr),
+        _ => Err(CmdError::other("format", "unknown csv style")),
+    }
+}
+
+pub(crate) fn parse_privacy(privacy: &str) -> CmdResult<obd_ai::Privacy> {
+    match privacy {
+        "private" => Ok(obd_ai::Privacy::Private),
+        "full" => Ok(obd_ai::Privacy::Full),
+        _ => Err(CmdError::other("format", "unknown privacy mode")),
+    }
+}
+
+fn last_recording_for_export(
+    state: &AppState,
+    recording_id: Option<&str>,
+) -> CmdResult<(Option<String>, Arc<Session>, history::HistoryVehicle, bool)> {
+    let r = state.recorder.lock().unwrap();
+    let id = r
+        .last_capture
+        .as_ref()
+        .map(|(capture, _, _)| capture.id.clone());
+    let vehicle = r
+        .last_capture
+        .as_ref()
+        .map(|(capture, _, _)| capture.vehicle.clone())
+        .unwrap_or_default();
+    let unsaved = r
+        .last_capture
+        .as_ref()
+        .is_some_and(|(capture, _, _)| capture.vehicle.demo);
+    if recording_id.is_some_and(|expected| id.as_deref() != Some(expected)) {
+        return Err(CmdError::other("no_recording", "recording changed"));
+    }
+    let session = r
+        .last
+        .clone()
+        .ok_or_else(|| CmdError::other("no_recording", "nothing recorded yet"))?;
+    Ok((id, session, vehicle, unsaved))
+}
+
+#[tauri::command]
+async fn export_last_excerpt(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    format: String,
+    path: String,
+    start_ms: u64,
+    end_ms: u64,
+    preserve_clock: bool,
+) -> CmdResult<()> {
+    check_not_demo_export(&state)?;
+    if start_ms > end_ms {
+        return Err(CmdError::other("format", "invalid excerpt range"));
+    }
+    let extensions = excerpt_extensions(&format)?;
+    let (id, session, vehicle, unsaved) = last_recording_for_export(&state, None)?;
+    if unsaved || history::is_demo_session(&session) {
+        return Err(CmdError::other("file", "this recording is memory-only"));
+    }
+    let path = files::write_grant(&state, &path, extensions)?;
+    let privacy = ai_privacy(&state);
+    blocking(move || {
+        let sliced = session.slice(start_ms, end_ms, preserve_clock);
+        write_excerpt(&sliced, &vehicle, &format, &path, privacy, true)?;
+        debug::saved("recording_excerpt_export", &path);
+        if let Some(id) = id {
+            let _ = history::keep_exported_recording(&app.state::<AppState>(), &id);
+            ai::schedule_saved_sync(app.clone());
+        }
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn export_last_bundle(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+    csv_style: String,
+    privacy: String,
+    portuguese: bool,
+    report_html: Option<String>,
+) -> CmdResult<()> {
+    check_not_demo_export(&state)?;
+    parse_csv_style(&csv_style)?;
+    let parsed_privacy = parse_privacy(&privacy)?;
+    if report_html
+        .as_ref()
+        .is_some_and(|html| html.len() > 32 * 1024 * 1024)
+    {
+        return Err(CmdError::other("file", "report too large"));
+    }
+    let (id, session, vehicle, unsaved) = last_recording_for_export(&state, None)?;
+    if unsaved || history::is_demo_session(&session) {
+        return Err(CmdError::other("file", "this recording is memory-only"));
+    }
+    let path = files::write_grant(&state, &path, &["zip"])?;
+    let report_pdf = match report_html.as_ref() {
+        Some(html) => pdf::render_html_to_pdf_bytes(&app, html.clone(), false)
+            .await
+            .ok(),
+        None => None,
+    };
+    blocking(move || {
+        write_diagnostic_bundle(
+            &path,
+            &session,
+            &vehicle,
+            &[],
+            &csv_style,
+            parsed_privacy,
+            portuguese,
+            report_html.as_deref(),
+            report_pdf.as_deref(),
+        )?;
+        debug::saved("diagnostic_bundle", &path);
+        if let Some(id) = id {
+            let _ = history::keep_exported_recording(&app.state::<AppState>(), &id);
+            ai::schedule_saved_sync(app.clone());
+        }
+        Ok(())
+    })
+    .await
+}
+
 #[tauri::command]
 async fn export_session(
     app: AppHandle,
@@ -1603,12 +1770,7 @@ async fn export_session(
     path: String,
     recording_id: Option<String>,
 ) -> CmdResult<Option<CmdError>> {
-    if state.is_demo() {
-        return Err(CmdError::other(
-            "demo_artifact",
-            "exports unavailable in demo mode",
-        ));
-    }
+    check_not_demo_export(&state)?;
     let (id, session, unsaved) = {
         let r = state.recorder.lock().unwrap();
         let id = r
@@ -1656,17 +1818,464 @@ async fn export_session(
     .await
 }
 
-fn write_recording(session: &Session, format: &str, path: &std::path::Path) -> CmdResult<()> {
-    let text = match format {
-        // UTF-8 BOM so Excel shows accents and units (°C) correctly.
-        "csv" => format!("\u{FEFF}{}", session.to_csv(CsvStyle::Standard)),
-        "csv_br" => format!("\u{FEFF}{}", session.to_csv(CsvStyle::ExcelBr)),
-        "json" => session
-            .try_to_json()
-            .map_err(|e| CmdError::other("file", e))?,
-        other => return Err(CmdError::other("format", format!("unknown format {other}"))),
+fn write_csv_num(
+    out: &mut impl std::io::Write,
+    buf: &mut String,
+    dec: char,
+    v: f64,
+) -> std::io::Result<()> {
+    use std::fmt::Write as _;
+
+    buf.clear();
+    let _ = write!(buf, "{v}");
+    if dec == ','
+        && let Some(p) = buf.find('.')
+    {
+        buf.replace_range(p..p + 1, ",");
+    }
+    out.write_all(buf.as_bytes())
+}
+
+fn write_recording_csv(
+    session: &Session,
+    style: CsvStyle,
+    out: &mut impl std::io::Write,
+) -> std::io::Result<()> {
+    let (sep, dec) = match style {
+        CsvStyle::Standard => (b',', '.'),
+        CsvStyle::ExcelBr => (b';', ','),
     };
-    files::write_atomic(path, text.as_bytes()).map_err(|e| CmdError::other("file", e))
+    let present = session.reading_keys();
+    let mut cols: Vec<(&str, &str)> = session
+        .pids
+        .iter()
+        .filter(|p| present.contains(&p.key.as_str()))
+        .map(|p| (p.key.as_str(), p.unit.as_str()))
+        .collect();
+    for k in present {
+        if !cols.iter().any(|(c, _)| *c == k) {
+            cols.push((k, ""));
+        }
+    }
+    let mut marked = vec![
+        0usize;
+        if session.marks.is_empty() {
+            0
+        } else {
+            session.frames.len()
+        }
+    ];
+    for m in &session.marks {
+        let i = session.frames.partition_point(|f| f.t_ms < *m);
+        if let Some(n) = marked.get_mut(i.min(session.frames.len().saturating_sub(1))) {
+            *n += 1;
+        }
+    }
+
+    // UTF-8 BOM so Excel shows accents and units (°C) correctly.
+    out.write_all("\u{FEFF}time_s".as_bytes())?;
+    for (key, unit) in &cols {
+        out.write_all(&[sep])?;
+        out.write_all(key.as_bytes())?;
+        if !unit.is_empty() {
+            write!(out, " ({unit})")?;
+        }
+    }
+    if !session.marks.is_empty() {
+        out.write_all(&[sep])?;
+        out.write_all(b"mark")?;
+    }
+    out.write_all(b"\r\n")?;
+
+    let mut num_buf = String::with_capacity(32);
+    for (i, f) in session.frames.iter().enumerate() {
+        write_csv_num(out, &mut num_buf, dec, f.t_ms as f64 / 1000.0)?;
+        for (key, _) in &cols {
+            out.write_all(&[sep])?;
+            if let Some(v) = f.values.get(key) {
+                write_csv_num(out, &mut num_buf, dec, *v)?;
+            }
+        }
+        if !session.marks.is_empty() {
+            out.write_all(&[sep])?;
+            if marked[i] > 0 {
+                write!(out, "{}", marked[i])?;
+            }
+        }
+        out.write_all(b"\r\n")?;
+    }
+    Ok(())
+}
+
+fn write_recording(session: &Session, format: &str, path: &std::path::Path) -> CmdResult<()> {
+    match format {
+        "csv" => files::write_atomic_with(path, |out| {
+            write_recording_csv(session, CsvStyle::Standard, out)
+        })
+        .map_err(|e| CmdError::other("file", e)),
+        "csv_br" => files::write_atomic_with(path, |out| {
+            write_recording_csv(session, CsvStyle::ExcelBr, out)
+        })
+        .map_err(|e| CmdError::other("file", e)),
+        "json" => files::write_atomic_with(path, |out| {
+            serde_json::to_writer(&mut *out, &session.file()).map_err(std::io::Error::other)
+        })
+        .map_err(|e| CmdError::other("file", e)),
+        other => Err(CmdError::other("format", format!("unknown format {other}"))),
+    }
+}
+
+pub(crate) fn write_excerpt(
+    session: &Session,
+    vehicle: &history::HistoryVehicle,
+    format: &str,
+    path: &std::path::Path,
+    privacy: obd_ai::Privacy,
+    portuguese: bool,
+) -> CmdResult<()> {
+    if format == "md" {
+        let export = analysis_export::Export {
+            vehicle,
+            session: Some(session),
+            annotations: &[],
+            debug: None,
+            privacy,
+            portuguese,
+        };
+        let summary = export.summary()?;
+        return files::write_atomic_with(path, |out| {
+            export
+                .write(out, &summary, true)
+                .map_err(|e| std::io::Error::other(e.message))
+        })
+        .map_err(|e| CmdError::other("file", e));
+    }
+    write_recording(session, format, path)
+}
+
+fn html_escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+}
+
+fn render_fallback_report_html(
+    session: &Session,
+    vehicle: &history::HistoryVehicle,
+    privacy: obd_ai::Privacy,
+    portuguese: bool,
+) -> String {
+    use std::fmt::Write as _;
+
+    let report = obd_core::report::RecordingReport::from_session(session);
+    let mut filter = obd_ai::privacy::Filter::new(privacy, vehicle.profile_name.iter());
+    if let Some(vin) = vehicle.vin.as_deref().or(session.vehicle.vin.as_deref()) {
+        filter.add_vin(vin);
+    }
+    if let Ok(val) = serde_json::to_value(&report) {
+        filter.learn(&val);
+    }
+    let title = if portuguese {
+        "OBD2 Scanner · Relatório de Diagnóstico"
+    } else {
+        "OBD2 Scanner · Diagnostic Report"
+    };
+    let mut html = String::with_capacity(4096);
+    let _ = writeln!(
+        html,
+        "<!doctype html><html lang=\"{}\"><head><meta charset=\"utf-8\"><title>{}</title>\
+        <style>body{{font-family:system-ui,sans-serif;max-width:960px;margin:24px auto;padding:0 16px;color:#111}}\
+        table{{border-collapse:collapse;width:100%;margin:12px 0}}th,td{{border:1px solid #ccc;padding:6px 8px;text-align:left;font-size:13px}}\
+        th{{background:#f5f5f5}}h1,h2{{margin-top:20px}}</style></head><body>",
+        if portuguese { "pt-BR" } else { "en" },
+        html_escape(title)
+    );
+    let _ = writeln!(html, "<h1>{}</h1>", html_escape(title));
+    let _ = writeln!(
+        html,
+        "<p>{}: {} · {}: {} · {}: {:.1} s · {}: {}</p>",
+        if portuguese { "Adaptador" } else { "Adapter" },
+        html_escape(&filter.text(&report.adapter)),
+        if portuguese { "Protocolo" } else { "Protocol" },
+        html_escape(&filter.text(&report.protocol)),
+        if portuguese { "Duração" } else { "Duration" },
+        report.duration_s,
+        if portuguese { "Quadros" } else { "Frames" },
+        report.frames,
+    );
+    if privacy == obd_ai::Privacy::Full {
+        let _ = writeln!(
+            html,
+            "<p>{}: {} · VIN: {}</p>",
+            if portuguese { "Veículo" } else { "Vehicle" },
+            html_escape(vehicle.profile_name.as_deref().unwrap_or("—")),
+            html_escape(
+                vehicle
+                    .vin
+                    .as_deref()
+                    .or(report.vehicle.vin.as_deref())
+                    .unwrap_or("—")
+            ),
+        );
+    }
+    let _ = writeln!(
+        html,
+        "<h2>{}</h2>",
+        if portuguese { "Indícios" } else { "Findings" }
+    );
+    if report.findings.is_empty() {
+        let _ = writeln!(
+            html,
+            "<p>{}</p>",
+            if portuguese {
+                "Nenhum indício automático registrado."
+            } else {
+                "No automatic findings recorded."
+            }
+        );
+    } else {
+        html.push_str("<ul>");
+        for f in &report.findings {
+            let _ = writeln!(
+                html,
+                "<li><strong>{}</strong> ({:?}) · {:.1}–{:.1} s</li>",
+                html_escape(&filter.text(&f.id)),
+                f.severity,
+                f.first_s,
+                f.last_s
+            );
+        }
+        html.push_str("</ul>");
+    }
+    let _ = writeln!(
+        html,
+        "<h2>{}</h2><table><thead><tr><th>{}</th><th>{}</th><th>Min</th><th>{}</th><th>Max</th><th>{}</th></tr></thead><tbody>",
+        if portuguese { "Parâmetros" } else { "Parameters" },
+        if portuguese { "Canal" } else { "Channel" },
+        if portuguese { "Unidade" } else { "Unit" },
+        if portuguese { "Média" } else { "Mean" },
+        if portuguese { "Amostras" } else { "Samples" },
+    );
+    for stat in &report.stats {
+        if privacy == obd_ai::Privacy::Private && obd_ai::privacy::sensitive_key(&stat.key) {
+            continue;
+        }
+        let _ = writeln!(
+            html,
+            "<tr><td>{}</td><td>{}</td><td>{:.3}</td><td>{:.3}</td><td>{:.3}</td><td>{}</td></tr>",
+            html_escape(&stat.key),
+            html_escape(&stat.unit),
+            stat.min,
+            stat.avg,
+            stat.max,
+            stat.count
+        );
+    }
+    html.push_str("</tbody></table></body></html>");
+    html
+}
+
+struct EntryHashWriter<'a, W: std::io::Write + std::io::Seek> {
+    zip: &'a mut zip::ZipWriter<W>,
+    hasher: sha2::Sha256,
+    bytes: u64,
+}
+
+impl<W: std::io::Write + std::io::Seek> std::io::Write for EntryHashWriter<'_, W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let n = self.zip.write(buf)?;
+        use sha2::Digest as _;
+        self.hasher.update(&buf[..n]);
+        self.bytes += n as u64;
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.zip.flush()
+    }
+}
+
+#[derive(Serialize)]
+struct BundleManifestEntry {
+    name: String,
+    bytes: u64,
+    sha256: String,
+}
+
+#[derive(Serialize)]
+struct BundleManifest<'a> {
+    format_version: u32,
+    created_at_unix_ms: u64,
+    privacy: obd_ai::Privacy,
+    csv_style: &'a str,
+    entries: Vec<BundleManifestEntry>,
+}
+
+fn finish_hashed_entry<W: std::io::Write + std::io::Seek>(
+    writer: EntryHashWriter<'_, W>,
+    name: &str,
+    entries: &mut Vec<BundleManifestEntry>,
+) {
+    use sha2::Digest as _;
+    use std::fmt::Write as _;
+    let digest = writer.hasher.finalize();
+    let bytes_slice: &[u8] = digest.as_ref();
+    let mut sha256 = String::with_capacity(bytes_slice.len() * 2);
+    for &b in bytes_slice {
+        let _ = write!(sha256, "{b:02x}");
+    }
+    entries.push(BundleManifestEntry {
+        name: name.to_owned(),
+        bytes: writer.bytes,
+        sha256,
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn write_diagnostic_bundle(
+    path: &std::path::Path,
+    session: &Session,
+    vehicle: &history::HistoryVehicle,
+    annotations: &[history::RecordingAnnotation],
+    csv_style: &str,
+    privacy: obd_ai::Privacy,
+    portuguese: bool,
+    report_html: Option<&str>,
+    report_pdf: Option<&[u8]>,
+) -> CmdResult<()> {
+    use sha2::Digest as _;
+    use std::io::Write as _;
+    use zip::CompressionMethod;
+    use zip::write::{SimpleFileOptions, ZipWriter};
+
+    let style = parse_csv_style(csv_style)?;
+    let export = analysis_export::Export {
+        vehicle,
+        session: Some(session),
+        annotations,
+        debug: None,
+        privacy,
+        portuguese,
+    };
+    let summary_md = export.summary()?;
+    let fallback_html = if report_html.is_none() {
+        Some(render_fallback_report_html(
+            session, vehicle, privacy, portuguese,
+        ))
+    } else {
+        None
+    };
+    let html_str = report_html.or(fallback_html.as_deref()).unwrap_or("");
+
+    files::write_atomic_with(path, |out| {
+        let mut zip = ZipWriter::new(out);
+        let opts = SimpleFileOptions::default()
+            .compression_method(CompressionMethod::Deflated)
+            .large_file(false);
+        let mut manifest_entries = Vec::new();
+
+        // 1. gravacao.json (v3 lossless)
+        {
+            zip.start_file("gravacao.json", opts)
+                .map_err(std::io::Error::other)?;
+            let mut w = EntryHashWriter {
+                zip: &mut zip,
+                hasher: sha2::Sha256::new(),
+                bytes: 0,
+            };
+            serde_json::to_writer(&mut w, &session.file()).map_err(std::io::Error::other)?;
+            finish_hashed_entry(w, "gravacao.json", &mut manifest_entries);
+        }
+
+        // 2. dados.csv
+        {
+            zip.start_file("dados.csv", opts)
+                .map_err(std::io::Error::other)?;
+            let mut w = EntryHashWriter {
+                zip: &mut zip,
+                hasher: sha2::Sha256::new(),
+                bytes: 0,
+            };
+            write_recording_csv(session, style, &mut w)?;
+            finish_hashed_entry(w, "dados.csv", &mut manifest_entries);
+        }
+
+        // 3. relatorio.html
+        {
+            zip.start_file("relatorio.html", opts)
+                .map_err(std::io::Error::other)?;
+            let mut w = EntryHashWriter {
+                zip: &mut zip,
+                hasher: sha2::Sha256::new(),
+                bytes: 0,
+            };
+            w.write_all(html_str.as_bytes())?;
+            finish_hashed_entry(w, "relatorio.html", &mut manifest_entries);
+        }
+
+        // 4. relatorio.pdf (optional, rendered on Windows when report_html provided)
+        if let Some(pdf_bytes) = report_pdf {
+            zip.start_file("relatorio.pdf", opts)
+                .map_err(std::io::Error::other)?;
+            let mut w = EntryHashWriter {
+                zip: &mut zip,
+                hasher: sha2::Sha256::new(),
+                bytes: 0,
+            };
+            w.write_all(pdf_bytes)?;
+            finish_hashed_entry(w, "relatorio.pdf", &mut manifest_entries);
+        }
+
+        // 5. analise_IA_resumo.md
+        {
+            zip.start_file("analise_IA_resumo.md", opts)
+                .map_err(std::io::Error::other)?;
+            let mut w = EntryHashWriter {
+                zip: &mut zip,
+                hasher: sha2::Sha256::new(),
+                bytes: 0,
+            };
+            export
+                .write(&mut w, &summary_md, false)
+                .map_err(|e| std::io::Error::other(e.message))?;
+            finish_hashed_entry(w, "analise_IA_resumo.md", &mut manifest_entries);
+        }
+
+        // 6. analise_IA_completo.md
+        {
+            zip.start_file("analise_IA_completo.md", opts)
+                .map_err(std::io::Error::other)?;
+            let mut w = EntryHashWriter {
+                zip: &mut zip,
+                hasher: sha2::Sha256::new(),
+                bytes: 0,
+            };
+            export
+                .write(&mut w, &summary_md, true)
+                .map_err(|e| std::io::Error::other(e.message))?;
+            finish_hashed_entry(w, "analise_IA_completo.md", &mut manifest_entries);
+        }
+
+        // 7. manifest.json
+        {
+            let manifest = BundleManifest {
+                format_version: 1,
+                created_at_unix_ms: history::now_ms(),
+                privacy,
+                csv_style,
+                entries: manifest_entries,
+            };
+            zip.start_file("manifest.json", opts)
+                .map_err(std::io::Error::other)?;
+            serde_json::to_writer_pretty(&mut zip, &manifest).map_err(std::io::Error::other)?;
+        }
+
+        zip.finish().map_err(std::io::Error::other)?;
+        Ok(())
+    })
+    .map_err(|e| CmdError::other("file", e))
 }
 
 /// Biggest recording file opened (about 20 h of a busy recording): a bigger
@@ -1779,10 +2388,19 @@ async fn interpret_frames(
     .await
 }
 
+fn prepare_save(
+    state: &AppState,
+    path: &str,
+    extensions: &[&str],
+) -> CmdResult<std::path::PathBuf> {
+    check_not_demo_export(state)?;
+    files::write_grant(state, path, extensions)
+}
+
 /// Saves bytes produced by the UI (PNG charts and images of the screens).
 #[tauri::command]
 async fn save_file(state: State<'_, AppState>, path: String, data: Vec<u8>) -> CmdResult<()> {
-    let path = files::write_grant(&state, &path, &["png"])?;
+    let path = prepare_save(&state, &path, &["png"])?;
     blocking(move || {
         files::write_atomic(&path, &data).map_err(|e| CmdError::other("file", e))?;
         debug::saved("image", &path);
@@ -1794,7 +2412,7 @@ async fn save_file(state: State<'_, AppState>, path: String, data: Vec<u8>) -> C
 /// Saves text produced by the UI (HTML report, trip CSV).
 #[tauri::command]
 async fn save_text(state: State<'_, AppState>, path: String, text: String) -> CmdResult<()> {
-    let path = files::write_grant(&state, &path, &["html", "csv", "json"])?;
+    let path = prepare_save(&state, &path, &["html", "csv", "json"])?;
     blocking(move || {
         files::write_atomic(&path, text.as_bytes()).map_err(|e| CmdError::other("file", e))?;
         debug::saved("text", &path);
@@ -1956,7 +2574,11 @@ pub fn run() {
             history::history_load_recording,
             history::history_read_report,
             history::history_export,
+            history::history_export_excerpt,
+            history::history_export_bundle,
             export_session,
+            export_last_excerpt,
+            export_last_bundle,
             files::pick_recording,
             files::pick_export,
             files::load_session,
@@ -2094,5 +2716,300 @@ mod tests {
             last_recording(&state, None).unwrap().adapter,
             "Newer recording"
         );
+    }
+
+    #[test]
+    fn write_recording_streams_json_and_csv_matching_in_memory_output() {
+        let dir = std::env::temp_dir().join(format!("obd2-stream-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let session = Session {
+            pids: vec![PidMeta {
+                key: "coolant_temp".into(),
+                pid: 0x05,
+                unit: "°C".into(),
+                min: -40.0,
+                max: 215.0,
+                category: obd_core::pid::PidCategory::Engine,
+            }],
+            marks: vec![400],
+            frames: vec![
+                obd_core::session::Frame {
+                    t_ms: 0,
+                    values: [("coolant_temp", 82.5)].into(),
+                    ..Default::default()
+                },
+                obd_core::session::Frame {
+                    t_ms: 500,
+                    values: [("coolant_temp", 83.25), ("custom", 1.5)].into(),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+
+        let json_path = dir.join("out.json");
+        write_recording(&session, "json", &json_path).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&json_path).unwrap(),
+            session.try_to_json().unwrap()
+        );
+
+        let csv_path = dir.join("out.csv");
+        write_recording(&session, "csv", &csv_path).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&csv_path).unwrap(),
+            format!("\u{FEFF}{}", session.to_csv(CsvStyle::Standard))
+        );
+
+        let csv_br_path = dir.join("out-br.csv");
+        write_recording(&session, "csv_br", &csv_br_path).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&csv_br_path).unwrap(),
+            format!("\u{FEFF}{}", session.to_csv(CsvStyle::ExcelBr))
+        );
+
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn save_file_and_save_text_are_blocked_in_demo_mode() {
+        let state = AppState::default();
+        *state.adapter.lock().unwrap() = Some(AdapterInfo {
+            transport: "Demo".into(),
+            ..Default::default()
+        });
+        let png = std::env::temp_dir()
+            .join("demo-chart.png")
+            .to_string_lossy()
+            .into_owned();
+        let html = std::env::temp_dir()
+            .join("demo-report.html")
+            .to_string_lossy()
+            .into_owned();
+        assert_eq!(
+            prepare_save(&state, &png, &["png"]).unwrap_err().code,
+            "demo_artifact"
+        );
+        assert_eq!(
+            prepare_save(&state, &html, &["html", "csv", "json"])
+                .unwrap_err()
+                .code,
+            "demo_artifact"
+        );
+    }
+
+    #[test]
+    fn excerpt_export_slices_formats_losslessly_and_blocks_demo() {
+        let dir = std::env::temp_dir().join(format!("obd2-excerpt-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let session = Session {
+            format_version: obd_core::session::FORMAT_VERSION,
+            started_at_unix_ms: 10_000,
+            adapter: "ELM327 (USB)".into(),
+            pids: vec![PidMeta {
+                key: "rpm".into(),
+                pid: 0x0C,
+                unit: "rpm".into(),
+                min: 0.0,
+                max: 8000.0,
+                category: obd_core::pid::PidCategory::Engine,
+            }],
+            marks: vec![1_500],
+            frames: vec![
+                obd_core::session::Frame {
+                    t_ms: 500,
+                    values: [("rpm", 700.0)].into(),
+                    ..Default::default()
+                },
+                obd_core::session::Frame {
+                    t_ms: 1_000,
+                    values: [("rpm", 1000.0)].into(),
+                    sources: [("rpm", 2024.0)].into(),
+                    ..Default::default()
+                },
+                obd_core::session::Frame {
+                    t_ms: 2_000,
+                    values: [("rpm", 1500.0)].into(),
+                    sources: [("rpm", 2024.0)].into(),
+                    ..Default::default()
+                },
+                obd_core::session::Frame {
+                    t_ms: 3_000,
+                    values: [("rpm", 2000.0)].into(),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let vehicle = history::HistoryVehicle::default();
+
+        let rebased = session.slice(1_000, 2_000, false);
+        let json_path = dir.join("excerpt.json");
+        write_excerpt(
+            &rebased,
+            &vehicle,
+            "json",
+            &json_path,
+            obd_ai::Privacy::Private,
+            true,
+        )
+        .unwrap();
+        let opened = read_session(&json_path).unwrap();
+        assert_eq!(opened.started_at_unix_ms, 11_000);
+        assert_eq!(opened.frames.len(), 2);
+        assert_eq!(opened.frames[0].t_ms, 0);
+        assert_eq!(opened.frames[0].sources["rpm"], 2024.0);
+        assert_eq!(opened.frames[1].t_ms, 1_000);
+        assert_eq!(opened.marks, vec![500]);
+
+        let preserved = session.slice(1_000, 2_000, true);
+        let csv_path = dir.join("excerpt.csv");
+        write_excerpt(
+            &preserved,
+            &vehicle,
+            "csv_br",
+            &csv_path,
+            obd_ai::Privacy::Private,
+            true,
+        )
+        .unwrap();
+        let csv = std::fs::read_to_string(&csv_path).unwrap();
+        assert!(csv.contains("1;1000;"));
+        assert!(csv.contains("2;1500"));
+
+        let md_path = dir.join("excerpt.md");
+        write_excerpt(
+            &rebased,
+            &vehicle,
+            "md",
+            &md_path,
+            obd_ai::Privacy::Private,
+            true,
+        )
+        .unwrap();
+        let md = std::fs::read_to_string(&md_path).unwrap();
+        assert!(md.contains("COMPLETO"));
+        assert!(md.contains("M000"));
+
+        // P18: demo state is blocked from exporting.
+        let demo_state = AppState::default();
+        *demo_state.adapter.lock().unwrap() = Some(AdapterInfo {
+            transport: "Demo".into(),
+            ..Default::default()
+        });
+        assert_eq!(check_not_demo_export(&demo_state).unwrap_err().code, "demo_artifact");
+
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn diagnostic_bundle_writes_valid_zip_with_sha256_manifest_and_respects_privacy() {
+        use sha2::{Digest, Sha256};
+        use std::io::Read as _;
+
+        let dir = std::env::temp_dir().join(format!("obd2-bundle-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let vin = "9BWAB45UXRT000123";
+        let mut session = Session {
+            format_version: obd_core::session::FORMAT_VERSION,
+            started_at_unix_ms: 1_764_411_673_000,
+            adapter: "ELM327 (USB)".into(),
+            protocol: "ISO 15765-4 CAN".into(),
+            pids: vec![PidMeta {
+                key: "rpm".into(),
+                pid: 0x0C,
+                unit: "rpm".into(),
+                min: 0.0,
+                max: 8000.0,
+                category: obd_core::pid::PidCategory::Engine,
+            }],
+            frames: vec![obd_core::session::Frame {
+                t_ms: 500,
+                values: [("latitude_deg", -23.55), ("rpm", 900.0)].into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        session.vehicle.vin = Some(vin.into());
+        let vehicle = history::HistoryVehicle {
+            vin: Some(vin.into()),
+            profile_id: Some("p1".into()),
+            profile_name: Some("Onix Segredo".into()),
+            ..Default::default()
+        };
+
+        let bundle_path = dir.join("diagnostico.zip");
+        write_diagnostic_bundle(
+            &bundle_path,
+            &session,
+            &vehicle,
+            &[],
+            "csv_br",
+            obd_ai::Privacy::Private,
+            true,
+            None,
+            None,
+        )
+        .unwrap();
+
+        let mut archive = zip::ZipArchive::new(std::fs::File::open(&bundle_path).unwrap()).unwrap();
+        let mut names: Vec<String> = (0..archive.len())
+            .map(|i| archive.by_index(i).unwrap().name().unwrap().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            [
+                "analise_IA_completo.md",
+                "analise_IA_resumo.md",
+                "dados.csv",
+                "gravacao.json",
+                "manifest.json",
+                "relatorio.html",
+            ]
+        );
+
+        let manifest: serde_json::Value = {
+            let mut f = archive.by_name("manifest.json").unwrap();
+            let mut buf = Vec::new();
+            f.read_to_end(&mut buf).unwrap();
+            serde_json::from_slice(&buf).unwrap()
+        };
+        assert_eq!(manifest["csv_style"], "csv_br");
+        assert_eq!(manifest["privacy"], "private");
+        let entries = manifest["entries"].as_array().unwrap();
+        assert_eq!(entries.len(), 5);
+
+        for entry in entries {
+            let name = entry["name"].as_str().unwrap();
+            let expected_bytes = entry["bytes"].as_u64().unwrap();
+            let expected_sha = entry["sha256"].as_str().unwrap();
+            let mut buf = Vec::new();
+            archive.by_name(name).unwrap().read_to_end(&mut buf).unwrap();
+            assert_eq!(buf.len() as u64, expected_bytes, "{name}");
+            let digest = Sha256::digest(&buf);
+            let digest_bytes: &[u8] = digest.as_ref();
+            let actual_sha: String = digest_bytes
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            assert_eq!(actual_sha, expected_sha, "{name}");
+
+            if name == "gravacao.json" {
+                let reopened = Session::from_json(std::str::from_utf8(&buf).unwrap()).unwrap();
+                assert_eq!(reopened.frames, session.frames);
+            }
+            if matches!(
+                name,
+                "analise_IA_resumo.md" | "analise_IA_completo.md" | "relatorio.html"
+            ) {
+                let text = std::str::from_utf8(&buf).unwrap();
+                assert!(!text.contains(vin), "{name} leaked VIN");
+                assert!(!text.contains("Onix Segredo"), "{name} leaked profile name");
+                assert!(!text.contains("-23.55"), "{name} leaked latitude");
+            }
+        }
+
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

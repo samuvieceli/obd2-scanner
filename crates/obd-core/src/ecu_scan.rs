@@ -205,7 +205,13 @@ fn scan_inner(elm: &mut Elm327) -> Result<Vec<EcuInfo>> {
                 Err(ObdError::NegativeResponse(_)) => {}
                 // No answer at all: this unit does not speak UDS.
                 Err(ObdError::Timeout | ObdError::NoData) if ecu.ids.is_empty() => break,
-                Err(e @ (ObdError::Io(_) | ObdError::Connection(_) | ObdError::Port(..))) => {
+                Err(
+                    e @ (ObdError::Io(_)
+                    | ObdError::Connection(_)
+                    | ObdError::Port(..)
+                    | ObdError::NotConnected
+                    | ObdError::AdapterReset),
+                ) => {
                     return Err(e);
                 }
                 Err(_) => {}
@@ -265,5 +271,72 @@ mod tests {
         assert_eq!(did_text(&[0x01, 0x02]).as_deref(), Some("0102"));
         assert_eq!(did_text(&[0, 0, 0]), None);
         assert_eq!(did_text(b"1K0907115\xFF\xFF").as_deref(), Some("1K0907115"));
+    }
+
+    #[test]
+    fn did_scan_propagates_adapter_reset_and_not_connected() {
+        use crate::elm327::ElmConfig;
+        use crate::transport::Transport;
+        use crate::transport::scripted::ScriptedTransport;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::Duration;
+
+        let cfg = ElmConfig {
+            command_timeout_ms: 300,
+            reset_timeout_ms: 500,
+            search_timeout_ms: 500,
+            ..Default::default()
+        };
+
+        let t = ScriptedTransport::new()
+            .expect("ATH1", "OK\r>")
+            .expect("0100", "7E8 06 41 00 BE 1F A8 13\r>")
+            .expect("ATH0", "OK\r>")
+            .expect("ATSH7E0", "OK\r>")
+            .expect("ATCRA7E8", "OK\r>")
+            .expect("090A", "NO DATA\r>")
+            .expect("0902", "NO DATA\r>")
+            .expect("22F190", "LV RESET\r>")
+            .expect("ATSH7DF", "OK\r>")
+            .expect("ATCRA", "OK\r>");
+        let mut elm = Elm327::new(Box::new(t), cfg.clone());
+        elm.info.protocol_number = "6".into();
+        assert!(matches!(scan_ecus(&mut elm), Err(ObdError::AdapterReset)));
+
+        struct CancelOnSecondDid(ScriptedTransport, Arc<AtomicBool>);
+        impl Transport for CancelOnSecondDid {
+            fn write_all(&mut self, data: &[u8]) -> Result<()> {
+                let cmd = String::from_utf8_lossy(data);
+                if cmd.contains("22F187") {
+                    self.1.store(true, Ordering::Relaxed);
+                }
+                self.0.write_all(data)
+            }
+            fn read(&mut self, buf: &mut [u8], timeout: Duration) -> Result<usize> {
+                self.0.read(buf, timeout)
+            }
+            fn clear_input(&mut self) -> Result<()> {
+                Ok(())
+            }
+            fn describe(&self) -> String {
+                "cancel-did".into()
+            }
+        }
+
+        let cancel = Arc::new(AtomicBool::new(false));
+        let t = ScriptedTransport::new()
+            .expect("ATH1", "OK\r>")
+            .expect("0100", "7E8 06 41 00 BE 1F A8 13\r>")
+            .expect("ATH0", "OK\r>")
+            .expect("ATSH7E0", "OK\r>")
+            .expect("ATCRA7E8", "OK\r>")
+            .expect("090A", "NO DATA\r>")
+            .expect("0902", "NO DATA\r>")
+            .expect("22F190", "62 F1 90 31 47 31\r>");
+        let mut elm = Elm327::new(Box::new(CancelOnSecondDid(t, cancel.clone())), cfg);
+        elm.info.protocol_number = "6".into();
+        elm.set_cancellation(cancel);
+        assert!(matches!(scan_ecus(&mut elm), Err(ObdError::NotConnected)));
     }
 }

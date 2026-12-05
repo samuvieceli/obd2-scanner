@@ -15,7 +15,7 @@ import { deleteJourney, listJourneys, loadLog, saveJourney, type JourneyMeta } f
 import { prefs, profile } from "../prefs";
 import { canImportVehicleData, importOwner as resolveImportOwner } from "../recording-owner";
 import { copyCard, drawCard } from "../share";
-import { emit, isDemo, isSupported, notSaving, on, readKeys, recentValues, state } from "../store";
+import { emit, isDemo, isSupported, notSaving, on, readKeys, recentValues, setTestActive, state } from "../store";
 import { busy, button, clear, displayValue, errorText, fmtValue, h, infoTip, section, timestampForFile, toast, unitOf } from "../ui";
 import { coverageNote, coverageText, driveHistorySection, distanceText, economyText, moneyText, volumeText } from "./drive-history";
 import { fuelCoverage } from "../fuel-coverage";
@@ -60,31 +60,43 @@ const CHECK_WAIT_MS = 4000;
  * seconds, engine speed, battery voltage and coolant temperature. Reading
  * goes back to how it was afterwards.
  */
-async function runCheck(): Promise<CheckItem[]> {
+async function runCheck(): Promise<CheckItem[] | null> {
+  const { connectionId, linkRevision } = state;
+  const sameLink = () => state.connection === "connected" && state.connectionId === connectionId && state.linkRevision === linkRevision;
   const wasPolling = state.polling;
   state.extraKeys = ["rpm", "coolant_temp", "battery_voltage"];
   let values: Record<string, number> = {};
   try {
     await api.setLive(readKeys(), true);
+    if (!sameLink()) return null;
     state.polling = true;
     emit("connection");
     const since = state.lastFrameT;
     const until = Date.now() + CHECK_WAIT_MS;
     // Wait for a frame newer than the ones before the check (or give up).
-    while (Date.now() < until && (state.lastFrameT === since || recentValues().battery_voltage === undefined)) await new Promise((r) => setTimeout(r, 250));
+    while (sameLink() && Date.now() < until && (state.lastFrameT === since || recentValues().battery_voltage === undefined)) {
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    if (!sameLink()) return null;
     values = recentValues();
   } finally {
-    state.extraKeys = [];
-    await api.setLive(readKeys(), wasPolling).catch(() => undefined);
-    state.polling = wasPolling;
-    emit("connection");
+    if (state.connectionId === connectionId) state.extraKeys = [];
+    if (sameLink()) {
+      await api.setLive(readKeys(), wasPolling).catch(() => undefined);
+      if (sameLink()) {
+        state.polling = wasPolling;
+        emit("connection");
+      }
+    }
   }
   const dtcs = await api.readDtcs(getLang()).catch(() => null);
+  if (!sameLink()) return null;
   if (dtcs) {
     state.dtcs = dtcs;
     emit("dtcs");
   }
   const readiness = await api.readReadiness().catch(() => null);
+  if (!sameLink()) return null;
   return evaluate({
     codes: dtcs ? { stored: dtcs.stored.length, pending: dtcs.pending.length, permanent: dtcs.permanent.length, complete: dtcs.storedAvailable !== false && dtcs.pendingAvailable !== false } : undefined,
     mil: readiness?.mil_on,
@@ -213,18 +225,21 @@ export function mount(root: HTMLElement) {
     const startBtn = button(t("journey.start"), async () => {
       await busy(startBtn, () => startJourney());
       renderNow();
-    }, "primary", { class: "btn btn-primary btn-lg", disabled: !canReadTrip() });
+    }, "primary", { class: "btn btn-primary btn-lg", disabled: !canReadTrip() || checking });
     const checkBox = h("div");
     if (lastCheck && !checking) checkBox.append(checkView(lastCheck));
     const checkBtn = button(checking ? t("journey.check.running") : t("journey.check.button"), async () => {
       checking = true;
+      setTestActive("journey-check", true);
       renderNow();
       try {
-        lastCheck = { at: Date.now(), items: await runCheck() };
+        const items = await runCheck();
+        if (items) lastCheck = { at: Date.now(), items };
       } catch (e) {
         toast(errorText(e), "error");
       } finally {
         checking = false;
+        setTestActive("journey-check", false);
         renderNow();
       }
     }, "secondary", { title: t("journey.check.help"), disabled: checking || !connected || !!state.playback });
@@ -640,20 +655,27 @@ export function mount(root: HTMLElement) {
     );
   };
 
+  let renderSeq = 0;
   async function renderMain(meta?: JourneyMeta, log?: JourneyLog) {
+    const seq = ++renderSeq;
     if (compareIds) {
       const all = await listJourneys();
+      if (seq !== renderSeq || !mainBox.isConnected) return;
       const [ma, mb] = compareIds.map((id) => all.find((x) => x.id === id));
       const [la, lb] = await Promise.all([ma && loadLog(ma.id), mb && loadLog(mb.id)]);
+      if (seq !== renderSeq || !mainBox.isConnected) return;
       if (ma && mb && la && lb) return renderCompare(ma, la, mb, lb);
       compareIds = null;
     }
     if (openId && (!meta || !log)) {
       const m = (await listJourneys()).find((x) => x.id === openId);
+      if (seq !== renderSeq || !mainBox.isConnected) return;
       const l = m && (await loadLog(m.id));
+      if (seq !== renderSeq || !mainBox.isConnected) return;
       if (m && l) return renderAnalysis(m, l);
       openId = null;
     }
+    if (seq !== renderSeq || !mainBox.isConnected) return;
     if (meta && log) return renderAnalysis(meta, log);
     return renderList();
   }

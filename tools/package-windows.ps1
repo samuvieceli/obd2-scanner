@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 $release = Join-Path $repo 'target/release'
 $output = Join-Path $repo 'target/dist-release'
@@ -19,8 +19,14 @@ $payload = [ordered]@{
     'LICENSE'         = Join-Path $repo 'LICENSE'
 }
 foreach ($exe in @($installers[0].FullName, $payload['OBD2-Scanner.exe'])) {
-    $signature = Get-Content -LiteralPath $exe -AsByteStream -TotalCount 2
-    if (($signature -join ',') -ne '77,90') {
+    $buffer = New-Object byte[] 2
+    $fs = [System.IO.File]::OpenRead($exe)
+    try {
+        $read = $fs.Read($buffer, 0, 2)
+    } finally {
+        $fs.Dispose()
+    }
+    if ($read -lt 2 -or ($buffer -join ',') -ne '77,90') {
         throw "Executável Windows inválido: $exe"
     }
 }

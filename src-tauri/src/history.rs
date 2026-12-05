@@ -1232,6 +1232,127 @@ pub(crate) async fn history_export(
     .await
 }
 
+#[tauri::command]
+pub(crate) async fn history_export_excerpt(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    format: String,
+    path: String,
+    start_ms: u64,
+    end_ms: u64,
+    preserve_clock: bool,
+) -> CmdResult<()> {
+    crate::check_not_demo_export(&state)?;
+    let (kind, _) = parts(&id)?;
+    if !matches!(kind, Kind::Recording | Kind::Report) {
+        return Err(not_found());
+    }
+    if start_ms > end_ms {
+        return Err(CmdError::other("format", "invalid excerpt range"));
+    }
+    let extensions = crate::excerpt_extensions(&format)?;
+    let dest = files::write_grant(&state, &path, extensions)?;
+    let privacy = crate::ai_privacy(&state);
+    blocking(move || {
+        let state = app.state::<AppState>();
+        crate::check_not_demo_export(&state)?;
+        let root = root(&state)?;
+        let _archive = state.history_io.lock().unwrap();
+        let item = entry(&root, &id)?;
+        let session = load_from(&root, &id)?;
+        if is_demo_session(&session) {
+            return Err(CmdError::other(
+                "demo_artifact",
+                "exports unavailable in demo mode",
+            ));
+        }
+        let sliced = session.slice(start_ms, end_ms, preserve_clock);
+        crate::write_excerpt(&sliced, &item.vehicle, &format, &dest, privacy, true)?;
+        crate::debug::saved("recording_excerpt_export", &dest);
+        mark_saved(&root, &id)?;
+        drop(_archive);
+        crate::ai::schedule_saved_sync(app.clone());
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn history_export_bundle(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    path: String,
+    csv_style: String,
+    privacy: String,
+    portuguese: bool,
+    report_html: Option<String>,
+) -> CmdResult<()> {
+    crate::check_not_demo_export(&state)?;
+    let (kind, _) = parts(&id)?;
+    if !matches!(kind, Kind::Recording | Kind::Report) {
+        return Err(not_found());
+    }
+    crate::parse_csv_style(&csv_style)?;
+    let parsed_privacy = crate::parse_privacy(&privacy)?;
+    if report_html
+        .as_ref()
+        .is_some_and(|html| html.len() > 32 * 1024 * 1024)
+    {
+        return Err(CmdError::other("file", "report too large"));
+    }
+    let dest = files::write_grant(&state, &path, &["zip"])?;
+    let (item, session) = {
+        let app = app.clone();
+        let id = id.clone();
+        blocking(move || {
+            let state = app.state::<AppState>();
+            crate::check_not_demo_export(&state)?;
+            let root = root(&state)?;
+            let _archive = state.history_io.lock().unwrap();
+            let item = entry(&root, &id)?;
+            let session = load_from(&root, &id)?;
+            if is_demo_session(&session) {
+                return Err(CmdError::other(
+                    "demo_artifact",
+                    "exports unavailable in demo mode",
+                ));
+            }
+            Ok((item, session))
+        })
+        .await?
+    };
+    let report_pdf = match report_html.as_ref() {
+        Some(html) => crate::pdf::render_html_to_pdf_bytes(&app, html.clone(), false)
+            .await
+            .ok(),
+        None => None,
+    };
+    blocking(move || {
+        let state = app.state::<AppState>();
+        crate::write_diagnostic_bundle(
+            &dest,
+            &session,
+            &item.vehicle,
+            &item.annotations,
+            &csv_style,
+            parsed_privacy,
+            portuguese,
+            report_html.as_deref(),
+            report_pdf.as_deref(),
+        )?;
+        crate::debug::saved("diagnostic_bundle", &dest);
+        let root = root(&state)?;
+        let _archive = state.history_io.lock().unwrap();
+        mark_saved(&root, &id)?;
+        drop(_archive);
+        crate::ai::schedule_saved_sync(app.clone());
+        Ok(())
+    })
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1673,6 +1794,63 @@ mod tests {
         remove_item(&root, &item).unwrap();
         assert!(!original.exists());
         fs::remove_dir_all(debug_root).unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn history_excerpt_and_bundle_include_annotations_and_reject_demo_or_debug_ids() {
+        use std::io::Read as _;
+
+        let state = state();
+        let root = root(&state).unwrap();
+        let id = record(&state, 10_000, profile_without_vin());
+        let rec_id = format!("recording:{id}");
+        add_annotation(
+            &root,
+            &rec_id,
+            RecordingAnnotation::Marker {
+                time_ms: 1_000,
+                name: "Teste".into(),
+            },
+        )
+        .unwrap();
+
+        let item = entry(&root, &rec_id).unwrap();
+        let loaded = load_from(&root, &rec_id).unwrap();
+        assert!(!is_demo_session(&loaded));
+
+        let bundle_path = root.join("bundle.zip");
+        crate::write_diagnostic_bundle(
+            &bundle_path,
+            &loaded,
+            &item.vehicle,
+            &item.annotations,
+            "csv",
+            obd_ai::Privacy::Full,
+            false,
+            Some("<html><body>ok</body></html>"),
+            None,
+        )
+        .unwrap();
+        let mut archive = zip::ZipArchive::new(fs::File::open(&bundle_path).unwrap()).unwrap();
+        let mut html = String::new();
+        archive
+            .by_name("relatorio.html")
+            .unwrap()
+            .read_to_string(&mut html)
+            .unwrap();
+        assert_eq!(html, "<html><body>ok</body></html>");
+        let mut summary_md = String::new();
+        archive
+            .by_name("analise_IA_resumo.md")
+            .unwrap()
+            .read_to_string(&mut summary_md)
+            .unwrap();
+        assert!(summary_md.contains("1000 ms · Teste"));
+
+        // Non-recording/report IDs (e.g. analysis/debug) are rejected for excerpt/bundle.
+        let (analysis_kind, _) = parts(&format!("analysis:{id}")).unwrap();
+        assert!(!matches!(analysis_kind, Kind::Recording | Kind::Report));
         fs::remove_dir_all(root).unwrap();
     }
 }

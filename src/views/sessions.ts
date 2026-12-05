@@ -8,7 +8,7 @@ import { isDemo, on, state } from "../store";
 import { busy, button, clear, errorText, h, lockBackground, section, timestampForFile, toast } from "../ui";
 import { startPlayback, stopPlayback } from "../playback";
 import { savingDiagnostics } from "../recording-diagnostics";
-import { exportLastRecording, generateRecordingReport, type HistoryEntry } from "../history";
+import { exportLastRecording, exportLastRecordingBundle, generateRecordingReport, type HistoryEntry } from "../history";
 import { toggleRecording } from "./dashboard";
 import { historySection } from "./history";
 import { canSaveLastMinutes, eventsText, saveLastMinutes } from "../blackbox";
@@ -60,15 +60,23 @@ export function mount(root: HTMLElement) {
       toast(errorText(e), "error");
     }
   };
+  const doExportBundle = async () => {
+    try {
+      await exportLastRecordingBundle(state.recording);
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  };
 
-  const exportOption = (format: "csv" | "csv_br" | "json", title: string, desc: string) => {
-    const b = button(title, () => doExport(format), "secondary");
+  const exportOption = (title: string, desc: string, runExport: () => Promise<void>) => {
+    const b = button(title, () => busy(b, runExport), "secondary");
     return { b, el: h("div", { class: "option" }, b, h("p", { class: "muted small" }, desc)) };
   };
   const opts = [
-    exportOption("csv_br", t("sessions.csvBr"), t("sessions.csvBrDesc")),
-    exportOption("csv", t("sessions.csv"), t("sessions.csvDesc")),
-    exportOption("json", t("sessions.json"), t("sessions.jsonDesc")),
+    exportOption(t("sessions.csvBr"), t("sessions.csvBrDesc"), () => doExport("csv_br")),
+    exportOption(t("sessions.csv"), t("sessions.csvDesc"), () => doExport("csv")),
+    exportOption(t("sessions.json"), t("sessions.jsonDesc"), () => doExport("json")),
+    exportOption(t("sessions.bundle"), t("sessions.bundleDesc"), doExportBundle),
   ];
   const exportBtns = opts.map((o) => o.b);
 
@@ -221,10 +229,14 @@ export function mount(root: HTMLElement) {
 
   renderStatus();
   void renderAuto();
+  let disposed = false;
   const tick = setInterval(async () => {
-    if (state.connection !== "connected") return;
+    if (disposed || state.connection !== "connected") return;
+    const connectionId = state.connectionId;
     try {
-      state.recording = await api.recordingStatus();
+      const status = await api.recordingStatus();
+      if (disposed || state.connectionId !== connectionId) return;
+      state.recording = status;
       renderStatus();
     } catch {
       /* ignore */
@@ -237,8 +249,13 @@ export function mount(root: HTMLElement) {
       renderAutoStatus();
     }),
     on("blackbox", () => void renderAuto()),
+    on("profile", () => {
+      renderStatus();
+      void renderAuto();
+    }),
   ];
   return () => {
+    disposed = true;
     clearInterval(tick);
     offs.forEach((f) => f());
     historyOffs.forEach((f) => f());

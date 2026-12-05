@@ -6,9 +6,10 @@
 //! other computer or program on the network can connect.
 //!
 //! Only these messages are answered: `initialize`, `ping`, `tools/list` and
-//! `tools/call` with the three read-only tools of [`crate::tools`] and the
-//! three of [`crate::debug::tools`] (debug sessions, only when the owner
-//! shared them). There
+//! `tools/call` with the six read-only tools of [`crate::tools`] (four
+//! recording tools plus two saved-report tools) and the three of
+//! [`crate::debug::tools`] (debug sessions, only when the owner shared them) —
+//! nine tools in total. There
 //! is no tool to write, delete, change settings or talk to the car. The
 //! settings are read again at every question, so turning access off in the
 //! program takes effect at once, and every tool call is written to the
@@ -16,6 +17,7 @@
 
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use serde_json::{Value, json};
 
@@ -30,8 +32,8 @@ const VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-0
 const MAX_LINE: usize = 64 * 1024;
 
 const INSTRUCTIONS: &str = "Read-only access to car recordings made with OBD2 Scanner \
-(ELM327 OBD-II reader). Start with list_recordings, then get_recording for a summary and \
-get_series for chosen parameters over time. When the owner shared them, the debug sessions \
+(ELM327 OBD-II reader). Start with list_recordings, then get_recording for a summary, \
+get_series for chosen parameters over time, and get_raw_frames for paginated lossless raw frames. When the owner shared them, the debug sessions \
 (list_debug_sessions, get_debug_summary, get_debug_events) show what the program itself did: \
 every command sent to the adapter and its answer with the time it took, connection changes, \
 errors and screens; use them to find why the program or the adapter failed. Readings and automatic findings are hints, \
@@ -43,6 +45,7 @@ With the saved-items scope, use list_reports and get_report for diagnostic repor
 pub struct Server<'a> {
     dir: PathBuf,
     protector: &'a dyn KeyProtector,
+    cache: Mutex<tools::SessionCache>,
 }
 
 impl<'a> Server<'a> {
@@ -50,6 +53,7 @@ impl<'a> Server<'a> {
         Self {
             dir: dir.to_owned(),
             protector,
+            cache: Mutex::new(tools::SessionCache::new()),
         }
     }
 
@@ -133,6 +137,7 @@ impl<'a> Server<'a> {
                     if access_locked {
                         self.call(&params)
                     } else {
+                        self.cache.lock().unwrap().clear();
                         json!({
                             "content": [{"type": "text", "text": "AI data is unavailable: access is off or the AI folder is busy."}],
                             "isError": true
@@ -161,15 +166,18 @@ impl<'a> Server<'a> {
                     None => Err(ToolError::Disabled),
                 }
             } else if cfg.enabled {
+                let mut cache = self.cache.lock().unwrap();
                 Store::open_existing(&self.dir, self.protector)
                     .map_err(ToolError::Store)
-                    .and_then(|store| tools::call(&store, &cfg, tool, &args))
+                    .and_then(|store| tools::call_cached(&store, &cfg, tool, &args, Some(&mut *cache)))
             } else {
+                self.cache.lock().unwrap().clear();
                 Err(ToolError::Disabled)
             };
         // Also fail closed if another program edits settings without taking
         // the shared lock.
         if result.is_ok() && Config::load(&self.dir) != cfg {
+            self.cache.lock().unwrap().clear();
             result = Err(ToolError::Disabled);
         }
         let recording = args
@@ -237,8 +245,16 @@ fn tool_list() -> Value {
         {
             "name": "get_recording",
             "title": "Summary of one recording",
-            "description": "One recording summed up: min, mean, 5th and 95th percentiles, population standard deviation and max of each parameter with its unit, trouble-code and check-engine events, the driver's marks, diagnostic reads (stored/pending codes, freeze frame, readiness monitors, Mode 06) and the program's automatic findings with the second they first appeared.",
-            "inputSchema": {"type": "object", "properties": {"id": id}, "required": ["id"], "additionalProperties": false},
+            "description": "One recording summed up: min, mean, 5th and 95th percentiles, population standard deviation, max, time-weighted mean and running/stopped phases of each parameter with its unit, trouble-code and check-engine events, the driver's marks, diagnostic reads (stored/pending codes, freeze frame, readiness monitors, compacted Mode 06 summary unless include_all_mode06 is true) and the program's trip-wide automatic findings with severity, timestamps, episodes, causes and clues.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": id,
+                    "include_all_mode06": {"type": "boolean", "description": "Set true to include all raw Mode 06 test entries instead of the compact summary (default false)."}
+                },
+                "required": ["id"],
+                "additionalProperties": false
+            },
             "annotations": read_only,
         },
         {
@@ -255,6 +271,25 @@ fn tool_list() -> Value {
                     "max_points": {"type": "integer", "minimum": 2, "maximum": tools::MAX_POINTS},
                 },
                 "required": ["id", "keys"],
+                "additionalProperties": false,
+            },
+            "annotations": read_only,
+        },
+        {
+            "name": "get_raw_frames",
+            "title": "Raw recording frames",
+            "description": "Paginated lossless raw frames (t_ms, values, missing, speed_age_ms, sample_ages_ms, precise, sources) between from_s and to_s seconds from the start, optionally filtered by keys. Returns up to limit frames (default 100, max 250) with total_in_window, next_cursor and truncated.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": id,
+                    "from_s": {"type": "number", "minimum": 0},
+                    "to_s": {"type": "number", "minimum": 0},
+                    "keys": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+                    "cursor": {"type": "integer", "minimum": 0},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": tools::MAX_RAW_FRAMES},
+                },
+                "required": ["id"],
                 "additionalProperties": false,
             },
             "annotations": read_only,
@@ -321,6 +356,7 @@ fn error(id: Value, code: i64, message: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Privacy;
     use crate::crypto::SystemProtector;
     use crate::store::Source;
     use crate::store::tests::{folder, session};
@@ -373,6 +409,7 @@ mod tests {
                 json!("list_recordings"),
                 json!("get_recording"),
                 json!("get_series"),
+                json!("get_raw_frames"),
                 json!("list_reports"),
                 json!("get_report"),
                 json!("list_debug_sessions"),
@@ -740,5 +777,61 @@ mod tests {
             query("get_report", json!({"id": id(Kind::Report)}))["result"]["isError"],
             true
         );
+    }
+
+    #[test]
+    fn mcp_get_raw_frames_and_server_cache_respect_consent_and_privacy() {
+        let d = folder("mcp-raw-cache");
+        let store = Store::open(&d, &SystemProtector).unwrap();
+        let mut s = session(1, "9BWAB45U8LT012345");
+        s.frames[0].values = [("rpm", 800.0), ("latitude_deg", -23.5)].into();
+        let e = store.add(&s, "Meu Carro", Source::Recording, true).unwrap();
+        let mut cfg = Config {
+            enabled: true,
+            privacy: Privacy::Private,
+            ..Config::default()
+        };
+        cfg.save(&d).unwrap();
+
+        let server = Server::new(&d, &SystemProtector);
+        let call = |id, name, args| {
+            format!(
+                "{}\n",
+                req(id, "tools/call", json!({"name": name, "arguments": args}))
+            )
+        };
+        let input = format!(
+            "{}{}",
+            call(1, "get_raw_frames", json!({"id": e.id, "limit": 2})),
+            call(2, "get_raw_frames", json!({"id": e.id, "cursor": 2, "limit": 2}))
+        );
+        let mut out = Vec::new();
+        server.serve(input.as_bytes(), &mut out).unwrap();
+        let replies: Vec<Value> = String::from_utf8(out)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(replies[0]["result"]["isError"], false);
+        let p1: Value = serde_json::from_str(
+            replies[0]["result"]["content"][0]["text"].as_str().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(p1["returned"], 2);
+        assert_eq!(p1["truncated"], true);
+        assert!(p1["frames"][0]["values"].get("latitude_deg").is_none());
+        assert_eq!(server.cache.lock().unwrap().stats(), (1, 1));
+
+        // Turning off consent clears the cache on the very next call.
+        cfg.enabled = false;
+        cfg.save(&d).unwrap();
+        let mut out2 = Vec::new();
+        server
+            .serve(
+                call(3, "get_raw_frames", json!({"id": e.id})).as_bytes(),
+                &mut out2,
+            )
+            .unwrap();
+        assert!(server.cache.lock().unwrap().is_empty());
     }
 }

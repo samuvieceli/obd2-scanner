@@ -445,27 +445,45 @@ fn chart(s: &Session, key: &str) -> Option<(Vec<f64>, Vec<f64>)> {
 fn trip_findings(s: &Session) -> (Vec<TripFinding>, bool) {
     let mut interpreter = Interpreter::new();
     let mut seen: Vec<TripFinding> = Vec::new();
+    let mut active: BTreeSet<String> = BTreeSet::new();
+    let mut elapsed_ms: BTreeMap<String, u64> = BTreeMap::new();
+    let mut prev_eval_ms: Option<u64> = None;
     let mut next_eval = EVALUATE_EVERY_MS;
     let mut last_eval = None;
     let mut mixture_evaluated = false;
     let mut collect = |interpreter: &mut Interpreter, t_ms: u64, seen: &mut Vec<TripFinding>| {
         let t_s = t_ms as f64 / 1000.0;
+        let dt_ms = prev_eval_ms.map_or(EVALUATE_EVERY_MS, |prev| t_ms.saturating_sub(prev));
+        prev_eval_ms = Some(t_ms);
         interpreter.mark_missing(t_s, &[]);
         let findings = interpreter.evaluate();
         mixture_evaluated |= findings
             .iter()
             .any(|f| f.id.starts_with("mixture_") && !f.id.starts_with("mixture_unverified_"));
+        let mut now_active = BTreeSet::new();
         for f in findings
             .into_iter()
             .filter(|f| f.severity > Severity::Ok && interpreter.confirmed_now(&f.id))
         {
+            let was_active = active.contains(&f.id);
+            let step_ms = if was_active {
+                dt_ms
+            } else {
+                EVALUATE_EVERY_MS.min(dt_ms.max(1))
+            };
+            let total_ms = elapsed_ms
+                .entry(f.id.clone())
+                .and_modify(|ms| *ms = ms.saturating_add(step_ms))
+                .or_insert(step_ms);
+            let total_s = ((*total_ms + 500) / 1000).max(1) as u32;
+            now_active.insert(f.id.clone());
             match seen.iter_mut().find(|x| x.id == f.id) {
                 Some(x) => {
-                    if t_s - x.last_s > EVALUATE_EVERY_MS as f64 / 1000.0 {
+                    if !was_active {
                         x.episodes += 1;
                     }
                     x.last_s = t_s;
-                    x.seconds += 1;
+                    x.seconds = total_s;
                     if f.severity > x.severity {
                         x.severity = f.severity;
                         x.values = f.values;
@@ -479,13 +497,14 @@ fn trip_findings(s: &Session) -> (Vec<TripFinding>, bool) {
                     values: f.values,
                     first_s: t_s,
                     last_s: t_s,
-                    seconds: 1,
+                    seconds: total_s,
                     episodes: 1,
                     causes: f.causes,
                     clues: f.clues,
                 }),
             }
         }
+        active = now_active;
     };
     for f in &s.frames {
         if f.t_ms >= next_eval {
@@ -758,5 +777,31 @@ mod tests {
     fn empty_recording() {
         let r = RecordingReport::from_session(&Session::default());
         assert!(r.stats.is_empty() && r.findings.is_empty() && r.charts.is_empty());
+    }
+
+    #[test]
+    fn slow_adapter_findings_keep_single_episode_and_accumulate_real_dt() {
+        // 6 s cadence: two distinct overheating episodes separated by normal temp.
+        let mut frames = Vec::new();
+        for step in 0..45u64 {
+            let t_s = step * 6;
+            let temp = if (24..=84).contains(&t_s) || (132..=192).contains(&t_s) {
+                118.0
+            } else {
+                90.0
+            };
+            frames.push(Frame {
+                t_ms: t_s * 1000,
+                values: [("rpm", 900.0), ("coolant_temp", temp), ("speed", 0.0)].into(),
+                ..Frame::default()
+            });
+        }
+        let (found, _) = trip_findings(&session(frames));
+        let hot = found
+            .iter()
+            .find(|f| f.id == "coolant_overheat")
+            .expect("overheat");
+        assert_eq!(hot.episodes, 2);
+        assert!(hot.seconds >= 80, "expected real dt seconds, got {}", hot.seconds);
     }
 }

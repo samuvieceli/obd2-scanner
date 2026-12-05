@@ -39,6 +39,10 @@ describe("units in texts", () => {
     expect(convertUnitsIn("85–105 °C when warm")).toBe("185–221 °F when warm");
     expect(convertUnitsIn("~101 kPa at sea level")).toBe("~14.6 psi at sea level");
     expect(convertUnitsIn("0.5–1.2 L/h at idle")).toBe("0.13–0.32 gal/h at idle");
+    expect(convertUnitsIn("10 km/L average")).toBe("24 mpg average");
+    saveUnits(UNIT_PRESETS.eu);
+    expect(convertUnitsIn("12.5 km/L average")).toBe("8.0 L/100 km average");
+    saveUnits(UNIT_PRESETS.us);
     expect(convertUnitsIn("{value} °C after {n} min", { value: 105, n: 15 })).toBe("221 °F after {n} min");
     expect(convertUnitsIn("{km} km since", { km: "1,000" })).toBe("621 mi since");
     // Not a value with a unit: left alone.

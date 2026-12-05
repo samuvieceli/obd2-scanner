@@ -336,7 +336,7 @@ export async function openLinkTest(mode: LinkTestMode = "basic") {
   }, "ghost");
   const box = h(
     "dialog",
-    { class: "card sheet", "aria-labelledby": "link-test-title", oncancel: (e: Event) => e.preventDefault() },
+    { class: "card sheet", "aria-labelledby": "link-test-title", oncancel: (e: Event) => { if (testing) e.preventDefault(); }, onclose: () => box.remove() },
     h("h2", { id: "link-test-title" }, t("linkOpt.test")),
     body,
     h("div", { class: "row" }, cancel, close),

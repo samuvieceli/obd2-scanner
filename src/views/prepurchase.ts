@@ -13,7 +13,7 @@
 // ../prepurchase.ts; this file gathers the reads and draws the screen.
 import { api, type DtcInfo, type FreezeFrame } from "../api";
 import { fmtNum, getLang, pidText, t } from "../i18n";
-import { freshValue, isDemo, isSupported, notSaving, on, state } from "../store";
+import { freshValue, isDemo, isSupported, notSaving, on, setTestActive, state } from "../store";
 import { addProfileForVin, prefs, profile, STANDARD_PROFILE } from "../prefs";
 import { canImportVehicleData } from "../recording-owner";
 import { BatteryTest } from "../battery";
@@ -70,7 +70,7 @@ interface Run {
   freeze?: FreezeFrame;
   /** Steps already done (or skipped). */
   done: Set<Step>;
-  origin?: { connectionId: number; linkRevision: number; demo: boolean; unsaved: boolean };
+  origin?: { connectionId: number; linkRevision: number; demo: boolean; unsaved: boolean; vin?: string | null; profileId?: string };
   driveId?: string;
 }
 
@@ -87,6 +87,15 @@ const vehicleReady = () =>
 const matchesOrigin = (r: Run) =>
   vehicleReady() && r.origin?.connectionId === state.connectionId && r.origin.linkRevision === state.linkRevision;
 
+const sameVehicle = (r: Run): boolean => {
+  if (!r.origin || state.connection !== "connected" || state.connectionId !== r.origin.connectionId) return false;
+  if (r.origin.demo !== isDemo()) return false;
+  if (!r.origin.unsaved && (notSaving() || (r.origin.profileId && profile().id !== r.origin.profileId))) return false;
+  const nowVin = normalizeVin(state.vehicle?.identity.vin);
+  if (r.origin.vin && nowVin && r.origin.vin !== nowVin) return false;
+  return true;
+};
+
 export function mount(root: HTMLElement) {
   const page = h("div", { class: "page" });
   root.append(page);
@@ -98,6 +107,7 @@ export function mount(root: HTMLElement) {
     cleanup = undefined;
     clear(page);
     renderedLink = currentLink();
+    setTestActive("prepurchase", !!run && run.step !== "info" && run.step !== "result" && !viewing);
     page.append(h("h1", null, t("prepurchase.title")));
     if (viewing) cleanup = savedView(page, viewing, draw);
     else if (!run) cleanup = startView(page, draw);
@@ -105,11 +115,21 @@ export function mount(root: HTMLElement) {
   };
   draw();
   const offConn = on("connection", () => {
-    if (run && run.step !== "info" && run.step !== "result" && renderedLink !== currentLink()) draw();
+    if (!run || run.step === "info" || run.step === "result") return;
+    if (run.step === "idle" && run.origin && state.connection === "connected" && state.connectionId === run.origin.connectionId && !state.playback) {
+      if (state.link || state.recheckingVehicle || state.identifyingVehicle) return;
+      if (!state.vehicleError && sameVehicle(run)) {
+        run.origin.linkRevision = state.linkRevision;
+        renderedLink = currentLink();
+        return;
+      }
+    }
+    if (renderedLink !== currentLink()) draw();
   });
   return () => {
     offConn();
     cleanup?.();
+    setTestActive("prepurchase", false);
   };
 }
 
@@ -413,7 +433,16 @@ function stepView(page: HTMLElement, r: Run, draw: () => void): (() => void) | v
     );
     return;
   }
-  if (needsCar) r.origin ??= { connectionId: state.connectionId, linkRevision: state.linkRevision, demo: isDemo(), unsaved: notSaving() };
+  if (needsCar) {
+    r.origin ??= {
+      connectionId: state.connectionId,
+      linkRevision: state.linkRevision,
+      demo: isDemo(),
+      unsaved: notSaving(),
+      vin: normalizeVin(r.data.ecuVin ?? state.vehicle?.identity.vin),
+      profileId: notSaving() ? undefined : profile().id,
+    };
+  }
   switch (r.step) {
     case "info":
       return infoStep(box, r, go);
@@ -634,10 +663,26 @@ function idleStep(box: HTMLElement, r: Run, go: Go): () => void {
   let finished = false;
   const current = () => box.isConnected && matchesOrigin(r);
 
+  const linkBanner = h("div", { class: "alert alert-warning", role: "status", hidden: true });
   const statusEl = h("div");
   const liveEl = h("p", { class: "muted small" });
   const finishBtn: HTMLButtonElement = button(t("prepurchase.idle.finishNow"), () => void finish(), "secondary");
   const demoEl = h("div", { class: "actions" });
+  const syncLinkBanner = () => {
+    if (state.link) {
+      linkBanner.hidden = false;
+      linkBanner.textContent =
+        state.link.state === "reconnecting"
+          ? t("link.reconnectingBanner", { attempt: state.link.attempt, s: state.link.nextInS })
+          : t(state.link.state === "reconnected" ? "link.recheckingBanner" : "link.recoveringBanner");
+    } else if (state.recheckingVehicle) {
+      linkBanner.hidden = false;
+      linkBanner.textContent = t("link.recheckingBanner");
+    } else {
+      linkBanner.hidden = true;
+      linkBanner.textContent = "";
+    }
+  };
 
   // While waiting for the start only the voltage is read (every sample helps
   // to see the dip), plus the RPM once the battery test asks for it.
@@ -660,7 +705,7 @@ function idleStep(box: HTMLElement, r: Run, go: Go): () => void {
         h("p", null, t("prepurchase.idle.keepIdling", { s: Math.max(0, Math.round(IDLE_S - s)) })),
         h("progress", { max: 1, value: Math.min(1, s / IDLE_S) }),
       );
-      finishBtn.disabled = s < IDLE_MIN_S;
+      finishBtn.disabled = !!state.link || state.recheckingVehicle || s < IDLE_MIN_S;
     } else {
       statusEl.append(h("h3", null, t("prepurchase.idle.reading")));
     }
@@ -780,6 +825,14 @@ function idleStep(box: HTMLElement, r: Run, go: Go): () => void {
   };
   const onLink = () => {
     if (state.link?.state === "recovering" || state.link?.state === "reconnecting") battery.adapterReset();
+    syncLinkBanner();
+  };
+  const onIdleConn = () => {
+    if (!state.link && !state.recheckingVehicle && !state.identifyingVehicle && !state.vehicleError && sameVehicle(r)) {
+      r.origin!.linkRevision = state.linkRevision;
+    }
+    syncLinkBanner();
+    if (phase === "idle") finishBtn.disabled = !!state.link || state.recheckingVehicle || idle.elapsed(state.lastFrameT) < IDLE_MIN_S;
   };
 
   box.append(
@@ -789,6 +842,7 @@ function idleStep(box: HTMLElement, r: Run, go: Go): () => void {
       ...stepHeader("idle"),
       h("div", { class: "alert alert-warning" }, h("p", null, t("prepurchase.idle.safety"))),
       h("ol", null, ["a", "b", "c"].map((k) => h("li", null, t(`prepurchase.idle.do.${k}`, { min: IDLE_S / 60 })))),
+      linkBanner,
       statusEl,
       liveEl,
       demoEl,
@@ -804,11 +858,12 @@ function idleStep(box: HTMLElement, r: Run, go: Go): () => void {
       ),
     ),
   );
+  syncLinkBanner();
   render();
   void polling.set(keys());
   // Demo: the virtual car stops driving around and idles in the parking lot.
   if (isDemo()) void demoCommand("ATSIMIDLE");
-  const offs = [on("frame", onFrame), on("frame", onDropped), on("findings", onFindings), on("link", onLink)];
+  const offs = [on("frame", onFrame), on("frame", onDropped), on("findings", onFindings), on("link", onLink), on("connection", onIdleConn)];
   return () => {
     offs.forEach((f) => f());
     if (!finished) polling.restore();

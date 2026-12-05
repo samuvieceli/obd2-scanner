@@ -15,6 +15,7 @@
 //! failed stays recoverable even after another one starts. Copies made by
 //! older versions ([`BACKUP_FILE`], one file for all) are still read.
 
+use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::io::{BufRead, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -24,7 +25,10 @@ use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use obd_core::session::{Event, Frame, MAX_SESSION_FRAMES, MAX_SESSION_VALUES, Session, Snapshot};
+use obd_core::session::{
+    DiagnosticMoment, Event, Frame, LinkStats, MAX_SESSION_FRAMES, MAX_SESSION_VALUES, Session,
+    Snapshot, Values, is_param_name,
+};
 
 use crate::history::{Capture, HistoryVehicle, now_ms};
 
@@ -128,6 +132,8 @@ pub struct Recorder {
     /// File the recording in `last` was recovered from (removed with
     /// [`Recorder::clear_backup`]; may be an older version's single file).
     recovered_from: Option<PathBuf>,
+    /// Live link statistics collected while this recording was active.
+    link_stats: Option<LinkStats>,
 }
 
 impl Recorder {
@@ -165,6 +171,7 @@ impl Recorder {
         self.active_capture = Some(capture);
         self.samples = 0;
         self.full = false;
+        self.link_stats = None;
         self.active = Some((Instant::now(), s));
     }
 
@@ -332,6 +339,16 @@ impl Recorder {
             .unwrap_or(0)
     }
 
+    pub fn set_link_stats(&mut self, id: Option<&str>, stats: LinkStats) {
+        if self
+            .active_capture
+            .as_ref()
+            .is_some_and(|c| id.is_none_or(|wanted| wanted == c.id))
+        {
+            self.link_stats = Some(stats);
+        }
+    }
+
     pub fn stop(&mut self) -> Option<&Session> {
         if let Some((start, mut s)) = self.active.take() {
             let capture = self
@@ -340,6 +357,30 @@ impl Recorder {
                 .expect("active recording has a capture");
             let duration = start.elapsed().as_millis() as u64;
             let end = now_ms();
+            let link_stats = self.link_stats.take();
+            if let Some(stats) = link_stats
+                && !s.frames.is_empty()
+            {
+                if let Some(existing) = s
+                    .diagnostics
+                    .iter_mut()
+                    .rev()
+                    .find(|snap| snap.moment == Some(DiagnosticMoment::End))
+                {
+                    existing.link_stats.get_or_insert(stats);
+                } else {
+                    let snap = Snapshot {
+                        t_ms: duration,
+                        moment: Some(DiagnosticMoment::End),
+                        link_stats: Some(stats),
+                        ..Default::default()
+                    };
+                    if let Some(b) = self.backup.as_mut() {
+                        b.enqueue(|| BackupEntry::Diagnostics(snap.clone()));
+                    }
+                    s.diagnostics.push(snap);
+                }
+            }
             describe_maker_keys(&mut s);
             if let Some(backup) = self.backup.take() {
                 let path = backup.path.clone();
@@ -569,10 +610,55 @@ fn write_backup(
     // Only now is there a file on disk to tell the diary about.
     crate::debug::saved("recording_backup", path);
     let mut flushed = Instant::now() - FLUSH_EVERY;
+    let mut schemas: HashMap<Vec<String>, u32> = HashMap::new();
+    let mut next_schema_id = 0u32;
+    let mut prev_t_ms = 0u64;
+    let mut last_sources: HashMap<String, f64> = HashMap::new();
     loop {
         let force = match rx.recv_timeout(FLUSH_EVERY.saturating_sub(flushed.elapsed())) {
             Ok(BackupEntry::Frame(frame)) => {
-                write_json_line(&mut file, &frame)?;
+                let keys: Vec<String> = frame.values.keys().map(str::to_owned).collect();
+                let schema_id = if let Some(&id) = schemas.get(&keys) {
+                    id
+                } else {
+                    let id = next_schema_id;
+                    next_schema_id = next_schema_id.saturating_add(1);
+                    write_json_line(&mut file, &SchemaLine { schema: id, keys: &keys })?;
+                    schemas.insert(keys, id);
+                    id
+                };
+                let dt = i64::try_from(frame.t_ms as i128 - prev_t_ms as i128).unwrap_or(0);
+                prev_t_ms = frame.t_ms;
+                let values: Vec<f64> = frame.values.iter().map(|(_, &v)| v).collect();
+                let mut sources_delta = BTreeMap::new();
+                for key in frame.values.keys() {
+                    let now = frame.sources.get(key).copied();
+                    let before = last_sources.get(key).copied();
+                    if now != before {
+                        sources_delta.insert(key.to_owned(), now);
+                        match now {
+                            Some(src) => {
+                                last_sources.insert(key.to_owned(), src);
+                            }
+                            None => {
+                                last_sources.remove(key);
+                            }
+                        }
+                    }
+                }
+                write_json_line(
+                    &mut file,
+                    &CompactFrameOut {
+                        dt,
+                        s: schema_id,
+                        v: values,
+                        missing: &frame.missing,
+                        speed_age_ms: frame.speed_age_ms,
+                        sample_ages_ms: &frame.sample_ages_ms,
+                        precise: frame.precise,
+                        sources: sources_delta,
+                    },
+                )?;
                 false
             }
             Ok(BackupEntry::Mark(mark)) => {
@@ -601,6 +687,56 @@ fn write_backup(
         }
     }
     flush(&mut file)
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+#[derive(serde::Serialize)]
+struct SchemaLine<'a> {
+    schema: u32,
+    keys: &'a [String],
+}
+
+#[derive(serde::Deserialize)]
+struct SchemaLineIn {
+    schema: u32,
+    keys: Vec<String>,
+}
+
+#[derive(serde::Serialize)]
+struct CompactFrameOut<'a> {
+    dt: i64,
+    s: u32,
+    v: Vec<f64>,
+    #[serde(skip_serializing_if = "<[String]>::is_empty")]
+    missing: &'a [String],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    speed_age_ms: Option<u64>,
+    #[serde(skip_serializing_if = "<[u64]>::is_empty")]
+    sample_ages_ms: &'a [u64],
+    #[serde(skip_serializing_if = "is_false")]
+    precise: bool,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    sources: BTreeMap<String, Option<f64>>,
+}
+
+#[derive(serde::Deserialize)]
+struct CompactFrameIn {
+    dt: i64,
+    s: u32,
+    v: Vec<f64>,
+    #[serde(default)]
+    missing: Vec<String>,
+    #[serde(default)]
+    speed_age_ms: Option<u64>,
+    #[serde(default)]
+    sample_ages_ms: Vec<u64>,
+    #[serde(default)]
+    precise: bool,
+    #[serde(default)]
+    sources: BTreeMap<String, Option<f64>>,
 }
 
 fn write_json_line(out: &mut impl Write, value: &impl serde::Serialize) -> std::io::Result<()> {
@@ -671,12 +807,86 @@ fn read_interrupted(path: &Path) -> Option<(Session, Option<Capture>)> {
         return None;
     }
     session.frames.clear();
+    let mut schemas: HashMap<u32, Vec<String>> = HashMap::new();
+    let mut prev_t_ms = 0u64;
+    let mut last_sources: HashMap<String, f64> = HashMap::new();
     for line in lines {
         let Ok(line) = line else { break };
         if line.trim() == END_LINE {
             return None;
         }
-        if let Ok(frame) = serde_json::from_str::<Frame>(&line) {
+        if let Ok(schema) = serde_json::from_str::<SchemaLineIn>(&line) {
+            schemas.insert(schema.schema, schema.keys);
+        } else if let Ok(cf) = serde_json::from_str::<CompactFrameIn>(&line) {
+            let Some(keys) = schemas.get(&cf.s) else {
+                continue;
+            };
+            if cf.v.len() != keys.len()
+                || (!cf.sample_ages_ms.is_empty() && cf.sample_ages_ms.len() != keys.len())
+                || !cf.v.iter().all(|v| v.is_finite())
+                || !keys.iter().all(|k| is_param_name(k))
+            {
+                continue;
+            }
+            let t_ms = (prev_t_ms as i128 + cf.dt as i128).max(0) as u64;
+            prev_t_ms = t_ms;
+            let (values, sample_ages_ms): (Values, Box<[u64]>) =
+                if keys.windows(2).all(|w| w[0] < w[1]) {
+                    let values = keys
+                        .iter()
+                        .zip(cf.v.iter())
+                        .map(|(k, &v)| (k.as_str(), v))
+                        .collect();
+                    (values, cf.sample_ages_ms.into_boxed_slice())
+                } else {
+                    let mut map: BTreeMap<&str, (f64, Option<u64>)> = BTreeMap::new();
+                    for (i, (k, &v)) in keys.iter().zip(cf.v.iter()).enumerate() {
+                        let age = cf.sample_ages_ms.get(i).copied();
+                        map.insert(k.as_str(), (v, age));
+                    }
+                    let values: Values = map.iter().map(|(&k, &(v, _))| (k, v)).collect();
+                    let ages: Vec<u64> = if cf.sample_ages_ms.is_empty() {
+                        Vec::new()
+                    } else {
+                        map.values().filter_map(|&(_, age)| age).collect()
+                    };
+                    (values, ages.into_boxed_slice())
+                };
+            for (k, v) in cf.sources {
+                match v {
+                    Some(src) => {
+                        last_sources.insert(k, src);
+                    }
+                    None => {
+                        last_sources.remove(&k);
+                    }
+                }
+            }
+            let sources: Values = values
+                .keys()
+                .filter_map(|k| last_sources.get(k).map(|&src| (k, src)))
+                .collect();
+            session.frames.push(Frame {
+                t_ms,
+                values,
+                missing: cf.missing.into_boxed_slice(),
+                speed_age_ms: cf.speed_age_ms,
+                sample_ages_ms,
+                precise: cf.precise,
+                sources,
+            });
+        } else if let Ok(frame) = serde_json::from_str::<Frame>(&line) {
+            prev_t_ms = frame.t_ms;
+            for key in frame.values.keys() {
+                match frame.sources.get(key) {
+                    Some(&src) => {
+                        last_sources.insert(key.to_owned(), src);
+                    }
+                    None => {
+                        last_sources.remove(key);
+                    }
+                }
+            }
             session.frames.push(frame);
         } else if let Ok(m) = serde_json::from_str::<MarkLine>(&line) {
             session.marks.push(m.mark);
@@ -1068,6 +1278,133 @@ mod tests {
         assert_eq!(pending.len(), 1);
         assert_eq!(next.recover_from(&pending[0]), None);
         assert!(next.pending_backups().is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn schema_compact_backup_recovers_transitions_and_all_frame_fields_losslessly() {
+        let dir = folder("schema-compact");
+        let mut r = Recorder::with_backup(dir.clone());
+        r.start(
+            Session {
+                adapter: "ELM327 (USB)".into(),
+                ..Default::default()
+            },
+            HistoryVehicle::default(),
+        );
+        let started = r.active.as_ref().unwrap().0;
+        let id = r.active_id().unwrap().to_owned();
+        let f1 = Frame {
+            t_ms: 0,
+            values: [("rpm", 800.0)].into(),
+            missing: ["speed".into()].into(),
+            speed_age_ms: None,
+            sample_ages_ms: [12].into(),
+            precise: false,
+            sources: [("rpm", 2024.0)].into(),
+        };
+        let f2 = Frame {
+            t_ms: 0,
+            values: [("rpm", 950.0), ("speed", 25.0)].into(),
+            missing: [].into(),
+            speed_age_ms: Some(4),
+            sample_ages_ms: [15, 4].into(),
+            precise: true,
+            sources: [("rpm", 2024.0), ("speed", 2025.0)].into(),
+        };
+        let f3 = Frame {
+            t_ms: 0,
+            values: [("rpm", 1000.0)].into(),
+            missing: ["coolant_temp".into()].into(),
+            speed_age_ms: None,
+            sample_ages_ms: [8].into(),
+            precise: false,
+            sources: Default::default(), // rpm source dropped -> delta reset to unknown
+        };
+        r.push(f1, started + Duration::from_millis(100));
+        r.push(f2, started + Duration::from_millis(250));
+        r.push(f3, started + Duration::from_millis(400));
+        drop(r);
+
+        let mut next = Recorder::with_backup(dir.clone());
+        let path = next.pending_backups().remove(0);
+        let text = std::fs::read_to_string(&path).unwrap();
+        let schema_lines: Vec<_> = text
+            .lines()
+            .filter(|l| l.contains(r#""schema":"#))
+            .collect();
+        assert_eq!(schema_lines.len(), 2, "schema 0 reused for f3: {text}");
+        assert!(text.contains(r#""dt":100"#));
+        assert!(text.contains(r#""dt":150"#));
+
+        assert_eq!(next.recover_from(&path), Some(3));
+        let recovered = next.last.as_ref().unwrap();
+        assert_eq!(recovered.frames[0].t_ms, 100);
+        assert_eq!(recovered.frames[0].values["rpm"], 800.0);
+        assert_eq!(recovered.frames[0].missing.as_ref(), ["speed"]);
+        assert_eq!(recovered.frames[0].sample_ages_ms.as_ref(), [12]);
+        assert_eq!(recovered.frames[0].sources["rpm"], 2024.0);
+
+        assert_eq!(recovered.frames[1].t_ms, 250);
+        assert_eq!(recovered.frames[1].values["speed"], 25.0);
+        assert_eq!(recovered.frames[1].speed_age_ms, Some(4));
+        assert_eq!(recovered.frames[1].sample_ages_ms.as_ref(), [15, 4]);
+        assert!(recovered.frames[1].precise);
+        assert_eq!(recovered.frames[1].sources["rpm"], 2024.0);
+        assert_eq!(recovered.frames[1].sources["speed"], 2025.0);
+
+        assert_eq!(recovered.frames[2].t_ms, 400);
+        assert_eq!(recovered.frames[2].values["rpm"], 1000.0);
+        assert_eq!(recovered.frames[2].missing.as_ref(), ["coolant_temp"]);
+        assert_eq!(recovered.frames[2].sample_ages_ms.as_ref(), [8]);
+        assert!(!recovered.frames[2].precise);
+        assert!(recovered.frames[2].sources.is_empty());
+
+        next.clear_backup(&id);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn mixed_legacy_and_compact_lines_with_truncated_tail_recover_losslessly() {
+        let dir = folder("mixed-trunc");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("gravacao-em-andamento-test.jsonl");
+        let header = BackupHeader {
+            session: Session {
+                adapter: "ELM327 (USB)".into(),
+                ..Default::default()
+            },
+            capture: None,
+        };
+        let mut content = serde_json::to_string(&header).unwrap();
+        content.push('\n');
+        // Legacy frame at t_ms = 500
+        content.push_str(
+            r#"{"t_ms":500,"values":{"rpm":800.0},"sources":{"rpm":2024.0}}"#,
+        );
+        content.push('\n');
+        // New schema + compact frame at dt = +250 (t_ms = 750)
+        content.push_str(r#"{"schema":0,"keys":["rpm","speed"]}"#);
+        content.push('\n');
+        content.push_str(
+            r#"{"dt":250,"s":0,"v":[900.0,30.0],"speed_age_ms":5,"sample_ages_ms":[10,5],"precise":true,"sources":{"speed":2025.0}}"#,
+        );
+        content.push('\n');
+        // Truncated final compact line (must be ignored safely)
+        content.push_str(r#"{"dt":100,"s":0,"v":[950"#);
+        std::fs::write(&path, content).unwrap();
+
+        let mut r = Recorder::with_backup(dir.clone());
+        assert_eq!(r.recover_from(&path), Some(2));
+        let s = r.last.as_ref().unwrap();
+        assert_eq!(s.frames[0].t_ms, 500);
+        assert_eq!(s.frames[0].sources["rpm"], 2024.0);
+        assert_eq!(s.frames[1].t_ms, 750);
+        assert_eq!(s.frames[1].values["rpm"], 900.0);
+        assert_eq!(s.frames[1].values["speed"], 30.0);
+        assert_eq!(s.frames[1].sources["rpm"], 2024.0);
+        assert_eq!(s.frames[1].sources["speed"], 2025.0);
+        assert!(s.frames[1].precise);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
