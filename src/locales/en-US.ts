@@ -1866,6 +1866,7 @@ const enUS: Messages = {
     param: "Parameter",
     ranges: "Minimum–maximum",
     avg: "Overall average",
+    distribution: "Percentiles and standard deviation",
     phase: {
       running: "Engine running",
       stopped_or_starting: "Engine stopped or starting",

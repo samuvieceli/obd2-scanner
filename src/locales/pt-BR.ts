@@ -1864,6 +1864,7 @@ const ptBR = {
     param: "Parâmetro",
     ranges: "Mínimo–máximo",
     avg: "Média geral",
+    distribution: "Percentis e desvio padrão",
     phase: {
       running: "Motor funcionando",
       stopped_or_starting: "Motor parado ou em partida",

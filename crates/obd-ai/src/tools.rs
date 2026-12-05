@@ -15,6 +15,7 @@
 use std::collections::BTreeMap;
 
 use obd_core::interpret::Interpreter;
+use obd_core::report::summarize_samples;
 use obd_core::session::Session;
 use serde_json::{Map, Value, json};
 
@@ -342,23 +343,19 @@ fn get_recording(entry: &Entry, s: &Session) -> Value {
         .collect();
     let params: Vec<Value> = per_key
         .into_iter()
-        .map(|(k, mut vals)| {
-            let n = vals.len();
-            let mean = vals.iter().map(|v| v / n as f64).sum::<f64>();
-            let min = vals.iter().copied().fold(f64::INFINITY, f64::min);
-            let max = vals.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-            // Only the 95th value is needed: no full sort of long recordings.
-            let rank = ((n as f64 * 0.95).ceil() as usize).clamp(1, n) - 1;
-            let p95 = *vals.select_nth_unstable_by(rank, f64::total_cmp).1;
-            json!({
+        .filter_map(|(k, mut vals)| {
+            let stats = summarize_samples(&mut vals)?;
+            Some(json!({
                 "key": k,
                 "unit": units.get(k).copied().unwrap_or(""),
-                "samples": n,
-                "min": round(min, 3),
-                "mean": round(mean, 3),
-                "p95": round(p95, 3),
-                "max": round(max, 3),
-            })
+                "samples": vals.len(),
+                "min": round(stats.min, 3),
+                "mean": round(stats.mean, 3),
+                "p05": round(stats.p05, 3),
+                "p95": round(stats.p95, 3),
+                "std_dev": round(stats.std_dev, 3),
+                "max": round(stats.max, 3),
+            }))
         })
         .collect();
     let events: Vec<Value> = s

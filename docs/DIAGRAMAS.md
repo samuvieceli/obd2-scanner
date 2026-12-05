@@ -653,7 +653,7 @@ flowchart LR
     sum --> html["Relatório<br/>(Salvar PDF / imprimir / HTML)"]
     sum -- "dono confirmado e gravação autorizada" --> history
     debug["Diário encerrado<br/>com um perfil confirmado"] --> history
-    history -- "gravação ou diário do mesmo veículo" --> analysis["Privacidade da IA<br/>Resumo e um bloco por<br/>minuto de gravação"]
+    history -- "gravação ou diário do mesmo veículo" --> analysis["Privacidade da IA<br/>Resumo versionado e um bloco<br/>por minuto de gravação"]
     analysis --> pair["COMPACTO e COMPLETO<br/>Histórico, cópia e backup normal"]
     old[("Gravação de versão antiga")] -. "sem códigos<br/>e prontidão" .-> sum
 ```

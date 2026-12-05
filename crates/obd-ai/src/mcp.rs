@@ -237,14 +237,14 @@ fn tool_list() -> Value {
         {
             "name": "get_recording",
             "title": "Summary of one recording",
-            "description": "One recording summed up: min, mean, 95th percentile and max of each parameter with its unit, trouble-code and check-engine events, the driver's marks, diagnostic reads (stored/pending codes, freeze frame, readiness monitors, Mode 06) and the program's automatic findings with the second they first appeared.",
+            "description": "One recording summed up: min, mean, 5th and 95th percentiles, population standard deviation and max of each parameter with its unit, trouble-code and check-engine events, the driver's marks, diagnostic reads (stored/pending codes, freeze frame, readiness monitors, Mode 06) and the program's automatic findings with the second they first appeared.",
             "inputSchema": {"type": "object", "properties": {"id": id}, "required": ["id"], "additionalProperties": false},
             "annotations": read_only,
         },
         {
             "name": "get_series",
             "title": "Parameters over time",
-            "description": "Values of 1 to 8 parameters over time (keys as listed by get_recording), optionally between from_s and to_s seconds from the start, thinned to max_points (default 600, at most 3000).",
+            "description": "Values of 1 to 8 parameters over time (keys as listed by get_recording), optionally between from_s and to_s seconds from the start, thinned to max_points (default 600, at most 3000). For a marker, explicitly request a window on both sides, for example 10 seconds each way. Times are frame times; the complete Markdown preserves individual reply times and every recorded sample.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
