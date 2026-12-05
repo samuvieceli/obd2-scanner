@@ -1,22 +1,30 @@
 // Verificador automático de regras mecânicas do projeto (T21/T22).
 // Roda no CI e à mão: `node tools/check-rules.mjs`. Só lê arquivos; não muda nada.
 // Cada função de verificação é pura (recebe dados, devolve lista de problemas) para ser testada.
-import { readdirSync, readFileSync, existsSync } from "node:fs";
-import { join } from "node:path";
+import { readdirSync, readFileSync, existsSync, statSync } from "node:fs";
+import { join, relative, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 // Termos de Portugal que não devem aparecer no português do Brasil (P13).
 // ("rato" fica de fora: no Brasil também é o animal.)
-export const PT_PT_TERMS = ["ecrã", "ecrãs", "ficheiro", "ficheiros", "utilizador", "utilizadores", "telemóvel", "autocarro", "registo", "registos", "actualizar", "palavra-passe", "aceder"];
+export const PT_PT_TERMS = ["ecrã", "ecrãs", "ficheiro", "ficheiros", "utilizador", "utilizadores", "telemóvel", "autocarro", "registo", "registos", "travão", "embraiagem", "motor de arranque", "gasóleo", "contacto", "definições", "guardar como", "actualizar", "palavra-passe", "aceder"];
 
 // Comandos que gravam na memória do adaptador (P2).
 export const ELM_WRITE_COMMANDS = ["ATPP", "ATCV", "ATSD", "ATBRD", "ATBRT", "AT@3"];
 
-/** T19: todo documento de docs/ tem cópia em docs/en/ com o mesmo nome. */
+/** T19: todo documento de docs/ tem cópia em docs/en/ com o mesmo nome (e vice-versa, exceto docs/en/README.md). */
 export function missingEnglishCopies(ptDocs, enDocs) {
+  const pt = new Set(ptDocs);
   const en = new Set(enDocs);
-  return ptDocs.filter((f) => !en.has(f)).map((f) => `docs/${f} não tem cópia em docs/en/${f} (T19)`);
+  return ptDocs
+    .filter((f) => !en.has(f))
+    .map((f) => `docs/${f} não tem cópia em docs/en/${f} (T19)`)
+    .concat(
+      enDocs
+        .filter((f) => f !== "README.md" && !pt.has(f))
+        .map((f) => `docs/en/${f} não tem original em docs/${f} (T19)`),
+    );
 }
 
 /** P13: termos de Portugal em texto pt-BR. Linhas que explicam a regra (entre aspas ou "nada de") são ignoradas. */
@@ -54,16 +62,21 @@ export function unknownRuleCodes(name, text, rulesText) {
   const defined = new Set([...rulesText.matchAll(/^\|\s*([PT]\d+)\s*\|/gm)].map((m) => m[1]));
   const out = [];
   const semIntervalos = text.replace(/\b[PT]\d{1,2}\s*[–-]\s*[PT]?\d{1,2}\b/g, " "); // "P1–P17" é um intervalo, não uma citação solta
-  for (const m of semIntervalos.matchAll(/\b([PT]\d{1,2})\b/g)) {
+  for (const m of semIntervalos.matchAll(/\b([PT][1-9]\d?)\b/g)) {
     if (!defined.has(m[1])) out.push(`${name} cita a regra ${m[1]}, que não existe em docs/REGRAS-DO-PROJETO.md`);
   }
   return [...new Set(out)];
 }
 
 /** AGENTS.md precisa ficar curto (T21): agente que lê tudo gasta menos. */
-export function agentsLength(text, max = 140) {
-  const n = text.split("\n").length;
-  return n > max ? [`AGENTS.md tem ${n} linhas (máximo ${max}); mova detalhes para docs/ e deixe link (T21)`] : [];
+export function agentsLength(text, maxLines = 140, maxBytes = 14336) {
+  const normalized = text.replace(/\r\n/g, "\n");
+  const n = normalized.split("\n").length;
+  const bytes = Buffer.byteLength(normalized, "utf8");
+  const out = [];
+  if (n > maxLines) out.push(`AGENTS.md tem ${n} linhas (máximo ${maxLines}); mova detalhes para docs/ e deixe link (T21)`);
+  if (bytes > maxBytes) out.push(`AGENTS.md tem ${bytes} bytes (máximo ${maxBytes}); mova detalhes para docs/ e deixe link (T21)`);
+  return out;
 }
 
 /** Arquivos que mandam a IA ler as regras precisam existir e apontar para AGENTS.md (T21). */
@@ -125,12 +138,13 @@ export const GUARDED_FILES =
 // Regras que a IA precisa ler conforme a área mexida (T21). A mesma tabela está em AGENTS.md.
 export const AREA_RULES = [
   [/^crates\/obd-core\/data\/|^tools\/.*\.py$/, ["P5", "P16"]],
-  [/^crates\/obd-core\//, ["P1", "P2", "P8"]],
+  [/^crates\/(obd-core|obd-teste-velocidade)\//, ["P1", "P2", "P8"]],
   [/^crates\/obd-ai\//, ["P18", "P19"]],
-  [/^src-tauri\/tauri\.conf\.json$|^packaging\/|^tools\/package-windows\.ps1$/, ["T20"]],
+  [/^src-tauri\/(tauri\.conf\.json$|windows\/)|^packaging\/|^tools\/(package-windows|testar-instalador)\.ps1$/, ["T20"]],
   [/^src-tauri\/src\//, ["P1", "P18"]],
   [/^src\/locales\//, ["P12", "P13"]],
   [/^src\/(?!locales\/).*\.ts$/, ["P12", "P18"]],
+  [/^index\.html$/, ["P9"]],
   [/^(docs\/|README\.md$)/, ["T19"]],
   [GUARDED_FILES, ["T18", "T21", "T22"]],
 ];
@@ -167,12 +181,55 @@ export function declaredRules(body, paths) {
   return missing.length ? [`Leia e declare no PR a linha "Regras lidas: ${needed.join(", ")}" (faltam ${missing.join(", ")}; veja a tabela em AGENTS.md)`] : [];
 }
 
+function hasGitRef(root, ref) {
+  try {
+    execFileSync("git", ["rev-parse", "--verify", "--quiet", ref], { cwd: root, stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // Sem "HEAD", o git compara com a pasta de trabalho (inclui o que ainda não virou commit).
-function changedPaths(root, base, head = "HEAD") {
+export function changedPaths(root, base, head = "HEAD") {
   const options = { cwd: root, encoding: "utf8" };
-  const tracked = execFileSync("git", ["diff", "--name-only", "--no-renames", "-z", base, ...(head ? [head] : [])], options);
+  let diffArgs;
+  if (!head) {
+    let diffBase = base;
+    try {
+      const mergeBase = execFileSync("git", ["merge-base", base, "HEAD"], options).trim();
+      if (mergeBase) diffBase = mergeBase;
+    } catch {
+      // Sem HEAD ou ancestral comum: compara direto com `base`.
+    }
+    diffArgs = ["diff", "--name-only", "--no-renames", "-z", diffBase];
+  } else if (
+    head === "HEAD" &&
+    (process.env.GITHUB_EVENT_NAME === "pull_request" || /^refs\/pull\/\d+\/merge$/.test(process.env.GITHUB_REF ?? "")) &&
+    hasGitRef(root, "HEAD^2")
+  ) {
+    // No merge sintético do PR no GitHub Actions, HEAD^1 é a main atual e HEAD^2 é o PR.
+    diffArgs = ["diff", "--name-only", "--no-renames", "-z", "HEAD^1", "HEAD"];
+  } else {
+    diffArgs = ["diff", "--name-only", "--no-renames", "-z", `${base}...${head}`];
+  }
+  const tracked = execFileSync("git", diffArgs, options);
   const untracked = head ? "" : execFileSync("git", ["ls-files", "--others", "--exclude-standard", "-z"], options);
   return [...new Set((tracked + untracked).split("\0").filter(Boolean))];
+}
+
+/** T21: devolve a linha "Regras lidas:" e as linhas exatas da tabela em REGRAS-DO-PROJETO.md para os caminhos dados. */
+export function rulesForReading(rulesText, paths) {
+  const needed = requiredRules(paths);
+  if (!needed.length) return "Nenhuma regra de área para ler (leia AGENTS.md, \"Os essenciais\" e docs/DECISOES-RECENTES.md).";
+  const body = rulesText.split(/^## (Quem confere cada regra|Who checks each rule)/m)[0];
+  const rows = new Map();
+  for (const line of body.split(/\r?\n/)) {
+    const m = /^\|\s*([PT]\d{1,2})\s*\|/.exec(line);
+    if (m && !rows.has(m[1])) rows.set(m[1], line);
+  }
+  const lines = needed.map((code) => rows.get(code) ?? `| ${code} | (não encontrada em docs/REGRAS-DO-PROJETO.md) |`);
+  return [`Regras lidas: ${needed.join(", ")}`, "", ...lines].join("\n");
 }
 
 function checklistSection(markdown) {
@@ -263,6 +320,8 @@ export function runAll(root) {
   const problems = [];
   const mds = (d) => readdirSync(join(root, d)).filter((f) => f.endsWith(".md"));
   problems.push(...missingEnglishCopies(mds("docs"), mds("docs/en")));
+  if (r("README.md") != null && r("docs/en/README.md") == null) problems.push("README.md não tem cópia em docs/en/README.md (T19)");
+  if (r("README.md") == null && r("docs/en/README.md") != null) problems.push("docs/en/README.md não tem original em README.md (T19)");
   const rules = r("docs/REGRAS-DO-PROJETO.md") ?? "";
   for (const f of mds("docs")) problems.push(...ptPtTerms(`docs/${f}`, r(`docs/${f}`)));
   problems.push(...ptPtTerms("README.md", r("README.md") ?? ""));
@@ -271,7 +330,20 @@ export function runAll(root) {
   for (const f of ["src-tauri/tauri.conf.json", ".github/workflows/release.yml", ".github/workflows/ci.yml"]) problems.push(...msiTargets(f, r(f) ?? ""));
   const agents = r("AGENTS.md") ?? "";
   problems.push(...agentsLength(agents));
-  for (const [n, t] of [["AGENTS.md", agents], ["CLAUDE.md", r("CLAUDE.md") ?? ""]]) problems.push(...unknownRuleCodes(n, t, rules));
+  const ruleRefFiles = [
+    "AGENTS.md",
+    "CLAUDE.md",
+    "GEMINI.md",
+    ".cursor/rules/regras-do-projeto.mdc",
+    ".github/copilot-instructions.md",
+    ".github/pull_request_template.md",
+    ...mds("docs").map((f) => `docs/${f}`),
+    ...(existsSync(join(root, "docs/ia")) ? mds("docs/ia").map((f) => `docs/ia/${f}`) : []),
+  ];
+  for (const f of ruleRefFiles) {
+    const content = r(f);
+    if (content != null) problems.push(...unknownRuleCodes(f, content, rules));
+  }
   problems.push(...pointerFiles(r));
   const rulesEn = r("docs/en/REGRAS-DO-PROJETO.md") ?? "";
   problems.push(...ruleIdsMatch(rules, rulesEn), ...whoChecksCovers(rules), ...whoChecksCovers(rulesEn));
@@ -284,27 +356,52 @@ export function runAll(root) {
   if (process.env.PR_BASE && process.env.PR_LABELS !== undefined) {
     problems.push(...ownerApproval(changedPaths(root, process.env.PR_BASE), process.env.PR_LABELS.split(",").filter(Boolean)));
   }
-  for (const f of walk(join(root, "src"), [".ts"])) if (!f.endsWith(".test.ts")) problems.push(...elmWriteInUi(f.replace(root + "/", ""), readFileSync(f, "utf8")));
+  for (const f of walk(join(root, "src"), [".ts"])) if (!f.endsWith(".test.ts")) problems.push(...elmWriteInUi(relative(root, f).replace(/\\/g, "/"), readFileSync(f, "utf8")));
   return problems;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv[2] === "--corpo") {
+function normalizeAreaArg(root, arg) {
+  const clean = arg.replace(/\\/g, "/");
+  if (existsSync(join(root, clean)) && statSync(join(root, clean)).isDirectory() && !clean.endsWith("/")) {
+    return clean + "/";
+  }
+  return clean;
+}
+
+const isMain = Boolean(process.argv[1]) && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isMain && process.argv[2] === "--corpo") {
   // `node tools/check-rules.mjs --corpo [base] [--rascunho]`: corpo de PR pronto (com a ficha T5 se for rascunho).
   const root = process.cwd();
   const template = readFileSync(join(root, ".github/pull_request_template.md"), "utf8");
   const args = process.argv.slice(3);
   const base = args.find((a) => !a.startsWith("--")) ?? "origin/main";
   process.stdout.write(prBody(template, changedPaths(root, base, null), args.includes("--rascunho")));
-} else if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv[2] === "--regras") {
+} else if (isMain && process.argv[2] === "--regras") {
   // `node tools/check-rules.mjs --regras [base]`: quais regras ler para as mudanças desta branch.
   const needed = requiredRules(changedPaths(process.cwd(), process.argv[3] ?? "origin/main", null));
   console.log(needed.length ? "Regras lidas: " + needed.join(", ") : "Nenhuma regra de área para estas mudanças.");
   process.exit(0);
-} else if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv[2] === "--toca-regras") {
+} else if (isMain && process.argv[2] === "--ler") {
+  // `node tools/check-rules.mjs --ler [area-ou-base]`: imprime só as linhas das regras necessárias.
+  const root = process.cwd();
+  const rulesText = readFileSync(join(root, "docs/REGRAS-DO-PROJETO.md"), "utf8");
+  const args = process.argv.slice(3);
+  let paths;
+  if (!args.length) {
+    paths = changedPaths(root, "origin/main", null);
+  } else if (args.length === 1 && !AREA_RULES.some(([re]) => re.test(normalizeAreaArg(root, args[0]))) && !existsSync(join(root, args[0]))) {
+    paths = changedPaths(root, args[0], null);
+  } else {
+    paths = args.map((a) => normalizeAreaArg(root, a));
+  }
+  console.log(rulesForReading(rulesText, paths));
+  process.exit(0);
+} else if (isMain && process.argv[2] === "--toca-regras") {
   // `node tools/check-rules.mjs --toca-regras <base>`: imprime true/false (usado pelo CI para o aviso).
   console.log(touchesGuarded(changedPaths(process.cwd(), process.argv[3])) ? "true" : "false");
   process.exit(0);
-} else if (process.argv[1] === fileURLToPath(import.meta.url)) {
+} else if (isMain) {
   const problems = runAll(process.cwd());
   if (problems.length) {
     console.error("Regras do projeto quebradas:\n" + problems.map((p) => " - " + p).join("\n"));

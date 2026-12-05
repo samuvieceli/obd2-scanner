@@ -40,6 +40,14 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      # O verificador vem da base, não do PR: um PR não consegue mascarar rules_touched (T18).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: github.event_name == 'pull_request'
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: .verificador-main
+          sparse-checkout: tools
+          persist-credentials: false
 
       - name: Selecionar verificações do Windows
         id: paths
@@ -57,8 +65,14 @@ jobs:
             package_windows=false
             scan_screens=false
             core_windows=false
-            # Compara o merge que será testado e inclui caminhos removidos por renomeação.
-            git diff --name-only --no-renames -z "$BASE" HEAD > "$RUNNER_TEMP/ci-paths"
+            # Compara apenas o que o PR muda (sem commits paralelos na main) e inclui caminhos removidos por renomeação.
+            if git rev-parse --verify -q HEAD^2 >/dev/null; then
+              DIFF_BASE=$(git rev-parse HEAD^1)
+              git diff --name-only --no-renames -z "$DIFF_BASE" HEAD > "$RUNNER_TEMP/ci-paths"
+            else
+              DIFF_BASE="$BASE"
+              git diff --name-only --no-renames -z "$BASE...HEAD" > "$RUNNER_TEMP/ci-paths"
+            fi
             while IFS= read -r -d '' path; do
               case "$path" in
                 src/*|packaging/*) scan_screens=true ;;
@@ -76,8 +90,8 @@ jobs:
                   package_windows=true ;;
               esac
             done < "$RUNNER_TEMP/ci-paths"
-            # A lista de arquivos de regras fica só no verificador (T18); o CI não repete.
-            rules_touched=$(node tools/check-rules.mjs --toca-regras "$BASE")
+            # A lista de arquivos de regras fica só no verificador da base (T18); o CI não repete.
+            rules_touched=$(node .verificador-main/tools/check-rules.mjs --toca-regras "$DIFF_BASE")
           fi
           echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
           echo "package_windows=$package_windows" >> "$GITHUB_OUTPUT"
@@ -126,6 +140,10 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+        if: needs.changes.outputs.docs_only != 'true'
+      - name: Testar documentos
+        if: needs.changes.outputs.docs_only == 'true'
+        run: npx vitest run src/docs.test.ts
 
   # Testes no Windows (perfil de testes). Na main, guarda um cache só destes testes,
   # pequeno, para os PRs baixarem rápido.
