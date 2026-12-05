@@ -413,6 +413,13 @@ pub fn request_of(key: &str) -> Option<RequestId> {
     index().get(key).map(|&(m, c, _)| RequestId(m, c))
 }
 
+/// Request defined by the installed catalogue. Older sessions do not record
+/// that their manufacturer values were collected with this exact request.
+pub fn catalog_request(key: &str) -> Option<(u8, &'static str)> {
+    let (_, command) = find(key)?;
+    Some((command.svc, command.id.as_str()))
+}
+
 pub fn sender_of(RequestId(model, command): RequestId) -> Option<u32> {
     let address = catalog()
         .models

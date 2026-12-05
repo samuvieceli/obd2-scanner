@@ -43,11 +43,81 @@ pub struct ParamStats {
     pub max: f64,
     /// Number of readings.
     pub count: usize,
+    pub p05: f64,
+    pub p95: f64,
+    pub std_dev: f64,
     pub time_avg: Option<f64>,
     pub covered_s: f64,
     pub sources: Vec<u32>,
     pub unknown_sources: usize,
     pub phases: PhaseRanges,
+}
+
+pub struct SampleStats {
+    pub min: f64,
+    pub mean: f64,
+    pub max: f64,
+    pub p05: f64,
+    pub p95: f64,
+    pub std_dev: f64,
+}
+
+/// Summarizes finite samples with the same linear percentiles and population
+/// deviation as the recording charts. Sorting also makes the mean and the
+/// running sum of squared deviations independent of the input order.
+pub fn summarize_samples(values: &mut [f64]) -> Option<SampleStats> {
+    if values.is_empty() {
+        return None;
+    }
+    values.sort_unstable_by(f64::total_cmp);
+    let mut mean = 0.0;
+    let mut squares = 0.0;
+    for (i, &value) in values.iter().enumerate() {
+        let delta = value - mean;
+        mean += delta / (i + 1) as f64;
+        squares += delta * (value - mean);
+    }
+    let percentile = |p: f64| {
+        let position = p * (values.len() - 1) as f64;
+        let lower = position.floor() as usize;
+        values[lower]
+            + (values[position.ceil() as usize] - values[lower]) * (position - lower as f64)
+    };
+    Some(SampleStats {
+        min: values[0],
+        mean,
+        max: values[values.len() - 1],
+        p05: percentile(0.05),
+        p95: percentile(0.95),
+        std_dev: (squares / values.len() as f64).max(0.0).sqrt(),
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn sample_statistics_match_the_chart_fixtures() {
+    #[derive(serde::Deserialize)]
+    struct Fixture {
+        values: Vec<f64>,
+        mean: f64,
+        p05: f64,
+        p95: f64,
+        std_dev: f64,
+    }
+    let fixtures: Vec<Fixture> =
+        serde_json::from_str(include_str!("../tests/fixtures/sample_statistics.json")).unwrap();
+    assert!(summarize_samples(&mut []).is_none());
+    for mut fixture in fixtures {
+        let stats = summarize_samples(&mut fixture.values).unwrap();
+        for (actual, expected) in [
+            (stats.mean, fixture.mean),
+            (stats.p05, fixture.p05),
+            (stats.p95, fixture.p95),
+            (stats.std_dev, fixture.std_dev),
+        ] {
+            assert!((actual - expected).abs() < 1e-12, "{actual} != {expected}");
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -142,18 +212,24 @@ impl RecordingReport {
         };
         let stats = stats(s)
             .into_iter()
-            .map(|(key, v)| ParamStats {
-                unit: unit(key),
-                key: key.to_string(),
-                min: v.min,
-                avg: v.sum / v.count as f64,
-                max: v.max,
-                count: v.count,
-                time_avg: (v.covered_ms > 0).then(|| v.integral / v.covered_ms as f64),
-                covered_s: v.covered_ms as f64 / 1000.0,
-                sources: v.sources.into_iter().collect(),
-                unknown_sources: v.unknown_sources,
-                phases: v.phases,
+            .filter_map(|(key, mut v)| {
+                let numbers = summarize_samples(&mut v.values)?;
+                Some(ParamStats {
+                    unit: unit(key),
+                    key: key.to_string(),
+                    min: numbers.min,
+                    avg: numbers.mean,
+                    max: numbers.max,
+                    count: v.values.len(),
+                    p05: numbers.p05,
+                    p95: numbers.p95,
+                    std_dev: numbers.std_dev,
+                    time_avg: (v.covered_ms > 0).then(|| v.integral / v.covered_ms as f64),
+                    covered_s: v.covered_ms as f64 / 1000.0,
+                    sources: v.sources.into_iter().collect(),
+                    unknown_sources: v.unknown_sources,
+                    phases: v.phases,
+                })
             })
             .collect();
         let charts = CHART_KEYS
@@ -191,10 +267,7 @@ impl RecordingReport {
 
 #[derive(Default)]
 struct Totals {
-    min: f64,
-    max: f64,
-    sum: f64,
-    count: usize,
+    values: Vec<f64>,
     last: Option<(u64, f64)>,
     integral: f64,
     covered_ms: u64,
@@ -204,7 +277,7 @@ struct Totals {
 }
 
 // Don't estimate values through interruptions or between isolated samples.
-const COVERAGE_MAX_GAP_MS: u64 = 2500;
+pub const COVERAGE_MAX_GAP_MS: u64 = 2500;
 /// (seconds, value).
 type Point = (f64, f64);
 
@@ -241,13 +314,7 @@ fn stats(s: &Session) -> Vec<(&str, Totals)> {
             if !v.is_finite() {
                 continue;
             }
-            let e = acc.entry(k).or_insert_with(|| Totals {
-                min: *v,
-                max: *v,
-                ..Totals::default()
-            });
-            e.min = e.min.min(*v);
-            e.max = e.max.max(*v);
+            let e = acc.entry(k).or_default();
             let phase = match phase_rpm {
                 Some(rpm) if rpm >= RUNNING_RPM => &mut e.phases.running,
                 Some(_) => &mut e.phases.stopped_or_starting,
@@ -256,8 +323,7 @@ fn stats(s: &Session) -> Vec<(&str, Totals)> {
             let range = phase.get_or_insert(Range { min: *v, max: *v });
             range.min = range.min.min(*v);
             range.max = range.max.max(*v);
-            e.sum += v;
-            e.count += 1;
+            e.values.push(*v);
             if let Some((t, previous)) = e.last {
                 let dt = f.t_ms.saturating_sub(t);
                 if dt <= COVERAGE_MAX_GAP_MS {

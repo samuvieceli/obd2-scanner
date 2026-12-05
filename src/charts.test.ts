@@ -2,6 +2,18 @@ import { describe, expect, it } from "vitest";
 import type { Session } from "./api";
 import { fitRecordingWindow, recordedSeries, recordingWindow } from "./views/charts";
 import { recordingStatistics } from "./recording-statistics";
+import sampleStatistics from "../crates/obd-core/tests/fixtures/sample_statistics.json";
+
+it("uses the same sample percentiles and population deviation as the backend", async () => {
+  for (const example of sampleStatistics) {
+    const frames = example.values.map((rpm, index) => ({ t_ms: index * 100, values: { rpm } }));
+    const stats = (await recordingStatistics(session(frames), ["rpm"])).get("rpm");
+    expect(stats?.mean).toBeCloseTo(example.mean, 12);
+    expect(stats?.p5).toBeCloseTo(example.p05, 12);
+    expect(stats?.p95).toBeCloseTo(example.p95, 12);
+    expect(stats?.deviation).toBeCloseTo(example.std_dev, 12);
+  }
+});
 
 const session = (frames: Session["frames"]): Session => ({
   format_version: 2,

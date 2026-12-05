@@ -297,7 +297,7 @@ export function buildReportHtml(r: RecordingReport, name?: string): string {
   parts.push(
     r.stats.length
       ? `<p class="muted">${e(t("report.averageMethod"))}</p><table class="stats"><tr>${[
-        "param", "ranges", "avg", "readings", "covered", "source",
+        "param", "ranges", "avg", "distribution", "readings", "covered", "source",
       ].map((key) => `<th>${e(t(`report.${key}`))}</th>`).join("")}</tr>${r.stats
         .map((s) => {
           const u = unitOf(s.key);
@@ -313,11 +313,14 @@ export function buildReportHtml(r: RecordingReport, name?: string): string {
           const avg = status
             ? t("report.closedLoopShare", { value: fmtNum(100 * (s.time_avg ?? s.avg), 1) })
             : cell(s.time_avg ?? s.avg);
+          const distribution = !status && s.p05 !== undefined && s.p95 !== undefined && s.std_dev !== undefined
+            ? `P05 · ${cell(s.p05)}<br>P95 · ${cell(s.p95)}<br>σ · ${cell(s.std_dev)}`
+            : "—";
           const senders = (s.sources ?? []).map((id) => canAddress(id)).join(", ");
           const source = s.key === "battery_voltage" ? t("report.sourceAdapter")
             : senders ? `${t("report.sourceCan", { address: senders })}${s.unknown_sources ? ` + ${t("report.sourceUnknown")}` : ""}`
               : t("report.sourceUnknown");
-          return `<tr><th>${e(pidText(s.key).name)}</th><td>${status ? "—" : ranges}</td><td>${status ? e(avg) : avg}</td><td>${e(fmtNum(s.count, 0))}</td><td>${s.covered_s === undefined ? "—" : e(`${fmtNum(s.covered_s, 1)} s`)}</td><td>${e(source)}</td></tr>`;
+          return `<tr><th>${e(pidText(s.key).name)}</th><td>${status ? "—" : ranges}</td><td>${status ? e(avg) : avg}</td><td>${distribution}</td><td>${e(fmtNum(s.count, 0))}</td><td>${s.covered_s === undefined ? "—" : e(`${fmtNum(s.covered_s, 1)} s`)}</td><td>${e(source)}</td></tr>`;
         })
         .join("")}</table>`
       : `<p class="muted">${e(t("report.noReadings"))}</p>`,

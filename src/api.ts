@@ -559,6 +559,7 @@ export interface RecordingReport {
   diagnostics: DiagnosticSnapshot[];
   stats: {
     key: string; unit: string; min: number; avg: number; max: number; count: number;
+    p05?: number; p95?: number; std_dev?: number;
     time_avg?: number | null; covered_s?: number; sources?: number[]; unknown_sources?: number;
     phases?: { running?: ReportRange; stopped_or_starting?: ReportRange; unknown?: ReportRange };
   }[];

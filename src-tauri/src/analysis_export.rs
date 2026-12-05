@@ -1,4 +1,6 @@
 //! Descriptive Markdown for a closed capture. The complete file is streamed.
+mod metadata;
+
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io::Write;
@@ -132,7 +134,14 @@ impl Export<'_> {
     }
 
     pub fn summary(&self) -> CmdResult<String> {
-        let filter = self.report_filter();
+        let mut filter = self.report_filter();
+        let report = self.session.map(RecordingReport::from_session);
+        let mut structured = serde_json::json!({"md_schema_version": metadata::SCHEMA_VERSION});
+        if let Some((session, report)) = self.session.zip(report.as_ref()) {
+            filter.learn(&serde_json::json!({"vehicle": session.vehicle, "diagnostics": session.diagnostics}));
+            structured = metadata::summary(session, report);
+            filter.apply(&mut structured);
+        }
         let mut summary = String::from(self.text(
             "## Resumo\n\nO OBD2 Scanner lê parâmetros e códigos das centrais do veículo por um adaptador ELM327. Cada quadro reúne as respostas de um ciclo de leitura. O tempo em ms é relativo ao início da respectiva coleta. Os valores usam as unidades indicadas. Ausências são lacunas na coleta. Alertas refletem limites configurados e os indícios do relatório descrevem padrões observados. Códigos relatam condições registradas pela central e podem ter várias causas.\n",
             "## Summary\n\nOBD2 Scanner reads parameters and trouble codes from vehicle control units via an ELM327 adapter. Each frame holds the responses from one polling cycle. Time in ms is relative to the start of its capture. Values use the listed units. Missing values are gaps in sampling. Alerts reflect configured limits, and report findings describe observed patterns. Trouble codes report conditions recorded by the control unit and may have several causes.\n",
@@ -146,8 +155,13 @@ impl Export<'_> {
                 cell(self.vehicle.vin.as_deref().unwrap_or("—"))
             );
         }
-        if let Some(session) = self.session {
-            let report = RecordingReport::from_session(session);
+        let _ = writeln!(
+            summary,
+            "\n### {}\n\n```json\n{}\n```",
+            self.text("Resumo estruturado", "Structured summary"),
+            structured
+        );
+        if let Some(report) = report {
             let _ = writeln!(
                 summary,
                 "\n### {}\n\n{} · {} · {}: {} · {}: {:.2} s",
@@ -159,28 +173,10 @@ impl Export<'_> {
                 self.text("Duração", "Duration"),
                 report.duration_s
             );
-            let _ = writeln!(
-                summary,
-                "\n| {} | {} | {} | {} | {} | {} |\n|---|---|---:|---:|---:|---:|",
-                self.text("Parâmetro", "Parameter"),
-                self.text("Unidade", "Unit"),
-                self.text("Leituras", "Readings"),
-                self.text("Mínimo", "Minimum"),
-                self.text("Média", "Mean"),
-                self.text("Máximo", "Maximum")
-            );
-            for stat in &report.stats {
-                let _ = writeln!(
-                    summary,
-                    "|{}|{}|{}|{:.4}|{:.4}|{:.4}|",
-                    cell(&filter.text(&stat.key)),
-                    cell(&filter.text(&stat.unit)),
-                    stat.count,
-                    stat.min,
-                    stat.avg,
-                    stat.max
-                );
-            }
+            let _ = writeln!(summary, "\n{}", self.text(
+                "A taxa observada usa os horários do primeiro e do último quadro com valor do canal. O maior intervalo mede a distância entre amostras válidas. Ausências contabilizam as tentativas sem valor nos quadros gravados. A cobertura da média temporal soma somente os intervalos integrados e tem um limite de lacuna próprio. Um horário de diagnóstico se refere ao conjunto salvo. Disponibilidade nula significa informação ausente. Para investigar um marcador, comece com dez segundos de cada lado e consulte os minutos vizinhos quando o trecho cruzar uma fronteira. Use os blocos do COMPLETO para preservar cada amostra.",
+                "The observed rate uses the times of the first and last frame with a value for the channel. The maximum gap is the interval between valid samples. Missing counts cover unsuccessful attempts in saved frames. Time-weighted coverage adds only integrated intervals and uses a separate gap limit. A diagnostic time refers to the saved snapshot. Null availability means information is missing. To investigate a marker, start with ten seconds on each side and include neighboring minutes when the interval crosses a boundary. Use COMPLETE blocks to retain every sample."
+            ));
             let _ = writeln!(
                 summary,
                 "\n#### {}\n",
@@ -223,18 +219,6 @@ impl Export<'_> {
                     cell(&filter.text(&event.kind)),
                     cell(&filter.text(&event.code))
                 );
-            }
-            for snapshot in &report.diagnostics {
-                if let Some(mut dtcs) = snapshot.dtcs.clone() {
-                    filter.apply(&mut dtcs);
-                    let _ = writeln!(
-                        summary,
-                        "- {} · {} ms · {}",
-                        self.text("Códigos da central", "Control unit codes"),
-                        snapshot.t_ms,
-                        cell(&dtcs.to_string())
-                    );
-                }
             }
             for finding in &report.findings {
                 let _ = writeln!(
@@ -308,7 +292,9 @@ impl Export<'_> {
                 "format_version": session.format_version, "started_at_unix_ms": session.started_at_unix_ms,
                 "app_version": session.app_version, "adapter": session.adapter, "protocol": session.protocol,
                 "vehicle": session.vehicle, "fuel_snapshot": session.fuel_snapshot,
-                "pids": session.pids, "diagnostics": session.diagnostics, "events": session.events,
+                "channel_catalog": metadata::channel_catalog(session),
+                "pid_support_snapshots": metadata::pid_support_snapshots(session),
+                "diagnostics": session.diagnostics, "events": session.events,
                 "marks": session.marks, "automatic": session.automatic,
             });
             filter.learn(&context);
@@ -318,6 +304,15 @@ impl Export<'_> {
                 "### {}\n\n```json\n{}\n```\n",
                 self.text("Contexto e diagnóstico", "Context and diagnostics"),
                 context
+            )
+            .map_err(file_error)?;
+            writeln!(
+                out,
+                "{}\n",
+                self.text(
+                    "O catálogo descreve os canais lidos ou tentados. `catalog_hint` vem do catálogo instalado. O horário da resposta e a central de origem estão em cada série. O mapa de suporte reúne os anúncios das centrais e separa as faixas de descoberta dos parâmetros úteis.",
+                    "The catalogue describes channels read or attempted. `catalog_hint` comes from the installed catalogue. Reply times and source control units are in each series. The support map combines control unit announcements and lists discovery ranges separately from measurement parameters.",
+                ),
             )
             .map_err(file_error)?;
             writeln!(
@@ -420,6 +415,168 @@ mod tests {
         let full = export.summary().unwrap();
         assert!(
             full.contains(vin) && full.contains("Onix de teste") && full.contains("Nome de teste")
+        );
+    }
+
+    #[test]
+    fn versioned_summary_uses_real_snapshot_times_and_preserves_availability_and_sampling() {
+        let session = Session {
+            format_version: 1,
+            started_at_unix_ms: 1_764_411_673_000,
+            frames: vec![
+                Frame {
+                    t_ms: 1000,
+                    values: [("ethanol_percent", 0.0), ("mfr_onix_oil_temp", 90.0)].into(),
+                    missing: ["coolant_temp".into()].into(),
+                    ..Default::default()
+                },
+                Frame {
+                    t_ms: 2500,
+                    values: [("rpm", 1000.0)].into(),
+                    ..Default::default()
+                },
+                Frame {
+                    t_ms: 6000,
+                    values: [("ethanol_percent", 10.0)].into(),
+                    ..Default::default()
+                },
+            ],
+            diagnostics: vec![
+                obd_core::session::Snapshot {
+                    t_ms: 1420,
+                    moment: Some(obd_core::session::DiagnosticMoment::Start),
+                    dtcs: Some(serde_json::json!({
+                        "stored": [], "storedAvailable": true, "pending": [], "pendingAvailable": false,
+                        "permanent": [{"code": "9BWAB45UXRT000123"}],
+                    })),
+                    vehicle: Some(serde_json::json!({
+                        "identity": {"vin": "9BWAB45UXRT000123"},
+                        "adapter": {"supported_pids": [5, 12, 32], "unconfirmed_pid_from": 33}
+                    })),
+                    mode06: Some(serde_json::json!([
+                        {"mid": 1, "tid": 2, "passed": false, "scaled": true, "value": 40.75},
+                        {"mid": 2, "tid": 3, "passed": true, "scaled": false},
+                    ])),
+                    ..Default::default()
+                },
+                obd_core::session::Snapshot {
+                    t_ms: 6000,
+                    moment: Some(obd_core::session::DiagnosticMoment::End),
+                    readiness: Some(
+                        serde_json::json!({"monitors":[{"key":"evap_system","state":"complete"}]}),
+                    ),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let export = Export {
+            vehicle: &HistoryVehicle::default(),
+            session: Some(&session),
+            annotations: &[],
+            debug: None,
+            privacy: Privacy::Private,
+            portuguese: false,
+        };
+        let summary = export.summary().unwrap();
+        let mut out = Vec::new();
+        export.write(&mut out, &summary, false).unwrap();
+        let compact = String::from_utf8(out).unwrap();
+        let contents = compact
+            .split_once("```json\n")
+            .unwrap()
+            .1
+            .split_once("\n```")
+            .unwrap()
+            .0;
+        let data: Value = serde_json::from_str(contents).unwrap();
+        assert_eq!(data["md_schema_version"], "2.0.0");
+        assert_eq!(data["source_format_version"], 1);
+        assert_eq!(data["session"]["started_at"], "2025-11-29T10:21:13Z");
+        assert_eq!(data["session"]["last_frame_ms"], 6000);
+        let stat = &data["statistics"]["channels"]["ethanol_percent"];
+        assert_eq!(stat["valid_count"], 2);
+        assert_eq!(stat["missing_count"], 0);
+        assert_eq!(stat["first_frame_ms"], 1000);
+        assert_eq!(stat["last_frame_ms"], 6000);
+        assert_eq!(stat["max_gap_ms"], 5000);
+        assert_eq!(stat["observed_hz"], 0.2);
+        assert_eq!(stat["min"], 0.0);
+        assert_eq!(stat["time_weighted_mean"], Value::Null);
+        assert_eq!(stat["integration_covered_s"], 0.0);
+        assert_eq!(
+            data["statistics"]["channels"]["coolant_temp"]["missing_count"],
+            1
+        );
+        assert_eq!(
+            data["statistics"]["channels"]["rpm"]["observed_hz"],
+            Value::Null
+        );
+        let diag = &data["diagnostic_snapshots"];
+        assert_eq!(diag[0]["snapshot_t_ms"], 1420);
+        assert!(diag[0].get("queried_at_ms").is_none());
+        assert_eq!(
+            diag[0]["dtcs"]["stored"],
+            serde_json::json!({"available":true,"codes":[]})
+        );
+        assert_eq!(
+            diag[0]["dtcs"]["pending"],
+            serde_json::json!({"available":false,"codes":null})
+        );
+        assert_eq!(diag[0]["dtcs"]["permanent"]["available"], Value::Null);
+        assert_eq!(diag[0]["mode_06"]["reported_outside_limits_count"], 1);
+        assert_eq!(diag[0]["mode_06"]["indeterminate_count"], 1);
+        assert_eq!(diag[1]["moment"], "end");
+        assert_eq!(diag[1]["dtcs"], Value::Null);
+        assert_eq!(
+            diag[1]["readiness"]["data"]["monitors"][0]["state"],
+            "complete"
+        );
+        assert_eq!(diag[1]["mode_06"]["available"], Value::Null);
+        assert!(!compact.contains("9BWAB45UXRT000123"));
+        assert!(!compact.contains("40.75"));
+
+        let mut complete = Vec::new();
+        export.write(&mut complete, &summary, true).unwrap();
+        let complete = String::from_utf8(complete).unwrap();
+        let context = complete
+            .split("```json\n")
+            .nth(2)
+            .unwrap()
+            .split_once("\n```")
+            .unwrap()
+            .0;
+        let context: Value = serde_json::from_str(context).unwrap();
+        assert!(complete.contains("40.75") && !complete.contains("9BWAB45UXRT000123"));
+        assert_eq!(
+            context["channel_catalog"]["coolant_temp"]["request"],
+            "0105"
+        );
+        assert_eq!(
+            context["channel_catalog"]["mfr_onix_oil_temp"]["source"],
+            "manufacturer"
+        );
+        assert_eq!(
+            context["channel_catalog"]["mfr_onix_oil_temp"]["catalog_hint"]["service"],
+            "22"
+        );
+        assert!(
+            !context["channel_catalog"]["mfr_onix_oil_temp"]
+                .as_object()
+                .unwrap()
+                .contains_key("request")
+        );
+        assert_eq!(
+            context["pid_support_snapshots"][0]["announced_pids_mode01"],
+            serde_json::json!(["0105", "010C"])
+        );
+        assert_eq!(
+            context["pid_support_snapshots"][0]["announced_discovery_ranges"],
+            serde_json::json!(["0120"])
+        );
+        assert_eq!(
+            context["pid_support_snapshots"][0]["unconfirmed_pid_from"],
+            "0121"
         );
     }
 
