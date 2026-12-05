@@ -181,12 +181,15 @@ impl Recorder {
         self.active.is_some()
     }
 
-    /// Frames carry the worker clock; we re-base them on the recording start.
-    pub fn push(&mut self, mut frame: Frame) {
+    /// Use the instant that closed the frame to re-base its clock on the recording start.
+    pub fn push(&mut self, mut frame: Frame, captured_at: Instant) {
         let Some((start, s)) = self.active.as_mut() else {
             return;
         };
-        frame.t_ms = start.elapsed().as_millis() as u64;
+        let Some(elapsed) = captured_at.checked_duration_since(*start) else {
+            return;
+        };
+        frame.t_ms = elapsed.as_millis() as u64;
         let (max_frames, max_samples) = self
             .limits
             .unwrap_or((MAX_SESSION_FRAMES, MAX_SESSION_VALUES));
@@ -713,6 +716,22 @@ mod tests {
     }
 
     #[test]
+    fn recording_rebases_the_frame_at_its_capture_time_and_keeps_reply_ages() {
+        let mut recorder = Recorder::default();
+        let before_start = Instant::now();
+        recorder.start(Session::default(), HistoryVehicle::default());
+        let started = recorder.active.as_ref().unwrap().0;
+        recorder.push(frame(600.0), before_start - Duration::from_millis(1));
+        let mut sample = frame(800.0);
+        sample.sample_ages_ms = [35].into();
+        recorder.push(sample, started + Duration::from_millis(250));
+        let saved = recorder.stop().unwrap();
+        assert_eq!(saved.frames.len(), 1);
+        assert_eq!(saved.frames[0].t_ms, 250);
+        assert_eq!(saved.frames[0].sample_ages_ms.as_ref(), [35]);
+    }
+
+    #[test]
     fn interrupted_recording_is_recovered() {
         let dir = folder("crash");
         let mut r = Recorder::with_backup(dir.clone());
@@ -723,7 +742,7 @@ mod tests {
             },
             HistoryVehicle::default(),
         );
-        r.push(frame(800.0));
+        r.push(frame(800.0), Instant::now());
         assert_eq!(r.mark(), Some(1));
         assert!(r.event("dtc_stored", "P0301"));
         let started = r.active_id().unwrap().to_owned();
@@ -734,7 +753,7 @@ mod tests {
                 ..Default::default()
             }
         ));
-        r.push(frame(900.0));
+        r.push(frame(900.0), Instant::now());
         // Crash: the buffer reaches the disk only when dropped here, which
         // stands for the periodic flush.
         drop(r);
@@ -769,7 +788,7 @@ mod tests {
     fn fault_snapshot_uses_the_detection_time_even_after_stop() {
         let mut r = Recorder::default();
         r.start(Session::default(), HistoryVehicle::default());
-        r.push(frame(800.0));
+        r.push(frame(800.0), Instant::now());
         let start = r.active.as_ref().unwrap().0;
         assert!(
             r.event_at(start - Duration::from_millis(1), "mil", "")
@@ -791,13 +810,13 @@ mod tests {
     fn empty_recording_keeps_the_previous_one() {
         let mut r = Recorder::default();
         r.start(Session::default(), HistoryVehicle::default());
-        r.push(frame(800.0));
-        r.push(frame(900.0));
+        r.push(frame(800.0), Instant::now());
+        r.push(frame(900.0), Instant::now());
         r.stop();
         // Started again and stopped at once (or the link dropped).
         r.start(Session::default(), HistoryVehicle::default());
         r.start(Session::default(), HistoryVehicle::default()); // a second start keeps the first
-        r.push(frame(1000.0));
+        r.push(frame(1000.0), Instant::now());
         r.start(Session::default(), HistoryVehicle::default());
         assert_eq!(r.frame_count(), 1);
         r.stop();
@@ -812,7 +831,7 @@ mod tests {
         let dir = folder("damaged");
         let mut r = Recorder::with_backup(dir.clone());
         r.start(Session::default(), HistoryVehicle::default());
-        r.push(frame(800.0));
+        r.push(frame(800.0), Instant::now());
         drop(r);
         // Bytes that are not text (a disk that lost power mid-write).
         let mut next = Recorder::with_backup(dir.clone());
@@ -833,7 +852,7 @@ mod tests {
         let dir = folder("done");
         let mut r = Recorder::with_backup(dir.clone());
         r.start(Session::default(), HistoryVehicle::default());
-        r.push(frame(800.0));
+        r.push(frame(800.0), Instant::now());
         assert!(r.event("mil", ""));
         let started = r.active_id().unwrap().to_owned();
         r.stop();
@@ -866,7 +885,7 @@ mod tests {
         });
         assert!(!r.backup_failed());
         for value in [800.0, 850.0, 900.0] {
-            r.push(frame(value));
+            r.push(frame(value), Instant::now());
         }
         assert_eq!(r.frame_count(), 3);
         // The screen is told that the safety copy stopped.
@@ -881,10 +900,10 @@ mod tests {
         r.limits = Some((3, 100));
         r.start(Session::default(), HistoryVehicle::default());
         for value in [800.0, 850.0, 900.0] {
-            r.push(frame(value));
+            r.push(frame(value), Instant::now());
         }
         assert!(!r.is_full());
-        r.push(frame(950.0));
+        r.push(frame(950.0), Instant::now());
         assert!(r.is_full());
         assert_eq!(r.frame_count(), 3);
         let saved = r.stop().unwrap().clone();
@@ -904,13 +923,13 @@ mod tests {
             ..Default::default()
         };
         r.start(demo.clone(), HistoryVehicle::default());
-        r.push(frame(800.0));
+        r.push(frame(800.0), Instant::now());
         assert!(r.stop().unwrap().is_demo());
         assert!(!path.exists());
         assert!(r.pending_backups().is_empty());
         std::fs::write(&path, "real backup").unwrap();
         r.start(demo, HistoryVehicle::default());
-        r.push(frame(800.0));
+        r.push(frame(800.0), Instant::now());
         drop(r);
         assert_eq!(std::fs::read_to_string(path).unwrap(), "real backup");
         std::fs::remove_dir_all(dir).unwrap();
@@ -924,7 +943,7 @@ mod tests {
             },
             HistoryVehicle::default(),
         );
-        r.push(frame(rpm));
+        r.push(frame(rpm), Instant::now());
         r.active_id().unwrap().to_owned()
     }
 
@@ -970,10 +989,10 @@ mod tests {
             ..Default::default()
         };
         recorder.start(Session::default(), other.clone());
-        recorder.push(frame(800.0));
+        recorder.push(frame(800.0), Instant::now());
         recorder.stop();
         recorder.start(Session::default(), removed.clone());
-        recorder.push(frame(900.0));
+        recorder.push(frame(900.0), Instant::now());
         recorder.stop();
         assert_eq!(recorder.pending_backups().len(), 2);
         recorder.remove_profile_backups(&removed).unwrap();

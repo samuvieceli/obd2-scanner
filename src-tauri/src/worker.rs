@@ -28,7 +28,7 @@ use obd_core::interpret::Interpreter;
 use obd_core::maker;
 use obd_core::optimize;
 use obd_core::pid::{self, BATTERY_VOLTAGE_KEY};
-use obd_core::session::{Frame, Snapshot};
+use obd_core::session::{Frame, Snapshot, Values};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -52,6 +52,7 @@ enum Msg {
 pub enum PollingMode {
     #[default]
     Normal,
+    Guided,
     Performance,
     Precise,
 }
@@ -794,7 +795,7 @@ impl Ctx {
         }
         self.live_revision += 1;
         self.failures.retain(|key, _| keys.contains(key));
-        self.next_sample.clear();
+        self.next_sample.retain(|key, _| keys.contains(key));
         self.smaller_groups.clear();
         self.live = keys;
     }
@@ -824,6 +825,7 @@ impl Ctx {
         self.live_revision += 1;
         self.precise_until = (mode == PollingMode::Precise).then(|| now + Duration::from_secs(120));
         self.last_attempt.clear();
+        self.next_sample.clear();
     }
 
     fn expire_precision(&mut self, now: Instant) {
@@ -866,9 +868,9 @@ impl Ctx {
 
     fn schedule_next(&mut self, group: &Group, now: Instant) {
         for key in &group.keys {
-            // Small selections are used for precise and guided measurements.
-            // Ethanol content is only needed slowly, even in a short selection.
-            if self.live.len() <= 4 && key != "ethanol_percent" {
+            // Each guided test selects the signals it needs at full rate.
+            // Ethanol content only needs occasional sampling.
+            if self.mode == PollingMode::Guided && key != "ethanol_percent" {
                 continue;
             }
             let interval = match key.as_str() {
@@ -878,6 +880,7 @@ impl Ctx {
                 | "ambient_temp"
                 | "fuel_level"
                 | "oil_temp"
+                | "mfr_onix_oil_temp"
                 | "odometer"
                 | "run_time"
                 | "baro_pressure"
@@ -885,9 +888,13 @@ impl Ctx {
                 | "distance_since_clear"
                 | "warmups_since_clear"
                 | "coolant_temp_1"
+                | "coolant_temp_2"
                 | "intake_temp_b1s1"
                 | "intake_temp_b1s2"
-                | "intake_temp_b1s3" => Duration::from_secs(1),
+                | "intake_temp_b1s3"
+                | "intake_temp_b2s1"
+                | "intake_temp_b2s2"
+                | "intake_temp_b2s3" => Duration::from_secs(1),
                 "ethanol_percent" => Duration::from_secs(5),
                 _ => continue,
             };
@@ -1027,6 +1034,7 @@ fn push_pid_group(
 fn polling_groups(ctx: &mut Ctx, keys: &[String], multi: bool, now: Instant) -> Vec<Group> {
     let mut normal = Vec::new();
     let mut overdue = Vec::new();
+    let mut waiting = Vec::new();
     for key in keys {
         match ctx.failures.get(key) {
             Some(f) if f.count >= MAX_FAILURES => {
@@ -1035,7 +1043,7 @@ fn polling_groups(ctx: &mut Ctx, keys: &[String], multi: bool, now: Instant) -> 
                 }
             }
             _ if ctx.next_sample.get(key).is_none_or(|&at| at <= now) => normal.push(key.clone()),
-            _ => {}
+            _ => waiting.push(key),
         }
     }
     let mut groups = if ctx.mode == PollingMode::Performance {
@@ -1059,6 +1067,18 @@ fn polling_groups(ctx: &mut Ctx, keys: &[String], multi: bool, now: Instant) -> 
             }
             groups.push(probe);
             ctx.next_probe = now + RETRY_SPACING;
+        }
+    }
+    // A physical request can already return another selected field whose
+    // regular deadline has not arrived. Take it without sending a new request.
+    for key in waiting {
+        let maker_request = maker::request_of(key);
+        let pid = pid::find_by_key(key).map(|def| def.pid);
+        if let Some(group) = groups.iter_mut().find(|group| {
+            maker_request.is_some_and(|request| group.maker == Some(request))
+                || pid.is_some_and(|pid| group.pids.contains(&pid))
+        }) {
+            group.keys.push(key.clone());
         }
     }
     groups
@@ -1301,6 +1321,7 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
     let mut perf_total_wait = Duration::ZERO;
     let mut perf_slowest = Duration::ZERO;
     let mut last_traffic = Instant::now();
+    let mut next_poll = None;
     let mut interpreter_generation = link.generation;
     let app = link.app.clone();
     let state = app.state::<crate::AppState>();
@@ -1336,14 +1357,15 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
                 );
             }
         }
-        let paused = link.paused_until.is_some_and(|t| Instant::now() < t);
+        let now = Instant::now();
+        let wake_at = next_poll.max(link.paused_until).filter(|&t| t > now);
         // A terminal command changed the adapter's setup (header, filter,
         // protocol): values read now could come from the wrong unit, so
         // live reading waits until leaving the terminal puts it back.
         let terminal_setup = state.terminal_changed_setup.load(Ordering::Relaxed);
         let active = ctx.polling
             && !ctx.live.is_empty()
-            && !paused
+            && wake_at.is_none()
             && !terminal_setup
             && link.waiting.is_none();
         let probe_due = !terminal_setup
@@ -1359,13 +1381,16 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
                 Err(TryRecvError::Disconnected) => return,
             }
         } else {
-            match rx.recv_timeout(Duration::from_millis(250)) {
+            let idle = Duration::from_millis(250);
+            let wait = wake_at.map_or(idle, |at| (at - now).min(idle));
+            match rx.recv_timeout(wait) {
                 Ok(m) => Some(m),
                 Err(RecvTimeoutError::Timeout) => None,
                 Err(RecvTimeoutError::Disconnected) => return,
             }
         };
         if let Some(m) = first {
+            next_poll = None;
             last_traffic = Instant::now();
             if !apply(m, link, rx, &mut ctx) {
                 return;
@@ -1373,6 +1398,7 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
             continue;
         }
         if probe_due {
+            next_poll = None;
             last_traffic = Instant::now();
             if let Flow::Stop = link.probe_waiting_vehicle(rx, &mut ctx) {
                 return;
@@ -1399,18 +1425,24 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
             .collect();
         let multi = link.elm.config.multi_pid && link.elm.info.is_can();
         ctx.short_groups = multi && link.elm.optimization().short_groups;
-        let groups = polling_groups(&mut ctx, &keys, multi, Instant::now());
+        let now = Instant::now();
+        let groups = polling_groups(&mut ctx, &keys, multi, now);
         if groups.is_empty() {
-            // Wait for the next deferred probe while servicing UI jobs and
-            // the same heartbeat used when regular polling is idle.
-            link.paused_until = Some(Instant::now() + Duration::from_millis(250));
+            // Wake for the next scheduled sample, while still checking probes and UI jobs.
+            next_poll = keys
+                .iter()
+                .filter_map(|key| ctx.next_sample.get(key).copied())
+                .filter(|&at| at > now)
+                .chain([now + Duration::from_millis(250)])
+                .min();
             continue;
         }
+        next_poll = None;
         last_traffic = Instant::now();
 
         let mut values = HashMap::new();
         let mut sources = HashMap::new();
-        let mut speed_at = None;
+        let mut received_at = HashMap::new();
         let mut deferred = Vec::new();
         let mut refused = Vec::new();
         let mut attempted = Vec::new();
@@ -1419,7 +1451,7 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
         let mut will_split_group = false;
         let cycle_generation = link.generation;
         let live_revision = ctx.live_revision;
-        for group in groups {
+        for group in &groups {
             // Serve pending UI requests between reads.
             while let Ok(m) = rx.try_recv() {
                 if !apply(m, link, rx, &mut ctx) {
@@ -1433,7 +1465,7 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
                 continue 'cycles;
             }
             let request_started = Instant::now();
-            let result = read_group(&mut link.elm, &group);
+            let result = read_group(&mut link.elm, group);
             let answered_at = Instant::now();
             if let Some(why) = link.elm.take_optimization_event() {
                 link.optimization_changed(optimize::OptimizationStatus {
@@ -1454,7 +1486,7 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
                 perf_total_wait += elapsed;
                 perf_slowest = perf_slowest.max(elapsed);
             }
-            let split = ctx.finish_group(&group, &result, request_started);
+            let split = ctx.finish_group(group, &result, request_started);
             will_split_group |= split;
             attempted.extend(group.keys.iter().cloned());
             vehicle_attempted |= !group.pids.is_empty()
@@ -1485,9 +1517,7 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
                             if let Some(source) = source {
                                 sources.insert(key.clone(), *source);
                             }
-                            if key == "speed" {
-                                speed_at = Some(answered_at);
-                            }
+                            received_at.insert(key.as_str(), answered_at);
                             vehicle_answered |= key != BATTERY_VOLTAGE_KEY;
                             ctx.failures.remove(key);
                             if !ctx.observed.contains(key) {
@@ -1566,9 +1596,10 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
         } else {
             ctx.empty_cycles = 0;
         }
-        let t_ms = start.elapsed().as_millis() as u64;
-        let speed_age_ms =
-            speed_at.map(|at| t_ms.saturating_sub(at.duration_since(start).as_millis() as u64));
+        let captured_at = Instant::now();
+        let t_ms = captured_at.duration_since(start).as_millis() as u64;
+        let reply_age = |&at| captured_at.duration_since(at).as_millis() as u64;
+        let speed_age_ms = received_at.get("speed").map(reply_age);
         let t_s = t_ms as f64 / 1000.0;
         interpreter.mark_missing(t_s, &missing);
         for (k, v) in &values {
@@ -1581,18 +1612,24 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
             tick_blackbox(&link.app);
             false
         } else {
+            let frame_values: Values = values.iter().map(|(key, &v)| (key.as_str(), v)).collect();
+            let sample_ages_ms = frame_values
+                .keys()
+                .map(|key| reply_age(&received_at[key]))
+                .collect();
             let frame = Frame {
                 t_ms,
-                values: values.clone().into_iter().collect(),
+                values: frame_values,
                 sources: sources
                     .iter()
                     .map(|(key, sender)| (key.clone(), f64::from(*sender)))
                     .collect(),
                 speed_age_ms,
+                sample_ages_ms,
                 precise: ctx.mode == PollingMode::Precise,
                 missing: missing.clone().into_boxed_slice(),
             };
-            feed_recording(recorder, &link.recording_gate, &frame);
+            feed_recording(recorder, &link.recording_gate, &frame, captured_at);
             !link.recording_gate.lock().unwrap().suspended && feed_blackbox(&link.app, frame)
         };
         if crate::debug::on() {
@@ -1674,11 +1711,16 @@ fn note_link(s: &LinkStatus) {
     }
 }
 
-fn feed_recording(recorder: &Mutex<Recorder>, gate: &Mutex<RecordingGate>, frame: &Frame) {
+fn feed_recording(
+    recorder: &Mutex<Recorder>,
+    gate: &Mutex<RecordingGate>,
+    frame: &Frame,
+    captured_at: Instant,
+) {
     if let Ok(mut recorder) = recorder.lock()
         && !gate.lock().unwrap().suspended
     {
-        recorder.push(frame.clone());
+        recorder.push(frame.clone(), captured_at);
     }
 }
 
@@ -2024,14 +2066,29 @@ mod tests {
             values: [("rpm", rpm)].into(),
             ..Default::default()
         };
-        feed_recording(&recorder, &worker.recording_gate, &sample(700.0));
+        feed_recording(
+            &recorder,
+            &worker.recording_gate,
+            &sample(700.0),
+            Instant::now(),
+        );
         assert!(worker.set_recording_suspended(true, 0));
         assert!(worker.recording_suspended());
         worker.recording_gate.lock().unwrap().revision += 1;
         assert!(!worker.set_recording_suspended(false, 0));
-        feed_recording(&recorder, &worker.recording_gate, &sample(1400.0));
+        feed_recording(
+            &recorder,
+            &worker.recording_gate,
+            &sample(1400.0),
+            Instant::now(),
+        );
         assert!(worker.set_recording_suspended(false, 1));
-        feed_recording(&recorder, &worker.recording_gate, &sample(900.0));
+        feed_recording(
+            &recorder,
+            &worker.recording_gate,
+            &sample(900.0),
+            Instant::now(),
+        );
 
         let mut recorder = recorder.lock().unwrap();
         let frames = &recorder.stop().unwrap().frames;
@@ -2293,11 +2350,66 @@ mod tests {
         assert_eq!(due[1].keys, [BATTERY_VOLTAGE_KEY]);
 
         let guided = vec![BATTERY_VOLTAGE_KEY.to_owned(), "rpm".to_owned()];
-        ctx.configure(guided.clone(), true, PollingMode::Normal);
+        ctx.configure(guided.clone(), true, PollingMode::Guided);
         for group in polling_groups(&mut ctx, &guided, true, now) {
             ctx.schedule_next(&group, now);
         }
         assert_eq!(polling_groups(&mut ctx, &guided, true, now).len(), 2);
+    }
+
+    #[test]
+    fn adding_a_parameter_keeps_the_deadlines_of_the_existing_selection() {
+        let now = Instant::now();
+        let short = ["rpm", "speed", "coolant_temp", BATTERY_VOLTAGE_KEY].map(str::to_owned);
+        let mut ctx = Ctx::new(now);
+        ctx.configure(short.to_vec(), true, PollingMode::Normal);
+        for group in polling_groups(&mut ctx, &short, true, now) {
+            ctx.schedule_next(&group, now);
+        }
+        let mut wide = short.to_vec();
+        wide.push("engine_load".into());
+        ctx.configure(wide.clone(), true, PollingMode::Normal);
+        let next = polling_groups(&mut ctx, &wide, true, now + Duration::from_millis(100));
+        assert_eq!(next.len(), 1);
+        assert_eq!(next[0].keys, ["rpm", "speed", "engine_load"]);
+    }
+
+    #[test]
+    fn a_shared_request_keeps_all_selected_fields_without_another_pid() {
+        let now = Instant::now();
+        let keys = ["coolant_temp_1", "coolant_temp_2"].map(str::to_owned);
+        let mut ctx = Ctx::new(now);
+        ctx.configure(keys.to_vec(), true, PollingMode::Normal);
+        ctx.next_sample
+            .insert(keys[0].clone(), now + Duration::from_secs(1));
+        let groups = polling_groups(&mut ctx, &keys, true, now);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].pids, [0x67]);
+        assert_eq!(groups[0].keys, ["coolant_temp_2", "coolant_temp_1"]);
+        ctx.schedule_next(&groups[0], now);
+        assert!(polling_groups(&mut ctx, &keys, true, now + Duration::from_millis(100)).is_empty());
+        assert_eq!(
+            polling_groups(&mut ctx, &keys[1..], true, now + Duration::from_secs(1))[0].keys,
+            ["coolant_temp_2"]
+        );
+    }
+
+    #[test]
+    fn onix_oil_temperature_uses_the_same_deadline_as_standard_oil_temperature() {
+        let now = Instant::now();
+        let keys = ["oil_temp", "mfr_onix_oil_temp"].map(str::to_owned);
+        let mut ctx = Ctx::new(now);
+        ctx.configure(keys.to_vec(), true, PollingMode::Normal);
+        let groups = polling_groups(&mut ctx, &keys, true, now);
+        assert_eq!(groups.len(), 2);
+        for group in &groups {
+            ctx.schedule_next(group, now);
+        }
+        assert!(polling_groups(&mut ctx, &keys, true, now + Duration::from_millis(100)).is_empty());
+        assert_eq!(
+            polling_groups(&mut ctx, &keys, true, now + Duration::from_secs(1)).len(),
+            2
+        );
     }
 
     #[test]

@@ -82,7 +82,7 @@ export function focusPolling() {
       if (!current && state.recording.recording) toast(t("guided.recordingNote"));
       current = id;
       try {
-        await api.setLive(keys, true, undefined, connectionId);
+        await api.setLive(keys, true, "guided", connectionId);
         if (!restored && sameConnection()) state.polling = true;
       } catch (e) {
         toast(errorText(e), "error");

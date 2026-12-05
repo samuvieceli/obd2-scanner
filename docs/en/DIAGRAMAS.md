@@ -637,7 +637,7 @@ When recording, the program keeps the parameters read (those of the dashboard an
 ```mermaid
 flowchart LR
     start(["Start recording"]) --> snap1["Reads: vehicle, codes,<br/>freeze frame,<br/>readiness, Mode 06"]
-    start --> frames["Dashboard and chart<br/>parameters, several<br/>times per second"]
+    start --> frames["Dashboard and chart<br/>parameters, with the time<br/>of each reply"]
     stop(["Stop recording"]) --> snap2["Reads again:<br/>codes and readiness"]
     snap1 & frames & snap2 --> rec[("Recording in memory")]
     rec -- "real vehicle" --> queue["Limited queue"] --> backup[("JSONL backup")]
@@ -653,7 +653,7 @@ flowchart LR
     sum --> html["Report<br/>(Save PDF / print / HTML)"]
     sum -- "confirmed owner and saving allowed" --> history
     debug["Completed debug diary<br/>with a confirmed profile"] --> history
-    history -- "recording or diary from the same vehicle" --> analysis["AI privacy setting<br/>Markdown summary and tables"]
+    history -- "recording or diary from the same vehicle" --> analysis["AI privacy setting<br/>Summary and one block<br/>per minute of recording"]
     analysis --> pair["COMPACT and COMPLETE<br/>History, copy and standard backup"]
     old[("Recording from an old version")] -. "without codes<br/>and readiness" .-> sum
 ```

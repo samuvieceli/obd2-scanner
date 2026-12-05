@@ -131,11 +131,7 @@ impl BlackBox {
                     .filter(|f| f.t_ms >= start_ms)
                     .map(|f| Frame {
                         t_ms: f.t_ms - start_ms,
-                        values: f.values.clone(),
-                        sources: f.sources.clone(),
-                        speed_age_ms: f.speed_age_ms,
-                        precise: f.precise,
-                        missing: f.missing.clone(),
+                        ..f.clone()
                     })
                     .collect();
                 self.capture = Some(Capture {
