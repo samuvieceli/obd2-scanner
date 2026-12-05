@@ -116,8 +116,7 @@ function check() {
   if (changed) emit("alerts");
 }
 
-export function initAlerts() {
-  on("frame", check);
+export function initAlerts(): () => void {
   const clearAlerts = () => {
     outCount.clear();
     countedAt.clear();
@@ -126,9 +125,16 @@ export function initAlerts() {
     activeAlerts.clear();
     emit("alerts");
   };
-  on("profile", clearAlerts);
-  on("car-save", clearAlerts);
-  on("connection", () => {
-    if (state.connection !== "connected") clearAlerts();
-  });
+  const offs = [
+    on("frame", check),
+    on("profile", clearAlerts),
+    on("car-save", clearAlerts),
+    on("connection", () => {
+      if (state.connection !== "connected") clearAlerts();
+    }),
+  ];
+  return () => {
+    offs.forEach((f) => f());
+    clearAlerts();
+  };
 }

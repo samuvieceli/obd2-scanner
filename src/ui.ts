@@ -106,15 +106,30 @@ let backgroundLocks = 0;
 export function lockBackground(): () => void {
   const app = document.getElementById("app");
   const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const lockedSiblings: HTMLElement[] = [];
   if (app) {
     backgroundLocks++;
     app.inert = true;
+  }
+  if (typeof document.body?.children !== "undefined") {
+    for (const child of Array.from(document.body.children)) {
+      if (
+        child instanceof HTMLElement &&
+        child !== app &&
+        !child.inert &&
+        (child.matches?.(".overlay, [role='dialog'][aria-modal='true']") || child.querySelector?.("[role='dialog'][aria-modal='true']"))
+      ) {
+        child.inert = true;
+        lockedSiblings.push(child);
+      }
+    }
   }
   let released = false;
   return () => {
     if (released) return;
     released = true;
     if (app && --backgroundLocks === 0) app.inert = false;
+    for (const el of lockedSiblings) el.inert = false;
     if (opener?.isConnected) opener.focus({ preventScroll: true });
   };
 }

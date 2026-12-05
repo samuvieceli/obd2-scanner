@@ -8,7 +8,8 @@ use obd_core::{
 };
 use serde_json::{Value, json};
 
-pub(super) const SCHEMA_VERSION: &str = "2.0.0";
+pub(super) const SCHEMA_VERSION: &str = "2.1.0";
+pub(super) const MINUTE_MS: u64 = 60_000;
 
 #[derive(Default)]
 struct Sampling {
@@ -139,6 +140,39 @@ fn compact_diagnostics(snapshot: &Snapshot) -> Value {
     })
 }
 
+fn minute_index(session: &Session) -> Vec<Value> {
+    session
+        .frames
+        .chunk_by(|a, b| a.t_ms / MINUTE_MS == b.t_ms / MINUTE_MS)
+        .enumerate()
+        .map(|(idx, frames)| {
+            let minute = frames[0].t_ms / MINUTE_MS;
+            let start_ms = minute * MINUTE_MS;
+            let end_ms = frames.last().map_or(start_ms, |f| f.t_ms);
+            let marks_ms: Vec<u64> = session
+                .marks
+                .iter()
+                .copied()
+                .filter(|m| m / MINUTE_MS == minute)
+                .collect();
+            let events: Vec<Value> = session
+                .events
+                .iter()
+                .filter(|e| e.t_ms / MINUTE_MS == minute)
+                .map(|e| json!({"t_ms": e.t_ms, "kind": e.kind, "code": e.code}))
+                .collect();
+            json!({
+                "block": format!("M{idx:03}"),
+                "start_ms": start_ms,
+                "end_ms": end_ms,
+                "frames": frames.len(),
+                "marks_ms": marks_ms,
+                "events": events,
+            })
+        })
+        .collect()
+}
+
 pub(super) fn summary(session: &Session, report: &RecordingReport) -> Value {
     json!({
         "md_schema_version": SCHEMA_VERSION, "source_format_version": session.format_version,
@@ -148,6 +182,7 @@ pub(super) fn summary(session: &Session, report: &RecordingReport) -> Value {
             "last_frame_ms": session.frames.last().map(|f| f.t_ms),
             "frame_count": session.frames.len(),
         },
+        "minute_index": minute_index(session),
         "statistics": {
             "sampling_time_basis": "frame_ms",
             "integration_max_gap_ms": COVERAGE_MAX_GAP_MS,

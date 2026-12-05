@@ -1,6 +1,6 @@
 # Beginner's guide: see, change, test and maintain the code
 
-This guide is for people who have never programmed. It explains, step by step and on Windows, how to look at the OBD2 Scanner code, make small changes, test the program and keep everything in sync with GitHub (where the code is stored and where Claude also works).
+This guide is for people who have never programmed. It explains, step by step and on Windows, how to look at the OBD2 Scanner code, make small changes, test the program and keep everything in sync with GitHub (where the code is stored and where the AI agents also work).
 
 ---
 
@@ -10,7 +10,7 @@ This guide is for people who have never programmed. It explains, step by step an
 | --- | --- |
 | **Repository** | The project folder, with the whole history of changes. It lives on GitHub and can have a copy on your computer. |
 | **Commit** | A "save with a description" of a set of changes. E.g. "Fix text on the connection screen". |
-| **Branch** | A separate line of work. The main one is called `main`. Claude works on another one (the name changes with each task and starts with `claude/`; it is the one shown in the open PR) so you can review before merging. |
+| **Branch** | A separate line of work. The main one is called `main`. Each AI works on another one (the name changes with each task and starts with the AI's prefix: `claude/`, `codex/`, `gemini/` or `copilot/`; it is the one shown in the open PR) so you can review before merging. |
 | **Pull request (PR)** | The request to merge a branch into `main`. It is where you see what changed and approve it. |
 | **Merge** | Joining the branch into `main`, after approving the PR. |
 
@@ -20,7 +20,7 @@ This guide is for people who have never programmed. It explains, step by step an
 
 ## 2. Just looking at the code (installing nothing)
 
-Open https://github.com/samuvieceli/obd2-scanner in your browser. To see the newest version, before the merge, switch the branch using the button at the top left of the file list (where it says `main`) to the branch of the open PR (it starts with `claude/`).
+Open https://github.com/samuvieceli/obd2-scanner in your browser. To see the newest version, before the merge, switch the branch using the button at the top left of the file list (where it says `main`) to the branch of the open PR (it starts with `claude/`, `codex/`, `gemini/` or `copilot/`).
 
 Map of the folders:
 
@@ -69,7 +69,7 @@ In VS Code, also install the **rust-analyzer** and **Tauri** extensions (the lit
 3. Choose a folder (for example, `Documents`). When it asks, click **Open**.
 4. If it asks you to sign in to GitHub, do so. It only asks once.
 
-**To see Claude's newest work** (before the merge): click the branch name at the bottom left of VS Code (it shows `main`) and choose the branch of the open PR (`origin/claude/...`). After the PR is merged, go back to `main`.
+**To see the AI agent's newest work** (before the merge): click the branch name at the bottom left of VS Code (it shows `main`) and choose the branch of the open PR (`origin/claude/...`, `origin/codex/...`, `origin/gemini/...` or `origin/copilot/...`). After the PR is merged, go back to `main`.
 
 ---
 
@@ -157,19 +157,19 @@ The automated script also checks backup restoration, the Terminal, playback of a
 **Which branch should you commit to?**
 
 - Small changes of your own (texts, colors): straight to `main` is fine.
-- While Claude's PR is open, avoid touching the same files it does. If you want to adjust something in the PR, ask in the chat or commit to the PR's branch (the one starting with `claude/`) and let me know.
+- While the agent's PR is open, avoid touching the same files it does. If you want to adjust something in the PR, ask in the chat or commit to the PR's branch (the one starting with `claude/`, `codex/`, `gemini/` or `copilot/`) and let the thread know.
 
 ---
 
-## 9. Working together with Claude
+## 9. Working together with AI agents
 
 1. You ask for the change in the project chat.
-2. Claude makes the changes in a separate working directory and branch, runs the tests and opens or updates a **pull request**.
+2. The agent (Claude, Codex, Gemini or Copilot) makes the changes in a separate working directory and branch, runs the tests and opens or updates a **pull request**.
 3. When the change is within an approved request, the agent can merge with **CI aprovado** and **Checklist do PR**, including via auto-merge (T2, T18). PRs that change the rules, the AI instructions or CI wait for you: review them and click **Squash and merge**. If the request expands the scope, the agent presents the proposal for you to approve. Check the changes on the **Files changed** tab.
 4. After the merge and the CI run for `main`, the test packages are under **Actions → Artifacts → obd2-scanner-windows-pacotes**.
 5. In VS Code, go back to the `main` branch and click **Sync** to be up to date.
 
-**Golden rule:** always click **Sync** before you start changing things and after you commit. That way you and Claude are always on the same version.
+**Golden rule:** always click **Sync** before you start changing things and after you commit. That way you and the agents are always on the same version.
 
 ---
 
@@ -177,7 +177,7 @@ The automated script also checks backup restoration, the Terminal, playback of a
 
 GitHub's **Releases** page is where anyone downloads the installer. A new version is made like this:
 
-1. The new version number is written in three files (`package.json`, `src-tauri/tauri.conf.json` and `Cargo.toml`, in the `version` field) and the news goes in `docs/release-notes/vX.Y.Z.md` (Portuguese and English in the same file). A test version has a dash, like `0.9.0-beta`: it comes out as a **pre-release**. You can ask Claude in the chat: "prepare version 1.1".
+1. The new version number is written in three files (`package.json`, `src-tauri/tauri.conf.json` and `Cargo.toml`, in the `version` field) and the news goes in `docs/release-notes/vX.Y.Z.md` (Portuguese and English in the same file). A test version has a dash, like `0.9.0-beta`: it comes out as a **pre-release**. You can ask the agent in the chat: "prepare version 1.1".
 2. Merge the PR into `main` and wait for **CI aprovado** on that branch's commit.
 3. Create the version **tag** (for example, `v1.0.0`) on the approved commit. Alternatively, open **Actions → Release → Run workflow** with `main` selected. In this case, the tag is created when you publish the draft.
 4. The **Release** workflow checks the commit and reuses the .exe and .zip packages from its successful CI run. If the packages are unavailable, check CI on the **Actions** tab. After verification, the packages are attached to the release draft.
@@ -205,7 +205,7 @@ Merging stays manual while the variable is off. If a PR stays open after the wai
 | --- | --- |
 | `npm` or `cargo` "is not recognized" | Restart the computer after installing Node.js and Rust. Close and reopen VS Code. |
 | Error with `link.exe` or `MSVC` when compiling | The Visual Studio Build Tools with "Desktop development with C++" are missing (step 3.4). |
-| **Sync** mentions a **conflict** | You and Claude changed the same line. Don't force anything: ask for help in the chat, telling the file. |
+| **Sync** mentions a **conflict** | You and the AI agent changed the same line. Don't force anything: ask for help in the chat, telling the file. |
 | I made a mess and want to go back | Before the commit: **Discard Changes** (section 6). After the commit: ask for help in the chat; nothing is lost, because the history keeps everything. |
 | The program opens blank | Close it, run `npm install` again and then `npm run tauri dev`. |
 | Windows warns "unknown publisher" when installing | Normal: the installer is not signed yet. Click **More info → Run anyway**. |

@@ -30,13 +30,13 @@ flowchart TB
     end
     subgraph AI["AI access: crates/obd-ai/ (Rust, no port or network)"]
         aistore["Encrypted copies<br/>crypto.rs, store.rs"]
-        aimcp["Read-only questions<br/>mcp.rs, tools.rs, log.rs"]
+        aimcp["9 read-only tools<br/>mcp.rs, tools.rs, log.rs<br/>(incl. get_raw_frames + LRU cache)"]
         aipriv["Privacy filter<br/>privacy.rs"]
         aidebug["Debug diary<br/>debug/"]
     end
     subgraph CORE["Engine: crates/obd-core/ (Rust)"]
         elm["Talking to the ELM327<br/>elm327.rs"]
-        dec["Translators<br/>PIDs, trouble codes, VIN,<br/>readiness, Mode 06"]
+        dec["Translators and fuel<br/>PIDs, codes, VIN, readiness,<br/>Mode 06, fuel.rs"]
         interp["Interpretation and report<br/>interpret.rs, report.rs"]
         health["Connection health<br/>health.rs"]
         trans["Transports<br/>USB, Bluetooth, BLE, Wi-Fi, simulator"]
@@ -133,7 +133,8 @@ flowchart TB
         readiness["readiness.rs<br/>readiness monitors"]
         mode06["mode06.rs<br/>self-test results"]
         interpret["interpret.rs<br/>automatic interpretation (hints)"]
-        session["session.rs<br/>CSV and JSON recording<br/>(+ codes and readiness)"]
+        fuel["fuel.rs<br/>fuel and consumption<br/>calculations"]
+        session["session.rs<br/>CSV and JSON recording (v1–v3),<br/>slice, codes and readiness"]
         report["report.rs<br/>summary of the recording for<br/>the report: min/avg/max,<br/>hints, charts"]
         simulator["simulator.rs<br/>virtual car with faults,<br/>clone failures and 2 control units"]
         adaptertest["adapter_test.rs<br/>real ELM327 version"]
@@ -149,6 +150,7 @@ flowchart TB
     maker --> elm327
     simulator -. "is a" .-> transport
     interpret --> pid
+    fuel --> pid
     session --> pid
     report --> session & interpret
 ```
@@ -371,7 +373,7 @@ flowchart LR
     hud --> warmup & mini
     diagnostics & charts --> share
     charts --> presets & calc & trip
-    charts -- "open recording: synchronized zoom, line breaks at every gap" --> playback
+    charts -- "open recording: synchronized zoom, overlay mode,<br/>timeline pins and line breaks at every gap" --> playback
     store --> calc
     diagnostics --> m06hints
     dashboard --> summary
@@ -410,10 +412,10 @@ flowchart LR
 
 Supporting files that have no box of their own in the drawing, for anyone searching the code:
 
-- **Smaller screens and screen parts (`src/views/`):** `ai-access.ts` (AI access, in Settings), `debug-mode.ts` (Debug mode), `history.ts` (route history), `link-optimization.ts` (Optimized connection), `parameter-modes.ts` (Dashboard views: freeze frame, tests and identification) and `playback-fault.ts` (playback fault notice).
-- **Modules (`src/`):** `main.ts` (program start and menu), `ui.ts` (shared screen pieces), `blackbox.ts` (black box), `awake.ts` (keep the screen on and the computer awake), `debuglog.ts` (debug-mode diary), `linkprofile.ts` (optimized connection profile), `protocolmemory.ts` (protocol remembered per adapter and car), `playback-faults.ts` (playback faults), `vin.ts` (VIN), `profile-data.ts` (everything a profile owns, to list and delete together), `views/car-choice.ts` ("Which car is this?" question), `file-dialog.ts` (open and save windows) and `plot-size.ts` (chart size).
-- **Rust app (`src-tauri/src/`):** `files.rs` (open and save files with one-time permission) and `history.rs` (route history).
-- **Core and AI access:** `crates/obd-core/src/optimize.rs` (optimized connection), `blackbox.rs` and `error.rs`; `crates/obd-ai/src/saved.rs` and the `debug/` folder (`export.rs`, `read.rs`, `redact.rs`, `writer.rs`).
+- **Smaller screens and screen parts (`src/views/`):** `ai-access.ts` (AI access, in Settings), `debug-mode.ts` (Debug mode), `engine-settings.ts` (engine settings dialog for MAP-only cars), `history.ts` (route history), `link-optimization.ts` (Optimized connection), `parameter-modes.ts` (Dashboard views: freeze frame, tests and identification) and `playback-fault.ts` (playback fault notice); the remaining screens (`charts.ts`, `connection.ts`, `glossary.ts`, `guided.ts`, `hud.ts`, `performance.ts`, `sessions.ts`, `settings.ts`, `terminal.ts`, `vehicle.ts`) have their own boxes above.
+- **Modules (`src/`):** `main.ts` (program start and menu), `ui.ts` (shared screen pieces), `blackbox.ts` (black box), `awake.ts` (keep the screen on and the computer awake), `debuglog.ts` (debug-mode diary), `linkprofile.ts` (optimized connection profile), `protocolmemory.ts` (protocol remembered per adapter and car), `playback-faults.ts` (playback faults), `vin.ts` (VIN), `profile-data.ts` (everything a profile owns, to list and delete together), `views/car-choice.ts` ("Which car is this?" question), `file-dialog.ts` (open and save windows), `plot-size.ts` (chart size), `analysis-export.ts` (COMPACT and COMPLETE Markdown export), `engine-settings.ts` (displacement and volumetric efficiency validation), `fuel-calculation.ts` (fuel-flow calculation), `readiness-summary.ts` (readiness summary), `recording-owner.ts` (confirming the owning vehicle on import or export) and `recording-statistics.ts` (recording statistics and percentiles).
+- **Rust app (`src-tauri/src/`):** `files.rs` (open and save files with one-time permission), `history.rs` (route history), `analysis_export.rs` and `analysis_export/metadata.rs` (streaming COMPACT and COMPLETE Markdown export) and `main.rs` (executable entry point).
+- **Core, AI access and speed test tool:** `crates/obd-core/src/optimize.rs` (optimized connection), `blackbox.rs`, `error.rs` and `transport/mod.rs` (shared transport interface); `crates/obd-ai/src/saved.rs` and the `debug/` folder (`mod.rs`, `export.rs`, `read.rs`, `redact.rs`, `tools.rs`, `writer.rs`); and `crates/obd-teste-velocidade/src/` (`lib.rs`, `bateria.rs`, `sim.rs`, `main.rs`).
 ### Trip screen: from the Start button to the report
 
 ```mermaid
@@ -653,8 +655,8 @@ flowchart LR
     sum --> html["Report<br/>(Save PDF / print / HTML)"]
     sum -- "confirmed owner and saving allowed" --> history
     debug["Completed debug diary<br/>with a confirmed profile"] --> history
-    history -- "recording or diary from the same vehicle" --> analysis["AI privacy setting<br/>Versioned summary and one block<br/>per minute of recording"]
-    analysis --> pair["COMPACT and COMPLETE<br/>History, copy and standard backup"]
+    history -- "recording or diary from the same vehicle" --> analysis["AI privacy setting<br/>analysis_export.rs + metadata.rs<br/>(SCHEMA_VERSION 2.1.0) · analysis-export.ts"]
+    analysis --> pair["COMPACT, COMPLETE and .zip bundle<br/>History, copy and standard backup"]
     old[("Recording from an old version")] -. "without codes<br/>and readiness" .-> sum
 ```
 
@@ -710,7 +712,7 @@ flowchart LR
 
 ### AI access (Claude Desktop)
 
-Off by default. When turned on in **Settings → AI**, the program keeps an **encrypted** copy of the recordings in an `ia` folder (Windows keeps the key, no password). Claude Desktop starts the program itself in a mode without a window (`--mcp`) and asks read-only questions through the program's input and output, with no network port. Before each answer leaves, the privacy filter removes the VIN, the profile name and the location in **Private** mode. No question writes, deletes or talks to the car.
+Off by default. When turned on in **Settings → AI**, the program keeps an **encrypted** copy of the recordings in an `ia` folder (Windows keeps the key, no password). Claude Desktop starts the program itself in a mode without a window (`--mcp`) and asks read-only questions through 9 tools (including `get_raw_frames`, backed by an in-memory session LRU cache) over the program's input and output, with no network port. Before each answer leaves, the privacy filter removes the VIN, the profile name and the location in **Private** mode. No question writes, deletes or talks to the car.
 
 ```mermaid
 flowchart LR
@@ -718,7 +720,7 @@ flowchart LR
     enc --> folder[("ia/ folder<br/>encrypted copies and indexes")]
     delete["Delete vehicle profile"] -- "removes copies by profile<br/>or by VIN if the profile is missing" --> folder
     cfg["Settings → AI<br/>scope and privacy"] --> server
-    claude(["Claude Desktop"]) -- "question<br/>(no network)" --> server["OBD2 Scanner --mcp<br/>8 read-only questions<br/>(recordings, reports and debug sessions)"]
+    claude(["Claude Desktop"]) -- "question<br/>(no network)" --> server["OBD2 Scanner --mcp<br/>9 read-only tools<br/>(incl. get_raw_frames + LRU cache)"]
     folder --> server
     server --> filter{"Privacy<br/>filter"}
     filter --> log{"Query recorded<br/>in access log?"}
@@ -742,7 +744,7 @@ flowchart LR
     drain --> files
     files -- "Save ZIP" --> zip["Export .zip<br/>(read-me for the AI + summary)"]
     zip --> ai(["AI of your choice"])
-    files -- "if you allow it<br/>(AI access on)" --> mcp["OBD2 Scanner --mcp<br/>sessions, summary, events"]
+    files -- "if you allow it<br/>(AI access on)" --> mcp["OBD2 Scanner --mcp<br/>debug/tools.rs: sessions, summary, events"]
     mcp --> claude(["Claude Desktop"])
 ```
 

@@ -75,10 +75,11 @@ export function closeSummary() {
   unlock = null;
 }
 
-export function showSummary(s: DriveSummary) {
+export function showSummary(s: DriveSummary, shareable = !notSaving()) {
   closeSummary();
   const title = t(s.reason === "engine_off" ? "summary.titleOff" : "summary.titleLost");
   const copy = () => {
+    if (!shareable) return;
     const lines: Line[] = summaryRows(s).map(([k, v]) => ({ text: `${k}: ${v}` }));
     if (fuelNote(s)) lines.push({ text: fuelNote(s), gap: true });
     lines.push({ text: alertText(s), gap: !fuelNote(s), bold: s.alerts.length > 0 });
@@ -103,7 +104,7 @@ export function showSummary(s: DriveSummary) {
       h(
         "div",
         { class: "row" },
-        button(t("share.copy"), copy, "secondary", { title: t("share.help") }),
+        shareable ? button(t("share.copy"), copy, "secondary", { title: t("share.help") }) : null,
         button(t("common.close"), closeSummary, "primary"),
       ),
     ),
@@ -131,58 +132,71 @@ function finished(s: DriveSummary | undefined) {
   const from = origin;
   origin = null;
   if (!s) return;
-  lastDrive = s;
+  const unsaved = !from || from.demo || notSaving();
   const p = profile();
-  // Real drives go to the trip history; replays of recordings and the virtual car do not.
-  if (from && !from.demo && !state.playback) {
+  // Real drives go to the trip history and can be re-opened/shared; demo/unsaved/replays do not.
+  if (from && !from.demo && !notSaving() && !state.playback) {
+    lastDrive = s;
     addDrive(storedDrive(s, from, state.latest.ethanol_percent, p.id, prefs().fuelPrices, prefs().fuelRegion));
   }
   emit("trip");
   // A jump in a replay passes over old drives: keep them without a pop-up.
-  if (!isSeeking()) showSummary(s);
+  if (!isSeeking()) showSummary(s, !unsaved && !state.playback);
 }
 
-export function initDriveSummary() {
-  on("frame", () => {
-    if (!state.playback && !hasLiveReadings()) return;
-    const t_ = state.lastFrameT;
-    if (t_ === undefined) return;
-    const dt = lastT === null ? 0 : t_ - lastT;
-    lastT = t_;
-    for (const k of activeAlerts) drive.noteAlert(k);
-    const now = recentValues();
-    const wasStarted = drive.started;
-    const result = drive.push(dt, now, trip.lph, Date.now(), state.speedReadT);
-    if (!wasStarted && drive.started) {
-      const p = profile();
-      // A drive that starts before the car's profile is settled (or of a car
-      // the person chose not to save) is shown but not kept.
-      origin = { profileId: p.id, fuel: p.fuel, ethanolPercent: state.latest.ethanol_percent, demo: notSaving() };
-    }
-    if (result) finished(result);
-  });
-  on("connection", () => {
-    if (!state.playback && !hasLiveReadings()) lastT = null;
-    if (state.connection !== "connected" && !state.playback) {
-      finished(drive.finish("disconnected"));
-    }
-  });
-  on("seek", () => {
-    drive.reset();
-    origin = null;
-    lastT = null;
-  });
-  // Replays are not real drives of this session: start fresh around them.
+export function initDriveSummary(): () => void {
   let replaying = false;
-  on("playback", () => {
-    if (!!state.playback !== replaying) {
-      replaying = !!state.playback;
+  const onKeydown = (e: KeyboardEvent) => {
+    if (open && e.key === "Escape") closeSummary();
+  };
+  const offs = [
+    on("frame", () => {
+      if (!state.playback && !hasLiveReadings()) return;
+      const t_ = state.lastFrameT;
+      if (t_ === undefined) return;
+      const dt = lastT === null ? 0 : t_ - lastT;
+      lastT = t_;
+      for (const k of activeAlerts) drive.noteAlert(k);
+      const now = recentValues();
+      const wasStarted = drive.started;
+      const result = drive.push(dt, now, trip.lph, Date.now(), state.speedReadT);
+      if (!wasStarted && drive.started) {
+        const p = profile();
+        // A drive that starts before the car's profile is settled (or of a car
+        // the person chose not to save) is shown but not kept.
+        origin = { profileId: p.id, fuel: p.fuel, ethanolPercent: state.latest.ethanol_percent, demo: notSaving() };
+      }
+      if (result) finished(result);
+    }),
+    on("connection", () => {
+      if (!state.playback && !hasLiveReadings()) lastT = null;
+      if (state.connection !== "connected" && !state.playback) {
+        finished(drive.finish("disconnected"));
+      }
+    }),
+    on("seek", () => {
       drive.reset();
       origin = null;
       lastT = null;
-    }
-  });
-  document.addEventListener("keydown", (e) => {
-    if (open && e.key === "Escape") closeSummary();
-  });
+    }),
+    // Replays are not real drives of this session: start fresh around them.
+    on("playback", () => {
+      if (!!state.playback !== replaying) {
+        replaying = !!state.playback;
+        drive.reset();
+        origin = null;
+        lastT = null;
+      }
+    }),
+  ];
+  document.addEventListener("keydown", onKeydown);
+  return () => {
+    offs.forEach((f) => f());
+    document.removeEventListener?.("keydown", onKeydown);
+    closeSummary();
+    drive.reset();
+    origin = null;
+    lastT = null;
+    lastDrive = null;
+  };
 }

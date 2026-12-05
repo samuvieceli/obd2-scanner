@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import uPlot from "uplot";
 import type { Session } from "./api";
-import { fitRecordingWindow, recordedSeries, recordingWindow } from "./views/charts";
+import { buildOverlayConfig, cleanupPlots, fitRecordingWindow, MAX_OVERLAY_SERIES, overlayKeys, recordedSeries, recordingWindow } from "./views/charts";
 import { recordingStatistics } from "./recording-statistics";
 import sampleStatistics from "../crates/obd-core/tests/fixtures/sample_statistics.json";
 
@@ -106,5 +107,50 @@ describe("recorded chart samples", () => {
     }));
     const data = await recordedSeries(session(frames), ["rpm"], () => true);
     expect(data.get("rpm")?.v.slice(0, 5)).toEqual([800, null, 802, null, 804]);
+  });
+});
+
+describe("overlay mode and sync cleanup", () => {
+  it("limits overlaid series and independent Y axes to at most 3", () => {
+    const keys = ["rpm", "speed", "coolant_temp", "throttle", "engine_load"];
+    expect(MAX_OVERLAY_SERIES).toBe(3);
+    expect(overlayKeys(keys)).toEqual(["rpm", "speed", "coolant_temp"]);
+
+    const cfg = buildOverlayConfig(keys, {
+      viewing: true,
+      axisColor: "#8ea0bd",
+      gridColor: "rgba(142,160,189,0.15)",
+      colors: ["#22d3ee", "#a78bfa", "#f59e0b", "#34d399"],
+      timeLabel: "Time",
+      timeValue: (v) => (v == null ? "—" : String(v)),
+      labelOf: (k) => k.toUpperCase(),
+      unitOfKey: (k) => (k === "rpm" ? "rpm" : k === "speed" ? "km/h" : "°C"),
+      decimalsOf: () => 0,
+    });
+
+    expect(cfg.keys).toEqual(["rpm", "speed", "coolant_temp"]);
+    expect(cfg.series).toHaveLength(4); // x + 3 Y series
+    expect(cfg.axes).toHaveLength(4); // x + 3 independent Y axes
+    expect(Object.keys(cfg.scales)).toEqual(["x", "y0", "y1", "y2"]);
+    expect(cfg.series.slice(1).map((s) => s.scale)).toEqual(["y0", "y1", "y2"]);
+    expect(cfg.axes.slice(1).map((a) => a.scale)).toEqual(["y0", "y1", "y2"]);
+    expect(cfg.axes.slice(1).map((a) => a.side)).toEqual([3, 1, 1]);
+  });
+
+  it("unsubscribes and destroys all plots on sync cleanup", () => {
+    const sync = uPlot.sync("obd-charts-test");
+    const destroyA = vi.fn();
+    const destroyB = vi.fn();
+    const plotA = { destroy: destroyA } as unknown as uPlot;
+    const plotB = { destroy: destroyB } as unknown as uPlot;
+    sync.sub(plotA);
+    sync.sub(plotB);
+    expect(sync.plots).toHaveLength(2);
+
+    cleanupPlots([plotA, plotB], sync);
+
+    expect(sync.plots).toHaveLength(0);
+    expect(destroyA).toHaveBeenCalledTimes(1);
+    expect(destroyB).toHaveBeenCalledTimes(1);
   });
 });

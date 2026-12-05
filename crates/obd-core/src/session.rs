@@ -1,6 +1,6 @@
 //! Recording of live data and export to CSV / JSON.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -92,9 +92,10 @@ const MAX_FRAME_VALUES: usize = 512;
 /// Format version written to recording files and the newest one this program reads.
 ///
 /// - 1: every frame lists the source ECU of each reading.
-/// - 2: a frame lists the source of a reading only when it changes (see
-///   [`Session::file`]); about half the size for a car with one ECU.
-pub const FORMAT_VERSION: u32 = 2;
+/// - 2: a frame lists the source of a reading only when it changes; object frames.
+/// - 3: schema-table + delta-time compact frames (`schemas`, optional `missing_keys`,
+///   and `[dt_ms, schema_id, vals, missing_idx, speed_age_ms, ages_ms, precise, ecu_changes]`).
+pub const FORMAT_VERSION: u32 = 3;
 
 /// In a version-2 file, the source of a reading became unknown.
 const UNKNOWN_SOURCE: f64 = -1.0;
@@ -302,48 +303,92 @@ fn expand_sources(frames: &mut [Frame], changes_only: bool) {
     }
 }
 
-/// A frame as written to a version-2 file: sources only where they change.
-#[derive(Serialize)]
-struct FrameOut<'a> {
-    t_ms: u64,
-    values: &'a Values,
-    #[serde(skip_serializing_if = "<[String]>::is_empty")]
-    missing: &'a [String],
-    #[serde(skip_serializing_if = "Option::is_none")]
+/// A single frame serialized in version-3 compact array form:
+/// `[dt_ms, schema_id, vals, missing_idx, speed_age_ms, ages_ms, precise, ecu_changes]`,
+/// omitting trailing default fields when empty/`None`/`false`.
+struct CompactFrameOut<'a> {
+    dt_ms: u64,
+    schema_id: usize,
+    vals: &'a [f64],
+    missing_idx: &'a [usize],
     speed_age_ms: Option<u64>,
-    #[serde(skip_serializing_if = "<[u64]>::is_empty")]
-    sample_ages_ms: &'a [u64],
-    #[serde(skip_serializing_if = "is_false")]
+    ages_ms: &'a [u64],
     precise: bool,
-    #[serde(skip_serializing_if = "Values::is_empty")]
-    sources: Values,
+    ecu_changes: &'a [(usize, f64)],
 }
 
-struct FramesOut<'a>(&'a [Frame]);
-
-impl Serialize for FramesOut<'_> {
+impl Serialize for CompactFrameOut<'_> {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeSeq;
-        let mut last: std::collections::HashMap<&str, f64> = Default::default();
-        let mut seq = s.serialize_seq(Some(self.0.len()))?;
-        for f in self.0 {
-            let mut changed = Vec::new();
-            for key in f.values.keys() {
+        let len = if !self.ecu_changes.is_empty() {
+            8
+        } else if self.precise {
+            7
+        } else if !self.ages_ms.is_empty() {
+            6
+        } else if self.speed_age_ms.is_some() {
+            5
+        } else if !self.missing_idx.is_empty() {
+            4
+        } else {
+            3
+        };
+        let mut seq = s.serialize_seq(Some(len))?;
+        seq.serialize_element(&self.dt_ms)?;
+        seq.serialize_element(&self.schema_id)?;
+        seq.serialize_element(self.vals)?;
+        if len >= 4 {
+            seq.serialize_element(self.missing_idx)?;
+        }
+        if len >= 5 {
+            seq.serialize_element(&self.speed_age_ms)?;
+        }
+        if len >= 6 {
+            seq.serialize_element(self.ages_ms)?;
+        }
+        if len >= 7 {
+            seq.serialize_element(&self.precise)?;
+        }
+        if len >= 8 {
+            seq.serialize_element(self.ecu_changes)?;
+        }
+        seq.end()
+    }
+}
+
+struct FramesV3Out<'a> {
+    frames: &'a [Frame],
+    frame_schemas: Vec<usize>,
+    frame_missing: Vec<Vec<usize>>,
+}
+
+impl Serialize for FramesV3Out<'_> {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeSeq;
+        let mut last: HashMap<&str, f64> = HashMap::new();
+        let mut prev_t_ms: u64 = 0;
+        let mut seq = s.serialize_seq(Some(self.frames.len()))?;
+        for (idx, f) in self.frames.iter().enumerate() {
+            let dt_ms = f.t_ms.saturating_sub(prev_t_ms);
+            prev_t_ms = f.t_ms;
+            let mut ecu_changes: Vec<(usize, f64)> = Vec::new();
+            for (col_idx, key) in f.values.keys().enumerate() {
                 let now = f.sources.get(key).copied().unwrap_or(UNKNOWN_SOURCE);
                 let before = last.get(key).copied().unwrap_or(UNKNOWN_SOURCE);
                 if now != before {
-                    changed.push((key, now));
+                    ecu_changes.push((col_idx, now));
                     last.insert(key, now);
                 }
             }
-            seq.serialize_element(&FrameOut {
-                t_ms: f.t_ms,
-                values: &f.values,
-                missing: &f.missing,
+            seq.serialize_element(&CompactFrameOut {
+                dt_ms,
+                schema_id: self.frame_schemas[idx],
+                vals: &f.values.vals,
+                missing_idx: &self.frame_missing[idx],
                 speed_age_ms: f.speed_age_ms,
-                sample_ages_ms: &f.sample_ages_ms,
+                ages_ms: &f.sample_ages_ms,
                 precise: f.precise,
-                sources: changed.into_iter().collect(),
+                ecu_changes: &ecu_changes,
             })?;
         }
         seq.end()
@@ -362,7 +407,10 @@ pub struct SessionFile<'a> {
     pids: &'a [PidMeta],
     #[serde(skip_serializing_if = "Option::is_none")]
     fuel_snapshot: Option<&'a FuelSnapshot>,
-    frames: FramesOut<'a>,
+    schemas: Vec<Vec<&'a str>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    missing_keys: Vec<&'a str>,
+    frames: FramesV3Out<'a>,
     marks: &'a [u64],
     diagnostics: &'a [Snapshot],
     #[serde(skip_serializing_if = "<[Event]>::is_empty")]
@@ -371,57 +419,166 @@ pub struct SessionFile<'a> {
     automatic: bool,
 }
 
-fn deserialize_frames<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Frame>, D::Error> {
+struct CompactFrameRaw {
+    dt_ms: u64,
+    schema_id: usize,
+    vals: Vec<Option<f64>>,
+    missing_idx: Vec<usize>,
+    speed_age_ms: Option<u64>,
+    ages_ms: Vec<u64>,
+    precise: bool,
+    ecu_changes: Vec<(usize, f64)>,
+}
+
+enum FrameWire {
+    Object(Frame),
+    Compact(CompactFrameRaw),
+}
+
+impl<'de> Deserialize<'de> for FrameWire {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct WireVisitor;
+        impl<'de> Visitor<'de> for WireVisitor {
+            type Value = FrameWire;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a frame object or compact v3 frame array")
+            }
+            fn visit_map<M: MapAccess<'de>>(self, map: M) -> Result<Self::Value, M::Error> {
+                let frame = Frame::deserialize(serde::de::value::MapAccessDeserializer::new(map))?;
+                Ok(FrameWire::Object(frame))
+            }
+            fn visit_seq<S: SeqAccess<'de>>(self, mut seq: S) -> Result<Self::Value, S::Error> {
+                let dt_ms = seq
+                    .next_element::<u64>()?
+                    .ok_or_else(|| S::Error::invalid_length(0, &self))?;
+                let schema_id = seq
+                    .next_element::<usize>()?
+                    .ok_or_else(|| S::Error::invalid_length(1, &self))?;
+                let vals = seq
+                    .next_element::<Vec<Option<f64>>>()?
+                    .ok_or_else(|| S::Error::invalid_length(2, &self))?;
+                if vals.len() > MAX_FRAME_VALUES {
+                    return Err(S::Error::custom("too many parameters in one frame"));
+                }
+                let missing_idx = seq.next_element::<Vec<usize>>()?.unwrap_or_default();
+                if missing_idx.len() > MAX_SESSION_KEYS {
+                    return Err(S::Error::custom("too many missing keys in one frame"));
+                }
+                let speed_age_ms = seq.next_element::<Option<u64>>()?.flatten();
+                let ages_ms = seq.next_element::<Vec<u64>>()?.unwrap_or_default();
+                if ages_ms.len() > MAX_FRAME_VALUES {
+                    return Err(S::Error::custom("too many reply ages in one frame"));
+                }
+                let precise = seq.next_element::<bool>()?.unwrap_or(false);
+                let ecu_changes = seq.next_element::<Vec<(usize, f64)>>()?.unwrap_or_default();
+                if ecu_changes.len() > MAX_FRAME_VALUES {
+                    return Err(S::Error::custom("too many source entries in one frame"));
+                }
+                while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+                Ok(FrameWire::Compact(CompactFrameRaw {
+                    dt_ms,
+                    schema_id,
+                    vals,
+                    missing_idx,
+                    speed_age_ms,
+                    ages_ms,
+                    precise,
+                    ecu_changes,
+                }))
+            }
+        }
+        d.deserialize_any(WireVisitor)
+    }
+}
+
+enum RawFrames {
+    Empty,
+    Objects(Vec<Frame>),
+    Compact(Vec<CompactFrameRaw>),
+}
+
+fn validate_object_frame<E: serde::de::Error>(
+    frame: &mut Frame,
+    frames: &[Frame],
+    sets: &mut HashSet<*const Arc<str>>,
+    keys: &mut HashSet<Arc<str>>,
+    samples: &mut usize,
+) -> Result<(), E> {
+    *samples += frame.sample_count();
+    if !frame.sample_ages_ms.is_empty() && frame.sample_ages_ms.len() != frame.values.len() {
+        return Err(E::custom("reply ages do not match the frame readings"));
+    }
+    if frame
+        .sources
+        .iter()
+        .any(|(key, id)| !kept_sender(&frame.values, key, *id))
+    {
+        frame.sources = frame
+            .sources
+            .iter()
+            .filter(|(key, id)| kept_sender(&frame.values, key, **id))
+            .map(|(key, id)| (key, *id))
+            .collect();
+    }
+    if frames.len() >= MAX_SESSION_FRAMES
+        || *samples > MAX_SESSION_VALUES
+        || frame.missing.len() > MAX_SESSION_KEYS
+    {
+        return Err(E::custom("too many readings in one recording"));
+    }
+    if frames.last().is_some_and(|last| last.t_ms > frame.t_ms) {
+        return Err(E::custom("recording frames are out of time order"));
+    }
+    if sets.len() >= MAX_SHARED_KEY_SETS || sets.insert(frame.values.keys.as_ptr()) {
+        keys.extend(frame.values.keys.iter().cloned());
+        if keys.len() > MAX_SESSION_KEYS {
+            return Err(E::custom("too many different recording parameters"));
+        }
+    }
+    Ok(())
+}
+
+fn deserialize_raw_frames<'de, D: Deserializer<'de>>(d: D) -> Result<RawFrames, D::Error> {
     struct Frames;
     impl<'de> Visitor<'de> for Frames {
-        type Value = Vec<Frame>;
+        type Value = RawFrames;
         fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str("a bounded sequence of frames in time order")
         }
-        fn visit_seq<S: SeqAccess<'de>>(self, mut seq: S) -> Result<Vec<Frame>, S::Error> {
-            let mut frames: Vec<Frame> = Vec::new();
+        fn visit_seq<S: SeqAccess<'de>>(self, mut seq: S) -> Result<RawFrames, S::Error> {
+            let mut objects: Option<Vec<Frame>> = None;
+            let mut compact: Option<Vec<CompactFrameRaw>> = None;
             let mut sets = HashSet::new();
             let mut keys = HashSet::new();
-            let mut samples = 0;
-            while let Some(mut frame) = seq.next_element::<Frame>()? {
-                samples += frame.sample_count();
-                if !frame.sample_ages_ms.is_empty()
-                    && frame.sample_ages_ms.len() != frame.values.len()
-                {
-                    return Err(S::Error::custom(
-                        "reply ages do not match the frame readings",
-                    ));
-                }
-                if frame
-                    .sources
-                    .iter()
-                    .any(|(key, id)| !kept_sender(&frame.values, key, *id))
-                {
-                    frame.sources = frame
-                        .sources
-                        .iter()
-                        .filter(|(key, id)| kept_sender(&frame.values, key, **id))
-                        .map(|(key, id)| (key, *id))
-                        .collect();
-                }
-                if frames.len() >= MAX_SESSION_FRAMES
-                    || samples > MAX_SESSION_VALUES
-                    || frame.missing.len() > MAX_SESSION_KEYS
-                {
-                    return Err(S::Error::custom("too many readings in one recording"));
-                }
-                if frames.last().is_some_and(|last| last.t_ms > frame.t_ms) {
-                    return Err(S::Error::custom("recording frames are out of time order"));
-                }
-                if sets.len() >= MAX_SHARED_KEY_SETS || sets.insert(frame.values.keys.as_ptr()) {
-                    keys.extend(frame.values.keys.iter().cloned());
-                    if keys.len() > MAX_SESSION_KEYS {
-                        return Err(S::Error::custom("too many different recording parameters"));
+            let mut samples = 0usize;
+
+            while let Some(wire) = seq.next_element::<FrameWire>()? {
+                match wire {
+                    FrameWire::Object(mut frame) => {
+                        if compact.is_some() {
+                            return Err(S::Error::custom("mixed frame formats in recording"));
+                        }
+                        let list = objects.get_or_insert_with(Vec::new);
+                        validate_object_frame(&mut frame, list, &mut sets, &mut keys, &mut samples)?;
+                        list.push(frame);
+                    }
+                    FrameWire::Compact(cf) => {
+                        if objects.is_some() {
+                            return Err(S::Error::custom("mixed frame formats in recording"));
+                        }
+                        let list = compact.get_or_insert_with(Vec::new);
+                        if list.len() >= MAX_SESSION_FRAMES {
+                            return Err(S::Error::custom("too many readings in one recording"));
+                        }
+                        list.push(cf);
                     }
                 }
-                frames.push(frame);
             }
-            Ok(frames)
+            Ok(match (objects, compact) {
+                (Some(list), None) => RawFrames::Objects(list),
+                (None, Some(list)) => RawFrames::Compact(list),
+                _ => RawFrames::Empty,
+            })
         }
     }
     d.deserialize_seq(Frames)
@@ -445,7 +602,7 @@ pub struct FuelSnapshot {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(from = "SessionRaw")]
+#[serde(try_from = "SessionRaw")]
 pub struct Session {
     /// Format version of the JSON file.
     pub format_version: u32,
@@ -490,8 +647,12 @@ struct SessionRaw {
     pids: Vec<PidMeta>,
     #[serde(default)]
     fuel_snapshot: Option<FuelSnapshot>,
-    #[serde(deserialize_with = "deserialize_frames")]
-    frames: Vec<Frame>,
+    #[serde(default)]
+    schemas: Vec<Vec<String>>,
+    #[serde(default)]
+    missing_keys: Vec<String>,
+    #[serde(deserialize_with = "deserialize_raw_frames")]
+    frames: RawFrames,
     #[serde(default)]
     marks: Vec<u64>,
     #[serde(default)]
@@ -502,11 +663,126 @@ struct SessionRaw {
     automatic: bool,
 }
 
-impl From<SessionRaw> for Session {
-    fn from(r: SessionRaw) -> Self {
-        let mut frames = r.frames;
+fn expand_compact_frames(
+    schemas: &[Vec<String>],
+    missing_keys: &[String],
+    compact: Vec<CompactFrameRaw>,
+) -> Result<Vec<Frame>, String> {
+    if missing_keys.len() > MAX_SESSION_KEYS {
+        return Err("too many missing keys in recording".into());
+    }
+    let mut distinct_keys: HashSet<&str> = HashSet::new();
+    let mut canonical_schemas: Vec<Option<Arc<[Arc<str>]>>> = Vec::with_capacity(schemas.len());
+    for schema in schemas {
+        if schema.len() > MAX_FRAME_VALUES {
+            return Err("too many parameters in one frame".into());
+        }
+        for k in schema {
+            distinct_keys.insert(k.as_str());
+        }
+        if distinct_keys.len() > MAX_SESSION_KEYS {
+            return Err("too many different recording parameters".into());
+        }
+        let is_canonical = schema.iter().all(|k| is_param_name(k))
+            && schema.windows(2).all(|w| w[0] < w[1]);
+        if is_canonical {
+            let interned: Vec<Arc<str>> = schema.iter().map(|k| intern(k)).collect();
+            canonical_schemas.push(Some(shared_keys(interned)));
+        } else {
+            canonical_schemas.push(None);
+        }
+    }
+
+    let mut frames = Vec::with_capacity(compact.len());
+    let mut t_ms: u64 = 0;
+    let mut samples: usize = 0;
+
+    for cf in compact {
+        t_ms = t_ms
+            .checked_add(cf.dt_ms)
+            .ok_or_else(|| "recording frame timestamp overflow".to_string())?;
+        let schema = schemas
+            .get(cf.schema_id)
+            .ok_or_else(|| "invalid frame schema index".to_string())?;
+        if cf.vals.len() != schema.len() {
+            return Err("frame values do not match schema".into());
+        }
+        if !cf.ages_ms.is_empty() && cf.ages_ms.len() != cf.vals.len() {
+            return Err("reply ages do not match the frame readings".into());
+        }
+        let values = match &canonical_schemas[cf.schema_id] {
+            Some(keys) if cf.vals.iter().all(|v| v.is_some_and(f64::is_finite)) => Values {
+                keys: keys.clone(),
+                vals: cf.vals.iter().map(|v| v.unwrap()).collect(),
+            },
+            _ => {
+                let mut entries = BTreeMap::new();
+                for (name, val) in schema.iter().zip(cf.vals.iter()) {
+                    if is_param_name(name)
+                        && let Some(v) = val.filter(|v| v.is_finite())
+                    {
+                        entries.insert(name.as_str(), v);
+                    }
+                }
+                let built: Values = entries.into_iter().collect();
+                if !cf.ages_ms.is_empty() && cf.ages_ms.len() != built.len() {
+                    return Err("reply ages do not match the frame readings".into());
+                }
+                built
+            }
+        };
+
+        let mut missing = Vec::with_capacity(cf.missing_idx.len());
+        for idx in cf.missing_idx {
+            let name = missing_keys
+                .get(idx)
+                .ok_or_else(|| "invalid missing key index".to_string())?;
+            missing.push(name.clone());
+        }
+
+        let mut src_entries = Vec::new();
+        for (col_idx, sender) in cf.ecu_changes {
+            let key = schema
+                .get(col_idx)
+                .ok_or_else(|| "invalid source column index".to_string())?;
+            if kept_sender(&values, key, sender) {
+                src_entries.push((key.as_str(), sender));
+            }
+        }
+        let sources: Values = src_entries.into_iter().collect();
+
+        let frame = Frame {
+            t_ms,
+            values,
+            missing: missing.into_boxed_slice(),
+            speed_age_ms: cf.speed_age_ms,
+            sample_ages_ms: cf.ages_ms.into_boxed_slice(),
+            precise: cf.precise,
+            sources,
+        };
+        samples += frame.sample_count();
+        if samples > MAX_SESSION_VALUES {
+            return Err("too many readings in one recording".into());
+        }
+        frames.push(frame);
+    }
+
+    Ok(frames)
+}
+
+impl TryFrom<SessionRaw> for Session {
+    type Error = String;
+
+    fn try_from(r: SessionRaw) -> Result<Self, Self::Error> {
+        let mut frames = match r.frames {
+            RawFrames::Empty => Vec::new(),
+            RawFrames::Objects(list) => list,
+            RawFrames::Compact(compact) => {
+                expand_compact_frames(&r.schemas, &r.missing_keys, compact)?
+            }
+        };
         expand_sources(&mut frames, r.format_version >= 2);
-        Session {
+        Ok(Session {
             format_version: r.format_version,
             app_version: r.app_version,
             started_at_unix_ms: r.started_at_unix_ms,
@@ -520,7 +796,7 @@ impl From<SessionRaw> for Session {
             diagnostics: r.diagnostics,
             events: r.events,
             automatic: r.automatic,
-        }
+        })
     }
 }
 
@@ -551,11 +827,52 @@ impl Summary {
 }
 
 /// Goes through the list of frames keeping only the time of the last one.
+/// Supports both v1/v2 object frames (`{"t_ms": ...}`) and v3 compact frames (`[dt_ms, ...]`).
 fn last_frame_time<'de, D: Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
-    /// A frame with only its time: the values are skipped unread.
     #[derive(Deserialize)]
-    struct Time {
-        t_ms: u64,
+    #[serde(field_identifier)]
+    enum FrameField {
+        #[serde(rename = "t_ms")]
+        TMs,
+        #[serde(other)]
+        Ignore,
+    }
+    enum FrameTime {
+        Absolute(u64),
+        Delta(u64),
+    }
+    impl<'de> Deserialize<'de> for FrameTime {
+        fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+            struct FrameTimeVisitor;
+            impl<'de> Visitor<'de> for FrameTimeVisitor {
+                type Value = FrameTime;
+                fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                    f.write_str("a frame object or compact frame array")
+                }
+                fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<FrameTime, M::Error> {
+                    let mut t_ms = None;
+                    while let Some(key) = map.next_key::<FrameField>()? {
+                        match key {
+                            FrameField::TMs => t_ms = Some(map.next_value::<u64>()?),
+                            FrameField::Ignore => {
+                                map.next_value::<serde::de::IgnoredAny>()?;
+                            }
+                        }
+                    }
+                    Ok(FrameTime::Absolute(
+                        t_ms.ok_or_else(|| M::Error::missing_field("t_ms"))?,
+                    ))
+                }
+                fn visit_seq<S: SeqAccess<'de>>(self, mut seq: S) -> Result<FrameTime, S::Error> {
+                    let dt_ms = seq
+                        .next_element::<u64>()?
+                        .ok_or_else(|| S::Error::invalid_length(0, &self))?;
+                    while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+                    Ok(FrameTime::Delta(dt_ms))
+                }
+            }
+            d.deserialize_any(FrameTimeVisitor)
+        }
     }
     struct Last;
     impl<'de> serde::de::Visitor<'de> for Last {
@@ -564,9 +881,12 @@ fn last_frame_time<'de, D: Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
             f.write_str("a list of frames")
         }
         fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<u64, A::Error> {
-            let mut last = 0;
-            while let Some(Time { t_ms }) = seq.next_element()? {
-                last = t_ms;
+            let mut last = 0u64;
+            while let Some(item) = seq.next_element::<FrameTime>()? {
+                match item {
+                    FrameTime::Absolute(t_ms) => last = t_ms,
+                    FrameTime::Delta(dt_ms) => last = last.saturating_add(dt_ms),
+                }
             }
             Ok(last)
         }
@@ -628,6 +948,20 @@ pub enum DiagnosticMoment {
     End,
 }
 
+/// Adapter / bus link quality statistics collected during a recording.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct LinkStats {
+    pub rate_hz: f64,
+    pub ok_cycles: u64,
+    pub retries: u64,
+    pub timeouts: u64,
+    pub recoveries: u64,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub ecu_p50_ms: BTreeMap<String, f64>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub ecu_p95_ms: BTreeMap<String, f64>,
+}
+
 /// Diagnostic reads taken at one moment of a recording. Each part is kept
 /// exactly as the program showed it (the shapes are in `src/api.ts`), so the
 /// report can show it again later, even with the car far away. A part that
@@ -649,6 +983,8 @@ pub struct Snapshot {
     pub readiness: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode06: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link_stats: Option<LinkStats>,
 }
 
 /// CSV flavour. Excel in Brazil expects `;` as separator and `,` as decimal mark.
@@ -794,10 +1130,56 @@ impl Session {
     }
 
     /// The recording as written to files, in the current [`FORMAT_VERSION`]:
-    /// the source ECU of a reading is written only when it changes. Reading
-    /// the file back gives the same recording. (Between the program's own
-    /// parts the plain form is used, with every source.)
+    /// distinct schemas are stored once, frame timestamps are delta-encoded,
+    /// and the source ECU of a reading is written only when it changes.
+    /// Reading the file back gives the exact same recording.
     pub fn file(&self) -> SessionFile<'_> {
+        let mut schemas: Vec<Vec<&str>> = Vec::new();
+        let mut schema_by_ptr: HashMap<(*const Arc<str>, usize), usize> = HashMap::new();
+        let mut schema_by_keys: HashMap<&[Arc<str>], usize> = HashMap::new();
+        let mut frame_schemas = Vec::with_capacity(self.frames.len());
+
+        let mut missing_keys: Vec<&str> = Vec::new();
+        let mut missing_by_name: HashMap<&str, usize> = HashMap::new();
+        let mut frame_missing = Vec::with_capacity(self.frames.len());
+
+        for f in &self.frames {
+            let ptr_key = (f.values.keys.as_ptr(), f.values.keys.len());
+            let schema_id = if let Some(&id) = schema_by_ptr.get(&ptr_key) {
+                id
+            } else if let Some(&id) = schema_by_keys.get(f.values.keys.as_ref()) {
+                schema_by_ptr.insert(ptr_key, id);
+                id
+            } else {
+                let id = schemas.len();
+                schemas.push(f.values.keys().collect());
+                schema_by_ptr.insert(ptr_key, id);
+                schema_by_keys.insert(f.values.keys.as_ref(), id);
+                id
+            };
+            frame_schemas.push(schema_id);
+
+            if f.missing.is_empty() {
+                frame_missing.push(Vec::new());
+            } else {
+                let mut idxs = Vec::with_capacity(f.missing.len());
+                for m in &f.missing {
+                    let m_str = m.as_str();
+                    let id = match missing_by_name.get(m_str) {
+                        Some(&id) => id,
+                        None => {
+                            let id = missing_keys.len();
+                            missing_keys.push(m_str);
+                            missing_by_name.insert(m_str, id);
+                            id
+                        }
+                    };
+                    idxs.push(id);
+                }
+                frame_missing.push(idxs);
+            }
+        }
+
         SessionFile {
             format_version: FORMAT_VERSION,
             app_version: &self.app_version,
@@ -807,10 +1189,98 @@ impl Session {
             vehicle: &self.vehicle,
             pids: &self.pids,
             fuel_snapshot: self.fuel_snapshot.as_ref(),
-            frames: FramesOut(&self.frames),
+            schemas,
+            missing_keys,
+            frames: FramesV3Out {
+                frames: &self.frames,
+                frame_schemas,
+                frame_missing,
+            },
             marks: &self.marks,
             diagnostics: &self.diagnostics,
             events: &self.events,
+            automatic: self.automatic,
+        }
+    }
+
+    /// Returns a sub-recording covering `[start_ms, end_ms]` (inclusive).
+    ///
+    /// When `preserve_clock` is `false`, `frames`, `marks`, `events`, and
+    /// `diagnostics` timestamps are rebased by `- start_ms` (clamping any
+    /// pre-`start_ms` baseline diagnostic snapshot to `0`) and
+    /// `started_at_unix_ms` is advanced by `start_ms`.
+    pub fn slice(&self, start_ms: u64, end_ms: u64, preserve_clock: bool) -> Session {
+        let rebase = |t_ms: u64| {
+            if preserve_clock {
+                t_ms
+            } else {
+                t_ms.saturating_sub(start_ms)
+            }
+        };
+        let frames = self
+            .frames
+            .iter()
+            .filter(|f| f.t_ms >= start_ms && f.t_ms <= end_ms)
+            .cloned()
+            .map(|mut f| {
+                f.t_ms = rebase(f.t_ms);
+                f
+            })
+            .collect();
+        let marks = self
+            .marks
+            .iter()
+            .copied()
+            .filter(|&m| m >= start_ms && m <= end_ms)
+            .map(rebase)
+            .collect();
+        let events = self
+            .events
+            .iter()
+            .filter(|e| e.t_ms >= start_ms && e.t_ms <= end_ms)
+            .cloned()
+            .map(|mut e| {
+                e.t_ms = rebase(e.t_ms);
+                e
+            })
+            .collect();
+        let baseline = self
+            .diagnostics
+            .iter()
+            .enumerate()
+            .filter(|(_, d)| d.t_ms < start_ms)
+            .max_by_key(|(idx, d)| (d.t_ms, *idx))
+            .map(|(_, d)| d);
+        let diagnostics = baseline
+            .into_iter()
+            .chain(
+                self.diagnostics
+                    .iter()
+                    .filter(|d| d.t_ms >= start_ms && d.t_ms <= end_ms),
+            )
+            .cloned()
+            .map(|mut d| {
+                d.t_ms = rebase(d.t_ms);
+                d
+            })
+            .collect();
+        Session {
+            format_version: FORMAT_VERSION,
+            app_version: self.app_version.clone(),
+            started_at_unix_ms: if preserve_clock {
+                self.started_at_unix_ms
+            } else {
+                self.started_at_unix_ms.saturating_add(start_ms)
+            },
+            adapter: self.adapter.clone(),
+            protocol: self.protocol.clone(),
+            vehicle: self.vehicle.clone(),
+            pids: self.pids.clone(),
+            fuel_snapshot: self.fuel_snapshot.clone(),
+            frames,
+            marks,
+            diagnostics,
+            events,
             automatic: self.automatic,
         }
     }
@@ -917,8 +1387,8 @@ mod tests {
         let json = session.to_json();
         assert_eq!(Session::from_json(&json).unwrap().frames, session.frames);
         let mut file: serde_json::Value = serde_json::from_str(&json).unwrap();
-        assert!(file["frames"][1].get("sample_ages_ms").is_none());
-        file["frames"][0]["sample_ages_ms"] = serde_json::json!([25]);
+        assert!(file["frames"][1].as_array().unwrap().get(5).is_none());
+        file["frames"][0][5] = serde_json::json!([25]);
         assert!(Session::from_json(&file.to_string()).is_err());
     }
 
@@ -957,26 +1427,117 @@ mod tests {
         let json = s.to_json();
         let file: serde_json::Value = serde_json::from_str(&json).unwrap();
         assert_eq!(file["format_version"], FORMAT_VERSION);
+        assert_eq!(
+            file["schemas"],
+            serde_json::json!([["rpm", "speed"], ["speed"]])
+        );
+        // Column indices in schema 0 (`["rpm", "speed"]`): rpm = 0, speed = 1.
         let written: Vec<_> = file["frames"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|f| f.get("sources").cloned())
+            .map(|f| f.as_array().unwrap().get(7).cloned())
             .collect();
         assert_eq!(
             written[0],
-            Some(serde_json::json!({"rpm": ecm, "speed": ecm}))
+            Some(serde_json::json!([[0, ecm], [1, ecm]]))
         );
         assert_eq!(written[1], None);
-        assert_eq!(written[2], Some(serde_json::json!({"speed": tcm})));
+        assert_eq!(written[2], Some(serde_json::json!([[1, tcm]])));
         assert_eq!(
             written[3],
-            Some(serde_json::json!({"speed": UNKNOWN_SOURCE}))
+            Some(serde_json::json!([[1, UNKNOWN_SOURCE]]))
         );
         assert_eq!(written[4], None);
-        assert_eq!(written[5], Some(serde_json::json!({"speed": ecm})));
+        assert_eq!(written[5], Some(serde_json::json!([[1, ecm]])));
         // Read back, every frame has its sources again, exactly as recorded.
         assert_eq!(Session::from_json(&json).unwrap().frames, s.frames);
+    }
+
+    #[test]
+    fn version_2_files_expand_delta_sources_and_roundtrip_to_v3_losslessly() {
+        let ecm = 2016.0_f64;
+        let tcm = 2017.0_f64;
+        let v2_json = serde_json::json!({
+            "format_version": 2,
+            "app_version": "1.2.3",
+            "started_at_unix_ms": 1_700_000_000_000u64,
+            "adapter": "ELM327 v1.5",
+            "protocol": "ISO 15765-4",
+            "vehicle": { "vin": "9BWZZZ377VT004251" },
+            "pids": [],
+            "frames": [
+                {
+                    "t_ms": 0,
+                    "values": {"rpm": 812.5, "speed": 0.0},
+                    "speed_age_ms": 4,
+                    "sample_ages_ms": [12, 4],
+                    "precise": true,
+                    "sources": {"rpm": ecm, "speed": ecm}
+                },
+                {
+                    "t_ms": 150,
+                    "values": {"rpm": 950.25, "speed": 14.5},
+                    "sample_ages_ms": [10, 2],
+                    "precise": true
+                },
+                {
+                    "t_ms": 325,
+                    "values": {"rpm": 1200.75},
+                    "missing": ["speed", "maf"],
+                    "sources": {"rpm": tcm}
+                }
+            ],
+            "marks": [150],
+            "diagnostics": [{
+                "t_ms": 50,
+                "moment": "start",
+                "link_stats": {
+                    "rate_hz": 12.5,
+                    "ok_cycles": 100,
+                    "retries": 2,
+                    "timeouts": 1,
+                    "recoveries": 1,
+                    "ecu_p50_ms": {"7E8": 18.5},
+                    "ecu_p95_ms": {"7E8": 42.0}
+                }
+            }],
+            "events": [{
+                "t_ms": 300,
+                "kind": "manual",
+                "code": ""
+            }],
+            "automatic": true
+        })
+        .to_string();
+
+        let from_v2 = Session::from_json(&v2_json).unwrap();
+        assert_eq!(from_v2.format_version, 2);
+        assert_eq!(from_v2.frames.len(), 3);
+        assert_eq!(from_v2.frames[1].sources.get("rpm"), Some(&ecm));
+        assert_eq!(from_v2.frames[1].sources.get("speed"), Some(&ecm));
+        assert_eq!(from_v2.frames[2].sources.get("rpm"), Some(&tcm));
+
+        let v3_json = from_v2.to_json();
+        let v3_raw: serde_json::Value = serde_json::from_str(&v3_json).unwrap();
+        assert_eq!(v3_raw["format_version"], FORMAT_VERSION);
+
+        let from_v3 = Session::from_json(&v3_json).unwrap();
+        assert_eq!(from_v3.format_version, FORMAT_VERSION);
+        assert_eq!(from_v3.frames, from_v2.frames);
+        assert_eq!(from_v3.marks, from_v2.marks);
+        assert_eq!(from_v3.diagnostics, from_v2.diagnostics);
+        assert_eq!(from_v3.events, from_v2.events);
+        assert_eq!(from_v3.automatic, from_v2.automatic);
+        assert_eq!(from_v3.started_at_unix_ms, from_v2.started_at_unix_ms);
+
+        let sum_v2 = Summary::from_json(&v2_json).unwrap();
+        let sum_v3 = Summary::from_json(&v3_json).unwrap();
+        assert_eq!(sum_v3.duration_s(), 0.325);
+        assert_eq!(sum_v3.duration_s(), sum_v2.duration_s());
+        assert_eq!(sum_v3.started_at_unix_ms, sum_v2.started_at_unix_ms);
+        assert_eq!(sum_v3.vehicle.vin, sum_v2.vehicle.vin);
+        assert_eq!(sum_v3.events, sum_v2.events);
     }
 
     #[test]
@@ -1007,9 +1568,135 @@ mod tests {
             ..Default::default()
         };
         let json = s.to_json();
-        assert_eq!(json.matches("\"sources\"").count(), 1);
+        let file: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let frames_with_ecu_changes = file["frames"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|f| f.as_array().unwrap().len() >= 8)
+            .count();
+        assert_eq!(frames_with_ecu_changes, 1);
         assert!(json.len() * 2 < serde_json::to_string(&s).unwrap().len() + json.len());
         assert_eq!(Session::from_json(&json).unwrap().frames, s.frames);
+    }
+
+    #[test]
+    fn slice_preserves_sources_at_boundary_diagnostics_and_clocks() {
+        let (ecm, tcm) = (2016.0_f64, 2017.0_f64);
+        let original = Session {
+            format_version: FORMAT_VERSION,
+            app_version: "2.0.0".into(),
+            started_at_unix_ms: 10_000,
+            adapter: "ELM327".into(),
+            protocol: "CAN".into(),
+            pids: vec![
+                find_by_key("rpm").unwrap().meta(),
+                find_by_key("speed").unwrap().meta(),
+            ],
+            fuel_snapshot: Some(FuelSnapshot {
+                fuel: "gasoline".into(),
+                fuel_region: "br".into(),
+                displacement_l: Some(1.6),
+                volumetric_eff: Some(0.85),
+                turbo: None,
+                allow_map: Some(true),
+                maf_factor: 1.0,
+                maf_calibrated: false,
+                map_calibrated: false,
+            }),
+            frames: vec![
+                with_sources(0, &[("rpm", 800.0), ("speed", 0.0)], &[("rpm", ecm), ("speed", tcm)]),
+                with_sources(500, &[("rpm", 900.0), ("speed", 10.0)], &[("rpm", ecm), ("speed", tcm)]),
+                with_sources(1000, &[("rpm", 1000.0), ("speed", 20.0)], &[("rpm", ecm), ("speed", tcm)]),
+                with_sources(1500, &[("rpm", 1100.0), ("speed", 30.0)], &[("rpm", ecm), ("speed", tcm)]),
+                with_sources(2000, &[("rpm", 1200.0), ("speed", 40.0)], &[("rpm", ecm), ("speed", tcm)]),
+            ],
+            marks: vec![250, 1000, 1500, 2200],
+            diagnostics: vec![
+                Snapshot {
+                    t_ms: 100,
+                    dtcs: Some(serde_json::json!({"stored": ["P0100"]})),
+                    ..Default::default()
+                },
+                Snapshot {
+                    t_ms: 400,
+                    dtcs: Some(serde_json::json!({"stored": ["P0171"]})),
+                    ..Default::default()
+                },
+                Snapshot {
+                    t_ms: 1200,
+                    dtcs: Some(serde_json::json!({"stored": ["P0171", "P0300"]})),
+                    ..Default::default()
+                },
+                Snapshot {
+                    t_ms: 1900,
+                    dtcs: Some(serde_json::json!({"stored": []})),
+                    ..Default::default()
+                },
+            ],
+            events: vec![
+                Event {
+                    t_ms: 300,
+                    kind: "alert".into(),
+                    code: "rpm".into(),
+                    performance: None,
+                },
+                Event {
+                    t_ms: 1100,
+                    kind: "dtc_stored".into(),
+                    code: "P0300".into(),
+                    performance: None,
+                },
+            ],
+            automatic: true,
+            ..Default::default()
+        };
+
+        // Roundtrip through delta-encoded v3 JSON first so frames 1..=4 had no ecu_changes on disk.
+        let reloaded = Session::from_json(&original.to_json()).unwrap();
+
+        let rebased = reloaded.slice(500, 1500, false);
+        assert_eq!(rebased.started_at_unix_ms, 10_500);
+        assert_eq!(rebased.format_version, FORMAT_VERSION);
+        assert_eq!(rebased.adapter, "ELM327");
+        assert_eq!(rebased.protocol, "CAN");
+        assert_eq!(rebased.pids.len(), 2);
+        assert_eq!(rebased.fuel_snapshot, original.fuel_snapshot);
+        assert!(rebased.automatic);
+        assert_eq!(rebased.frames.len(), 3);
+        assert_eq!(
+            rebased.frames.iter().map(|f| f.t_ms).collect::<Vec<_>>(),
+            vec![0, 500, 1000]
+        );
+        // First frame of slice retains exact sources despite delta encoding before 500 ms.
+        assert_eq!(rebased.frames[0].sources.get("rpm"), Some(&ecm));
+        assert_eq!(rebased.frames[0].sources.get("speed"), Some(&tcm));
+        // Re-serializing the slice to v3 and reading back still retains sources on frame 0.
+        let rebased_rt = Session::from_json(&rebased.to_json()).unwrap();
+        assert_eq!(rebased_rt.frames, rebased.frames);
+
+        assert_eq!(rebased.marks, vec![500, 1000]);
+        assert_eq!(rebased.events.len(), 1);
+        assert_eq!(rebased.events[0].t_ms, 600);
+        // Diagnostics: latest before 500ms (400ms -> clamped to 0) + in-slice (1200ms -> 700ms).
+        assert_eq!(rebased.diagnostics.len(), 2);
+        assert_eq!(rebased.diagnostics[0].t_ms, 0);
+        assert_eq!(
+            rebased.diagnostics[0].dtcs,
+            Some(serde_json::json!({"stored": ["P0171"]}))
+        );
+        assert_eq!(rebased.diagnostics[1].t_ms, 700);
+
+        let preserved = reloaded.slice(500, 1500, true);
+        assert_eq!(preserved.started_at_unix_ms, 10_000);
+        assert_eq!(
+            preserved.frames.iter().map(|f| f.t_ms).collect::<Vec<_>>(),
+            vec![500, 1000, 1500]
+        );
+        assert_eq!(preserved.marks, vec![1000, 1500]);
+        assert_eq!(preserved.events[0].t_ms, 1100);
+        assert_eq!(preserved.diagnostics[0].t_ms, 400);
+        assert_eq!(preserved.diagnostics[1].t_ms, 1200);
     }
 
     #[test]

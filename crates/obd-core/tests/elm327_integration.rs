@@ -930,9 +930,9 @@ fn any_engine_rotation_or_vehicle_movement_blocks_clearing() {
 #[test]
 fn clear_rejects_incomplete_or_conflicting_standstill_readings() {
     for (reply, error) in [
-        ("41 0C 00 00\r", "timeout"),
+        ("41 0C 00 00", "timeout"),
         ("41 0C 00 00\r7F 01 22\r>", "refused"),
-        ("41 0C 00 00\rCAN ERROR\r>", "bus"),
+        ("41 0C 00 00\rBUFFER FULL\r>", "bus"),
     ] {
         let transport = ScriptedTransport::new().expect("010C", reply);
         let mut elm = Elm327::new(Box::new(transport), fast_config());
@@ -1395,4 +1395,88 @@ fn remembered_protocol_on_a_real_can_29_car() {
     let info = elm.initialize().unwrap();
     assert_eq!(info.remembered_protocol, Some(true));
     assert!(info.is_can());
+}
+
+#[test]
+fn clear_accepts_promptless_and_mixed_no_data_or_truncated_rpm_frames() {
+    // Promptless CR-terminated replies and NO DATA from a non-answering ECU.
+    let t = ScriptedTransport::new()
+        .expect("010C", "41 0C 00 00\rNO DATA\r")
+        .expect("ATI", "ELM327 v1.5\r>")
+        .expect("010D", "41 0D 00\r")
+        .expect("ATI", "ELM327 v1.5\r>")
+        .expect("04", "44\r>");
+    let mut elm = Elm327::new(Box::new(t), fast_config());
+    assert!(elm.clear_dtcs().is_ok());
+
+    // Truncated secondary ECU frame before a valid engine RPM frame does not abort early.
+    let t = ScriptedTransport::new().expect("010C", "41 0C 00\r41 0C 0F A0\r>");
+    let mut elm = Elm327::new(Box::new(t), fast_config());
+    assert!(matches!(
+        elm.clear_dtcs(),
+        Err(ObdError::Refused("engine_running"))
+    ));
+
+    // When all RPM frames are truncated, an error is still returned.
+    let t = ScriptedTransport::new().expect("010C", "41 0C 00\r>");
+    let mut elm = Elm327::new(Box::new(t), fast_config());
+    assert!(matches!(elm.clear_dtcs(), Err(ObdError::Parse(_))));
+}
+
+#[test]
+fn read_pid_values_prefers_complete_frame_when_support_mask_is_zero() {
+    // PID 0x34 (4 bytes, support_mask == 0): truncated 2-byte frame precedes full 4-byte frame.
+    let t = ScriptedTransport::new().expect("0134", "41 34 80 00\r41 34 80 00 80 00\r>");
+    let mut elm = Elm327::new(Box::new(t), fast_config());
+    let values = elm.read_pid_values(0x34).unwrap();
+    assert_eq!(
+        values,
+        [
+            ("wb_lambda_s1".to_owned(), 1.0),
+            ("wb_current_s1".to_owned(), 0.0),
+        ]
+    );
+}
+
+#[test]
+fn failed_ath1_on_interleaved_reply_does_not_schedule_ath0() {
+    let t = ScriptedTransport::new()
+        .expect(
+            "03",
+            "00A\r0: 43 04 01 33 02 20\r00A\r0: 43 04 07 00 07 01\r1: 03 00 11 00\r1: 07 02 07 03\r>",
+        )
+        .expect("ATH1", "?\r>")
+        .expect("010D", "41 0D 32\r>");
+    let mut elm = Elm327::new(Box::new(t), fast_config());
+    elm.info.protocol_number = "6".into();
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let log = sent.clone();
+    elm.set_logger(Box::new(move |dir, text| {
+        if dir == LogDirection::Tx {
+            log.lock().unwrap().push(text.to_owned());
+        }
+    }));
+    assert!(matches!(
+        elm.read_stored_dtcs(),
+        Err(ObdError::UnknownCommand)
+    ));
+    assert_eq!(elm.read_pid(0x0D).unwrap().value, 50.0);
+    let tx = sent.lock().unwrap();
+    assert!(
+        !tx.iter().any(|cmd| cmd == "ATH0"),
+        "unexpected ATH0 in {tx:?}"
+    );
+}
+
+#[test]
+fn read_live_pids_preserves_negative_response_with_headers() {
+    let t = ScriptedTransport::new()
+        .expect("ATH1", "OK\r>")
+        .expect("010C", "7E8 03 7F 01 12\r>");
+    let mut elm = Elm327::new(Box::new(t), fast_config());
+    elm.info.protocol_number = "6".into();
+    assert!(matches!(
+        elm.read_live_pids(&[0x0C]),
+        Err(ObdError::NegativeResponse(0x12))
+    ));
 }

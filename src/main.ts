@@ -5,7 +5,7 @@ import "./styles.css";
 
 import { api, events, isTauri } from "./api";
 import { getLang, LANGS, onLangChange, t, type Lang } from "./i18n";
-import { emit, invalidateLiveReadings, isDemo, on, pushFrame, pushLog, readKeys, state } from "./store";
+import { emit, hasActiveTest, invalidateLiveReadings, isDemo, on, pushFrame, pushLog, readKeys, state } from "./store";
 import { clear, h, installTooltips, toast, errorText } from "./ui";
 import { applyTheme, getTheme, type Theme } from "./theme";
 import { enterDemoProfile, leaveDemoProfile, prefs, setActiveProfile } from "./prefs";
@@ -20,6 +20,7 @@ import { initMini } from "./views/mini";
 import { initKeepAwake } from "./awake";
 import { initSafety } from "./views/safety";
 import { SPEEDS, jumpToFault, seek, setSpeed, stopPlayback, togglePlay, type Playback } from "./playback";
+import { eventLabel } from "./blackbox";
 import { fmtNum } from "./i18n";
 import { loadMaker } from "./maker";
 import { listenLinkOptimization } from "./views/link-optimization";
@@ -115,17 +116,25 @@ const NAV_GROUPS: { id: string; routes: string[] }[] = [
 
 function renderNav() {
   clear(nav);
+  nav.setAttribute("aria-label", t("nav.label"));
   const active = currentRoute();
-  const headingOf = new Map(NAV_GROUPS.map((g) => [g.routes[0], g.id]));
-  for (const r of ROUTES) {
-    const group = headingOf.get(r.id);
-    if (group) nav.append(h("div", { class: "nav-group", "aria-hidden": "true" }, t(`navGroups.${group}`)));
+  const routeMap = new Map(ROUTES.map((r) => [r.id, r]));
+  for (const g of NAV_GROUPS) {
+    const headingId = `nav-group-${g.id}`;
     nav.append(
       h(
-        "a",
-        { href: `#/${r.id}`, class: r.id === active ? "active" : "", "aria-current": r.id === active ? "page" : false, "data-debug-action": `nav-${r.id}` },
-        icon(r.icon),
-        h("span", null, t(`nav.${r.id}`)),
+        "div",
+        { role: "group", "aria-labelledby": headingId },
+        h("div", { id: headingId, class: "nav-group" }, t(`navGroups.${g.id}`)),
+        g.routes.map((id) => {
+          const r = routeMap.get(id)!;
+          return h(
+            "a",
+            { href: `#/${r.id}`, class: r.id === active ? "active" : "", "aria-current": r.id === active ? "page" : false, "data-debug-action": `nav-${r.id}` },
+            icon(r.icon),
+            h("span", null, t(`nav.${r.id}`)),
+          );
+        }),
       ),
     );
   }
@@ -154,6 +163,9 @@ function renderStatus() {
     }
   }
   statusEl.append(h("span", { class: `pill pill-${cls}` }, h("span", { class: "dot" }), label));
+  if (isDemo()) {
+    statusEl.append(h("span", { class: "pill pill-warn" }, h("span", { class: "dot" }), t("status.demo")));
+  }
   if (state.connection === "connected" && state.adapter) {
     statusEl.append(h("span", { class: "muted small" }, state.adapter.transport));
   }
@@ -314,10 +326,39 @@ function renderPlayer() {
       { "aria-label": t("playback.speed"), onchange: (e: Event) => setSpeed(Number((e.target as HTMLSelectElement).value)) },
       SPEEDS.map((v) => h("option", { value: String(v), selected: v === p.speed }, `${fmtNum(v, v < 1 ? 1 : 0)}×`)),
     );
+    const precisePins = p.durationMs < 10_000;
+    const pct = (ms: number) => (p.durationMs > 0 ? Math.max(0, Math.min(100, (ms / p.durationMs) * 100)) : 0);
+    const faultTimes = new Set(p.faults.map((f) => f.t_ms));
+    const markTimes = [...new Set((p.session.marks ?? []).filter((ms) => Number.isFinite(ms) && ms >= 0 && !faultTimes.has(ms)))].sort((a, b) => a - b);
+    const pinEls: HTMLElement[] = [
+      ...markTimes.map((ms, i) => {
+        const label = `${t("marks.jump", { n: i + 1 })} · ${clock(ms, precisePins)}`;
+        return h("button", {
+          type: "button",
+          class: "player-pin player-pin-mark",
+          style: `left:${pct(ms)}%`,
+          title: label,
+          "aria-label": label,
+          onclick: () => seek(ms),
+        });
+      }),
+      ...p.faults.map((fault, faultIndex) => {
+        const label = `${eventLabel(fault)} · ${clock(fault.t_ms, precisePins)}`;
+        return h("button", {
+          type: "button",
+          class: `player-pin ${fault.kind === "alert" ? "player-pin-alert" : "player-pin-fault"}`,
+          style: `left:${pct(fault.t_ms)}%`,
+          title: label,
+          "aria-label": label,
+          onclick: () => jumpToFault(faultIndex),
+        });
+      }),
+    ];
+    const timeline = h("div", { class: "player-timeline grow" }, slider, pinEls.length ? h("div", { class: "player-pins" }, ...pinEls) : null);
     playerEl.append(
       h("span", { class: "player-name", title: p.name }, t("playback.title", { name: p.name })),
       playBtn,
-      slider,
+      timeline,
       posLabel,
       speedSel,
       p.faults.length
@@ -393,12 +434,14 @@ function layout() {
     },
     p.profiles.map((x) => h("option", { value: x.id, selected: x.id === p.activeProfile }, x.name)),
   );
+  const langDisabled = () => isDemo() || hasActiveTest() || state.recording.recording;
   const langSelect = h(
     "select",
     {
+      id: "side-lang",
       class: "lang-select",
       "aria-label": t("settings.language"),
-      disabled: isDemo(),
+      disabled: langDisabled(),
       title: t("settings.languageHelp"),
       onchange: (e: Event) => changeLanguage((e.target as HTMLSelectElement).value as Lang),
     },
@@ -487,7 +530,15 @@ async function boot() {
     else leaveDemoProfile();
     const picker = document.getElementById("side-profile") as HTMLSelectElement | null;
     if (picker) picker.disabled = state.connection !== "disconnected";
+    const langSel = document.getElementById("side-lang") as HTMLSelectElement | null;
+    if (langSel) langSel.disabled = isDemo() || hasActiveTest() || state.recording.recording;
   });
+  const syncLangSelect = () => {
+    const langSel = document.getElementById("side-lang") as HTMLSelectElement | null;
+    if (langSel) langSel.disabled = isDemo() || hasActiveTest() || state.recording.recording;
+  };
+  on("recording", syncLangSelect);
+  on("test-state", syncLangSelect);
   await events.liveFrame((f) => {
     if (state.playback || state.connection !== "connected" || f.connection_id !== state.connectionId || state.recheckingVehicle || state.link) return;
     pushFrame(f);
@@ -507,8 +558,10 @@ async function boot() {
   });
   await events.log(pushLog);
   await listenLinkOptimization();
+  let linkSeq = 0;
   await events.linkStatus(async (s) => {
     if (state.connection !== "connected" || s.connectionId !== state.connectionId) return;
+    const seq = ++linkSeq;
     state.linkRevision = s.linkRevision;
     invalidateLiveReadings();
     if (s.state === "reconnected") {
@@ -525,7 +578,7 @@ async function boot() {
         } else {
           await connection.recheckVehicle(s.adapter);
         }
-        if (state.connection !== "connected" || state.connectionId !== s.connectionId || state.link !== s) return;
+        if (seq !== linkSeq || state.connection !== "connected" || state.connectionId !== s.connectionId || state.link !== s) return;
       } else if (s.adapter) {
         state.adapter = s.adapter;
       }
@@ -545,8 +598,10 @@ async function boot() {
       state.link = s;
       connection.suspendCarForLinkChange();
     }
-    emit("link");
-    emit("connection");
+    if (seq === linkSeq) {
+      emit("link");
+      emit("connection");
+    }
   });
   await events.connectStage(({ connectionId }) => connection.noteConnectStage(connectionId));
   await events.connectionLost(({ connectionId, error }) => {
@@ -603,7 +658,7 @@ async function boot() {
   // too, or the first mark would stop the recording.
   document.addEventListener("keydown", (e) => {
     if (e.code !== "Space" || e.repeat || state.playback || !state.recording.recording) return;
-    if (document.querySelector("dialog:modal")) return;
+    if (document.querySelector("dialog:modal, [role='dialog'][aria-modal='true']")) return;
     const el = e.target as HTMLElement | null;
     if (el && el.closest("input, textarea, select, [contenteditable]")) return;
     if (el?.closest("button, a") && !el.closest("[data-rec]")) return;

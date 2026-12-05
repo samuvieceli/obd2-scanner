@@ -647,6 +647,20 @@ export const api = {
     ),
   exportSession: (format: "csv" | "csv_br" | "json", path: string, recordingId: string | null = null) =>
     invoke<CmdError | null>("export_session", { format, path, recordingId }),
+  exportLastExcerpt: (
+    format: "csv" | "csv_br" | "json",
+    path: string,
+    startMs: number,
+    endMs: number,
+    preserveClock = true,
+  ) => invoke<CmdError | null>("export_last_excerpt", { format, path, startMs, endMs, preserveClock }),
+  exportLastBundle: (
+    path: string,
+    csvStyle: "csv" | "csv_br",
+    privacy: "private" | "full",
+    portuguese: boolean,
+    reportHtml: string | null = null,
+  ) => invoke<CmdError | null>("export_last_bundle", { path, csvStyle, privacy, portuguese, reportHtml }),
   historyList: (strict = false) => invoke<HistoryEntry[]>("history_list", { strict }),
   historyRevealPath: (id: string) => invoke<string>("history_reveal_path", { id }),
   historyDelete: (id: string) => invoke<void>("history_delete", { id }),
@@ -665,6 +679,22 @@ export const api = {
   historyReadReport: (id: string) => invoke<RecordingReport>("history_read_report", { id }),
   historyExport: (id: string, format: "csv" | "csv_br" | "json" | "zip", path: string) =>
     invoke<void>("history_export", { id, format, path }),
+  historyExportExcerpt: (
+    id: string,
+    format: "csv" | "csv_br" | "json",
+    path: string,
+    startMs: number,
+    endMs: number,
+    preserveClock = true,
+  ) => invoke<void>("history_export_excerpt", { id, format, path, startMs, endMs, preserveClock }),
+  historyExportBundle: (
+    id: string,
+    path: string,
+    csvStyle: "csv" | "csv_br",
+    privacy: "private" | "full",
+    portuguese: boolean,
+    reportHtml: string | null = null,
+  ) => invoke<void>("history_export_bundle", { id, path, csvStyle, privacy, portuguese, reportHtml }),
   pickRecording: () => invoke<string | null>("pick_recording"),
   pickExport: (name: string) => invoke<string | null>("pick_export", { name }),
   loadSession: (path: string) => receiveSession(invoke<SessionLoad>("load_session", { path })),

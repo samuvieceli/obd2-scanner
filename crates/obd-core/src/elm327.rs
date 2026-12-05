@@ -1115,10 +1115,9 @@ impl Elm327 {
                 LogDirection::Info,
                 &format!("{cmd}: long answers from several units mixed, asking again with headers"),
             );
+            self.at_required("ATH1")?;
             self.restore_headers = true;
-            let headed = self
-                .at_required("ATH1")
-                .and_then(|_| self.command_with_retry(cmd));
+            let headed = self.command_with_retry(cmd);
             self.restore_standard_headers()?;
             Ok(assemble_can_with_headers(&headed?))
         } else {
@@ -1332,14 +1331,19 @@ impl Elm327 {
             Err(_) => return with_digit,
         };
         self.digit_retried = true;
-        let plain = self.read_live_once(pids, false)?;
+        let plain = self.read_live_once(pids, false);
+        if self.last_live_senders > 1 {
+            self.disable_live_optimization();
+            return plain;
+        }
+        let plain = plain?;
         if optimize::count_read(pids, &plain) == pids.len() {
             self.digit_strikes += 1;
             self.log(
                 LogDirection::Info,
                 "answer with the response-count digit failed, plain request worked",
             );
-            if refused || self.last_live_senders > 1 || self.digit_strikes >= DIGIT_STRIKES {
+            if refused || self.digit_strikes >= DIGIT_STRIKES {
                 self.disable_live_optimization();
             }
         }
@@ -1397,9 +1401,18 @@ impl Elm327 {
         senders.sort_unstable();
         senders.dedup();
         self.last_live_senders = senders.len();
+        let mut negative = None;
+        let mut has_positive = false;
         let mut out = Vec::new();
         let mut seen = Vec::new();
         for (sender, message) in messages {
+            if message.len() >= 3 && message[0] == 0x7F && message[1] == 0x01 {
+                negative = Some(message[2]);
+                continue;
+            }
+            if message.first() == Some(&0x41) {
+                has_positive = true;
+            }
             if let Some(readings) = Self::decode_live_group(&message, pids, &mut seen)? {
                 out.extend(
                     readings
@@ -1409,7 +1422,10 @@ impl Elm327 {
             }
         }
         if out.is_empty() {
-            Err(ObdError::NoData)
+            Err(match negative {
+                Some(code) if !has_positive => ObdError::NegativeResponse(code),
+                _ => ObdError::NoData,
+            })
         } else {
             Ok(out)
         }
@@ -1484,7 +1500,7 @@ impl Elm327 {
             let data = msgs
                 .iter()
                 .map(|m| &m[2..])
-                .find(|data| data.len() >= def.offset + def.len)
+                .find(|data| data.len() >= def.bytes)
                 .unwrap_or(&msgs[0][2..]);
             Self::append_pid_values(pid, data, &mut out)?;
         } else {
@@ -1715,16 +1731,11 @@ impl Elm327 {
         self.restore_standard_headers()?;
         let cmd = format!("01{pid:02X}");
         let raw = self.raw_command(&cmd, Duration::from_millis(self.config.command_timeout_ms))?;
-        if !raw.ends_with('>') {
-            return Err(ObdError::Refused("engine_unknown"));
-        }
         let lines = clean_lines(&raw, &cmd);
         if lines.iter().any(|line| is_reset_banner(line)) {
             return Err(ObdError::AdapterReset);
         }
-        for line in &lines {
-            check_errors(std::slice::from_ref(line))?;
-        }
+        check_errors(&lines)?;
         let messages = assemble_messages(&lines);
         if messages
             .iter()
@@ -1734,13 +1745,18 @@ impl Elm327 {
         }
         let msgs = filter_responses(messages, 0x01, &[pid])?;
         let mut best: Option<PidValue> = None;
+        let mut last_err = ObdError::NoData;
         for m in &msgs {
-            let value = def.decode_value(&m[2..])?;
-            if best.as_ref().is_none_or(|b| value.value > b.value) {
-                best = Some(value);
+            match def.decode_value(&m[2..]) {
+                Ok(value) => {
+                    if best.as_ref().is_none_or(|b| value.value > b.value) {
+                        best = Some(value);
+                    }
+                }
+                Err(e) => last_err = e,
             }
         }
-        best.ok_or(ObdError::NoData)
+        best.ok_or(last_err)
     }
 
     /// Monitor status since DTCs cleared (mode 01 PID 01). With several

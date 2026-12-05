@@ -4,8 +4,8 @@ import { mode06Hints } from "./mode06hints";
 
 function r(mid: number, tid: number, value: number, min = 0, max = 65535, uas_id = 0x24): TestResult {
   const misfire = mid >= 0xa2 && mid <= 0xad;
-  const group = misfire ? "misfire_cyl" : mid >= 0x21 && mid <= 0x24 ? "catalyst" : mid <= 0x10 ? "o2_sensor" : mid >= 0x41 && mid <= 0x50 ? "o2_heater" : "other";
-  const index = misfire ? mid - 0xa1 : group === "catalyst" ? mid - 0x20 : group === "o2_heater" ? mid - 0x40 : mid;
+  const group = mid === 0xa1 ? "misfire_general" : misfire ? "misfire_cyl" : mid >= 0x21 && mid <= 0x24 ? "catalyst" : mid <= 0x10 ? "o2_sensor" : mid >= 0x41 && mid <= 0x50 ? "o2_heater" : "other";
+  const index = misfire ? mid - 0xa1 : group === "catalyst" ? mid - 0x20 : group === "o2_heater" ? mid - 0x40 : mid === 0xa1 ? 0 : mid;
   return { mid, tid, uas_id, value, min, max, unit: "", scaled: true, passed: value >= min && value <= max, group, index, test: null };
 }
 
@@ -37,9 +37,29 @@ describe("misfire counters", () => {
     expect(ids(cylinders([[1, 3], [0, 2], [2, 4], [0, 0]]))).toEqual([]);
   });
 
-  it("needs at least two cylinders to compare and ignores the general counter", () => {
+  it("needs at least two cylinders to compare and ignores a passing general counter", () => {
     expect(ids(cylinders([[20, 50]]))).toEqual([]);
     expect(ids([r(0xa1, 0x0b, 30), r(0xa1, 0x0c, 80)])).toEqual([]);
+  });
+
+  it("supports uas_id 0x01 and treats !passed as a priority misfire failure", () => {
+    // Failed 0x01 count even below heuristic MISFIRE_AVG / MISFIRE_RECENT thresholds
+    const singleFailed = mode06Hints([
+      r(0xa2, 0x0b, 2, 0, 1, 0x01),
+      r(0xa3, 0x0b, 0, 0, 10, 0x01),
+    ]);
+    expect(singleFailed).toEqual([
+      { id: "misfire_cylinder", severity: "warning", values: { cyl: 1, avg: 2, recent: 0 }, causes: ["spark_plug", "ignition_coil", "injector_cyl", "compression_cyl"] },
+    ]);
+
+    // Passing high-threshold 0x01 count still flags standout cylinder via heuristic, while low counts pass cleanly
+    expect(ids([r(0xa2, 0x0b, 12, 0, 65535, 0x01), r(0xa3, 0x0b, 0, 0, 65535, 0x01)])).toEqual(["misfire_cylinder"]);
+    expect(ids([r(0xa2, 0x0b, 2, 0, 65535, 0x01), r(0xa3, 0x0b, 1, 0, 65535, 0x01)])).toEqual([]);
+  });
+
+  it("reports a failed general misfire test when no cylinder test triggered", () => {
+    const f = mode06Hints([r(0xa1, 0x0c, 15, 0, 10, 0x01)]);
+    expect(f).toMatchObject([{ id: "misfire_general", severity: "warning" }]);
   });
 });
 

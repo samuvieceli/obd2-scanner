@@ -134,7 +134,6 @@ export function mount(root: HTMLElement) {
     clear(screen);
     cells.clear();
     boxes.clear();
-    screen.append(warmEl);
     screen.dataset.count = String(keys.length);
     if (!keys.length) {
       screen.append(h("p", { class: "hud-empty" }, t("hud.pick")));
@@ -162,7 +161,7 @@ export function mount(root: HTMLElement) {
     h(
       "div",
       { class: "page-head" },
-      h("h1", null, t("hud.title")),
+      h("h1", null, t("hud.title"), " ", warmEl),
       h("div", { class: "toolbar" }, state.playback ? null : markButton(), miniBtn, mirrorBtn, fullBtn, state.playback ? null : pollBtn),
     ),
     h("p", { class: "muted small" }, t("hud.help")),

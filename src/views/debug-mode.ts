@@ -72,12 +72,19 @@ async function changeDebugMode(on: boolean) {
 }
 
 let operation: Promise<void> | undefined;
+let opSeq = 0;
 
 /** Shared action for the top bar and Settings. */
 export function toggleDebugMode(on = !debugOn()): Promise<void> {
-  operation ??= changeDebugMode(on)
-    .catch((error) => toast(errorText(error), "error"))
-    .finally(() => { operation = undefined; });
+  if (operation) return operation;
+  const seq = ++opSeq;
+  operation = changeDebugMode(on)
+    .catch((error) => {
+      if (seq === opSeq) toast(errorText(error), "error");
+    })
+    .finally(() => {
+      if (seq === opSeq) operation = undefined;
+    });
   return operation;
 }
 
@@ -87,22 +94,31 @@ export function debugSection(offs: (() => void)[]): HTMLElement {
   /** Sessions chosen for the export (the newest by default). */
   let chosen = new Set<string>();
 
+  let applySeq = 0;
+  let toggleSeq = 0;
+
   const apply = async (p: Promise<DebugStatus>) => {
+    const seq = ++applySeq;
     try {
-      st = await p;
+      const next = await p;
+      if (seq !== applySeq || !body.isConnected) return;
+      st = next;
       if (st.autoTurnedOff) toast(t("debug.autoTurnedOff"), "info");
       if (st.historyError) toast(errorText(st.historyError), "error");
       emit("history");
       chosen = new Set([...chosen].filter((id) => st!.sessions.some((s) => s.id === id)));
       if (!chosen.size && st.sessions.length) chosen.add(st.sessions[0].id);
     } catch (e) {
+      if (seq !== applySeq || !body.isConnected) return;
       toast(errorText(e), "error");
     }
     render();
   };
 
   async function toggle(on: boolean) {
+    const seq = ++toggleSeq;
     await toggleDebugMode(on);
+    if (seq !== toggleSeq || !body.isConnected) return;
     await apply(api.debugStatus());
   }
 
@@ -159,11 +175,20 @@ export function debugSection(offs: (() => void)[]): HTMLElement {
       return;
     }
     const s = st;
+    const toggleCheck = h("input", {
+      type: "checkbox",
+      checked: s.enabled,
+      disabled: !!operation,
+      onchange: (e: Event) => {
+        toggleCheck.disabled = true;
+        void toggle((e.target as HTMLInputElement).checked);
+      },
+    });
     body.append(
       h(
         "label",
         { class: "check" },
-        h("input", { type: "checkbox", checked: s.enabled, onchange: (e: Event) => void toggle((e.target as HTMLInputElement).checked) }),
+        toggleCheck,
         h("strong", null, t("debug.enable")),
         infoTip(t("debug.enableHelp")),
       ),
@@ -205,8 +230,10 @@ export function debugSection(offs: (() => void)[]): HTMLElement {
 
     const exportBtn = button(t("debug.export"), () => void exportZip(exportBtn), "primary");
     exportBtn.disabled = !chosen.size;
+    const sep = s.folder.includes("\\") ? "\\" : "/";
+    const folderTarget = s.sessions.length ? `${s.folder.replace(/[\\/]+$/, "")}${sep}${s.sessions[0].id}` : s.folder;
     const folderBtn = button(t("debug.openFolder"), () =>
-      void revealItemInDir(s.sessions.length ? `${s.folder}\\${s.sessions[0].id}` : s.folder).catch((e) => toast(errorText(e), "error")),
+      void revealItemInDir(folderTarget).catch((e) => toast(errorText(e), "error")),
     );
     const deleteAll = button(t("debug.deleteAll"), async () => {
       const ok = await ask(t("debug.deleteAllConfirm"), {

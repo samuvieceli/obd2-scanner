@@ -13,7 +13,7 @@
 //!
 //! Every change is announced to the UI with a `link-status` event.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
@@ -28,7 +28,7 @@ use obd_core::interpret::Interpreter;
 use obd_core::maker;
 use obd_core::optimize;
 use obd_core::pid::{self, BATTERY_VOLTAGE_KEY};
-use obd_core::session::{Frame, Snapshot, Values};
+use obd_core::session::{Frame, LinkStats, Snapshot, Values};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -209,6 +209,7 @@ impl Worker {
                     paused_until: None,
                     generation: 0,
                     connection_id,
+                    stats: LinkStatsTracker::new(Instant::now()),
                 };
                 run_loop(&mut link, &rx, &recorder);
                 link.elm.finish_live_reading();
@@ -293,6 +294,130 @@ struct Link {
     /// that the adapter was reset under it.
     generation: u64,
     connection_id: u64,
+    stats: LinkStatsTracker,
+}
+
+const MAX_LATENCY_SAMPLES: usize = 4096;
+
+struct LinkStatsTracker {
+    recording_id: Option<String>,
+    started_at: Instant,
+    ok_cycles: u64,
+    retries: u64,
+    timeouts: u64,
+    recoveries: u64,
+    ecu_latencies_ms: BTreeMap<String, Vec<f64>>,
+}
+
+impl LinkStatsTracker {
+    fn new(now: Instant) -> Self {
+        Self {
+            recording_id: None,
+            started_at: now,
+            ok_cycles: 0,
+            retries: 0,
+            timeouts: 0,
+            recoveries: 0,
+            ecu_latencies_ms: BTreeMap::new(),
+        }
+    }
+
+    fn sync_recording(&mut self, active_id: Option<&str>, now: Instant) {
+        if self.recording_id.as_deref() != active_id {
+            self.recording_id = active_id.map(str::to_owned);
+            self.started_at = now;
+            self.ok_cycles = 0;
+            self.retries = 0;
+            self.timeouts = 0;
+            self.recoveries = 0;
+            self.ecu_latencies_ms.clear();
+        }
+    }
+
+    fn record_request(
+        &mut self,
+        result: &Result<GroupReadings, ObdError>,
+        elapsed: Duration,
+        split: bool,
+    ) {
+        if matches!(result, Err(ObdError::Timeout)) {
+            self.timeouts += 1;
+        }
+        if split || matches!(result, Err(ObdError::Bus(_) | ObdError::Parse(_))) {
+            self.retries += 1;
+        }
+        if let Ok(got) = result {
+            let ms = elapsed.as_secs_f64() * 1000.0;
+            if ms.is_finite() {
+                let mut seen_ecus = HashSet::new();
+                for (_, _, sender) in got {
+                    if let Some(ecu) = sender
+                        && seen_ecus.insert(*ecu)
+                    {
+                        let buf = self
+                            .ecu_latencies_ms
+                            .entry(format!("{ecu:03X}"))
+                            .or_default();
+                        if buf.len() >= MAX_LATENCY_SAMPLES {
+                            // Keep a representative half when full.
+                            let mut kept = Vec::with_capacity(MAX_LATENCY_SAMPLES / 2);
+                            for (i, &val) in buf.iter().enumerate() {
+                                if i % 2 == 0 {
+                                    kept.push(val);
+                                }
+                            }
+                            *buf = kept;
+                        }
+                        buf.push(ms);
+                    }
+                }
+            }
+        }
+    }
+
+    fn record_ok_cycle(&mut self) {
+        self.ok_cycles += 1;
+    }
+
+    fn record_recovery(&mut self) {
+        self.recoveries += 1;
+    }
+
+    fn snapshot(&self, now: Instant) -> LinkStats {
+        let elapsed_s = now.saturating_duration_since(self.started_at).as_secs_f64();
+        let rate_hz = if elapsed_s > 0.0 && self.ok_cycles > 0 {
+            ((self.ok_cycles as f64 / elapsed_s) * 100.0).round() / 100.0
+        } else {
+            0.0
+        };
+        let mut ecu_p50_ms = BTreeMap::new();
+        let mut ecu_p95_ms = BTreeMap::new();
+        for (ecu, samples) in &self.ecu_latencies_ms {
+            if samples.is_empty() {
+                continue;
+            }
+            let mut sorted = samples.clone();
+            sorted.sort_unstable_by(f64::total_cmp);
+            let pct = |p: f64| {
+                let pos = p * (sorted.len() - 1) as f64;
+                let lo = pos.floor() as usize;
+                let hi = pos.ceil() as usize;
+                let v = sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo as f64);
+                (v * 100.0).round() / 100.0
+            };
+            ecu_p50_ms.insert(ecu.clone(), pct(0.50));
+            ecu_p95_ms.insert(ecu.clone(), pct(0.95));
+        }
+        LinkStats {
+            rate_hz,
+            ok_cycles: self.ok_cycles,
+            retries: self.retries,
+            timeouts: self.timeouts,
+            recoveries: self.recoveries,
+            ecu_p50_ms,
+            ecu_p95_ms,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -353,6 +478,28 @@ fn vehicle_after_reconnect(previous: Option<&str>, current: Option<&str>) -> Veh
             VehicleAfterReconnect::Same
         }
         _ => VehicleAfterReconnect::Other,
+    }
+}
+
+fn reconcile_identity_after_reconnect(
+    identity: &mut obd_core::elm327::VehicleIdentity,
+    current_vin: Option<String>,
+) -> VehicleAfterReconnect {
+    let vehicle = vehicle_after_reconnect(identity.vin.as_deref(), current_vin.as_deref());
+    if vehicle == VehicleAfterReconnect::Other {
+        *identity = obd_core::elm327::VehicleIdentity {
+            vin: current_vin,
+            ..Default::default()
+        };
+    }
+    vehicle
+}
+
+fn classify_outcome<T>(link_lost: bool, r: &Result<T, ObdError>) -> Outcome {
+    if link_lost {
+        Outcome::LinkLost
+    } else {
+        Outcome::of(r)
     }
 }
 
@@ -496,10 +643,7 @@ impl Link {
         if vehicle == VehicleAfterReconnect::Other {
             state.stop_active_recording(&self.app);
         }
-        *state.identity.lock().unwrap() = obd_core::elm327::VehicleIdentity {
-            vin: current_vin,
-            ..Default::default()
-        };
+        reconcile_identity_after_reconnect(&mut state.identity.lock().unwrap(), current_vin);
         true
     }
 
@@ -522,15 +666,7 @@ impl Link {
         if self.cancelled.load(Ordering::Relaxed) {
             return Flow::Stop;
         }
-        let outcome = if self.elm.link_lost() {
-            Outcome::LinkLost
-        } else if matches!(r, Err(ObdError::Bus(_) | ObdError::Parse(_))) {
-            // A reported bus error or malformed payload is still traffic
-            // from the adapter, even when no ECU sample can be used.
-            Outcome::Answered
-        } else {
-            Outcome::of(r)
-        };
+        let outcome = classify_outcome(self.elm.link_lost(), r);
         match self.health.record(outcome) {
             Action::Continue => Flow::Go,
             Action::Recover => self.recover(rx, ctx, outcome == Outcome::AdapterReset),
@@ -539,6 +675,7 @@ impl Link {
     }
 
     fn recover(&mut self, rx: &Receiver<Msg>, ctx: &mut Ctx, adapter_restarted: bool) -> Flow {
+        self.stats.record_recovery();
         self.app
             .state::<crate::AppState>()
             .link_revision
@@ -712,6 +849,7 @@ impl Link {
                     );
                 }
             }
+            self.stats.record_recovery();
             return Flow::Go;
         }
         if self.cancelled.load(Ordering::Relaxed) {
@@ -1440,6 +1578,12 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
         next_poll = None;
         last_traffic = Instant::now();
 
+        let active_id = recorder
+            .lock()
+            .ok()
+            .and_then(|r| r.active_id().map(str::to_owned));
+        link.stats.sync_recording(active_id.as_deref(), now);
+
         let mut values = HashMap::new();
         let mut sources = HashMap::new();
         let mut received_at = HashMap::new();
@@ -1487,6 +1631,11 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
                 perf_slowest = perf_slowest.max(elapsed);
             }
             let split = ctx.finish_group(group, &result, request_started);
+            link.stats.record_request(
+                &result,
+                answered_at.saturating_duration_since(request_started),
+                split,
+            );
             will_split_group |= split;
             attempted.extend(group.keys.iter().cloned());
             vehicle_attempted |= !group.pids.is_empty()
@@ -1595,6 +1744,7 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
             link.paused_until = Some(Instant::now() + wait);
         } else {
             ctx.empty_cycles = 0;
+            link.stats.record_ok_cycle();
         }
         let captured_at = Instant::now();
         let t_ms = captured_at.duration_since(start).as_millis() as u64;
@@ -1608,7 +1758,13 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
         let rate_hz = 1.0 / last_cycle.elapsed().as_secs_f64().max(0.001);
         let samples_per_s = rate.record(now, values.len());
         last_cycle = Instant::now();
+        let link_stats = link.stats.snapshot(captured_at);
         let watching = if values.is_empty() {
+            if let Ok(mut rec) = recorder.lock()
+                && !link.recording_gate.lock().unwrap().suspended
+            {
+                rec.set_link_stats(link.stats.recording_id.as_deref(), link_stats);
+            }
             tick_blackbox(&link.app);
             false
         } else {
@@ -1629,7 +1785,13 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
                 precise: ctx.mode == PollingMode::Precise,
                 missing: missing.clone().into_boxed_slice(),
             };
-            feed_recording(recorder, &link.recording_gate, &frame, captured_at);
+            feed_recording(
+                recorder,
+                &link.recording_gate,
+                &frame,
+                captured_at,
+                Some(link_stats),
+            );
             !link.recording_gate.lock().unwrap().suspended && feed_blackbox(&link.app, frame)
         };
         if crate::debug::on() {
@@ -1716,11 +1878,15 @@ fn feed_recording(
     gate: &Mutex<RecordingGate>,
     frame: &Frame,
     captured_at: Instant,
+    link_stats: Option<LinkStats>,
 ) {
     if let Ok(mut recorder) = recorder.lock()
         && !gate.lock().unwrap().suspended
     {
         recorder.push(frame.clone(), captured_at);
+        if let Some(stats) = link_stats {
+            recorder.set_link_stats(None, stats);
+        }
     }
 }
 
@@ -2045,6 +2211,46 @@ mod tests {
         // No VIN now: the screen must confirm before the recording resumes.
         assert_eq!(vehicle_after_reconnect(None, None), Unconfirmed);
         assert_eq!(vehicle_after_reconnect(Some(vin), None), Unconfirmed);
+
+        let mut identity = obd_core::elm327::VehicleIdentity {
+            vin: Some(vin.into()),
+            calibration_id: Some("CAL123".into()),
+            ecu_name: Some("ECM".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            reconcile_identity_after_reconnect(&mut identity, None),
+            Unconfirmed
+        );
+        assert_eq!(identity.vin.as_deref(), Some(vin));
+        assert_eq!(identity.calibration_id.as_deref(), Some("CAL123"));
+        assert_eq!(identity.ecu_name.as_deref(), Some("ECM"));
+
+        let new_vin = "9BWAB45UXRT000124";
+        assert_eq!(
+            reconcile_identity_after_reconnect(&mut identity, Some(new_vin.into())),
+            Other
+        );
+        assert_eq!(identity.vin.as_deref(), Some(new_vin));
+        assert!(identity.calibration_id.is_none());
+    }
+
+    #[test]
+    fn bus_and_parse_errors_remain_suspicious_and_trigger_recovery() {
+        let mut health = LinkHealth::new();
+        for err in [
+            ObdError::Bus("STOPPED".into()),
+            ObdError::Bus("BUFFER FULL".into()),
+            ObdError::Parse("garbled".into()),
+        ] {
+            let outcome = classify_outcome(false, &Err::<(), _>(err));
+            assert_eq!(outcome, Outcome::Suspicious);
+            let action = health.record(outcome);
+            if matches!(action, Action::Recover) {
+                return;
+            }
+        }
+        panic!("three suspicious Bus/Parse outcomes must trigger recovery");
     }
 
     #[test]
@@ -2071,6 +2277,7 @@ mod tests {
             &worker.recording_gate,
             &sample(700.0),
             Instant::now(),
+            None,
         );
         assert!(worker.set_recording_suspended(true, 0));
         assert!(worker.recording_suspended());
@@ -2081,6 +2288,7 @@ mod tests {
             &worker.recording_gate,
             &sample(1400.0),
             Instant::now(),
+            None,
         );
         assert!(worker.set_recording_suspended(false, 1));
         feed_recording(
@@ -2088,6 +2296,7 @@ mod tests {
             &worker.recording_gate,
             &sample(900.0),
             Instant::now(),
+            None,
         );
 
         let mut recorder = recorder.lock().unwrap();
@@ -2510,5 +2719,52 @@ mod tests {
             before.values().sum::<usize>(),
             after.values().sum::<usize>()
         );
+    }
+
+    #[test]
+    fn link_stats_tracker_computes_cycles_percentiles_and_attaches_on_stop() {
+        let start = Instant::now();
+        let mut tracker = LinkStatsTracker::new(start);
+        tracker.sync_recording(Some("rec-1"), start);
+
+        let ok_readings = Ok(vec![("rpm".into(), 850.0, Some(0x7E8))]);
+        for ms in [10u64, 20, 30, 40, 100] {
+            tracker.record_request(&ok_readings, Duration::from_millis(ms), false);
+            tracker.record_ok_cycle();
+        }
+        tracker.record_request(&Err(ObdError::Timeout), Duration::from_millis(500), false);
+        tracker.record_request(&Err(ObdError::Bus("STOPPED".into())), Duration::from_millis(50), true);
+        tracker.record_recovery();
+
+        let snap = tracker.snapshot(start + Duration::from_secs(2));
+        assert_eq!(snap.ok_cycles, 5);
+        assert_eq!(snap.timeouts, 1);
+        assert_eq!(snap.retries, 1);
+        assert_eq!(snap.recoveries, 1);
+        assert_eq!(snap.rate_hz, 2.5);
+        assert_eq!(snap.ecu_p50_ms.get("7E8").copied(), Some(30.0));
+        assert!(snap.ecu_p95_ms.get("7E8").copied().unwrap() >= 88.0);
+
+        let mut recorder = Recorder::default();
+        recorder.start(
+            obd_core::session::Session::default(),
+            crate::history::HistoryVehicle::default(),
+        );
+        let id = recorder.active_id().unwrap().to_owned();
+        recorder.push(
+            Frame {
+                values: [("rpm", 850.0)].into(),
+                ..Default::default()
+            },
+            Instant::now(),
+        );
+        recorder.set_link_stats(Some(&id), snap.clone());
+        let saved = recorder.stop().unwrap();
+        assert_eq!(saved.diagnostics.len(), 1);
+        assert_eq!(
+            saved.diagnostics[0].moment,
+            Some(obd_core::session::DiagnosticMoment::End)
+        );
+        assert_eq!(saved.diagnostics[0].link_stats.as_ref(), Some(&snap));
     }
 }

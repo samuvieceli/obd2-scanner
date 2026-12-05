@@ -3,13 +3,13 @@ import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { api } from "../api";
 import { pickExport } from "../file-dialog";
 import {
-  currentHistoryVehicle, generateRecordingReport, historyDate, historyDuration, historyFileName,
+  currentHistoryVehicle, exportHistoryRecordingBundle, generateRecordingReport, historyDate, historyDuration, historyFileName,
   historyVehicleKey, historyVehicleName, keepHistoryItem, openHistoryReport,
   type HistoryEntry, type HistoryKind,
 } from "../history";
 import { t } from "../i18n";
 import { STANDARD_PROFILE, profile } from "../prefs";
-import { emit, on, state } from "../store";
+import { emit, isDemo, on, state } from "../store";
 import { busy, button, clear, errorText, h, section, toast } from "../ui";
 import { normalizeVin } from "../vin";
 import { replay, viewRecordingCharts } from "./sessions";
@@ -46,6 +46,9 @@ export function historySection(offs: (() => void)[]) {
       emit("history");
       toast(t("common.saved", { path }), "ok");
     };
+    const bundleBtn = button(t("sessions.bundle"), () => busy(bundleBtn, () => exportHistoryRecordingBundle(item)), "secondary", {
+      disabled: isDemo() || item.vehicle.demo,
+    });
     const actions = item.kind === "analysis"
       ? [run(t("analysis.copyCompact"), () => copyAnalysis(item, false)), run(t("analysis.copyComplete"), () => copyAnalysis(item, true))]
       : item.kind === "debug"
@@ -59,6 +62,7 @@ export function historySection(offs: (() => void)[]) {
             run(t("sessions.json"), exportFile("json")),
             run(t("sessions.csvBr"), exportFile("csv_br")),
             run(t("sessions.csv"), exportFile("csv")),
+            bundleBtn,
           ];
     return h(
       "div", { class: "auto-item" },

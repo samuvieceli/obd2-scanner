@@ -40,6 +40,8 @@ export function mount(root: HTMLElement) {
     page.append(notConnected());
     return;
   }
+  const mountConnectionId = state.connectionId;
+  let sentCommand = false;
   let showAll = false;
   let histPos = history.length;
   // The screen is rewritten whole; only the newest reply is announced.
@@ -56,6 +58,7 @@ export function mount(root: HTMLElement) {
   const send = async (cmd: string) => {
     cmd = cmd.trim();
     if (!cmd) return;
+    sentCommand = true;
     const connectionId = state.connectionId;
     history.push(cmd);
     histPos = history.length;
@@ -154,8 +157,10 @@ export function mount(root: HTMLElement) {
     if (queued) cancelAnimationFrame(queued);
     // Commands like ATZ, ATH1 or ATSH change how the adapter answers; the
     // live dashboard expects the program's own setup, so put it back.
-    if (state.connection === "connected") {
-      api.restoreAdapter().catch(() => toast(t("terminal.restoreFailed"), "error"));
+    if (sentCommand && state.connection === "connected" && state.connectionId === mountConnectionId) {
+      api.restoreAdapter().catch(() => {
+        if (state.connectionId === mountConnectionId) toast(t("terminal.restoreFailed"), "error");
+      });
     }
   };
 }

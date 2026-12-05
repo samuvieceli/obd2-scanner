@@ -227,64 +227,82 @@ impl BleTransport {
         cancelled: Option<&std::sync::atomic::AtomicBool>,
     ) -> Result<Self> {
         let rt = runtime()?;
-        let opening = async {
-            let adapter = first_adapter().await?;
-            adapter
-                .start_scan(ScanFilter::default())
-                .await
-                .map_err(err)?;
-            // The device must be seen by this adapter instance before connecting.
-            let deadline = Instant::now() + Duration::from_secs(8);
-            let peripheral = loop {
-                let found = adapter
-                    .peripherals()
-                    .await
-                    .map_err(err)?
-                    .into_iter()
-                    .find(|p| p.id().to_string() == id);
-                if let Some(p) = found {
-                    break p;
-                }
-                if Instant::now() > deadline {
-                    let _ = adapter.stop_scan().await;
-                    return Err(err(format!(
-                        "device \"{name}\" not found; is it powered and nearby?"
-                    )));
-                }
-                tokio::time::sleep(Duration::from_millis(250)).await;
-            };
-            let _ = adapter.stop_scan().await;
-            peripheral.connect().await.map_err(err)?;
-            peripheral.discover_services().await.map_err(err)?;
-            let chars: Vec<Characteristic> = peripheral.characteristics().into_iter().collect();
-            let (w, n) = pick_characteristics(&chars).ok_or_else(|| {
-                err("this device does not look like an OBD adapter (no serial-like service)")
-            })?;
-            // Listen before subscribing: btleplug drops notifications that
-            // arrive while nobody holds a stream, so the first answer of a
-            // fast adapter could otherwise be lost.
-            let stream = peripheral.notifications().await.map_err(err)?;
-            peripheral.subscribe(&n).await.map_err(err)?;
-            Ok::<_, ObdError>((peripheral, w, n, stream))
-        };
         let (peripheral, write_char, notify_char, stream) = rt.block_on(async {
-            let mut opening = std::pin::pin!(opening);
-            let deadline = Instant::now() + timeout;
-            loop {
-                if cancelled.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed)) {
-                    break Err(ObdError::NotConnected);
-                }
-                let remaining = deadline.saturating_duration_since(Instant::now());
-                if remaining.is_zero() {
-                    break Err(err("adapter connection timed out"));
-                }
-                match tokio::time::timeout(remaining.min(Duration::from_millis(100)), &mut opening)
+            let mut scanning_adapter: Option<Adapter> = None;
+            let result = {
+                let opening = async {
+                    let adapter = first_adapter().await?;
+                    adapter
+                        .start_scan(ScanFilter::default())
+                        .await
+                        .map_err(err)?;
+                    scanning_adapter = Some(adapter);
+                    // The device must be seen by this adapter instance before connecting.
+                    let deadline = Instant::now() + Duration::from_secs(8);
+                    let peripheral = loop {
+                        let found = scanning_adapter
+                            .as_ref()
+                            .expect("scanning adapter set")
+                            .peripherals()
+                            .await
+                            .map_err(err)?
+                            .into_iter()
+                            .find(|p| p.id().to_string() == id);
+                        if let Some(p) = found {
+                            break p;
+                        }
+                        if Instant::now() > deadline {
+                            return Err(err(format!(
+                                "device \"{name}\" not found; is it powered and nearby?"
+                            )));
+                        }
+                        tokio::time::sleep(Duration::from_millis(250)).await;
+                    };
+                    if let Some(adapter) = scanning_adapter.take() {
+                        let _ = adapter.stop_scan().await;
+                    }
+                    peripheral.connect().await.map_err(err)?;
+                    peripheral.discover_services().await.map_err(err)?;
+                    let chars: Vec<Characteristic> =
+                        peripheral.characteristics().into_iter().collect();
+                    let (w, n) = pick_characteristics(&chars).ok_or_else(|| {
+                        err(
+                            "this device does not look like an OBD adapter (no serial-like service)",
+                        )
+                    })?;
+                    // Listen before subscribing: btleplug drops notifications that
+                    // arrive while nobody holds a stream, so the first answer of a
+                    // fast adapter could otherwise be lost.
+                    let stream = peripheral.notifications().await.map_err(err)?;
+                    peripheral.subscribe(&n).await.map_err(err)?;
+                    Ok::<_, ObdError>((peripheral, w, n, stream))
+                };
+                let mut opening = std::pin::pin!(opening);
+                let deadline = Instant::now() + timeout;
+                loop {
+                    if cancelled.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed))
+                    {
+                        break Err(ObdError::NotConnected);
+                    }
+                    let remaining = deadline.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() {
+                        break Err(err("adapter connection timed out"));
+                    }
+                    match tokio::time::timeout(
+                        remaining.min(Duration::from_millis(100)),
+                        &mut opening,
+                    )
                     .await
-                {
-                    Ok(result) => break result,
-                    Err(_) => continue,
+                    {
+                        Ok(result) => break result,
+                        Err(_) => continue,
+                    }
                 }
+            };
+            if let Some(adapter) = scanning_adapter.take() {
+                let _ = adapter.stop_scan().await;
             }
+            result
         })?;
 
         let (tx, rx) = mpsc::sync_channel(NOTIFICATION_LIMIT);

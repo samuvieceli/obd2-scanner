@@ -166,8 +166,8 @@ describe("pre-purchase check", () => {
   });
 
   it("Mode 06: misfire, catalyst and O2 hints", () => {
-    const r = (mid: number, tid: number, value: number, min: number, max: number, group: string, index: number): TestResult => ({
-      mid, tid, uas_id: 0x24, value, min, max, unit: "", scaled: true, passed: value >= min && value <= max, group, index, test: null,
+    const r = (mid: number, tid: number, value: number, min: number, max: number, group: string, index: number, uas_id = 0x24): TestResult => ({
+      mid, tid, uas_id, value, min, max, unit: "", scaled: true, passed: value >= min && value <= max, group, index, test: null,
     });
     const mode06 = [
       r(0xa2, 0x0b, 40, 0, 65535, "misfire_cyl", 1),
@@ -180,6 +180,16 @@ describe("pre-purchase check", () => {
     expect(light(d, "misfire")).toMatchObject({ light: "warn", text: "misfire_cylinder", values: { cyl: 1 } });
     expect(light(d, "catalyst")).toMatchObject({ light: "warn", text: "catalyst_test_failed" });
     expect(light(d, "o2").light).toBe("unknown");
+
+    // Failed uas_id 0x01 misfire test
+    const failed01 = { ...healthy(), mode06: [r(0xa2, 0x0c, 3, 0, 2, "misfire_cyl", 1, 0x01)] };
+    expect(light(failed01, "misfire")).toMatchObject({ light: "warn", text: "misfire_cylinder", values: { cyl: 1 } });
+
+    // Failed vs passing high-threshold misfire_general test
+    const genFail = { ...healthy(), mode06: [r(0xa1, 0x0c, 12, 0, 10, "misfire_general", 0, 0x01)] };
+    expect(light(genFail, "misfire")).toMatchObject({ light: "warn", text: "misfire_general" });
+    const genPass = { ...healthy(), mode06: [r(0xa1, 0x0c, 30, 0, 65535, "misfire_general", 0, 0x24)] };
+    expect(light(genPass, "misfire").light).toBe("ok");
   });
 
   it("findings during idle and the test drive", () => {

@@ -57,6 +57,9 @@ describe("code patterns", () => {
     expect(s.values).toEqual({ cyl: 3 });
     expect(s.causes?.[0]).toBe("spark_plug");
     expect(one("dtc_misfire_single", "P0311").values).toEqual({ cyl: 11 });
+    const leanOne = one("dtc_lean_misfire", "P0171", "P0302");
+    expect(leanOne.causes).toContain("injector_cyl");
+    expect(one("dtc_lean_misfire", "P0171", "P0300").causes).not.toContain("injector_cyl");
   });
 
   it("catalyst code with misfires: misfires first", () => {
@@ -64,6 +67,8 @@ describe("code patterns", () => {
     expect(f.causes).toEqual(["misfire", "catalyst_worn"]);
     expect(f.clues).toEqual(["misfire_damage"]);
     expect(one("dtc_catalyst_first", "P0430", "P0172", "P0137").causes).toEqual(["rich_mixture", "o2_worn", "catalyst_worn"]);
+    expect(one("dtc_catalyst_first", "P0420", "P2096").causes).toEqual(["o2_worn", "catalyst_worn"]);
+    expect(one("dtc_catalyst_first", "P0420", "P2195").causes).toEqual(["o2_worn", "catalyst_worn"]);
     // Heater codes are not sensor codes.
     expect(ids("P0420", "P0141")).toEqual([]);
   });
