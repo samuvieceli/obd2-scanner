@@ -4,22 +4,23 @@
 
 ## O que ler (leitura sob demanda, T21)
 
-1. **Sempre:** este arquivo, a seção **"Os essenciais"** de `docs/REGRAS-DO-PROJETO.md` (só ela: `sed -n '/^## Os essenciais/,/^## Parte 1/p' docs/REGRAS-DO-PROJETO.md`) e `docs/DECISOES-RECENTES.md`.
-2. **Conforme a área que vai mexer:** só as regras e seções da tabela abaixo. O CI exige que o PR declare a linha `Regras lidas:` com essas regras. Para conferir antes, rode `node tools/check-rules.mjs --regras`.
+1. **Sempre:** este arquivo, a seção **"Os essenciais"** de `docs/REGRAS-DO-PROJETO.md` (só ela: `sed -n '/^## Os essenciais/,/^## Parte 1/p' docs/REGRAS-DO-PROJETO.md` ou PowerShell `(Get-Content -Raw docs/REGRAS-DO-PROJETO.md) -split '(?m)^## Parte 1' | Select-Object -First 1`) e `docs/DECISOES-RECENTES.md`.
+2. **Conforme a área que vai mexer:** só as regras e seções da tabela abaixo. O CI exige que o PR declare a linha `Regras lidas:` com essas regras. Para conferir antes, rode `node tools/check-rules.mjs --regras`, ou `node tools/check-rules.mjs --ler [área]` para imprimir só as linhas das regras dessa área.
 
 | Área mexida | Regras para ler | Onde mais olhar |
 | --- | --- | --- |
-| `crates/obd-core/` (comunicação com o carro) | P1, P2, P8 | `crates/obd-core/src/safety.rs`; seção do motor em `docs/ARQUITETURA.md` |
+| `crates/obd-core/`, `crates/obd-teste-velocidade/` | P1, P2, P8 | `crates/obd-core/src/safety.rs`; seção do motor em `docs/ARQUITETURA.md` |
 | `crates/obd-core/data/`, `tools/*.py` (bases de dados) | P5, P16 | `docs/CREDITOS.md` |
 | `crates/obd-ai/` (acesso da IA) | P18, P19 | seção da IA em `docs/ARQUITETURA.md` |
 | `src-tauri/src/` (app em Rust) | P1, P18 | seção correspondente em `docs/ARQUITETURA.md` |
 | `src/locales/` (textos) | P12, P13 | |
 | `src/` (interface) | P12, P18 | seção da tela em `docs/ARQUITETURA.md` |
+| `index.html` | P9 | sem scripts, folhas de estilo ou imagens da internet |
 | `docs/`, `README.md` | T19 | T11 e T12 se mudou um componente ou uma tela |
-| Instalador (`packaging/`, `tauri.conf.json`) | T20 | |
+| Instalador (`packaging/`, `tauri.conf.json`, `src-tauri/windows/`, `tools/package-windows.ps1`, `tools/testar-instalador.ps1`) | T20 | |
 | Regras, decisões recentes, instruções das IAs (inclui `docs/ia/`), `.github/`, verificador (`tools/check-rules*`, `tools/verificar*`) | T18, T21, T22 | o PR espera o dono: só entra com o rótulo `aprovado-pelo-dono` (passo 4) |
 
-**Arquivos grandes: nunca abra inteiros.** `src/locales/*.ts` (mais de 200 KB cada), `docs/COMO-USAR.md`, `docs/DIAGRAMAS.md`, `docs/ARQUITETURA.md` e as cópias em `docs/en/`, `crates/obd-core/data/*`, `Cargo.lock` e `package-lock.json`. Procure o trecho (`grep -n`) e leia só o intervalo que precisa. Bases de dados se mexem pelos scripts de `tools/`. Uma leitura inteira dos textos custa mais que dez tarefas de leitura de regras.
+**Arquivos grandes: nunca abra inteiros.** `src/locales/*.ts` (mais de 200 KB cada), `docs/COMO-USAR.md`, `docs/DIAGRAMAS.md`, `docs/ARQUITETURA.md` e as cópias em `docs/en/`, `crates/obd-core/data/*`, `Cargo.lock` e `package-lock.json`. Procure o trecho (`grep -n`, ou PowerShell `Select-String -Pattern "..." <arquivo>`) e leia só o intervalo que precisa. Bases de dados se mexem pelos scripts de `tools/`. Uma leitura inteira dos textos custa mais que dez tarefas de leitura de regras.
 
 Mudou um componente: atualize `docs/DIAGRAMAS.md` (T11). Função nova ou tela nova: atualize `docs/COMO-USAR.md` (T12).
 
@@ -73,11 +74,11 @@ Comece pelo modelo mais barato que serve e suba um degrau só se travar (falhou 
 - Núcleo Rust: `cargo test -p obd-core --all-features`; acesso da IA: `cargo test -p obd-ai`
 - Interface: `npm ci`, depois `npm run typecheck` e `npm test` (um arquivo: `npx vitest run src/docs.test.ts`)
 - Tudo o que a mudança pede, de uma vez: `npm run verificar`
-- Regras: `node tools/check-rules.mjs` (e `--regras` para saber o que declarar)
+- Regras: `node tools/check-rules.mjs` (`--regras` para o PR; `--ler [área]` para ler só as regras da área)
 - Janela real no Windows: `npm run qa:windows` (`-- --manual` para revisão visual, `--reuse` para reaproveitar a compilação); roteiro em [docs/GUIA-INICIANTE.md](docs/GUIA-INICIANTE.md#testar-a-janela-no-windows)
 - Pastas: `crates/obd-core` (núcleo), `crates/obd-ai` (acesso da IA), `src-tauri` (app Tauri), `src` (interface), `src/locales` (textos), `docs` e `docs/en`, `tools` (importação de dados e verificador)
 - Mapa de componentes: [docs/ARQUITETURA.md](docs/ARQUITETURA.md) e [docs/DIAGRAMAS.md](docs/DIAGRAMAS.md): abra só a seção da área.
 
 ## O que o CI confere (`.github/workflows/ci.yml`)
 
-Linux: regras, TypeScript, Vitest e testes Rust. Windows: testes do app (e do núcleo Rust só quando `crates/` ou `Cargo.*` mudam; na `main`, sempre); em paralelo, o instalador `.exe` e o `.zip` portátil na `main` e nos PRs de empacotamento, com teste de instalar em silêncio (pasta com espaços e acentos), abrir, desinstalar sem sobras e abrir o portátil (`tools/testar-instalador.ps1`). PR só de documentação roda só regras, TypeScript e Vitest. **Checklist do PR** confere o modelo, a linha `Regras lidas:` e a ficha de passagem dos rascunhos, com o verificador da `main` (um PR não muda a própria trava); editar o texto do PR repete só o checklist.
+Linux: regras, TypeScript, Vitest e testes Rust. Windows: testes do app (e do núcleo Rust só quando `crates/` ou `Cargo.*` mudam; na `main`, sempre); em paralelo, o instalador `.exe` e o `.zip` portátil na `main` e nos PRs de empacotamento, com teste de instalar em silêncio (pasta com espaços e acentos), abrir, desinstalar sem sobras e abrir o portátil (`tools/testar-instalador.ps1`). PR só de documentação roda só regras, TypeScript e testes de documentos (`src/docs.test.ts`). **Checklist do PR** confere o modelo, a linha `Regras lidas:` e a ficha de passagem dos rascunhos, com o verificador da `main` (um PR não muda a própria trava); editar o texto do PR repete só o checklist.

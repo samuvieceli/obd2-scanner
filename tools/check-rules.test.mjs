@@ -3,11 +3,13 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { declaredRules, handoffCard, HANDOFF_FIELDS, ownerApproval, touchesGuarded, requiredRules, p2CommandsInCode, pullRequestChecklist, ruleIdsMatch, whoChecksCovers, agentsLength, elmWriteInUi, externalResources, missingEnglishCopies, msiTargets, pointerFiles, ptPtTerms, runAll, unknownRuleCodes } from "./check-rules.mjs";
+import { changedPaths, declaredRules, handoffCard, HANDOFF_FIELDS, ownerApproval, touchesGuarded, requiredRules, rulesForReading, p2CommandsInCode, pullRequestChecklist, ruleIdsMatch, whoChecksCovers, agentsLength, elmWriteInUi, externalResources, missingEnglishCopies, msiTargets, pointerFiles, ptPtTerms, runAll, unknownRuleCodes } from "./check-rules.mjs";
 
 describe("verificador de regras", () => {
-  it("T19: acha documento sem cópia em inglês, e não reclama quando há", () => {
+  it("T19: acha documento sem cópia em inglês, órfão em docs/en/ e aceita docs/en/README.md", () => {
     expect(missingEnglishCopies(["A.md", "B.md"], ["A.md"])).toHaveLength(1);
+    expect(missingEnglishCopies(["A.md"], ["A.md", "ORPHAN.md"])).toHaveLength(1);
+    expect(missingEnglishCopies(["A.md"], ["A.md", "README.md"])).toEqual([]);
     expect(missingEnglishCopies(["A.md"], ["A.md"])).toEqual([]);
   });
   it("P13: acha termo de Portugal, mas aceita a regra que o cita e palavras parecidas", () => {
@@ -15,7 +17,8 @@ describe("verificador de regras", () => {
     expect(ptPtTerms("x", "Nada de \"ecrã\" nem \"ficheiro\"")).toEqual([]);
     expect(ptPtTerms("x", "roído por rato e o arquivo")).toEqual([]);
     expect(ptPtTerms("x", "Não consegue aceder ao registo")).toHaveLength(1);
-    expect(ptPtTerms("x", "o registro de acessos")).toEqual([]);
+    expect(ptPtTerms("x", "Use o motor de arranque e o travão")).toHaveLength(1);
+    expect(ptPtTerms("x", "o registro de acessos e o motor de partida")).toEqual([]);
   });
   it("P9: acha recurso externo, aceita local e links normais", () => {
     expect(externalResources("i", '<script src="https://cdn.x/a.js"></script>')).toHaveLength(1);
@@ -40,12 +43,15 @@ describe("verificador de regras", () => {
   it("cita regra inexistente", () => {
     const rules = "| P1 | a |\n| T2 | b |";
     expect(unknownRuleCodes("a", "ver P1 e T2", rules)).toEqual([]);
+    expect(unknownRuleCodes("a", "faixa P0 dos códigos", rules)).toEqual([]);
     expect(unknownRuleCodes("a", "ver P99", rules)).toHaveLength(1);
     expect(unknownRuleCodes("a", "P1–P17 e T1–T18", rules)).toEqual([]);
   });
-  it("AGENTS.md curto", () => {
+  it("AGENTS.md curto (linhas e bytes)", () => {
     expect(agentsLength("a\n".repeat(10))).toEqual([]);
     expect(agentsLength("a\n".repeat(200))).toHaveLength(1);
+    expect(agentsLength("a".repeat(15000))).toHaveLength(1);
+    expect(agentsLength("a".repeat(200) + "\n".repeat(200), 140, 100)).toHaveLength(2);
   });
   it("arquivos que apontam para as regras", () => {
     const ok = "AGENTS.md REGRAS-DO-PROJETO.md";
@@ -140,10 +146,50 @@ describe("verificador de regras", () => {
   });
   it("T21: regras exigidas pela área mexida", () => {
     expect(requiredRules(["crates/obd-core/src/elm.rs"])).toEqual(["P1", "P2", "P8"]);
+    expect(requiredRules(["crates/obd-teste-velocidade/src/lib.rs"])).toEqual(["P1", "P2", "P8"]);
     expect(requiredRules(["crates/obd-core/data/dtc_brands.json"])).toEqual(["P1", "P2", "P5", "P8", "P16"]);
+    expect(requiredRules(["src-tauri/windows/installer-hooks.nsh", "tools/testar-instalador.ps1"])).toEqual(["T20"]);
+    expect(requiredRules(["index.html"])).toEqual(["P9"]);
     expect(requiredRules(["docs/COMO-USAR.md", "docs/en/COMO-USAR.md"])).toEqual(["T19"]);
     expect(requiredRules(["src/locales/pt-BR.ts"])).toEqual(["P12", "P13"]);
     expect(requiredRules(["Cargo.lock", "package.json"])).toEqual([]);
+  });
+  it("T21: --ler imprime as linhas exatas das regras da área", () => {
+    const rules = "| P1 | Só leitura |\n| P2 | Adaptador |\n| P8 | Clones |\n| P9 | Sem internet |\n## Quem confere cada regra\n| P9 | CI |";
+    const text = rulesForReading(rules, ["index.html"]);
+    expect(text).toContain("Regras lidas: P9");
+    expect(text).toContain("| P9 | Sem internet |");
+    expect(text).not.toContain("| P9 | CI |");
+    expect(text).not.toContain("| P1 |");
+    const cli = resolve("tools/check-rules.mjs");
+    const out = execFileSync(process.execPath, [cli, "--ler", "crates/obd-teste-velocidade/"], { encoding: "utf8" });
+    expect(out).toContain("Regras lidas: P1, P2, P8");
+    expect(out).toContain("| P1 | **Só leitura.**");
+    expect(out).toContain("| P8 | **Tolerante a clones.**");
+  });
+  it("T18/T21: diff de 3 pontos ignora commits paralelos na main", () => {
+    const cwd = mkdtempSync(join(tmpdir(), "obd2-diff-"));
+    const git = (...args) => execFileSync("git", args, { cwd, stdio: "pipe" });
+    try {
+      git("init", "-b", "main");
+      writeFileSync(join(cwd, "README.md"), "base");
+      git("add", ".");
+      git("-c", "user.name=T", "-c", "user.email=t@t", "commit", "-m", "base");
+      git("checkout", "-b", "feat");
+      mkdirSync(join(cwd, "src"));
+      writeFileSync(join(cwd, "src/docs.ts"), "pr");
+      git("add", ".");
+      git("-c", "user.name=T", "-c", "user.email=t@t", "commit", "-m", "feat");
+      git("checkout", "main");
+      writeFileSync(join(cwd, "AGENTS.md"), "paralelo na main");
+      git("add", ".");
+      git("-c", "user.name=T", "-c", "user.email=t@t", "commit", "-m", "main parallel");
+      git("checkout", "feat");
+      expect(changedPaths(cwd, "main")).toEqual(["src/docs.ts"]);
+      expect(changedPaths(cwd, "main", null)).toEqual(["src/docs.ts"]);
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
   });
   it("T21: PR declara as regras lidas", () => {
     const paths = ["src/locales/pt-BR.ts"];
