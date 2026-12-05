@@ -83,8 +83,8 @@ Em **Painel ao vivo → Busca de problemas**, cada opção depende dos sinais co
 ### Parâmetros do fabricante (piloto)
 
 Alguns modelos têm também leituras próprias da montadora (Modo 21/22), como temperatura do óleo, marcha engatada,
-temperatura do câmbio e estado da bateria. Elas vêm da base aberta OBDb (CC BY-SA 4.0). No piloto entraram os
-modelos vendidos aqui com a maior parte dos dados confirmada em carros de verdade:
+temperatura do câmbio e estado da bateria. O catálogo reúne dados da base aberta OBDb (CC BY-SA 4.0) e de
+testes do projeto em carros vendidos no Brasil.
 
 | Modelo | Parâmetros | Conferidos em algum ano |
 | --- | --- | --- |
@@ -95,6 +95,7 @@ modelos vendidos aqui com a maior parte dos dados confirmada em carros de verdad
 | Toyota Yaris | 701 | 517 |
 | Toyota Corolla | 1.031 | 577 (inclui o híbrido) |
 | Toyota RAV4 Hybrid XA50 (A25A-FXS) | 9 | 9 (amostras de 2023 e 2025) |
+| Chevrolet Onix (Brasil) | 1 | 1 (temperatura do óleo em um 2022) |
 | Ford Ranger | 215 | 153 (não conferidos para 2005 a 2018, outra geração) |
 | Mitsubishi L200 Triton | 200 | 126 |
 
@@ -133,8 +134,15 @@ e na Tracker 1.0 turbo 2021–2024. Ano-modelo, motor e versão da central ajuda
   (`0152`) e a pressão de alimentação (`010A`) quando o carro informa cada leitura pelo OBD-II.
 - **Conexão:** Onix e Tracker dessas gerações usam CAN FD no diagnóstico avançado. Se o ELM327 mostrar
   parâmetros padrão, isso confirma a comunicação para essas leituras. O acesso aos módulos e sinais estendidos
-  depende da interface e do protocolo. Os manuais estudados descrevem sensores e circuitos. O catálogo do
-  programa segue sem PIDs proprietários validados para a E64.
+  depende da interface e do protocolo. As leituras abaixo foram testadas diretamente em um Onix 2022 brasileiro.
+
+- **Óleo do motor:** o perfil **Chevrolet Onix (Brasil)** oferece a temperatura informada pela central do motor
+  (`22 005C`) quando o chassi indica ano-modelo 2022. A leitura coincidiu com `22 1154` a frio,
+  após desligar o motor e ao fim de um trajeto, de 23 a 81 °C. No ensaio, a central respondeu por CAN de 29 bits
+  com o ELM327. Selecione o perfil e verifique os parâmetros da montadora no carro conectado.
+- **Câmbio em estudo:** `22 1940` e `22 280D` acompanharam o aquecimento, com diferenças de 1 a 5 °C.
+  As [capturas do Trax](https://pelican.clutch.engineering/cars/chevrolet/trax/parameters) descrevem os dois como leituras de temperatura do fluido. O número de
+  sensores e a origem de cada valor no Onix seguem em investigação.
 
 [Fontes e licenças](CREDITOS.md) registra os guias de oficina e as referências de aplicação e conexão.
 

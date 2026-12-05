@@ -83,8 +83,8 @@ In **Live dashboard → Troubleshoot a problem**, each option depends on the sig
 ### Manufacturer parameters (pilot)
 
 Some models also have the carmaker's own readings (Mode 21/22), such as oil temperature, gear engaged,
-transmission temperature and battery state. They come from the open OBDb database (CC BY-SA 4.0). The pilot includes
-the models sold here with most of the data confirmed on real cars:
+transmission temperature and battery state. The catalog combines data from the open OBDb database (CC BY-SA 4.0)
+and project tests on cars sold in Brazil.
 
 | Model | Parameters | Verified in some year |
 | --- | --- | --- |
@@ -95,6 +95,7 @@ the models sold here with most of the data confirmed on real cars:
 | Toyota Yaris | 701 | 517 |
 | Toyota Corolla | 1,031 | 577 (includes the hybrid) |
 | Toyota RAV4 Hybrid XA50 (A25A-FXS) | 9 | 9 (2023 and 2025 samples) |
+| Chevrolet Onix (Brazil) | 1 | 1 (oil temperature on a 2022 Onix) |
 | Ford Ranger | 215 | 153 (not verified for 2005 to 2018, another generation) |
 | Mitsubishi L200 Triton | 200 | 126 |
 
@@ -134,8 +135,15 @@ The workshop guides studied cover the **2020–2021 Onix Plus 1.0 Turbo** with p
   (`0152`) and fuel supply pressure (`010A`) when the car reports each reading over OBD-II.
 - **Connection:** these Onix and Tracker generations use CAN FD for advanced diagnostics. Standard readings
   shown by an ELM327 confirm communication for those readings. Access to additional modules and signals depends
-  on the interface and protocol. The workshop guides describe sensors and circuits. The app's catalog has no
-  validated manufacturer PIDs for the E64 yet.
+  on the interface and protocol. The following readings were tested directly on a Brazilian 2022 Onix.
+
+- **Engine oil:** the **Chevrolet Onix (Brasil)** profile offers the engine control unit's oil temperature (`22 005C`)
+  when the VIN indicates model year 2022. It matched `22 1154` before startup, after shutdown and after a drive,
+  from 23 to 81 °C. In the test, the control unit replied over 29-bit CAN through the ELM327. Select the profile and
+  check manufacturer parameters on the connected car.
+- **Transmission under study:** `22 1940` and `22 280D` followed the warm-up, with differences of 1 to 5 °C.
+  The [Trax captures](https://pelican.clutch.engineering/cars/chevrolet/trax/parameters) describe both as fluid temperature readings. The sensor count and the source
+  of each value on the Onix are still under investigation.
 
 See [Sources and licenses](CREDITOS.md) for the workshop guides and references on vehicle coverage and connection.
 

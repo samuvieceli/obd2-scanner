@@ -1203,6 +1203,38 @@ impl obd_core::transport::Transport for Spy {
 }
 
 #[test]
+fn reads_onix_oil_temperature_from_its_engine_module() {
+    use obd_core::maker;
+
+    let transport = ScriptedTransport::new()
+        .expect("ATSHDA11F1", "OK\r>")
+        .expect("ATCRA18DAF111", "OK\r>")
+        .expect("22005C", "62 00 5C 6E\r>")
+        .expect("ATSHDB33F1", "OK\r>")
+        .expect("ATCRA", "OK\r>");
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let mut elm = Elm327::new(Box::new(Spy(transport, log.clone())), fast_config());
+    elm.info.protocol_number = "7".into();
+    let oil = maker::params("chevrolet-onix-br", Some(2022), "en-US").remove(0);
+    let request = maker::request_of(&oil.key).unwrap();
+    assert_eq!(
+        maker::read(&mut elm, request, std::slice::from_ref(&oil.key)).unwrap(),
+        vec![(oil.key, 70.0)]
+    );
+    elm.finish_live_reading();
+    assert_eq!(
+        *log.lock().unwrap(),
+        [
+            "ATSHDA11F1",
+            "ATCRA18DAF111",
+            "22005C",
+            "ATSHDB33F1",
+            "ATCRA"
+        ]
+    );
+}
+
+#[test]
 fn finishing_the_reading_gives_the_adapter_back_with_standard_addressing() {
     use obd_core::elm327::Addressing;
     let transport = ScriptedTransport::new()
