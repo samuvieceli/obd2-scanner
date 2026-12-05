@@ -2,7 +2,7 @@
 import { linkSettingsSection } from "./link-optimization";
 import { fmtNum, getLang, LANGS, t, type Lang } from "../i18n";
 import { openSafetyNotice } from "./safety";
-import { emit, isDemo, notSaving, on, state } from "../store";
+import { emit, hasActiveTest, isDemo, notSaving, on, state } from "../store";
 import { applyTheme, getTheme, THEME_SWATCH, THEMES, type Theme } from "../theme";
 import { baseUnitOf, busy, button, clear, errorText, h, infoTip, section, toast, unitOf } from "../ui";
 import { aiSection } from "./ai-access";
@@ -45,7 +45,10 @@ function engineFields(p: Profile): HTMLElement[] {
     h("div", { class: "kv-row" }, h("span", { class: "muted" }, t("profiles.method.label"), " ", infoTip(t("profiles.method.help"))), h("strong", null, t(`profiles.method.${m ?? "unknown"}`))),
     h("form", { onsubmit: (event: Event) => {
       event.preventDefault();
-      if (canEdit()) saveEngineSettings(fields.read(), p.id);
+      if (canEdit()) {
+        saveEngineSettings(fields.read(), p.id);
+        toast(t("engine.saved"), "ok");
+      }
     } },
       fields.node,
       h("div", { class: "row wrap calibration-row" },
@@ -219,6 +222,11 @@ function profilesSection(offs: (() => void)[]): HTMLElement {
           "select",
           {
             onchange: (e: Event) => {
+              if (state.deletingProfile || state.restoringBackup || (notSaving() && !isDemo())) {
+                toast(t("carSave.importBlocked"), "info");
+                render();
+                return;
+              }
               const v = (e.target as HTMLSelectElement).value;
               if (!isFuelRegion(v)) return;
               setFuelRegion(v);
@@ -258,62 +266,86 @@ function profilesSection(offs: (() => void)[]): HTMLElement {
   return section(t("profiles.title"), box);
 }
 
-function unitsSection(): HTMLElement {
-  const box = h("div");
-  const render = () => {
-    clear(box);
+function unitsSection(offs: (() => void)[]): HTMLElement {
+  const presets = Object.keys(UNIT_PRESETS) as (keyof typeof UNIT_PRESETS)[];
+  const presetBtns = new Map<keyof typeof UNIT_PRESETS, HTMLButtonElement>();
+  const selects = new Map<keyof UnitPrefs, HTMLSelectElement>();
+
+  const sync = () => {
     const u = units();
-    const presetOf = (Object.keys(UNIT_PRESETS) as (keyof typeof UNIT_PRESETS)[]).find((k) =>
-      (Object.keys(u) as (keyof UnitPrefs)[]).every((q) => UNIT_PRESETS[k][q] === u[q]),
-    );
-    box.append(
-      h("p", { class: "muted small" }, t("units.intro")),
-      h(
-        "div",
-        { class: "row wrap", role: "radiogroup", "aria-label": t("units.presets") },
-        (Object.keys(UNIT_PRESETS) as (keyof typeof UNIT_PRESETS)[]).map((k) =>
-          h(
-            "button",
-            {
-              type: "button",
-              role: "radio",
-              "aria-checked": String(presetOf === k),
-              class: `btn ${presetOf === k ? "btn-primary" : "btn-secondary"}`,
-              onclick: () => {
-                saveUnits(UNIT_PRESETS[k]);
-                render();
-              },
-            },
-            t(`units.preset.${k}`),
-          ),
-        ),
-      ),
-      h(
-        "div",
-        { class: "unit-grid" },
-        (Object.keys(UNIT_CHOICES) as (keyof UnitPrefs)[]).map((q) =>
-          h(
-            "label",
-            { class: "field" },
-            h("span", null, t(`units.${q}`)),
-            h(
-              "select",
-              {
-                onchange: (e: Event) => {
-                  saveUnits({ [q]: (e.target as HTMLSelectElement).value } as Partial<UnitPrefs>);
-                  render();
-                },
-              },
-              (UNIT_CHOICES[q] as string[]).map((c) => h("option", { value: c, selected: c === u[q] }, t(`units.names.${c}`))),
-            ),
-          ),
-        ),
-      ),
-      h("p", { class: "muted small" }, t("units.note")),
-    );
+    const presetOf = presets.find((k) => (Object.keys(u) as (keyof UnitPrefs)[]).every((q) => UNIT_PRESETS[k][q] === u[q]));
+    for (const [k, btn] of presetBtns) {
+      const active = presetOf === k;
+      btn.setAttribute("aria-checked", String(active));
+      btn.tabIndex = active ? 0 : -1;
+      btn.className = `btn ${active ? "btn-primary" : "btn-secondary"}`;
+    }
+    for (const [q, sel] of selects) sel.value = u[q];
   };
-  render();
-  return section(t("units.title"), box);
+
+  const presetRow = h(
+    "div",
+    {
+      class: "row wrap",
+      role: "radiogroup",
+      "aria-label": t("units.presets"),
+      onkeydown: (e: KeyboardEvent) => {
+        const current = presets.find((k) => presetBtns.get(k)?.getAttribute("aria-checked") === "true") ?? presets[0];
+        const idx = presets.indexOf(current);
+        let nextIdx = -1;
+        if (e.key === "ArrowRight" || e.key === "ArrowDown") nextIdx = (idx + 1) % presets.length;
+        else if (e.key === "ArrowLeft" || e.key === "ArrowUp") nextIdx = (idx - 1 + presets.length) % presets.length;
+        else if (e.key === "Home") nextIdx = 0;
+        else if (e.key === "End") nextIdx = presets.length - 1;
+        if (nextIdx < 0) return;
+        e.preventDefault();
+        const k = presets[nextIdx];
+        saveUnits(UNIT_PRESETS[k]);
+        sync();
+        presetBtns.get(k)?.focus();
+      },
+    },
+    presets.map((k) => {
+      const btn = h(
+        "button",
+        {
+          type: "button",
+          role: "radio",
+          onclick: () => {
+            saveUnits(UNIT_PRESETS[k]);
+            sync();
+          },
+        },
+        t(`units.preset.${k}`),
+      );
+      presetBtns.set(k, btn);
+      return btn;
+    }),
+  );
+
+  const u = units();
+  const grid = h(
+    "div",
+    { class: "unit-grid" },
+    (Object.keys(UNIT_CHOICES) as (keyof UnitPrefs)[]).map((q) => {
+      const sel = h(
+        "select",
+        {
+          onchange: (e: Event) => {
+            saveUnits({ [q]: (e.target as HTMLSelectElement).value } as Partial<UnitPrefs>);
+            sync();
+          },
+        },
+        (UNIT_CHOICES[q] as string[]).map((c) => h("option", { value: c, selected: c === u[q] }, t(`units.names.${c}`))),
+      );
+      selects.set(q, sel);
+      return h("label", { class: "field" }, h("span", null, t(`units.${q}`)), sel);
+    }),
+  );
+
+  sync();
+  offs.push(on("units", sync));
+  return section(t("units.title"), h("p", { class: "muted small" }, t("units.intro")), presetRow, grid, h("p", { class: "muted small" }, t("units.note")));
 }
 
 /** Black box: automatic recordings around a fault (blackbox.ts). */
@@ -411,6 +443,11 @@ function alertsSection(offs: (() => void)[]): HTMLElement {
     clear(list);
     const rules = profile().alerts;
     const update = (i: number, change: Partial<AlertRule>) => {
+      if (state.deletingProfile || state.restoringBackup || (notSaving() && !isDemo())) {
+        toast(t("carSave.importBlocked"), "info");
+        render();
+        return;
+      }
       // From the saved rules, not the ones drawn: two edits in a row (the
       // upper then the lower limit) must both be kept.
       const next = profile().alerts.map((r, j) => (j === i ? { ...r, ...change } : r));
@@ -419,18 +456,32 @@ function alertsSection(offs: (() => void)[]): HTMLElement {
     // Limits are stored in metric units and shown in the user's units.
     const limit = (i: number, which: "below" | "above", v: number | null) => {
       const base = baseUnitOf(rules[i].key);
+      const formatStored = (val: number | null) => (val === null ? "" : String(Number(toDisplay(base, val).toFixed(2))));
       return h("input", {
         type: "number",
         step: "any",
-        value: v === null ? "" : String(Number(toDisplay(base, v).toFixed(2))),
+        value: formatStored(v),
         placeholder: "—",
         "aria-label": `${pidText(rules[i].key).name}: ${t(`settings.alert${which === "below" ? "Below" : "Above"}`)}`,
         onchange: (e: Event) => {
-          const raw = (e.target as HTMLInputElement).value.trim().replace(",", ".");
+          const input = e.target as HTMLInputElement;
+          const raw = input.value.trim().replace(",", ".");
           const n = Number(raw);
+          const cur = profile().alerts[i];
           // Ignore what is not a number instead of saving it as a limit.
-          if (raw !== "" && !Number.isFinite(n)) return;
-          update(i, { [which]: raw === "" ? null : fromDisplay(base, n) });
+          if (raw !== "" && !Number.isFinite(n)) {
+            input.value = formatStored(cur?.[which] ?? null);
+            return;
+          }
+          const nextVal = raw === "" ? null : fromDisplay(base, n);
+          const nextBelow = which === "below" ? nextVal : cur?.below ?? null;
+          const nextAbove = which === "above" ? nextVal : cur?.above ?? null;
+          if (nextBelow !== null && nextAbove !== null && nextBelow >= nextAbove) {
+            input.value = formatStored(cur?.[which] ?? null);
+            toast(t("settings.alertRangeInvalid"), "error");
+            return;
+          }
+          update(i, { [which]: nextVal });
         },
       });
     };
@@ -511,7 +562,19 @@ function alertsSection(offs: (() => void)[]): HTMLElement {
     h(
       "label",
       { class: "check" },
-      h("input", { type: "checkbox", checked: value, onchange: (e: Event) => set((e.target as HTMLInputElement).checked) }),
+      h("input", {
+        type: "checkbox",
+        checked: value,
+        onchange: (e: Event) => {
+          const input = e.target as HTMLInputElement;
+          if (state.deletingProfile || state.restoringBackup || (notSaving() && !isDemo())) {
+            input.checked = !input.checked;
+            toast(t("carSave.importBlocked"), "info");
+            return;
+          }
+          set(input.checked);
+        },
+      }),
       h("span", null, label),
     );
   return section(
@@ -530,9 +593,16 @@ export function mount(root: HTMLElement) {
   focusEngineField(page);
   const lang = h(
     "select",
-    { disabled: isDemo(), onchange: (e: Event) => changeLanguage((e.target as HTMLSelectElement).value as Lang) },
+    {
+      disabled: isDemo() || notSaving() || hasActiveTest() || state.recording.recording,
+      onchange: (e: Event) => changeLanguage((e.target as HTMLSelectElement).value as Lang),
+    },
     LANGS.map((l) => h("option", { value: l.id, selected: l.id === getLang() }, l.label)),
   );
+  const syncLang = () => {
+    lang.disabled = isDemo() || notSaving() || hasActiveTest() || state.recording.recording;
+  };
+  offs.push(on("connection", syncLang), on("car-save", syncLang), on("recording", syncLang), on("test-state", syncLang));
   const swatch = (id: Theme) =>
     id === "system"
       ? [THEME_SWATCH.light[0], THEME_SWATCH.light[2], THEME_SWATCH.dark[0], THEME_SWATCH.dark[2]]
@@ -571,7 +641,7 @@ export function mount(root: HTMLElement) {
       h("div", { class: "field" }, h("span", { class: "label" }, t("settings.theme")), theme),
     ),
     profilesSection(offs),
-    unitsSection(),
+    unitsSection(offs),
     connectionSection(),
     linkSettingsSection(offs),
     pricesSection(offs),

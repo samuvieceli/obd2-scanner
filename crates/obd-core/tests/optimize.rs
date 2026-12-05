@@ -478,3 +478,27 @@ fn short_groups_are_validated_and_turn_off_after_repeated_missing_answers() {
     assert_eq!(elm.optimization(), LinkOptimization::STANDARD);
     assert_eq!(elm.take_optimization_event(), Some(reason::FALLBACK));
 }
+
+#[test]
+fn partial_plain_reply_from_two_units_turns_the_profile_off() {
+    let mut script = ScriptedTransport::new()
+        .expect("ATH1", "OK\r>")
+        .expect("010C0D", BOTH)
+        .expect("010C0D", BOTH);
+    for _ in 0..5 {
+        script = script.expect("010C0D1", BOTH);
+    }
+    let mut elm = can_adapter(
+        script
+            .expect("010C0D1", "7E9 03 41 0D 32\r\r>")
+            .expect("010C0D", "7E8 04 41 0C 0F A0\r7E9 03 7F 01 12\r\r>"),
+    );
+    assert_eq!(
+        optimize::apply(&mut elm, LinkOptimization::OPTIMIZED).active,
+        LinkOptimization::OPTIMIZED
+    );
+    let got = elm.read_live_pids(&[0x0C, 0x0D]).unwrap();
+    assert_eq!(got.len(), 1);
+    assert_eq!(elm.optimization(), LinkOptimization::STANDARD);
+    assert_eq!(elm.take_optimization_event(), Some(reason::FALLBACK));
+}

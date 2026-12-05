@@ -63,9 +63,12 @@ const SENSITIVE_WORDS: &[&str] = &[
     "track",
 ];
 
-/// Shortest name hidden in the texts: a 2-letter profile name ("Eu") would
-/// otherwise blank half of the words. Counted in letters and digits.
+/// Shortest name hidden anywhere in text as a whole word; 2-3 character names
+/// ("Gol", "Ka", "Up", "Ana") are hidden only in delimited/identifying contexts
+/// so common words ("Eu") do not blank normal prose. Counted in letters and digits.
 const MIN_NAME_LEN: usize = 4;
+/// Shortest delimited profile/car name hidden in identifying contexts.
+const MIN_SHORT_NAME_LEN: usize = 2;
 /// Shortest piece of a VIN hidden in the texts.
 const MIN_VIN_PART: usize = 6;
 
@@ -135,6 +138,8 @@ struct Secret {
     /// Names must be whole words ("Load" does not hide "engine_load");
     /// VINs are hidden even glued to other text ("VIN9BW...").
     whole_word: bool,
+    /// Short names (2-3 chars) only match in delimited/identifying contexts.
+    delimited_only: bool,
 }
 
 /// Letters and digits of `text` in lower case, with the byte range each came
@@ -170,7 +175,9 @@ impl Filter {
             secrets: Vec::new(),
         };
         for n in names {
-            f.add(n.as_ref(), true, MIN_NAME_LEN);
+            let text = n.as_ref();
+            let delimited_only = folded(text).len() < MIN_NAME_LEN;
+            f.add(text, true, delimited_only, MIN_SHORT_NAME_LEN);
         }
         f
     }
@@ -179,12 +186,16 @@ impl Filter {
         self.privacy
     }
 
-    fn add(&mut self, text: &str, whole_word: bool, min: usize) {
+    fn add(&mut self, text: &str, whole_word: bool, delimited_only: bool, min: usize) {
         let chars = folded(text);
         if chars.len() < min {
             return;
         }
-        let secret = Secret { chars, whole_word };
+        let secret = Secret {
+            chars,
+            whole_word,
+            delimited_only,
+        };
         if !self.secrets.contains(&secret) {
             self.secrets.push(secret);
         }
@@ -193,11 +204,11 @@ impl Filter {
     /// A chassis number to hide anywhere, also its last 8 characters (the
     /// part that tells one car from another).
     pub fn add_vin(&mut self, vin: &str) {
-        self.add(vin, false, MIN_VIN_PART);
+        self.add(vin, false, false, MIN_VIN_PART);
         let chars = folded(vin);
         if chars.len() >= 17 {
             let tail: String = chars[chars.len() - 8..].iter().collect();
-            self.add(&tail, false, MIN_VIN_PART);
+            self.add(&tail, false, false, MIN_VIN_PART);
         }
     }
 
@@ -231,8 +242,8 @@ impl Filter {
     fn learn_all(&mut self, v: &Value) {
         match v {
             Value::String(s) if folded(s).len() >= 17 => self.add_vin(s),
-            Value::String(s) => self.add(s, true, MIN_VIN_PART),
-            Value::Number(n) => self.add(&n.to_string(), true, MIN_VIN_PART),
+            Value::String(s) => self.add(s, true, false, MIN_VIN_PART),
+            Value::Number(n) => self.add(&n.to_string(), true, false, MIN_VIN_PART),
             Value::Array(items) => items.iter().for_each(|x| self.learn_all(x)),
             Value::Object(_) => self.learn(v),
             _ => {}
@@ -297,6 +308,9 @@ impl Filter {
                     if secret.whole_word && !word_edges(s, start, end) {
                         continue;
                     }
+                    if secret.delimited_only && !is_delimited_short_match(s, start, end) {
+                        continue;
+                    }
                     ranges.push((start, end));
                 }
             }
@@ -312,9 +326,10 @@ impl Filter {
 
 /// Whether `s[start..end]` is not glued to other letters or digits.
 ///
-/// `_` joins words only inside parameter names (`engine_load`: lower case
-/// ASCII, digits and `_`). Elsewhere it separates them, as in the names of
-/// saved files (`OBD2_Gravação_Onix_2026-12-02.json`).
+/// `_` joins words only inside bare parameter names (`engine_load`: lower case
+/// ASCII, digits and `_`, not inside paths or file names). Elsewhere it
+/// separates them, as in saved file names (`OBD2_Gravação_Onix_2026-12-02.json`
+/// or `relatorio_gol_2026.pdf`).
 fn word_edges(s: &str, start: usize, end: usize) -> bool {
     let word = |c: char| c.is_alphanumeric() || c == '_';
     let token_start = s[..start]
@@ -323,13 +338,37 @@ fn word_edges(s: &str, start: usize, end: usize) -> bool {
     let token_end = s[end..]
         .find(|c: char| !word(c))
         .map_or(s.len(), |i| end + i);
-    let key = s[token_start..token_end]
-        .chars()
-        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+    let in_path_or_file = s[..token_start].ends_with(['/', '\\'])
+        || s[token_end..]
+            .strip_prefix('.')
+            .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_alphanumeric()));
+    let key = !in_path_or_file
+        && s[token_start..token_end]
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
     let joins = |c: char| c.is_alphanumeric() || (key && c == '_');
     let before = s[..start].chars().next_back().is_none_or(|c| !joins(c));
     let after = s[end..].chars().next().is_none_or(|c| !joins(c));
     before && after
+}
+
+/// Whether a 2-3 character name appears in an identifying/delimited context
+/// (path segment, filename token with `_`/`-`/`.`ext, or exact standalone label)
+/// rather than ordinary prose.
+fn is_delimited_short_match(s: &str, start: usize, end: usize) -> bool {
+    if s[..start].trim().is_empty() && s[end..].trim().is_empty() {
+        return true;
+    }
+    let is_delim = |c: char| matches!(c, '_' | '-' | '\\' | '/' | ':' | '=');
+    let before = s[..start].chars().next_back();
+    let after = s[end..].chars().next();
+    let dot_ext = after == Some('.')
+        && s[end + 1..].starts_with(|c: char| c.is_ascii_alphanumeric());
+    let before_delim = before.is_some_and(is_delim);
+    let after_delim = after.is_some_and(is_delim) || dot_ext;
+    (before_delim || after_delim)
+        && before.is_none_or(|c| !c.is_alphanumeric())
+        && after.is_none_or(|c| !c.is_alphanumeric())
 }
 
 /// `s` with each byte range (merged when they overlap) replaced by [`HIDDEN`].
@@ -550,6 +589,24 @@ mod tests {
     fn short_names_are_not_used_as_secrets() {
         let f = Filter::new(Privacy::Private, ["Eu", ""]);
         assert_eq!(f.text("Eu vi a luz"), "Eu vi a luz");
+    }
+
+    #[test]
+    fn short_names_are_hidden_in_delimited_and_identity_contexts_only() {
+        let f = Filter::new(Privacy::Private, ["Gol", "Uno", "Ka", "Up", "Ana"]);
+        assert_eq!(
+            f.text(r"C:\Users\Ana\Desktop\OBD2_Gravação_Gol_2026-12-02.json"),
+            r"C:\Users\[oculto]\Desktop\OBD2_Gravação_[oculto]_2026-12-02.json"
+        );
+        assert_eq!(
+            f.text("relatorio_up_2026.pdf"),
+            "relatorio_[oculto]_2026.pdf"
+        );
+        assert_eq!(f.text("/home/ana/uno-2026.csv"), "/home/[oculto]/[oculto]-2026.csv");
+        assert_eq!(f.text("ka.json"), "[oculto].json");
+        assert_eq!(f.text("Gol"), "[oculto]");
+        assert_eq!(f.text("warm_up e engine_up"), "warm_up e engine_up");
+        assert_eq!(f.text("Subiu up e canal"), "Subiu up e canal");
     }
 
     #[test]

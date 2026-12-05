@@ -652,6 +652,7 @@ export function mount(root: HTMLElement) {
           if (typeof result === "string") toast(t(`dashboard.savedPanels.${result}`), "error");
           else {
             modifiedFrom = null;
+            setDashboardPanel(currentKeys, false, modified.title);
             toast(t("dashboard.savedPanels.updated"), "ok");
           }
         } catch {
@@ -1062,7 +1063,7 @@ export function mount(root: HTMLElement) {
   };
 
   // First visit after connecting: keep only what this car supports.
-  if (!state.problemPanel && !state.selectedPanelActive && !state.savedPanelTitle && !state.playback && state.adapter && state.liveKeys.every((k) => !isSupported(k) || k === "battery_voltage")) {
+  if (!state.problemPanel && !state.selectedPanelActive && !state.savedPanelTitle && !state.playback && vehicleParametersReady() && state.liveKeys.every((k) => !isSupported(k) || k === "battery_voltage")) {
     setLiveKeys(DEFAULT_KEYS.filter(isSupported));
   }
 

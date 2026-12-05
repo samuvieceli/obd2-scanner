@@ -368,12 +368,16 @@ pub fn rodar_estabilidade(
             ant = Some(x.t_s);
         }
     }
-    let (primeira, ultima) = (
-        mediana(&fatias[0].latencias_ms),
-        mediana(&fatias[fatias.len() - 1].latencias_ms),
-    );
-    let deriva = if primeira > 0.0 {
-        (ultima - primeira) / primeira * 100.0
+    let deriva = if fatias.len() >= 2 {
+        let (primeira, ultima) = (
+            mediana(&fatias[0].latencias_ms),
+            mediana(&fatias[fatias.len() - 1].latencias_ms),
+        );
+        if primeira > 0.0 {
+            (ultima - primeira) / primeira * 100.0
+        } else {
+            0.0
+        }
     } else {
         0.0
     };

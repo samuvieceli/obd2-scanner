@@ -18,8 +18,16 @@ export function isCalc(key: string): boolean {
  * computer: fuel rate PID, else MAF, else MAP + rpm + intake temperature.
  */
 export function calcInputs(key: string, has: (key: string) => boolean, estimates = true): string[] | null {
-  const flow = fuelInputs(has, estimates)?.keys;
+  const flow = fuelInputs(has, estimates);
   if (!flow) return null;
-  if (key === "calc_economy") return has("speed") ? [...flow, "speed"] : null;
-  return key === "calc_fuel_flow" ? flow : null;
+  if (key !== "calc_fuel_flow" && key !== "calc_economy") return null;
+  if (key === "calc_economy" && !has("speed")) return null;
+  const out = [...flow.keys];
+  // Optional DFCO inputs when estimating from air flow: load + rpm detect fuel cut-off.
+  if (flow.method !== "pid" && has("engine_load")) {
+    out.push("engine_load");
+    if (!out.includes("rpm") && has("rpm")) out.push("rpm");
+  }
+  if (key === "calc_economy") out.push("speed");
+  return out;
 }

@@ -61,7 +61,7 @@ export function mapOnly(
 /** Internal fuel flow at 100% VE for pump calibration. */
 export function mapReference(v: Record<string, number>, s: FuelSnapshot): number | undefined {
   const reading = fuelReading(v, { ...s, volumetricEff: 1 });
-  if (reading?.method === "map" || (v.rpm === 0 && v.speed === 0)) return reading?.lph;
+  if (reading?.method === "map" || (v.rpm === 0 && reading?.lph === 0)) return reading?.lph;
   return undefined;
 }
 

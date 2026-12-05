@@ -155,7 +155,10 @@ fn probe_baud_rate(port: &mut dyn SerialPort, rates: &[u32]) -> Option<u32> {
             continue;
         }
         let _ = port.clear(serialport::ClearBuffer::All);
-        if port.write_all(b"\x7F\x7F\r").is_err() {
+        if let Err(e) = port.write_all(b"\x7F\x7F\r") {
+            if !super::nothing_yet(e.kind()) {
+                return None;
+            }
             continue;
         }
         let _ = port.flush();
@@ -170,7 +173,9 @@ fn probe_baud_rate(port: &mut dyn SerialPort, rates: &[u32]) -> Option<u32> {
                         return Some(rate);
                     }
                 }
-                _ => {}
+                Ok(_) => {}
+                Err(e) if super::nothing_yet(e.kind()) => {}
+                Err(_) => return None,
             }
         }
         if String::from_utf8_lossy(&got)

@@ -9,6 +9,9 @@ class Element {
   children: unknown[] = [];
   parent?: Element;
   value = "";
+  textContent = "";
+  hidden = false;
+  disabled = false;
   action?: () => void | Promise<void>;
 
   constructor(readonly label = "", readonly root = false) {}
@@ -34,15 +37,18 @@ class Element {
 
 vi.mock("./ui", async (original) => ({
   ...await original<typeof import("./ui")>(),
-  h: (_tag: string, props: { value?: string } | null, ...children: unknown[]) => {
+  h: (_tag: string, props: { value?: string; hidden?: boolean; disabled?: boolean } | null, ...children: unknown[]) => {
     const el = new Element();
     el.value = props?.value ?? "";
+    el.hidden = !!props?.hidden;
+    el.disabled = !!props?.disabled;
     el.append(...children);
     return el;
   },
-  button: (label: string, action: Element["action"]) => {
+  button: (label: string, action: Element["action"], _kind?: string, opts?: { disabled?: boolean }) => {
     const el = new Element(label);
     el.action = action;
+    el.disabled = !!opts?.disabled;
     return el;
   },
   infoTip: () => new Element(),
@@ -144,6 +150,41 @@ it("stops a pending pre-purchase read when it loses its vehicle link", async () 
   expect(find(root, t("prepurchase.next"))).toBeUndefined();
   await click(root, "prepurchase.toResult");
   expect(loadChecks()[0]?.vin).toBeUndefined();
+  await click(root, "prepurchase.result.backStart");
+  unmount();
+});
+
+it("keeps idleStep mounted during cranking link recovery and updates linkRevision when the same vehicle returns", async () => {
+  const root = new Element("", true);
+  const unmount = mount(root as unknown as HTMLElement);
+  await click(root, "prepurchase.start");
+  await click(root, "prepurchase.next");
+  await click(root, "prepurchase.off.read");
+  await click(root, "prepurchase.next");
+
+  const skipBtnBefore = find(root, t("prepurchase.skipStep"));
+  expect(skipBtnBefore).toBeDefined();
+
+  // Cranking causes adapter reset / link recovery and bumps linkRevision
+  state.linkRevision += 1;
+  state.link = { state: "recovering", connectionId: state.connectionId, linkRevision: state.linkRevision, attempt: 1, nextInS: 1, adapter: null, error: null };
+  emit("link");
+  emit("connection");
+
+  // idleStep was NOT unmounted (same skip button instance remains connected)
+  expect(find(root, t("prepurchase.skipStep"))).toBe(skipBtnBefore);
+  expect(skipBtnBefore?.isConnected).toBe(true);
+
+  // Same vehicle returns
+  state.link = null;
+  emit("link");
+  emit("connection");
+
+  expect(find(root, t("prepurchase.skipStep"))).toBe(skipBtnBefore);
+  expect(find(root, t("prepurchase.vehicleChanged"))).toBeUndefined();
+
+  await click(root, "prepurchase.skipStep");
+  await click(root, "prepurchase.drive.skip");
   await click(root, "prepurchase.result.backStart");
   unmount();
 });

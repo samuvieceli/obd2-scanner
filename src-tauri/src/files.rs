@@ -12,7 +12,7 @@ use tauri_plugin_dialog::DialogExt;
 use crate::{AppState, CmdError, CmdResult, blocking};
 
 const GRANT_TTL: Duration = Duration::from_secs(120);
-const OUTPUT_TYPES: &[&str] = &["csv", "json", "html", "pdf", "png", "zip"];
+const OUTPUT_TYPES: &[&str] = &["csv", "json", "html", "md", "pdf", "png", "zip"];
 
 #[derive(Default)]
 pub struct FileGrants(VecDeque<(PathBuf, bool, Instant)>);
@@ -139,6 +139,20 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
         let mut file = std::fs::File::create(temp)?;
         std::io::Write::write_all(&mut file, data)?;
         file.sync_all()
+    })
+}
+
+/// Streams into a buffered temporary file, flushes/syncs it, and atomically
+/// replaces `path`.
+pub fn write_atomic_with(
+    path: &Path,
+    write: impl FnOnce(&mut std::io::BufWriter<std::fs::File>) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    replace_with(path, |temp| {
+        let mut writer = std::io::BufWriter::new(std::fs::File::create(temp)?);
+        write(&mut writer)?;
+        std::io::Write::flush(&mut writer)?;
+        writer.get_ref().sync_all()
     })
 }
 

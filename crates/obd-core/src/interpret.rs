@@ -134,14 +134,14 @@ pub const STALE_S: f64 = 5.0;
 /// limit grows with the usual time between readings, up to this.
 const STALE_MAX_S: f64 = 15.0;
 /// Above this the engine runs; below [`STOPPED_RPM`] it has stopped.
-pub(crate) const RUNNING_RPM: f64 = 400.0;
+pub const RUNNING_RPM: f64 = 400.0;
 const STOPPED_RPM: f64 = 300.0;
 /// Engine warm enough for mixture and oxygen sensor rules.
-const WARM_C: f64 = 75.0;
+const WARM_C: f64 = 70.0;
 /// Engine fully warm (idle and catalyst rules).
 const HOT_C: f64 = 80.0;
 /// Deceleration fuel cut-off: very low load at a speed the engine never idles at.
-const DFCO_LOAD: f64 = 15.0;
+const DFCO_LOAD: f64 = 10.0;
 const DFCO_RPM: f64 = 1400.0;
 /// Classic battery load-test limit while cranking.
 const CRANK_MIN_V: f64 = 9.6;
@@ -174,8 +174,8 @@ pub struct Interpreter {
     running_since: Option<f64>,
     /// Highest coolant temperature since the engine started.
     warm_peak: f64,
-    /// Voltage samples while the engine was not running (last seconds).
-    pre_start: VecDeque<(f64, f64)>,
+    /// Voltage samples while the engine was not running (battery preferred over module).
+    pre_start: [VecDeque<(f64, f64)>; 2],
     /// Lowest voltage seen during the last start we watched.
     crank_min: Option<f64>,
     /// Last valid mixture correction per bank at warm idle and while
@@ -233,9 +233,11 @@ impl Interpreter {
         match key {
             "rpm" => self.on_rpm(t, value),
             "battery_voltage" | "module_voltage" if self.running_since.is_none() => {
-                self.pre_start.push_back((t, value));
-                while self.pre_start.front().is_some_and(|(ts, _)| t - ts > 5.0) {
-                    self.pre_start.pop_front();
+                let slot = usize::from(key == "module_voltage");
+                let samples = &mut self.pre_start[slot];
+                samples.push_back((t, value));
+                while samples.front().is_some_and(|(ts, _)| t - ts > STALE_MAX_S) {
+                    samples.pop_front();
                 }
             }
             "coolant_temp" if self.running_since.is_some() => {
@@ -251,22 +253,27 @@ impl Interpreter {
             self.running_since = Some(t);
             // We only know the cranking voltage if we saw the engine stopped
             // just before (not when reading starts with the engine running).
+            let limit = self.stale_limit("rpm");
             let saw_stopped = self.history.get("rpm").is_some_and(|h| {
                 h.iter()
                     .rev()
                     .nth(1)
-                    .is_some_and(|(ts, r)| *r < RUNNING_RPM && t - ts <= STALE_S)
+                    .is_some_and(|(ts, r)| *r < RUNNING_RPM && t - ts <= limit)
             });
             self.crank_min = if saw_stopped {
-                self.pre_start
-                    .iter()
-                    .filter(|(ts, _)| t - ts <= 5.0)
-                    .map(|(_, v)| *v)
-                    .reduce(f64::min)
+                self.pre_start.iter().find_map(|samples| {
+                    samples
+                        .iter()
+                        .filter(|(ts, _)| t - ts <= limit)
+                        .map(|(_, v)| *v)
+                        .reduce(f64::min)
+                })
             } else {
                 None
             };
-            self.pre_start.clear();
+            for samples in &mut self.pre_start {
+                samples.clear();
+            }
         } else if rpm < STOPPED_RPM && was_running {
             self.running_since = None;
             self.warm_peak = 0.0;
@@ -638,7 +645,7 @@ impl Interpreter {
         };
         let running = self.running();
         // -40 °C is what an open circuit (unplugged sensor, broken wire) reads.
-        if running && self.sustained("coolant_temp", 5.0, |v| v <= -39.0) {
+        if self.sustained("coolant_temp", 5.0, |v| v <= -39.0) {
             out.push(
                 finding("coolant_sensor_open", Warning, &[("value", c)])
                     .because(&["sensor_wiring", "sensor_faulty"]),
@@ -805,11 +812,12 @@ impl Interpreter {
             let total = s.mean + l;
             let vals = [("stft", s.mean), ("ltft", l), ("total", total)];
             if !steady {
-                if total.abs() > 10.0
-                    && self.mixture_conditions()
+                let id = format!("mixture_unverified_{bank}");
+                if self.mixture_conditions()
                     && self.latest("closed_loop_b1").is_none()
+                    && self.hyst(&id, total.abs() > 10.0, total.abs() > 8.0)
                 {
-                    out.push(finding(&format!("mixture_unverified_{bank}"), Info, &vals));
+                    out.push(finding(&id, Info, &vals));
                 }
                 continue;
             }
@@ -844,6 +852,7 @@ impl Interpreter {
         if self.running() {
             if let Some(m) = self.crank_min
                 && m < CRANK_MIN_V
+                && self.running_since.is_some_and(|s| self.now - s <= 120.0)
             {
                 out.push(
                     finding("cranking_voltage_low", Warning, &[("value", m)]).because(&[
@@ -914,7 +923,11 @@ impl Interpreter {
                     "ignition_loads",
                     "voltage_reading",
                 ]));
-            } else if v < 12.4 {
+            } else if self.hyst(
+                "battery_partial",
+                self.sustained(key, 5.0, |x| x < 12.4),
+                v < 12.5,
+            ) {
                 out.push(finding("battery_partial", Info, &[("value", v)]).because(&[
                     "battery_discharged",
                     "ignition_loads",
@@ -1187,10 +1200,23 @@ impl Interpreter {
                 .is_some_and(|r| r.max - r.min < 500.0);
         let crossings = |key: &str| {
             let s = self.samples(key, 20.0);
-            let n = s
-                .windows(2)
-                .filter(|w| (w[0].1 - 0.45) * (w[1].1 - 0.45) < 0.0)
-                .count();
+            let mut n = 0usize;
+            let mut side: Option<bool> = None;
+            for &(_, v) in &s {
+                let now = if v < 0.35 {
+                    Some(false)
+                } else if v > 0.55 {
+                    Some(true)
+                } else {
+                    side
+                };
+                if let (Some(prev), Some(curr)) = (side, now)
+                    && prev != curr
+                {
+                    n += 1;
+                }
+                side = now;
+            }
             (
                 n,
                 s.last().map_or(0.0, |l| l.0) - s.first().map_or(0.0, |f| f.0),
@@ -1227,9 +1253,14 @@ impl Interpreter {
         // outside air (a leak) or the sensor itself is the suspect. After a
         // fuel cut the catalyst is full of oxygen for a while: none may
         // have happened in the last 100 s.
+        let unverified_lean = out.iter().any(|f| {
+            f.id.starts_with("mixture_unverified_")
+                && f.values.get("total").is_some_and(|t| *t > 10.0)
+        });
         if hot
             && !self.fuel_cut(100.0)
             && !Self::lean_now(out)
+            && !unverified_lean
             && let (Some(up), Some(down)) = (self.window("o2_b1s1", 20.0), self.latest("o2_b1s2"))
             && up.dt >= 16.0
             && up.max - up.min > 0.5
@@ -2609,5 +2640,152 @@ mod tests {
             }
         }
         assert!(clues.iter().any(|c| c == "lean_idle_only"), "{clues:?}");
+    }
+
+    #[test]
+    fn o2_crossings_handle_exact_midpoint_and_suppress_noise_deadband() {
+        let cruise = with(
+            &WARM_IDLE,
+            &[("rpm", 2400.0), ("speed", 90.0), ("engine_load", 40.0)],
+        );
+        // Crossing through exact 0.45 V still counts.
+        let mut i = Interpreter::new();
+        feed(&mut i, 0, 10, &cruise);
+        for n in 10..35 {
+            let v = match n % 4 {
+                0 => 0.1,
+                1 | 3 => 0.45,
+                _ => 0.8,
+            };
+            for (k, val) in with(&cruise, &[("o2_b1s1", v), ("o2_b1s2", v)]) {
+                i.push(k, n as f64, val);
+            }
+        }
+        assert!(has(&i.evaluate(), "catalyst_efficiency_suspect"));
+
+        // Oscillation inside [0.35, 0.55] deadband around 0.45 V does not count as crossings.
+        let mut i = Interpreter::new();
+        feed(&mut i, 0, 10, &cruise);
+        for n in 10..35 {
+            let up = if n % 2 == 0 { 0.1 } else { 0.8 };
+            let down = if n % 2 == 0 { 0.40 } else { 0.50 };
+            for (k, val) in with(&cruise, &[("o2_b1s1", up), ("o2_b1s2", down)]) {
+                i.push(k, n as f64, val);
+            }
+        }
+        assert!(!has(&i.evaluate(), "catalyst_efficiency_suspect"));
+    }
+
+    #[test]
+    fn o2_rear_stuck_lean_suppressed_by_unverified_lean_without_mode03() {
+        let mut cruise: Vec<_> = with(
+            &WARM_IDLE,
+            &[
+                ("rpm", 2400.0),
+                ("speed", 90.0),
+                ("engine_load", 40.0),
+                ("stft_b1", 6.0),
+                ("ltft_b1", 8.0),
+            ],
+        );
+        cruise.retain(|(k, _)| *k != "closed_loop_b1");
+        let mut i = Interpreter::new();
+        let mut last = Vec::new();
+        for n in 0..90 {
+            let up = if n % 2 == 0 { 0.1 } else { 0.8 };
+            for (k, v) in with(&cruise, &[("o2_b1s1", up), ("o2_b1s2", 0.08)]) {
+                i.push(k, n as f64, v);
+            }
+            last = i.evaluate();
+        }
+        assert!(has(&last, "mixture_unverified_b1"));
+        assert!(!has(&last, "o2_rear_stuck_lean"));
+
+        // Normal trims without PID 03 do not suppress o2_rear_stuck_lean.
+        let mut i = Interpreter::new();
+        let mut last = Vec::new();
+        let normal = with(&cruise, &[("stft_b1", 0.0), ("ltft_b1", 1.0)]);
+        for n in 0..90 {
+            let up = if n % 2 == 0 { 0.1 } else { 0.8 };
+            for (k, v) in with(&normal, &[("o2_b1s1", up), ("o2_b1s2", 0.08)]) {
+                i.push(k, n as f64, v);
+            }
+            last = i.evaluate();
+        }
+        assert!(has(&last, "o2_rear_stuck_lean"));
+    }
+
+    #[test]
+    fn slow_cranking_preferred_voltage_source_and_expiry() {
+        // Slow adapter (6 s cadence): saw_stopped uses stale_limit("rpm") and retains cranking dip,
+        // then expires after 120 s of running.
+        let mut i = Interpreter::new();
+        for (t, rpm, bat, mod_v) in [
+            (0.0, 0.0, 12.5, 12.4),
+            (6.0, 0.0, 12.5, 12.4),
+            (12.0, 0.0, 12.5, 12.4),
+            (18.0, 200.0, 9.1, 10.5),
+            (24.0, 900.0, 14.1, 14.0),
+        ] {
+            i.push("rpm", t, rpm);
+            i.push("battery_voltage", t, bat);
+            i.push("module_voltage", t, mod_v);
+        }
+        let f = i.evaluate();
+        assert!(has(&f, "cranking_voltage_low"), "{:?}", ids(&f));
+        for step in 1..=21 {
+            let t = 24.0 + step as f64 * 6.0;
+            i.push("rpm", t, 900.0);
+            i.push("battery_voltage", t, 14.1);
+            i.push("module_voltage", t, 14.0);
+        }
+        let f = i.evaluate();
+        assert!(!has(&f, "cranking_voltage_low"), "{:?}", ids(&f));
+
+        // Preferred source in pre_start: healthy battery_voltage ignores low module_voltage glitch.
+        let mut i = Interpreter::new();
+        for (t, rpm, bat, mod_v) in [
+            (0.0, 0.0, 12.4, 12.4),
+            (1.0, 0.0, 12.4, 12.4),
+            (2.0, 0.0, 12.4, 12.4),
+            (3.0, 200.0, 10.8, 8.9),
+            (4.0, 900.0, 14.1, 14.0),
+        ] {
+            i.push("rpm", t, rpm);
+            i.push("battery_voltage", t, bat);
+            i.push("module_voltage", t, mod_v);
+        }
+        assert!(!has(&i.evaluate(), "cranking_voltage_low"));
+    }
+
+    #[test]
+    fn hysteresis_and_ignition_on_rules() {
+        // mixture_unverified_b1 hysteresis: enters > 10 %, stays at 9 %, clears <= 8 %.
+        let mut base: Vec<_> = with(&WARM_IDLE, &[("stft_b1", 4.0), ("ltft_b1", 8.0)]);
+        base.retain(|(k, _)| *k != "closed_loop_b1");
+        let mut i = Interpreter::new();
+        assert!(has(&feed(&mut i, 0, 12, &base), "mixture_unverified_b1"));
+        assert!(has(
+            &feed(&mut i, 12, 12, &with(&base, &[("stft_b1", 1.0)])),
+            "mixture_unverified_b1"
+        ));
+        assert!(!has(
+            &feed(&mut i, 24, 12, &with(&base, &[("stft_b1", -1.0)])),
+            "mixture_unverified_b1"
+        ));
+
+        // battery_partial debounce and hysteresis: 1 s dip ignored; stays < 12.5 V after trigger.
+        let off = |v: f64| [("rpm", 0.0), ("battery_voltage", v)];
+        let mut i = Interpreter::new();
+        feed(&mut i, 0, 35, &off(12.6));
+        assert!(has(&feed(&mut i, 35, 1, &off(12.3)), "battery_ok"));
+        assert!(has(&feed(&mut i, 36, 6, &off(12.3)), "battery_partial"));
+        assert!(has(&feed(&mut i, 42, 3, &off(12.45)), "battery_partial"));
+        assert!(has(&feed(&mut i, 45, 2, &off(12.6)), "battery_ok"));
+
+        // coolant_sensor_open triggers with ignition on (engine off).
+        let mut i = Interpreter::new();
+        let f = feed(&mut i, 0, 8, &[("rpm", 0.0), ("coolant_temp", -40.0)]);
+        assert!(has(&f, "coolant_sensor_open"));
     }
 }

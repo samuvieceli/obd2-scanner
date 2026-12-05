@@ -365,7 +365,7 @@ export function analyze(log: JourneyLog, opts: AnalyzeOptions = {}): JourneyAnal
   if (a.fuelKm >= 1 && a.economyFuelL >= 0.05) a.kmPerL = a.fuelKm / a.economyFuelL;
   if (a.movingS > 10) a.avgMovingKmh = (a.distanceKm / a.movingS) * 3600;
   if (rpmKnownS > 60) a.highRpmShare = highS / rpmKnownS;
-  if (coastKnownS > 60 && a.movingS > 60) a.coastShare = coastS / a.movingS;
+  if (coastKnownS > 60) a.coastShare = coastS / coastKnownS;
   if (a.trimSamples >= 30) {
     a.trimAvg = trimSum / a.trimSamples;
     if (ltftN >= 30) a.ltftAvg = ltftSum / ltftN;
@@ -467,13 +467,13 @@ export function economySeries(log: JourneyLog, windowS = 60): { t: number[]; v: 
     const r = log.rows[i];
     const t = r[0] ?? 0;
     const dt = t - (log.rows[i - 1][0] ?? 0);
-    if (dt < 0) {
-      // The clock went back: start a new window.
+    if (dt < 0 || breaks.has(i) || dt > MAX_STEP_S) {
+      // Clock went back, explicit pause, or gap too long: start a new window.
       start = t;
       km = l = 0;
       continue;
     }
-    if (!breaks.has(i) && dt > 0 && dt <= MAX_STEP_S) {
+    if (dt > 0) {
       const step = fuelInterval(dt, spikes.has(i) ? undefined : (r[iSpeed] ?? undefined), lph[i]);
       km += step.fuelKm;
       l += step.economyFuelL;

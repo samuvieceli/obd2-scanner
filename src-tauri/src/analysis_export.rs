@@ -8,7 +8,7 @@ use std::path::Path;
 
 use obd_ai::{
     debug::read,
-    privacy::{Filter, Privacy},
+    privacy::{Filter, Privacy, sensitive_key},
 };
 use obd_core::{
     report::RecordingReport,
@@ -37,7 +37,16 @@ fn cell(text: &str) -> String {
         .replace(['\r', '\n'], " ")
 }
 
-const MINUTE_MS: u64 = 60_000;
+fn fence_safe_json(value: &Value) -> CmdResult<String> {
+    let text = serde_json::to_string(value).map_err(file_error)?;
+    if text.contains("```") {
+        Ok(text.replace("```", r"\u0060\u0060\u0060"))
+    } else {
+        Ok(text)
+    }
+}
+
+use metadata::MINUTE_MS;
 
 #[derive(Default, Serialize)]
 struct ReadingColumn {
@@ -46,6 +55,8 @@ struct ReadingColumn {
     at: Vec<usize>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     ages_ms: Vec<Option<u64>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    ages_rle: Vec<(Option<u64>, usize)>,
     // Changes in sender, indexed within this column's values. An explicit
     // null resets the sender to unknown. Each block starts with unknown senders.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -54,11 +65,12 @@ struct ReadingColumn {
 
 #[derive(Serialize)]
 struct MinuteBlock<'a> {
+    block: String,
     start_ms: u64,
-    frames_ms: Vec<u64>,
+    frames_dt_ms: Vec<u64>,
     readings: BTreeMap<&'a str, ReadingColumn>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    missing: Vec<(usize, &'a [String])>,
+    missing: Vec<(usize, Vec<&'a str>)>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     precise: Vec<usize>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -66,19 +78,31 @@ struct MinuteBlock<'a> {
 }
 
 impl<'a> MinuteBlock<'a> {
-    fn new(frames: &'a [Frame]) -> Self {
+    fn new(idx: usize, frames: &'a [Frame], privacy: Privacy) -> Self {
+        let private = privacy == Privacy::Private;
+        let start_ms = frames[0].t_ms / MINUTE_MS * MINUTE_MS;
         let mut block = Self {
-            start_ms: frames[0].t_ms / MINUTE_MS * MINUTE_MS,
-            frames_ms: Vec::with_capacity(frames.len()),
+            block: format!("M{idx:03}"),
+            start_ms,
+            frames_dt_ms: Vec::with_capacity(frames.len()),
             readings: BTreeMap::new(),
             missing: Vec::new(),
             precise: Vec::new(),
             speed_age_ms: Vec::new(),
         };
+        let mut prev_ms = start_ms;
         for (index, frame) in frames.iter().enumerate() {
-            block.frames_ms.push(frame.t_ms);
-            if !frame.missing.is_empty() {
-                block.missing.push((index, &frame.missing));
+            let dt = frame.t_ms.saturating_sub(prev_ms);
+            prev_ms = frame.t_ms;
+            block.frames_dt_ms.push(dt);
+            let missing: Vec<&'a str> = frame
+                .missing
+                .iter()
+                .map(String::as_str)
+                .filter(|key| !private || !sensitive_key(key))
+                .collect();
+            if !missing.is_empty() {
+                block.missing.push((index, missing));
             }
             if frame.precise {
                 block.precise.push(index);
@@ -87,6 +111,9 @@ impl<'a> MinuteBlock<'a> {
                 block.speed_age_ms.push((index, age));
             }
             for (position, (key, &value)) in frame.values.iter().enumerate() {
+                if private && sensitive_key(key) {
+                    continue;
+                }
                 let column = block.readings.entry(key).or_default();
                 let sender = frame.sources.get(key).map(|&id| id as u32);
                 if sender != column.ecu.last().and_then(|&(_, id)| id) {
@@ -105,6 +132,20 @@ impl<'a> MinuteBlock<'a> {
             }
             if column.ages_ms.iter().all(Option::is_none) {
                 column.ages_ms.clear();
+            } else {
+                let mut rle: Vec<(Option<u64>, usize)> = Vec::new();
+                for &age in &column.ages_ms {
+                    match rle.last_mut() {
+                        Some((prev, count)) if *prev == age => *count += 1,
+                        _ => rle.push((age, 1)),
+                    }
+                }
+                let raw_len = serde_json::to_string(&column.ages_ms).map_or(usize::MAX, |s| s.len());
+                let rle_len = serde_json::to_string(&rle).map_or(usize::MAX, |s| s.len());
+                if rle_len < raw_len {
+                    column.ages_ms.clear();
+                    column.ages_rle = rle;
+                }
             }
         }
         block
@@ -280,8 +321,8 @@ impl Export<'_> {
     }
 
     fn write_details(&self, out: &mut impl Write) -> CmdResult<()> {
+        let mut filter = self.report_filter();
         if let Some(session) = self.session {
-            let mut filter = self.report_filter();
             writeln!(
                 out,
                 "\n## {}\n",
@@ -303,7 +344,7 @@ impl Export<'_> {
                 out,
                 "### {}\n\n```json\n{}\n```\n",
                 self.text("Contexto e diagnóstico", "Context and diagnostics"),
-                context
+                fence_safe_json(&context)?
             )
             .map_err(file_error)?;
             writeln!(
@@ -319,35 +360,43 @@ impl Export<'_> {
                 out,
                 "{}\n\n```jsonl",
                 self.text(
-                    "Cada linha JSON é um minuto com leituras. `start_ms` aponta o início desse minuto na gravação. `frames_ms` contém os horários dos quadros desde o início da gravação. Em `readings`, cada parâmetro traz seus `values` na unidade indicada no contexto. Com `at`, os valores correspondem aos índices informados em `frames_ms`, começando em zero. Sem `at`, há um valor por quadro. `ages_ms` acompanha os valores nessa ordem. Subtraia a idade do horário do quadro para obter o horário em que a resposta chegou. Uma idade ausente ou nula indica horário da resposta desconhecido. `ecu` registra mudanças de central com pares [índice em values, ID decimal ou null]. `missing` lista pares [índice do quadro, parâmetros sem resposta]. Uma ausência em ambas as listas indica que o parâmetro ficou fora do quadro. `precise` lista quadros em modo preciso e `speed_age_ms` lista pares [índice do quadro, idade da velocidade], inclusive de gravações antigas.",
-                    "Each JSON line is one minute with readings. `start_ms` is the start of that minute in the recording. `frames_ms` contains frame times since the start of the recording. In `readings`, each parameter has its `values` in the unit listed in the context. When `at` is present, the values match the listed zero-based indices in `frames_ms`. Without `at`, there is one value per frame. `ages_ms` follows the same order as the values. Subtract the age from the frame time to get when the reply arrived. An absent or null age means its reply time is unknown. `ecu` records changes in sender as [index in values, decimal ID or null]. `missing` lists [frame index, unanswered parameters] pairs. Absence from both lists means the parameter was left out of the frame. `precise` lists precision-mode frames and `speed_age_ms` lists [frame index, speed age] pairs, including those from older recordings."
+                    "Cada linha JSON é um minuto com leituras, identificado por `block` (ex.: `M000`, listado em `minute_index`). `start_ms` aponta o início desse minuto na gravação. `frames_dt_ms` contém os incrementos em ms de cada quadro (o primeiro relativo a `start_ms` e os seguintes ao quadro anterior; a soma acumulada reconstrói o horário exato de cada quadro). Em `readings`, cada parâmetro traz seus `values` na unidade indicada no contexto. Com `at`, os valores correspondem aos índices informados em `frames_dt_ms`, começando em zero. Sem `at`, há um valor por quadro. `ages_ms` (ou `ages_rle` com pares [idade_ou_null, repeticoes]) acompanha os valores nessa ordem. Subtraia a idade do horário do quadro para obter o horário em que a resposta chegou. Uma idade ausente ou nula indica horário da resposta desconhecido. `ecu` registra mudanças de central com pares [índice em values, ID decimal ou null]. `missing` lista pares [índice do quadro, parâmetros sem resposta]. Uma ausência em ambas as listas indica que o parâmetro ficou fora do quadro. `precise` lista quadros em modo preciso e `speed_age_ms` lista pares [índice do quadro, idade da velocidade], inclusive de gravações antigas.",
+                    "Each JSON line is one minute with readings, identified by `block` (e.g., `M000`, listed in `minute_index`). `start_ms` is the start of that minute in the recording. `frames_dt_ms` contains frame time deltas in ms (first relative to `start_ms`, subsequent relative to the previous frame; cumulative sum reconstructs exact frame times). In `readings`, each parameter has its `values` in the unit listed in the context. When `at` is present, the values match the listed zero-based frame indices. Without `at`, there is one value per frame. `ages_ms` (or `ages_rle` as [age_or_null, count] runs) follows the same order as the values. Subtract the age from the frame time to get when the reply arrived. An absent or null age means its reply time is unknown. `ecu` records changes in sender as [index in values, decimal ID or null]. `missing` lists [frame index, unanswered parameters] pairs. Absence from both lists means the parameter was left out of the frame. `precise` lists precision-mode frames and `speed_age_ms` lists [frame index, speed age] pairs, including those from older recordings."
                 ),
             )
             .map_err(file_error)?;
-            for frames in session
+            for (idx, frames) in session
                 .frames
                 .chunk_by(|a, b| a.t_ms / MINUTE_MS == b.t_ms / MINUTE_MS)
+                .enumerate()
             {
-                write_json_line(out, &MinuteBlock::new(frames))?;
+                write_json_line(out, &MinuteBlock::new(idx, frames, self.privacy))?;
             }
             writeln!(out, "```").map_err(file_error)?;
         }
         if let Some((root, id)) = self.debug {
-            let (info, events) = read::filtered(root, id, self.privacy).map_err(file_error)?;
+            let (mut info, events) = read::filtered(root, id, self.privacy).map_err(file_error)?;
+            filter.learn(&info);
+            filter.apply(&mut info);
             writeln!(
                 out,
-                "\n## {}\n\n|{}|\n|---|\n|{}|\n\n|ms|{}|\n|---:|---|",
+                "\n## {}\n\n### {}\n\n```json\n{}\n```\n\n```jsonl",
                 self.text("Eventos da depuração", "Debug events"),
                 self.text("Sessão", "Session"),
-                cell(&info.to_string()),
-                self.text("Evento (JSON)", "Event (JSON)")
+                fence_safe_json(&info)?,
             )
             .map_err(file_error)?;
             for event in events {
-                let json = serde_json::to_value(&event).map_err(file_error)?;
-                writeln!(out, "|{}|{}|", event.ms, cell(&Value::to_string(&json)))
-                    .map_err(file_error)?;
+                let mut json = serde_json::to_value(&event).map_err(file_error)?;
+                if let Value::Object(map) = &mut json
+                    && map.contains_key("ms")
+                {
+                    map.remove("t");
+                }
+                filter.apply(&mut json);
+                writeln!(out, "{}", fence_safe_json(&json)?).map_err(file_error)?;
             }
+            writeln!(out, "```").map_err(file_error)?;
         }
         Ok(())
     }
@@ -407,7 +456,9 @@ mod tests {
         let complete = output(&export, &summary, true);
         assert!(compact.contains(&summary) && complete.contains(&summary));
         assert!(compact.contains("100–1000 ms") && !compact.contains("```jsonl"));
-        assert!(complete.contains(r#""frames_ms":[1000],"readings":{"rpm":{"values":[812.125]}}"#));
+        assert!(complete.contains(
+            r#""block":"M000","start_ms":0,"frames_dt_ms":[1000],"readings":{"rpm":{"values":[812.125]}}"#
+        ));
         for private in [vin, "Onix de teste", "Nome de teste"] {
             assert!(!compact.contains(private) && !complete.contains(private));
         }
@@ -490,7 +541,7 @@ mod tests {
             .unwrap()
             .0;
         let data: Value = serde_json::from_str(contents).unwrap();
-        assert_eq!(data["md_schema_version"], "2.0.0");
+        assert_eq!(data["md_schema_version"], "2.1.0");
         assert_eq!(data["source_format_version"], 1);
         assert_eq!(data["session"]["started_at"], "2025-11-29T10:21:13Z");
         assert_eq!(data["session"]["last_frame_ms"], 6000);
@@ -640,7 +691,8 @@ mod tests {
             blocks,
             [
                 serde_json::json!({
-                    "start_ms": 0, "frames_ms": [59_900, 59_950, 59_999],
+                    "block": "M000",
+                    "start_ms": 0, "frames_dt_ms": [59_900, 50, 49],
                     "readings": {
                         "rpm": {"values": [812.125, 827.0625, 831.5], "ages_ms": [34, null, 7],
                             "ecu": [[0, 0x7E8], [1, null], [2, 0x7E8]]},
@@ -650,11 +702,238 @@ mod tests {
                     "missing": [[1, ["speed"]]], "speed_age_ms": [[0, 0]],
                 }),
                 serde_json::json!({
-                    "start_ms": 60_000, "frames_ms": [60_000],
+                    "block": "M001",
+                    "start_ms": 60_000, "frames_dt_ms": [0],
                     "readings": {"speed": {"values": [13.0], "ecu": [[0, 0x7E8]]}},
                     "precise": [0], "speed_age_ms": [[0, 3]],
                 }),
             ]
+        );
+    }
+
+    #[test]
+    fn minute_blocks_omit_location_in_private_mode_and_keep_it_in_full_mode() {
+        let session = Session {
+            frames: vec![
+                Frame {
+                    t_ms: 1_000,
+                    values: [
+                        ("latitude_deg", -23.55),
+                        ("rpm", 900.0),
+                        ("longitude_deg", -46.63),
+                    ]
+                    .into(),
+                    sample_ages_ms: [10, 20, 30].into(),
+                    missing: ["longitude_deg".into(), "speed".into()].into(),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let mut export = Export {
+            vehicle: &HistoryVehicle::default(),
+            session: Some(&session),
+            annotations: &[],
+            debug: None,
+            privacy: Privacy::Private,
+            portuguese: false,
+        };
+        let mut private_out = Vec::new();
+        export.write(&mut private_out, "", true).unwrap();
+        let private_text = String::from_utf8(private_out).unwrap();
+        assert!(!private_text.contains("latitude_deg"));
+        assert!(!private_text.contains("longitude_deg"));
+        assert!(!private_text.contains("-23.55"));
+        assert!(!private_text.contains("-46.63"));
+        let private_block: Value = serde_json::from_str(
+            private_text
+                .split_once("```jsonl\n")
+                .unwrap()
+                .1
+                .lines()
+                .next()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(private_block["readings"]["rpm"]["values"], serde_json::json!([900.0]));
+        assert_eq!(private_block["missing"], serde_json::json!([[0, ["speed"]]]));
+
+        export.privacy = Privacy::Full;
+        let mut full_out = Vec::new();
+        export.write(&mut full_out, "", true).unwrap();
+        let full_text = String::from_utf8(full_out).unwrap();
+        assert!(full_text.contains("latitude_deg"));
+        assert!(full_text.contains("longitude_deg"));
+        assert!(full_text.contains("-23.55"));
+        assert!(full_text.contains("-46.63"));
+    }
+
+    #[test]
+    fn debug_events_in_complete_export_use_compact_jsonl_without_escaping_and_guard_fences() {
+        let dir = std::env::temp_dir().join(format!(
+            "obd-analysis-debug-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let rec = obd_ai::debug::writer::Recorder::new();
+        let id = rec
+            .start(&dir, Privacy::Full, serde_json::json!({"note": "a|b `c` ```d"}))
+            .unwrap();
+        rec.record(
+            obd_ai::debug::Cat::Elm,
+            Some(obd_ai::debug::Dir::Rx),
+            "AT|OK ```fence",
+            None,
+        );
+        rec.stop();
+
+        let export = Export {
+            vehicle: &HistoryVehicle::default(),
+            session: None,
+            annotations: &[],
+            debug: Some((&dir, &id)),
+            privacy: Privacy::Full,
+            portuguese: false,
+        };
+        let mut out = Vec::new();
+        export.write(&mut out, "", true).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(!text.contains("&#124;"));
+        assert!(!text.contains("&#96;"));
+        assert!(!text.contains("|ms|"));
+        let jsonl = text.split_once("```jsonl\n").unwrap().1;
+        let lines: Vec<&str> = jsonl.lines().take_while(|line| *line != "```").collect();
+        assert!(!lines.is_empty());
+        for line in &lines {
+            assert!(!line.contains("```"), "fence leak in jsonl line: {line}");
+            let event: Value = serde_json::from_str(line).unwrap();
+            assert!(event.get("ms").is_some());
+            assert!(event.get("t").is_none(), "redundant t must be omitted: {event}");
+        }
+        assert!(lines.iter().any(|line| {
+            let v: Value = serde_json::from_str(line).unwrap();
+            v["text"] == "AT|OK ```fence"
+        }));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn minute_index_and_minute_block_deltas_and_ages_rle_reconstruct_exact_values() {
+        let mut frames = Vec::new();
+        for i in 0..12u64 {
+            frames.push(Frame {
+                t_ms: 100 + i * 250,
+                values: [("rpm", 800.0 + i as f64)].into(),
+                sample_ages_ms: [10].into(),
+                ..Default::default()
+            });
+        }
+        // Minute 1 with varying ages (too short/varied for RLE to beat raw)
+        frames.push(Frame {
+            t_ms: 60_500,
+            values: [("rpm", 1100.0)].into(),
+            sample_ages_ms: [17].into(),
+            ..Default::default()
+        });
+        frames.push(Frame {
+            t_ms: 61_250,
+            values: [("rpm", 1200.0)].into(),
+            sample_ages_ms: [42].into(),
+            ..Default::default()
+        });
+        let session = Session {
+            frames: frames.clone(),
+            marks: vec![1_000, 60_800],
+            events: vec![obd_core::session::Event {
+                t_ms: 60_500,
+                kind: "dtc_stored".into(),
+                code: "P0301".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let export = Export {
+            vehicle: &HistoryVehicle::default(),
+            session: Some(&session),
+            annotations: &[],
+            debug: None,
+            privacy: Privacy::Private,
+            portuguese: false,
+        };
+        let summary = export.summary().unwrap();
+        let mut out = Vec::new();
+        export.write(&mut out, &summary, true).unwrap();
+        let text = String::from_utf8(out).unwrap();
+
+        let summary_json: Value = serde_json::from_str(
+            text.split_once("```json\n")
+                .unwrap()
+                .1
+                .split_once("\n```")
+                .unwrap()
+                .0,
+        )
+        .unwrap();
+        let index = summary_json["minute_index"].as_array().unwrap();
+        assert_eq!(index.len(), 2);
+        assert_eq!(index[0]["block"], "M000");
+        assert_eq!(index[0]["start_ms"], 0);
+        assert_eq!(index[0]["end_ms"], 100 + 11 * 250);
+        assert_eq!(index[0]["frames"], 12);
+        assert_eq!(index[0]["marks_ms"], serde_json::json!([1000]));
+        assert_eq!(index[0]["events"], serde_json::json!([]));
+        assert_eq!(index[1]["block"], "M001");
+        assert_eq!(index[1]["start_ms"], 60_000);
+        assert_eq!(index[1]["end_ms"], 61_250);
+        assert_eq!(index[1]["frames"], 2);
+        assert_eq!(index[1]["marks_ms"], serde_json::json!([60_800]));
+        assert_eq!(index[1]["events"][0]["code"], "P0301");
+
+        let blocks: Vec<Value> = text
+            .split_once("```jsonl\n")
+            .unwrap()
+            .1
+            .lines()
+            .take_while(|line| *line != "```")
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(blocks.len(), 2);
+
+        // Reconstruct frames_ms and ages_ms across both blocks
+        let mut reconstructed_ms = Vec::new();
+        let mut reconstructed_ages = Vec::new();
+        for block in &blocks {
+            let mut cur = block["start_ms"].as_u64().unwrap();
+            for dt in block["frames_dt_ms"].as_array().unwrap() {
+                cur += dt.as_u64().unwrap();
+                reconstructed_ms.push(cur);
+            }
+            let col = &block["readings"]["rpm"];
+            if let Some(rle) = col.get("ages_rle").and_then(Value::as_array) {
+                assert!(col.get("ages_ms").is_none());
+                for run in rle {
+                    let val = run[0].as_u64();
+                    let count = run[1].as_u64().unwrap() as usize;
+                    reconstructed_ages.extend(std::iter::repeat_n(val, count));
+                }
+            } else {
+                for age in col["ages_ms"].as_array().unwrap() {
+                    reconstructed_ages.push(age.as_u64());
+                }
+            }
+        }
+        assert!(blocks[0]["readings"]["rpm"].get("ages_rle").is_some());
+        assert!(blocks[1]["readings"]["rpm"].get("ages_ms").is_some());
+        assert_eq!(
+            reconstructed_ms,
+            frames.iter().map(|f| f.t_ms).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            reconstructed_ages,
+            frames
+                .iter()
+                .map(|f| f.sample_ages_ms.first().copied())
+                .collect::<Vec<_>>()
         );
     }
 }

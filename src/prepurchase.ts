@@ -369,7 +369,7 @@ export function evaluate(d: CheckData): CheckItem[] {
     crank(d),
     charging(d),
     trims(d),
-    mode06Item(d, "misfire", ["misfire_cyl"], "misfire"),
+    mode06Item(d, "misfire", ["misfire_cyl", "misfire_general"], "misfire"),
     mode06Item(d, "catalyst", ["catalyst"], "catalyst"),
     mode06Item(d, "o2", ["o2_sensor", "o2_heater"], "o2"),
     findingsItem("idle_findings", "engine", d.idle, "notRead"),

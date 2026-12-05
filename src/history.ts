@@ -190,6 +190,56 @@ export async function exportLastRecording(status: RecordingStatus, format: "csv"
   }
 }
 
+async function bundleOptions(): Promise<{ csvStyle: "csv" | "csv_br"; privacy: "private" | "full"; portuguese: boolean }> {
+  const portuguese = getLang() === "pt-BR";
+  const csvStyle = portuguese ? "csv_br" : "csv";
+  const ai = await api.aiStatus().catch(() => null);
+  const privacy: "private" | "full" = ai?.config.privacy === "full" ? "full" : "private";
+  return { csvStyle, privacy, portuguese };
+}
+
+export async function exportLastRecordingBundle(status: RecordingStatus) {
+  if (isDemo() || !canImportVehicleData() || status.lastHistoryVehicle?.demo) return;
+  await diagnosticsSaved();
+  if (isDemo() || !canImportVehicleData() || status.lastHistoryVehicle?.demo) return;
+  const end = status.lastEndedAtUnixMs ?? Date.now();
+  const filename = historyFileName({
+    kind: "recording",
+    vehicle: status.lastHistoryVehicle ?? currentHistoryVehicle(),
+    startedAtUnixMs: status.lastStartedAtUnixMs ?? end - status.lastDurationS * 1000,
+    endedAtUnixMs: end,
+    durationMs: status.lastCaptureDurationMs ?? Math.round(status.lastDurationS * 1000),
+  });
+  const path = await pickExport(`${filename}.zip`);
+  if (!path || isDemo() || !canImportVehicleData()) return;
+  const [{ csvStyle, privacy, portuguese }, report] = await Promise.all([
+    bundleOptions(),
+    api.recordingReport(undefined, status.lastId ?? undefined).catch(() => null),
+  ]);
+  if (isDemo() || !canImportVehicleData()) return;
+  const reportHtml = report ? buildReportHtml(report, filename) : null;
+  const error = await api.exportLastBundle(path, csvStyle, privacy, portuguese, reportHtml);
+  emit("history");
+  toast(t("common.saved", { path }), "ok");
+  if (error) toast(errorText(error), "error");
+}
+
+export async function exportHistoryRecordingBundle(item: HistoryEntry) {
+  if (isDemo() || item.vehicle.demo || !canImportVehicleData()) return;
+  const name = historyFileName(item);
+  const path = await pickExport(`${name}.zip`);
+  if (!path || isDemo() || !canImportVehicleData()) return;
+  const [{ csvStyle, privacy, portuguese }, report] = await Promise.all([
+    bundleOptions(),
+    api.historyReadReport(item.id).catch(() => null),
+  ]);
+  if (isDemo() || !canImportVehicleData()) return;
+  const reportHtml = report ? buildReportHtml(report, name) : null;
+  await api.historyExportBundle(item.id, path, csvStyle, privacy, portuguese, reportHtml);
+  emit("history");
+  toast(t("common.saved", { path }), "ok");
+}
+
 /** The report is a separate decision, even after declining to save the recording. */
 export async function promptAfterRecording(status: RecordingStatus) {
   const id = status.lastId;

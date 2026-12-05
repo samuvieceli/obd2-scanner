@@ -6,7 +6,7 @@
 // changing units never changes stored data.
 import { fmtNum, getLang, setLang, setTextFilter, type Lang, type Params } from "./i18n";
 import { prefs, relabelProfileName, savePrefs, setFuelRegion } from "./prefs";
-import { emit, isDemo } from "./store";
+import { emit, hasActiveTest, isDemo, notSaving, state } from "./store";
 import { LANG_FUELS, LANG_UNITS, UNIT_PRESETS } from "./unit-presets";
 
 export interface UnitPrefs {
@@ -50,7 +50,7 @@ export function saveUnits(change: Partial<UnitPrefs>) {
  * region can still be adjusted afterwards in Settings. Every screen is redrawn at once.
  */
 export function changeLanguage(lang: Lang) {
-  if (isDemo()) return;
+  if (isDemo() || notSaving() || hasActiveTest() || state.recording.recording) return;
   const from = getLang();
   savePrefs({
     units: { ...UNIT_PRESETS[LANG_UNITS[lang]] },
@@ -142,7 +142,7 @@ export function consumption(kmPerL: number): [number, string] {
 // "entre 32 e 42 km/h", "~101 kPa") shown in the chosen units.
 
 /** Units the texts are written in that have a non-metric choice. */
-const TEXT_UNITS = "°C|km/h|kPa|km|L/h";
+const TEXT_UNITS = "°C|km/h|km/L|kPa|km|L/h";
 const NUM = String.raw`-?\d[\d.,]*`;
 const TOKEN = String.raw`(${NUM}|\{\w+\})`;
 const RANGE_SEP = String.raw`\s*(?:–|\s(?:a|e|to|and)\s)\s*`;

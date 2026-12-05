@@ -264,4 +264,28 @@ describe("a car without VIN after a reconnection", () => {
     expect(profile().id === carProfile.id).toBe(same);
     await endJourney(true);
   });
+
+  it("never leaves recheckingVehicle stuck true on overlapping link changes or vehicle_silent", async () => {
+    setup(true);
+    let resolveRead!: (v: VehicleInfo) => void;
+    vi.mocked(api.readVehicleInfo).mockImplementationOnce(() => new Promise((r) => { resolveRead = r; }));
+
+    const first = recheckVehicle(adapter);
+    expect(state.recheckingVehicle).toBe(true);
+    // Simulate link drop / vehicle_silent while first recheckVehicle is in flight
+    ++state.linkRevision;
+    suspendCarForLinkChange();
+    expect(state.recheckingVehicle).toBe(false);
+
+    // Resolving the superseded read must not leave recheckingVehicle stuck or overwrite carSave
+    resolveRead({ adapter, identity: { vin, calibration_id: null, ecu_name: null }, vinInfo: null, batteryVoltage: null });
+    await first;
+    expect(state.recheckingVehicle).toBe(false);
+
+    // Subsequent reconnect recovers cleanly and preserves previousSave ("saving")
+    ++state.linkRevision;
+    await recheckVehicle(adapter);
+    expect(state.recheckingVehicle).toBe(false);
+    expect(state.carSave).toBe("saving");
+  });
 });

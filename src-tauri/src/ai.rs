@@ -67,6 +67,7 @@ fn folder_arg(rest: &[OsString]) -> Option<PathBuf> {
 // ---------------------------------------------------------------------------
 
 static CONSENT_GENERATION: AtomicU64 = AtomicU64::new(0);
+static REMOVAL_GENERATION: AtomicU64 = AtomicU64::new(0);
 
 /// Name of the entry in Claude Desktop's settings.
 const SERVER_NAME: &str = "obd2-scanner";
@@ -117,16 +118,25 @@ fn saved_item(entry: crate::history::HistoryEntry) -> Option<saved::LocalItem> {
     })
 }
 
-/// Called with the writer lock held. The MCP process never opens the
-/// original history or the live debug journal in the saved-items scope.
-fn sync_saved(state: &AppState, store: &Store, config: &Config) -> CmdResult<()> {
+/// Prepares encrypted payloads for saved items whose revision is newer than
+/// what is in `store`. Can run without holding `access_lock`.
+fn prepare_saved(
+    state: &AppState,
+    store: &Store,
+    config: &Config,
+    consent: Option<(&Path, u64)>,
+) -> CmdResult<Vec<saved::Prepared>> {
     if !config.enabled || config.scope != Scope::Saved {
-        return Ok(());
+        return Ok(Vec::new());
     }
+    let mut prepared = Vec::new();
     for mut item in crate::history::saved_items(state)?
         .into_iter()
         .filter_map(saved_item)
     {
+        if let Some((dir, generation)) = consent {
+            check_consent(dir, generation)?;
+        }
         if item.kind == saved::Kind::Debug && !config.debug_sessions {
             continue;
         }
@@ -156,9 +166,18 @@ fn sync_saved(state: &AppState, store: &Store, config: &Config) -> CmdResult<()>
                 )
             }
         };
-        saved::keep(store, item, content).map_err(store_error)?;
+        if let Some(entry) = saved::prepare(store, item, content).map_err(store_error)? {
+            prepared.push(entry);
+        }
     }
-    Ok(())
+    Ok(prepared)
+}
+
+/// Called with the writer lock held. The MCP process never opens the
+/// original history or the live debug journal in the saved-items scope.
+fn sync_saved(state: &AppState, store: &Store, config: &Config) -> CmdResult<()> {
+    let prepared = prepare_saved(state, store, config, None)?;
+    saved::commit_all(store, prepared).map_err(store_error)
 }
 
 pub(crate) fn schedule_saved_sync(app: AppHandle) {
@@ -170,14 +189,38 @@ pub(crate) fn schedule_saved_sync(app: AppHandle) {
             return;
         }
         let result = (|| {
+            let config = Config::load(&dir);
+            if !config.enabled || config.scope != Scope::Saved {
+                return Ok(());
+            }
+            let removal_gen = REMOVAL_GENERATION.load(Ordering::Acquire);
+            let store = Store::open_existing(&dir, &SystemProtector).map_err(store_error)?;
+            let mut prepared = prepare_saved(&state, &store, &config, Some((&dir, generation)))?;
+            if prepared.is_empty() {
+                return Ok(());
+            }
             let _writer = access_lock(&dir, false)?;
             check_consent(&dir, generation)?;
             let config = Config::load(&dir);
-            if config.scope != Scope::Saved {
+            if !config.enabled || config.scope != Scope::Saved {
                 return Ok(());
             }
+            if removal_gen != REMOVAL_GENERATION.load(Ordering::Acquire) {
+                let current: Vec<_> = crate::history::saved_items(&state)?
+                    .into_iter()
+                    .filter_map(saved_item)
+                    .collect();
+                prepared.retain(|p| {
+                    current
+                        .iter()
+                        .any(|i| i.local_id == p.local.local_id && i.kind == p.local.kind)
+                });
+            }
+            if !config.debug_sessions {
+                prepared.retain(|p| p.local.kind != saved::Kind::Debug);
+            }
             let store = Store::open_existing(&dir, &SystemProtector).map_err(store_error)?;
-            sync_saved(&state, &store, &config)
+            saved::commit_all(&store, prepared).map_err(store_error)
         })();
         if let Err(error) = result {
             crate::debug::error(
@@ -197,7 +240,9 @@ pub(crate) fn with_saved_removal<T>(
         return remove(&|_| Ok(()));
     };
     let _writer = access_lock(&dir, true)?;
-    remove(&|id| withdraw_saved(state, id))
+    let result = remove(&|id| withdraw_saved(state, id));
+    REMOVAL_GENERATION.fetch_add(1, Ordering::Release);
+    result
 }
 
 fn withdraw_saved(state: &AppState, id: &str) -> CmdResult<()> {

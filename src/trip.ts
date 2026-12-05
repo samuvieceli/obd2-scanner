@@ -366,49 +366,55 @@ function onFrame() {
   if (computer || state.playback) emit("trip");
 }
 
-export function initTrip() {
-  on("frame", onFrame);
+export function initTrip(): () => void {
   const updateFuelPolling = () => {
     if (hasLiveReadings() && !state.playback && !state.problemPanel && !state.extraKeys.length) {
       void api.setLive(readKeys(), true).catch(() => undefined);
     }
   };
-  on("fuel-inputs", updateFuelPolling);
-  on("car-save", updateFuelPolling);
-  on("connection", () => {
-    // Throwaway meters (demo, car not saved) start empty on every connection.
-    if (state.connection === "connecting") {
-      demoMeters = null;
-      demoFill = null;
-    }
-    if (!state.playback && !hasLiveReadings()) {
-      clearInstantReadings();
-      if (fill?.method === "map") fill.longGap = true;
-      persist();
-    }
-  });
   let plannedProfile = { id: profile().id, fuel: profile().fuel };
-  on("profile", () => {
-    persist();
-    if (!state.playback) clearInstantReadings();
-    const { id, fuel } = profile();
-    if (id !== plannedProfile.id || fuel !== plannedProfile.fuel) {
-      plannedProfile = { id, fuel };
-      updateFuelPolling();
-    }
-    emit("trip");
-  });
-  window.addEventListener("beforeunload", persist);
-  // Jumping in a replay re-sends the frames from the start: count them once.
-  on("seek", resetTrip);
-  // A new recording replay starts a new trip. Going back to live data must
-  // not count the time of the replay into Trip A/B either.
   let replaying = false;
-  on("playback", () => {
-    if (!!state.playback !== replaying) {
-      replaying = !!state.playback;
-      if (replaying && fill?.method === "map") fill.longGap = true;
-      resetTrip();
-    }
-  });
+  const offs = [
+    on("frame", onFrame),
+    on("fuel-inputs", updateFuelPolling),
+    on("car-save", updateFuelPolling),
+    on("connection", () => {
+      // Throwaway meters (demo, car not saved) start empty on every connection.
+      if (state.connection === "connecting") {
+        demoMeters = null;
+        demoFill = null;
+      }
+      if (!state.playback && !hasLiveReadings()) {
+        clearInstantReadings();
+        if (fill?.method === "map") fill.longGap = true;
+        persist();
+      }
+    }),
+    on("profile", () => {
+      persist();
+      if (!state.playback) clearInstantReadings();
+      const { id, fuel } = profile();
+      if (id !== plannedProfile.id || fuel !== plannedProfile.fuel) {
+        plannedProfile = { id, fuel };
+        updateFuelPolling();
+      }
+      emit("trip");
+    }),
+    // Jumping in a replay re-sends the frames from the start: count them once.
+    on("seek", resetTrip),
+    // A new recording replay starts a new trip. Going back to live data must
+    // not count the time of the replay into Trip A/B either.
+    on("playback", () => {
+      if (!!state.playback !== replaying) {
+        replaying = !!state.playback;
+        if (replaying && fill?.method === "map") fill.longGap = true;
+        resetTrip();
+      }
+    }),
+  ];
+  window.addEventListener("beforeunload", persist);
+  return () => {
+    offs.forEach((f) => f());
+    window.removeEventListener("beforeunload", persist);
+  };
 }

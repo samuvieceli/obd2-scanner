@@ -152,14 +152,17 @@ export function reconnectOffText(): string {
 const currentLink = (id: number, revision: number) =>
   state.connection === "connected" && state.connectionId === id && state.linkRevision === revision;
 
-let identityCheck: { connectionId: number; previousSave: typeof state.carSave } | null = null;
+let identityCheck: { id: number; connectionId: number; previousSave: typeof state.carSave; cancel: AbortController } | null = null;
+let nextIdentityCheck = 0;
 
 /** Suspend the window's data producers as soon as the worker loses contact. */
 export function suspendCarForLinkChange() {
-  if (isDemo() || state.identifyingVehicle || state.recheckingVehicle) return;
-  identityCheck = { connectionId: state.connectionId, previousSave: state.carSave };
+  if (isDemo() || state.identifyingVehicle) return;
+  const previousSave = identityCheck?.connectionId === state.connectionId ? identityCheck.previousSave : state.carSave;
+  identityCheck?.cancel.abort();
+  identityCheck = { id: ++nextIdentityCheck, connectionId: state.connectionId, previousSave, cancel: new AbortController() };
   clearCarQuestion();
-  state.recheckingVehicle = true;
+  state.recheckingVehicle = false;
   settleCar("pending");
 }
 
@@ -197,9 +200,11 @@ export async function recheckVehicle(reconnectedAdapter: AdapterInfo | null, man
   const previousVin = normalizeVin(state.vehicle?.identity.vin) ??
     (previousSave === "saving" ? normalizeVin(profile().vin) : null);
   const recording = state.recording.activeId;
-  const check = { connectionId, previousSave };
+  const check = { id: ++nextIdentityCheck, connectionId, previousSave, cancel: new AbortController() };
+  identityCheck?.cancel.abort();
   identityCheck = check;
-  const current = () => identityCheck === check && currentLink(connectionId, linkRevision) && state.adapter === adapter;
+  const current = () =>
+    identityCheck === check && !check.cancel.signal.aborted && currentLink(connectionId, linkRevision) && state.adapter === adapter;
   clearCarQuestion();
   state.recheckingVehicle = true;
   settleCar("pending");
@@ -244,6 +249,7 @@ export async function recheckVehicle(reconnectedAdapter: AdapterInfo | null, man
     if (!keep) resetLiveData();
     state.vehicle = info;
     void loadMaker();
+    identityCheck = null;
     state.recheckingVehicle = false;
     if (keep || !acceptVin) {
       const choice = keep ? previousSave : "off";
@@ -262,7 +268,7 @@ export async function recheckVehicle(reconnectedAdapter: AdapterInfo | null, man
       toast(errorText(error), "error");
     }
   } finally {
-    if (current()) {
+    if (identityCheck === check) {
       identityCheck = null;
       state.recheckingVehicle = false;
       emit("connection");
@@ -427,6 +433,7 @@ export function markDisconnected() {
   state.connection = "disconnected";
   state.carSave = "pending";
   clearCarQuestion();
+  identityCheck?.cancel.abort();
   identityCheck = null;
   state.identifyingVehicle = false;
   state.recheckingVehicle = false;
@@ -479,15 +486,89 @@ export function mount(root: HTMLElement) {
   };
   const hintTicker = window.setInterval(showIgnitionHint, 1000);
 
+  let vehicleErrorMsg: HTMLElement | null = null;
+  let connectBtn: HTMLButtonElement | null = null;
+  const mainBox = h("div");
+  const stepsBox = h("div");
+  const logCardEl = () => logCard();
+  const kinds: Kind[] = ["demo", "serial", "tcp", "ble"];
+  const kindButtons = new Map<Kind, HTMLButtonElement>();
+  const syncKindButtons = () => {
+    for (const [k, btn] of kindButtons) {
+      const selected = form.kind === k;
+      btn.setAttribute("aria-checked", selected ? "true" : "false");
+      btn.tabIndex = selected ? 0 : -1;
+      btn.className = `type-card ${selected ? "selected" : ""}`;
+    }
+  };
+  const selectKind = (k: Kind) => {
+    form.kind = k;
+    saveForm(form);
+    syncKindButtons();
+    renderFormArea();
+    renderSteps();
+    if (k === "serial") refreshPorts();
+    if (k === "ble" && !bleDevices.length) scanBle();
+  };
+  const pickerEl = h(
+    "div",
+    {
+      class: "type-grid",
+      role: "radiogroup",
+      "aria-label": t("connection.title"),
+      onkeydown: (e: KeyboardEvent) => {
+        const idx = kinds.indexOf(form.kind);
+        let nextIdx = -1;
+        if (e.key === "ArrowRight" || e.key === "ArrowDown") nextIdx = (idx + 1) % kinds.length;
+        else if (e.key === "ArrowLeft" || e.key === "ArrowUp") nextIdx = (idx - 1 + kinds.length) % kinds.length;
+        else if (e.key === "Home") nextIdx = 0;
+        else if (e.key === "End") nextIdx = kinds.length - 1;
+        if (nextIdx < 0) return;
+        e.preventDefault();
+        const nextKind = kinds[nextIdx];
+        selectKind(nextKind);
+        kindButtons.get(nextKind)?.focus();
+      },
+    },
+    kinds.map((k) => {
+      const btn = h(
+        "button",
+        {
+          type: "button",
+          role: "radio",
+          onclick: () => selectKind(k),
+        },
+        h("strong", null, t(`connection.types.${k}`)),
+        h("span", null, t(`connection.types.${k}Desc`)),
+      );
+      kindButtons.set(k, btn);
+      return btn;
+    }),
+  );
+
+  const renderFormArea = () => {
+    clear(mainBox);
+    vehicleErrorMsg = null;
+    connectBtn = null;
+    if (state.connection === "connected") {
+      mainBox.append(connectedCard());
+    } else {
+      syncKindButtons();
+      mainBox.append(pickerEl, formCard());
+    }
+  };
+
+  const renderSteps = () => {
+    clear(stepsBox);
+    stepsBox.append(firstSteps());
+  };
+
   const render = () => {
     clear(page);
     page.append(h("h1", null, t("connection.title")), h("p", { class: "lead" }, t("connection.intro")));
-    if (state.connection === "connected") {
-      page.append(connectedCard());
-    } else {
-      page.append(typePicker(), formCard());
-    }
-    page.append(firstSteps(), logCard());
+    renderFormArea();
+    renderSteps();
+    page.append(mainBox, stepsBox, logCardEl());
   };
 
   /** Short "first steps" card, until the user hides it. */
@@ -529,8 +610,11 @@ export function mount(root: HTMLElement) {
             : button(t("firstSteps.useDemo"), () => {
                 form.kind = "demo";
                 saveForm(form);
-                render();
-              }, "ghost", { class: "btn btn-ghost btn-sm" }),
+                syncKindButtons();
+                renderFormArea();
+                renderSteps();
+                void doConnect();
+              }, "ghost", { class: "btn btn-ghost btn-sm", disabled: state.connection === "connecting" }),
         ),
         step("dashboard", connected ? link("#/dashboard", t("nav.dashboard")) : null),
         step("codes", connected ? link("#/diagnostics", t("nav.diagnostics")) : null),
@@ -538,34 +622,6 @@ export function mount(root: HTMLElement) {
         step("help", link("#/glossary", t("nav.glossary"))),
       ),
       button(t("firstSteps.hide"), () => setHidden(true), "ghost"),
-    );
-  };
-
-  const typePicker = () => {
-    const kinds: Kind[] = ["demo", "serial", "tcp", "ble"];
-    return h(
-      "div",
-      { class: "type-grid", role: "radiogroup", "aria-label": t("connection.title") },
-      kinds.map((k) =>
-        h(
-          "button",
-          {
-            type: "button",
-            role: "radio",
-            "aria-checked": form.kind === k ? "true" : "false",
-            class: `type-card ${form.kind === k ? "selected" : ""}`,
-            onclick: () => {
-              form.kind = k;
-              saveForm(form);
-              render();
-              if (k === "serial") refreshPorts();
-              if (k === "ble" && !bleDevices.length) scanBle();
-            },
-          },
-          h("strong", null, t(`connection.types.${k}`)),
-          h("span", null, t(`connection.types.${k}Desc`)),
-        ),
-      ),
     );
   };
 
@@ -685,26 +741,29 @@ export function mount(root: HTMLElement) {
       const list = h(
         "div",
         { class: "ble-list", role: "radiogroup", "aria-label": t("connection.bleDevices") },
-        shown.map((d) =>
-          h(
+        shown.map((d) => {
+          const itemLabel = h(
             "label",
             { class: `ble-item ${d.id === form.bleId ? "selected" : ""}` },
             h("input", {
               type: "radio",
               name: "ble",
               checked: d.id === form.bleId,
-              onchange: () => {
+              onchange: (e: Event) => {
+                if (!(e.target as HTMLInputElement).checked) return;
                 form.bleId = d.id;
                 form.bleName = d.name;
                 saveForm(form);
-                render();
+                list.querySelectorAll(".ble-item").forEach((el) => el.classList.toggle("selected", el === itemLabel));
+                if (connectBtn) connectBtn.disabled = !form.bleId || scanning || state.connection === "connecting";
               },
             }),
             h("strong", null, d.name || t("connection.bleNoName")),
             h("span", { class: "muted small mono" }, d.id),
             d.rssi !== null ? h("span", { class: "muted small" }, t("connection.bleSignal", { rssi: d.rssi })) : null,
-          ),
-        ),
+          );
+          return itemLabel;
+        }),
       );
       card.append(
         h(
@@ -812,7 +871,7 @@ export function mount(root: HTMLElement) {
       ),
     );
 
-    const connectBtn = button(t("common.connect"), doConnect, "primary", { class: "btn btn-primary btn-lg" });
+    connectBtn = button(t("common.connect"), doConnect, "primary", { class: "btn btn-primary btn-lg" });
     connectBtn.disabled =
       (form.kind === "serial" && !form.port) || (form.kind === "ble" && (!form.bleId || scanning)) || state.connection === "connecting";
     const actions = h("div", { class: "actions" }, connectBtn);
@@ -926,8 +985,9 @@ export function mount(root: HTMLElement) {
           }
         }
       }, "primary");
+      vehicleErrorMsg = h("p", null, t(state.polling ? "connection.vehicleWaiting" : "connection.vehicleNoResponse"));
       card.append(
-        h("div", { class: "alert alert-warning" }, h("p", null, t(state.polling ? "connection.vehicleWaiting" : "connection.vehicleNoResponse")), h("p", { class: "small muted" }, errorText(state.vehicleError)), h("p", { class: "small" }, t("connection.kLineHint")), retry),
+        h("div", { class: "alert alert-warning" }, vehicleErrorMsg, h("p", { class: "small muted" }, errorText(state.vehicleError)), h("p", { class: "small" }, t("connection.kLineHint")), retry),
       );
     }
     const offText = reconnectOffText();
@@ -1055,10 +1115,13 @@ export function mount(root: HTMLElement) {
   // Redraw only when the connection really changes: reading on/off and link
   // banners also announce "connection", and a redraw would close the open
   // sections (adapter test, demo faults, log) under the user's mouse.
-  const shownFor = () => `${state.connection}|${state.adapter?.transport ?? ""}|${state.adapter?.supported_pids.length ?? 0}|${!!state.vehicleError}|${state.polling}`;
+  const shownFor = () => `${state.connection}|${state.adapter?.transport ?? ""}|${state.adapter?.supported_pids.length ?? 0}|${!!state.vehicleError}`;
   let shown = shownFor();
   const onConnection = () => {
-    if (shownFor() === shown) return;
+    if (shownFor() === shown) {
+      if (vehicleErrorMsg) vehicleErrorMsg.textContent = t(state.polling ? "connection.vehicleWaiting" : "connection.vehicleNoResponse");
+      return;
+    }
     shown = shownFor();
     render();
   };

@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AutoEvent, DtcInfo, Session } from "./api";
 import { faultFreezeFrame, faultSamples } from "./playback-faults";
-import { jumpToFault, seek, setSpeed, startPlayback, stopPlayback, togglePlay, type Playback } from "./playback";
-import { state } from "./store";
+import { isSeeking, jumpToFault, seek, setSpeed, startPlayback, stopPlayback, togglePlay, type Playback } from "./playback";
+import { on, state } from "./store";
 
 vi.mock("./api", () => ({ api: { interpretFrames: async () => [] } }));
 
@@ -112,5 +112,65 @@ describe("fault playback", () => {
     expect(faultFreezeFrame(recording, pending)).toBeUndefined();
     expect(faultFreezeFrame(recording, wrongCode)).toBeUndefined();
     expect(faultFreezeFrame(recording, { ...confirmed, t_ms: 105 })).toBeUndefined();
+  });
+
+  it("builds 10s checkpoints and restores identical state.latest and posMs on backward seek", () => {
+    const longSession: Session = {
+      ...recording,
+      marks: [],
+      events: [],
+      diagnostics: [],
+      frames: [
+        { t_ms: 0, values: { rpm: 800, speed: 0, coolant_temp: 70 } },
+        { t_ms: 4_000, values: { rpm: 1400, speed: 20 } },
+        { t_ms: 9_000, values: { rpm: 2000 }, missing: ["coolant_temp"] },
+        { t_ms: 12_000, values: { rpm: 2400, speed: 45 } },
+        { t_ms: 17_500, values: { rpm: 2800, throttle: 35 } },
+        { t_ms: 23_000, values: { rpm: 3100, speed: 60 } },
+        { t_ms: 35_000, values: { rpm: 1100 } }, // 12s gap (> 10s) clears earlier speed/throttle
+        { t_ms: 37_000, values: { rpm: 1500, speed: 30 } },
+      ],
+    };
+
+    // Linear playback reference at each target timestamp
+    const targets = [17_500, 12_000, 23_000, 35_000, 9_000, 4_000, 0];
+    const expected = new Map<number, { posMs: number; latest: Record<string, number>; idx: number }>();
+    for (const target of targets) {
+      startPlayback("linear", longSession);
+      seek(target);
+      vi.advanceTimersByTime(10);
+      expected.set(target, {
+        posMs: player().posMs,
+        latest: { ...state.latest },
+        idx: player().idx,
+      });
+    }
+
+    // Start playback and advance to end, then backward-seek across checkpoints
+    startPlayback("checkpointed", longSession);
+    expect(player().checkpoints.map((c) => c.tMs)).toEqual([0, 10_000, 20_000, 30_000]);
+    expect(player().checkpoints[1].missing).toContain("coolant_temp");
+    expect(player().checkpoints[1].sampleCount).toBeGreaterThan(0);
+
+    seek(37_000);
+    vi.advanceTimersByTime(10);
+    expect(player().posMs).toBe(37_000);
+
+    let seekingDuringFrame = false;
+    const offFrame = on("frame", () => {
+      if (isSeeking()) seekingDuringFrame = true;
+    });
+    for (const target of [35_000, 23_000, 17_500, 12_000, 9_000, 4_000, 0]) {
+      seekingDuringFrame = false;
+      seek(target);
+      // Backward seek completes synchronously without needing rAF timer advance
+      expect(isSeeking()).toBe(false);
+      if (target > 0) expect(seekingDuringFrame).toBe(true);
+      const ref = expected.get(target)!;
+      expect(player().posMs).toBe(ref.posMs);
+      expect(player().idx).toBe(ref.idx);
+      expect(state.latest).toEqual(ref.latest);
+    }
+    offFrame();
   });
 });

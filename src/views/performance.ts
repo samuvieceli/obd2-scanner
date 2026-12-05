@@ -3,7 +3,7 @@
 import { ask } from "@tauri-apps/plugin-dialog";
 import { api, type PerformanceEvent } from "../api";
 import { fmtNum, getLang, t } from "../i18n";
-import { freshValue, hasLiveSource, invalidateLiveReadings, notSaving, on, readKeys, state } from "../store";
+import { freshValue, hasLiveSource, invalidateLiveReadings, notSaving, on, readKeys, setTestActive, state } from "../store";
 import { MAX_PERF_RESULTS, PERF_TESTS, PerfDetector, chosenTest, loadPerfResults, savePerfResults, type PerfAbort, type PerfResult, type PerfTestId } from "../perf";
 import { button, clear, errorText, h, leaveOnDisconnect, notConnected, toast } from "../ui";
 import { FIRST_PROFILE, profile, saveProfile } from "../prefs";
@@ -73,6 +73,7 @@ export function mount(root: HTMLElement) {
       showDiscard(reason);
     }
     running = false;
+    setTestActive("performance", false);
     if (precise) {
       precise = false;
       speedTimes = [];
@@ -278,6 +279,7 @@ export function mount(root: HTMLElement) {
       if (precise) deadline = lastSpeedAt + 65_000;
     }
     running = nowRunning;
+    setTestActive("performance", running);
     for (const r of done) {
       note({
         state: "finished",

@@ -27,6 +27,7 @@ pub mod dtc;
 pub mod ecu_scan;
 pub mod elm327;
 pub mod error;
+pub mod fuel;
 pub mod health;
 pub mod interpret;
 pub mod maker;

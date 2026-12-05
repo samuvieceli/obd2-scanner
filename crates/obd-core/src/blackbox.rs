@@ -227,6 +227,8 @@ pub struct FaultWatch {
     count: Option<u8>,
     /// The light turned on and no code explained it yet.
     mil_turned_on: bool,
+    /// MIL or count changed, waiting for a valid Mode 03 response.
+    stored_sync_pending: bool,
 }
 
 impl FaultWatch {
@@ -235,15 +237,19 @@ impl FaultWatch {
     }
 
     /// Answer of mode 01 PID 01. Returns true when the code lists must be
-    /// read: the first time, or when the light or the count changed.
+    /// read: the first time, when the light or the count changed, or while
+    /// a previous change is still waiting for stored codes.
     pub fn status(&mut self, mil_on: bool, dtc_count: u8) -> bool {
         let changed = self.mil != Some(mil_on) || self.count != Some(dtc_count);
         if self.mil == Some(false) && mil_on {
             self.mil_turned_on = true;
         }
+        if changed {
+            self.stored_sync_pending = true;
+        }
         self.mil = Some(mil_on);
         self.count = Some(dtc_count);
-        changed || self.needs_baseline()
+        changed || self.stored_sync_pending || self.needs_baseline()
     }
 
     /// True until the codes the car already had are known.
@@ -290,14 +296,17 @@ impl FaultWatch {
                 }
             }
         }
-        if std::mem::take(&mut self.mil_turned_on) && faults.is_empty() {
-            faults.push(Fault {
-                kind: "mil",
-                code: stored
-                    .and_then(|list| list.first())
-                    .cloned()
-                    .unwrap_or_default(),
-            });
+        if stored.is_some() {
+            self.stored_sync_pending = false;
+            if std::mem::take(&mut self.mil_turned_on) && faults.is_empty() {
+                faults.push(Fault {
+                    kind: "mil",
+                    code: stored
+                        .and_then(|list| list.first())
+                        .cloned()
+                        .unwrap_or_default(),
+                });
+            }
         }
         if let Some(stored) = stored {
             self.stored = Some(stored.iter().cloned().collect());
@@ -542,13 +551,38 @@ mod tests {
         w.codes(&s(&["P0420"]), &[]);
         w.status(true, 1);
         assert_eq!(w.codes(&s(&["P0420"]), &[])[0].kind, "mil");
-        // The transition is valid even if no code list answers.
+        // A transient Mode 03 miss keeps waiting until a valid stored list arrives.
         w.status(false, 0);
-        w.status(true, 1);
-        assert_eq!(w.update_codes(None, None)[0].kind, "mil");
+        assert!(w.status(true, 1));
+        assert!(w.update_codes(None, None).is_empty());
+        assert!(w.status(true, 1));
+        assert_eq!(w.update_codes(Some(&[]), None)[0].kind, "mil");
+        assert!(!w.status(true, 1));
         // Already on when the reading started: not a fault.
         let mut w = FaultWatch::new();
         w.status(true, 1);
         assert!(w.codes(&s(&["P0420"]), &[]).is_empty());
+    }
+
+    #[test]
+    fn mil_transition_with_transient_none_stored_recovers_on_next_read() {
+        let mut w = FaultWatch::new();
+        assert!(w.status(false, 0));
+        assert!(w.codes(&[], &[]).is_empty());
+        assert!(!w.status(false, 0));
+
+        assert!(w.status(true, 1));
+        assert!(w.update_codes(None, None).is_empty());
+        assert!(w.status(true, 1));
+
+        let faults = w.update_codes(Some(&s(&["P0301"])), None);
+        assert_eq!(
+            faults,
+            vec![Fault {
+                kind: "dtc_stored",
+                code: "P0301".into(),
+            }]
+        );
+        assert!(!w.status(true, 1));
     }
 }

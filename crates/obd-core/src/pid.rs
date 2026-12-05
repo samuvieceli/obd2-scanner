@@ -577,8 +577,8 @@ pub static PIDS: &[PidDef] = &[
         temp,
         0x01
     ),
-    // NOT CONFIRMED against SAE J1979 (audit 2026-12-01): 0x6F (the x8 scale bits),
-    // 0x9A and 0x9B (concentration and temperature) come from secondary sources;
+    // NOT CONFIRMED against SAE J1979 (audit 2026-12-01): 0x9A and 0x9B
+    // (concentration and temperature) come from secondary sources;
     // public pages only confirm 0x9B level. Check on a real diesel/hybrid car.
     pidx!(
         0x6F,
@@ -587,11 +587,11 @@ pub static PIDS: &[PidDef] = &[
         0.0,
         255.0,
         3,
-        0,
-        2,
+        1,
+        1,
         Air,
-        |d| d[1] as f64 * if d[0] & 0x04 != 0 { 8.0 } else { 1.0 },
-        0x05
+        a,
+        0x01
     ),
     pidx!(
         0x6F,
@@ -600,11 +600,11 @@ pub static PIDS: &[PidDef] = &[
         0.0,
         255.0,
         3,
-        0,
-        3,
+        2,
+        1,
         Air,
-        |d| d[2] as f64 * if d[0] & 0x08 != 0 { 8.0 } else { 1.0 },
-        0x0A
+        a,
+        0x02
     ),
     pidx!(
         0x70,
@@ -1228,9 +1228,21 @@ mod tests {
         assert_eq!(decode("coolant_temp_2", &[2, 0xFF, 0x7B]), 83.0);
         assert_eq!(decode("intake_temp_b2s3", &[0x20, 0, 0, 0, 0, 0, 65]), 25.0);
         assert_eq!(decode("turbo_inlet_pressure_a", &[1, 100, 0]), 100.0);
-        assert_eq!(decode("turbo_inlet_pressure_a", &[4, 100, 0]), 800.0);
+        assert_eq!(decode("turbo_inlet_pressure_a", &[5, 100, 0]), 100.0);
+        assert!(matches!(
+            find_by_key("turbo_inlet_pressure_a")
+                .unwrap()
+                .decode_value(&[4, 100, 0]),
+            Err(ObdError::NoData)
+        ));
         assert_eq!(decode("turbo_inlet_pressure_b", &[2, 0, 25]), 25.0);
-        assert_eq!(decode("turbo_inlet_pressure_b", &[8, 0, 25]), 200.0);
+        assert_eq!(decode("turbo_inlet_pressure_b", &[10, 0, 25]), 25.0);
+        assert!(matches!(
+            find_by_key("turbo_inlet_pressure_b")
+                .unwrap()
+                .decode_value(&[8, 0, 25]),
+            Err(ObdError::NoData)
+        ));
         assert_eq!(
             decode(
                 "boost_pressure_cmd_b",

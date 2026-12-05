@@ -6,15 +6,23 @@ function fakePage() {
     inert = false;
     isConnected = true;
     focused = 0;
+    children: FakeElement[] = [];
+    matches(sel: string) {
+      return sel.includes(".overlay");
+    }
+    querySelector() {
+      return null;
+    }
     focus() {
       this.focused++;
     }
   }
   const app = new FakeElement();
   const opener = new FakeElement();
+  const body = new FakeElement();
   vi.stubGlobal("HTMLElement", FakeElement);
-  vi.stubGlobal("document", { getElementById: (id: string) => (id === "app" ? app : null), activeElement: opener });
-  return { app, opener };
+  vi.stubGlobal("document", { body, getElementById: (id: string) => (id === "app" ? app : null), activeElement: opener });
+  return { app, opener, body, FakeElement };
 }
 
 afterEach(() => {
@@ -52,5 +60,16 @@ describe("lockBackground", () => {
     opener.isConnected = false;
     release();
     expect(opener.focused).toBe(0);
+  });
+
+  it("also makes sibling overlays under body inert until released", async () => {
+    const { body, FakeElement } = fakePage();
+    const firstOverlay = new FakeElement();
+    body.children.push(firstOverlay);
+    const { lockBackground } = await import("./ui");
+    const release = lockBackground();
+    expect(firstOverlay.inert).toBe(true);
+    release();
+    expect(firstOverlay.inert).toBe(false);
   });
 });
