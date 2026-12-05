@@ -139,7 +139,7 @@ flowchart TB
         adaptertest["adapter_test.rs<br/>versão real do ELM327"]
         ecuscan["ecu_scan.rs<br/>centrais e identificação"]
         safety["safety.rs<br/>filtro só leitura<br/>do Terminal AT"]
-        maker["maker.rs + data/maker_params.json<br/>parâmetros do fabricante<br/>(OBDb, modos 21/22)"]
+        maker["maker.rs + catálogos de dados<br/>parâmetros do fabricante<br/>(modos 21/22)"]
     end
     adaptertest --> elm327
     ecuscan --> elm327
@@ -170,7 +170,7 @@ flowchart LR
 
 ### Parâmetros do fabricante (piloto)
 
-Além dos parâmetros padrão, que valem para qualquer carro, alguns modelos têm leituras próprias da montadora (temperatura do óleo, marcha engatada, temperatura do câmbio...). A tabela de cada modelo vem do projeto aberto OBDb e fica dentro do programa (`data/maker_params.json`, gerado por `tools/obdb_import.py`). O pedido vai para uma central só, e depois o adaptador volta ao modo normal, em que o pedido vai para todas.
+Além dos parâmetros padrão, alguns modelos têm leituras estendidas da montadora, como temperatura do óleo, marcha engatada e temperatura do câmbio. O catálogo do OBDb fica em `data/maker_params.json`, gerado por `tools/obdb_import.py`. A tabela do Onix 2022, em `data/maker_chevrolet_onix.json`, vem dos ensaios do projeto. O pedido vai para uma central só, e depois o adaptador volta ao modo normal, em que o pedido vai para todas.
 
 ```mermaid
 flowchart LR

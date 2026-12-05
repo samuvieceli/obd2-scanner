@@ -1,0 +1,30 @@
+{
+  "id": "chevrolet-onix-br",
+  "make": "Chevrolet",
+  "model": "Onix (Brasil)",
+  "required_years": { "years": [2022] },
+  "commands": [
+    {
+      "hdr": "DA11",
+      "rax": "18DAF111",
+      "svc": 34,
+      "id": "005C",
+      "signals": [
+        {
+          "key": "mfr_onix_oil_temp",
+          "name": "Engine oil temperature",
+          "name_pt": "Temperatura do óleo do motor",
+          "description": "Engine oil temperature reported by the engine control unit. Verified on a Brazilian 2022 Onix.",
+          "description_pt": "Temperatura do óleo informada pela central do motor. Conferida em um Onix 2022 brasileiro.",
+          "group": "Engine",
+          "unit": "°C",
+          "bix": 0,
+          "len": 8,
+          "add": -40,
+          "min": -40,
+          "max": 160
+        }
+      ]
+    }
+  ]
+}

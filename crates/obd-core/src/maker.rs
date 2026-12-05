@@ -4,9 +4,9 @@
 //! Standard live data (mode 01, [`crate::pid`]) means the same on every car.
 //! Manufacturer data is read with service 0x21 or 0x22 sent to one control
 //! unit, and each maker numbers it its own way, so the program needs a table
-//! per car model. The tables come from OBDb (<https://github.com/OBDb>,
-//! CC BY-SA 4.0), built into `data/maker_params.json` by
-//! `tools/obdb_import.py`. Only requests that read are imported: none needs
+//! per car model. `tools/obdb_import.py` builds `data/maker_params.json` from
+//! OBDb (<https://github.com/OBDb>, CC BY-SA 4.0). The Onix table comes from
+//! the project's vehicle tests. The catalog contains read requests only: none needs
 //! a diagnostic session or any other change in the control unit.
 //!
 //! OBDb marks each request as confirmed on real cars of some model years, or
@@ -241,6 +241,10 @@ fn catalog() -> &'static Catalog {
         catalog.models.push(
             serde_json::from_str(include_str!("../data/maker_rav4_hybrid.json"))
                 .expect("maker_rav4_hybrid.json is valid"),
+        );
+        catalog.models.push(
+            serde_json::from_str(include_str!("../data/maker_chevrolet_onix.json"))
+                .expect("maker_chevrolet_onix.json is valid"),
         );
         catalog
     })
@@ -575,6 +579,25 @@ mod tests {
         let speed = find("mfr_208_vss_6a8").unwrap().0;
         assert_eq!(decode(speed, &[0x00, 0xFD]), Some(1.977));
         assert_eq!(decode(speed, &[0x00, 0x00]), Some(0.0));
+    }
+
+    #[test]
+    fn onix_oil_temperature_requires_the_verified_model_year() {
+        let model = "chevrolet-onix-br";
+        for year in [None, Some(2021), Some(2023)] {
+            assert!(params(model, year, "pt-BR").is_empty());
+        }
+        let readings = params(model, Some(2022), "pt-BR");
+        assert_eq!(readings.len(), 1);
+        let oil = &readings[0];
+        assert!(oil.verified);
+        assert_eq!(oil.name, "Temperatura do óleo do motor");
+        assert_eq!(oil.unit, "°C");
+        assert_eq!(oil.header, "18DA11F1");
+        let signal = find(&oil.key).unwrap().0;
+        assert_eq!(decode(signal, &[]), None);
+        assert_eq!(decode(signal, &[0x40]), Some(24.0));
+        assert_eq!(decode(signal, &[0x78]), Some(80.0));
     }
 
     #[test]
