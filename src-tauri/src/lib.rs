@@ -2068,10 +2068,13 @@ mod tests {
                 history::HistoryVehicle::default(),
             );
             let id = recorder.active_id().unwrap().to_owned();
-            recorder.push(obd_core::session::Frame {
-                values: [("rpm", 1000.0)].into(),
-                ..Default::default()
-            });
+            recorder.push(
+                obd_core::session::Frame {
+                    values: [("rpm", 1000.0)].into(),
+                    ..Default::default()
+                },
+                std::time::Instant::now(),
+            );
             recorder.stop();
             id
         };

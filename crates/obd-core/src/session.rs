@@ -22,6 +22,14 @@ pub struct Frame {
     /// Time between the speed request's answer and the end of this cycle.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speed_age_ms: Option<u64>,
+    /// Milliseconds from each reply to the end of the frame, in the same
+    /// sorted key order as `values`. Empty for recordings without this timing.
+    #[serde(
+        default,
+        skip_serializing_if = "<[u64]>::is_empty",
+        deserialize_with = "deserialize_sample_ages"
+    )]
+    pub sample_ages_ms: Box<[u64]>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub precise: bool,
     /// CAN sender IDs, stored only for readings with known provenance.
@@ -38,6 +46,27 @@ impl Frame {
 
 fn is_false(value: &bool) -> bool {
     !*value
+}
+
+fn deserialize_sample_ages<'de, D: Deserializer<'de>>(d: D) -> Result<Box<[u64]>, D::Error> {
+    struct Ages;
+    impl<'de> Visitor<'de> for Ages {
+        type Value = Box<[u64]>;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("one reply age per reading in the frame")
+        }
+        fn visit_seq<S: SeqAccess<'de>>(self, mut seq: S) -> Result<Self::Value, S::Error> {
+            let mut ages = Vec::new();
+            while let Some(age) = seq.next_element::<u64>()? {
+                if ages.len() == MAX_FRAME_VALUES {
+                    return Err(S::Error::custom("too many reply ages in one frame"));
+                }
+                ages.push(age);
+            }
+            Ok(ages.into_boxed_slice())
+        }
+    }
+    d.deserialize_seq(Ages)
 }
 
 /// The values of one frame, kept small because a long recording holds
@@ -282,6 +311,8 @@ struct FrameOut<'a> {
     missing: &'a [String],
     #[serde(skip_serializing_if = "Option::is_none")]
     speed_age_ms: Option<u64>,
+    #[serde(skip_serializing_if = "<[u64]>::is_empty")]
+    sample_ages_ms: &'a [u64],
     #[serde(skip_serializing_if = "is_false")]
     precise: bool,
     #[serde(skip_serializing_if = "Values::is_empty")]
@@ -310,6 +341,7 @@ impl Serialize for FramesOut<'_> {
                 values: &f.values,
                 missing: &f.missing,
                 speed_age_ms: f.speed_age_ms,
+                sample_ages_ms: &f.sample_ages_ms,
                 precise: f.precise,
                 sources: changed.into_iter().collect(),
             })?;
@@ -353,6 +385,13 @@ fn deserialize_frames<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Frame>, D::
             let mut samples = 0;
             while let Some(mut frame) = seq.next_element::<Frame>()? {
                 samples += frame.sample_count();
+                if !frame.sample_ages_ms.is_empty()
+                    && frame.sample_ages_ms.len() != frame.values.len()
+                {
+                    return Err(S::Error::custom(
+                        "reply ages do not match the frame readings",
+                    ));
+                }
                 if frame
                     .sources
                     .iter()
@@ -859,6 +898,28 @@ mod tests {
             sources: sources.iter().copied().collect(),
             ..Frame::default()
         }
+    }
+
+    #[test]
+    fn reply_ages_round_trip_in_sorted_value_order_and_are_optional_in_older_frames() {
+        let current = Frame {
+            t_ms: 160,
+            values: [("speed", 12.0), ("rpm", 850.0)].into(),
+            speed_age_ms: Some(0),
+            sample_ages_ms: [25, 0].into(),
+            ..Frame::default()
+        };
+        let older = with_sources(200, &[("rpm", 860.0)], &[]);
+        let session = Session {
+            frames: vec![current, older],
+            ..Default::default()
+        };
+        let json = session.to_json();
+        assert_eq!(Session::from_json(&json).unwrap().frames, session.frames);
+        let mut file: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert!(file["frames"][1].get("sample_ages_ms").is_none());
+        file["frames"][0]["sample_ages_ms"] = serde_json::json!([25]);
+        assert!(Session::from_json(&file.to_string()).is_err());
     }
 
     #[test]

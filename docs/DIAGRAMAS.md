@@ -637,7 +637,7 @@ Ao gravar, o programa guarda os parâmetros lidos (os do painel e os escolhidos 
 ```mermaid
 flowchart LR
     start(["Iniciar gravação"]) --> snap1["Lê: veículo, códigos,<br/>quadro congelado,<br/>prontidão, Modo 06"]
-    start --> frames["Parâmetros do painel e<br/>dos gráficos, várias<br/>vezes por segundo"]
+    start --> frames["Parâmetros do painel e<br/>dos gráficos, com o horário<br/>de cada resposta"]
     stop(["Parar gravação"]) --> snap2["Lê de novo:<br/>códigos e prontidão"]
     snap1 & frames & snap2 --> rec[("Gravação em memória")]
     rec -- "carro real" --> queue["Fila limitada"] --> backup[("Backup JSONL")]
@@ -653,7 +653,7 @@ flowchart LR
     sum --> html["Relatório<br/>(Salvar PDF / imprimir / HTML)"]
     sum -- "dono confirmado e gravação autorizada" --> history
     debug["Diário encerrado<br/>com um perfil confirmado"] --> history
-    history -- "gravação ou diário do mesmo veículo" --> analysis["Privacidade da IA<br/>Resumo e tabelas em Markdown"]
+    history -- "gravação ou diário do mesmo veículo" --> analysis["Privacidade da IA<br/>Resumo e um bloco por<br/>minuto de gravação"]
     analysis --> pair["COMPACTO e COMPLETO<br/>Histórico, cópia e backup normal"]
     old[("Gravação de versão antiga")] -. "sem códigos<br/>e prontidão" .-> sum
 ```

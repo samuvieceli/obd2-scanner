@@ -594,7 +594,7 @@ export const api = {
     invoke<ConnectResult>("connect", { request: { target, config, demoQuirky, autoReconnect, connectionId } }),
   retryVehicle: () => invoke<AdapterInfo>("retry_vehicle"),
   disconnect: () => invoke<void>("disconnect"),
-  setLive: (keys: string[], polling: boolean, mode?: "normal" | "performance" | "precise", connectionId?: number) =>
+  setLive: (keys: string[], polling: boolean, mode?: "normal" | "guided" | "performance" | "precise", connectionId?: number) =>
     invoke<void>("set_live", { keys, polling, mode, connectionId }),
   performanceEvent: (connectionId: number, recordingId: string | null, test: import("./perf").PerfTestId,
     precise: boolean, performance: PerformanceEvent) =>
