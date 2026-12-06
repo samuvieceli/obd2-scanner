@@ -179,9 +179,12 @@ jobs:
       # Testes do app (gravação, caixa-preta, arquivos): precisam do WebView2,
       # que só o Windows tem pronto, e da pasta dist/ criada acima.
       - run: cargo test -p obd2-scanner --lib
-      - name: Varrer telas em Demonstração
+      # O runner hospedado (windows-latest) não tem sessão Windows interativa para abrir o WebView2 em Depuração,
+      # então o passo segue informativo no CI e obrigatório localmente em sessão interativa.
+      - name: Varrer telas em Demonstração (informativo)
         if: needs.changes.outputs.scan_screens == 'true'
         timeout-minutes: 20
+        continue-on-error: true
         run: npm run qa:telas
 
   # Instalador: só na main e nos PRs que mexem no empacotamento. Roda em paralelo com os testes,
