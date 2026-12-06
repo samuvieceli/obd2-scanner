@@ -159,7 +159,7 @@ const ptBR = {
     adopt: "É o \"{name}\" (perfil ainda sem chassi)",
     adoptNoVin: "É o \"{name}\"",
     off: "Não salvar nada desta conexão",
-    offHelp: "Sem salvar, você vê as leituras normalmente, mas nada fica guardado: viagens, trajetos, desempenho, Trip A/B, calibração, caixa-preta e gravações no histórico.",
+    offHelp: "Sem salvar, você vê as leituras normalmente, mas nada fica guardado: viagens, trajetos, desempenho, Trip A/B, calibração e gravações no histórico.",
     offToast: "Certo: nada desta conexão será salvo.",
     created: "Perfil \"{name}\" criado para este carro.",
     adopted: "Chassi guardado no perfil \"{name}\".",
@@ -618,6 +618,8 @@ const ptBR = {
   },
   alerts: {
     toast: "Alerta: {name} em {value} (limite {limit}).",
+    activePill: "{n} {n|alerta ativo|alertas ativos}",
+    activeHelp: "Alertas ativos: {names}. Clique para abrir o Painel ao vivo.",
   },
   perf: {
     interrupted: "A conexão com o adaptador caiu; a medição em andamento foi descartada.",
@@ -1287,7 +1289,7 @@ const ptBR = {
       help: "Cada painel lê poucos sinais para atualizá-los mais vezes. As opções dependem dos dados que o carro informa.",
       unavailable: "O carro ainda não confirmou os sinais essenciais para este painel.",
       journey: "Encerre a gravação na tela Viagem para usar a leitura focada.",
-      effect: "Os gráficos acompanham este painel. A caixa-preta recebe menos sinais e pode faltar informação de consumo e alertas. As leituras são indícios para investigar a causa.",
+      effect: "Os gráficos acompanham este painel. As gravações recebem menos sinais e pode faltar informação de consumo e alertas. As leituras são indícios para investigar a causa.",
       panels: {
         roughRunning: { name: "Motor falhando ou dando trancos", help: "Compare rotação e carga quando a falha aparece. Em Testes da central (Modo 06), alguns carros informam falhas de combustão por cilindro." },
         roughIdle: { name: "Marcha lenta irregular", help: "Compare a rotação e as correções de combustível. Uma correção alta em marcha lenta pode dar pistas de entrada falsa de ar." },
@@ -2119,8 +2121,8 @@ const ptBR = {
       dropHelp: "A conexão cai, como quando o Bluetooth sai de alcance.",
       dropDone: "Conexão derrubada. O programa vai reconectar sozinho.",
       dtc: "Criar falha nova",
-      dtcHelp: "O carro virtual registra um código novo (P0302, falha de ignição no cilindro 2) e acende a luz de injeção. Serve para ver o aviso de falha da caixa-preta.",
-      dtcDone: "Código P0302 criado. Em até 5 segundos a caixa-preta percebe a falha, mas no modo demonstração ela não grava arquivo.",
+      dtcHelp: "O carro virtual registra um código novo (P0302, falha de ignição no cilindro 2) e acende a luz de injeção. Serve para testar o aviso de falha durante uma leitura.",
+      dtcDone: "Código P0302 criado. Em até 5 segundos a leitura percebe a mudança na central (no modo demonstração nenhuma gravação é salva).",
     },
   },
   linkOpt: {

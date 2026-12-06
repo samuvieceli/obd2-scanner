@@ -91,4 +91,29 @@ describe("translations", () => {
     expect(british("Check-engine light turned on; the check-engine light")).toBe("Engine warning light turned on; the engine warning light");
     expect(british("Distance traveled; authorize it")).toBe("Distance travelled; authorise it");
   });
+
+  it("every static t() key used in the interface exists in the locale files", () => {
+    const sources = import.meta.glob<string>(["./**/*.ts", "!./locales/**", "!./**/*.test.ts"], {
+      query: "?raw",
+      import: "default",
+      eager: true,
+    });
+    const missing: string[] = [];
+    for (const [file, text] of Object.entries(sources)) {
+      for (const m of text.matchAll(/\bt\(\s*["']([a-zA-Z0-9_]+\.[a-zA-Z0-9_.-]+)["']/g)) {
+        const key = m[1];
+        if (!key.endsWith(".") && !(key in pt)) {
+          missing.push(`${file}: ${key}`);
+        }
+      }
+      for (const m of text.matchAll(/\bt\(\s*[^;)\n`]*\?\s*["']([a-zA-Z0-9_]+\.[a-zA-Z0-9_.-]+)["']\s*:\s*["']([a-zA-Z0-9_]+\.[a-zA-Z0-9_.-]+)["']/g)) {
+        for (const key of [m[1], m[2]]) {
+          if (!key.endsWith(".") && !(key in pt)) {
+            missing.push(`${file}: ${key}`);
+          }
+        }
+      }
+    }
+    expect(missing).toEqual([]);
+  });
 });

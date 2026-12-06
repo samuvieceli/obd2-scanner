@@ -161,7 +161,7 @@ const enUS: Messages = {
     adopt: "It is \"{name}\" (profile without a VIN yet)",
     adoptNoVin: "It is \"{name}\"",
     off: "Do not save anything from this connection",
-    offHelp: "Without saving, you see the readings as usual, but nothing is kept: trips, drives, performance, Trip A/B, calibration, black box and recordings in the history.",
+    offHelp: "Without saving, you see the readings as usual, but nothing is kept: trips, drives, performance, Trip A/B, calibration and recordings in the history.",
     offToast: "OK: nothing from this connection will be saved.",
     created: "Profile \"{name}\" created for this car.",
     adopted: "VIN saved in the profile \"{name}\".",
@@ -620,6 +620,8 @@ const enUS: Messages = {
   },
   alerts: {
     toast: "Alert: {name} at {value} (limit {limit}).",
+    activePill: "{n} active {n|alert|alerts}",
+    activeHelp: "Active alerts: {names}. Click to open the Live dashboard.",
   },
   perf: {
     interrupted: "The adapter connection dropped; the measurement in progress was discarded.",
@@ -1289,7 +1291,7 @@ const enUS: Messages = {
       help: "Each panel polls a few signals so they can update more often. Options depend on the data the car reports.",
       unavailable: "The car has yet to confirm the essential signals for this panel.",
       journey: "End the recording on the Trip screen to use focused readings.",
-      effect: "Charts follow this panel. The black box receives fewer signals, and some fuel economy data and alerts may be unavailable. Use the readings as clues to investigate the cause.",
+      effect: "Charts follow this panel. Recordings receive fewer signals, and some fuel economy data and alerts may be unavailable. Use the readings as clues to investigate the cause.",
       panels: {
         roughRunning: { name: "Engine misfires or hesitates", help: "Compare engine RPM and load when the symptom appears. Some cars report cylinder misfires under On-board tests (Mode $06)." },
         roughIdle: { name: "Rough idle", help: "Compare engine RPM and fuel trims. High fuel trims at idle may point to an intake air leak." },
@@ -2121,8 +2123,8 @@ const enUS: Messages = {
       dropHelp: "The connection drops, as when Bluetooth goes out of range.",
       dropDone: "Connection dropped. The program will reconnect by itself.",
       dtc: "Create new fault",
-      dtcHelp: "The virtual car logs a new code (P0302, cylinder 2 misfire) and turns the check-engine light on. Useful to see the black box's fault notice.",
-      dtcDone: "Code P0302 created. Within 5 seconds the black box notices the fault, but in demo mode it does not save a file.",
+      dtcHelp: "The virtual car logs a new code (P0302, cylinder 2 misfire) and turns the check-engine light on. Useful to test the fault notice during a reading.",
+      dtcDone: "Code P0302 created. Within 5 seconds the reading notices the change in the ECU (in demo mode no recording is saved).",
     },
   },
   linkOpt: {

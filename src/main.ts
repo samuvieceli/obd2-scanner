@@ -4,13 +4,13 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import "./styles.css";
 
 import { api, events, isTauri } from "./api";
-import { getLang, LANGS, onLangChange, t, type Lang } from "./i18n";
+import { getLang, LANGS, onLangChange, pidText, t, type Lang } from "./i18n";
 import { emit, hasActiveTest, invalidateLiveReadings, isDemo, on, pushFrame, pushLog, readKeys, state } from "./store";
 import { button, clear, h, installTooltips, toast, errorText } from "./ui";
 import { applyTheme, getTheme, type Theme } from "./theme";
 import { enterDemoProfile, leaveDemoProfile, prefs, setActiveProfile } from "./prefs";
 import { changeLanguage } from "./units";
-import { initAlerts } from "./alerts";
+import { activeAlerts, initAlerts } from "./alerts";
 import { initTrip } from "./trip";
 import { initEnginePrompt } from "./views/engine-settings";
 import { initDriveSummary } from "./views/drive-summary";
@@ -174,7 +174,17 @@ function renderStatus() {
   if (state.recording.recording) {
     statusEl.append(h("span", { class: "pill pill-rec" }, h("span", { class: "dot" }), t("status.recording")));
   }
-
+  if (activeAlerts.size > 0) {
+    const names = [...activeAlerts].map((k) => pidText(k).name).join(", ");
+    statusEl.append(
+      h(
+        "a",
+        { href: "#/dashboard", class: "pill pill-rec", role: "status", title: t("alerts.activeHelp", { names }) },
+        h("span", { class: "dot", "aria-hidden": "true" }),
+        t("alerts.activePill", { n: activeAlerts.size }),
+      ),
+    );
+  }
 }
 
 /**
@@ -660,6 +670,7 @@ async function boot() {
     }
   });
   on("recording", renderStatus);
+  on("alerts", renderStatus);
   // Settings of the new profile or language for the debug diary.
   sendContext();
   let lastRate = 0;

@@ -28,19 +28,19 @@ export function initEnginePrompt() {
       && state.connection === "connected" && state.carSave === "saving" && !state.playback && profile().id === p.id;
     const unlock = lockBackground();
     const close = () => { dialog.remove(); unlock(); off(); };
-    const dialog = h("div", { class: "overlay", role: "dialog", "aria-modal": "true", "aria-label": t("engine.promptTitle"),
+    const dialog = h("div", { class: "overlay", role: "dialog", "aria-modal": "true", "aria-label": t("journey.engine.promptTitle"),
       onkeydown: (event: KeyboardEvent) => { if (event.key === "Escape") close(); },
     }, h("form", { class: "card sheet", onsubmit: (event: Event) => {
       event.preventDefault();
       close();
       if (current()) saveEngineSettings(fields.read(), p.id);
     } },
-      h("h2", null, t("engine.promptTitle")),
-      h("p", null, t(dieselVehicle() ? "engine.promptDiesel" : "engine.promptHelp")),
+      h("h2", null, t("journey.engine.promptTitle")),
+      h("p", null, t(dieselVehicle() ? "journey.engine.promptDiesel" : "journey.engine.promptHelp")),
       fields.node,
       h("div", { class: "row" },
         h("button", { class: "btn btn-primary", type: "submit" }, t("engine.save")),
-        button(t("engine.skip"), close, "ghost"),
+        button(t("journey.engine.skip"), close, "ghost"),
       ),
     ));
     const off = on("connection", () => { if (!current()) close(); });
