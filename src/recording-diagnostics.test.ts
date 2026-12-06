@@ -33,13 +33,16 @@ afterEach(() => {
 });
 
 describe("recording diagnostics", () => {
-  it("ignores calls when disconnected, replaying, or missing recording id", async () => {
+  it("ignores start when disconnected, but still notifies end diagnostics finalization", async () => {
     const spy = vi.spyOn(api, "addRecordingDiagnostics").mockResolvedValue(true);
+    const finishSpy = vi.spyOn(api, "finishRecordingDiagnostics").mockResolvedValue(undefined);
     saveDiagnostics("start", null);
     state.connection = "disconnected";
     saveDiagnostics("start", "rec-1");
+    saveDiagnostics("end", "rec-1");
     await diagnosticsSaved();
     expect(spy).not.toHaveBeenCalled();
+    expect(finishSpy).toHaveBeenCalledWith("rec-1");
   });
 
   it("captures start and end diagnostics in order and survives optional read failures", async () => {

@@ -72,20 +72,26 @@ export async function toggleRecording({ prompt = true } = {}) {
     // A car without a confirmed owner does not enter the history.
     ? await api.startRecording(connectionId, { ...currentHistoryVehicle(), demo: notSaving() }, captureFuelSnapshot(), getLang())
     : await api.stopRecording(activeId);
-  if (state.connectionId !== connectionId) return;
+  if (starting && state.connectionId !== connectionId) return;
   state.recording = recording;
   emit("recording");
   // Codes, readiness and Mode 06 are saved with the recording.
+  const finishedId = !starting && !recording.recording && recording.lastId && (activeId === null || recording.lastId === activeId)
+    ? recording.lastId
+    : null;
   if (starting) {
     // The reads below pause the live values for about 2 seconds.
     if (state.connection === "connected" && !isDemo() && !state.playback) toast(t("sessions.recordingPause"), "info");
     saveDiagnostics("start", recording.activeId);
   }
-  else if (!recording.recording && recording.lastId === activeId) saveDiagnostics("end", activeId);
+  else if (finishedId) saveDiagnostics("end", finishedId);
   if (!starting) recordingStoppedNotice(state.recording.events ?? []);
-  if (!starting && !recording.recording && recording.lastId === activeId) {
+  if (finishedId) {
     emit("history");
-    if (prompt) await promptAfterRecording(recording);
+    if (prompt) {
+      if (recording.lastFrames > 0) await promptAfterRecording(recording);
+      else toast(t("sessions.replayEmpty"), "info");
+    }
   }
   // A recording only gets frames while reading: start reading with it.
   if (starting && !state.polling && !state.playback) {

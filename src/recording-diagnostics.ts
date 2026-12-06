@@ -67,7 +67,15 @@ async function capture(moment: "start" | "end", id: string, connectionId: number
 export function saveDiagnostics(moment: "start" | "end", id: string | null) {
   const connectionId = state.connectionId;
   const linkRevision = state.linkRevision;
-  if (!id || state.connection !== "connected" || state.playback) return;
+  if (!id || state.playback) return;
+  if (state.connection !== "connected") {
+    if (moment === "end") {
+      pending = pending.finally(() => {
+        void api.finishRecordingDiagnostics(id).catch(() => undefined);
+      });
+    }
+    return;
+  }
   // One after the other: the start reads finish before the end ones.
   running++;
   emit("recording");

@@ -571,8 +571,31 @@ pub(crate) fn prune_with_protected(
 }
 
 /// Passo 1: atomic write of raw session, optional debug.jsonl, and `meta.json` (`derivedReady = false`).
+#[cfg(test)]
 pub(crate) fn archive_session_raw(
     state: &AppState,
+    capture: &Capture,
+    ended_at_unix_ms: u64,
+    duration_ms: u64,
+    session: &Session,
+    debug_col: Option<&SessionDebugCollector>,
+) -> CmdResult<()> {
+    let archive = state.history_io.lock().unwrap();
+    archive_session_raw_locked(
+        state,
+        &archive,
+        capture,
+        ended_at_unix_ms,
+        duration_ms,
+        session,
+        debug_col,
+    )
+}
+
+/// Variant of [`archive_session_raw`] when the caller already holds `state.history_io`.
+pub(crate) fn archive_session_raw_locked(
+    state: &AppState,
+    _archive: &std::sync::MutexGuard<'_, ()>,
     capture: &Capture,
     ended_at_unix_ms: u64,
     duration_ms: u64,
@@ -583,7 +606,6 @@ pub(crate) fn archive_session_raw(
         return Ok(());
     }
     let root = root(state)?;
-    let _archive = state.history_io.lock().unwrap();
     let folder = root.join(&capture.id);
     fs::create_dir_all(&folder).map_err(io_error)?;
 
@@ -804,8 +826,21 @@ fn ensure_fresh_analysis(
 }
 
 /// Store diagnostics received after recording closed, increment revision, and mark derived stale.
+#[cfg(test)]
 pub(crate) fn append_diagnostics(
     state: &AppState,
+    id: &str,
+    snap: Snapshot,
+    attached: bool,
+) -> CmdResult<bool> {
+    let archive = state.history_io.lock().unwrap();
+    append_diagnostics_locked(state, &archive, id, snap, attached)
+}
+
+/// Variant of [`append_diagnostics`] when the caller already holds `state.history_io`.
+pub(crate) fn append_diagnostics_locked(
+    state: &AppState,
+    _archive: &std::sync::MutexGuard<'_, ()>,
     id: &str,
     mut snap: Snapshot,
     attached: bool,
