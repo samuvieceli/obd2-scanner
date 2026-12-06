@@ -13,18 +13,6 @@ afterEach(() => {
   vi.resetModules();
 });
 
-describe("black box default", () => {
-  it("starts off until the person turns it on, and keeps a saved choice", async () => {
-    localSettings();
-    const { prefs, savePrefs } = await import("./prefs");
-    const { state } = await import("./store");
-    expect(prefs().blackbox).toBe(false);
-    expect(state.blackbox).toBe(false);
-    savePrefs({ blackbox: true });
-    expect(prefs().blackbox).toBe(true);
-  });
-});
-
 describe("selected dashboard parameters", () => {
   it("keeps the old selection on upgrade and restores it after using a preset and reopening", async () => {
     localSettings({ liveKeys: '["rpm","intake_map"]' });
@@ -89,12 +77,11 @@ describe("selected dashboard parameters", () => {
       { key: "oil_temp", pid: 0x5c },
     ].map((entry) => ({ ...entry, unit: "", min: 0, max: 100, category: "engine" as const }));
     state.connection = "connected";
-    state.blackbox = true; // it adds the essential keys, battery included
     setDashboardPanel(["rpm"], true);
     setDashboardPanel(["speed"], false);
     setChartKeys(["module_voltage"]);
     const normal = readKeys();
-    expect(normal).toContain("battery_voltage");
+    expect(normal).toContain("speed");
     expect(normal).toContain("module_voltage");
 
     setProblemPanel("overheating");
@@ -131,7 +118,6 @@ describe("selected dashboard parameters", () => {
       key, pid: 0x72, unit: "%", min: 0, max: 100, category: "air",
     }));
     state.catalog.push({ key: "unknown", pid: 0x85, unit: "%", min: 0, max: 100, category: "air" });
-    state.blackbox = false;
     state.connection = "connected";
     state.polling = true;
     const selected = ["wastegate_a", "wastegate_cmd_a", "wastegate_b", "unknown"];
@@ -171,7 +157,6 @@ describe("selected dashboard parameters", () => {
       version: "ELM327", protocol: "CAN", protocol_number: "6", transport: "test", likely_clone: false,
       supported_pids: state.catalog.map(({ pid }) => pid), unsupported_at: [],
     };
-    state.blackbox = false;
     setDashboardPanel(["speed"], true);
     expect(readKeys()).toEqual(["speed"]);
     setChartKeys(["calc_economy"]);

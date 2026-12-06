@@ -75,6 +75,9 @@ export function saveDiagnostics(moment: "start" | "end", id: string | null) {
     .then(() => capture(moment, id, connectionId, linkRevision))
     .finally(() => {
       running--;
+      if (moment === "end") {
+        void api.finishRecordingDiagnostics(id).catch(() => undefined);
+      }
       emit("recording");
     });
 }

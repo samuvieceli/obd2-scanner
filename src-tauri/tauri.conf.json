@@ -48,8 +48,7 @@
         "languages": ["PortugueseBR", "English"],
         "displayLanguageSelector": true,
         "installMode": "currentUser",
-        "compression": "lzma",
-        "installerHooks": "windows/installer-hooks.nsh"
+        "compression": "lzma"
       }
     }
   }

@@ -18,21 +18,16 @@
 //! ```
 //!
 //! Pieces:
-//! - [`redact`]: the privacy filter of the diary (the same switch as the AI
-//!   access; Private hides the VIN, also when it comes as hex bytes in the
-//!   adapter's answer, the profile name, the Windows user name in folders
-//!   and the end of Bluetooth addresses).
+//! - [`redact`]: the privacy filter of the diary (Private hides the VIN,
+//!   also when it comes as hex bytes in the adapter's answer, the profile
+//!   name, the Windows user name in folders and the end of Bluetooth addresses).
 //! - [`writer`]: the background thread that writes, rotates and limits the
 //!   files (5 MB a file, 50 MB a session, 200 MB in all).
 //! - [`read`]: list of sessions, their events and a summary.
-//! - [`export`]: one `.zip` with a read-me for the AI.
-//! - [`tools`]: the three read-only questions of the AI (Claude Desktop),
-//!   when the owner allowed it.
 
-pub mod export;
+pub mod collector;
 pub mod read;
 pub mod redact;
-pub mod tools;
 pub mod writer;
 
 use std::path::Path;
@@ -40,8 +35,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::Result;
-use crate::store::write_atomic;
+use crate::{Result, civil_from_ms, write_atomic};
 
 /// Name of the debug folder inside the program's data folder.
 pub const DIR: &str = "depuracao";
@@ -140,7 +134,7 @@ pub struct Event {
 
 /// Date and time with milliseconds, UTC: `2026-12-01T17:03:12.345Z`.
 pub fn iso_ms(unix_ms: u64) -> String {
-    let (y, m, d, s) = crate::tools::civil_from_ms(unix_ms);
+    let (y, m, d, s) = civil_from_ms(unix_ms);
     format!(
         "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.{:03}Z",
         s / 3600,
@@ -152,7 +146,7 @@ pub fn iso_ms(unix_ms: u64) -> String {
 
 /// Name of a session folder started at `unix_ms`: `2026-12-01_17-03-12`.
 pub fn session_name(unix_ms: u64) -> String {
-    let (y, m, d, s) = crate::tools::civil_from_ms(unix_ms);
+    let (y, m, d, s) = civil_from_ms(unix_ms);
     format!(
         "{y:04}-{m:02}-{d:02}_{:02}-{:02}-{:02}",
         s / 3600,

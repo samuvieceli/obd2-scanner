@@ -20,7 +20,6 @@ export interface ProfileData {
   meters: boolean;
   links: number;
   history: string[];
-  blackbox: string[];
 }
 
 /** Prefer the saved profile id. Only VIN-only items use VIN as their owner. */
@@ -35,10 +34,9 @@ const owns = (p: Profile) => (profileId: string | null | undefined, itemVin: str
 /** What `p` owns. Throws when a list cannot be read: deleting then would leave data behind. */
 export async function profileData(p: Profile): Promise<ProfileData> {
   const mine = owns(p);
-  const [journeys, history, blackbox] = await Promise.all([
+  const [journeys, history] = await Promise.all([
     listJourneys({ strict: true }),
     api.historyList(true),
-    api.listAutoRecordings(true),
   ]);
   return {
     journeys: journeys.filter((j) => j.profileId === p.id).map((j) => j.id),
@@ -48,12 +46,11 @@ export async function profileData(p: Profile): Promise<ProfileData> {
     meters: localStorage.getItem(`trips:${p.id}`) !== null || localStorage.getItem(`fill:${p.id}`) !== null,
     links: prefs().linkProfiles.filter((l) => l.carProfile === p.id).length,
     history: history.filter((e: HistoryEntry) => mine(e.vehicle.profileId, e.vehicle.vin)).map((e) => e.id),
-    blackbox: blackbox.filter((r) => mine(r.owner, r.vin)).map((r) => r.name),
   };
 }
 
 export function isEmpty(d: ProfileData): boolean {
-  return !d.journeys.length && !d.drives && !d.perf && !d.fills && !d.meters && !d.links && !d.history.length && !d.blackbox.length;
+  return !d.journeys.length && !d.drives && !d.perf && !d.fills && !d.meters && !d.links && !d.history.length;
 }
 
 /**
@@ -65,8 +62,7 @@ export async function deleteProfile(p: Profile, d: ProfileData): Promise<boolean
   try {
     for (const id of d.journeys) if (!(await deleteJourney(id))) return false;
     for (const id of d.history) await api.historyDelete(id);
-    for (const name of d.blackbox) await api.deleteAutoRecording(name);
-    await api.aiRemoveProfileData({ profileId: p.id, profileName: p.name, vin: p.vin, demo: false, timeZone: null });
+    await api.historyRemoveProfileData({ profileId: p.id, profileName: p.name, vin: p.vin, demo: false, timeZone: null });
     if (!clearDrives(p.id)) return false;
     if (!savePerfResults(loadPerfResults().filter((r) => (r.profileId ?? FIRST_PROFILE) !== p.id))) return false;
     localStorage.removeItem(`trips:${p.id}`);

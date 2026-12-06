@@ -171,4 +171,61 @@ describe("diagnostic report from a recording", () => {
     expect(html).toContain("2:00 Code P0302 (confirmed)");
     expect(html).toContain("P0302</h3>");
   });
+
+  it("adds executive summary, hides VIN in private mode, renders timeline snapshots, link health, correlation, and >= 3 fuel-matched baselines", () => {
+    setLang("en-US");
+    const htmlPrivate = buildReportHtml(
+      report({
+        vehicle: { vin: "9BWAB45UXRT000123", calibration_id: null, ecu_name: null },
+        marks: [300_000],
+        findings: [{ id: "mixture_lean", severity: "warning", values: { ltft_b1: 18 }, first_s: 100, last_s: 200, seconds: 50 }],
+        stats: [
+          { key: "rpm", unit: "rpm", min: 700, avg: 1800, max: 3500, count: 100 },
+          { key: "ltft_b1", unit: "%", min: 5, avg: 14, max: 20, count: 100 },
+        ],
+        diagnostics: [{
+          t_ms: 1000,
+          dtcs: { stored: [code("P0171")], pending: [], permanent: [] },
+          link_stats: { ok_cycles: 500, retries: 3, timeouts: 1, recoveries: 0, rate_hz: 5.2, ecu_p50_ms: { "7E8": 24 } },
+        }],
+      }),
+      "Onix-2026.json",
+      {
+        privacy: "private",
+        currentFuel: "ethanol",
+        baselines: [
+          { avgRpm: 1600, fuelType: "gasoline", dtcCount: 0, findingCount: 0 },
+          { avgRpm: 1650, fuelType: "ethanol", dtcCount: 0, findingCount: 0 },
+          { avgRpm: 1700, fuelType: "ethanol", dtcCount: 0, findingCount: 0 },
+        ],
+      },
+    );
+    expect(htmlPrivate).toContain(t("report.execSummary"));
+    expect(htmlPrivate).not.toContain("9BWAB45UXRT000123");
+    expect(htmlPrivate).not.toContain("Onix-2026.json");
+    expect(htmlPrivate).toContain(t("report.timelineTitle"));
+    expect(htmlPrivate).toContain(t("report.correlationTitle"));
+    expect(htmlPrivate).toContain(t("report.linkHealthTitle"));
+    // Only 2 ethanol baselines (gasoline baseline was skipped per P14) -> need >= 3 notice!
+    expect(htmlPrivate).toContain(t("report.historyCompareNeedMore", { have: 2 }));
+
+    const htmlFullWith3 = buildReportHtml(
+      report({
+        vehicle: { vin: "9BWAB45UXRT000123", calibration_id: null, ecu_name: null },
+        stats: [{ key: "rpm", unit: "rpm", min: 700, avg: 1800, max: 3500, count: 100 }],
+      }),
+      "Onix-2026.json",
+      {
+        privacy: "full",
+        currentFuel: "ethanol",
+        baselines: [
+          { avgRpm: 1500, fuelType: "ethanol", dtcCount: 0, findingCount: 0 },
+          { avgRpm: 1600, fuelType: "ethanol", dtcCount: 0, findingCount: 0 },
+          { avgRpm: 1700, fuelType: "ethanol", dtcCount: 0, findingCount: 0 },
+        ],
+      },
+    );
+    expect(htmlFullWith3).toContain("9BWAB45UXRT000123");
+    expect(htmlFullWith3).toContain(t("report.historyCompareDesc", { count: 3 }));
+  });
 });

@@ -893,10 +893,6 @@ export function mount(root: HTMLElement) {
       toast(t("carSave.profileDeleting"), "info");
       return;
     }
-    if (state.restoringBackup) {
-      toast(t("backup.restoring"), "info");
-      return;
-    }
     let target: ConnectionTarget;
     if (form.kind === "serial") target = { kind: "serial", port: form.port, baud_rate: form.baud };
     else if (form.kind === "tcp") target = { kind: "tcp", host: form.host, port: form.tcpPort };

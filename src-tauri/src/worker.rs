@@ -21,8 +21,8 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use obd_core::ObdError;
-use obd_core::blackbox::FaultWatch;
 use obd_core::elm327::{AdapterInfo, Elm327};
+use obd_core::fault_watch::FaultWatch;
 use obd_core::health::{self, Action, LinkHealth, Outcome, VehicleHealth};
 use obd_core::interpret::Interpreter;
 use obd_core::maker;
@@ -213,9 +213,6 @@ impl Worker {
                 };
                 run_loop(&mut link, &rx, &recorder);
                 link.elm.finish_live_reading();
-                // Connection closed: the minutes after a fault collected so
-                // far are better than nothing.
-                finish_blackbox(&link.app);
             })
             .expect("spawn worker thread");
         Self {
@@ -579,7 +576,9 @@ impl Link {
         self.generation += 1;
         self.paused_until = None;
         let now = Instant::now();
-        if crate::debug::on() {
+        if (crate::debug::on() || crate::debug::collector_active())
+            && !self.elm.info.transport.starts_with("Demo")
+        {
             crate::debug::perf(
                 "vehicle stopped responding",
                 serde_json::json!({
@@ -603,7 +602,8 @@ impl Link {
         }
         let now = Instant::now();
         if let Some(wait) = self.waiting.take()
-            && crate::debug::on()
+            && !self.elm.info.transport.starts_with("Demo")
+            && (crate::debug::on() || crate::debug::collector_active())
         {
             crate::debug::perf(
                 "vehicle answered again",
@@ -657,7 +657,6 @@ impl Link {
             revision,
             suspended: true,
         };
-        crate::blackbox::suspend_vehicle_capture(&self.app, &state);
         crate::debug::suspend_vehicle_capture(&state);
     }
 
@@ -1437,12 +1436,6 @@ fn should_split_group(group: &Group, result: &Result<GroupReadings, ObdError>) -
 
 fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>) {
     let start = Instant::now();
-    link.app
-        .state::<crate::AppState>()
-        .blackbox
-        .lock()
-        .unwrap()
-        .restart(start);
     let mut checks = FaultChecks::new();
     let mut ctx = Ctx::new(start);
     let mut interpreter = Interpreter::new();
@@ -1485,7 +1478,9 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
             perf_timeouts = 0;
             perf_total_wait = Duration::ZERO;
             perf_slowest = Duration::ZERO;
-            if crate::debug::on() {
+            if !link.elm.info.transport.starts_with("Demo")
+                && (crate::debug::on() || crate::debug::collector_active())
+            {
                 crate::debug::perf(
                     "polling configuration",
                     serde_json::json!({
@@ -1544,7 +1539,6 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
             continue;
         }
         if !active {
-            tick_blackbox(&link.app);
             if last_traffic.elapsed() >= PING_EVERY {
                 last_traffic = Instant::now();
                 let r = link.elm.ping();
@@ -1609,7 +1603,10 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
                 continue 'cycles;
             }
             let request_started = Instant::now();
-            let result = read_group(&mut link.elm, group);
+            let result = {
+                let _live = crate::debug::live_poll_guard();
+                read_group(&mut link.elm, group)
+            };
             let answered_at = Instant::now();
             if let Some(why) = link.elm.take_optimization_event() {
                 link.optimization_changed(optimize::OptimizationStatus {
@@ -1623,7 +1620,9 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
                     ctx.last_attempt.insert(key.clone(), request_started);
                 }
             }
-            if crate::debug::on() {
+            let collect_perf = !link.elm.info.transport.starts_with("Demo")
+                && (crate::debug::on() || crate::debug::collector_active());
+            if collect_perf {
                 let elapsed = request_started.elapsed();
                 perf_requests += 1;
                 perf_timeouts += u64::from(matches!(result, Err(ObdError::Timeout)));
@@ -1709,7 +1708,8 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
         }
         if vehicle_answered
             && let Some((confirmed, gap)) = link.first_sample_after_recovery.take()
-            && crate::debug::on()
+            && !link.elm.info.transport.starts_with("Demo")
+            && (crate::debug::on() || crate::debug::collector_active())
         {
             let elapsed = now.saturating_duration_since(confirmed);
             crate::debug::perf(
@@ -1765,7 +1765,6 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
             {
                 rec.set_link_stats(link.stats.recording_id.as_deref(), link_stats);
             }
-            tick_blackbox(&link.app);
             false
         } else {
             let frame_values: Values = values.iter().map(|(key, &v)| (key.as_str(), v)).collect();
@@ -1792,9 +1791,13 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
                 captured_at,
                 Some(link_stats),
             );
-            !link.recording_gate.lock().unwrap().suspended && feed_blackbox(&link.app, frame)
+            !link.recording_gate.lock().unwrap().suspended
+                && !link.elm.info.transport.starts_with("Demo")
+                && recorder.lock().is_ok_and(|r| r.is_recording())
         };
-        if crate::debug::on() {
+        let collect_perf = !link.elm.info.transport.starts_with("Demo")
+            && (crate::debug::on() || crate::debug::collector_active());
+        if collect_perf {
             perf_cycles += 1;
             for key in values.keys() {
                 *perf_samples.entry(key.clone()).or_default() += 1;
@@ -1805,12 +1808,13 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
                     serde_json::json!({ "deferred": deferred }),
                 );
             }
-            if last_perf.elapsed() >= Duration::from_secs(10) {
+            if last_perf.elapsed() >= Duration::from_secs(5) {
                 let secs = last_perf.elapsed().as_secs_f64();
                 let rates: HashMap<_, _> = perf_samples
                     .drain()
                     .map(|(key, count)| (key, (count as f64 / secs * 10.0).round() / 10.0))
                     .collect();
+                let snap = link.stats.snapshot(Instant::now());
                 crate::debug::perf(
                     "polling",
                     serde_json::json!({
@@ -1823,6 +1827,10 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
                         "mean_request_ms": perf_total_wait.as_secs_f64() * 1000.0 / perf_requests.max(1) as f64,
                         "slowest_request_ms": perf_slowest.as_millis(),
                         "split_groups": ctx.smaller_groups.len(),
+                        "ok_cycles": snap.ok_cycles,
+                        "retries": snap.retries,
+                        "recoveries": snap.recoveries,
+                        "ecu_p50_ms": snap.ecu_p50_ms,
                     }),
                 );
                 last_perf = Instant::now();
@@ -1890,40 +1898,6 @@ fn feed_recording(
     }
 }
 
-/// Gives a frame to the black box (when it is on) and saves the clip it
-/// completes. Returns whether the black box is on.
-fn feed_blackbox(app: &AppHandle, frame: Frame) -> bool {
-    let state = app.state::<crate::AppState>();
-    let mut b = state.blackbox.lock().unwrap();
-    if !b.enabled {
-        return false;
-    }
-    let now = frame.t_ms;
-    if let Some(clip) = b.data.push(frame) {
-        crate::blackbox::save_clip(app, clip, now, b.dir.clone(), b.owner.clone());
-    }
-    true
-}
-
-/// Ends a clip whose time is over while no frames come (reading paused).
-fn tick_blackbox(app: &AppHandle) {
-    let state = app.state::<crate::AppState>();
-    let mut b = state.blackbox.lock().unwrap();
-    let now = b.now_ms();
-    if let Some(clip) = b.data.tick(now) {
-        crate::blackbox::save_clip(app, clip, now, b.dir.clone(), b.owner.clone());
-    }
-}
-
-fn finish_blackbox(app: &AppHandle) {
-    let state = app.state::<crate::AppState>();
-    let mut b = state.blackbox.lock().unwrap();
-    let now = b.now_ms();
-    if let Some(clip) = b.data.finish() {
-        crate::blackbox::save_clip(app, clip, now, b.dir.clone(), b.owner.clone());
-    }
-}
-
 /// Quick "check-engine light on? how many codes?" question (mode 01 PID 01).
 const STATUS_EVERY: Duration = Duration::from_secs(5);
 /// Pending codes (mode 07), which often show up before the light.
@@ -1933,7 +1907,7 @@ const PENDING_SLOW: Duration = Duration::from_secs(60);
 /// Refusals in a row before a question is not asked again (car without it).
 const CHECK_GIVE_UP: u32 = 3;
 
-/// Looks for new faults between polling cycles, for the black box. Reads
+/// Looks for new faults between polling cycles while recording. Reads
 /// only (modes 01, 02, 03, 07, 0A): nothing is written to the car.
 struct FaultChecks {
     watch: FaultWatch,
@@ -2066,43 +2040,19 @@ impl FaultChecks {
         let detected = Instant::now();
         let app = link.app.clone();
         let state = app.state::<crate::AppState>();
-        let (now, lang, events) = {
-            let mut b = state.blackbox.lock().unwrap();
-            if !b.enabled {
-                return Flow::Go;
-            }
-            let now = detected.saturating_duration_since(b.clock).as_millis() as u64;
-            let events = faults
-                .iter()
-                .map(|f| {
-                    b.data.trigger(now, f.kind, &f.code);
-                    obd_core::session::Event {
-                        t_ms: now,
-                        kind: f.kind.into(),
-                        code: f.code.clone(),
-                        ..Default::default()
-                    }
-                })
-                .collect();
-            (now, b.lang.clone(), events)
-        };
-        let recording = {
+        let lang = state.lang.0.lock().unwrap().clone();
+        let (recording, status) = {
             let mut r = recorder.lock().unwrap();
             let mut recording = None;
             for f in &faults {
                 recording = r.event_at(detected, f.kind, &f.code);
             }
-            recording
+            (recording, crate::recording_status(&r))
         };
-        let _ = app.emit(
-            "blackbox",
-            crate::blackbox::BlackBoxNews {
-                state: "fault",
-                events,
-                in_recording: recording.is_some(),
-                name: None,
-            },
-        );
+        let Some((id, t_ms)) = recording else {
+            return Flow::Go;
+        };
+        let _ = app.emit("recording-status", status);
 
         let brand = crate::brand_of(state.identity.lock().unwrap().vin.as_deref());
         let permanent = link.elm.read_permanent_dtcs_checked().ok().flatten();
@@ -2122,7 +2072,8 @@ impl FaultChecks {
         } else {
             None
         };
-        let snap = Snapshot {
+        let mut snap = Snapshot {
+            t_ms,
             dtcs: serde_json::to_value(crate::describe_codes(
                 stored.as_deref(),
                 pending.as_deref(),
@@ -2134,33 +2085,18 @@ impl FaultChecks {
             freeze: freeze.and_then(|f| serde_json::to_value(f).ok()),
             ..Snapshot::default()
         };
-        let first = &faults[0];
-        state.blackbox.lock().unwrap().data.attach_to_fault(
-            now,
-            first.kind,
-            &first.code,
-            snap.clone(),
-        );
-        if let Some((id, t_ms)) = recording {
-            let mut snap = snap;
-            snap.t_ms = t_ms;
-            let active = {
-                let mut recorder = recorder.lock().unwrap();
-                let active = recorder.active_id() == Some(id.as_str());
-                recorder.attach_at(&id, Some(t_ms), &mut snap);
-                active
-            };
-            if !active {
-                tauri::async_runtime::spawn_blocking(move || {
-                    let state = app.state::<crate::AppState>();
-                    let _archive = state.history_io.lock().unwrap();
-                    let archived = crate::history::append_diagnostics(&state, &id, snap, true);
-                    drop(_archive);
-                    if archived.is_ok_and(|stored| stored) {
-                        crate::ai::schedule_saved_sync(app.clone());
-                    }
-                });
-            }
+        let active = {
+            let mut recorder = recorder.lock().unwrap();
+            let active = recorder.active_id() == Some(id.as_str());
+            recorder.attach_at(&id, Some(t_ms), &mut snap);
+            active
+        };
+        if !active {
+            tauri::async_runtime::spawn_blocking(move || {
+                let state = app.state::<crate::AppState>();
+                let _archive = state.history_io.lock().unwrap();
+                let _ = crate::history::append_diagnostics(&state, &id, snap, true);
+            });
         }
         Flow::Go
     }

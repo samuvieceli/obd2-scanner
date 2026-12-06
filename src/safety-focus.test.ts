@@ -17,7 +17,6 @@ vi.mock("./ui", () => ({ h: mk, button: (_l: string, _c: unknown) => mk("button"
 vi.mock("./i18n", () => ({ getLang: () => "pt-BR", LANGS: [], onLangChange: vi.fn(), t: (k: string) => k }));
 vi.mock("./units", () => ({ changeLanguage: vi.fn() }));
 vi.mock("./safety", () => ({ acceptSafety: vi.fn(), SAFETY_ITEMS: [], safetyPending: () => true }));
-vi.mock("./views/blackbox-intro", () => ({ askBlackboxIfNeeded: vi.fn() }));
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: vi.fn() }));
 
 it("opens at the top: title focused without scrolling, button not focused", async () => {

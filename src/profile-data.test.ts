@@ -11,9 +11,7 @@ const VIN = "9BWAB45UXRT000123";
 const mocked = vi.hoisted(() => ({
   historyList: vi.fn(),
   historyDelete: vi.fn(),
-  listAutoRecordings: vi.fn(),
-  deleteAutoRecording: vi.fn(),
-  aiRemoveProfileData: vi.fn(),
+  historyRemoveProfileData: vi.fn(),
   journeys: [] as { id: string; profileId: string }[],
   deleteJourney: vi.fn(async () => true),
 }));
@@ -31,10 +29,8 @@ beforeEach(() => {
   setLang("pt-BR");
   vi.clearAllMocks();
   mocked.historyList.mockResolvedValue([entry("recording:1", "onix", VIN), entry("report:2", null, VIN), entry("recording:3", "other", null)]);
-  mocked.listAutoRecordings.mockResolvedValue([{ name: "a.json", vin: VIN }, { name: "b.json", vin: null }]);
   mocked.historyDelete.mockResolvedValue(undefined);
-  mocked.deleteAutoRecording.mockResolvedValue(undefined);
-  mocked.aiRemoveProfileData.mockResolvedValue(undefined);
+  mocked.historyRemoveProfileData.mockResolvedValue(undefined);
   mocked.journeys = [{ id: "j1", profileId: "onix" }, { id: "j2", profileId: "other" }];
   const onix = { ...newProfile("Onix", "onix"), vin: VIN };
   savePrefs({
@@ -50,7 +46,7 @@ beforeEach(() => {
 describe("deleting a vehicle profile", () => {
   it("lists what belongs to the car by profile and by VIN, and nothing of the others", async () => {
     const d = await profileData(prefs().profiles[0]);
-    expect(d).toMatchObject({ journeys: ["j1"], history: ["recording:1", "report:2"], blackbox: ["a.json"], perf: 1, meters: true });
+    expect(d).toMatchObject({ journeys: ["j1"], history: ["recording:1", "report:2"], perf: 1, meters: true });
     expect(isEmpty(d)).toBe(false);
   });
 
@@ -60,7 +56,9 @@ describe("deleting a vehicle profile", () => {
     expect(mocked.deleteJourney).toHaveBeenCalledWith("j1");
     expect(mocked.deleteJourney).not.toHaveBeenCalledWith("j2");
     expect(mocked.historyDelete.mock.calls.map(([id]) => id)).toEqual(["recording:1", "report:2"]);
-    expect(mocked.deleteAutoRecording).toHaveBeenCalledWith("a.json");
+    expect(mocked.historyRemoveProfileData).toHaveBeenCalledWith({
+      profileId: "onix", profileName: "Onix", vin: VIN, demo: false, timeZone: null,
+    });
     expect(localStorage.getItem("trips:onix")).toBeNull();
     expect(localStorage.getItem("trips:other")).not.toBeNull();
     expect(loadPerfResults().map((r) => r.profileId)).toEqual(["other"]);
@@ -77,16 +75,10 @@ describe("deleting a vehicle profile", () => {
     expect(prefs().profiles.map((p) => p.id)).toContain("onix");
   });
 
-  it("keeps all data when the black box inventory cannot be read", async () => {
-    mocked.listAutoRecordings.mockRejectedValueOnce(new Error("locked"));
+  it("keeps all data when the history inventory cannot be read", async () => {
+    mocked.historyList.mockRejectedValueOnce(new Error("locked"));
     await expect(profileData(prefs().profiles[0])).rejects.toThrow("locked");
     expect(mocked.deleteJourney).not.toHaveBeenCalled();
     expect(mocked.historyDelete).not.toHaveBeenCalled();
-  });
-
-  it("does not claim a clip belonging to another profile when its VIN disagrees", async () => {
-    mocked.listAutoRecordings.mockResolvedValue([{ name: "conflicting.json", owner: "other", vin: VIN }]);
-    expect((await profileData(prefs().profiles[0])).blackbox).toEqual([]);
-    expect((await profileData(prefs().profiles[1])).blackbox).toEqual(["conflicting.json"]);
   });
 });

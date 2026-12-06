@@ -1,19 +1,15 @@
 // Recording, export (CSV/JSON), opening recordings and the diagnostic report.
-import { ask } from "@tauri-apps/plugin-dialog";
 import { pickExport, pickRecording } from "../file-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { api, type AutoRecording, type Session } from "../api";
+import { api, type Session } from "../api";
 import { fmtNum, getLang, t } from "../i18n";
 import { isDemo, on, state } from "../store";
 import { busy, button, clear, errorText, h, lockBackground, section, timestampForFile, toast } from "../ui";
 import { startPlayback, stopPlayback } from "../playback";
 import { savingDiagnostics } from "../recording-diagnostics";
-import { exportLastRecording, exportLastRecordingBundle, generateRecordingReport, type HistoryEntry } from "../history";
+import { exportLastRecording, generateRecordingReport, type HistoryEntry } from "../history";
 import { toggleRecording } from "./dashboard";
 import { historySection } from "./history";
-import { canSaveLastMinutes, eventsText, saveLastMinutes } from "../blackbox";
-import { belongsTo } from "../profile-data";
-import { profile } from "../prefs";
 import { canImportVehicleData } from "../recording-owner";
 
 function duration(s: number): string {
@@ -30,7 +26,7 @@ export function mount(root: HTMLElement) {
   const statusBox = h("div");
   const recBtn = button("", async () => {
     // Starting also turns reading on, or the recording would stay empty.
-    if (await busy(recBtn, async () => (await toggleRecording(), true))) state.recoveredFrames = null;
+    await busy(recBtn, async () => (await toggleRecording(), true));
     renderStatus();
   }, "primary", { "data-rec": "" });
 
@@ -42,10 +38,8 @@ export function mount(root: HTMLElement) {
     recBtn.disabled = !r.recording && (isDemo() || state.connection !== "connected");
     if (r.recording) statusBox.append(h("p", { class: "rec-text" }, t("sessions.recording", { frames: r.frames })));
     if (r.recording && r.full) statusBox.append(h("div", { class: "alert alert-warning" }, t("sessions.full")));
-    if (r.recording && r.backupFailed) statusBox.append(h("div", { class: "alert alert-warning" }, t("sessions.backupFailed")));
     if (r.recording && !state.polling) statusBox.append(h("p", { class: "muted small" }, t("sessions.needLive")));
     if (savingDiagnostics()) statusBox.append(h("p", { class: "muted small" }, t("sessions.savingDiagnostics")));
-    if (state.recoveredFrames && !r.recording) statusBox.append(h("div", { class: "alert alert-warning" }, t("sessions.recoveredHint", { frames: state.recoveredFrames })));
     statusBox.append(
       h("p", { class: "muted" }, r.lastFrames ? t("sessions.last", { frames: r.lastFrames, duration: duration(r.lastDurationS) }) : t("sessions.none")),
     );
@@ -60,13 +54,6 @@ export function mount(root: HTMLElement) {
       toast(errorText(e), "error");
     }
   };
-  const doExportBundle = async () => {
-    try {
-      await exportLastRecordingBundle(state.recording);
-    } catch (e) {
-      toast(errorText(e), "error");
-    }
-  };
 
   const exportOption = (title: string, desc: string, runExport: () => Promise<void>) => {
     const b = button(title, () => busy(b, runExport), "secondary");
@@ -76,7 +63,6 @@ export function mount(root: HTMLElement) {
     exportOption(t("sessions.csvBr"), t("sessions.csvBrDesc"), () => doExport("csv_br")),
     exportOption(t("sessions.csv"), t("sessions.csvDesc"), () => doExport("csv")),
     exportOption(t("sessions.json"), t("sessions.jsonDesc"), () => doExport("json")),
-    exportOption(t("sessions.bundle"), t("sessions.bundleDesc"), doExportBundle),
   ];
   const exportBtns = opts.map((o) => o.b);
 
@@ -108,91 +94,6 @@ export function mount(root: HTMLElement) {
     await busy(fileReportBtn, () => showReport(path, path.split(/[\\/]/).pop()));
   }, "secondary");
 
-  // Black box: recordings saved by themselves around a fault.
-  const autoList = h("div", { class: "auto-list" });
-  const autoState = h("p", { class: "muted small" });
-  const lastBtn = button(t("blackbox.saveLast"), async () => {
-    await busy(lastBtn, saveLastMinutes);
-    renderAutoStatus();
-  }, "secondary", { title: t("blackbox.saveLastHelp") });
-  const renderAutoStatus = () => {
-    autoState.textContent = t(isDemo() ? "demoMode.blackbox" : state.blackbox ? "blackbox.on" : "blackbox.off");
-    lastBtn.disabled = lastBtn.classList.contains("busy") || !canSaveLastMinutes();
-  };
-  const folderBtn = button(t("blackbox.openFolder"), async () => {
-    try {
-      await revealItemInDir(await api.autoRecordingsDir());
-    } catch (e) {
-      toast(errorText(e), "error");
-    }
-  }, "ghost");
-  const autoItem = (r: AutoRecording) => {
-    const when = new Date(r.startedAtUnixMs).toLocaleString(getLang());
-    const load = async () => {
-      try {
-        return await api.loadSession(r.path);
-      } catch (e) {
-        toast(errorText(e), "error");
-        return null;
-      }
-    };
-    const pinBtn = button(t(r.pinned ? "blackbox.unpin" : "blackbox.pin"), async () => {
-      await busy(pinBtn, () => api.pinAutoRecording(r.name, !r.pinned));
-      void renderAuto();
-    }, "ghost", { title: t("blackbox.pinHelp") });
-    return h(
-      "div",
-      { class: "auto-item" },
-      h(
-        "div",
-        null,
-        h("strong", null, when),
-        r.pinned ? h("span", { class: "badge" }, t("blackbox.pinned")) : null,
-        h("div", null, eventsText(r.events)),
-        h("div", { class: "muted small" }, t("blackbox.itemInfo", { duration: duration(r.durationS), size: fmtNum(r.bytes / 1_048_576, 1) })),
-      ),
-      h(
-        "div",
-        { class: "row wrap" },
-        button(t("sessions.replay"), async () => {
-          const s = await load();
-          if (s) replay(r.name, s);
-        }, "primary"),
-        button(t("sessions.openCharts"), async () => {
-          const s = await load();
-          if (s) viewRecordingCharts(r.name, s);
-        }, "secondary"),
-        button(t("blackbox.report"), () => showReport(r.path, r.name).catch((e) => toast(errorText(e), "error")), "secondary"),
-        pinBtn,
-        button(t("blackbox.delete"), async () => {
-          if (!(await ask(t("blackbox.deleteConfirm", { when }), { kind: "warning" }))) return;
-          try {
-            await api.deleteAutoRecording(r.name);
-          } catch (e) {
-            toast(errorText(e), "error");
-          }
-          void renderAuto();
-        }, "ghost"),
-      ),
-    );
-  };
-  let autoSeq = 0;
-  const renderAuto = async () => {
-    renderAutoStatus();
-    const seq = ++autoSeq;
-    let list: AutoRecording[] = [];
-    try {
-      // Only the active car's clips: another car's faults never show here.
-      const car = profile();
-      list = (await api.listAutoRecordings()).filter((r) => belongsTo(car, r.owner, r.vin));
-    } catch {
-      /* no data folder: the list stays empty */
-    }
-    if (seq !== autoSeq) return;
-    clear(autoList);
-    autoList.append(...(list.length ? list.map(autoItem) : [h("p", { class: "muted" }, t("blackbox.none"))]));
-  };
-
   const historyOffs: (() => void)[] = [];
   page.append(
     section(t("sessions.recordingTitle"), h("p", { class: "muted" }, t("sessions.recordingIntro")), recBtn, statusBox),
@@ -205,13 +106,6 @@ export function mount(root: HTMLElement) {
         h("div", { class: "option" }, lastReportBtn, h("p", { class: "muted small" }, t("sessions.reportLastDesc"))),
         h("div", { class: "option" }, fileReportBtn, h("p", { class: "muted small" }, t("sessions.reportFileDesc"))),
       ),
-    ),
-    section(
-      t("blackbox.title"),
-      h("p", { class: "muted" }, t("blackbox.intro")),
-      autoState,
-      h("div", { class: "row wrap" }, lastBtn, folderBtn, h("a", { class: "btn btn-ghost", href: "#/settings" }, t("blackbox.settingsLink"))),
-      autoList,
     ),
     section(t("sessions.export"), h("div", { class: "options" }, opts.map((o) => o.el))),
     section(
@@ -228,7 +122,6 @@ export function mount(root: HTMLElement) {
   );
 
   renderStatus();
-  void renderAuto();
   let disposed = false;
   const tick = setInterval(async () => {
     if (disposed || state.connection !== "connected") return;
@@ -244,15 +137,8 @@ export function mount(root: HTMLElement) {
   }, 1000);
   const offs = [
     on("recording", renderStatus),
-    on("connection", () => {
-      renderStatus();
-      renderAutoStatus();
-    }),
-    on("blackbox", () => void renderAuto()),
-    on("profile", () => {
-      renderStatus();
-      void renderAuto();
-    }),
+    on("connection", renderStatus),
+    on("profile", renderStatus),
   ];
   return () => {
     disposed = true;

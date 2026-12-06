@@ -3,22 +3,23 @@ import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { api } from "../api";
 import { pickExport } from "../file-dialog";
 import {
-  currentHistoryVehicle, exportHistoryRecordingBundle, generateRecordingReport, historyDate, historyDuration, historyFileName,
+  currentHistoryVehicle, historyDate, historyDuration, historyFileName,
   historyVehicleKey, historyVehicleName, keepHistoryItem, openHistoryReport,
-  type HistoryEntry, type HistoryKind,
+  unpinHistoryItem, type HistoryEntry, type HistoryKind,
 } from "../history";
 import { t } from "../i18n";
 import { STANDARD_PROFILE, profile } from "../prefs";
-import { emit, isDemo, on, state } from "../store";
+import { emit, on, state } from "../store";
 import { busy, button, clear, errorText, h, section, toast } from "../ui";
 import { normalizeVin } from "../vin";
 import { replay, viewRecordingCharts } from "./sessions";
-import { analysisSizes, copyAnalysis, promptSavedAnalysis } from "../analysis-export";
+import { analysisSizes, copyAnalysisText, displayedSize, saveAnalysisFile } from "../analysis-export";
 
-const kinds: HistoryKind[] = ["recording", "report", "debug", "analysis"];
+const kinds: HistoryKind[] = ["session", "debug"];
 
 export function historySection(offs: (() => void)[]) {
   const details = h("div", { class: "auto-list" });
+  const quotaBanner = h("div", { class: "alert", hidden: true });
   const select = h("select", {
     onchange: () => {
       selected = select.value;
@@ -39,45 +40,64 @@ export function historySection(offs: (() => void)[]) {
   const row = (item: HistoryEntry) => {
     const name = historyFileName(item);
     const { timeZone } = item.vehicle;
-    const exportFile = (format: "csv" | "csv_br" | "json" | "zip") => async () => {
+    const exportFile = (format: "csv" | "csv_br" | "json" | "md") => async () => {
       const path = await pickExport(`${name}.${format === "csv_br" ? "csv" : format}`);
       if (!path) return;
       await api.historyExport(item.id, format, path);
       emit("history");
       toast(t("common.saved", { path }), "ok");
     };
-    const bundleBtn = button(t("sessions.bundle"), () => busy(bundleBtn, () => exportHistoryRecordingBundle(item)), "secondary", {
-      disabled: isDemo() || item.vehicle.demo,
-    });
-    const actions = item.kind === "analysis"
-      ? [run(t("analysis.copyCompact"), () => copyAnalysis(item, false)), run(t("analysis.copyComplete"), () => copyAnalysis(item, true))]
-      : item.kind === "debug"
-      ? [run(t("archive.exportZip"), exportFile("zip"))]
-      : item.kind === "report"
-        ? [run(t("archive.openReport"), async () => openHistoryReport(await api.historyReadReport(item.id), item))]
-        : [
-            run(t("sessions.replay"), async () => replay(name, await api.historyLoadRecording(item.id))),
-            run(t("sessions.openCharts"), async () => viewRecordingCharts(name, await api.historyLoadRecording(item.id), item)),
-            run(t("archive.makeReport"), () => generateRecordingReport(undefined, item.id.slice("recording:".length))),
-            run(t("sessions.json"), exportFile("json")),
-            run(t("sessions.csvBr"), exportFile("csv_br")),
-            run(t("sessions.csv"), exportFile("csv")),
-            bundleBtn,
-          ];
+
+    const actions: HTMLElement[] = item.kind === "debug"
+      ? [run(t("debug.export"), exportFile("md"))]
+      : [
+          run(t("archive.openReport"), async () => openHistoryReport(await api.historyReadReport(item.id), item)),
+          run(t("sessions.openCharts"), async () => viewRecordingCharts(name, await api.historyLoadRecording(item.id), item)),
+          run(t("sessions.replay"), async () => replay(name, await api.historyLoadRecording(item.id))),
+          run(t("sessions.csvBr"), exportFile("csv_br")),
+          run(t("sessions.csv"), exportFile("csv")),
+          run(t("sessions.json"), exportFile("json")),
+          run(t("analysis.copyDirect"), () => copyAnalysisText(item, "direct")),
+          run(t("analysis.copyCode"), () => copyAnalysisText(item, "code")),
+          run(t("analysis.saveDirect"), () => saveAnalysisFile(item, "direct")),
+          run(t("analysis.saveCode"), () => saveAnalysisFile(item, "code")),
+        ];
+
+    const summary = item.eventSummary;
+    const eventBadges = summary
+      ? [
+          summary.dtcCount ? `${summary.dtcCount} DTC` : "",
+          summary.alertCount ? `${summary.alertCount} alt` : "",
+          summary.markCount ? `${summary.markCount} mk` : "",
+          summary.findingCount ? `${summary.findingCount} ind` : "",
+        ].filter(Boolean).join(" · ")
+      : "";
+    const metaInfo = [
+      item.sessionBytes ? displayedSize(item.sessionBytes) : "",
+      item.derivedReady ? analysisSizes(item) : "",
+      eventBadges,
+    ].filter(Boolean).join(" · ");
+
     return h(
-      "div", { class: "auto-item" },
-      h("div", null,
+      "div",
+      { class: "auto-item" },
+      h(
+        "div",
+        null,
         h("strong", null, t(`archive.${item.kind}`), " · ", historyVehicleName(item.vehicle)),
         item.saved ? h("span", { class: "badge" }, t("archive.saved")) : null,
+        item.kind === "session" && !item.derivedReady ? h("span", { class: "badge" }, t("archive.processing")) : null,
         h("div", { class: "muted small" }, t("archive.timeRange", {
           start: historyDate(item.startedAtUnixMs, timeZone),
           end: historyDate(item.endedAtUnixMs, timeZone),
           duration: historyDuration(item.durationMs),
         })),
-        item.kind === "analysis" ? h("div", { class: "muted small" }, analysisSizes(item)) : null,
+        metaInfo ? h("div", { class: "muted small" }, metaInfo) : null,
       ),
-      h("div", { class: "row wrap" }, ...actions,
-        item.kind === "recording" || item.kind === "debug" ? run(t("analysis.generate"), () => promptSavedAnalysis(item)) : null,
+      h(
+        "div",
+        { class: "row wrap" },
+        ...actions,
         run(t("archive.openFolder"), async () => {
           try {
             await revealItemInDir(await api.historyRevealPath(item.id));
@@ -85,7 +105,9 @@ export function historySection(offs: (() => void)[]) {
             toast(errorText(e), "error");
           }
         }),
-        item.saved ? null : run(t("archive.save"), () => keepHistoryItem(item.id)),
+        item.saved
+          ? run(t("archive.unsave"), () => unpinHistoryItem(item.id))
+          : run(t("archive.save"), () => keepHistoryItem(item.id)),
         run(t("archive.delete"), async () => {
           if (!await ask(t("archive.deleteQuestion"), { kind: "warning" })) return;
           await api.historyDelete(item.id);
@@ -109,9 +131,31 @@ export function historySection(offs: (() => void)[]) {
   const refresh = async () => {
     const id = ++refreshId;
     try {
-      const items = await api.historyList();
+      const [items, quota] = await Promise.all([
+        api.historyList(),
+        api.historyQuota().catch(() => null),
+      ]);
       if (refreshId !== id) return;
       entries = items;
+      if (quota && quota.quotaBytes > 0) {
+        const pinnedRatio = quota.pinnedBytes / quota.quotaBytes;
+        const totalRatio = quota.totalBytes / quota.quotaBytes;
+        if (pinnedRatio >= 0.8 || totalRatio >= 0.9) {
+          const critical = pinnedRatio >= 1 || totalRatio >= 1;
+          const ratio = Math.max(pinnedRatio, totalRatio);
+          quotaBanner.className = `alert ${critical ? "alert-danger" : "alert-warning"}`;
+          quotaBanner.textContent = t(critical ? "archive.quotaFull" : "archive.quotaWarning", {
+            pct: Math.round(ratio * 100),
+            used: displayedSize(Math.max(quota.pinnedBytes, quota.totalBytes)),
+          });
+          quotaBanner.hidden = false;
+        } else {
+          quotaBanner.hidden = true;
+        }
+      } else {
+        quotaBanner.hidden = true;
+      }
+
       const vehicles = new Map<string, HistoryEntry["vehicle"]>();
       for (const item of entries) {
         const key = historyVehicleKey(item.vehicle);
@@ -137,6 +181,7 @@ export function historySection(offs: (() => void)[]) {
     } catch (error) {
       if (refreshId !== id) return;
       choose.hidden = true;
+      quotaBanner.hidden = true;
       clear(details);
       details.append(h("p", { class: "muted" }, errorText(error)));
     }
@@ -147,5 +192,5 @@ export function historySection(offs: (() => void)[]) {
   );
   choose.hidden = true;
   void refresh();
-  return section(t("archive.title"), h("p", { class: "muted" }, t("archive.intro")), choose, details);
+  return section(t("archive.title"), h("p", { class: "muted" }, t("archive.intro")), quotaBanner, choose, details);
 }

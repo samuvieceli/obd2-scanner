@@ -1,6 +1,6 @@
 [package]
 name = "obd-ai"
-description = "Read-only access for an AI assistant: encrypted copy of the recordings, privacy filter and access log"
+description = "Privacy filter and debug-mode diary for OBD2 Scanner"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -12,15 +12,3 @@ obd-core = { path = "../obd-core", default-features = false }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-# Encryption of the files at rest (RustCrypto, MIT / Apache-2.0).
-chacha20poly1305 = { version = "0.11", features = ["zeroize"] }
-# Random keys and nonces from the operating system (MIT / Apache-2.0).
-getrandom = "0.4"
-# Wipes the key from memory when it is dropped (MIT / Apache-2.0).
-zeroize = "1.9"
-# Debug package (.zip) for the AI, deflate only (MIT).
-zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
-
-[target.'cfg(windows)'.dependencies]
-# DPAPI: Windows keeps the key, tied to the user's login.
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }

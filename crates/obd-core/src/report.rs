@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::elm327::VehicleIdentity;
 use crate::interpret::{Interpreter, RUNNING_RPM, Severity};
@@ -34,7 +34,7 @@ const CHART_SLICES: usize = 300;
 /// same pace as during live reading.
 const EVALUATE_EVERY_MS: u64 = 1000;
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ParamStats {
     pub key: String,
     pub unit: String,
@@ -43,6 +43,16 @@ pub struct ParamStats {
     pub max: f64,
     /// Number of readings.
     pub count: usize,
+    #[serde(default)]
+    pub missing_count: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_frame_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_frame_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_gap_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_hz: Option<f64>,
     pub p05: f64,
     pub p95: f64,
     pub std_dev: f64,
@@ -120,13 +130,14 @@ fn sample_statistics_match_the_chart_fixtures() {
     }
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Range {
     pub min: f64,
     pub max: f64,
 }
 
-#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
 pub struct PhaseRanges {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stopped_or_starting: Option<Range>,
@@ -136,7 +147,7 @@ pub struct PhaseRanges {
     pub unknown: Option<Range>,
 }
 
-#[derive(Debug, Clone, Serialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Coverage {
     pub from_s: f64,
     pub to_s: f64,
@@ -146,7 +157,7 @@ pub struct Coverage {
 }
 
 /// A finding seen during the recording.
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct TripFinding {
     pub id: String,
     /// Worst severity reached.
@@ -160,13 +171,13 @@ pub struct TripFinding {
     pub seconds: u32,
     pub episodes: u32,
     /// Possible causes and clues at that same moment (see [`crate::interpret::Finding`]).
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub causes: Vec<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub clues: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ChartSeries {
     pub key: String,
     pub unit: String,
@@ -177,7 +188,7 @@ pub struct ChartSeries {
 
 /// Everything the report needs from a recording (the frames themselves are
 /// left out: a long recording would be heavy to hand to the screen).
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RecordingReport {
     pub app_version: String,
     pub started_at_unix_ms: u64,
@@ -210,9 +221,22 @@ impl RecordingReport {
                 .map(|p| p.unit.clone())
                 .unwrap_or_default()
         };
-        let stats = stats(s)
+        let raw_stats = stats(s);
+        let chart_bounds: std::collections::HashMap<&str, (u64, u64)> = raw_stats
+            .iter()
+            .filter_map(|(k, v)| {
+                if v.values.len() < 2 {
+                    None
+                } else {
+                    Some((*k, (v.first_ms?, v.last_sample_ms?)))
+                }
+            })
+            .collect();
+        let charts = charts_single_pass(s, &chart_bounds, &unit);
+        let stats = raw_stats
             .into_iter()
             .filter_map(|(key, mut v)| {
+                let observed_hz = v.observed_hz();
                 let numbers = summarize_samples(&mut v.values)?;
                 Some(ParamStats {
                     unit: unit(key),
@@ -221,6 +245,11 @@ impl RecordingReport {
                     avg: numbers.mean,
                     max: numbers.max,
                     count: v.values.len(),
+                    missing_count: v.missing_count,
+                    first_frame_ms: v.first_ms,
+                    last_frame_ms: v.last_sample_ms,
+                    max_gap_ms: v.max_gap_ms,
+                    observed_hz,
                     p05: numbers.p05,
                     p95: numbers.p95,
                     std_dev: numbers.std_dev,
@@ -230,17 +259,6 @@ impl RecordingReport {
                     unknown_sources: v.unknown_sources,
                     phases: v.phases,
                 })
-            })
-            .collect();
-        let charts = CHART_KEYS
-            .iter()
-            .filter_map(|k| chart(s, k).map(|(t, v)| (k, t, v)))
-            .take(MAX_CHARTS)
-            .map(|(k, t, v)| ChartSeries {
-                key: k.to_string(),
-                unit: unit(k),
-                t,
-                v,
             })
             .collect();
         let (findings, mixture_evaluated) = trip_findings(s);
@@ -268,12 +286,23 @@ impl RecordingReport {
 #[derive(Default)]
 struct Totals {
     values: Vec<f64>,
+    missing_count: usize,
+    first_ms: Option<u64>,
+    last_sample_ms: Option<u64>,
+    max_gap_ms: Option<u64>,
     last: Option<(u64, f64)>,
     integral: f64,
     covered_ms: u64,
     sources: BTreeSet<u32>,
     unknown_sources: usize,
     phases: PhaseRanges,
+}
+
+impl Totals {
+    fn observed_hz(&self) -> Option<f64> {
+        let span = self.last_sample_ms?.checked_sub(self.first_ms?)?;
+        (span != 0).then(|| (self.values.len() - 1) as f64 * 1000.0 / span as f64)
+    }
 }
 
 // Don't estimate values through interruptions or between isolated samples.
@@ -297,9 +326,9 @@ fn stats(s: &Session) -> Vec<(&str, Totals)> {
         }
         precise = f.precise;
         for key in &f.missing {
-            if let Some(totals) = acc.get_mut(key.as_str()) {
-                totals.last = None;
-            }
+            let e = acc.entry(key.as_str()).or_default();
+            e.missing_count += 1;
+            e.last = None;
         }
         if f.missing.iter().any(|key| key == "rpm") {
             rpm = None;
@@ -324,6 +353,11 @@ fn stats(s: &Session) -> Vec<(&str, Totals)> {
             range.min = range.min.min(*v);
             range.max = range.max.max(*v);
             e.values.push(*v);
+            e.first_ms.get_or_insert(f.t_ms);
+            if let Some(prev_t) = e.last_sample_ms.replace(f.t_ms) {
+                let gap = f.t_ms.saturating_sub(prev_t);
+                e.max_gap_ms = Some(e.max_gap_ms.unwrap_or(0).max(gap));
+            }
             if let Some((t, previous)) = e.last {
                 let dt = f.t_ms.saturating_sub(t);
                 if dt <= COVERAGE_MAX_GAP_MS {
@@ -395,48 +429,75 @@ fn coverage(s: &Session) -> Vec<Coverage> {
     merged
 }
 
-/// Lowest and highest value of each time slice, in time order.
-fn chart(s: &Session, key: &str) -> Option<(Vec<f64>, Vec<f64>)> {
-    let points: Vec<Point> = s
-        .frames
-        .iter()
-        .filter_map(|f| {
-            f.values
-                .get(key)
-                .filter(|v| v.is_finite())
-                .map(|v| (f.t_ms as f64 / 1000.0, *v))
+/// Lowest and highest value of each time slice across all chart keys in a single frame pass.
+fn charts_single_pass(
+    s: &Session,
+    bounds: &std::collections::HashMap<&str, (u64, u64)>,
+    unit: &impl Fn(&str) -> String,
+) -> Vec<ChartSeries> {
+    struct Acc<'a> {
+        key: &'a str,
+        t0: f64,
+        span: f64,
+        slices: Vec<Option<(Point, Point)>>,
+    }
+    let mut accs: Vec<Acc<'_>> = CHART_KEYS
+        .into_iter()
+        .filter_map(|key| {
+            let &(first_ms, last_ms) = bounds.get(key)?;
+            let t0 = first_ms as f64 / 1000.0;
+            let t1 = last_ms as f64 / 1000.0;
+            Some(Acc {
+                key,
+                t0,
+                span: (t1 - t0).max(1e-9),
+                slices: vec![None; CHART_SLICES],
+            })
         })
+        .take(MAX_CHARTS)
         .collect();
-    if points.len() < 2 {
-        return None;
+    if accs.is_empty() {
+        return Vec::new();
     }
-    let (t0, t1) = (points[0].0, points[points.len() - 1].0);
-    let span = (t1 - t0).max(1e-9);
-    let mut slices: Vec<Option<(Point, Point)>> = vec![None; CHART_SLICES];
-    for p in points {
-        let i = (((p.0 - t0) / span) * CHART_SLICES as f64) as usize;
-        let slot = &mut slices[i.min(CHART_SLICES - 1)];
-        *slot = Some(match *slot {
-            None => (p, p),
-            Some((lo, hi)) => (
-                if p.1 < lo.1 { p } else { lo },
-                if p.1 > hi.1 { p } else { hi },
-            ),
-        });
-    }
-    let mut t = Vec::new();
-    let mut v = Vec::new();
-    for (lo, hi) in slices.into_iter().flatten() {
-        let pair = if lo.0 <= hi.0 { [lo, hi] } else { [hi, lo] };
-        for (i, p) in pair.iter().enumerate() {
-            if i == 1 && pair[0] == pair[1] {
-                break;
+    for f in &s.frames {
+        let ts = f.t_ms as f64 / 1000.0;
+        for acc in &mut accs {
+            if let Some(&val) = f.values.get(acc.key).filter(|v| v.is_finite()) {
+                let p = (ts, val);
+                let i = (((ts - acc.t0) / acc.span) * CHART_SLICES as f64) as usize;
+                let slot = &mut acc.slices[i.min(CHART_SLICES - 1)];
+                *slot = Some(match *slot {
+                    None => (p, p),
+                    Some((lo, hi)) => (
+                        if p.1 < lo.1 { p } else { lo },
+                        if p.1 > hi.1 { p } else { hi },
+                    ),
+                });
             }
-            t.push(p.0);
-            v.push(p.1);
         }
     }
-    Some((t, v))
+    accs.into_iter()
+        .map(|acc| {
+            let mut t = Vec::new();
+            let mut v = Vec::new();
+            for (lo, hi) in acc.slices.into_iter().flatten() {
+                let pair = if lo.0 <= hi.0 { [lo, hi] } else { [hi, lo] };
+                for (i, p) in pair.iter().enumerate() {
+                    if i == 1 && pair[0] == pair[1] {
+                        break;
+                    }
+                    t.push(p.0);
+                    v.push(p.1);
+                }
+            }
+            ChartSeries {
+                key: acc.key.to_string(),
+                unit: unit(acc.key),
+                t,
+                v,
+            }
+        })
+        .collect()
 }
 
 /// Replays the recording through the interpretation rules, checking them

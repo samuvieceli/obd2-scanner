@@ -10,7 +10,7 @@ Contents: [1. Overview](#1-overview) · [2. From the car to the screen](#2-from-
 
 ## 1. Overview
 
-The program has three floors. At the bottom, the **engine** (Rust) knows how to talk to the adapter and understand the car's answers. In the middle, the **shell** (Tauri) turns the engine into a Windows program and carries messages between the floors. On top, the **interface** (the screens) shows everything to you. On the side, the **AI access** (optional, off by default) keeps encrypted copies and answers only read questions, through the privacy filter.
+The program has three floors. At the bottom, the **engine** (Rust) knows how to talk to the adapter and understand the car's answers. In the middle, the **shell** (Tauri) turns the engine into a Windows program and carries messages between the floors. On top, the **interface** (the screens) shows everything to you. On the side, the **analysis and debug layer** (`obd-ai`) builds Markdown v3.0.0 files (`Direct` and `Code`) under the global privacy filter and runs the RAM collector when Developer Mode is enabled.
 
 ```mermaid
 flowchart TB
@@ -25,14 +25,13 @@ flowchart TB
         worker["Connection worker<br/>worker.rs"]
         rec["Recording and event marks<br/>recorder.rs"]
         port["Start-up, portable version<br/>and screen kept on<br/>portable.rs"]
-        aiapp["AI access, black box<br/>and debug mode<br/>ai.rs, blackbox.rs, debug.rs"]
+        aiapp["Markdown export, history<br/>and Developer Mode<br/>analysis_export.rs, postprocess.rs, debug.rs"]
         pdfapp["Save PDF directly<br/>pdf.rs"]
     end
-    subgraph AI["AI access: crates/obd-ai/ (Rust, no port or network)"]
-        aistore["Encrypted copies<br/>crypto.rs, store.rs"]
-        aimcp["9 read-only tools<br/>mcp.rs, tools.rs, log.rs<br/>(incl. get_raw_frames + LRU cache)"]
-        aipriv["Privacy filter<br/>privacy.rs"]
-        aidebug["Debug diary<br/>debug/"]
+    subgraph AI["Analysis and debug: crates/obd-ai/ (Rust, no port or network)"]
+        aimd["Markdown v3.0.0 (Direct / Code)<br/>markdown/"]
+        aipriv["Global privacy filter<br/>privacy.rs, redact.rs"]
+        aidebug["RAM collector & diary (Dev Mode)<br/>debug/ (collector, read, export)"]
     end
     subgraph CORE["Engine: crates/obd-core/ (Rust)"]
         elm["Talking to the ELM327<br/>elm327.rs"]
@@ -57,9 +56,9 @@ flowchart TB
     cmds --> interp
     cmds --> aiapp
     cmds --> pdfapp
-    aiapp --> aistore & aidebug
-    aimcp --> aistore & aidebug
-    aimcp --> aipriv
+    aiapp --> aimd & aidebug
+    aimd --> aipriv
+    aidebug --> aipriv
     elm --> trans
     trans <--> adapter
     adapter <--> car
@@ -293,7 +292,6 @@ flowchart LR
         findings["Data interpretation<br/>box: hints and<br/>possible causes<br/>views/findings.ts"]
         refueldlg["Refueled window<br/>views/refuel-dialog.ts"]
         safetydlg["Safety notice<br/>when the program opens<br/>views/safety.ts"]
-        bbintro["Black box question<br/>on first start<br/>views/blackbox-intro.ts"]
         hud["HUD"]
         journey["Trip<br/>Start/End, consumption<br/>analysis, report<br/>views/journey.ts"]
         performance["Performance tests<br/>(one test at a time)"]
@@ -395,8 +393,6 @@ flowchart LR
     dashboard & sessions --> recdiag
     sessions --> reportview
     settings --> prefs & units & theme
-    settings --> backupcopy["Backup copy<br/>Reads complete trips, results and drive history<br/>and restores meters<br/>(backup.ts, backup-history.ts)"]
-    backupcopy --> prefs
     connection --> prefs
     dashboard & hud & charts & performance --> units
     telas --> store
@@ -412,10 +408,10 @@ flowchart LR
 
 Supporting files that have no box of their own in the drawing, for anyone searching the code:
 
-- **Smaller screens and screen parts (`src/views/`):** `ai-access.ts` (AI access, in Settings), `debug-mode.ts` (Debug mode), `engine-settings.ts` (engine settings dialog for MAP-only cars), `history.ts` (route history), `link-optimization.ts` (Optimized connection), `parameter-modes.ts` (Dashboard views: freeze frame, tests and identification) and `playback-fault.ts` (playback fault notice); the remaining screens (`charts.ts`, `connection.ts`, `glossary.ts`, `guided.ts`, `hud.ts`, `performance.ts`, `sessions.ts`, `settings.ts`, `terminal.ts`, `vehicle.ts`) have their own boxes above.
-- **Modules (`src/`):** `main.ts` (program start and menu), `ui.ts` (shared screen pieces), `blackbox.ts` (black box), `awake.ts` (keep the screen on and the computer awake), `debuglog.ts` (debug-mode diary), `linkprofile.ts` (optimized connection profile), `protocolmemory.ts` (protocol remembered per adapter and car), `playback-faults.ts` (playback faults), `vin.ts` (VIN), `profile-data.ts` (everything a profile owns, to list and delete together), `views/car-choice.ts` ("Which car is this?" question), `file-dialog.ts` (open and save windows), `plot-size.ts` (chart size), `analysis-export.ts` (COMPACT and COMPLETE Markdown export), `engine-settings.ts` (displacement and volumetric efficiency validation), `fuel-calculation.ts` (fuel-flow calculation), `readiness-summary.ts` (readiness summary), `recording-owner.ts` (confirming the owning vehicle on import or export) and `recording-statistics.ts` (recording statistics and percentiles).
-- **Rust app (`src-tauri/src/`):** `files.rs` (open and save files with one-time permission), `history.rs` (route history), `analysis_export.rs` and `analysis_export/metadata.rs` (streaming COMPACT and COMPLETE Markdown export) and `main.rs` (executable entry point).
-- **Core, AI access and speed test tool:** `crates/obd-core/src/optimize.rs` (optimized connection), `blackbox.rs`, `error.rs` and `transport/mod.rs` (shared transport interface); `crates/obd-ai/src/saved.rs` and the `debug/` folder (`mod.rs`, `export.rs`, `read.rs`, `redact.rs`, `tools.rs`, `writer.rs`); and `crates/obd-teste-velocidade/src/` (`lib.rs`, `bateria.rs`, `sim.rs`, `main.rs`).
+- **Smaller screens and screen parts (`src/views/`):** `debug-mode.ts` (Developer Mode), `engine-settings.ts` (engine settings dialog for MAP-only cars), `history.ts` (unified history and quota), `link-optimization.ts` (Optimized connection), `parameter-modes.ts` (Dashboard views: freeze frame, tests and identification) and `playback-fault.ts` (playback fault notice); the remaining screens (`charts.ts`, `connection.ts`, `glossary.ts`, `guided.ts`, `hud.ts`, `performance.ts`, `sessions.ts`, `settings.ts`, `terminal.ts`, `vehicle.ts`) have their own boxes above.
+- **Modules (`src/`):** `main.ts` (program start and closing progress dialog), `ui.ts` (shared screen pieces), `recording-events.ts` (event recording), `awake.ts` (keep the screen on and the computer awake), `debuglog.ts` (Developer Mode diary), `linkprofile.ts` (optimized connection profile), `protocolmemory.ts` (protocol remembered per adapter and car), `playback-faults.ts` (playback faults), `vin.ts` (VIN), `profile-data.ts` (removing profile data from history), `views/car-choice.ts` ("Which car is this?" question), `file-dialog.ts` (open and save windows), `plot-size.ts` (chart size), `analysis-export.ts` (`Direct`/`Code` Markdown export), `engine-settings.ts` (displacement and volumetric efficiency validation), `fuel-calculation.ts` (fuel-flow calculation), `readiness-summary.ts` (readiness summary), `recording-owner.ts` (confirming the owning vehicle on import or export) and `recording-statistics.ts` (recording statistics and percentiles).
+- **Rust app (`src-tauri/src/`):** `files.rs` (open and save files with one-time permission), `history.rs` (unified `historico/<uuid>/` history, retention and baselines), `postprocess.rs` (Step 2 background queue), `analysis_export.rs` (Markdown v3.0.0 export) and `main.rs` (executable entry point).
+- **Core, analysis and speed test tool:** `crates/obd-core/src/optimize.rs` (optimized connection), `fault_watch.rs` (`FaultWatch`), `error.rs` and `transport/mod.rs` (shared transport interface); `crates/obd-ai/src/markdown/` (`mod.rs`, `metadata.rs`), `privacy.rs`, `redact.rs` and `debug/` (`collector.rs`, `read.rs`, `export.rs`, `writer.rs`); and `crates/obd-teste-velocidade/src/` (`lib.rs`, `bateria.rs`, `sim.rs`, `main.rs`).
 ### Trip screen: from the Start button to the report
 
 ```mermaid
@@ -619,44 +615,38 @@ flowchart LR
     conn["Last connection used"] --> ls
     aviso["Safety notice accepted<br/>(text version)"] --> ls
     rec["Recording"] --> csv["CSV (Excel)"] & json["JSON (reopens<br/>in the program)"]
-    rec -- "every minute" --> backup[("Safety copy<br/>gravacao-em-andamento-id.jsonl, one per recording<br/>(recovered if the program closes or the history fails)")]
-    bb["Black box"] -- "new fault" --> auto[("gravacoes-automaticas/<br/>(JSON, opens again<br/>in the program)")]
-    auto --> report
-    chart["Chart"] --> png["PNG"]
+    rec -- "Step 1 + Step 2" --> histdir[("historico/&lt;uuid&gt;/<br/>session.json, report.json,<br/>analysis-*.md and baselines.json")]
+    histdir --> report
+    chart["Chart"] --> png["PNG"] & mdclip["Markdown (.md)"]
     jrn --> jcsv["Trip CSV"] & jhtml["Trip report<br/>(HTML / PDF)"]
-    rec --> report["Diagnostic report<br/>(only when you ask)"]
+    rec --> report["Diagnostic report<br/>(built in background or on demand)"]
     json --> report
     report --> html["HTML / PDF"]
-    csv & json & png & html & jcsv & jhtml --> files
+    csv & json & png & mdclip & html & jcsv & jhtml --> files
 ```
 
 ### Recording and report
 
 In demo mode, readings are shown on screen and stay outside the recording, report and export flows below.
 
-When recording, the program keeps the parameters read (those of the dashboard and the extra ones chosen in the charts) and, along with them, a "photo" of the diagnosis: at the start, the car's data, the trouble codes with the freeze frame, readiness and Mode 06; at the end, the codes and readiness again (the report compares the two checks and shows if either one is unavailable or incomplete). All of this is read-only. The report is generated afterwards, only if you ask, from the last recording or from a saved JSON file.
+When recording, the program keeps frames in memory (`Arc<Session>`) together with start and end diagnostic snapshots. On stop, it writes raw files immediately (`Step 1`) under `historico/<uuid>/` and shows one single dialog asking whether to keep the session and open its report; meanwhile a background worker queue (`Step 2`) builds `report.json`, v3.0.0 Markdown files (`Direct` and `Code`), and updates `baselines.json`.
 
 ```mermaid
 flowchart LR
     start(["Start recording"]) --> snap1["Reads: vehicle, codes,<br/>freeze frame,<br/>readiness, Mode 06"]
-    start --> frames["Dashboard and chart<br/>parameters, with the time<br/>of each reply"]
+    start --> frames["Frames in memory<br/>with each reply time"]
     stop(["Stop recording"]) --> snap2["Reads again:<br/>codes and readiness"]
-    snap1 & frames & snap2 --> rec[("Recording in memory")]
-    rec -- "real vehicle" --> queue["Limited queue"] --> backup[("JSONL backup")]
-    stop --> decide["Save or Not now"]
-    rec -- "confirmed profile and saving allowed" --> history[("History by vehicle<br/>profile VIN or profile ID")]
-    decide --> ask["Generate report?"]
-    ask -- yes --> sum
-    pick["Local file picker"] --> validate["Rust validates"] --> pages["Batched readings for the window"]
-    history & pages --> charts["View on charts<br/>Zoom and synchronized windows"]
-    charts --> stats["Statistics for the visible window<br/>and the entire recording"]
-    charts -- "recording from history" --> annotations["Markers and excerpts<br/>stored with the recording"]
-    rec -- "Report button" --> sum["report.rs:<br/>average and ranges by phase,<br/>grouped coverage, runs,<br/>findings and assessment limits"]
+    snap1 & frames & snap2 --> rec[("Arc&lt;Session&gt; in memory")]
+    rec -- "Step 1 (immediate)" --> p1[("historico/&lt;uuid&gt;/<br/>session.json + meta.json")]
+    p1 -- "Step 2 (background queue)" --> p2[("report.json +<br/>analysis-direct.md / analysis-code.md<br/>+ baselines.json")]
+    stop --> ask["Keep or discard?<br/>Open report?"]
+    ask -- discard --> del["history_unsave()<br/>(removes folder)"]
+    ask -- open report --> sum
+    pick["Local file picker<br/>(external .json stays in RAM)"] --> validate["Rust validates"] --> pages["Batched readings for the window"]
+    p1 & pages --> charts["View on charts<br/>and export slice .csv / .md"]
+    charts --> stats["Statistics for visible window<br/>and full recording"]
+    rec -- "Report" --> sum["report.rs (single pass):<br/>executive summary, correlation,<br/>±5 s timeline, link health and O(N) history"]
     sum --> html["Report<br/>(Save PDF / print / HTML)"]
-    sum -- "confirmed owner and saving allowed" --> history
-    debug["Completed debug diary<br/>with a confirmed profile"] --> history
-    history -- "recording or diary from the same vehicle" --> analysis["AI privacy setting<br/>analysis_export.rs + metadata.rs<br/>(SCHEMA_VERSION 2.1.0) · analysis-export.ts"]
-    analysis --> pair["COMPACT, COMPLETE and .zip bundle<br/>History, copy and standard backup"]
     old[("Recording from an old version")] -. "without codes<br/>and readiness" .-> sum
 ```
 
@@ -677,26 +667,17 @@ flowchart LR
     cmd -. "outside Windows" .-> print["Falls back to Print"]
 ```
 
-### Black box: automatic fault recording
+### Fault monitoring (`FaultWatch`)
 
-While reading is on, the program keeps the last 60 seconds in memory. Every 5 seconds it asks the control unit whether the check-engine light turned on and, every 30 seconds, reads the pending codes. If a new fault shows up, it saves the 60 seconds before and the 60 seconds after by itself, with the codes and the control unit freeze frame when it matches the fault. Everything is read-only.
+While reading is on, `FaultChecks` (in `worker.rs`) periodically asks the control unit whether the check-engine light turned on and reads pending codes. `obd_core::fault_watch::FaultWatch` ignores codes the car already had when connecting; if a new fault or warning light appears, it reads permanent codes and the freeze frame and attaches an event (`Session.events` and `marks`) inside the active recording (if any). Everything is read-only.
 
 ```mermaid
 flowchart LR
-    frames["Screen readings +<br/>~10 essential sensors"] --> mem[("Memory:<br/>last 60 s")]
     q1["Every 5 s: light on?<br/>how many codes? (01 01)"] --> watch{"New fault?<br/>(old codes<br/>do not count)"}
     q2["Every 30 s: pending<br/>codes (07)"] --> watch
-    alert["An alert went off<br/>(optional)"] --> watch
-    btn(["Save last 60 s"]) --> clip
-    watch -- yes --> detected["Marks detection"]
-    detected --> lists["Reads permanent codes (0A)<br/>and freeze frame (02)"]
-    detected --> clip["Clip: 60 s before<br/>+ 60 s after<br/>(another fault stretches it,<br/>up to 10 min)"]
-    mem --> clip
-    lists --> clip
-    detected -- "if you are recording" --> mine["Mark in your<br/>recording"]
-    clip --> file[("gravacoes-automaticas/<br/>up to 30 files or 200 MB<br/>(pinned ones stay)")]
-    file --> screen["Recordings and reports:<br/>play back, charts,<br/>report, pin, delete"]
-    screen --> review["Playback: pauses at fault,<br/>sensor readings and freeze frame"]
+    alert["Live reading alert<br/>(record_alert_event)"] --> ev["Event + marker<br/>in active recording"]
+    watch -- yes --> lists["Reads permanent codes (0A)<br/>and freeze frame (02)"]
+    lists --> snap["Snapshot with link_stats"] --> ev
 ```
 
 In the **portable version** (a `portable.txt` file next to the program), the program's memory stays in the `OBD2-Scanner-dados` folder, next to the `.exe`, instead of the user folder in Windows:
@@ -710,42 +691,34 @@ flowchart LR
     mk -- no --> win[("User folder<br/>in Windows")]
 ```
 
-### AI access (Claude Desktop)
+### Privacy and analysis export (Direct / Code)
 
-Off by default. When turned on in **Settings → AI**, the program keeps an **encrypted** copy of the recordings in an `ia` folder (Windows keeps the key, no password). Claude Desktop starts the program itself in a mode without a window (`--mcp`) and asks read-only questions through 9 tools (including `get_raw_frames`, backed by an in-memory session LRU cache) over the program's input and output, with no network port. Before each answer leaves, the privacy filter removes the VIN, the profile name and the location in **Private** mode. No question writes, deletes or talks to the car.
+Privacy is a global setting (`Private` by default, stored in `config.json`) configurable under **Settings**. When exporting a v3.0.0 Markdown file — either from History or from a Charts slice — `obd-ai` applies `Redactor` and writes lossless 5-minute `B000` blocks in two formats: **Direct** (TSV with summary for immediate reading) and **Code** (positional arrays with an embedded Python 3 decoder).
 
 ```mermaid
 flowchart LR
-    rec["Saved recordings, reports and debug sessions<br/>or imported recordings"] -- "checks access before copying" --> enc["Encrypts<br/>(key kept<br/>by Windows)"]
-    enc --> folder[("ia/ folder<br/>encrypted copies and indexes")]
-    delete["Delete vehicle profile"] -- "removes copies by profile<br/>or by VIN if the profile is missing" --> folder
-    cfg["Settings → AI<br/>scope and privacy"] --> server
-    claude(["Claude Desktop"]) -- "question<br/>(no network)" --> server["OBD2 Scanner --mcp<br/>9 read-only tools<br/>(incl. get_raw_frames + LRU cache)"]
-    folder --> server
-    server --> filter{"Privacy<br/>filter"}
-    filter --> log{"Query recorded<br/>in access log?"}
-    log -- "yes: data" --> claude
-    log -- "no: error" --> claude
+    cfg["Settings → Privacy<br/>(Private by default / Full)"] --> redact["Redactor (privacy.rs / redact.rs)<br/>masks VIN, profile and paths in Private"]
+    sess["Session + RecordingReport"] --> gen["obd_ai::markdown (v3.0.0)"]
+    gen --> redact
+    redact --> direct["Direct (COMPLETO_DIRETO.md)<br/>MixedRle + escaped TSV"]
+    redact --> code["Code (COMPLETO_CODIGO.md)<br/>B000 blocks + Python 3 decoder"]
+    direct & code --> regen{"Revision, privacy<br/>or language changed?"}
+    regen -- yes --> gen
+    regen -- no --> out(["Cached file reused from history"])
 ```
 
-### Debug mode (diary for the AI)
+### Developer Mode (RAM collector)
 
-Off by default. When turned on in the top bar or in **Settings → Debug mode**, each time the program opens a **session** starts in the `depuracao/` folder. Whoever writes something down does not wait for the disk: each part of the program hands the event to a queue, and a separate worker filters it (privacy), measures how long each adapter answer took and writes once a second. The app history records screens, controls, forms, dialogs and notices with their event times. When an alert from live readings starts or returns to the normal range, an entry goes into the same queue. No new command goes to the car.
+Disabled by default under **Settings → Developer Mode**. When enabled, `PreConnectRing` (256 KiB / 512 events before connecting) and `SessionDebugCollector` record connection events, live reads and 5 s `perf` summaries **in RAM only**. From the Developer Mode window you can filter and manually save the diary (and in real sessions, an optional debug archive can be saved in history). In Demo mode (P18) nothing is captured or written.
 
 ```mermaid
 flowchart LR
-    elm["Conversation with the adapter<br/>(sent / answer)"] --> q
-    link["Connection: ports, Bluetooth,<br/>drops, reconnections"] --> q
-    err["Errors and crashes"] --> q
-    ui["Screens, buttons,<br/>settings"] --> q
-    q["Queue<br/>(never blocks the program)"] --> w["Writer:<br/>privacy filter<br/>+ answer time"]
-    w --> files[("depuracao/&lt;session&gt;/<br/>sessao.json + eventos-001.jsonl...<br/>5 MB per file, 50 MB per session,<br/>200 MB in all")]
-    stop["Stop debugging"] --> drain["Writes queued events<br/>and ends the session"]
-    drain --> files
-    files -- "Save ZIP" --> zip["Export .zip<br/>(read-me for the AI + summary)"]
-    zip --> ai(["AI of your choice"])
-    files -- "if you allow it<br/>(AI access on)" --> mcp["OBD2 Scanner --mcp<br/>debug/tools.rs: sessions, summary, events"]
-    mcp --> claude(["Claude Desktop"])
+    elm["Conversation with adapter"] --> ring["PreConnectRing (256 KiB RAM)<br/>+ SessionDebugCollector (RAM)"]
+    perf["5 s perf summary<br/>(LinkStatsTracker + LivePollGuard)"] --> ring
+    ui["Screens, commands and alerts"] --> ring
+    ring --> filter["Global privacy filter<br/>(private / full)"]
+    filter --> view["Developer Mode window<br/>(debuglog.ts / filtered reader)"]
+    view -- "Save manually" --> disk[("historico/&lt;uuid&gt;/ (Kind::Debug)<br/>or .md / .jsonl file")]
 ```
 
 ### Data checked on the way in and out

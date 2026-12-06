@@ -43,7 +43,7 @@ impl DebugCapture {
         })
     }
 
-    pub(crate) fn filtered(mut self, privacy: Privacy, name: &str, vin: Option<&str>) -> Self {
+    pub fn filtered(mut self, privacy: Privacy, name: &str, vin: Option<&str>) -> Self {
         let mut redactor = Redactor::new(privacy);
         redactor.add_name(name);
         if let Some(vin) = vin {

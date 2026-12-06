@@ -29,7 +29,7 @@ import { PANEL_TITLE_MAX, duplicateNamedPanel, prefs, profile, removeNamedPanel,
 import { saveDiagnostics } from "../recording-diagnostics";
 import { currentHistoryVehicle, promptAfterRecording } from "../history";
 import { goToDisplacement } from "./engine-settings";
-import { canSaveLastMinutes, recordingStoppedNotice, saveLastMinutes } from "../blackbox";
+import { recordingStoppedNotice } from "../recording-events";
 import { PRESETS, PROBLEM_IDS, matchPreset, presetAfterClick, presetKeys, problemPanelKeys, type PresetId, type ProblemId } from "../presets";
 
 const CATEGORY_ORDER: Category[] = ["engine", "fuel", "air", "temperature", "emissions", "electrical", "vehicle"];
@@ -70,7 +70,7 @@ export async function toggleRecording({ prompt = true } = {}) {
   const activeId = state.recording.activeId;
   const recording = starting
     // A car without a confirmed owner does not enter the history.
-    ? await api.startRecording(connectionId, { ...currentHistoryVehicle(), demo: notSaving() }, captureFuelSnapshot())
+    ? await api.startRecording(connectionId, { ...currentHistoryVehicle(), demo: notSaving() }, captureFuelSnapshot(), getLang())
     : await api.stopRecording(activeId);
   if (state.connectionId !== connectionId) return;
   state.recording = recording;
@@ -359,8 +359,6 @@ export function mount(root: HTMLElement) {
     await busy(recBtn, toggleRecording);
     renderToolbar();
   }, "secondary", { "data-rec": "", "data-debug-action": "toggle-recording" });
-  // Black box: keep the last minutes now (the driver felt something odd).
-  const lastBtn = button(t("blackbox.saveLast"), () => void saveLastMinutes(), "ghost", { title: t("blackbox.saveLastHelp") });
   const chooseBtn = button(t("dashboard.choose"), () => {
     picker.hidden = !picker.hidden;
     if (!picker.hidden) renderPicker(true);
@@ -373,7 +371,6 @@ export function mount(root: HTMLElement) {
     recBtn.textContent = state.recording.recording ? t("dashboard.stopRecord") : t("dashboard.record");
     recBtn.disabled = isDemo() && !state.recording.recording;
     recBtn.className = `btn ${state.recording.recording ? "btn-danger" : "btn-secondary"}`;
-    lastBtn.hidden = !canSaveLastMinutes();
   };
 
   // Picker filter: kept while the picker is open and re-rendered.
@@ -1069,7 +1066,7 @@ export function mount(root: HTMLElement) {
 
   renderToolbar();
   page.append(
-    h("div", { class: "page-head" }, h("h1", null, t("dashboard.title"), " ", warmEl), h("div", { class: "toolbar" }, styleSeg, state.playback ? [] : [markButton(), lastBtn, problemButton, chooseBtn, recBtn, pollBtn])),
+    h("div", { class: "page-head" }, h("h1", null, t("dashboard.title"), " ", warmEl), h("div", { class: "toolbar" }, styleSeg, state.playback ? [] : [markButton(), problemButton, chooseBtn, recBtn, pollBtn])),
     state.playback ? "" : presetRow,
     state.playback ? "" : savedRow,
     state.playback ? "" : noticeRow,
@@ -1122,7 +1119,6 @@ export function mount(root: HTMLElement) {
       renderTrip();
       if (!picker.hidden) renderPicker();
     }),
-    on("blackbox", renderToolbar),
   ];
   void autoStartReading();
   return () => {

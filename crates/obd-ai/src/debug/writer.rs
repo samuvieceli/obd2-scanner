@@ -31,9 +31,8 @@ use serde_json::{Value, json};
 
 use super::redact::Redactor;
 use super::{Cat, Dir, Event, INFO_FILE, iso_ms, read, session_name};
-use crate::Result;
 use crate::privacy::Privacy;
-use crate::store::now_ms;
+use crate::{Result, now_ms};
 
 /// Events waiting for the writer before new ones are dropped (counted).
 const QUEUE: usize = 20_000;

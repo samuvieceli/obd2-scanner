@@ -12,7 +12,11 @@ function localSettings() {
 async function setup() {
   localSettings();
   vi.doMock("./ui", () => ({ toast: vi.fn(), fmtValue: (_k: string, v: number) => String(v), unitOf: () => "" }));
-  vi.doMock("./blackbox", () => ({ alertTriggered: vi.fn() }));
+  const recordAlertEvent = vi.fn(async () => true);
+  vi.doMock("./api", async (original) => {
+    const mod = await original<typeof import("./api")>();
+    return { ...mod, api: { ...mod.api, recordAlertEvent } };
+  });
   const debugEvent = vi.fn();
   vi.doMock("./debuglog", async (original) => ({
     ...await original<typeof import("./debuglog")>(),
@@ -26,14 +30,14 @@ async function setup() {
     t += step;
     store.pushFrame({ t_ms: t, values, missing: [], deferred: [], rate_hz: 1 } as unknown as LiveFrame);
   };
-  return { alerts, send, state: store.state, debugEvent };
+  return { alerts, send, state: store.state, debugEvent, recordAlertEvent };
 }
 
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.resetModules();
   vi.doUnmock("./ui");
-  vi.doUnmock("./blackbox");
+  vi.doUnmock("./api");
   vi.doUnmock("./debuglog");
 });
 

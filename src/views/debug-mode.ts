@@ -12,8 +12,7 @@ import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { api, type DebugSession, type DebugStatus } from "../api";
 import { debugOn, flushDebugEvents, onDebugChange, pauseDebugEvents, resumeDebugEvents, setDebugOn } from "../debuglog";
 import { currentHistoryVehicle, historyFileName } from "../history";
-import { offerAnalysis } from "../analysis-export";
-import { emit, state } from "../store";
+import { emit } from "../store";
 import { canImportVehicleData } from "../recording-owner";
 import { fmtNum, getLang, t } from "../i18n";
 import { busy, button, clear, errorText, h, infoTip, section, timestampForFile, toast } from "../ui";
@@ -21,17 +20,18 @@ import { busy, button, clear, errorText, h, infoTip, section, timestampForFile, 
 const when = (ms: number) => new Date(ms).toLocaleString(getLang(), { dateStyle: "short", timeStyle: "short" });
 const megabytes = (bytes: number) => fmtNum(bytes / (1024 * 1024), bytes < 10 * 1024 * 1024 ? 1 : 0);
 
-async function saveZip(ids: string[]) {
+async function saveMd(ids: string[]) {
   if (!canImportVehicleData()) return toast(t("carSave.importBlocked"), "info");
   const item = ids.length === 1
     ? (await api.historyList().catch(() => [])).find((entry) => entry.id === `debug:${ids[0]}`)
     : undefined;
-  const path = await pickExport(`${item ? historyFileName(item) : `depuracao-obd2-${timestampForFile()}`}.zip`);
+  const path = await pickExport(`${item ? historyFileName(item) : `depuracao-obd2-${timestampForFile()}`}.md`);
   if (!path || !canImportVehicleData()) return;
   await flushDebugEvents();
-  const bytes = await api.debugExport(ids, path);
+  const bytes = await api.debugExport(ids, path, getLang() === "pt-BR");
   emit("history");
-  toast(t("debug.exported", { size: megabytes(bytes) }), "ok");
+  toast(t("common.saved", { path }), "ok");
+  void bytes;
 }
 
 async function changeDebugMode(on: boolean) {
@@ -50,7 +50,6 @@ async function changeDebugMode(on: boolean) {
   }
 
   const current = (await api.debugStatus()).writer.session;
-  const recording = state.recording.activeId;
   try {
     await pauseDebugEvents();
     const stopped = await api.debugSet(false);
@@ -61,13 +60,12 @@ async function changeDebugMode(on: boolean) {
     resumeDebugEvents();
     throw error;
   }
-  if (current) await offerAnalysis("debug", current, recording ?? undefined);
   if (current && await ask(t("debug.saveStopped"), {
     title: t("debug.title"),
-    okLabel: t("debug.saveZip"),
+    okLabel: t("debug.export"),
     cancelLabel: t("debug.notNow"),
   })) {
-    await saveZip([current]);
+    await saveMd([current]);
   }
 }
 
@@ -122,9 +120,9 @@ export function debugSection(offs: (() => void)[]): HTMLElement {
     await apply(api.debugStatus());
   }
 
-  async function exportZip(btn: HTMLButtonElement) {
+  async function exportMd(btn: HTMLButtonElement) {
     if (!st || !chosen.size) return;
-    await busy(btn, () => saveZip([...chosen]));
+    await busy(btn, () => saveMd([...chosen]));
   }
 
   function sessionRow(s: DebugSession, current: boolean): HTMLElement {
@@ -203,32 +201,7 @@ export function debugSection(offs: (() => void)[]): HTMLElement {
       h("p", { class: "muted small" }, s.privacy === "full" ? t("debug.privacyFull") : t("debug.privacyPrivate")),
     );
 
-    // The AI access reads the sessions too, when the owner allows it.
-    if (s.aiEnabled) {
-      body.append(
-        h(
-          "label",
-          { class: "check" },
-          h("input", {
-            type: "checkbox",
-            checked: s.aiDebugSessions,
-            onchange: (e: Event) => {
-              const on = (e.target as HTMLInputElement).checked;
-              void api
-                .aiSetDebugSessions(on)
-                .catch((err) => toast(errorText(err), "error"))
-                .then(() => apply(api.debugStatus()));
-            },
-          }),
-          h("span", null, t("debug.shareAi")),
-          infoTip(t("debug.shareAiHelp")),
-        ),
-      );
-    } else {
-      body.append(h("p", { class: "muted small" }, t("debug.shareAiOff")));
-    }
-
-    const exportBtn = button(t("debug.export"), () => void exportZip(exportBtn), "primary");
+    const exportBtn = button(t("debug.export"), () => void exportMd(exportBtn), "primary");
     exportBtn.disabled = !chosen.size;
     const sep = s.folder.includes("\\") ? "\\" : "/";
     const folderTarget = s.sessions.length ? `${s.folder.replace(/[\\/]+$/, "")}${sep}${s.sessions[0].id}` : s.folder;
