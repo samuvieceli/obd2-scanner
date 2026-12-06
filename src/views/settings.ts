@@ -354,7 +354,7 @@ function privacySection(): HTMLElement {
 
   const choose = async (next: "private" | "full") => {
     if (saving || next === current) return;
-    if (next === "full" && !(await ask(t("ai.fullConfirm"), { title: t("ai.privacy"), kind: "warning", okLabel: t("ai.fullAccept"), cancelLabel: t("common.cancel") }))) {
+    if (next === "full" && !(await ask(t("ai.fullConfirm"), { title: t("ai.privacyTitle"), kind: "warning", okLabel: t("ai.fullAccept"), cancelLabel: t("common.cancel") }))) {
       render();
       return;
     }
@@ -389,8 +389,8 @@ function privacySection(): HTMLElement {
   const render = () => {
     clear(body);
     body.append(
-      radio("private", t("ai.private"), t("ai.privateHelp")),
-      radio("full", t("ai.full"), t("ai.fullHelp")),
+      radio("private", t("ai.privacyPrivate"), t("ai.privacyPrivateHelp")),
+      radio("full", t("ai.privacyFull"), t("ai.privacyFullHelp")),
     );
   };
 
@@ -400,7 +400,7 @@ function privacySection(): HTMLElement {
     render();
   }).catch(() => undefined);
 
-  return section(t("ai.privacy"), body);
+  return section(t("ai.privacyTitle"), body);
 }
 
 function connectionSection(): HTMLElement {
