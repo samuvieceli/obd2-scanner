@@ -93,6 +93,9 @@ const LPG: FuelProps = FuelProps {
 
 /// Mixes `pct`% (by volume) of `b` into `a`, weighting AFR and LHV by mass.
 pub fn blend(a: FuelProps, b: FuelProps, pct: f64) -> FuelProps {
+    if !pct.is_finite() {
+        return a;
+    }
     let vb = (pct / 100.0).clamp(0.0, 1.0);
     let ma = a.density * (1.0 - vb);
     let mb = b.density * vb;
@@ -284,39 +287,172 @@ pub fn instant_economy(lph: Option<f64>, speed: Option<f64>) -> Option<f64> {
     (kmpl <= 100.0).then_some(kmpl)
 }
 
-/// Computes `(calc_fuel_flow_lph, calc_economy_kmpl)` for each frame in
-/// `session.frames`, preserving sparse-frame freshness and explicit `missing`
-/// semantics matching `recordingValues()` in `src/fuel-calculation.ts`.
-pub fn session_derived_series(session: &Session) -> Vec<(Option<f64>, Option<f64>)> {
-    let mut seen: HashMap<&str, (f64, f64)> = HashMap::new();
-    let mut previous = f64::NEG_INFINITY;
-    let mut out = Vec::with_capacity(session.frames.len());
-    let snapshot = session.fuel_snapshot.as_ref();
+/// Fastest real speed change, in m/s² (~1.5 g; matches `src/speedcheck.ts`).
+const MAX_ACCEL_MS2: f64 = 15.0;
+const ALWAYS_OK_KMH: f64 = 10.0;
 
-    for frame in &session.frames {
-        let t = frame.t_ms as f64 / 1000.0;
-        if t < previous || t - previous > 10.0 {
-            seen.clear();
-        }
-        previous = t;
-        for key in &frame.missing {
-            seen.remove(key.as_str());
-        }
-        for (key, &value) in &frame.values {
-            if value.is_finite() {
-                seen.insert(key, (t, value));
-            } else {
-                seen.remove(key);
-            }
-        }
-        seen.retain(|key, (sample_t, _)| t - *sample_t <= value_max_age(key));
+pub fn implausible_speed_jump(prev: f64, v: f64, dt_s: f64) -> bool {
+    let dv = (v - prev).abs();
+    dv > ALWAYS_OK_KMH && dt_s > 0.0 && (dv / 3.6) / dt_s > MAX_ACCEL_MS2
+}
 
-        let reading = fuel_reading(|k| seen.get(k).map(|(_, v)| *v), snapshot);
-        let lph = reading.map(|r| r.lph);
-        let economy = instant_economy(lph, seen.get("speed").map(|(_, v)| *v));
-        out.push((lph, economy));
+/// Drops isolated garbage speed spikes while passing cached values through unchanged.
+#[derive(Default)]
+pub struct SpeedFilter {
+    last: Option<(f64, f64)>,
+    rejected: bool,
+    seen: Option<(f64, f64, Option<f64>)>,
+}
+
+impl SpeedFilter {
+    pub fn push(&mut self, t: f64, v: Option<f64>, read_at: Option<f64>) -> Option<f64> {
+        let v = v.filter(|x| x.is_finite())?;
+        if let (Some(ra), Some((sr, sv, sres))) = (read_at, self.seen)
+            && ra == sr
+            && sv == v
+        {
+            return sres;
+        }
+        let result = self.judge(t, v);
+        self.seen = read_at.map(|ra| (ra, v, result));
+        result
     }
 
+    fn judge(&mut self, t: f64, v: f64) -> Option<f64> {
+        if let Some((lt, lv)) = self.last
+            && t > lt
+            && !self.rejected
+            && implausible_speed_jump(lv, v, t - lt)
+        {
+            self.rejected = true;
+            return None;
+        }
+        self.rejected = false;
+        self.last = Some((t, v));
+        Some(v)
+    }
+
+    pub fn reset(&mut self) {
+        self.last = None;
+        self.rejected = false;
+        self.seen = None;
+    }
+}
+
+pub struct SessionFuelSample {
+    pub lph: Option<f64>,
+    pub economy: Option<f64>,
+    pub fuel_touched: bool,
+    pub speed_touched: bool,
+}
+
+fn is_fuel_input_key(key: &str) -> bool {
+    matches!(
+        key,
+        "fuel_rate"
+            | "maf"
+            | "intake_map"
+            | "intake_temp"
+            | "rpm"
+            | "ethanol_percent"
+            | "engine_load"
+    )
+}
+
+/// Incremental tracker matching `recordingValues()` + `SpeedFilter` across sparse frames.
+pub struct SessionFuelTracker<'a> {
+    seen: HashMap<&'a str, (f64, f64)>,
+    previous: f64,
+    speed_filter: SpeedFilter,
+    speed_read_t: Option<f64>,
+    snapshot: Option<&'a FuelSnapshot>,
+}
+
+impl<'a> SessionFuelTracker<'a> {
+    pub fn new(snapshot: Option<&'a FuelSnapshot>) -> Self {
+        Self {
+            seen: HashMap::new(),
+            previous: f64::NEG_INFINITY,
+            speed_filter: SpeedFilter::default(),
+            speed_read_t: None,
+            snapshot,
+        }
+    }
+
+    pub fn push(&mut self, frame: &'a crate::session::Frame) -> SessionFuelSample {
+        let t = frame.t_ms as f64 / 1000.0;
+        if t < self.previous || t - self.previous > 10.0 {
+            self.seen.clear();
+            self.speed_filter.reset();
+            self.speed_read_t = None;
+        }
+        self.previous = t;
+
+        let mut fuel_touched = false;
+        let mut speed_touched = false;
+
+        for key in &frame.missing {
+            let k = key.as_str();
+            self.seen.remove(k);
+            if k == "speed" {
+                self.speed_read_t = None;
+                speed_touched = true;
+            }
+            if is_fuel_input_key(k) {
+                fuel_touched = true;
+            }
+        }
+        for (key, &value) in &frame.values {
+            if key == "speed" {
+                speed_touched = true;
+            }
+            if is_fuel_input_key(key) {
+                fuel_touched = true;
+            }
+            if value.is_finite() {
+                self.seen.insert(key, (t, value));
+                if key == "speed" {
+                    let age_s = frame.speed_age_ms.unwrap_or(0) as f64 / 1000.0;
+                    self.speed_read_t = Some((t - age_s).max(0.0));
+                }
+            } else {
+                self.seen.remove(key);
+                if key == "speed" {
+                    self.speed_read_t = None;
+                }
+            }
+        }
+        self.seen
+            .retain(|key, (sample_t, _)| t - *sample_t <= value_max_age(key));
+        if !self.seen.contains_key("speed") {
+            self.speed_read_t = None;
+        }
+
+        let reading = fuel_reading(|k| self.seen.get(k).map(|(_, v)| *v), self.snapshot);
+        let lph = reading.map(|r| r.lph);
+        let speed = self
+            .speed_filter
+            .push(t, self.seen.get("speed").map(|(_, v)| *v), self.speed_read_t);
+        let economy = instant_economy(lph, speed);
+        SessionFuelSample {
+            lph,
+            economy,
+            fuel_touched,
+            speed_touched: speed_touched || fuel_touched,
+        }
+    }
+}
+
+/// Computes `(calc_fuel_flow_lph, calc_economy_kmpl)` for each frame in
+/// `session.frames`, preserving sparse-frame freshness, speed-spike filtering,
+/// and explicit `missing` semantics.
+pub fn session_derived_series(session: &Session) -> Vec<(Option<f64>, Option<f64>)> {
+    let mut tracker = SessionFuelTracker::new(session.fuel_snapshot.as_ref());
+    let mut out = Vec::with_capacity(session.frames.len());
+    for frame in &session.frames {
+        let s = tracker.push(frame);
+        out.push((s.lph, s.economy));
+    }
     out
 }
 

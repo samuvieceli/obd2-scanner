@@ -3,7 +3,7 @@
 // Mode 06) and what happened along the trip (minimum, average and maximum
 // of each parameter, findings, charts of the main parameters).
 import { fmtNum, getLang, msgs, pidText, t } from "../i18n";
-import { escapeHtml as e, displayValue, fmtValue, unitOf } from "../ui";
+import { escapeHtml as e, decimalsFor, displayValue, fmtValue, unitOf } from "../ui";
 import { dtcPatterns } from "../dtcpatterns";
 import { findingCausesHtml, findingText } from "./findings";
 import { fmtTest, monitorName, testName } from "./diagnostics";
@@ -12,6 +12,7 @@ import type { HistoryBaseline } from "../history";
 import { makerInfoAdvice, needsMakerInfo } from "../dtcadvice";
 import { eventLabel } from "../recording-events";
 import { canAddress } from "../units";
+import { FUELS, isDieselFuel, migrateFuel } from "../fuels";
 import { PERF_TESTS } from "../perf";
 import { fmtDistance, testLabel } from "./performance";
 
@@ -72,21 +73,25 @@ export interface ReportOptions {
   currentFuel?: string | null;
 }
 
+function fuelCategory(fuel: string | null | undefined, ethanolPct: number | undefined): "ethanol" | "gasoline" | "diesel" | "lpg" | null {
+  if (ethanolPct != null) return ethanolPct >= 50 ? "ethanol" : "gasoline";
+  if (!fuel) return null;
+  if (fuel === "flex_ethanol") return "ethanol";
+  if (fuel === "flex_gasoline") return "gasoline";
+  const normalized = migrateFuel(fuel);
+  if (normalized === "auto") return null;
+  if (isDieselFuel(normalized)) return "diesel";
+  const slot = FUELS[normalized].slot;
+  if (slot === "ethanol") return "ethanol";
+  if (slot === "lpg") return "lpg";
+  return "gasoline";
+}
+
 function sameFuelContext(currentFuel: string | null | undefined, ethanolPct: number | undefined, baseline: HistoryBaseline): boolean {
-  const curEth = ethanolPct != null ? ethanolPct >= 50 : (currentFuel === "ethanol" || currentFuel === "flex_ethanol");
-  const curGas = ethanolPct != null ? ethanolPct < 50 : (currentFuel === "gasoline" || currentFuel === "flex_gasoline");
-  const baseEth = baseline.ethanolPercent != null
-    ? baseline.ethanolPercent >= 50
-    : (baseline.fuelType === "ethanol" || baseline.fuelType === "flex_ethanol");
-  const baseGas = baseline.ethanolPercent != null
-    ? baseline.ethanolPercent < 50
-    : (baseline.fuelType === "gasoline" || baseline.fuelType === "flex_gasoline");
-  if ((curEth || baseEth) && curEth !== baseEth) return false;
-  if ((curGas || baseGas) && curGas !== baseGas) return false;
-  if (currentFuel && baseline.fuelType && (currentFuel === "diesel" || baseline.fuelType === "diesel")) {
-    return currentFuel === baseline.fuelType;
-  }
-  return true;
+  const cur = fuelCategory(currentFuel, ethanolPct);
+  const base = fuelCategory(baseline.fuelType, baseline.ethanolPercent ?? undefined);
+  if (cur && base) return cur === base;
+  return !cur && !base || cur === null || base === null;
 }
 
 function executiveSummaryHtml(r: RecordingReport, startDtcs: DiagnosticSnapshot["dtcs"], endDtcs: DiagnosticSnapshot["dtcs"], linkStats: DiagnosticSnapshot["link_stats"]): string {
@@ -199,8 +204,12 @@ function historicalComparisonHtml(r: RecordingReport, opts?: ReportOptions): str
     const delta = curVal - prevAvg;
     const u = unitOf(pidKey);
     const fmt = (x: number) => `${fmtValue(pidKey, x)}${u ? ` ${u}` : ""}`;
-    const sign = delta > 0 ? "+" : "";
-    rows.push(`<tr><th>${e(pidText(pidKey).name)}</th><td>${e(fmt(curVal))}</td><td>${e(fmt(prevAvg))}</td><td>${e(`${sign}${fmtValue(pidKey, delta)}${u ? ` ${u}` : ""}`)}</td></tr>`);
+    const fmtDelta = (x: number) => {
+      const scaled = displayValue(pidKey, x) - displayValue(pidKey, 0);
+      const sign = scaled > 0 ? "+" : "";
+      return `${sign}${fmtNum(scaled, Math.max(1, decimalsFor(pidKey)))}${u ? ` ${u}` : ""}`;
+    };
+    rows.push(`<tr><th>${e(pidText(pidKey).name)}</th><td>${e(fmt(curVal))}</td><td>${e(fmt(prevAvg))}</td><td>${e(fmtDelta(delta))}</td></tr>`);
   }
   if (!rows.length) return "";
   return `<h2>${e(t("report.historyCompareTitle"))}</h2><p class="muted">${e(t("report.historyCompareDesc", { count: compatible.length }))}</p><table><tr><th>${e(t("report.historyCompareParam"))}</th><th>${e(t("report.historyCompareCurrent"))}</th><th>${e(t("report.historyCompareAvg"))}</th><th>${e(t("report.historyCompareDelta"))}</th></tr>${rows.join("")}</table>`;
@@ -232,7 +241,7 @@ export function buildReportHtml(r: RecordingReport, name?: string, opts?: Report
     [t("report.duration"), clock(r.duration_s)],
     [t("report.readings"), fmtNum(r.frames, 0)],
   );
-  if (r.automatic) recRows.push([t("report.kind"), t("blackbox.automatic")]);
+  if (r.automatic) recRows.push([t("report.kind"), t("recording.automatic")]);
   const faults = (r.events ?? []).filter((event): event is AutoEvent => event.kind !== "alert" && !("performance" in event));
   const alerts = (r.events ?? []).filter((event): event is AutoEvent => event.kind === "alert");
   const eventText = (list: typeof faults) => list.map((ev) => `${clock(ev.t_ms / 1000)} ${eventLabel(ev)}`).join(" · ");
@@ -449,6 +458,10 @@ export function buildReportHtml(r: RecordingReport, name?: string, opts?: Report
           const u = unitOf(s.key);
           const status = s.key === "closed_loop_b1";
           const cell = (x: number) => `${e(fmtValue(s.key, x))}${u ? ` ${e(u)}` : ""}`;
+          const deltaCell = (x: number) => {
+            const scaled = Math.abs(displayValue(s.key, x) - displayValue(s.key, 0));
+            return `${e(fmtNum(scaled, Math.max(1, decimalsFor(s.key))))}${u ? ` ${e(u)}` : ""}`;
+          };
           const range = ({ min, max }: { min: number; max: number }) => min === max ? cell(min) : cell(min) + " – " + cell(max);
           const ranges = s.phases
             ? (["running", "stopped_or_starting", "unknown"] as const).flatMap((phase) => {
@@ -460,7 +473,7 @@ export function buildReportHtml(r: RecordingReport, name?: string, opts?: Report
             ? t("report.closedLoopShare", { value: fmtNum(100 * (s.time_avg ?? s.avg), 1) })
             : cell(s.time_avg ?? s.avg);
           const distribution = !status && s.p05 !== undefined && s.p95 !== undefined && s.std_dev !== undefined
-            ? `P05 · ${cell(s.p05)}<br>P95 · ${cell(s.p95)}<br>σ · ${cell(s.std_dev)}`
+            ? `P05 · ${cell(s.p05)}<br>P95 · ${cell(s.p95)}<br>σ · ${deltaCell(s.std_dev)}`
             : "—";
           const senders = (s.sources ?? []).map((id) => canAddress(id)).join(", ");
           const source = s.key === "battery_voltage" ? t("report.sourceAdapter")
@@ -571,7 +584,18 @@ export function seriesSvg(
   const span = Math.max(durationS, t_[t_.length - 1] ?? 0, 1e-9);
   const x = (s: number) => PAD.l + (s / span) * (W - PAD.l - PAD.r);
   const y = (v: number) => PAD.t + (1 - (v - lo) / (hi - lo)) * (H - PAD.t - PAD.b);
-  const pts = t_.map((s, i) => `${x(s).toFixed(1)},${y(vals[i]).toFixed(1)}`).join(" ");
+  const segments: string[][] = [];
+  let currentSeg: string[] = [];
+  for (let i = 0; i < t_.length; i++) {
+    const v = vals[i];
+    if (Number.isFinite(v)) {
+      currentSeg.push(`${x(t_[i]).toFixed(1)},${y(v).toFixed(1)}`);
+    } else if (currentSeg.length) {
+      segments.push(currentSeg);
+      currentSeg = [];
+    }
+  }
+  if (currentSeg.length) segments.push(currentSeg);
   const fmt = (v: number) => fmtNum(v, Math.abs(hi - lo) < 10 ? 1 : 0);
   const grid = [lo, (lo + hi) / 2, hi]
     .map((v) => `<line x1="${PAD.l}" x2="${W - PAD.r}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}" stroke="#e5e7eb"/><text x="${PAD.l - 6}" y="${(y(v) + 4).toFixed(1)}" text-anchor="end">${e(fmt(v))}</text>`)
@@ -587,7 +611,11 @@ export function seriesSvg(
       return `<rect class="shade-${z.kind}" x="${x1.toFixed(1)}" y="${PAD.t}" width="${Math.max(1, x2 - x1).toFixed(1)}" height="${H - PAD.t - PAD.b}" ${fill}/>`;
     })
     .join("");
-  const line = `<polyline points="${pts}" fill="none" stroke="#0e7490" stroke-width="1.5" stroke-linejoin="round"/>`;
-  const points = dots ? t_.map((s, i) => `<circle cx="${x(s).toFixed(1)}" cy="${y(vals[i]).toFixed(1)}" r="2.5" fill="#0e7490"/>`).join("") : "";
+  const line = segments
+    .map((seg) => `<polyline points="${seg.join(" ")}" fill="none" stroke="#0e7490" stroke-width="1.5" stroke-linejoin="round"/>`)
+    .join("");
+  const points = dots
+    ? t_.map((s, i) => (Number.isFinite(vals[i]) ? `<circle cx="${x(s).toFixed(1)}" cy="${y(vals[i]).toFixed(1)}" r="2.5" fill="#0e7490"/>` : "")).join("")
+    : "";
   return `<figure><figcaption>${e(title)}</figcaption><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${e(title)}" font-size="11" fill="#555">${grid}${shade}${markLines}${line}${points}<text x="${PAD.l}" y="${H - 4}">0:00</text><text x="${W - PAD.r}" y="${H - 4}" text-anchor="end">${e(clock(span))}</text></svg></figure>`;
 }

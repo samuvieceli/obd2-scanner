@@ -443,62 +443,74 @@ fn prepare_block<'a>(
 }
 
 #[derive(Serialize)]
-struct DirectReadingColumn {
-    values: Vec<RleItem<f64>>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    at: Vec<IndexItem>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    omit_at: Vec<IndexItem>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    ages_ms: Vec<RleItem<Option<u64>>>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    ecu: Vec<(usize, Option<u32>)>,
+struct DirectReadingColumn<'b> {
+    values: &'b [RleItem<f64>],
+    #[serde(skip_serializing_if = "slice_is_empty")]
+    at: &'b [IndexItem],
+    #[serde(skip_serializing_if = "slice_is_empty")]
+    omit_at: &'b [IndexItem],
+    #[serde(skip_serializing_if = "slice_is_empty")]
+    ages_ms: &'b [RleItem<Option<u64>>],
+    #[serde(skip_serializing_if = "slice_is_empty")]
+    ecu: &'b [(usize, Option<u32>)],
+}
+
+fn slice_is_empty<T>(s: &[T]) -> bool {
+    s.is_empty()
 }
 
 #[derive(Serialize)]
-struct DirectBlock<'a> {
-    block: String,
+struct DirectBlock<'b> {
+    block: &'b str,
     start_ms: u64,
-    frames_dt_ms: Vec<RleItem<u64>>,
-    readings: BTreeMap<&'a str, DirectReadingColumn>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    missing: Vec<(usize, Vec<&'a str>)>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    precise: Vec<IndexItem>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    speed_ages_rle: Vec<RleItem<Option<u64>>>,
+    frames_dt_ms: &'b [RleItem<u64>],
+    readings: BTreeMap<&'b str, DirectReadingColumn<'b>>,
+    #[serde(skip_serializing_if = "slice_is_empty")]
+    missing: &'b [(usize, Vec<&'b str>)],
+    #[serde(skip_serializing_if = "slice_is_empty")]
+    precise: &'b [IndexItem],
+    #[serde(skip_serializing_if = "slice_is_empty")]
+    speed_ages_rle: &'b [RleItem<Option<u64>>],
 }
 
-impl<'a> DirectBlock<'a> {
-    fn from_prepared(block: PreparedBlock<'a>) -> Self {
+impl<'b> DirectBlock<'b> {
+    fn from_prepared<'a: 'b>(block: &'b PreparedBlock<'a>) -> Self {
         let mut readings = BTreeMap::new();
-        for col in block.columns {
-            let (at, omit_at) = match col.presence {
-                Presence::Full => (Vec::new(), Vec::new()),
-                Presence::At(items) => (items, Vec::new()),
-                Presence::OmitAt(items) => (Vec::new(), items),
+        for col in &block.columns {
+            let (at, omit_at): (&[IndexItem], &[IndexItem]) = match &col.presence {
+                Presence::Full => (&[], &[]),
+                Presence::At(items) => (items.as_slice(), &[]),
+                Presence::OmitAt(items) => (&[], items.as_slice()),
             };
             readings.insert(
                 col.key,
                 DirectReadingColumn {
-                    values: col.values,
+                    values: &col.values,
                     at,
                     omit_at,
-                    ages_ms: col.ages_ms,
-                    ecu: col.ecu,
+                    ages_ms: &col.ages_ms,
+                    ecu: &col.ecu,
                 },
             );
         }
         Self {
-            block: block.block,
+            block: &block.block,
             start_ms: block.start_ms,
-            frames_dt_ms: block.frames_dt_ms,
+            frames_dt_ms: &block.frames_dt_ms,
             readings,
-            missing: block.missing,
-            precise: block.precise,
-            speed_ages_rle: block.speed_ages_rle,
+            missing: &block.missing,
+            precise: &block.precise,
+            speed_ages_rle: &block.speed_ages_rle,
         }
     }
+}
+
+/// Pre-processed session and debug payload reused when emitting both Direct and Code Markdown files.
+pub struct PreparedExport<'a> {
+    context_json: Option<String>,
+    channels: Vec<&'a str>,
+    blocks: Vec<PreparedBlock<'a>>,
+    debug: Option<(String, Vec<(i64, Value)>)>,
 }
 
 pub struct Export<'a> {
@@ -629,7 +641,13 @@ impl Export<'_> {
             }
         }
         if let Some((root, id)) = self.debug {
-            let report = read::summary(root, id, self.privacy)?;
+            let report = read::summary_with(
+                root,
+                id,
+                self.privacy,
+                self.profile_name,
+                self.vin,
+            )?;
             let _ = writeln!(summary, "\n### {}\n", self.text("Depuração", "Debug diary"));
             for (heading, key) in [
                 (self.text("Eventos", "Events"), "events"),
@@ -637,7 +655,11 @@ impl Export<'_> {
                 (self.text("Adaptador", "Adapter"), "adapter"),
             ] {
                 if let Some(value) = report.get(key) {
-                    let _ = writeln!(summary, "- {heading} · {}", cell(&value.to_string()));
+                    let _ = writeln!(
+                        summary,
+                        "- {heading} · {}",
+                        cell(&filter.text(&value.to_string()))
+                    );
                 }
             }
             if let Some(errors) = report["errors"].as_array() {
@@ -646,7 +668,7 @@ impl Export<'_> {
                         summary,
                         "- {} × {}",
                         error["count"],
-                        cell(error["text"].as_str().unwrap_or(""))
+                        cell(&filter.text(error["text"].as_str().unwrap_or("")))
                     );
                 }
             }
@@ -654,7 +676,113 @@ impl Export<'_> {
         Ok(summary)
     }
 
+    /// Pre-computes context, 5-minute blocks, and filtered debug rows once so
+    /// multiple Markdown formats can be emitted in a single pass.
+    pub fn prepare(&self) -> Result<PreparedExport<'_>> {
+        let mut filter = self.report_filter();
+        let (context_json, channels, blocks) = if let Some(session) = self.session {
+            let mut context = serde_json::json!({
+                "format_version": session.format_version,
+                "started_at_unix_ms": session.started_at_unix_ms,
+                "app_version": session.app_version,
+                "adapter": session.adapter,
+                "protocol": session.protocol,
+                "vehicle": session.vehicle,
+                "fuel_snapshot": session.fuel_snapshot,
+                "channel_catalog": metadata::channel_catalog(session),
+                "pid_support_snapshots": metadata::pid_support_snapshots(session),
+                "diagnostics": metadata::diagnostics_for_context(session),
+                "events": session.events,
+                "marks": session.marks,
+                "automatic": session.automatic,
+            });
+            filter.learn(&context);
+            filter.apply(&mut context);
+            let context_json = fence_safe_json(&context)?;
+            let private = self.privacy == Privacy::Private;
+            let channels: Vec<&str> = session
+                .frames
+                .iter()
+                .flat_map(|f| {
+                    f.values
+                        .keys()
+                        .chain(f.missing.iter().map(String::as_str))
+                })
+                .filter(|k| !private || !sensitive_key(k))
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect();
+            let mut ecu_state = BTreeMap::new();
+            let blocks = session
+                .frames
+                .chunk_by(|a, b| a.t_ms / BLOCK_MS == b.t_ms / BLOCK_MS)
+                .enumerate()
+                .map(|(idx, frames)| prepare_block(idx, frames, self.privacy, &mut ecu_state))
+                .collect();
+            (Some(context_json), channels, blocks)
+        } else {
+            (None, Vec::new(), Vec::new())
+        };
+
+        let debug = if let Some((root, id)) = self.debug {
+            let (mut info, events) = read::filtered_with(
+                root,
+                id,
+                self.privacy,
+                self.profile_name,
+                self.vin,
+            )?;
+            filter.learn(&info);
+            filter.apply(&mut info);
+            let info_json = fence_safe_json(&info)?;
+            let mut rows = Vec::new();
+            for e in events {
+                let mut json = serde_json::to_value(&e)?;
+                filter.apply(&mut json);
+                rows.push((e.ms as i64, json));
+            }
+            Some((info_json, rows))
+        } else if let Some(jsonl_path) = self.debug_jsonl {
+            let (mut info, raw_rows) = crate::debug::collector::read_filtered_jsonl(
+                jsonl_path,
+                self.privacy,
+                self.profile_name,
+                self.vin,
+            )?;
+            filter.learn(&info);
+            filter.apply(&mut info);
+            let info_json = fence_safe_json(&info)?;
+            let mut rows = Vec::with_capacity(raw_rows.len());
+            for (t_ms, e) in raw_rows {
+                let mut json = serde_json::to_value(&e)?;
+                filter.apply(&mut json);
+                rows.push((t_ms, json));
+            }
+            Some((info_json, rows))
+        } else {
+            None
+        };
+
+        Ok(PreparedExport {
+            context_json,
+            channels,
+            blocks,
+            debug,
+        })
+    }
+
     pub fn write(&self, out: &mut impl Write, summary: &str, format: AnalysisFormat) -> Result<()> {
+        let prepared = self.prepare()?;
+        self.write_prepared(out, summary, &prepared, format)
+    }
+
+    pub fn write_prepared(
+        &self,
+        out: &mut impl Write,
+        summary: &str,
+        prepared: &PreparedExport<'_>,
+        format: AnalysisFormat,
+    ) -> Result<()> {
         let (title, notice) = match format {
             AnalysisFormat::Direct => (
                 self.text("COMPLETO (DIRETO)", "COMPLETE (DIRECT)"),
@@ -680,35 +808,22 @@ impl Export<'_> {
                 PYTHON_DECODER
             )?;
         }
-        self.write_details(out, format)
+        self.write_details_prepared(out, prepared, format)
     }
 
-    fn write_details(&self, out: &mut impl Write, format: AnalysisFormat) -> Result<()> {
-        let mut filter = self.report_filter();
-        if let Some(session) = self.session {
+    fn write_details_prepared(
+        &self,
+        out: &mut impl Write,
+        prepared: &PreparedExport<'_>,
+        format: AnalysisFormat,
+    ) -> Result<()> {
+        if let Some(context_json) = &prepared.context_json {
             writeln!(out, "\n## {}\n", self.text("Dados da gravação", "Recording data"))?;
-            let mut context = serde_json::json!({
-                "format_version": session.format_version,
-                "started_at_unix_ms": session.started_at_unix_ms,
-                "app_version": session.app_version,
-                "adapter": session.adapter,
-                "protocol": session.protocol,
-                "vehicle": session.vehicle,
-                "fuel_snapshot": session.fuel_snapshot,
-                "channel_catalog": metadata::channel_catalog(session),
-                "pid_support_snapshots": metadata::pid_support_snapshots(session),
-                "diagnostics": metadata::diagnostics_for_context(session),
-                "events": session.events,
-                "marks": session.marks,
-                "automatic": session.automatic,
-            });
-            filter.learn(&context);
-            filter.apply(&mut context);
             writeln!(
                 out,
                 "### {}\n\n```json\n{}\n```\n",
                 self.text("Contexto e diagnóstico", "Context and diagnostics"),
-                fence_safe_json(&context)?
+                context_json
             )?;
 
             match format {
@@ -721,33 +836,15 @@ impl Export<'_> {
                             "5-min blocks (`B000` in `block_index`): `frames_dt_ms`, `values`, `ages_ms`, `speed_ages_rle` use mixed RLE (`[v, n]` for runs >= 3); `at`/`omit_at`/`precise` use scalars or inclusive `[start, end]` (>= 3); `ecu` persists across blocks."
                         )
                     )?;
-                    let mut ecu_state = BTreeMap::new();
-                    for (idx, frames) in session
-                        .frames
-                        .chunk_by(|a, b| a.t_ms / BLOCK_MS == b.t_ms / BLOCK_MS)
-                        .enumerate()
-                    {
-                        let prep = prepare_block(idx, frames, self.privacy, &mut ecu_state);
+                    for prep in &prepared.blocks {
                         let line = serde_json::to_value(DirectBlock::from_prepared(prep))?;
                         writeln!(out, "{}", fence_safe_json(&line)?)?;
                     }
                     writeln!(out, "```")?;
                 }
                 AnalysisFormat::Code => {
-                    let private = self.privacy == Privacy::Private;
-                    let channels: Vec<&str> = session
-                        .frames
-                        .iter()
-                        .flat_map(|f| {
-                            f.values
-                                .keys()
-                                .chain(f.missing.iter().map(String::as_str))
-                        })
-                        .filter(|k| !private || !sensitive_key(k))
-                        .collect::<BTreeSet<_>>()
-                        .into_iter()
-                        .collect();
-                    let ch_idx: BTreeMap<&str, usize> = channels
+                    let ch_idx: BTreeMap<&str, usize> = prepared
+                        .channels
                         .iter()
                         .enumerate()
                         .map(|(i, &k)| (k, i))
@@ -756,40 +853,34 @@ impl Export<'_> {
                     writeln!(
                         out,
                         "{}",
-                        fence_safe_json(&serde_json::json!({"channels": channels}))?
+                        fence_safe_json(&serde_json::json!({"channels": prepared.channels}))?
                     )?;
-                    let mut ecu_state = BTreeMap::new();
-                    for (idx, frames) in session
-                        .frames
-                        .chunk_by(|a, b| a.t_ms / BLOCK_MS == b.t_ms / BLOCK_MS)
-                        .enumerate()
-                    {
-                        let prep = prepare_block(idx, frames, self.privacy, &mut ecu_state);
+                    for prep in &prepared.blocks {
                         let readings: Vec<Value> = prep
                             .columns
-                            .into_iter()
+                            .iter()
                             .map(|col| {
                                 let ci = ch_idx[col.key];
-                                let (pm, ps) = match col.presence {
+                                let (pm, ps) = match &col.presence {
                                     Presence::Full => (0u8, Value::Null),
                                     Presence::At(v) => (1, serde_json::to_value(v)?),
                                     Presence::OmitAt(v) => (2, serde_json::to_value(v)?),
                                 };
                                 let mut arr = vec![
                                     serde_json::json!(ci),
-                                    serde_json::to_value(col.values)?,
+                                    serde_json::to_value(&col.values)?,
                                     serde_json::json!(pm),
                                     ps,
                                 ];
                                 let ages_v = if col.ages_ms.is_empty() {
                                     Value::Null
                                 } else {
-                                    serde_json::to_value(col.ages_ms)?
+                                    serde_json::to_value(&col.ages_ms)?
                                 };
                                 let ecu_v = if col.ecu.is_empty() {
                                     Value::Null
                                 } else {
-                                    serde_json::to_value(col.ecu)?
+                                    serde_json::to_value(&col.ecu)?
                                 };
                                 if !ecu_v.is_null() {
                                     arr.push(ages_v);
@@ -805,9 +896,9 @@ impl Export<'_> {
                         } else {
                             let pairs: Vec<Value> = prep
                                 .missing
-                                .into_iter()
+                                .iter()
                                 .map(|(fi, ks)| {
-                                    let ids: Vec<usize> = ks.into_iter().map(|k| ch_idx[k]).collect();
+                                    let ids: Vec<usize> = ks.iter().map(|k| ch_idx[*k]).collect();
                                     serde_json::json!([fi, ids])
                                 })
                                 .collect();
@@ -816,17 +907,17 @@ impl Export<'_> {
                         let prec_v = if prep.precise.is_empty() {
                             Value::Null
                         } else {
-                            serde_json::to_value(prep.precise)?
+                            serde_json::to_value(&prep.precise)?
                         };
                         let spd_v = if prep.speed_ages_rle.is_empty() {
                             Value::Null
                         } else {
-                            serde_json::to_value(prep.speed_ages_rle)?
+                            serde_json::to_value(&prep.speed_ages_rle)?
                         };
                         let mut row = vec![
                             serde_json::json!(prep.block),
                             serde_json::json!(prep.start_ms),
-                            serde_json::to_value(prep.frames_dt_ms)?,
+                            serde_json::to_value(&prep.frames_dt_ms)?,
                             Value::Array(readings),
                         ];
                         if !spd_v.is_null() {
@@ -842,22 +933,9 @@ impl Export<'_> {
                 }
             }
         }
-        if let Some((root, id)) = self.debug {
-            let (mut info, events) = read::filtered(root, id, self.privacy)?;
-            filter.learn(&info);
-            filter.apply(&mut info);
-            let rows: Vec<(i64, _)> = events.into_iter().map(|e| (e.ms as i64, e)).collect();
-            self.write_debug_section(out, format, &info, rows, &mut filter)?;
-        } else if let Some(jsonl_path) = self.debug_jsonl {
-            let (mut info, rows) = crate::debug::collector::read_filtered_jsonl(
-                jsonl_path,
-                self.privacy,
-                self.profile_name,
-                self.vin,
-            )?;
-            filter.learn(&info);
-            filter.apply(&mut info);
-            self.write_debug_section(out, format, &info, rows, &mut filter)?;
+
+        if let Some((info_json, rows)) = &prepared.debug {
+            self.write_debug_section(out, format, info_json, rows)?;
         }
         Ok(())
     }
@@ -866,23 +944,20 @@ impl Export<'_> {
         &self,
         out: &mut impl Write,
         format: AnalysisFormat,
-        info: &Value,
-        rows: Vec<(i64, crate::debug::Event)>,
-        filter: &mut Filter,
+        info_json: &str,
+        rows: &[(i64, Value)],
     ) -> Result<()> {
         writeln!(
             out,
             "\n## {}\n\n### {}\n\n```json\n{}\n```\n",
             self.text("Eventos da depuração", "Debug events"),
             self.text("Sessão", "Session"),
-            fence_safe_json(info)?,
+            info_json,
         )?;
         match format {
             AnalysisFormat::Direct => {
                 writeln!(out, "```tsv\nms\tcat\tdir\tdur_ms\ttext\tdata")?;
-                for (t_ms, event) in rows {
-                    let mut json = serde_json::to_value(&event)?;
-                    filter.apply(&mut json);
+                for (t_ms, json) in rows {
                     let cat = json["cat"].as_str().unwrap_or("");
                     let dir = json["dir"].as_str().unwrap_or("");
                     let dur = json["dur_ms"].as_u64().map_or_else(String::new, |d| d.to_string());
@@ -906,9 +981,7 @@ impl Export<'_> {
                     "{}",
                     fence_safe_json(&serde_json::json!({"cats": cats, "dirs": dirs}))?
                 )?;
-                for (t_ms, event) in rows {
-                    let mut json = serde_json::to_value(&event)?;
-                    filter.apply(&mut json);
+                for (t_ms, json) in rows {
                     let cat_s = json["cat"].as_str().unwrap_or("system");
                     let ci = cats.iter().position(|&c| c == cat_s).unwrap_or(5);
                     let di = json["dir"]
@@ -1433,6 +1506,59 @@ mod tests {
             assert_eq!(orig.sources.iter().count(), dec.sources.len());
         }
         assert!(dbg_rows.iter().any(|r| r.4 == "AT\tOK\n```fence"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reexporting_full_diary_in_private_hides_profile_name_and_hex_vin() {
+        let dir = std::env::temp_dir().join(format!("obd-ai-diary-priv-{}", uuid_simple()));
+        let rec = crate::debug::writer::Recorder::new();
+        let vin = "9BWZZZ377VT004251";
+        let hex_vin: String = vin
+            .bytes()
+            .map(|b| format!("{b:02X}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let id = rec
+            .start(
+                &dir,
+                Privacy::Full,
+                serde_json::json!({ "profile": "Meu Onix" }),
+            )
+            .unwrap();
+        rec.record(
+            crate::debug::Cat::Error,
+            None,
+            "falha em Meu Onix",
+            None,
+        );
+        rec.record(crate::debug::Cat::Elm, Some(crate::debug::Dir::Tx), "22F100", None);
+        rec.record(
+            crate::debug::Cat::Elm,
+            Some(crate::debug::Dir::Rx),
+            &format!("62 F1 00 {hex_vin}"),
+            None,
+        );
+        rec.stop();
+
+        let export = Export {
+            vin: Some(vin),
+            profile_name: Some("Meu Onix"),
+            session: None,
+            report: None,
+            annotations: &[],
+            debug: Some((&dir, &id)),
+            debug_jsonl: None,
+            privacy: Privacy::Private,
+            portuguese: true,
+        };
+        let summary = export.summary().unwrap();
+        assert!(!summary.contains("Meu Onix"), "{summary}");
+        let mut md = Vec::new();
+        export.write(&mut md, &summary, AnalysisFormat::Direct).unwrap();
+        let md = String::from_utf8(md).unwrap();
+        assert!(!md.contains("Meu Onix"), "{md}");
+        assert!(!md.contains(&hex_vin), "{md}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

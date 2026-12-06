@@ -88,14 +88,26 @@ fn debug_vehicle(
     let mut capture = CAPTURE.lock().unwrap();
     let owner =
         serde_json::to_vec(&vehicle).map_err(|error| CmdError::other("debug_folder", error))?;
-    DIARY
-        .start_owned_until(&root, state.privacy(), session_info(app), end, &owner)
-        .map_err(io_error)?;
-    if let Some(vin) = &vehicle.vin {
-        DIARY.add_vin(vin);
+    let mut secrets: Vec<String> = ["USERNAME", "USER"]
+        .iter()
+        .filter_map(|var| std::env::var(var).ok())
+        .collect();
+    if let Some(name) = &vehicle.profile_name {
+        secrets.push(name.clone());
     }
+    let secret_refs: Vec<&str> = secrets.iter().map(String::as_str).collect();
+    DIARY
+        .start_owned_until_with_secrets(
+            &root,
+            state.privacy(),
+            session_info(app),
+            end,
+            &owner,
+            &secret_refs,
+            vehicle.vin.as_deref(),
+        )
+        .map_err(io_error)?;
     *capture = Some(vehicle);
-    hide_os_user();
     note_existing_connection(state);
     Ok(())
 }
@@ -169,8 +181,10 @@ impl SessionDebugHub {
 }
 
 static SESSION_DEBUG: Mutex<SessionDebugHub> = Mutex::new(SessionDebugHub::new());
+static DEMO_CAPTURE: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn set_demo_capture(demo: bool) {
+    DEMO_CAPTURE.store(demo, Ordering::Relaxed);
     if let Ok(mut hub) = SESSION_DEBUG.lock() {
         hub.demo = demo;
         if demo {
@@ -237,6 +251,9 @@ fn record_ram(
 
 /// A line of the conversation with the adapter.
 pub fn elm(dir: LogDirection, text: &str) {
+    if DEMO_CAPTURE.load(Ordering::Relaxed) {
+        return;
+    }
     let dir = match dir {
         LogDirection::Tx => Dir::Tx,
         LogDirection::Rx => Dir::Rx,
@@ -249,25 +266,20 @@ pub fn elm(dir: LogDirection, text: &str) {
 
 /// Opening the adapter, state of the link.
 pub fn link(text: &str, data: Option<Value>) {
+    if DEMO_CAPTURE.load(Ordering::Relaxed) {
+        return;
+    }
     DIARY.record(Cat::Link, None, text, data.clone());
     record_ram(Cat::Link, None, text, data, true);
 }
 
 /// An error worth looking at.
 pub fn error(text: &str, data: Option<Value>) {
+    if DEMO_CAPTURE.load(Ordering::Relaxed) {
+        return;
+    }
     DIARY.record(Cat::Error, None, text, data.clone());
     record_ram(Cat::Error, None, text, data, true);
-}
-
-/// Hides the Windows user name wherever it appears (also in folders outside
-/// `C:\Users`, such as a portable copy in `D:\Name\`). Names under 4 letters
-/// are not hidden: they would blank ordinary words.
-fn hide_os_user() {
-    for var in ["USERNAME", "USER"] {
-        if let Ok(name) = std::env::var(var) {
-            DIARY.add_name(&name);
-        }
-    }
 }
 
 /// A file the program wrote. The diary keeps the type and hides the path in
@@ -286,6 +298,9 @@ pub fn saved(kind: &str, path: &Path) {
 
 /// Speed of the readings.
 pub fn perf(text: &str, data: Value) {
+    if DEMO_CAPTURE.load(Ordering::Relaxed) {
+        return;
+    }
     DIARY.record(Cat::Perf, None, text, Some(data.clone()));
     record_ram(Cat::Perf, None, text, Some(data), true);
 }
@@ -362,7 +377,7 @@ fn windows_version() -> Option<String> {
 pub fn install_panic_hook() {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        if DIARY.is_on() {
+        if DIARY.try_is_on() {
             let trace = std::backtrace::Backtrace::force_capture().to_string();
             let thread = std::thread::current().name().unwrap_or("?").to_owned();
             DIARY.record(
@@ -553,9 +568,17 @@ pub(crate) struct DebugStatus {
     history_error: Option<CmdError>,
 }
 
-fn status(root: &Path, privacy: Privacy) -> DebugStatus {
+fn status(state: &AppState, root: &Path, privacy: Privacy) -> DebugStatus {
     let cfg = DebugConfig::load(root);
-    let sessions = read::list(root);
+    let mut sessions = read::list(root);
+    let mut seen: std::collections::HashSet<String> =
+        sessions.iter().map(|s| s.id.clone()).collect();
+    for entry in history::debug_entries(state) {
+        if seen.insert(entry.id.clone()) {
+            sessions.push(entry);
+        }
+    }
+    sessions.sort_by(|a, b| b.id.cmp(&a.id));
     DebugStatus {
         enabled: cfg.active(now_ms()),
         since_unix_ms: cfg.since_unix_ms,
@@ -578,11 +601,12 @@ pub(crate) async fn debug_status(
     let root = folder(&state)?;
     let privacy = state.privacy();
     blocking(move || {
+        let state = app.state::<AppState>();
         let mut deadline = DEADLINE.lock().unwrap();
         let history_error = expire_if_due(&app, &root, &mut deadline, now_ms()).err();
         Ok(DebugStatus {
             history_error,
-            ..status(&root, privacy)
+            ..status(&state, &root, privacy)
         })
     })
     .await
@@ -630,7 +654,7 @@ pub(crate) async fn debug_set(
         };
         Ok(DebugStatus {
             history_error: expiry_error.or(history_error),
-            ..status(&root, privacy)
+            ..status(&state, &root, privacy)
         })
     })
     .await
@@ -700,9 +724,8 @@ pub(crate) fn debug_context(
     if !current_link(&state, connection_id, link_revision) || !on() {
         return;
     }
-    for s in secrets.iter().take(100) {
-        DIARY.add_name(s);
-    }
+    let secrets: Vec<String> = secrets.into_iter().take(100).collect();
+    DIARY.add_names(secrets);
     DIARY.learn(settings.clone());
     DIARY.record(Cat::Config, None, "settings", Some(settings));
 }
@@ -734,8 +757,15 @@ pub(crate) async fn debug_export(
     let dest = crate::files::write_grant(&state, &path, &["md"])?;
     let portuguese = portuguese.unwrap_or(true);
     blocking(move || {
+        let state = app.state::<AppState>();
         DIARY.flush(Duration::from_secs(3));
-        let owner_path = root.join(&id).join(Recorder::OWNER_FILE);
+        let export_root = if read::session_dir(&root, &id).is_ok() {
+            root
+        } else {
+            history::debug_session_root(&state, &id)
+                .ok_or_else(|| io_error(obd_ai::Error::NotFound))?
+        };
+        let owner_path = export_root.join(&id).join(Recorder::OWNER_FILE);
         let vehicle: HistoryVehicle = std::fs::read(&owner_path)
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
@@ -745,7 +775,7 @@ pub(crate) async fn debug_export(
             session: None,
             report: None,
             annotations: &[],
-            debug: Some((&root, &id)),
+            debug: Some((&export_root, &id)),
             debug_jsonl: None,
             privacy,
             portuguese,
@@ -761,7 +791,6 @@ pub(crate) async fn debug_export(
             .map_err(|e| CmdError::other("debug_folder", e))?
             .len();
         saved("debug_export", &dest);
-        let state = app.state::<AppState>();
         let _ = history::mark_debug_saved(&state, &id);
         Ok(n)
     })
@@ -785,12 +814,19 @@ pub(crate) async fn debug_delete(app: AppHandle, id: Option<String>) -> CmdResul
         {
             return Err(io_error(obd_ai::Error::NotFound));
         }
+        let archived_existed = id
+            .as_deref()
+            .is_some_and(|sid| history::has_debug_archive(&state, sid).unwrap_or(false));
         history::remove_debug_archives(&state, id.as_deref(), current.as_deref())?;
         match id {
-            Some(id) => read::delete(&root, &id).map_err(io_error)?,
+            Some(id) => match read::delete(&root, &id) {
+                Ok(()) => {}
+                Err(obd_ai::Error::NotFound) if archived_existed => {}
+                Err(error) => return Err(io_error(error)),
+            },
             None => read::delete_all(&root, current.as_deref()).map_err(io_error)?,
         }
-        Ok(status(&root, privacy))
+        Ok(status(&state, &root, privacy))
     })
     .await
 }

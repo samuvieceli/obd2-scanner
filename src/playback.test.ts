@@ -3,6 +3,7 @@ import type { AutoEvent, DtcInfo, Session } from "./api";
 import { faultFreezeFrame, faultSamples } from "./playback-faults";
 import { isSeeking, jumpToFault, seek, setSpeed, startPlayback, stopPlayback, togglePlay, type Playback } from "./playback";
 import { on, state } from "./store";
+import { initTrip, trip } from "./trip";
 
 vi.mock("./api", () => ({ api: { interpretFrames: async () => [] } }));
 
@@ -172,5 +173,42 @@ describe("fault playback", () => {
       expect(state.latest).toEqual(ref.latest);
     }
     offFrame();
+  });
+
+  it("avoids duplicate checkpoints across long gaps and preserves trip totals on backward seek", () => {
+    const offTrip = initTrip();
+    try {
+      const gapSession: Session = {
+        ...recording,
+        marks: [],
+        events: [],
+        diagnostics: [],
+        frames: [
+          { t_ms: 0, values: { speed: 72, maf: 10, rpm: 2000 } },
+          { t_ms: 5_000, values: { speed: 72, maf: 10, rpm: 2000 } },
+          { t_ms: 10_000, values: { speed: 72, maf: 10, rpm: 2000 } },
+          { t_ms: 15_000, values: { speed: 72, maf: 10, rpm: 2000 } },
+          { t_ms: 300_000, values: { speed: 72, maf: 10, rpm: 2000 } }, // 285s gap
+          { t_ms: 305_000, values: { speed: 72, maf: 10, rpm: 2000 } },
+        ],
+      };
+      startPlayback("gap", gapSession);
+      // Only one checkpoint for the 285s gap (at 20s) instead of 28 identical clones
+      expect(player().checkpoints.map((c) => c.tMs)).toEqual([0, 10_000, 20_000]);
+
+      seek(15_000);
+      vi.advanceTimersByTime(10);
+      const expectedDistAt15 = trip.distanceKm;
+      expect(expectedDistAt15).toBeCloseTo(0.3, 4);
+
+      seek(305_000);
+      vi.advanceTimersByTime(10);
+      seek(15_000);
+      vi.advanceTimersByTime(10);
+      expect(trip.distanceKm).toBeCloseTo(expectedDistAt15, 4);
+      expect(trip.timeS).toBe(15);
+    } finally {
+      offTrip();
+    }
   });
 });

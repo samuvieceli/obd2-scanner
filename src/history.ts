@@ -33,7 +33,7 @@ export interface HistoryBaseline {
   fuelType?: string | null;
   ethanolPercent?: number | null;
   dtcCount: number;
-  findingCount: number;
+  findingCount?: number;
 }
 
 export interface HistoryEventSummary {

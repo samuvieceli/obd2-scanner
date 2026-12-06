@@ -67,6 +67,7 @@ pub fn events_file(n: u32) -> String {
 enum Msg {
     Event(Event),
     Name(String),
+    Names(Vec<String>),
     Vin(String),
     Learn(Value),
     Privacy(Privacy),
@@ -150,6 +151,8 @@ impl Recorder {
             Limits::default(),
             Some(expires_at),
             None,
+            &[],
+            None,
         )
     }
 
@@ -168,6 +171,33 @@ impl Recorder {
             Limits::default(),
             Some(expires_at),
             Some(owner),
+            &[],
+            None,
+        )
+    }
+
+    /// Starts or renews an owned session, seeding `Redactor` with `names` and `vin`
+    /// before writing `sessao.json` to disk.
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_owned_until_with_secrets(
+        &self,
+        root: &Path,
+        privacy: Privacy,
+        info: Value,
+        expires_at: u64,
+        owner: &[u8],
+        names: &[&str],
+        vin: Option<&str>,
+    ) -> Result<String> {
+        self.start_session(
+            root,
+            privacy,
+            info,
+            Limits::default(),
+            Some(expires_at),
+            Some(owner),
+            names,
+            vin,
         )
     }
 
@@ -178,9 +208,10 @@ impl Recorder {
         info: Value,
         limits: Limits,
     ) -> Result<String> {
-        self.start_session(root, privacy, info, limits, None, None)
+        self.start_session(root, privacy, info, limits, None, None, &[], None)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn start_session(
         &self,
         root: &Path,
@@ -189,6 +220,8 @@ impl Recorder {
         limits: Limits,
         expires_at: Option<u64>,
         owner: Option<&[u8]>,
+        names: &[&str],
+        vin: Option<&str>,
     ) -> Result<String> {
         let mut guard = self.running.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(r) = guard.as_mut() {
@@ -209,6 +242,10 @@ impl Recorder {
         let dir = root.join(&id);
         std::fs::create_dir_all(&dir)?;
         let mut redactor = Redactor::new(privacy);
+        redactor.add_names(names);
+        if let Some(vin) = vin {
+            redactor.add_vin(vin);
+        }
         if let Value::Object(m) = &mut info {
             m.insert("session".into(), json!(id));
             m.insert("started_at".into(), json!(iso_ms(now)));
@@ -314,9 +351,23 @@ impl Recorder {
         }
     }
 
+    /// Whether a session is being written (returns `false` without blocking if the lock is currently held).
+    pub fn try_is_on(&self) -> bool {
+        self.running
+            .try_lock()
+            .is_ok_and(|g| g.as_ref().is_some_and(|r| r.accepts_events_at(now_ms())))
+    }
+
     /// A name to hide (profile name, plate).
     pub fn add_name(&self, name: &str) {
         self.send(Msg::Name(name.to_owned()));
+    }
+
+    /// Adds a batch of names to hide in one message.
+    pub fn add_names(&self, names: Vec<String>) {
+        if !names.is_empty() {
+            self.send(Msg::Names(names));
+        }
     }
 
     /// A chassis number to hide, also spelled in hex.
@@ -394,6 +445,7 @@ impl Writer {
             match rx.recv_timeout(FLUSH_EVERY) {
                 Ok(Msg::Event(e)) => self.write(e),
                 Ok(Msg::Name(n)) => self.redactor.add_name(&n),
+                Ok(Msg::Names(names)) => self.redactor.add_names(names),
                 Ok(Msg::Vin(v)) => self.redactor.add_vin(&v),
                 Ok(Msg::Learn(v)) => self.redactor.learn(&v),
                 Ok(Msg::Privacy(p)) => self.redactor.set_privacy(p),
@@ -711,5 +763,31 @@ mod tests {
         let st = rec.status();
         assert!(st.session.is_some());
         rec.stop();
+    }
+
+    #[test]
+    fn start_owned_with_secrets_masks_portable_user_and_profile_in_sessao_json() {
+        let root = folder("initial-secrets");
+        let rec = Recorder::new();
+        let id = rec
+            .start_owned_until_with_secrets(
+                &root,
+                Privacy::Private,
+                json!({
+                    "data_folder": r"D:\SamuelVieceli\obd2",
+                    "program": r"D:\SamuelVieceli\obd2\obd2.exe",
+                    "note": "Carro do Onix",
+                }),
+                now_ms() + 60_000,
+                br#"{"profileId":"p1"}"#,
+                &["SamuelVieceli", "Onix"],
+                Some("9BWZZZ377VT004251"),
+            )
+            .unwrap();
+        rec.stop();
+        let info = std::fs::read_to_string(root.join(&id).join(INFO_FILE)).unwrap();
+        assert!(!info.contains("SamuelVieceli"), "{info}");
+        assert!(!info.contains("Onix"), "{info}");
+        let _ = std::fs::remove_dir_all(root);
     }
 }

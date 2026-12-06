@@ -96,13 +96,22 @@ function noteAlert(text: string, data: { key: string; value: number; limit?: num
   debugEvent("ui", text, { ...data, at_unix_ms: Date.now() });
 }
 
+function clearAlertsState() {
+  outCount.clear();
+  countedAt.clear();
+  outSince.clear();
+  if (!activeAlerts.size && !activeDetails.size) return;
+  for (const key of activeAlerts) closeOpenAlertHistory(key);
+  activeDetails.clear();
+  if (!activeAlerts.size) return;
+  activeAlerts.clear();
+  emit("alerts");
+}
+
 function check() {
   const p = prefs();
   if (!p.alertsEnabled) {
-    if (activeAlerts.size) {
-      activeAlerts.clear();
-      emit("alerts");
-    }
+    clearAlertsState();
     return;
   }
   let changed = false;
@@ -132,13 +141,15 @@ function check() {
         changed = true;
       }
       outCount.delete(rule.key);
+      outSince.delete(rule.key);
       continue;
     }
     const out = (rule.above !== null && v > rule.above) || (rule.below !== null && v < rule.below);
-    // Hysteresis: leave the alert state only 2% inside the limit.
-    const margin = Math.max(Math.abs(rule.above ?? rule.below ?? 0) * 0.02, 0.1);
+    // Hysteresis: leave each limit 2% back inside its own safe bound (or 0.1 minimum).
+    const aboveMargin = rule.above !== null ? Math.max(Math.abs(rule.above) * 0.02, 0.1) : 0;
+    const belowMargin = rule.below !== null ? Math.max(Math.abs(rule.below) * 0.02, 0.1) : 0;
     const back =
-      (rule.above === null || v < rule.above - margin) && (rule.below === null || v > rule.below + margin);
+      (rule.above === null || v < rule.above - aboveMargin) && (rule.below === null || v > rule.below + belowMargin);
     // Count a new reading only once, not every frame it is still recent in.
     const readAt = state.history.get(rule.key)?.t.at(-1);
     const fresh = !countedAt.has(rule.key) || countedAt.get(rule.key) !== readAt;
@@ -182,23 +193,22 @@ function check() {
 }
 
 export function initAlerts(): () => void {
-  const clearAlerts = () => {
-    outCount.clear();
-    countedAt.clear();
-    outSince.clear();
-    activeDetails.clear();
-    if (!activeAlerts.size) return;
-    activeAlerts.clear();
-    emit("alerts");
-  };
   const resetSessionHistory = () => {
     alertHistory.length = 0;
-    clearAlerts();
+    clearAlertsState();
   };
+  let replaying = !!state.playback;
   const offs = [
     on("frame", check),
     on("profile", resetSessionHistory),
     on("car-save", resetSessionHistory),
+    on("seek", clearAlertsState),
+    on("playback", () => {
+      if (!!state.playback !== replaying) {
+        replaying = !!state.playback;
+        clearAlertsState();
+      }
+    }),
     on("connection", () => {
       if (state.connection !== "connected") {
         lastAlert.clear();
@@ -208,6 +218,6 @@ export function initAlerts(): () => void {
   ];
   return () => {
     offs.forEach((f) => f());
-    clearAlerts();
+    clearAlertsState();
   };
 }

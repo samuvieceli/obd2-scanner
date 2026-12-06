@@ -49,10 +49,40 @@ const VERSION = 2;
 const META = "journeys";
 const LOGS = "journeyLogs";
 const BATCHES = "journeyBatches";
+export const JOURNEY_RETENTION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+export const JOURNEY_RETENTION_MAX_COUNT = 30;
 
 type LogHeader = { id: string; log: JourneyLog } | { id: string; keys: string[] };
 type Batch = { id: string; from: number; rows: JourneyLog["rows"]; breaks: number[] };
 const batchesOf = (id: string) => IDBKeyRange.bound([id, 0], [id, Number.MAX_SAFE_INTEGER]);
+
+export function expiredJourneyIds(entries: JourneyMeta[], nowMs = Date.now()): string[] {
+  const cutoff = nowMs - JOURNEY_RETENTION_MAX_AGE_MS;
+  const inactive = entries
+    .filter((m) => !m.active)
+    .sort((a, b) => (b.endedAt ?? b.startedAt) - (a.endedAt ?? a.startedAt));
+  return inactive
+    .filter((m, idx) => idx >= JOURNEY_RETENTION_MAX_COUNT || (m.endedAt ?? m.startedAt) < cutoff)
+    .map((m) => m.id);
+}
+
+function pruneInactiveInTx(tx: IDBTransaction, nowMs = Date.now()) {
+  const metaStore = tx.objectStore(META);
+  const req = metaStore.getAll?.();
+  if (!req) return;
+  req.onsuccess = () => {
+    const entries = Array.isArray(req.result) ? (req.result as JourneyMeta[]) : [];
+    const dropIds = expiredJourneyIds(entries, nowMs);
+    if (!dropIds.length) return;
+    const logStore = tx.objectStore(LOGS);
+    const batchStore = tx.objectStore(BATCHES);
+    for (const id of dropIds) {
+      metaStore.delete(id);
+      logStore.delete(id);
+      batchStore.delete(batchesOf(id));
+    }
+  };
+}
 
 let dbPromise: Promise<IDBDatabase> | null = null;
 
@@ -150,7 +180,7 @@ export async function restoreMissingLog(id: string, profileId: string, log: Jour
 /** Saves the list entry and, when given, the rows. Returns false when storage failed. */
 export async function saveJourney(meta: JourneyMeta, log?: JourneyLog, { insertOnly = false } = {}): Promise<boolean> {
   try {
-    await run(log ? [META, LOGS, BATCHES] : [META], "readwrite", (tx) => {
+    await run([META, LOGS, BATCHES], "readwrite", (tx) => {
       const entries = tx.objectStore(META);
       if (insertOnly) entries.add(meta);
       else entries.put(meta);
@@ -158,6 +188,7 @@ export async function saveJourney(meta: JourneyMeta, log?: JourneyLog, { insertO
         tx.objectStore(LOGS).put({ id: meta.id, log });
         tx.objectStore(BATCHES).delete(batchesOf(meta.id));
       }
+      if (!meta.active) pruneInactiveInTx(tx);
     });
     return true;
   } catch {
@@ -184,6 +215,7 @@ export async function saveJourneyBatch(meta: JourneyMeta, log: JourneyLog, from:
         if (batch.rows.length) parts.put(batch);
         logs.put({ id, keys: log.keys });
         tx.objectStore(META).put(meta);
+        if (!meta.active) pruneInactiveInTx(tx);
       };
     });
     return true;

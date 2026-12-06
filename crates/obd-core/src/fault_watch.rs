@@ -107,7 +107,9 @@ impl FaultWatch {
         }
         if stored.is_some() {
             self.stored_sync_pending = false;
-            if std::mem::take(&mut self.mil_turned_on) && faults.is_empty() {
+            if std::mem::take(&mut self.mil_turned_on)
+                && !faults.iter().any(|f| f.kind == "dtc_stored")
+            {
                 faults.push(Fault {
                     kind: "mil",
                     code: stored

@@ -76,11 +76,35 @@ impl Redactor {
 
     /// A text to hide as a whole word (profile name, plate).
     pub fn add_name(&mut self, name: &str) {
+        if self.push_name(name) {
+            self.rebuild();
+        }
+    }
+
+    /// Adds a batch of names and rebuilds the filter once.
+    pub fn add_names<I, S>(&mut self, names: I)
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        let mut changed = false;
+        for name in names {
+            if self.push_name(name.as_ref()) {
+                changed = true;
+            }
+        }
+        if changed {
+            self.rebuild();
+        }
+    }
+
+    fn push_name(&mut self, name: &str) -> bool {
         let name = name.trim();
         if !name.is_empty() && !self.names.iter().any(|n| n == name) {
             self.names.push(name.to_owned());
-            self.rebuild();
+            return true;
         }
+        false
     }
 
     /// A chassis number to hide anywhere, also spelled in hex bytes.

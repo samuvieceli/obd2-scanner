@@ -169,7 +169,6 @@ pub(crate) struct SessionBaseline {
     pub fuel_type: Option<String>,
     pub ethanol_percent: Option<f64>,
     pub dtc_count: usize,
-    pub finding_count: usize,
 }
 
 impl SessionBaseline {
@@ -204,7 +203,6 @@ impl SessionBaseline {
             fuel_type: session.fuel_snapshot.as_ref().map(|f| f.fuel.clone()),
             ethanol_percent: stat_avg("ethanol_percent"),
             dtc_count,
-            finding_count: report.findings.len(),
         }
     }
 }
@@ -259,6 +257,10 @@ pub(crate) struct HistoryEntry {
     pub saved: bool,
     pub archived_at_unix_ms: u64,
     pub revision: u64,
+    #[serde(default)]
+    pub diagnostics_revision: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report_diagnostics_revision: Option<u64>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub annotations: Vec<RecordingAnnotation>,
     pub derived_ready: bool,
@@ -288,6 +290,8 @@ impl Default for HistoryEntry {
             saved: false,
             archived_at_unix_ms: 0,
             revision: 1,
+            diagnostics_revision: 1,
+            report_diagnostics_revision: None,
             annotations: Vec::new(),
             derived_ready: false,
             derived_revision: 0,
@@ -349,6 +353,7 @@ impl HistoryEntry {
             duration_ms,
             archived_at_unix_ms: now_ms(),
             revision: 1,
+            diagnostics_revision: 1,
             ..Default::default()
         }
     }
@@ -664,33 +669,60 @@ pub(crate) fn build_derived_artifacts(
     let session_id = format!("session:{source_id}");
     let meta;
     let session_owned;
+    let cached_report;
+    let folder = root.join(source_id);
+    let report_path = folder.join(REPORT_FILE);
     {
         let _archive = state.history_io.lock().unwrap();
         meta = entry(&root, &session_id)?;
-        let folder = root.join(source_id);
+        let report_fresh = meta.report_diagnostics_revision == Some(meta.diagnostics_revision)
+            && report_path.exists();
+        cached_report = if report_fresh {
+            read_optional_json::<RecordingReport>(&report_path)?
+        } else {
+            None
+        };
         let has_extra_diag = folder.join("diagnostics.json").exists();
-        if let Some(mem) = in_mem_session
-            && meta.revision == 1
-            && !has_extra_diag
-        {
-            let report = RecordingReport::from_session(mem);
-            drop(_archive);
-            return write_derived_with_session(
-                state,
-                &root,
-                source_id,
-                &meta,
-                mem,
-                &report,
-                privacy,
-                portuguese,
-                &mut on_step,
-            );
+        if let Some(mem) = in_mem_session {
+            if !has_extra_diag {
+                let report = match cached_report {
+                    Some(r) => r,
+                    None => RecordingReport::from_session(mem),
+                };
+                drop(_archive);
+                return write_derived_with_session(
+                    state,
+                    &root,
+                    source_id,
+                    &meta,
+                    mem,
+                    &report,
+                    cached_report.is_some(),
+                    privacy,
+                    portuguese,
+                    &mut on_step,
+                );
+            }
+            let extra_snapshots =
+                read_optional_json::<Vec<Snapshot>>(&folder.join("diagnostics.json"))?;
+            let mut overlay = mem.clone();
+            if let Some(snaps) = extra_snapshots {
+                overlay.diagnostics.extend(snaps);
+            }
+            if let Some(vin) = &meta.vehicle.vin {
+                overlay.vehicle.vin = Some(vin.clone());
+            }
+            session_owned = Some(overlay);
+        } else {
+            session_owned = Some(load_from(&root, &session_id)?);
         }
-        session_owned = Some(load_from(&root, &session_id)?);
     }
     let session = session_owned.as_ref().unwrap();
-    let report = RecordingReport::from_session(session);
+    let report_cached = cached_report.is_some();
+    let report = match cached_report {
+        Some(r) => r,
+        None => RecordingReport::from_session(session),
+    };
     write_derived_with_session(
         state,
         &root,
@@ -698,6 +730,7 @@ pub(crate) fn build_derived_artifacts(
         &meta,
         session,
         &report,
+        report_cached,
         privacy,
         portuguese,
         &mut on_step,
@@ -712,6 +745,7 @@ fn write_derived_with_session(
     meta_snapshot: &HistoryEntry,
     session: &Session,
     report: &RecordingReport,
+    report_cached: bool,
     privacy: Privacy,
     portuguese: bool,
     on_step: &mut impl FnMut(u8),
@@ -720,7 +754,9 @@ fn write_derived_with_session(
         return Err(not_found());
     }
     let folder = root.join(source_id);
-    write_json(&folder.join(REPORT_FILE), report)?;
+    if !report_cached {
+        write_json(&folder.join(REPORT_FILE), report)?;
+    }
 
     let debug_jsonl_path = folder.join(DEBUG_JSONL_FILE);
     let debug_jsonl = debug_jsonl_path.exists().then_some(debug_jsonl_path.as_path());
@@ -737,14 +773,15 @@ fn write_derived_with_session(
     let summary = export.summary()?;
 
     on_step(3);
-    let direct_bytes = write_md_file(&folder.join(DIRECT_MD_FILE), |out| {
-        export.write(out, &summary, AnalysisFormat::Direct)
-    })?;
-
-    on_step(4);
-    let code_bytes = write_md_file(&folder.join(CODE_MD_FILE), |out| {
-        export.write(out, &summary, AnalysisFormat::Code)
-    })?;
+    let (direct_bytes, code_bytes) = write_both_md_files(
+        &folder.join(DIRECT_MD_FILE),
+        &folder.join(CODE_MD_FILE),
+        |direct_out, code_out| {
+            let res = export.write_both(&summary, direct_out, code_out);
+            on_step(4);
+            res
+        },
+    )?;
 
     let baseline = SessionBaseline::from_session_report(session, report);
     let event_summary = EventSummary::from_session(session, Some(report));
@@ -756,6 +793,7 @@ fn write_derived_with_session(
     if let Ok(mut current) = entry(root, &session_id) {
         current.derived_ready = true;
         current.derived_revision = meta_snapshot.revision;
+        current.report_diagnostics_revision = Some(meta_snapshot.diagnostics_revision);
         current.privacy_rendered = Some(privacy);
         current.portuguese_rendered = Some(portuguese);
         current.session_bytes = session_bytes;
@@ -770,24 +808,34 @@ fn write_derived_with_session(
     prune_with_protected(state, root, Some(source_id))
 }
 
-fn write_md_file(
-    path: &Path,
-    write_fn: impl FnOnce(&mut BufWriter<File>) -> CmdResult<()>,
-) -> CmdResult<u64> {
-    files::verify_target(path, true)?;
-    let temp = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+fn write_both_md_files(
+    direct_path: &Path,
+    code_path: &Path,
+    write_fn: impl FnOnce(&mut BufWriter<File>, &mut BufWriter<File>) -> CmdResult<()>,
+) -> CmdResult<(u64, u64)> {
+    files::verify_target(direct_path, true)?;
+    files::verify_target(code_path, true)?;
+    let direct_tmp = direct_path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+    let code_tmp = code_path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
     let res = (|| {
-        let mut out = BufWriter::new(File::create(&temp).map_err(io_error)?);
-        write_fn(&mut out)?;
-        out.flush().map_err(io_error)?;
-        out.get_ref().sync_all().map_err(io_error)?;
-        let len = out.get_ref().metadata().map_err(io_error)?.len();
-        drop(out);
-        fs::rename(&temp, path).map_err(io_error)?;
-        Ok(len)
+        let mut direct_out = BufWriter::new(File::create(&direct_tmp).map_err(io_error)?);
+        let mut code_out = BufWriter::new(File::create(&code_tmp).map_err(io_error)?);
+        write_fn(&mut direct_out, &mut code_out)?;
+        direct_out.flush().map_err(io_error)?;
+        direct_out.get_ref().sync_all().map_err(io_error)?;
+        let direct_len = direct_out.get_ref().metadata().map_err(io_error)?.len();
+        drop(direct_out);
+        code_out.flush().map_err(io_error)?;
+        code_out.get_ref().sync_all().map_err(io_error)?;
+        let code_len = code_out.get_ref().metadata().map_err(io_error)?.len();
+        drop(code_out);
+        fs::rename(&direct_tmp, direct_path).map_err(io_error)?;
+        fs::rename(&code_tmp, code_path).map_err(io_error)?;
+        Ok((direct_len, code_len))
     })();
     if res.is_err() {
-        let _ = fs::remove_file(&temp);
+        let _ = fs::remove_file(&direct_tmp);
+        let _ = fs::remove_file(&code_tmp);
     }
     res
 }
@@ -867,6 +915,7 @@ pub(crate) fn append_diagnostics_locked(
         item.vehicle.observed_vin(Some(vin));
     }
     item.revision = item.revision.saturating_add(1);
+    item.diagnostics_revision = item.diagnostics_revision.saturating_add(1);
     item.derived_ready = false;
     snapshots.push(snap);
     write_json(&path, &snapshots)?;
@@ -1047,8 +1096,13 @@ pub(crate) fn archive_debug(
         let name = file.file_name().ok_or_else(not_found)?;
         let target = dest.join(name);
         files::verify_target(&target, true)?;
-        fs::copy(&file, target).map_err(io_error)?;
+        if fs::rename(&file, &target).is_err() {
+            fs::copy(&file, &target).map_err(io_error)?;
+            let _ = fs::remove_file(&file);
+        }
     }
+    let _ = fs::remove_file(source_dir.join(obd_ai::debug::writer::Recorder::OWNER_FILE));
+    let _ = fs::remove_dir(&source_dir);
     let mut item = item;
     item.saved = entry(&root, &item.id).is_ok_and(|e| e.saved);
     write_json(&group.join(Kind::Debug.metadata()), &item)?;
@@ -1056,12 +1110,57 @@ pub(crate) fn archive_debug(
 }
 
 pub(crate) fn has_debug_archive(state: &AppState, id: &str) -> CmdResult<bool> {
+    if !debug::valid_session(id) {
+        return Ok(false);
+    }
     let root = root(state)?;
     let _archive = state.history_io.lock().unwrap();
     root.join(id)
         .join(Kind::Debug.metadata())
         .try_exists()
         .map_err(io_error)
+}
+
+pub(crate) fn debug_session_root(state: &AppState, id: &str) -> Option<PathBuf> {
+    if !debug::valid_session(id) {
+        return None;
+    }
+    let root = root(state).ok()?;
+    let _archive = state.history_io.lock().unwrap();
+    let group = root.join(id);
+    (group.join(Kind::Debug.metadata()).is_file() && group.join(id).is_dir()).then_some(group)
+}
+
+pub(crate) fn debug_entries(state: &AppState) -> Vec<read::SessionEntry> {
+    let Ok(root) = root(state) else {
+        return Vec::new();
+    };
+    let _archive = state.history_io.lock().unwrap();
+    let Ok(entries) = list(&root) else {
+        return Vec::new();
+    };
+    entries
+        .into_iter()
+        .filter_map(|item| {
+            let (kind, source) = item.parts().ok()?;
+            if kind != Kind::Debug {
+                return None;
+            }
+            let session_dir = root.join(source).join(source);
+            if !session_dir.is_dir() {
+                return None;
+            }
+            let info = read::info(&root.join(source), source).unwrap_or_default();
+            Some(read::SessionEntry {
+                id: source.to_owned(),
+                started_at_unix_ms: info["started_at_unix_ms"]
+                    .as_u64()
+                    .unwrap_or(item.started_at_unix_ms),
+                app_version: info["app_version"].as_str().unwrap_or("").to_owned(),
+                bytes: dir_bytes(&session_dir),
+            })
+        })
+        .collect()
 }
 
 fn set_saved(root: &Path, id: &str, saved: bool) -> CmdResult<HistoryEntry> {
@@ -1385,7 +1484,9 @@ pub(crate) async fn history_read_report(
         let cached: Option<RecordingReport> = {
             let _archive = state.history_io.lock().unwrap();
             let meta = entry(&root, &id)?;
-            if meta.derived_ready && meta.derived_revision == meta.revision && report_path.exists() {
+            if meta.report_diagnostics_revision == Some(meta.diagnostics_revision)
+                && report_path.exists()
+            {
                 read_optional_json(&report_path)?
             } else {
                 None

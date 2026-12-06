@@ -197,8 +197,30 @@ pub fn filtered(
     id: &str,
     privacy: Privacy,
 ) -> Result<(Value, impl Iterator<Item = Event>)> {
+    filtered_with(root, id, privacy, None, None)
+}
+
+/// Variant of [`filtered`] seeding the redactor with `profile_name`, `vin`, and OS user names.
+pub fn filtered_with(
+    root: &Path,
+    id: &str,
+    privacy: Privacy,
+    profile_name: Option<&str>,
+    vin: Option<&str>,
+) -> Result<(Value, impl Iterator<Item = Event>)> {
     let mut info = info(root, id)?;
     let mut r = Redactor::new(privacy);
+    let mut names: Vec<String> = ["USERNAME", "USER"]
+        .iter()
+        .filter_map(|var| std::env::var(var).ok())
+        .collect();
+    if let Some(name) = profile_name {
+        names.push(name.to_owned());
+    }
+    r.add_names(names);
+    if let Some(vin) = vin {
+        r.add_vin(vin);
+    }
     r.learn(&info);
     r.value(&mut info);
     let it = events(root, id).map(move |mut e| {
@@ -257,7 +279,18 @@ pub fn short(e: &Event) -> String {
 
 /// Numbers and first clues of a session, for the AI to start from.
 pub fn summary(root: &Path, id: &str, privacy: Privacy) -> Result<Value> {
-    let (info, events) = filtered(root, id, privacy)?;
+    summary_with(root, id, privacy, None, None)
+}
+
+/// Variant of [`summary`] seeding the redactor with `profile_name`, `vin`, and OS user names.
+pub fn summary_with(
+    root: &Path,
+    id: &str,
+    privacy: Privacy,
+    profile_name: Option<&str>,
+    vin: Option<&str>,
+) -> Result<Value> {
+    let (info, events) = filtered_with(root, id, privacy, profile_name, vin)?;
     Ok(summarize(id, info, events))
 }
 
