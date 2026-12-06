@@ -165,7 +165,7 @@ impl AppState {
     fn finish_recording(&self, expected: Option<&str>) -> Option<RecordingStatus> {
         // Order the initial archive and any late diagnostics, but release the
         // live recorder before streaming large sessions to disk.
-        let _archive = self.history_io.lock().unwrap();
+        let archive = self.history_io.lock().unwrap();
         let (mut status, finished, debug_col) = {
             let mut recorder = self.recorder.lock().unwrap();
             let id = recorder.active_id()?.to_owned();
@@ -183,8 +183,9 @@ impl AppState {
             (status, finished, debug_col)
         };
         if let Some(((capture, end, duration), session)) = finished {
-            if let Err(error) = history::archive_session_raw(
+            if let Err(error) = history::archive_session_raw_locked(
                 self,
+                &archive,
                 &capture,
                 end,
                 duration,
@@ -1493,7 +1494,7 @@ async fn add_recording_diagnostics(
         {
             return Ok(false);
         }
-        let _archive = state.history_io.lock().unwrap();
+        let archive = state.history_io.lock().unwrap();
         let (attached, is_active, demo) = {
             let mut r = state.recorder.lock().unwrap();
             let is_active = r.active_id() == Some(id.as_str());
@@ -1507,8 +1508,8 @@ async fn add_recording_diagnostics(
         if is_active || (attached && demo) {
             return Ok(attached);
         }
-        let archived = history::append_diagnostics(&state, &id, snapshot, attached)?;
-        drop(_archive);
+        let archived = history::append_diagnostics_locked(&state, &archive, &id, snapshot, attached)?;
+        drop(archive);
         Ok(archived || attached)
     })
     .await
@@ -2462,6 +2463,132 @@ mod tests {
         };
         cfg.save(&dir).unwrap();
         assert_eq!(AppConfig::load(&dir), cfg);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn finish_recording_synthetic_real_car_flow_archives_passo1_and_passo2_without_deadlocking() {
+        let dir = std::env::temp_dir().join(format!("obd2-stop-flow-{}", uuid::Uuid::new_v4()));
+        let history_root = dir.join(history::DIR);
+        let state = AppState::default();
+        *state.data_dir.lock().unwrap() = Some(dir.clone());
+        let _ = state.history_dir.set(history_root.clone());
+        *state.adapter.lock().unwrap() = Some(AdapterInfo {
+            version: "ELM327 v1.5".into(),
+            protocol: "ISO 15765-4 (CAN 11/500)".into(),
+            transport: "USB (COM4)".into(),
+            ..Default::default()
+        });
+        let vin = "9BWAB45UXRT000123".to_owned();
+        *state.identity.lock().unwrap() = VehicleIdentity {
+            vin: Some(vin.clone()),
+            ..Default::default()
+        };
+
+        let vehicle = history::HistoryVehicle {
+            vin: Some(vin.clone()),
+            profile_id: Some("onix-2022".into()),
+            profile_name: Some("Meu Onix".into()),
+            time_zone: Some("America/Sao_Paulo".into()),
+            demo: false,
+        };
+        let id = {
+            let mut recorder = state.recorder.lock().unwrap();
+            let mut template = session_template(&state);
+            template.pids = vec![PidMeta {
+                key: "rpm".into(),
+                pid: 0x0C,
+                unit: "rpm".into(),
+                min: 0.0,
+                max: 8000.0,
+                category: obd_core::pid::PidCategory::Engine,
+            }];
+            recorder.start(template, vehicle);
+            let id = recorder.active_id().unwrap().to_owned();
+            let t0 = std::time::Instant::now();
+            recorder.push(
+                obd_core::session::Frame {
+                    values: [("rpm", 820.0), ("coolant_temp", 88.0), ("battery_voltage", 14.1)].into(),
+                    ..Default::default()
+                },
+                t0,
+            );
+            recorder.push(
+                obd_core::session::Frame {
+                    values: [("rpm", 2150.0), ("coolant_temp", 89.0), ("speed", 42.0)].into(),
+                    ..Default::default()
+                },
+                t0,
+            );
+            recorder.mark();
+            recorder.event("alert", "coolant_temp");
+            id
+        };
+
+        // Regression check for the history_io self-deadlock on real-car stop.
+        let status = state
+            .finish_recording(Some(&id))
+            .expect("finish_recording must return status for matching active recording");
+        assert!(!status.recording);
+        assert_eq!(status.last_id.as_deref(), Some(id.as_str()));
+        assert_eq!(status.last_frames, 2);
+        assert!(status.history_error.is_none(), "{:?}", status.history_error);
+
+        let session_dir = history_root.join(&id);
+        assert!(session_dir.join(history::SESSION_FILE).is_file());
+        assert!(session_dir.join(history::META_FILE).is_file());
+
+        // Simulate end diagnostics arriving right after stop.
+        let end_snap = obd_core::session::Snapshot {
+            moment: Some(obd_core::session::DiagnosticMoment::End),
+            dtcs: Some(serde_json::json!({ "stored": [], "pending": [], "permanent": [] })),
+            ..Default::default()
+        };
+        assert!(history::append_diagnostics(&state, &id, end_snap, false).unwrap());
+
+        // Run Passo 2 derived build in Private mode (default).
+        let session = state.recorder.lock().unwrap().last.clone().unwrap();
+        history::build_derived_artifacts(&state, &id, Some(&session), obd_ai::Privacy::Private, true, |_| {})
+            .unwrap();
+        assert!(session_dir.join(history::REPORT_FILE).is_file());
+        let direct_md = std::fs::read_to_string(session_dir.join(history::DIRECT_MD_FILE)).unwrap();
+        let code_md = std::fs::read_to_string(session_dir.join(history::CODE_MD_FILE)).unwrap();
+        assert!(!direct_md.contains(&vin));
+        assert!(!direct_md.contains("Meu Onix"));
+        assert!(code_md.contains("B000"));
+        assert!(code_md.contains("def decode_"));
+
+        // P18: Demo capture must leave zero artifacts on disk even through finish_recording.
+        *state.adapter.lock().unwrap() = Some(AdapterInfo {
+            transport: "Demo".into(),
+            ..Default::default()
+        });
+        let demo_id = {
+            let mut recorder = state.recorder.lock().unwrap();
+            let mut demo_tpl = session_template(&state);
+            demo_tpl.adapter = "ELM327 (Demo)".into();
+            recorder.start(
+                demo_tpl,
+                history::HistoryVehicle {
+                    profile_id: Some("onix-2022".into()),
+                    demo: true,
+                    ..Default::default()
+                },
+            );
+            let did = recorder.active_id().unwrap().to_owned();
+            recorder.push(
+                obd_core::session::Frame {
+                    values: [("rpm", 900.0)].into(),
+                    ..Default::default()
+                },
+                std::time::Instant::now(),
+            );
+            did
+        };
+        let demo_status = state.finish_recording(Some(&demo_id)).unwrap();
+        assert!(demo_status.history_error.is_none());
+        assert!(!history_root.join(&demo_id).exists());
+
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

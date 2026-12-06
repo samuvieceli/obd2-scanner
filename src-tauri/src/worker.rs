@@ -2094,8 +2094,8 @@ impl FaultChecks {
         if !active {
             tauri::async_runtime::spawn_blocking(move || {
                 let state = app.state::<crate::AppState>();
-                let _archive = state.history_io.lock().unwrap();
-                let _ = crate::history::append_diagnostics(&state, &id, snap, true);
+                let archive = state.history_io.lock().unwrap();
+                let _ = crate::history::append_diagnostics_locked(&state, &archive, &id, snap, true);
             });
         }
         Flow::Go
