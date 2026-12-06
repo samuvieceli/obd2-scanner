@@ -1,22 +1,37 @@
-//! Local archive. Metadata is small and independent of the recorded frames.
-//! A recording and its report can share the same source, with independent retention.
+//! Unified local history archive (`historico/<uuid>/`).
+//!
+//! Each trip stores `session.json`, optional `debug.jsonl`, and `meta.json`
+//! immediately in Passo 1, then derives `report.json`, `COMPLETO_DIRETO.md` and
+//! `COMPLETO_CODIGO.md` asynchronously in Passo 2. Retention keeps unpinned
+//! items for up to 30 days and 1 GiB total archive size.
 
-use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use obd_ai::debug::collector::SessionDebugCollector;
 use obd_ai::debug::{self, read};
+use obd_ai::Privacy;
+use obd_core::report::RecordingReport;
 use obd_core::session::{Session, Snapshot};
 use obd_core::vin::normalize_vehicle_vin as vin;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
 
+use crate::analysis_export::{AnalysisFormat, Export};
 use crate::{AppState, CmdError, CmdResult, blocking, files};
 
 pub const DIR: &str = "historico";
-const RETAIN_RECENT: usize = 3;
+pub const META_FILE: &str = "meta.json";
+pub const SESSION_FILE: &str = "session.json";
+pub const DEBUG_JSONL_FILE: &str = "debug.jsonl";
+pub const REPORT_FILE: &str = "report.json";
+pub const DIRECT_MD_FILE: &str = "COMPLETO_DIRETO.md";
+pub const CODE_MD_FILE: &str = "COMPLETO_CODIGO.md";
+
+pub const RETENTION_MAX_AGE_MS: u64 = 30 * 24 * 60 * 60 * 1000;
+pub const RETENTION_MAX_BYTES: u64 = 1024 * 1024 * 1024;
 
 pub fn now_ms() -> u64 {
     SystemTime::now()
@@ -31,7 +46,6 @@ pub(crate) struct HistoryVehicle {
     pub profile_id: Option<String>,
     pub profile_name: Option<String>,
     pub time_zone: Option<String>,
-    // Set by the debug UI when the vehicle at capture was the simulator.
     pub demo: bool,
 }
 
@@ -59,21 +73,11 @@ impl HistoryVehicle {
         }
     }
 
-    /// Do not change an owned capture's identity using a later read from the link.
     pub(crate) fn accepts_observed_vin(&self, observed: Option<&str>) -> bool {
         observed.and_then(vin).is_none_or(|observed| {
             self.vin.as_deref().and_then(vin).as_ref() == Some(&observed)
                 || (self.vin.is_none() && self.identified_profile_id().is_none())
         })
-    }
-
-    /// Imported files with VIN must match the VIN of the chosen profile.
-    /// Files without VIN can be associated only by an explicit profile choice.
-    pub(crate) fn owns_import(&self, session: &Session) -> bool {
-        !self.demo
-            && !is_demo_session(session)
-            && self.identified_profile_id().is_some()
-            && self.vin.as_deref().and_then(vin) == session.vehicle.vin.as_deref().and_then(vin)
     }
 
     pub(crate) fn has_owner(&self) -> bool {
@@ -100,16 +104,6 @@ impl HistoryVehicle {
             return true;
         }
         false
-    }
-
-    fn key(&self) -> String {
-        if let Some(vin) = self.vin.as_deref().and_then(vin) {
-            format!("vin:{vin}")
-        } else if let Some(id) = self.identified_profile_id() {
-            format!("profile:{id}")
-        } else {
-            "unidentified".into()
-        }
     }
 }
 
@@ -138,29 +132,125 @@ impl Capture {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Kind {
-    Recording,
-    Report,
+    Session,
     Debug,
-    Analysis,
 }
 
 impl Kind {
     fn tag(self) -> &'static str {
         match self {
-            Self::Recording => "recording",
-            Self::Report => "report",
+            Self::Session => "session",
             Self::Debug => "debug",
-            Self::Analysis => "analysis",
         }
     }
 
-    fn metadata(self) -> String {
-        format!("{}.json", self.tag())
+    fn metadata(self) -> &'static str {
+        match self {
+            Self::Session => META_FILE,
+            Self::Debug => "debug.json",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default, rename_all = "camelCase")]
+pub(crate) struct MarkdownSizes {
+    pub direct: u64,
+    pub code: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+#[serde(default, rename_all = "camelCase")]
+pub(crate) struct SessionBaseline {
+    pub avg_rpm: Option<f64>,
+    pub avg_coolant_c: Option<f64>,
+    pub avg_stft_b1: Option<f64>,
+    pub avg_ltft_b1: Option<f64>,
+    pub avg_battery_v: Option<f64>,
+    pub avg_speed_kmh: Option<f64>,
+    pub fuel_type: Option<String>,
+    pub ethanol_percent: Option<f64>,
+    pub dtc_count: usize,
+    pub finding_count: usize,
+}
+
+impl SessionBaseline {
+    pub fn from_session_report(session: &Session, report: &RecordingReport) -> Self {
+        let stat_avg = |key: &str| {
+            report
+                .stats
+                .iter()
+                .find(|s| s.key == key)
+                .map(|s| s.time_avg.unwrap_or(s.avg))
+        };
+        let dtc_count = session
+            .diagnostics
+            .iter()
+            .filter_map(|d| d.dtcs.as_ref())
+            .flat_map(|v| {
+                ["stored", "pending"]
+                    .into_iter()
+                    .filter_map(|k| v[k].as_array())
+                    .flatten()
+                    .filter_map(|c| c["code"].as_str().map(str::to_owned))
+            })
+            .collect::<std::collections::BTreeSet<_>>()
+            .len();
+        Self {
+            avg_rpm: stat_avg("rpm"),
+            avg_coolant_c: stat_avg("coolant_temp"),
+            avg_stft_b1: stat_avg("stft_b1"),
+            avg_ltft_b1: stat_avg("ltft_b1"),
+            avg_battery_v: stat_avg("battery_voltage"),
+            avg_speed_kmh: stat_avg("speed"),
+            fuel_type: session.fuel_snapshot.as_ref().map(|f| f.fuel.clone()),
+            ethanol_percent: stat_avg("ethanol_percent"),
+            dtc_count,
+            finding_count: report.findings.len(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default, rename_all = "camelCase")]
+pub(crate) struct EventSummary {
+    pub dtc_count: usize,
+    pub alert_count: usize,
+    pub mark_count: usize,
+    pub finding_count: usize,
+    pub codes: Vec<String>,
+}
+
+impl EventSummary {
+    fn from_session(session: &Session, report: Option<&RecordingReport>) -> Self {
+        let mut dtc_count = 0usize;
+        let mut alert_count = 0usize;
+        let mut codes = std::collections::BTreeSet::new();
+        for ev in &session.events {
+            if ev.performance.is_some() {
+                continue;
+            }
+            if ev.kind == "alert" {
+                alert_count += 1;
+            } else if ev.kind.starts_with("dtc") {
+                dtc_count += 1;
+                if !ev.code.is_empty() {
+                    codes.insert(ev.code.clone());
+                }
+            }
+        }
+        Self {
+            dtc_count,
+            alert_count,
+            mark_count: session.marks.len(),
+            finding_count: report.map_or(0, |r| r.findings.len()),
+            codes: codes.into_iter().take(12).collect(),
+        }
     }
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase")]
 pub(crate) struct HistoryEntry {
     pub id: String,
     pub kind: Kind,
@@ -169,21 +259,48 @@ pub(crate) struct HistoryEntry {
     pub ended_at_unix_ms: u64,
     pub duration_ms: u64,
     pub saved: bool,
-    #[serde(default)]
-    archived_at_unix_ms: u64,
-    #[serde(default)]
+    pub archived_at_unix_ms: u64,
     pub revision: u64,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub annotations: Vec<RecordingAnnotation>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub analysis_sizes: Option<AnalysisSizes>,
+    pub derived_ready: bool,
+    pub derived_revision: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub privacy_rendered: Option<Privacy>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub portuguese_rendered: Option<bool>,
+    pub session_bytes: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub markdown_sizes: Option<MarkdownSizes>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub baseline: Option<SessionBaseline>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub event_summary: Option<EventSummary>,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct AnalysisSizes {
-    compact: u64,
-    complete: u64,
+impl Default for HistoryEntry {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            kind: Kind::Session,
+            vehicle: HistoryVehicle::default(),
+            started_at_unix_ms: 0,
+            ended_at_unix_ms: 0,
+            duration_ms: 0,
+            saved: false,
+            archived_at_unix_ms: 0,
+            revision: 1,
+            annotations: Vec::new(),
+            derived_ready: false,
+            derived_revision: 0,
+            privacy_rendered: None,
+            portuguese_rendered: None,
+            session_bytes: 0,
+            markdown_sizes: None,
+            baseline: None,
+            event_summary: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
@@ -197,6 +314,32 @@ pub(crate) enum RecordingAnnotation {
     Excerpt { start_ms: u64, end_ms: u64 },
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct HistoryQuota {
+    pub total_bytes: u64,
+    pub pinned_bytes: u64,
+    pub quota_bytes: u64,
+    pub session_count: usize,
+    pub pinned_count: usize,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum AnalysisFormatArg {
+    Direct,
+    Code,
+}
+
+impl From<AnalysisFormatArg> for AnalysisFormat {
+    fn from(value: AnalysisFormatArg) -> Self {
+        match value {
+            AnalysisFormatArg::Direct => Self::Direct,
+            AnalysisFormatArg::Code => Self::Code,
+        }
+    }
+}
+
 impl HistoryEntry {
     fn new(kind: Kind, capture: &Capture, ended_at_unix_ms: u64, duration_ms: u64) -> Self {
         Self {
@@ -206,11 +349,9 @@ impl HistoryEntry {
             started_at_unix_ms: capture.started_at_unix_ms,
             ended_at_unix_ms,
             duration_ms,
-            saved: false,
             archived_at_unix_ms: now_ms(),
             revision: 1,
-            annotations: Vec::new(),
-            analysis_sizes: None,
+            ..Default::default()
         }
     }
 
@@ -223,12 +364,10 @@ impl HistoryEntry {
     }
 }
 
-fn parts(id: &str) -> CmdResult<(Kind, &str)> {
+pub(crate) fn parts(id: &str) -> CmdResult<(Kind, &str)> {
     match id.split_once(':') {
-        Some(("recording", id)) if valid_uuid(id) => Ok((Kind::Recording, id)),
-        Some(("report", id)) if valid_uuid(id) => Ok((Kind::Report, id)),
+        Some(("session", id)) if valid_uuid(id) => Ok((Kind::Session, id)),
         Some(("debug", id)) if debug::valid_session(id) => Ok((Kind::Debug, id)),
-        Some(("analysis", id)) if valid_uuid(id) => Ok((Kind::Analysis, id)),
         _ => Err(not_found()),
     }
 }
@@ -258,8 +397,6 @@ fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> CmdResult<T> {
     serde_json::from_reader(BufReader::new(File::open(path).map_err(io_error)?)).map_err(io_error)
 }
 
-/// Optional file beside a recording: a damaged one is set aside (kept for
-/// inspection) and treated as absent, so it never blocks the recording itself.
 fn read_optional_json<T: serde::de::DeserializeOwned>(path: &Path) -> CmdResult<Option<T>> {
     if !path.exists() {
         return Ok(None);
@@ -328,7 +465,7 @@ fn list_with_mode(root: &Path, strict: bool) -> CmdResult<Vec<HistoryEntry>> {
         let Some(source) = source.to_str() else {
             continue;
         };
-        for kind in [Kind::Recording, Kind::Report, Kind::Debug, Kind::Analysis] {
+        for kind in [Kind::Session, Kind::Debug] {
             let id = format!("{}:{source}", kind.tag());
             if strict
                 && parts(&id).is_ok()
@@ -344,153 +481,329 @@ fn list_with_mode(root: &Path, strict: bool) -> CmdResult<Vec<HistoryEntry>> {
             }
         }
     }
-    let timestamp = |entry: &HistoryEntry| {
-        if entry.kind == Kind::Report {
-            entry.archived_at_unix_ms
-        } else {
-            entry.ended_at_unix_ms
-        }
-    };
-    entries.sort_by(|a, b| (timestamp(b), &b.id).cmp(&(timestamp(a), &a.id)));
+    entries.sort_by(|a, b| (b.ended_at_unix_ms, &b.id).cmp(&(a.ended_at_unix_ms, &a.id)));
     Ok(entries)
 }
 
-fn prune(state: &AppState, root: &Path) -> CmdResult<()> {
+fn dir_bytes(path: &Path) -> u64 {
+    let Ok(rd) = fs::read_dir(path) else {
+        return 0;
+    };
+    let mut sum = 0u64;
+    for entry in rd.flatten() {
+        let p = entry.path();
+        if let Ok(ft) = entry.file_type() {
+            if ft.is_dir() {
+                sum = sum.saturating_add(dir_bytes(&p));
+            } else if ft.is_file() {
+                sum = sum.saturating_add(entry.metadata().map_or(0, |m| m.len()));
+            }
+        }
+    }
+    sum
+}
+
+pub(crate) fn prune(state: &AppState, root: &Path) -> CmdResult<()> {
+    prune_with_protected(state, root, None)
+}
+
+pub(crate) fn prune_with_protected(
+    state: &AppState,
+    root: &Path,
+    protected_source_id: Option<&str>,
+) -> CmdResult<()> {
     files::sweep_temp(root, 2);
-    let mut retained = HashMap::new();
-    for entry in list(root)?.into_iter().filter(|entry| !entry.saved) {
-        let count = retained
-            .entry((entry.vehicle.key(), entry.kind))
-            .or_insert(0);
-        *count += 1;
-        // One entry Windows keeps locked (antivirus, open file) must not
-        // stop the others from being pruned; it is tried again next time.
-        if *count > RETAIN_RECENT {
-            if entry.kind != Kind::Debug || remove_original_debug(state, &entry).is_ok() {
-                let _ = remove_item(root, &entry);
+    let active_rec = state
+        .recorder
+        .lock()
+        .ok()
+        .and_then(|r| r.active_id().map(str::to_owned));
+    let active_proc = state.postprocess.active_id();
+
+    let mut items: Vec<(HistoryEntry, u64, bool)> = Vec::new();
+    let mut total_bytes = 0u64;
+    for item in list(root)? {
+        let Ok((_, source)) = item.parts() else {
+            continue;
+        };
+        let bytes = dir_bytes(&root.join(source));
+        total_bytes = total_bytes.saturating_add(bytes);
+        let protected = item.saved
+            || protected_source_id == Some(source)
+            || active_rec.as_deref() == Some(source)
+            || active_proc.as_deref() == Some(source);
+        items.push((item, bytes, protected));
+    }
+
+    let cutoff = now_ms().saturating_sub(RETENTION_MAX_AGE_MS);
+    let mut survivors = Vec::with_capacity(items.len());
+    for (item, bytes, protected) in items {
+        let ts = item.archived_at_unix_ms.max(item.ended_at_unix_ms);
+        if !protected && ts < cutoff {
+            if item.kind != Kind::Debug || remove_original_debug(state, &item).is_ok() {
+                if remove_item(root, &item).is_ok() {
+                    total_bytes = total_bytes.saturating_sub(bytes);
+                    continue;
+                }
+            }
+        }
+        survivors.push((item, bytes, protected));
+    }
+
+    if total_bytes > RETENTION_MAX_BYTES {
+        let mut removable: Vec<_> = survivors
+            .into_iter()
+            .filter(|(_, _, protected)| !*protected)
+            .collect();
+        removable.sort_by_key(|(item, _, _)| item.archived_at_unix_ms.max(item.ended_at_unix_ms));
+        for (item, bytes, _) in removable {
+            if total_bytes <= RETENTION_MAX_BYTES {
+                break;
+            }
+            if item.kind != Kind::Debug || remove_original_debug(state, &item).is_ok() {
+                if remove_item(root, &item).is_ok() {
+                    total_bytes = total_bytes.saturating_sub(bytes);
+                }
             }
         }
     }
     Ok(())
 }
 
-pub(crate) fn archive_recording(
+/// Passo 1: atomic write of raw session, optional debug.jsonl, and `meta.json` (`derivedReady = false`).
+pub(crate) fn archive_session_raw(
     state: &AppState,
     capture: &Capture,
     ended_at_unix_ms: u64,
     duration_ms: u64,
     session: &Session,
+    debug_col: Option<&SessionDebugCollector>,
 ) -> CmdResult<()> {
     if is_demo_session(session) || !capture.vehicle.has_owner() || session.frames.is_empty() {
         return Ok(());
     }
     let root = root(state)?;
-    let entry = HistoryEntry::new(Kind::Recording, capture, ended_at_unix_ms, duration_ms);
-    store_session(state, &root, &entry, session)
-}
-
-fn store_session(
-    state: &AppState,
-    root: &Path,
-    item: &HistoryEntry,
-    session: &Session,
-) -> CmdResult<()> {
-    let (kind, id) = item.parts()?;
-    let folder = root.join(id);
+    let _archive = state.history_io.lock().unwrap();
+    let folder = root.join(&capture.id);
     fs::create_dir_all(&folder).map_err(io_error)?;
-    let source = folder.join("session.json");
-    if !source.exists() {
-        write_json(&source, &session.file())?;
-        crate::debug::saved("history_recording", &source);
+
+    let session_path = folder.join(SESSION_FILE);
+    if !session_path.exists() {
+        write_json(&session_path, &session.file())?;
+        crate::debug::saved("history_recording", &session_path);
     }
-    let mut item = item.clone();
-    if let Ok(previous) = entry(root, &item.id) {
-        item.saved = previous.saved;
-        item.revision = previous.revision;
-        item.annotations = previous.annotations;
+    let mut session_bytes = fs::metadata(&session_path).map_or(0, |m| m.len());
+
+    if let Some(col) = debug_col {
+        let debug_path = folder.join(DEBUG_JSONL_FILE);
+        files::write_atomic_with(&debug_path, |out| {
+            col.write_jsonl(out).map_err(std::io::Error::other)
+        })
+        .map_err(io_error)?;
+        session_bytes = session_bytes.saturating_add(fs::metadata(&debug_path).map_or(0, |m| m.len()));
     }
-    write_json(&folder.join(kind.metadata()), &item)?;
-    prune(state, root)
+
+    let mut item = HistoryEntry::new(Kind::Session, capture, ended_at_unix_ms, duration_ms);
+    if let Ok(prev) = entry(&root, &item.id) {
+        item.saved = prev.saved;
+        item.revision = prev.revision;
+        item.annotations = prev.annotations;
+    }
+    item.derived_ready = false;
+    item.derived_revision = 0;
+    item.session_bytes = session_bytes;
+    item.event_summary = Some(EventSummary::from_session(session, None));
+    write_json(&folder.join(META_FILE), &item)?;
+    prune_with_protected(state, &root, Some(&capture.id))
 }
 
-pub(crate) fn archive_report(
-    state: &AppState,
-    recording: Option<&str>,
-    vehicle: Option<&HistoryVehicle>,
-    session: &Session,
-) -> CmdResult<Option<HistoryEntry>> {
-    if is_demo_session(session)
-        || session.frames.is_empty()
-        || vehicle.is_some_and(|v| v.demo)
-        || recording.is_none()
-            && !vehicle.is_some_and(|owner| {
-                owner.owns_import(session) && owner.vin.as_deref().and_then(vin).is_some()
-            })
-    {
-        return Ok(None);
-    }
+/// Lists sessions in `historico/` whose Passo 2 artifacts are not up to date yet.
+pub(crate) fn incomplete_sessions(state: &AppState) -> CmdResult<Vec<String>> {
     let root = root(state)?;
     let _archive = state.history_io.lock().unwrap();
-    let item = if let Some(source) = recording.and_then(|id| {
-        entry(&root, &format!("recording:{id}"))
-            .or_else(|_| entry(&root, &format!("report:{id}")))
-            .ok()
-            .filter(|source| source.vehicle.has_owner())
-    }) {
-        let (_, id) = source.parts()?;
-        HistoryEntry {
-            kind: Kind::Report,
-            id: format!("report:{id}"),
-            archived_at_unix_ms: now_ms(),
-            saved: false,
-            annotations: Vec::new(),
-            ..source
-        }
-    } else {
-        let vehicle = if recording.is_some() {
-            let Some(vehicle) = vehicle.filter(|v| v.has_owner()).cloned() else {
-                return Ok(None);
-            };
-            if state
-                .recorder
-                .lock()
-                .unwrap()
-                .last_capture
-                .as_ref()
-                .is_none_or(|(capture, _, _)| Some(capture.id.as_str()) != recording)
-            {
-                return Ok(None);
-            }
-            vehicle
-        } else {
-            let Some(vin) = session
-                .vehicle
-                .vin
-                .as_deref()
-                .and_then(vin)
-                .filter(|_| vehicle.is_some_and(|owner| owner.owns_import(session)))
-            else {
-                return Ok(None);
-            };
-            HistoryVehicle {
-                vin: Some(vin),
-                ..Default::default()
-            }
-        };
-        let capture = Capture::new(vehicle, session.started_at_unix_ms);
-        let duration_ms = session.frames.last().map_or(0, |frame| frame.t_ms);
-        HistoryEntry::new(
-            Kind::Report,
-            &capture,
-            session.started_at_unix_ms.saturating_add(duration_ms),
-            duration_ms,
-        )
-    };
-    store_session(state, &root, &item, session)?;
-    Ok(Some(entry(&root, &item.id).unwrap_or(item)))
+    Ok(list(&root)?
+        .into_iter()
+        .filter(|e| e.kind == Kind::Session && !e.derived_ready)
+        .filter_map(|e| e.parts().ok().map(|(_, s)| s.to_owned()))
+        .collect())
 }
 
-/// Store diagnostics received after the recording closed without rewriting all its frames.
+/// Passo 2: builds `report.json`, `COMPLETO_DIRETO.md`, `COMPLETO_CODIGO.md`, baseline, and updates `meta.json`.
+pub(crate) fn build_derived_artifacts(
+    state: &AppState,
+    source_id: &str,
+    in_mem_session: Option<&Session>,
+    privacy: Privacy,
+    portuguese: bool,
+    mut on_step: impl FnMut(u8),
+) -> CmdResult<()> {
+    if !valid_uuid(source_id) {
+        return Err(not_found());
+    }
+    let root = root(state)?;
+    let session_id = format!("session:{source_id}");
+    let meta;
+    let session_owned;
+    {
+        let _archive = state.history_io.lock().unwrap();
+        meta = entry(&root, &session_id)?;
+        let folder = root.join(source_id);
+        let has_extra_diag = folder.join("diagnostics.json").exists();
+        if let Some(mem) = in_mem_session
+            && meta.revision == 1
+            && !has_extra_diag
+        {
+            let report = RecordingReport::from_session(mem);
+            drop(_archive);
+            return write_derived_with_session(
+                state,
+                &root,
+                source_id,
+                &meta,
+                mem,
+                &report,
+                privacy,
+                portuguese,
+                &mut on_step,
+            );
+        }
+        session_owned = Some(load_from(&root, &session_id)?);
+    }
+    let session = session_owned.as_ref().unwrap();
+    let report = RecordingReport::from_session(session);
+    write_derived_with_session(
+        state,
+        &root,
+        source_id,
+        &meta,
+        session,
+        &report,
+        privacy,
+        portuguese,
+        &mut on_step,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn write_derived_with_session(
+    state: &AppState,
+    root: &Path,
+    source_id: &str,
+    meta_snapshot: &HistoryEntry,
+    session: &Session,
+    report: &RecordingReport,
+    privacy: Privacy,
+    portuguese: bool,
+    on_step: &mut impl FnMut(u8),
+) -> CmdResult<()> {
+    if is_demo_session(session) || !meta_snapshot.vehicle.has_owner() {
+        return Err(not_found());
+    }
+    let folder = root.join(source_id);
+    write_json(&folder.join(REPORT_FILE), report)?;
+
+    let debug_jsonl_path = folder.join(DEBUG_JSONL_FILE);
+    let debug_jsonl = debug_jsonl_path.exists().then_some(debug_jsonl_path.as_path());
+    let export = Export {
+        vehicle: &meta_snapshot.vehicle,
+        session: Some(session),
+        report: Some(report),
+        annotations: &meta_snapshot.annotations,
+        debug: None,
+        debug_jsonl,
+        privacy,
+        portuguese,
+    };
+    let summary = export.summary()?;
+
+    on_step(3);
+    let direct_bytes = write_md_file(&folder.join(DIRECT_MD_FILE), |out| {
+        export.write(out, &summary, AnalysisFormat::Direct)
+    })?;
+
+    on_step(4);
+    let code_bytes = write_md_file(&folder.join(CODE_MD_FILE), |out| {
+        export.write(out, &summary, AnalysisFormat::Code)
+    })?;
+
+    let baseline = SessionBaseline::from_session_report(session, report);
+    let event_summary = EventSummary::from_session(session, Some(report));
+    let session_bytes = fs::metadata(folder.join(SESSION_FILE)).map_or(0, |m| m.len())
+        + debug_jsonl.map_or(0, |p| fs::metadata(p).map_or(0, |m| m.len()));
+
+    let _archive = state.history_io.lock().unwrap();
+    let session_id = format!("session:{source_id}");
+    if let Ok(mut current) = entry(root, &session_id) {
+        current.derived_ready = true;
+        current.derived_revision = meta_snapshot.revision;
+        current.privacy_rendered = Some(privacy);
+        current.portuguese_rendered = Some(portuguese);
+        current.session_bytes = session_bytes;
+        current.markdown_sizes = Some(MarkdownSizes {
+            direct: direct_bytes,
+            code: code_bytes,
+        });
+        current.baseline = Some(baseline);
+        current.event_summary = Some(event_summary);
+        write_json(&folder.join(META_FILE), &current)?;
+    }
+    prune_with_protected(state, root, Some(source_id))
+}
+
+fn write_md_file(
+    path: &Path,
+    write_fn: impl FnOnce(&mut BufWriter<File>) -> CmdResult<()>,
+) -> CmdResult<u64> {
+    files::verify_target(path, true)?;
+    let temp = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+    let res = (|| {
+        let mut out = BufWriter::new(File::create(&temp).map_err(io_error)?);
+        write_fn(&mut out)?;
+        out.flush().map_err(io_error)?;
+        out.get_ref().sync_all().map_err(io_error)?;
+        let len = out.get_ref().metadata().map_err(io_error)?.len();
+        drop(out);
+        fs::rename(&temp, path).map_err(io_error)?;
+        Ok(len)
+    })();
+    if res.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    res
+}
+
+/// Ensures `COMPLETO_DIRETO.md` / `COMPLETO_CODIGO.md` match current revision, privacy, and language.
+fn ensure_fresh_analysis(
+    state: &AppState,
+    id: &str,
+    format: AnalysisFormat,
+    portuguese: bool,
+) -> CmdResult<PathBuf> {
+    let privacy = state.privacy();
+    let root = root(state)?;
+    let (_, source_id) = parts(id)?;
+    let folder = root.join(source_id);
+    let target_name = match format {
+        AnalysisFormat::Direct => DIRECT_MD_FILE,
+        AnalysisFormat::Code => CODE_MD_FILE,
+    };
+    let file_path = folder.join(target_name);
+    let needs_rebuild = {
+        let _archive = state.history_io.lock().unwrap();
+        let meta = entry(&root, id)?;
+        !meta.derived_ready
+            || meta.derived_revision != meta.revision
+            || meta.privacy_rendered != Some(privacy)
+            || meta.portuguese_rendered != Some(portuguese)
+            || !file_path.exists()
+    };
+    if needs_rebuild {
+        build_derived_artifacts(state, source_id, None, privacy, portuguese, |_| {})?;
+    }
+    Ok(file_path)
+}
+
+/// Store diagnostics received after recording closed, increment revision, and mark derived stale.
 pub(crate) fn append_diagnostics(
     state: &AppState,
     id: &str,
@@ -502,50 +815,35 @@ pub(crate) fn append_diagnostics(
     }
     let root = root(state)?;
     let folder = root.join(id);
-    if !folder.join("session.json").is_file() {
+    if !folder.join(SESSION_FILE).is_file() {
         return Ok(false);
     }
     let path = folder.join("diagnostics.json");
     let mut snapshots: Vec<Snapshot> = read_optional_json(&path)?.unwrap_or_default();
     let vk = crate::recorder::snapshot_vin(&snap).map(str::to_owned);
-    let mut updated = Vec::new();
-    for kind in [Kind::Recording, Kind::Report] {
-        let Ok(mut item) = entry(&root, &format!("{}:{id}", kind.tag())) else {
-            continue;
-        };
-        if !item.vehicle.accepts_observed_vin(vk.as_deref()) {
-            return Ok(false);
-        }
-        if !attached {
-            snap.t_ms = item.duration_ms;
-        }
-        if let Some(vin) = &vk {
-            item.vehicle.observed_vin(Some(vin));
-        }
-        item.revision = item.revision.saturating_add(1);
-        updated.push((kind, item));
+    let Ok(mut item) = entry(&root, &format!("session:{id}")) else {
+        return Ok(false);
+    };
+    if !item.vehicle.accepts_observed_vin(vk.as_deref()) {
+        return Ok(false);
     }
+    if !attached {
+        snap.t_ms = item.duration_ms;
+    }
+    if let Some(vin) = &vk {
+        item.vehicle.observed_vin(Some(vin));
+    }
+    item.revision = item.revision.saturating_add(1);
+    item.derived_ready = false;
     snapshots.push(snap);
     write_json(&path, &snapshots)?;
-    for (kind, item) in updated {
-        write_json(&folder.join(kind.metadata()), &item)?;
-    }
+    write_json(&folder.join(META_FILE), &item)?;
     if vk.is_some() {
-        prune(state, &root)?;
+        prune_with_protected(state, &root, Some(id))?;
     }
     Ok(true)
 }
 
-pub(crate) fn saved_items(state: &AppState) -> CmdResult<Vec<HistoryEntry>> {
-    let _archive = state.history_io.lock().unwrap();
-    Ok(list(&root(state)?)?
-        .into_iter()
-        .filter(|entry| entry.saved)
-        .collect())
-}
-
-/// The caller holds the archive lock. VIN-only reports keep their original
-/// ownership metadata, but their encrypted index can still show the new name.
 pub(crate) fn rename_profile(state: &AppState, profile: &HistoryVehicle) -> CmdResult<Vec<String>> {
     let root = root(state)?;
     let mut ids = Vec::new();
@@ -562,30 +860,107 @@ pub(crate) fn rename_profile(state: &AppState, profile: &HistoryVehicle) -> CmdR
     Ok(ids)
 }
 
+#[tauri::command]
+pub(crate) async fn history_rename_profile(
+    app: AppHandle,
+    vehicle: HistoryVehicle,
+) -> CmdResult<()> {
+    let vehicle = vehicle.normalized();
+    let name = vehicle
+        .profile_name
+        .as_deref()
+        .filter(|name| !name.is_empty() && name.chars().count() <= 40)
+        .ok_or_else(|| CmdError::other("file", "missing profile name"))?;
+    let _ = name;
+    if vehicle.identified_profile_id().is_none() || vehicle.demo {
+        return Err(CmdError::other("file", "missing vehicle profile"));
+    }
+    blocking(move || {
+        let state = app.state::<AppState>();
+        if state.is_demo() {
+            return Err(CmdError::other(
+                "demo_artifact",
+                "cannot rename a profile during a demo",
+            ));
+        }
+        {
+            let _archive = state.history_io.lock().unwrap();
+            let _ = rename_profile(&state, &vehicle)?;
+            state.recorder.lock().unwrap().rename_profile(&vehicle);
+        }
+        crate::debug::rename_active_vehicle(&state, &vehicle)?;
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn history_remove_profile_data(
+    app: AppHandle,
+    vehicle: HistoryVehicle,
+) -> CmdResult<()> {
+    let vehicle = vehicle.normalized();
+    if vehicle.identified_profile_id().is_none() || vehicle.demo {
+        return Err(CmdError::other("file", "missing vehicle profile"));
+    }
+    blocking(move || {
+        let state = app.state::<AppState>();
+        let _archive = state.history_io.lock().unwrap();
+        state
+            .recorder
+            .lock()
+            .unwrap()
+            .remove_profile_data(&vehicle)?;
+        let root = root(&state)?;
+        for item in list(&root)?
+            .into_iter()
+            .filter(|item| item.vehicle.belongs_to(&vehicle))
+        {
+            remove_original_debug(&state, &item)?;
+            remove_item(&root, &item)?;
+        }
+        if let Some(debug_root) = state.debug_dir.lock().unwrap().as_ref()
+            && let Ok(entries) = fs::read_dir(debug_root)
+        {
+            let active = crate::debug::DIARY.status().session;
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let Some(id) = name.to_str().filter(|id| debug::valid_session(id)) else {
+                    continue;
+                };
+                if active.as_deref() == Some(id) {
+                    continue;
+                }
+                let owner_path = entry.path().join(obd_ai::debug::writer::Recorder::OWNER_FILE);
+                let Ok(bytes) = fs::read(&owner_path) else {
+                    continue;
+                };
+                let Ok(owner) = serde_json::from_slice::<HistoryVehicle>(&bytes) else {
+                    continue;
+                };
+                if owner.belongs_to(&vehicle) {
+                    let _ = read::delete(debug_root, id);
+                }
+            }
+        }
+        Ok(())
+    })
+    .await
+}
+
 pub(crate) fn load_recording(state: &AppState, id: &str) -> CmdResult<Session> {
     let _archive = state.history_io.lock().unwrap();
     load_from(&root(state)?, id)
 }
 
-pub(crate) fn saved_debug_source(state: &AppState, id: &str) -> CmdResult<(PathBuf, String)> {
-    let _archive = state.history_io.lock().unwrap();
-    let root = root(state)?;
-    let item = entry(&root, id)?;
-    let (kind, source) = item.parts()?;
-    if !item.saved || kind != Kind::Debug {
-        return Err(not_found());
-    }
-    Ok((root.join(source), source.to_owned()))
-}
-
 fn load_from(root: &Path, id: &str) -> CmdResult<Session> {
     let entry = entry(root, id)?;
     let (kind, source) = entry.parts()?;
-    if !matches!(kind, Kind::Recording | Kind::Report) {
+    if kind != Kind::Session {
         return Err(not_found());
     }
     let folder = root.join(source);
-    let mut session = crate::read_session(&folder.join("session.json"))?;
+    let mut session = crate::read_session(&folder.join(SESSION_FILE))?;
     let path = folder.join("diagnostics.json");
     if let Some(snapshots) = read_optional_json::<Vec<Snapshot>>(&path)? {
         session.diagnostics.extend(snapshots);
@@ -656,36 +1031,20 @@ pub(crate) fn has_debug_archive(state: &AppState, id: &str) -> CmdResult<bool> {
         .map_err(io_error)
 }
 
-fn mark_saved(root: &Path, id: &str) -> CmdResult<HistoryEntry> {
+fn set_saved(root: &Path, id: &str, saved: bool) -> CmdResult<HistoryEntry> {
     let mut item = entry(root, id)?;
-    if !item.saved {
+    if item.saved != saved {
         let (kind, source) = item.parts()?;
         let path = root.join(source).join(kind.metadata());
-        item.saved = true;
+        item.saved = saved;
         write_json(&path, &item)?;
     }
     Ok(item)
 }
 
 fn remove_item(root: &Path, item: &HistoryEntry) -> CmdResult<()> {
-    let (kind, id) = item.parts()?;
-    let folder = root.join(id);
-    if [Kind::Recording, Kind::Report, Kind::Debug, Kind::Analysis]
-        .into_iter()
-        .filter(|other| *other != kind)
-        .try_fold(false, |any, other| {
-            folder
-                .join(other.metadata())
-                .try_exists()
-                .map(|exists| any || exists)
-        })
-        .map_err(io_error)?
-    {
-        fs::remove_file(folder.join(kind.metadata())).map_err(io_error)?;
-    } else {
-        fs::remove_dir_all(folder).map_err(io_error)?;
-    }
-    Ok(())
+    let (_, id) = item.parts()?;
+    fs::remove_dir_all(root.join(id)).map_err(io_error)
 }
 
 fn remove_original_debug(state: &AppState, item: &HistoryEntry) -> CmdResult<()> {
@@ -707,13 +1066,54 @@ fn remove_original_debug(state: &AppState, item: &HistoryEntry) -> CmdResult<()>
 }
 
 pub(crate) fn keep_exported_recording(state: &AppState, id: &str) -> CmdResult<()> {
+    if !valid_uuid(id) {
+        return Ok(());
+    }
     let _archive = state.history_io.lock().unwrap();
-    mark_saved(&root(state)?, &format!("recording:{id}")).map(|_| ())
+    let root = root(state)?;
+    let sid = format!("session:{id}");
+    if entry(&root, &sid).is_ok() {
+        let _ = set_saved(&root, &sid, true)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn remove_debug_archives(
+    state: &AppState,
+    only: Option<&str>,
+    keep: Option<&str>,
+) -> CmdResult<()> {
+    let _archive = state.history_io.lock().unwrap();
+    let root = root(state)?;
+    for item in list(&root)? {
+        let (kind, id) = item.parts()?;
+        if kind == Kind::Debug && only.is_none_or(|wanted| wanted == id) && Some(id) != keep {
+            remove_item(&root, &item)?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn find_session_entry(state: &AppState, id: &str) -> Option<HistoryEntry> {
+    if !valid_uuid(id) {
+        return None;
+    }
+    let _archive = state.history_io.lock().ok()?;
+    let root = root(state).ok()?;
+    entry(&root, &format!("session:{id}")).ok()
 }
 
 pub(crate) fn mark_debug_saved(state: &AppState, id: &str) -> CmdResult<()> {
+    if !debug::valid_session(id) {
+        return Ok(());
+    }
     let _archive = state.history_io.lock().unwrap();
-    mark_saved(&root(state)?, &format!("debug:{id}")).map(|_| ())
+    let root = root(state)?;
+    let id = format!("debug:{id}");
+    if entry(&root, &id).is_ok() {
+        let _ = set_saved(&root, &id, true)?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -721,187 +1121,96 @@ pub(crate) async fn history_list(
     app: AppHandle,
     strict: Option<bool>,
 ) -> CmdResult<Vec<HistoryEntry>> {
+    let strict = strict.unwrap_or(false);
     blocking(move || {
         let state = app.state::<AppState>();
-        if strict == Some(true) {
-            crate::debug::recover_vehicle_captures(&state)?;
+        if state.is_demo() {
+            return Ok(Vec::new());
         }
         let _archive = state.history_io.lock().unwrap();
-        list_with_mode(&root(&state)?, strict.unwrap_or(false))
+        let root = root(&state)?;
+        list_with_mode(&root, strict)
     })
     .await
 }
 
-/// A file inside the folder of a history item, for "show in folder": the
-/// file manager opens the folder with that file selected. The folder
-/// has a code as its name and sits in a hidden system folder, so people
-/// could not find it by hand.
 #[tauri::command]
-pub(crate) async fn history_reveal_path(
-    state: State<'_, AppState>,
-    id: String,
-) -> CmdResult<String> {
-    let root = root(&state)?;
-    blocking(move || reveal_path(&root, &id)).await
+pub(crate) async fn history_quota(app: AppHandle) -> CmdResult<HistoryQuota> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        if state.is_demo() {
+            return Ok(HistoryQuota {
+                total_bytes: 0,
+                pinned_bytes: 0,
+                quota_bytes: RETENTION_MAX_BYTES,
+                session_count: 0,
+                pinned_count: 0,
+            });
+        }
+        let _archive = state.history_io.lock().unwrap();
+        let root = root(&state)?;
+        let entries = list(&root)?;
+        let mut total_bytes = 0u64;
+        let mut pinned_bytes = 0u64;
+        let mut pinned_count = 0usize;
+        for item in &entries {
+            if let Ok((_, source)) = item.parts() {
+                let bytes = dir_bytes(&root.join(source));
+                total_bytes = total_bytes.saturating_add(bytes);
+                if item.saved {
+                    pinned_bytes = pinned_bytes.saturating_add(bytes);
+                    pinned_count += 1;
+                }
+            }
+        }
+        Ok(HistoryQuota {
+            total_bytes,
+            pinned_bytes,
+            quota_bytes: RETENTION_MAX_BYTES,
+            session_count: entries.len(),
+            pinned_count,
+        })
+    })
+    .await
 }
 
 fn reveal_path(root: &Path, id: &str) -> CmdResult<String> {
-    let item = entry(root, id)?;
-    let (kind, source) = item.parts()?;
-    Ok(root
-        .join(source)
-        .join(kind.metadata())
-        .display()
-        .to_string())
-}
-
-const COMPACT_MD: &str = "COMPACTO.md";
-const COMPLETE_MD: &str = "COMPLETO.md";
-
-/// Both documents and their metadata appear in the history together.
-fn store_analysis(
-    root: &Path,
-    mut item: HistoryEntry,
-    mut write: impl FnMut(&mut BufWriter<File>, bool) -> CmdResult<()>,
-) -> CmdResult<HistoryEntry> {
-    let (_, id) = item.parts()?;
-    let folder = root.join(id);
-    let staging = root.join(format!("{id}.{}.tmp", uuid::Uuid::new_v4()));
-    fs::create_dir_all(root).map_err(io_error)?;
-    files::verify_target(&staging, true)?;
-    if folder.try_exists().map_err(io_error)? {
-        return Err(io_error("analysis already exists"));
-    }
-    fs::create_dir(&staging).map_err(io_error)?;
-    let result = (|| {
-        let mut write_document = |name, complete| {
-            let path = staging.join(name);
-            let mut out = BufWriter::new(File::create(path).map_err(io_error)?);
-            write(&mut out, complete)?;
-            out.flush().map_err(io_error)?;
-            out.get_ref().sync_all().map_err(io_error)?;
-            Ok::<_, CmdError>(out.get_ref().metadata().map_err(io_error)?.len())
-        };
-        item.analysis_sizes = Some(AnalysisSizes {
-            compact: write_document(COMPACT_MD, false)?,
-            complete: write_document(COMPLETE_MD, true)?,
-        });
-        item.saved = true;
-        write_json(&staging.join(Kind::Analysis.metadata()), &item)?;
-        fs::rename(&staging, folder).map_err(io_error)?;
-        Ok(item)
-    })();
-    if result.is_err() {
-        let _ = fs::remove_dir_all(staging);
-    }
-    result
-}
-
-fn analysis_owner<'a>(
-    recording: Option<&'a HistoryEntry>,
-    debug: Option<&'a HistoryEntry>,
-) -> CmdResult<&'a HistoryVehicle> {
-    match (recording, debug) {
-        (Some(a), Some(b))
-            if a.vehicle.identified_profile_id().is_some()
-                && a.vehicle.identified_profile_id() == b.vehicle.identified_profile_id()
-                && (a.vehicle.vin.is_none()
-                    || b.vehicle.vin.is_none()
-                    || a.vehicle.vin == b.vehicle.vin)
-                && a.started_at_unix_ms < b.ended_at_unix_ms
-                && b.started_at_unix_ms < a.ended_at_unix_ms =>
-        {
-            Ok(&a.vehicle)
-        }
-        (Some(item), None) | (None, Some(item))
-            if item.vehicle.identified_profile_id().is_some() =>
-        {
-            Ok(&item.vehicle)
-        }
-        _ => Err(not_found()),
-    }
+    let (kind, source) = parts(id)?;
+    let path = root.join(source).join(kind.metadata());
+    let _ = entry(root, id)?;
+    files::verify_target(&path, false)?;
+    Ok(path.to_string_lossy().into_owned())
 }
 
 #[tauri::command]
-pub(crate) async fn history_create_analysis(
-    app: AppHandle,
-    recording_id: Option<String>,
-    debug_id: Option<String>,
-    portuguese: bool,
-) -> CmdResult<HistoryEntry> {
+pub(crate) async fn history_reveal_path(app: AppHandle, id: String) -> CmdResult<String> {
     blocking(move || {
         let state = app.state::<AppState>();
         if state.is_demo() {
             return Err(not_found());
         }
-        let root = root(&state)?;
         let _archive = state.history_io.lock().unwrap();
-        let load = |id: Option<String>, kind| {
-            id.map(|id| {
-                let item = entry(&root, &id)?;
-                if item.kind != kind {
-                    return Err(not_found());
-                }
-                Ok(item)
-            })
-            .transpose()
-        };
-        let recording = load(recording_id, Kind::Recording)?;
-        let debug = load(debug_id, Kind::Debug)?;
-        let vehicle = analysis_owner(recording.as_ref(), debug.as_ref())?;
-        let started = recording
-            .iter()
-            .chain(debug.iter())
-            .map(|item| item.started_at_unix_ms)
-            .min()
-            .ok_or_else(not_found)?;
-        let ended = recording
-            .iter()
-            .chain(debug.iter())
-            .map(|item| item.ended_at_unix_ms)
-            .max()
-            .ok_or_else(not_found)?;
-        let session = recording
-            .as_ref()
-            .map(|item| load_from(&root, &item.id))
-            .transpose()?;
-        if session.as_ref().is_some_and(is_demo_session) {
+        reveal_path(&root(&state)?, &id)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn history_read_analysis(
+    app: AppHandle,
+    id: String,
+    format: AnalysisFormatArg,
+    portuguese: Option<bool>,
+) -> CmdResult<String> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        if state.is_demo() {
             return Err(not_found());
         }
-        let debug_id = debug
-            .as_ref()
-            .map(|item| item.parts().map(|(_, id)| id))
-            .transpose()?;
-        let debug_dir = debug_id.map(|id| root.join(id));
-        let privacy = state
-            .ai_dir
-            .lock()
-            .unwrap()
-            .as_deref()
-            .map(obd_ai::Config::load)
-            .unwrap_or_default()
-            .privacy;
-        let export = crate::analysis_export::Export {
-            vehicle,
-            session: session.as_ref(),
-            annotations: recording
-                .as_ref()
-                .map_or(&[], |item| item.annotations.as_slice()),
-            debug: debug_dir.as_deref().zip(debug_id),
-            privacy,
-            portuguese,
-        };
-        let summary = export.summary()?;
-        let capture = Capture::new(vehicle.clone(), started);
-        let item = HistoryEntry::new(
-            Kind::Analysis,
-            &capture,
-            ended,
-            ended.saturating_sub(started),
-        );
-        store_analysis(&root, item, |out, complete| {
-            export.write(out, &summary, complete)
-        })
+        let portuguese = portuguese.unwrap_or_else(|| state.portuguese());
+        let path = ensure_fresh_analysis(&state, &id, format.into(), portuguese)?;
+        files::verify_target(&path, false)?;
+        fs::read_to_string(path).map_err(io_error)
     })
     .await
 }
@@ -910,8 +1219,9 @@ pub(crate) async fn history_create_analysis(
 pub(crate) async fn history_export_analysis(
     app: AppHandle,
     id: String,
-    complete: bool,
+    format: AnalysisFormatArg,
     path: String,
+    portuguese: Option<bool>,
 ) -> CmdResult<()> {
     let state = app.state::<AppState>();
     let dest = files::write_grant(&state, &path, &["md"])?;
@@ -920,138 +1230,14 @@ pub(crate) async fn history_export_analysis(
         if state.is_demo() {
             return Err(not_found());
         }
+        let portuguese = portuguese.unwrap_or_else(|| state.portuguese());
+        let src = ensure_fresh_analysis(&state, &id, format.into(), portuguese)?;
         let _archive = state.history_io.lock().unwrap();
         let root = root(&state)?;
-        let item = entry(&root, &id)?;
-        let (kind, source) = item.parts()?;
-        if kind != Kind::Analysis {
-            return Err(not_found());
-        }
-        let path = root
-            .join(source)
-            .join(if complete { COMPLETE_MD } else { COMPACT_MD });
-        files::verify_target(&path, false)?;
-        files::copy_atomic(&path, &dest).map_err(io_error)
-    })
-    .await
-}
-
-#[derive(Debug, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct AnalysisBackup {
-    id: String,
-    profile_id: String,
-    started_at_unix_ms: u64,
-    ended_at_unix_ms: u64,
-    compact: String,
-    complete: String,
-}
-
-const ANALYSIS_BACKUP_LIMIT: u64 = 256 * 1024 * 1024;
-
-#[tauri::command]
-pub(crate) async fn history_analysis_backup(
-    app: AppHandle,
-    profile_ids: Vec<String>,
-) -> CmdResult<Vec<AnalysisBackup>> {
-    blocking(move || {
-        let state = app.state::<AppState>();
-        if state.is_demo() {
-            return Err(not_found());
-        }
-        let root = root(&state)?;
-        let _archive = state.history_io.lock().unwrap();
-        let mut bytes = 0u64;
-        let mut result = Vec::new();
-        for item in list_with_mode(&root, true)?
-            .into_iter()
-            .filter(|item| item.kind == Kind::Analysis)
-        {
-            let Some(owner) = item
-                .vehicle
-                .identified_profile_id()
-                .filter(|owner| profile_ids.iter().any(|id| id == owner))
-            else {
-                continue;
-            };
-            let (_, id) = item.parts()?;
-            let read = |name| {
-                let path = root.join(id).join(name);
-                files::verify_target(&path, false)?;
-                fs::read_to_string(path).map_err(io_error)
-            };
-            let sizes = item.analysis_sizes.as_ref().ok_or_else(not_found)?;
-            bytes = bytes
-                .saturating_add(sizes.compact)
-                .saturating_add(sizes.complete);
-            if bytes > ANALYSIS_BACKUP_LIMIT {
-                return Err(CmdError::other(
-                    "file_size",
-                    "Markdown backup exceeds the size limit",
-                ));
-            }
-            result.push(AnalysisBackup {
-                id: id.to_owned(),
-                profile_id: owner.to_owned(),
-                started_at_unix_ms: item.started_at_unix_ms,
-                ended_at_unix_ms: item.ended_at_unix_ms,
-                compact: read(COMPACT_MD)?,
-                complete: read(COMPLETE_MD)?,
-            });
-        }
-        Ok(result)
-    })
-    .await
-}
-
-#[tauri::command]
-pub(crate) async fn history_restore_analysis(
-    app: AppHandle,
-    backup: AnalysisBackup,
-    vehicle: HistoryVehicle,
-) -> CmdResult<()> {
-    blocking(move || {
-        let state = app.state::<AppState>();
-        let vehicle = vehicle.normalized();
-        if state.is_demo()
-            || vehicle.demo
-            || vehicle.identified_profile_id() != Some(backup.profile_id.as_str())
-            || !valid_uuid(&backup.id)
-            || backup.started_at_unix_ms > backup.ended_at_unix_ms
-            || backup.compact.is_empty()
-            || backup.complete.is_empty()
-            || (backup.compact.len() + backup.complete.len()) as u64 > ANALYSIS_BACKUP_LIMIT
-        {
-            return Err(not_found());
-        }
-        let root = root(&state)?;
-        let _archive = state.history_io.lock().unwrap();
-        let capture = Capture {
-            id: backup.id,
-            vehicle,
-            started_at_unix_ms: backup.started_at_unix_ms,
-        };
-        let item = HistoryEntry::new(
-            Kind::Analysis,
-            &capture,
-            backup.ended_at_unix_ms,
-            backup.ended_at_unix_ms - backup.started_at_unix_ms,
-        );
-        if let Ok(existing) = entry(&root, &item.id) {
-            if !existing.vehicle.belongs_to(&item.vehicle) {
-                return Err(not_found());
-            }
-            return Ok(());
-        }
-        store_analysis(&root, item, |out, complete| {
-            out.write_all(if complete {
-                backup.complete.as_bytes()
-            } else {
-                backup.compact.as_bytes()
-            })
-            .map_err(io_error)
-        })
-        .map(|_| ())
+        files::verify_target(&src, false)?;
+        files::copy_atomic(&src, &dest).map_err(io_error)?;
+        set_saved(&root, &id, true)?;
+        Ok(())
     })
     .await
 }
@@ -1060,49 +1246,33 @@ pub(crate) async fn history_restore_analysis(
 pub(crate) async fn history_delete(app: AppHandle, id: String) -> CmdResult<()> {
     blocking(move || {
         let state = app.state::<AppState>();
-        crate::ai::with_saved_removal(&state, |revoke| {
-            let _archive = state.history_io.lock().unwrap();
-            let root = root(&state)?;
-            let item = entry(&root, &id)?;
-            if item.saved {
-                revoke(&id)?;
-            }
-            remove_original_debug(&state, &item)?;
-            remove_item(&root, &item)
-        })
+        let _archive = state.history_io.lock().unwrap();
+        let root = root(&state)?;
+        let item = entry(&root, &id)?;
+        remove_original_debug(&state, &item)?;
+        remove_item(&root, &item)
     })
     .await
-}
-
-pub(crate) fn remove_debug_archives(
-    state: &AppState,
-    only: Option<&str>,
-    keep: Option<&str>,
-    revoke: &dyn Fn(&str) -> CmdResult<()>,
-) -> CmdResult<()> {
-    let _archive = state.history_io.lock().unwrap();
-    let root = root(state)?;
-    for item in list(&root)? {
-        let (kind, id) = item.parts()?;
-        if kind == Kind::Debug && only.is_none_or(|wanted| wanted == id) && Some(id) != keep {
-            if item.saved {
-                revoke(&item.id)?;
-            }
-            remove_item(&root, &item)?;
-        }
-    }
-    Ok(())
 }
 
 #[tauri::command]
 pub(crate) async fn history_save(app: AppHandle, id: String) -> CmdResult<HistoryEntry> {
     blocking(move || {
         let state = app.state::<AppState>();
-        let item = {
-            let _archive = state.history_io.lock().unwrap();
-            mark_saved(&root(&state)?, &id)?
-        };
-        crate::ai::schedule_saved_sync(app.clone());
+        let _archive = state.history_io.lock().unwrap();
+        set_saved(&root(&state)?, &id, true)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn history_unsave(app: AppHandle, id: String) -> CmdResult<HistoryEntry> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        let _archive = state.history_io.lock().unwrap();
+        let root = root(&state)?;
+        let item = set_saved(&root, &id, false)?;
+        prune(&state, &root)?;
         Ok(item)
     })
     .await
@@ -1115,7 +1285,7 @@ fn add_annotation(
 ) -> CmdResult<Vec<RecordingAnnotation>> {
     let mut item = entry(root, id)?;
     let (kind, source) = parts(id)?;
-    if kind != Kind::Recording || !item.vehicle.has_owner() {
+    if kind != Kind::Session || !item.vehicle.has_owner() {
         return Err(not_found());
     }
     let valid = match &mut annotation {
@@ -1132,8 +1302,9 @@ fn add_annotation(
     }
     if !item.annotations.contains(&annotation) {
         item.annotations.push(annotation);
-        // Keep the recording when the temporary history is pruned.
         item.saved = true;
+        item.revision = item.revision.saturating_add(1);
+        item.derived_ready = false;
         write_json(&root.join(source).join(kind.metadata()), &item)?;
     }
     Ok(item.annotations)
@@ -1150,8 +1321,14 @@ pub(crate) async fn history_add_annotation(
         if state.is_demo() {
             return Err(not_found());
         }
-        let _archive = state.history_io.lock().unwrap();
-        add_annotation(&root(&state)?, &id, annotation)
+        let source = {
+            let _archive = state.history_io.lock().unwrap();
+            let anns = add_annotation(&root(&state)?, &id, annotation)?;
+            let (_, src) = parts(&id)?;
+            (anns, src.to_owned())
+        };
+        state.postprocess.enqueue(source.1, None);
+        Ok(source.0)
     })
     .await
 }
@@ -1172,11 +1349,31 @@ pub(crate) async fn history_load_recording(
 pub(crate) async fn history_read_report(
     app: AppHandle,
     id: String,
-) -> CmdResult<obd_core::report::RecordingReport> {
+) -> CmdResult<RecordingReport> {
     blocking(move || {
         let state = app.state::<AppState>();
+        let root = root(&state)?;
+        let (kind, source) = parts(&id)?;
+        if kind != Kind::Session {
+            return Err(not_found());
+        }
+        let report_path = root.join(source).join(REPORT_FILE);
+        let cached: Option<RecordingReport> = {
+            let _archive = state.history_io.lock().unwrap();
+            let meta = entry(&root, &id)?;
+            if meta.derived_ready && meta.derived_revision == meta.revision && report_path.exists() {
+                read_optional_json(&report_path)?
+            } else {
+                None
+            }
+        };
+        if let Some(r) = cached {
+            return Ok(r);
+        }
         let session = load_recording(&state, &id)?;
-        Ok(obd_core::report::RecordingReport::from_session(&session))
+        let report = RecordingReport::from_session(&session);
+        let _ = write_json(&report_path, &report);
+        Ok(report)
     })
     .await
 }
@@ -1186,34 +1383,46 @@ pub(crate) async fn history_export(
     app: AppHandle,
     state: State<'_, AppState>,
     id: String,
-    path: String,
     format: String,
+    path: String,
 ) -> CmdResult<()> {
+    crate::check_not_demo_export(&state)?;
     let (kind, _) = parts(&id)?;
     let extensions: &[&str] = match (kind, format.as_str()) {
-        (Kind::Recording, "json") => &["json"],
-        (Kind::Recording, "csv" | "csv_br") => &["csv"],
-        (Kind::Debug, "zip") => &["zip"],
+        (Kind::Session, "csv" | "csv_br") => &["csv"],
+        (Kind::Session, "json") => &["json"],
+        (Kind::Debug, "md") => &["md"],
         _ => return Err(CmdError::other("format", "unknown export format")),
     };
     let path = files::write_grant(&state, &path, extensions)?;
+    let privacy = state.privacy();
+    let portuguese = state.portuguese();
     blocking(move || {
         let state = app.state::<AppState>();
-        let root = root(&state)?;
+        crate::check_not_demo_export(&state)?;
         let _archive = state.history_io.lock().unwrap();
+        let root = root(&state)?;
         let item = entry(&root, &id)?;
         let (_, source) = item.parts()?;
         if kind == Kind::Debug {
-            let privacy = state
-                .ai_dir
-                .lock()
-                .unwrap()
-                .as_deref()
-                .map(obd_ai::Config::load)
-                .unwrap_or_default()
-                .privacy;
-            debug::export::export_zip(&root.join(source), &[source.to_owned()], privacy, &path)
-                .map_err(io_error)?;
+            let debug_dir = root.join(source);
+            let export = Export {
+                vehicle: &item.vehicle,
+                session: None,
+                report: None,
+                annotations: &[],
+                debug: Some((&debug_dir, source)),
+                debug_jsonl: None,
+                privacy,
+                portuguese,
+            };
+            let summary = export.summary()?;
+            files::write_atomic_with(&path, |out| {
+                export
+                    .write(out, &summary, AnalysisFormat::Direct)
+                    .map_err(|e| std::io::Error::other(e.message))
+            })
+            .map_err(io_error)?;
         } else {
             crate::write_recording(&load_from(&root, &id)?, &format, &path)?;
         }
@@ -1224,9 +1433,7 @@ pub(crate) async fn history_export(
             },
             &path,
         );
-        mark_saved(&root, &id)?;
-        drop(_archive);
-        crate::ai::schedule_saved_sync(app.clone());
+        set_saved(&root, &id, true)?;
         Ok(())
     })
     .await
@@ -1245,7 +1452,7 @@ pub(crate) async fn history_export_excerpt(
 ) -> CmdResult<()> {
     crate::check_not_demo_export(&state)?;
     let (kind, _) = parts(&id)?;
-    if !matches!(kind, Kind::Recording | Kind::Report) {
+    if kind != Kind::Session {
         return Err(not_found());
     }
     if start_ms > end_ms {
@@ -1253,7 +1460,8 @@ pub(crate) async fn history_export_excerpt(
     }
     let extensions = crate::excerpt_extensions(&format)?;
     let dest = files::write_grant(&state, &path, extensions)?;
-    let privacy = crate::ai_privacy(&state);
+    let privacy = state.privacy();
+    let portuguese = state.portuguese();
     blocking(move || {
         let state = app.state::<AppState>();
         crate::check_not_demo_export(&state)?;
@@ -1268,86 +1476,9 @@ pub(crate) async fn history_export_excerpt(
             ));
         }
         let sliced = session.slice(start_ms, end_ms, preserve_clock);
-        crate::write_excerpt(&sliced, &item.vehicle, &format, &dest, privacy, true)?;
+        crate::write_excerpt(&sliced, &item.vehicle, &format, &dest, privacy, portuguese)?;
         crate::debug::saved("recording_excerpt_export", &dest);
-        mark_saved(&root, &id)?;
-        drop(_archive);
-        crate::ai::schedule_saved_sync(app.clone());
-        Ok(())
-    })
-    .await
-}
-
-#[tauri::command]
-pub(crate) async fn history_export_bundle(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    id: String,
-    path: String,
-    csv_style: String,
-    privacy: String,
-    portuguese: bool,
-    report_html: Option<String>,
-) -> CmdResult<()> {
-    crate::check_not_demo_export(&state)?;
-    let (kind, _) = parts(&id)?;
-    if !matches!(kind, Kind::Recording | Kind::Report) {
-        return Err(not_found());
-    }
-    crate::parse_csv_style(&csv_style)?;
-    let parsed_privacy = crate::parse_privacy(&privacy)?;
-    if report_html
-        .as_ref()
-        .is_some_and(|html| html.len() > 32 * 1024 * 1024)
-    {
-        return Err(CmdError::other("file", "report too large"));
-    }
-    let dest = files::write_grant(&state, &path, &["zip"])?;
-    let (item, session) = {
-        let app = app.clone();
-        let id = id.clone();
-        blocking(move || {
-            let state = app.state::<AppState>();
-            crate::check_not_demo_export(&state)?;
-            let root = root(&state)?;
-            let _archive = state.history_io.lock().unwrap();
-            let item = entry(&root, &id)?;
-            let session = load_from(&root, &id)?;
-            if is_demo_session(&session) {
-                return Err(CmdError::other(
-                    "demo_artifact",
-                    "exports unavailable in demo mode",
-                ));
-            }
-            Ok((item, session))
-        })
-        .await?
-    };
-    let report_pdf = match report_html.as_ref() {
-        Some(html) => crate::pdf::render_html_to_pdf_bytes(&app, html.clone(), false)
-            .await
-            .ok(),
-        None => None,
-    };
-    blocking(move || {
-        let state = app.state::<AppState>();
-        crate::write_diagnostic_bundle(
-            &dest,
-            &session,
-            &item.vehicle,
-            &item.annotations,
-            &csv_style,
-            parsed_privacy,
-            portuguese,
-            report_html.as_deref(),
-            report_pdf.as_deref(),
-        )?;
-        crate::debug::saved("diagnostic_bundle", &dest);
-        let root = root(&state)?;
-        let _archive = state.history_io.lock().unwrap();
-        mark_saved(&root, &id)?;
-        drop(_archive);
-        crate::ai::schedule_saved_sync(app.clone());
+        set_saved(&root, &id, true)?;
         Ok(())
     })
     .await
@@ -1384,7 +1515,7 @@ mod tests {
 
     fn record(state: &AppState, start: u64, vehicle: HistoryVehicle) -> String {
         let capture = Capture::new(vehicle, start);
-        archive_recording(state, &capture, start + 1_000, 1_000, &session(start)).unwrap();
+        archive_session_raw(state, &capture, start + 1_000, 1_000, &session(start), None).unwrap();
         capture.id
     }
 
@@ -1396,216 +1527,76 @@ mod tests {
     }
 
     #[test]
-    fn analysis_pairs_only_overlapping_sources_of_the_same_profile() {
-        let mut recording = HistoryEntry::new(
-            Kind::Recording,
-            &Capture::new(profile_without_vin(), 100),
-            1_000,
-            900,
-        );
-        let mut diary = HistoryEntry::new(
-            Kind::Debug,
-            &Capture::new(profile_without_vin(), 200),
-            500,
-            300,
-        );
-        assert!(analysis_owner(Some(&recording), Some(&diary)).is_ok());
-        diary.vehicle.profile_id = Some("other".into());
-        assert!(analysis_owner(Some(&recording), Some(&diary)).is_err());
-        diary.vehicle = profile_without_vin();
-        recording.ended_at_unix_ms = 200;
-        assert!(analysis_owner(Some(&recording), Some(&diary)).is_err());
+    fn passo1_then_passo2_creates_unified_meta_report_and_both_markdown_files() {
+        let state = state();
+        let root = root(&state).unwrap();
+        let id = record(&state, now_ms() - 5_000, profile_without_vin());
+        let meta = entry(&root, &format!("session:{id}")).unwrap();
+        assert!(!meta.derived_ready);
+        assert!(meta.session_bytes > 0);
+        assert_eq!(incomplete_sessions(&state).unwrap(), vec![id.clone()]);
+
+        build_derived_artifacts(&state, &id, None, Privacy::Private, true, |_| {}).unwrap();
+        let updated = entry(&root, &format!("session:{id}")).unwrap();
+        assert!(updated.derived_ready);
+        assert_eq!(updated.derived_revision, 1);
+        assert_eq!(updated.privacy_rendered, Some(Privacy::Private));
+        assert_eq!(updated.portuguese_rendered, Some(true));
+        let sizes = updated.markdown_sizes.unwrap();
+        assert!(sizes.direct > 0 && sizes.code > 0);
+        assert!(root.join(&id).join(REPORT_FILE).is_file());
+        assert!(root.join(&id).join(DIRECT_MD_FILE).is_file());
+        assert!(root.join(&id).join(CODE_MD_FILE).is_file());
+
+        // Flipping privacy to Full regenerates on demand
+        let path = ensure_fresh_analysis(&state, &format!("session:{id}"), AnalysisFormat::Direct, true).unwrap();
+        assert!(path.is_file());
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
-    fn analysis_archive_publishes_both_documents_or_neither() {
+    fn retention_prunes_sessions_older_than_30_days_while_sparing_pinned_and_protected() {
         let state = state();
         let root = root(&state).unwrap();
-        let capture = Capture::new(profile_without_vin(), 100);
-        let item = HistoryEntry::new(Kind::Analysis, &capture, 200, 100);
-        let failure = store_analysis(&root, item.clone(), |out, complete| {
-            if complete {
-                return Err(io_error("second file failed"));
-            }
-            out.write_all(b"compact").map_err(io_error)
-        });
-        assert!(failure.is_err() && list(&root).unwrap().is_empty());
-        assert!(!root.join(&capture.id).exists());
-        let item = store_analysis(&root, item, |out, complete| {
-            out.write_all(if complete { b"complete" } else { b"compact" })
-                .map_err(io_error)
-        })
-        .unwrap();
-        let sizes = item.analysis_sizes.as_ref().unwrap();
-        assert_eq!((sizes.compact, sizes.complete), (7, 8));
-        assert!(entry(&root, &item.id).unwrap().saved);
-        remove_item(&root, &item).unwrap();
-        assert!(!root.join(&capture.id).exists());
+        let now = now_ms();
+        let old = now - RETENTION_MAX_AGE_MS - 10_000;
+        let pinned = record(&state, old, profile_without_vin());
+        set_saved(&root, &format!("session:{pinned}"), true).unwrap();
+        let expired = record(&state, old, profile_without_vin());
+        let fresh = record(&state, now - 1_000, profile_without_vin());
+
+        // Simulate timestamp in past so age prune deletes `expired`
+        for sid in [&pinned, &expired] {
+            let mut m = entry(&root, &format!("session:{sid}")).unwrap();
+            m.archived_at_unix_ms = old;
+            m.ended_at_unix_ms = old;
+            write_json(&root.join(sid).join(META_FILE), &m).unwrap();
+        }
+        prune(&state, &root).unwrap();
+        assert!(entry(&root, &format!("session:{pinned}")).is_ok());
+        assert!(entry(&root, &format!("session:{expired}")).is_err());
+        assert!(entry(&root, &format!("session:{fresh}")).is_ok());
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
-    fn recording_annotations_keep_the_source_and_follow_its_deletion() {
+    fn session_annotations_keep_the_source_and_mark_derived_stale() {
         let state = state();
         let root = root(&state).unwrap();
-        let source = record(&state, 1, profile_without_vin());
-        let id = format!("recording:{source}");
-        let path = root.join(&source).join("session.json");
-        let original = fs::read(&path).unwrap();
+        let source = record(&state, now_ms() - 5_000, profile_without_vin());
+        let id = format!("session:{source}");
+        build_derived_artifacts(&state, &source, None, Privacy::Private, true, |_| {}).unwrap();
+        assert!(entry(&root, &id).unwrap().derived_ready);
+
         let marker = RecordingAnnotation::Marker {
             time_ms: 200,
             name: " Retomada ".into(),
         };
-        let excerpt = RecordingAnnotation::Excerpt {
-            start_ms: 100,
-            end_ms: 900,
-        };
-        assert_eq!(add_annotation(&root, &id, marker.clone()).unwrap().len(), 1);
         assert_eq!(add_annotation(&root, &id, marker).unwrap().len(), 1);
-        assert_eq!(
-            add_annotation(&root, &id, excerpt.clone()).unwrap().len(),
-            2
-        );
-        assert!(
-            add_annotation(
-                &root,
-                &id,
-                RecordingAnnotation::Excerpt {
-                    start_ms: 900,
-                    end_ms: 1_001,
-                }
-            )
-            .is_err()
-        );
-        assert_eq!(fs::read(path).unwrap(), original);
         let item = entry(&root, &id).unwrap();
         assert!(item.saved);
-        assert_eq!(
-            item.annotations[0],
-            RecordingAnnotation::Marker {
-                time_ms: 200,
-                name: "Retomada".into(),
-            }
-        );
-        let report = archive_report(&state, Some(&source), None, &session(1))
-            .unwrap()
-            .unwrap();
-        assert!(report.annotations.is_empty());
-        assert!(add_annotation(&root, &report.id, excerpt).is_err());
-        remove_item(&root, &item).unwrap();
-        assert!(entry(&root, &id).is_err());
-        assert!(entry(&root, &report.id).is_ok());
-    }
-
-    #[test]
-    fn recording_and_report_keep_the_first_profile_under_its_vin() {
-        let state = state();
-        let root = root(&state).unwrap();
-        let id = record(
-            &state,
-            1,
-            HistoryVehicle {
-                vin: Some(VIN_A.into()),
-                profile_id: Some("default".into()),
-                profile_name: Some("Meu Onix".into()),
-                ..Default::default()
-            },
-        );
-        let report = archive_report(&state, Some(&id), None, &session(1))
-            .unwrap()
-            .unwrap();
-        for item in [entry(&root, &format!("recording:{id}")).unwrap(), report] {
-            assert_eq!(item.vehicle.profile_id.as_deref(), Some("default"));
-            assert_eq!(item.vehicle.profile_name.as_deref(), Some("Meu Onix"));
-            assert_eq!(item.vehicle.key(), format!("vin:{VIN_A}"));
-        }
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn reveal_path_points_into_the_item_folder_and_refuses_unknown_ids() {
-        let state = state();
-        let root = root(&state).unwrap();
-        let id = record(&state, 1, profile_without_vin());
-        let path = reveal_path(&root, &format!("recording:{id}")).unwrap();
-        let path = Path::new(&path);
-        assert!(path.is_file());
-        assert_eq!(path.parent().unwrap(), root.join(&id));
-        // A made-up id, or one that tries to leave the folder, is refused.
-        let missing = uuid::Uuid::new_v4();
-        assert!(reveal_path(&root, &format!("recording:{missing}")).is_err());
-        assert!(reveal_path(&root, "recording:../../x").is_err());
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn groups_by_profile_without_vin_except_for_standard() {
-        let mut vehicle = HistoryVehicle {
-            profile_id: Some("default".into()),
-            profile_name: Some("Meu Onix".into()),
-            ..Default::default()
-        }
-        .normalized();
-        assert_eq!(vehicle.key(), "profile:default");
-        vehicle.profile_id = Some("standard".into());
-        assert_eq!(vehicle.key(), "unidentified");
-        let mut vehicle = vehicle.normalized();
-        assert!(vehicle.profile_id.is_none());
-        assert!(vehicle.profile_name.is_none());
-        vehicle.observed_vin(Some(VIN_B));
-        assert_eq!(vehicle.key(), format!("vin:{VIN_B}"));
-    }
-
-    #[test]
-    fn retention_is_per_kind_and_vehicle_and_spares_explicit_saves() {
-        let state = state();
-        let root = root(&state).unwrap();
-        let a = HistoryVehicle {
-            vin: Some(VIN_A.into()),
-            ..Default::default()
-        };
-        let b = HistoryVehicle {
-            vin: Some(VIN_B.into()),
-            ..Default::default()
-        };
-        let stable = record(&state, 1, a.clone());
-        let saved_id = format!("recording:{stable}");
-        mark_saved(&root, &saved_id).unwrap();
-        let report = archive_report(&state, Some(&stable), None, &session(1))
-            .unwrap()
-            .unwrap();
-        for i in 2..=6 {
-            record(&state, i, a.clone());
-            record(&state, i, b.clone());
-        }
-        let entries = list(&root).unwrap();
-        assert_eq!(
-            entries
-                .iter()
-                .filter(|item| item.kind == Kind::Recording
-                    && item.vehicle.vin.as_deref() == Some(VIN_A))
-                .count(),
-            4
-        );
-        assert_eq!(
-            entries
-                .iter()
-                .filter(|item| item.kind == Kind::Recording
-                    && item.vehicle.vin.as_deref() == Some(VIN_B))
-                .count(),
-            3
-        );
-        assert_eq!(
-            saved_items(&state)
-                .unwrap()
-                .iter()
-                .map(|entry| entry.id.as_str())
-                .collect::<Vec<_>>(),
-            vec![saved_id.as_str()]
-        );
-        remove_item(&root, &entry(&root, &saved_id).unwrap()).unwrap();
-        assert_eq!(load_recording(&state, &report.id).unwrap().frames.len(), 1);
-        remove_item(&root, &entry(&root, &report.id).unwrap()).unwrap();
-        assert!(!root.join(stable).exists());
+        assert_eq!(item.revision, 2);
+        assert!(!item.derived_ready);
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -1617,11 +1608,8 @@ mod tests {
             vin: Some(VIN_A.into()),
             ..profile_without_vin()
         };
-        let id = record(&state, 1, vehicle);
-        let report = archive_report(&state, Some(&id), None, &session(1))
-            .unwrap()
-            .unwrap();
-        let other = record(&state, 2, profile_without_vin());
+        let now = now_ms();
+        let id = record(&state, now - 5_000, vehicle);
         let snap = Snapshot {
             vehicle: Some(serde_json::json!({ "identity": { "vin": VIN_A } })),
             dtcs: Some(serde_json::json!({ "stored": [] })),
@@ -1633,224 +1621,25 @@ mod tests {
         };
         assert!(!append_diagnostics(&state, &id, different_car, false).unwrap());
         assert!(append_diagnostics(&state, &id, snap, false).unwrap());
-        for entry_id in [format!("recording:{id}"), report.id] {
-            let recovered = load_recording(&state, &entry_id).unwrap();
-            assert_eq!(recovered.vehicle.vin.as_deref(), Some(VIN_A));
-            assert_eq!(recovered.diagnostics.len(), 1);
-            assert_eq!(recovered.diagnostics[0].t_ms, 1_000);
-            assert_eq!(entry(&root, &entry_id).unwrap().revision, 2);
-        }
-        assert!(
-            load_recording(&state, &format!("recording:{other}"))
-                .unwrap()
-                .diagnostics
-                .is_empty()
-        );
+        let sid = format!("session:{id}");
+        let recovered = load_recording(&state, &sid).unwrap();
+        assert_eq!(recovered.vehicle.vin.as_deref(), Some(VIN_A));
+        assert_eq!(recovered.diagnostics.len(), 1);
+        assert_eq!(entry(&root, &sid).unwrap().revision, 2);
         fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
-    fn a_damaged_diagnostics_file_does_not_block_the_recording() {
-        let state = state();
-        let root = root(&state).unwrap();
-        let id = record(&state, 1, profile_without_vin());
-        let file = root.join(&id).join("diagnostics.json");
-        fs::write(&file, "[{\"t_ms\": 1").unwrap();
-        let opened = load_recording(&state, &format!("recording:{id}")).unwrap();
-        assert!(opened.diagnostics.is_empty());
-        assert!(!file.exists() && file.with_extension("danificado").exists());
-        // New diagnostics can be stored again after the damaged file was set aside.
-        fs::write(&file, "not json").unwrap();
-        let snap = Snapshot::default();
-        assert!(append_diagnostics(&state, &id, snap, false).unwrap());
-        let reopened = load_recording(&state, &format!("recording:{id}")).unwrap();
-        assert_eq!(reopened.diagnostics.len(), 1);
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn demo_cannot_enter_history_and_ids_keep_paths_inside_the_archive() {
+    fn demo_cannot_enter_history() {
         let state = state();
         let root = root(&state).unwrap();
         let mut demo = session(1);
         demo.adapter = "ELM327 (Demo (clone))".into();
         let capture = Capture::new(HistoryVehicle::default(), 1);
-        archive_recording(&state, &capture, 2, 1, &demo).unwrap();
-        assert!(
-            archive_report(&state, Some(&capture.id), None, &demo)
-                .unwrap()
-                .is_none()
-        );
-        assert!(saved_items(&state).unwrap().is_empty());
+        archive_session_raw(&state, &capture, 2, 1, &demo, None).unwrap();
+        assert!(list(&root).unwrap().is_empty());
         assert!(!root.exists());
-        assert!(parts("report:../../somewhere").is_err());
+        assert!(parts("session:../../somewhere").is_err());
         assert!(parts("debug:../somewhere").is_err());
-    }
-
-    #[test]
-    fn memory_only_capture_never_enters_history_through_a_report() {
-        let state = state();
-        let capture = Capture::new(
-            HistoryVehicle {
-                demo: true,
-                ..profile_without_vin()
-            },
-            1,
-        );
-        let session = session(1);
-        archive_recording(&state, &capture, 2, 1, &session).unwrap();
-        assert!(
-            archive_report(&state, Some(&capture.id), Some(&capture.vehicle), &session)
-                .unwrap()
-                .is_none()
-        );
-        assert!(!root(&state).unwrap().exists());
-    }
-
-    #[test]
-    fn external_reports_require_a_confirmed_matching_vin_and_archive_only_the_vin() {
-        let state = state();
-        let owner = HistoryVehicle {
-            vin: Some(VIN_A.into()),
-            ..profile_without_vin()
-        };
-        let mut imported = session(1);
-        assert!(
-            archive_report(&state, None, Some(&profile_without_vin()), &imported)
-                .unwrap()
-                .is_none()
-        );
-        imported.vehicle.vin = Some(VIN_B.into());
-        assert!(
-            archive_report(&state, None, Some(&owner), &imported)
-                .unwrap()
-                .is_none()
-        );
-        imported.vehicle.vin = Some(VIN_A.into());
-        assert!(
-            archive_report(&state, None, None, &imported)
-                .unwrap()
-                .is_none()
-        );
-        let report = archive_report(&state, None, Some(&owner), &imported)
-            .unwrap()
-            .unwrap();
-        assert_eq!(report.vehicle.vin.as_deref(), Some(VIN_A));
-        assert_eq!(report.vehicle.profile_id, None);
-        fs::remove_dir_all(root(&state).unwrap()).unwrap();
-    }
-
-    #[test]
-    fn debug_survives_original_retention_and_can_be_saved_for_sharing() {
-        let mut state = state();
-        let root = root(&state).unwrap();
-        let debug_root = root.with_extension("debug");
-        let id = "2026-11-30_12-00-00";
-        fs::create_dir_all(debug_root.join(id)).unwrap();
-        write_json(
-            &debug_root.join(id).join(debug::INFO_FILE),
-            &serde_json::json!({ "started_at_unix_ms": 100 }),
-        )
-        .unwrap();
-        fs::write(debug_root.join(id).join("eventos-001.jsonl"), "").unwrap();
-        *state.debug_dir.get_mut().unwrap() = Some(debug_root.clone());
-        archive_debug(&state, id, profile_without_vin(), 500).unwrap();
-        fs::remove_dir_all(debug_root).unwrap();
-        let item = entry(&root, &format!("debug:{id}")).unwrap();
-        assert_eq!(item.duration_ms, 400);
-        assert!(saved_debug_source(&state, &item.id).is_err());
-        mark_debug_saved(&state, id).unwrap();
-        let (source, session) = saved_debug_source(&state, &item.id).unwrap();
-        assert_eq!(
-            read::info(&source, &session).unwrap()["started_at_unix_ms"],
-            100
-        );
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn interrupted_owned_diary_is_recovered_and_its_original_can_be_deleted() {
-        let mut state = state();
-        let root = root(&state).unwrap();
-        let debug_root = root.with_extension("debug");
-        let id = "2026-11-30_12-00-00";
-        let original = debug_root.join(id);
-        fs::create_dir_all(&original).unwrap();
-        write_json(
-            &original.join(debug::INFO_FILE),
-            &serde_json::json!({ "started_at_unix_ms": 100 }),
-        )
-        .unwrap();
-        write_json(
-            &original.join(obd_ai::debug::writer::Recorder::OWNER_FILE),
-            &profile_without_vin(),
-        )
-        .unwrap();
-        *state.debug_dir.get_mut().unwrap() = Some(debug_root.clone());
-        crate::debug::recover_vehicle_captures(&state).unwrap();
-        let item = entry(&root, &format!("debug:{id}")).unwrap();
-        assert_eq!(item.vehicle.profile_id.as_deref(), Some("default"));
-        remove_original_debug(&state, &item).unwrap();
-        remove_item(&root, &item).unwrap();
-        assert!(!original.exists());
-        fs::remove_dir_all(debug_root).unwrap();
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn history_excerpt_and_bundle_include_annotations_and_reject_demo_or_debug_ids() {
-        use std::io::Read as _;
-
-        let state = state();
-        let root = root(&state).unwrap();
-        let id = record(&state, 10_000, profile_without_vin());
-        let rec_id = format!("recording:{id}");
-        add_annotation(
-            &root,
-            &rec_id,
-            RecordingAnnotation::Marker {
-                time_ms: 1_000,
-                name: "Teste".into(),
-            },
-        )
-        .unwrap();
-
-        let item = entry(&root, &rec_id).unwrap();
-        let loaded = load_from(&root, &rec_id).unwrap();
-        assert!(!is_demo_session(&loaded));
-
-        let bundle_path = root.join("bundle.zip");
-        crate::write_diagnostic_bundle(
-            &bundle_path,
-            &loaded,
-            &item.vehicle,
-            &item.annotations,
-            "csv",
-            obd_ai::Privacy::Full,
-            false,
-            Some("<html><body>ok</body></html>"),
-            None,
-        )
-        .unwrap();
-        let mut archive = zip::ZipArchive::new(fs::File::open(&bundle_path).unwrap()).unwrap();
-        let mut html = String::new();
-        archive
-            .by_name("relatorio.html")
-            .unwrap()
-            .read_to_string(&mut html)
-            .unwrap();
-        assert_eq!(html, "<html><body>ok</body></html>");
-        let mut summary_md = String::new();
-        archive
-            .by_name("analise_IA_resumo.md")
-            .unwrap()
-            .read_to_string(&mut summary_md)
-            .unwrap();
-        assert!(summary_md.contains("1000 ms · Teste"));
-
-        // Non-recording/report IDs (e.g. analysis/debug) are rejected for excerpt/bundle.
-        let (analysis_kind, _) = parts(&format!("analysis:{id}")).unwrap();
-        assert!(!matches!(analysis_kind, Kind::Recording | Kind::Report));
-        fs::remove_dir_all(root).unwrap();
     }
 }

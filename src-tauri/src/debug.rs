@@ -12,13 +12,16 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
+use obd_ai::Privacy;
+use obd_ai::debug::collector::{
+    CapturedEvent, PreConnectRing, SessionDebugCollector, is_elm_anomaly,
+};
 use obd_ai::debug::read::{self, SessionEntry};
 use obd_ai::debug::writer::{Recorder, Status};
 use obd_ai::debug::{self, Cat, DebugConfig, Dir};
-use obd_ai::{Config, Privacy};
 use obd_core::elm327::LogDirection;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -82,18 +85,11 @@ fn debug_vehicle(
     }
     stop_session(state, now_ms())?;
     let root = folder(state)?;
-    let ai_dir = state.ai_dir.lock().unwrap().clone();
     let mut capture = CAPTURE.lock().unwrap();
     let owner =
         serde_json::to_vec(&vehicle).map_err(|error| CmdError::other("debug_folder", error))?;
     DIARY
-        .start_owned_until(
-            &root,
-            privacy(ai_dir.as_deref()),
-            session_info(app),
-            end,
-            &owner,
-        )
+        .start_owned_until(&root, state.privacy(), session_info(app), end, &owner)
         .map_err(io_error)?;
     if let Some(vin) = &vehicle.vin {
         DIARY.add_vin(vin);
@@ -140,6 +136,105 @@ fn now_ms() -> u64 {
         .map_or(0, |d| d.as_millis() as u64)
 }
 
+/// True only while the worker is executing a routine live-polling `read_group`.
+static IN_LIVE_POLL: AtomicBool = AtomicBool::new(false);
+
+pub(crate) struct LivePollGuard(());
+
+impl Drop for LivePollGuard {
+    fn drop(&mut self) {
+        IN_LIVE_POLL.store(false, Ordering::Relaxed);
+    }
+}
+
+pub(crate) fn live_poll_guard() -> LivePollGuard {
+    IN_LIVE_POLL.store(true, Ordering::Relaxed);
+    LivePollGuard(())
+}
+
+struct SessionDebugHub {
+    demo: bool,
+    ring: PreConnectRing,
+    active: Option<(String, SessionDebugCollector)>,
+}
+
+impl SessionDebugHub {
+    const fn new() -> Self {
+        Self {
+            demo: false,
+            ring: PreConnectRing::new(),
+            active: None,
+        }
+    }
+}
+
+static SESSION_DEBUG: Mutex<SessionDebugHub> = Mutex::new(SessionDebugHub::new());
+
+pub(crate) fn set_demo_capture(demo: bool) {
+    if let Ok(mut hub) = SESSION_DEBUG.lock() {
+        hub.demo = demo;
+        if demo {
+            hub.ring.clear();
+            hub.active = None;
+        }
+    }
+}
+
+pub(crate) fn begin_recording(id: &str, started_at_unix_ms: u64) {
+    if let Ok(mut hub) = SESSION_DEBUG.lock() {
+        if hub.demo {
+            return;
+        }
+        let col = SessionDebugCollector::start(started_at_unix_ms, &mut hub.ring);
+        hub.active = Some((id.to_owned(), col));
+    }
+}
+
+pub(crate) fn finish_recording(id: &str) -> Option<Arc<SessionDebugCollector>> {
+    let mut hub = SESSION_DEBUG.lock().ok()?;
+    if hub.demo {
+        hub.active = None;
+        return None;
+    }
+    if hub.active.as_ref().is_some_and(|(cur, _)| cur == id) {
+        let (_, col) = hub.active.take().unwrap();
+        return Some(Arc::new(col));
+    }
+    None
+}
+
+pub(crate) fn collector_active() -> bool {
+    SESSION_DEBUG
+        .lock()
+        .ok()
+        .is_some_and(|hub| !hub.demo && hub.active.is_some())
+}
+
+fn record_ram(
+    cat: Cat,
+    dir: Option<Dir>,
+    text: &str,
+    data: Option<Value>,
+    bypass_live_check: bool,
+) {
+    let Ok(mut hub) = SESSION_DEBUG.lock() else {
+        return;
+    };
+    if hub.demo {
+        return;
+    }
+    let live = IN_LIVE_POLL.load(Ordering::Relaxed);
+    if let Some((_, col)) = hub.active.as_mut() {
+        if !live || bypass_live_check {
+            col.push(CapturedEvent::new(now_ms(), cat, dir, None, text, data));
+        }
+    } else if matches!(cat, Cat::Link | Cat::Error) || (cat == Cat::Elm && (!live || bypass_live_check))
+    {
+        hub.ring
+            .push(CapturedEvent::new(now_ms(), cat, dir, None, text, data));
+    }
+}
+
 /// A line of the conversation with the adapter.
 pub fn elm(dir: LogDirection, text: &str) {
     let dir = match dir {
@@ -148,16 +243,20 @@ pub fn elm(dir: LogDirection, text: &str) {
         LogDirection::Info => Dir::Info,
     };
     DIARY.record(Cat::Elm, Some(dir), text, None);
+    let anomaly = is_elm_anomaly(Some(dir), text);
+    record_ram(Cat::Elm, Some(dir), text, None, anomaly);
 }
 
 /// Opening the adapter, state of the link.
 pub fn link(text: &str, data: Option<Value>) {
-    DIARY.record(Cat::Link, None, text, data);
+    DIARY.record(Cat::Link, None, text, data.clone());
+    record_ram(Cat::Link, None, text, data, true);
 }
 
 /// An error worth looking at.
 pub fn error(text: &str, data: Option<Value>) {
-    DIARY.record(Cat::Error, None, text, data);
+    DIARY.record(Cat::Error, None, text, data.clone());
+    record_ram(Cat::Error, None, text, data, true);
 }
 
 /// Hides the Windows user name wherever it appears (also in folders outside
@@ -187,7 +286,8 @@ pub fn saved(kind: &str, path: &Path) {
 
 /// Speed of the readings.
 pub fn perf(text: &str, data: Value) {
-    DIARY.record(Cat::Perf, None, text, Some(data));
+    DIARY.record(Cat::Perf, None, text, Some(data.clone()));
+    record_ram(Cat::Perf, None, text, Some(data), true);
 }
 
 /// Whether the diary is being written (to skip building costly details).
@@ -196,12 +296,7 @@ pub fn on() -> bool {
     DIARY.is_on()
 }
 
-/// The privacy switch of the AI access, which the diary follows.
-fn privacy(ai_dir: Option<&Path>) -> Privacy {
-    ai_dir.map(|d| Config::load(d).privacy).unwrap_or_default()
-}
-
-/// The switch changed in Settings → AI.
+/// The privacy switch changed in Settings.
 pub fn privacy_changed(p: Privacy) {
     DIARY.set_privacy(p);
 }
@@ -453,19 +548,14 @@ pub(crate) struct DebugStatus {
     sessions: Vec<SessionEntry>,
     total_bytes: u64,
     folder: String,
-    /// Privacy switch in force (from Settings → AI).
+    /// Privacy switch in force (from Settings).
     privacy: Privacy,
-    /// AI access is on (Settings → AI).
-    ai_enabled: bool,
-    /// The AI may read the sessions too.
-    ai_debug_sessions: bool,
     history_error: Option<CmdError>,
 }
 
-fn status(root: &Path, ai_dir: Option<&Path>) -> DebugStatus {
+fn status(root: &Path, privacy: Privacy) -> DebugStatus {
     let cfg = DebugConfig::load(root);
     let sessions = read::list(root);
-    let ai = ai_dir.map(Config::load).unwrap_or_default();
     DebugStatus {
         enabled: cfg.active(now_ms()),
         since_unix_ms: cfg.since_unix_ms,
@@ -475,9 +565,7 @@ fn status(root: &Path, ai_dir: Option<&Path>) -> DebugStatus {
         total_bytes: sessions.iter().map(|s| s.bytes).sum(),
         sessions,
         folder: root.display().to_string(),
-        privacy: ai.privacy,
-        ai_enabled: ai.enabled,
-        ai_debug_sessions: ai.debug_sessions,
+        privacy,
         history_error: None,
     }
 }
@@ -488,13 +576,13 @@ pub(crate) async fn debug_status(
     state: State<'_, AppState>,
 ) -> CmdResult<DebugStatus> {
     let root = folder(&state)?;
-    let ai_dir = state.ai_dir.lock().unwrap().clone();
+    let privacy = state.privacy();
     blocking(move || {
         let mut deadline = DEADLINE.lock().unwrap();
         let history_error = expire_if_due(&app, &root, &mut deadline, now_ms()).err();
         Ok(DebugStatus {
             history_error,
-            ..status(&root, ai_dir.as_deref())
+            ..status(&root, privacy)
         })
     })
     .await
@@ -510,7 +598,7 @@ pub(crate) async fn debug_set(
     vehicle: Option<HistoryVehicle>,
 ) -> CmdResult<DebugStatus> {
     let root = folder(&state)?;
-    let ai_dir = state.ai_dir.lock().unwrap().clone();
+    let privacy = state.privacy();
     blocking(move || {
         let state = app.state::<AppState>();
         let mut deadline = DEADLINE.lock().unwrap();
@@ -542,7 +630,7 @@ pub(crate) async fn debug_set(
         };
         Ok(DebugStatus {
             history_error: expiry_error.or(history_error),
-            ..status(&root, ai_dir.as_deref())
+            ..status(&root, privacy)
         })
     })
     .await
@@ -619,13 +707,14 @@ pub(crate) fn debug_context(
     DIARY.record(Cat::Config, None, "settings", Some(settings));
 }
 
-/// Writes the chosen sessions as one `.zip` for the AI; returns its size.
+/// Writes the chosen session as Markdown for inspection/AI; returns its size.
 #[tauri::command]
 pub(crate) async fn debug_export(
     app: AppHandle,
     state: State<'_, AppState>,
     ids: Vec<String>,
     path: String,
+    portuguese: Option<bool>,
 ) -> CmdResult<u64> {
     if state
         .adapter
@@ -636,20 +725,44 @@ pub(crate) async fn debug_export(
     {
         return Err(CmdError::other("debug_folder", "cannot export from a demo"));
     }
+    let id = ids
+        .into_iter()
+        .find(|id| obd_ai::debug::valid_session(id))
+        .ok_or_else(|| io_error(obd_ai::Error::NotFound))?;
     let root = folder(&state)?;
-    let ai_dir = state.ai_dir.lock().unwrap().clone();
-    let dest = crate::files::write_grant(&state, &path, &["zip"])?;
+    let privacy = state.privacy();
+    let dest = crate::files::write_grant(&state, &path, &["md"])?;
+    let portuguese = portuguese.unwrap_or(true);
     blocking(move || {
         DIARY.flush(Duration::from_secs(3));
-        let n = debug::export::export_zip(&root, &ids, privacy(ai_dir.as_deref()), &dest)
-            .map_err(io_error)?;
+        let owner_path = root.join(&id).join(Recorder::OWNER_FILE);
+        let vehicle: HistoryVehicle = std::fs::read(&owner_path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        let export = crate::analysis_export::Export {
+            vehicle: &vehicle,
+            session: None,
+            report: None,
+            annotations: &[],
+            debug: Some((&root, &id)),
+            debug_jsonl: None,
+            privacy,
+            portuguese,
+        };
+        let summary = export.summary()?;
+        crate::files::write_atomic_with(&dest, |out| {
+            export
+                .write(out, &summary, crate::analysis_export::AnalysisFormat::Direct)
+                .map_err(|e| std::io::Error::other(e.message))
+        })
+        .map_err(|e| CmdError::other("debug_folder", e))?;
+        let n = std::fs::metadata(&dest)
+            .map_err(|e| CmdError::other("debug_folder", e))?
+            .len();
         saved("debug_export", &dest);
         let state = app.state::<AppState>();
-        for id in ids {
-            // Exports of sessions made before the history may have no entry.
-            let _ = history::mark_debug_saved(&state, &id);
-        }
-        crate::ai::schedule_saved_sync(app.clone());
+        let _ = history::mark_debug_saved(&state, &id);
         Ok(n)
     })
     .await
@@ -661,7 +774,7 @@ pub(crate) async fn debug_delete(app: AppHandle, id: Option<String>) -> CmdResul
     blocking(move || {
         let state = app.state::<AppState>();
         let root = folder(&state)?;
-        let ai_dir = state.ai_dir.lock().unwrap().clone();
+        let privacy = state.privacy();
         let current = DIARY.status().session;
         if id.is_some() && id == current {
             return Err(CmdError::other("debug_in_use", "session being written"));
@@ -672,14 +785,12 @@ pub(crate) async fn debug_delete(app: AppHandle, id: Option<String>) -> CmdResul
         {
             return Err(io_error(obd_ai::Error::NotFound));
         }
-        crate::ai::with_saved_removal(&state, |revoke| {
-            history::remove_debug_archives(&state, id.as_deref(), current.as_deref(), revoke)?;
-            match id {
-                Some(id) => read::delete(&root, &id).map_err(io_error),
-                None => read::delete_all(&root, current.as_deref()).map_err(io_error),
-            }
-        })?;
-        Ok(status(&root, ai_dir.as_deref()))
+        history::remove_debug_archives(&state, id.as_deref(), current.as_deref())?;
+        match id {
+            Some(id) => read::delete(&root, &id).map_err(io_error)?,
+            None => read::delete_all(&root, current.as_deref()).map_err(io_error)?,
+        }
+        Ok(status(&root, privacy))
     })
     .await
 }

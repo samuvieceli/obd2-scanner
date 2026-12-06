@@ -4,14 +4,13 @@
 //! `invoke("name", {...})` (see `src/api.ts`). Long operations run on a
 //! blocking thread so the window never freezes.
 
-pub mod ai;
 mod analysis_export;
-mod blackbox;
 mod debug;
 mod files;
 mod history;
 mod pdf;
 mod portable;
+mod postprocess;
 mod recorder;
 mod worker;
 
@@ -63,6 +62,37 @@ impl CmdError {
 
 type CmdResult<T> = Result<T, CmdError>;
 
+const CONFIG_FILE: &str = "config.json";
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub(crate) struct AppConfig {
+    pub privacy: obd_ai::Privacy,
+}
+
+impl AppConfig {
+    pub(crate) fn load(dir: &std::path::Path) -> Self {
+        std::fs::read(dir.join(CONFIG_FILE))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn save(&self, dir: &std::path::Path) -> std::io::Result<()> {
+        std::fs::create_dir_all(dir)?;
+        let bytes = serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?;
+        files::write_atomic(&dir.join(CONFIG_FILE), &bytes)
+    }
+}
+
+struct AppLang(Mutex<String>);
+
+impl Default for AppLang {
+    fn default() -> Self {
+        Self(Mutex::new("pt-BR".into()))
+    }
+}
+
 #[derive(Default)]
 struct AppState {
     worker: Mutex<Option<Worker>>,
@@ -77,25 +107,35 @@ struct AppState {
     recording_scope: Mutex<std::collections::VecDeque<(String, Arc<AtomicBool>)>>,
     history_dir: OnceLock<std::path::PathBuf>,
     history_io: Mutex<()>,
-    /// Last minutes of live data, saved around a fault (see blackbox.rs).
-    blackbox: Mutex<blackbox::BlackBoxState>,
     adapter: Mutex<Option<AdapterInfo>>,
     identity: Mutex<VehicleIdentity>,
-    /// Frames of a recording recovered at start-up, shown once to the user.
-    recovery: Mutex<Option<std::thread::JoinHandle<Option<usize>>>>,
+    /// Language of the UI, used when describing newly detected faults/freeze frames.
+    lang: AppLang,
     /// The AT terminal sent a command that may have changed the adapter's
     /// setup (headers, protocol, reset...): set it up again on leaving.
     terminal_changed_setup: AtomicBool,
     /// Set by the person to stop "Test my connection" (see optimize.rs).
     link_test_cancel: AtomicBool,
     link_test_running: AtomicBool,
-    /// Folder of the copies the AI may read (see ai.rs); `None` = no data folder.
-    ai_dir: Mutex<Option<std::path::PathBuf>>,
+    /// Root app data directory (`config.json` lives here); `None` in headless tests.
+    data_dir: Mutex<Option<std::path::PathBuf>>,
+    /// Global privacy preference persisted in `<data_dir>/config.json`.
+    privacy: Mutex<obd_ai::Privacy>,
     /// Folder of the debug mode diary (see debug.rs); `None` = no data folder.
     debug_dir: Mutex<Option<std::path::PathBuf>>,
+    /// Background post-processing queue and graceful shutdown coordinator.
+    postprocess: postprocess::PostprocessState,
 }
 
 impl AppState {
+    pub(crate) fn privacy(&self) -> obd_ai::Privacy {
+        *self.privacy.lock().unwrap()
+    }
+
+    pub(crate) fn portuguese(&self) -> bool {
+        self.lang.0.lock().unwrap().starts_with("pt")
+    }
+
     fn begin_connection_change(&self) -> Arc<AtomicBool> {
         let mut current = self.connection_attempt.lock().unwrap();
         current.store(true, Ordering::Relaxed);
@@ -107,13 +147,7 @@ impl AppState {
     fn close_connection(&self, app: &AppHandle) {
         let old = self.worker.lock().unwrap().take();
         debug::suspend_vehicle_capture(self);
-        // Joining saves the final black box clip with the old adapter and car.
         drop(old);
-        {
-            let mut blackbox = self.blackbox.lock().unwrap();
-            blackbox.enabled = false;
-            blackbox.owner = None;
-        }
         self.stop_active_recording(app);
         *self.adapter.lock().unwrap() = None;
         *self.identity.lock().unwrap() = VehicleIdentity::default();
@@ -132,28 +166,32 @@ impl AppState {
         // Order the initial archive and any late diagnostics, but release the
         // live recorder before streaming large sessions to disk.
         let _archive = self.history_io.lock().unwrap();
-        let (mut status, finished) = {
+        let (mut status, finished, debug_col) = {
             let mut recorder = self.recorder.lock().unwrap();
             let id = recorder.active_id()?.to_owned();
             if expected.is_some_and(|expected| expected != id) {
                 return None;
             }
             recorder.stop();
+            let debug_col = debug::finish_recording(&id);
             let status = recording_status(&recorder);
             let finished = recorder
                 .last_capture
                 .as_ref()
                 .filter(|(capture, _, _)| capture.id == id)
                 .and_then(|meta| recorder.last.clone().map(|session| (meta.clone(), session)));
-            (status, finished)
+            (status, finished, debug_col)
         };
         if let Some(((capture, end, duration), session)) = finished {
-            match history::archive_recording(self, &capture, end, duration, &session) {
-                Ok(()) if !session.frames.is_empty() && !session.is_demo() => {
-                    self.recorder.lock().unwrap().clear_backup(&capture.id);
-                }
-                Ok(()) => {}
-                Err(error) => status.history_error = Some(error),
+            if let Err(error) = history::archive_session_raw(
+                self,
+                &capture,
+                end,
+                duration,
+                &session,
+                debug_col.as_deref(),
+            ) {
+                status.history_error = Some(error);
             }
         }
         Some(status)
@@ -164,6 +202,10 @@ impl AppState {
         // stop can accept outstanding diagnostic reads on the same link.
         self.recording_scope.lock().unwrap().clear();
         if let Some(status) = self.finish_recording(None) {
+            if let Some(id) = status.last_id.clone() {
+                let session = self.recorder.lock().ok().and_then(|r| r.last.clone());
+                self.postprocess.enqueue(id, session);
+            }
             let _ = app.emit("recording-status", status);
         }
     }
@@ -470,7 +512,8 @@ fn open_adapter(
             .map(|left| left.min(max))
             .ok_or(ObdError::Timeout)
     };
-    if debug::on() && !matches!(req.target, ConnectionTarget::Demo) {
+    debug::set_demo_capture(matches!(req.target, ConnectionTarget::Demo));
+    if !matches!(req.target, ConnectionTarget::Demo) {
         debug::link(
             "opening adapter",
             Some(
@@ -612,7 +655,7 @@ async fn connect(
         check_connection_attempt(&cancelled)?;
         elm.set_deadline(None);
         let adapter = elm.info.clone();
-        if debug::on() && !matches!(request.target, ConnectionTarget::Demo) {
+        if !matches!(request.target, ConnectionTarget::Demo) {
             debug::link(
                 "connected",
                 Some(serde_json::json!({ "adapter": adapter, "vehicle_error": vehicle_error })),
@@ -1222,7 +1265,7 @@ async fn restore_adapter(app: AppHandle, state: State<'_, AppState>) -> CmdResul
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
-struct RecordingStatus {
+pub(crate) struct RecordingStatus {
     recording: bool,
     frames: usize,
     /// Events marked in the recording in progress.
@@ -1239,10 +1282,7 @@ struct RecordingStatus {
     last_ended_at_unix_ms: Option<u64>,
     last_capture_duration_ms: Option<u64>,
     history_error: Option<CmdError>,
-    /// The safety copy of the recording in progress stopped (full disk, slow
-    /// drive): the recording goes on in memory but would be lost in a crash.
-    backup_failed: bool,
-    /// Faults the program noticed during the recording in progress (or the
+    /// Faults and alerts noticed during the recording in progress (or the
     /// last one): shown when it stops.
     events: Vec<obd_core::session::Event>,
     /// The recording reached the size a file can be reopened with and adds
@@ -1250,7 +1290,7 @@ struct RecordingStatus {
     full: bool,
 }
 
-fn recording_status(r: &Recorder) -> RecordingStatus {
+pub(crate) fn recording_status(r: &Recorder) -> RecordingStatus {
     RecordingStatus {
         recording: r.is_recording(),
         frames: r.frame_count(),
@@ -1274,7 +1314,6 @@ fn recording_status(r: &Recorder) -> RecordingStatus {
         last_ended_at_unix_ms: r.last_capture.as_ref().map(|(_, end, _)| *end),
         last_capture_duration_ms: r.last_capture.as_ref().map(|(_, _, duration)| *duration),
         history_error: None,
-        backup_failed: r.backup_failed(),
         events: r
             .events()
             .iter()
@@ -1308,7 +1347,11 @@ async fn start_recording(
     connection_id: u64,
     vehicle: Option<history::HistoryVehicle>,
     fuel_snapshot: Option<obd_core::session::FuelSnapshot>,
+    lang: Option<String>,
 ) -> CmdResult<RecordingStatus> {
+    if let Some(lang) = lang.filter(|l| !l.trim().is_empty()) {
+        *state.lang.0.lock().unwrap() = lang;
+    }
     let attempt = state.connection_attempt.lock().unwrap().clone();
     blocking(move || {
         let state = app.state::<AppState>();
@@ -1334,9 +1377,14 @@ async fn start_recording(
         template.fuel_snapshot = fuel_snapshot;
         let mut r = state.recorder.lock().unwrap();
         r.start(template, vehicle);
-        if let Some(id) = r.active_id() {
+        if let Some(id) = r.active_id().map(str::to_owned) {
+            if !r.active_is_demo()
+                && let Some(started_ms) = r.started_at()
+            {
+                debug::begin_recording(&id, started_ms);
+            }
             let mut scopes = state.recording_scope.lock().unwrap();
-            if !scopes.iter().any(|(known, _)| known == id) {
+            if !scopes.iter().any(|(known, _)| *known == id) {
                 scopes.retain(|(_, attempt)| !attempt.load(Ordering::Relaxed));
                 if scopes.len() >= 32 {
                     scopes.pop_front();
@@ -1352,7 +1400,7 @@ async fn start_recording(
 /// Pauses recording when the active link's vehicle is temporarily uncertain.
 #[tauri::command]
 fn set_recording_suspended(
-    app: AppHandle,
+    _app: AppHandle,
     state: State<'_, AppState>,
     connection_id: u64,
     link_revision: u64,
@@ -1373,9 +1421,17 @@ fn set_recording_suspended(
     }
     if suspended {
         debug::suspend_vehicle_capture_scoped(&state, Some(link_revision));
-        blackbox::suspend_vehicle_capture_scoped(&app, &state, Some(link_revision));
     }
     Ok(())
+}
+
+/// Records an alert threshold event into the active recording (ignoring Demo).
+#[tauri::command]
+fn record_alert_event(state: State<'_, AppState>, key: String) -> bool {
+    if state.is_demo() || state.worker.lock().unwrap().is_none() {
+        return false;
+    }
+    state.recorder.lock().unwrap().event("alert", &key)
 }
 
 /// Marks this moment of the recording (the driver felt a problem).
@@ -1453,12 +1509,26 @@ async fn add_recording_diagnostics(
         }
         let archived = history::append_diagnostics(&state, &id, snapshot, attached)?;
         drop(_archive);
-        if archived {
-            ai::schedule_saved_sync(app.clone());
-        }
         Ok(archived || attached)
     })
     .await
+}
+
+#[tauri::command]
+fn finish_recording_diagnostics(state: State<'_, AppState>, recording_id: String) {
+    let session = {
+        let r = state.recorder.lock().unwrap();
+        r.last_capture
+            .as_ref()
+            .filter(|(c, _, _)| c.id == recording_id)
+            .and_then(|_| r.last.clone())
+    };
+    state.postprocess.enqueue(recording_id, session);
+}
+
+#[tauri::command]
+fn exit_after_raw_saved(state: State<'_, AppState>) {
+    state.postprocess.request_force_exit();
 }
 
 /// Summary for the diagnostic report: of the recording saved at `path`, or
@@ -1472,7 +1542,7 @@ async fn recording_report(
 ) -> CmdResult<obd_core::report::RecordingReport> {
     let path = path
         .as_deref()
-        .map(|p| files::read_grant(&state, p, true))
+        .map(|p| files::read_grant(&state, p))
         .transpose()?;
     blocking(move || {
         let state = app.state::<AppState>();
@@ -1481,7 +1551,7 @@ async fn recording_report(
         } else {
             last_recording(&state, recording_id.as_deref()).or_else(|error| match recording_id {
                 Some(id) => {
-                    history::load_recording(&state, &format!("recording:{id}")).map(Arc::new)
+                    history::load_recording(&state, &format!("session:{id}")).map(Arc::new)
                 }
                 None => Err(error),
             })?
@@ -1533,7 +1603,7 @@ async fn create_recording_report(
 ) -> CmdResult<CreatedRecordingReport> {
     let path = path
         .as_deref()
-        .map(|p| files::read_grant(&state, p, true))
+        .map(|p| files::read_grant(&state, p))
         .transpose()?;
     blocking(move || {
         let state = app.state::<AppState>();
@@ -1558,7 +1628,7 @@ async fn create_recording_report(
             if let Some((id, session, vehicle)) = last {
                 (Some(id), session, Some(vehicle))
             } else if let Some(id) = recording_id {
-                let session = history::load_recording(&state, &format!("recording:{id}"))?;
+                let session = history::load_recording(&state, &format!("session:{id}"))?;
                 (Some(id), Arc::new(session), None)
             } else {
                 return Err(CmdError::other("no_recording", "nothing recorded yet"));
@@ -1571,34 +1641,51 @@ async fn create_recording_report(
             ));
         }
         let report = obd_core::report::RecordingReport::from_session(&session);
-        let (history_item, history_error) = if preview_only.unwrap_or(false) {
-            (None, None)
+        // External `.json` files stay strictly in memory (never duplicated into historico/).
+        let _ = vehicle;
+        let history_item = if preview_only.unwrap_or(false) {
+            None
         } else {
-            match history::archive_report(&state, id.as_deref(), vehicle.as_ref(), &session) {
-                Ok(item) => (item, None),
-                Err(error) => (None, Some(error)),
-            }
+            id.as_deref().and_then(|sid| history::find_session_entry(&state, sid))
         };
         Ok(CreatedRecordingReport {
             report,
             history_item,
-            history_error,
+            history_error: None,
         })
     })
     .await
 }
 
-/// Frames of a recording interrupted last time (program closed or crashed
-/// while recording), now available for export. Answers only once.
-#[tauri::command]
-async fn recovered_recording(state: State<'_, AppState>) -> CmdResult<Option<usize>> {
-    let task = state.recovery.lock().unwrap().take();
-    blocking(move || Ok(task.and_then(|task| task.join().ok().flatten()))).await
-}
-
 #[tauri::command]
 async fn get_recording_status(state: State<'_, AppState>) -> CmdResult<RecordingStatus> {
     Ok(recording_status(&state.recorder.lock().unwrap()))
+}
+
+#[tauri::command]
+fn get_privacy(state: State<'_, AppState>) -> obd_ai::Privacy {
+    state.privacy()
+}
+
+#[tauri::command]
+async fn set_privacy(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    privacy: obd_ai::Privacy,
+) -> CmdResult<()> {
+    let dir = state.data_dir.lock().unwrap().clone();
+    blocking(move || {
+        let state = app.state::<AppState>();
+        if let Some(dir) = dir {
+            let mut cfg = AppConfig::load(&dir);
+            cfg.privacy = privacy;
+            cfg.save(&dir).map_err(|e| CmdError::other("file", e))?;
+        }
+        *state.privacy.lock().unwrap() = privacy;
+        debug::privacy_changed(privacy);
+        Ok(())
+    })
+    .await
 }
 
 /// Saves the last recording. `format`: `csv`, `csv_br` or `json`.
@@ -1612,39 +1699,12 @@ pub(crate) fn check_not_demo_export(state: &AppState) -> CmdResult<()> {
     Ok(())
 }
 
-pub(crate) fn ai_privacy(state: &AppState) -> obd_ai::Privacy {
-    state
-        .ai_dir
-        .lock()
-        .unwrap()
-        .as_deref()
-        .map(obd_ai::Config::load)
-        .unwrap_or_default()
-        .privacy
-}
-
 pub(crate) fn excerpt_extensions(format: &str) -> CmdResult<&'static [&'static str]> {
     match format {
         "csv" | "csv_br" => Ok(&["csv"]),
         "json" => Ok(&["json"]),
         "md" => Ok(&["md"]),
         _ => Err(CmdError::other("format", "unknown export format")),
-    }
-}
-
-pub(crate) fn parse_csv_style(csv_style: &str) -> CmdResult<CsvStyle> {
-    match csv_style {
-        "csv" => Ok(CsvStyle::Standard),
-        "csv_br" => Ok(CsvStyle::ExcelBr),
-        _ => Err(CmdError::other("format", "unknown csv style")),
-    }
-}
-
-pub(crate) fn parse_privacy(privacy: &str) -> CmdResult<obd_ai::Privacy> {
-    match privacy {
-        "private" => Ok(obd_ai::Privacy::Private),
-        "full" => Ok(obd_ai::Privacy::Full),
-        _ => Err(CmdError::other("format", "unknown privacy mode")),
     }
 }
 
@@ -1696,66 +1756,13 @@ async fn export_last_excerpt(
         return Err(CmdError::other("file", "this recording is memory-only"));
     }
     let path = files::write_grant(&state, &path, extensions)?;
-    let privacy = ai_privacy(&state);
+    let privacy = state.privacy();
     blocking(move || {
         let sliced = session.slice(start_ms, end_ms, preserve_clock);
         write_excerpt(&sliced, &vehicle, &format, &path, privacy, true)?;
         debug::saved("recording_excerpt_export", &path);
         if let Some(id) = id {
             let _ = history::keep_exported_recording(&app.state::<AppState>(), &id);
-            ai::schedule_saved_sync(app.clone());
-        }
-        Ok(())
-    })
-    .await
-}
-
-#[tauri::command]
-async fn export_last_bundle(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    path: String,
-    csv_style: String,
-    privacy: String,
-    portuguese: bool,
-    report_html: Option<String>,
-) -> CmdResult<()> {
-    check_not_demo_export(&state)?;
-    parse_csv_style(&csv_style)?;
-    let parsed_privacy = parse_privacy(&privacy)?;
-    if report_html
-        .as_ref()
-        .is_some_and(|html| html.len() > 32 * 1024 * 1024)
-    {
-        return Err(CmdError::other("file", "report too large"));
-    }
-    let (id, session, vehicle, unsaved) = last_recording_for_export(&state, None)?;
-    if unsaved || history::is_demo_session(&session) {
-        return Err(CmdError::other("file", "this recording is memory-only"));
-    }
-    let path = files::write_grant(&state, &path, &["zip"])?;
-    let report_pdf = match report_html.as_ref() {
-        Some(html) => pdf::render_html_to_pdf_bytes(&app, html.clone(), false)
-            .await
-            .ok(),
-        None => None,
-    };
-    blocking(move || {
-        write_diagnostic_bundle(
-            &path,
-            &session,
-            &vehicle,
-            &[],
-            &csv_style,
-            parsed_privacy,
-            portuguese,
-            report_html.as_deref(),
-            report_pdf.as_deref(),
-        )?;
-        debug::saved("diagnostic_bundle", &path);
-        if let Some(id) = id {
-            let _ = history::keep_exported_recording(&app.state::<AppState>(), &id);
-            ai::schedule_saved_sync(app.clone());
         }
         Ok(())
     })
@@ -1808,9 +1815,6 @@ async fn export_session(
         debug::saved("recording_export", &path);
         if let Some(id) = id {
             let error = history::keep_exported_recording(&app.state::<AppState>(), &id).err();
-            if error.is_none() {
-                ai::schedule_saved_sync(app.clone());
-            }
             return Ok(error);
         }
         Ok(None)
@@ -1818,103 +1822,14 @@ async fn export_session(
     .await
 }
 
-fn write_csv_num(
-    out: &mut impl std::io::Write,
-    buf: &mut String,
-    dec: char,
-    v: f64,
-) -> std::io::Result<()> {
-    use std::fmt::Write as _;
-
-    buf.clear();
-    let _ = write!(buf, "{v}");
-    if dec == ','
-        && let Some(p) = buf.find('.')
-    {
-        buf.replace_range(p..p + 1, ",");
-    }
-    out.write_all(buf.as_bytes())
-}
-
-fn write_recording_csv(
-    session: &Session,
-    style: CsvStyle,
-    out: &mut impl std::io::Write,
-) -> std::io::Result<()> {
-    let (sep, dec) = match style {
-        CsvStyle::Standard => (b',', '.'),
-        CsvStyle::ExcelBr => (b';', ','),
-    };
-    let present = session.reading_keys();
-    let mut cols: Vec<(&str, &str)> = session
-        .pids
-        .iter()
-        .filter(|p| present.contains(&p.key.as_str()))
-        .map(|p| (p.key.as_str(), p.unit.as_str()))
-        .collect();
-    for k in present {
-        if !cols.iter().any(|(c, _)| *c == k) {
-            cols.push((k, ""));
-        }
-    }
-    let mut marked = vec![
-        0usize;
-        if session.marks.is_empty() {
-            0
-        } else {
-            session.frames.len()
-        }
-    ];
-    for m in &session.marks {
-        let i = session.frames.partition_point(|f| f.t_ms < *m);
-        if let Some(n) = marked.get_mut(i.min(session.frames.len().saturating_sub(1))) {
-            *n += 1;
-        }
-    }
-
-    // UTF-8 BOM so Excel shows accents and units (°C) correctly.
-    out.write_all("\u{FEFF}time_s".as_bytes())?;
-    for (key, unit) in &cols {
-        out.write_all(&[sep])?;
-        out.write_all(key.as_bytes())?;
-        if !unit.is_empty() {
-            write!(out, " ({unit})")?;
-        }
-    }
-    if !session.marks.is_empty() {
-        out.write_all(&[sep])?;
-        out.write_all(b"mark")?;
-    }
-    out.write_all(b"\r\n")?;
-
-    let mut num_buf = String::with_capacity(32);
-    for (i, f) in session.frames.iter().enumerate() {
-        write_csv_num(out, &mut num_buf, dec, f.t_ms as f64 / 1000.0)?;
-        for (key, _) in &cols {
-            out.write_all(&[sep])?;
-            if let Some(v) = f.values.get(key) {
-                write_csv_num(out, &mut num_buf, dec, *v)?;
-            }
-        }
-        if !session.marks.is_empty() {
-            out.write_all(&[sep])?;
-            if marked[i] > 0 {
-                write!(out, "{}", marked[i])?;
-            }
-        }
-        out.write_all(b"\r\n")?;
-    }
-    Ok(())
-}
-
 fn write_recording(session: &Session, format: &str, path: &std::path::Path) -> CmdResult<()> {
     match format {
         "csv" => files::write_atomic_with(path, |out| {
-            write_recording_csv(session, CsvStyle::Standard, out)
+            session.write_csv(CsvStyle::Standard, true, out)
         })
         .map_err(|e| CmdError::other("file", e)),
         "csv_br" => files::write_atomic_with(path, |out| {
-            write_recording_csv(session, CsvStyle::ExcelBr, out)
+            session.write_csv(CsvStyle::ExcelBr, true, out)
         })
         .map_err(|e| CmdError::other("file", e)),
         "json" => files::write_atomic_with(path, |out| {
@@ -1937,345 +1852,22 @@ pub(crate) fn write_excerpt(
         let export = analysis_export::Export {
             vehicle,
             session: Some(session),
+            report: None,
             annotations: &[],
             debug: None,
+            debug_jsonl: None,
             privacy,
             portuguese,
         };
         let summary = export.summary()?;
         return files::write_atomic_with(path, |out| {
             export
-                .write(out, &summary, true)
+                .write(out, &summary, analysis_export::AnalysisFormat::Direct)
                 .map_err(|e| std::io::Error::other(e.message))
         })
         .map_err(|e| CmdError::other("file", e));
     }
     write_recording(session, format, path)
-}
-
-fn html_escape(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&#39;")
-}
-
-fn render_fallback_report_html(
-    session: &Session,
-    vehicle: &history::HistoryVehicle,
-    privacy: obd_ai::Privacy,
-    portuguese: bool,
-) -> String {
-    use std::fmt::Write as _;
-
-    let report = obd_core::report::RecordingReport::from_session(session);
-    let mut filter = obd_ai::privacy::Filter::new(privacy, vehicle.profile_name.iter());
-    if let Some(vin) = vehicle.vin.as_deref().or(session.vehicle.vin.as_deref()) {
-        filter.add_vin(vin);
-    }
-    if let Ok(val) = serde_json::to_value(&report) {
-        filter.learn(&val);
-    }
-    let title = if portuguese {
-        "OBD2 Scanner · Relatório de Diagnóstico"
-    } else {
-        "OBD2 Scanner · Diagnostic Report"
-    };
-    let mut html = String::with_capacity(4096);
-    let _ = writeln!(
-        html,
-        "<!doctype html><html lang=\"{}\"><head><meta charset=\"utf-8\"><title>{}</title>\
-        <style>body{{font-family:system-ui,sans-serif;max-width:960px;margin:24px auto;padding:0 16px;color:#111}}\
-        table{{border-collapse:collapse;width:100%;margin:12px 0}}th,td{{border:1px solid #ccc;padding:6px 8px;text-align:left;font-size:13px}}\
-        th{{background:#f5f5f5}}h1,h2{{margin-top:20px}}</style></head><body>",
-        if portuguese { "pt-BR" } else { "en" },
-        html_escape(title)
-    );
-    let _ = writeln!(html, "<h1>{}</h1>", html_escape(title));
-    let _ = writeln!(
-        html,
-        "<p>{}: {} · {}: {} · {}: {:.1} s · {}: {}</p>",
-        if portuguese { "Adaptador" } else { "Adapter" },
-        html_escape(&filter.text(&report.adapter)),
-        if portuguese { "Protocolo" } else { "Protocol" },
-        html_escape(&filter.text(&report.protocol)),
-        if portuguese { "Duração" } else { "Duration" },
-        report.duration_s,
-        if portuguese { "Quadros" } else { "Frames" },
-        report.frames,
-    );
-    if privacy == obd_ai::Privacy::Full {
-        let _ = writeln!(
-            html,
-            "<p>{}: {} · VIN: {}</p>",
-            if portuguese { "Veículo" } else { "Vehicle" },
-            html_escape(vehicle.profile_name.as_deref().unwrap_or("—")),
-            html_escape(
-                vehicle
-                    .vin
-                    .as_deref()
-                    .or(report.vehicle.vin.as_deref())
-                    .unwrap_or("—")
-            ),
-        );
-    }
-    let _ = writeln!(
-        html,
-        "<h2>{}</h2>",
-        if portuguese { "Indícios" } else { "Findings" }
-    );
-    if report.findings.is_empty() {
-        let _ = writeln!(
-            html,
-            "<p>{}</p>",
-            if portuguese {
-                "Nenhum indício automático registrado."
-            } else {
-                "No automatic findings recorded."
-            }
-        );
-    } else {
-        html.push_str("<ul>");
-        for f in &report.findings {
-            let _ = writeln!(
-                html,
-                "<li><strong>{}</strong> ({:?}) · {:.1}–{:.1} s</li>",
-                html_escape(&filter.text(&f.id)),
-                f.severity,
-                f.first_s,
-                f.last_s
-            );
-        }
-        html.push_str("</ul>");
-    }
-    let _ = writeln!(
-        html,
-        "<h2>{}</h2><table><thead><tr><th>{}</th><th>{}</th><th>Min</th><th>{}</th><th>Max</th><th>{}</th></tr></thead><tbody>",
-        if portuguese { "Parâmetros" } else { "Parameters" },
-        if portuguese { "Canal" } else { "Channel" },
-        if portuguese { "Unidade" } else { "Unit" },
-        if portuguese { "Média" } else { "Mean" },
-        if portuguese { "Amostras" } else { "Samples" },
-    );
-    for stat in &report.stats {
-        if privacy == obd_ai::Privacy::Private && obd_ai::privacy::sensitive_key(&stat.key) {
-            continue;
-        }
-        let _ = writeln!(
-            html,
-            "<tr><td>{}</td><td>{}</td><td>{:.3}</td><td>{:.3}</td><td>{:.3}</td><td>{}</td></tr>",
-            html_escape(&stat.key),
-            html_escape(&stat.unit),
-            stat.min,
-            stat.avg,
-            stat.max,
-            stat.count
-        );
-    }
-    html.push_str("</tbody></table></body></html>");
-    html
-}
-
-struct EntryHashWriter<'a, W: std::io::Write + std::io::Seek> {
-    zip: &'a mut zip::ZipWriter<W>,
-    hasher: sha2::Sha256,
-    bytes: u64,
-}
-
-impl<W: std::io::Write + std::io::Seek> std::io::Write for EntryHashWriter<'_, W> {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        let n = self.zip.write(buf)?;
-        use sha2::Digest as _;
-        self.hasher.update(&buf[..n]);
-        self.bytes += n as u64;
-        Ok(n)
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        self.zip.flush()
-    }
-}
-
-#[derive(Serialize)]
-struct BundleManifestEntry {
-    name: String,
-    bytes: u64,
-    sha256: String,
-}
-
-#[derive(Serialize)]
-struct BundleManifest<'a> {
-    format_version: u32,
-    created_at_unix_ms: u64,
-    privacy: obd_ai::Privacy,
-    csv_style: &'a str,
-    entries: Vec<BundleManifestEntry>,
-}
-
-fn finish_hashed_entry<W: std::io::Write + std::io::Seek>(
-    writer: EntryHashWriter<'_, W>,
-    name: &str,
-    entries: &mut Vec<BundleManifestEntry>,
-) {
-    use sha2::Digest as _;
-    use std::fmt::Write as _;
-    let digest = writer.hasher.finalize();
-    let bytes_slice: &[u8] = digest.as_ref();
-    let mut sha256 = String::with_capacity(bytes_slice.len() * 2);
-    for &b in bytes_slice {
-        let _ = write!(sha256, "{b:02x}");
-    }
-    entries.push(BundleManifestEntry {
-        name: name.to_owned(),
-        bytes: writer.bytes,
-        sha256,
-    });
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn write_diagnostic_bundle(
-    path: &std::path::Path,
-    session: &Session,
-    vehicle: &history::HistoryVehicle,
-    annotations: &[history::RecordingAnnotation],
-    csv_style: &str,
-    privacy: obd_ai::Privacy,
-    portuguese: bool,
-    report_html: Option<&str>,
-    report_pdf: Option<&[u8]>,
-) -> CmdResult<()> {
-    use sha2::Digest as _;
-    use std::io::Write as _;
-    use zip::CompressionMethod;
-    use zip::write::{SimpleFileOptions, ZipWriter};
-
-    let style = parse_csv_style(csv_style)?;
-    let export = analysis_export::Export {
-        vehicle,
-        session: Some(session),
-        annotations,
-        debug: None,
-        privacy,
-        portuguese,
-    };
-    let summary_md = export.summary()?;
-    let fallback_html = if report_html.is_none() {
-        Some(render_fallback_report_html(
-            session, vehicle, privacy, portuguese,
-        ))
-    } else {
-        None
-    };
-    let html_str = report_html.or(fallback_html.as_deref()).unwrap_or("");
-
-    files::write_atomic_with(path, |out| {
-        let mut zip = ZipWriter::new(out);
-        let opts = SimpleFileOptions::default()
-            .compression_method(CompressionMethod::Deflated)
-            .large_file(false);
-        let mut manifest_entries = Vec::new();
-
-        // 1. gravacao.json (v3 lossless)
-        {
-            zip.start_file("gravacao.json", opts)
-                .map_err(std::io::Error::other)?;
-            let mut w = EntryHashWriter {
-                zip: &mut zip,
-                hasher: sha2::Sha256::new(),
-                bytes: 0,
-            };
-            serde_json::to_writer(&mut w, &session.file()).map_err(std::io::Error::other)?;
-            finish_hashed_entry(w, "gravacao.json", &mut manifest_entries);
-        }
-
-        // 2. dados.csv
-        {
-            zip.start_file("dados.csv", opts)
-                .map_err(std::io::Error::other)?;
-            let mut w = EntryHashWriter {
-                zip: &mut zip,
-                hasher: sha2::Sha256::new(),
-                bytes: 0,
-            };
-            write_recording_csv(session, style, &mut w)?;
-            finish_hashed_entry(w, "dados.csv", &mut manifest_entries);
-        }
-
-        // 3. relatorio.html
-        {
-            zip.start_file("relatorio.html", opts)
-                .map_err(std::io::Error::other)?;
-            let mut w = EntryHashWriter {
-                zip: &mut zip,
-                hasher: sha2::Sha256::new(),
-                bytes: 0,
-            };
-            w.write_all(html_str.as_bytes())?;
-            finish_hashed_entry(w, "relatorio.html", &mut manifest_entries);
-        }
-
-        // 4. relatorio.pdf (optional, rendered on Windows when report_html provided)
-        if let Some(pdf_bytes) = report_pdf {
-            zip.start_file("relatorio.pdf", opts)
-                .map_err(std::io::Error::other)?;
-            let mut w = EntryHashWriter {
-                zip: &mut zip,
-                hasher: sha2::Sha256::new(),
-                bytes: 0,
-            };
-            w.write_all(pdf_bytes)?;
-            finish_hashed_entry(w, "relatorio.pdf", &mut manifest_entries);
-        }
-
-        // 5. analise_IA_resumo.md
-        {
-            zip.start_file("analise_IA_resumo.md", opts)
-                .map_err(std::io::Error::other)?;
-            let mut w = EntryHashWriter {
-                zip: &mut zip,
-                hasher: sha2::Sha256::new(),
-                bytes: 0,
-            };
-            export
-                .write(&mut w, &summary_md, false)
-                .map_err(|e| std::io::Error::other(e.message))?;
-            finish_hashed_entry(w, "analise_IA_resumo.md", &mut manifest_entries);
-        }
-
-        // 6. analise_IA_completo.md
-        {
-            zip.start_file("analise_IA_completo.md", opts)
-                .map_err(std::io::Error::other)?;
-            let mut w = EntryHashWriter {
-                zip: &mut zip,
-                hasher: sha2::Sha256::new(),
-                bytes: 0,
-            };
-            export
-                .write(&mut w, &summary_md, true)
-                .map_err(|e| std::io::Error::other(e.message))?;
-            finish_hashed_entry(w, "analise_IA_completo.md", &mut manifest_entries);
-        }
-
-        // 7. manifest.json
-        {
-            let manifest = BundleManifest {
-                format_version: 1,
-                created_at_unix_ms: history::now_ms(),
-                privacy,
-                csv_style,
-                entries: manifest_entries,
-            };
-            zip.start_file("manifest.json", opts)
-                .map_err(std::io::Error::other)?;
-            serde_json::to_writer_pretty(&mut zip, &manifest).map_err(std::io::Error::other)?;
-        }
-
-        zip.finish().map_err(std::io::Error::other)?;
-        Ok(())
-    })
-    .map_err(|e| CmdError::other("file", e))
 }
 
 /// Biggest recording file opened (about 20 h of a busy recording): a bigger
@@ -2302,7 +1894,7 @@ async fn recording_file_identity(
     state: State<'_, AppState>,
     path: String,
 ) -> CmdResult<RecordingFileIdentity> {
-    let path = files::inspect_recording_grant(&state, &path, true)?;
+    let path = files::inspect_recording_grant(&state, &path)?;
     blocking(move || {
         #[derive(Deserialize)]
         struct Header {
@@ -2470,49 +2062,15 @@ pub fn run() {
             };
             if let Some(dir) = data_dir {
                 let state = app.state::<AppState>();
-                state.blackbox.lock().unwrap().dir = Some(dir.join(blackbox::DIR));
-                *state.ai_dir.lock().unwrap() = Some(dir.join(obd_ai::store::DIR));
+                let cfg = AppConfig::load(&dir);
+                *state.privacy.lock().unwrap() = cfg.privacy;
+                *state.data_dir.lock().unwrap() = Some(dir.clone());
                 *state.debug_dir.lock().unwrap() = Some(dir.join(obd_ai::debug::DIR));
                 let _ = state.history_dir.set(dir.join(history::DIR));
-                *state.recorder.lock().unwrap() = Recorder::with_backup(dir);
-                let handle = app.handle().clone();
-                *state.recovery.lock().unwrap() = std::thread::Builder::new()
-                    .name("recording-recovery".into())
-                    .spawn(move || {
-                        let state = handle.state::<AppState>();
-                        let _archive = state.history_io.lock().unwrap();
-                        // Every copy still on disk: one interrupted by a crash
-                        // or one whose recording never reached the history.
-                        // Oldest first, so the newest ends up as the last
-                        // recording. Archiving is safe to repeat (same id).
-                        let pending = state.recorder.lock().unwrap().pending_backups();
-                        let mut recovered = None;
-                        for path in pending {
-                            let (frames, meta, session) = {
-                                let mut recorder = state.recorder.lock().unwrap();
-                                let Some(frames) = recorder.recover_from(&path) else {
-                                    continue;
-                                };
-                                (
-                                    frames,
-                                    recorder.last_capture.clone().unwrap(),
-                                    recorder.last.clone().unwrap(),
-                                )
-                            };
-                            let (capture, end, duration) = meta;
-                            if history::archive_recording(&state, &capture, end, duration, &session)
-                                .is_ok()
-                            {
-                                state.recorder.lock().unwrap().clear_backup(&capture.id);
-                            }
-                            recovered = Some(frames);
-                        }
-                        recovered
-                    })
-                    .ok();
             }
             debug::start_if_on(app.handle());
-            ai::schedule_saved_sync(app.handle().clone());
+            postprocess::start(app.handle());
+            postprocess::enqueue_incomplete(app.handle());
             let mut window = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?;
             if let Some(dir) = portable_data {
                 window = window.data_directory(dir);
@@ -2556,29 +2114,33 @@ pub fn run() {
             set_recording_suspended,
             stop_recording,
             add_mark,
+            record_alert_event,
             add_recording_diagnostics,
+            finish_recording_diagnostics,
+            exit_after_raw_saved,
             recording_report,
             create_recording_report,
             recording_file_identity,
             get_recording_status,
-            recovered_recording,
+            get_privacy,
+            set_privacy,
             history::history_list,
+            history::history_quota,
             history::history_delete,
             history::history_reveal_path,
             history::history_save,
+            history::history_unsave,
             history::history_add_annotation,
-            history::history_create_analysis,
+            history::history_read_analysis,
             history::history_export_analysis,
-            history::history_analysis_backup,
-            history::history_restore_analysis,
             history::history_load_recording,
             history::history_read_report,
             history::history_export,
             history::history_export_excerpt,
-            history::history_export_bundle,
+            history::history_rename_profile,
+            history::history_remove_profile_data,
             export_session,
             export_last_excerpt,
-            export_last_bundle,
             files::pick_recording,
             files::pick_export,
             files::load_session,
@@ -2588,26 +2150,6 @@ pub fn run() {
             save_file,
             save_text,
             pdf::save_report_pdf,
-            blackbox::set_blackbox,
-            blackbox::blackbox_save_now,
-            blackbox::blackbox_alert,
-            blackbox::list_auto_recordings,
-            blackbox::pin_auto_recording,
-            blackbox::delete_auto_recording,
-            blackbox::auto_recordings_dir,
-            ai::ai_status,
-            ai::ai_set_config,
-            ai::ai_add_file,
-            ai::ai_remove_profile_data,
-            ai::ai_rename_profile,
-            ai::ai_import_automatic,
-            ai::ai_set_marked,
-            ai::ai_remove,
-            ai::ai_reset,
-            ai::ai_log,
-            ai::ai_clear_log,
-            ai::ai_setup_claude,
-            ai::ai_set_debug_sessions,
             debug::debug_status,
             debug::debug_history_vehicle,
             debug::debug_set,
@@ -2616,6 +2158,14 @@ pub fn run() {
             debug::debug_export,
             debug::debug_delete,
         ])
+        .on_window_event(|window, event| {
+            if window.label() == "main"
+                && let tauri::WindowEvent::CloseRequested { api, .. } = event
+                && postprocess::handle_close_request(window.app_handle())
+            {
+                api.prevent_close();
+            }
+        })
         .build(tauri::generate_context!())
         .expect("error while running the application")
         .run(|app, event| {
@@ -2889,7 +2439,7 @@ mod tests {
         .unwrap();
         let md = std::fs::read_to_string(&md_path).unwrap();
         assert!(md.contains("COMPLETO"));
-        assert!(md.contains("M000"));
+        assert!(md.contains("B000"));
 
         // P18: demo state is blocked from exporting.
         let demo_state = AppState::default();
@@ -2903,113 +2453,15 @@ mod tests {
     }
 
     #[test]
-    fn diagnostic_bundle_writes_valid_zip_with_sha256_manifest_and_respects_privacy() {
-        use sha2::{Digest, Sha256};
-        use std::io::Read as _;
-
-        let dir = std::env::temp_dir().join(format!("obd2-bundle-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let vin = "9BWAB45UXRT000123";
-        let mut session = Session {
-            format_version: obd_core::session::FORMAT_VERSION,
-            started_at_unix_ms: 1_764_411_673_000,
-            adapter: "ELM327 (USB)".into(),
-            protocol: "ISO 15765-4 CAN".into(),
-            pids: vec![PidMeta {
-                key: "rpm".into(),
-                pid: 0x0C,
-                unit: "rpm".into(),
-                min: 0.0,
-                max: 8000.0,
-                category: obd_core::pid::PidCategory::Engine,
-            }],
-            frames: vec![obd_core::session::Frame {
-                t_ms: 500,
-                values: [("latitude_deg", -23.55), ("rpm", 900.0)].into(),
-                ..Default::default()
-            }],
-            ..Default::default()
+    fn app_config_defaults_to_private_and_persists_changes() {
+        let dir = std::env::temp_dir().join(format!("obd2-cfg-{}", uuid::Uuid::new_v4()));
+        assert_eq!(AppConfig::load(&dir), AppConfig::default());
+        assert_eq!(AppConfig::load(&dir).privacy, obd_ai::Privacy::Private);
+        let cfg = AppConfig {
+            privacy: obd_ai::Privacy::Full,
         };
-        session.vehicle.vin = Some(vin.into());
-        let vehicle = history::HistoryVehicle {
-            vin: Some(vin.into()),
-            profile_id: Some("p1".into()),
-            profile_name: Some("Onix Segredo".into()),
-            ..Default::default()
-        };
-
-        let bundle_path = dir.join("diagnostico.zip");
-        write_diagnostic_bundle(
-            &bundle_path,
-            &session,
-            &vehicle,
-            &[],
-            "csv_br",
-            obd_ai::Privacy::Private,
-            true,
-            None,
-            None,
-        )
-        .unwrap();
-
-        let mut archive = zip::ZipArchive::new(std::fs::File::open(&bundle_path).unwrap()).unwrap();
-        let mut names: Vec<String> = (0..archive.len())
-            .map(|i| archive.by_index(i).unwrap().name().unwrap().into_owned())
-            .collect();
-        names.sort();
-        assert_eq!(
-            names,
-            [
-                "analise_IA_completo.md",
-                "analise_IA_resumo.md",
-                "dados.csv",
-                "gravacao.json",
-                "manifest.json",
-                "relatorio.html",
-            ]
-        );
-
-        let manifest: serde_json::Value = {
-            let mut f = archive.by_name("manifest.json").unwrap();
-            let mut buf = Vec::new();
-            f.read_to_end(&mut buf).unwrap();
-            serde_json::from_slice(&buf).unwrap()
-        };
-        assert_eq!(manifest["csv_style"], "csv_br");
-        assert_eq!(manifest["privacy"], "private");
-        let entries = manifest["entries"].as_array().unwrap();
-        assert_eq!(entries.len(), 5);
-
-        for entry in entries {
-            let name = entry["name"].as_str().unwrap();
-            let expected_bytes = entry["bytes"].as_u64().unwrap();
-            let expected_sha = entry["sha256"].as_str().unwrap();
-            let mut buf = Vec::new();
-            archive.by_name(name).unwrap().read_to_end(&mut buf).unwrap();
-            assert_eq!(buf.len() as u64, expected_bytes, "{name}");
-            let digest = Sha256::digest(&buf);
-            let digest_bytes: &[u8] = digest.as_ref();
-            let actual_sha: String = digest_bytes
-                .iter()
-                .map(|b| format!("{b:02x}"))
-                .collect();
-            assert_eq!(actual_sha, expected_sha, "{name}");
-
-            if name == "gravacao.json" {
-                let reopened = Session::from_json(std::str::from_utf8(&buf).unwrap()).unwrap();
-                assert_eq!(reopened.frames, session.frames);
-            }
-            if matches!(
-                name,
-                "analise_IA_resumo.md" | "analise_IA_completo.md" | "relatorio.html"
-            ) {
-                let text = std::str::from_utf8(&buf).unwrap();
-                assert!(!text.contains(vin), "{name} leaked VIN");
-                assert!(!text.contains("Onix Segredo"), "{name} leaked profile name");
-                assert!(!text.contains("-23.55"), "{name} leaked latitude");
-            }
-        }
-
+        cfg.save(&dir).unwrap();
+        assert_eq!(AppConfig::load(&dir), cfg);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

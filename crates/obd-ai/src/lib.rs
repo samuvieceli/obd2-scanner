@@ -1,39 +1,18 @@
-//! Read-only access for an AI assistant (Claude Desktop) to the recordings.
+//! Privacy filter, debug-mode diary, and pure time/file utilities for OBD2 Scanner.
 //!
-//! The user turns it on in Settings → AI. From then on the program keeps an
-//! **encrypted copy** of the recordings in an `ia` folder of its data folder
-//! ([`store`]); the AI reads that copy through a small query server that
-//! only answers questions and never writes, deletes or talks to the car.
-//! Everything that leaves the program first goes through the **privacy
-//! filter** ([`privacy`]): in the default *Private* mode the chassis number
-//! (VIN), the profile name and any location are removed; exact dates stay.
-//!
-//! Pieces:
-//! - [`crypto`]: encryption of the files (XChaCha20-Poly1305) with a random
-//!   key that Windows protects for the user (DPAPI), no password to type.
-//! - [`store`]: the folder itself: settings, list of recordings, files.
-//! - [`privacy`]: what the AI may see.
-//! - [`log`]: the list of what the AI asked for, which the user can read.
-//! - [`debug`]: the debug mode diary (adapter traffic, errors, screens),
-//!   exported as a `.zip` or read by the AI, through the same privacy switch.
-//!
-//! Honest limit, also told to the user before turning it on: the encryption
-//! protects the files at rest (a copied folder, a stolen disk, a cloud
-//! backup). A program running under the same Windows user can ask Windows
-//! for the key just like this program does, and whatever the AI has read
-//! has already left the computer.
+//! Everything that leaves the program (Markdown exports, reports, debug exports)
+//! goes through the **privacy filter** ([`privacy`]): in the default *Private*
+//! mode the chassis number (VIN), profile name, Windows user name, BLE device
+//! identifiers and location readings are removed; exact dates stay.
 
-pub mod crypto;
 pub mod debug;
-pub mod log;
-pub mod mcp;
+pub mod markdown;
 pub mod privacy;
-pub mod saved;
-pub mod store;
-pub mod tools;
+
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 pub use privacy::Privacy;
-pub use store::{Config, Entry, Scope, Store};
 
 /// Errors of this crate. The messages are for the log and for developers;
 /// the screens show their own translated text for each kind.
@@ -43,20 +22,68 @@ pub enum Error {
     Io(#[from] std::io::Error),
     #[error("bad data: {0}")]
     Json(#[from] serde_json::Error),
-    /// A file was changed or damaged after it was written, or belongs to
-    /// another key.
-    #[error("a file of the AI folder is damaged or was changed")]
-    Damaged,
-    /// Windows could not give the key back (other user, other computer,
-    /// Windows reinstalled). The folder must be created again.
-    #[error("the key of the AI folder cannot be read on this account")]
-    KeyUnreadable,
-    #[error("the operating system gave no random numbers")]
-    Random,
     #[error("no recording with this id")]
     NotFound,
-    #[error("access for the AI is turned off")]
-    Disabled,
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+pub fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+/// Writes a whole file or nothing: a temporary file, forced to the disk
+/// (a power cut cannot leave an empty file), then renamed over the old one.
+pub fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
+    use std::io::Write as _;
+    let tmp = path.with_extension("tmp");
+    let written = std::fs::File::create(&tmp).and_then(|mut f| {
+        f.write_all(data)?;
+        f.sync_all()
+    });
+    if let Err(e) = written.and_then(|_| std::fs::rename(&tmp, path)) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e.into());
+    }
+    Ok(())
+}
+
+/// (year, month, day, seconds of the day) of a UTC time.
+pub fn civil_from_ms(ms: u64) -> (i64, u32, u32, u64) {
+    let secs = ms / 1000;
+    let days = (secs / 86_400) as i64;
+    // Howard Hinnant's days-to-civil algorithm.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    (y, m, d, secs % 86_400)
+}
+
+/// `2026-11-29T10:21:13Z`.
+pub fn iso_utc(ms: u64) -> String {
+    let (y, m, d, s) = civil_from_ms(ms);
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
+        s / 3600,
+        s / 60 % 60,
+        s % 60
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dates_are_iso_utc() {
+        assert_eq!(iso_utc(1_764_411_673_000), "2025-11-29T10:21:13Z");
+    }
+}

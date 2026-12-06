@@ -15,18 +15,18 @@
 //!    [`maker`] (manufacturer parameters of some car models, from OBDb).
 //! 5. [`interpret`]: plain-language findings from live data.
 //! 6. [`session`]: recording and export (CSV, JSON).
-//! 7. [`blackbox`]: keeps the last minutes in memory and saves them around
-//!    a fault (new trouble code, check-engine light).
+//! 7. [`fault_watch`]: notices new trouble codes and check-engine light
+//!    changes during a recording.
 //! 8. [`health`]: notices a frozen adapter or a lost link and says what to do.
 //! 9. Tools: [`adapter_test`] (real ELM327 version of an adapter) and
 //!    [`ecu_scan`] (control units on the bus and their identification).
 
 pub mod adapter_test;
-pub mod blackbox;
 pub mod dtc;
 pub mod ecu_scan;
 pub mod elm327;
 pub mod error;
+pub mod fault_watch;
 pub mod fuel;
 pub mod health;
 pub mod interpret;

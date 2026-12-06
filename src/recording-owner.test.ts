@@ -21,7 +21,6 @@ beforeEach(() => {
   state.linkRevision = 1;
   state.carSave = "pending";
   state.adapter = null;
-  state.restoringBackup = false;
   state.deletingProfile = false;
   dialog.ask.mockReset().mockResolvedValue(true);
   savePrefs({
@@ -42,7 +41,7 @@ describe("recording owner", () => {
     expect(recordingIsDemo({ adapter: "ELM327 (Serial COM3)" })).toBe(false);
   });
 
-  it("blocks importing while connecting, deleting, restoring, or unsaved", () => {
+  it("blocks importing while connecting, deleting, or unsaved", () => {
     expect(canImportVehicleData()).toBe(true);
     state.connection = "connecting";
     expect(canImportVehicleData()).toBe(false);
@@ -54,8 +53,7 @@ describe("recording owner", () => {
     state.deletingProfile = true;
     expect(canImportVehicleData()).toBe(false);
     state.deletingProfile = false;
-    state.restoringBackup = true;
-    expect(canImportVehicleData()).toBe(false);
+    expect(canImportVehicleData()).toBe(true);
   });
 
   it("never matches Standard profile by VIN", () => {

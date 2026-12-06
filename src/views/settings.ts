@@ -5,9 +5,8 @@ import { openSafetyNotice } from "./safety";
 import { emit, hasActiveTest, isDemo, notSaving, on, state } from "../store";
 import { applyTheme, getTheme, THEME_SWATCH, THEMES, type Theme } from "../theme";
 import { baseUnitOf, busy, button, clear, errorText, h, infoTip, section, toast, unitOf } from "../ui";
-import { aiSection } from "./ai-access";
 import { debugSection } from "./debug-mode";
-import { backupSection } from "./backup";
+import { debugOn, setDebugOn } from "../debuglog";
 import { DEFAULT_ALERTS, STANDARD_PROFILE, newProfile, prefs, profile, replacePrefs, saveEngineSettings, savePrefs, saveProfile as updateProfile, setActiveProfile, setFuelRegion, type AlertRule, type FuelType, type Profile } from "../prefs";
 import { engineInputs, focusEngineField } from "./engine-settings";
 import { calibratedFills, resetCalibration } from "../trip";
@@ -16,7 +15,6 @@ import { pidText } from "../i18n";
 import { CURRENCY } from "../cost";
 import { FUEL_REGIONS, FUELS, isFuelRegion, regionFuels } from "../fuels";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { setBlackboxEnabled } from "../blackbox";
 import { active as activeJourney } from "../journey-live";
 import { deleteProfile, isEmpty, profileData, type ProfileData } from "../profile-data";
 import { ask } from "@tauri-apps/plugin-dialog";
@@ -27,7 +25,7 @@ const REPO_URL = "https://github.com/samuvieceli/obd2-scanner";
 let profileRenameSync = Promise.resolve();
 
 function saveProfile(change: Partial<Profile>) {
-  if (state.deletingProfile || state.restoringBackup || (notSaving() && !isDemo())) {
+  if (state.deletingProfile || (notSaving() && !isDemo())) {
     toast(t("carSave.importBlocked"), "info");
     return;
   }
@@ -37,7 +35,7 @@ function saveProfile(change: Partial<Profile>) {
 function engineFields(p: Profile): HTMLElement[] {
   const m = p.fuelMethod;
   const demo = isDemo();
-  const canEdit = () => !notSaving() && !state.deletingProfile && !state.restoringBackup && profile().id === p.id;
+  const canEdit = () => !notSaving() && !state.deletingProfile && profile().id === p.id;
   const fields = engineInputs(p, { disabled: !canEdit() });
   fields.displacement.id = "engine-displacement";
   const mapFills = calibratedFills("map");
@@ -83,7 +81,7 @@ function engineFields(p: Profile): HTMLElement[] {
 function removeSummary(p: Profile, d: ProfileData): string {
   const lines = [
     [d.journeys.length, "journeys"], [d.drives, "drives"], [d.perf, "perf"], [d.fills, "fills"],
-    [d.history.length, "history"], [d.blackbox.length, "blackbox"], [d.links, "links"], [d.meters ? 1 : 0, "meters"],
+    [d.history.length, "history"], [d.links, "links"], [d.meters ? 1 : 0, "meters"],
   ] as const;
   const items = lines.filter(([n]) => n > 0).map(([n, key]) => `• ${t(`profiles.removeItems.${key}`, { n })}`);
   return `${t("profiles.removeQuestion", { name: p.name })}\n\n${items.join("\n")}\n\n${t("profiles.removeNoUndo")}`;
@@ -105,7 +103,7 @@ function profilesSection(offs: (() => void)[]): HTMLElement {
         id: "profile-pick",
         disabled: locked,
         onchange: (e: Event) => {
-          if (state.deletingProfile || state.restoringBackup || state.connection !== "disconnected") return;
+          if (state.deletingProfile || state.connection !== "disconnected") return;
           // Another car: a half-confirmed removal must not carry over to it.
           removeArmed = false;
           setActiveProfile((e.target as HTMLSelectElement).value);
@@ -122,7 +120,7 @@ function profilesSection(offs: (() => void)[]): HTMLElement {
         { class: "row" },
         h("label", { class: "field grow", for: "profile-pick" }, h("span", null, t("profiles.active")), picker),
         locked ? null : button(t("profiles.add"), () => {
-          if (state.deletingProfile || state.restoringBackup || state.connection !== "disconnected") return;
+          if (state.deletingProfile || state.connection !== "disconnected") return;
           const created = newProfile(t("profiles.newName", { n: all.length + 1 }));
           savePrefs({ profiles: [...all, created] });
           setActiveProfile(created.id);
@@ -139,7 +137,7 @@ function profilesSection(offs: (() => void)[]): HTMLElement {
               }
               removeArmed = false;
               await busy(event.currentTarget as HTMLButtonElement, async () => {
-                if (state.connection !== "disconnected" || state.deletingProfile || state.restoringBackup) return;
+                if (state.connection !== "disconnected" || state.deletingProfile) return;
                 if (activeJourney?.meta.profileId === p.id) {
                   toast(t("profiles.removeTripOpen"), "info");
                   return;
@@ -200,7 +198,7 @@ function profilesSection(offs: (() => void)[]): HTMLElement {
                 render();
                 return;
               }
-              profileRenameSync = profileRenameSync.then(() => api.aiRenameProfile({ profileId: p.id, profileName: name, vin: p.vin, timeZone: null, demo: false }))
+              profileRenameSync = profileRenameSync.then(() => api.historyRenameProfile({ profileId: p.id, profileName: name, vin: p.vin, timeZone: null, demo: false }))
                 .catch((error) => toast(errorText(error), "error"));
               emit("profile");
               render();
@@ -222,7 +220,7 @@ function profilesSection(offs: (() => void)[]): HTMLElement {
           "select",
           {
             onchange: (e: Event) => {
-              if (state.deletingProfile || state.restoringBackup || (notSaving() && !isDemo())) {
+              if (state.deletingProfile || (notSaving() && !isDemo())) {
                 toast(t("carSave.importBlocked"), "info");
                 render();
                 return;
@@ -348,24 +346,61 @@ function unitsSection(offs: (() => void)[]): HTMLElement {
   return section(t("units.title"), h("p", { class: "muted small" }, t("units.intro")), presetRow, grid, h("p", { class: "muted small" }, t("units.note")));
 }
 
-/** Black box: automatic recordings around a fault (blackbox.ts). */
-function blackboxSection(): HTMLElement {
-  const p = prefs();
-  const check = (label: string, help: string, value: boolean, set: (v: boolean) => void) =>
+/** Global export privacy preference (persisted in backend config.json). */
+function privacySection(): HTMLElement {
+  const body = h("div");
+  let current: "private" | "full" = "private";
+  let saving = false;
+
+  const choose = async (next: "private" | "full") => {
+    if (saving || next === current) return;
+    if (next === "full" && !(await ask(t("ai.fullConfirm"), { title: t("ai.privacy"), kind: "warning", okLabel: t("ai.fullAccept"), cancelLabel: t("common.cancel") }))) {
+      render();
+      return;
+    }
+    saving = true;
+    render();
+    try {
+      await api.setPrivacy(next);
+      current = next;
+    } catch (e) {
+      toast(errorText(e), "error");
+    } finally {
+      saving = false;
+      render();
+    }
+  };
+
+  const radio = (value: "private" | "full", label: string, help: string) =>
     h(
       "label",
       { class: "check" },
-      h("input", { type: "checkbox", checked: value, onchange: (e: Event) => set((e.target as HTMLInputElement).checked) }),
+      h("input", {
+        type: "radio",
+        name: "app-privacy",
+        checked: current === value,
+        disabled: saving,
+        onchange: () => void choose(value),
+      }),
       h("span", null, label),
       infoTip(help),
     );
-  return section(
-    t("blackbox.title"),
-    h("p", { class: "muted small" }, t("blackbox.settingsIntro")),
-    check(t("blackbox.enable"), t("blackbox.enableHelp"), p.blackbox, (v) => void setBlackboxEnabled(v)),
-    check(t("blackbox.alerts"), t("blackbox.alertsHelp"), p.blackboxAlerts, (v) => savePrefs({ blackboxAlerts: v })),
-    h("p", { class: "muted small" }, t("blackbox.limits")),
-  );
+
+  const render = () => {
+    clear(body);
+    body.append(
+      radio("private", t("ai.private"), t("ai.privateHelp")),
+      radio("full", t("ai.full"), t("ai.fullHelp")),
+    );
+  };
+
+  render();
+  void api.getPrivacy().then((p) => {
+    current = p;
+    render();
+  }).catch(() => undefined);
+
+  return section(t("ai.privacy"), body);
 }
 
 function connectionSection(): HTMLElement {
@@ -443,7 +478,7 @@ function alertsSection(offs: (() => void)[]): HTMLElement {
     clear(list);
     const rules = profile().alerts;
     const update = (i: number, change: Partial<AlertRule>) => {
-      if (state.deletingProfile || state.restoringBackup || (notSaving() && !isDemo())) {
+      if (state.deletingProfile || (notSaving() && !isDemo())) {
         toast(t("carSave.importBlocked"), "info");
         render();
         return;
@@ -567,7 +602,7 @@ function alertsSection(offs: (() => void)[]): HTMLElement {
         checked: value,
         onchange: (e: Event) => {
           const input = e.target as HTMLInputElement;
-          if (state.deletingProfile || state.restoringBackup || (notSaving() && !isDemo())) {
+          if (state.deletingProfile || (notSaving() && !isDemo())) {
             input.checked = !input.checked;
             toast(t("carSave.importBlocked"), "info");
             return;
@@ -584,6 +619,53 @@ function alertsSection(offs: (() => void)[]): HTMLElement {
     check(t("settings.alertSound"), p.alertSound, (v) => savePrefs({ alertSound: v })),
     list,
   );
+}
+
+function developerSection(offs: (() => void)[]): HTMLElement {
+  const wrap = h("div", null);
+  let innerOffs: (() => void)[] = [];
+  const disposeInner = () => {
+    innerOffs.forEach((f) => f());
+    innerOffs = [];
+  };
+  offs.push(disposeInner);
+  const toggle = h("input", {
+    type: "checkbox",
+    checked: prefs().developerMode,
+    onchange: () => {
+      const next = toggle.checked;
+      savePrefs({ developerMode: next });
+      emit("prefs");
+      if (!next && debugOn()) {
+        void api.debugSet(false).then(() => {
+          setDebugOn(false);
+          emit("history");
+        }).catch(() => undefined);
+      }
+      render();
+    },
+  });
+  function render() {
+    disposeInner();
+    clear(wrap);
+    wrap.append(
+      section(
+        t("settings.developerMode"),
+        h(
+          "label",
+          { class: "check" },
+          toggle,
+          h("span", null, t("settings.developerMode")),
+        ),
+        h("p", { class: "muted small" }, t("settings.developerModeHelp")),
+      ),
+    );
+    if (prefs().developerMode) {
+      wrap.append(debugSection(innerOffs));
+    }
+  }
+  render();
+  return wrap;
 }
 
 export function mount(root: HTMLElement) {
@@ -646,9 +728,7 @@ export function mount(root: HTMLElement) {
     linkSettingsSection(offs),
     pricesSection(offs),
     alertsSection(offs),
-    blackboxSection(),
-    backupSection(),
-    ...(isDemo() ? [] : [aiSection(), debugSection(offs)]),
+    ...(isDemo() ? [] : [privacySection(), developerSection(offs)]),
     section(
       t("settings.about"),
       h("p", null, h("strong", null, t("app.name")), " — ", t("settings.version", { version: state.appVersion })),

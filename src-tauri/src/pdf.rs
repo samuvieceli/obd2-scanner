@@ -54,29 +54,6 @@ pub async fn save_report_pdf(
     .await
 }
 
-/// Renders `html` into PDF bytes on Windows (for diagnostic bundle export).
-pub(crate) async fn render_html_to_pdf_bytes(
-    app: &AppHandle,
-    html: String,
-    letter: bool,
-) -> CmdResult<Vec<u8>> {
-    if html.len() > MAX_HTML {
-        return Err(CmdError::other("file", "report too large"));
-    }
-    let (width, height) = if letter { LETTER } else { A4 };
-    let pdf = render(app, html, width, height).await?;
-    blocking(move || {
-        if pdf.metadata().map_or(true, |m| m.len() < 8) {
-            let _ = std::fs::remove_file(&pdf);
-            return Err(CmdError::other("file", "empty PDF"));
-        }
-        let bytes = std::fs::read(&pdf).map_err(|e| CmdError::other("file", e));
-        let _ = std::fs::remove_file(&pdf);
-        bytes
-    })
-    .await
-}
-
 /// Where the intermediate files live; wiped on every use and at start.
 fn work_dir() -> std::path::PathBuf {
     std::env::temp_dir().join("obd2-scanner-pdf")

@@ -12,7 +12,7 @@ use tauri_plugin_dialog::DialogExt;
 use crate::{AppState, CmdError, CmdResult, blocking};
 
 const GRANT_TTL: Duration = Duration::from_secs(120);
-const OUTPUT_TYPES: &[&str] = &["csv", "json", "html", "md", "pdf", "png", "zip"];
+const OUTPUT_TYPES: &[&str] = &["csv", "json", "html", "md", "pdf", "png"];
 
 #[derive(Default)]
 pub struct FileGrants(VecDeque<(PathBuf, bool, Instant)>);
@@ -212,40 +212,22 @@ pub fn sweep_temp(dir: &Path, depth: u8) {
     }
 }
 
-pub fn read_grant(state: &AppState, path: &str, allow_blackbox: bool) -> CmdResult<PathBuf> {
+pub fn read_grant(state: &AppState, path: &str) -> CmdResult<PathBuf> {
     let p = local_file(path, &["json"])?;
     let granted = state.file_grants.lock().unwrap().consume(&p, false);
-    check_recording_grant(state, p, granted, allow_blackbox)
+    check_recording_grant(p, granted)
 }
 
 /// Inspect the selected file's identity before asking who owns it. The final
 /// action still consumes the original grant and validates the file again.
-pub fn inspect_recording_grant(
-    state: &AppState,
-    path: &str,
-    allow_blackbox: bool,
-) -> CmdResult<PathBuf> {
+pub fn inspect_recording_grant(state: &AppState, path: &str) -> CmdResult<PathBuf> {
     let p = local_file(path, &["json"])?;
     let granted = state.file_grants.lock().unwrap().contains(&p, false);
-    check_recording_grant(state, p, granted, allow_blackbox)
+    check_recording_grant(p, granted)
 }
 
-fn check_recording_grant(
-    state: &AppState,
-    p: PathBuf,
-    granted: bool,
-    allow_blackbox: bool,
-) -> CmdResult<PathBuf> {
-    if granted
-        || (allow_blackbox
-            && state
-                .blackbox
-                .lock()
-                .unwrap()
-                .dir
-                .as_deref()
-                .is_some_and(|dir| crate::blackbox::owns_recording(dir, &p)))
-    {
+fn check_recording_grant(p: PathBuf, granted: bool) -> CmdResult<PathBuf> {
+    if granted {
         Ok(p)
     } else {
         Err(CmdError::other("file", "select a recording to open"))
@@ -352,7 +334,7 @@ pub async fn load_session(
     state: State<'_, AppState>,
     path: String,
 ) -> CmdResult<SessionLoad> {
-    let path = read_grant(&state, &path, true)?;
+    let path = read_grant(&state, &path)?;
     blocking(move || {
         let state = app.state::<AppState>();
         load_for_window(&state, || crate::read_session(&path))
@@ -531,7 +513,7 @@ mod tests {
             crate::write_recording(&session, format, &target).unwrap();
             if format == "json" {
                 state.file_grants.lock().unwrap().add(path.clone(), false);
-                let source = read_grant(&state, text, false).unwrap();
+                let source = read_grant(&state, text).unwrap();
                 let opened = crate::read_session(&source).unwrap();
                 assert_eq!(opened.frames, session.frames);
                 assert_eq!(

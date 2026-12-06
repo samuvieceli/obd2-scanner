@@ -86,10 +86,10 @@ describe("local history", () => {
     expect(historyVehicleName({ ...vehicle, vin: null, profileId: "gone", profileName: "Carro antigo" })).toBe("Carro antigo");
 
     const name = historyFileName({
-      kind: "recording", vehicle,
+      kind: "session", vehicle,
       startedAtUnixMs: start, endedAtUnixMs: start + 4000, durationMs: 4000,
     });
-    expect(name).toMatch(/^OBD2_Gravação_Meu-Onix_/);
+    expect(name).toMatch(/^OBD2_Sessão_Meu-Onix_/);
   });
 
   it("keeps the VIN on one profile without discarding the other profile", () => {
@@ -114,7 +114,7 @@ describe("local history", () => {
     try {
       enterDemoProfile();
       saveProfile({ fuel: "diesel" });
-      savePrefs({ blackbox: true });
+      savePrefs({ tripComputer: true });
       expect(profile()).toMatchObject({ id: STANDARD_PROFILE, fuel: "diesel" });
       expect(write).not.toHaveBeenCalled();
       leaveDemoProfile();
@@ -147,46 +147,65 @@ describe("local history", () => {
 
   it("preserves type, profile, times with offsets, and duration in export names", () => {
     const name = historyFileName({
-      kind: "recording", vehicle: { ...vehicle, profileName: "Carro / viagem" },
+      kind: "session", vehicle: { ...vehicle, profileName: "Carro / viagem" },
       startedAtUnixMs: start, endedAtUnixMs: start + 4000, durationMs: 4000,
     });
-    expect(name).toMatch(/^OBD2_Gravação_Carro-+viagem_/);
+    expect(name).toMatch(/^OBD2_Sessão_Carro-+viagem_/);
     expect(name).toContain("2026-11-30_13-00-00_UTC-03-00");
     expect(name).toContain("2026-11-30_13-00-04_UTC-03-00");
     expect(name).toMatch(/_4-s$/);
   });
 
-  it("offers the report even when the recording is left among recent items", async () => {
-    mocked.ask.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
-    await promptAfterRecording(status);
-    expect(mocked.ask).toHaveBeenCalledTimes(2);
-    expect(mocked.historySave).not.toHaveBeenCalled();
-    expect(mocked.createRecordingReport).toHaveBeenCalledWith(undefined, status.lastId, undefined, false);
-    expect(mocked.openReport).toHaveBeenCalledOnce();
-  });
-
-  it("keeps the recording independently when the report is skipped", async () => {
-    // Save to history, no copy, no report.
-    mocked.ask.mockResolvedValueOnce(true).mockResolvedValueOnce(false).mockResolvedValueOnce(false);
-    await promptAfterRecording(status);
-    expect(mocked.historySave).toHaveBeenCalledWith(`recording:${status.lastId}`);
-    expect(mocked.pickExport).not.toHaveBeenCalled();
-    expect(mocked.createRecordingReport).not.toHaveBeenCalled();
-  });
-
-  it("offers a JSON copy after saving to history and writes it where the person picks", async () => {
-    mocked.pickExport.mockResolvedValue("C:\\Meus arquivos\\gravacao.json");
-    mocked.exportSession.mockResolvedValue(null);
-    mocked.ask.mockResolvedValueOnce(true).mockResolvedValueOnce(true).mockResolvedValueOnce(false);
-    await promptAfterRecording(status);
-    expect(mocked.historySave).toHaveBeenCalledOnce();
-    expect(mocked.exportSession).toHaveBeenCalledWith("json", "C:\\Meus arquivos\\gravacao.json", status.lastId);
-  });
-
-  it("does not ask about a copy when the recording was not kept in history", async () => {
-    mocked.ask.mockResolvedValue(false);
-    await promptAfterRecording(status);
-    expect(mocked.ask).toHaveBeenCalledTimes(2);
-    expect(mocked.exportSession).not.toHaveBeenCalled();
+  it("prompts with a single dialog instead of native multi-step ask dialogs", async () => {
+    type FakeNode = {
+      tag: string;
+      props: Record<string, unknown> | null;
+      children: unknown[];
+      checked?: boolean;
+      onclick?: () => void;
+      close: ReturnType<typeof vi.fn>;
+      remove: ReturnType<typeof vi.fn>;
+      showModal: ReturnType<typeof vi.fn>;
+      addEventListener: ReturnType<typeof vi.fn>;
+      append: (...args: unknown[]) => void;
+    };
+    const allNodes: FakeNode[] = [];
+    const makeNode = (tag: string, props: Record<string, unknown> | null, children: unknown[]): FakeNode => {
+      const node: FakeNode = {
+        tag,
+        props,
+        children,
+        checked: Boolean(props?.checked),
+        onclick: props?.onclick as (() => void) | undefined,
+        close: vi.fn(),
+        remove: vi.fn(),
+        showModal: vi.fn(),
+        addEventListener: vi.fn(),
+        append(...args: unknown[]) {
+          this.children.push(...args);
+        },
+      };
+      allNodes.push(node);
+      return node;
+    };
+    vi.stubGlobal("document", { body: { append: vi.fn() } });
+    const ui = await import("./ui");
+    vi.spyOn(ui, "h").mockImplementation(((tag: string, props: Record<string, unknown> | null, ...children: unknown[]) =>
+      makeNode(tag, props, children)) as unknown as typeof ui.h);
+    vi.spyOn(ui, "button").mockImplementation(((label: string, onclick: () => void) =>
+      makeNode("button", { label, onclick }, [])) as unknown as typeof ui.button);
+    try {
+      const p = promptAfterRecording(status);
+      const pin = allNodes.find((n) => n.tag === "input" && n.props?.type === "checkbox");
+      expect(pin).toBeDefined();
+      pin!.checked = true;
+      const buttons = allNodes.filter((n) => n.tag === "button");
+      buttons.at(-1)!.onclick!();
+      await p;
+      expect(mocked.ask).not.toHaveBeenCalled();
+      expect(mocked.historySave).toHaveBeenCalledWith(`session:${status.lastId}`);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

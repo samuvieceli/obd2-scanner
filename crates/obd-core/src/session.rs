@@ -1048,26 +1048,39 @@ impl Session {
         cols
     }
 
-    /// Wide CSV: one row per cycle, one column per parameter. Empty cell = not read.
-    pub fn to_csv(&self, style: CsvStyle) -> String {
+    /// Streams wide CSV (`O(1)` column index lookup via `col_map`) into `out`.
+    pub fn write_csv(
+        &self,
+        style: CsvStyle,
+        bom: bool,
+        out: &mut impl std::io::Write,
+    ) -> std::io::Result<()> {
         let (sep, dec) = match style {
-            CsvStyle::Standard => (',', '.'),
-            CsvStyle::ExcelBr => (';', ','),
+            CsvStyle::Standard => (b',', '.'),
+            CsvStyle::ExcelBr => (b';', ','),
         };
-        // Numbers are written straight into the text (no temporary string
-        // per cell: a day of recording has millions of cells).
-        let num = |out: &mut String, v: f64| {
-            let from = out.len();
-            let _ = write!(out, "{v}");
+        fn write_num(
+            out: &mut impl std::io::Write,
+            num_buf: &mut String,
+            dec: char,
+            v: f64,
+        ) -> std::io::Result<()> {
+            num_buf.clear();
+            let _ = write!(num_buf, "{v}");
             if dec == ','
-                && let Some(p) = out[from..].find('.')
+                && let Some(p) = num_buf.find('.')
             {
-                out.replace_range(from + p..from + p + 1, ",");
+                num_buf.replace_range(p..p + 1, ",");
             }
-        };
+            out.write_all(num_buf.as_bytes())
+        }
+        let mut num_buf = String::with_capacity(32);
         let cols = self.columns();
-        // A mark goes on the first row at or after its time (frames are in
-        // time order); `marked[i]` = number of marks on row `i`.
+        let col_index: HashMap<&str, usize> = cols
+            .iter()
+            .enumerate()
+            .map(|(i, (k, _))| (k.as_str(), i))
+            .collect();
         let mut marked = vec![
             0usize;
             if self.marks.is_empty() {
@@ -1082,38 +1095,53 @@ impl Session {
                 *n += 1;
             }
         }
-        let mut out = String::with_capacity(self.frames.len() * (cols.len() + 1) * 8);
-        out.push_str("time_s");
+        if bom {
+            out.write_all("\u{FEFF}".as_bytes())?;
+        }
+        out.write_all(b"time_s")?;
         for (key, unit) in &cols {
-            out.push(sep);
-            if unit.is_empty() {
-                out.push_str(key);
-            } else {
-                let _ = write!(out, "{key} ({unit})");
+            out.write_all(&[sep])?;
+            out.write_all(key.as_bytes())?;
+            if !unit.is_empty() {
+                write!(out, " ({unit})")?;
             }
         }
         if !self.marks.is_empty() {
-            out.push(sep);
-            out.push_str("mark");
+            out.write_all(&[sep])?;
+            out.write_all(b"mark")?;
         }
-        out.push_str("\r\n");
+        out.write_all(b"\r\n")?;
+        let mut row: Vec<Option<f64>> = vec![None; cols.len()];
         for (i, f) in self.frames.iter().enumerate() {
-            num(&mut out, f.t_ms as f64 / 1000.0);
-            for (key, _) in &cols {
-                out.push(sep);
-                if let Some(v) = f.values.get(key) {
-                    num(&mut out, *v);
+            write_num(out, &mut num_buf, dec, f.t_ms as f64 / 1000.0)?;
+            for (k, &v) in f.values.iter() {
+                if let Some(&idx) = col_index.get(k) {
+                    row[idx] = Some(v);
+                }
+            }
+            for cell in &mut row {
+                out.write_all(&[sep])?;
+                if let Some(v) = cell.take() {
+                    write_num(out, &mut num_buf, dec, v)?;
                 }
             }
             if !self.marks.is_empty() {
-                out.push(sep);
+                out.write_all(&[sep])?;
                 if marked[i] > 0 {
-                    let _ = write!(out, "{}", marked[i]);
+                    write!(out, "{}", marked[i])?;
                 }
             }
-            out.push_str("\r\n");
+            out.write_all(b"\r\n")?;
         }
-        out
+        Ok(())
+    }
+
+    /// Wide CSV: one row per cycle, one column per parameter. Empty cell = not read.
+    pub fn to_csv(&self, style: CsvStyle) -> String {
+        let mut buf = Vec::with_capacity(self.frames.len() * (self.pids.len().min(16) + 1) * 8);
+        self.write_csv(style, false, &mut buf)
+            .expect("writing CSV to memory never fails");
+        String::from_utf8(buf).expect("CSV is valid UTF-8")
     }
 
     /// The recording as compact JSON (no indentation: a long recording is

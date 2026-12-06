@@ -1,0 +1,444 @@
+//! Lightweight in-memory debug collection during active trips and pre-connection.
+//!
+//! Keeps a bounded pre-connection ring buffer (~256 KiB / 512 events) and a
+//! per-recording RAM collector (`SessionDebugCollector`) that skips normal live
+//! polling ELM chatter when `in_live_poll` is set, while retaining all errors,
+//! anomalies, link transitions, setup traffic and 5 s aggregated `perf` metrics.
+
+use std::collections::VecDeque;
+use std::io::Write;
+use std::path::Path;
+
+use serde_json::{Value, json};
+
+use super::{Cat, Dir};
+use crate::Result;
+
+pub const MAX_PRECONNECT_EVENTS: usize = 512;
+pub const MAX_PRECONNECT_BYTES: usize = 256 * 1024;
+pub const MAX_SESSION_EVENTS: usize = 24_000;
+pub const MAX_SESSION_BYTES: usize = 4 * 1024 * 1024;
+
+pub const SESSION_DEBUG_CATS: [Cat; 7] = [
+    Cat::Elm,
+    Cat::Link,
+    Cat::Error,
+    Cat::Ui,
+    Cat::Config,
+    Cat::System,
+    Cat::Perf,
+];
+
+pub const SESSION_DEBUG_DIRS: [Dir; 3] = [Dir::Tx, Dir::Rx, Dir::Info];
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CapturedEvent {
+    pub unix_ms: u64,
+    pub cat: Cat,
+    pub dir: Option<Dir>,
+    pub dur_ms: Option<u64>,
+    pub text: String,
+    pub data: Option<Value>,
+    pub approx_bytes: usize,
+}
+
+impl CapturedEvent {
+    pub fn new(
+        unix_ms: u64,
+        cat: Cat,
+        dir: Option<Dir>,
+        dur_ms: Option<u64>,
+        text: impl Into<String>,
+        data: Option<Value>,
+    ) -> Self {
+        let text = text.into();
+        let data_len = data
+            .as_ref()
+            .and_then(|v| serde_json::to_string(v).ok())
+            .map_or(0, |s| s.len());
+        let approx_bytes = 64 + text.len() + data_len;
+        Self {
+            unix_ms,
+            cat,
+            dir,
+            dur_ms,
+            text,
+            data,
+            approx_bytes,
+        }
+    }
+}
+
+/// Returns `true` if an ELM line during live polling represents an anomaly
+/// worth keeping even when routine PID traffic is suppressed.
+pub fn is_elm_anomaly(dir: Option<Dir>, text: &str) -> bool {
+    if dir == Some(Dir::Info) {
+        return true;
+    }
+    let upper = text.to_ascii_uppercase();
+    [
+        "TIMEOUT",
+        "ERROR",
+        "STOPPED",
+        "NO DATA",
+        "UNABLE",
+        "BUS INIT",
+        "BUFFER FULL",
+        "SEARCHING",
+        "RESET",
+        "LV RESET",
+        "ACT ALERT",
+        "CAN ",
+        "7F ",
+        "?",
+    ]
+    .iter()
+    .any(|needle| upper.contains(needle))
+}
+
+pub struct PreConnectRing {
+    events: VecDeque<CapturedEvent>,
+    total_bytes: usize,
+}
+
+impl Default for PreConnectRing {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl PreConnectRing {
+    pub const fn new() -> Self {
+        Self {
+            events: VecDeque::new(),
+            total_bytes: 0,
+        }
+    }
+    pub fn push(&mut self, ev: CapturedEvent) {
+        self.total_bytes = self.total_bytes.saturating_add(ev.approx_bytes);
+        self.events.push_back(ev);
+        while self.events.len() > MAX_PRECONNECT_EVENTS || self.total_bytes > MAX_PRECONNECT_BYTES {
+            if let Some(old) = self.events.pop_front() {
+                self.total_bytes = self.total_bytes.saturating_sub(old.approx_bytes);
+            } else {
+                break;
+            }
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.events.clear();
+        self.total_bytes = 0;
+    }
+
+    pub fn drain_rebased(&mut self, started_at_unix_ms: u64) -> (Vec<(i64, CapturedEvent)>, usize) {
+        let mut out = Vec::with_capacity(self.events.len());
+        let bytes = self.total_bytes;
+        while let Some(ev) = self.events.pop_front() {
+            let rel_ms = ev.unix_ms as i64 - started_at_unix_ms as i64;
+            out.push((rel_ms, ev));
+        }
+        self.total_bytes = 0;
+        (out, bytes)
+    }
+
+    pub fn len(&self) -> usize {
+        self.events.len()
+    }
+
+    pub fn total_bytes(&self) -> usize {
+        self.total_bytes
+    }
+}
+
+pub struct SessionDebugCollector {
+    pub started_at_unix_ms: u64,
+    pub entries: Vec<(i64, CapturedEvent)>,
+    pub total_bytes: usize,
+    pub dropped: u64,
+}
+
+impl SessionDebugCollector {
+    pub fn start(started_at_unix_ms: u64, ring: &mut PreConnectRing) -> Self {
+        let (entries, total_bytes) = ring.drain_rebased(started_at_unix_ms);
+        Self {
+            started_at_unix_ms,
+            entries,
+            total_bytes,
+            dropped: 0,
+        }
+    }
+
+    pub fn push(&mut self, ev: CapturedEvent) {
+        if self.entries.len() >= MAX_SESSION_EVENTS
+            || self.total_bytes + ev.approx_bytes > MAX_SESSION_BYTES
+        {
+            self.dropped = self.dropped.saturating_add(1);
+            return;
+        }
+        let rel_ms = ev.unix_ms as i64 - self.started_at_unix_ms as i64;
+        self.total_bytes = self.total_bytes.saturating_add(ev.approx_bytes);
+        self.entries.push((rel_ms, ev));
+    }
+
+    pub fn write_jsonl(&self, out: &mut impl Write) -> Result<()> {
+        let cats: Vec<&str> = SESSION_DEBUG_CATS.iter().map(cat_name).collect();
+        let dirs: Vec<&str> = SESSION_DEBUG_DIRS.iter().map(dir_name).collect();
+        let header = json!({
+            "v": 1,
+            "started_at_unix_ms": self.started_at_unix_ms,
+            "dropped": self.dropped,
+            "cats": cats,
+            "dirs": dirs,
+        });
+        serde_json::to_writer(&mut *out, &header)?;
+        writeln!(out)?;
+        for (t_ms, ev) in &self.entries {
+            let ci = SESSION_DEBUG_CATS
+                .iter()
+                .position(|&c| c == ev.cat)
+                .unwrap_or(5);
+            let di = ev
+                .dir
+                .and_then(|d| SESSION_DEBUG_DIRS.iter().position(|&x| x == d));
+            let mut row = vec![
+                json!(t_ms),
+                json!(ci),
+                json!(di),
+                json!(ev.dur_ms),
+                json!(ev.text),
+            ];
+            if let Some(data) = &ev.data {
+                row.push(data.clone());
+            }
+            serde_json::to_writer(&mut *out, &row)?;
+            writeln!(out)?;
+        }
+        Ok(())
+    }
+}
+
+pub fn cat_name(cat: &Cat) -> &'static str {
+    match cat {
+        Cat::Elm => "elm",
+        Cat::Link => "link",
+        Cat::Error => "error",
+        Cat::Ui => "ui",
+        Cat::Config => "config",
+        Cat::System => "system",
+        Cat::Perf => "perf",
+    }
+}
+
+pub fn dir_name(dir: &Dir) -> &'static str {
+    match dir {
+        Dir::Tx => "tx",
+        Dir::Rx => "rx",
+        Dir::Info => "info",
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct SessionDebugRow {
+    pub t_ms: i64,
+    pub cat: String,
+    pub dir: Option<String>,
+    pub dur_ms: Option<u64>,
+    pub text: String,
+    pub data: Option<Value>,
+}
+
+/// Reads positional `debug.jsonl` written by [`SessionDebugCollector::write_jsonl`].
+pub fn read_session_debug_jsonl(path: &Path) -> Result<(Value, Vec<SessionDebugRow>)> {
+    let raw = std::fs::read_to_string(path)?;
+    let mut lines = raw.lines().filter(|l| !l.trim().is_empty());
+    let Some(first) = lines.next() else {
+        return Ok((json!({}), Vec::new()));
+    };
+    let header: Value = serde_json::from_str(first)?;
+    let cats: Vec<String> = header["cats"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_else(|| SESSION_DEBUG_CATS.iter().map(|c| cat_name(c).to_owned()).collect());
+    let dirs: Vec<String> = header["dirs"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_else(|| SESSION_DEBUG_DIRS.iter().map(|d| dir_name(d).to_owned()).collect());
+
+    let mut rows = Vec::new();
+    for line in lines {
+        let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if arr.len() < 5 {
+            continue;
+        }
+        let t_ms = arr[0].as_i64().unwrap_or(0);
+        let ci = arr[1].as_u64().unwrap_or(5) as usize;
+        let cat = cats.get(ci).cloned().unwrap_or_else(|| "system".into());
+        let dir = arr[2]
+            .as_u64()
+            .and_then(|di| dirs.get(di as usize).cloned());
+        let dur_ms = arr[3].as_u64();
+        let text = arr[4].as_str().unwrap_or("").to_owned();
+        let data = arr.get(5).filter(|v| !v.is_null()).cloned();
+        rows.push(SessionDebugRow {
+            t_ms,
+            cat,
+            dir,
+            dur_ms,
+            text,
+            data,
+        });
+    }
+    Ok((header, rows))
+}
+
+fn parse_cat(s: &str) -> Cat {
+    match s {
+        "elm" => Cat::Elm,
+        "link" => Cat::Link,
+        "error" => Cat::Error,
+        "ui" => Cat::Ui,
+        "config" => Cat::Config,
+        "perf" => Cat::Perf,
+        _ => Cat::System,
+    }
+}
+
+fn parse_dir(s: &str) -> Option<Dir> {
+    match s {
+        "tx" => Some(Dir::Tx),
+        "rx" => Some(Dir::Rx),
+        "info" => Some(Dir::Info),
+        _ => None,
+    }
+}
+
+/// Reads `debug.jsonl` and applies [`crate::debug::redact::Redactor`] in order.
+pub fn read_filtered_jsonl(
+    path: &Path,
+    privacy: crate::Privacy,
+    profile_name: Option<&str>,
+    vin: Option<&str>,
+) -> Result<(Value, Vec<(i64, crate::debug::Event)>)> {
+    let (mut header, rows) = read_session_debug_jsonl(path)?;
+    let mut redactor = super::redact::Redactor::new(privacy);
+    for var in ["USERNAME", "USER"] {
+        if let Ok(name) = std::env::var(var) {
+            redactor.add_name(&name);
+        }
+    }
+    if let Some(name) = profile_name {
+        redactor.add_name(name);
+    }
+    if let Some(vin) = vin {
+        redactor.add_vin(vin);
+    }
+    redactor.value(&mut header);
+    let mut out = Vec::with_capacity(rows.len());
+    for row in rows {
+        let mut ev = crate::debug::Event {
+            t: String::new(),
+            ms: row.t_ms.max(0) as u64,
+            cat: parse_cat(&row.cat),
+            dir: row.dir.as_deref().and_then(parse_dir),
+            text: row.text,
+            dur_ms: row.dur_ms,
+            data: row.data,
+        };
+        redactor.event(&mut ev);
+        out.push((row.t_ms, ev));
+    }
+    Ok((header, out))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ring_buffer_enforces_event_and_byte_bounds() {
+        let mut ring = PreConnectRing::default();
+        for i in 0..700_u64 {
+            ring.push(CapturedEvent::new(1000 + i, Cat::Link, None, None, "step", None));
+        }
+        assert_eq!(ring.len(), MAX_PRECONNECT_EVENTS);
+        let (drained, _) = ring.drain_rebased(1500);
+        assert_eq!(drained.len(), MAX_PRECONNECT_EVENTS);
+        assert_eq!(ring.len(), 0);
+        // First surviving event was index 700 - 512 = 188 -> unix_ms 1188 -> rel -312
+        assert_eq!(drained[0].0, -312);
+
+        // Large payload enforces 256 KiB cap
+        let big = "x".repeat(40 * 1024);
+        for i in 0..12_u64 {
+            ring.push(CapturedEvent::new(2000 + i, Cat::Error, None, None, &big, None));
+        }
+        assert!(ring.total_bytes() <= MAX_PRECONNECT_BYTES);
+        assert!(ring.len() < 12);
+    }
+
+    #[test]
+    fn collector_writes_and_reads_positional_debug_jsonl_including_negative_pre_offsets() {
+        let mut ring = PreConnectRing::default();
+        ring.push(CapturedEvent::new(
+            8_800,
+            Cat::Elm,
+            Some(Dir::Tx),
+            None,
+            "ATZ",
+            None,
+        ));
+        let mut collector = SessionDebugCollector::start(10_000, &mut ring);
+        collector.push(CapturedEvent::new(
+            15_000,
+            Cat::Perf,
+            None,
+            None,
+            "polling",
+            Some(json!({"rate_hz": 4.5, "timeouts": 0})),
+        ));
+        let path = std::env::temp_dir().join(format!(
+            "obd-col-{}.jsonl",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut file = std::fs::File::create(&path).unwrap();
+        collector.write_jsonl(&mut file).unwrap();
+        drop(file);
+
+        let (header, rows) = read_session_debug_jsonl(&path).unwrap();
+        assert_eq!(header["v"], 1);
+        assert_eq!(header["started_at_unix_ms"], 10_000);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].t_ms, -1_200);
+        assert_eq!(rows[0].cat, "elm");
+        assert_eq!(rows[0].dir.as_deref(), Some("tx"));
+        assert_eq!(rows[0].text, "ATZ");
+        assert_eq!(rows[1].t_ms, 5_000);
+        assert_eq!(rows[1].cat, "perf");
+        assert_eq!(rows[1].data.as_ref().unwrap()["rate_hz"], 4.5);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn elm_anomaly_filter_passes_errors_and_skips_normal_pid_chatter() {
+        assert!(!is_elm_anomaly(Some(Dir::Tx), "010C"));
+        assert!(!is_elm_anomaly(Some(Dir::Rx), "41 0C 0F A0"));
+        assert!(is_elm_anomaly(Some(Dir::Info), "timeout after 300ms"));
+        assert!(is_elm_anomaly(Some(Dir::Rx), "NO DATA"));
+        assert!(is_elm_anomaly(Some(Dir::Rx), "7F 01 12"));
+        assert!(is_elm_anomaly(Some(Dir::Rx), "?"));
+    }
+}

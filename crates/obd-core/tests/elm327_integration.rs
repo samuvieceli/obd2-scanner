@@ -1021,11 +1021,11 @@ fn manufacturer_request_needs_can_and_a_read_service() {
     ));
 }
 
-/// The black box's fault watch against the simulator: the codes the car
+/// The fault watch against the simulator: the codes the car
 /// already had are learned, and a new one (`ATSIMDTC`) is reported once.
 #[test]
-fn black_box_notices_a_new_code() {
-    use obd_core::blackbox::FaultWatch;
+fn fault_watch_notices_a_new_code() {
+    use obd_core::fault_watch::FaultWatch;
     let codes = |l: Vec<Dtc>| l.into_iter().map(|d| d.0).collect::<Vec<_>>();
     let mut elm = demo(false);
     elm.connect_vehicle().expect("vehicle");

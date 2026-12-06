@@ -1,4 +1,4 @@
-import { eventLabel } from "../blackbox";
+import { eventLabel } from "../recording-events";
 import { fmtNum, pidText, t } from "../i18n";
 import { faultFreezeFrame, faultSamples } from "../playback-faults";
 import { jumpToFault, type Playback } from "../playback";

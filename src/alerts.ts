@@ -1,12 +1,23 @@
 // Threshold alerts: warn once when a value leaves its safe range, with an
 // optional beep, and again only after it has come back (hysteresis).
+import { api } from "./api";
 import { pidText, t } from "./i18n";
 import { emit, notSaving, on, recentValues, state } from "./store";
 import { prefs, profile } from "./prefs";
 import { fmtValue, toast, unitOf } from "./ui";
 import { isSeeking } from "./playback";
-import { alertTriggered } from "./blackbox";
 import { debugEvent } from "./debuglog";
+
+export const ALERT_COOLDOWN_MS = 10 * 60_000;
+const lastAlert = new Map<string, number>();
+
+function recordAlert(key: string, now = Date.now()) {
+  if (!state.recording.recording || state.connection !== "connected" || state.playback || notSaving()) return;
+  const last = lastAlert.get(key);
+  if (last !== undefined && now - last < ALERT_COOLDOWN_MS) return;
+  lastAlert.set(key, now);
+  void api.recordAlertEvent(key).catch(() => undefined);
+}
 
 /** Keys currently outside their limits. */
 export const activeAlerts = new Set<string>();
@@ -106,7 +117,7 @@ function check() {
       );
       const audio = p.alertSound ? beep() : "disabled";
       noteAlert("alert triggered", { key: rule.key, value: v, limit, audio });
-      alertTriggered(rule.key);
+      recordAlert(rule.key);
     } else if (back && activeAlerts.has(rule.key)) {
       activeAlerts.delete(rule.key);
       noteAlert("alert cleared", { key: rule.key, value: v, below: rule.below, above: rule.above });
@@ -130,7 +141,10 @@ export function initAlerts(): () => void {
     on("profile", clearAlerts),
     on("car-save", clearAlerts),
     on("connection", () => {
-      if (state.connection !== "connected") clearAlerts();
+      if (state.connection !== "connected") {
+        lastAlert.clear();
+        clearAlerts();
+      }
     }),
   ];
   return () => {

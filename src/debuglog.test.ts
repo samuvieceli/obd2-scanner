@@ -30,13 +30,12 @@ function prefsWith(): Prefs {
     savedPanels: [{ title: "Apelido pessoal", keys: ["rpm"] }],
     fuelPrices: {} as Prefs["fuelPrices"],
     fuelRegion: "br",
-    blackbox: true,
-    blackboxAlerts: false,
     tripComputer: false,
     linkProfiles: [],
     linkChoices: [{ carProfile: "p1", adapter: "COM3", choice: "standard" }],
     linkLibrary: [],
     protocolMemory: { "p1\nserial:COM3": "7", "p2\nserial:COM4": "6" },
+    developerMode: false,
   };
 }
 

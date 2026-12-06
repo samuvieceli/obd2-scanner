@@ -19,7 +19,7 @@ import { historyFileName, type RecordingAnnotation } from "../history";
 import { copyCard, drawCard } from "../share";
 import { jumpToFault, recordingDurationMs, recordingKeys, seek } from "../playback";
 import { playbackFaults } from "../playback-faults";
-import { eventLabel } from "../blackbox";
+import { eventLabel } from "../recording-events";
 import { readingLabel, startPolling } from "./dashboard";
 import { recordingFrameIndex, recordingStatistics, type ReadingStatistics, type RecordingRange } from "../recording-statistics";
 
@@ -1000,16 +1000,17 @@ export function mount(root: HTMLElement) {
     h("option", { value: "csv_br", selected: defaultExcerptFormat === "csv_br" }, t("sessions.csvBr")),
     h("option", { value: "csv", selected: defaultExcerptFormat === "csv" }, t("sessions.csv")),
     h("option", { value: "json" }, t("sessions.json")),
+    h("option", { value: "md" }, t("sessions.mdDirect")),
   );
   const canExportExcerpt = () => canExport() && duration > 0 && (!!archive || (state.recording.lastFrames > 0 && !state.recording.lastHistoryVehicle?.demo));
   const exportExcerpt = async () => {
     if (!viewing || !canExportExcerpt()) return;
-    const format = excerptFormatSel.value as "csv" | "csv_br" | "json";
+    const format = excerptFormatSel.value as "csv" | "csv_br" | "json" | "md";
     const startMs = Math.max(0, Math.round(viewport.min * 1000));
     const endMs = Math.min(Math.round(duration * 1000), Math.round(viewport.max * 1000));
     if (endMs <= startMs) return;
     const baseName = archive ? historyFileName(archive) : `obd2-trecho-${timestampForFile()}`;
-    const ext = format === "json" ? "json" : "csv";
+    const ext = format === "json" ? "json" : format === "md" ? "md" : "csv";
     const path = await pickExport(`${baseName}-${Math.round(viewport.min)}s-${Math.round(viewport.max)}s.${ext}`);
     if (!path || !canExportExcerpt()) return;
     try {

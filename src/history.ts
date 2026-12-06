@@ -1,4 +1,3 @@
-import { ask } from "@tauri-apps/plugin-dialog";
 import { api, type RecordingStatus } from "./api";
 import { pickExport } from "./file-dialog";
 import { getLang, t } from "./i18n";
@@ -7,11 +6,9 @@ import { normalizeVin } from "./vin";
 import { diagnosticsSaved } from "./recording-diagnostics";
 import { emit, isDemo, notSaving, state } from "./store";
 import { canImportVehicleData, profileForRecordingVin, recordingIsDemo } from "./recording-owner";
-import { errorText, toast } from "./ui";
+import { button, errorText, h, toast } from "./ui";
 import { buildReportHtml } from "./views/report";
 import { openReport } from "./views/sessions";
-import { debugOn } from "./debuglog";
-import { offerAnalysis } from "./analysis-export";
 
 export interface HistoryVehicle {
   vin: string | null;
@@ -21,11 +18,32 @@ export interface HistoryVehicle {
   demo: boolean;
 }
 
-export type HistoryKind = "recording" | "report" | "debug" | "analysis";
+export type HistoryKind = "session" | "debug";
 
 export type RecordingAnnotation =
   | { kind: "marker"; timeMs: number; name: string }
   | { kind: "excerpt"; startMs: number; endMs: number };
+
+export interface HistoryBaseline {
+  avgRpm?: number | null;
+  avgCoolantC?: number | null;
+  avgStftB1?: number | null;
+  avgLtftB1?: number | null;
+  avgBatteryV?: number | null;
+  avgSpeedKmh?: number | null;
+  fuelType?: string | null;
+  ethanolPercent?: number | null;
+  dtcCount: number;
+  findingCount: number;
+}
+
+export interface HistoryEventSummary {
+  dtcCount: number;
+  alertCount: number;
+  markCount: number;
+  findingCount: number;
+  codes: string[];
+}
 
 export interface HistoryEntry {
   id: string;
@@ -37,16 +55,18 @@ export interface HistoryEntry {
   saved: boolean;
   revision: number;
   annotations?: RecordingAnnotation[];
-  analysisSizes?: { compact: number; complete: number };
+  derivedReady?: boolean;
+  derivedRevision?: number;
+  sessionBytes?: number;
+  markdownSizes?: { direct: number; code: number };
+  baseline?: HistoryBaseline;
+  eventSummary?: HistoryEventSummary;
 }
 
 export function currentHistoryVehicle(): HistoryVehicle {
   const demo = notSaving();
   const active = profile();
   const vin = demo ? null : normalizeVin(state.vehicle?.identity.vin);
-  // Without a VIN, the active profile is this car's only once the person
-  // chose it for this connection (or nothing is connected: the screens show
-  // the active car).
   const chosen = !demo && state.connection !== "connecting";
   const selected = vin
     ? prefs().profiles.find((item) => item.id !== STANDARD_PROFILE && normalizeVin(item.vin) === vin)
@@ -60,11 +80,6 @@ export function currentHistoryVehicle(): HistoryVehicle {
   };
 }
 
-/**
- * The profile an archived item belongs to now: by its profile id, else by its
- * VIN when exactly one profile has it. Renaming a car or reading its VIN later
- * then shows every item under the car's current name, in one group.
- */
 function ownerProfile(vehicle: HistoryVehicle): Profile | undefined {
   if (vehicle.demo) return undefined;
   const byId = vehicle.profileId && vehicle.profileId !== STANDARD_PROFILE
@@ -144,9 +159,46 @@ export async function keepHistoryItem(id: string) {
   emit("history");
 }
 
-export function openHistoryReport(report: Parameters<typeof buildReportHtml>[0], item: HistoryEntry | null, name?: string, previewOnly = false) {
+export async function unpinHistoryItem(id: string) {
+  if (!canImportVehicleData()) return;
+  await api.historyUnsave(id);
+  emit("history");
+}
+
+export async function openHistoryReport(
+  report: Parameters<typeof buildReportHtml>[0],
+  item: HistoryEntry | null,
+  name?: string,
+  previewOnly = false,
+) {
   const keep = item ? () => keepHistoryItem(item.id) : undefined;
-  openReport(buildReportHtml(report, name), item ? historyFileName(item) : undefined, keep, item?.saved, previewOnly);
+  let privacy: "private" | "full" = "private";
+  let baselines: HistoryBaseline[] = [];
+  if (!isDemo()) {
+    try {
+      const [priv, list] = await Promise.all([
+        api.getPrivacy().catch(() => "private" as const),
+        item ? api.historyList().catch(() => []) : Promise.resolve([]),
+      ]);
+      privacy = priv;
+      if (item) {
+        const key = historyVehicleKey(item.vehicle);
+        baselines = list
+          .filter((other) => other.id !== item.id && historyVehicleKey(other.vehicle) === key && other.baseline)
+          .map((other) => other.baseline!);
+      }
+    } catch {
+      /* fallback defaults */
+    }
+  }
+  const currentFuel = profile()?.fuel ?? null;
+  openReport(
+    buildReportHtml(report, name, { privacy, baselines, currentFuel }),
+    item ? historyFileName(item) : undefined,
+    keep,
+    item?.saved,
+    previewOnly,
+  );
 }
 
 export async function generateRecordingReport(path?: string, recordingId?: string, name?: string) {
@@ -158,7 +210,7 @@ export async function generateRecordingReport(path?: string, recordingId?: strin
     if (recordingIsDemo(identity)) return toast(t("demoMode.note"), "info");
     const owner = canImportVehicleData() ? profileForRecordingVin(identity) : undefined;
     if (owner) vehicle = { vin: owner.vin, profileId: owner.id, profileName: owner.name, timeZone: null, demo: false };
-    else previewOnly = true;
+    previewOnly = true;
   }
   if (previewOnly) toast(t("carSave.reportPreview"), "info");
   if (!path) await diagnosticsSaved();
@@ -167,7 +219,7 @@ export async function generateRecordingReport(path?: string, recordingId?: strin
   const result = await api.createRecordingReport(path, recordingId, previewOnly ? undefined : vehicle, previewOnly);
   if (result.historyError) toast(errorText(result.historyError), "error");
   if (result.historyItem) emit("history");
-  openHistoryReport(result.report, result.historyItem, name, previewOnly || !result.historyItem);
+  await openHistoryReport(result.report, result.historyItem, name, previewOnly || !result.historyItem);
 }
 
 export async function exportLastRecording(status: RecordingStatus, format: "csv" | "csv_br" | "json") {
@@ -175,7 +227,7 @@ export async function exportLastRecording(status: RecordingStatus, format: "csv"
   await diagnosticsSaved();
   const end = status.lastEndedAtUnixMs ?? Date.now();
   const filename = historyFileName({
-    kind: "recording",
+    kind: "session",
     vehicle: status.lastHistoryVehicle ?? currentHistoryVehicle(),
     startedAtUnixMs: status.lastStartedAtUnixMs ?? end - status.lastDurationS * 1000,
     endedAtUnixMs: end,
@@ -190,91 +242,61 @@ export async function exportLastRecording(status: RecordingStatus, format: "csv"
   }
 }
 
-async function bundleOptions(): Promise<{ csvStyle: "csv" | "csv_br"; privacy: "private" | "full"; portuguese: boolean }> {
-  const portuguese = getLang() === "pt-BR";
-  const csvStyle = portuguese ? "csv_br" : "csv";
-  const ai = await api.aiStatus().catch(() => null);
-  const privacy: "private" | "full" = ai?.config.privacy === "full" ? "full" : "private";
-  return { csvStyle, privacy, portuguese };
-}
-
-export async function exportLastRecordingBundle(status: RecordingStatus) {
-  if (isDemo() || !canImportVehicleData() || status.lastHistoryVehicle?.demo) return;
-  await diagnosticsSaved();
-  if (isDemo() || !canImportVehicleData() || status.lastHistoryVehicle?.demo) return;
-  const end = status.lastEndedAtUnixMs ?? Date.now();
-  const filename = historyFileName({
-    kind: "recording",
-    vehicle: status.lastHistoryVehicle ?? currentHistoryVehicle(),
-    startedAtUnixMs: status.lastStartedAtUnixMs ?? end - status.lastDurationS * 1000,
-    endedAtUnixMs: end,
-    durationMs: status.lastCaptureDurationMs ?? Math.round(status.lastDurationS * 1000),
-  });
-  const path = await pickExport(`${filename}.zip`);
-  if (!path || isDemo() || !canImportVehicleData()) return;
-  const [{ csvStyle, privacy, portuguese }, report] = await Promise.all([
-    bundleOptions(),
-    api.recordingReport(undefined, status.lastId ?? undefined).catch(() => null),
-  ]);
-  if (isDemo() || !canImportVehicleData()) return;
-  const reportHtml = report ? buildReportHtml(report, filename) : null;
-  const error = await api.exportLastBundle(path, csvStyle, privacy, portuguese, reportHtml);
-  emit("history");
-  toast(t("common.saved", { path }), "ok");
-  if (error) toast(errorText(error), "error");
-}
-
-export async function exportHistoryRecordingBundle(item: HistoryEntry) {
-  if (isDemo() || item.vehicle.demo || !canImportVehicleData()) return;
-  const name = historyFileName(item);
-  const path = await pickExport(`${name}.zip`);
-  if (!path || isDemo() || !canImportVehicleData()) return;
-  const [{ csvStyle, privacy, portuguese }, report] = await Promise.all([
-    bundleOptions(),
-    api.historyReadReport(item.id).catch(() => null),
-  ]);
-  if (isDemo() || !canImportVehicleData()) return;
-  const reportHtml = report ? buildReportHtml(report, name) : null;
-  await api.historyExportBundle(item.id, path, csvStyle, privacy, portuguese, reportHtml);
-  emit("history");
-  toast(t("common.saved", { path }), "ok");
-}
-
-/** The report is a separate decision, even after declining to save the recording. */
-export async function promptAfterRecording(status: RecordingStatus) {
+/** Single post-recording `<dialog>` replacing multi-prompt dialogs. */
+export function promptAfterRecording(status: RecordingStatus): Promise<void> {
   const id = status.lastId;
-  if (!id || !status.lastFrames) return;
-  const demo = status.lastHistoryVehicle?.demo;
-  const other = !demo && debugOn() ? (await api.debugStatus().catch(() => null))?.writer.session : null;
+  if (!id || !status.lastFrames) return Promise.resolve();
+  const demo = status.lastHistoryVehicle?.demo === true;
   if (status.historyError) toast(errorText(status.historyError), "error");
-  try {
-    if (!demo && canImportVehicleData() && await ask(t(status.historyError ? "archive.saveFileQuestion" : "archive.saveRecordingQuestion"), {
-      title: t("archive.recording"),
-      okLabel: t("archive.save"),
-      cancelLabel: t("archive.notNow"),
-    })) {
-      if (status.historyError) await exportLastRecording(status, "json");
-      else {
-        await keepHistoryItem(`recording:${id}`);
-        // Also a copy wherever the person wants it (the file has the full VIN).
-        if (await ask(t("archive.copyQuestion"), {
-          title: t("archive.recording"),
-          okLabel: t("archive.copySave"),
-          cancelLabel: t("archive.notNow"),
-        })) await exportLastRecording(status, "json");
-      }
+
+  return new Promise((resolve) => {
+    const durationMs = status.lastCaptureDurationMs ?? Math.round(status.lastDurationS * 1000);
+    const pinInput = h("input", { type: "checkbox", checked: Boolean(status.historyError) ? false : false });
+    const dlg = h("dialog", { class: "post-recording-dialog" });
+
+    let resolved = false;
+    const finish = (pin: boolean, action?: () => Promise<unknown>) => {
+      if (resolved) return;
+      resolved = true;
+      dlg.close();
+      dlg.remove();
+      void (async () => {
+        try {
+          if (pin && !demo && !status.historyError && canImportVehicleData()) {
+            await keepHistoryItem(`session:${id}`);
+          }
+          if (action) await action();
+        } catch (err) {
+          toast(errorText(err), "error");
+        } finally {
+          resolve();
+        }
+      })();
+    };
+
+    const actions: HTMLElement[] = [
+      button(t("archive.openReport"), () => finish(pinInput.checked, () => generateRecordingReport(undefined, id)), "primary"),
+    ];
+    if (!demo && canImportVehicleData()) {
+      actions.push(button(t("archive.postExportJson"), () => finish(pinInput.checked, () => exportLastRecording(status, "json")), "secondary"));
     }
-  } catch (error) {
-    toast(errorText(error), "error");
-  }
-  try {
-    if (await ask(t("archive.reportQuestion"), {
-      title: t("archive.report"),
-      okLabel: t("archive.makeReport"),
-      cancelLabel: t("archive.notNow"),
-    })) await generateRecordingReport(undefined, id);
-  } catch (error) {
-    toast(errorText(error), "error");
-  }
-  if (!demo) await offerAnalysis("recording", id, other ?? undefined);
+    actions.push(button(t("archive.postDone"), () => finish(pinInput.checked), "ghost"));
+
+    dlg.append(
+      h("h2", null, t("archive.postTitle")),
+      h("p", null, t("archive.postSummary", { frames: status.lastFrames, duration: historyDuration(durationMs) })),
+      ...(!demo && !status.historyError ? [h("p", { class: "muted small" }, t("archive.postRetention"))] : []),
+      ...(!demo && !status.historyError && canImportVehicleData()
+        ? [h("label", { class: "check" }, pinInput, h("span", null, t("archive.postPin")))]
+        : []),
+      h("div", { class: "row wrap" }, ...actions),
+    );
+    dlg.addEventListener("cancel", (e) => {
+      e.preventDefault();
+      finish(false);
+    });
+    document.body.append(dlg);
+    if (typeof dlg.showModal === "function") dlg.showModal();
+    else finish(false);
+  });
 }

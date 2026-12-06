@@ -8,8 +8,9 @@ import { dtcPatterns } from "../dtcpatterns";
 import { findingCausesHtml, findingText } from "./findings";
 import { fmtTest, monitorName, testName } from "./diagnostics";
 import type { AutoEvent, DiagnosticSnapshot, DtcInfo, RecordedEvent, RecordingReport } from "../api";
+import type { HistoryBaseline } from "../history";
 import { makerInfoAdvice, needsMakerInfo } from "../dtcadvice";
-import { eventLabel } from "../blackbox";
+import { eventLabel } from "../recording-events";
 import { canAddress } from "../units";
 import { PERF_TESTS } from "../perf";
 import { fmtDistance, testLabel } from "./performance";
@@ -65,18 +66,167 @@ function cleanSnapshot(s: DiagnosticSnapshot): DiagnosticSnapshot {
   return out;
 }
 
-export function buildReportHtml(r: RecordingReport, name?: string): string {
+export interface ReportOptions {
+  privacy?: "private" | "full";
+  baselines?: HistoryBaseline[];
+  currentFuel?: string | null;
+}
+
+function sameFuelContext(currentFuel: string | null | undefined, ethanolPct: number | undefined, baseline: HistoryBaseline): boolean {
+  const curEth = ethanolPct != null ? ethanolPct >= 50 : (currentFuel === "ethanol" || currentFuel === "flex_ethanol");
+  const curGas = ethanolPct != null ? ethanolPct < 50 : (currentFuel === "gasoline" || currentFuel === "flex_gasoline");
+  const baseEth = baseline.ethanolPercent != null
+    ? baseline.ethanolPercent >= 50
+    : (baseline.fuelType === "ethanol" || baseline.fuelType === "flex_ethanol");
+  const baseGas = baseline.ethanolPercent != null
+    ? baseline.ethanolPercent < 50
+    : (baseline.fuelType === "gasoline" || baseline.fuelType === "flex_gasoline");
+  if ((curEth || baseEth) && curEth !== baseEth) return false;
+  if ((curGas || baseGas) && curGas !== baseGas) return false;
+  if (currentFuel && baseline.fuelType && (currentFuel === "diesel" || baseline.fuelType === "diesel")) {
+    return currentFuel === baseline.fuelType;
+  }
+  return true;
+}
+
+function executiveSummaryHtml(r: RecordingReport, startDtcs: DiagnosticSnapshot["dtcs"], endDtcs: DiagnosticSnapshot["dtcs"], linkStats: DiagnosticSnapshot["link_stats"]): string {
+  const codeSet = new Set<string>();
+  for (const snap of [startDtcs, endDtcs]) {
+    if (!snap) continue;
+    for (const c of [...snap.stored, ...snap.pending]) codeSet.add(c.code);
+  }
+  const sentences: string[] = [
+    t("report.execTripLine", {
+      duration: clock(r.duration_s),
+      frames: fmtNum(r.frames, 0),
+      adapter: r.adapter.trim() || "ELM327",
+    }),
+    codeSet.size > 0
+      ? t("report.execCodesSome", { count: codeSet.size })
+      : t("report.execCodesNone"),
+    r.findings.length > 0
+      ? t("report.execFindingsSome", {
+          count: r.findings.length,
+          severity: r.findings[0].severity,
+        })
+      : t("report.execFindingsNone"),
+  ];
+  if (linkStats) {
+    sentences.push(t("report.execLinkNote", {
+      rate: fmtNum(linkStats.rate_hz, 1),
+      timeouts: fmtNum(linkStats.timeouts, 0),
+      retries: fmtNum(linkStats.retries, 0),
+    }));
+  }
+  return `<section class="exec-summary"><h2>${e(t("report.execSummary"))}</h2><p>${e(sentences.join(" "))}</p></section>`;
+}
+
+function correlationsHtml(r: RecordingReport, startDtcs: DiagnosticSnapshot["dtcs"], endDtcs: DiagnosticSnapshot["dtcs"], linkStats: DiagnosticSnapshot["link_stats"]): string {
+  const notes: string[] = [];
+  const allCodes = [startDtcs, endDtcs].flatMap((s) => s ? [...s.stored, ...s.pending, ...s.permanent].map((c) => c.code) : []);
+  const hasTrimFinding = r.findings.some((f) => f.id.startsWith("mixture_") || f.id.includes("trim") || f.id.includes("o2_"));
+  const hasCombustionDtc = allCodes.some((c) => /^(P017|P030|P042|P013)/.test(c));
+  if (hasTrimFinding && hasCombustionDtc) notes.push(t("report.correlationTrimDtc"));
+
+  const hasVoltageFinding = r.findings.some((f) => f.id.includes("battery") || f.id.includes("voltage"));
+  const hasLinkIssues = !!linkStats && (linkStats.timeouts > 2 || linkStats.recoveries > 0);
+  if (hasVoltageFinding && hasLinkIssues) notes.push(t("report.correlationElectricalLink"));
+
+  const hasThermalFinding = r.findings.some((f) => f.id.includes("coolant") || f.id.includes("thermostat") || f.id.includes("heat"));
+  if (hasThermalFinding && hasTrimFinding) notes.push(t("report.correlationThermalTrim"));
+
+  if (!notes.length) return "";
+  return `<h2>${e(t("report.correlationTitle"))}</h2><ul>${notes.map((n) => `<li>${e(n)}</li>`).join("")}</ul>`;
+}
+
+function timelineSnapshotsHtml(r: RecordingReport, faults: AutoEvent[], alerts: AutoEvent[]): string {
+  if (!r.charts.length) return "";
+  const items: { tMs: number; label: string }[] = [
+    ...faults.map((ev) => ({ tMs: ev.t_ms, label: eventLabel(ev) })),
+    ...alerts.map((ev) => ({ tMs: ev.t_ms, label: eventLabel(ev) })),
+    ...r.marks.map((tMs) => ({ tMs, label: t("report.marks") })),
+  ].sort((a, b) => a.tMs - b.tMs).slice(0, 20);
+  if (!items.length) return "";
+
+  const rows = items.map((item) => {
+    const targetS = item.tMs / 1000;
+    const readings: string[] = [];
+    for (const c of r.charts) {
+      let bestIdx = -1;
+      let bestDist = Infinity;
+      for (let i = 0; i < c.t.length; i++) {
+        const d = Math.abs(c.t[i] - targetS);
+        if (d <= 5.0 && d < bestDist) {
+          bestDist = d;
+          bestIdx = i;
+        }
+      }
+      if (bestIdx >= 0) {
+        const u = unitOf(c.key);
+        readings.push(`${pidText(c.key).short}: ${fmtValue(c.key, c.v[bestIdx])}${u ? ` ${u}` : ""}`);
+      }
+    }
+    return `<tr><td>${e(clock(targetS))}</td><td>${e(item.label)}</td><td>${e(readings.join(" · ") || "—")}</td></tr>`;
+  }).join("");
+  return `<h2>${e(t("report.timelineTitle"))}</h2><table><tr><th>${e(t("report.timelineWhen"))}</th><th>${e(t("report.timelineEvent"))}</th><th>${e(t("report.timelineReadings"))}</th></tr>${rows}</table>`;
+}
+
+function historicalComparisonHtml(r: RecordingReport, opts?: ReportOptions): string {
+  const baselines = opts?.baselines;
+  if (!baselines || !baselines.length) return "";
+  const curEth = r.stats.find((s) => s.key === "ethanol_percent");
+  const curEthAvg = curEth ? (curEth.time_avg ?? curEth.avg) : undefined;
+  const compatible = baselines.filter((b) => sameFuelContext(opts.currentFuel, curEthAvg, b));
+  if (compatible.length < 3) {
+    return `<h2>${e(t("report.historyCompareTitle"))}</h2><p class="muted">${e(t("report.historyCompareNeedMore", { have: compatible.length }))}</p>`;
+  }
+  const metrics: [string, string, (b: HistoryBaseline) => number | null | undefined][] = [
+    ["rpm", "rpm", (b) => b.avgRpm],
+    ["coolant_temp", "coolant_temp", (b) => b.avgCoolantC],
+    ["stft_b1", "stft_b1", (b) => b.avgStftB1],
+    ["ltft_b1", "ltft_b1", (b) => b.avgLtftB1],
+    ["battery_voltage", "battery_voltage", (b) => b.avgBatteryV],
+    ["speed", "speed", (b) => b.avgSpeedKmh],
+  ];
+  const rows: string[] = [];
+  for (const [statKey, pidKey, getter] of metrics) {
+    const curStat = r.stats.find((s) => s.key === statKey);
+    if (!curStat) continue;
+    const curVal = curStat.time_avg ?? curStat.avg;
+    const vals = compatible.map(getter).filter((v): v is number => typeof v === "number" && Number.isFinite(v));
+    if (vals.length < 3) continue;
+    const prevAvg = vals.reduce((a, b) => a + b, 0) / vals.length;
+    const delta = curVal - prevAvg;
+    const u = unitOf(pidKey);
+    const fmt = (x: number) => `${fmtValue(pidKey, x)}${u ? ` ${u}` : ""}`;
+    const sign = delta > 0 ? "+" : "";
+    rows.push(`<tr><th>${e(pidText(pidKey).name)}</th><td>${e(fmt(curVal))}</td><td>${e(fmt(prevAvg))}</td><td>${e(`${sign}${fmtValue(pidKey, delta)}${u ? ` ${u}` : ""}`)}</td></tr>`);
+  }
+  if (!rows.length) return "";
+  return `<h2>${e(t("report.historyCompareTitle"))}</h2><p class="muted">${e(t("report.historyCompareDesc", { count: compatible.length }))}</p><table><tr><th>${e(t("report.historyCompareParam"))}</th><th>${e(t("report.historyCompareCurrent"))}</th><th>${e(t("report.historyCompareAvg"))}</th><th>${e(t("report.historyCompareDelta"))}</th></tr>${rows.join("")}</table>`;
+}
+
+export function buildReportHtml(r: RecordingReport, name?: string, opts?: ReportOptions): string {
   const lang = getLang();
+  const privacy = opts?.privacy ?? "full";
   const diag = (Array.isArray(r.diagnostics) ? r.diagnostics : []).filter((d) => d && typeof d === "object").map(cleanSnapshot);
   const first = diag[0] ?? {};
+  const lastSnap = diag.at(-1);
+  const startDtcs = (diag.find((snap) => snap.moment === "start") ?? (first.moment === undefined ? first : undefined))?.dtcs;
+  const endDtcs = (diag.find((snap) => snap.moment === "end") ??
+    (!r.automatic && diag.length > 1 && lastSnap?.moment === undefined ? lastSnap : undefined))?.dtcs;
+  const linkStats = newest(diag, "link_stats")?.link_stats;
   const parts: string[] = [];
   // Recordings from earlier versions (or reads the car did not answer).
   const notSaved = `<p class="muted">${e(t(diag.length ? "report.notRead" : "report.notSaved"))}</p>`;
 
+  // Executive summary
+  parts.push(executiveSummaryHtml(r, startDtcs, endDtcs, linkStats));
+
   // Recording
   const started = r.started_at_unix_ms ? new Date(r.started_at_unix_ms).toLocaleString(lang) : "—";
   const recRows: [string, string][] = [];
-  if (name) recRows.push([t("report.file"), name]);
+  if (name && privacy === "full") recRows.push([t("report.file"), name]);
   recRows.push(
     [t("report.startedAt"), started],
     [t("report.duration"), clock(r.duration_s)],
@@ -91,10 +241,10 @@ export function buildReportHtml(r: RecordingReport, name?: string): string {
   if (r.marks.length) recRows.push([t("report.marks"), r.marks.map((m) => clock(m / 1000)).join(", ")]);
   parts.push(`<h2>${e(t("report.recording"))}</h2>`, table(recRows));
 
-  // Vehicle and adapter
+  // Vehicle and adapter (respecting Private mode VIN hiding)
   const v = first.vehicle;
   const rows: [string, string][] = [];
-  const vin = v?.vinInfo?.vin ?? r.vehicle.vin;
+  const vin = privacy === "full" ? (v?.vinInfo?.vin ?? r.vehicle.vin) : null;
   if (vin) rows.push([t("vehicle.vin"), vin]);
   if (v?.vinInfo?.manufacturer) rows.push([t("vehicle.manufacturer"), v.vinInfo.manufacturer]);
   if (v?.vinInfo?.model_year) rows.push([t("vehicle.modelYear"), String(v.vinInfo.model_year)]);
@@ -112,10 +262,6 @@ export function buildReportHtml(r: RecordingReport, name?: string): string {
 
   // Trouble codes: as read at the start, plus any that showed up by the end.
   parts.push(`<h2>${e(t("dtc.title"))}</h2>`);
-  const last = diag.at(-1);
-  const startDtcs = (diag.find((snap) => snap.moment === "start") ?? (first.moment === undefined ? first : undefined))?.dtcs;
-  const endDtcs = (diag.find((snap) => snap.moment === "end") ??
-    (!r.automatic && diag.length > 1 && last?.moment === undefined ? last : undefined))?.dtcs;
   const codeLists = (codes: NonNullable<DiagnosticSnapshot["dtcs"]>) => {
     const list = (title: string, items: DtcInfo[], available?: boolean) => available === false
       ? `<div class="dtc-group"><h3>${e(title)}</h3><p>${e(t("dtc.unavailable"))}</p></div>`
@@ -325,6 +471,32 @@ export function buildReportHtml(r: RecordingReport, name?: string): string {
         .join("")}</table>`
       : `<p class="muted">${e(t("report.noReadings"))}</p>`,
   );
+
+  const timelineBlock = timelineSnapshotsHtml(r, faults, alerts);
+  if (timelineBlock) parts.push(timelineBlock);
+
+  const corrBlock = correlationsHtml(r, startDtcs, endDtcs, linkStats);
+  if (corrBlock) parts.push(corrBlock);
+
+  if (linkStats) {
+    const p50 = Object.entries(linkStats.ecu_p50_ms ?? {})
+      .map(([ecu, ms]) => `${ecu}: ${fmtNum(ms, 0)} ms`)
+      .join(" · ");
+    parts.push(
+      `<h2>${e(t("report.linkHealthTitle"))}</h2>`,
+      table([
+        [t("report.linkHealthCycles"), fmtNum(linkStats.ok_cycles, 0)],
+        [t("report.linkHealthRate"), `${fmtNum(linkStats.rate_hz, 1)} Hz`],
+        [t("report.linkHealthRetries"), fmtNum(linkStats.retries, 0)],
+        [t("report.linkHealthTimeouts"), fmtNum(linkStats.timeouts, 0)],
+        [t("report.linkHealthRecoveries"), fmtNum(linkStats.recoveries, 0)],
+        ...(p50 ? [[t("report.linkHealthLatency"), p50] as [string, string]] : []),
+      ]),
+    );
+  }
+
+  const compareBlock = historicalComparisonHtml(r, opts);
+  if (compareBlock) parts.push(compareBlock);
 
   return reportPage(t("sessions.reportHeading"), r.app_version, parts.join("\n"));
 }

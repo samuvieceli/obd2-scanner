@@ -17,7 +17,7 @@ As 10 regras que mais importam. O resto do arquivo explica cada regra com detalh
 
 1. **Só leitura no carro e no adaptador** (P1, P2): nada é gravado nas centrais nem na memória do ELM327; a única ação é apagar códigos, com motor parado.
 2. **Diagnóstico é indício, não sentença** (P4, P5): dado duvidoso é marcado como experimental.
-3. **Funciona sem internet** (P9) e **a privacidade vem em primeiro lugar** (P18, P19): o modo demonstração não deixa rastro e o acesso da IA começa desligado.
+3. **Funciona sem internet** (P9) e **a privacidade vem em primeiro lugar** (P18, P19): o modo demonstração não deixa rastro e o padrão das exportações e depuração é Privado, com Modo Desenvolvedor desligado.
 4. **Português do Brasil e inglês, com documentação nos dois** (P12, P13, T19).
 5. **Função nova só com aprovação do dono** (T1, T17); aprovada, entra na `main` quando o CI passar (T2, T18).
 6. **Uma IA por vez em cada branch**, mudanças pequenas, uma por assunto; PR de regras ou de CI espera o dono (T10, T18).
@@ -39,8 +39,8 @@ As 10 regras que mais importam. O resto do arquivo explica cada regra com detalh
 | P3 | **Aviso de segurança ao abrir.** Antes de usar, a pessoa lê e aceita o aviso (não usar dirigindo, testes de desempenho só em área fechada, resultados são indícios, prender bem adaptador e cabos, sem garantia). Se o texto mudar de forma importante, o aviso aparece de novo para todos. | Proteger quem usa e deixar claros os limites do programa. |
 | P4 | **Diagnóstico é indício, não sentença.** Toda interpretação automática diz o que foi visto e o que verificar, com confirmação por tempo para evitar alarme falso. | Um scanner OBD2 genérico não vê tudo; a palavra final é de um mecânico. |
 | P5 | **Dados não conferidos ficam marcados como experimentais** (ou escondidos atrás de uma opção "experimental"). Códigos próprios de montadora sem fonte confiável mostram esse aviso em vez de um texto inventado. | Melhor dizer "não sei" do que dar uma informação errada. |
-| P18 | **Modo demonstração não deixa rastro.** As leituras do carro virtual servem para visualização na tela. O modo não gera gravações, relatórios nem diários de depuração com seus dados, e não permite exportá-los ou copiá-los pela interface. Caixa-preta, viagens, totais, calibração, perfis, testes, pré-compra e IA não guardam esses dados. | Dados de um carro de mentira não podem se misturar com os do carro real. |
-| P19 | **Privacidade no acesso da IA.** O acesso é opcional e vem **desligado**. As cópias ficam criptografadas no computador, mas o que a IA lê vai para os servidores da empresa dela, e isso é dito claramente antes de ligar. O padrão é **Privado** (esconde chassi/VIN, nome do perfil e localização). Para liberar os dados de uma consulta, o programa precisa gravá-la no registro de acessos. O usuário pode apagar tudo. A IA só lê e nunca manda comando ao carro. | Os dados do carro e da pessoa são dela, e ela precisa saber para onde eles vão. |
+| P18 | **Modo demonstração não deixa rastro.** As leituras do carro virtual servem para visualização na tela. O modo não gera gravações, relatórios nem registros de depuração com seus dados, e não permite exportá-los ou copiá-los pela interface. Histórico, viagens, totais, calibração, perfis, testes, pré-compra e Modo Desenvolvedor não guardam esses dados. | Dados de um carro de mentira não podem se misturar com os do carro real. |
+| P19 | **Privacidade nas exportações e no Modo Desenvolvedor.** A política global de privacidade começa em **Privado** (oculta chassi/VIN, nome do perfil, placa e usuário do sistema) e o Modo Desenvolvedor começa **desligado**, mantendo registros em memória RAM sem gravação contínua. Nada é enviado para a internet, e o usuário controla quando exportar arquivos Markdown ou de depuração. | Os dados do carro e da pessoa são dela, e ela escolhe o que compartilhar. |
 
 ### 1.2 Plataforma e conexão
 

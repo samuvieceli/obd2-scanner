@@ -109,10 +109,6 @@ export interface Prefs {
   fuelPrices: Prices;
   /** Where the car is filled up: which fuels are listed (follows the language). */
   fuelRegion: FuelRegion;
-  /** Black box: saves the minutes around a new fault by itself (blackbox.ts). */
-  blackbox: boolean;
-  /** A value outside its alert limits also starts an automatic recording. */
-  blackboxAlerts: boolean;
   /** Live trip computer and its Trip A/B meters. */
   tripComputer: boolean;
   /** Connection profiles measured by "Test my connection" (linkprofile.ts). */
@@ -123,6 +119,8 @@ export interface Prefs {
   linkLibrary: LinkRecipe[];
   /** Protocol found last time per car profile and adapter (protocolmemory.ts). */
   protocolMemory: ProtocolMemory;
+  /** Developer Mode toggle (shows raw debug diary controls & topbar shortcut). */
+  developerMode: boolean;
 }
 
 export const DEFAULT_ALERTS: AlertRule[] = [
@@ -239,8 +237,6 @@ export function parsePrefs(raw: unknown): Prefs {
     alertsEnabled: stored.alertsEnabled ?? true,
     alertSound: stored.alertSound ?? true,
     autoReconnect: stored.autoReconnect ?? true,
-    blackbox: stored.blackbox === true,
-    blackboxAlerts: stored.blackboxAlerts ?? false,
     tripComputer: stored.tripComputer === true,
     // First run: the units usual for the language the program opened in.
     units: validUnits(stored.units, UNIT_PRESETS[LANG_UNITS[getLang()]]),
@@ -252,6 +248,7 @@ export function parsePrefs(raw: unknown): Prefs {
     linkChoices,
     linkLibrary: validRecipes(stored.linkLibrary),
     protocolMemory: validProtocolMemory(stored.protocolMemory, profiles.map((p) => p.id)),
+    developerMode: stored.developerMode === true,
     // Older versions only knew Brazilian fuels.
     fuelRegion: isFuelRegion(stored.fuelRegion) ? stored.fuelRegion : stored.profiles || stored.fuel ? "br" : LANG_FUELS[getLang()],
   };

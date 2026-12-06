@@ -4,7 +4,6 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { debugEvent } from "./debuglog";
 import { british } from "./locales/en-GB";
 import type { HistoryEntry, HistoryVehicle, RecordingAnnotation } from "./history";
-import type { AnalysisBackup } from "./backup";
 
 /** Calls Rust; a failed command is also noted in the debug diary (when on). */
 function invoke<T>(cmd: string, args?: InvokeArgs): Promise<T> {
@@ -226,13 +225,11 @@ export interface RecordingStatus {
   historyError: CmdError | null;
   /** The recording is as long as it can be (it can still be reopened): it adds no more readings. */
   full?: boolean;
-  /** The safety copy of the recording in progress stopped: a crash would lose it. */
-  backupFailed?: boolean;
-  /** Faults the program noticed during it (shown when it stops). */
+  /** Faults and alerts the program noticed during it (shown when it stops). */
   events: AutoEvent[];
 }
 
-/** Something the program noticed by itself during a recording (see blackbox.ts). */
+/** Something the program noticed by itself during a recording. */
 export interface AutoEvent {
   /** Milliseconds since the start of the recording. */
   t_ms: number;
@@ -253,79 +250,6 @@ export type RecordedEvent = AutoEvent | {
   performance: PerformanceEvent;
 };
 
-/** News of the black box (`blackbox` event). */
-export interface BlackBoxNews {
-  /** fault: collecting the minutes after it; saved / save_failed: the file. */
-  state: "fault" | "saved" | "save_failed" | "demo";
-  events: AutoEvent[];
-  /** The faults were also marked in the user's own recording. */
-  inRecording: boolean;
-  name: string | null;
-}
-
-/** A recording the black box saved by itself. */
-export interface AutoRecording {
-  name: string;
-  path: string;
-  startedAtUnixMs: number;
-  durationS: number;
-  events: AutoEvent[];
-  vin: string | null;
-  /** Vehicle profile the file belongs to (none in older files). */
-  owner: string | null;
-  pinned: boolean;
-  bytes: number;
-}
-
-/** Settings of the AI access (Settings → AI, see src-tauri/src/ai.rs). */
-export interface AiConfig {
-  enabled: boolean;
-  /** Legacy marked/all recordings, or all explicitly saved items. */
-  scope: "marked" | "all" | "saved";
-  /** "private": no VIN, profile name or location; "full": everything. */
-  privacy: "private" | "full";
-  warning_accepted: boolean;
-  /** Claude Desktop may also read the debug mode sessions. */
-  debug_sessions: boolean;
-}
-
-export type AiConfigChange =
-  | { type: "enabled"; enabled: false }
-  | { type: "enabled"; enabled: true; warning_accepted: true }
-  | { type: "scope"; scope: AiConfig["scope"] }
-  | { type: "privacy"; privacy: AiConfig["privacy"] };
-
-/** A recording copied (encrypted) into the AI folder. */
-export interface AiRecording {
-  id: string;
-  label: string;
-  source: "recording" | "automatic" | "imported";
-  added_at_unix_ms: number;
-  started_at_unix_ms: number;
-  duration_s: number;
-  frames: number;
-  marked: boolean;
-  vin?: string;
-  bytes: number;
-}
-
-export interface AiStatus {
-  config: AiConfig;
-  /** Newest first. */
-  recordings: AiRecording[];
-  /** The folder's key belongs to another Windows account: reset needed. */
-  keyLost: boolean;
-  /** The list of copies cannot be read: turning off and deleting still work. */
-  indexDamaged: boolean;
-  cleanupPending: boolean;
-  /** Copies of saved items, kept apart from `recordings`. */
-  savedCopies: number;
-  folder: string;
-  claudeSnippet: string;
-  claudeConfigured: boolean;
-}
-
-/** A debug session (one start of the program with debug mode on). */
 export interface DebugSession {
   id: string;
   started_at_unix_ms: number;
@@ -346,20 +270,8 @@ export interface DebugStatus {
   sessions: DebugSession[];
   totalBytes: number;
   folder: string;
-  /** Privacy switch of Settings → AI, which the diary follows. */
+  /** Global privacy switch (Settings). */
   privacy: "private" | "full";
-  /** AI access is on (Settings → AI). */
-  aiEnabled: boolean;
-  /** Claude Desktop may read the debug sessions. */
-  aiDebugSessions: boolean;
-}
-
-/** One question the AI asked. */
-export interface AiAccess {
-  t_unix_ms: number;
-  tool: string;
-  recording?: string;
-  ok: boolean;
 }
 
 export interface LiveFrame {
@@ -537,6 +449,14 @@ export interface DiagnosticSnapshot {
   freeze?: FreezeFrame;
   readiness?: Readiness;
   mode06?: TestResult[];
+  link_stats?: {
+    ok_cycles: number;
+    retries: number;
+    timeouts: number;
+    recoveries: number;
+    rate_hz: number;
+    ecu_p50_ms: Record<string, number>;
+  };
 }
 
 /** Summary of a recording for the diagnostic report (crates/obd-core/src/report.rs). */
@@ -559,6 +479,8 @@ export interface RecordingReport {
   diagnostics: DiagnosticSnapshot[];
   stats: {
     key: string; unit: string; min: number; avg: number; max: number; count: number;
+    missing_count?: number; first_frame_ms?: number | null; last_frame_ms?: number | null;
+    max_gap_ms?: number | null; observed_hz?: number | null;
     p05?: number; p95?: number; std_dev?: number;
     time_avg?: number | null; covered_s?: number; sources?: number[]; unknown_sources?: number;
     phases?: { running?: ReportRange; stopped_or_starting?: ReportRange; unknown?: ReportRange };
@@ -579,7 +501,6 @@ export interface DataInfo {
 
 export const api = {
   keepAwake: (on: boolean) => invoke<void>("keep_awake", { on }),
-  recoveredRecording: () => invoke<number | null>("recovered_recording"),
   appInfo: () => invoke<{ version: string; portableData: string | null }>("app_info"),
   listPorts: () => invoke<PortInfo[]>("list_ports"),
   scanBle: (seconds?: number) => invoke<BleDevice[]>("scan_ble", { seconds }),
@@ -628,18 +549,25 @@ export const api = {
   sendRaw: (command: string, timeoutMs?: number) => invoke<string>("send_raw", { command, timeoutMs }),
   /** Sets the adapter up again if the AT terminal changed it; true when it did. */
   restoreAdapter: () => invoke<boolean>("restore_adapter"),
-  startRecording: (connectionId: number, vehicle: HistoryVehicle, fuelSnapshot: NonNullable<Session["fuel_snapshot"]>) =>
-    invoke<RecordingStatus>("start_recording", { connectionId, vehicle, fuelSnapshot }),
+  startRecording: (
+    connectionId: number,
+    vehicle: HistoryVehicle,
+    fuelSnapshot: NonNullable<Session["fuel_snapshot"]>,
+    lang?: string,
+  ) => invoke<RecordingStatus>("start_recording", { connectionId, vehicle, fuelSnapshot, lang }),
   stopRecording: (recordingId: string | null) => invoke<RecordingStatus>("stop_recording", { recordingId }),
   setRecordingSuspended: (connectionId: number, linkRevision: number, suspended: boolean) =>
     invoke<void>("set_recording_suspended", { connectionId, linkRevision, suspended }),
   addMark: () => invoke<RecordingStatus>("add_mark"),
+  recordAlertEvent: (key: string) => invoke<boolean>("record_alert_event", { key }),
   addRecordingDiagnostics: (id: string, snapshot: DiagnosticSnapshot, linkRevision: number) =>
     invoke<boolean>("add_recording_diagnostics", { id, snapshot, linkRevision }),
   /** Report of the recording saved at `path`, or of the last recording. */
   recordingReport: (path?: string, recordingId?: string) =>
     invoke<RecordingReport>("recording_report", { path: path ?? null, recordingId: recordingId ?? null }),
   recordingStatus: () => invoke<RecordingStatus>("get_recording_status"),
+  getPrivacy: () => invoke<"private" | "full">("get_privacy"),
+  setPrivacy: (privacy: "private" | "full") => invoke<void>("set_privacy", { privacy }),
   recordingFileIdentity: (path: string) => invoke<{ adapter: string; vin: string | null }>("recording_file_identity", { path }),
   createRecordingReport: (path?: string, recordingId?: string, vehicle?: HistoryVehicle, previewOnly = false) =>
     invoke<{ report: RecordingReport; historyItem: HistoryEntry | null; historyError: CmdError | null }>(
@@ -648,53 +576,41 @@ export const api = {
   exportSession: (format: "csv" | "csv_br" | "json", path: string, recordingId: string | null = null) =>
     invoke<CmdError | null>("export_session", { format, path, recordingId }),
   exportLastExcerpt: (
-    format: "csv" | "csv_br" | "json",
+    format: "csv" | "csv_br" | "json" | "md",
     path: string,
     startMs: number,
     endMs: number,
     preserveClock = true,
   ) => invoke<CmdError | null>("export_last_excerpt", { format, path, startMs, endMs, preserveClock }),
-  exportLastBundle: (
-    path: string,
-    csvStyle: "csv" | "csv_br",
-    privacy: "private" | "full",
-    portuguese: boolean,
-    reportHtml: string | null = null,
-  ) => invoke<CmdError | null>("export_last_bundle", { path, csvStyle, privacy, portuguese, reportHtml }),
   historyList: (strict = false) => invoke<HistoryEntry[]>("history_list", { strict }),
+  historyQuota: () => invoke<{ totalBytes: number; pinnedBytes: number; quotaBytes: number; sessionCount: number; pinnedCount: number }>("history_quota"),
   historyRevealPath: (id: string) => invoke<string>("history_reveal_path", { id }),
   historyDelete: (id: string) => invoke<void>("history_delete", { id }),
   historySave: (id: string) => invoke<HistoryEntry>("history_save", { id }),
+  historyUnsave: (id: string) => invoke<HistoryEntry>("history_unsave", { id }),
   historyAddAnnotation: (id: string, annotation: RecordingAnnotation) =>
     invoke<RecordingAnnotation[]>("history_add_annotation", { id, annotation }),
-  historyCreateAnalysis: (recordingId: string | null, debugId: string | null, portuguese: boolean) =>
-    invoke<HistoryEntry>("history_create_analysis", { recordingId, debugId, portuguese }),
-  historyExportAnalysis: (id: string, complete: boolean, path: string) =>
-    invoke<void>("history_export_analysis", { id, complete, path }),
-  historyAnalysisBackup: (profileIds: string[]) =>
-    invoke<AnalysisBackup[]>("history_analysis_backup", { profileIds }),
-  historyRestoreAnalysis: (backup: AnalysisBackup, vehicle: HistoryVehicle) =>
-    invoke<void>("history_restore_analysis", { backup, vehicle }),
+  historyReadAnalysis: (id: string, format: "direct" | "code", portuguese: boolean) =>
+    invoke<string>("history_read_analysis", { id, format, portuguese }),
+  historyExportAnalysis: (id: string, format: "direct" | "code", path: string, portuguese: boolean) =>
+    invoke<void>("history_export_analysis", { id, format, path, portuguese }),
+  finishRecordingDiagnostics: (recordingId: string) =>
+    invoke<void>("finish_recording_diagnostics", { recordingId }),
+  exitAfterRawSaved: () => invoke<void>("exit_after_raw_saved"),
   historyLoadRecording: (id: string) => receiveSession(invoke<SessionLoad>("history_load_recording", { id })),
   historyReadReport: (id: string) => invoke<RecordingReport>("history_read_report", { id }),
-  historyExport: (id: string, format: "csv" | "csv_br" | "json" | "zip", path: string) =>
+  historyExport: (id: string, format: "csv" | "csv_br" | "json" | "md", path: string) =>
     invoke<void>("history_export", { id, format, path }),
   historyExportExcerpt: (
     id: string,
-    format: "csv" | "csv_br" | "json",
+    format: "csv" | "csv_br" | "json" | "md",
     path: string,
     startMs: number,
     endMs: number,
     preserveClock = true,
   ) => invoke<void>("history_export_excerpt", { id, format, path, startMs, endMs, preserveClock }),
-  historyExportBundle: (
-    id: string,
-    path: string,
-    csvStyle: "csv" | "csv_br",
-    privacy: "private" | "full",
-    portuguese: boolean,
-    reportHtml: string | null = null,
-  ) => invoke<void>("history_export_bundle", { id, path, csvStyle, privacy, portuguese, reportHtml }),
+  historyRenameProfile: (vehicle: HistoryVehicle) => invoke<void>("history_rename_profile", { vehicle }),
+  historyRemoveProfileData: (vehicle: HistoryVehicle) => invoke<void>("history_remove_profile_data", { vehicle }),
   pickRecording: () => invoke<string | null>("pick_recording"),
   pickExport: (name: string) => invoke<string | null>("pick_export", { name }),
   loadSession: (path: string) => receiveSession(invoke<SessionLoad>("load_session", { path })),
@@ -704,35 +620,12 @@ export const api = {
   /** Saves a report page as a PDF file, with the same layout as on screen. */
   saveReportPdf: (path: string, html: string, letter: boolean) =>
     invoke<void>("save_report_pdf", { path, html, letter }),
-  /** Black box on or off, and the language of the codes it saves. */
-  setBlackbox: (enabled: boolean, lang: string, owner: string | null, connectionId: number, linkRevision: number) =>
-    invoke<void>("set_blackbox", { enabled, lang, owner, connectionId, linkRevision }),
-  /** Keeps the last 60 seconds now: "saved", or "added" to a fault being recorded. */
-  blackboxSaveNow: () => invoke<"saved" | "added" | "demo">("blackbox_save_now"),
-  /** A value left its alert limits (alerts used as a black box trigger). */
-  blackboxAlert: (key: string) => invoke<boolean>("blackbox_alert", { key }),
-  listAutoRecordings: (strict = false) => invoke<AutoRecording[]>("list_auto_recordings", { strict }),
-  pinAutoRecording: (name: string, pinned: boolean) => invoke<void>("pin_auto_recording", { name, pinned }),
-  deleteAutoRecording: (name: string) => invoke<void>("delete_auto_recording", { name }),
-  autoRecordingsDir: () => invoke<string>("auto_recordings_dir"),
-  aiStatus: () => invoke<AiStatus>("ai_status"),
-  aiSetConfig: (change: AiConfigChange) => invoke<AiStatus>("ai_set_config", { change }),
-  aiAddFile: (path: string, vehicle: HistoryVehicle) => invoke<AiStatus>("ai_add_file", { path, vehicle }),
-  aiRemoveProfileData: (vehicle: HistoryVehicle) => invoke<void>("ai_remove_profile_data", { vehicle }),
-  aiRenameProfile: (vehicle: HistoryVehicle) => invoke<void>("ai_rename_profile", { vehicle }),
-  aiImportAutomatic: () => invoke<number>("ai_import_automatic"),
-  aiSetMarked: (id: string, marked: boolean) => invoke<AiStatus>("ai_set_marked", { id, marked }),
-  aiRemove: (id: string) => invoke<AiStatus>("ai_remove", { id }),
-  aiReset: () => invoke<AiStatus>("ai_reset"),
-  aiLog: () => invoke<AiAccess[]>("ai_log"),
-  aiClearLog: () => invoke<void>("ai_clear_log"),
-  aiSetupClaude: () => invoke<AiStatus>("ai_setup_claude"),
   debugStatus: () => invoke<DebugStatus>("debug_status"),
-  aiSetDebugSessions: (on: boolean) => invoke<void>("ai_set_debug_sessions", { on }),
   debugSet: (enabled: boolean, vehicle?: HistoryVehicle) => invoke<DebugStatus>("debug_set", { enabled, vehicle }),
   debugHistoryVehicle: (vehicle: HistoryVehicle, connectionId: number, linkRevision: number) =>
     invoke<void>("debug_history_vehicle", { vehicle, connectionId, linkRevision }),
-  debugExport: (ids: string[], path: string) => invoke<number>("debug_export", { ids, path }),
+  debugExport: (ids: string[], path: string, portuguese = true) =>
+    invoke<number>("debug_export", { ids, path, portuguese }),
   /** One session, or (no id) every one but the session being written. */
   debugDelete: (id?: string) => invoke<DebugStatus>("debug_delete", { id: id ?? null }),
 };
@@ -751,5 +644,8 @@ export const events = {
     listen<{ connectionId: number; error: CmdError }>("connection-lost", (e) => f(e.payload)),
   recordingStatus: (f: (e: RecordingStatus) => void): Promise<UnlistenFn> =>
     listen<RecordingStatus>("recording-status", (e) => f(e.payload)),
-  blackbox: (f: (e: BlackBoxNews) => void): Promise<UnlistenFn> => listen<BlackBoxNews>("blackbox", (e) => f(e.payload)),
+  sessionProcessing: (f: (e: { id: string; step: number; total: number; ready: boolean }) => void): Promise<UnlistenFn> =>
+    listen<{ id: string; step: number; total: number; ready: boolean }>("session-processing", (e) => f(e.payload)),
+  closeProgress: (f: (e: { step: number; total: number; canSkip: boolean }) => void): Promise<UnlistenFn> =>
+    listen<{ step: number; total: number; canSkip: boolean }>("close-progress", (e) => f(e.payload)),
 };

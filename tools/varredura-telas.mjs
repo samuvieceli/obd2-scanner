@@ -58,9 +58,7 @@ async function scan(page) {
   const safety = page.locator('dialog[aria-labelledby="safety-title"]');
   await safety.getByRole("combobox").selectOption("pt-BR");
   await safety.getByRole("button", { name: "Li e concordo", exact: true }).click();
-  const intro = page.locator('dialog[aria-labelledby="blackbox-intro-title"]');
-  await intro.getByRole("button", { name: ptBR.blackbox.firstRun.keepOff, exact: true }).click();
-  await intro.waitFor({ state: "hidden" });
+  await safety.waitFor({ state: "hidden" });
 
   const nav = page.getByRole("navigation");
   const open = async (route) => {

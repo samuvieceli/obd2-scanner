@@ -26,7 +26,7 @@ import type {
 } from "./api";
 import { isStringArray, readJson, writeJson } from "./storage";
 
-export type Topic = "maker" | "connection" | "frame" | "findings" | "log" | "recording" | "live-keys" | "fuel-inputs" | "fuel-source" | "map-sample" | "session" | "playback" | "trip" | "seek" | "alerts" | "profile" | "link" | "units" | "dtcs" | "journey" | "blackbox" | "history" | "car-save" | "test-state";
+export type Topic = "maker" | "connection" | "frame" | "findings" | "log" | "recording" | "live-keys" | "fuel-inputs" | "fuel-source" | "map-sample" | "session" | "playback" | "trip" | "seek" | "alerts" | "profile" | "link" | "units" | "dtcs" | "journey" | "history" | "car-save" | "test-state" | "prefs";
 
 export interface Series {
   t: number[];
@@ -53,26 +53,6 @@ export const DEFAULT_KEYS = [
   "battery_voltage",
 ];
 
-/**
- * Parameters the black box always reads besides the ones on the screen
- * (see blackbox.ts): together they explain most faults. Those the car lacks
- * are skipped.
- */
-export const ESSENTIAL_KEYS = [
-  "rpm",
-  "speed",
-  "coolant_temp",
-  "engine_load",
-  "throttle",
-  "stft_b1",
-  "ltft_b1",
-  "intake_map",
-  "maf",
-  "intake_temp",
-  "timing_advance",
-  "battery_voltage",
-];
-
 function loadKeys(name: string): string[] | null {
   return readJson<string[] | null>(name, isStringArray, null);
 }
@@ -91,7 +71,6 @@ export const state = {
    * into the active profile, "off" when the person chose not to save this car.
    */
   carSave: "pending" as "pending" | "saving" | "off",
-  restoringBackup: false,
   deletingProfile: false,
   adapter: null as AdapterInfo | null,
   vehicleError: null as CmdError | null,
@@ -145,8 +124,6 @@ export const state = {
   appVersion: "",
   /** Data folder beside the program (portable version), or null. */
   portableData: null as string | null,
-  /** Frames of a recording recovered at start-up (interrupted last time). */
-  recoveredFrames: null as number | null,
   /** Parameters that reached the failure limit in the newest live frame. */
   lastDeferred: [] as string[],
   /** A trip of the "Viagem" screen is being recorded (see journey-live.ts). */
@@ -154,8 +131,6 @@ export const state = {
   journeyFuel: null as { profileId: string; fuel: FuelType } | null,
   /** Parameters read only for a moment (the pre-trip check). */
   extraKeys: [] as string[],
-  /** The black box is on (Settings): it adds ESSENTIAL_KEYS to the reading. */
-  blackbox: false,
   /** Demo only: the virtual engine is stopped (ATSIMOFF). */
   demoEngineOff: false,
 };
@@ -338,7 +313,6 @@ export function readKeys(includeJourney = state.journeyActive && (!state.journey
   }
   if (includeJourney) for (const a of journeyInputs(supports, !isDieselFuel(journeyFuel), journeyFuel === "auto")) out.add(a);
   for (const a of state.extraKeys) if (supports(a)) out.add(a);
-  if (state.blackbox) for (const a of ESSENTIAL_KEYS) if (supports(a)) out.add(a);
   if (liveFuelRequested || includeJourney) {
     const useAir = (liveFuelRequested && estimates) || (includeJourney && !isDieselFuel(journeyFuel));
     const useEthanol = (liveFuelRequested && fuel === "auto") || (includeJourney && journeyFuel === "auto");

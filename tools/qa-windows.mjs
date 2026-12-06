@@ -11,73 +11,6 @@ import { chromium } from "playwright-core";
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
 
-async function testBackup(page, run) {
-  const open = (name) => page.getByRole("navigation").getByRole("link", { name, exact: true }).click();
-  const button = (name) => page.getByRole("button", { name, exact: true });
-  const choose = async (path) => {
-    const chooser = page.waitForEvent("filechooser");
-    await button("Restaurar cópia de segurança").click();
-    await (await chooser).setFiles(path);
-  };
-  const valid = join(run, "copia-de-teste.json");
-  const invalid = join(run, "copia-danificada.json");
-  const unsupported = join(run, "copia-de-outra-versao.json");
-  const backup = {
-    format: "obd2-scanner-backup", version: 1, createdAt: "2026-01-01T12:00:00Z", appVersion: "0.9.0-beta",
-    anonymous: false, prefs: { profiles: [{ id: "qa-copia", name: "Carro de teste", vin: null }] }, storage: {}, journeys: [],
-  };
-  await writeFile(valid, JSON.stringify(backup));
-  await writeFile(invalid, '{"version":');
-  await writeFile(unsupported, JSON.stringify({ ...backup, version: 999 }));
-  await open("Configurações");
-  await choose(valid);
-  const merge = button("Juntar com o que tenho");
-  await merge.waitFor();
-  await choose(invalid);
-  await page.getByText(/texto está danificado/).last().waitFor();
-  await merge.waitFor({ state: "hidden" });
-  assert.equal(await button("Substituir").count(), 0);
-  await choose(valid);
-  await merge.waitFor();
-  await merge.locator("..").getByRole("button", { name: "Cancelar", exact: true }).click();
-  await merge.waitFor({ state: "hidden" });
-  assert.equal(await page.locator('option[value="qa-copia"]').count(), 0);
-
-  // Hold one real file read until a later selection has already been checked.
-  await page.evaluate(() => {
-    const read = File.prototype.text;
-    File.prototype.text = async function () {
-      const content = await read.call(this);
-      if (this.name === "copia-de-teste.json") {
-        const released = new Promise((resolve) => window.addEventListener("qa-release-backup", resolve, { once: true }));
-        document.documentElement.dataset.qaBackupHeld = "true";
-        await released;
-        File.prototype.text = read;
-      }
-      return content;
-    };
-  });
-  await choose(valid);
-  await page.locator("html[data-qa-backup-held]").waitFor({ state: "attached" });
-  await choose(unsupported);
-  await page.getByText(/feita por uma versão diferente do programa/).waitFor();
-  await page.evaluate(async () => {
-    window.dispatchEvent(new Event("qa-release-backup"));
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-  });
-  assert.equal(await merge.count(), 0);
-  assert.equal(await button("Substituir").count(), 0);
-
-  await choose(valid);
-  await merge.waitFor();
-  const reloaded = page.waitForEvent("load");
-  await merge.click();
-  await reloaded;
-  await page.locator('option[value="qa-copia"]').first().waitFor({ state: "attached" });
-  console.log("Backup recusado limpa a oferta anterior; a cópia válida pode ser reaberta e restaurada.");
-  console.log("Cancelar a prévia não restaura dados e concluir uma leitura atrasada não reabre a oferta antiga.");
-}
-
 async function testPlayback(page, data) {
   // A synthetic saved recording uses the same Rust loader and frame pages as
   // JSON files opened through the native file picker.
@@ -85,9 +18,10 @@ async function testPlayback(page, data) {
   const folder = join(data, "historico", id);
   const started = Date.now() - 900_000;
   await mkdir(folder, { recursive: true });
-  await writeFile(join(folder, "recording.json"), JSON.stringify({
-    id: "recording:" + id, kind: "recording", vehicle: { profileId: "qa-replay", profileName: "Ensaio de reprodução" },
+  await writeFile(join(folder, "meta.json"), JSON.stringify({
+    id: "session:" + id, kind: "session", vehicle: { profileId: "qa-replay", profileName: "Ensaio de reprodução" },
     startedAtUnixMs: started, endedAtUnixMs: started + 900_000, durationMs: 900_000, saved: true,
+    revision: 1, derivedReady: false, derivedRevision: 0,
   }));
   await writeFile(join(folder, "session.json"), JSON.stringify({
     format_version: 1, app_version: "0.9.0-beta", started_at_unix_ms: started,
@@ -101,7 +35,7 @@ async function testPlayback(page, data) {
   await nav.getByRole("link", { name: "Gravações e relatórios", exact: true }).click();
   const history = page.locator("section").filter({ has: page.getByRole("heading", { name: "Histórico", exact: true }) });
   await history.getByRole("combobox").selectOption("profile:qa-replay");
-  await history.getByRole("button", { name: "Gerar relatório", exact: true }).click();
+  await history.getByRole("button", { name: "Abrir relatório", exact: true }).click();
   const report = page.getByRole("dialog", { name: "Relatório de diagnóstico" });
   await page.frameLocator("iframe.report-frame").locator("h1").first().click();
   assert.equal(await report.locator("iframe").evaluate((el) => document.activeElement === el), true);
@@ -207,9 +141,6 @@ async function smoke(page, run, data, options) {
   await safety.getByRole("combobox").selectOption("pt-BR");
   await safety.getByRole("button", { name: "Li e concordo" }).click();
   await safety.waitFor({ state: "hidden" });
-  const blackbox = page.locator('dialog[aria-labelledby="blackbox-intro-title"]');
-  await blackbox.getByRole("button", { name: "Deixar desligada" }).click();
-  await blackbox.waitFor({ state: "hidden" });
 
   const searchButton = page.locator(".search-btn");
   await searchButton.click();
@@ -403,7 +334,6 @@ async function smoke(page, run, data, options) {
   await button("Conectar").waitFor();
   console.log("Demonstração bloqueia gravação, relatório e cópia de gráficos.");
   await testPlayback(page, data);
-  await testBackup(page, run);
   await testPrepurchase(page);
   assert.deepEqual(errors, [], "Erros de JavaScript na janela do scanner.");
 }

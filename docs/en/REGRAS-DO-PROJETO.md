@@ -17,7 +17,7 @@ The 10 rules that matter most. The rest of the file explains each rule in detail
 
 1. **Read-only toward the car and the adapter** (P1, P2): nothing is written to the control units or to the ELM327's memory; the only action is clearing codes, with the engine off.
 2. **A diagnosis is a hint, not a verdict** (P4, P5): doubtful data is marked as experimental.
-3. **Works without internet** (P9) and **privacy comes first** (P18, P19): demo mode leaves no trace and AI access starts off.
+3. **Works without internet** (P9) and **privacy comes first** (P18, P19): demo mode leaves no trace, exports and diagnostics default to Private, and Developer Mode starts disabled.
 4. **Brazilian Portuguese and English, with documentation in both** (P12, P13, T19).
 5. **A new feature only with the owner's approval** (T1, T17); once approved, it goes into `main` when CI passes (T2, T18).
 6. **One AI at a time on each branch**, small changes, one per subject; a rules or CI PR waits for the owner (T10, T18).
@@ -39,8 +39,8 @@ The 10 rules that matter most. The rest of the file explains each rule in detail
 | P3 | **Safety notice on opening.** Before using the program, the person reads and accepts the notice (do not use while driving, performance tests only on a closed area, results are hints, secure the adapter and cables, no warranty). If the text changes in an important way, the notice shows again for everyone. | To protect the people who use it and make the program's limits clear. |
 | P4 | **A diagnosis is a hint, not a verdict.** Every automatic interpretation says what was seen and what to check, with time confirmation to avoid false alarms. | A generic OBD2 scanner does not see everything; the last word belongs to a mechanic. |
 | P5 | **Unverified data is marked as experimental** (or hidden behind an "experimental" option). Manufacturer-specific codes with no reliable source show that warning instead of an invented text. | Better to say "I don't know" than to give wrong information. |
-| P18 | **Demo mode leaves no trace.** Virtual car readings are for on-screen viewing. Demo mode does not create recordings, reports or debug diaries with those readings, and the interface does not allow exporting or copying them. The black box, trips, totals, calibration, profiles, tests, pre-purchase check and AI do not keep those readings. | Data from a fake car must never mix with data from the real car. |
-| P19 | **Privacy in AI access.** Access is optional and **off by default**. Copies are encrypted on the computer, but what the AI reads goes to its company's servers, and this is stated clearly before turning it on. The default is **Private** (hides the VIN, the profile name and any location). The program must record a query in the access log before returning its data. The user can delete everything. The AI only reads and never sends a command to the car. | The car's data and the person's data belong to them, and they must know where it goes. |
+| P18 | **Demo mode leaves no trace.** Virtual car readings are for on-screen viewing. Demo mode does not create recordings, reports or debug diaries with those readings, and the interface does not allow exporting or copying them. History, trips, totals, calibration, profiles, tests, pre-purchase check and Developer Mode do not keep those readings. | Data from a fake car must never mix with data from the real car. |
+| P19 | **Privacy in exports and Developer Mode.** The global privacy setting defaults to **Private** (hiding VIN, profile name, license plate and local system username) and Developer Mode starts **off**, retaining events only in RAM with no continuous disk logging. Nothing is sent over the internet, and the user chooses when to export Markdown or debug files. | The car's data and the person's data belong to them, and they decide what to share. |
 
 ### 1.2 Platform and connection
 

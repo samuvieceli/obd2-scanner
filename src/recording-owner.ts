@@ -6,7 +6,7 @@ import { toast } from "./ui";
 import { normalizeVin } from "./vin";
 
 export function canImportVehicleData(): boolean {
-  return !notSaving() && state.connection !== "connecting" && !state.restoringBackup && !state.deletingProfile;
+  return !notSaving() && state.connection !== "connecting" && !state.deletingProfile;
 }
 
 export interface RecordingIdentity {

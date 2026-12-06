@@ -6,12 +6,11 @@ import "./styles.css";
 import { api, events, isTauri } from "./api";
 import { getLang, LANGS, onLangChange, t, type Lang } from "./i18n";
 import { emit, hasActiveTest, invalidateLiveReadings, isDemo, on, pushFrame, pushLog, readKeys, state } from "./store";
-import { clear, h, installTooltips, toast, errorText } from "./ui";
+import { button, clear, h, installTooltips, toast, errorText } from "./ui";
 import { applyTheme, getTheme, type Theme } from "./theme";
 import { enterDemoProfile, leaveDemoProfile, prefs, setActiveProfile } from "./prefs";
 import { changeLanguage } from "./units";
 import { initAlerts } from "./alerts";
-import { initBlackbox } from "./blackbox";
 import { initTrip } from "./trip";
 import { initEnginePrompt } from "./views/engine-settings";
 import { initDriveSummary } from "./views/drive-summary";
@@ -20,7 +19,7 @@ import { initMini } from "./views/mini";
 import { initKeepAwake } from "./awake";
 import { initSafety } from "./views/safety";
 import { SPEEDS, jumpToFault, seek, setSpeed, stopPlayback, togglePlay, type Playback } from "./playback";
-import { eventLabel } from "./blackbox";
+import { eventLabel } from "./recording-events";
 import { fmtNum } from "./i18n";
 import { loadMaker } from "./maker";
 import { listenLinkOptimization } from "./views/link-optimization";
@@ -184,6 +183,8 @@ function renderStatus() {
  * Settings.
  */
 function renderDebugShortcut() {
+  const visible = !isDemo() && prefs().developerMode;
+  debugBtn.hidden = !visible;
   const active = debugOn();
   debugBtn.className = active ? "btn btn-sm pill pill-warn debug-shortcut" : "btn btn-ghost btn-sm debug-shortcut";
   debugBtn.textContent = t(active ? "debug.stopShortcut" : "debug.startShortcut");
@@ -509,17 +510,6 @@ async function boot() {
     const info = await api.appInfo();
     state.appVersion = info.version;
     state.portableData = info.portableData;
-    // A recording interrupted last time (program closed or crashed while
-    // recording) comes back as the last recording, ready to export.
-    void api.recoveredRecording().catch(() => null).then(async (frames) => {
-      const previous = state.recording;
-      const recording = await api.recordingStatus();
-      if (state.recording !== previous) return;
-      state.recording = recording;
-      if (frames && !recording.recording) state.recoveredFrames = frames;
-      emit("recording");
-      if (frames && !recording.recording) toast(t("sessions.recovered", { frames }), "info");
-    }).catch(() => undefined);
   } catch (e) {
     toast(errorText(e), "error");
   }
@@ -617,6 +607,34 @@ async function boot() {
     emit("history");
     if (recording.historyError) toast(errorText(recording.historyError), "error");
   });
+  await events.sessionProcessing((ev) => {
+    if (ev.ready) emit("history");
+  });
+  let closeDialog: HTMLDialogElement | null = null;
+  let closeMsg: HTMLElement | null = null;
+  let closeSkipBtn: HTMLButtonElement | null = null;
+  await events.closeProgress(({ step, total, canSkip }) => {
+    if (!closeDialog) {
+      closeMsg = h("p", null, t("analysis.closingStep", { step, total }));
+      closeSkipBtn = button(t("analysis.exitNow"), () => {
+        if (closeSkipBtn) closeSkipBtn.disabled = true;
+        void api.exitAfterRawSaved().catch(() => undefined);
+      }, "secondary");
+      closeDialog = h(
+        "dialog",
+        { class: "close-progress-dialog" },
+        h("h2", null, t("analysis.closingTitle")),
+        closeMsg,
+        h("div", { class: "row" }, closeSkipBtn),
+      );
+      closeDialog.addEventListener("cancel", (e) => e.preventDefault());
+      document.body.append(closeDialog);
+      closeDialog.showModal();
+    } else if (closeMsg) {
+      closeMsg.textContent = t("analysis.closingStep", { step, total });
+    }
+    if (closeSkipBtn) closeSkipBtn.disabled = !canSkip;
+  });
 
   initTrip();
   initEnginePrompt();
@@ -626,7 +644,6 @@ async function boot() {
   initMini();
   initTrimCollector();
   initAlerts();
-  initBlackbox();
   initKeepAwake();
   on("connection", renderStatus);
   on("link", renderLink);
@@ -671,6 +688,8 @@ async function boot() {
   });
   window.addEventListener("hashchange", renderView);
   onDebugChange(renderDebugShortcut);
+  on("prefs", renderDebugShortcut);
+  on("connection", renderDebugShortcut);
   debugScreen(currentRoute());
   await initDebug();
   await getCurrentWindow().onCloseRequested(pauseDebugEvents);

@@ -497,7 +497,7 @@ function openExport(r: LinkRecipe) {
     const path = await pickExport(linkFileName(data.fit));
     if (!path) return;
     try {
-      await api.saveFile(path, Array.from(new TextEncoder().encode(`${JSON.stringify(data, null, 2)}\n`)));
+      await api.saveText(path, `${JSON.stringify(data, null, 2)}\n`);
       toast(t("common.saved", { path }), "ok");
       done();
     } catch (error) {
@@ -523,7 +523,7 @@ function openExport(r: LinkRecipe) {
 
 /** Import: reads a profile file chosen by the person; it is checked before being kept. */
 function importFile() {
-  if (notSaving() || state.restoringBackup || state.deletingProfile) return toast(t("carSave.importBlocked"), "info");
+  if (notSaving() || state.deletingProfile) return toast(t("carSave.importBlocked"), "info");
   const input = h("input", { type: "file", accept: ".json,application/json", hidden: true });
   input.addEventListener("change", async () => {
     const file = input.files?.[0];
@@ -534,7 +534,7 @@ function importFile() {
       toast(t("linkOpt.file.refused", { reason: t(`linkOpt.file.error.${parsed.error}`) }), "error");
       return;
     }
-    if (notSaving() || state.restoringBackup || state.deletingProfile) return toast(t("carSave.importBlocked"), "info");
+    if (notSaving() || state.deletingProfile) return toast(t("carSave.importBlocked"), "info");
     savePrefs({ linkLibrary: withRecipe(prefs().linkLibrary, parsed.recipe) });
     toast(t("linkOpt.file.imported", { name: parsed.recipe.name }), "ok");
     emit("link");
