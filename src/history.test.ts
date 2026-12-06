@@ -1,25 +1,29 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "./i18n";
 import type { RecordingStatus } from "./api";
-import { currentHistoryVehicle, generateRecordingReport, historyFileName, historyVehicleKey, historyVehicleName, promptAfterRecording, type HistoryVehicle } from "./history";
+import { currentHistoryVehicle, historyFileName, historyVehicleKey, historyVehicleName, openExternalRecordingReport, openSavedSessionReport, promptAfterRecording, type HistoryEntry, type HistoryVehicle } from "./history";
 import { FIRST_PROFILE, STANDARD_PROFILE, enterDemoProfile, leaveDemoProfile, matchVin, newProfile, prefs, profile, saveProfile, savePrefs } from "./prefs";
 import { state } from "./store";
 
 const mocked = vi.hoisted(() => ({
   ask: vi.fn(),
   historySave: vi.fn(),
-  createRecordingReport: vi.fn(),
+  historyList: vi.fn(),
+  historyReadReport: vi.fn(),
+  recordingFileIdentity: vi.fn(),
+  recordingReport: vi.fn(),
+  getPrivacy: vi.fn(),
   openReport: vi.fn(),
-  pickExport: vi.fn(),
-  exportSession: vi.fn(),
 }));
 
 vi.mock("./ui", async (original) => ({ ...(await original<typeof import("./ui")>()), toast: vi.fn(), confirmSheet: mocked.ask }));
-vi.mock("./file-dialog", () => ({ pickExport: mocked.pickExport }));
 vi.mock("./api", () => ({ isTauri: () => false, api: {
-  exportSession: mocked.exportSession,
   historySave: mocked.historySave,
-  createRecordingReport: mocked.createRecordingReport,
+  historyList: mocked.historyList,
+  historyReadReport: mocked.historyReadReport,
+  recordingFileIdentity: mocked.recordingFileIdentity,
+  recordingReport: mocked.recordingReport,
+  getPrivacy: mocked.getPrivacy,
 } }));
 vi.mock("./recording-diagnostics", () => ({ diagnosticsSaved: async () => undefined }));
 vi.mock("./views/report", () => ({ buildReportHtml: () => "<html></html>" }));
@@ -45,7 +49,11 @@ beforeEach(() => {
   state.carSave = "pending";
   state.adapter = null;
   state.vehicle = null;
-  mocked.createRecordingReport.mockResolvedValue({ report: {}, historyError: null, historyItem: null });
+  mocked.getPrivacy.mockResolvedValue("private");
+  mocked.historyList.mockResolvedValue([]);
+  mocked.historyReadReport.mockResolvedValue({});
+  mocked.recordingFileIdentity.mockResolvedValue({ adapter: "ELM327", vin: vehicle.vin });
+  mocked.recordingReport.mockResolvedValue({});
 });
 
 describe("local history", () => {
@@ -99,12 +107,39 @@ describe("local history", () => {
     expect(prefs().profiles.find((p) => p.id === "duplicate")?.vin).toBeNull();
   });
 
-  it("requests only a preview while a real connection has saving switched off", async () => {
+  it("opens external JSON reports in memory and restricts to preview when saving is switched off", async () => {
     state.connection = "connected";
     state.carSave = "off";
-    await generateRecordingReport(undefined, status.lastId ?? undefined);
-    expect(mocked.createRecordingReport).toHaveBeenCalledWith(undefined, status.lastId, undefined, true);
+    await openExternalRecordingReport("C:\\temp\\gravacao.json", "gravacao.json");
+    expect(mocked.recordingFileIdentity).toHaveBeenCalledWith("C:\\temp\\gravacao.json");
+    expect(mocked.recordingReport).toHaveBeenCalledWith("C:\\temp\\gravacao.json");
     expect(mocked.openReport).toHaveBeenCalledWith(expect.any(String), undefined, undefined, undefined, true);
+  });
+
+  it("refuses external demo JSON files when opening a report", async () => {
+    mocked.recordingFileIdentity.mockResolvedValueOnce({ adapter: "ELM327 (Demo (clone))", vin: null });
+    await openExternalRecordingReport("C:\\temp\\demo.json", "demo.json");
+    expect(mocked.recordingReport).not.toHaveBeenCalled();
+    expect(mocked.openReport).not.toHaveBeenCalled();
+  });
+
+  it("reads saved session reports directly from History", async () => {
+    const entry: HistoryEntry = {
+      id: `session:${status.lastId}`,
+      kind: "session",
+      vehicle,
+      startedAtUnixMs: start,
+      endedAtUnixMs: start + 4000,
+      durationMs: 4000,
+      saved: false,
+      revision: 1,
+    };
+    mocked.historyList.mockResolvedValueOnce([entry]);
+    state.connection = "connected";
+    state.carSave = "saving";
+    await openSavedSessionReport(status.lastId!);
+    expect(mocked.historyReadReport).toHaveBeenCalledWith(`session:${status.lastId}`);
+    expect(mocked.openReport).toHaveBeenCalledWith(expect.any(String), expect.stringMatching(/^OBD2_Sessão_/), expect.any(Function), false, false);
   });
 
   it("never writes the demo profile or settings to window storage", () => {

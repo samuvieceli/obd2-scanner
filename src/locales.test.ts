@@ -52,11 +52,11 @@ describe("translations", () => {
 
   it("picks the singular word for one and the plural for any other number", () => {
     setLang("pt-BR");
-    expect(t("sessions.last", { frames: 1, duration: "1 s" })).toBe("Última gravação: 1 leitura, 1 s");
-    expect(t("sessions.last", { frames: 0, duration: "0 s" })).toBe("Última gravação: 0 leituras, 0 s");
-    expect(t("sessions.last", { frames: 1200, duration: "2 min" })).toBe("Última gravação: 1.200 leituras, 2 min");
+    expect(t("sessions.recording", { frames: 1 })).toBe("Gravando: 1 leitura");
+    expect(t("sessions.recording", { frames: 0 })).toBe("Gravando: 0 leituras");
+    expect(t("sessions.recording", { frames: 1200 })).toBe("Gravando: 1.200 leituras");
     setLang("en-US");
-    expect(t("sessions.last", { frames: 1, duration: "1 s" })).toBe("Last recording: 1 reading, 1 s");
+    expect(t("sessions.recording", { frames: 1 })).toBe("Recording: 1 reading");
     setLang("pt-BR");
   });
 

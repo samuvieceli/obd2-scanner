@@ -62,9 +62,9 @@ export function readingLabel(): string {
   return t(state.readingPaused ? "dashboard.resumeReading" : "dashboard.startReading");
 }
 
-export async function toggleRecording({ prompt = true } = {}) {
+export async function toggleRecording({ prompt = true, allowUnsaved = false } = {}) {
   const starting = !state.recording.recording;
-  if (starting && isDemo()) return;
+  if (starting && (isDemo() || (!allowUnsaved && notSaving()))) return;
   const connectionId = state.connectionId;
   const activeId = state.recording.activeId;
   const recording = starting
@@ -374,7 +374,7 @@ export function mount(root: HTMLElement) {
     pollBtn.textContent = readingLabel();
     pollBtn.className = `btn ${state.polling ? "btn-secondary" : "btn-primary"}`;
     recBtn.textContent = state.recording.recording ? t("dashboard.stopRecord") : t("dashboard.record");
-    recBtn.disabled = isDemo() && !state.recording.recording;
+    recBtn.disabled = !state.recording.recording && (state.connection !== "connected" || notSaving());
     recBtn.className = `btn ${state.recording.recording ? "btn-danger" : "btn-secondary"}`;
   };
 
@@ -1118,6 +1118,7 @@ export function mount(root: HTMLElement) {
       refreshPicker();
     }),
     on("recording", renderToolbar),
+    on("car-save", renderToolbar),
     on("connection", () => {
       renderToolbar();
       renderCards();

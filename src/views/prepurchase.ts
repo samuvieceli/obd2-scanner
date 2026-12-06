@@ -923,7 +923,7 @@ function driveStep(box: HTMLElement, r: Run, go: Go): () => void {
 
   const start = async () => {
     if (state.recording.recording) return;
-    const status = await toggleRecording();
+    const status = await toggleRecording({ prompt: false, allowUnsaved: true });
     if (matchesOrigin(r) && status?.recording && status.activeId) r.driveId = status.activeId;
   };
 

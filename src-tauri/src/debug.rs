@@ -487,7 +487,7 @@ pub(crate) fn recover_vehicle_captures(state: &AppState) -> CmdResult<()> {
         let owner = std::fs::read(&path).map_err(|error| CmdError::other("debug_folder", error))?;
         let vehicle: HistoryVehicle = serde_json::from_slice(&owner)
             .map_err(|error| CmdError::other("debug_folder", error))?;
-        if !vehicle.has_owner() {
+        if !vehicle.can_archive() {
             return Err(CmdError::other(
                 "debug_folder",
                 "session has no vehicle owner",

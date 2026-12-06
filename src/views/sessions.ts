@@ -1,22 +1,16 @@
-// Recording, export (CSV/JSON), opening recordings and the diagnostic report.
+// Recording, unified history, and opening external JSON recordings.
 import { pickExport, pickRecording } from "../file-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { api, type Session } from "../api";
-import { fmtNum, getLang, t } from "../i18n";
-import { isDemo, on, state } from "../store";
+import { getLang, t } from "../i18n";
+import { isDemo, notSaving, on, state } from "../store";
 import { busy, button, clear, errorText, h, lockBackground, section, timestampForFile, toast } from "../ui";
 import { startPlayback, stopPlayback } from "../playback";
 import { savingDiagnostics } from "../recording-diagnostics";
-import { exportLastRecording, generateRecordingReport, type HistoryEntry } from "../history";
+import { openExternalRecordingReport, type HistoryEntry } from "../history";
 import { toggleRecording } from "./dashboard";
 import { historySection } from "./history";
 import { canImportVehicleData } from "../recording-owner";
-
-function duration(s: number): string {
-  const m = Math.floor(s / 60);
-  const sec = Math.round(s % 60);
-  return m ? `${m} min ${sec} s` : `${fmtNum(s, 1)} s`;
-}
 
 export function mount(root: HTMLElement) {
   const page = h("div", { class: "page" });
@@ -29,42 +23,6 @@ export function mount(root: HTMLElement) {
     await busy(recBtn, async () => (await toggleRecording(), true));
     renderStatus();
   }, "primary", { "data-rec": "" });
-
-  const renderStatus = () => {
-    clear(statusBox);
-    const r = state.recording;
-    recBtn.textContent = r.recording ? t("sessions.stop") : t("sessions.start");
-    recBtn.className = `btn ${r.recording ? "btn-danger" : "btn-primary"}`;
-    recBtn.disabled = !r.recording && (isDemo() || state.connection !== "connected");
-    if (r.recording) statusBox.append(h("p", { class: "rec-text" }, t("sessions.recording", { frames: r.frames })));
-    if (r.recording && r.full) statusBox.append(h("div", { class: "alert alert-warning" }, t("sessions.full")));
-    if (r.recording && !state.polling) statusBox.append(h("p", { class: "muted small" }, t("sessions.needLive")));
-    if (savingDiagnostics()) statusBox.append(h("p", { class: "muted small" }, t("sessions.savingDiagnostics")));
-    statusBox.append(
-      h("p", { class: "muted" }, r.lastFrames ? t("sessions.last", { frames: r.lastFrames, duration: duration(r.lastDurationS) }) : t("sessions.none")),
-    );
-    exportBtns.forEach((b) => (b.disabled = !r.lastFrames || r.lastHistoryVehicle?.demo === true || !canImportVehicleData()));
-    lastReportBtn.disabled = !r.lastFrames || isDemo() || r.lastHistoryVehicle?.demo === true;
-  };
-
-  const doExport = async (format: "csv" | "csv_br" | "json") => {
-    try {
-      await exportLastRecording(state.recording, format);
-    } catch (e) {
-      toast(errorText(e), "error");
-    }
-  };
-
-  const exportOption = (title: string, desc: string, runExport: () => Promise<void>) => {
-    const b = button(title, () => busy(b, runExport), "secondary");
-    return { b, el: h("div", { class: "option" }, b, h("p", { class: "muted small" }, desc)) };
-  };
-  const opts = [
-    exportOption(t("sessions.csvBr"), t("sessions.csvBrDesc"), () => doExport("csv_br")),
-    exportOption(t("sessions.csv"), t("sessions.csvDesc"), () => doExport("csv")),
-    exportOption(t("sessions.json"), t("sessions.jsonDesc"), () => doExport("json")),
-  ];
-  const exportBtns = opts.map((o) => o.b);
 
   const pick = async () => {
     const path = await pickRecording();
@@ -84,30 +42,36 @@ export function mount(root: HTMLElement) {
     const r = await pick();
     if (r) replay(r.name, r.session);
   }, "primary");
-
-  // Report: made only when asked, from the last recording or a saved one.
-  const showReport = (path?: string, name?: string) => generateRecordingReport(path, undefined, name);
-  const lastReportBtn = button(t("sessions.reportLast"), () => busy(lastReportBtn, () => showReport()), "primary", { "data-debug-action": "open-last-report" });
   const fileReportBtn = button(t("sessions.reportFile"), async () => {
     const path = await pickRecording();
     if (!path) return;
-    await busy(fileReportBtn, () => showReport(path, path.split(/[\\/]/).pop()));
+    await busy(fileReportBtn, () => openExternalRecordingReport(path, path.split(/[\\/]/).pop()));
   }, "secondary");
+
+  const renderStatus = () => {
+    clear(statusBox);
+    const r = state.recording;
+    recBtn.textContent = r.recording ? t("sessions.stop") : t("sessions.start");
+    recBtn.className = `btn ${r.recording ? "btn-danger" : "btn-primary"}`;
+    recBtn.disabled = !r.recording && (state.connection !== "connected" || notSaving());
+    fileReportBtn.disabled = isDemo();
+    if (r.recording) statusBox.append(h("p", { class: "rec-text" }, t("sessions.recording", { frames: r.frames })));
+    if (r.recording && r.full) statusBox.append(h("div", { class: "alert alert-warning" }, t("sessions.full")));
+    if (r.recording && !state.polling) statusBox.append(h("p", { class: "muted small" }, t("sessions.needLive")));
+    if (savingDiagnostics()) statusBox.append(h("p", { class: "muted small" }, t("sessions.savingDiagnostics")));
+    if (!r.recording) {
+      if (isDemo()) {
+        statusBox.append(h("p", { class: "muted small" }, t("demoMode.note")));
+      } else if (state.connection === "connected" && notSaving()) {
+        statusBox.append(h("p", { class: "muted small" }, t(state.carSave === "off" ? "carSave.unsaved" : "carSave.pending")));
+      }
+    }
+  };
 
   const historyOffs: (() => void)[] = [];
   page.append(
     section(t("sessions.recordingTitle"), h("p", { class: "muted" }, t("sessions.recordingIntro")), recBtn, statusBox),
-    section(
-      t("sessions.reportTitle"),
-      h("p", { class: "muted" }, t("sessions.reportIntro")),
-      h(
-        "div",
-        { class: "options" },
-        h("div", { class: "option" }, lastReportBtn, h("p", { class: "muted small" }, t("sessions.reportLastDesc"))),
-        h("div", { class: "option" }, fileReportBtn, h("p", { class: "muted small" }, t("sessions.reportFileDesc"))),
-      ),
-    ),
-    section(t("sessions.export"), h("div", { class: "options" }, opts.map((o) => o.el))),
+    historySection(historyOffs),
     section(
       t("sessions.open"),
       h(
@@ -115,9 +79,9 @@ export function mount(root: HTMLElement) {
         { class: "options" },
         h("div", { class: "option" }, replayBtn, h("p", { class: "muted small" }, t("sessions.replayDesc"))),
         h("div", { class: "option" }, openBtn, h("p", { class: "muted small" }, t("sessions.openDesc"))),
+        h("div", { class: "option" }, fileReportBtn, h("p", { class: "muted small" }, t("sessions.reportFileDesc"))),
       ),
     ),
-    historySection(historyOffs),
     h("p", { class: "muted" }, t("sessions.historyMoved"), " ", h("a", { href: "#/journey" }, t("nav.journey"))),
   );
 
@@ -138,6 +102,7 @@ export function mount(root: HTMLElement) {
   const offs = [
     on("recording", renderStatus),
     on("connection", renderStatus),
+    on("car-save", renderStatus),
     on("profile", renderStatus),
   ];
   return () => {
