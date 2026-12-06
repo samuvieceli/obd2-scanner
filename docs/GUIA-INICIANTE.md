@@ -136,7 +136,7 @@ Use `npm run qa:windows` numa sessão interativa do Windows, com Node, Rust, as 
 
 Para revisão por um agente ou por você, use `npm run qa:windows -- --manual`. O terminal mostra o PID da janela e a pasta de dados de teste e espera até a janela fechar.
 
-Rode `npm run qa:telas` para abrir as telas principais com o carro virtual nos três idiomas, em todos os temas e nas áreas de 960 × 620 e 1280 × 800. A varredura procura texto de tradução cru, valores inválidos, botões sem nome acessível e conteúdo que ultrapassa a largura disponível. Se você já compilou a mesma revisão com `npm run qa:windows`, use `npm run qa:telas -- --reuse`. No CI, o resultado começa como informativo.
+Rode `npm run qa:telas` para abrir as telas principais com o carro virtual nos três idiomas, em todos os temas e nas áreas de 960 × 620 e 1280 × 800. A varredura procura texto de tradução cru, valores inválidos, botões sem nome acessível e conteúdo que ultrapassa a largura disponível. Se você já compilou a mesma revisão com `npm run qa:windows`, use `npm run qa:telas -- --reuse`. No CI, a varredura de telas bloqueia falhas de layout, texto e acessibilidade.
 
 O roteiro automatizado também verifica a restauração de cópias, o Terminal, a reprodução de uma gravação sintética de 15 minutos e a checagem pré-compra. O roteiro também confere que a demonstração bloqueia a gravação da volta e a geração de relatório. Junte `--reuse` se já compilou a mesma revisão.
 
