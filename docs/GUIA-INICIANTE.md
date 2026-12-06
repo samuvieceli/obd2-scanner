@@ -124,6 +124,7 @@ No terminal do VS Code:
 | `cargo test -p obd-ai` | O acesso da IA: criptografia, filtro de privacidade, registro de acessos, sessões de depuração. | segundos a 1 min |
 | `node tools/check-rules.mjs` | As regras mecânicas do projeto (T22): cópia em inglês dos documentos, termos de Portugal, sem `.msi`, nada carregado da internet. | segundos |
 | `npm run qa:windows` | Abre uma cópia portátil da janela e testa o aviso, as leituras, os códigos e a recuperação da conexão no modo Demonstração. | Compilação inicial e alguns segundos de ensaio |
+| `npm run qa:simulacao` | Conecta uma cópia portátil da janela a um simulador ELM327 TCP via Wi-Fi para testar perfis, alertas, limpeza de códigos, gravação com queda e Markdown. | Compilação inicial e cerca de 30 s |
 | `npm run tauri build` | Gera o instalador em `target\release\bundle\nsis\`. | 5 a 10 min |
 
 Se tudo terminar sem a palavra `error` (em vermelho), está ok.

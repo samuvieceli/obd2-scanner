@@ -6,7 +6,6 @@
 // settings, versions) until it is turned off or 7 days pass. The sessions
 // leave the computer only when the user exports a .zip (or, when allowed,
 // through the AI access). The privacy switch is the one of Settings → AI.
-import { ask } from "@tauri-apps/plugin-dialog";
 import { pickExport } from "../file-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { api, type DebugSession, type DebugStatus } from "../api";
@@ -15,7 +14,7 @@ import { currentHistoryVehicle, historyFileName } from "../history";
 import { emit } from "../store";
 import { canImportVehicleData } from "../recording-owner";
 import { fmtNum, getLang, t } from "../i18n";
-import { busy, button, clear, errorText, h, infoTip, section, timestampForFile, toast } from "../ui";
+import { busy, button, clear, confirmSheet, errorText, h, infoTip, section, timestampForFile, toast } from "../ui";
 
 const when = (ms: number) => new Date(ms).toLocaleString(getLang(), { dateStyle: "short", timeStyle: "short" });
 const megabytes = (bytes: number) => fmtNum(bytes / (1024 * 1024), bytes < 10 * 1024 * 1024 ? 1 : 0);
@@ -37,7 +36,7 @@ async function saveMd(ids: string[]) {
 async function changeDebugMode(on: boolean) {
   if (on && !canImportVehicleData()) return toast(t("carSave.importBlocked"), "info");
   if (on) {
-    const ok = await ask(t("debug.warning"), {
+    const ok = await confirmSheet(t("debug.warning"), {
       title: t("debug.title"),
       kind: "warning",
       okLabel: t("debug.warningAccept"),
@@ -60,7 +59,7 @@ async function changeDebugMode(on: boolean) {
     resumeDebugEvents();
     throw error;
   }
-  if (current && await ask(t("debug.saveStopped"), {
+  if (current && await confirmSheet(t("debug.saveStopped"), {
     title: t("debug.title"),
     okLabel: t("debug.export"),
     cancelLabel: t("debug.notNow"),
@@ -155,7 +154,7 @@ export function debugSection(offs: (() => void)[]): HTMLElement {
         ? ""
         : button(t("debug.delete"), async (e) => {
             const btn = e.currentTarget as HTMLButtonElement;
-            const ok = await ask(t("debug.deleteSessionConfirm"), {
+            const ok = await confirmSheet(t("debug.deleteSessionConfirm"), {
               title: t("debug.title"), kind: "warning",
               okLabel: t("debug.delete"), cancelLabel: t("common.cancel"),
             });
@@ -209,7 +208,7 @@ export function debugSection(offs: (() => void)[]): HTMLElement {
       void revealItemInDir(folderTarget).catch((e) => toast(errorText(e), "error")),
     );
     const deleteAll = button(t("debug.deleteAll"), async () => {
-      const ok = await ask(t("debug.deleteAllConfirm"), {
+      const ok = await confirmSheet(t("debug.deleteAllConfirm"), {
         title: t("debug.title"),
         kind: "warning",
         okLabel: t("debug.deleteAll"),

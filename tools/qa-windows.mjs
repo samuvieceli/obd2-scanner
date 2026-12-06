@@ -351,7 +351,7 @@ export async function runQa(options, check, command) {
     if (build.status !== 0) throw new Error("Falha ao compilar o scanner para o teste.");
   }
 
-  const binary = join(repo, "target", "debug", "obd2-scanner.exe");
+  const binary = process.env.OBD2_TEST_BINARY || join(repo, "target", "debug", "obd2-scanner.exe");
   await access(binary).catch(() => { throw new Error("Executável ausente. Rode npm run " + command + " para compilar."); });
   const parent = join(repo, "target", "qa-windows");
   await mkdir(parent, { recursive: true });
@@ -363,6 +363,7 @@ export async function runQa(options, check, command) {
   await rm(join(data, ".qa-write-probe"));
   const appPath = join(run, "OBD2-Scanner.exe");
   await copyFile(binary, appPath);
+  await copyFile(join(dirname(binary), "WebView2Loader.dll"), join(run, "WebView2Loader.dll")).catch(() => {});
   await copyFile(join(repo, "packaging", "portable.txt"), join(run, "portable.txt"));
 
   const app = spawn(appPath, [], {

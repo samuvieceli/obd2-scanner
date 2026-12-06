@@ -3,9 +3,8 @@ import { FIRST_PROFILE, STANDARD_PROFILE, newProfile, savePrefs } from "./prefs"
 import { canImportVehicleData, importOwner, profileForRecordingVin, recordingIsDemo } from "./recording-owner";
 import { state } from "./store";
 
-vi.mock("./ui", async (original) => ({ ...await original<typeof import("./ui")>(), toast: vi.fn() }));
 const dialog = vi.hoisted(() => ({ ask: vi.fn(async () => true) }));
-vi.mock("@tauri-apps/plugin-dialog", () => ({ ask: dialog.ask }));
+vi.mock("./ui", async (original) => ({ ...await original<typeof import("./ui")>(), toast: vi.fn(), confirmSheet: dialog.ask }));
 
 const VIN = "9BWAB45UXRT000123";
 const OTHER = "9BWAB45UXRT000124";

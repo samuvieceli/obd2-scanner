@@ -14,8 +14,7 @@ const mocked = vi.hoisted(() => ({
   exportSession: vi.fn(),
 }));
 
-vi.mock("@tauri-apps/plugin-dialog", () => ({ ask: mocked.ask }));
-vi.mock("./ui", async (original) => ({ ...(await original<typeof import("./ui")>()), toast: vi.fn() }));
+vi.mock("./ui", async (original) => ({ ...(await original<typeof import("./ui")>()), toast: vi.fn(), confirmSheet: mocked.ask }));
 vi.mock("./file-dialog", () => ({ pickExport: mocked.pickExport }));
 vi.mock("./api", () => ({ isTauri: () => false, api: {
   exportSession: mocked.exportSession,

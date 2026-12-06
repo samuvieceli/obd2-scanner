@@ -1,12 +1,11 @@
 // "Abasteci" window: asks how much fuel the pump showed (litres or gallons), shows what the program
 // calculated since "Tanque cheio" and applies the pump calibration (refuel.ts).
 import { fmtNum, getLang, t } from "../i18n";
-import { button, h, lockBackground, toast } from "../ui";
+import { button, confirmSheet, h, lockBackground, toast } from "../ui";
 import { displayUnit, fromDisplay, toDisplay } from "../units";
 import { MIN_CALC_L, MIN_KM, type FillResult } from "../refuel";
 import { correction, fillTracker, finishFill } from "../trip";
 import { profile } from "../prefs";
-import { ask } from "@tauri-apps/plugin-dialog";
 
 let open: HTMLElement | null = null;
 
@@ -57,7 +56,7 @@ export function openRefuelDialog() {
     let r = finishFill(v, f);
     close();
     if (r?.reason === "outlier") {
-      const ok = await ask(t("refuel.confirmOutlier", { pct: fmtNum(r.estimate * 100, 0) }), {
+      const ok = await confirmSheet(t("refuel.confirmOutlier", { pct: fmtNum(r.estimate * 100, 0) }), {
         kind: "warning", okLabel: t("refuel.useFill"), cancelLabel: t("refuel.discardFill"),
       }).catch(() => false);
       r = finishFill(v, f, ok ? "accept" : "discard");

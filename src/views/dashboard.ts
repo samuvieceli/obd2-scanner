@@ -3,7 +3,7 @@ import { canAddress } from "../units";
 import { api } from "../api";
 import { pidText, t } from "../i18n";
 import { confirmedParameterKeys, DEFAULT_KEYS, displayKeys, emit, hasLiveReadings, hasLiveSource, invalidateLiveReadings, isDemo, isLiveAvailable, notSaving, isSupported, meta, on, readKeys, setDashboardPanel, setLiveKeys, setProblemPanel, shownValue, state, supportStatus, vehicleParametersReady } from "../store";
-import { warmBadge, busy, button, clear, displayValue, errorText, fmtValue, h, infoTip, notConnected, pidMatches, pidPickerText, pidTip, toast, toastAction, unitOf } from "../ui";
+import { warmBadge, busy, button, clear, confirmSheet, displayValue, errorText, fmtValue, h, infoTip, notConnected, pidMatches, pidPickerText, pidTip, toast, toastAction, unitOf } from "../ui";
 import type { Category } from "../api";
 import { findingList } from "./findings";
 import { makerPicker } from "./maker-picker";
@@ -21,7 +21,6 @@ function fmtEconomy(kmPerL: number): string {
 import { calibratedFills, calibrationMethod, cancelFill, captureFuelSnapshot, dieselVehicle, fillTracker, meters, replayFuelSnapshot, resetTrip, resetTripMeter, setTripComputer, setTripRunning, startFillTracker, trip } from "../trip";
 import { distanceText, openRefuelDialog, volumeText } from "./refuel-dialog";
 import { TRIP_IDS, average, averageSpeed, type TripId } from "../trips";
-import { ask } from "@tauri-apps/plugin-dialog";
 import { lastDrive, showSummary } from "./drive-summary";
 import { CURRENCY, tripCost } from "../cost";
 import { flexPair, type FuelId } from "../fuels";
@@ -884,7 +883,7 @@ export function mount(root: HTMLElement) {
     if (m) {
       const confirmReset = (id: TripId) => async () => {
         const name = t(`trip.meter.${id}`);
-        const ok = await ask(t("trip.resetConfirm", { name }), { kind: "warning", okLabel: t("trip.resetMeter"), cancelLabel: t("common.cancel") }).catch(() => false);
+        const ok = await confirmSheet(t("trip.resetConfirm", { name }), { kind: "warning", okLabel: t("trip.resetMeter"), cancelLabel: t("common.cancel") }).catch(() => false);
         if (ok) resetTripMeter(id);
       };
       for (const id of TRIP_IDS) {
@@ -917,7 +916,7 @@ export function mount(root: HTMLElement) {
           "div",
           { class: "row" },
           button(t("refuel.full"), async () => {
-            const ok = await ask(t("refuel.fullConfirm"), { title: t("refuel.full"), kind: "info", okLabel: t("refuel.full"), cancelLabel: t("common.cancel") }).catch(() => false);
+            const ok = await confirmSheet(t("refuel.fullConfirm"), { title: t("refuel.full"), kind: "info", okLabel: t("refuel.full"), cancelLabel: t("common.cancel") }).catch(() => false);
             if (ok) startFillTracker();
           }, "secondary"),
         ),
@@ -971,6 +970,14 @@ export function mount(root: HTMLElement) {
         const label = counting ? "trip.counting" : m[id].running ? "trip.waiting" : "trip.paused";
         return h("th", { class: "num" }, t(`trip.meter.${id}`), h("br"), h("span", { class: counting ? "small ok-text" : "small muted" }, t(label)));
       };
+      const method = trip.source ?? (!dieselVehicle() && p.fuelMethod ? p.fuelMethod : p.fuelMethod === "pid" ? "pid" : null);
+      const sourceText = isDemo() ? t("engine.demo") : method === "map"
+        ? t(calibratedFills("map") ? p.turbo ? "engine.calibratedTurbo" : "engine.calibratedMap" : p.turbo ? "engine.estimatedTurbo" : "engine.estimated")
+        : method ? t(`trip.source.${method}`) : null;
+      if (sourceText) {
+        const okSource = method === "pid" || ((method === "maf" || method === "map") && calibratedFills(method));
+        tripBox.append(h("p", { class: "row wrap" }, h("span", { class: `badge ${okSource ? "badge-ok" : ""}` }, sourceText)));
+      }
       tripBox.append(
         row(t("trip.instant"), instant),
         h(
@@ -1005,12 +1012,6 @@ export function mount(root: HTMLElement) {
         );
       if (receiving && map && p.displacementL === null && !notSaving()) {
         tripBox.append(button(t("engine.enterDisplacement"), goToDisplacement, "ghost"));
-      }
-      if (receiving && trip.source) {
-        const status = isDemo() ? t("engine.demo") : trip.source === "map"
-          ? t(calibratedFills("map") ? p.turbo ? "engine.calibratedTurbo" : "engine.calibratedMap" : p.turbo ? "engine.estimatedTurbo" : "engine.estimated")
-          : t(`trip.source.${trip.source}`);
-        tripBox.append(h("p", { class: "muted small" }, status));
       }
       return;
     }

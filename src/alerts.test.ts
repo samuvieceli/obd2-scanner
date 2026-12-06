@@ -163,4 +163,16 @@ describe("long-term fuel trim", () => {
     for (let i = 0; i < 50; i++) send({ ltft_b1: -18, rpm: 1700 }, 80);
     expect(alerts.activeAlerts.has("ltft_b1")).toBe(false);
   });
+
+  it("tracks active details and resolved session history", async () => {
+    const { alerts, send } = await setup();
+    send({ coolant_temp: 118, rpm: 1200 });
+    send({ coolant_temp: 120, rpm: 1200 });
+    expect(alerts.getActiveAlerts()).toMatchObject([{ key: "coolant_temp", value: 120, limit: 110 }]);
+    expect(alerts.getAlertHistory()).toHaveLength(1);
+    expect(alerts.getAlertHistory()[0].clearedAt).toBeNull();
+    send({ coolant_temp: 95, rpm: 1200 });
+    expect(alerts.getActiveAlerts()).toEqual([]);
+    expect(alerts.getAlertHistory()[0].clearedAt).not.toBeNull();
+  });
 });

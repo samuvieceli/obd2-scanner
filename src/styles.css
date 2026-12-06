@@ -529,6 +529,11 @@ details.advanced, details.help { margin: 6px 0 14px; padding: 8px 12px; backgrou
 .warm-cold { color: var(--info); }
 .warm-warming { color: var(--warn); }
 .warm-ready { color: var(--ok); }
+.warm-hot { color: var(--danger); }
+button.pill { cursor: pointer; font: inherit; }
+.alerts-sheet-list { display: grid; gap: 8px; margin: 8px 0 14px; }
+.alerts-sheet-item { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-2); }
+.alerts-sheet-item.active { border-color: var(--danger); }
 .hud-warm { margin-left: 8px; }
 .first-steps { margin-bottom: 14px; }
 .first-steps ol { margin: 4px 0 10px; padding-left: 20px; display: grid; gap: 6px; }

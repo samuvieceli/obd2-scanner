@@ -21,6 +21,42 @@ function recordAlert(key: string, now = Date.now()) {
 
 /** Keys currently outside their limits. */
 export const activeAlerts = new Set<string>();
+
+export interface ActiveAlertDetail {
+  key: string;
+  value: number;
+  limit: number;
+  triggeredAt: number;
+}
+
+export interface AlertHistoryEntry {
+  key: string;
+  value: number;
+  limit: number;
+  triggeredAt: number;
+  clearedAt: number | null;
+}
+
+const MAX_ALERT_HISTORY = 40;
+const activeDetails = new Map<string, ActiveAlertDetail>();
+const alertHistory: AlertHistoryEntry[] = [];
+
+export function getActiveAlerts(): ActiveAlertDetail[] {
+  return [...activeDetails.values()];
+}
+
+export function getAlertHistory(): AlertHistoryEntry[] {
+  return [...alertHistory];
+}
+
+function closeOpenAlertHistory(key: string, at = Date.now()) {
+  for (let i = alertHistory.length - 1; i >= 0; i--) {
+    if (alertHistory[i].key === key && alertHistory[i].clearedAt === null) {
+      alertHistory[i].clearedAt = at;
+      break;
+    }
+  }
+}
 /** Consecutive readings outside the limits, per key: one odd reading is not an alert. */
 const outCount = new Map<string, number>();
 /** Time of the last reading counted, per key: slow parameters stay in several frames. */
@@ -76,7 +112,11 @@ function check() {
     const v = now[rule.key];
     if (v === undefined) {
       // No longer read: its alert cannot be confirmed any more.
-      if (activeAlerts.delete(rule.key)) changed = true;
+      if (activeAlerts.delete(rule.key)) {
+        activeDetails.delete(rule.key);
+        closeOpenAlertHistory(rule.key);
+        changed = true;
+      }
       outCount.delete(rule.key);
       countedAt.delete(rule.key);
       outSince.delete(rule.key);
@@ -86,7 +126,11 @@ function check() {
     // engine is off or the starter is turning.
     // A low-battery alert from before does not stay on, nor count, with the engine off.
     if (rule.key === "battery_voltage" && rule.below !== null && v < rule.below && now.rpm !== undefined && now.rpm < 500) {
-      if (activeAlerts.delete(rule.key)) changed = true;
+      if (activeAlerts.delete(rule.key)) {
+        activeDetails.delete(rule.key);
+        closeOpenAlertHistory(rule.key);
+        changed = true;
+      }
       outCount.delete(rule.key);
       continue;
     }
@@ -106,11 +150,15 @@ function check() {
     const since = outSince.get(rule.key);
     const sustained = !SUSTAIN_S[rule.key] || (since !== undefined && readAt !== undefined && readAt - since >= SUSTAIN_S[rule.key]);
     if (out && seen >= CONFIRM && sustained && !activeAlerts.has(rule.key)) {
+      const limit = rule.above !== null && v > rule.above ? rule.above : rule.below!;
+      const nowMs = Date.now();
       activeAlerts.add(rule.key);
+      activeDetails.set(rule.key, { key: rule.key, value: v, limit, triggeredAt: nowMs });
+      alertHistory.push({ key: rule.key, value: v, limit, triggeredAt: nowMs, clearedAt: null });
+      if (alertHistory.length > MAX_ALERT_HISTORY) alertHistory.shift();
       changed = true;
       // A jump in a replay passes over old values: no toast or beep for them.
       if (isSeeking()) continue;
-      const limit = rule.above !== null && v > rule.above ? rule.above : rule.below!;
       toast(
         t("alerts.toast", { name: pidText(rule.key).name, value: `${fmtValue(rule.key, v)} ${unitOf(rule.key)}`, limit: `${fmtValue(rule.key, limit)} ${unitOf(rule.key)}` }),
         "error",
@@ -118,10 +166,16 @@ function check() {
       const audio = p.alertSound ? beep() : "disabled";
       noteAlert("alert triggered", { key: rule.key, value: v, limit, audio });
       recordAlert(rule.key);
-    } else if (back && activeAlerts.has(rule.key)) {
-      activeAlerts.delete(rule.key);
-      noteAlert("alert cleared", { key: rule.key, value: v, below: rule.below, above: rule.above });
-      changed = true;
+    } else if (activeAlerts.has(rule.key)) {
+      const existing = activeDetails.get(rule.key);
+      if (existing) existing.value = v;
+      if (back) {
+        activeAlerts.delete(rule.key);
+        activeDetails.delete(rule.key);
+        closeOpenAlertHistory(rule.key);
+        noteAlert("alert cleared", { key: rule.key, value: v, below: rule.below, above: rule.above });
+        changed = true;
+      }
     }
   }
   if (changed) emit("alerts");
@@ -132,18 +186,23 @@ export function initAlerts(): () => void {
     outCount.clear();
     countedAt.clear();
     outSince.clear();
+    activeDetails.clear();
     if (!activeAlerts.size) return;
     activeAlerts.clear();
     emit("alerts");
   };
+  const resetSessionHistory = () => {
+    alertHistory.length = 0;
+    clearAlerts();
+  };
   const offs = [
     on("frame", check),
-    on("profile", clearAlerts),
-    on("car-save", clearAlerts),
+    on("profile", resetSessionHistory),
+    on("car-save", resetSessionHistory),
     on("connection", () => {
       if (state.connection !== "connected") {
         lastAlert.clear();
-        clearAlerts();
+        resetSessionHistory();
       }
     }),
   ];

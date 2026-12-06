@@ -4,7 +4,7 @@ import { fmtNum, getLang, LANGS, t, type Lang } from "../i18n";
 import { openSafetyNotice } from "./safety";
 import { emit, hasActiveTest, isDemo, notSaving, on, state } from "../store";
 import { applyTheme, getTheme, THEME_SWATCH, THEMES, type Theme } from "../theme";
-import { baseUnitOf, busy, button, clear, errorText, h, infoTip, section, toast, unitOf } from "../ui";
+import { baseUnitOf, busy, button, clear, confirmSheet, errorText, h, infoTip, section, toast, unitOf } from "../ui";
 import { debugSection } from "./debug-mode";
 import { debugOn, setDebugOn } from "../debuglog";
 import { DEFAULT_ALERTS, STANDARD_PROFILE, newProfile, prefs, profile, replacePrefs, saveEngineSettings, savePrefs, saveProfile as updateProfile, setActiveProfile, setFuelRegion, type AlertRule, type FuelType, type Profile } from "../prefs";
@@ -17,7 +17,6 @@ import { FUEL_REGIONS, FUELS, isFuelRegion, regionFuels } from "../fuels";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { active as activeJourney } from "../journey-live";
 import { deleteProfile, isEmpty, profileData, type ProfileData } from "../profile-data";
-import { ask } from "@tauri-apps/plugin-dialog";
 import { api } from "../api";
 import { canImportVehicleData } from "../recording-owner";
 
@@ -54,7 +53,7 @@ function engineFields(p: Profile): HTMLElement[] {
         demo ? null : h("button", { class: "btn btn-secondary", type: "submit", disabled: !canEdit() }, t("engine.save")),
         demo ? null : button(t("engine.restore"), async () => {
           if (!canEdit()) return;
-          const ok = await ask(t("engine.restoreConfirm"), { kind: "warning", okLabel: t("engine.restore"), cancelLabel: t("common.cancel") }).catch(() => false);
+          const ok = await confirmSheet(t("engine.restoreConfirm"), { kind: "warning", okLabel: t("engine.restore"), cancelLabel: t("common.cancel") }).catch(() => false);
           if (ok && canEdit()) resetCalibration("map");
         }, "ghost", { type: "button", disabled: !canEdit() }),
       ),
@@ -151,7 +150,7 @@ function profilesSection(offs: (() => void)[]): HTMLElement {
                     toast(t("profiles.removeListFailed"), "error");
                     return;
                   }
-                  if (!isEmpty(data) && !(await ask(removeSummary(p, data), {
+                  if (!isEmpty(data) && !(await confirmSheet(removeSummary(p, data), {
                     title: t("profiles.removeTitle"),
                     kind: "warning",
                     okLabel: t("profiles.removeAll"),
@@ -354,7 +353,7 @@ function privacySection(): HTMLElement {
 
   const choose = async (next: "private" | "full") => {
     if (saving || next === current) return;
-    if (next === "full" && !(await ask(t("ai.fullConfirm"), { title: t("ai.privacyTitle"), kind: "warning", okLabel: t("ai.fullAccept"), cancelLabel: t("common.cancel") }))) {
+    if (next === "full" && !(await confirmSheet(t("ai.fullConfirm"), { title: t("ai.privacyTitle"), kind: "warning", okLabel: t("ai.fullAccept"), cancelLabel: t("common.cancel") }))) {
       render();
       return;
     }

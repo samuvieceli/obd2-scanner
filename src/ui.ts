@@ -1,7 +1,8 @@
 // Small DOM helpers shared by the screens.
-import { warmState } from "./warmup";
+import { HOT_FROM_C, warmState } from "./warmup";
 import { fmtNum, pidText, t } from "./i18n";
 import type { CmdError } from "./api";
+import { profile } from "./prefs";
 import { meta, on, state } from "./store";
 import { stateLabel } from "./maker";
 import { score, type Entry } from "./search";
@@ -346,12 +347,72 @@ export function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 }
 
-/** Badge "engine cold / warming up / ready" from the newest temperatures. */
+export interface ConfirmOptions {
+  title?: string;
+  kind?: "info" | "warning";
+  okLabel?: string;
+  cancelLabel?: string;
+}
+
+/**
+ * In-window confirmation dialog styled with the app theme (replacing native
+ * OS MessageBox dialogs so Night mode, High contrast and tests work uniformly).
+ */
+export function confirmSheet(message: string, opts: ConfirmOptions = {}): Promise<boolean> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      try {
+        dialog.close();
+      } catch {
+        /* ignore if not open */
+      }
+      dialog.remove();
+      resolve(ok);
+    };
+    const titleId = `confirm-title-${Math.random().toString(36).slice(2, 8)}`;
+    const paragraphs = message
+      .split(/\n{2,}/)
+      .map((part) => part.trim())
+      .filter(Boolean)
+      .map((part) => {
+        const lines = part.split("\n");
+        if (lines.length === 1) return h("p", null, part);
+        return h("p", null, lines.flatMap((line, i) => (i ? [document.createElement("br"), line] : [line])));
+      });
+    const cancelBtn = button(opts.cancelLabel ?? t("common.cancel"), () => finish(false), "secondary");
+    const okBtn = button(opts.okLabel ?? t("common.yes"), () => finish(true), opts.kind === "warning" ? "danger" : "primary");
+    const dialog = h(
+      "dialog",
+      {
+        class: "card sheet",
+        "aria-labelledby": opts.title ? titleId : undefined,
+        oncancel: (event: Event) => {
+          event.preventDefault();
+          finish(false);
+        },
+      },
+      opts.title ? h("h2", { id: titleId }, opts.title) : null,
+      ...paragraphs,
+      h("div", { class: "actions" }, okBtn, cancelBtn),
+    ) as HTMLDialogElement;
+    document.body.append(dialog);
+    if (typeof dialog.showModal === "function") dialog.showModal();
+    else dialog.setAttribute("open", "");
+    (opts.kind === "warning" ? cancelBtn : okBtn).focus();
+  });
+}
+
+/** Badge "engine cold / warming up / ready / hot" from the newest temperatures. */
 export function warmBadge(el: HTMLElement, state_: { latest: Record<string, number> }) {
-  const st = warmState(state_.latest.coolant_temp, state_.latest.oil_temp);
+  const coolantAlert = profile().alerts.find((a) => a.key === "coolant_temp" && a.enabled && a.above !== null);
+  const hotFrom = coolantAlert?.above ?? HOT_FROM_C;
+  const st = warmState(state_.latest.coolant_temp, state_.latest.oil_temp, hotFrom);
   el.hidden = !st;
   if (!st) return;
-  el.classList.remove("warm-cold", "warm-warming", "warm-ready");
+  el.classList.remove("warm-cold", "warm-warming", "warm-ready", "warm-hot");
   el.classList.add(`warm-${st}`);
   el.textContent = t(`warmup.${st}`);
   el.title = t(`warmup.${st}Help`);

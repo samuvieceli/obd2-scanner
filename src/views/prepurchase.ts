@@ -37,10 +37,9 @@ import {
 } from "../prepurchase";
 import { fromDisplay, displayUnit } from "../units";
 import { diagnosticsSaved } from "../recording-diagnostics";
-import { busy, button, clear, errorText, fmtValue, h, infoTip, notConnected, toast, unitOf } from "../ui";
+import { busy, button, clear, confirmSheet, errorText, fmtValue, h, infoTip, notConnected, toast, unitOf } from "../ui";
 import { focusPolling } from "./guided";
 import { toggleRecording } from "./dashboard";
-import { ask } from "@tauri-apps/plugin-dialog";
 import { openReport } from "./sessions";
 import { buildPrepurchaseHtml, itemDetails, itemText } from "./prepurchase-report";
 import { engineFacts } from "./engine-settings";
@@ -48,7 +47,7 @@ import { validEngineFacts } from "../engine-settings";
 
 /** Yes/no question in the program's own dialog (a browser confirm() would block the window). */
 const confirmAsk = (message: string) =>
-  ask(message, { title: t("prepurchase.title"), kind: "warning", okLabel: t("common.yes"), cancelLabel: t("common.no") });
+  confirmSheet(message, { title: t("prepurchase.title"), kind: "warning", okLabel: t("common.yes"), cancelLabel: t("common.no") });
 
 type Step = "info" | "off" | "idle" | "drive" | "result";
 const STEPS: Step[] = ["info", "off", "idle", "drive", "result"];

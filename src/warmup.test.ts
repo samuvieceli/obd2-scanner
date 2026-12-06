@@ -9,5 +9,8 @@ describe("warm-up indicator", () => {
     expect(warmState(88)).toBe("ready");
     expect(warmState(88, 60)).toBe("warming");
     expect(warmState(88, 85)).toBe("ready");
+    expect(warmState(109)).toBe("ready");
+    expect(warmState(110)).toBe("hot");
+    expect(warmState(105, undefined, 105)).toBe("hot");
   });
 });

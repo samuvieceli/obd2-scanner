@@ -1,5 +1,4 @@
 // Trouble codes: read / clear DTCs, freeze frame and code lookup.
-import { ask } from "@tauri-apps/plugin-dialog";
 import { api, type DtcInfo, type TestResult } from "../api";
 import { fmtNum, getLang, pidText, t } from "../i18n";
 import { emit, isDemo, on, state } from "../store";
@@ -8,7 +7,7 @@ import { mode06Hints } from "../mode06hints";
 import { copyCard, drawCard, type Line } from "../share";
 import { findingLine, findingList } from "./findings";
 import { makerInfoAdvice, needsMakerInfo } from "../dtcadvice";
-import { busy, button, clear, errorText, fmtValue, h, infoTip, notConnected, pidTip, section, toast, unitOf } from "../ui";
+import { busy, button, clear, confirmSheet, errorText, fmtValue, h, infoTip, notConnected, pidTip, section, toast, unitOf } from "../ui";
 
 function dtcItem(d: DtcInfo): HTMLElement {
   return h(
@@ -202,7 +201,7 @@ export function mount(root: HTMLElement) {
     if (state.link) return;
     const connectionId = state.connectionId;
     const linkRevision = state.linkRevision;
-    const ok = await ask(t("dtc.clearConfirm"), { title: t("dtc.clearConfirmTitle"), kind: "warning", okLabel: t("dtc.clearCodes"), cancelLabel: t("common.cancel") }).catch(() => false);
+    const ok = await confirmSheet(t("dtc.clearConfirm"), { title: t("dtc.clearConfirmTitle"), kind: "warning", okLabel: t("dtc.clearCodes"), cancelLabel: t("common.cancel") }).catch(() => false);
     if (!ok || connectionId !== state.connectionId || linkRevision !== state.linkRevision || state.link || state.connection !== "connected") return;
     const res = await busy(clearBtn, async () => {
       try {

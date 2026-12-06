@@ -124,6 +124,7 @@ In the VS Code terminal:
 | `cargo test -p obd-ai` | AI access: encryption, privacy filter, access log, debug sessions. | seconds to 1 min |
 | `node tools/check-rules.mjs` | The project's mechanical rules (T22): English copy of the documents, Portugal-only terms, no `.msi`, nothing loaded from the internet. | seconds |
 | `npm run qa:windows` | Opens a portable copy of the window and checks the notice, readings, codes and connection recovery in Demo mode. | Initial build and a few seconds of testing |
+| `npm run qa:simulacao` | Connects a portable copy of the window to a local Wi-Fi ELM327 TCP simulator to check profiles, alerts, code clearing, recording recovery and Markdown. | Initial build and about 30 s |
 | `npm run tauri build` | Builds the installer in `target\release\bundle\nsis\`. | 5 to 10 min |
 
 If everything finishes without the word `error` (in red), it is fine.
