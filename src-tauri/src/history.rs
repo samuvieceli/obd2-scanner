@@ -80,10 +80,8 @@ impl HistoryVehicle {
         })
     }
 
-    pub(crate) fn has_owner(&self) -> bool {
+    pub(crate) fn can_archive(&self) -> bool {
         !self.demo
-            && (self.identified_profile_id().is_some()
-                || self.vin.as_deref().and_then(vin).is_some())
     }
 
     pub(crate) fn belongs_to(&self, profile: &Self) -> bool {
@@ -602,7 +600,7 @@ pub(crate) fn archive_session_raw_locked(
     session: &Session,
     debug_col: Option<&SessionDebugCollector>,
 ) -> CmdResult<()> {
-    if is_demo_session(session) || !capture.vehicle.has_owner() || session.frames.is_empty() {
+    if is_demo_session(session) || !capture.vehicle.can_archive() || session.frames.is_empty() {
         return Ok(());
     }
     let root = root(state)?;
@@ -718,7 +716,7 @@ fn write_derived_with_session(
     portuguese: bool,
     on_step: &mut impl FnMut(u8),
 ) -> CmdResult<()> {
-    if is_demo_session(session) || !meta_snapshot.vehicle.has_owner() {
+    if is_demo_session(session) || !meta_snapshot.vehicle.can_archive() {
         return Err(not_found());
     }
     let folder = root.join(source_id);
@@ -1012,7 +1010,7 @@ pub(crate) fn archive_debug(
     vehicle: HistoryVehicle,
     ended_at_unix_ms: u64,
 ) -> CmdResult<()> {
-    if !vehicle.has_owner() || !debug::valid_session(id) {
+    if !vehicle.can_archive() || !debug::valid_session(id) {
         return Ok(());
     }
     let source = state
@@ -1129,16 +1127,7 @@ pub(crate) fn remove_debug_archives(
     Ok(())
 }
 
-pub(crate) fn find_session_entry(state: &AppState, id: &str) -> Option<HistoryEntry> {
-    if !valid_uuid(id) {
-        return None;
-    }
-    let _archive = state.history_io.lock().ok()?;
-    let root = root(state).ok()?;
-    entry(&root, &format!("session:{id}")).ok()
-}
-
-pub(crate) fn mark_debug_saved(state: &AppState, id: &str) -> CmdResult<()> {
+    pub(crate) fn mark_debug_saved(state: &AppState, id: &str) -> CmdResult<()> {
     if !debug::valid_session(id) {
         return Ok(());
     }
@@ -1320,7 +1309,7 @@ fn add_annotation(
 ) -> CmdResult<Vec<RecordingAnnotation>> {
     let mut item = entry(root, id)?;
     let (kind, source) = parts(id)?;
-    if kind != Kind::Session || !item.vehicle.has_owner() {
+    if kind != Kind::Session || !item.vehicle.can_archive() {
         return Err(not_found());
     }
     let valid = match &mut annotation {
@@ -1661,6 +1650,40 @@ mod tests {
         assert_eq!(recovered.vehicle.vin.as_deref(), Some(VIN_A));
         assert_eq!(recovered.diagnostics.len(), 1);
         assert_eq!(entry(&root, &sid).unwrap().revision, 2);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn unidentified_real_car_enters_history_while_unsaved_or_demo_does_not() {
+        let state = state();
+        let root = root(&state).unwrap();
+        let now = now_ms();
+
+        // Real car with no VIN and no profile_id: must enter History ("Sem identificação") and build derived files.
+        let unidentified = HistoryVehicle {
+            demo: false,
+            vin: None,
+            profile_id: None,
+            profile_name: None,
+            time_zone: None,
+        };
+        let id = record(&state, now - 5_000, unidentified);
+        build_derived_artifacts(&state, &id, None, Privacy::Private, true, |_| {}).unwrap();
+        let item = entry(&root, &format!("session:{id}")).unwrap();
+        assert!(item.derived_ready);
+        assert!(root.join(&id).join(REPORT_FILE).is_file());
+        assert!(root.join(&id).join(DIRECT_MD_FILE).is_file());
+        assert!(root.join(&id).join(CODE_MD_FILE).is_file());
+
+        // Connection with saving disabled (`demo: true` in HistoryVehicle): must NOT enter History.
+        let unsaved = HistoryVehicle {
+            demo: true,
+            ..Default::default()
+        };
+        let unsaved_capture = Capture::new(unsaved, now - 2_000);
+        archive_session_raw(&state, &unsaved_capture, now - 1_000, 1_000, &session(now - 2_000), None).unwrap();
+        assert!(entry(&root, &format!("session:{}", unsaved_capture.id)).is_err());
+
         fs::remove_dir_all(root).unwrap();
     }
 

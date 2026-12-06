@@ -614,22 +614,20 @@ flowchart LR
     jrn["Trips of the Trip screen<br/>(one line per second)"] --> idb[("Program database<br/>(WebView2 IndexedDB)")]
     conn["Last connection used"] --> ls
     aviso["Safety notice accepted<br/>(text version)"] --> ls
-    rec["Recording"] --> csv["CSV (Excel)"] & json["JSON (reopens<br/>in the program)"]
-    rec -- "Step 1 + Step 2" --> histdir[("historico/&lt;uuid&gt;/<br/>session.json, report.json,<br/>analysis-*.md and baselines.json")]
-    histdir --> report
+    rec["Recording"] -- "Step 1 + Step 2" --> histdir[("historico/&lt;uuid&gt;/<br/>session.json, report.json,<br/>COMPLETO_DIRETO.md and COMPLETO_CODIGO.md")]
+    histdir --> csv["CSV (Excel)"] & json["JSON (reopens<br/>in the program)"] & mdout["Markdown (.md)"] & report["Diagnostic report<br/>(built in background)"]
     chart["Chart"] --> png["PNG"] & mdclip["Markdown (.md)"]
     jrn --> jcsv["Trip CSV"] & jhtml["Trip report<br/>(HTML / PDF)"]
-    rec --> report["Diagnostic report<br/>(built in background or on demand)"]
-    json --> report
+    extjson["External .json file<br/>(RAM only)"] --> report
     report --> html["HTML / PDF"]
-    csv & json & png & mdclip & html & jcsv & jhtml --> files
+    csv & json & mdout & png & mdclip & html & jcsv & jhtml --> files
 ```
 
 ### Recording and report
 
-In demo mode, readings are shown on screen and stay outside the recording, report and export flows below.
+In demo mode (and on connections set to *Do not save*), readings are shown on screen and manual recording is disabled.
 
-When recording, the program keeps frames in memory (`Arc<Session>`) together with start and end diagnostic snapshots. On stop, it writes raw files immediately (`Step 1`) under `historico/<uuid>/` and shows one single dialog asking whether to keep the session and open its report; meanwhile a background worker queue (`Step 2`) builds `report.json`, v3.0.0 Markdown files (`Direct` and `Code`), and updates `baselines.json`.
+When recording on a real car, the program keeps frames in memory (`Arc<Session>`) together with start and end diagnostic snapshots. On stop, it writes raw files immediately (`Step 1`) under `historico/<uuid>/` and opens a compact dialog to pin the session in history or open its report; meanwhile a background worker queue (`Step 2`) builds `report.json`, `COMPLETO_DIRETO.md`, and `COMPLETO_CODIGO.md` and saves the `baseline` inside `meta.json`. All exports (`.csv`, `.json`, and Markdown) live directly on each session card in **History**, and external `.json` files can be opened for playback, charts, or a report without duplicating them into history.
 
 ```mermaid
 flowchart LR
@@ -637,15 +635,15 @@ flowchart LR
     start --> frames["Frames in memory<br/>with each reply time"]
     stop(["Stop recording"]) --> snap2["Reads again:<br/>codes and readiness"]
     snap1 & frames & snap2 --> rec[("Arc&lt;Session&gt; in memory")]
-    rec -- "Step 1 (immediate)" --> p1[("historico/&lt;uuid&gt;/<br/>session.json + meta.json")]
-    p1 -- "Step 2 (background queue)" --> p2[("report.json +<br/>analysis-direct.md / analysis-code.md<br/>+ baselines.json")]
-    stop --> ask["Keep or discard?<br/>Open report?"]
-    ask -- discard --> del["history_unsave()<br/>(removes folder)"]
-    ask -- open report --> sum
-    pick["Local file picker<br/>(external .json stays in RAM)"] --> validate["Rust validates"] --> pages["Batched readings for the window"]
-    p1 & pages --> charts["View on charts<br/>and export slice .csv / .md"]
+    rec -- "Step 1 (immediate)" --> p1[("historico/&lt;uuid&gt;/<br/>session.json + debug.jsonl + meta.json")]
+    p1 -- "Step 2 (background queue)" --> p2[("report.json +<br/>COMPLETO_DIRETO.md + COMPLETO_CODIGO.md")]
+    stop --> ask["Pin in History?<br/>Open report?"]
+    ask -- pin --> pin["history_save()<br/>(spares from retention)"]
+    ask -- open report --> p2
+    pick["External file picker<br/>(.json stays in RAM)"] --> validate["Rust validates"] --> pages["Batched readings for the window"]
+    p1 & pages --> charts["View on charts / Replay<br/>and export slice .csv / .md"]
     charts --> stats["Statistics for visible window<br/>and full recording"]
-    rec -- "Report" --> sum["report.rs (single pass):<br/>executive summary, correlation,<br/>±5 s timeline, link health and O(N) history"]
+    p2 & validate --> sum["report.rs (single pass):<br/>executive summary, correlation,<br/>±5 s timeline, link health and O(N) history"]
     sum --> html["Report<br/>(Save PDF / print / HTML)"]
     old[("Recording from an old version")] -. "without codes<br/>and readiness" .-> sum
 ```

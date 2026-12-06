@@ -163,4 +163,27 @@ describe("synthetic recording start -> stop -> post-prompt flow", () => {
     expect(toastSpy).toHaveBeenCalledWith(expect.any(String), "info");
     expect(STANDARD_PROFILE).toBe("standard");
   });
+
+  it("blocks manual recording when saving is disabled for the connection, unless explicitly allowed for pre-purchase", async () => {
+    state.carSave = "off";
+    const startSpy = vi.spyOn(api, "startRecording").mockResolvedValue(
+      makeRecordingStatus({ recording: true, activeId: "pp-id", startedAtUnixMs: 1_700_000_000_000 }),
+    );
+    vi.spyOn(ui, "toast").mockImplementation(() => undefined);
+    vi.spyOn(api, "readVehicleInfo").mockResolvedValue(vehicleInfo);
+    vi.spyOn(api, "readDtcs").mockResolvedValue({ stored: [], pending: [], permanent: [] });
+    vi.spyOn(api, "readFreezeFrame").mockResolvedValue({ dtc: null, values: [] });
+    vi.spyOn(api, "readReadiness").mockResolvedValue({ mil_on: false, dtc_count: 0, compression_ignition: false, monitors: [] });
+    vi.spyOn(api, "readMode06").mockResolvedValue([]);
+    vi.spyOn(api, "addRecordingDiagnostics").mockResolvedValue(true);
+
+    // Manual dashboard/sessions recording is blocked when `carSave === "off"`.
+    await toggleRecording();
+    expect(startSpy).not.toHaveBeenCalled();
+
+    // Pre-purchase test drive explicitly allows memory-only capture (`demo: true`).
+    await toggleRecording({ prompt: false, allowUnsaved: true });
+    await diagnosticsSaved();
+    expect(startSpy).toHaveBeenCalledWith(10, expect.objectContaining({ demo: true }), expect.anything(), expect.any(String));
+  });
 });

@@ -614,22 +614,20 @@ flowchart LR
     jrn["Viagens da tela Viagem<br/>(uma linha por segundo)"] --> idb[("Banco do programa<br/>(IndexedDB do WebView2)")]
     conn["Última conexão usada"] --> ls
     aviso["Aviso de segurança aceito<br/>(versão do texto)"] --> ls
-    rec["Gravação"] --> csv["CSV (Excel)"] & json["JSON (abre de novo<br/>no programa)"]
-    rec -- "Passo 1 + Passo 2" --> histdir[("historico/&lt;uuid&gt;/<br/>session.json, report.json,<br/>analysis-*.md e baselines.json")]
-    histdir --> report
+    rec["Gravação"] -- "Passo 1 + Passo 2" --> histdir[("historico/&lt;uuid&gt;/<br/>session.json, report.json,<br/>COMPLETO_DIRETO.md e COMPLETO_CODIGO.md")]
+    histdir --> csv["CSV (Excel)"] & json["JSON (abre de novo<br/>no programa)"] & mdout["Markdown (.md)"] & report["Relatório de diagnóstico<br/>(gerado em 2º plano)"]
     chart["Gráfico"] --> png["PNG"] & mdclip["Markdown (.md)"]
     jrn --> jcsv["CSV da viagem"] & jhtml["Relatório da viagem<br/>(HTML / PDF)"]
-    rec --> report["Relatório de diagnóstico<br/>(gerado em 2º plano ou sob demanda)"]
-    json --> report
+    extjson["Arquivo .json externo<br/>(só em RAM)"] --> report
     report --> html["HTML / PDF"]
-    csv & json & png & mdclip & html & jcsv & jhtml --> files
+    csv & json & mdout & png & mdclip & html & jcsv & jhtml --> files
 ```
 
 ### Gravação e relatório
 
-Na demonstração, as leituras aparecem na tela e ficam fora dos fluxos de gravação, relatório e exportação abaixo.
+Na demonstração (e em conexões marcadas como *Não salvar*), as leituras aparecem na tela e a gravação manual fica desativada.
 
-Ao gravar, o programa mantém os quadros em memória (`Arc<Session>`) junto com as fotos de diagnóstico no início e no fim. Ao parar, salva imediatamente o bruto (`Passo 1`) em `historico/<uuid>/` e pergunta numa única janela se deseja manter a sessão no histórico e se quer abrir o relatório; em paralelo, uma fila em segundo plano (`Passo 2`) gera `report.json`, as análises Markdown v3.0.0 (`Direct` e `Code`) e atualiza `baselines.json`.
+Ao gravar em um carro real, o programa mantém os quadros em memória (`Arc<Session>`) junto com as fotos de diagnóstico no início e no fim. Ao parar, salva imediatamente o bruto (`Passo 1`) em `historico/<uuid>/` e abre uma janela enxuta permitindo fixar a sessão no histórico ou abrir o relatório; em paralelo, uma fila em segundo plano (`Passo 2`) gera `report.json`, `COMPLETO_DIRETO.md` e `COMPLETO_CODIGO.md` e grava o `baseline` em `meta.json`. Todas as exportações (`.csv`, `.json` e Markdown) saem direto do cartão da sessão no **Histórico**, e arquivos `.json` externos podem ser abertos para reprodução, gráficos ou relatório sem duplicação no histórico.
 
 ```mermaid
 flowchart LR
@@ -637,15 +635,15 @@ flowchart LR
     start --> frames["Quadros em memória<br/>com hora de cada resposta"]
     stop(["Parar gravação"]) --> snap2["Lê de novo:<br/>códigos e prontidão"]
     snap1 & frames & snap2 --> rec[("Arc&lt;Session&gt; em memória")]
-    rec -- "Passo 1 (imediato)" --> p1[("historico/&lt;uuid&gt;/<br/>session.json + meta.json")]
-    p1 -- "Passo 2 (fila em 2º plano)" --> p2[("report.json +<br/>analysis-direct.md / analysis-code.md<br/>+ baselines.json")]
-    stop --> ask["Manter ou excluir?<br/>Abrir relatório?"]
-    ask -- excluir --> del["history_unsave()<br/>(apaga pasta ou descarta)"]
-    ask -- abrir relatório --> sum
-    pick["Seletor de arquivo local<br/>(.json externo só em RAM)"] --> validate["Validação no Rust"] --> pages["Leituras em lotes para a janela"]
-    p1 & pages --> charts["Ver nos gráficos<br/>e exportar trecho .csv / .md"]
+    rec -- "Passo 1 (imediato)" --> p1[("historico/&lt;uuid&gt;/<br/>session.json + debug.jsonl + meta.json")]
+    p1 -- "Passo 2 (fila em 2º plano)" --> p2[("report.json +<br/>COMPLETO_DIRETO.md + COMPLETO_CODIGO.md")]
+    stop --> ask["Fixar no histórico?<br/>Abrir relatório?"]
+    ask -- fixar --> pin["history_save()<br/>(protege da retenção)"]
+    ask -- abrir relatório --> p2
+    pick["Seletor de arquivo externo<br/>(.json só em RAM)"] --> validate["Validação no Rust"] --> pages["Leituras em lotes para a janela"]
+    p1 & pages --> charts["Ver nos gráficos / Reproduzir<br/>e exportar trecho .csv / .md"]
     charts --> stats["Estatísticas do trecho visível<br/>e da gravação inteira"]
-    rec -- "Relatório" --> sum["report.rs (passagem única):<br/>resumo executivo, correlação,<br/>linha ±5 s, saúde e histórico O(N)"]
+    p2 & validate --> sum["report.rs (passagem única):<br/>resumo executivo, correlação,<br/>linha ±5 s, saúde e histórico O(N)"]
     sum --> html["Relatório<br/>(Salvar PDF / imprimir / HTML)"]
     old[("Gravação de versão antiga")] -. "sem códigos<br/>e prontidão" .-> sum
 ```

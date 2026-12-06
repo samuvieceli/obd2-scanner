@@ -569,12 +569,6 @@ export const api = {
   getPrivacy: () => invoke<"private" | "full">("get_privacy"),
   setPrivacy: (privacy: "private" | "full") => invoke<void>("set_privacy", { privacy }),
   recordingFileIdentity: (path: string) => invoke<{ adapter: string; vin: string | null }>("recording_file_identity", { path }),
-  createRecordingReport: (path?: string, recordingId?: string, vehicle?: HistoryVehicle, previewOnly = false) =>
-    invoke<{ report: RecordingReport; historyItem: HistoryEntry | null; historyError: CmdError | null }>(
-      "create_recording_report", { path: path ?? null, recordingId: recordingId ?? null, vehicle: vehicle ?? null, previewOnly },
-    ),
-  exportSession: (format: "csv" | "csv_br" | "json", path: string, recordingId: string | null = null) =>
-    invoke<CmdError | null>("export_session", { format, path, recordingId }),
   exportLastExcerpt: (
     format: "csv" | "csv_br" | "json" | "md",
     path: string,

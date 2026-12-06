@@ -1585,79 +1585,6 @@ fn last_recording(state: &AppState, expected: Option<&str>) -> CmdResult<Arc<Ses
         .ok_or_else(|| CmdError::other("no_recording", "nothing recorded yet"))
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct CreatedRecordingReport {
-    report: obd_core::report::RecordingReport,
-    history_item: Option<history::HistoryEntry>,
-    history_error: Option<CmdError>,
-}
-
-#[tauri::command]
-async fn create_recording_report(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    path: Option<String>,
-    recording_id: Option<String>,
-    vehicle: Option<history::HistoryVehicle>,
-    preview_only: Option<bool>,
-) -> CmdResult<CreatedRecordingReport> {
-    let path = path
-        .as_deref()
-        .map(|p| files::read_grant(&state, p))
-        .transpose()?;
-    blocking(move || {
-        let state = app.state::<AppState>();
-        let (id, session, vehicle) = if let Some(path) = path {
-            (None, Arc::new(read_session(&path)?), vehicle)
-        } else {
-            let last = {
-                let recorder = state.recorder.lock().unwrap();
-                recorder
-                    .last_capture
-                    .as_ref()
-                    .filter(|(capture, _, _)| {
-                        recording_id.as_ref().is_none_or(|id| id == &capture.id)
-                    })
-                    .and_then(|(capture, _, _)| {
-                        recorder
-                            .last
-                            .clone()
-                            .map(|session| (capture.id.clone(), session, capture.vehicle.clone()))
-                    })
-            };
-            if let Some((id, session, vehicle)) = last {
-                (Some(id), session, Some(vehicle))
-            } else if let Some(id) = recording_id {
-                let session = history::load_recording(&state, &format!("session:{id}"))?;
-                (Some(id), Arc::new(session), None)
-            } else {
-                return Err(CmdError::other("no_recording", "nothing recorded yet"));
-            }
-        };
-        if state.is_demo() || history::is_demo_session(&session) {
-            return Err(CmdError::other(
-                "demo_artifact",
-                "reports unavailable in demo mode",
-            ));
-        }
-        let report = obd_core::report::RecordingReport::from_session(&session);
-        // External `.json` files stay strictly in memory (never duplicated into historico/).
-        let _ = vehicle;
-        let history_item = if preview_only.unwrap_or(false) {
-            None
-        } else {
-            id.as_deref().and_then(|sid| history::find_session_entry(&state, sid))
-        };
-        Ok(CreatedRecordingReport {
-            report,
-            history_item,
-            history_error: None,
-        })
-    })
-    .await
-}
-
 #[tauri::command]
 async fn get_recording_status(state: State<'_, AppState>) -> CmdResult<RecordingStatus> {
     Ok(recording_status(&state.recorder.lock().unwrap()))
@@ -1766,59 +1693,6 @@ async fn export_last_excerpt(
             let _ = history::keep_exported_recording(&app.state::<AppState>(), &id);
         }
         Ok(())
-    })
-    .await
-}
-
-#[tauri::command]
-async fn export_session(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    format: String,
-    path: String,
-    recording_id: Option<String>,
-) -> CmdResult<Option<CmdError>> {
-    check_not_demo_export(&state)?;
-    let (id, session, unsaved) = {
-        let r = state.recorder.lock().unwrap();
-        let id = r
-            .last_capture
-            .as_ref()
-            .map(|(capture, _, _)| capture.id.clone());
-        // Not kept in the history (demo or a car the window does not save):
-        // the exported file is the only copy, nothing to mark as kept.
-        let unsaved = r
-            .last_capture
-            .as_ref()
-            .is_some_and(|(capture, _, _)| capture.vehicle.demo);
-        if recording_id.is_some() && id != recording_id {
-            return Err(CmdError::other("no_recording", "recording changed"));
-        }
-        (
-            id,
-            r.last
-                .clone()
-                .ok_or_else(|| CmdError::other("no_recording", "nothing recorded yet"))?,
-            unsaved,
-        )
-    };
-    let extensions = match format.as_str() {
-        "csv" | "csv_br" => &["csv"][..],
-        "json" => &["json"][..],
-        _ => return Err(CmdError::other("format", "unknown export format")),
-    };
-    if unsaved || history::is_demo_session(&session) {
-        return Err(CmdError::other("file", "this recording is memory-only"));
-    }
-    let path = files::write_grant(&state, &path, extensions)?;
-    blocking(move || {
-        write_recording(&session, &format, &path)?;
-        debug::saved("recording_export", &path);
-        if let Some(id) = id {
-            let error = history::keep_exported_recording(&app.state::<AppState>(), &id).err();
-            return Ok(error);
-        }
-        Ok(None)
     })
     .await
 }
@@ -2120,7 +1994,6 @@ pub fn run() {
             finish_recording_diagnostics,
             exit_after_raw_saved,
             recording_report,
-            create_recording_report,
             recording_file_identity,
             get_recording_status,
             get_privacy,
@@ -2140,7 +2013,6 @@ pub fn run() {
             history::history_export_excerpt,
             history::history_rename_profile,
             history::history_remove_profile_data,
-            export_session,
             export_last_excerpt,
             files::pick_recording,
             files::pick_export,

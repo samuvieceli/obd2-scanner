@@ -1,11 +1,10 @@
 import { api, type RecordingStatus } from "./api";
-import { pickExport } from "./file-dialog";
 import { getLang, t } from "./i18n";
 import { STANDARD_PROFILE, prefs, profile, type Profile } from "./prefs";
 import { normalizeVin } from "./vin";
 import { diagnosticsSaved } from "./recording-diagnostics";
 import { emit, isDemo, notSaving, state } from "./store";
-import { canImportVehicleData, profileForRecordingVin, recordingIsDemo } from "./recording-owner";
+import { canImportVehicleData, recordingIsDemo } from "./recording-owner";
 import { button, errorText, h, toast } from "./ui";
 import { buildReportHtml } from "./views/report";
 import { openReport } from "./views/sessions";
@@ -201,45 +200,30 @@ export async function openHistoryReport(
   );
 }
 
-export async function generateRecordingReport(path?: string, recordingId?: string, name?: string) {
+export async function openExternalRecordingReport(path: string, name?: string) {
   if (isDemo()) return;
-  let vehicle: HistoryVehicle | undefined;
-  let previewOnly = !canImportVehicleData() || (!path && !recordingId && state.recording.lastHistoryVehicle?.demo === true);
-  if (path && !previewOnly) {
-    const identity = await api.recordingFileIdentity(path);
-    if (recordingIsDemo(identity)) return toast(t("demoMode.note"), "info");
-    const owner = canImportVehicleData() ? profileForRecordingVin(identity) : undefined;
-    if (owner) vehicle = { vin: owner.vin, profileId: owner.id, profileName: owner.name, timeZone: null, demo: false };
-    previewOnly = true;
-  }
+  const identity = await api.recordingFileIdentity(path);
+  if (recordingIsDemo(identity)) return toast(t("demoMode.note"), "info");
+  const previewOnly = !canImportVehicleData();
   if (previewOnly) toast(t("carSave.reportPreview"), "info");
-  if (!path) await diagnosticsSaved();
   if (isDemo()) return;
-  previewOnly ||= !canImportVehicleData();
-  const result = await api.createRecordingReport(path, recordingId, previewOnly ? undefined : vehicle, previewOnly);
-  if (result.historyError) toast(errorText(result.historyError), "error");
-  if (result.historyItem) emit("history");
-  await openHistoryReport(result.report, result.historyItem, name, previewOnly || !result.historyItem);
+  const report = await api.recordingReport(path);
+  await openHistoryReport(report, null, name, previewOnly || !canImportVehicleData());
 }
 
-export async function exportLastRecording(status: RecordingStatus, format: "csv" | "csv_br" | "json") {
-  if (!canImportVehicleData() || status.lastHistoryVehicle?.demo) return;
+export async function openSavedSessionReport(recordingId: string) {
+  if (isDemo()) return;
   await diagnosticsSaved();
-  const end = status.lastEndedAtUnixMs ?? Date.now();
-  const filename = historyFileName({
-    kind: "session",
-    vehicle: status.lastHistoryVehicle ?? currentHistoryVehicle(),
-    startedAtUnixMs: status.lastStartedAtUnixMs ?? end - status.lastDurationS * 1000,
-    endedAtUnixMs: end,
-    durationMs: status.lastCaptureDurationMs ?? Math.round(status.lastDurationS * 1000),
-  });
-  const path = await pickExport(`${filename}.${format === "json" ? "json" : "csv"}`);
-  if (path && canImportVehicleData()) {
-    const error = await api.exportSession(format, path, status.lastId);
-    emit("history");
-    toast(t("common.saved", { path }), "ok");
-    if (error) toast(errorText(error), "error");
-  }
+  if (isDemo()) return;
+  const entryId = `session:${recordingId}`;
+  const [report, items] = await Promise.all([
+    api.historyReadReport(entryId),
+    api.historyList().catch(() => [] as HistoryEntry[]),
+  ]);
+  const item = items.find((entry) => entry.id === entryId) ?? null;
+  const previewOnly = !canImportVehicleData() || !item;
+  if (previewOnly) toast(t("carSave.reportPreview"), "info");
+  await openHistoryReport(report, item, undefined, previewOnly);
 }
 
 /** Single post-recording `<dialog>` replacing multi-prompt dialogs. */
@@ -251,7 +235,7 @@ export function promptAfterRecording(status: RecordingStatus): Promise<void> {
 
   return new Promise((resolve) => {
     const durationMs = status.lastCaptureDurationMs ?? Math.round(status.lastDurationS * 1000);
-    const pinInput = h("input", { type: "checkbox", checked: Boolean(status.historyError) ? false : false });
+    const pinInput = h("input", { type: "checkbox", checked: false });
     const dlg = h("dialog", { class: "post-recording-dialog" });
 
     let resolved = false;
@@ -274,13 +258,11 @@ export function promptAfterRecording(status: RecordingStatus): Promise<void> {
       })();
     };
 
-    const actions: HTMLElement[] = [
-      button(t("archive.openReport"), () => finish(pinInput.checked, () => generateRecordingReport(undefined, id)), "primary"),
-    ];
-    if (!demo && canImportVehicleData()) {
-      actions.push(button(t("archive.postExportJson"), () => finish(pinInput.checked, () => exportLastRecording(status, "json")), "secondary"));
+    const actions: HTMLElement[] = [];
+    if (!demo && !status.historyError) {
+      actions.push(button(t("archive.openReport"), () => finish(pinInput.checked, () => openSavedSessionReport(id)), "primary"));
     }
-    actions.push(button(t("archive.postDone"), () => finish(pinInput.checked), "ghost"));
+    actions.push(button(t("archive.postDone"), () => finish(pinInput.checked), actions.length ? "ghost" : "primary"));
 
     dlg.append(
       h("h2", null, t("archive.postTitle")),
