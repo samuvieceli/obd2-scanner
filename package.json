@@ -12,6 +12,7 @@
     "test": "vitest run",
     "qa:windows": "node tools/qa-windows.mjs",
     "qa:telas": "node tools/varredura-telas.mjs",
+    "qa:simulacao": "node tools/qa-simulacao.mjs",
     "verificar": "node tools/verificar.mjs"
   },
   "dependencies": {

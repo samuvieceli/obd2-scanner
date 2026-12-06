@@ -1,4 +1,3 @@
-import { ask } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { api } from "../api";
 import { pickExport } from "../file-dialog";
@@ -10,7 +9,7 @@ import {
 import { t } from "../i18n";
 import { STANDARD_PROFILE, profile } from "../prefs";
 import { emit, on, state } from "../store";
-import { busy, button, clear, errorText, h, section, toast } from "../ui";
+import { busy, button, clear, confirmSheet, errorText, h, section, toast } from "../ui";
 import { normalizeVin } from "../vin";
 import { replay, viewRecordingCharts } from "./sessions";
 import { analysisSizes, copyAnalysisText, displayedSize, saveAnalysisFile } from "../analysis-export";
@@ -109,7 +108,7 @@ export function historySection(offs: (() => void)[]) {
           ? run(t("archive.unsave"), () => unpinHistoryItem(item.id))
           : run(t("archive.save"), () => keepHistoryItem(item.id)),
         run(t("archive.delete"), async () => {
-          if (!await ask(t("archive.deleteQuestion"), { kind: "warning" })) return;
+          if (!await confirmSheet(t("archive.deleteQuestion"), { kind: "warning" })) return;
           await api.historyDelete(item.id);
           emit("history");
         }),

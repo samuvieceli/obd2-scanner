@@ -1,11 +1,10 @@
 // Performance tests screen: 0–100, 100–0, 40–80 and 80–120 km/h, detected
 // automatically while driving (see perf.ts for the detection rules).
-import { ask } from "@tauri-apps/plugin-dialog";
 import { api, type PerformanceEvent } from "../api";
 import { fmtNum, getLang, t } from "../i18n";
 import { freshValue, hasLiveSource, invalidateLiveReadings, notSaving, on, readKeys, setTestActive, state } from "../store";
 import { MAX_PERF_RESULTS, PERF_TESTS, PerfDetector, chosenTest, loadPerfResults, savePerfResults, type PerfAbort, type PerfResult, type PerfTestId } from "../perf";
-import { button, clear, errorText, h, leaveOnDisconnect, notConnected, toast } from "../ui";
+import { button, clear, confirmSheet, errorText, h, leaveOnDisconnect, notConnected, toast } from "../ui";
 import { FIRST_PROFILE, profile, saveProfile } from "../prefs";
 import { displayUnit, toDisplay } from "../units";
 
@@ -91,6 +90,7 @@ export function mount(root: HTMLElement) {
 
   const speedEl = h("span", { class: "perf-speed" }, "—");
   const speedUnit = displayUnit("km/h");
+  const liveStatusEl = h("p", { class: "perf-status", "aria-live": "polite" });
   const rateEl = h("p", { class: "muted small" });
   const outcome = h("p", { class: "muted small", "aria-live": "polite" });
   const showDiscard = (reason: PerfAbort) => {
@@ -135,10 +135,7 @@ export function mount(root: HTMLElement) {
     for (const def of PERF_TESTS) {
       const c = cards.get(def.id)!;
       const st = statuses.find((x) => x.test === def.id) ?? { test: def.id, phase: "off" as const };
-      c.el.classList.toggle("off", st.phase === "off");
-      c.el.classList.toggle("running", st.phase === "running");
-      c.el.classList.toggle("ready", st.phase === "ready");
-      c.status.textContent =
+      const labelText =
         st.phase === "off"
           ? t("perf.off")
           : st.phase === "running"
@@ -146,6 +143,13 @@ export function mount(root: HTMLElement) {
           : st.phase === "ready"
             ? t(`perf.ready.${st.test}`)
             : t(`perf.waiting.${st.test}`);
+      c.el.classList.toggle("off", st.phase === "off");
+      c.el.classList.toggle("running", st.phase === "running");
+      c.el.classList.toggle("ready", st.phase === "ready");
+      c.status.textContent = labelText;
+      if (def.id === chosen) {
+        liveStatusEl.textContent = `${testLabel(def.from, def.to)}: ${labelText}`;
+      }
       const mine = history.filter((r) => r.test === st.test);
       const lastR = mine[mine.length - 1];
       c.last.textContent = lastR ? fmtTime(lastR) : "—";
@@ -192,7 +196,7 @@ export function mount(root: HTMLElement) {
         ),
       ),
       button(t("perf.clear"), async () => {
-        const ok = await ask(t("perf.clearConfirm", { name: me.name }), { kind: "warning", okLabel: t("perf.clear"), cancelLabel: t("common.cancel") }).catch(() => false);
+        const ok = await confirmSheet(t("perf.clearConfirm", { name: me.name }), { kind: "warning", okLabel: t("perf.clear"), cancelLabel: t("common.cancel") }).catch(() => false);
         if (!ok) return;
         history = [];
         store();
@@ -247,7 +251,7 @@ export function mount(root: HTMLElement) {
     h("p", { class: "muted small" }, t("profiles.resultsOf", { name: me.name })),
     h("div", { class: "alert alert-warning" }, h("p", null, t("perf.safety"))),
     h("div", { class: "perf-live card" }, h("div", null, speedEl, h("span", { class: "unit" }, ` ${speedUnit}`)),
-      h("div", null, ...(live ? [precision, precisionNote] : []), rateEl, outcome)),
+      h("div", null, ...(live ? [precision, precisionNote] : []), liveStatusEl, rateEl, outcome)),
     grid,
     h("section", { class: "card" }, h("h2", null, t("perf.history")), historyBox),
   );

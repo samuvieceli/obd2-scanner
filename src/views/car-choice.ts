@@ -7,9 +7,14 @@ import { prefs, profilesWithoutVin, STANDARD_PROFILE } from "../prefs";
 import { button, h } from "../ui";
 
 /** A VIN can only be adopted by a profile that has no VIN yet. */
-export type CarChoice = "new" | "off" | { profileId: string };
+export type CarChoice = "new" | "off" | { newName: string } | { profileId: string };
 
-export function chooseCar(vin: string | null, suggestedId: string | undefined, signal: AbortSignal): Promise<CarChoice> {
+export function chooseCar(
+  vin: string | null,
+  suggestedId: string | undefined,
+  signal: AbortSignal,
+  suggestedName?: string,
+): Promise<CarChoice> {
   return new Promise((resolve) => {
     let answered = false;
     const answer = (choice: CarChoice) => () => {
@@ -24,10 +29,26 @@ export function chooseCar(vin: string | null, suggestedId: string | undefined, s
     const eligible = vin ? profilesWithoutVin() : prefs().profiles.filter((p) => p.id !== STANDARD_PROFILE);
     const suggested = eligible.find((p) => p.id === suggestedId);
     const waiting = suggested ? [suggested, ...eligible.filter((p) => p !== suggested)] : eligible;
+    const nameInput = h("input", {
+      type: "text",
+      maxlength: 40,
+      value: suggestedName ?? "",
+      placeholder: t("carSave.namePlaceholder"),
+      onkeydown: (event: KeyboardEvent) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          createNew();
+        }
+      },
+    }) as HTMLInputElement;
+    const createNew = () => {
+      const clean = nameInput.value.trim().slice(0, 40);
+      answer(clean ? { newName: clean } : "new")();
+    };
     const adopt = waiting.map((p) =>
       button(t(vin ? "carSave.adopt" : "carSave.adoptNoVin", { name: p.name }), answer({ profileId: p.id }), vin ? "secondary" : "primary"),
     );
-    const create = button(t(vin ? "carSave.create" : "carSave.createNoVin"), answer("new"), vin || !waiting.length ? "primary" : "secondary");
+    const create = button(t(vin ? "carSave.create" : "carSave.createNoVin"), createNew, vin || !waiting.length ? "primary" : "secondary");
     const box = h(
       "dialog",
       {
@@ -43,6 +64,7 @@ export function chooseCar(vin: string | null, suggestedId: string | undefined, s
       h("p", null, vin ? t("carSave.newVin", { vin }) : t("carSave.noVin")),
       suggested ? h("p", null, t("carSave.suggested", { name: suggested.name })) : null,
       h("p", { class: "muted small" }, t("carSave.waiting")),
+      h("label", { class: "field" }, h("span", null, t("carSave.nameLabel")), nameInput),
       h("div", { class: "actions stack" }, ...(vin ? [create, ...adopt] : [...adopt, create])),
       h("p", { class: "muted small" }, t("carSave.offHelp")),
       button(t("carSave.off"), answer("off"), "ghost"),

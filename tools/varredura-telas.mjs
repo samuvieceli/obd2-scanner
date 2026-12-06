@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { parseArgs } from "node:util";
+import enUS from "../src/locales/en-US.ts";
 import ptBR from "../src/locales/pt-BR.ts";
 import { THEMES } from "../src/theme.ts";
 import { runQa } from "./qa-windows.mjs";
 
 const languages = ["pt-BR", "en-US", "en-GB"];
 const sizes = [[960, 620], [1280, 800]];
-const routes = Object.keys(ptBR.nav);
+const routes = Object.keys(ptBR.nav).filter((k) => k !== "label");
 const translationKey = "\\b(?:" + Object.keys(ptBR).join("|") + ")(?:\\.[a-zA-Z_][\\w-]*)+\\b";
 
 async function inspect(page) {
@@ -68,23 +69,25 @@ async function scan(page) {
     await page.locator("#content > *").first().waitFor({ state: "attached" });
   };
 
-  await open("connection");
-  const demo = page.getByRole("radio", { name: /^Demonstração/ });
-  assert.equal(await demo.getAttribute("aria-checked"), "true", "A varredura exige a conexão em Demonstração.");
-  await page.getByRole("button", { name: ptBR.common.connect, exact: true }).click();
-  await page.getByRole("button", { name: ptBR.common.disconnect, exact: true }).waitFor();
-  await open("dashboard");
-  await page.getByText(/\d+ amostras válidas\/s/).waitFor();
-
   const findings = new Map();
-  for (const [width, height] of sizes) {
-    await page.setViewportSize({ width, height });
-    await page.waitForFunction(([w, h]) => innerWidth === w && innerHeight === h, [width, height]);
-    for (const lang of languages) {
-      await page.locator(".sidebar-foot select.lang-select").filter({
-        has: page.locator('option[value="en-GB"]'),
-      }).selectOption(lang);
-      await page.locator('html[lang="' + lang + '"]').waitFor({ state: "attached" });
+  for (const lang of languages) {
+    const locale = lang === "pt-BR" ? ptBR : enUS;
+    await page.locator(".sidebar-foot select.lang-select").filter({
+      has: page.locator('option[value="en-GB"]'),
+    }).selectOption(lang);
+    await page.locator('html[lang="' + lang + '"]').waitFor({ state: "attached" });
+
+    await open("connection");
+    const demo = page.getByRole("radio", { name: new RegExp("^" + locale.connection.types.demo + "\\b") });
+    assert.equal(await demo.getAttribute("aria-checked"), "true", "A varredura exige a conexão em Demonstração.");
+    await page.getByRole("button", { name: locale.common.connect, exact: true }).click();
+    await page.getByRole("button", { name: locale.common.disconnect, exact: true }).waitFor();
+    await open("dashboard");
+    await page.getByText(/\d+ (?:amostras válidas\/s|valid samples\/s)/).waitFor();
+
+    for (const [width, height] of sizes) {
+      await page.setViewportSize({ width, height });
+      await page.waitForFunction(([w, h]) => innerWidth === w && innerHeight === h, [width, height]);
       console.log("Varrendo " + lang + " a " + width + "×" + height + ".");
       for (const [index, theme] of THEMES.entries()) {
         await open("settings");
@@ -102,6 +105,10 @@ async function scan(page) {
         }
       }
     }
+
+    await open("connection");
+    await page.getByRole("button", { name: locale.common.disconnect, exact: true }).click();
+    await page.getByRole("button", { name: locale.common.connect, exact: true }).waitFor();
   }
   for (const error of errors) console.error(error);
   for (const [problem, cases] of findings) console.error(problem + " (" + cases.length + " casos, exemplo: " + cases[0] + ")");

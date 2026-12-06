@@ -5,7 +5,6 @@
 // crates/obd-core/src/optimize.rs (only reads, nothing is written to the car
 // or the adapter). Without a profile nothing is sent: the program reads as
 // it always did.
-import { ask } from "@tauri-apps/plugin-dialog";
 import { api, events, type LinkTestMode, type LinkTestReport, type LinkTestScenario, type OptimizationReason, type OptimizationUpdate } from "../api";
 import { pickExport } from "../file-dialog";
 import { getLang, t } from "../i18n";
@@ -37,7 +36,7 @@ import {
 import { makerModels } from "../maker";
 import { prefs, profile, replacePrefs, savePrefs, STANDARD_PROFILE } from "../prefs";
 import { emit, isDemo, notSaving, on, state } from "../store";
-import { button, clear, errorText, h, infoTip, section, toast } from "../ui";
+import { button, clear, confirmSheet, errorText, h, infoTip, section, toast } from "../ui";
 
 /** Connection profile in use on the current connection (null = not connected). */
 let current: OptimizationUpdate | null = null;
@@ -308,7 +307,7 @@ export async function openLinkTest(mode: LinkTestMode = "basic") {
   const fit = hereFit();
   const sameContext = currentLinkContext();
   try {
-    if ((state.recording.recording || state.journeyActive) && !(await ask(t("linkOpt.testBusyAsk"), { kind: "warning" }))) {
+    if ((state.recording.recording || state.journeyActive) && !(await confirmSheet(t("linkOpt.testBusyAsk"), { kind: "warning" }))) {
       testing = false;
       return;
     }
@@ -458,7 +457,7 @@ async function useFromList(r: LinkRecipe, confirmFit = false) {
   if (here && (confirmFit || !fitMatches(r.fit, here))) {
     const text = confirmFit ? t("linkOpt.ready.confirm", { adapter: fitAdapter(r.fit), car: fitCar(r.fit) })
       : t("linkOpt.ready.mismatch", { name: r.name, adapter: fitAdapter(here), car: fitCar(here) });
-    const ok = await ask(text, { kind: "warning" }).catch(() => false);
+    const ok = await confirmSheet(text, { kind: "warning" }).catch(() => false);
     if (!ok) return;
   }
   if (!sameContext()) {
@@ -579,7 +578,7 @@ export function linkSettingsSection(offs: (() => void)[]): HTMLElement {
             x.scenarios?.length ? h("details", null, h("summary", null, t("linkOpt.testResultTitle")), h("ul", null, scenarioLines(x.scenarios))) : null,
             x.trust === "you" ? button(t("linkOpt.file.export"), () => openExport(x), "ghost", { title: t("linkOpt.file.exportHelp") }) : null,
             button(t("linkOpt.remove"), async () => {
-              if (!(await ask(t("linkOpt.removeConfirm", { name: x.name }), { kind: "warning" }))) return;
+              if (!(await confirmSheet(t("linkOpt.removeConfirm", { name: x.name }), { kind: "warning" }))) return;
               const p = prefs();
               savePrefs({ linkProfiles: p.linkProfiles.filter((y) => y.id !== x.id),
                 linkChoices: p.linkChoices.filter((entry) => entry.choice !== x.id) });
@@ -604,7 +603,7 @@ export function linkSettingsSection(offs: (() => void)[]): HTMLElement {
         button(t("linkOpt.ready.useHere"), () => void useFromList(x), "ghost", { disabled: !canUseNow(), title: canUseNow() ? "" : t("linkOpt.testNeedsConnection") }),
         imported.has(x.id)
           ? button(t("linkOpt.remove"), async () => {
-              if (!(await ask(t("linkOpt.ready.removeConfirm", { name: x.name }), { kind: "warning" }))) return;
+              if (!(await confirmSheet(t("linkOpt.ready.removeConfirm", { name: x.name }), { kind: "warning" }))) return;
               savePrefs({ linkLibrary: prefs().linkLibrary.filter((y) => y.id !== x.id) });
               emit("link");
             }, "ghost")

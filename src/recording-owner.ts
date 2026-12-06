@@ -1,8 +1,7 @@
-import { ask } from "@tauri-apps/plugin-dialog";
 import { t } from "./i18n";
 import { prefs, profile, STANDARD_PROFILE, type Profile } from "./prefs";
 import { notSaving, state } from "./store";
-import { toast } from "./ui";
+import { confirmSheet, toast } from "./ui";
 import { normalizeVin } from "./vin";
 
 export function canImportVehicleData(): boolean {
@@ -42,7 +41,7 @@ export async function importOwner(identity: RecordingIdentity): Promise<Profile 
   }
   const active = profile();
   const { connectionId, linkRevision } = state;
-  const yes = await ask(t("carSave.importNoVinQuestion", { name: active.name }), {
+  const yes = await confirmSheet(t("carSave.importNoVinQuestion", { name: active.name }), {
     title: t("journey.import"),
     okLabel: t("carSave.yes"),
     cancelLabel: t("carSave.no"),

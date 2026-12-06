@@ -1,10 +1,9 @@
 // Connection screen: choose transport, connect, show adapter information.
 import { stopPlayback } from "../playback";
-import { ask } from "@tauri-apps/plugin-dialog";
 import { api, type AdapterInfo, type AdapterReport, type BleDevice, type ConnectionTarget, type ConnectResult, type ElmConfig, type PortInfo, type VehicleInfo } from "../api";
 import { t } from "../i18n";
 import { emit, invalidateLiveReadings, isDemo, notSaving, on, resetLiveData, setProblemPanel, state } from "../store";
-import { busy, button, clear, errorText, h, infoTip, section, toast } from "../ui";
+import { busy, button, clear, confirmSheet, errorText, h, infoTip, section, toast } from "../ui";
 import { addProfileForVin, addProfileWithoutVin, adoptVin, matchVin, prefs, profile, profilesWithoutVin, savePrefs, saveProfile, setActiveProfile, STANDARD_PROFILE } from "../prefs";
 import { chooseCar } from "./car-choice";
 import { adapterPlace, rememberProtocol, withRememberedProtocol } from "../protocolmemory";
@@ -70,6 +69,14 @@ export function carFingerprint(): string | null {
   return `${calibration}|${name}|${pids}`;
 }
 
+function suggestedProfileName(): string | undefined {
+  const info = state.vehicle?.vinInfo;
+  if (!info) return undefined;
+  const make = info.manufacturer?.replace(/\s*\([^)]*\)\s*/g, " ").trim();
+  const parts = [make, info.model_year ? String(info.model_year) : ""].filter(Boolean);
+  return parts.length ? parts.join(" ").slice(0, 40) : undefined;
+}
+
 /** Known VINs select their profile. All other identities require confirmation. */
 export function reportVin(value: string | null) {
   if (isDemo() || state.connection !== "connected") return;
@@ -93,14 +100,19 @@ export function reportVin(value: string | null) {
   const suggestedId = matching.length === 1 ? matching[0].id : undefined;
   settleCar("pending");
   afterCarSettled();
-  void chooseCar(vin, suggestedId, question.cancel.signal).then((choice) => {
+  const suggestedName = suggestedProfileName();
+  const askPromise = suggestedName
+    ? chooseCar(vin, suggestedId, question.cancel.signal, suggestedName)
+    : chooseCar(vin, suggestedId, question.cancel.signal);
+  void askPromise.then((choice) => {
     if (askedCar !== question || !currentLink(connectionId, linkRevision) || isDemo() ||
       normalizeVin(state.vehicle?.identity.vin) !== vin) return;
     if (choice === "off") {
       settleCar("off");
       toast(t("carSave.offToast"), "info");
-    } else if (choice === "new") {
-      const created = vin ? addProfileForVin(vin) : addProfileWithoutVin();
+    } else if (choice === "new" || "newName" in choice) {
+      const name = typeof choice === "object" ? choice.newName : undefined;
+      const created = vin ? addProfileForVin(vin, name) : addProfileWithoutVin(name);
       if (fingerprint) saveProfile({ fingerprint }, created.id);
       settleCar("saving");
       toast(t("carSave.created", { name: created.name }), "ok");
@@ -124,11 +136,16 @@ export const IGNITION_HINT_AFTER_MS = 10_000;
 
 /** When the connection in progress reached the car search (the adapter answered). */
 let vehicleSearchSince: { connectionId: number; at: number } | null = null;
+/** Current user-facing connection stage and last connect error. */
+let connectStage: "adapter" | "vehicle" | "identify" | null = null;
+let lastConnectError: string | null = null;
 
 /** The backend says the adapter answered and the program now looks for the car. */
 export function noteConnectStage(connectionId: number, now = Date.now()) {
   if (connectionId !== state.connectionId || state.connection !== "connecting") return;
   vehicleSearchSince = { connectionId, at: now };
+  connectStage = "vehicle";
+  emit("connection");
 }
 
 /**
@@ -173,7 +190,7 @@ function finishJourneyForOtherVehicle() {
 }
 
 function confirmVehicle(question: string, recording: string | null) {
-  return ask(`${question}${recording ? `\n\n${t("profiles.sameCarRecording")}` : ""}`, {
+  return confirmSheet(`${question}${recording ? `\n\n${t("profiles.sameCarRecording")}` : ""}`, {
     title: t("profiles.sameCarTitle"),
     okLabel: t("profiles.sameCarYes"),
     cancelLabel: t("profiles.sameCarNo"),
@@ -241,7 +258,7 @@ export async function recheckVehicle(reconnectedAdapter: AdapterInfo | null, man
     }
     const vinChanged = !keep && !!vin && !!previousVin && previousVin !== vin;
     const acceptVin = !vinChanged ||
-      await ask(t("carSave.changedVinQuestion", { previous: previousVin, vin }), {
+      await confirmSheet(t("carSave.changedVinQuestion", { previous: previousVin, vin }), {
         title: t("carSave.title"), okLabel: t("carSave.yes"), cancelLabel: t("carSave.no"),
       }).catch(() => false);
     if (!current()) return;
@@ -299,7 +316,7 @@ export async function identifyVehicleAfterConnect() {
   let sameTripCar = false;
   if (trip) {
     const previousVin = normalizeVin(trip.meta.vehicleVin);
-    const same = previousVin && vin ? previousVin === vin : await ask(t("profiles.sameCarQuestion"), {
+    const same = previousVin && vin ? previousVin === vin : await confirmSheet(t("profiles.sameCarQuestion"), {
       title: t("profiles.sameCarTitle"),
       okLabel: t("profiles.sameCarYes"),
       cancelLabel: t("profiles.sameCarNo"),
@@ -429,6 +446,7 @@ export function markDisconnected() {
   }
   protocolPlace = null;
   vehicleSearchSince = null;
+  connectStage = null;
   reconnectOff = null;
   state.connection = "disconnected";
   state.carSave = "pending";
@@ -882,8 +900,41 @@ export function mount(root: HTMLElement) {
       }, "secondary");
       actions.append(cancel);
     }
-    if (form.kind === "demo") card.prepend(actions);
-    else card.append(actions, ignitionHint);
+    const stageKey = connectStage ?? "adapter";
+    const stageBox = state.connection === "connecting"
+      ? h(
+          "div",
+          { class: "alert alert-info", role: "status" },
+          h("span", { class: "spinner", "aria-hidden": "true" }),
+          h(
+            "div",
+            { class: "grow" },
+            h("strong", null, t(`connection.stages.${stageKey}`)),
+            h("p", { class: "small muted" }, t("connection.stages.sequence")),
+          ),
+        )
+      : null;
+    const errorBox = state.connection === "disconnected" && lastConnectError
+      ? h(
+          "div",
+          { class: "alert alert-warning", role: "alert" },
+          h("div", { class: "grow" }, h("p", null, lastConnectError)),
+          h(
+            "div",
+            { class: "actions" },
+            button(t("connection.retryVehicle"), () => { void doConnect(); }, "secondary"),
+            form.kind !== "demo"
+              ? button(t("connection.tryDemo"), () => {
+                  selectKind("demo");
+                  void doConnect();
+                }, "ghost")
+              : null,
+          ),
+        )
+      : null;
+    const extras = [stageBox, errorBox].filter((x): x is HTMLDivElement => x !== null);
+    if (form.kind === "demo") card.prepend(actions, ...extras);
+    else card.append(actions, ...(stageBox ? [stageBox] : []), ignitionHint, ...(errorBox ? [errorBox] : []));
     showIgnitionHint();
     return card;
   };
@@ -901,6 +952,8 @@ export function mount(root: HTMLElement) {
     const attempt = ++state.connectionId;
     stopPlayback();
     vehicleSearchSince = null;
+    connectStage = "adapter";
+    lastConnectError = null;
     reconnectOff = null;
     state.connection = "connecting";
     state.link = null;
@@ -909,12 +962,18 @@ export function mount(root: HTMLElement) {
     protocolPlace = adapterPlace(target);
     const config = withRememberedProtocol(form.config, prefs().protocolMemory, profile().id, protocolPlace);
     const res = await api.connect(target, config, form.quirky, prefs().autoReconnect, attempt).catch((error) => {
-      if (attempt === state.connectionId) toast(errorText(error), "error");
+      if (attempt === state.connectionId) {
+        const msg = errorText(error);
+        lastConnectError = msg;
+        toast(msg, "error");
+      }
       return undefined;
     });
     if (attempt !== state.connectionId) return;
     vehicleSearchSince = null;
     if (res) {
+      connectStage = isDemo() ? null : "identify";
+      lastConnectError = null;
       reconnectOff = res.reconnectOff;
       setProblemPanel(null);
       resetLiveData();
@@ -928,13 +987,16 @@ export function mount(root: HTMLElement) {
       toast(t("connection.connected", { transport: res.adapter.transport }), "ok");
       void applyLinkProfile();
       state.identifyingVehicle = !isDemo();
-      if (state.identifyingVehicle) void identifyVehicleAfterConnect();
+      if (state.identifyingVehicle) void identifyVehicleAfterConnect().finally(() => {
+        if (attempt === state.connectionId) connectStage = null;
+      });
       else if (!res.vehicleError) void api.readVehicleInfo().then((info) => {
         if (!currentLink(attempt, res.linkRevision) || state.adapter !== res.adapter) return;
         state.vehicle = info;
         void loadMaker();
       }).catch(() => undefined);
     } else {
+      connectStage = null;
       markDisconnected();
       return;
     }

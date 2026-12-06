@@ -9,9 +9,11 @@ import { applyLinkProfile } from "./views/link-optimization";
 import { initDriveSummary } from "./views/drive-summary";
 import { relocalizeDtcs } from "./views/diagnostics";
 
+const dialog = vi.hoisted(() => ({ ask: vi.fn(async () => true) }));
 vi.mock("./ui", async (original) => ({
   ...await original<typeof import("./ui")>(),
   toast: vi.fn(),
+  confirmSheet: dialog.ask,
 }));
 vi.mock("./playback", async (original) => ({
   ...await original<typeof import("./playback")>(),
@@ -24,8 +26,6 @@ vi.mock("./maker", async (original) => ({
 vi.mock("./views/link-optimization", () => ({ carIdentified: vi.fn(), applyLinkProfile: vi.fn(async () => {}) }));
 const carChoice = vi.hoisted(() => ({ chooseCar: vi.fn(async (): Promise<import("./views/car-choice").CarChoice> => "off") }));
 vi.mock("./views/car-choice", () => carChoice);
-const dialog = vi.hoisted(() => ({ ask: vi.fn(async () => true) }));
-vi.mock("@tauri-apps/plugin-dialog", () => ({ ask: dialog.ask }));
 
 const adapter: AdapterInfo = {
   version: "ELM327", protocol: "CAN", protocol_number: "6", transport: "test transport",

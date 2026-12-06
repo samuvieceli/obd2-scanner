@@ -6,11 +6,11 @@ import "./styles.css";
 import { api, events, isTauri } from "./api";
 import { getLang, LANGS, onLangChange, pidText, t, type Lang } from "./i18n";
 import { emit, hasActiveTest, invalidateLiveReadings, isDemo, on, pushFrame, pushLog, readKeys, state } from "./store";
-import { button, clear, h, installTooltips, toast, errorText } from "./ui";
+import { button, clear, fmtValue, h, installTooltips, toast, errorText, unitOf } from "./ui";
 import { applyTheme, getTheme, type Theme } from "./theme";
 import { enterDemoProfile, leaveDemoProfile, prefs, setActiveProfile } from "./prefs";
 import { changeLanguage } from "./units";
-import { activeAlerts, initAlerts } from "./alerts";
+import { activeAlerts, getActiveAlerts, getAlertHistory, initAlerts } from "./alerts";
 import { initTrip } from "./trip";
 import { initEnginePrompt } from "./views/engine-settings";
 import { initDriveSummary } from "./views/drive-summary";
@@ -178,13 +178,81 @@ function renderStatus() {
     const names = [...activeAlerts].map((k) => pidText(k).name).join(", ");
     statusEl.append(
       h(
-        "a",
-        { href: "#/dashboard", class: "pill pill-rec", role: "status", title: t("alerts.activeHelp", { names }) },
+        "button",
+        {
+          type: "button",
+          class: "pill pill-rec",
+          role: "status",
+          title: t("alerts.activeHelp", { names }),
+          onclick: openAlertsSummary,
+        },
         h("span", { class: "dot", "aria-hidden": "true" }),
         t("alerts.activePill", { n: activeAlerts.size }),
       ),
     );
   }
+}
+
+function openAlertsSummary() {
+  const active = getActiveAlerts();
+  const activeKeys = new Set(active.map((a) => a.key));
+  const resolved = getAlertHistory().filter((entry) => entry.clearedAt !== null && !activeKeys.has(entry.key)).reverse();
+  const fmtClock = (ms: number) => new Date(ms).toLocaleTimeString(getLang(), { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  const fmtReading = (key: string, val: number) => `${fmtValue(key, val)} ${unitOf(key)}`.trim();
+  const close = () => {
+    dialog.close();
+    dialog.remove();
+  };
+  const renderRow = (entry: { key: string; value: number; limit: number; triggeredAt: number; clearedAt?: number | null }, isActive: boolean) =>
+    h(
+      "div",
+      { class: `alerts-sheet-item ${isActive ? "active" : ""}` },
+      h(
+        "div",
+        null,
+        h("strong", null, pidText(entry.key).name),
+        h(
+          "p",
+          { class: "muted small" },
+          entry.clearedAt
+            ? t("alerts.summaryCleared", { time: fmtClock(entry.clearedAt) })
+            : t("alerts.summarySince", { time: fmtClock(entry.triggeredAt) }),
+        ),
+      ),
+      h(
+        "span",
+        { class: isActive ? "warn-text" : "muted small" },
+        t("alerts.summaryValueLimit", { value: fmtReading(entry.key, entry.value), limit: fmtReading(entry.key, entry.limit) }),
+      ),
+    );
+  const dialog = h(
+    "dialog",
+    {
+      class: "card sheet",
+      "aria-labelledby": "alerts-summary-title",
+      oncancel: (e: Event) => {
+        e.preventDefault();
+        close();
+      },
+    },
+    h("h2", { id: "alerts-summary-title" }, t("alerts.summaryTitle")),
+    h("h3", null, t("alerts.summaryActive")),
+    active.length
+      ? h("div", { class: "alerts-sheet-list" }, active.map((a) => renderRow(a, true)))
+      : h("p", { class: "muted small" }, t("alerts.summaryEmpty")),
+    resolved.length ? [h("h3", null, t("alerts.summaryHistory")), h("div", { class: "alerts-sheet-list" }, resolved.slice(0, 10).map((r) => renderRow(r, false)))] : null,
+    h(
+      "div",
+      { class: "actions" },
+      button(t("alerts.goToDashboard"), () => {
+        close();
+        location.hash = "#/dashboard";
+      }, "primary"),
+      button(t("common.close"), close, "ghost"),
+    ),
+  ) as HTMLDialogElement;
+  document.body.append(dialog);
+  dialog.showModal();
 }
 
 /**

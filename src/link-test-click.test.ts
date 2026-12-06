@@ -23,8 +23,8 @@ vi.mock("./ui", async (original) => ({
   button: vi.fn(() => fake()),
   clear: vi.fn(),
   toast: vi.fn(),
+  confirmSheet: vi.fn(async () => true),
 }));
-vi.mock("@tauri-apps/plugin-dialog", () => ({ ask: vi.fn(async () => true) }));
 
 const adapter: AdapterInfo = {
   version: "ELM327", protocol: "CAN", protocol_number: "6", transport: "Demo",

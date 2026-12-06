@@ -55,8 +55,8 @@ vi.mock("./ui", async (original) => ({
   notConnected: () => new Element(),
   clear: (el: Element) => el.clear(),
   busy: (_el: Element, task: () => Promise<unknown>) => task(),
+  confirmSheet: vi.fn(async () => true),
 }));
-vi.mock("@tauri-apps/plugin-dialog", () => ({ ask: vi.fn(async () => true) }));
 
 const vin = "9BWAB45UXRT000123";
 const adapter: AdapterInfo = {

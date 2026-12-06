@@ -461,8 +461,9 @@ export function adoptVin(id: string, vin: string): boolean {
 }
 
 /** New profile for a car that gives no VIN, made active. */
-export function addProfileWithoutVin(): Profile {
-  const created = newProfile(t("profiles.newName", { n: prefs().profiles.length + 1 }), crypto.randomUUID());
+export function addProfileWithoutVin(name?: string): Profile {
+  const clean = name?.trim().slice(0, 40);
+  const created = newProfile(clean || t("profiles.newName", { n: prefs().profiles.length + 1 }), crypto.randomUUID());
   const current = prefs();
   replacePrefs({ ...current, profiles: [...current.profiles, created], activeProfile: created.id });
   emit("profile");

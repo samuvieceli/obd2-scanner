@@ -13,12 +13,11 @@ import { markDisconnected, reportVin } from "./views/connection";
 import { initDriveSummary, lastDrive } from "./views/drive-summary";
 import { importOwner } from "./views/journey";
 
-vi.mock("./ui", async (original) => ({ ...await original<typeof import("./ui")>(), toast: vi.fn(), toastAction: vi.fn() }));
+const dialog = vi.hoisted(() => ({ ask: vi.fn(async () => true) }));
+vi.mock("./ui", async (original) => ({ ...await original<typeof import("./ui")>(), toast: vi.fn(), toastAction: vi.fn(), confirmSheet: dialog.ask }));
 vi.mock("./playback", async (original) => ({ ...await original<typeof import("./playback")>(), isSeeking: () => true }));
 vi.mock("./maker", async (original) => ({ ...await original<typeof import("./maker")>(), loadMaker: vi.fn(async () => {}) }));
 vi.mock("./views/link-optimization", () => ({ carIdentified: vi.fn(), applyLinkProfile: vi.fn(async () => {}) }));
-const dialog = vi.hoisted(() => ({ ask: vi.fn(async () => true) }));
-vi.mock("@tauri-apps/plugin-dialog", () => ({ ask: dialog.ask }));
 const carChoice = vi.hoisted(() => ({ chooseCar: vi.fn<typeof import("./views/car-choice").chooseCar>(async () => "off") }));
 vi.mock("./views/car-choice", () => carChoice);
 
@@ -118,6 +117,16 @@ describe("which car this is", () => {
     await settle();
     expect(profile().id).not.toBe("onix");
     expect(profile().vin).toBeNull();
+    expect(state.carSave).toBe("saving");
+  });
+
+  it("uses the custom profile name given in the car-choice dialog", async () => {
+    carChoice.chooseCar.mockResolvedValueOnce({ newName: "Onix da casa" });
+    connect(VIN);
+    reportVin(VIN);
+    await settle();
+    expect(profile().name).toBe("Onix da casa");
+    expect(profile().vin).toBe(VIN);
     expect(state.carSave).toBe("saving");
   });
 
