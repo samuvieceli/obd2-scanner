@@ -765,8 +765,8 @@ impl Link {
     /// Closes the port and opens it again, with growing pauses, until it
     /// works, the user disconnects or [`health::RECONNECT_GIVE_UP`] passes.
     fn reconnect(&mut self, rx: &Receiver<Msg>, ctx: &mut Ctx, cause: Option<CmdError>) -> Flow {
-        struct ReconnectingGuard<'a>(&'a AtomicBool);
-        impl Drop for ReconnectingGuard<'_> {
+        struct ReconnectingGuard(Arc<AtomicBool>);
+        impl Drop for ReconnectingGuard {
             fn drop(&mut self) {
                 self.0.store(false, Ordering::Release);
             }
@@ -775,7 +775,7 @@ impl Link {
             return Flow::Stop;
         }
         self.reconnecting.store(true, Ordering::Release);
-        let _reconnecting_guard = ReconnectingGuard(&self.reconnecting);
+        let _reconnecting_guard = ReconnectingGuard(Arc::clone(&self.reconnecting));
         self.app
             .state::<crate::AppState>()
             .link_revision
@@ -2231,6 +2231,7 @@ mod tests {
         let worker = Worker {
             connection_id: 1,
             cancelled: Arc::new(AtomicBool::new(false)),
+            reconnecting: Arc::new(AtomicBool::new(false)),
             recording_gate: Arc::new(Mutex::new(RecordingGate::default())),
             tx,
             handle: None,
@@ -2250,6 +2251,7 @@ mod tests {
             &sample(700.0),
             Instant::now(),
             None,
+            false,
         );
         assert!(worker.set_recording_suspended(true, 0));
         assert!(worker.recording_suspended());
@@ -2261,6 +2263,7 @@ mod tests {
             &sample(1400.0),
             Instant::now(),
             None,
+            false,
         );
         assert!(worker.set_recording_suspended(false, 1));
         feed_recording(
@@ -2269,6 +2272,7 @@ mod tests {
             &sample(900.0),
             Instant::now(),
             None,
+            false,
         );
 
         let mut recorder = recorder.lock().unwrap();
@@ -2284,6 +2288,7 @@ mod tests {
         let worker = Worker {
             connection_id: 1,
             cancelled: Arc::new(AtomicBool::new(false)),
+            reconnecting: Arc::new(AtomicBool::new(false)),
             recording_gate: Arc::new(Mutex::new(RecordingGate::default())),
             tx,
             handle: None,

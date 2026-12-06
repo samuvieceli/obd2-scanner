@@ -685,6 +685,7 @@ pub(crate) fn build_derived_artifacts(
         let has_extra_diag = folder.join("diagnostics.json").exists();
         if let Some(mem) = in_mem_session {
             if !has_extra_diag {
+                let report_cached = cached_report.is_some();
                 let report = match cached_report {
                     Some(r) => r,
                     None => RecordingReport::from_session(mem),
@@ -697,7 +698,7 @@ pub(crate) fn build_derived_artifacts(
                     &meta,
                     mem,
                     &report,
-                    cached_report.is_some(),
+                    report_cached,
                     privacy,
                     portuguese,
                     &mut on_step,
