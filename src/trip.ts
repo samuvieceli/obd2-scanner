@@ -1,7 +1,7 @@
 // Connects the trip computer and pump calibration to the live readings.
 import { api } from "./api";
 import { isCalc } from "./calc";
-import { fuelInterval, fuelReading, instantEconomy, hasMapSample, mapOnly, mapReference, validFuelSnapshot, type FuelMethod, type FuelSnapshot } from "./fuel-calculation";
+import { fuelInterval, fuelReading, instantEconomy, hasMapSample, mapOnly, mapReference, recordingValues, validFuelSnapshot, type FuelMethod, type FuelSnapshot } from "./fuel-calculation";
 import { emit, hasLiveReadings, isDemo, needsMapProbe, notSaving, on, pushCalculated, readKeys, recentFuelValues, state, supportStatus } from "./store";
 import { prefs, profile, saveEngineSettings, savePrefs, saveProfile, type Profile } from "./prefs";
 import { isDieselFuel, regionFuels } from "./fuels";
@@ -293,6 +293,36 @@ export function resetTrip() {
   emit("trip");
 }
 
+function recomputeReplayTrip(session: NonNullable<typeof state.playback>["session"], upToIdx: number) {
+  Object.assign(trip, emptyTrip());
+  clearInstantReadings();
+  const limit = Math.min(upToIdx, session.frames.length);
+  if (limit > 0) {
+    const context = validFuelSnapshot(session.fuel_snapshot) ? session.fuel_snapshot : undefined;
+    const valuesAt = recordingValues();
+    let speedReadT: number | undefined;
+    for (let i = 0; i < limit; i++) {
+      const f = session.frames[i];
+      const t = f.t_ms / 1000;
+      const dt = lastT === null ? 0 : t - lastT;
+      lastT = t;
+      if (f.values.speed !== undefined && Number.isFinite(f.values.speed)) speedReadT = t;
+      else if (f.missing?.includes("speed")) speedReadT = undefined;
+      const v = valuesAt(f);
+      const reading = fuelReading(v, context);
+      const lph = reading?.lph;
+      trip.lph = lph;
+      trip.source = reading?.method ?? null;
+      const speed = speedFilter.push(t, v.speed, speedReadT);
+      trip.kmpl = instantEconomy(lph, speed);
+      if (dt > 0 && dt <= MAX_STEP_S) {
+        advanceTotals(trip, dt, fuelInterval(dt, speed, lph));
+      }
+    }
+  }
+  emit("trip");
+}
+
 export async function setTripComputer(enabled: boolean) {
   const previous = prefs().tripComputer;
   if (enabled === previous) return;
@@ -400,8 +430,11 @@ export function initTrip(): () => void {
       }
       emit("trip");
     }),
-    // Jumping in a replay re-sends the frames from the start: count them once.
-    on("seek", resetTrip),
+    // Jumping in a replay re-sends the frames from the checkpoint: keep earlier trip totals.
+    on("seek", () => {
+      if (state.playback) recomputeReplayTrip(state.playback.session, state.playback.idx);
+      else resetTrip();
+    }),
     // A new recording replay starts a new trip. Going back to live data must
     // not count the time of the replay into Trip A/B either.
     on("playback", () => {
@@ -412,9 +445,9 @@ export function initTrip(): () => void {
       }
     }),
   ];
-  window.addEventListener("beforeunload", persist);
+  window.addEventListener?.("beforeunload", persist);
   return () => {
     offs.forEach((f) => f());
-    window.removeEventListener("beforeunload", persist);
+    window.removeEventListener?.("beforeunload", persist);
   };
 }

@@ -70,3 +70,27 @@ it("checks ownership again in the transaction before repairing missing samples",
   await expect(restoreMissingLog("trip", "car", log)).resolves.toBe(true);
   expect(add).toHaveBeenCalledExactlyOnceWith({ id: "trip", log });
 });
+
+it("prunes finished journeys older than 30 days or past 30 newest while sparing active ones", async () => {
+  vi.resetModules();
+  const { expiredJourneyIds, JOURNEY_RETENTION_MAX_AGE_MS, JOURNEY_RETENTION_MAX_COUNT } = await import("./journey-store");
+  const now = 2_000_000_000_000;
+  const base = { profileId: "car", name: "", note: "", fuel: "auto" as const, source: "live" as const, method: null, calibrated: false, distanceKm: 10, runningS: 600 };
+  const entries = [
+    { ...base, id: "active-old", startedAt: now - JOURNEY_RETENTION_MAX_AGE_MS * 3, endedAt: undefined, active: true },
+    ...Array.from({ length: JOURNEY_RETENTION_MAX_COUNT + 2 }, (_, i) => ({
+      ...base,
+      id: `done-${i}`,
+      startedAt: now - (i + 1) * 60_000,
+      endedAt: now - (i + 1) * 60_000,
+      active: false,
+    })),
+    { ...base, id: "expired-age", startedAt: now - JOURNEY_RETENTION_MAX_AGE_MS - 10_000, endedAt: now - JOURNEY_RETENTION_MAX_AGE_MS - 1_000, active: false },
+  ];
+  const drop = expiredJourneyIds(entries, now);
+  expect(drop).not.toContain("active-old");
+  expect(drop).toContain(`done-${JOURNEY_RETENTION_MAX_COUNT}`);
+  expect(drop).toContain(`done-${JOURNEY_RETENTION_MAX_COUNT + 1}`);
+  expect(drop).toContain("expired-age");
+  expect(drop).toHaveLength(3);
+});

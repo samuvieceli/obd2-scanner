@@ -258,18 +258,18 @@ export function analyze(log: JourneyLog, opts: AnalyzeOptions = {}): JourneyAnal
     const continuous = !resumed && dt > 0 && dt <= MAX_STEP_S;
     const v = vals[i];
     const lph = lphAt(i);
-    if (!continuous || v.coolant_temp === undefined) hotSince = undefined;
+    const running = engineRunning(v.rpm, lph);
+    if (!continuous || !running || v.coolant_temp === undefined) hotSince = undefined;
     if (i && !continuous && firstRunT !== undefined) warmupContinuous = false;
     if (a.coolantStart === undefined && v.coolant_temp !== undefined) a.coolantStart = v.coolant_temp;
     if (v.coolant_temp !== undefined) {
       a.maxCoolant = Math.max(a.maxCoolant ?? -Infinity, v.coolant_temp);
-      // P4: one odd reading is not overheating; count how long it lasts.
-      if (v.coolant_temp >= HOT_C) {
+      // P4: one odd reading is not overheating; count only while the engine runs continuously.
+      if (v.coolant_temp >= HOT_C && running) {
         hotSince ??= t;
         a.hotS = Math.max(a.hotS ?? 0, t - hotSince);
       } else hotSince = undefined;
     }
-    const running = engineRunning(v.rpm, lph);
     if (running && firstRunT === undefined) firstRunT = t;
     if (
       running &&
@@ -343,10 +343,10 @@ export function analyze(log: JourneyLog, opts: AnalyzeOptions = {}): JourneyAnal
       }
     }
 
-    // Mixture: warm engine, closed loop (or unknown loop state), not coasting.
-    const closed = v.closed_loop_b1 === undefined ? (v.coolant_temp ?? 0) >= WARM_C : v.closed_loop_b1 === 1;
+    // Mixture: warm engine in confirmed closed loop, not coasting.
+    const closed = v.closed_loop_b1 === 1;
     const coasting = v.engine_load !== undefined && v.engine_load < 10 && (v.rpm ?? 0) > 1400;
-    if (running && closed && !coasting && (v.coolant_temp ?? WARM_C) >= WARM_C && v.stft_b1 !== undefined) {
+    if (running && closed && !coasting && v.coolant_temp !== undefined && v.coolant_temp >= WARM_C && v.stft_b1 !== undefined) {
       trimSum += v.stft_b1 + (v.ltft_b1 ?? 0);
       a.trimSamples++;
       if (v.ltft_b1 !== undefined) {
@@ -557,6 +557,7 @@ export function logFromFrames(
   let last = -Infinity;
   for (const f of frames) {
     const t = f.t_ms / 1000;
+    if (t < last) continue;
     const v = valuesAt(f);
     // A cached speed repeated by another sensor's frame is old: use when it was really read.
     if (f.values.speed !== undefined) speedReadAt = Math.max(0, t - (f.speed_age_ms ?? 0) / 1000);

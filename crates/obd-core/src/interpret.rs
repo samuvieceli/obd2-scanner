@@ -226,6 +226,9 @@ impl Interpreter {
         }
         self.missing.remove(key);
         let h = self.history.entry(key.to_string()).or_default();
+        if h.back().is_some_and(|(prev_t, _)| t < *prev_t) {
+            return;
+        }
         h.push_back((t, value));
         while h.front().is_some_and(|(ts, _)| t - ts > WINDOW_S) {
             h.pop_front();
@@ -289,19 +292,21 @@ impl Interpreter {
         let Some(h) = self.history.get(key) else {
             return STALE_S;
         };
-        let mut gaps: Vec<f64> = h
-            .iter()
-            .rev()
-            .take(11)
-            .collect::<Vec<_>>()
-            .windows(2)
-            .map(|w| w[0].0 - w[1].0)
-            .collect();
-        if gaps.len() < 3 {
+        let mut gaps = [0.0f64; 10];
+        let mut count = 0usize;
+        let mut prev_t: Option<f64> = None;
+        for &(t, _) in h.iter().rev().take(11) {
+            if let Some(pt) = prev_t {
+                gaps[count] = pt - t;
+                count += 1;
+            }
+            prev_t = Some(t);
+        }
+        if count < 3 {
             return STALE_S;
         }
-        gaps.sort_by(f64::total_cmp);
-        (gaps[gaps.len() / 2] * 2.5).clamp(STALE_S, STALE_MAX_S)
+        gaps[..count].sort_by(f64::total_cmp);
+        (gaps[count / 2] * 2.5).clamp(STALE_S, STALE_MAX_S)
     }
 
     /// Latest value, if fresh.
@@ -359,12 +364,22 @@ impl Interpreter {
         // Include the sample just before the period, so a slow polling rate
         // still covers it.
         let start = h.iter().rposition(|(t, _)| *t < from).unwrap_or(0);
-        let s: Vec<_> = h.iter().skip(start).copied().collect();
-        if s.len() < 2 || s[0].0 > from + secs * 0.1 {
+        let first = h.get(start).copied();
+        let Some((first_t, _)) = first else {
+            return false;
+        };
+        if h.len().saturating_sub(start) < 2 || first_t > from + secs * 0.1 {
             return false;
         }
         let limit = self.stale_limit(key);
-        s.windows(2).all(|w| w[1].0 - w[0].0 <= limit) && s.iter().all(|(_, v)| pred(*v))
+        let mut prev: Option<f64> = None;
+        for &(t, v) in h.iter().skip(start) {
+            if !pred(v) || prev.is_some_and(|pt| t - pt > limit) {
+                return false;
+            }
+            prev = Some(t);
+        }
+        true
     }
 
     fn was(&self, id: &str) -> bool {
@@ -622,10 +637,14 @@ impl Interpreter {
             .get(key)?
             .iter()
             .filter(|(t, v)| {
-                *v >= 13.3
-                    && rpm
-                        .iter()
-                        .any(|(tr, r)| (tr - t).abs() <= 2.0 && *r > 1500.0)
+                if *v < 13.3 {
+                    return false;
+                }
+                let lo = rpm.partition_point(|(tr, _)| *tr < *t - 2.0);
+                rpm.iter()
+                    .skip(lo)
+                    .take_while(|(tr, _)| *tr <= *t + 2.0)
+                    .any(|(_, r)| *r > 1500.0)
             })
             .map(|(_, v)| *v)
             .reduce(f64::max)

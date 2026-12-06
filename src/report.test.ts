@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { pidText, setLang, t } from "./i18n";
 import type { RecordingReport } from "./api";
+import { state } from "./store";
+import { saveUnits, UNIT_PRESETS } from "./units";
 import { buildReportHtml, clock } from "./views/report";
 
 function report(over: Partial<RecordingReport> = {}): RecordingReport {
@@ -227,5 +229,50 @@ describe("diagnostic report from a recording", () => {
     );
     expect(htmlFullWith3).toContain("9BWAB45UXRT000123");
     expect(htmlFullWith3).toContain(t("report.historyCompareDesc", { count: 3 }));
+  });
+
+  it("scales temperature std_dev and delta without adding 32 F, and matches regional fuel ids", () => {
+    const prevCatalog = state.catalog;
+    setLang("en-US");
+    saveUnits(UNIT_PRESETS.us);
+    state.catalog = [{ key: "coolant_temp", pid: 0x05, unit: "°C", min: -40, max: 215, category: "engine" }];
+    try {
+      const html = buildReportHtml(
+        report({
+          stats: [
+            { key: "coolant_temp", unit: "°C", min: 80, avg: 90, max: 100, std_dev: 5, p05: 81, p95: 99, count: 100 },
+          ],
+        }),
+        "Trip.json",
+        {
+          privacy: "full",
+          currentFuel: "us_e85",
+          baselines: [
+            { avgCoolantC: 85, fuelType: "ethanol", dtcCount: 0, findingCount: 0 },
+            { avgCoolantC: 85, fuelType: "eu_e85", dtcCount: 0, findingCount: 0 },
+            { avgCoolantC: 85, fuelType: "us_e85", dtcCount: 0, findingCount: 0 },
+            { avgCoolantC: 40, fuelType: "us_regular", dtcCount: 0, findingCount: 0 },
+            { avgCoolantC: 40, fuelType: "us_diesel", dtcCount: 0, findingCount: 0 },
+          ],
+        },
+      );
+      // 5 °C std_dev = 9.0 °F (never 41 °F); +5 °C delta = +9.0 °F (never +41 °F)
+      expect(html).toContain("σ · 9.0 °F");
+      expect(html).toContain("+9.0 °F");
+      expect(html).not.toContain("41.0 °F");
+      // Only the 3 ethanol baselines match us_e85 (us_regular and us_diesel excluded)
+      expect(html).toContain(t("report.historyCompareDesc", { count: 3 }));
+    } finally {
+      state.catalog = prevCatalog;
+      saveUnits(UNIT_PRESETS.br);
+    }
+  });
+
+  it("splits SVG polylines across non-finite gaps instead of drawing NaN points", async () => {
+    const { seriesSvg } = await import("./views/report");
+    const svg = seriesSvg("RPM", [0, 1, 2, 3, 4], [1000, 1200, Number.NaN, 1400, 1500], 4, [], true);
+    expect(svg).not.toContain("NaN");
+    expect(svg.match(/<polyline\b/g)?.length).toBe(2);
+    expect(svg.match(/<circle\b/g)?.length).toBe(4);
   });
 });

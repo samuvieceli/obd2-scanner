@@ -308,4 +308,26 @@ describe("fuel reading coverage of a trip", () => {
     expect(row("cost")).toMatchObject({ a: 10, b: undefined });
     expect(row("costPerKm")?.b).toBeUndefined();
   });
+
+  it("ignores overheating when the engine is off, skips regressive timestamps in frames, and requires closed loop for trims", () => {
+    // Key-on engine-off hot coolant does not increment hotS.
+    const keyOnHot = repeat(20, { speed: 0, rpm: 0, lph: 0, coolant_temp: 112 });
+    expect(analyze(log(keyOnHot)).hotS).toBeUndefined();
+
+    // Missing closed_loop_b1 is not assumed closed loop for trim averaging.
+    const unknownLoop = repeat(40, { speed: 60, rpm: 2000, lph: 4, coolant_temp: 90, stft_b1: 12 });
+    expect(analyze(log(unknownLoop)).trimAvg).toBeUndefined();
+
+    // Regressive frame timestamps do not enter the monotonic 1 Hz log.
+    const parsed = logFromFrames(
+      [
+        { t_ms: 0, values: { speed: 40 } },
+        { t_ms: 2000, values: { speed: 50 } },
+        { t_ms: 1000, values: { speed: 99 } },
+        { t_ms: 3000, values: { speed: 60 } },
+      ],
+      () => undefined,
+    );
+    expect(parsed.rows.map((r) => r[2])).toEqual([40, 50, 60]);
+  });
 });

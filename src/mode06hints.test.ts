@@ -101,4 +101,9 @@ describe("O2 sensors", () => {
   it("unscaled (manufacturer) values are not judged", () => {
     expect(ids([{ ...r(0x01, 0x90, 99, 0, 20, 0x7e), scaled: false }])).toEqual([]);
   });
+
+  it("clamps index < 1 to bank 1 sensor 1 instead of producing 0 or negative", () => {
+    const f = mode06Hints([{ ...r(0x01, 0x07, 400, 0, 300, 0x0a), index: 0 }]);
+    expect(f[0]?.values).toEqual({ bank: 1, sensor: 1 });
+  });
 });

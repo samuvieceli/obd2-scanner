@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import uPlot from "uplot";
-import type { Session } from "./api";
+import type { RecordingReport, Session } from "./api";
 import { buildOverlayConfig, cleanupPlots, fitRecordingWindow, MAX_OVERLAY_SERIES, overlayKeys, recordedSeries, recordingWindow } from "./views/charts";
-import { recordingStatistics } from "./recording-statistics";
+import { recordingStatistics, reportStatistics } from "./recording-statistics";
 import sampleStatistics from "../crates/obd-core/tests/fixtures/sample_statistics.json";
 
 it("uses the same sample percentiles and population deviation as the backend", async () => {
@@ -135,6 +135,42 @@ describe("overlay mode and sync cleanup", () => {
     expect(cfg.series.slice(1).map((s) => s.scale)).toEqual(["y0", "y1", "y2"]);
     expect(cfg.axes.slice(1).map((a) => a.scale)).toEqual(["y0", "y1", "y2"]);
     expect(cfg.axes.slice(1).map((a) => a.side)).toEqual([3, 1, 1]);
+  });
+
+  it("filters speed spikes for derived economy, warms up across a window boundary, and breaks series on missing inputs", async () => {
+    const fuelSession: Session = {
+      ...session([
+        { t_ms: 0, values: { rpm: 1500, fuel_rate: 4, speed: 40 } },
+        { t_ms: 19_000, values: { rpm: 1800, fuel_rate: 5, speed: 40 } }, // inside [min - 12s, min) warmup window
+        { t_ms: 21_000, values: { speed: 42 } },
+        { t_ms: 22_000, values: { fuel_rate: 5, speed: 255 } }, // impossible spike (> 15 m/s²)
+        { t_ms: 23_500, values: { speed: 42 } },
+        { t_ms: 24_500, values: {}, missing: ["fuel_rate"] },
+      ]),
+    };
+    const windowStats = await recordingStatistics(fuelSession, ["calc_fuel_flow", "calc_economy"], { min: 21, max: 24.5 });
+    expect(windowStats.get("calc_fuel_flow")?.count).toBe(1); // fuel_rate touched at t=22
+    expect(windowStats.get("calc_economy")?.count).toBe(2); // t=21 (warmed up from 19s) and t=23.5; t=22 spike dropped
+    expect(windowStats.get("calc_economy")?.max).toBeCloseTo(42 / 5, 5);
+
+    const series = await recordedSeries(fuelSession, ["calc_economy"], () => true, { min: 21, max: 25 });
+    const eco = series.get("calc_economy")!;
+    expect(eco.v).not.toContain(255 / 5);
+    expect(eco.v.at(-1)).toBeNull();
+  });
+
+  it("extracts full-session stats from RecordingReport only when Rust median and bounds are present", () => {
+    const rep = {
+      stats: [
+        { key: "calc_fuel_flow", unit: "L/h", min: 0.8, avg: 4.5, max: 12.0, count: 50, p05: 1.0, p95: 9.5, std_dev: 2.1, median: 4.2 },
+        { key: "legacy_rpm", unit: "rpm", min: 800, avg: 1500, max: 3000, count: 50, p05: 850, p95: 2500, std_dev: 400 },
+      ],
+    } as Pick<RecordingReport, "stats">;
+    const map = reportStatistics(rep);
+    expect(map?.get("calc_fuel_flow")).toEqual({
+      count: 50, min: 0.8, max: 12.0, mean: 4.5, median: 4.2, deviation: 2.1, p5: 1.0, p95: 9.5,
+    });
+    expect(map?.has("legacy_rpm")).toBe(false);
   });
 
   it("unsubscribes and destroys all plots on sync cleanup", () => {

@@ -79,6 +79,9 @@ pub fn check_errors(lines: &[String]) -> Result<()> {
             return Err(ObdError::Bus(l.to_string()));
         }
         if !has_data {
+            if l.contains("LV RESET") {
+                return Err(ObdError::AdapterReset);
+            }
             if l.contains("NO DATA") {
                 return Err(ObdError::NoData);
             }
@@ -90,7 +93,6 @@ pub fn check_errors(lines: &[String]) -> Result<()> {
                 "DATA ERROR",
                 "RX ERROR",
                 "BUFFER FULL",
-                "LV RESET",
                 "ACT ALERT",
                 "ERR",
             ] {
@@ -496,5 +498,11 @@ mod tests {
         let msgs = assemble_messages(&lines);
         assert_eq!(msgs.len(), 1);
         assert_eq!(msgs[0].len(), 0x80);
+    }
+
+    #[test]
+    fn check_errors_treats_lv_reset_as_adapter_reset() {
+        let lines = vec!["LV RESET".to_string()];
+        assert!(matches!(check_errors(&lines), Err(ObdError::AdapterReset)));
     }
 }

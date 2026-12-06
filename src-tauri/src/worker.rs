@@ -60,6 +60,7 @@ pub enum PollingMode {
 pub struct Worker {
     pub connection_id: u64,
     cancelled: Arc<AtomicBool>,
+    reconnecting: Arc<AtomicBool>,
     recording_gate: Arc<Mutex<RecordingGate>>,
     tx: Sender<Msg>,
     handle: Option<JoinHandle<()>>,
@@ -180,6 +181,8 @@ impl Worker {
     ) -> Self {
         let (tx, rx) = mpsc::channel::<Msg>();
         let stop = cancelled.clone();
+        let reconnecting = Arc::new(AtomicBool::new(false));
+        let link_reconnecting = reconnecting.clone();
         let revision = app
             .state::<crate::AppState>()
             .link_revision
@@ -205,6 +208,7 @@ impl Worker {
                     waiting: (!vehicle_ready)
                         .then(|| VehicleWait::after_open("recovered", Instant::now())),
                     cancelled: stop,
+                    reconnecting: link_reconnecting,
                     recording_gate: capture_gate,
                     paused_until: None,
                     generation: 0,
@@ -218,6 +222,7 @@ impl Worker {
         Self {
             connection_id,
             cancelled,
+            reconnecting,
             recording_gate,
             tx,
             handle: Some(handle),
@@ -229,6 +234,9 @@ impl Worker {
     where
         F: FnOnce(&mut Elm327) + Send + 'static,
     {
+        if self.reconnecting.load(Ordering::Acquire) {
+            return Err(ObdError::Connection("reconnecting".into()));
+        }
         self.tx
             .send(Msg::Run {
                 job: Box::new(f),
@@ -284,6 +292,7 @@ struct Link {
     first_sample_after_recovery: Option<(Instant, Option<Duration>)>,
     waiting: Option<VehicleWait>,
     cancelled: Arc<AtomicBool>,
+    reconnecting: Arc<AtomicBool>,
     recording_gate: Arc<Mutex<RecordingGate>>,
     /// No polling until then (the car stopped answering).
     paused_until: Option<Instant>,
@@ -535,8 +544,14 @@ impl Link {
     }
 
     fn clear_optimization(&mut self) {
-        if !self.elm.wanted_optimization().is_standard() {
-            optimize::apply(&mut self.elm, optimize::LinkOptimization::STANDARD);
+        if !self.elm.optimization().is_standard() {
+            let wanted = self.elm.wanted_optimization();
+            self.elm.drop_optimization_to_standard();
+            self.optimization_changed(optimize::OptimizationStatus {
+                wanted,
+                active: optimize::LinkOptimization::STANDARD,
+                reason: None,
+            });
         }
     }
 
@@ -750,9 +765,17 @@ impl Link {
     /// Closes the port and opens it again, with growing pauses, until it
     /// works, the user disconnects or [`health::RECONNECT_GIVE_UP`] passes.
     fn reconnect(&mut self, rx: &Receiver<Msg>, ctx: &mut Ctx, cause: Option<CmdError>) -> Flow {
+        struct ReconnectingGuard(Arc<AtomicBool>);
+        impl Drop for ReconnectingGuard {
+            fn drop(&mut self) {
+                self.0.store(false, Ordering::Release);
+            }
+        }
         if self.cancelled.load(Ordering::Relaxed) {
             return Flow::Stop;
         }
+        self.reconnecting.store(true, Ordering::Release);
+        let _reconnecting_guard = ReconnectingGuard(Arc::clone(&self.reconnecting));
         self.app
             .state::<crate::AppState>()
             .link_revision
@@ -1790,10 +1813,8 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
                 &frame,
                 captured_at,
                 Some(link_stats),
-            );
-            !link.recording_gate.lock().unwrap().suspended
-                && !link.elm.info.transport.starts_with("Demo")
-                && recorder.lock().is_ok_and(|r| r.is_recording())
+                link.elm.info.transport.starts_with("Demo"),
+            )
         };
         let collect_perf = !link.elm.info.transport.starts_with("Demo")
             && (crate::debug::on() || crate::debug::collector_active());
@@ -1841,29 +1862,31 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
                 perf_slowest = Duration::ZERO;
             }
         }
-        let _ = link.app.emit(
-            "live-frame",
-            LiveFrame {
-                connection_id: link.connection_id,
-                t_ms,
-                values,
-                sources,
-                speed_age_ms,
-                precise: ctx.mode == PollingMode::Precise,
-                missing,
-                deferred,
-                rate_hz: (rate_hz * 10.0).round() / 10.0,
-                samples_per_s,
-            },
-        );
-        if last_findings.elapsed() >= Duration::from_secs(1) {
-            last_findings = Instant::now();
+        if !values.is_empty() || !missing.is_empty() || !deferred.is_empty() {
             let _ = link.app.emit(
-                "findings",
-                serde_json::json!({
-                    "connectionId": link.connection_id, "list": interpreter.evaluate(),
-                }),
+                "live-frame",
+                LiveFrame {
+                    connection_id: link.connection_id,
+                    t_ms,
+                    values,
+                    sources,
+                    speed_age_ms,
+                    precise: ctx.mode == PollingMode::Precise,
+                    missing,
+                    deferred,
+                    rate_hz: (rate_hz * 10.0).round() / 10.0,
+                    samples_per_s,
+                },
             );
+            if last_findings.elapsed() >= Duration::from_secs(1) {
+                last_findings = Instant::now();
+                let _ = link.app.emit(
+                    "findings",
+                    serde_json::json!({
+                        "connectionId": link.connection_id, "list": interpreter.evaluate(),
+                    }),
+                );
+            }
         }
         if watching
             && ctx.mode != PollingMode::Precise
@@ -1887,15 +1910,19 @@ fn feed_recording(
     frame: &Frame,
     captured_at: Instant,
     link_stats: Option<LinkStats>,
-) {
-    if let Ok(mut recorder) = recorder.lock()
-        && !gate.lock().unwrap().suspended
-    {
-        recorder.push(frame.clone(), captured_at);
-        if let Some(stats) = link_stats {
-            recorder.set_link_stats(None, stats);
-        }
+    demo: bool,
+) -> bool {
+    let Ok(mut recorder) = recorder.lock() else {
+        return false;
+    };
+    if gate.lock().unwrap().suspended {
+        return false;
     }
+    recorder.push(frame.clone(), captured_at);
+    if let Some(stats) = link_stats {
+        recorder.set_link_stats(None, stats);
+    }
+    !demo && recorder.is_recording()
 }
 
 /// Quick "check-engine light on? how many codes?" question (mode 01 PID 01).
@@ -2055,20 +2082,29 @@ impl FaultChecks {
         let _ = app.emit("recording-status", status);
 
         let brand = crate::brand_of(state.identity.lock().unwrap().vin.as_deref());
-        let permanent = link.elm.read_permanent_dtcs_checked().ok().flatten();
+        let mut ignored_refused = 0;
+        let Ok(permanent) = Self::ask(link, rx, ctx, &mut ignored_refused, |elm| {
+            elm.read_permanent_dtcs_checked()
+        }) else {
+            return Flow::Stop;
+        };
+        let permanent = permanent.flatten();
         let confirmed = faults
             .iter()
             .any(|f| f.kind != "dtc_pending" && !f.code.is_empty());
         let freeze = if confirmed {
-            crate::freeze_frame(&mut link.elm, &lang, brand)
-                .ok()
-                .filter(|snapshot| {
-                    snapshot.dtc.as_ref().is_some_and(|dtc| {
-                        faults
-                            .iter()
-                            .any(|f| f.kind != "dtc_pending" && f.code == dtc.code)
-                    })
+            let Ok(freeze) = Self::ask(link, rx, ctx, &mut ignored_refused, |elm| {
+                crate::freeze_frame(elm, &lang, brand)
+            }) else {
+                return Flow::Stop;
+            };
+            freeze.filter(|snapshot| {
+                snapshot.dtc.as_ref().is_some_and(|dtc| {
+                    faults
+                        .iter()
+                        .any(|f| f.kind != "dtc_pending" && f.code == dtc.code)
                 })
+            })
         } else {
             None
         };
@@ -2195,6 +2231,7 @@ mod tests {
         let worker = Worker {
             connection_id: 1,
             cancelled: Arc::new(AtomicBool::new(false)),
+            reconnecting: Arc::new(AtomicBool::new(false)),
             recording_gate: Arc::new(Mutex::new(RecordingGate::default())),
             tx,
             handle: None,
@@ -2214,6 +2251,7 @@ mod tests {
             &sample(700.0),
             Instant::now(),
             None,
+            false,
         );
         assert!(worker.set_recording_suspended(true, 0));
         assert!(worker.recording_suspended());
@@ -2225,6 +2263,7 @@ mod tests {
             &sample(1400.0),
             Instant::now(),
             None,
+            false,
         );
         assert!(worker.set_recording_suspended(false, 1));
         feed_recording(
@@ -2233,6 +2272,7 @@ mod tests {
             &sample(900.0),
             Instant::now(),
             None,
+            false,
         );
 
         let mut recorder = recorder.lock().unwrap();
@@ -2248,6 +2288,7 @@ mod tests {
         let worker = Worker {
             connection_id: 1,
             cancelled: Arc::new(AtomicBool::new(false)),
+            reconnecting: Arc::new(AtomicBool::new(false)),
             recording_gate: Arc::new(Mutex::new(RecordingGate::default())),
             tx,
             handle: None,

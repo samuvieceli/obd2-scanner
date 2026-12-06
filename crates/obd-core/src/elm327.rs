@@ -401,6 +401,12 @@ impl Elm327 {
         self.digit_good = 0;
     }
 
+    /// Temporarily reverts the active optimization to Standard while keeping
+    /// `wanted_optimization` intact across recoveries/reconnections.
+    pub fn drop_optimization_to_standard(&mut self) {
+        self.set_optimization(LinkOptimization::STANDARD);
+    }
+
     pub(crate) fn set_wanted_optimization(&mut self, wanted: LinkOptimization) {
         self.wanted_optimization = wanted;
     }
@@ -659,24 +665,25 @@ impl Elm327 {
         Ok(clean_lines(&raw, cmd))
     }
 
+    fn command_once_checked(&mut self, cmd: &str) -> Result<Vec<String>> {
+        let lines = self.command(cmd)?;
+        if lines.iter().any(|l| is_reset_banner(l)) {
+            self.log(LogDirection::Info, "adapter restarted by itself");
+            return Err(ObdError::AdapterReset);
+        }
+        check_errors(&lines)?;
+        Ok(lines)
+    }
+
     /// OBD request with one retry on transient failures common on clones:
     /// a lost answer (timeout), `STOPPED`, `BUFFER FULL` or a bus error.
     /// After a timeout, the next exchange first verifies the adapter's reply
     /// boundary with an adapter query. A bare CR would repeat the last command.
     fn command_with_retry(&mut self, cmd: &str) -> Result<Vec<String>> {
-        let attempt = |me: &mut Self| -> Result<Vec<String>> {
-            let lines = me.command(cmd)?;
-            if lines.iter().any(|l| is_reset_banner(l)) {
-                me.log(LogDirection::Info, "adapter restarted by itself");
-                return Err(ObdError::AdapterReset);
-            }
-            check_errors(&lines)?;
-            Ok(lines)
-        };
-        match attempt(self) {
+        match self.command_once_checked(cmd) {
             Err(e @ (ObdError::Timeout | ObdError::Bus(_))) => {
                 self.log(LogDirection::Info, &format!("{cmd}: {e}, retrying once"));
-                attempt(self)
+                self.command_once_checked(cmd)
             }
             other => other,
         }
@@ -1142,6 +1149,9 @@ impl Elm327 {
         }
         self.select_address(to)?;
         let msgs = self.request_as_set(service, id)?;
+        if msgs.is_empty() || msgs[0].len() <= 1 + id.len() {
+            return Err(ObdError::NoData);
+        }
         Ok(msgs[0][1 + id.len()..].to_vec())
     }
 
@@ -1233,7 +1243,7 @@ impl Elm327 {
 
     /// Leaves headers on between live requests. Any ordinary OBD request
     /// restores the adapter's usual format first.
-    fn live_can_messages(&mut self, cmd: &str) -> Result<Option<Vec<(u32, Vec<u8>)>>> {
+    fn live_can_messages(&mut self, cmd: &str, retry: bool) -> Result<Option<Vec<(u32, Vec<u8>)>>> {
         if !self.info.is_can() || self.live_headers_unsupported {
             return Ok(None);
         }
@@ -1250,7 +1260,11 @@ impl Elm327 {
                 Err(error) => return Err(error),
             }
         }
-        let lines = self.command_with_retry(cmd)?;
+        let lines = if retry {
+            self.command_with_retry(cmd)?
+        } else {
+            self.command_once_checked(cmd)?
+        };
         let mut messages = assemble_can_with_senders(&lines);
         let service = u8::from_str_radix(&cmd[..2], 16).unwrap_or_default();
         if messages.is_empty()
@@ -1386,7 +1400,7 @@ impl Elm327 {
             cmd.push('1');
         }
         self.last_live_senders = 0;
-        let Some(messages) = self.live_can_messages(&cmd)? else {
+        let Some(messages) = self.live_can_messages(&cmd, !digit)? else {
             let readings = if let [pid] = pids {
                 self.read_pid_values(*pid)?
             } else {
@@ -1845,7 +1859,7 @@ impl Elm327 {
     /// `None`. Only answers for frame zero and the asked PID are kept.
     fn freeze_answers(&mut self, pid: u8) -> Result<Vec<(Option<u32>, Vec<u8>)>> {
         let cmd = format!("02{pid:02X}00");
-        if let Some(messages) = self.live_can_messages(&cmd)? {
+        if let Some(messages) = self.live_can_messages(&cmd, true)? {
             let all: Vec<Vec<u8>> = messages.iter().map(|(_, m)| m.clone()).collect();
             let kept: Vec<_> = messages
                 .into_iter()
@@ -2080,7 +2094,7 @@ impl Elm327 {
     fn read_headed_identity(&mut self) -> Option<VehicleIdentity> {
         let probe_locations = self.info.pid_support(0x13, "oxygen_sensor_locations") != Some(false);
         let mut read = |mode: u8, pid: u8| {
-            self.live_can_messages(&format!("{mode:02X}{pid:02X}"))
+            self.live_can_messages(&format!("{mode:02X}{pid:02X}"), true)
                 .ok()
                 .flatten()
                 .unwrap_or_default()

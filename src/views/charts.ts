@@ -6,10 +6,9 @@ import { api, type Session } from "../api";
 import { pidText, t, getLang } from "../i18n";
 import { confirmedParameterKeys, displayKeys, emit, isDemo, isLiveAvailable, isMakerKey, isSupported, on, readKeys, setChartKeys, state, vehicleParametersReady, type Series } from "../store";
 import { CALC_KEYS, calcInputs, isCalc } from "../calc";
-import { recordingValues, validFuelSnapshot } from "../fuel-calculation";
+import { validFuelSnapshot } from "../fuel-calculation";
 import { isDieselFuel } from "../fuels";
 import { profile } from "../prefs";
-import { calcValues } from "../trip";
 import { CHART_PRESETS, chartPresetKeys, matchChartPreset, type ChartPresetId } from "../presets";
 import { cssVar } from "../theme";
 import { busy, button, clear, decimalsFor, displayValue, errorText, h, pidMatches, pidPickerText, pidTip, timestampForFile, toast, unitOf } from "../ui";
@@ -21,7 +20,15 @@ import { jumpToFault, recordingDurationMs, recordingKeys, seek } from "../playba
 import { playbackFaults } from "../playback-faults";
 import { eventLabel } from "../recording-events";
 import { readingLabel, startPolling } from "./dashboard";
-import { recordingFrameIndex, recordingStatistics, type ReadingStatistics, type RecordingRange } from "../recording-statistics";
+import {
+  DERIVED_WARMUP_S,
+  recordingFrameIndex,
+  recordingStatistics,
+  reportStatistics,
+  SessionDerivedTracker,
+  type ReadingStatistics,
+  type RecordingRange,
+} from "../recording-statistics";
 
 const PALETTE = ["--c1", "--c2", "--c3", "--c4", "--c5", "--c6"];
 const FALLBACK_COLORS = ["#22d3ee", "#a78bfa", "#f59e0b"];
@@ -138,26 +145,32 @@ export async function recordedSeries(
   const end = range ? Math.min(frames.length, recordingFrameIndex(frames, range.max, true) + 1) : frames.length;
   const stride = Math.max(1, Math.ceil((end - first) / 1500));
   const useDerived = keys.some(isCalc);
-  const valuesAt = recordingValues();
   const context = validFuelSnapshot(session.fuel_snapshot) ? session.fuel_snapshot : undefined;
+  const tracker = useDerived ? new SessionDerivedTracker(context) : null;
   const blocksPerYield = Math.max(1, Math.floor(8192 / stride));
-  if (useDerived) for (let i = 0; i < first && current(); i++) {
-    valuesAt(frames[i]);
-    if (i > 0 && i % 8192 === 0) await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  const warmupStart = useDerived && first > 0
+    ? Math.min(first, recordingFrameIndex(frames, Math.max(0, frames[first].t_ms / 1000 - DERIVED_WARMUP_S)))
+    : first;
+  if (tracker) for (let i = warmupStart; i < first && current(); i++) {
+    tracker.push(frames[i]);
+    if (i > warmupStart && (i - warmupStart) % 8192 === 0) await new Promise<void>((resolve) => setTimeout(resolve, 0));
   }
   let blocks = 0;
   for (let start = first; start < end && current(); start += stride) {
     const bins = keys.map((): RecordedBin => ({}));
     for (let i = start; i < Math.min(start + stride, end); i++) {
       const f = frames[i];
-      const calc = useDerived ? calcValues(valuesAt(f), context) : undefined;
+      const derived = tracker ? tracker.push(f) : undefined;
       const time = f.t_ms / 1000;
       for (let k = 0; k < keys.length; k++) {
         const key = keys[k];
-        const v = f.values[key] ?? calc?.[key];
+        const calcKey = key === "calc_fuel_flow" || key === "calc_economy";
+        const touched = !calcKey || (key === "calc_fuel_flow" ? !!derived?.fuelTouched : !!derived?.speedTouched);
+        if (calcKey && !touched) continue;
+        const v = f.values[key] ?? (key === "calc_fuel_flow" ? derived?.calc_fuel_flow : key === "calc_economy" ? derived?.calc_economy : undefined);
         const previous = lastRead[k];
         if (v === undefined || !Number.isFinite(v)) {
-          if (previous !== undefined && time > previous && f.missing?.includes(key)) {
+          if (previous !== undefined && time > previous && (calcKey || f.missing?.includes(key))) {
             appendBin(series[k], bins[k]);
             bins[k] = {};
             series[k].t.push(time);
@@ -245,6 +258,11 @@ export function mount(root: HTMLElement) {
   let statisticsGeneration = 0;
   let disposed = false;
   const fullStatistics = new Map<string, Promise<ReadingStatistics | null>>();
+  const reportStatsPromise: Promise<Map<string, ReadingStatistics> | null> = viewing?.report
+    ? Promise.resolve(reportStatistics(viewing.report))
+    : archive
+      ? api.historyReadReport(archive.id).then((report) => reportStatistics(report)).catch(() => null)
+      : Promise.resolve(null);
   const statisticsRows = new Map<string, HTMLElement>();
   const faultTimes = new Set(faults.map((e) => e.t_ms));
   const recordingMarkSet = new Set((recording?.marks ?? []).filter((ms) => Number.isFinite(ms) && ms >= 0));
@@ -564,7 +582,13 @@ export function mount(root: HTMLElement) {
     const keys = [...statisticsRows.keys()];
     const missing = keys.filter((key) => !fullStatistics.has(key));
     if (missing.length) {
-      const all = recordingStatistics(viewing.session, missing, undefined, true, () => !disposed);
+      const all = reportStatsPromise.then(async (fromReport) => {
+        const remaining = missing.filter((key) => !fromReport?.has(key));
+        const computed = remaining.length
+          ? await recordingStatistics(viewing.session, remaining, undefined, true, () => !disposed)
+          : new Map<string, ReadingStatistics | null>();
+        return new Map(missing.map((key) => [key, fromReport?.get(key) ?? computed.get(key) ?? null]));
+      });
       for (const key of missing) fullStatistics.set(key, all.then((data) => data.get(key) ?? null));
     }
     const all = Promise.all(keys.map((key) => fullStatistics.get(key)!));

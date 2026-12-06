@@ -54,6 +54,8 @@ pub struct ParamStats {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub observed_hz: Option<f64>,
     pub p05: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub median: Option<f64>,
     pub p95: f64,
     pub std_dev: f64,
     pub time_avg: Option<f64>,
@@ -68,6 +70,7 @@ pub struct SampleStats {
     pub mean: f64,
     pub max: f64,
     pub p05: f64,
+    pub median: f64,
     pub p95: f64,
     pub std_dev: f64,
 }
@@ -98,6 +101,7 @@ pub fn summarize_samples(values: &mut [f64]) -> Option<SampleStats> {
         mean,
         max: values[values.len() - 1],
         p05: percentile(0.05),
+        median: percentile(0.5),
         p95: percentile(0.95),
         std_dev: (squares / values.len() as f64).max(0.0).sqrt(),
     })
@@ -198,9 +202,9 @@ pub struct RecordingReport {
     pub duration_s: f64,
     pub frames: usize,
     pub marks: Vec<u64>,
-    /// Faults the program noticed by itself (black box).
+    /// Faults noticed automatically during the session.
     pub events: Vec<crate::session::Event>,
-    /// Saved by the black box around a fault.
+    /// Saved automatically around a fault.
     pub automatic: bool,
     pub diagnostics: Vec<Snapshot>,
     /// In catalog order.
@@ -214,14 +218,17 @@ pub struct RecordingReport {
 
 impl RecordingReport {
     pub fn from_session(s: &Session) -> Self {
-        let unit = |key: &str| {
-            s.pids
+        let unit = |key: &str| match key {
+            "calc_fuel_flow" => "L/h".to_owned(),
+            "calc_economy" => "km/L".to_owned(),
+            _ => s
+                .pids
                 .iter()
                 .find(|p| p.key == key)
                 .map(|p| p.unit.clone())
-                .unwrap_or_default()
+                .unwrap_or_default(),
         };
-        let raw_stats = stats(s);
+        let (raw_stats, coverage) = stats_and_coverage(s);
         let chart_bounds: std::collections::HashMap<&str, (u64, u64)> = raw_stats
             .iter()
             .filter_map(|(k, v)| {
@@ -251,6 +258,7 @@ impl RecordingReport {
                     max_gap_ms: v.max_gap_ms,
                     observed_hz,
                     p05: numbers.p05,
+                    median: Some(numbers.median),
                     p95: numbers.p95,
                     std_dev: numbers.std_dev,
                     time_avg: (v.covered_ms > 0).then(|| v.integral / v.covered_ms as f64),
@@ -275,7 +283,7 @@ impl RecordingReport {
             automatic: s.automatic,
             diagnostics: s.diagnostics.clone(),
             stats,
-            coverage: coverage(s),
+            coverage,
             findings,
             mixture_evaluated,
             charts,
@@ -310,12 +318,88 @@ pub const COVERAGE_MAX_GAP_MS: u64 = 2500;
 /// (seconds, value).
 type Point = (f64, f64);
 
-/// Totals per parameter, in catalog order (unknown names last).
-fn stats(s: &Session) -> Vec<(&str, Totals)> {
+fn record_sample<'a>(
+    acc: &mut BTreeMap<&'a str, Totals>,
+    k: &'a str,
+    v: f64,
+    t_ms: u64,
+    phase_rpm: Option<f64>,
+    sender: Option<f64>,
+) {
+    if !v.is_finite() {
+        return;
+    }
+    let e = acc.entry(k).or_default();
+    let phase = match phase_rpm {
+        Some(rpm) if rpm >= RUNNING_RPM => &mut e.phases.running,
+        Some(_) => &mut e.phases.stopped_or_starting,
+        None => &mut e.phases.unknown,
+    };
+    let range = phase.get_or_insert(Range { min: v, max: v });
+    range.min = range.min.min(v);
+    range.max = range.max.max(v);
+    e.values.push(v);
+    e.first_ms.get_or_insert(t_ms);
+    if let Some(prev_t) = e.last_sample_ms.replace(t_ms) {
+        let gap = t_ms.saturating_sub(prev_t);
+        e.max_gap_ms = Some(e.max_gap_ms.unwrap_or(0).max(gap));
+    }
+    if let Some((t, previous)) = e.last {
+        let dt = t_ms.saturating_sub(t);
+        if dt <= COVERAGE_MAX_GAP_MS {
+            let value = if k == "closed_loop_b1" {
+                previous
+            } else {
+                (previous + v) / 2.0
+            };
+            e.integral += dt as f64 * value;
+            e.covered_ms += dt;
+        }
+    }
+    e.last = Some((t_ms, v));
+    if let Some(sender) = sender.filter(|id| id.fract() == 0.0 && (0.0..=536_870_911.0).contains(id))
+    {
+        e.sources.insert(sender as u32);
+    } else {
+        e.unknown_sources += 1;
+    }
+}
+
+/// Totals per parameter (including derived fuel flow and economy) plus minute coverage in a single frame pass.
+fn stats_and_coverage(s: &Session) -> (Vec<(&str, Totals)>, Vec<Coverage>) {
     let mut acc: BTreeMap<&str, Totals> = BTreeMap::new();
     let mut precise = false;
     let mut rpm = None;
+    let mut fuel_tracker = crate::fuel::SessionFuelTracker::new(s.fuel_snapshot.as_ref());
+    let mut prev_lph_some = false;
+    let mut prev_eco_some = false;
+
+    let cov_setup = s.frames.last().map(|last| {
+        let step = 60_000.max(last.t_ms.div_ceil(120));
+        let count = last.t_ms.div_ceil(step).max(1) as usize;
+        let bins = (0..count)
+            .map(|i| Coverage {
+                from_s: (i as u64 * step) as f64 / 1000.0,
+                to_s: ((i as u64 + 1).saturating_mul(step).min(last.t_ms)) as f64 / 1000.0,
+                ..Coverage::default()
+            })
+            .collect::<Vec<_>>();
+        (step, count, bins)
+    });
+    let mut cov = cov_setup;
+
     for f in &s.frames {
+        if let Some((step, count, ref mut bins)) = cov {
+            let bin = &mut bins[(f.t_ms / step).min(count as u64 - 1) as usize];
+            bin.frames += 1;
+            bin.precise_frames += usize::from(f.precise);
+            for (key, value) in &f.values {
+                if value.is_finite() && !bin.keys.contains(key) {
+                    bin.keys.insert(key.to_owned());
+                }
+            }
+        }
+
         if f.precise && !precise {
             rpm = None;
             for (key, totals) in &mut acc {
@@ -339,94 +423,75 @@ fn stats(s: &Session) -> Vec<(&str, Totals)> {
         let phase_rpm = rpm
             .filter(|(t, _)| f.t_ms.saturating_sub(*t) <= COVERAGE_MAX_GAP_MS)
             .map(|(_, value)| value);
-        for (k, v) in &f.values {
-            if !v.is_finite() {
-                continue;
+        for (k, &v) in &f.values {
+            record_sample(
+                &mut acc,
+                k,
+                v,
+                f.t_ms,
+                phase_rpm,
+                f.sources.get(k).copied(),
+            );
+        }
+
+        let derived = fuel_tracker.push(f);
+        if derived.fuel_touched {
+            if let Some(lph) = derived.lph {
+                record_sample(&mut acc, "calc_fuel_flow", lph, f.t_ms, phase_rpm, None);
+            } else if prev_lph_some {
+                let e = acc.entry("calc_fuel_flow").or_default();
+                e.missing_count += 1;
+                e.last = None;
             }
-            let e = acc.entry(k).or_default();
-            let phase = match phase_rpm {
-                Some(rpm) if rpm >= RUNNING_RPM => &mut e.phases.running,
-                Some(_) => &mut e.phases.stopped_or_starting,
-                None => &mut e.phases.unknown,
-            };
-            let range = phase.get_or_insert(Range { min: *v, max: *v });
-            range.min = range.min.min(*v);
-            range.max = range.max.max(*v);
-            e.values.push(*v);
-            e.first_ms.get_or_insert(f.t_ms);
-            if let Some(prev_t) = e.last_sample_ms.replace(f.t_ms) {
-                let gap = f.t_ms.saturating_sub(prev_t);
-                e.max_gap_ms = Some(e.max_gap_ms.unwrap_or(0).max(gap));
+            prev_lph_some = derived.lph.is_some();
+        }
+        if derived.speed_touched {
+            if let Some(eco) = derived.economy {
+                record_sample(&mut acc, "calc_economy", eco, f.t_ms, phase_rpm, None);
+            } else if prev_eco_some {
+                let e = acc.entry("calc_economy").or_default();
+                e.missing_count += 1;
+                e.last = None;
             }
-            if let Some((t, previous)) = e.last {
-                let dt = f.t_ms.saturating_sub(t);
-                if dt <= COVERAGE_MAX_GAP_MS {
-                    let value = if k == "closed_loop_b1" {
-                        previous
-                    } else {
-                        (previous + v) / 2.0
-                    };
-                    e.integral += dt as f64 * value;
-                    e.covered_ms += dt;
-                }
-            }
-            e.last = Some((f.t_ms, *v));
-            if let Some(sender) = f
-                .sources
-                .get(k)
-                .filter(|id| id.fract() == 0.0 && (0.0..=536_870_911.0).contains(*id))
-            {
-                e.sources.insert(*sender as u32);
-            } else {
-                e.unknown_sources += 1;
-            }
+            prev_eco_some = derived.economy.is_some();
         }
     }
-    let order = |k: &str| s.pids.iter().position(|p| p.key == k).unwrap_or(usize::MAX);
+
+    let order = |k: &str| {
+        s.pids
+            .iter()
+            .position(|p| p.key == k)
+            .unwrap_or_else(|| match k {
+                "calc_fuel_flow" => s.pids.len(),
+                "calc_economy" => s.pids.len() + 1,
+                _ => usize::MAX,
+            })
+    };
     let mut out: Vec<_> = acc.into_iter().collect();
     out.sort_by_key(|(k, _)| order(k));
-    out
+
+    let mut merged: Vec<Coverage> = Vec::new();
+    if let Some((_, _, bins)) = cov {
+        for bin in bins {
+            match merged.last_mut() {
+                Some(previous)
+                    if previous.keys == bin.keys
+                        && (previous.precise_frames == 0) == (bin.precise_frames == 0) =>
+                {
+                    previous.to_s = bin.to_s;
+                    previous.frames += bin.frames;
+                    previous.precise_frames += bin.precise_frames;
+                }
+                _ => merged.push(bin),
+            }
+        }
+    }
+    (out, merged)
 }
 
-/// Groups real samples into minute intervals (wider for long recordings).
+#[cfg(test)]
 fn coverage(s: &Session) -> Vec<Coverage> {
-    let Some(last) = s.frames.last() else {
-        return Vec::new();
-    };
-    let step = 60_000.max(last.t_ms.div_ceil(120));
-    let count = last.t_ms.div_ceil(step).max(1) as usize;
-    let mut bins = (0..count)
-        .map(|i| Coverage {
-            from_s: (i as u64 * step) as f64 / 1000.0,
-            to_s: ((i as u64 + 1).saturating_mul(step).min(last.t_ms)) as f64 / 1000.0,
-            ..Coverage::default()
-        })
-        .collect::<Vec<_>>();
-    for f in &s.frames {
-        let bin = &mut bins[(f.t_ms / step).min(count as u64 - 1) as usize];
-        bin.frames += 1;
-        bin.precise_frames += usize::from(f.precise);
-        for (key, value) in &f.values {
-            if value.is_finite() && !bin.keys.contains(key) {
-                bin.keys.insert(key.to_owned());
-            }
-        }
-    }
-    let mut merged: Vec<Coverage> = Vec::new();
-    for bin in bins {
-        match merged.last_mut() {
-            Some(previous)
-                if previous.keys == bin.keys
-                    && (previous.precise_frames == 0) == (bin.precise_frames == 0) =>
-            {
-                previous.to_s = bin.to_s;
-                previous.frames += bin.frames;
-                previous.precise_frames += bin.precise_frames;
-            }
-            _ => merged.push(bin),
-        }
-    }
-    merged
+    stats_and_coverage(s).1
 }
 
 /// Lowest and highest value of each time slice across all chart keys in a single frame pass.

@@ -35,7 +35,8 @@ function dtcItem(d: DtcInfo): HTMLElement {
 const hex = (n: number) => `$${n.toString(16).toUpperCase().padStart(2, "0")}`;
 
 export function monitorName(r: TestResult): string {
-  const bankSensor = { bank: Math.floor((r.index - 1) / 4) + 1, sensor: ((r.index - 1) % 4) + 1 };
+  const idx = Math.max(1, r.index);
+  const bankSensor = { bank: Math.floor((idx - 1) / 4) + 1, sensor: ((idx - 1) % 4) + 1 };
   return t(`mode06.groups.${r.group}`, { n: r.index, id: hex(r.mid), ...bankSensor });
 }
 

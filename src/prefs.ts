@@ -197,7 +197,7 @@ export function parsePrefs(raw: unknown): Prefs {
     const base = newProfile(t("profiles.newName", { n: i + 1 }), id);
     const merged = { ...base, ...p, id };
     const turbo = typeof merged.turbo === "boolean" ? merged.turbo : null;
-    const fills = Array.isArray(merged.fills) ? merged.fills.filter(isFill) : [];
+    const fills = (Array.isArray(merged.fills) ? merged.fills.filter(isFill) : []).slice(-200);
     // Previous versions stored their defaults as ordinary values.
     const legacy = !Object.hasOwn(p, "turbo");
     const displacementL = validDisplacement(legacy && merged.displacementL === 1.6 ? null : merged.displacementL);
@@ -273,9 +273,13 @@ export function prefs(): Prefs {
   return cache;
 }
 
-/** Puts restored preferences in place of the current ones (see backup.ts). */
+/** Puts restored preferences in place of the current ones. */
 export function replacePrefs(next: Prefs) {
-  const checked = { ...next, profiles: uniqueProfileVins(next.profiles) };
+  const checked = {
+    ...next,
+    profiles: uniqueProfileVins(next.profiles),
+    savedPanels: next.savedPanels.slice(-100),
+  };
   if (demoPrefs) {
     demoPrefs = checked;
     return;

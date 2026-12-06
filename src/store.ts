@@ -118,7 +118,7 @@ export const state = {
   vehicle: null as VehicleInfo | null,
   ecus: null as EcuInfo[] | null,
   /** A recording opened from disk, shown on the Charts screen. */
-  viewSession: null as { name: string; session: Session; archive?: HistoryEntry } | null,
+  viewSession: null as { name: string; session: Session; archive?: HistoryEntry; report?: import("./api").RecordingReport } | null,
   /** A recording being replayed as if it were live (see playback.ts). */
   playback: null as import("./playback").Playback | null,
   appVersion: "",
@@ -153,8 +153,15 @@ export function emit(topic: Topic) {
   });
 }
 
+let catalogRef: PidMeta[] | null = null;
+let catalogIndex = new Map<string, PidMeta>();
+
 export function meta(key: string): PidMeta | undefined {
-  const m = state.catalog.find((p) => p.key === key);
+  if (catalogRef !== state.catalog || catalogIndex.size !== state.catalog.length) {
+    catalogRef = state.catalog;
+    catalogIndex = new Map(state.catalog.map((p) => [p.key, p]));
+  }
+  const m = catalogIndex.get(key);
   if (m) return m;
   const p = state.maker.get(key);
   return p && { pid: 0, key, unit: p.unit, min: p.min, max: p.max, category: "vehicle" };
@@ -370,7 +377,7 @@ function addGap(key: string, t: number) {
 function appendPoint(s: Series, t: number, v: number | null) {
   s.t.push(t);
   s.v.push(v);
-  if (s.t.length > MAX_POINTS) {
+  if (s.t.length > MAX_POINTS + 512) {
     s.t.splice(0, s.t.length - MAX_POINTS);
     s.v.splice(0, s.v.length - MAX_POINTS);
   }

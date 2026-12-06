@@ -275,6 +275,12 @@ where
         let (tx, rx) = std::sync::mpsc::channel();
         let job_phase = phase.clone();
         w.call_async(interrupts_live, move |elm| {
+            struct DeadlineGuard<'a>(&'a mut Elm327);
+            impl Drop for DeadlineGuard<'_> {
+                fn drop(&mut self) {
+                    self.0.set_deadline(None);
+                }
+            }
             if Instant::now() >= deadline
                 || job_phase
                     .compare_exchange(QUEUED, RUNNING, Ordering::Relaxed, Ordering::Relaxed)
@@ -283,7 +289,9 @@ where
                 let _ = tx.send(Err(ObdError::Timeout));
                 return;
             }
-            let _ = tx.send(f(elm));
+            elm.set_deadline(Some(deadline));
+            let guard = DeadlineGuard(elm);
+            let _ = tx.send(f(guard.0));
         })?;
         rx
     };

@@ -4,6 +4,9 @@
 //! (see `src/locales/`). Formulas follow SAE J1979 / ISO 15031-5 and were
 //! cross-checked with the open-source project provrb/obdium (GPL-3.0).
 
+use std::collections::HashMap;
+use std::sync::LazyLock;
+
 use serde::{Deserialize, Serialize};
 
 use crate::{ObdError, Result};
@@ -1124,20 +1127,43 @@ pub static PIDS: &[PidDef] = &[
     ),
 ];
 
+static KEY_INDEX: LazyLock<HashMap<&'static str, usize>> = LazyLock::new(|| {
+    PIDS.iter()
+        .enumerate()
+        .map(|(i, d)| (d.key, i))
+        .collect()
+});
+
+static PID_INDEX: LazyLock<HashMap<u8, Vec<usize>>> = LazyLock::new(|| {
+    let mut map: HashMap<u8, Vec<usize>> = HashMap::new();
+    for (i, d) in PIDS.iter().enumerate() {
+        map.entry(d.pid).or_default().push(i);
+    }
+    map
+});
+
 /// Every key reported by one PID (most PIDs have a single one).
 pub fn defs_for(pid: u8) -> impl Iterator<Item = &'static PidDef> {
-    PIDS.iter().filter(move |d| d.pid == pid)
+    PID_INDEX
+        .get(&pid)
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
+        .iter()
+        .map(|&i| &PIDS[i])
 }
 
 /// Pseudo PID used for the adapter's own battery voltage reading (`ATRV`).
 pub const BATTERY_VOLTAGE_KEY: &str = "battery_voltage";
 
 pub fn find_by_key(key: &str) -> Option<&'static PidDef> {
-    PIDS.iter().find(|d| d.key == key)
+    KEY_INDEX.get(key).map(|&i| &PIDS[i])
 }
 
 pub fn find(pid: u8) -> Option<&'static PidDef> {
-    PIDS.iter().find(|d| d.pid == pid)
+    PID_INDEX
+        .get(&pid)
+        .and_then(|idxs| idxs.first())
+        .map(|&i| &PIDS[i])
 }
 
 /// Full catalog for the UI, plus the `ATRV` pseudo PID.

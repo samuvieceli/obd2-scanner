@@ -175,4 +175,39 @@ describe("long-term fuel trim", () => {
     expect(alerts.getActiveAlerts()).toEqual([]);
     expect(alerts.getAlertHistory()[0].clearedAt).not.toBeNull();
   });
+
+  it("uses independent hysteresis margins for above vs below bounds, resets on seek, and clears state when disabled", async () => {
+    const { saveProfile } = await import("./prefs");
+    const prefsMod = await import("./prefs");
+    const { emit } = await import("./store");
+    const { alerts, send } = await setup();
+
+    saveProfile({
+      alerts: [{ key: "coolant_temp", enabled: true, above: 100, below: 10 }],
+    });
+    // Low limit is 10 -> 2% margin is 0.2 (belowMargin), NOT 2.0 (aboveMargin from 100).
+    send({ coolant_temp: 8, rpm: 1200 });
+    send({ coolant_temp: 8, rpm: 1200 });
+    expect(alerts.activeAlerts.has("coolant_temp")).toBe(true);
+    send({ coolant_temp: 10.5, rpm: 1200 }); // 10.5 > 10.2 -> should clear immediately!
+    expect(alerts.activeAlerts.has("coolant_temp")).toBe(false);
+
+    // Seek resets counters/active alerts cleanly.
+    send({ coolant_temp: 120, rpm: 1200 });
+    send({ coolant_temp: 120, rpm: 1200 });
+    expect(alerts.activeAlerts.has("coolant_temp")).toBe(true);
+    emit("seek");
+    expect(alerts.activeAlerts.size).toBe(0);
+    expect(alerts.getActiveAlerts()).toEqual([]);
+
+    // Disabling alerts clears active details & closes open history entries.
+    send({ coolant_temp: 120, rpm: 1200 });
+    send({ coolant_temp: 120, rpm: 1200 });
+    expect(alerts.getActiveAlerts()).toHaveLength(1);
+    prefsMod.savePrefs({ alertsEnabled: false });
+    send({ coolant_temp: 120, rpm: 1200 });
+    expect(alerts.activeAlerts.size).toBe(0);
+    expect(alerts.getActiveAlerts()).toEqual([]);
+    expect(alerts.getAlertHistory().every((e) => e.clearedAt !== null)).toBe(true);
+  });
 });

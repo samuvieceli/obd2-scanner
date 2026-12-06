@@ -481,7 +481,7 @@ export interface RecordingReport {
     key: string; unit: string; min: number; avg: number; max: number; count: number;
     missing_count?: number; first_frame_ms?: number | null; last_frame_ms?: number | null;
     max_gap_ms?: number | null; observed_hz?: number | null;
-    p05?: number; p95?: number; std_dev?: number;
+    p05?: number; p95?: number; std_dev?: number; median?: number;
     time_avg?: number | null; covered_s?: number; sources?: number[]; unknown_sources?: number;
     phases?: { running?: ReportRange; stopped_or_starting?: ReportRange; unknown?: ReportRange };
   }[];

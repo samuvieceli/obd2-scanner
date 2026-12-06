@@ -115,9 +115,9 @@ function buildCheckpoints(session: Session): PlaybackCheckpoint[] {
   let nextMs = 0;
   for (let i = 0; i < frames.length; i++) {
     const f = frames[i];
-    while (f.t_ms >= nextMs) {
+    if (f.t_ms >= nextMs) {
       out.push(snapshot(i, nextMs));
-      nextMs += CHECKPOINT_INTERVAL_MS;
+      nextMs = (Math.floor(f.t_ms / CHECKPOINT_INTERVAL_MS) + 1) * CHECKPOINT_INTERVAL_MS;
     }
     const t = f.t_ms / 1000;
     if (lastFrameT !== undefined && t - lastFrameT > 10) {

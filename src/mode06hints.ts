@@ -123,10 +123,11 @@ function o2Hints(list: TestResult[]): Finding[] {
   for (const group of ["o2_sensor", "o2_heater"]) {
     const failed = new Set(list.filter((r) => r.group === group && r.scaled && !r.passed).map((r) => r.index));
     for (const index of [...failed].sort((a, b) => a - b)) {
+      const idx = Math.max(1, index);
       out.push({
         id: group === "o2_sensor" ? "o2_test_failed" : "o2_heater_test_failed",
         severity: "warning",
-        values: { bank: Math.floor((index - 1) / 4) + 1, sensor: ((index - 1) % 4) + 1 },
+        values: { bank: Math.floor((idx - 1) / 4) + 1, sensor: ((idx - 1) % 4) + 1 },
         causes: group === "o2_sensor" ? ["o2_worn", "exhaust_leak_o2", "sensor_wiring"] : ["o2_heater", "heater_fuse", "sensor_wiring"],
       });
     }

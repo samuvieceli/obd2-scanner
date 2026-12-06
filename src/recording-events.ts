@@ -8,15 +8,15 @@ import { toast } from "./ui";
 export function eventLabel(e: AutoEvent): string {
   switch (e.kind) {
     case "dtc_stored":
-      return t("blackbox.event.stored", { code: e.code ?? "" });
+      return t("recording.event.stored", { code: e.code ?? "" });
     case "dtc_pending":
-      return t("blackbox.event.pending", { code: e.code ?? "" });
+      return t("recording.event.pending", { code: e.code ?? "" });
     case "mil":
-      return e.code ? t("blackbox.event.milCode", { code: e.code }) : t("blackbox.event.mil");
+      return e.code ? t("recording.event.milCode", { code: e.code }) : t("recording.event.mil");
     case "alert":
-      return t("blackbox.event.alert", { name: e.code ? pidText(e.code).name : "" });
+      return t("recording.event.alert", { name: e.code ? pidText(e.code).name : "" });
     default:
-      return t("blackbox.event.manual");
+      return t("recording.event.manual");
   }
 }
 
@@ -28,5 +28,5 @@ export function eventsText(list: AutoEvent[]): string {
 /** After the user stops a recording in which faults were noticed. */
 export function recordingStoppedNotice(list: AutoEvent[]) {
   const faults = list.filter((e) => e.kind !== "manual");
-  if (faults.length) toast(t("blackbox.stoppedWithFaults", { what: eventsText(faults) }), "info");
+  if (faults.length) toast(t("recording.stoppedWithFaults", { what: eventsText(faults) }), "info");
 }
