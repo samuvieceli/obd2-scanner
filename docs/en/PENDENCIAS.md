@@ -47,5 +47,7 @@ Summary so a new agent (Claude, Codex or another) knows what is in progress befo
 | 2026-12-05 | Feature expansion | One-click quick post-connection check on the Connection screen (codes, check-engine light, readiness, and battery in ~2 s)? | Yes: reuses the lightweight pre-purchase step with a plain-language traffic light. | open |
 | 2026-12-05 | Feature expansion | Support for manufacturer (`mfr_*`) and calculated (`calc_*`) parameters in alert/black-box rules plus a session alert history? | Yes: leverages channels already being read and avoids losing alerts after the notice leaves the screen. | open |
 | 2026-12-05 | Feature expansion | "Copy ready prompt for AI" button (respecting Private mode) and visual margin bars in Mode 06? | Yes: makes MCP use easier and highlights passed tests close to the limit. | open |
+| 2026-12-07 | Platforms | Implement and package a Windows ARM (ARM64) version of the app? | Yes: leverage the current Windows codebase via CI builds and test on ARM hardware (or release initially as experimental without physical hardware testing). | open |
+| 2026-12-07 | Platforms | Implement and package a Linux version (adapting PDF export, keep-screen-on, USB/Bluetooth permissions, and packaging)? | Yes, as a separate step after Windows x64, starting with virtual-machine testing and volunteer car validation before declaring stable support. | open |
 
 Rows with status `done` or `declined` and the lower-impact audit findings live in `docs/en/PENDENCIAS-HISTORICO.md`. When a row is settled, move it there.
