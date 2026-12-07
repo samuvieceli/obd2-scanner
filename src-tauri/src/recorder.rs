@@ -14,6 +14,44 @@ use obd_core::session::{
 
 use crate::history::{Capture, HistoryVehicle, now_ms};
 
+/// Merges a diagnostic snapshot into `diagnostics`.
+///
+/// A session has at most one `DiagnosticMoment::End` snapshot: `Recorder::stop`
+/// records `link_stats` immediately on stop while final DTC/readiness reads may
+/// arrive slightly later (and appear both in memory and in `diagnostics.json`).
+/// Merging field-by-field prevents an empty `"end"` record and avoids
+/// duplicating the final snapshot when overlaying `diagnostics.json`.
+pub(crate) fn merge_diagnostic_snapshot(diagnostics: &mut Vec<Snapshot>, incoming: Snapshot) {
+    if incoming.moment == Some(DiagnosticMoment::End)
+        && let Some(existing) = diagnostics
+            .iter_mut()
+            .rev()
+            .find(|snap| snap.moment == Some(DiagnosticMoment::End))
+    {
+        existing.t_ms = existing.t_ms.max(incoming.t_ms);
+        if incoming.vehicle.is_some() {
+            existing.vehicle = incoming.vehicle;
+        }
+        if incoming.dtcs.is_some() {
+            existing.dtcs = incoming.dtcs;
+        }
+        if incoming.freeze.is_some() {
+            existing.freeze = incoming.freeze;
+        }
+        if incoming.readiness.is_some() {
+            existing.readiness = incoming.readiness;
+        }
+        if incoming.mode06.is_some() {
+            existing.mode06 = incoming.mode06;
+        }
+        if incoming.link_stats.is_some() {
+            existing.link_stats = incoming.link_stats;
+        }
+        return;
+    }
+    diagnostics.push(incoming);
+}
+
 /// Adds the unit and range of the manufacturer parameters the recording
 /// holds: they are not in the standard catalog copied at the start.
 fn describe_maker_keys(s: &mut Session) {
@@ -175,7 +213,7 @@ impl Recorder {
                 capture.vehicle.observed_vin(Some(vin));
                 s.vehicle.vin = capture.vehicle.vin.clone();
             }
-            s.diagnostics.push(snap.clone());
+            merge_diagnostic_snapshot(&mut s.diagnostics, snap.clone());
             return true;
         }
         match (self.last.as_mut(), self.last_capture.as_mut()) {
@@ -190,7 +228,7 @@ impl Recorder {
                     capture.vehicle.observed_vin(Some(vin));
                     s.vehicle.vin = capture.vehicle.vin.clone();
                 }
-                s.diagnostics.push(snap.clone());
+                merge_diagnostic_snapshot(&mut s.diagnostics, snap.clone());
                 true
             }
             _ => false,
@@ -460,5 +498,47 @@ mod tests {
         recorder.stop();
         recorder.remove_profile_data(&removed).unwrap();
         assert!(recorder.last.is_none() && recorder.last_capture.is_none());
+    }
+
+    #[test]
+    fn late_end_diagnostics_merge_into_stop_link_stats_snapshot() {
+        let mut r = Recorder::default();
+        r.start(Session::default(), HistoryVehicle::default());
+        let id = r.active_id().unwrap().to_owned();
+        r.attach(
+            &id,
+            &mut Snapshot {
+                moment: Some(DiagnosticMoment::Start),
+                dtcs: Some(serde_json::json!({"stored": []})),
+                ..Default::default()
+            },
+        );
+        r.push(frame(850.0), Instant::now());
+        r.set_link_stats(
+            Some(&id),
+            LinkStats {
+                ok_cycles: 42,
+                rate_hz: 6.0,
+                ..Default::default()
+            },
+        );
+        r.stop();
+
+        let mut end_diag = Snapshot {
+            moment: Some(DiagnosticMoment::End),
+            dtcs: Some(serde_json::json!({"stored": [], "pending": []})),
+            readiness: Some(serde_json::json!({"mil_on": false})),
+            ..Default::default()
+        };
+        assert!(r.attach(&id, &mut end_diag));
+
+        let last = r.last.as_ref().unwrap();
+        assert_eq!(last.diagnostics.len(), 2);
+        assert_eq!(last.diagnostics[0].moment, Some(DiagnosticMoment::Start));
+        let end = &last.diagnostics[1];
+        assert_eq!(end.moment, Some(DiagnosticMoment::End));
+        assert_eq!(end.link_stats.as_ref().map(|s| s.ok_cycles), Some(42));
+        assert!(end.dtcs.is_some());
+        assert!(end.readiness.is_some());
     }
 }
