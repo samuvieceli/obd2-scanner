@@ -681,6 +681,14 @@ impl Export<'_> {
     pub fn prepare(&self) -> Result<PreparedExport<'_>> {
         let mut filter = self.report_filter();
         let (context_json, channels, blocks) = if let Some(session) = self.session {
+            let computed;
+            let report = match self.report {
+                Some(r) => r,
+                None => {
+                    computed = RecordingReport::from_session(session);
+                    &computed
+                }
+            };
             let mut context = serde_json::json!({
                 "format_version": session.format_version,
                 "started_at_unix_ms": session.started_at_unix_ms,
@@ -689,7 +697,7 @@ impl Export<'_> {
                 "protocol": session.protocol,
                 "vehicle": session.vehicle,
                 "fuel_snapshot": session.fuel_snapshot,
-                "channel_catalog": metadata::channel_catalog(session),
+                "channel_catalog": metadata::channel_catalog(session, Some(report)),
                 "pid_support_snapshots": metadata::pid_support_snapshots(session),
                 "diagnostics": metadata::diagnostics_for_context(session),
                 "events": session.events,
@@ -1560,6 +1568,63 @@ mod tests {
         assert!(!md.contains("Meu Onix"), "{md}");
         assert!(!md.contains(&hex_vin), "{md}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn derived_fuel_channels_keep_units_in_stats_and_catalog() {
+        let session = Session {
+            format_version: 3,
+            started_at_unix_ms: 1_764_411_673_000,
+            fuel_snapshot: Some(obd_core::session::FuelSnapshot {
+                fuel: "auto".into(),
+                fuel_region: "br".into(),
+                displacement_l: None,
+                volumetric_eff: None,
+                turbo: None,
+                allow_map: Some(false),
+                maf_factor: 1.0,
+                maf_calibrated: false,
+                map_calibrated: false,
+            }),
+            frames: vec![
+                Frame {
+                    t_ms: 0,
+                    values: [("rpm", 1500.0), ("speed", 40.0), ("maf", 6.0)].into(),
+                    ..Default::default()
+                },
+                Frame {
+                    t_ms: 500,
+                    values: [("rpm", 1600.0), ("speed", 45.0), ("maf", 6.5)].into(),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let report = RecordingReport::from_session(&session);
+        let export = Export {
+            vin: None,
+            profile_name: None,
+            session: Some(&session),
+            report: Some(&report),
+            annotations: &[],
+            debug: None,
+            debug_jsonl: None,
+            privacy: Privacy::Private,
+            portuguese: true,
+        };
+        let summary = export.summary().unwrap();
+        let sum_json: Value = serde_json::from_str(extract_fences(&summary)[0].1).unwrap();
+        assert_eq!(sum_json["statistics"]["channels"]["calc_fuel_flow"]["unit"], "L/h");
+        assert_eq!(sum_json["statistics"]["channels"]["calc_economy"]["unit"], "km/L");
+
+        let mut direct_bytes = Vec::new();
+        export.write(&mut direct_bytes, &summary, AnalysisFormat::Direct).unwrap();
+        let direct_md = String::from_utf8(direct_bytes).unwrap();
+        let ctx_json: Value = serde_json::from_str(extract_fences(&direct_md)[1].1).unwrap();
+        assert_eq!(ctx_json["channel_catalog"]["calc_fuel_flow"]["source"], "derived");
+        assert_eq!(ctx_json["channel_catalog"]["calc_fuel_flow"]["unit"], "L/h");
+        assert_eq!(ctx_json["channel_catalog"]["calc_economy"]["source"], "derived");
+        assert_eq!(ctx_json["channel_catalog"]["calc_economy"]["unit"], "km/L");
     }
 
     fn uuid_simple() -> String {

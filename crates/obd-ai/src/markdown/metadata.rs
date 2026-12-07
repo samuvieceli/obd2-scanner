@@ -12,6 +12,18 @@ use crate::iso_utc;
 pub const SCHEMA_VERSION: &str = "3.0.0";
 pub const BLOCK_MS: u64 = 300_000;
 
+fn resolve_unit<'a>(
+    key: &str,
+    units: &BTreeMap<&str, &'a str>,
+    stat_unit: Option<&'a str>,
+) -> Option<&'a str> {
+    units
+        .get(key)
+        .copied()
+        .or_else(|| pid::find_by_key(key).map(|def| def.unit))
+        .or_else(|| stat_unit.filter(|u| !u.is_empty()))
+}
+
 fn channel_stats(session: &Session, report: &RecordingReport) -> BTreeMap<String, Value> {
     let stats: BTreeMap<_, _> = report
         .stats
@@ -36,12 +48,7 @@ fn channel_stats(session: &Session, report: &RecordingReport) -> BTreeMap<String
         let mut entry = Map::new();
         entry.insert(
             "unit".into(),
-            json!(
-                units
-                    .get(key)
-                    .copied()
-                    .or_else(|| pid::find_by_key(key).map(|def| def.unit))
-            ),
+            json!(resolve_unit(key, &units, Some(stat.unit.as_str()))),
         );
         entry.insert("valid_count".into(), json!(stat.count));
         entry.insert("missing_count".into(), json!(stat.missing_count));
@@ -63,15 +70,7 @@ fn channel_stats(session: &Session, report: &RecordingReport) -> BTreeMap<String
     }
     for (key, missing) in missing_only {
         let mut entry = Map::new();
-        entry.insert(
-            "unit".into(),
-            json!(
-                units
-                    .get(key)
-                    .copied()
-                    .or_else(|| pid::find_by_key(key).map(|def| def.unit))
-            ),
-        );
+        entry.insert("unit".into(), json!(resolve_unit(key, &units, None)));
         entry.insert("valid_count".into(), json!(0));
         entry.insert("missing_count".into(), json!(missing));
         entry.insert("first_frame_ms".into(), Value::Null);
@@ -208,7 +207,10 @@ pub(super) fn summary(session: &Session, report: &RecordingReport) -> Value {
     })
 }
 
-pub(super) fn channel_catalog(session: &Session) -> BTreeMap<&str, Value> {
+pub(super) fn channel_catalog<'a>(
+    session: &'a Session,
+    report: Option<&'a RecordingReport>,
+) -> BTreeMap<&'a str, Value> {
     let recorded: BTreeMap<_, _> = session
         .pids
         .iter()
@@ -222,6 +224,11 @@ pub(super) fn channel_catalog(session: &Session) -> BTreeMap<&str, Value> {
                 .frames
                 .iter()
                 .flat_map(|frame| frame.missing.iter().map(String::as_str)),
+        )
+        .chain(
+            report
+                .into_iter()
+                .flat_map(|r| r.stats.iter().map(|s| s.key.as_str())),
         )
         .collect();
     keys.into_iter()

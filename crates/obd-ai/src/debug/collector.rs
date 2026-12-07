@@ -69,6 +69,82 @@ impl CapturedEvent {
     }
 }
 
+fn parse_hex_bytes(compact: &str) -> Option<Vec<u8>> {
+    if compact.len() < 6
+        || !compact.len().is_multiple_of(2)
+        || !compact.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return None;
+    }
+    (0..compact.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&compact[i..i + 2], 16).ok())
+        .collect()
+}
+
+fn is_negative_iso_tp_payload(data: &[u8]) -> bool {
+    let Some(&pci) = data.first() else {
+        return false;
+    };
+    match pci >> 4 {
+        // Single frame: low nibble holds payload length; negative reply is `7F <sid> <nrc>`.
+        0 => (pci & 0x0F) >= 3 && data.len() >= 4 && data[1] == 0x7F,
+        // First frame: low nibble + next byte hold length, service starts at byte 2.
+        1 => data.len() >= 5 && data[2] == 0x7F,
+        // Consecutive (`2x`) and flow-control (`3x`) frames never start a service reply.
+        _ => false,
+    }
+}
+
+fn is_negative_obd_line(raw_line: &str) -> bool {
+    let trimmed = raw_line.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    // Unheadered ISO-TP multi-frame (`0: ...` / `1: ...`): only frame 0 starts the message.
+    let body = if let Some((prefix, rest)) = trimmed.split_once(':') {
+        let idx_str = prefix.trim();
+        if idx_str.is_empty() || !idx_str.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return false;
+        }
+        if u32::from_str_radix(idx_str, 16).ok() != Some(0) {
+            return false;
+        }
+        rest
+    } else {
+        trimmed
+    };
+    let compact: String = body.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+    if compact.len() < 6 || !compact.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return false;
+    }
+    if compact.len().is_multiple_of(2) {
+        if let Some(bytes) = parse_hex_bytes(&compact) {
+            // Unheadered reply starting with `7F <sid> <nrc>` (a 29-bit CAN ID is <= 0x1FFFFFFF,
+            // so its first byte is <= 0x1F and never collides with 0x7F).
+            if bytes[0] == 0x7F {
+                return true;
+            }
+            if compact.len() >= 16
+                && let Ok(id) = u32::from_str_radix(&compact[..8], 16)
+                && id <= 0x1FFF_FFFF
+                && let Some(data) = parse_hex_bytes(&compact[8..])
+            {
+                return is_negative_iso_tp_payload(&data);
+            }
+        }
+        return false;
+    }
+    // Odd nibble count: 11-bit CAN ID (3 nibbles) + PCI + at least 3 payload bytes.
+    compact.len() >= 11
+        && u32::from_str_radix(&compact[..3], 16).is_ok_and(|id| id <= 0x7FF)
+        && parse_hex_bytes(&compact[3..]).is_some_and(|data| is_negative_iso_tp_payload(&data))
+}
+
+fn is_negative_obd_response(upper: &str) -> bool {
+    upper.lines().any(is_negative_obd_line)
+}
+
 /// Returns `true` if an ELM line during live polling represents an anomaly
 /// worth keeping even when routine PID traffic is suppressed.
 pub fn is_elm_anomaly(dir: Option<Dir>, text: &str) -> bool {
@@ -76,6 +152,9 @@ pub fn is_elm_anomaly(dir: Option<Dir>, text: &str) -> bool {
         return true;
     }
     let upper = text.to_ascii_uppercase();
+    if dir != Some(Dir::Tx) && is_negative_obd_response(&upper) {
+        return true;
+    }
     [
         "TIMEOUT",
         "ERROR",
@@ -89,7 +168,6 @@ pub fn is_elm_anomaly(dir: Option<Dir>, text: &str) -> bool {
         "LV RESET",
         "ACT ALERT",
         "CAN ",
-        "7F ",
         "?",
     ]
     .iter()
@@ -439,6 +517,22 @@ mod tests {
         assert!(is_elm_anomaly(Some(Dir::Info), "timeout after 300ms"));
         assert!(is_elm_anomaly(Some(Dir::Rx), "NO DATA"));
         assert!(is_elm_anomaly(Some(Dir::Rx), "7F 01 12"));
+        assert!(is_elm_anomaly(Some(Dir::Rx), "7E8 03 7F 01 12"));
+        assert!(is_elm_anomaly(Some(Dir::Rx), "18 DA F1 11 03 7F 22 31"));
+        assert!(is_elm_anomaly(Some(Dir::Rx), "18DAF111037F2231"));
+        assert!(is_elm_anomaly(Some(Dir::Rx), "009 \n0: 7F 09 12 AA AA AA"));
+        assert!(!is_elm_anomaly(Some(Dir::Rx), "41 06 7F 07 78"));
+        assert!(!is_elm_anomaly(Some(Dir::Rx), "18 DA F1 11 07 41 04 4A 06 7F 07 76"));
+        assert!(!is_elm_anomaly(Some(Dir::Rx), "7E8 06 41 06 7F 07 78 AA"));
+        assert!(!is_elm_anomaly(
+            Some(Dir::Rx),
+            "18 DA F1 11 21 7F 01 12 00 00 00 00"
+        ));
+        assert!(!is_elm_anomaly(
+            Some(Dir::Rx),
+            "009 \n0: 41 68 07 40 40 41 \n1: 7F 28 28 AA AA AA AA"
+        ));
+        assert!(!is_elm_anomaly(Some(Dir::Tx), "7F 01 12"));
         assert!(is_elm_anomaly(Some(Dir::Rx), "?"));
     }
 }

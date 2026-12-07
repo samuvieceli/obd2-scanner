@@ -708,7 +708,9 @@ pub(crate) fn build_derived_artifacts(
                 read_optional_json::<Vec<Snapshot>>(&folder.join("diagnostics.json"))?;
             let mut overlay = mem.clone();
             if let Some(snaps) = extra_snapshots {
-                overlay.diagnostics.extend(snaps);
+                for snap in snaps {
+                    crate::recorder::merge_diagnostic_snapshot(&mut overlay.diagnostics, snap);
+                }
             }
             if let Some(vin) = &meta.vehicle.vin {
                 overlay.vehicle.vin = Some(vin.clone());
@@ -918,7 +920,7 @@ pub(crate) fn append_diagnostics_locked(
     item.revision = item.revision.saturating_add(1);
     item.diagnostics_revision = item.diagnostics_revision.saturating_add(1);
     item.derived_ready = false;
-    snapshots.push(snap);
+    crate::recorder::merge_diagnostic_snapshot(&mut snapshots, snap);
     write_json(&path, &snapshots)?;
     write_json(&folder.join(META_FILE), &item)?;
     if vk.is_some() {
@@ -1046,7 +1048,9 @@ fn load_from(root: &Path, id: &str) -> CmdResult<Session> {
     let mut session = crate::read_session(&folder.join(SESSION_FILE))?;
     let path = folder.join("diagnostics.json");
     if let Some(snapshots) = read_optional_json::<Vec<Snapshot>>(&path)? {
-        session.diagnostics.extend(snapshots);
+        for snap in snapshots {
+            crate::recorder::merge_diagnostic_snapshot(&mut session.diagnostics, snap);
+        }
     }
     if let Some(vin) = entry.vehicle.vin {
         session.vehicle.vin = Some(vin);
@@ -1801,5 +1805,72 @@ mod tests {
         assert!(!root.exists());
         assert!(parts("session:../../somewhere").is_err());
         assert!(parts("debug:../somewhere").is_err());
+    }
+
+    #[test]
+    fn end_diagnostics_are_merged_and_not_duplicated_across_memory_and_disk() {
+        let state = state();
+        let root = root(&state).unwrap();
+        let now = now_ms();
+        let vehicle = HistoryVehicle {
+            vin: Some(VIN_A.into()),
+            ..Default::default()
+        };
+
+        let mut s = session(now - 5_000);
+        s.diagnostics = vec![
+            Snapshot {
+                t_ms: 500,
+                moment: Some(obd_core::session::DiagnosticMoment::Start),
+                dtcs: Some(serde_json::json!({"stored": []})),
+                ..Default::default()
+            },
+            Snapshot {
+                t_ms: 4_000,
+                moment: Some(obd_core::session::DiagnosticMoment::End),
+                link_stats: Some(obd_core::session::LinkStats {
+                    ok_cycles: 100,
+                    rate_hz: 5.9,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        ];
+        let capture = Capture::new(vehicle, now - 5_000);
+        let id = capture.id.clone();
+        archive_session_raw(&state, &capture, now, 4_000, &s, None).unwrap();
+
+        // Simulate `add_recording_diagnostics`: attaches to in-memory session AND appends to diagnostics.json.
+        let mut mem_session = s.clone();
+        let mut end_snap = Snapshot {
+            t_ms: 4_000,
+            moment: Some(obd_core::session::DiagnosticMoment::End),
+            dtcs: Some(serde_json::json!({"stored": [], "pending": [], "permanent": []})),
+            readiness: Some(serde_json::json!({"mil_on": false})),
+            ..Default::default()
+        };
+        crate::recorder::merge_diagnostic_snapshot(&mut mem_session.diagnostics, end_snap.clone());
+        end_snap.t_ms = 4_000;
+        assert!(append_diagnostics(&state, &id, end_snap, true).unwrap());
+
+        build_derived_artifacts(&state, &id, Some(&mem_session), Privacy::Private, true, |_| {}).unwrap();
+        let code_md = fs::read_to_string(root.join(&id).join(CODE_MD_FILE)).unwrap();
+        assert_eq!(code_md.matches(r#""moment":"end""#).count(), 2); // once in summary diagnostic_snapshots, once in context diagnostics
+
+        let loaded = load_from(&root, &format!("session:{id}")).unwrap();
+        assert_eq!(loaded.diagnostics.len(), 2);
+        let loaded_end = &loaded.diagnostics[1];
+        assert_eq!(
+            loaded_end.moment,
+            Some(obd_core::session::DiagnosticMoment::End)
+        );
+        assert_eq!(
+            loaded_end.link_stats.as_ref().map(|l| l.ok_cycles),
+            Some(100)
+        );
+        assert!(loaded_end.dtcs.is_some());
+        assert!(loaded_end.readiness.is_some());
+
+        fs::remove_dir_all(root).unwrap();
     }
 }
