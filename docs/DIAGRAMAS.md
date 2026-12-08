@@ -22,7 +22,7 @@ flowchart TB
     end
     subgraph APP["Casca: src-tauri/ (Rust)"]
         cmds["Comandos<br/>lib.rs, connection.rs,<br/>diagnosis.rs, recording.rs, export.rs"]
-        worker["Trabalhador da conexão<br/>worker.rs"]
+        worker["Trabalhador da conexão<br/>worker/"]
         rec["Gravação e marcas de evento<br/>recorder.rs"]
         port["Início, versão portátil<br/>e tela acesa<br/>portable.rs"]
         aiapp["Exportação Markdown, histórico<br/>e Modo Desenvolvedor<br/>analysis_export.rs, postprocess.rs, debug.rs"]
@@ -77,7 +77,7 @@ sequenceDiagram
     participant A as Adaptador ELM327
     participant T as Transporte
     participant E as elm327/
-    participant W as worker.rs
+    participant W as worker/
     participant S as store.ts
     participant V as Telas
     W->>W: escolhe parâmetros da vez e prioriza as leituras rápidas
@@ -179,7 +179,7 @@ flowchart LR
     pick --> modes["Modos 02, 06 e 09<br/>leitura sob demanda"]
     list --> keys["Parâmetros marcados<br/>entram na leitura ao vivo"]
     list --> glossary["Busca e Glossário<br/>serviço, identificador, endereço CAN e bit"]
-    keys --> worker["worker.rs: no fim de cada ciclo,<br/>um pedido por grupo"]
+    keys --> worker["worker/polling.rs: no fim de cada ciclo,<br/>um pedido por grupo"]
     worker --> addr["ATSH + ATCRA<br/>(endereço de uma central)"] --> ask["21 xx ou 22 xxxx<br/>(só leitura)"] --> dec["maker.rs decodifica<br/>(bits, escala, unidade)"]
     named["Painel salvo: título e parâmetros"] --> dec
     dec --> screen["Cartões, gráficos<br/>e gravações"]
@@ -215,7 +215,7 @@ Comandos como `ATZ` (reiniciar) ou `ATH1` (mostrar cabeçalhos) mudam o jeito co
 
 ## 5. Saúde da conexão: travamento e reconexão
 
-Adaptadores clones às vezes travam, reiniciam sozinhos numa queda de tensão (na partida do motor) ou perdem o Bluetooth. O trabalhador da conexão (`worker.rs`) observa cada resposta com a ajuda de `health.rs` e reage sozinho. A tela mostra uma faixa amarela enquanto isso acontece.
+Adaptadores clones às vezes travam, reiniciam sozinhos numa queda de tensão (na partida do motor) ou perdem o Bluetooth. O trabalhador da conexão (`worker/link.rs`) observa cada resposta com a ajuda de `health.rs` e reage sozinho. A tela mostra uma faixa amarela enquanto isso acontece.
 
 ```mermaid
 stateDiagram-v2
@@ -667,7 +667,7 @@ flowchart LR
 
 ### Monitoramento de falhas (`FaultWatch`)
 
-Enquanto a leitura está ligada, `FaultChecks` (em `worker.rs`) pergunta periodicamente à central se a luz de injeção acendeu e lê códigos pendentes. O `obd_core::fault_watch::FaultWatch` ignora os códigos que o carro já tinha ao conectar; se surgir um código novo ou a luz acender sem código novo, consulta códigos permanentes e quadro congelado e grava um evento (`Session.events` e `marks`) dentro da gravação ativa (se houver). Tudo é só leitura.
+Enquanto a leitura está ligada, `FaultChecks` (em `worker/faults.rs`) pergunta periodicamente à central se a luz de injeção acendeu e lê códigos pendentes. O `obd_core::fault_watch::FaultWatch` ignora os códigos que o carro já tinha ao conectar; se surgir um código novo ou a luz acender sem código novo, consulta códigos permanentes e quadro congelado e grava um evento (`Session.events` e `marks`) dentro da gravação ativa (se houver). Tudo é só leitura.
 
 ```mermaid
 flowchart LR
