@@ -356,6 +356,17 @@ function findingsItem(id: "idle_findings" | "drive_findings", section: Section, 
   return { ...item(id, section, light, { n: relevant.length }, light === "ok" ? "info" : light), findings: relevant };
 }
 
+/** Coolant (°C) the live mixture and idle rules need before they judge anything. */
+const IDLE_RULES_WARM_C = 70;
+
+/** Idle alerts: "none" only counts when the engine got warm enough for the rules to run. */
+function idleFindings(d: CheckData): CheckItem {
+  const it = findingsItem("idle_findings", "engine", d.idle, "notRead");
+  const warm = (d.idle?.maxCoolant ?? -Infinity) >= IDLE_RULES_WARM_C;
+  if (!d.idle || it.light !== "ok" || warm) return it;
+  return { ...item("idle_findings", "engine", "unknown", {}, "notWarm"), ...(it.findings ? { findings: it.findings } : {}) };
+}
+
 /** Every item, in the order shown and printed. */
 export function evaluate(d: CheckData): CheckItem[] {
   return [
@@ -376,7 +387,7 @@ export function evaluate(d: CheckData): CheckItem[] {
     mode06Item(d, "misfire", ["misfire_cyl", "misfire_general"], "misfire"),
     mode06Item(d, "catalyst", ["catalyst"], "catalyst"),
     mode06Item(d, "o2", ["o2_sensor", "o2_heater"], "o2"),
-    findingsItem("idle_findings", "engine", d.idle, "notRead"),
+    idleFindings(d),
     findingsItem("drive_findings", "drive", d.drive, "skipped"),
   ];
 }

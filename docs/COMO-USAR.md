@@ -205,7 +205,7 @@ O programa conta quantas vezes cada sonda cruza o meio da escala (com uma margem
 
 **Mapa de correção de combustível** (funciona também com uma gravação reproduzida):
 
-O mapa mostra a correção total que a central aplica na mistura (curto prazo + longo prazo) em 9 faixas: 3 de rotação (abaixo de 1.300, 1.300 a 2.500 e acima de 2.500 rpm) por 3 de carga (abaixo de 30%, 30 a 60% e acima de 60%). Ele se preenche sozinho enquanto você dirige, mesmo fora desta tela, porque o painel ao vivo já lê esses valores. Cada faixa mostra a média a partir de 10 leituras: verde até ±10%, amarelo de 10 a 20%, vermelho acima de 20%.
+O mapa mostra a correção total que a central aplica na mistura (curto prazo + longo prazo) em 9 faixas: 3 de rotação (abaixo de 1.300, 1.300 a 2.500 e acima de 2.500 rpm) por 3 de carga (abaixo de 30%, 30 a 60% e acima de 60%). Ele se preenche sozinho enquanto você dirige, mesmo fora desta tela, porque o painel ao vivo já lê esses valores. Cada faixa mostra a média depois de 20 segundos de leituras nela (pelo menos 10 leituras), para um pulo rápido da correção não virar diagnóstico: verde até ±10%, amarelo de 10 a 20%, vermelho acima de 20%.
 
 Só contam as leituras em **malha fechada** (PID 03, quando a central corrige a mistura usando a sonda). Com o motor frio, o acelerador no fundo ou em desaceleração a correção fica parada e estragaria as médias. Se o carro não informa a malha, o programa usa só leituras com o motor acima de 70 °C.
 

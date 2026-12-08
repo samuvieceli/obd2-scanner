@@ -1073,6 +1073,7 @@ const enUS: Messages = {
         warn: "{n} {n|alert|alerts} to check:",
         bad: "{n} {n|alert, and it is serious:|alerts, including something serious:}",
         notRead: "Not checked: the idle was not watched.",
+        notWarm: "Not checked: the engine was still cold, and most checks only count once it is warm. Do the test drive and repeat the idle at the end.",
       },
       drive_findings: {
         title: "Alerts on the test drive",
@@ -1230,7 +1231,7 @@ const enUS: Messages = {
       bad: "above 20%",
     },
     samples: "{n} {n|reading|readings}",
-    cellTip: "{n} {n|reading|readings} in this range. The average appears from {min} on.",
+    cellTip: "{n} {n|reading|readings} ({s} s) in this range. The average appears after {min} s in this range.",
     counts: "{used} readings used, {skipped} ignored (open loop: cold engine, full throttle or slowing down).",
     noLoopInfo: "The car does not report whether it is in closed loop; the program uses only readings with a warm engine.",
     result: "Indication",

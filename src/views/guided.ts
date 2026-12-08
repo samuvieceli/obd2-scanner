@@ -7,7 +7,7 @@ import { api, type MonitorState } from "../api";
 import { fmtNum, pidText, t } from "../i18n";
 import { emit, freshValue, hasLiveSource, isSupported, on, readKeys, setTestActive, state } from "../store";
 import { BatteryTest, overall, type BatteryResult, type Grade, type Reading } from "../battery";
-import { LOAD_BINS, MIN_SAMPLES, RPM_BINS, TrimMap, gradeTrim, type Pattern } from "../trims";
+import { LOAD_BINS, MIN_SECONDS, RPM_BINS, TrimMap, gradeTrim, type Pattern } from "../trims";
 import { O2Test, RPM_RANGE, WARM_C, WINDOW_S, type O2Result, type Verdict } from "../o2test";
 import { RECENT_KM } from "../prepurchase";
 import { cssVar } from "../theme";
@@ -581,6 +581,7 @@ export function initTrimCollector() {
       ltft: fresh("ltft_b1"),
       closedLoop: fresh("closed_loop_b1"),
       coolant: state.latest.coolant_temp,
+      t: performance.now() / 1000,
     });
   });
 }
@@ -629,7 +630,7 @@ function trimsPanel(box: HTMLElement): () => void {
                 const g = v === undefined ? "none" : gradeTrim(v);
                 return h(
                   "td",
-                  { class: `num trim-cell trim-${g}`, title: t("trims.cellTip", { n: cell.n, min: MIN_SAMPLES }) },
+                  { class: `num trim-cell trim-${g}`, title: t("trims.cellTip", { n: cell.n, s: Math.round(cell.secs), min: MIN_SECONDS }) },
                   h("strong", null, v === undefined ? "·" : fmtPct(v)),
                   h("div", { class: "muted small" }, t("trims.samples", { n: cell.n })),
                 );
