@@ -1499,7 +1499,7 @@ pub(crate) async fn history_export(
             })
             .map_err(io_error)?;
         } else {
-            crate::write_recording(&load_from(&root, &id)?, &format, &path)?;
+            crate::write_recording(&load_from(&root, &id)?, &format, &path, &item.vehicle, privacy, portuguese)?;
         }
         crate::debug::saved(
             match kind {

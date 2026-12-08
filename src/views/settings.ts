@@ -1,4 +1,5 @@
 // Settings: language, theme, vehicle profiles, units, connection, alerts, about.
+import { setExportPrivacy } from "../privacy";
 import { linkSettingsSection } from "./link-optimization";
 import { fmtNum, getLang, LANGS, t, type Lang } from "../i18n";
 import { openSafetyNotice } from "./safety";
@@ -362,6 +363,7 @@ function privacySection(): HTMLElement {
     try {
       await api.setPrivacy(next);
       current = next;
+      setExportPrivacy(next);
     } catch (e) {
       toast(errorText(e), "error");
     } finally {
@@ -396,6 +398,7 @@ function privacySection(): HTMLElement {
   render();
   void api.getPrivacy().then((p) => {
     current = p;
+    setExportPrivacy(p);
     render();
   }).catch(() => undefined);
 

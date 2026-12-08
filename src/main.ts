@@ -2,6 +2,7 @@
 import "uplot/dist/uPlot.min.css";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import "./styles.css";
+import { loadExportPrivacy } from "./privacy";
 
 import { api, events, isTauri } from "./api";
 import { getLang, LANGS, onLangChange, pidText, t, type Lang } from "./i18n";
@@ -588,6 +589,7 @@ async function boot() {
     const info = await api.appInfo();
     state.appVersion = info.version;
     state.portableData = info.portableData;
+    await loadExportPrivacy();
   } catch (e) {
     toast(errorText(e), "error");
   }

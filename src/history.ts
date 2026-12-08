@@ -5,6 +5,7 @@ import { normalizeVin } from "./vin";
 import { diagnosticsSaved } from "./recording-diagnostics";
 import { emit, isDemo, notSaving, state } from "./store";
 import { canImportVehicleData, recordingIsDemo } from "./recording-owner";
+import { exportPrivacy, setExportPrivacy } from "./privacy";
 import { button, errorText, h, toast } from "./ui";
 import { buildReportHtml } from "./views/report";
 import { openReport } from "./views/sessions";
@@ -122,11 +123,10 @@ export function historyDate(value: number, timeZone: string | null): string {
 }
 
 function fileTime(value: number, timeZone: string | null): string {
-  if (value <= 0 || value > 8.64e15) return t("archive.unknownDate");
-  const format = dateFormat(timeZone, { ...dateFields, hourCycle: "h23", timeZoneName: "longOffset" }, "en-CA");
+  if (value <= 0 || value > 8.64e15) return filenamePart(t("archive.unknownDate"));
+  const format = dateFormat(timeZone, { ...dateFields, hourCycle: "h23" }, "en-CA");
   const parts = Object.fromEntries(format.formatToParts(value).map(({ type, value }) => [type, value]));
-  const offset = parts.timeZoneName.replace("GMT", "UTC").replace(":", "-");
-  return `${parts.year}-${parts.month}-${parts.day}_${parts.hour}-${parts.minute}-${parts.second}_${offset}`;
+  return `${parts.year}-${parts.month}-${parts.day}_${parts.hour}-${parts.minute}-${parts.second}`;
 }
 
 function filenamePart(value: string): string {
@@ -140,16 +140,18 @@ export function historyDuration(duration: number): string {
   return [h ? `${h} h` : "", m || h ? `${m} min` : "", `${seconds % 60} s`].filter(Boolean).join(" ");
 }
 
-export function historyFileName(item: Pick<HistoryEntry, "kind" | "vehicle" | "startedAtUnixMs" | "endedAtUnixMs" | "durationMs">): string {
-  const zone = item.vehicle.timeZone;
+/**
+ * Suggested name of a saved file: `OBD2_<type>_<date>_<time>` (local start
+ * time of the recording). The profile name, which may hold the owner's name
+ * or the plate, only goes in when the privacy switch is on "full" (P19).
+ */
+export function historyFileName(item: Pick<HistoryEntry, "kind" | "vehicle" | "startedAtUnixMs">): string {
   return [
     "OBD2",
     filenamePart(t(`archive.${item.kind}`)),
-    filenamePart(historyVehicleName(item.vehicle)),
-    fileTime(item.startedAtUnixMs, zone),
-    fileTime(item.endedAtUnixMs, zone),
-    filenamePart(historyDuration(item.durationMs)),
-  ].join("_");
+    exportPrivacy() === "full" ? filenamePart(historyVehicleName(item.vehicle)) : "",
+    fileTime(item.startedAtUnixMs, item.vehicle.timeZone),
+  ].filter(Boolean).join("_");
 }
 
 export async function keepHistoryItem(id: string) {
@@ -180,6 +182,7 @@ export async function openHistoryReport(
         item ? api.historyList().catch(() => []) : Promise.resolve([]),
       ]);
       privacy = priv;
+      setExportPrivacy(priv);
       if (item) {
         const key = historyVehicleKey(item.vehicle);
         baselines = list

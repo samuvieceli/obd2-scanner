@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "./i18n";
 import type { RecordingStatus } from "./api";
+import { setExportPrivacy } from "./privacy";
 import { currentHistoryVehicle, historyFileName, historyVehicleKey, historyVehicleName, openExternalRecordingReport, openSavedSessionReport, promptAfterRecording, type HistoryEntry, type HistoryVehicle } from "./history";
 import { FIRST_PROFILE, STANDARD_PROFILE, enterDemoProfile, leaveDemoProfile, matchVin, newProfile, prefs, profile, saveProfile, savePrefs } from "./prefs";
 import { state } from "./store";
@@ -92,11 +93,11 @@ describe("local history", () => {
     // A deleted profile keeps the name recorded with the item.
     expect(historyVehicleName({ ...vehicle, vin: null, profileId: "gone", profileName: "Carro antigo" })).toBe("Carro antigo");
 
-    const name = historyFileName({
-      kind: "session", vehicle,
-      startedAtUnixMs: start, endedAtUnixMs: start + 4000, durationMs: 4000,
-    });
-    expect(name).toMatch(/^OBD2_Sessão_Meu-Onix_/);
+    // Private (default): no profile name in the file name (P19).
+    expect(historyFileName({ kind: "session", vehicle, startedAtUnixMs: start })).toBe("OBD2_Sessão_2026-11-30_13-00-00");
+    setExportPrivacy("full");
+    expect(historyFileName({ kind: "session", vehicle, startedAtUnixMs: start })).toMatch(/^OBD2_Sessão_Meu-Onix_2026-11-30_13-00-00$/);
+    setExportPrivacy("private");
   });
 
   it("keeps the VIN on one profile without discarding the other profile", () => {
@@ -179,15 +180,14 @@ describe("local history", () => {
     expect(matchVin(vehicle.vin!)).toEqual({ kind: "same" });
   });
 
-  it("preserves type, profile, times with offsets, and duration in export names", () => {
+  it("cleans the profile name for a file name in full privacy", () => {
+    setExportPrivacy("full");
     const name = historyFileName({
       kind: "session", vehicle: { ...vehicle, profileName: "Carro / viagem" },
-      startedAtUnixMs: start, endedAtUnixMs: start + 4000, durationMs: 4000,
+      startedAtUnixMs: start,
     });
-    expect(name).toMatch(/^OBD2_Sessão_Carro-+viagem_/);
-    expect(name).toContain("2026-11-30_13-00-00_UTC-03-00");
-    expect(name).toContain("2026-11-30_13-00-04_UTC-03-00");
-    expect(name).toMatch(/_4-s$/);
+    setExportPrivacy("private");
+    expect(name).toMatch(/^OBD2_Sessão_Carro-+viagem_2026-11-30_13-00-00$/);
   });
 
   it("prompts with a single dialog instead of native multi-step ask dialogs", async () => {

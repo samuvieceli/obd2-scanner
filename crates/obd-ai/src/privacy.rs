@@ -19,8 +19,10 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-/// What replaces a hidden text.
+/// What replaces a hidden text (Portuguese; the default).
 pub const HIDDEN: &str = "[oculto]";
+/// What replaces a hidden text in an English export.
+pub const HIDDEN_EN: &str = "[hidden]";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -159,6 +161,7 @@ fn folded(text: &str) -> Vec<char> {
 pub struct Filter {
     privacy: Privacy,
     secrets: Vec<Secret>,
+    marker: &'static str,
 }
 
 impl Filter {
@@ -173,6 +176,7 @@ impl Filter {
         let mut f = Self {
             privacy,
             secrets: Vec::new(),
+            marker: HIDDEN,
         };
         for n in names {
             let text = n.as_ref();
@@ -184,6 +188,13 @@ impl Filter {
 
     pub fn privacy(&self) -> Privacy {
         self.privacy
+    }
+
+    /// Hidden texts become [`HIDDEN_EN`] instead of [`HIDDEN`] (an export
+    /// in English).
+    pub fn in_language(mut self, portuguese: bool) -> Self {
+        self.marker = if portuguese { HIDDEN } else { HIDDEN_EN };
+        self
     }
 
     fn add(&mut self, text: &str, whole_word: bool, delimited_only: bool, min: usize) {
@@ -318,9 +329,9 @@ impl Filter {
         let out = if ranges.is_empty() {
             s.to_owned()
         } else {
-            cut(s, ranges)
+            cut(s, ranges, self.marker)
         };
-        hide_vin_shapes(&out)
+        hide_vin_shapes(&out, self.marker)
     }
 }
 
@@ -372,7 +383,7 @@ fn is_delimited_short_match(s: &str, start: usize, end: usize) -> bool {
 }
 
 /// `s` with each byte range (merged when they overlap) replaced by [`HIDDEN`].
-fn cut(s: &str, mut ranges: Vec<(usize, usize)>) -> String {
+fn cut(s: &str, mut ranges: Vec<(usize, usize)>, marker: &str) -> String {
     ranges.sort_unstable();
     let mut out = String::with_capacity(s.len());
     let mut last = 0;
@@ -382,7 +393,7 @@ fn cut(s: &str, mut ranges: Vec<(usize, usize)>) -> String {
         }
         if start >= last {
             out.push_str(&s[last..start]);
-            out.push_str(HIDDEN);
+            out.push_str(marker);
         }
         last = end;
     }
@@ -401,12 +412,12 @@ fn vin_shaped(run: &str) -> bool {
         && run.bytes().any(|b| b.is_ascii_alphabetic())
 }
 
-fn hide_vin_shapes(s: &str) -> String {
+fn hide_vin_shapes(s: &str, marker: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut run_start = None;
     let flush = |out: &mut String, run: &str| {
         if vin_shaped(run) {
-            out.push_str(HIDDEN);
+            out.push_str(marker);
         } else {
             out.push_str(run);
         }
@@ -499,6 +510,8 @@ mod tests {
     fn vin_shapes_are_hidden_but_not_other_codes() {
         let f = Filter::new(Privacy::Private, Vec::<String>::new());
         assert_eq!(f.text("VIN: 9BWZZZ377VT004251."), "VIN: [oculto].");
+        let en = Filter::new(Privacy::Private, Vec::<String>::new()).in_language(false);
+        assert_eq!(en.text("VIN: 9BWZZZ377VT004251."), "VIN: [hidden].");
         // Trouble codes, parameter names, long words and 17 digits stay.
         for keep in [
             "P0301",
