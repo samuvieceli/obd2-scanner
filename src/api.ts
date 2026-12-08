@@ -163,6 +163,8 @@ export interface TestResult {
   unit: string;
   scaled: boolean;
   passed: boolean;
+  /** `false`: the ECU has not run this test yet (all zero); not a pass. */
+  completed?: boolean;
   group: string;
   index: number;
   test: string | null;

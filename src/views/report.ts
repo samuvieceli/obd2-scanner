@@ -365,7 +365,7 @@ export function buildReportHtml(r: RecordingReport, name?: string, opts?: Report
       table(
         sorted.map((x) => [
           `${monitorName(x)} — ${testName(x)}`,
-          `${x.passed ? e(t("mode06.passed")) : `<b>${e(t("mode06.failed"))}</b>`}: ${e(fmtTest(x, x.value))} <span class="muted">(${e(fmtTest(x, x.min))} … ${e(fmtTest(x, x.max))})</span>`,
+          `${x.completed === false ? e(t("mode06.notRun")) : x.passed ? e(t("mode06.passed")) : `<b>${e(t("mode06.failed"))}</b>`}: ${e(fmtTest(x, x.value))} <span class="muted">(${e(fmtTest(x, x.min))} … ${e(fmtTest(x, x.max))})</span>`,
           true,
         ]),
       ),

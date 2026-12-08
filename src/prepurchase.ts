@@ -332,9 +332,13 @@ function trims(d: CheckData): CheckItem {
 
 /** Mode 06 hints for one subject: misfire, catalyst or O2 sensors. */
 function mode06Item(d: CheckData, id: "misfire" | "catalyst" | "o2", groups: string[], prefix: string): CheckItem {
-  const list = d.mode06;
   // Results the program cannot scale (unknown unit) cannot pass either.
-  if (!list?.length || !list.some((r) => groups.includes(r.group) && r.scaled)) return item(id, "engine", "unknown", {}, "notSupported");
+  const list = d.mode06 ?? [];
+  const mine = list.filter((r) => groups.includes(r.group) && r.scaled);
+  if (!mine.length) return item(id, "engine", "unknown", {}, "notSupported");
+  // After the codes are cleared the ECU zeroes its tests until it runs them
+  // again: a car "prepared" for the sale must not come out green here.
+  if (mine.every((r) => r.completed === false)) return item(id, "engine", "unknown", {}, "notCompleted");
   const hints = mode06Hints(list).filter((f) => f.id.startsWith(prefix));
   if (!hints.length) return item(id, "engine", "ok");
   const light: Light = hints.some((f) => f.severity === "warning" || f.severity === "critical") ? "warn" : "ok";

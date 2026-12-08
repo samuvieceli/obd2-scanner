@@ -102,7 +102,7 @@ function misfireHints(list: TestResult[]): Finding[] {
 function catalystHints(list: TestResult[], misfires: boolean): Finding[] {
   const out: Finding[] = [];
   for (const bank of [1, 2]) {
-    const tests = list.filter((r) => r.group === "catalyst" && r.index === bank && r.scaled);
+    const tests = list.filter((r) => r.group === "catalyst" && r.index === bank && r.scaled && r.completed !== false);
     if (tests.some((r) => !r.passed)) {
       const causes = ["catalyst_worn", "misfire", "rich_mixture", "exhaust_leak_rear", "rear_o2"];
       out.push({
@@ -121,7 +121,7 @@ function catalystHints(list: TestResult[], misfires: boolean): Finding[] {
 function o2Hints(list: TestResult[]): Finding[] {
   const out: Finding[] = [];
   for (const group of ["o2_sensor", "o2_heater"]) {
-    const failed = new Set(list.filter((r) => r.group === group && r.scaled && !r.passed).map((r) => r.index));
+    const failed = new Set(list.filter((r) => r.group === group && r.scaled && r.completed !== false && !r.passed).map((r) => r.index));
     for (const index of [...failed].sort((a, b) => a - b)) {
       const idx = Math.max(1, index);
       out.push({

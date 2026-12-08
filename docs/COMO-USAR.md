@@ -280,7 +280,7 @@ Com uma gravação aberta, a lista mostra os parâmetros que existem nela, mais 
 
 ## 7. Testes da central (Modo 06)
 
-Em **Códigos de falha → Testes da central**, clique em **Ler testes**. Cada linha é um autoteste da central com o valor medido e os limites aceitos. Um teste **reprovado** costuma indicar o componente com problema antes mesmo de aparecer um código de falha. Disponível em carros com rede CAN (a maioria a partir de 2008–2010).
+Em **Códigos de falha → Testes da central**, clique em **Ler testes**. Cada linha é um autoteste da central com o valor medido e os limites aceitos. Um teste **reprovado** costuma indicar o componente com problema antes mesmo de aparecer um código de falha. Um teste **não concluído** (valor e limites zerados) ainda não rodou: acontece logo depois de apagar os códigos ou desligar a bateria, e não conta como aprovado. Disponível em carros com rede CAN (a maioria a partir de 2008–2010).
 
 Acima da tabela, **O que os testes indicam** resume os padrões conhecidos, sempre como indício:
 
