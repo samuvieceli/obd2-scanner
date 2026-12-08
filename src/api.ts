@@ -1,4 +1,4 @@
-// Typed bridge to the Rust backend (src-tauri/src/lib.rs).
+// Typed bridge to the Rust backend (src-tauri/src/lib.rs and its command files).
 import { invoke as tauriInvoke, type InvokeArgs } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { debugEvent } from "./debuglog";

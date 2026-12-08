@@ -21,7 +21,7 @@ flowchart TB
         store["Shared state<br/>store.ts"]
     end
     subgraph APP["Shell: src-tauri/ (Rust)"]
-        cmds["Commands<br/>lib.rs"]
+        cmds["Commands<br/>lib.rs, connection.rs,<br/>diagnosis.rs, recording.rs, export.rs"]
         worker["Connection worker<br/>worker.rs"]
         rec["Recording and event marks<br/>recorder.rs"]
         port["Start-up, portable version<br/>and screen kept on<br/>portable.rs"]
