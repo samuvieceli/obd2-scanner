@@ -722,10 +722,5 @@ body.mini-mode > :not(.mini) { display: none !important; }
 .auto-item { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); }
 .auto-item .badge { margin-left: 8px; }
 
-/* Settings → AI (Claude Desktop) */
-.ai-access fieldset.plain { border: none; padding: 0; margin: 12px 0 4px; }
-.ai-access fieldset.plain legend { font-weight: 600; margin-bottom: 4px; }
-.ai-access h3 { margin: 16px 0 4px; font-size: 1rem; }
-.ai-access .ai-rec { align-items: center; gap: 8px; }
 a.pill { text-decoration: none; color: inherit; }
 .link-file-preview { max-height: 220px; overflow: auto; white-space: pre-wrap; background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; padding: 8px; }

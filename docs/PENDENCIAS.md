@@ -28,7 +28,6 @@ Resumo para um agente novo (Claude, Codex ou outro) saber o que está em andamen
 | 02/12/2026 | Dados | Filtrar valores inválidos como RPM 16383 e 0 V? | Ignorar leituras comprovadamente inválidas e sinalizar quando faltarem dados. | aberta |
 | 02/12/2026 | Dados | Alertar sobre superaquecimento com o motor desligado e sem RPM? | Decidir depois de testar com dados de temperatura válidos. | aberta |
 | 02/12/2026 | Dados | Incluir `fuel_low` e `mixture_unverified` na tabela do manual? | Sim, com explicação em linguagem simples. | aberta |
-| 02/12/2026 | Salvamento | Incluir desempenho, pré-compra e histórico de trajetos na cópia de segurança? | Incluir os três e testar a restauração. | aberta |
 | 02/12/2026 | Interface | Confirmar que o aviso da primeira abertura começa no topo com foco no título? | Conferir no Windows a correção do PR #159. | aberta |
 | 02/12/2026 | CI | Tornar os novos testes de Windows obrigatórios depois de uma semana verde? | Revisar os resultados após uma semana de execuções aprovadas. | aberta |
 | 03/12/2026 | Conexão | Fazer o simulador imitar duas centrais respondendo e o atraso que o dígito de resposta causa, para testar a volta ao modo padrão sem carro? | Sim: muda só testes e demonstração. | aberta |

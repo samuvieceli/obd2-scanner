@@ -9,10 +9,11 @@ inteira num pendrive.
 Apague este arquivo para o programa usar a pasta normal do Windows.
 As gravações (CSV/JSON) e relatórios são salvos onde você escolher.
 
-Para remover: apague a pasta inteira. Se você usou "Configurar o Claude Desktop"
-em Configurações → IA, antes de apagar abra um terminal nesta pasta e rode
-   OBD2-Scanner.exe --remove-claude
-para tirar a entrada das configurações do Claude Desktop.
+Para remover: apague a pasta inteira.
+
+Se uma versão antiga (até 05/12/2026) foi ligada ao Claude Desktop, essa
+ligação não existe mais. Para limpar, abra o arquivo claude_desktop_config.json
+do Claude Desktop e apague a entrada "obd2-scanner" dentro de "mcpServers".
 
 Precisa do Microsoft Edge WebView2, que já vem no Windows 10 e 11.
 
@@ -24,6 +25,7 @@ While this file sits next to OBD2-Scanner.exe, settings and data are kept in
 the "OBD2-Scanner-dados" folder right here, so the whole folder can travel on
 a USB stick. Delete this file to use the normal Windows folder instead.
 Requires Microsoft Edge WebView2 (included in Windows 10 and 11).
-To remove: delete the whole folder. If you used "Set up Claude Desktop" in
-Settings > AI, first run  OBD2-Scanner.exe --remove-claude  from a terminal in
-this folder, to take the entry out of Claude Desktop's settings.
+To remove: delete the whole folder.
+If an old version (up to 2026-12-05) was linked to Claude Desktop, that link no
+longer exists. To clean up, open Claude Desktop's claude_desktop_config.json
+and delete the "obd2-scanner" entry inside "mcpServers".

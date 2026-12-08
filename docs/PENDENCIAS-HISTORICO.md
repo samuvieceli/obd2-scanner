@@ -16,6 +16,7 @@ Decisões já resolvidas (`feita` ou `recusada`) e achados de menor potencial da
 | 03/12/2026 | Salvamento | Quando uma viagem salva está sem amostras, a cópia de segurança deve pular só essa viagem (e avisar qual) em vez de falhar inteira? | Sim: hoje uma única viagem danificada impede qualquer cópia com viagens. | feita |
 | 03/12/2026 | Salvamento | Limpar no início do programa o relatório temporário do PDF (contém o chassi) que sobra após uma queda? | Sim: hoje ele só é apagado no próximo PDF. | feita |
 | 02/12/2026 | CI | Aprovar o teste de instalação silenciosa no Windows? | Acompanhar o resultado como informativo. | feita |
+| 02/12/2026 | Salvamento | Incluir desempenho, pré-compra e histórico de trajetos na cópia de segurança? | Incluir os três e testar a restauração. | recusada (sem objeto: a cópia de segurança saiu no PR #221 (Revisão Geral, 08/12)) |
 
 ## Achados de menor potencial da auditoria
 
