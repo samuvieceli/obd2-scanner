@@ -1705,7 +1705,49 @@ async fn export_last_excerpt(
     .await
 }
 
-fn write_recording(session: &Session, format: &str, path: &std::path::Path) -> CmdResult<()> {
+/// A recording file (`.json`) under the privacy switch (P19), with the same
+/// filter as the Markdown: in Private the chassis number (VIN) and the profile
+/// name go, wherever they are. The program's own names (parameters and their
+/// lists) are not searched, so the file still opens; without a VIN the
+/// program asks which car it belongs to when it is opened again.
+fn recording_json(
+    session: &Session,
+    vehicle: &history::HistoryVehicle,
+    privacy: obd_ai::Privacy,
+    portuguese: bool,
+) -> serde_json::Result<serde_json::Value> {
+    let mut value = serde_json::to_value(session.file())?;
+    if privacy == obd_ai::Privacy::Full {
+        return Ok(value);
+    }
+    let mut filter =
+        obd_ai::privacy::Filter::new(privacy, vehicle.profile_name.as_deref().into_iter())
+            .in_language(portuguese);
+    if let Some(vin) = &vehicle.vin {
+        filter.add_vin(vin);
+    }
+    filter.learn(&value);
+    let kept: Vec<(&str, serde_json::Value)> = ["pids", "schemas", "missing_keys"]
+        .into_iter()
+        .filter_map(|k| value.as_object_mut()?.remove(k).map(|v| (k, v)))
+        .collect();
+    filter.apply(&mut value);
+    if let Some(map) = value.as_object_mut() {
+        for (k, v) in kept {
+            map.insert(k.to_owned(), v);
+        }
+    }
+    Ok(value)
+}
+
+fn write_recording(
+    session: &Session,
+    format: &str,
+    path: &std::path::Path,
+    vehicle: &history::HistoryVehicle,
+    privacy: obd_ai::Privacy,
+    portuguese: bool,
+) -> CmdResult<()> {
     match format {
         "csv" => files::write_atomic_with(path, |out| {
             session.write_csv(CsvStyle::Standard, true, out)
@@ -1715,9 +1757,17 @@ fn write_recording(session: &Session, format: &str, path: &std::path::Path) -> C
             session.write_csv(CsvStyle::ExcelBr, true, out)
         })
         .map_err(|e| CmdError::other("file", e)),
-        "json" => files::write_atomic_with(path, |out| {
+        "json" if privacy == obd_ai::Privacy::Full => files::write_atomic_with(path, |out| {
             serde_json::to_writer(&mut *out, &session.file()).map_err(std::io::Error::other)
         })
+        .map_err(|e| CmdError::other("file", e)),
+        "json" => {
+            let value =
+                recording_json(session, vehicle, privacy, portuguese).map_err(|e| CmdError::other("file", e))?;
+            files::write_atomic_with(path, |out| {
+                serde_json::to_writer(&mut *out, &value).map_err(std::io::Error::other)
+            })
+        }
         .map_err(|e| CmdError::other("file", e)),
         other => Err(CmdError::other("format", format!("unknown format {other}"))),
     }
@@ -1750,7 +1800,7 @@ pub(crate) fn write_excerpt(
         })
         .map_err(|e| CmdError::other("file", e));
     }
-    write_recording(session, format, path)
+    write_recording(session, format, path, vehicle, privacy, portuguese)
 }
 
 /// Biggest recording file opened (about 20 h of a busy recording): a bigger
@@ -2195,27 +2245,72 @@ mod tests {
         };
 
         let json_path = dir.join("out.json");
-        write_recording(&session, "json", &json_path).unwrap();
+        write_recording(&session, "json", &json_path, &Default::default(), obd_ai::Privacy::Full, true).unwrap();
         assert_eq!(
             std::fs::read_to_string(&json_path).unwrap(),
             session.try_to_json().unwrap()
         );
 
         let csv_path = dir.join("out.csv");
-        write_recording(&session, "csv", &csv_path).unwrap();
+        write_recording(&session, "csv", &csv_path, &Default::default(), obd_ai::Privacy::Private, true).unwrap();
         assert_eq!(
             std::fs::read_to_string(&csv_path).unwrap(),
             format!("\u{FEFF}{}", session.to_csv(CsvStyle::Standard))
         );
 
         let csv_br_path = dir.join("out-br.csv");
-        write_recording(&session, "csv_br", &csv_br_path).unwrap();
+        write_recording(&session, "csv_br", &csv_br_path, &Default::default(), obd_ai::Privacy::Private, true).unwrap();
         assert_eq!(
             std::fs::read_to_string(&csv_br_path).unwrap(),
             format!("\u{FEFF}{}", session.to_csv(CsvStyle::ExcelBr))
         );
 
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn private_recording_json_hides_the_vin_and_still_opens() {
+        let vin = "9BGKS48U0NG123456";
+        let session = Session {
+            adapter: "Carro do Samuel".into(),
+            vehicle: obd_core::elm327::VehicleIdentity {
+                vin: Some(vin.into()),
+                calibration_id: Some("12345678".into()),
+                ..Default::default()
+            },
+            pids: vec![PidMeta {
+                key: "coolant_temp".into(),
+                pid: 0x05,
+                unit: "°C".into(),
+                min: -40.0,
+                max: 215.0,
+                category: obd_core::pid::PidCategory::Engine,
+            }],
+            frames: vec![obd_core::session::Frame {
+                t_ms: 0,
+                values: [("coolant_temp", 82.5)].into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let vehicle = history::HistoryVehicle {
+            vin: Some(vin.into()),
+            profile_name: Some("Carro do Samuel".into()),
+            ..Default::default()
+        };
+        let private = recording_json(&session, &vehicle, obd_ai::Privacy::Private, true)
+            .unwrap()
+            .to_string();
+        assert!(!private.contains(vin) && !private.contains("NG123456"));
+        assert!(!private.contains("Samuel"));
+        let opened = Session::from_json(&private).unwrap();
+        assert_eq!(opened.frames, session.frames);
+        assert_eq!(opened.vehicle.vin, None);
+        assert_eq!(opened.pids.len(), 1);
+        let full = recording_json(&session, &vehicle, obd_ai::Privacy::Full, true)
+            .unwrap()
+            .to_string();
+        assert!(full.contains(vin));
     }
 
     #[test]

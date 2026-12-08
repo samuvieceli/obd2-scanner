@@ -510,7 +510,7 @@ mod tests {
             let extension = path.extension().unwrap().to_str().unwrap();
             state.file_grants.lock().unwrap().add(path.clone(), true);
             let target = write_grant(&state, text, &[extension]).unwrap();
-            crate::write_recording(&session, format, &target).unwrap();
+            crate::write_recording(&session, format, &target, &Default::default(), obd_ai::Privacy::Private, true).unwrap();
             if format == "json" {
                 state.file_grants.lock().unwrap().add(path.clone(), false);
                 let source = read_grant(&state, text).unwrap();
