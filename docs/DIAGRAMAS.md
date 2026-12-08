@@ -10,7 +10,7 @@ Sumário: [1. Visão geral](#1-visão-geral) · [2. Do carro até a tela](#2-do-
 
 ## 1. Visão geral
 
-O programa tem três andares. Embaixo, o **motor** (Rust) sabe conversar com o adaptador e entender as respostas do carro. No meio, a **casca** (Tauri) transforma o motor num programa de Windows e leva as mensagens entre os andares. Em cima, a **interface** (as telas) mostra tudo para você. Ao lado, a **camada de análise e depuração** (`obd-ai`) gera arquivos Markdown v3.0.0 (`Direct` e `Code`) sob o filtro de privacidade global e mantém o coletor em RAM quando o Modo Desenvolvedor está ativo.
+O programa tem três andares. Embaixo, o **motor** (Rust) sabe conversar com o adaptador e entender as respostas do carro. No meio, a **casca** (Tauri) transforma o motor num programa de Windows e leva as mensagens entre os andares. Em cima, a **interface** (as telas) mostra tudo para você. Ao lado, a **camada de análise e depuração** (`obd-ai`) gera o arquivo Markdown v3.0.0 (`Direct`) sob o filtro de privacidade global e mantém o coletor em RAM quando o Modo Desenvolvedor está ativo.
 
 ```mermaid
 flowchart TB
@@ -29,7 +29,7 @@ flowchart TB
         pdfapp["Salvar PDF direto<br/>pdf.rs"]
     end
     subgraph AI["Análise e depuração: crates/obd-ai/ (Rust, sem porta nem rede)"]
-        aimd["Markdown v3.0.0 (Direct / Code)<br/>markdown/"]
+        aimd["Markdown v3.0.0 (Direct)<br/>markdown/"]
         aipriv["Filtro de privacidade global<br/>privacy.rs, redact.rs"]
         aidebug["Coletor RAM e diário (Modo Dev)<br/>debug/ (collector, read, export)"]
     end
@@ -408,7 +408,7 @@ flowchart LR
 Arquivos de apoio que não têm caixa própria no desenho, para quem procura no código:
 
 - **Telas menores e partes de telas (`src/views/`):** `debug-mode.ts` (Modo Desenvolvedor), `engine-settings.ts` (dados do motor em carro só com MAP), `history.ts` (histórico unificado e cota), `link-optimization.ts` (Conexão otimizada), `parameter-modes.ts` (visões do Painel: quadro congelado, testes e identificação) e `playback-fault.ts` (aviso de falha na reprodução); as demais telas (`charts.ts`, `connection.ts`, `glossary.ts`, `guided.ts`, `hud.ts`, `performance.ts`, `sessions.ts`, `settings.ts`, `terminal.ts`, `vehicle.ts`) têm caixa própria acima.
-- **Módulos (`src/`):** `main.ts` (início do programa e diálogo de fechamento), `ui.ts` (peças de tela comuns), `recording-events.ts` (registro de eventos), `awake.ts` (manter a tela ligada e o computador acordado), `debuglog.ts` (diário do Modo Desenvolvedor), `linkprofile.ts` (perfil da conexão otimizada), `protocolmemory.ts` (protocolo lembrado por adaptador e carro), `playback-faults.ts` (falhas na reprodução), `vin.ts` (chassi), `profile-data.ts` (exclusão de dados do perfil no histórico), `views/car-choice.ts` (pergunta "Qual carro é este?"), `file-dialog.ts` (janelas de abrir e salvar), `plot-size.ts` (tamanho dos gráficos), `analysis-export.ts` (exportação Markdown `Direct`/`Code`), `engine-settings.ts` (validação de cilindrada e eficiência volumétrica), `fuel-calculation.ts` (cálculo da vazão de combustível), `readiness-summary.ts` (resumo da prontidão), `recording-owner.ts` (confirmação do veículo dono ao importar ou exportar) e `recording-statistics.ts` (estatísticas e percentis de gravações).
+- **Módulos (`src/`):** `main.ts` (início do programa e diálogo de fechamento), `ui.ts` (peças de tela comuns), `recording-events.ts` (registro de eventos), `awake.ts` (manter a tela ligada e o computador acordado), `debuglog.ts` (diário do Modo Desenvolvedor), `linkprofile.ts` (perfil da conexão otimizada), `protocolmemory.ts` (protocolo lembrado por adaptador e carro), `playback-faults.ts` (falhas na reprodução), `vin.ts` (chassi), `profile-data.ts` (exclusão de dados do perfil no histórico), `views/car-choice.ts` (pergunta "Qual carro é este?"), `file-dialog.ts` (janelas de abrir e salvar), `plot-size.ts` (tamanho dos gráficos), `analysis-export.ts` (exportação Markdown `Direct`), `engine-settings.ts` (validação de cilindrada e eficiência volumétrica), `fuel-calculation.ts` (cálculo da vazão de combustível), `readiness-summary.ts` (resumo da prontidão), `recording-owner.ts` (confirmação do veículo dono ao importar ou exportar) e `recording-statistics.ts` (estatísticas e percentis de gravações).
 - **App em Rust (`src-tauri/src/`):** `files.rs` (abrir e salvar arquivos com permissão de uso único), `history.rs` (histórico unificado `historico/<uuid>/`, retenção e baselines), `postprocess.rs` (fila em segundo plano Passo 2), `analysis_export.rs` (exportação Markdown v3.0.0) e `main.rs` (ponto de entrada do aplicativo).
 - **Núcleo, análise e teste de velocidade:** `crates/obd-core/src/optimize.rs` (conexão otimizada), `fault_watch.rs` (`FaultWatch`), `error.rs` e `transport/mod.rs` (interface comum dos transportes); `crates/obd-ai/src/markdown/` (`mod.rs`, `metadata.rs`), `privacy.rs`, `redact.rs` e `debug/` (`collector.rs`, `read.rs`, `export.rs`, `writer.rs`); e `crates/obd-teste-velocidade/src/` (`lib.rs`, `bateria.rs`, `sim.rs`, `main.rs`).
 
@@ -614,7 +614,7 @@ flowchart LR
     jrn["Viagens da tela Viagem<br/>(uma linha por segundo)"] --> idb[("Banco do programa<br/>(IndexedDB do WebView2)")]
     conn["Última conexão usada"] --> ls
     aviso["Aviso de segurança aceito<br/>(versão do texto)"] --> ls
-    rec["Gravação"] -- "Passo 1 + Passo 2" --> histdir[("historico/&lt;uuid&gt;/<br/>session.json, report.json,<br/>COMPLETO_DIRETO.md e COMPLETO_CODIGO.md")]
+    rec["Gravação"] -- "Passo 1 + Passo 2" --> histdir[("historico/&lt;uuid&gt;/<br/>session.json, report.json,<br/>COMPLETO_DIRETO.md")]
     histdir --> csv["CSV (Excel)"] & json["JSON (abre de novo<br/>no programa)"] & mdout["Markdown (.md)"] & report["Relatório de diagnóstico<br/>(gerado em 2º plano)"]
     chart["Gráfico"] --> png["PNG"] & mdclip["Markdown (.md)"]
     jrn --> jcsv["CSV da viagem"] & jhtml["Relatório da viagem<br/>(HTML / PDF)"]
@@ -627,7 +627,7 @@ flowchart LR
 
 Na demonstração (e em conexões marcadas como *Não salvar*), as leituras aparecem na tela e a gravação manual fica desativada.
 
-Ao gravar em um carro real, o programa mantém os quadros em memória (`Arc<Session>`) junto com as fotos de diagnóstico no início e no fim. Ao parar, salva imediatamente o bruto (`Passo 1`) em `historico/<uuid>/` e abre uma janela enxuta permitindo fixar a sessão no histórico ou abrir o relatório; em paralelo, uma fila em segundo plano (`Passo 2`) gera `report.json`, `COMPLETO_DIRETO.md` e `COMPLETO_CODIGO.md` e grava o `baseline` em `meta.json`. Todas as exportações (`.csv`, `.json` e Markdown) saem direto do cartão da sessão no **Histórico**, e arquivos `.json` externos podem ser abertos para reprodução, gráficos ou relatório sem duplicação no histórico.
+Ao gravar em um carro real, o programa mantém os quadros em memória (`Arc<Session>`) junto com as fotos de diagnóstico no início e no fim. Ao parar, salva imediatamente o bruto (`Passo 1`) em `historico/<uuid>/` e abre uma janela enxuta permitindo fixar a sessão no histórico ou abrir o relatório; em paralelo, uma fila em segundo plano (`Passo 2`) gera `report.json` e `COMPLETO_DIRETO.md` e grava o `baseline` em `meta.json`. Todas as exportações (`.csv`, `.json` e Markdown) saem direto do cartão da sessão no **Histórico**, e arquivos `.json` externos podem ser abertos para reprodução, gráficos ou relatório sem duplicação no histórico.
 
 ```mermaid
 flowchart LR
@@ -636,7 +636,7 @@ flowchart LR
     stop(["Parar gravação"]) --> snap2["Lê de novo:<br/>códigos e prontidão"]
     snap1 & frames & snap2 --> rec[("Arc&lt;Session&gt; em memória")]
     rec -- "Passo 1 (imediato)" --> p1[("historico/&lt;uuid&gt;/<br/>session.json + debug.jsonl + meta.json")]
-    p1 -- "Passo 2 (fila em 2º plano)" --> p2[("report.json +<br/>COMPLETO_DIRETO.md + COMPLETO_CODIGO.md")]
+    p1 -- "Passo 2 (fila em 2º plano)" --> p2[("report.json +<br/>COMPLETO_DIRETO.md")]
     stop --> ask["Fixar no histórico?<br/>Abrir relatório?"]
     ask -- fixar --> pin["history_save()<br/>(protege da retenção)"]
     ask -- abrir relatório --> p2
@@ -689,9 +689,9 @@ flowchart LR
     mk -- não --> win[("Pasta do usuário<br/>no Windows")]
 ```
 
-### Privacidade e geração de análises (Direct / Code)
+### Privacidade e geração de análises (Direct)
 
-A política de privacidade é global (`Privado` por padrão, em `config.json`) e pode ser ajustada em **Configurações**. Ao exportar um arquivo Markdown v3.0.0 — seja pelo Histórico ou pelo recorte dos Gráficos —, `obd-ai` aplica o filtro `Redactor` e gera dois formatos sem perdas em blocos de 5 minutos (`B000`): **Direct** (TSV com resumo para leitura imediata) e **Code** (arrays posicionais com decodificador Python 3 embutido).
+A política de privacidade é global (`Privado` por padrão, em `config.json`) e pode ser ajustada em **Configurações**. Ao exportar um arquivo Markdown v3.0.0 — seja pelo Histórico ou pelo recorte dos Gráficos —, `obd-ai` aplica o filtro `Redactor` e gera um formato único sem perdas em blocos de 5 minutos (`B000`): **Direct** (TSV com resumo para leitura imediata).
 
 ```mermaid
 flowchart LR
@@ -699,8 +699,7 @@ flowchart LR
     sess["Sessão + RecordingReport"] --> gen["obd_ai::markdown (v3.0.0)"]
     gen --> redact
     redact --> direct["Direct (COMPLETO_DIRETO.md)<br/>MixedRle + TSV escapado"]
-    redact --> code["Code (COMPLETO_CODIGO.md)<br/>blocos B000 + decoder Python 3"]
-    direct & code --> regen{"Mudou revisão,<br/>privacidade ou idioma?"}
+    direct --> regen{"Mudou revisão,<br/>privacidade ou idioma?"}
     regen -- sim --> gen
     regen -- não --> out(["Arquivo reutilizado do histórico"])
 ```

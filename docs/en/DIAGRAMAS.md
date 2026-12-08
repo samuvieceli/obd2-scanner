@@ -10,7 +10,7 @@ Contents: [1. Overview](#1-overview) · [2. From the car to the screen](#2-from-
 
 ## 1. Overview
 
-The program has three floors. At the bottom, the **engine** (Rust) knows how to talk to the adapter and understand the car's answers. In the middle, the **shell** (Tauri) turns the engine into a Windows program and carries messages between the floors. On top, the **interface** (the screens) shows everything to you. On the side, the **analysis and debug layer** (`obd-ai`) builds Markdown v3.0.0 files (`Direct` and `Code`) under the global privacy filter and runs the RAM collector when Developer Mode is enabled.
+The program has three floors. At the bottom, the **engine** (Rust) knows how to talk to the adapter and understand the car's answers. In the middle, the **shell** (Tauri) turns the engine into a Windows program and carries messages between the floors. On top, the **interface** (the screens) shows everything to you. On the side, the **analysis and debug layer** (`obd-ai`) builds the Markdown v3.0.0 file (`Direct`) under the global privacy filter and runs the RAM collector when Developer Mode is enabled.
 
 ```mermaid
 flowchart TB
@@ -29,7 +29,7 @@ flowchart TB
         pdfapp["Save PDF directly<br/>pdf.rs"]
     end
     subgraph AI["Analysis and debug: crates/obd-ai/ (Rust, no port or network)"]
-        aimd["Markdown v3.0.0 (Direct / Code)<br/>markdown/"]
+        aimd["Markdown v3.0.0 (Direct)<br/>markdown/"]
         aipriv["Global privacy filter<br/>privacy.rs, redact.rs"]
         aidebug["RAM collector & diary (Dev Mode)<br/>debug/ (collector, read, export)"]
     end
@@ -409,7 +409,7 @@ flowchart LR
 Supporting files that have no box of their own in the drawing, for anyone searching the code:
 
 - **Smaller screens and screen parts (`src/views/`):** `debug-mode.ts` (Developer Mode), `engine-settings.ts` (engine settings dialog for MAP-only cars), `history.ts` (unified history and quota), `link-optimization.ts` (Optimized connection), `parameter-modes.ts` (Dashboard views: freeze frame, tests and identification) and `playback-fault.ts` (playback fault notice); the remaining screens (`charts.ts`, `connection.ts`, `glossary.ts`, `guided.ts`, `hud.ts`, `performance.ts`, `sessions.ts`, `settings.ts`, `terminal.ts`, `vehicle.ts`) have their own boxes above.
-- **Modules (`src/`):** `main.ts` (program start and closing progress dialog), `ui.ts` (shared screen pieces), `recording-events.ts` (event recording), `awake.ts` (keep the screen on and the computer awake), `debuglog.ts` (Developer Mode diary), `linkprofile.ts` (optimized connection profile), `protocolmemory.ts` (protocol remembered per adapter and car), `playback-faults.ts` (playback faults), `vin.ts` (VIN), `profile-data.ts` (removing profile data from history), `views/car-choice.ts` ("Which car is this?" question), `file-dialog.ts` (open and save windows), `plot-size.ts` (chart size), `analysis-export.ts` (`Direct`/`Code` Markdown export), `engine-settings.ts` (displacement and volumetric efficiency validation), `fuel-calculation.ts` (fuel-flow calculation), `readiness-summary.ts` (readiness summary), `recording-owner.ts` (confirming the owning vehicle on import or export) and `recording-statistics.ts` (recording statistics and percentiles).
+- **Modules (`src/`):** `main.ts` (program start and closing progress dialog), `ui.ts` (shared screen pieces), `recording-events.ts` (event recording), `awake.ts` (keep the screen on and the computer awake), `debuglog.ts` (Developer Mode diary), `linkprofile.ts` (optimized connection profile), `protocolmemory.ts` (protocol remembered per adapter and car), `playback-faults.ts` (playback faults), `vin.ts` (VIN), `profile-data.ts` (removing profile data from history), `views/car-choice.ts` ("Which car is this?" question), `file-dialog.ts` (open and save windows), `plot-size.ts` (chart size), `analysis-export.ts` (`Direct` Markdown export), `engine-settings.ts` (displacement and volumetric efficiency validation), `fuel-calculation.ts` (fuel-flow calculation), `readiness-summary.ts` (readiness summary), `recording-owner.ts` (confirming the owning vehicle on import or export) and `recording-statistics.ts` (recording statistics and percentiles).
 - **Rust app (`src-tauri/src/`):** `files.rs` (open and save files with one-time permission), `history.rs` (unified `historico/<uuid>/` history, retention and baselines), `postprocess.rs` (Step 2 background queue), `analysis_export.rs` (Markdown v3.0.0 export) and `main.rs` (executable entry point).
 - **Core, analysis and speed test tool:** `crates/obd-core/src/optimize.rs` (optimized connection), `fault_watch.rs` (`FaultWatch`), `error.rs` and `transport/mod.rs` (shared transport interface); `crates/obd-ai/src/markdown/` (`mod.rs`, `metadata.rs`), `privacy.rs`, `redact.rs` and `debug/` (`collector.rs`, `read.rs`, `export.rs`, `writer.rs`); and `crates/obd-teste-velocidade/src/` (`lib.rs`, `bateria.rs`, `sim.rs`, `main.rs`).
 ### Trip screen: from the Start button to the report
@@ -614,7 +614,7 @@ flowchart LR
     jrn["Trips of the Trip screen<br/>(one line per second)"] --> idb[("Program database<br/>(WebView2 IndexedDB)")]
     conn["Last connection used"] --> ls
     aviso["Safety notice accepted<br/>(text version)"] --> ls
-    rec["Recording"] -- "Step 1 + Step 2" --> histdir[("historico/&lt;uuid&gt;/<br/>session.json, report.json,<br/>COMPLETO_DIRETO.md and COMPLETO_CODIGO.md")]
+    rec["Recording"] -- "Step 1 + Step 2" --> histdir[("historico/&lt;uuid&gt;/<br/>session.json, report.json,<br/>COMPLETO_DIRETO.md")]
     histdir --> csv["CSV (Excel)"] & json["JSON (reopens<br/>in the program)"] & mdout["Markdown (.md)"] & report["Diagnostic report<br/>(built in background)"]
     chart["Chart"] --> png["PNG"] & mdclip["Markdown (.md)"]
     jrn --> jcsv["Trip CSV"] & jhtml["Trip report<br/>(HTML / PDF)"]
@@ -627,7 +627,7 @@ flowchart LR
 
 In demo mode (and on connections set to *Do not save*), readings are shown on screen and manual recording is disabled.
 
-When recording on a real car, the program keeps frames in memory (`Arc<Session>`) together with start and end diagnostic snapshots. On stop, it writes raw files immediately (`Step 1`) under `historico/<uuid>/` and opens a compact dialog to pin the session in history or open its report; meanwhile a background worker queue (`Step 2`) builds `report.json`, `COMPLETO_DIRETO.md`, and `COMPLETO_CODIGO.md` and saves the `baseline` inside `meta.json`. All exports (`.csv`, `.json`, and Markdown) live directly on each session card in **History**, and external `.json` files can be opened for playback, charts, or a report without duplicating them into history.
+When recording on a real car, the program keeps frames in memory (`Arc<Session>`) together with start and end diagnostic snapshots. On stop, it writes raw files immediately (`Step 1`) under `historico/<uuid>/` and opens a compact dialog to pin the session in history or open its report; meanwhile a background worker queue (`Step 2`) builds `report.json` and `COMPLETO_DIRETO.md` and saves the `baseline` inside `meta.json`. All exports (`.csv`, `.json`, and Markdown) live directly on each session card in **History**, and external `.json` files can be opened for playback, charts, or a report without duplicating them into history.
 
 ```mermaid
 flowchart LR
@@ -636,7 +636,7 @@ flowchart LR
     stop(["Stop recording"]) --> snap2["Reads again:<br/>codes and readiness"]
     snap1 & frames & snap2 --> rec[("Arc&lt;Session&gt; in memory")]
     rec -- "Step 1 (immediate)" --> p1[("historico/&lt;uuid&gt;/<br/>session.json + debug.jsonl + meta.json")]
-    p1 -- "Step 2 (background queue)" --> p2[("report.json +<br/>COMPLETO_DIRETO.md + COMPLETO_CODIGO.md")]
+    p1 -- "Step 2 (background queue)" --> p2[("report.json +<br/>COMPLETO_DIRETO.md")]
     stop --> ask["Pin in History?<br/>Open report?"]
     ask -- pin --> pin["history_save()<br/>(spares from retention)"]
     ask -- open report --> p2
@@ -689,9 +689,9 @@ flowchart LR
     mk -- no --> win[("User folder<br/>in Windows")]
 ```
 
-### Privacy and analysis export (Direct / Code)
+### Privacy and analysis export (Direct)
 
-Privacy is a global setting (`Private` by default, stored in `config.json`) configurable under **Settings**. When exporting a v3.0.0 Markdown file — either from History or from a Charts slice — `obd-ai` applies `Redactor` and writes lossless 5-minute `B000` blocks in two formats: **Direct** (TSV with summary for immediate reading) and **Code** (positional arrays with an embedded Python 3 decoder).
+Privacy is a global setting (`Private` by default, stored in `config.json`) configurable under **Settings**. When exporting a v3.0.0 Markdown file — either from History or from a Charts slice — `obd-ai` applies `Redactor` and writes lossless 5-minute `B000` blocks in a single format: **Direct** (TSV with summary for immediate reading).
 
 ```mermaid
 flowchart LR
@@ -699,8 +699,7 @@ flowchart LR
     sess["Session + RecordingReport"] --> gen["obd_ai::markdown (v3.0.0)"]
     gen --> redact
     redact --> direct["Direct (COMPLETO_DIRETO.md)<br/>MixedRle + escaped TSV"]
-    redact --> code["Code (COMPLETO_CODIGO.md)<br/>B000 blocks + Python 3 decoder"]
-    direct & code --> regen{"Revision, privacy<br/>or language changed?"}
+    direct --> regen{"Revision, privacy<br/>or language changed?"}
     regen -- yes --> gen
     regen -- no --> out(["Cached file reused from history"])
 ```

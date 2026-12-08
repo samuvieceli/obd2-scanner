@@ -57,7 +57,7 @@ export interface HistoryEntry {
   derivedReady?: boolean;
   derivedRevision?: number;
   sessionBytes?: number;
-  markdownSizes?: { direct: number; code: number };
+  markdownSizes?: { direct: number };
   baseline?: HistoryBaseline;
   eventSummary?: HistoryEventSummary;
 }

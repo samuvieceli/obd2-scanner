@@ -33,7 +33,7 @@ const entry: HistoryEntry = {
   saved: false,
   revision: 1,
   derivedReady: true,
-  markdownSizes: { direct: 2048, code: 1024 },
+  markdownSizes: { direct: 2048 },
 };
 
 beforeEach(() => {
@@ -45,27 +45,26 @@ beforeEach(() => {
   });
 });
 
-it("formats direct and code sizes", () => {
+it("formats the Markdown size", () => {
   expect(analysisSizes(entry)).toContain("2");
-  expect(analysisSizes(entry)).toContain("1");
 });
 
-it("copies direct/code markdown to clipboard using cached or on-demand read", async () => {
+it("copies the markdown to clipboard using cached or on-demand read", async () => {
   mocks.readAnalysis.mockResolvedValue("# OBD2 Scanner");
   mocks.writeText.mockResolvedValue(undefined);
-  await copyAnalysisText(entry, "direct");
-  expect(mocks.readAnalysis).toHaveBeenCalledWith(entry.id, "direct", true);
+  await copyAnalysisText(entry);
+  expect(mocks.readAnalysis).toHaveBeenCalledWith(entry.id, true);
   expect(mocks.writeText).toHaveBeenCalledWith("# OBD2 Scanner");
 });
 
-it("saves chosen markdown format to user path", async () => {
-  mocks.pickExport.mockResolvedValue("C:\\Exports\\trip-COMPLETO_CODIGO.md");
-  await saveAnalysisFile(entry, "code");
-  expect(mocks.exportAnalysis).toHaveBeenCalledWith(entry.id, "code", "C:\\Exports\\trip-COMPLETO_CODIGO.md", true);
+it("saves the markdown to the user path", async () => {
+  mocks.pickExport.mockResolvedValue("C:\\Exports\\trip-COMPLETO.md");
+  await saveAnalysisFile(entry);
+  expect(mocks.exportAnalysis).toHaveBeenCalledWith(entry.id, "C:\\Exports\\trip-COMPLETO.md", true);
 });
 
 it("blocks export/copy when vehicle data import is blocked", async () => {
   mocks.canSave.mockReturnValue(false);
-  await copyAnalysisText(entry, "direct");
+  await copyAnalysisText(entry);
   expect(mocks.readAnalysis).not.toHaveBeenCalled();
 });

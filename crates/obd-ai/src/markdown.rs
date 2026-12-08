@@ -1,6 +1,6 @@
-//! Markdown export (`v3.0.0`) for recorded trips and debug sessions.
-//! Supports `Direct` (agent-readable blocks + safe TSV) and `Code`
-//! (positional arrays + embedded stdlib-only Python decoder).
+//! Markdown export (`v3.0.0`) for recorded trips and debug sessions: one
+//! format, readable by people and AI agents without any decoder (5-min
+//! blocks in JSON lines, debug events in safe TSV).
 
 pub mod metadata;
 
@@ -17,18 +17,12 @@ use serde::{Deserialize, Serialize, Serializer};
 use serde_json::Value;
 
 use crate::{
-    Error, Result,
+    Result,
     debug::read,
     privacy::{Filter, Privacy, sensitive_key},
 };
 
 pub use metadata::{BLOCK_MS, SCHEMA_VERSION};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AnalysisFormat {
-    Direct,
-    Code,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Annotation<'a> {
@@ -259,72 +253,6 @@ pub fn encode_f64_rle(items: &[f64]) -> Vec<RleItem<f64>> {
     encode_mixed_rle(items, |a, b| a.to_bits() == b.to_bits())
 }
 
-pub const PYTHON_DECODER: &str = r#"#!/usr/bin/env python3
-import json, re, sys
-
-def unrle(seq):
-    out = []
-    for x in seq:
-        out.extend([x[0]] * x[1] if isinstance(x, list) else [x])
-    return out
-
-def exp_idx(spec):
-    out = []
-    for x in spec:
-        out.extend(range(x[0], x[1] + 1) if isinstance(x, list) else [x])
-    return out
-
-def decode_md(text):
-    chans, ecu_cur, frames, dbg, cats, dirs = [], {}, [], [], [], []
-    for kind, body in re.findall(r"```(\w+)\n(.*?)```", text, re.S):
-        if kind != "jsonl":
-            continue
-        for line in body.splitlines():
-            if not line:
-                continue
-            row = json.loads(line)
-            if isinstance(row, dict):
-                chans = row.get("channels", chans)
-                cats, dirs = row.get("cats", cats), row.get("dirs", dirs)
-            elif row and isinstance(row[0], str):
-                row += [None] * (7 - len(row))
-                bid, t0, dts, readings, miss, prec, spd = row[:7]
-                dts = unrle(dts)
-                n, t = len(dts), t0
-                bf = [{"block": bid, "t_ms": (t := t + dt), "values": {}, "ages": {}, "sources": {}, "missing": []} for dt in dts]
-                for idx in exp_idx(prec or []):
-                    bf[idx]["precise"] = True
-                if spd is not None:
-                    for i, a in enumerate(unrle(spd)):
-                        if a is not None:
-                            bf[i]["speed_age_ms"] = a
-                for i, ks in (miss or []):
-                    bf[i]["missing"] = [chans[k] for k in ks]
-                for r in readings:
-                    r += [None] * (6 - len(r))
-                    ch, vals, pm, ps, ages, ecus = chans[r[0]], unrle(r[1]), r[2], r[3], r[4], r[5]
-                    idxs = list(range(n)) if pm == 0 else (exp_idx(ps) if pm == 1 else [i for i in range(n) if i not in set(exp_idx(ps))])
-                    au = unrle(ages) if ages is not None else [None] * len(vals)
-                    ep = dict(ecus or [])
-                    for vi, fi in enumerate(idxs):
-                        if vi in ep:
-                            ecu_cur[ch] = ep[vi]
-                        bf[fi]["values"][ch] = vals[vi]
-                        if au[vi] is not None:
-                            bf[fi]["ages"][ch] = au[vi]
-                        if ecu_cur.get(ch) is not None:
-                            bf[fi]["sources"][ch] = ecu_cur[ch]
-                frames.extend(bf)
-            elif row and isinstance(row[0], int):
-                row += [None] * (6 - len(row))
-                ms, ci, di, dur, txt, data = row[:6]
-                dbg.append({"ms": ms, "cat": cats[ci], "dir": dirs[di] if di is not None else None, "dur_ms": dur, "text": txt, "data": data})
-    return {"channels": chans, "frames": frames, "debug": dbg}
-
-if __name__ == "__main__":
-    with open(sys.argv[1], encoding="utf-8") as f:
-        print(json.dumps(decode_md(f.read()), ensure_ascii=False))"#;
-
 struct PreparedColumn<'a> {
     key: &'a str,
     values: Vec<RleItem<f64>>,
@@ -505,10 +433,9 @@ impl<'b> DirectBlock<'b> {
     }
 }
 
-/// Pre-processed session and debug payload reused when emitting both Direct and Code Markdown files.
-pub struct PreparedExport<'a> {
+/// Pre-processed session and debug payload.
+struct PreparedExport<'a> {
     context_json: Option<String>,
-    channels: Vec<&'a str>,
     blocks: Vec<PreparedBlock<'a>>,
     debug: Option<(String, Vec<(i64, Value)>)>,
 }
@@ -678,9 +605,9 @@ impl Export<'_> {
 
     /// Pre-computes context, 5-minute blocks, and filtered debug rows once so
     /// multiple Markdown formats can be emitted in a single pass.
-    pub fn prepare(&self) -> Result<PreparedExport<'_>> {
+    fn prepare(&self) -> Result<PreparedExport<'_>> {
         let mut filter = self.report_filter();
-        let (context_json, channels, blocks) = if let Some(session) = self.session {
+        let (context_json, blocks) = if let Some(session) = self.session {
             let computed;
             let report = match self.report {
                 Some(r) => r,
@@ -707,19 +634,6 @@ impl Export<'_> {
             filter.learn(&context);
             filter.apply(&mut context);
             let context_json = fence_safe_json(&context)?;
-            let private = self.privacy == Privacy::Private;
-            let channels: Vec<&str> = session
-                .frames
-                .iter()
-                .flat_map(|f| {
-                    f.values
-                        .keys()
-                        .chain(f.missing.iter().map(String::as_str))
-                })
-                .filter(|k| !private || !sensitive_key(k))
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .collect();
             let mut ecu_state = BTreeMap::new();
             let blocks = session
                 .frames
@@ -727,9 +641,9 @@ impl Export<'_> {
                 .enumerate()
                 .map(|(idx, frames)| prepare_block(idx, frames, self.privacy, &mut ecu_state))
                 .collect();
-            (Some(context_json), channels, blocks)
+            (Some(context_json), blocks)
         } else {
-            (None, Vec::new(), Vec::new())
+            (None, Vec::new())
         };
 
         let debug = if let Some((root, id)) = self.debug {
@@ -773,58 +687,23 @@ impl Export<'_> {
 
         Ok(PreparedExport {
             context_json,
-            channels,
             blocks,
             debug,
         })
     }
 
-    pub fn write(&self, out: &mut impl Write, summary: &str, format: AnalysisFormat) -> Result<()> {
+    pub fn write(&self, out: &mut impl Write, summary: &str) -> Result<()> {
         let prepared = self.prepare()?;
-        self.write_prepared(out, summary, &prepared, format)
-    }
-
-    pub fn write_prepared(
-        &self,
-        out: &mut impl Write,
-        summary: &str,
-        prepared: &PreparedExport<'_>,
-        format: AnalysisFormat,
-    ) -> Result<()> {
-        let (title, notice) = match format {
-            AnalysisFormat::Direct => (
-                self.text("COMPLETO (DIRETO)", "COMPLETE (DIRECT)"),
-                self.text(
-                    "Formato direto em blocos de 5 min e TSV. Para trechos longos, comece pelo resumo.",
-                    "Direct format in 5-min blocks and TSV. For long captures, start with the summary.",
-                ),
-            ),
-            AnalysisFormat::Code => (
-                self.text("COMPLETO (CÓDIGO)", "COMPLETE (CODE)"),
-                self.text(
-                    "Formato posicional compacto; decodifique executando o script Python embutido (`python3 dec.py arquivo.md`).",
-                    "Compact positional format; decode by running the embedded Python script (`python3 dec.py file.md`).",
-                ),
-            ),
-        };
+        let title = self.text("COMPLETO", "COMPLETE");
+        let notice = self.text(
+            "Gravação completa em blocos de 5 min e TSV. Para trechos longos, comece pelo resumo.",
+            "Complete recording in 5-min blocks and TSV. For long captures, start with the summary.",
+        );
         writeln!(out, "# OBD2 Scanner · {title}\n\n> {notice}\n\n{summary}")?;
-        if format == AnalysisFormat::Code {
-            writeln!(
-                out,
-                "\n### {}\n\n```python\n{}\n```",
-                self.text("Decodificador Python", "Python decoder"),
-                PYTHON_DECODER
-            )?;
-        }
-        self.write_details_prepared(out, prepared, format)
+        self.write_details(out, &prepared)
     }
 
-    fn write_details_prepared(
-        &self,
-        out: &mut impl Write,
-        prepared: &PreparedExport<'_>,
-        format: AnalysisFormat,
-    ) -> Result<()> {
+    fn write_details(&self, out: &mut impl Write, prepared: &PreparedExport<'_>) -> Result<()> {
         if let Some(context_json) = &prepared.context_json {
             writeln!(out, "\n## {}\n", self.text("Dados da gravação", "Recording data"))?;
             writeln!(
@@ -834,116 +713,23 @@ impl Export<'_> {
                 context_json
             )?;
 
-            match format {
-                AnalysisFormat::Direct => {
-                    writeln!(
-                        out,
-                        "{}\n\n```jsonl",
-                        self.text(
-                            "Blocos de 5 min (`B000` em `block_index`): `frames_dt_ms` e `values`/`ages_ms`/`speed_ages_rle` usam RLE misto (`[v, n]` para runs >= 3); `at`/`omit_at`/`precise` usam escalares ou `[ini, fim]` inclusivo (>= 3); `ecu` continua entre blocos.",
-                            "5-min blocks (`B000` in `block_index`): `frames_dt_ms`, `values`, `ages_ms`, `speed_ages_rle` use mixed RLE (`[v, n]` for runs >= 3); `at`/`omit_at`/`precise` use scalars or inclusive `[start, end]` (>= 3); `ecu` persists across blocks."
-                        )
-                    )?;
-                    for prep in &prepared.blocks {
-                        let line = serde_json::to_value(DirectBlock::from_prepared(prep))?;
-                        writeln!(out, "{}", fence_safe_json(&line)?)?;
-                    }
-                    writeln!(out, "```")?;
-                }
-                AnalysisFormat::Code => {
-                    let ch_idx: BTreeMap<&str, usize> = prepared
-                        .channels
-                        .iter()
-                        .enumerate()
-                        .map(|(i, &k)| (k, i))
-                        .collect();
-                    writeln!(out, "```jsonl")?;
-                    writeln!(
-                        out,
-                        "{}",
-                        fence_safe_json(&serde_json::json!({"channels": prepared.channels}))?
-                    )?;
-                    for prep in &prepared.blocks {
-                        let readings: Vec<Value> = prep
-                            .columns
-                            .iter()
-                            .map(|col| {
-                                let ci = ch_idx[col.key];
-                                let (pm, ps) = match &col.presence {
-                                    Presence::Full => (0u8, Value::Null),
-                                    Presence::At(v) => (1, serde_json::to_value(v)?),
-                                    Presence::OmitAt(v) => (2, serde_json::to_value(v)?),
-                                };
-                                let mut arr = vec![
-                                    serde_json::json!(ci),
-                                    serde_json::to_value(&col.values)?,
-                                    serde_json::json!(pm),
-                                    ps,
-                                ];
-                                let ages_v = if col.ages_ms.is_empty() {
-                                    Value::Null
-                                } else {
-                                    serde_json::to_value(&col.ages_ms)?
-                                };
-                                let ecu_v = if col.ecu.is_empty() {
-                                    Value::Null
-                                } else {
-                                    serde_json::to_value(&col.ecu)?
-                                };
-                                if !ecu_v.is_null() {
-                                    arr.push(ages_v);
-                                    arr.push(ecu_v);
-                                } else if !ages_v.is_null() {
-                                    arr.push(ages_v);
-                                }
-                                Ok::<_, Error>(Value::Array(arr))
-                            })
-                            .collect::<Result<_>>()?;
-                        let missing_v = if prep.missing.is_empty() {
-                            Value::Null
-                        } else {
-                            let pairs: Vec<Value> = prep
-                                .missing
-                                .iter()
-                                .map(|(fi, ks)| {
-                                    let ids: Vec<usize> = ks.iter().map(|k| ch_idx[*k]).collect();
-                                    serde_json::json!([fi, ids])
-                                })
-                                .collect();
-                            Value::Array(pairs)
-                        };
-                        let prec_v = if prep.precise.is_empty() {
-                            Value::Null
-                        } else {
-                            serde_json::to_value(&prep.precise)?
-                        };
-                        let spd_v = if prep.speed_ages_rle.is_empty() {
-                            Value::Null
-                        } else {
-                            serde_json::to_value(&prep.speed_ages_rle)?
-                        };
-                        let mut row = vec![
-                            serde_json::json!(prep.block),
-                            serde_json::json!(prep.start_ms),
-                            serde_json::to_value(&prep.frames_dt_ms)?,
-                            Value::Array(readings),
-                        ];
-                        if !spd_v.is_null() {
-                            row.extend([missing_v, prec_v, spd_v]);
-                        } else if !prec_v.is_null() {
-                            row.extend([missing_v, prec_v]);
-                        } else if !missing_v.is_null() {
-                            row.push(missing_v);
-                        }
-                        writeln!(out, "{}", fence_safe_json(&Value::Array(row))?)?;
-                    }
-                    writeln!(out, "```")?;
-                }
+            writeln!(
+                out,
+                "{}\n\n```jsonl",
+                self.text(
+                    "Blocos de 5 min (`B000` em `block_index`): `frames_dt_ms` e `values`/`ages_ms`/`speed_ages_rle` usam RLE misto (`[v, n]` para runs >= 3); `at`/`omit_at`/`precise` usam escalares ou `[ini, fim]` inclusivo (>= 3); `ecu` continua entre blocos.",
+                    "5-min blocks (`B000` in `block_index`): `frames_dt_ms`, `values`, `ages_ms`, `speed_ages_rle` use mixed RLE (`[v, n]` for runs >= 3); `at`/`omit_at`/`precise` use scalars or inclusive `[start, end]` (>= 3); `ecu` persists across blocks."
+                )
+            )?;
+            for prep in &prepared.blocks {
+                let line = serde_json::to_value(DirectBlock::from_prepared(prep))?;
+                writeln!(out, "{}", fence_safe_json(&line)?)?;
             }
+            writeln!(out, "```")?;
         }
 
         if let Some((info_json, rows)) = &prepared.debug {
-            self.write_debug_section(out, format, info_json, rows)?;
+            self.write_debug_section(out, info_json, rows)?;
         }
         Ok(())
     }
@@ -951,7 +737,6 @@ impl Export<'_> {
     fn write_debug_section(
         &self,
         out: &mut impl Write,
-        format: AnalysisFormat,
         info_json: &str,
         rows: &[(i64, Value)],
     ) -> Result<()> {
@@ -962,57 +747,21 @@ impl Export<'_> {
             self.text("Sessão", "Session"),
             info_json,
         )?;
-        match format {
-            AnalysisFormat::Direct => {
-                writeln!(out, "```tsv\nms\tcat\tdir\tdur_ms\ttext\tdata")?;
-                for (t_ms, json) in rows {
-                    let cat = json["cat"].as_str().unwrap_or("");
-                    let dir = json["dir"].as_str().unwrap_or("");
-                    let dur = json["dur_ms"].as_u64().map_or_else(String::new, |d| d.to_string());
-                    let text = tsv_escape(json["text"].as_str().unwrap_or(""));
-                    let data = json
-                        .get("data")
-                        .filter(|v| !v.is_null())
-                        .map(|v| serde_json::to_string(v).map(|s| tsv_escape(&s)))
-                        .transpose()?
-                        .unwrap_or_default();
-                    writeln!(out, "{t_ms}\t{cat}\t{dir}\t{dur}\t{text}\t{data}")?;
-                }
-                writeln!(out, "```")?;
-            }
-            AnalysisFormat::Code => {
-                let cats = ["elm", "link", "error", "ui", "config", "system", "perf"];
-                let dirs = ["tx", "rx", "info"];
-                writeln!(out, "```jsonl")?;
-                writeln!(
-                    out,
-                    "{}",
-                    fence_safe_json(&serde_json::json!({"cats": cats, "dirs": dirs}))?
-                )?;
-                for (t_ms, json) in rows {
-                    let cat_s = json["cat"].as_str().unwrap_or("system");
-                    let ci = cats.iter().position(|&c| c == cat_s).unwrap_or(5);
-                    let di = json["dir"]
-                        .as_str()
-                        .and_then(|d| dirs.iter().position(|&x| x == d));
-                    let dur = json["dur_ms"].as_u64();
-                    let text = json["text"].as_str().unwrap_or("");
-                    let data = json.get("data").filter(|v| !v.is_null()).cloned();
-                    let mut row = vec![
-                        serde_json::json!(t_ms),
-                        serde_json::json!(ci),
-                        serde_json::json!(di),
-                        serde_json::json!(dur),
-                        serde_json::json!(text),
-                    ];
-                    if let Some(d) = data {
-                        row.push(d);
-                    }
-                    writeln!(out, "{}", fence_safe_json(&Value::Array(row))?)?;
-                }
-                writeln!(out, "```")?;
-            }
+        writeln!(out, "```tsv\nms\tcat\tdir\tdur_ms\ttext\tdata")?;
+        for (t_ms, json) in rows {
+            let cat = json["cat"].as_str().unwrap_or("");
+            let dir = json["dir"].as_str().unwrap_or("");
+            let dur = json["dur_ms"].as_u64().map_or_else(String::new, |d| d.to_string());
+            let text = tsv_escape(json["text"].as_str().unwrap_or(""));
+            let data = json
+                .get("data")
+                .filter(|v| !v.is_null())
+                .map(|v| serde_json::to_string(v).map(|s| tsv_escape(&s)))
+                .transpose()?
+                .unwrap_or_default();
+            writeln!(out, "{t_ms}\t{cat}\t{dir}\t{dur}\t{text}\t{data}")?;
         }
+        writeln!(out, "```")?;
         Ok(())
     }
 }
@@ -1181,132 +930,6 @@ mod tests {
         frames
     }
 
-    fn decode_code_mode(
-        md: &str,
-    ) -> (
-        Vec<DecodedFrame>,
-        Vec<(u64, String, Option<String>, Option<u64>, String, Option<Value>)>,
-    ) {
-        let mut chans = Vec::<String>::new();
-        let mut cats = Vec::<String>::new();
-        let mut dirs = Vec::<String>::new();
-        let mut ecu_cur: BTreeMap<String, Option<u32>> = BTreeMap::new();
-        let mut frames = Vec::new();
-        let mut dbg = Vec::new();
-        for (lang, body) in extract_fences(md) {
-            if lang != "jsonl" {
-                continue;
-            }
-            for line in body.lines().filter(|l| !l.is_empty()) {
-                let row: Value = serde_json::from_str(line).unwrap();
-                if let Some(obj) = row.as_object() {
-                    if let Some(c) = obj.get("channels").and_then(Value::as_array) {
-                        chans = c.iter().map(|s| s.as_str().unwrap().to_owned()).collect();
-                    }
-                    if let Some(c) = obj.get("cats").and_then(Value::as_array) {
-                        cats = c.iter().map(|s| s.as_str().unwrap().to_owned()).collect();
-                    }
-                    if let Some(d) = obj.get("dirs").and_then(Value::as_array) {
-                        dirs = d.iter().map(|s| s.as_str().unwrap().to_owned()).collect();
-                    }
-                } else if let Some(arr) = row.as_array() {
-                    if arr.first().is_some_and(Value::is_string) {
-                        let mut t = arr[1].as_u64().unwrap();
-                        let dts = decode_rle_u64(&arr[2]);
-                        let n = dts.len();
-                        let mut bf: Vec<DecodedFrame> = dts
-                            .into_iter()
-                            .map(|dt| {
-                                t += dt;
-                                DecodedFrame {
-                                    t_ms: t,
-                                    ..Default::default()
-                                }
-                            })
-                            .collect();
-                        if let Some(miss) = arr.get(4).and_then(Value::as_array) {
-                            for entry in miss {
-                                let fi = entry[0].as_u64().unwrap() as usize;
-                                bf[fi].missing = entry[1]
-                                    .as_array()
-                                    .unwrap()
-                                    .iter()
-                                    .map(|ci| chans[ci.as_u64().unwrap() as usize].clone())
-                                    .collect();
-                            }
-                        }
-                        if let Some(p) = arr.get(5).filter(|v| !v.is_null()) {
-                            for i in decode_index_spec(p) {
-                                bf[i].precise = true;
-                            }
-                        }
-                        if let Some(spd) = arr.get(6).filter(|v| !v.is_null()) {
-                            for (i, age) in decode_rle_opt_u64(spd).into_iter().enumerate() {
-                                bf[i].speed_age_ms = age;
-                            }
-                        }
-                        for r in arr[3].as_array().unwrap() {
-                            let ra = r.as_array().unwrap();
-                            let ch = chans[ra[0].as_u64().unwrap() as usize].clone();
-                            let vals = decode_rle_f64(&ra[1]);
-                            let pm = ra[2].as_u64().unwrap();
-                            let idxs = match pm {
-                                0 => (0..n).collect(),
-                                1 => decode_index_spec(&ra[3]),
-                                2 => {
-                                    let om: BTreeSet<usize> =
-                                        decode_index_spec(&ra[3]).into_iter().collect();
-                                    (0..n).filter(|i| !om.contains(i)).collect()
-                                }
-                                _ => unreachable!(),
-                            };
-                            let ages = ra
-                                .get(4)
-                                .filter(|v| !v.is_null())
-                                .map(decode_rle_opt_u64)
-                                .unwrap_or_else(|| vec![None; vals.len()]);
-                            let ecu_changes: BTreeMap<usize, Option<u32>> = ra
-                                .get(5)
-                                .and_then(Value::as_array)
-                                .map(|ecus| {
-                                    ecus.iter()
-                                        .map(|p| {
-                                            (
-                                                p[0].as_u64().unwrap() as usize,
-                                                p[1].as_u64().map(|x| x as u32),
-                                            )
-                                        })
-                                        .collect()
-                                })
-                                .unwrap_or_default();
-                            for (vi, fi) in idxs.into_iter().enumerate() {
-                                if let Some(&new_ecu) = ecu_changes.get(&vi) {
-                                    ecu_cur.insert(ch.clone(), new_ecu);
-                                }
-                                bf[fi].values.insert(ch.clone(), vals[vi]);
-                                if let Some(a) = ages[vi] {
-                                    bf[fi].ages.insert(ch.clone(), a);
-                                }
-                                if let Some(Some(sender)) = ecu_cur.get(&ch) {
-                                    bf[fi].sources.insert(ch.clone(), *sender);
-                                }
-                            }
-                        }
-                        frames.extend(bf);
-                    } else if let Some(ms) = arr.first().and_then(Value::as_u64) {
-                        let ci = arr[1].as_u64().unwrap() as usize;
-                        let di = arr[2].as_u64().map(|x| dirs[x as usize].clone());
-                        let dur = arr[3].as_u64();
-                        let txt = arr[4].as_str().unwrap().to_owned();
-                        let data = arr.get(5).cloned();
-                        dbg.push((ms, cats[ci].clone(), di, dur, txt, data));
-                    }
-                }
-            }
-        }
-        (frames, dbg)
-    }
-
     #[test]
     fn mixed_rle_distinguishes_negative_zero_and_uses_runs_only_for_len_ge_3() {
         let input = [-0.0_f64, -0.0, -0.0, 0.0, 0.0, 1.5, 1.5, 1.5, 1.5];
@@ -1356,7 +979,7 @@ mod tests {
     }
 
     #[test]
-    fn direct_and_code_exports_preserve_frames_ecu_continuity_fences_and_negative_zero() {
+    fn export_preserves_frames_ecu_continuity_fences_and_negative_zero() {
         let ecu = f64::from(0x7E8_u32);
         let mut frames = Vec::new();
         for i in 0..8_u64 {
@@ -1457,7 +1080,7 @@ mod tests {
         assert!(sum_json["statistics"]["channels"]["ambient_temp"].get("time_weighted_mean").is_none());
 
         let mut direct_bytes = Vec::new();
-        export.write(&mut direct_bytes, &summary, AnalysisFormat::Direct).unwrap();
+        export.write(&mut direct_bytes, &summary).unwrap();
         let direct_md = String::from_utf8(direct_bytes).unwrap();
         assert!(!direct_md.contains("9BWAB45UXRT000123"));
         assert!(!direct_md.contains("Onix de teste"));
@@ -1493,27 +1116,8 @@ mod tests {
             assert_eq!(orig.sources.iter().count(), dec.sources.len());
         }
 
-        // Code mode roundtrip
-        let mut code_bytes = Vec::new();
-        export.write(&mut code_bytes, &summary, AnalysisFormat::Code).unwrap();
-        let code_md = String::from_utf8(code_bytes).unwrap();
-        assert!(code_md.contains("def decode_md"));
-        let (decoded_code, dbg_rows) = decode_code_mode(&code_md);
-        assert_eq!(decoded_code.len(), frames.len());
-        for (orig, dec) in frames.iter().zip(decoded_code.iter()) {
-            assert_eq!(orig.t_ms, dec.t_ms);
-            assert_eq!(orig.precise, dec.precise);
-            assert_eq!(orig.speed_age_ms, dec.speed_age_ms);
-            assert_eq!(orig.missing.as_ref(), dec.missing.as_slice());
-            for (k, v) in &orig.values {
-                assert_eq!(v.to_bits(), dec.values[k].to_bits());
-            }
-            for (k, v) in &orig.sources {
-                assert_eq!(*v as u32, dec.sources[k]);
-            }
-            assert_eq!(orig.sources.iter().count(), dec.sources.len());
-        }
-        assert!(dbg_rows.iter().any(|r| r.4 == "AT\tOK\n```fence"));
+        // The debug text keeps tabs, line breaks and fences, escaped.
+        assert!(direct_md.contains(&tsv_escape("AT\tOK\n```fence")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1563,7 +1167,7 @@ mod tests {
         let summary = export.summary().unwrap();
         assert!(!summary.contains("Meu Onix"), "{summary}");
         let mut md = Vec::new();
-        export.write(&mut md, &summary, AnalysisFormat::Direct).unwrap();
+        export.write(&mut md, &summary).unwrap();
         let md = String::from_utf8(md).unwrap();
         assert!(!md.contains("Meu Onix"), "{md}");
         assert!(!md.contains(&hex_vin), "{md}");
@@ -1618,7 +1222,7 @@ mod tests {
         assert_eq!(sum_json["statistics"]["channels"]["calc_economy"]["unit"], "km/L");
 
         let mut direct_bytes = Vec::new();
-        export.write(&mut direct_bytes, &summary, AnalysisFormat::Direct).unwrap();
+        export.write(&mut direct_bytes, &summary).unwrap();
         let direct_md = String::from_utf8(direct_bytes).unwrap();
         let ctx_json: Value = serde_json::from_str(extract_fences(&direct_md)[1].1).unwrap();
         assert_eq!(ctx_json["channel_catalog"]["calc_fuel_flow"]["source"], "derived");

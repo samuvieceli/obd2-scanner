@@ -1,8 +1,8 @@
 //! Unified local history archive (`historico/<uuid>/`).
 //!
 //! Each trip stores `session.json`, optional `debug.jsonl`, and `meta.json`
-//! immediately in Passo 1, then derives `report.json`, `COMPLETO_DIRETO.md` and
-//! `COMPLETO_CODIGO.md` asynchronously in Passo 2. Retention keeps unpinned
+//! immediately in Passo 1, then derives `report.json` and `COMPLETO_DIRETO.md`
+//! asynchronously in Passo 2. Retention keeps unpinned
 //! items for up to 30 days and 1 GiB total archive size.
 
 use std::fs::{self, File};
@@ -19,7 +19,7 @@ use obd_core::vin::normalize_vehicle_vin as vin;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
 
-use crate::analysis_export::{AnalysisFormat, Export};
+use crate::analysis_export::Export;
 use crate::{AppState, CmdError, CmdResult, blocking, files};
 
 pub const DIR: &str = "historico";
@@ -28,7 +28,6 @@ pub const SESSION_FILE: &str = "session.json";
 pub const DEBUG_JSONL_FILE: &str = "debug.jsonl";
 pub const REPORT_FILE: &str = "report.json";
 pub const DIRECT_MD_FILE: &str = "COMPLETO_DIRETO.md";
-pub const CODE_MD_FILE: &str = "COMPLETO_CODIGO.md";
 
 pub const RETENTION_MAX_AGE_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 pub const RETENTION_MAX_BYTES: u64 = 1024 * 1024 * 1024;
@@ -154,7 +153,6 @@ impl Kind {
 #[serde(default, rename_all = "camelCase")]
 pub(crate) struct MarkdownSizes {
     pub direct: u64,
-    pub code: u64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
@@ -324,22 +322,6 @@ pub(crate) struct HistoryQuota {
     pub quota_bytes: u64,
     pub session_count: usize,
     pub pinned_count: usize,
-}
-
-#[derive(Debug, Clone, Copy, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum AnalysisFormatArg {
-    Direct,
-    Code,
-}
-
-impl From<AnalysisFormatArg> for AnalysisFormat {
-    fn from(value: AnalysisFormatArg) -> Self {
-        match value {
-            AnalysisFormatArg::Direct => Self::Direct,
-            AnalysisFormatArg::Code => Self::Code,
-        }
-    }
 }
 
 impl HistoryEntry {
@@ -653,7 +635,7 @@ pub(crate) fn incomplete_sessions(state: &AppState) -> CmdResult<Vec<String>> {
         .collect())
 }
 
-/// Passo 2: builds `report.json`, `COMPLETO_DIRETO.md`, `COMPLETO_CODIGO.md`, baseline, and updates `meta.json`.
+/// Passo 2: builds `report.json`, `COMPLETO_DIRETO.md`, baseline, and updates `meta.json`.
 pub(crate) fn build_derived_artifacts(
     state: &AppState,
     source_id: &str,
@@ -776,15 +758,11 @@ fn write_derived_with_session(
     let summary = export.summary()?;
 
     on_step(3);
-    let (direct_bytes, code_bytes) = write_both_md_files(
-        &folder.join(DIRECT_MD_FILE),
-        &folder.join(CODE_MD_FILE),
-        |direct_out, code_out| {
-            let res = export.write_both(&summary, direct_out, code_out);
-            on_step(4);
-            res
-        },
-    )?;
+    let direct_bytes = write_md_file(&folder.join(DIRECT_MD_FILE), |out| {
+        let res = export.write(out, &summary);
+        on_step(4);
+        res
+    })?;
 
     let baseline = SessionBaseline::from_session_report(session, report);
     let event_summary = EventSummary::from_session(session, Some(report));
@@ -800,10 +778,7 @@ fn write_derived_with_session(
         current.privacy_rendered = Some(privacy);
         current.portuguese_rendered = Some(portuguese);
         current.session_bytes = session_bytes;
-        current.markdown_sizes = Some(MarkdownSizes {
-            direct: direct_bytes,
-            code: code_bytes,
-        });
+        current.markdown_sizes = Some(MarkdownSizes { direct: direct_bytes });
         current.baseline = Some(baseline);
         current.event_summary = Some(event_summary);
         write_json(&folder.join(META_FILE), &current)?;
@@ -811,54 +786,39 @@ fn write_derived_with_session(
     prune_with_protected(state, root, Some(source_id))
 }
 
-fn write_both_md_files(
-    direct_path: &Path,
-    code_path: &Path,
-    write_fn: impl FnOnce(&mut BufWriter<File>, &mut BufWriter<File>) -> CmdResult<()>,
-) -> CmdResult<(u64, u64)> {
-    files::verify_target(direct_path, true)?;
-    files::verify_target(code_path, true)?;
-    let direct_tmp = direct_path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
-    let code_tmp = code_path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+fn write_md_file(
+    path: &Path,
+    write_fn: impl FnOnce(&mut BufWriter<File>) -> CmdResult<()>,
+) -> CmdResult<u64> {
+    files::verify_target(path, true)?;
+    let tmp = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
     let res = (|| {
-        let mut direct_out = BufWriter::new(File::create(&direct_tmp).map_err(io_error)?);
-        let mut code_out = BufWriter::new(File::create(&code_tmp).map_err(io_error)?);
-        write_fn(&mut direct_out, &mut code_out)?;
-        direct_out.flush().map_err(io_error)?;
-        direct_out.get_ref().sync_all().map_err(io_error)?;
-        let direct_len = direct_out.get_ref().metadata().map_err(io_error)?.len();
-        drop(direct_out);
-        code_out.flush().map_err(io_error)?;
-        code_out.get_ref().sync_all().map_err(io_error)?;
-        let code_len = code_out.get_ref().metadata().map_err(io_error)?.len();
-        drop(code_out);
-        fs::rename(&direct_tmp, direct_path).map_err(io_error)?;
-        fs::rename(&code_tmp, code_path).map_err(io_error)?;
-        Ok((direct_len, code_len))
+        let mut out = BufWriter::new(File::create(&tmp).map_err(io_error)?);
+        write_fn(&mut out)?;
+        out.flush().map_err(io_error)?;
+        out.get_ref().sync_all().map_err(io_error)?;
+        let len = out.get_ref().metadata().map_err(io_error)?.len();
+        drop(out);
+        fs::rename(&tmp, path).map_err(io_error)?;
+        Ok(len)
     })();
     if res.is_err() {
-        let _ = fs::remove_file(&direct_tmp);
-        let _ = fs::remove_file(&code_tmp);
+        let _ = fs::remove_file(&tmp);
     }
     res
 }
 
-/// Ensures `COMPLETO_DIRETO.md` / `COMPLETO_CODIGO.md` match current revision, privacy, and language.
+/// Ensures `COMPLETO_DIRETO.md` matches current revision, privacy, and language.
 fn ensure_fresh_analysis(
     state: &AppState,
     id: &str,
-    format: AnalysisFormat,
     portuguese: bool,
 ) -> CmdResult<PathBuf> {
     let privacy = state.privacy();
     let root = root(state)?;
     let (_, source_id) = parts(id)?;
     let folder = root.join(source_id);
-    let target_name = match format {
-        AnalysisFormat::Direct => DIRECT_MD_FILE,
-        AnalysisFormat::Code => CODE_MD_FILE,
-    };
-    let file_path = folder.join(target_name);
+    let file_path = folder.join(DIRECT_MD_FILE);
     let needs_rebuild = {
         let _archive = state.history_io.lock().unwrap();
         let meta = entry(&root, id)?;
@@ -1327,7 +1287,6 @@ pub(crate) async fn history_reveal_path(app: AppHandle, id: String) -> CmdResult
 pub(crate) async fn history_read_analysis(
     app: AppHandle,
     id: String,
-    format: AnalysisFormatArg,
     portuguese: Option<bool>,
 ) -> CmdResult<String> {
     blocking(move || {
@@ -1336,7 +1295,7 @@ pub(crate) async fn history_read_analysis(
             return Err(not_found());
         }
         let portuguese = portuguese.unwrap_or_else(|| state.portuguese());
-        let path = ensure_fresh_analysis(&state, &id, format.into(), portuguese)?;
+        let path = ensure_fresh_analysis(&state, &id, portuguese)?;
         files::verify_target(&path, false)?;
         fs::read_to_string(path).map_err(io_error)
     })
@@ -1347,7 +1306,6 @@ pub(crate) async fn history_read_analysis(
 pub(crate) async fn history_export_analysis(
     app: AppHandle,
     id: String,
-    format: AnalysisFormatArg,
     path: String,
     portuguese: Option<bool>,
 ) -> CmdResult<()> {
@@ -1359,7 +1317,7 @@ pub(crate) async fn history_export_analysis(
             return Err(not_found());
         }
         let portuguese = portuguese.unwrap_or_else(|| state.portuguese());
-        let src = ensure_fresh_analysis(&state, &id, format.into(), portuguese)?;
+        let src = ensure_fresh_analysis(&state, &id, portuguese)?;
         let _archive = state.history_io.lock().unwrap();
         let root = root(&state)?;
         files::verify_target(&src, false)?;
@@ -1549,7 +1507,7 @@ pub(crate) async fn history_export(
             let summary = export.summary()?;
             files::write_atomic_with(&path, |out| {
                 export
-                    .write(out, &summary, AnalysisFormat::Direct)
+                    .write(out, &summary)
                     .map_err(|e| std::io::Error::other(e.message))
             })
             .map_err(io_error)?;
@@ -1673,13 +1631,12 @@ mod tests {
         assert_eq!(updated.privacy_rendered, Some(Privacy::Private));
         assert_eq!(updated.portuguese_rendered, Some(true));
         let sizes = updated.markdown_sizes.unwrap();
-        assert!(sizes.direct > 0 && sizes.code > 0);
+        assert!(sizes.direct > 0);
         assert!(root.join(&id).join(REPORT_FILE).is_file());
         assert!(root.join(&id).join(DIRECT_MD_FILE).is_file());
-        assert!(root.join(&id).join(CODE_MD_FILE).is_file());
 
         // Flipping privacy to Full regenerates on demand
-        let path = ensure_fresh_analysis(&state, &format!("session:{id}"), AnalysisFormat::Direct, true).unwrap();
+        let path = ensure_fresh_analysis(&state, &format!("session:{id}"), true).unwrap();
         assert!(path.is_file());
         fs::remove_dir_all(root).unwrap();
     }
@@ -1779,7 +1736,6 @@ mod tests {
         assert!(item.derived_ready);
         assert!(root.join(&id).join(REPORT_FILE).is_file());
         assert!(root.join(&id).join(DIRECT_MD_FILE).is_file());
-        assert!(root.join(&id).join(CODE_MD_FILE).is_file());
 
         // Connection with saving disabled (`demo: true` in HistoryVehicle): must NOT enter History.
         let unsaved = HistoryVehicle {
@@ -1854,8 +1810,8 @@ mod tests {
         assert!(append_diagnostics(&state, &id, end_snap, true).unwrap());
 
         build_derived_artifacts(&state, &id, Some(&mem_session), Privacy::Private, true, |_| {}).unwrap();
-        let code_md = fs::read_to_string(root.join(&id).join(CODE_MD_FILE)).unwrap();
-        assert_eq!(code_md.matches(r#""moment":"end""#).count(), 2); // once in summary diagnostic_snapshots, once in context diagnostics
+        let direct_md = fs::read_to_string(root.join(&id).join(DIRECT_MD_FILE)).unwrap();
+        assert_eq!(direct_md.matches(r#""moment":"end""#).count(), 2); // once in summary diagnostic_snapshots, once in context diagnostics
 
         let loaded = load_from(&root, &format!("session:{id}")).unwrap();
         assert_eq!(loaded.diagnostics.len(), 2);
