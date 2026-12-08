@@ -586,10 +586,10 @@ export const api = {
   historyUnsave: (id: string) => invoke<HistoryEntry>("history_unsave", { id }),
   historyAddAnnotation: (id: string, annotation: RecordingAnnotation) =>
     invoke<RecordingAnnotation[]>("history_add_annotation", { id, annotation }),
-  historyReadAnalysis: (id: string, format: "direct" | "code", portuguese: boolean) =>
-    invoke<string>("history_read_analysis", { id, format, portuguese }),
-  historyExportAnalysis: (id: string, format: "direct" | "code", path: string, portuguese: boolean) =>
-    invoke<void>("history_export_analysis", { id, format, path, portuguese }),
+  historyReadAnalysis: (id: string, portuguese: boolean) =>
+    invoke<string>("history_read_analysis", { id, portuguese }),
+  historyExportAnalysis: (id: string, path: string, portuguese: boolean) =>
+    invoke<void>("history_export_analysis", { id, path, portuguese }),
   finishRecordingDiagnostics: (recordingId: string) =>
     invoke<void>("finish_recording_diagnostics", { recordingId }),
   exitAfterRawSaved: () => invoke<void>("exit_after_raw_saved"),

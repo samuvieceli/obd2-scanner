@@ -783,7 +783,7 @@ pub(crate) async fn debug_export(
         let summary = export.summary()?;
         crate::files::write_atomic_with(&dest, |out| {
             export
-                .write(out, &summary, crate::analysis_export::AnalysisFormat::Direct)
+                .write(out, &summary)
                 .map_err(|e| std::io::Error::other(e.message))
         })
         .map_err(|e| CmdError::other("debug_folder", e))?;

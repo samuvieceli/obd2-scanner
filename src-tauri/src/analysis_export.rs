@@ -3,9 +3,8 @@
 use std::io::Write;
 use std::path::Path;
 
-pub(crate) use obd_ai::markdown::AnalysisFormat;
 use obd_ai::{
-    markdown::{Annotation, Export as InnerExport, PreparedExport},
+    markdown::{Annotation, Export as InnerExport},
     privacy::Privacy,
 };
 use obd_core::{report::RecordingReport, session::Session};
@@ -66,27 +65,8 @@ impl Export<'_> {
         self.as_inner(&anns).summary().map_err(file_error)
     }
 
-    pub fn write(&self, out: &mut impl Write, summary: &str, format: AnalysisFormat) -> CmdResult<()> {
+    pub fn write(&self, out: &mut impl Write, summary: &str) -> CmdResult<()> {
         let anns = self.convert_annotations();
-        self.as_inner(&anns)
-            .write(out, summary, format)
-            .map_err(file_error)
-    }
-
-    pub fn write_both(
-        &self,
-        summary: &str,
-        direct_out: &mut impl Write,
-        code_out: &mut impl Write,
-    ) -> CmdResult<()> {
-        let anns = self.convert_annotations();
-        let inner = self.as_inner(&anns);
-        let prepared: PreparedExport<'_> = inner.prepare().map_err(file_error)?;
-        inner
-            .write_prepared(direct_out, summary, &prepared, AnalysisFormat::Direct)
-            .map_err(file_error)?;
-        inner
-            .write_prepared(code_out, summary, &prepared, AnalysisFormat::Code)
-            .map_err(file_error)
+        self.as_inner(&anns).write(out, summary).map_err(file_error)
     }
 }

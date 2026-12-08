@@ -56,10 +56,8 @@ export function historySection(offs: (() => void)[]) {
           run(t("sessions.csvBr"), exportFile("csv_br")),
           run(t("sessions.csv"), exportFile("csv")),
           run(t("sessions.json"), exportFile("json")),
-          run(t("analysis.copyDirect"), () => copyAnalysisText(item, "direct")),
-          run(t("analysis.copyCode"), () => copyAnalysisText(item, "code")),
-          run(t("analysis.saveDirect"), () => saveAnalysisFile(item, "direct")),
-          run(t("analysis.saveCode"), () => saveAnalysisFile(item, "code")),
+          run(t("analysis.copyDirect"), () => copyAnalysisText(item)),
+          run(t("analysis.saveDirect"), () => saveAnalysisFile(item)),
         ];
 
     const summary = item.eventSummary;

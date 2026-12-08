@@ -1745,7 +1745,7 @@ pub(crate) fn write_excerpt(
         let summary = export.summary()?;
         return files::write_atomic_with(path, |out| {
             export
-                .write(out, &summary, analysis_export::AnalysisFormat::Direct)
+                .write(out, &summary)
                 .map_err(|e| std::io::Error::other(e.message))
         })
         .map_err(|e| CmdError::other("file", e));
@@ -2445,11 +2445,10 @@ mod tests {
             .unwrap();
         assert!(session_dir.join(history::REPORT_FILE).is_file());
         let direct_md = std::fs::read_to_string(session_dir.join(history::DIRECT_MD_FILE)).unwrap();
-        let code_md = std::fs::read_to_string(session_dir.join(history::CODE_MD_FILE)).unwrap();
         assert!(!direct_md.contains(&vin));
         assert!(!direct_md.contains("Meu Onix"));
-        assert!(code_md.contains("B000"));
-        assert!(code_md.contains("def decode_"));
+        assert!(!direct_md.contains("def decode_"));
+        assert!(!session_dir.join("COMPLETO_CODIGO.md").exists());
 
         // P18: Demo capture must leave zero artifacts on disk even through finish_recording.
         *state.adapter.lock().unwrap() = Some(AdapterInfo {
