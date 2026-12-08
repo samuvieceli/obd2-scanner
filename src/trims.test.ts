@@ -22,6 +22,19 @@ describe("fuel trim map", () => {
     expect(m.pattern()).toBe("not_enough");
   });
 
+  it("with timed samples a cell needs 20 s, not 10 readings", () => {
+    const m = new TrimMap();
+    // 7 readings a second for 3 s: plenty of samples, too little time.
+    for (let i = 0; i < 21; i++) m.push({ rpm: 800, load: 20, stft: 20, ltft: 5, closedLoop: 1, t: i / 7 });
+    expect(m.mean(0, 0)).toBeUndefined();
+    for (let i = 21; i < 160; i++) m.push({ rpm: 800, load: 20, stft: 20, ltft: 5, closedLoop: 1, t: i / 7 });
+    expect(m.mean(0, 0)).toBe(25);
+    // A long pause between readings counts as one second only.
+    const p = new TrimMap();
+    for (let i = 0; i < 12; i++) p.push({ rpm: 800, load: 20, stft: 0, ltft: 5, closedLoop: 1, t: i * 60 });
+    expect(p.mean(0, 0)).toBeUndefined();
+  });
+
   it("leaves out fuel cut-off and the samples right after it", () => {
     const m = new TrimMap();
     // Coasting in gear: closed loop still reported, trims dropping.

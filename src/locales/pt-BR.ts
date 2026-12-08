@@ -1071,6 +1071,7 @@ const ptBR = {
         warn: "{n} {n|alerta|alertas} para conferir:",
         bad: "{n} {n|alerta, que é grave:|alertas, incluindo algo grave:}",
         notRead: "Não verificado: a marcha lenta não foi observada.",
+        notWarm: "Não verificado: o motor ainda estava frio, e a maioria das conferências só vale com ele quente. Faça a volta de teste e repita a marcha lenta no fim.",
       },
       drive_findings: {
         title: "Alertas na volta de teste",
@@ -1228,7 +1229,7 @@ const ptBR = {
       bad: "acima de 20%",
     },
     samples: "{n} {n|leitura|leituras}",
-    cellTip: "{n} {n|leitura|leituras} nesta faixa. A média aparece a partir de {min}.",
+    cellTip: "{n} {n|leitura|leituras} ({s} s) nesta faixa. A média aparece a partir de {min} s nesta faixa.",
     counts: "{used} leituras usadas, {skipped} ignoradas (malha aberta: motor frio, acelerador no fundo ou desaceleração).",
     noLoopInfo: "O carro não informa se está em malha fechada; o programa usa só leituras com o motor quente.",
     result: "Indicação",

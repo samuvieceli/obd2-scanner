@@ -29,6 +29,14 @@ export const RPM_BINS = [1300, 2500];
 export const LOAD_BINS = [30, 60];
 /** Samples a cell needs before its average is trusted. */
 export const MIN_SAMPLES = 10;
+/**
+ * Seconds a cell needs when the samples carry their time: at ~7 readings a
+ * second, 10 samples are under 2 s, and one long-term trim jump (GM) or the
+ * canister purge opening would be enough for a false pattern.
+ */
+export const MIN_SECONDS = 20;
+/** A longer gap between samples (paused reading) counts as this much. */
+const MAX_GAP_S = 1;
 const WARM_C = 70;
 /**
  * Foot off the pedal with a gear engaged: the engine computer cuts the fuel
@@ -49,11 +57,15 @@ export interface TrimSample {
   /** 1 closed loop, 0 open loop, undefined unknown. */
   closedLoop?: number;
   coolant?: number;
+  /** Time of the sample in seconds (any origin); enables [`MIN_SECONDS`]. */
+  t?: number;
 }
 
 export interface Cell {
   n: number;
   sum: number;
+  /** Seconds of samples in this cell (only when samples carry their time). */
+  secs: number;
 }
 
 export type Pattern = "ok" | "lean_idle" | "lean_load" | "lean_all" | "rich_idle" | "rich_all" | "mixed" | "not_enough";
@@ -71,14 +83,21 @@ export function gradeTrim(total: number): Grade {
 
 export class TrimMap {
   /** cells[load row][rpm column]; row 0 = low load. */
-  cells: Cell[][] = Array.from({ length: LOAD_BINS.length + 1 }, () => Array.from({ length: RPM_BINS.length + 1 }, () => ({ n: 0, sum: 0 })));
+  cells: Cell[][] = Array.from({ length: LOAD_BINS.length + 1 }, () => Array.from({ length: RPM_BINS.length + 1 }, () => ({ n: 0, sum: 0, secs: 0 })));
   used = 0;
   skipped = 0;
   /** The car reports the loop state (better filtering). */
   knowsLoop = false;
   private settle = 0;
+  private lastT?: number;
+  private timed = false;
 
   push(s: TrimSample) {
+    const dt = s.t !== undefined && this.lastT !== undefined ? Math.min(Math.max(s.t - this.lastT, 0), MAX_GAP_S) : 0;
+    if (s.t !== undefined) {
+      this.lastT = s.t;
+      this.timed = true;
+    }
     if (s.rpm === undefined || s.load === undefined || s.stft === undefined || s.ltft === undefined) return;
     if (s.rpm < 400) return; // engine off
     if (s.closedLoop !== undefined) this.knowsLoop = true;
@@ -97,12 +116,13 @@ export class TrimMap {
     const c = this.cells[bin(s.load, LOAD_BINS)][bin(s.rpm, RPM_BINS)];
     c.n++;
     c.sum += s.stft + s.ltft;
+    c.secs += dt;
     this.used++;
   }
 
   mean(row: number, col: number): number | undefined {
     const c = this.cells[row][col];
-    return c.n >= MIN_SAMPLES ? c.sum / c.n : undefined;
+    return c.n >= MIN_SAMPLES && (!this.timed || c.secs >= MIN_SECONDS) ? c.sum / c.n : undefined;
   }
 
   pattern(): Pattern {

@@ -192,6 +192,15 @@ describe("pre-purchase check", () => {
     expect(light(genPass, "misfire").light).toBe("ok");
   });
 
+  it("idle alerts with a cold engine are not checked, not green", () => {
+    const cold = { ...healthy(), idle: { seconds: 180, trimSamples: 0, maxCoolant: 45, findings: [{ id: "engine_warming_up", severity: "info" as const, values: { value: 45 } }] } };
+    expect(light(cold, "idle_findings")).toMatchObject({ light: "unknown", text: "notWarm" });
+    // A real alert still shows, warm or not.
+    cold.idle.findings.push({ id: "coolant_hot", severity: "critical" as never, values: { value: 116 } });
+    expect(light(cold, "idle_findings").light).toBe("bad");
+    expect(light(healthy(), "idle_findings").light).toBe("ok");
+  });
+
   it("findings during idle and the test drive", () => {
     const d = healthy();
     d.drive = { seconds: 600, findings: [{ id: "coolant_hot", severity: "critical", values: { value: 116 } }, { id: "x", severity: "info", values: {} }] };
