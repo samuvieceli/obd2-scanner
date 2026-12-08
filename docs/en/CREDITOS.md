@@ -26,6 +26,7 @@
 | [marked](https://github.com/markedjs/marked) | MIT | Markdown reader of the Documentation screen | npm dependency |
 | [Mermaid](https://github.com/mermaid-js/mermaid) | MIT | Drawing of the diagrams on the Documentation screen | npm dependency |
 | [Playwright](https://github.com/microsoft/playwright) | Apache-2.0 | WebView2 automation for testing the scanner window | `playwright-core` development dependency |
+| [happy-dom](https://github.com/capricorn86/happy-dom) | MIT | Simulated page for the screen tests (tests only) | `happy-dom` development dependency |
 | [webview2-com](https://github.com/wravery/webview2-rs) | MIT | Direct access to the Windows WebView2 to write the report as a PDF (Save PDF button) | Rust dependency `webview2-com`, `src-tauri/src/pdf.rs` |
 | [Tauri](https://github.com/tauri-apps/tauri) (with the dialog and opener plugins) | MIT or Apache-2.0 | Program framework for Windows and the WebView2 window | Rust dependency `tauri`, `src-tauri/` |
 | [serialport](https://github.com/serialport/serialport-rs) | MPL-2.0 (compatible with GPL-3.0) | Serial, USB and classic Bluetooth (COM) connection | Rust dependency `serialport`, `transport/serial.rs` |

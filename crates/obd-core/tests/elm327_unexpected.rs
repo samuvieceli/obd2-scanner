@@ -448,3 +448,156 @@ fn random_answers_never_crash_any_reading() {
         elm.finish_live_reading();
     }
 }
+
+// ----- Error paths of manufacturer addressing and the unit scan -----
+
+fn spied(t: ScriptedTransport) -> (Elm327, Arc<std::sync::Mutex<Vec<String>>>) {
+    let log = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut elm = Elm327::new(Box::new(Spy(t, log.clone())), fast_config());
+    elm.info.protocol_number = "6".into();
+    (elm, log)
+}
+
+fn engine_unit() -> obd_core::elm327::Addressing {
+    obd_core::elm327::Addressing {
+        header: "7E0".into(),
+        receive: "7E8".into(),
+        flow_control: false,
+    }
+}
+
+#[test]
+fn clone_refusing_the_default_address_is_reset_before_the_next_request() {
+    // After a manufacturer read the clone refuses ATCRA (no filter). The
+    // engine address must not stay on: the adapter is reset and the car
+    // checked again before the next ordinary request goes out.
+    let t = ScriptedTransport::new()
+        .expect("ATSH7E0", "OK\r\r>")
+        .expect("ATCRA7E8", "OK\r\r>")
+        .expect("22F190", "62 F1 90 41\r\r>")
+        .expect("ATSH7DF", "OK\r\r>")
+        .expect("ATCRA", "?\r\r>")
+        .expect("ATZ", "\r\rELM327 v1.5\r\r>")
+        .expect("ATE0", "OK\r\r>")
+        .expect("ATL0", "OK\r\r>")
+        .expect("ATS1", "OK\r\r>")
+        .expect("ATH0", "OK\r\r>")
+        .expect("ATAT1", "OK\r\r>")
+        .expect("ATI", "ELM327 v1.5\r\r>")
+        .expect("ATSP6", "OK\r\r>")
+        .expect("0100", "41 00 00 10 00 00\r\r>")
+        .expect("ATDPN", "6\r\r>")
+        .expect("ATDP", "ISO 15765-4 (CAN 11/500)\r\r>")
+        .expect("010C", "41 0C 0F A0\r\r>");
+    let (mut elm, log) = spied(t);
+    assert_eq!(
+        elm.read_manufacturer(&engine_unit(), 0x22, &[0xF1, 0x90])
+            .unwrap(),
+        [0x41]
+    );
+    assert_eq!(elm.read_pid(0x0C).unwrap().value, 1000.0);
+    let sent = log.lock().unwrap().clone();
+    let reset = sent.iter().position(|c| c == "ATZ").expect("adapter reset");
+    let reading = sent.iter().rposition(|c| c == "010C").unwrap();
+    assert!(reset < reading, "reset before the request: {sent:?}");
+}
+
+#[test]
+fn an_address_change_failing_midway_is_undone_before_the_next_request() {
+    // The clone takes the header but refuses the receive filter: the read
+    // fails and the next ordinary request first puts back 7DF without filter.
+    let t = ScriptedTransport::new()
+        .expect("ATSH7E0", "OK\r\r>")
+        .expect("ATCRA7E8", "?\r\r>")
+        .expect("ATSH7DF", "OK\r\r>")
+        .expect("ATCRA", "OK\r\r>")
+        .expect("010C", "41 0C 0F A0\r\r>");
+    let (mut elm, log) = spied(t);
+    assert!(
+        elm.read_manufacturer(&engine_unit(), 0x22, &[0xF1, 0x90])
+            .is_err()
+    );
+    assert_eq!(elm.read_pid(0x0C).unwrap().value, 1000.0);
+    let sent = log.lock().unwrap().clone();
+    assert_eq!(
+        sent[sent.len() - 3..],
+        ["ATSH7DF", "ATCRA", "010C"],
+        "{sent:?}"
+    );
+}
+
+/// Dies (link lost) when `fatal` is written.
+struct DiesOn(ScriptedTransport, &'static str);
+
+impl Transport for DiesOn {
+    fn write_all(&mut self, data: &[u8]) -> obd_core::Result<()> {
+        if String::from_utf8_lossy(data).trim() == self.1 {
+            return Err(std::io::Error::from(std::io::ErrorKind::BrokenPipe).into());
+        }
+        self.0.write_all(data)
+    }
+    fn read(&mut self, buf: &mut [u8], timeout: Duration) -> obd_core::Result<usize> {
+        self.0.read(buf, timeout)
+    }
+    fn describe(&self) -> String {
+        "dies".into()
+    }
+}
+
+#[test]
+fn a_unit_scan_cut_midway_is_a_lost_link_not_a_partial_list() {
+    // Two units answer; the adapter vanishes while the second is selected.
+    let t = ScriptedTransport::new()
+        .expect("ATH1", "OK\r\r>")
+        .expect(
+            "0100",
+            "7E8 06 41 00 BE 1F A8 13\r7E9 06 41 00 98 18 00 01\r\r>",
+        )
+        .expect("ATH0", "OK\r\r>")
+        .expect("ATSH7E0", "OK\r\r>")
+        .expect("ATCRA7E8", "OK\r\r>")
+        .expect("090A", "NO DATA\r\r>")
+        .expect("0902", "NO DATA\r\r>")
+        .expect("22F190", "NO DATA\r\r>")
+        .expect("ATSH7DF", "OK\r\r>")
+        .expect("ATCRA", "OK\r\r>");
+    let mut elm = Elm327::new(Box::new(DiesOn(t, "ATSH7E1")), fast_config());
+    elm.info.protocol_number = "6".into();
+    let started = std::time::Instant::now();
+    assert!(matches!(
+        obd_core::ecu_scan::scan_ecus(&mut elm),
+        Err(ObdError::Io(_))
+    ));
+    assert!(elm.link_lost());
+    // Gives up at once instead of waiting on a dead adapter.
+    assert!(started.elapsed() < Duration::from_secs(2));
+}
+
+#[test]
+fn a_clone_that_never_sends_the_prompt_still_reads_complete_lines() {
+    // No ">" ever: complete lines are used once the wait ends, and the next
+    // request first checks the adapter (ATI), also without ">".
+    let t = ScriptedTransport::new()
+        .expect("010C", "41 0C 0F A0\r\r")
+        .expect("ATI", "ELM327 v1.5\r\r")
+        .expect("010D", "41 0D 32\r\r");
+    let mut elm = Elm327::new(Box::new(t), fast_config());
+    assert_eq!(elm.read_pid(0x0C).unwrap().value, 1000.0);
+    assert_eq!(elm.read_pid(0x0D).unwrap().value, 50.0);
+    assert!(!elm.link_lost());
+}
+
+#[test]
+fn a_cut_answer_without_the_prompt_gives_no_value() {
+    // The line stops in the middle and ">" never comes: no made-up value,
+    // no lost link, and the wait stays bounded.
+    let t = ScriptedTransport::new()
+        .expect("010C", "41 0C 1A")
+        .expect("ATI", "ELM327 v1.5\r\r")
+        .expect("010C", "41 0C 1A");
+    let mut elm = Elm327::new(Box::new(t), fast_config());
+    let started = std::time::Instant::now();
+    assert!(matches!(elm.read_pid(0x0C), Err(ObdError::Timeout)));
+    assert!(!elm.link_lost());
+    assert!(started.elapsed() < Duration::from_secs(3));
+}

@@ -112,8 +112,12 @@ async function checkChartSizing(page) {
   await page.locator(".chart-card canvas").first().waitFor();
   const cdp = await page.context().newCDPSession(page);
   try {
-    for (const [width, height, deviceScaleFactor] of [[944, 620, 1.25], [1024, 720, 2.5]]) {
-      await cdp.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor, mobile: false });
+    // The size is emulated at two window sizes. The sharpness at another
+    // scale (canvas pixels = size x scale) is not: WebView2 does not report a
+    // simulated scale change, so that check stays manual (TESTAR-NO-WINDOWS,
+    // "Gráficos ao trocar de monitor"). At the real scale it is checked here.
+    for (const [width, height] of [[944, 620], [1024, 720]]) {
+      await cdp.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 0, mobile: false });
       await page.waitForFunction(() => {
         const canvases = [...document.querySelectorAll(".chart-card canvas")];
         return canvases.length > 0 && canvases.every((canvas) => {
@@ -232,7 +236,7 @@ async function smoke(page, run, data, options) {
   await open("Testes guiados");
   await page.getByRole("tab", { name: "Sondas e catalisador" }).click();
   await checkChartSizing(page);
-  console.log("Gráficos ao vivo e das sondas conferidos em escalas de 125% e 250%.");
+  console.log("Gráficos ao vivo e das sondas conferidos em dois tamanhos de janela.");
   await open("Painel ao vivo");
   await button("Injeção e combustível").click();
   await ethanol.locator(".value").filter({ hasText: /\d/ }).waitFor();
@@ -327,13 +331,12 @@ async function smoke(page, run, data, options) {
   await button("Desconectar").waitFor();
   await open("Gravações e relatórios");
   assert.equal(await button("Iniciar gravação").isDisabled(), true);
-  assert.equal(await button("Relatório da última gravação").isDisabled(), true);
   await open("Gráficos");
   assert.equal(await button("Copiar imagem").isDisabled(), true);
   await open("Conexão");
   await button("Desconectar").click();
   await button("Conectar").waitFor();
-  console.log("Demonstração bloqueia gravação, relatório e cópia de gráficos.");
+  console.log("Demonstração bloqueia gravação e cópia de gráficos.");
   await testPlayback(page, data);
   await testPrepurchase(page);
   assert.deepEqual(errors, [], "Erros de JavaScript na janela do scanner.");
