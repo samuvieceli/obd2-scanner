@@ -630,7 +630,6 @@ impl Export<'_> {
                 "diagnostics": metadata::diagnostics_for_context(session),
                 "events": session.events,
                 "marks": session.marks,
-                "automatic": session.automatic,
             });
             filter.learn(&context);
             filter.apply(&mut context);

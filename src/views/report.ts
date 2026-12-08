@@ -223,7 +223,7 @@ export function buildReportHtml(r: RecordingReport, name?: string, opts?: Report
   const lastSnap = diag.at(-1);
   const startDtcs = (diag.find((snap) => snap.moment === "start") ?? (first.moment === undefined ? first : undefined))?.dtcs;
   const endDtcs = (diag.find((snap) => snap.moment === "end") ??
-    (!r.automatic && diag.length > 1 && lastSnap?.moment === undefined ? lastSnap : undefined))?.dtcs;
+    (diag.length > 1 && lastSnap?.moment === undefined ? lastSnap : undefined))?.dtcs;
   const linkStats = newest(diag, "link_stats")?.link_stats;
   const parts: string[] = [];
   // Recordings from earlier versions (or reads the car did not answer).
@@ -241,7 +241,6 @@ export function buildReportHtml(r: RecordingReport, name?: string, opts?: Report
     [t("report.duration"), clock(r.duration_s)],
     [t("report.readings"), fmtNum(r.frames, 0)],
   );
-  if (r.automatic) recRows.push([t("report.kind"), t("recording.automatic")]);
   const faults = (r.events ?? []).filter((event): event is AutoEvent => event.kind !== "alert" && !("performance" in event));
   const alerts = (r.events ?? []).filter((event): event is AutoEvent => event.kind === "alert");
   const eventText = (list: typeof faults) => list.map((ev) => `${clock(ev.t_ms / 1000)} ${eventLabel(ev)}`).join(" · ");
@@ -304,7 +303,7 @@ export function buildReportHtml(r: RecordingReport, name?: string, opts?: Report
     ),
   ];
   if (makerCodes.length) parts.push(`<p class="sev-warning">${e(makerInfoAdvice(makerCodes, v?.vinInfo?.manufacturer))}</p>`);
-  if (endDtcs || (!r.automatic && startDtcs)) {
+  if (endDtcs || startDtcs) {
     parts.push(`<h3>${e(t("report.newCodes"))}</h3>`);
     const comparePermanent = !!startDtcs?.permanentSupported && !!endDtcs?.permanentSupported;
     const startIncomplete = !startDtcs?.storedAvailable || !startDtcs.pendingAvailable ||
@@ -327,7 +326,7 @@ export function buildReportHtml(r: RecordingReport, name?: string, opts?: Report
   }
 
   // Freeze frames: the one read at the start and any the car took during
-  // the recording (read by the black box when a fault showed up).
+  // the recording (read when a fault showed up).
   const shownFreeze = new Set<string>();
   for (const snap of diag) {
     const freeze = snap.freeze;
@@ -344,7 +343,7 @@ export function buildReportHtml(r: RecordingReport, name?: string, opts?: Report
     const rd = ready.readiness;
     const earlierRead = diag.slice(0, diag.indexOf(ready)).some((snap) => snap.readiness || snap.vehicle || snap.mode06?.length);
     const legacyMoment = ready.vehicle || ready.mode06?.length ? "start"
-      : !r.automatic && earlierRead ? "end"
+      : earlierRead ? "end"
       : undefined;
     parts.push(
       readWhen(ready, legacyMoment),

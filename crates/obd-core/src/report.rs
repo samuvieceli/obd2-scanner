@@ -204,8 +204,6 @@ pub struct RecordingReport {
     pub marks: Vec<u64>,
     /// Faults noticed automatically during the session.
     pub events: Vec<crate::session::Event>,
-    /// Saved automatically around a fault.
-    pub automatic: bool,
     pub diagnostics: Vec<Snapshot>,
     /// In catalog order.
     pub stats: Vec<ParamStats>,
@@ -280,7 +278,6 @@ impl RecordingReport {
             frames: s.frames.len(),
             marks: s.marks.clone(),
             events: s.events.clone(),
-            automatic: s.automatic,
             diagnostics: s.diagnostics.clone(),
             stats,
             coverage,

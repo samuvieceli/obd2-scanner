@@ -178,15 +178,9 @@ function validPrices(raw: unknown): Prices {
 /** Turns whatever was saved (older versions, damaged entries, a backup file) into usable preferences. */
 export function parsePrefs(raw: unknown): Prefs {
   const stored: Stored = raw && typeof raw === "object" ? (raw as Stored) : {};
-  let profiles = Array.isArray(stored.profiles) && stored.profiles.length ? stored.profiles : null;
-  if (!profiles) {
-    const first = newProfile(t("profiles.defaultName"), FIRST_PROFILE);
-    if (stored.fuel) first.fuel = migrateFuel(stored.fuel);
-    first.displacementL = stored.displacementL === 1.6 ? null : validDisplacement(stored.displacementL);
-    first.volumetricEff = stored.volumetricEff === 0.85 ? null : validEfficiency(stored.volumetricEff, null);
-    if (stored.alerts) first.alerts = stored.alerts;
-    profiles = [first];
-  }
+  let profiles = Array.isArray(stored.profiles) && stored.profiles.length
+    ? stored.profiles
+    : [newProfile(t("profiles.defaultName"), FIRST_PROFILE)];
   // Fill fields an older or damaged file lacks, so no screen meets "undefined".
   // A hand-edited or damaged file (or backup) may carry any type in any field:
   // each one is checked so no screen breaks on it at every start.
@@ -199,13 +193,9 @@ export function parsePrefs(raw: unknown): Prefs {
     const merged = { ...base, ...p, id };
     const turbo = typeof merged.turbo === "boolean" ? merged.turbo : null;
     const fills = (Array.isArray(merged.fills) ? merged.fills.filter(isFill) : []).slice(-200);
-    // Previous versions stored their defaults as ordinary values.
-    const legacy = !Object.hasOwn(p, "turbo");
-    const displacementL = validDisplacement(legacy && merged.displacementL === 1.6 ? null : merged.displacementL);
-    const volumetricEff = validEfficiency(
-      legacy && merged.volumetricEff === 0.85 && !fills.some((f) => f.method === "map" && f.used) ? null : merged.volumetricEff,
-      turbo,
-    );
+    // What the person typed is kept as it is (no guessing about old defaults).
+    const displacementL = validDisplacement(merged.displacementL);
+    const volumetricEff = validEfficiency(merged.volumetricEff, turbo);
     return {
       ...merged,
       name: isText(merged.name) && merged.name.trim() ? merged.name : base.name,

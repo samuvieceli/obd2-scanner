@@ -4,8 +4,8 @@
 // Off by default. Turning it on shows a warning, then every start of the
 // program writes a session (adapter traffic, connection, errors, screens,
 // settings, versions) until it is turned off or 7 days pass. The sessions
-// leave the computer only when the user exports a .zip (or, when allowed,
-// through the AI access). The privacy switch is the one of Settings → AI.
+// leave the computer only when the user exports them (Markdown). The privacy
+// switch is the one of Settings → Privacy.
 import { pickExport } from "../file-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { api, type DebugSession, type DebugStatus } from "../api";

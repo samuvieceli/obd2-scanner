@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { newProfile, parsePrefs } from "./prefs";
 import { parseDecimal } from "./engine-settings";
 
-it("starts blank, recognizes legacy defaults and validates the turbo range per profile", () => {
+it("starts blank, keeps typed values and validates the turbo range per profile", () => {
   expect(newProfile("Novo")).toMatchObject({ displacementL: null, volumetricEff: null, turbo: null });
   expect(parseDecimal("1,6")).toBe(parseDecimal("1.6"));
   const { profiles } = parsePrefs({ profiles: [
@@ -13,7 +13,8 @@ it("starts blank, recognizes legacy defaults and validates the turbo range per p
     { id: "invalid", displacementL: 8.1, volumetricEff: 1.3, turbo: false },
   ] });
   expect(profiles.map(({ displacementL, volumetricEff, turbo }) => [displacementL, volumetricEff, turbo])).toEqual([
-    [null, null, null], [2, 0.9, null], [1.6, 0.85, null], [0.6, 1.8, true], [null, null, false],
+    // 1.6 L and 0.85 typed by the person stay, even without the turbo field.
+    [1.6, 0.85, null], [2, 0.9, null], [1.6, 0.85, null], [0.6, 1.8, true], [null, null, false],
   ]);
 });
 
