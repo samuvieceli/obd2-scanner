@@ -1,0 +1,465 @@
+//! History commands called by the screen: list, quota, open, save, delete, export.
+
+use super::*;
+
+#[tauri::command]
+pub(crate) async fn history_rename_profile(
+    app: AppHandle,
+    vehicle: HistoryVehicle,
+) -> CmdResult<()> {
+    let vehicle = vehicle.normalized();
+    let name = vehicle
+        .profile_name
+        .as_deref()
+        .filter(|name| !name.is_empty() && name.chars().count() <= 40)
+        .ok_or_else(|| CmdError::other("file", "missing profile name"))?;
+    let _ = name;
+    if vehicle.identified_profile_id().is_none() || vehicle.demo {
+        return Err(CmdError::other("file", "missing vehicle profile"));
+    }
+    blocking(move || {
+        let state = app.state::<AppState>();
+        if state.is_demo() {
+            return Err(CmdError::other(
+                "demo_artifact",
+                "cannot rename a profile during a demo",
+            ));
+        }
+        {
+            let _archive = state.history_io.lock().unwrap();
+            let _ = rename_profile(&state, &vehicle)?;
+            state.recorder.lock().unwrap().rename_profile(&vehicle);
+        }
+        crate::debug::rename_active_vehicle(&state, &vehicle)?;
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn history_remove_profile_data(
+    app: AppHandle,
+    vehicle: HistoryVehicle,
+) -> CmdResult<()> {
+    let vehicle = vehicle.normalized();
+    if vehicle.identified_profile_id().is_none() || vehicle.demo {
+        return Err(CmdError::other("file", "missing vehicle profile"));
+    }
+    blocking(move || {
+        let state = app.state::<AppState>();
+        let _archive = state.history_io.lock().unwrap();
+        state
+            .recorder
+            .lock()
+            .unwrap()
+            .remove_profile_data(&vehicle)?;
+        let root = root(&state)?;
+        for item in list(&root)?
+            .into_iter()
+            .filter(|item| item.vehicle.belongs_to(&vehicle))
+        {
+            remove_original_debug(&state, &item)?;
+            remove_item(&root, &item)?;
+        }
+        if let Some(debug_root) = state.debug_dir.lock().unwrap().as_ref()
+            && let Ok(entries) = fs::read_dir(debug_root)
+        {
+            let active = crate::debug::DIARY.status().session;
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let Some(id) = name.to_str().filter(|id| debug::valid_session(id)) else {
+                    continue;
+                };
+                if active.as_deref() == Some(id) {
+                    continue;
+                }
+                let owner_path = entry.path().join(obd_ai::debug::writer::Recorder::OWNER_FILE);
+                let Ok(bytes) = fs::read(&owner_path) else {
+                    continue;
+                };
+                let Ok(owner) = serde_json::from_slice::<HistoryVehicle>(&bytes) else {
+                    continue;
+                };
+                if owner.belongs_to(&vehicle) {
+                    let _ = read::delete(debug_root, id);
+                }
+            }
+        }
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn history_list(
+    app: AppHandle,
+    strict: Option<bool>,
+) -> CmdResult<Vec<HistoryEntry>> {
+    let strict = strict.unwrap_or(false);
+    blocking(move || {
+        let state = app.state::<AppState>();
+        if state.is_demo() {
+            return Ok(Vec::new());
+        }
+        let _archive = state.history_io.lock().unwrap();
+        let root = root(&state)?;
+        list_with_mode(&root, strict)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn history_quota(app: AppHandle) -> CmdResult<HistoryQuota> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        if state.is_demo() {
+            return Ok(HistoryQuota {
+                total_bytes: 0,
+                pinned_bytes: 0,
+                quota_bytes: RETENTION_MAX_BYTES,
+                session_count: 0,
+                pinned_count: 0,
+            });
+        }
+        let _archive = state.history_io.lock().unwrap();
+        let root = root(&state)?;
+        let entries = list(&root)?;
+        let mut total_bytes = 0u64;
+        let mut pinned_bytes = 0u64;
+        let mut pinned_count = 0usize;
+        for item in &entries {
+            if let Ok((_, source)) = item.parts() {
+                let bytes = dir_bytes(&root.join(source));
+                total_bytes = total_bytes.saturating_add(bytes);
+                if item.saved {
+                    pinned_bytes = pinned_bytes.saturating_add(bytes);
+                    pinned_count += 1;
+                }
+            }
+        }
+        Ok(HistoryQuota {
+            total_bytes,
+            pinned_bytes,
+            quota_bytes: RETENTION_MAX_BYTES,
+            session_count: entries.len(),
+            pinned_count,
+        })
+    })
+    .await
+}
+
+pub(super) fn reveal_path(root: &Path, id: &str) -> CmdResult<String> {
+    let (kind, source) = parts(id)?;
+    let path = root.join(source).join(kind.metadata());
+    let _ = entry(root, id)?;
+    files::verify_target(&path, false)?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+pub(crate) async fn history_reveal_path(app: AppHandle, id: String) -> CmdResult<String> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        if state.is_demo() {
+            return Err(not_found());
+        }
+        let _archive = state.history_io.lock().unwrap();
+        reveal_path(&root(&state)?, &id)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn history_read_analysis(
+    app: AppHandle,
+    id: String,
+    portuguese: Option<bool>,
+) -> CmdResult<String> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        if state.is_demo() {
+            return Err(not_found());
+        }
+        let portuguese = portuguese.unwrap_or_else(|| state.portuguese());
+        let path = ensure_fresh_analysis(&state, &id, portuguese)?;
+        files::verify_target(&path, false)?;
+        fs::read_to_string(path).map_err(io_error)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn history_export_analysis(
+    app: AppHandle,
+    id: String,
+    path: String,
+    portuguese: Option<bool>,
+) -> CmdResult<()> {
+    let state = app.state::<AppState>();
+    let dest = files::write_grant(&state, &path, &["md"])?;
+    blocking(move || {
+        let state = app.state::<AppState>();
+        if state.is_demo() {
+            return Err(not_found());
+        }
+        let portuguese = portuguese.unwrap_or_else(|| state.portuguese());
+        let src = ensure_fresh_analysis(&state, &id, portuguese)?;
+        let _archive = state.history_io.lock().unwrap();
+        let root = root(&state)?;
+        files::verify_target(&src, false)?;
+        files::copy_atomic(&src, &dest).map_err(io_error)?;
+        set_saved(&root, &id, true)?;
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn history_delete(app: AppHandle, id: String) -> CmdResult<()> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        let _archive = state.history_io.lock().unwrap();
+        let root = root(&state)?;
+        let item = entry(&root, &id)?;
+        remove_original_debug(&state, &item)?;
+        remove_item(&root, &item)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn history_save(app: AppHandle, id: String) -> CmdResult<HistoryEntry> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        let _archive = state.history_io.lock().unwrap();
+        set_saved(&root(&state)?, &id, true)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn history_unsave(app: AppHandle, id: String) -> CmdResult<HistoryEntry> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        let _archive = state.history_io.lock().unwrap();
+        let root = root(&state)?;
+        let item = set_saved(&root, &id, false)?;
+        prune(&state, &root)?;
+        Ok(item)
+    })
+    .await
+}
+
+pub(super) fn add_annotation(
+    root: &Path,
+    id: &str,
+    mut annotation: RecordingAnnotation,
+) -> CmdResult<Vec<RecordingAnnotation>> {
+    let mut item = entry(root, id)?;
+    let (kind, source) = parts(id)?;
+    if kind != Kind::Session || !item.vehicle.can_archive() {
+        return Err(not_found());
+    }
+    let valid = match &mut annotation {
+        RecordingAnnotation::Marker { time_ms, name } => {
+            *name = name.trim().chars().take(120).collect();
+            *time_ms <= item.duration_ms
+        }
+        RecordingAnnotation::Excerpt { start_ms, end_ms } => {
+            *start_ms < *end_ms && *end_ms <= item.duration_ms
+        }
+    };
+    if !valid {
+        return Err(CmdError::other("file", "annotation outside the recording"));
+    }
+    if !item.annotations.contains(&annotation) {
+        item.annotations.push(annotation);
+        item.saved = true;
+        item.revision = item.revision.saturating_add(1);
+        item.derived_ready = false;
+        write_json(&root.join(source).join(kind.metadata()), &item)?;
+    }
+    Ok(item.annotations)
+}
+
+#[tauri::command]
+pub(crate) async fn history_add_annotation(
+    app: AppHandle,
+    id: String,
+    annotation: RecordingAnnotation,
+) -> CmdResult<Vec<RecordingAnnotation>> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        if state.is_demo() {
+            return Err(not_found());
+        }
+        let source = {
+            let _archive = state.history_io.lock().unwrap();
+            let anns = add_annotation(&root(&state)?, &id, annotation)?;
+            let (_, src) = parts(&id)?;
+            (anns, src.to_owned())
+        };
+        state.postprocess.enqueue(source.1, None);
+        Ok(source.0)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn history_load_recording(
+    app: AppHandle,
+    id: String,
+) -> CmdResult<files::SessionLoad> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        files::load_for_window(&state, || load_recording(&state, &id))
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn history_read_report(
+    app: AppHandle,
+    id: String,
+) -> CmdResult<RecordingReport> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        let root = root(&state)?;
+        let (kind, source) = parts(&id)?;
+        if kind != Kind::Session {
+            return Err(not_found());
+        }
+        let report_path = root.join(source).join(REPORT_FILE);
+        let cached: Option<RecordingReport> = {
+            let _archive = state.history_io.lock().unwrap();
+            let meta = entry(&root, &id)?;
+            if meta.report_diagnostics_revision == Some(meta.diagnostics_revision)
+                && report_path.exists()
+            {
+                read_optional_json(&report_path)?
+            } else {
+                None
+            }
+        };
+        if let Some(r) = cached {
+            return Ok(r);
+        }
+        let session = load_recording(&state, &id)?;
+        let report = RecordingReport::from_session(&session);
+        let _ = write_json(&report_path, &report);
+        Ok(report)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn history_export(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    format: String,
+    path: String,
+) -> CmdResult<()> {
+    crate::check_not_demo_export(&state)?;
+    let (kind, _) = parts(&id)?;
+    let extensions: &[&str] = match (kind, format.as_str()) {
+        (Kind::Session, "csv" | "csv_br") => &["csv"],
+        (Kind::Session, "json") => &["json"],
+        (Kind::Debug, "md") => &["md"],
+        _ => return Err(CmdError::other("format", "unknown export format")),
+    };
+    let path = files::write_grant(&state, &path, extensions)?;
+    let privacy = state.privacy();
+    let portuguese = state.portuguese();
+    blocking(move || {
+        let state = app.state::<AppState>();
+        crate::check_not_demo_export(&state)?;
+        let mut archive = Some(state.history_io.lock().unwrap());
+        let root = root(&state)?;
+        let item = entry(&root, &id)?;
+        let (_, source) = item.parts()?;
+        if kind == Kind::Debug {
+            let debug_dir = root.join(source);
+            let export = Export {
+                vehicle: &item.vehicle,
+                session: None,
+                report: None,
+                annotations: &[],
+                debug: Some((&debug_dir, source)),
+                debug_jsonl: None,
+                privacy,
+                portuguese,
+            };
+            let summary = export.summary()?;
+            files::write_atomic_with(&path, |out| {
+                export
+                    .write(out, &summary)
+                    .map_err(|e| std::io::Error::other(e.message))
+            })
+            .map_err(io_error)?;
+        } else {
+            let session = load_from(&root, &id)?;
+            // Writing a big recording (or to a slow pen drive) must not hold
+            // up the other screens that use the history.
+            archive = None;
+            crate::write_recording(&session, &format, &path, &item.vehicle, privacy, portuguese)?;
+        }
+        crate::debug::saved(
+            match kind {
+                Kind::Debug => "debug_export",
+                _ => "recording_export",
+            },
+            &path,
+        );
+        let _archive = archive.unwrap_or_else(|| state.history_io.lock().unwrap());
+        keep_after_export(&root, &id)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn history_export_excerpt(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    format: String,
+    path: String,
+    start_ms: u64,
+    end_ms: u64,
+    preserve_clock: bool,
+) -> CmdResult<()> {
+    crate::check_not_demo_export(&state)?;
+    let (kind, _) = parts(&id)?;
+    if kind != Kind::Session {
+        return Err(not_found());
+    }
+    if start_ms > end_ms {
+        return Err(CmdError::other("format", "invalid excerpt range"));
+    }
+    let extensions = crate::excerpt_extensions(&format)?;
+    let dest = files::write_grant(&state, &path, extensions)?;
+    let privacy = state.privacy();
+    let portuguese = state.portuguese();
+    blocking(move || {
+        let state = app.state::<AppState>();
+        crate::check_not_demo_export(&state)?;
+        let root = root(&state)?;
+        let archive = state.history_io.lock().unwrap();
+        let item = entry(&root, &id)?;
+        let session = load_from(&root, &id)?;
+        // The file is written without holding up the other screens.
+        drop(archive);
+        if is_demo_session(&session) {
+            return Err(CmdError::other(
+                "demo_artifact",
+                "exports unavailable in demo mode",
+            ));
+        }
+        let sliced = session.slice(start_ms, end_ms, preserve_clock);
+        crate::write_excerpt(&sliced, &item.vehicle, &format, &dest, privacy, portuguese)?;
+        crate::debug::saved("recording_excerpt_export", &dest);
+        let _archive = state.history_io.lock().unwrap();
+        keep_after_export(&root, &id)
+    })
+    .await
+}
