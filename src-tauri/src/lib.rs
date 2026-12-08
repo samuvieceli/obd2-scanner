@@ -1896,6 +1896,19 @@ async fn save_text(state: State<'_, AppState>, path: String, text: String) -> Cm
     .await
 }
 
+/// The default size (1280×820) is taller than the work area of a 1366×768
+/// notebook at 100% or a Full HD one at 150% (1280×688 after the taskbar).
+/// There the window opens maximized instead of going past the taskbar.
+fn fit_to_work_area(window: &tauri::WebviewWindow) {
+    let (Ok(Some(monitor)), Ok(outer)) = (window.current_monitor(), window.outer_size()) else {
+        return;
+    };
+    let area = monitor.work_area().size;
+    if outer.width > area.width || outer.height > area.height {
+        let _ = window.maximize();
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     if portable::webview_missing() {
@@ -1958,7 +1971,7 @@ pub fn run() {
             if let Some(dir) = portable_data {
                 window = window.data_directory(dir);
             }
-            window.build()?;
+            fit_to_work_area(&window.build()?);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

@@ -17,6 +17,7 @@
         "title": "OBD2 Scanner",
         "width": 1280,
         "height": 820,
+        "center": true,
         "minWidth": 944,
         "minHeight": 620
       }
