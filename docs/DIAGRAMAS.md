@@ -34,7 +34,7 @@ flowchart TB
         aidebug["Coletor RAM e diário (Modo Dev)<br/>debug/ (collector, read, export)"]
     end
     subgraph CORE["Motor: crates/obd-core/ (Rust)"]
-        elm["Conversa com o ELM327<br/>elm327.rs"]
+        elm["Conversa com o ELM327<br/>elm327/"]
         dec["Tradutores e consumo<br/>PIDs, códigos, VIN, prontidão,<br/>Modo 06, fuel.rs"]
         interp["Interpretação e relatório<br/>interpret.rs, report.rs"]
         health["Saúde da conexão<br/>health.rs"]
@@ -76,7 +76,7 @@ sequenceDiagram
     participant C as Carro (central)
     participant A as Adaptador ELM327
     participant T as Transporte
-    participant E as elm327.rs
+    participant E as elm327/
     participant W as worker.rs
     participant S as store.ts
     participant V as Telas
@@ -103,7 +103,7 @@ Todas as conexões seguem a mesma regra (a interface `Transport`): só levar byt
 
 ```mermaid
 flowchart LR
-    elm["elm327.rs"] --> T{{"Transport<br/>(mesma interface para todos)"}}
+    elm["elm327/"] --> T{{"Transport<br/>(mesma interface para todos)"}}
     T --> serial["serial.rs<br/>cabo USB e Bluetooth clássico<br/>(aparece como porta COM)"]
     serial -. "qual porta COM<br/>é a de saída?" .-> btp["bt_ports.rs<br/>lê o registro do Windows:<br/>porta de saída x entrada<br/>e nome do adaptador"]
     T --> ble["ble.rs<br/>Bluetooth LE<br/>(iOS-Vlink, Vgate...)"]
@@ -123,7 +123,7 @@ O motor não tem telas. Ele pode ser testado sozinho (`cargo test`) e reaproveit
 flowchart TB
     subgraph core["crates/obd-core/src"]
         transport["transport/<br/>mover bytes"]
-        elm327["elm327.rs<br/>comandos AT e OBD,<br/>tolerante a clones, recover()"]
+        elm327["elm327/<br/>comandos AT e OBD,<br/>tolerante a clones, recover()"]
         response["response.rs<br/>limpa o texto, junta<br/>respostas longas (CAN)"]
         health["health.rs<br/>percebe travamento<br/>e queda da conexão"]
         pid["pid.rs<br/>fórmulas dos sensores"]
