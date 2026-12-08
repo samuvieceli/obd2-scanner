@@ -20,7 +20,6 @@ Summary so a new agent (Claude, Codex or another) knows what is in progress befo
 | 2026-12-02 | Connection | Accept clones that do not reply “OK” to some commands? | Accept them when another response confirms the command worked. | open |
 | 2026-12-02 | Connection | Support keyboard selection, avoid preselecting incoming Bluetooth, and validate missing Wi-Fi details? | Apply all three changes and check focus on Windows. | open |
 | 2026-12-02 | Connection | Close the Bluetooth LE connection when opening times out? | Test with a real adapter before deciding. | open |
-| 2026-12-02 | Trips and pre-purchase | Show amber between 12.8 and 13.2 V in the pre-purchase check for cars with smart charging? | Yes, with an explanation of smart charging. | open |
 | 2026-12-02 | Trips and pre-purchase | Should the battery test's start step wait for the Skip button? | Yes, let the person choose when to skip. | open |
 | 2026-12-02 | Trips and pre-purchase | Should time with the engine off count toward trip A/B? | Count it in the total and distinguish it from engine-on time. | open |
 | 2026-12-02 | Data | Confirm the formula for PID 0x54 in J1979? | Check the standard before changing the formula. | open |
@@ -32,8 +31,6 @@ Summary so a new agent (Claude, Codex or another) knows what is in progress befo
 | 2026-12-02 | CI | Make the new Windows tests required after a week of passing runs? | Review the results after a week of passing runs. | open |
 | 2026-12-03 | Connection | Make the simulator imitate two control units answering and the delay the response digit causes, to test the return to standard mode without a car? | Yes: it only changes tests and the demo. | open |
 | 2026-12-03 | Diagnosis | Keep the last mixture result on screen during hard acceleration and engine braking, as the manual and code comments promise, or fix the manual? | Keep it (for up to 1 minute, like idle and catalyst); today the notice disappears and comes back at every overtake. | open |
-| 2026-12-03 | Alerts | Raise the default high-battery alert from 15.2 V to 15.5 V? | Yes: cars with brake energy recovery go above 15 V for a few seconds on purpose, and the automatic diagnosis already allows for it. | open |
-| 2026-12-03 | Pre-trip check | Use the same alternator limits as the guided battery test? | Yes: today 15.1 V is "problem" on one screen and "attention" on the other. | open |
 | 2026-12-03 | Diagnosis | Adjust rules for start-stop (alternator grace period), cold starts (below 10 °C), fuel change on flex cars, DPF regeneration and fuel cut in the O2 sensor test? | Check against real recordings before changing limits. | open |
 | 2026-12-03 | Data | Confirm in J1979 the scaling of PID 0x73 (exhaust pressure, today 0.01 kPa per bit)? | Check the standard before changing it. | open |
 | 2026-12-03 | Interface | Translate the file names suggested when saving (today always Portuguese, e.g. obd2-viagem)? | Yes, for en-US/en-GB; keep the names the program recognizes when opening. | open |

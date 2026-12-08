@@ -21,21 +21,28 @@ describe("pre-trip check", () => {
     expect(byId(evaluate({ rpm: 0, voltage: 12.2 })).battery.status).toBe("warn");
     expect(byId(evaluate({ voltage: 11.8 })).battery.status).toBe("bad");
     expect(byId(evaluate({ rpm: 850, voltage: 14.1 })).alternator.status).toBe("ok");
-    expect(byId(evaluate({ rpm: 850, voltage: 13.0 })).alternator).toMatchObject({ status: "warn", variant: "smart" });
+    expect(byId(evaluate({ rpm: 850, voltage: 13.0 })).alternator).toMatchObject({ status: "ok", variant: "smart" });
     expect(byId(evaluate({ rpm: 850, voltage: 12.4 })).alternator).toMatchObject({ status: "bad", variant: "low" });
-    expect(byId(evaluate({ rpm: 850, voltage: 15.4 })).alternator).toMatchObject({ status: "bad", variant: "high" });
+    expect(byId(evaluate({ rpm: 850, voltage: 15.1 })).alternator).toMatchObject({ status: "warn", variant: "high" });
+    expect(byId(evaluate({ rpm: 850, voltage: 15.7 })).alternator).toMatchObject({ status: "bad", variant: "over" });
+  });
+
+  it("gives no charging verdict right after a start", () => {
+    // The alternator refills what the starter used: about 15 V for a while.
+    expect(byId(evaluate({ rpm: 850, voltage: 15.3, runningS: 5 })).alternator).toMatchObject({ status: "unknown", variant: "settling" });
+    expect(byId(evaluate({ rpm: 850, voltage: 15.3, runningS: 40 })).alternator.status).toBe("warn");
   });
 
   it("does not call a warm engine a problem on one reading, nor a hot engine that is off", () => {
     const codes = { stored: 0, pending: 0, permanent: 0 };
     expect(byId(evaluate({ codes, rpm: 900, voltage: 14, coolant: 106 })).coolant.status).toBe("ok");
     expect(byId(evaluate({ codes, rpm: 0, voltage: 12.6, coolant: 112 })).coolant).toMatchObject({ status: "ok", variant: "off" });
-    expect(byId(evaluate({ codes, rpm: 900, voltage: 14, coolant: 108 })).coolant.status).toBe("bad");
+    expect(byId(evaluate({ codes, rpm: 900, voltage: 14, coolant: 108 })).coolant).toMatchObject({ status: "warn", variant: "warm" });
   });
 
   it("flags an overheating engine and ignores what could not be read in the overall result", () => {
-    const items = evaluate({ codes: { stored: 0, pending: 0, permanent: 0 }, rpm: 900, voltage: 14, coolant: 112 });
-    expect(byId(items).coolant).toMatchObject({ status: "bad", variant: "hot", params: { c: 112 } });
+    const items = evaluate({ codes: { stored: 0, pending: 0, permanent: 0 }, rpm: 900, voltage: 14, coolant: 116 });
+    expect(byId(items).coolant).toMatchObject({ status: "bad", variant: "hot", params: { c: 116 } });
     expect(overall(items)).toBe("bad");
     expect(overall(evaluate({ codes: { stored: 0, pending: 0, permanent: 0 } }))).toBe("ok");
     expect(overall([])).toBe("unknown");

@@ -9,7 +9,7 @@ import { fmtNum, getLang, pidText, t } from "../i18n";
 import { fuelReading, validFuelSnapshot } from "../fuel-calculation";
 import { isDieselFuel } from "../fuels";
 import { advantage, analyze, applyCuts, averageOf, compare, keepOnly, logFromFrames, seriesOf, winner, type CompareRow, type Cut, type JourneyAnalysis, type JourneyLog } from "../journey";
-import { evaluate, overall, type CheckItem } from "../precheck";
+import { ENGINE_RUNNING_RPM, evaluate, overall, type CheckItem } from "../precheck";
 import { active, activeTotals, canReadTrip, endJourney, noteFuelMethod, setJourneyTotals, startJourney, tripProfileMatches } from "../journey-live";
 import { deleteJourney, listJourneys, loadLog, saveJourney, type JourneyMeta } from "../journey-store";
 import { prefs, profile } from "../prefs";
@@ -103,7 +103,24 @@ async function runCheck(): Promise<CheckItem[] | null> {
     rpm: isSupported("rpm") ? values.rpm : undefined,
     voltage: values.battery_voltage,
     coolant: isSupported("coolant_temp") ? values.coolant_temp : undefined,
+    runningS: secondsSinceStart(),
   });
+}
+
+/**
+ * Seconds since the RPM was last seen below "running" (a start), from the
+ * readings already on screen. Unknown when no stop was seen: an engine
+ * running before the readings began is not taken as just started.
+ */
+function secondsSinceStart(): number | undefined {
+  const s = state.history.get("rpm");
+  const now = state.lastFrameT;
+  if (!s || now === undefined) return undefined;
+  for (let i = s.t.length - 1; i >= 0; i--) {
+    const v = s.v[i];
+    if (v !== null && v < ENGINE_RUNNING_RPM) return now - s.t[i];
+  }
+  return undefined;
 }
 
 const CHECK_ICON = { ok: "✓", warn: "!", bad: "✗", unknown: "?" } as const;
@@ -118,7 +135,7 @@ function checkView(c: { at: number; items: CheckItem[] }): HTMLElement {
       "ul",
       { class: "plain-list" },
       c.items.map((i) =>
-        h("li", { class: `check-item check-${i.status}` }, h("span", { class: "check-icon", "aria-hidden": "true" }, CHECK_ICON[i.status]), t(`journey.check.items.${i.id}.${i.status === "unknown" ? "unknown" : (i.variant ?? i.status)}`, i.params)),
+        h("li", { class: `check-item check-${i.status}` }, h("span", { class: "check-icon", "aria-hidden": "true" }, CHECK_ICON[i.status]), t(`journey.check.items.${i.id}.${i.variant ?? i.status}`, i.params)),
       ),
     ),
     h("p", { class: "muted small" }, t("journey.check.note")),

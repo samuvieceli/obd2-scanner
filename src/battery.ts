@@ -33,6 +33,8 @@
 // socket, which is wired straight to the battery, works on every car and is
 // the fastest request. Cheap clones can be off by 0.2–0.3 V.
 
+import { ENGINE_RUNNING_RPM, VOLTS } from "./limits";
+
 export type BatteryStep = "rest" | "crank" | "charge" | "done";
 export type Grade = "ok" | "warn" | "bad";
 
@@ -77,28 +79,29 @@ const CRANK_TIMEOUT_S = 10;
 /** Seconds in the crank step without a dip before the RPM is read too. */
 const CRANK_RPM_AFTER_S = 5;
 /** Engine running by its RPM (same limit as the live interpretation). */
-const RUNNING_RPM = 400;
+const RUNNING_RPM = ENGINE_RUNNING_RPM;
 const CHARGE_S = 5;
 const IDLE_RPM: [number, number] = [500, 1200];
 const LOADED_RPM: [number, number] = [1700, 2600];
 
 export function gradeRest(v: number): Reading {
-  if (v > 12.9) return { volts: v, grade: "ok", note: "surface" };
-  if (v >= 12.4) return { volts: v, grade: "ok" };
-  if (v >= 12.0) return { volts: v, grade: "warn" };
+  if (v > VOLTS.restSurface) return { volts: v, grade: "ok", note: "surface" };
+  if (v >= VOLTS.restGood) return { volts: v, grade: "ok" };
+  if (v >= VOLTS.restLow) return { volts: v, grade: "warn" };
   return { volts: v, grade: "bad" };
 }
 
 export function gradeCrank(v: number, samples: number): CrankReading {
-  const grade: Grade = v >= 10.0 ? "ok" : v >= 9.6 ? "warn" : "bad";
+  const grade: Grade = v >= VOLTS.crankGood ? "ok" : v >= VOLTS.crankLow ? "warn" : "bad";
   return { volts: v, grade, samples, note: samples < 3 ? "few_samples" : undefined };
 }
 
+/** Engine running. Smart charging (on purpose in many recent cars) is green with a note. */
 export function gradeCharge(v: number): Reading {
-  if (v > 15.2) return { volts: v, grade: "bad", note: "overcharge" };
-  if (v > 14.8) return { volts: v, grade: "warn", note: "high" };
-  if (v >= 13.2) return { volts: v, grade: "ok" };
-  if (v >= 12.8) return { volts: v, grade: "warn", note: "smart" };
+  if (v > VOLTS.chargeOver) return { volts: v, grade: "bad", note: "overcharge" };
+  if (v > VOLTS.chargeHigh) return { volts: v, grade: "warn", note: "high" };
+  if (v >= VOLTS.chargeGood) return { volts: v, grade: "ok" };
+  if (v >= VOLTS.chargeLow) return { volts: v, grade: "ok", note: "smart" };
   return { volts: v, grade: "bad", note: "not_charging" };
 }
 

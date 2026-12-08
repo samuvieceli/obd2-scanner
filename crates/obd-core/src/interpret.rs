@@ -899,6 +899,8 @@ impl Interpreter {
         }
     }
 
+    // The screens use the same voltage and coolant limits (src/limits.ts):
+    // change both together.
     fn voltage_rules(&self, out: &mut Vec<Finding>) {
         use Severity::*;
         let key = ["battery_voltage", "module_voltage"]
