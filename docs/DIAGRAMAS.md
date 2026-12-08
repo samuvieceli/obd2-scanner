@@ -133,7 +133,7 @@ flowchart TB
         mode06["mode06.rs<br/>resultados dos autotestes"]
         interpret["interpret.rs<br/>interpretação automática (indícios)"]
         fuel["fuel.rs<br/>cálculos de combustível<br/>e consumo"]
-        session["session.rs<br/>gravação CSV e JSON (v1–v3),<br/>recorte (slice), códigos e prontidão"]
+        session["session/<br/>gravação CSV e JSON (v1–v3),<br/>recorte (slice), códigos e prontidão"]
         report["report.rs<br/>resumo da gravação para<br/>o relatório: mín/méd/máx,<br/>indícios, gráficos"]
         simulator["simulator.rs<br/>carro virtual com defeitos,<br/>falhas de clone e 2 centrais"]
         adaptertest["adapter_test.rs<br/>versão real do ELM327"]
