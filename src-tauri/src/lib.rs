@@ -1918,9 +1918,9 @@ pub fn run() {
     let portable_data = portable::data_dir();
     debug::install_panic_hook();
     let builder = tauri::Builder::default();
-    // A second copy of the program would share (and overwrite) the safety copy
-    // of the recording in progress: opening it again only brings the first
-    // window to the front. Must be the first plugin.
+    // A second copy of the program would fight over the adapter and the
+    // history folder: opening it again only brings the first window to the
+    // front. Must be the first plugin.
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
         if let Some(window) = app

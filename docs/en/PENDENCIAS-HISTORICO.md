@@ -16,6 +16,7 @@ Decisions already settled (`done` or `declined`) and lower-impact audit findings
 | 2026-12-03 | Saving | When a saved trip has no samples, should the backup skip only that trip (and say which) instead of failing as a whole? | Yes: today one damaged trip blocks any backup that includes trips. | done |
 | 2026-12-03 | Saving | Clear at startup the temporary PDF report (it holds the VIN) left behind after a crash? | Yes: today it is only removed at the next PDF. | done |
 | 2026-12-02 | CI | Approve the silent installation test on Windows? | Track the result as an informational check. | done |
+| 2026-12-02 | Saving | Include performance, pre-purchase results, and trip history in backups? | Include all three and test restoration. | declined (moot: backups were removed in PR #221 (General Review, 2026-12-08)) |
 
 ## Lower-impact audit findings
 
