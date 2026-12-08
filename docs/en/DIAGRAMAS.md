@@ -22,7 +22,7 @@ flowchart TB
     end
     subgraph APP["Shell: src-tauri/ (Rust)"]
         cmds["Commands<br/>lib.rs, connection.rs,<br/>diagnosis.rs, recording.rs, export.rs"]
-        worker["Connection worker<br/>worker.rs"]
+        worker["Connection worker<br/>worker/"]
         rec["Recording and event marks<br/>recorder.rs"]
         port["Start-up, portable version<br/>and screen kept on<br/>portable.rs"]
         aiapp["Markdown export, history<br/>and Developer Mode<br/>analysis_export.rs, postprocess.rs, debug.rs"]
@@ -77,7 +77,7 @@ sequenceDiagram
     participant A as ELM327 adapter
     participant T as Transport
     participant E as elm327/
-    participant W as worker.rs
+    participant W as worker/
     participant S as store.ts
     participant V as Screens
     W->>W: select due parameters and prioritize fast readings
@@ -179,7 +179,7 @@ flowchart LR
     pick --> modes["Modes 02, 06 and 09<br/>read on demand"]
     list --> keys["Ticked parameters<br/>enter the live reading"]
     list --> glossary["Search and Glossary<br/>service, identifier, CAN address and bit position"]
-    keys --> worker["worker.rs: at the end of each cycle,<br/>one request per group"]
+    keys --> worker["worker/polling.rs: at the end of each cycle,<br/>one request per group"]
     worker --> addr["ATSH + ATCRA<br/>(one control unit's address)"] --> ask["21 xx or 22 xxxx<br/>(read-only)"] --> dec["maker.rs decodes<br/>(bits, scale, unit)"]
     named["Saved layout: title and parameters"] --> dec
     dec --> screen["Cards, charts<br/>and recordings"]
@@ -215,7 +215,7 @@ Commands like `ATZ` (restart) or `ATH1` (show headers) change the way the adapte
 
 ## 5. Connection health: freezes and reconnection
 
-Clone adapters sometimes freeze, restart by themselves on a voltage drop (when the engine starts) or lose Bluetooth. The connection worker (`worker.rs`) watches every answer with the help of `health.rs` and reacts by itself. The screen shows a yellow bar while this happens.
+Clone adapters sometimes freeze, restart by themselves on a voltage drop (when the engine starts) or lose Bluetooth. The connection worker (`worker/link.rs`) watches every answer with the help of `health.rs` and reacts by itself. The screen shows a yellow bar while this happens.
 
 ```mermaid
 stateDiagram-v2
@@ -667,7 +667,7 @@ flowchart LR
 
 ### Fault monitoring (`FaultWatch`)
 
-While reading is on, `FaultChecks` (in `worker.rs`) periodically asks the control unit whether the check-engine light turned on and reads pending codes. `obd_core::fault_watch::FaultWatch` ignores codes the car already had when connecting; if a new fault or warning light appears, it reads permanent codes and the freeze frame and attaches an event (`Session.events` and `marks`) inside the active recording (if any). Everything is read-only.
+While reading is on, `FaultChecks` (in `worker/faults.rs`) periodically asks the control unit whether the check-engine light turned on and reads pending codes. `obd_core::fault_watch::FaultWatch` ignores codes the car already had when connecting; if a new fault or warning light appears, it reads permanent codes and the freeze frame and attaches an event (`Session.events` and `marks`) inside the active recording (if any). Everything is read-only.
 
 ```mermaid
 flowchart LR
