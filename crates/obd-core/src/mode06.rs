@@ -32,6 +32,11 @@ pub struct TestResult {
     /// `false` when the UASID is unknown and values are shown raw.
     pub scaled: bool,
     pub passed: bool,
+    /// `false` when value, minimum and maximum are all zero outside the
+    /// misfire counters: the ECU has not run this test since the codes were
+    /// cleared or the battery was disconnected (SAE J1979). "0 within 0..0"
+    /// is then not a pass.
+    pub completed: bool,
     /// Monitor group and index for naming, see [`mid_group`].
     pub group: &'static str,
     pub index: u8,
@@ -119,6 +124,7 @@ pub fn decode_records(payload: &[u8]) -> Vec<TestResult> {
             let (min, _, _) = convert(r[2], word(5));
             let (max, _, _) = convert(r[2], word(7));
             let (group, index) = mid_group(r[0]);
+            let blank = word(3) == 0 && word(5) == 0 && word(7) == 0;
             TestResult {
                 group,
                 index,
@@ -132,6 +138,7 @@ pub fn decode_records(payload: &[u8]) -> Vec<TestResult> {
                 unit,
                 scaled,
                 passed: value >= min && value <= max,
+                completed: !blank || group.starts_with("misfire"),
             }
         })
         .collect()
@@ -230,5 +237,17 @@ mod tests {
         let r = decode_records(&p);
         assert_eq!(r.len(), 2);
         assert!(r[0].passed && !r[1].passed);
+    }
+
+    #[test]
+    fn blank_record_is_not_completed() {
+        // Catalyst bank 1 (MID 0x21) after the codes were cleared: all zero.
+        let mut rec = vec![0x21, 0x80, 0x01];
+        rec.extend([0u8; 6]);
+        // Misfire counter of cylinder 1 (MID 0xA2) at zero is a real count.
+        rec.extend([0xA2, 0x0B, 0x24, 0, 0, 0, 0, 0, 0]);
+        let r = decode_records(&rec);
+        assert!(!r[0].completed);
+        assert!(r[1].completed);
     }
 }

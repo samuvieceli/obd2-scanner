@@ -189,6 +189,25 @@ pub struct Interpreter {
 /// confirmed it: a verdict from minutes ago is no longer news.
 const HOLD_MAX_S: f64 = 60.0;
 
+/// Seconds the long-term trim must stay past a mixture limit. Some ECUs
+/// (GM, for one) jump the long-term trim for 1-2 s when the load cell
+/// changes; one jump alone is not a rich or lean mixture.
+const LTFT_SETTLE_S: f64 = 5.0;
+
+/// The long-term trim closest to zero over the last [`LTFT_SETTLE_S`]: the
+/// smallest value when the total is lean, the largest when it is rich, so a
+/// verdict needs the whole period past the limit. When the period crosses
+/// the "no correction" point, the latest value stands.
+fn settled_ltft(stft: f64, lw: &Stats, latest: f64) -> f64 {
+    if stft + lw.min > 0.0 {
+        lw.min
+    } else if stft + lw.max < 0.0 {
+        lw.max
+    } else {
+        latest
+    }
+}
+
 /// Mixture corrections at idle and cruise are compared for this long.
 const TRIM_MEMORY_S: f64 = 900.0;
 /// Difference between idle and cruise corrections that counts (points of %).
@@ -813,21 +832,24 @@ impl Interpreter {
     }
 
     /// Fuel trims: the short-term trim averaged over 10 s plus the long-term
-    /// trim, in closed loop with a warm engine.
+    /// trim held for [`LTFT_SETTLE_S`] (see [`settled_ltft`]), in closed loop
+    /// with a warm engine.
     fn mixture_rules(&self, out: &mut Vec<Finding>) {
         use Severity::*;
         let steady = self.steady_mixture();
         let totals = BANKS.map(|b| self.bank_total(b));
         for (i, bank) in BANKS.iter().enumerate() {
-            let (Some(s), Some(l)) = (
+            let (Some(s), Some(lw), Some(latest)) = (
                 self.window(&format!("stft_{bank}"), 10.0),
+                self.window(&format!("ltft_{bank}"), LTFT_SETTLE_S),
                 self.latest(&format!("ltft_{bank}")),
             ) else {
                 continue;
             };
-            if s.dt < 8.0 {
+            if s.dt < 8.0 || lw.dt < LTFT_SETTLE_S - 1.0 {
                 continue;
             }
+            let l = settled_ltft(s.mean, &lw, latest);
             let total = s.mean + l;
             let vals = [("stft", s.mean), ("ltft", l), ("total", total)];
             if !steady {
@@ -1653,6 +1675,23 @@ mod tests {
             &[("rpm", 2200.0), ("engine_load", 5.0), ("speed", 60.0)],
         );
         assert!(!has(&feed(&mut i, 12, 3, &cut), "mixture_lean_b1"));
+    }
+
+    #[test]
+    fn one_second_ltft_jump_is_not_a_rich_mixture() {
+        // Onix 2022 (08/12/2026): LTFT -6.25 % drops to -18.75 % for about
+        // one second when the load cell changes.
+        let base = with(&WARM_IDLE, &[("stft_b1", -2.0), ("ltft_b1", -6.25)]);
+        let jump = with(&base, &[("ltft_b1", -18.75)]);
+        let mut i = Interpreter::new();
+        assert!(has(&feed(&mut i, 0, 12, &base), "mixture_ok"));
+        for f in [feed(&mut i, 12, 1, &jump), feed(&mut i, 13, 3, &base)] {
+            assert!(has(&f, "mixture_ok"), "{:?}", ids(&f));
+            assert!(!f.iter().any(|f| f.id.starts_with("mixture_very_rich") || f.id == "mixture_rich_b1"));
+        }
+        // Held for longer than LTFT_SETTLE_S it is a real finding.
+        let f = feed(&mut i, 16, 7, &jump);
+        assert!(has(&f, "mixture_very_rich_b1"), "{:?}", ids(&f));
     }
 
     #[test]

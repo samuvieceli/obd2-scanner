@@ -311,5 +311,8 @@ describe("saved checks", () => {
     // Mode 06 results that could not be scaled say nothing.
     const unscaled = [{ group: "catalyst", index: 1, mid: 0x21, tid: 0x80, uas_id: 0xfe, value: 1, min: 0, max: 0, unit: "", scaled: false, passed: false, test: null }] as unknown as TestResult[];
     expect(byId({ mode06: unscaled }).catalyst.light).toBe("unknown");
+    // Codes cleared before the visit: the ECU zeroed its tests, "0 within 0..0" is not a pass.
+    const blank = [{ group: "catalyst", index: 1, mid: 0x21, tid: 0x80, uas_id: 0x01, value: 0, min: 0, max: 0, unit: "", scaled: true, passed: true, completed: false, test: null }] as unknown as TestResult[];
+    expect(byId({ mode06: blank }).catalyst).toMatchObject({ light: "unknown", text: "notCompleted" });
   });
 });

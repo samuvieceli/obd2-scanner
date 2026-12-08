@@ -123,7 +123,10 @@ pub fn check_terminal_command(cmd: &str) -> Result<(), Blocked> {
             Ok(())
         };
     }
-    if c.len() < 2 || !c.chars().all(|ch| ch.is_ascii_hexdigit()) {
+    // An over-long request could end in a write (e.g. reading service 22
+    // followed by zeros and "2E..."), and a clone that keeps only the end of
+    // the line would send the write.
+    if c.len() < 2 || c.len() > MAX_OBD_LEN || !c.chars().all(|ch| ch.is_ascii_hexdigit()) {
         return Err(Blocked::Unknown);
     }
     match u8::from_str_radix(&c[..2], 16) {
@@ -135,6 +138,10 @@ pub fn check_terminal_command(cmd: &str) -> Result<(), Blocked> {
 
 /// Longest AT command the terminal sends ("ATCRA 18DAF110" is 13).
 const MAX_AT_LEN: usize = 14;
+
+/// Longest OBD request: service 01 with six PIDs (14 hex digits) plus the
+/// response-count digit is 15.
+const MAX_OBD_LEN: usize = 16;
 
 /// True for a header that addresses a control unit for diagnosis: 11-bit
 /// CAN 600-7FF, 29-bit CAN 18DA xx F1 / 18DB 33 F1 (also written without
@@ -268,9 +275,15 @@ mod tests {
             "ATATZ",
             "ATSP0ATZ",
             "ATCRA18DAF11000",
+            "010C0D05110F1011F",
         ] {
             assert!(check_terminal_command(cmd).is_err(), "{cmd}");
         }
+        // A read on the outside, a write (service 2E) at the end.
+        let hidden = format!("22{}2EF19001", "0".repeat(120));
+        assert!(check_terminal_command(&hidden).is_err());
+        // Six PIDs plus the response-count digit still fit.
+        assert_eq!(check_terminal_command("010C0D05110F101"), Ok(()));
     }
 
     #[test]

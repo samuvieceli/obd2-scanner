@@ -1052,6 +1052,7 @@ const ptBR = {
         catalyst_test_failed: "O teste do catalisador falhou: ele está gasto (é o começo do código P0420).",
         catalyst_near_limit: "O catalisador passou, mas perto do limite: está envelhecendo.",
         notSupported: "Não verificado: o carro não informa o teste do catalisador.",
+        notCompleted: "Não verificado: a central ainda não fez este teste. Acontece quando os códigos foram apagados ou a bateria foi desligada há pouco. Pergunte ao vendedor e, se puder, repita depois de alguns dias de uso.",
       },
       o2: {
         title: "Sondas lambda (Modo 06)",
@@ -1060,6 +1061,7 @@ const ptBR = {
         o2_test_failed: "A sonda {sensor} do banco {bank} falhou no teste da central.",
         o2_heater_test_failed: "O aquecedor da sonda {sensor} do banco {bank} falhou no teste da central.",
         notSupported: "Não verificado: o carro não informa os testes das sondas.",
+        notCompleted: "Não verificado: a central ainda não fez estes testes. Acontece quando os códigos foram apagados ou a bateria foi desligada há pouco. Pergunte ao vendedor e, se puder, repita depois de alguns dias de uso.",
       },
       idle_findings: {
         title: "Alertas em marcha lenta",
@@ -1377,6 +1379,8 @@ const ptBR = {
     result: "Resultado",
     passed: "Aprovado",
     failed: "Reprovado",
+    notRun: "Não concluído",
+    notRunHelp: "A central ainda não fez este teste (valores zerados depois de apagar os códigos ou desligar a bateria).",
     manufacturerTest: "Teste do fabricante {id}",
     rawNote: "Unidade não reconhecida: valores brutos.",
     note: "Os nomes dos testes do fabricante não são padronizados. Compare principalmente o resultado (aprovado ou reprovado).",

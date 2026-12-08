@@ -1054,6 +1054,7 @@ const enUS: Messages = {
         catalyst_test_failed: "The catalytic converter test failed: it is worn out (the early stage of code P0420).",
         catalyst_near_limit: "The catalytic converter passed, but close to the limit: it is aging.",
         notSupported: "Not checked: the car does not report the catalytic converter test.",
+        notCompleted: "Not checked: the computer has not run this test yet. This happens when the codes were cleared or the battery was disconnected recently. Ask the seller and, if you can, check again after a few days of driving.",
       },
       o2: {
         title: "Oxygen sensors (Mode 06)",
@@ -1062,6 +1063,7 @@ const enUS: Messages = {
         o2_test_failed: "Sensor {sensor} of bank {bank} failed the computer's test.",
         o2_heater_test_failed: "The heater of sensor {sensor} of bank {bank} failed the computer's test.",
         notSupported: "Not checked: the car does not report the sensor tests.",
+        notCompleted: "Not checked: the computer has not run these tests yet. This happens when the codes were cleared or the battery was disconnected recently. Ask the seller and, if you can, check again after a few days of driving.",
       },
       idle_findings: {
         title: "Alerts at idle",
@@ -1379,6 +1381,8 @@ const enUS: Messages = {
     result: "Result",
     passed: "Passed",
     failed: "Failed",
+    notRun: "Not completed",
+    notRunHelp: "The computer has not run this test yet (values reset after the codes were cleared or the battery was disconnected).",
     manufacturerTest: "Manufacturer test {id}",
     rawNote: "Unknown unit: raw values.",
     note: "Manufacturer test names are not standardized. Focus mainly on the result (passed or failed).",

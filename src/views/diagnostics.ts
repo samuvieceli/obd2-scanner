@@ -287,7 +287,13 @@ export function mount(root: HTMLElement) {
                 h("td", { title: r.scaled ? "" : t("mode06.rawNote") }, testName(r), r.scaled ? null : " *"),
                 h("td", { class: "num" }, fmtTest(r, r.value)),
                 h("td", { class: "num muted" }, `${fmtTest(r, r.min)} … ${fmtTest(r, r.max)}`),
-                h("td", null, h("span", { class: `badge ${r.passed ? "badge-ok" : "badge-danger"}` }, r.passed ? t("mode06.passed") : t("mode06.failed"))),
+                h(
+                  "td",
+                  null,
+                  r.completed === false
+                    ? h("span", { class: "badge", title: t("mode06.notRunHelp") }, t("mode06.notRun"))
+                    : h("span", { class: `badge ${r.passed ? "badge-ok" : "badge-danger"}` }, r.passed ? t("mode06.passed") : t("mode06.failed")),
+                ),
               ),
             ),
           ),
