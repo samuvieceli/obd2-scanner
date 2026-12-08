@@ -2569,7 +2569,7 @@ const ptBR = {
     map_sensor: { name: "Sensor MAP com leitura errada", check: "Ou a mangueira dele solta, furada ou entupida. Com o motor desligado, ele deve marcar quase o mesmo que a pressão externa." },
     air_sensor: { name: "Sensor de ar (MAF ou MAP) medindo menos que o real", check: "Ponha o MAF ou o MAP no painel para o programa avaliar melhor." },
     exhaust_leak_o2: { name: "Vazamento no escapamento antes da sonda dianteira", check: "Entra ar de fora e a sonda acusa mistura pobre sem ela estar. Procure fuligem nas juntas do coletor de escape." },
-    flex_fuel: { name: "Troca recente de combustível ou combustível fora do padrão", check: "Carro flex logo depois de trocar de gasolina para etanol (ou o contrário) ainda está aprendendo; etanol com água também empobrece. Rode uns 20 km e veja se melhora." },
+    flex_fuel: { name: "Troca recente de combustível ou combustível fora do padrão", check: "Carro flex logo depois de trocar de gasolina para etanol (ou o contrário) ainda está aprendendo e a mistura pode sair rica ou pobre; etanol com água também empobrece. Rode uns 20 km e veja se melhora." },
     bank_side: { name: "Algo só desse lado do motor (banco {bank})", check: "Junta do coletor, bico injetor, sonda lambda ou vazamento no escapamento antes da sonda desse lado." },
     injector_leaking: { name: "Bico injetor pingando", check: "Uma oficina testa a estanqueidade dos bicos em bancada." },
     fuel_pressure_high: { name: "Pressão de combustível alta", check: "Regulador de pressão travado ou retorno entupido. Uma oficina mede com manômetro." },

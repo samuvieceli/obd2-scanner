@@ -38,7 +38,14 @@ pub fn now_ms() -> u64 {
 /// (a power cut cannot leave an empty file), then renamed over the old one.
 pub fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
     use std::io::Write as _;
-    let tmp = path.with_extension("tmp");
+    // A unique temporary name: two saves of the same file never collide, and
+    // the `.tmp` ending lets the start-up sweep remove what a crash left.
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    name.push(format!(".{}-{nanos}.tmp", std::process::id()));
+    let tmp = path.with_file_name(name);
     let written = std::fs::File::create(&tmp).and_then(|mut f| {
         f.write_all(data)?;
         f.sync_all()
@@ -85,5 +92,17 @@ mod tests {
     #[test]
     fn dates_are_iso_utc() {
         assert_eq!(iso_utc(1_764_411_673_000), "2025-11-29T10:21:13Z");
+    }
+
+    #[test]
+    fn atomic_write_replaces_and_leaves_no_temporary() {
+        let dir = std::env::temp_dir().join(format!("obd-ai-atomic-{}", now_ms()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("config.json");
+        write_atomic(&file, b"old").unwrap();
+        write_atomic(&file, b"new").unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"new");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -183,7 +183,14 @@ pub struct Interpreter {
     /// likely cause apart (an air leak weighs more at idle).
     trim_idle: [Option<(f64, f64)>; 2],
     trim_cruise: [Option<(f64, f64)>; 2],
+    /// When the tired-catalyst rule first fired (see [`CATALYST_REPEAT_S`]).
+    catalyst_first: Option<f64>,
 }
+
+/// One 20 s window of a tired-looking catalyst is only information: it
+/// becomes a warning when a second, separate window (this much later)
+/// shows it again.
+const CATALYST_REPEAT_S: f64 = 20.0;
 
 /// A held finding (see "Hold") disappears this long after its rule last
 /// confirmed it: a verdict from minutes ago is no longer news.
@@ -512,8 +519,17 @@ impl Interpreter {
         {
             out.push(finding("fuel_low", Severity::Info, &[("value", f)]));
         }
-        out.sort_by_key(|f| std::cmp::Reverse(f.severity));
         let held = self.held_now.take();
+        if let Some(f) = out
+            .iter_mut()
+            .find(|f| f.id == "catalyst_efficiency_suspect" && !held.contains(&f.id))
+        {
+            let first = *self.catalyst_first.get_or_insert(self.now);
+            if self.now - first < CATALYST_REPEAT_S {
+                f.severity = Severity::Info;
+            }
+        }
+        out.sort_by_key(|f| std::cmp::Reverse(f.severity));
         self.confirmed_at
             .retain(|id, _| out.iter().any(|f| &f.id == id));
         for f in &out {
@@ -596,6 +612,8 @@ impl Interpreter {
                 "oil_dilution",
                 air,
                 "o2_biased",
+                // Flex car still set for ethanol right after filling with petrol.
+                "flex_fuel",
             ])
         };
         if let (Some(idle), Some(cruise)) = (
@@ -2130,6 +2148,35 @@ mod tests {
     }
 
     #[test]
+    fn tired_catalyst_needs_two_windows_for_a_warning() {
+        let cruise = with(
+            &WARM_IDLE,
+            &[("rpm", 2400.0), ("speed", 90.0), ("engine_load", 40.0)],
+        );
+        let mut i = Interpreter::new();
+        feed(&mut i, 0, 10, &cruise);
+        let severity_at = |from: usize, to: usize, i: &mut Interpreter| {
+            let mut last = None;
+            for n in from..to {
+                let v = if n % 2 == 0 { 0.1 } else { 0.8 };
+                for (k, val) in with(&cruise, &[("o2_b1s1", v), ("o2_b1s2", v)]) {
+                    i.push(k, n as f64, val);
+                }
+                last = i
+                    .evaluate()
+                    .into_iter()
+                    .find(|f| f.id == "catalyst_efficiency_suspect")
+                    .map(|f| f.severity);
+            }
+            last
+        };
+        // First window: only information.
+        assert_eq!(severity_at(10, 35, &mut i), Some(Severity::Info));
+        // Seen again in a separate window: warning.
+        assert_eq!(severity_at(35, 60, &mut i), Some(Severity::Warning));
+    }
+
+    #[test]
     fn catalyst_temperature() {
         let mut i = Interpreter::new();
         // Around 900 °C can be normal under heavy load (often a calculated
@@ -2240,6 +2287,12 @@ mod tests {
         let m = get(&f, "mixture_rich_b1");
         assert_eq!(m.clues, ["rich_idle_only"]);
         assert_eq!(m.causes[0], "evap_purge");
+    }
+
+    #[test]
+    fn rich_mixture_names_a_recent_fuel_switch() {
+        let f = idle_cruise_idle((-8.0, -6.0), (0.0, -2.0));
+        assert!(get(&f, "mixture_rich_b1").causes.iter().any(|c| c == "flex_fuel"));
     }
 
     #[test]

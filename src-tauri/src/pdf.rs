@@ -97,8 +97,8 @@ async fn render(
     {
         let (dir, page) = (dir.clone(), page.clone());
         blocking(move || {
-            // Leftovers of a crash must not pile up (they hold report data).
-            let _ = std::fs::remove_dir_all(&dir);
+            // Each PDF has its own file names, so two PDFs in a row do not
+            // touch each other; crash leftovers go at start (`clean_leftovers`).
             std::fs::create_dir_all(&dir).map_err(|e| CmdError::other("file", e))?;
             std::fs::write(&page, html).map_err(|e| CmdError::other("file", e))
         })

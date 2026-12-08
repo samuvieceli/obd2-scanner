@@ -6,7 +6,7 @@
 //! items for up to 30 days and 1 GiB total archive size.
 
 use std::fs::{self, File};
-use std::io::{BufReader, BufWriter, Write};
+use std::io::{BufReader, BufWriter};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -397,19 +397,7 @@ fn read_optional_json<T: serde::de::DeserializeOwned>(path: &Path) -> CmdResult<
 
 fn write_json(path: &Path, data: &impl Serialize) -> CmdResult<()> {
     files::verify_target(path, true)?;
-    let temp = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
-    let result = (|| {
-        let mut writer = BufWriter::new(File::create(&temp).map_err(io_error)?);
-        serde_json::to_writer(&mut writer, data).map_err(io_error)?;
-        writer.flush().map_err(io_error)?;
-        writer.get_ref().sync_all().map_err(io_error)?;
-        drop(writer);
-        fs::rename(&temp, path).map_err(io_error)
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(temp);
-    }
-    result
+    files::write_atomic_with(path, |out| Ok(serde_json::to_writer(out, data)?)).map_err(io_error)
 }
 
 fn entry(root: &Path, id: &str) -> CmdResult<HistoryEntry> {
@@ -791,21 +779,20 @@ fn write_md_file(
     write_fn: impl FnOnce(&mut BufWriter<File>) -> CmdResult<()>,
 ) -> CmdResult<u64> {
     files::verify_target(path, true)?;
-    let tmp = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
-    let res = (|| {
-        let mut out = BufWriter::new(File::create(&tmp).map_err(io_error)?);
-        write_fn(&mut out)?;
-        out.flush().map_err(io_error)?;
-        out.get_ref().sync_all().map_err(io_error)?;
-        let len = out.get_ref().metadata().map_err(io_error)?.len();
-        drop(out);
-        fs::rename(&tmp, path).map_err(io_error)?;
-        Ok(len)
-    })();
-    if res.is_err() {
-        let _ = fs::remove_file(&tmp);
+    // Keeps the exporter's own error (with its code) instead of a generic one.
+    let mut failed = None;
+    let written = files::write_atomic_with(path, |out| {
+        write_fn(out).map_err(|e| {
+            let message = e.message.clone();
+            failed = Some(e);
+            std::io::Error::other(message)
+        })
+    });
+    if let Some(e) = failed {
+        return Err(e);
     }
-    res
+    written.map_err(io_error)?;
+    Ok(fs::metadata(path).map_err(io_error)?.len())
 }
 
 /// Ensures `COMPLETO_DIRETO.md` matches current revision, privacy, and language.

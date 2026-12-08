@@ -1,3 +1,4 @@
+import { extremeOf } from "../extremes";
 import { canAddress } from "../units";
 // Live dashboard: value cards for the selected parameters + interpretation.
 import { api } from "../api";
@@ -803,7 +804,7 @@ export function mount(root: HTMLElement) {
         : key === "battery_voltage" ? t("report.sourceAdapter") : t("report.sourceUnknown"));
       if (hint) c.value.setAttribute("aria-label", hint);
       else c.value.removeAttribute("aria-label");
-      const mm = state.minmax[key];
+      const mm = extremeOf(state.minmax, key);
       c.range.textContent = hint || (mm ? `${t("dashboard.min")} ${fmtValue(key, mm[0])} · ${t("dashboard.max")} ${fmtValue(key, mm[1])}` : "");
       const m = meta(key);
       const lo = m?.min ?? 0;

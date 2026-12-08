@@ -2571,7 +2571,7 @@ const enUS: Messages = {
     map_sensor: { name: "MAP sensor reading wrong", check: "Or its hose loose, cracked or blocked. With the engine off it should read almost the same as the outside pressure." },
     air_sensor: { name: "Air sensor (MAF or MAP) reading less than real", check: "Add the MAF or MAP to the dashboard so the program can judge better." },
     exhaust_leak_o2: { name: "Exhaust leak before the front oxygen sensor", check: "Outside air gets in and the sensor reads lean when the mixture is not. Look for soot at the exhaust manifold joints." },
-    flex_fuel: { name: "Recent fuel switch or off-spec fuel", check: "A flex-fuel car right after switching between gasoline and ethanol is still learning; ethanol with water also leans the mixture. Drive about 20 km and see if it improves." },
+    flex_fuel: { name: "Recent fuel switch or off-spec fuel", check: "A flex-fuel car right after switching between gasoline and ethanol is still learning, so the mixture can run rich or lean; ethanol with water also leans the mixture. Drive about 20 km and see if it improves." },
     bank_side: { name: "Something on that side of the engine only (bank {bank})", check: "Intake gasket, an injector, the oxygen sensor or an exhaust leak before that side's sensor." },
     injector_leaking: { name: "Dripping injector", check: "A shop can leak-test the injectors on a bench." },
     fuel_pressure_high: { name: "High fuel pressure", check: "Stuck pressure regulator or blocked return line. A shop measures it with a gauge." },

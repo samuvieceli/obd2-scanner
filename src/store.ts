@@ -1,6 +1,7 @@
 // Application state shared by all screens, with a tiny publish/subscribe.
 import { calcInputs, isCalc } from "./calc";
 import { FUEL_INPUTS, fuelInputs, mapOnly, valueMaxAge } from "./fuel-calculation";
+import { addExtreme, emptyExtremes } from "./extremes";
 import { isDieselFuel, type FuelType } from "./fuels";
 import { journeyInputs } from "./journey";
 import type { HistoryEntry } from "./history";
@@ -101,7 +102,7 @@ export const state = {
   preciseFrame: false,
   /** Time of the last live frame, in seconds. */
   lastFrameT: undefined as number | undefined,
-  minmax: {} as Record<string, [number, number]>,
+  minmax: emptyExtremes(),
   history: new Map<string, Series>(),
   findings: [] as Finding[],
   recording: {
@@ -357,8 +358,7 @@ function addPoint(k: string, t: number, v: number) {
   // A damaged recording may hold null or NaN: skipped, like a missing value.
   if (typeof v !== "number" || !Number.isFinite(v)) return;
   state.latest[k] = v;
-  const mm = state.minmax[k];
-  state.minmax[k] = mm ? [Math.min(mm[0], v), Math.max(mm[1], v)] : [v, v];
+  addExtreme(state.minmax, k, v, k === "rpm" ? v : state.latest.rpm);
   let s = state.history.get(k);
   if (!s) {
     s = { t: [], v: [] };
@@ -488,7 +488,7 @@ export function resetDisplayedReadings() {
   state.speedReadT = undefined;
   state.preciseFrame = false;
   state.latestSources = {};
-  state.minmax = {};
+  state.minmax = emptyExtremes();
   state.history.clear();
   state.findings = [];
 }
