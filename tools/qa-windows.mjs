@@ -89,7 +89,8 @@ async function webViewEndpoint(data, app) {
   const deadline = Date.now() + 30_000;
   while (Date.now() < deadline && app.exitCode === null && app.signalCode === null) {
     const value = await readFile(activePort, "utf8").catch((error) => {
-      if (error.code === "ENOENT") return "";
+      // EBUSY: WebView2 is still writing the file; read it again on the next pass.
+      if (error.code === "ENOENT" || error.code === "EBUSY") return "";
       throw error;
     });
     const [port, endpoint] = value.trim().split(/\r?\n/);
