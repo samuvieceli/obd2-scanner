@@ -361,6 +361,15 @@ fn valid_uuid(id: &str) -> bool {
     uuid::Uuid::parse_str(id).is_ok_and(|uuid| uuid.to_string() == id)
 }
 
+/// Pins an item after it was exported. Deleted meanwhile (the lock was let
+/// go during the export) is not an error: the file was saved.
+fn keep_after_export(root: &Path, id: &str) -> CmdResult<()> {
+    match set_saved(root, id, true) {
+        Err(e) if e.code == not_found().code => Ok(()),
+        other => other.map(|_| ()),
+    }
+}
+
 fn not_found() -> CmdError {
     CmdError::other("history_not_found", "history item was not found")
 }
@@ -1475,7 +1484,7 @@ pub(crate) async fn history_export(
     blocking(move || {
         let state = app.state::<AppState>();
         crate::check_not_demo_export(&state)?;
-        let _archive = state.history_io.lock().unwrap();
+        let mut archive = Some(state.history_io.lock().unwrap());
         let root = root(&state)?;
         let item = entry(&root, &id)?;
         let (_, source) = item.parts()?;
@@ -1499,7 +1508,11 @@ pub(crate) async fn history_export(
             })
             .map_err(io_error)?;
         } else {
-            crate::write_recording(&load_from(&root, &id)?, &format, &path, &item.vehicle, privacy, portuguese)?;
+            let session = load_from(&root, &id)?;
+            // Writing a big recording (or to a slow pen drive) must not hold
+            // up the other screens that use the history.
+            archive = None;
+            crate::write_recording(&session, &format, &path, &item.vehicle, privacy, portuguese)?;
         }
         crate::debug::saved(
             match kind {
@@ -1508,8 +1521,8 @@ pub(crate) async fn history_export(
             },
             &path,
         );
-        set_saved(&root, &id, true)?;
-        Ok(())
+        let _archive = archive.unwrap_or_else(|| state.history_io.lock().unwrap());
+        keep_after_export(&root, &id)
     })
     .await
 }
@@ -1541,9 +1554,11 @@ pub(crate) async fn history_export_excerpt(
         let state = app.state::<AppState>();
         crate::check_not_demo_export(&state)?;
         let root = root(&state)?;
-        let _archive = state.history_io.lock().unwrap();
+        let archive = state.history_io.lock().unwrap();
         let item = entry(&root, &id)?;
         let session = load_from(&root, &id)?;
+        // The file is written without holding up the other screens.
+        drop(archive);
         if is_demo_session(&session) {
             return Err(CmdError::other(
                 "demo_artifact",
@@ -1553,8 +1568,8 @@ pub(crate) async fn history_export_excerpt(
         let sliced = session.slice(start_ms, end_ms, preserve_clock);
         crate::write_excerpt(&sliced, &item.vehicle, &format, &dest, privacy, portuguese)?;
         crate::debug::saved("recording_excerpt_export", &dest);
-        set_saved(&root, &id, true)?;
-        Ok(())
+        let _archive = state.history_io.lock().unwrap();
+        keep_after_export(&root, &id)
     })
     .await
 }

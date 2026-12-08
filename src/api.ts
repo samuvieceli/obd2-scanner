@@ -412,8 +412,6 @@ export interface Session {
   diagnostics?: DiagnosticSnapshot[];
   /** Faults the program noticed (missing when none). */
   events?: RecordedEvent[];
-  /** Saved by the black box around a fault. */
-  automatic?: boolean;
 }
 
 interface SessionLoad {
@@ -477,7 +475,6 @@ export interface RecordingReport {
   frames: number;
   marks: number[];
   events: RecordedEvent[];
-  automatic: boolean;
   diagnostics: DiagnosticSnapshot[];
   stats: {
     key: string; unit: string; min: number; avg: number; max: number; count: number;

@@ -2,7 +2,7 @@
 // it: a profile never goes away leaving data without a car behind. Saved in
 // the window (trips, drives, performance, Trip A/B, fill in progress,
 // connection profiles, remembered protocol) and in the program's data folder
-// (recordings, reports, debug diaries, black box), found by profile id or VIN.
+// (recordings, reports, debug diaries), found by profile id or VIN.
 import { api } from "./api";
 import { clearDrives, drivesOf } from "./drives";
 import type { HistoryEntry } from "./history";

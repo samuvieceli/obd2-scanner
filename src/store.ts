@@ -175,7 +175,7 @@ export const isMakerKey = (key: string) => key.startsWith("mfr_");
 /**
  * The virtual car (Connection → Demo). Nothing it produces may become the
  * history of a real car: trip meters, saved drives and trips, pump
- * calibration, the VIN of a profile, the black box and the AI copies all skip it.
+ * calibration, the VIN of a profile and the history all skip it.
  */
 export function isDemo(): boolean {
   return !!state.adapter?.transport.startsWith("Demo");

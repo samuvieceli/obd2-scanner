@@ -24,7 +24,7 @@ function clearCarQuestion() {
   previous?.cancel.abort();
 }
 
-/** Saving of this connection decided: tells the screens that care (black box, trip). */
+/** Saving of this connection decided: tells the screens that care (trip). */
 function settleCar(choice: typeof state.carSave) {
   if (state.carSave === choice) return;
   state.carSave = choice;

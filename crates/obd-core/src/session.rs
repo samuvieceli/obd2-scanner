@@ -415,8 +415,6 @@ pub struct SessionFile<'a> {
     diagnostics: &'a [Snapshot],
     #[serde(skip_serializing_if = "<[Event]>::is_empty")]
     events: &'a [Event],
-    #[serde(skip_serializing_if = "is_false")]
-    automatic: bool,
 }
 
 struct CompactFrameRaw {
@@ -629,10 +627,6 @@ pub struct Session {
     /// trouble code, the check-engine light...). Missing in older files.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub events: Vec<Event>,
-    /// True for a recording the black box saved by itself around a fault
-    /// (see [`crate::blackbox`]), false for one the user started.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub automatic: bool,
 }
 
 /// A recording as read from a file, before [`expand_sources`].
@@ -659,8 +653,6 @@ struct SessionRaw {
     diagnostics: Vec<Snapshot>,
     #[serde(default)]
     events: Vec<Event>,
-    #[serde(default)]
-    automatic: bool,
 }
 
 fn expand_compact_frames(
@@ -795,103 +787,8 @@ impl TryFrom<SessionRaw> for Session {
             marks: r.marks,
             diagnostics: r.diagnostics,
             events: r.events,
-            automatic: r.automatic,
         })
     }
-}
-
-/// The few facts a list of recordings shows (start, car, faults, length),
-/// read from a recording file without keeping its readings in memory:
-/// listing 30 automatic recordings stays quick however long they are.
-#[derive(Debug, Clone, Default, Deserialize)]
-pub struct Summary {
-    #[serde(default)]
-    pub started_at_unix_ms: u64,
-    #[serde(default)]
-    pub vehicle: VehicleIdentity,
-    #[serde(default)]
-    pub events: Vec<Event>,
-    /// Time of the last frame; the frames themselves are skipped.
-    #[serde(default, rename = "frames", deserialize_with = "last_frame_time")]
-    last_t_ms: u64,
-}
-
-impl Summary {
-    pub fn from_json(text: &str) -> Result<Self, serde_json::Error> {
-        serde_json::from_str(text)
-    }
-
-    pub fn duration_s(&self) -> f64 {
-        self.last_t_ms as f64 / 1000.0
-    }
-}
-
-/// Goes through the list of frames keeping only the time of the last one.
-/// Supports both v1/v2 object frames (`{"t_ms": ...}`) and v3 compact frames (`[dt_ms, ...]`).
-fn last_frame_time<'de, D: Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
-    #[derive(Deserialize)]
-    #[serde(field_identifier)]
-    enum FrameField {
-        #[serde(rename = "t_ms")]
-        TMs,
-        #[serde(other)]
-        Ignore,
-    }
-    enum FrameTime {
-        Absolute(u64),
-        Delta(u64),
-    }
-    impl<'de> Deserialize<'de> for FrameTime {
-        fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-            struct FrameTimeVisitor;
-            impl<'de> Visitor<'de> for FrameTimeVisitor {
-                type Value = FrameTime;
-                fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                    f.write_str("a frame object or compact frame array")
-                }
-                fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<FrameTime, M::Error> {
-                    let mut t_ms = None;
-                    while let Some(key) = map.next_key::<FrameField>()? {
-                        match key {
-                            FrameField::TMs => t_ms = Some(map.next_value::<u64>()?),
-                            FrameField::Ignore => {
-                                map.next_value::<serde::de::IgnoredAny>()?;
-                            }
-                        }
-                    }
-                    Ok(FrameTime::Absolute(
-                        t_ms.ok_or_else(|| M::Error::missing_field("t_ms"))?,
-                    ))
-                }
-                fn visit_seq<S: SeqAccess<'de>>(self, mut seq: S) -> Result<FrameTime, S::Error> {
-                    let dt_ms = seq
-                        .next_element::<u64>()?
-                        .ok_or_else(|| S::Error::invalid_length(0, &self))?;
-                    while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
-                    Ok(FrameTime::Delta(dt_ms))
-                }
-            }
-            d.deserialize_any(FrameTimeVisitor)
-        }
-    }
-    struct Last;
-    impl<'de> serde::de::Visitor<'de> for Last {
-        type Value = u64;
-        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-            f.write_str("a list of frames")
-        }
-        fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<u64, A::Error> {
-            let mut last = 0u64;
-            while let Some(item) = seq.next_element::<FrameTime>()? {
-                match item {
-                    FrameTime::Absolute(t_ms) => last = t_ms,
-                    FrameTime::Delta(dt_ms) => last = last.saturating_add(dt_ms),
-                }
-            }
-            Ok(last)
-        }
-    }
-    d.deserialize_seq(Last)
 }
 
 /// Something the program noticed during a recording.
@@ -1227,7 +1124,6 @@ impl Session {
             marks: &self.marks,
             diagnostics: &self.diagnostics,
             events: &self.events,
-            automatic: self.automatic,
         }
     }
 
@@ -1309,7 +1205,6 @@ impl Session {
             marks,
             diagnostics,
             events,
-            automatic: self.automatic,
         }
     }
 
@@ -1534,8 +1429,7 @@ mod tests {
                 "t_ms": 300,
                 "kind": "manual",
                 "code": ""
-            }],
-            "automatic": true
+            }]
         })
         .to_string();
 
@@ -1556,16 +1450,8 @@ mod tests {
         assert_eq!(from_v3.marks, from_v2.marks);
         assert_eq!(from_v3.diagnostics, from_v2.diagnostics);
         assert_eq!(from_v3.events, from_v2.events);
-        assert_eq!(from_v3.automatic, from_v2.automatic);
         assert_eq!(from_v3.started_at_unix_ms, from_v2.started_at_unix_ms);
 
-        let sum_v2 = Summary::from_json(&v2_json).unwrap();
-        let sum_v3 = Summary::from_json(&v3_json).unwrap();
-        assert_eq!(sum_v3.duration_s(), 0.325);
-        assert_eq!(sum_v3.duration_s(), sum_v2.duration_s());
-        assert_eq!(sum_v3.started_at_unix_ms, sum_v2.started_at_unix_ms);
-        assert_eq!(sum_v3.vehicle.vin, sum_v2.vehicle.vin);
-        assert_eq!(sum_v3.events, sum_v2.events);
     }
 
     #[test]
@@ -1676,7 +1562,6 @@ mod tests {
                     performance: None,
                 },
             ],
-            automatic: true,
             ..Default::default()
         };
 
@@ -1690,7 +1575,6 @@ mod tests {
         assert_eq!(rebased.protocol, "CAN");
         assert_eq!(rebased.pids.len(), 2);
         assert_eq!(rebased.fuel_snapshot, original.fuel_snapshot);
-        assert!(rebased.automatic);
         assert_eq!(rebased.frames.len(), 3);
         assert_eq!(
             rebased.frames.iter().map(|f| f.t_ms).collect::<Vec<_>>(),
@@ -1758,28 +1642,6 @@ mod tests {
         let old = Session::from_json(old).unwrap();
         assert!(old.marks.is_empty() && old.diagnostics.is_empty());
         assert!(old.fuel_snapshot.is_none());
-    }
-
-    #[test]
-    fn summary_skips_the_readings() {
-        let mut s = sample();
-        s.started_at_unix_ms = 42;
-        s.vehicle.vin = Some("9BWZZZ377VT004251".into());
-        s.events.push(Event {
-            t_ms: 900,
-            kind: "dtc_stored".into(),
-            code: "P0301".into(),
-            performance: None,
-        });
-        let sum = Summary::from_json(&s.to_json()).unwrap();
-        assert_eq!(sum.started_at_unix_ms, 42);
-        assert_eq!(sum.vehicle.vin.as_deref(), Some("9BWZZZ377VT004251"));
-        assert_eq!(sum.events, s.events);
-        assert_eq!(sum.duration_s(), s.duration_s());
-        assert_eq!(
-            Summary::from_json(r#"{"frames":[]}"#).unwrap().duration_s(),
-            0.0
-        );
     }
 
     #[test]

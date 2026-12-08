@@ -16,7 +16,6 @@ function report(over: Partial<RecordingReport> = {}): RecordingReport {
     frames: 1200,
     marks: [120_000],
     events: [],
-    automatic: false,
     diagnostics: [],
     stats: [{ key: "rpm", unit: "rpm", min: 780, avg: 1650, max: 4200, count: 1200 }],
     findings: [],
@@ -154,11 +153,10 @@ describe("diagnostic report from a recording", () => {
     expect(html).not.toContain("<script>x");
   });
 
-  it("an automatic recording lists its faults and the freeze frame read at the fault", () => {
+  it("a recording lists its faults and the freeze frame read at the fault", () => {
     setLang("en-US");
     const html = buildReportHtml(
       report({
-        automatic: true,
         events: [{ t_ms: 120_000, kind: "dtc_stored", code: "P0302" }],
         diagnostics: [
           {
@@ -169,7 +167,6 @@ describe("diagnostic report from a recording", () => {
         ],
       }),
     );
-    expect(html).toContain("Automatic fault recording");
     expect(html).toContain("2:00 Code P0302 (confirmed)");
     expect(html).toContain("P0302</h3>");
   });
