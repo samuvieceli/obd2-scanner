@@ -1,48 +1,34 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-/** Minimal stand-ins for the page: the app root and the element that has the focus. */
-function fakePage() {
-  class FakeElement {
-    inert = false;
-    isConnected = true;
-    focused = 0;
-    children: FakeElement[] = [];
-    matches(sel: string) {
-      return sel.includes(".overlay");
-    }
-    querySelector() {
-      return null;
-    }
-    focus() {
-      this.focused++;
-    }
-  }
-  const app = new FakeElement();
-  const opener = new FakeElement();
-  const body = new FakeElement();
-  vi.stubGlobal("HTMLElement", FakeElement);
-  vi.stubGlobal("document", { body, getElementById: (id: string) => (id === "app" ? app : null), activeElement: opener });
-  return { app, opener, body, FakeElement };
+/** A real page (happy-dom): the app root with a button that has the focus. */
+function page() {
+  document.body.innerHTML = '<div id="app"><button id="opener">Abrir</button></div>';
+  const app = document.getElementById("app")!;
+  const opener = document.getElementById("opener") as HTMLButtonElement;
+  opener.focus();
+  return { app, opener };
 }
 
+beforeEach(() => vi.resetModules());
 afterEach(() => {
-  vi.unstubAllGlobals();
-  vi.resetModules();
+  document.body.innerHTML = "";
 });
 
 describe("lockBackground", () => {
   it("makes the screen behind unreachable and gives the focus back when released", async () => {
-    const { app, opener } = fakePage();
+    const { app, opener } = page();
     const { lockBackground } = await import("./ui");
     const release = lockBackground();
     expect(app.inert).toBe(true);
+    (document.activeElement as HTMLElement | null)?.blur();
     release();
     expect(app.inert).toBe(false);
-    expect(opener.focused).toBe(1);
+    expect(document.activeElement).toBe(opener);
   });
 
   it("keeps the background locked until the last of two windows closes, and releasing twice is harmless", async () => {
-    const { app } = fakePage();
+    const { app } = page();
     const { lockBackground } = await import("./ui");
     const first = lockBackground();
     const second = lockBackground();
@@ -54,22 +40,26 @@ describe("lockBackground", () => {
   });
 
   it("does not move the focus to an element that left the page", async () => {
-    const { opener } = fakePage();
+    const { opener } = page();
     const { lockBackground } = await import("./ui");
     const release = lockBackground();
-    opener.isConnected = false;
+    opener.remove();
     release();
-    expect(opener.focused).toBe(0);
+    expect(document.activeElement).not.toBe(opener);
   });
 
-  it("also makes sibling overlays under body inert until released", async () => {
-    const { body, FakeElement } = fakePage();
-    const firstOverlay = new FakeElement();
-    body.children.push(firstOverlay);
+  it("also makes an open window under body inert until released, but not other elements", async () => {
+    page();
+    const overlay = document.createElement("div");
+    overlay.className = "overlay";
+    const toast = document.createElement("div");
+    toast.className = "toasts";
+    document.body.append(overlay, toast);
     const { lockBackground } = await import("./ui");
     const release = lockBackground();
-    expect(firstOverlay.inert).toBe(true);
+    expect(overlay.inert).toBe(true);
+    expect(toast.inert).toBe(false);
     release();
-    expect(firstOverlay.inert).toBe(false);
+    expect(overlay.inert).toBe(false);
   });
 });
