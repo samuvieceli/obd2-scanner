@@ -125,7 +125,8 @@ export interface Prefs {
 
 export const DEFAULT_ALERTS: AlertRule[] = [
   { key: "coolant_temp", below: null, above: 110, enabled: true },
-  { key: "battery_voltage", below: 11.8, above: 15.2, enabled: true },
+  // Above 15.5 V is overcharge everywhere (limits.ts); short peaks up to it are normal.
+  { key: "battery_voltage", below: 11.8, above: 15.5, enabled: true },
   { key: "rpm", below: null, above: 6500, enabled: true },
   { key: "oil_temp", below: null, above: 130, enabled: true },
   { key: "intake_temp", below: null, above: 70, enabled: false },

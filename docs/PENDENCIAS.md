@@ -20,7 +20,6 @@ Resumo para um agente novo (Claude, Codex ou outro) saber o que está em andamen
 | 02/12/2026 | Conexão | Aceitar clones que não respondem "OK" a alguns comandos? | Aceitar quando outra resposta confirmar que o comando funcionou. | aberta |
 | 02/12/2026 | Conexão | Permitir seleção pelo teclado, evitar pré-selecionar Bluetooth de entrada e validar Wi-Fi vazio? | Aplicar as três mudanças e conferir o foco no Windows. | aberta |
 | 02/12/2026 | Conexão | Encerrar a conexão Bluetooth LE quando a abertura expirar? | Testar com adaptador real antes de decidir. | aberta |
-| 02/12/2026 | Viagem e pré-compra | Mostrar amarelo na pré-compra entre 12,8 e 13,2 V em carros com carga inteligente? | Sim, com uma explicação sobre carga inteligente. | aberta |
 | 02/12/2026 | Viagem e pré-compra | A etapa de partida do teste da bateria deve aguardar o botão "Pular"? | Sim, deixar a pessoa escolher quando pular. | aberta |
 | 02/12/2026 | Viagem e pré-compra | O tempo com motor desligado deve contar na viagem A/B? | Contar no tempo total e diferenciar de tempo com motor ligado. | aberta |
 | 02/12/2026 | Dados | Confirmar a fórmula do PID 0x54 na norma J1979? | Conferir na norma antes de mudar a fórmula. | aberta |
@@ -32,8 +31,6 @@ Resumo para um agente novo (Claude, Codex ou outro) saber o que está em andamen
 | 02/12/2026 | CI | Tornar os novos testes de Windows obrigatórios depois de uma semana verde? | Revisar os resultados após uma semana de execuções aprovadas. | aberta |
 | 03/12/2026 | Conexão | Fazer o simulador imitar duas centrais respondendo e o atraso que o dígito de resposta causa, para testar a volta ao modo padrão sem carro? | Sim: muda só testes e demonstração. | aberta |
 | 03/12/2026 | Diagnóstico | Manter na tela o último resultado da mistura durante acelerada forte e freio-motor, como o manual e o código prometem, ou corrigir o manual? | Manter na tela (por até 1 minuto, como a marcha lenta e o catalisador); hoje o aviso some e volta a cada ultrapassagem. | aberta |
-| 03/12/2026 | Alertas | Subir o alerta padrão de bateria alta de 15,2 V para 15,5 V? | Sim: carros com recuperação de energia na frenagem passam de 15 V por alguns segundos de propósito, e o diagnóstico automático já tolera isso. | aberta |
-| 03/12/2026 | Checagem antes da estrada | Usar no alternador os mesmos limites do teste guiado da bateria? | Sim: hoje 15,1 V é "problema" numa tela e "atenção" na outra. | aberta |
 | 03/12/2026 | Diagnóstico | Ajustar regras para start-stop (carência do alternador), partida no frio (abaixo de 10 °C), troca de combustível no flex, regeneração do DPF e corte de combustível no teste de sondas? | Conferir com gravações reais antes de mudar limites. | aberta |
 | 03/12/2026 | Dados | Confirmar na norma J1979 a escala do PID 0x73 (pressão do escapamento, hoje 0,01 kPa por bit)? | Conferir na norma antes de mudar. | aberta |
 | 03/12/2026 | Interface | Traduzir os nomes de arquivo sugeridos ao salvar (hoje sempre em português, ex.: obd2-viagem)? | Sim, para en-US/en-GB; manter os nomes que o programa reconhece ao abrir. | aberta |

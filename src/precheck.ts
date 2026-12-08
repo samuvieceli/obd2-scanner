@@ -9,6 +9,9 @@
 // charge the battery only when needed) but is worth a look; below that the
 // battery is not charging; above 15 V it overcharges.
 
+import { gradeCharge, gradeRest } from "./battery";
+import { CHARGE_SETTLE_S, COOLANT, ENGINE_RUNNING_RPM } from "./limits";
+
 export type CheckStatus = "ok" | "warn" | "bad" | "unknown";
 
 export interface CheckItem {
@@ -27,11 +30,11 @@ export interface CheckInput {
   rpm?: number;
   voltage?: number;
   coolant?: number;
+  /** Seconds since the engine was last seen starting, when it was seen. */
+  runningS?: number;
 }
 
-export const ENGINE_RUNNING_RPM = 400;
-/** Same limit as the live warning (coolant_high): 105 °C is common in traffic. */
-export const HOT_C = 108;
+export { ENGINE_RUNNING_RPM };
 
 export function evaluate(x: CheckInput): CheckItem[] {
   const items: CheckItem[] = [];
@@ -46,18 +49,23 @@ export function evaluate(x: CheckInput): CheckItem[] {
   const running = x.rpm !== undefined && x.rpm >= ENGINE_RUNNING_RPM;
   const v = x.voltage;
   if (v === undefined) items.push({ id: running ? "alternator" : "battery", status: "unknown", params: {} });
-  else if (running) {
-    const status: CheckStatus = v > 15 ? "bad" : v >= 13.2 ? "ok" : v >= 12.8 ? "warn" : "bad";
-    items.push({ id: "alternator", status, params: { v }, variant: v > 15 ? "high" : v < 12.8 ? "low" : v < 13.2 ? "smart" : undefined });
+  else if (running && x.runningS !== undefined && x.runningS < CHARGE_SETTLE_S) {
+    // Just started: the alternator is still refilling what the starter used.
+    items.push({ id: "alternator", status: "unknown", params: { v }, variant: "settling" });
+  } else if (running) {
+    const r = gradeCharge(v);
+    const variant = { overcharge: "over", high: "high", smart: "smart", not_charging: "low" } as const;
+    items.push({ id: "alternator", status: r.grade, params: { v }, variant: r.note ? variant[r.note as keyof typeof variant] : undefined });
   } else {
-    const status: CheckStatus = v >= 12.4 ? "ok" : v >= 12.0 ? "warn" : "bad";
-    items.push({ id: "battery", status, params: { v } });
+    items.push({ id: "battery", status: gradeRest(v).grade, params: { v } });
   }
 
-  if (x.coolant === undefined) items.push({ id: "coolant", status: "unknown", params: {} });
+  const temp = x.coolant;
+  if (temp === undefined) items.push({ id: "coolant", status: "unknown", params: {} });
   // With the engine off the coolant climbs by itself for a while (heat soak): never a problem.
-  else if (x.coolant >= HOT_C && running) items.push({ id: "coolant", status: "bad", params: { c: Math.round(x.coolant) }, variant: "hot" });
-  else items.push({ id: "coolant", status: "ok", params: { c: Math.round(x.coolant) }, variant: running ? undefined : "off" });
+  else if (temp >= COOLANT.overheat && running) items.push({ id: "coolant", status: "bad", params: { c: Math.round(temp) }, variant: "hot" });
+  else if (temp >= COOLANT.hot && running) items.push({ id: "coolant", status: "warn", params: { c: Math.round(temp) }, variant: "warm" });
+  else items.push({ id: "coolant", status: "ok", params: { c: Math.round(temp) }, variant: running ? undefined : "off" });
   return items;
 }
 

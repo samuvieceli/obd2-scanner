@@ -85,9 +85,12 @@ describe("battery test", () => {
   });
 
   it("grades charging with smart alternators in mind", () => {
-    expect(gradeCharge(13.0)).toMatchObject({ grade: "warn", note: "smart" });
+    // Same table as every other screen (limits.ts): smart charging is green with a note.
+    expect(gradeCharge(13.0)).toMatchObject({ grade: "ok", note: "smart" });
     expect(gradeCharge(12.5).grade).toBe("bad");
-    expect(gradeCharge(15.5).grade).toBe("bad");
+    expect(gradeCharge(15.1)).toMatchObject({ grade: "warn", note: "high" });
+    expect(gradeCharge(15.5).grade).toBe("warn");
+    expect(gradeCharge(15.6).grade).toBe("bad");
     expect(gradeRest(13.1).note).toBe("surface");
   });
 });

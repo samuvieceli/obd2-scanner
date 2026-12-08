@@ -8,6 +8,7 @@
 // tips in plain language. The same log can come from a live trip or from a
 // saved recording, so both are analysed the same way.
 
+import { COOLANT } from "./limits";
 import { SpeedFilter, speedSpikes } from "./speedcheck";
 import { fuelCoverage } from "./fuel-coverage";
 import { fuelInputs, fuelInterval, recordingValues, validFlow } from "./fuel-calculation";
@@ -197,7 +198,7 @@ const percentile = (xs: number[], p: number) => {
 };
 
 /** Coolant this hot, for HOT_MIN_S seconds or more, gives the "hot" tip. */
-const HOT_C = 108;
+const HOT_C = COOLANT.hot;
 const HOT_MIN_S = 5;
 
 export function analyze(log: JourneyLog, opts: AnalyzeOptions = {}): JourneyAnalysis {
