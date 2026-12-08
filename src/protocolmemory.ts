@@ -1,7 +1,7 @@
 // Remembered protocol: the OBD protocol that worked last time with the same
 // adapter and the same vehicle profile. The connection asks for it first and
 // the core falls back to the automatic search when the car does not answer
-// (crates/obd-core/src/elm327.rs, `remembered_protocol`).
+// (crates/obd-core/src/elm327/discovery.rs, `remembered_protocol`).
 import type { ConnectionTarget, ElmConfig } from "./api";
 
 /** "car profile id" + newline + "adapter place" → protocol digit ("7"). */

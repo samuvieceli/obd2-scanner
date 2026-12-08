@@ -34,7 +34,7 @@ flowchart TB
         aidebug["RAM collector & diary (Dev Mode)<br/>debug/ (collector, read, export)"]
     end
     subgraph CORE["Engine: crates/obd-core/ (Rust)"]
-        elm["Talking to the ELM327<br/>elm327.rs"]
+        elm["Talking to the ELM327<br/>elm327/"]
         dec["Translators and fuel<br/>PIDs, codes, VIN, readiness,<br/>Mode 06, fuel.rs"]
         interp["Interpretation and report<br/>interpret.rs, report.rs"]
         health["Connection health<br/>health.rs"]
@@ -76,7 +76,7 @@ sequenceDiagram
     participant C as Car (control unit)
     participant A as ELM327 adapter
     participant T as Transport
-    participant E as elm327.rs
+    participant E as elm327/
     participant W as worker.rs
     participant S as store.ts
     participant V as Screens
@@ -103,7 +103,7 @@ All connections follow the same rule (the `Transport` interface): just carry byt
 
 ```mermaid
 flowchart LR
-    elm["elm327.rs"] --> T{{"Transport<br/>(same interface for all)"}}
+    elm["elm327/"] --> T{{"Transport<br/>(same interface for all)"}}
     T --> serial["serial.rs<br/>USB cable and classic Bluetooth<br/>(shows up as a COM port)"]
     serial -. "which COM port<br/>is the outgoing one?" .-> btp["bt_ports.rs<br/>reads the Windows registry:<br/>outgoing x incoming port<br/>and the adapter's name"]
     T --> ble["ble.rs<br/>Bluetooth LE<br/>(iOS-Vlink, Vgate...)"]
@@ -123,7 +123,7 @@ The engine has no screens. It can be tested on its own (`cargo test`) and reused
 flowchart TB
     subgraph core["crates/obd-core/src"]
         transport["transport/<br/>moving bytes"]
-        elm327["elm327.rs<br/>AT and OBD commands,<br/>clone-tolerant, recover()"]
+        elm327["elm327/<br/>AT and OBD commands,<br/>clone-tolerant, recover()"]
         response["response.rs<br/>cleans the text, joins<br/>long answers (CAN)"]
         health["health.rs<br/>notices freezes<br/>and dropped connection"]
         pid["pid.rs<br/>sensor formulas"]

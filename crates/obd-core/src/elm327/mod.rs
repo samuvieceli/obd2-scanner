@@ -1,0 +1,758 @@
+//! ELM327 protocol driver, written to survive cheap clones.
+//!
+//! Strategy:
+//! * Generous, configurable timeouts (a clone may take 1-3 s to answer `ATZ`).
+//! * Never rely on `OK` or on echo being off; [`crate::response`] cleans both.
+//! * Commands that a clone does not support (`?`) are skipped during setup.
+//! * A raw traffic log callback feeds the AT terminal in the UI.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+
+use crate::dtc::{Dtc, decode_dtc_response};
+use crate::optimize::{self, LinkOptimization};
+use crate::pid::{PIDS, PidValue, decode_supported};
+use crate::readiness::{MonitorState, Readiness, decode_readiness};
+use crate::response::{
+    assemble_can_with_headers, assemble_can_with_senders, assemble_messages, check_errors,
+    clean_lines, filter_responses, has_interleaved_frames,
+};
+use crate::transport::Transport;
+use crate::vin::assemble_mode09_string;
+use crate::{ObdError, Result};
+
+mod addressing;
+mod codes;
+mod discovery;
+mod identity;
+mod live;
+
+/// Tunable timings and options. Defaults suit most adapters, including clones.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ElmConfig {
+    /// Wait for a normal command (ms).
+    pub command_timeout_ms: u64,
+    /// Wait after `ATZ` reset (ms). Clones can be slow here.
+    pub reset_timeout_ms: u64,
+    /// Wait for the first OBD request, when the adapter searches the protocol (ms).
+    pub search_timeout_ms: u64,
+    /// OBD protocol for `ATSP`: `"0"` = automatic, `"6"` = CAN 11/500, etc.
+    pub protocol: String,
+    /// Optional `ATST` value (hex, 4 ms units) to speed up replies. Empty = adapter default.
+    pub elm_timeout_hex: String,
+    /// Ask up to 6 PIDs in one request on CAN cars when the link supports it.
+    /// Idea from ELMduino (MIT).
+    pub multi_pid: bool,
+    /// Protocol this adapter found on this car last time (`"7"`...). With
+    /// `protocol` automatic, it is tried first with `ATTP` (not saved in the
+    /// adapter) and the normal automatic search follows if the car does not
+    /// answer. Empty or invalid = search as usual.
+    pub remembered_protocol: String,
+}
+
+impl Default for ElmConfig {
+    fn default() -> Self {
+        Self {
+            command_timeout_ms: 2_000,
+            reset_timeout_ms: 5_000,
+            search_timeout_ms: 15_000,
+            protocol: "0".into(),
+            elm_timeout_hex: String::new(),
+            multi_pid: true,
+            remembered_protocol: String::new(),
+        }
+    }
+}
+
+impl ElmConfig {
+    pub fn validate(&self) -> Result<()> {
+        let protocol = self.protocol.as_bytes();
+        let valid_protocol = match protocol {
+            [digit] | [b'A', digit] => matches!(digit, b'0'..=b'9' | b'A'..=b'C'),
+            _ => false,
+        };
+        let timeout = self.elm_timeout_hex.as_bytes();
+        let valid_adapter_timeout =
+            timeout.is_empty() || (timeout.len() == 2 && timeout.iter().all(u8::is_ascii_hexdigit));
+        let valid_waits = [
+            self.command_timeout_ms,
+            self.reset_timeout_ms,
+            self.search_timeout_ms,
+        ]
+        .into_iter()
+        .all(|ms| (1..=60_000).contains(&ms));
+        if valid_protocol && valid_adapter_timeout && valid_waits {
+            Ok(())
+        } else {
+            Err(ObdError::Refused("invalid_connection_config"))
+        }
+    }
+}
+
+/// What we learned about the adapter and the vehicle bus during setup.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AdapterInfo {
+    /// Text returned by `ATI`, e.g. `ELM327 v1.5`.
+    pub version: String,
+    /// Protocol name from `ATDP`.
+    pub protocol: String,
+    /// Protocol number from `ATDPN` (`"6"`, `"A6"`...).
+    pub protocol_number: String,
+    /// Transport description (`COM5 @ 38400`).
+    pub transport: String,
+    /// PIDs of mode 01 supported by the ECU.
+    pub supported_pids: Vec<u8>,
+    /// Fields absent in a valid response to a supported multi-field PID.
+    #[serde(default)]
+    pub unsupported_pid_keys: Vec<String>,
+    /// First PID whose support could not be checked because a bitmap was missing.
+    #[serde(default)]
+    pub unconfirmed_pid_from: Option<u8>,
+    /// Fields whose availability flags could not be read at connection time.
+    #[serde(default)]
+    pub unconfirmed_pid_keys: Vec<String>,
+    /// AT commands this adapter rejected (`?`) or ignored during setup.
+    pub unsupported_at: Vec<String>,
+    /// Version string typical of clones (v1.5, v2.1, v2.2 were never sold
+    /// by ELM Electronics). Informational only: clones work for most tasks.
+    pub likely_clone: bool,
+    /// Remembered protocol at the last vehicle search: `Some(true)` it
+    /// answered (no automatic search), `Some(false)` it failed and the
+    /// automatic search was used, `None` not tried.
+    #[serde(default)]
+    pub remembered_protocol: Option<bool>,
+}
+
+/// How hard [`Elm327::discover_vehicle`] looks for the car.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Search {
+    /// Only the protocol set now (check after an interruption).
+    Known,
+    /// Remembered protocol and automatic search.
+    Quick,
+    /// As `Quick`, then each protocol one by one (plan B).
+    Full,
+}
+
+/// Version strings used by clones: ELM Electronics never released 1.5,
+/// 2.0 (as "v2.0" clones), 2.1 or 2.2 under those names.
+pub fn looks_like_clone(version: &str) -> bool {
+    let v = version.to_ascii_lowercase();
+    ["v1.5", "v2.1", "v2.2"].iter().any(|k| v.contains(k))
+}
+
+/// Start-up text of an ELM327 (or `LV RESET`): seen in the middle of a
+/// session it means the adapter rebooted, e.g. during engine cranking.
+fn is_reset_banner(line: &str) -> bool {
+    let l = line.trim().to_ascii_uppercase();
+    l.starts_with("ELM327") || l.contains("LV RESET")
+}
+
+/// A remembered protocol worth trying: one digit 1-9 or A-C (an `A` for
+/// "found automatically" in front is dropped). `"0"`, empty or anything else
+/// means none.
+fn remembered_protocol(text: &str) -> Option<String> {
+    let text = text.trim().to_ascii_uppercase();
+    let digit = match text.as_bytes() {
+        [b'A', d] | [d] => *d,
+        _ => return None,
+    };
+    matches!(digit, b'1'..=b'9' | b'A'..=b'C').then(|| (digit as char).to_string())
+}
+
+/// `ATDPN` answer: one protocol digit 1-9 or A-C, `A` first when automatic.
+fn is_protocol_number(n: &str) -> bool {
+    let n = n.trim();
+    let n = if n.len() == 2 {
+        n.strip_prefix('A').unwrap_or(n)
+    } else {
+        n
+    };
+    n.len() == 1 && matches!(n.as_bytes()[0], b'1'..=b'9' | b'A'..=b'C')
+}
+
+/// Protocol number from the `ATDP` text (`AUTO, ISO 15765-4 (CAN 11/500)`).
+fn protocol_from_description(d: &str) -> Option<&'static str> {
+    let d = d.to_ascii_uppercase();
+    let can = d.contains("15765") || d.contains("CAN");
+    let bits29 = d.contains("29/");
+    let k250 = d.contains("/250");
+    Some(match () {
+        _ if can && !bits29 && !k250 => "6",
+        _ if can && bits29 && !k250 => "7",
+        _ if can && !bits29 => "8",
+        _ if can => "9",
+        _ if d.contains("J1850 PWM") => "1",
+        _ if d.contains("J1850 VPW") => "2",
+        _ if d.contains("9141") => "3",
+        _ if d.contains("14230") && d.contains("FAST") => "5",
+        _ if d.contains("14230") => "4",
+        _ => return None,
+    })
+}
+
+impl AdapterInfo {
+    pub fn known_protocol(&self) -> Option<&str> {
+        let number = self.protocol_number.trim();
+        is_protocol_number(number).then(|| {
+            if number.len() == 2 {
+                &number[1..]
+            } else {
+                number
+            }
+        })
+    }
+
+    /// A missing bitmap or field probe leaves support unconfirmed.
+    pub fn pid_support(&self, pid: u8, key: &str) -> Option<bool> {
+        if self.unsupported_pid_keys.iter().any(|k| k == key) {
+            Some(false)
+        } else if self.unconfirmed_pid_keys.iter().any(|k| k == key) {
+            None
+        } else if self.supported_pids.contains(&pid) {
+            Some(true)
+        } else if self.unconfirmed_pid_from.is_some_and(|first| pid >= first) {
+            None
+        } else {
+            Some(false)
+        }
+    }
+
+    /// CAN protocols (6-9, also when prefixed with `A` for "automatic").
+    pub fn is_can(&self) -> bool {
+        matches!(self.known_protocol(), Some("6" | "7" | "8" | "9"))
+    }
+}
+
+/// Direction of a logged line.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum LogDirection {
+    Tx,
+    Rx,
+    Info,
+}
+
+pub type Logger = Box<dyn FnMut(LogDirection, &str) + Send>;
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct OxygenSensorLocation {
+    pub bank: u8,
+    pub sensor: u8,
+}
+
+fn oxygen_sensor_locations(bitmap: u8) -> Vec<OxygenSensorLocation> {
+    (0..8)
+        .filter(|bit| bitmap & (1 << bit) != 0)
+        .map(|bit| OxygenSensorLocation {
+            bank: bit / 4 + 1,
+            sensor: bit % 4 + 1,
+        })
+        .collect()
+}
+
+/// Vehicle identification read through mode 09, plus mode 01 PIDs that
+/// describe the car rather than measure it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct VehicleIdentity {
+    pub vin: Option<String>,
+    pub calibration_id: Option<String>,
+    pub ecu_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ecu_address: Option<u32>,
+    /// PID 1C: OBD standard the car declares (e.g. 0x1D = OBDBr-2). The UI
+    /// names the codes (SAE J1979 table).
+    #[serde(default)]
+    pub obd_standard: Option<u8>,
+    /// PID 51: fuel type (e.g. 0x01 gasoline, 0x03 ethanol, 0x09 bifuel
+    /// gasoline). Many flex cars do not support it.
+    #[serde(default)]
+    pub fuel_type: Option<u8>,
+    /// Positions declared by PID 13. A missing reply means unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oxygen_sensor_locations: Option<Vec<OxygenSensorLocation>>,
+}
+
+/// Where a manufacturer request goes (see [`crate::maker`]). Standard OBD
+/// requests are broadcast to every unit; a manufacturer request is sent to
+/// one control unit and its answer is picked out by address.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Addressing {
+    /// Request header as `ATSH` takes it: `7E0` (11-bit CAN) or `DA10F1`
+    /// (29-bit CAN, default priority 18).
+    pub header: String,
+    /// Address the answer comes from, for `ATCRA`: `7E8` or `18DAF110`.
+    pub receive: String,
+    /// Sends the flow control frames of long answers to `header`
+    /// (`ATFCSM1`), for units that do not answer from request address + 8.
+    pub flow_control: bool,
+}
+
+pub struct Elm327 {
+    vehicle_contacts: u64,
+    restore_headers: bool,
+    live_headers_unsupported: bool,
+    engine_sender: Option<u32>,
+    /// Unit whose freeze-frame code was read last; its measurements are the
+    /// only ones that belong to the same frame.
+    freeze_sender: Option<u32>,
+    deadline: Option<Instant>,
+    cancelled: Option<Arc<AtomicBool>>,
+    transport: Box<dyn Transport>,
+    pub config: ElmConfig,
+    pub info: AdapterInfo,
+    logger: Option<Logger>,
+    /// A command ended without a prompt. Verify the stream before reusing it.
+    needs_sync: bool,
+    last_was_identity: bool,
+    reply_tail: Vec<u8>,
+    /// Set when the transport failed (port closed, Bluetooth dropped).
+    link_lost: bool,
+    /// Set while the adapter is addressed to one unit for manufacturer
+    /// requests; standard requests put the usual broadcast back first.
+    addressing: Option<Addressing>,
+    /// False while the addressing above is only partly set up (a command
+    /// failed): the next request redoes or undoes it instead of trusting it.
+    addressing_ready: bool,
+    /// Connection profile in use now (see [`crate::optimize`]).
+    optimization: LinkOptimization,
+    /// Profile asked for, kept to check it again after a reconnection.
+    wanted_optimization: LinkOptimization,
+    /// Single-frame groups seen answered by one unit: they may get the digit.
+    digit_checked: HashMap<Vec<u8>, u32>,
+    /// Digit answers that failed where a plain request worked.
+    digit_strikes: u8,
+    digit_good: u32,
+    digit_retried: bool,
+    /// Set when the profile was turned off while reading.
+    optimization_event: Option<&'static str>,
+    /// Units that answered the last live request (0 = unknown, no headers).
+    last_live_senders: usize,
+}
+
+/// Failed digit answers that turn the connection profile off.
+const DIGIT_STRIKES: u8 = 3;
+/// Good digit answers that forgive earlier failures.
+const DIGIT_FORGIVE: u32 = 100;
+
+/// Longest answer accepted from the adapter (a full ECU scan is a few KB).
+const MAX_REPLY_BYTES: usize = 64 * 1024;
+
+fn is_engine_sender(id: u32) -> bool {
+    id == 0x7E8 || id & 0x00FF_FFFF == 0x00DA_F110
+}
+
+fn is_engine_name(name: &str) -> bool {
+    let name = name.to_ascii_uppercase();
+    name.contains("ENGINE") || name.starts_with("ECM")
+}
+
+/// Longest wait for the answer to a clear-codes request.
+const CLEAR_TIMEOUT_MS: u64 = 8_000;
+
+impl Elm327 {
+    pub fn new(transport: Box<dyn Transport>, config: ElmConfig) -> Self {
+        let info = AdapterInfo {
+            transport: transport.describe(),
+            ..Default::default()
+        };
+        Self {
+            vehicle_contacts: 0,
+            restore_headers: false,
+            live_headers_unsupported: false,
+            freeze_sender: None,
+            engine_sender: None,
+            deadline: None,
+            cancelled: None,
+            transport,
+            config,
+            info,
+            logger: None,
+            needs_sync: false,
+            last_was_identity: false,
+            reply_tail: Vec::new(),
+            link_lost: false,
+            addressing: None,
+            addressing_ready: true,
+            optimization: LinkOptimization::STANDARD,
+            wanted_optimization: LinkOptimization::STANDARD,
+            digit_checked: HashMap::new(),
+            digit_strikes: 0,
+            digit_good: 0,
+            digit_retried: false,
+            optimization_event: None,
+            last_live_senders: 0,
+        }
+    }
+
+    /// Connection profile in use now.
+    pub fn optimization(&self) -> LinkOptimization {
+        self.optimization
+    }
+
+    /// Connection profile asked for (checked with [`optimize::apply`]).
+    pub fn wanted_optimization(&self) -> LinkOptimization {
+        self.wanted_optimization
+    }
+
+    pub(crate) fn set_optimization(&mut self, active: LinkOptimization) {
+        self.optimization = active;
+        self.digit_checked.clear();
+        self.digit_strikes = 0;
+        self.digit_good = 0;
+    }
+
+    /// Temporarily reverts the active optimization to Standard while keeping
+    /// `wanted_optimization` intact across recoveries/reconnections.
+    pub fn drop_optimization_to_standard(&mut self) {
+        self.set_optimization(LinkOptimization::STANDARD);
+    }
+
+    pub(crate) fn set_wanted_optimization(&mut self, wanted: LinkOptimization) {
+        self.wanted_optimization = wanted;
+    }
+
+    pub(crate) fn mark_digit_checked(&mut self, pids: &[u8], sender: u32) {
+        self.digit_checked.insert(pids.to_vec(), sender);
+    }
+
+    /// Reason code once the profile was turned off while reading
+    /// ([`optimize::reason::FALLBACK`]), then `None` until it happens again.
+    pub fn take_optimization_event(&mut self) -> Option<&'static str> {
+        self.optimization_event.take()
+    }
+
+    /// Units that answered the last live request (0 = unknown).
+    pub(crate) fn last_live_senders(&self) -> usize {
+        self.last_live_senders
+    }
+
+    pub(crate) fn log_info(&mut self, text: &str) {
+        self.log(LogDirection::Info, text);
+    }
+
+    pub fn set_deadline(&mut self, deadline: Option<Instant>) {
+        self.deadline = deadline;
+    }
+
+    pub fn set_cancellation(&mut self, cancelled: Arc<AtomicBool>) {
+        self.cancelled = Some(cancelled);
+    }
+
+    fn remaining(&self, deadline: Instant) -> Result<Duration> {
+        if self
+            .cancelled
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::Relaxed))
+        {
+            return Err(ObdError::NotConnected);
+        }
+        deadline
+            .checked_duration_since(Instant::now())
+            .filter(|left| !left.is_zero())
+            .ok_or(ObdError::Timeout)
+    }
+
+    /// True once the transport has failed: the port must be opened again.
+    pub fn link_lost(&self) -> bool {
+        self.link_lost
+    }
+
+    /// Releases the port (Windows refuses to open a COM port twice), keeping
+    /// what is known about the adapter.
+    pub fn close(&mut self) {
+        self.transport = Box::new(crate::transport::Closed);
+        self.link_lost = true;
+    }
+
+    /// Quiet "are you there?" check used while idle (not shown in the
+    /// terminal log). Any answer counts, even `?`.
+    pub fn ping(&mut self) -> Result<()> {
+        let logger = self.logger.take();
+        let r = self.raw_command("ATRV", Duration::from_millis(1_500));
+        self.logger = logger;
+        let raw = r?;
+        if clean_lines(&raw, "ATRV")
+            .iter()
+            .any(|line| is_reset_banner(line))
+        {
+            return Err(ObdError::AdapterReset);
+        }
+        Ok(())
+    }
+
+    /// Notes transport failures so the worker can reconnect.
+    fn io<T>(&mut self, r: Result<T>) -> Result<T> {
+        if let Err(
+            ObdError::Io(_) | ObdError::Connection(_) | ObdError::Port(..) | ObdError::NotConnected,
+        ) = &r
+        {
+            self.link_lost = true;
+        }
+        r
+    }
+
+    pub fn set_logger(&mut self, logger: Logger) {
+        self.logger = Some(logger);
+    }
+
+    fn log(&mut self, dir: LogDirection, text: &str) {
+        if let Some(l) = self.logger.as_mut() {
+            l(dir, text);
+        }
+    }
+
+    /// Sends a command and returns the raw text up to the `>` prompt.
+    pub fn raw_command(&mut self, cmd: &str, timeout: Duration) -> Result<String> {
+        self.raw_command_before(cmd, timeout, None)
+    }
+
+    fn raw_command_before(
+        &mut self,
+        cmd: &str,
+        timeout: Duration,
+        write_before: Option<Instant>,
+    ) -> Result<String> {
+        if cmd.trim().is_empty() || !cmd.bytes().all(|b| (b' '..=b'~').contains(&b)) {
+            return Err(ObdError::Refused("blocked_unknown"));
+        }
+        self.remaining(self.command_deadline(timeout)?)?;
+        if self.needs_sync {
+            let sync_deadline = self.command_deadline(timeout.min(Duration::from_millis(500)))?;
+            // A delayed ATI reply cannot confirm a fresh ATI. Use a probe
+            // with a different response format when ATI was the last command.
+            let probe = if self.last_was_identity {
+                "ATRV"
+            } else {
+                "ATI"
+            };
+            self.write_command(probe, sync_deadline)?;
+            let confirmation = self.read_reply(sync_deadline, Some(probe))?;
+            self.needs_sync = false;
+            if cmd.eq_ignore_ascii_case(probe) {
+                return Ok(confirmation);
+            }
+        }
+        let deadline = self.command_deadline(timeout)?;
+        let r = self.transport.clear_input();
+        self.io(r)?;
+        self.write_command(
+            cmd,
+            write_before.map_or(deadline, |limit| deadline.min(limit)),
+        )?;
+        self.read_reply(deadline, None)
+    }
+
+    fn command_deadline(&self, timeout: Duration) -> Result<Instant> {
+        let deadline = Instant::now()
+            .checked_add(timeout)
+            .ok_or(ObdError::Timeout)?;
+        Ok(self.deadline.map_or(deadline, |limit| deadline.min(limit)))
+    }
+
+    fn write_command(&mut self, cmd: &str, deadline: Instant) -> Result<()> {
+        let remaining = self.remaining(deadline)?;
+        self.log(LogDirection::Tx, cmd);
+        self.needs_sync = true;
+        self.reply_tail.clear();
+        self.last_was_identity = cmd
+            .bytes()
+            .filter(|&byte| byte != b' ')
+            .map(|byte| byte.to_ascii_uppercase())
+            .eq(*b"ATI");
+        let r = self
+            .transport
+            .write_all_with_timeout(format!("{cmd}\r").as_bytes(), remaining);
+        self.io(r)
+    }
+
+    fn read_reply(&mut self, deadline: Instant, probe: Option<&str>) -> Result<String> {
+        let mut out: Vec<u8> = Vec::new();
+        let mut buf = [0u8; 512];
+        let mut total = 0;
+        'reply: loop {
+            let remaining = match self.remaining(deadline) {
+                Ok(left) => left,
+                Err(ObdError::Timeout) => break,
+                Err(error) => return Err(error),
+            };
+            let slice = if self.cancelled.is_some() {
+                remaining.min(Duration::from_millis(150))
+            } else {
+                remaining
+            };
+            let n = if self.reply_tail.is_empty() {
+                let r = self.transport.read(&mut buf, slice);
+                self.io(r)?
+            } else {
+                let tail = std::mem::take(&mut self.reply_tail);
+                buf[..tail.len()].copy_from_slice(&tail);
+                tail.len()
+            };
+            total += n;
+            // No real answer is this long: a broken or hostile adapter
+            // streaming text without end must not fill memory.
+            if total > MAX_REPLY_BYTES {
+                self.log(LogDirection::Info, "answer too long, ignored");
+                return Err(ObdError::Parse("reply too long".into()));
+            }
+            let mut consumed = 0;
+            for part in buf[..n].split_inclusive(|&byte| byte == b'>') {
+                consumed += part.len();
+                out.extend_from_slice(part);
+                if part.last() == Some(&b'>') {
+                    if probe.is_none_or(|cmd| self.matches_probe(cmd, &out)) {
+                        self.needs_sync = false;
+                        self.reply_tail.extend_from_slice(&buf[consumed..n]);
+                        break 'reply;
+                    }
+                    out.clear();
+                }
+            }
+        }
+        if let Some(limit) = self.deadline {
+            self.remaining(limit)?;
+        }
+        let prompted = out.ends_with(b">");
+        if !prompted {
+            let last = out.iter().rfind(|&&b| !matches!(b, 0 | b' ' | b'\t'));
+            if !matches!(last, Some(b'\r' | b'\n'))
+                || probe.is_some_and(|cmd| !self.matches_probe(cmd, &out))
+            {
+                return Err(ObdError::Timeout);
+            }
+        }
+        let text = String::from_utf8_lossy(&out).into_owned();
+        let shown = text.replace('\0', "").replace('\r', "\n");
+        let shown = shown.trim_end_matches(['>', '\n', ' ']).trim().to_string();
+        if !shown.is_empty() {
+            self.log(LogDirection::Rx, &shown);
+        }
+        if !prompted {
+            self.log(
+                LogDirection::Info,
+                "no '>' prompt received, using complete lines",
+            );
+        }
+        Ok(text)
+    }
+
+    fn matches_probe(&self, cmd: &str, raw: &[u8]) -> bool {
+        clean_lines(&String::from_utf8_lossy(raw), cmd)
+            .iter()
+            .any(|line| {
+                let upper = line.to_ascii_uppercase();
+                if cmd == "ATRV" {
+                    return upper
+                        .strip_suffix('V')
+                        .and_then(|value| value.trim().replace(',', ".").parse::<f64>().ok())
+                        .is_some_and(|value| value.is_finite() && value >= 0.0);
+                }
+                if cmd == "ATDPN" {
+                    return matches!(upper.as_bytes(), [b'0'..=b'9' | b'A'..=b'C'])
+                        || matches!(upper.as_bytes(), [b'A', b'0'..=b'9' | b'A'..=b'C']);
+                }
+                ["ELM", "STN", "OBDLINK", "VLINK"]
+                    .iter()
+                    .any(|prefix| upper.starts_with(prefix))
+                    || line.eq_ignore_ascii_case(&self.info.version)
+            })
+    }
+
+    /// Sends a command and returns the cleaned response lines.
+    pub fn command(&mut self, cmd: &str) -> Result<Vec<String>> {
+        let t = Duration::from_millis(self.config.command_timeout_ms);
+        let raw = self.raw_command(cmd, t)?;
+        Ok(clean_lines(&raw, cmd))
+    }
+
+    fn command_once_checked(&mut self, cmd: &str) -> Result<Vec<String>> {
+        let lines = self.command(cmd)?;
+        if lines.iter().any(|l| is_reset_banner(l)) {
+            self.log(LogDirection::Info, "adapter restarted by itself");
+            return Err(ObdError::AdapterReset);
+        }
+        check_errors(&lines)?;
+        Ok(lines)
+    }
+
+    /// OBD request with one retry on transient failures common on clones:
+    /// a lost answer (timeout), `STOPPED`, `BUFFER FULL` or a bus error.
+    /// After a timeout, the next exchange first verifies the adapter's reply
+    /// boundary with an adapter query. A bare CR would repeat the last command.
+    fn command_with_retry(&mut self, cmd: &str) -> Result<Vec<String>> {
+        match self.command_once_checked(cmd) {
+            Err(e @ (ObdError::Timeout | ObdError::Bus(_))) => {
+                self.log(LogDirection::Info, &format!("{cmd}: {e}, retrying once"));
+                self.command_once_checked(cmd)
+            }
+            other => other,
+        }
+    }
+
+    /// AT command that tolerates unsupported (`?`) answers. Returns `true` if accepted.
+    fn at_optional(&mut self, cmd: &str) -> Result<bool> {
+        let accepted = match self.command(cmd) {
+            Ok(lines) => !lines.iter().any(|l| l.trim() == "?"),
+            Err(ObdError::Timeout) => {
+                self.log(LogDirection::Info, &format!("{cmd}: no answer, ignoring"));
+                false
+            }
+            Err(e) => return Err(e),
+        };
+        if !accepted && !self.info.unsupported_at.iter().any(|c| c == cmd) {
+            self.info.unsupported_at.push(cmd.to_string());
+        }
+        Ok(accepted)
+    }
+
+    pub fn transport_description(&self) -> String {
+        self.transport.describe()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remembered_protocol_accepts_only_one_real_protocol() {
+        assert_eq!(remembered_protocol("7").as_deref(), Some("7"));
+        assert_eq!(remembered_protocol(" a6 ").as_deref(), Some("6"));
+        assert_eq!(remembered_protocol("C").as_deref(), Some("C"));
+        for none in ["", "0", "A0", "D", "67", "?", "ATZ"] {
+            assert_eq!(remembered_protocol(none), None, "{none:?}");
+        }
+    }
+
+    #[test]
+    fn protocol_number_from_atdp_when_atdpn_fails() {
+        assert!(is_protocol_number("A6"));
+        assert!(is_protocol_number("3"));
+        assert!(!is_protocol_number("?"));
+        assert!(!is_protocol_number("AUTO, ISO 15765-4"));
+        assert_eq!(
+            protocol_from_description("AUTO, ISO 15765-4 (CAN 11/500)"),
+            Some("6")
+        );
+        assert_eq!(
+            protocol_from_description("ISO 15765-4 (CAN 29/500)"),
+            Some("7")
+        );
+        assert_eq!(
+            protocol_from_description("ISO 15765-4 (CAN 11/250)"),
+            Some("8")
+        );
+        assert_eq!(
+            protocol_from_description("ISO 14230-4 (KWP FAST)"),
+            Some("5")
+        );
+        assert_eq!(protocol_from_description("ISO 9141-2"), Some("3"));
+        assert_eq!(protocol_from_description("?"), None);
+    }
+}
