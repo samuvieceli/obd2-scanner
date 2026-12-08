@@ -3,6 +3,7 @@
 // a position slider. Everything runs in the UI; the adapter is not used.
 import { api, type AutoEvent, type Session } from "./api";
 import { emit, pushFrame, resetDisplayedReadings, state } from "./store";
+import { addExtreme, copyExtremes, emptyExtremes, type Extremes } from "./extremes";
 import { playbackFaults } from "./playback-faults";
 
 const TICK_MS = 50;
@@ -19,7 +20,7 @@ export interface PlaybackCheckpoint {
   lastValid: Record<string, { t: number; v: number }>;
   missing: string[];
   values: Record<string, number>;
-  minmax: Record<string, [number, number]>;
+  minmax: Extremes;
   lastFrameT: number | undefined;
   lastSpeedT: number | undefined;
   speedReadT: number | undefined;
@@ -88,7 +89,7 @@ function buildCheckpoints(session: Session): PlaybackCheckpoint[] {
   const latestSources: Record<string, number> = {};
   const lastValid: Record<string, { t: number; v: number }> = {};
   const missingSet = new Set<string>();
-  const minmax: Record<string, [number, number]> = {};
+  const minmax = emptyExtremes();
   let lastFrameT: number | undefined;
   let lastSpeedT: number | undefined;
   let speedReadT: number | undefined;
@@ -103,7 +104,7 @@ function buildCheckpoints(session: Session): PlaybackCheckpoint[] {
     lastValid: Object.fromEntries(Object.entries(lastValid).map(([k, v]) => [k, { t: v.t, v: v.v }])),
     missing: [...missingSet],
     values: { ...latest },
-    minmax: Object.fromEntries(Object.entries(minmax).map(([k, mm]) => [k, [mm[0], mm[1]] as [number, number]])),
+    minmax: copyExtremes(minmax),
     lastFrameT,
     lastSpeedT,
     speedReadT,
@@ -149,8 +150,7 @@ function buildCheckpoints(session: Session): PlaybackCheckpoint[] {
         latest[key] = value;
         lastValid[key] = { t, v: value };
         missingSet.delete(key);
-        const mm = minmax[key];
-        minmax[key] = mm ? [Math.min(mm[0], value), Math.max(mm[1], value)] : [value, value];
+        addExtreme(minmax, key, value, key === "rpm" ? value : latest.rpm);
         sampleCount++;
       }
     }
@@ -178,7 +178,7 @@ function restoreCheckpoint(p: Playback, cp: PlaybackCheckpoint, rate: number) {
   p.idx = cp.idx;
   state.latest = { ...cp.latest };
   state.latestSources = { ...cp.latestSources };
-  state.minmax = Object.fromEntries(Object.entries(cp.minmax).map(([k, mm]) => [k, [mm[0], mm[1]] as [number, number]]));
+  state.minmax = copyExtremes(cp.minmax);
   state.lastFrameT = cp.lastFrameT;
   state.lastSpeedT = cp.lastSpeedT;
   state.speedReadT = cp.speedReadT;

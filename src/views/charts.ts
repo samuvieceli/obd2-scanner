@@ -1,4 +1,5 @@
 // Charts: one synchronized time chart per parameter (uPlot, bundled locally).
+import { extremeOf } from "../extremes";
 import uPlot from "uplot";
 import { responsivePlot } from "../plot-size";
 import { pickExport } from "../file-dialog";
@@ -917,7 +918,7 @@ export function mount(root: HTMLElement) {
     const out = composeCharts();
     if (!out) return;
     const lines = selected().map((k) => {
-      const mm = (viewing ? null : state.minmax[k]) ?? null;
+      const mm = (viewing ? null : extremeOf(state.minmax, k)) ?? null;
       const unit = unitOf(k);
       return { text: mm ? `${pidText(k).name}: ${t("dashboard.min")} ${fmtNum(displayValue(k, mm[0]), decimalsFor(k))} · ${t("dashboard.max")} ${fmtNum(displayValue(k, mm[1]), decimalsFor(k))} ${unit}` : pidText(k).name };
     });

@@ -1961,7 +1961,10 @@ pub fn run() {
                 let cfg = AppConfig::load(&dir);
                 *state.privacy.lock().unwrap() = cfg.privacy;
                 *state.data_dir.lock().unwrap() = Some(dir.clone());
-                *state.debug_dir.lock().unwrap() = Some(dir.join(obd_ai::debug::DIR));
+                let debug_dir = dir.join(obd_ai::debug::DIR);
+                // Temporary files a crash left in the debug folder (history has its own sweep).
+                files::sweep_temp(&debug_dir, 2);
+                *state.debug_dir.lock().unwrap() = Some(debug_dir);
                 let _ = state.history_dir.set(dir.join(history::DIR));
             }
             debug::start_if_on(app.handle());

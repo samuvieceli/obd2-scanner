@@ -21,7 +21,7 @@
 | Disco cheio, caminhos longos e gravações enormes | Num ambiente de teste, tente gravar e reabrir nesses cenários e confira as mensagens. | Auditorias de 02/12/2026 | a testar |
 | Tempo do aviso de ignição desligada | Conecte com a ignição desligada e cronometre até o aviso aparecer. | Auditorias de 02/12/2026 | a testar |
 | Clones antigos (v1.5 e v2.1) | Teste cada clone no perfil otimizado e confira se as leituras chegam e a conexão se recupera. | Auditorias de 02/12/2026 | a testar |
-| Botão "Salvar PDF direto" | Gere um relatório, salve pelo botão e abra o arquivo gravado. | Auditorias de 02/12/2026 | a testar |
+| Botão "Salvar PDF direto" | Gere um relatório, salve pelo botão e abra o arquivo gravado. Depois salve dois PDFs seguidos, sem esperar: os dois devem abrir certos. | Auditorias de 02/12/2026 | a testar |
 | Bluetooth LE com hardware real | Conecte, desconecte, provoque uma expiração ao abrir a conexão e tente conectar de novo. | Auditorias de 02/12/2026 | a testar |
 | Confirmação de parada para apagar códigos | Em ambiente de teste, use o adaptador real para conferir a leitura de giro e velocidade com o carro parado. Faça a primeira verificação com o simulador para preservar os códigos do veículo. | Auditoria OBD2 | a testar |
 | Perfil otimizado com a ignição desligada | Com um perfil otimizado escolhido, conecte com a ignição desligada, ligue o motor e confira se o selo volta a "otimizado" sozinho. | Auditoria de conexão 03/12/2026 | a testar |
