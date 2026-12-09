@@ -595,7 +595,7 @@ mod tests {
             assert!(params(model, year, "pt-BR").is_empty());
         }
         let readings = params(model, Some(2022), "pt-BR");
-        assert_eq!(readings.len(), 1);
+        assert_eq!(readings.len(), 19);
         let oil = &readings[0];
         assert!(oil.verified);
         assert_eq!(oil.name, "Temperatura do óleo do motor");
@@ -605,6 +605,46 @@ mod tests {
         assert_eq!(decode(signal, &[]), None);
         assert_eq!(decode(signal, &[0x40]), Some(24.0));
         assert_eq!(decode(signal, &[0x78]), Some(80.0));
+    }
+
+    /// Readings found by the discovery trip of 2026-12-09: the ones checked
+    /// against standard PIDs or the dashboard are normal, the rest experimental.
+    #[test]
+    fn onix_discovery_readings_decode_the_recorded_answers() {
+        let readings = params("chevrolet-onix-br", Some(2022), "pt-BR");
+        let verified: Vec<&str> = readings
+            .iter()
+            .filter(|p| p.verified)
+            .map(|p| p.identifier.as_str())
+            .collect();
+        assert_eq!(verified, ["005C", "1141", "11A1", "3201", "009D", "4DC0"]);
+        assert!(readings.iter().all(|p| p.service == 0x22 && p.description.is_some()));
+        for p in &readings {
+            let unit = if p.identifier == "1940" || p.identifier == "280D" {
+                "18DA18F1"
+            } else {
+                "18DA11F1"
+            };
+            assert_eq!(p.header, unit, "{}", p.key);
+        }
+        // Answers recorded on the car, with the value they mean.
+        for (key, data, value) in [
+            ("mfr_onix_ignition_voltage", &[0x79][..], 12.1),
+            ("mfr_onix_time_since_start", &[0x0A, 0x74], 2676.0),
+            ("mfr_onix_gear", &[0x06], 6.0),
+            ("mfr_onix_fuel_flow", &[0x00, 0xD0, 0x00, 0xD0], 4.16),
+            ("mfr_onix_oil_life", &[0xDA], 85.49),
+            ("mfr_onix_trans_temp", &[0x41], 25.0),
+            ("mfr_onix_ac_pressure", &[0x29], 569.9),
+            ("mfr_onix_boost", &[0x2B, 0x86], 111.42),
+            ("mfr_onix_intake_pressure_desired", &[0x17, 0xD6], 61.02),
+            ("mfr_onix_injection_time", &[0x00, 0x7B], 1.845),
+            ("mfr_onix_air_filter_life", &[0x00, 0x50], 80.0),
+            ("mfr_onix_misfire_cyl3", &[0x00, 0x04], 4.0),
+        ] {
+            let got = decode(find(key).unwrap().0, data).unwrap();
+            assert!((got - value).abs() < 0.01, "{key}: {got} != {value}");
+        }
     }
 
     #[test]
