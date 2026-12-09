@@ -1211,6 +1211,24 @@ mod tests {
     }
 
     #[test]
+    fn performance_never_repeats_a_pid_of_the_fixed_requests() {
+        let now = Instant::now();
+        let mut ctx = Ctx::new(now);
+        // Measured and commanded boost share PID 0x70; no speed selected.
+        let keys = ["boost_pressure_cmd_a", "rpm", "boost_pressure_a", "maf"].map(str::to_owned);
+        ctx.set_mode(PollingMode::Performance, now);
+        for short in [false, true] {
+            ctx.short_groups = short;
+            let groups = polling_groups(&mut ctx, &keys, true, now);
+            assert_eq!(groups[0].pids[0], 0x0C, "rpm leads without speed");
+            let pids: Vec<u8> = groups.iter().flat_map(|g| g.pids.clone()).collect();
+            assert_eq!(pids.iter().filter(|&&p| p == 0x70).count(), 1, "{pids:?}");
+            let asked: Vec<&String> = groups.iter().flat_map(|g| &g.keys).collect();
+            assert!(asked.iter().any(|k| *k == "boost_pressure_cmd_a"));
+        }
+    }
+
+    #[test]
     fn bands_follow_the_owner_rule() {
         let now = Instant::now();
         let mut ctx = Ctx::new(now);

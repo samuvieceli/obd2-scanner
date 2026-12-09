@@ -453,6 +453,22 @@ pub(super) fn performance_groups(ctx: &Ctx, keys: Vec<String>, multi: bool) -> V
     always.sort_by_key(|key| fixed_keys.iter().position(|k| k == key));
     let capacity = if multi { 6 } else { 1 };
     let mut fixed = critical_groups(ctx, &always, capacity);
+    // Another selected field of a PID already asked every cycle (e.g. the
+    // commanded boost next to the measured one) comes with that answer:
+    // asking it again in the rotation would repeat the PID.
+    let rest: Vec<String> = rest
+        .into_iter()
+        .filter(|key| {
+            let pid = pid::find_by_key(key).map(|def| def.pid);
+            match pid.and_then(|pid| fixed.iter_mut().find(|g| g.pids.contains(&pid))) {
+                Some(group) => {
+                    group.keys.push(key.clone());
+                    false
+                }
+                None => true,
+            }
+        })
+        .collect();
     let other = request_groups_sized(&rest, capacity, ctx.short_groups, &ctx.smaller_groups)
         .into_iter()
         .min_by_key(|group| {

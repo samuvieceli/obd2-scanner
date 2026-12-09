@@ -118,6 +118,9 @@ pub fn guess_maker(key: &str, unit: &str) -> ReadRate {
     let has = |w: &str| words.contains(&w);
     if matches!(unit, "km" | "mi") || has("odo") || has("life") || has("soh") || has("mileage") {
         ReadRate::VerySlow(VERY_SLOW)
+    } else if matches!(unit, "°C" | "°F") && (key.contains("exh") || key.contains("egt")) {
+        // Exhaust gas temperatures change within seconds (like `egt_*`).
+        ReadRate::Medium
     } else if matches!(unit, "°C" | "°F") {
         ReadRate::Slow
     } else {
@@ -247,6 +250,7 @@ mod tests {
     #[test]
     fn automatic_maker_bands() {
         assert_eq!(guess_maker("mfr_corolla_eot", "°C"), ReadRate::Slow);
+        assert_eq!(guess_maker("mfr_ranger_exh_gas_t_1", "°C"), ReadRate::Medium);
         assert_eq!(
             guess_maker("mfr_hrv_odo", "km"),
             ReadRate::VerySlow(VERY_SLOW)
