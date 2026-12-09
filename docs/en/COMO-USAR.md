@@ -139,7 +139,7 @@ The **Pre-purchase check** screen helps you look at a used car before buying it.
 2. **Engine off** (ignition on): the program reads the VIN stored in the control unit, the codes (confirmed, pending and permanent), the readiness self-tests, the counters since the last code clearing, the km driven with the check engine light on, the odometer (when the car reports it), the battery at rest, the coolant temperature and the VIN stored in each control unit. Coolant above 50 °C before the start turns the **Cold start** item yellow: the engine was already warm when you arrived, which hides a hard start, a rough cold idle and smoke. If you can, come back another day and ask that the car not be started before.
 3. **Start and idle**: start the engine when the program asks and leave it idling for 3 minutes. It measures the voltage drop at starting, the alternator, the fuel mixture and the automatic interpretation alerts; at the end, it reads the control unit tests (Mode 06) and the codes again. Moments with the car moving are left out of the mixture. An alternator between 12.8 and 13.2 V at idle is **green** with a note: cars with smart charging do this on purpose when the battery is full. In demo mode, the virtual car stays parked at idle during this step.
 4. **Test drive** (optional): the program records the drive and analyzes the recording like any other. Whoever drives does not touch the computer.
-5. **Result**: each item explained, **Report (PDF)** and the check saved in the history. At the top of the screen, tick two or three cars to compare side by side.
+5. **Result**: at the top, the traffic light, **Ask the seller** (up to five items with a problem or point of attention) and **Negotiate, go ahead or walk away**, with the next step. Below, each item explained: those with a problem or point of attention stay open and the rest (green and not checked) fold into one line per group that opens with a click; **Report (PDF)** and the check saved in the history. At the top of the screen, tick two or three cars to compare side by side.
 
 | Sign | What it means |
 | --- | --- |
@@ -438,6 +438,8 @@ Under **Recordings & reports → History** (and from **Charts** window excerpts)
 1. There is a single file (**Direct**): escaped TSV tables in 5-minute blocks, with lossless compression, that the AI reads directly in the chat.
 2. Check **Privacy** in **Settings**: in **Private** mode (default), VIN, profile name, and local paths are masked; timestamps, vehicle make, model year, and sensor values remain intact.
 3. Click **Copy MD** or **Save MD** (`.md`) in History or inside a **Charts** excerpt. Generated history files can also be inspected via **Open folder**.
+
+The simplest way is **Ask an AI**, in History and in the recording report: the program copies a ready question in plain language ("does the car have a problem? what could it be, how urgent is it and what should I ask the mechanic?"), followed by the recording in Markdown, already with the chosen privacy. Open the AI you use, paste with Ctrl+V and send.
 
 Everything stays local and **read-only**: nothing sends data over the internet automatically. AI conclusions are hints, just like the program's own findings: verify on the vehicle.
 

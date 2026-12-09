@@ -697,6 +697,11 @@ body.mini-mode > :not(.mini) { display: none !important; }
 .pp-sections { display: grid; gap: 14px; margin-top: 14px; }
 .pp-items { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
 .pp-items.compact { gap: 4px; }
+.pp-rest { margin-top: 8px; }
+.pp-rest > .pp-items { margin-top: 6px; }
+.pp-next { margin-top: 14px; }
+.pp-next h2 { font-size: 1.05rem; margin: 4px 0; }
+.pp-next ul { margin: 4px 0 10px; padding-left: 20px; }
 .pp-item { padding: 8px 12px; border-left: 4px solid var(--border); background: var(--surface-2); border-radius: 6px; }
 .pp-item p { margin: 4px 0 0; }
 .pp-item ul { margin: 4px 0 0; }

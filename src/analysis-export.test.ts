@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { analysisSizes, copyAnalysisText, saveAnalysisFile } from "./analysis-export";
+import { analysisSizes, askAi, copyAnalysisText, saveAnalysisFile } from "./analysis-export";
 import type { HistoryEntry } from "./history";
 
 const mocks = vi.hoisted(() => ({
@@ -67,4 +67,18 @@ it("blocks export/copy when vehicle data import is blocked", async () => {
   mocks.canSave.mockReturnValue(false);
   await copyAnalysisText(entry);
   expect(mocks.readAnalysis).not.toHaveBeenCalled();
+});
+
+it("asks an AI: a ready question in plain language before the recording, nothing when saving is not allowed", async () => {
+  mocks.readAnalysis.mockResolvedValue("# OBD2 Scanner");
+  mocks.writeText.mockResolvedValue(undefined);
+  await askAi(entry);
+  expect(mocks.writeText).toHaveBeenCalledWith("analysis.aiQuestion:{}\n\n# OBD2 Scanner");
+  expect(mocks.toast).toHaveBeenCalledWith("analysis.aiCopied:{}", "ok");
+
+  vi.resetAllMocks();
+  mocks.canSave.mockReturnValue(false);
+  await askAi(entry);
+  expect(mocks.readAnalysis).not.toHaveBeenCalled();
+  expect(mocks.writeText).not.toHaveBeenCalled();
 });

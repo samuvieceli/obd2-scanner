@@ -160,34 +160,65 @@ function stepper(current: Step, done: Set<Step>): HTMLElement {
   );
 }
 
-function itemList(items: CheckItem[], dtcText: Record<string, string>): HTMLElement {
+const needsLook = (i: CheckItem) => i.light === "bad" || i.light === "warn";
+
+/** Every item by section: problems and points of attention open, the rest
+ * (green and not checked) folded under one line per section. */
+export function itemList(items: CheckItem[], dtcText: Record<string, string>): HTMLElement {
   const box = h("div", { class: "pp-sections" });
+  const entry = (i: CheckItem) => {
+    const details = itemDetails(i, dtcText);
+    return h(
+      "li",
+      { class: `pp-item pp-${i.light}` },
+      h("div", { class: "pp-item-head" }, lightBadge(i.light), " ", h("strong", null, t(`prepurchase.items.${i.id}.title`)), " ", infoTip(t(`prepurchase.items.${i.id}.help`))),
+      h("p", null, itemText(i)),
+      details.length ? h("ul", { class: "muted small" }, details.map((d) => h("li", null, d))) : null,
+    );
+  };
   for (const sec of SECTIONS) {
     const list = items.filter((i) => i.section === sec);
     if (!list.length) continue;
+    const open = list.filter(needsLook);
+    const rest = list.filter((i) => !needsLook(i));
+    const restCount = (l: Light) => rest.filter((i) => i.light === l).length;
+    const restLabel = (["ok", "unknown"] as Light[]).filter((l) => restCount(l)).map((l) => `${t(`prepurchase.light.${l}`)}: ${restCount(l)}`).join(" · ");
     box.append(
       h(
         "section",
         { class: "card" },
         h("h2", null, t(`prepurchase.sections.${sec}`)),
-        h(
-          "ul",
-          { class: "pp-items" },
-          list.map((i) => {
-            const details = itemDetails(i, dtcText);
-            return h(
-              "li",
-              { class: `pp-item pp-${i.light}` },
-              h("div", { class: "pp-item-head" }, lightBadge(i.light), " ", h("strong", null, t(`prepurchase.items.${i.id}.title`)), " ", infoTip(t(`prepurchase.items.${i.id}.help`))),
-              h("p", null, itemText(i)),
-              details.length ? h("ul", { class: "muted small" }, details.map((d) => h("li", null, d))) : null,
-            );
-          }),
-        ),
+        open.length ? h("ul", { class: "pp-items" }, open.map(entry)) : null,
+        rest.length
+          ? h(
+              "details",
+              { class: "pp-rest" },
+              h("summary", null, t(open.length ? "prepurchase.result.otherItems" : "prepurchase.result.allItems", { n: rest.length }), " ", h("span", { class: "muted small" }, `(${restLabel})`)),
+              h("ul", { class: "pp-items" }, rest.map(entry)),
+            )
+          : null,
       ),
     );
   }
   return box;
+}
+
+/** The top of the result: what to ask the seller and what to do next. */
+export function nextSteps(items: CheckItem[]): HTMLElement {
+  const l = summaryKey(items);
+  const look = [...items.filter((i) => i.light === "bad"), ...items.filter((i) => i.light === "warn")].slice(0, 5);
+  return h(
+    "section",
+    { class: "card pp-next" },
+    look.length
+      ? [
+          h("h2", null, t("prepurchase.result.askSeller")),
+          h("ul", null, look.map((i) => h("li", null, h("strong", null, t(`prepurchase.items.${i.id}.title`)), ": ", itemText(i)))),
+        ]
+      : null,
+    h("h2", null, t("prepurchase.result.decisionTitle")),
+    h("p", null, t(`prepurchase.result.decision.${l}`)),
+  );
 }
 
 function summaryCard(items: CheckItem[]): HTMLElement {
@@ -383,6 +414,7 @@ function savedView(page: HTMLElement, c: SavedCheck, draw: () => void) {
       }, "ghost"),
     ),
     summaryCard(c.items),
+    nextSteps(c.items),
     engineCard(c) ?? "",
     itemList(c.items, c.dtcText ?? {}),
     limitsCard(),
@@ -1030,6 +1062,7 @@ function resultStep(box: HTMLElement, r: Run, draw: () => void) {
       }, "ghost"),
     ),
     summaryCard(items),
+    nextSteps(items),
     engineCard(saved, demo) ?? "",
     itemList(items, r.dtcText),
     limitsCard(),
