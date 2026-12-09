@@ -48,6 +48,7 @@ function healthy(): CheckData {
     readiness: ready(),
     counters: { distance_mil: 0, time_with_mil: 0, warmups_since_clear: 120, distance_since_clear: 9000, time_since_clear: 6000, odometer: 48_213 },
     restV: 12.6,
+    startCoolant: 24,
     crank: { volts: 10.4, samples: 6 },
     idleV: 14.1,
     idle: { seconds: 180, trimB1: 3, trimSamples: 100, maxCoolant: 90, findings: [] },
@@ -156,6 +157,13 @@ describe("pre-purchase check", () => {
     expect(light({ ...healthy(), idleV: 12.4 }, "charging")).toMatchObject({ light: "bad", text: "not_charging" });
     // Smart charging: green with its own note, so a modern car is not yellow overall.
     expect(light({ ...healthy(), idleV: 13.0 }, "charging")).toMatchObject({ light: "ok", text: "smart" });
+  });
+
+  it("cold start: an engine warmed before the visit is a warning", () => {
+    expect(light(healthy(), "cold_start")).toMatchObject({ light: "ok", values: { temp: 24 } });
+    expect(light({ ...healthy(), startCoolant: 50 }, "cold_start").light).toBe("ok");
+    expect(light({ ...healthy(), startCoolant: 78.4 }, "cold_start")).toMatchObject({ light: "warn", text: "warn", values: { temp: 78 } });
+    expect(light({ ...healthy(), startCoolant: undefined }, "cold_start")).toMatchObject({ light: "unknown", text: "notRead" });
   });
 
   it("fuel trims at idle: the bank furthest from zero decides", () => {

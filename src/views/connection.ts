@@ -525,6 +525,14 @@ export function mount(root: HTMLElement) {
       "section",
       { class: "card first-steps" },
       h("h2", null, t("firstSteps.title")),
+      h("p", null, t("firstSteps.goalsIntro")),
+      h(
+        "div",
+        { class: "goals" },
+        h("a", { href: "#/diagnostics", class: "btn" }, t("firstSteps.goalFaults")),
+        h("a", { href: "#/journey", class: "btn" }, t("firstSteps.goalConsumption")),
+        h("a", { href: "#/prepurchase", class: "btn" }, t("firstSteps.goalUsedCar")),
+      ),
       h(
         "ol",
         null,

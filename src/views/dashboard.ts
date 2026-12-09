@@ -3,7 +3,7 @@ import { canAddress } from "../units";
 // Live dashboard: value cards for the selected parameters + interpretation.
 import { api } from "../api";
 import { pidText, t } from "../i18n";
-import { confirmedParameterKeys, DEFAULT_KEYS, displayKeys, emit, hasLiveReadings, hasLiveSource, invalidateLiveReadings, isDemo, isLiveAvailable, notSaving, isSupported, meta, on, readKeys, setDashboardPanel, setLiveKeys, setProblemPanel, shownValue, state, supportStatus, vehicleParametersReady } from "../store";
+import { confirmedParameterKeys, DEFAULT_KEYS, displayKeys, emit, hasLiveReadings, hasLiveSource, invalidateLiveReadings, isDemo, isLiveAvailable, notSaving, isSupported, meta, on, panelChosen, readKeys, setDashboardPanel, setLiveKeys, setProblemPanel, shownValue, state, supportStatus, vehicleParametersReady } from "../store";
 import { warmBadge, busy, button, clear, confirmSheet, displayValue, errorText, fmtValue, h, infoTip, notConnected, pidMatches, pidPickerText, pidTip, toast, unitOf } from "../ui";
 import type { Category } from "../api";
 import { findingList } from "./findings";
@@ -889,9 +889,13 @@ export function mount(root: HTMLElement) {
     else warmBadge(warmEl, state);
   };
 
-  // First visit after connecting: keep only what this car supports.
-  if (!state.problemPanel && !state.selectedPanelActive && !state.savedPanelTitle && !state.playback && vehicleParametersReady() && state.liveKeys.every((k) => !isSupported(k) || k === "battery_voltage")) {
-    setLiveKeys(DEFAULT_KEYS.filter(isSupported));
+  // First visit after connecting. The very first car gets the "Daily use"
+  // panel (only what it supports, read as usual); later, a panel this car
+  // does not support falls back to the default parameters it has.
+  if (!state.problemPanel && !state.selectedPanelActive && !state.savedPanelTitle && !state.playback && vehicleParametersReady()) {
+    const daily = panelChosen() ? [] : presetKeys("daily", isSupported);
+    if (daily.length) setLiveKeys(daily);
+    else if (state.liveKeys.every((k) => !isSupported(k) || k === "battery_voltage")) setLiveKeys(DEFAULT_KEYS.filter(isSupported));
   }
 
   renderToolbar();

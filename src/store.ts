@@ -59,6 +59,13 @@ function loadKeys(name: string): string[] | null {
 }
 
 const savedLiveKeys = loadKeys("liveKeys");
+/** False until the person (or the first connection) has chosen a panel. */
+let liveKeysChosen = savedLiveKeys !== null;
+
+/** True once a panel was chosen: before that, the first car gets "Daily use". */
+export function panelChosen(): boolean {
+  return liveKeysChosen;
+}
 
 export const state = {
   connection: "disconnected" as "disconnected" | "connecting" | "connected",
@@ -269,6 +276,7 @@ export function setProblemPanel(id: ProblemId | null) {
 }
 
 export function setLiveKeys(keys: string[]) {
+  liveKeysChosen = true;
   state.liveKeys = keys;
   if (!isDemo()) writeJson("liveKeys", keys);
   emit("live-keys");

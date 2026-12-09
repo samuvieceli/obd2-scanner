@@ -73,6 +73,10 @@ const enUS: Messages = {
   },
   firstSteps: {
     title: "First steps",
+    goalsIntro: "What do you want to do?",
+    goalFaults: "Check for faults",
+    goalConsumption: "See fuel use",
+    goalUsedCar: "Check a used car",
     demo: "Try it without a car: choose Demo and click Connect. A virtual car answers like a real one.",
     useDemo: "Use demo",
     dashboard: "See live values on the Dashboard. The ready layout buttons choose the parameters for you.",
@@ -1017,6 +1021,13 @@ const enUS: Messages = {
         bad: "{v} V: battery discharged. It may be at the end of its life, or something drains it with the car off.",
         notRead: "Not checked: the voltage was not read.",
         engineRunning: "Not judged: the engine was running ({v} V).",
+      },
+      cold_start: {
+        title: "Cold start",
+        help: "Coolant temperature read with the engine off, before the start. A cold engine shows a hard start, a rough idle and smoke; a seller who runs the car before the visit hides them.",
+        ok: "{temp} °C before the start: cold engine, so the start and idle show the car as it is.",
+        warn: "{temp} °C before the start: the engine was already warm when you arrived. That hides a hard start, a rough cold idle and smoke. If you can, come back another day and ask that the car not be started before.",
+        notRead: "Not checked: the coolant temperature was not read before the start.",
       },
       crank: {
         title: "Battery while starting",

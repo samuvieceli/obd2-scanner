@@ -561,9 +561,11 @@ function offStep(box: HTMLElement, r: Run, go: Go) {
     clear(progress);
     clear(resultEl);
     const d = r.data;
-    const counters = await attempt("counters", () => api.readPids([...COUNTERS, "rpm"]), (v) => t("prepurchase.off.countersFound", { n: Object.keys(v).filter((k) => k !== "rpm").length }));
+    const extra = ["rpm", "coolant_temp"];
+    const counters = await attempt("counters", () => api.readPids([...COUNTERS, ...extra]), (v) => t("prepurchase.off.countersFound", { n: Object.keys(v).filter((k) => !extra.includes(k)).length }));
     if (!current()) return;
-    d.counters = counters ? Object.fromEntries(Object.entries(counters).filter(([k]) => k !== "rpm")) : d.counters;
+    d.counters = counters ? Object.fromEntries(Object.entries(counters).filter(([k]) => !extra.includes(k))) : d.counters;
+    if (counters?.coolant_temp !== undefined) d.startCoolant = counters.coolant_temp;
     d.engineWasRunning = (counters?.rpm ?? 0) > 300;
     const vehicle = await attempt("vehicle", api.readVehicleInfo, (v) => v.identity.vin ?? t("prepurchase.off.noVin"));
     if (!current()) return;
@@ -604,7 +606,7 @@ function offStep(box: HTMLElement, r: Run, go: Go) {
     const d = r.data;
     if (!d.counters && !d.dtcs && !d.readiness) return;
     if (d.engineWasRunning) resultEl.append(h("div", { class: "alert alert-warning" }, h("p", null, t("prepurchase.off.engineRunning"))));
-    const quick = evaluate(d).filter((i) => ["vin_match", "odometer", "recent_clear", "readiness", "mil_distance", "permanent", "stored", "pending", "battery_rest"].includes(i.id));
+    const quick = evaluate(d).filter((i) => ["vin_match", "odometer", "recent_clear", "readiness", "mil_distance", "permanent", "stored", "pending", "battery_rest", "cold_start"].includes(i.id));
     resultEl.append(
       h("h3", null, t("prepurchase.off.firstLook")),
       h("ul", { class: "pp-items compact" }, quick.map((i) => h("li", { class: `pp-item pp-${i.light}` }, lightBadge(i.light), " ", h("strong", null, t(`prepurchase.items.${i.id}.title`)), ": ", itemText(i)))),

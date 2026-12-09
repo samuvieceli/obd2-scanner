@@ -30,6 +30,7 @@ import type { DtcReport, Finding, Readiness, Severity, TestResult } from "./api"
 import { normalizeVin } from "./vin";
 export { normalizeVin } from "./vin";
 import { gradeCharge, gradeCrank, gradeRest } from "./battery";
+import { COOLANT } from "./limits";
 import { mode06Hints } from "./mode06hints";
 import { isFiniteNumber, isRecord, readList, writeJson } from "./storage";
 
@@ -77,6 +78,8 @@ export interface CheckData {
   counters?: Record<string, number>;
   /** Battery voltage with the engine off (V). */
   restV?: number;
+  /** Coolant with the engine off, before the start (°C). */
+  startCoolant?: number;
   /** The engine was running when the "engine off" reads were taken. */
   engineWasRunning?: boolean;
   /** Lowest voltage while cranking; null = start not seen. */
@@ -313,6 +316,14 @@ function charging(d: CheckData): CheckItem {
   return item("charging", "electrical", fromGrade(r.grade), { v: volts(d.idleV) }, r.note ?? r.grade);
 }
 
+/** A seller who warms the engine before the visit hides a hard start, a rough
+ * cold idle and smoke: only a cold engine shows them. */
+function coldStart(d: CheckData): CheckItem {
+  if (d.startCoolant === undefined || !Number.isFinite(d.startCoolant)) return item("cold_start", "engine", "unknown", {}, "notRead");
+  const values = { temp: Math.round(d.startCoolant) };
+  return d.startCoolant > COOLANT.warmStart ? item("cold_start", "engine", "warn", values) : item("cold_start", "engine", "ok", values);
+}
+
 function trims(d: CheckData): CheckItem {
   const idle = d.idle;
   if (!idle) return item("trims", "engine", "unknown", {}, "notRead");
@@ -380,6 +391,7 @@ export function evaluate(d: CheckData): CheckItem[] {
     batteryRest(d),
     crank(d),
     charging(d),
+    coldStart(d),
     trims(d),
     mode06Item(d, "misfire", ["misfire_cyl", "misfire_general"], "misfire"),
     mode06Item(d, "catalyst", ["catalyst"], "catalyst"),

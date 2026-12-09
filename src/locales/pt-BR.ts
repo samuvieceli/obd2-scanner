@@ -71,6 +71,10 @@ const ptBR = {
   },
   firstSteps: {
     title: "Primeiros passos",
+    goalsIntro: "O que você quer fazer?",
+    goalFaults: "Ver se tem defeito",
+    goalConsumption: "Ver consumo",
+    goalUsedCar: "Checar carro usado",
     demo: "Experimente sem carro: escolha Demonstração e clique em Conectar. Um carro virtual responde como um de verdade.",
     useDemo: "Usar demonstração",
     dashboard: "Veja os valores ao vivo no Painel. Os botões de painéis prontos escolhem os parâmetros para você.",
@@ -1015,6 +1019,13 @@ const ptBR = {
         bad: "{v} V: bateria descarregada. Pode estar no fim da vida ou há algo consumindo com o carro desligado.",
         notRead: "Não verificado: a tensão não foi lida.",
         engineRunning: "Não avaliada: o motor estava ligado ({v} V).",
+      },
+      cold_start: {
+        title: "Partida a frio",
+        help: "Temperatura da água lida com o motor desligado, antes da partida. Motor frio mostra partida difícil, marcha lenta irregular e fumaça; um vendedor que liga o carro antes da visita esconde isso.",
+        ok: "{temp} °C antes da partida: motor frio, a partida e a marcha lenta mostram o carro como ele é.",
+        warn: "{temp} °C antes da partida: o motor já estava quente quando você chegou. Isso esconde partida difícil, marcha lenta irregular no frio e fumaça. Se puder, volte outro dia e peça para não ligar o carro antes.",
+        notRead: "Não verificado: a temperatura da água não foi lida antes da partida.",
       },
       crank: {
         title: "Bateria na partida",
