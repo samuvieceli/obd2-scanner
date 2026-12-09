@@ -26,7 +26,7 @@ Uso: obd2-teste-velocidade [opções]
   (sem opções)        bateria completa (uns 12 minutos) com relatório detalhado
   --rapido            só o teste rápido (uns 2,5 minutos): o dígito de respostas acelera?
   --onix              hipóteses do Onix 2022 para o serviço 22, com e sem o
-                      perfil salvo (uns 9 minutos; motor ligado, carro parado)
+                      perfil salvo (uns 10 minutos; motor ligado, carro parado)
   --passadas 2        com --onix: quantas passadas (ida e volta) por maneira
   --listar            lista as portas COM e sai
   --porta COM3        porta do adaptador (padrão: detecta sozinho)
@@ -454,6 +454,7 @@ fn rodar_onix(
     let e = |x: obd_core::ObdError| x.to_string();
     let sondagem = hipoteses::sondar(elm, &painel.dids).map_err(e)?;
     let mut rodadas = Vec::new();
+    let mut interrompido = None;
     for (n, (i, passada)) in ordem.iter().enumerate() {
         let est = &estr[*i];
         println!(
@@ -462,8 +463,16 @@ fn rodar_onix(
             ordem.len(),
             est.id
         );
-        let r = hipoteses::rodar(elm, &painel, est, *passada, Duration::from_secs_f64(dur))
-            .map_err(e)?;
+        // Uma queda da conexão no meio não joga fora o que já foi medido.
+        let r = match hipoteses::rodar(elm, &painel, est, *passada, Duration::from_secs_f64(dur)) {
+            Ok(r) => r,
+            Err(x) => {
+                let msg = format!("na maneira {} (passada {passada}): {x}", est.id);
+                println!("        parou: {msg}");
+                interrompido = Some(msg);
+                break;
+            }
+        };
         println!(
             "        {:.1} voltas/s, {:.1} leituras/s, {} falhas",
             r.voltas_s,
@@ -493,6 +502,7 @@ fn rodar_onix(
         comparacoes,
         rodadas,
         adaptador_restaurado: false,
+        interrompido,
     })
 }
 

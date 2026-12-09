@@ -41,6 +41,7 @@ pub const PIDS_PAINEL: &[(u8, usize)] = &[
     (0x0E, 1), // avanço
     (0x2F, 1), // nível do tanque
     (0x44, 2), // lambda pedida
+    (0x33, 1), // pressão barométrica (para conferir o turbo calculado)
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
@@ -75,7 +76,7 @@ impl Central {
 /// lê a cada 1 s, como estes testes. Regra do dono (09/12/2026): o que tem
 /// inércia pode ser lido mais devagar; o que é crítico e muda rápido
 /// (turbo, rotação, carga, avanço, mistura) fica em toda volta.
-pub const PIDS_LENTOS: &[u8] = &[0x05, 0x0F, 0x2F];
+pub const PIDS_LENTOS: &[u8] = &[0x05, 0x0F, 0x2F, 0x33];
 
 /// Uma leitura da montadora no painel.
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -639,6 +640,7 @@ impl Medidor<'_> {
             return Ok(());
         }
         let antes = self.agora.clone();
+        let falhos = self.r.at_falhos;
         if antes.as_ref().map(|a| a.cabecalho) != Some(alvo.cabecalho) {
             self.at(&format!("ATSH{}", alvo.cabecalho))?;
         }
@@ -648,9 +650,9 @@ impl Medidor<'_> {
                 None => self.at("ATCRA")?,
             }
         }
-        if self.r.at_falhos == 0 || self.agora.is_some() || antes.is_some() {
-            self.agora = Some(alvo.clone());
-        }
+        // Só um endereço confirmado (todos os AT desta troca deram OK) é
+        // dado como conhecido; senão a próxima troca manda tudo de novo.
+        self.agora = (self.r.at_falhos == falhos).then(|| alvo.clone());
         Ok(())
     }
 
@@ -871,8 +873,10 @@ pub fn rodar(
     } else {
         0.0
     };
-    r.pct_falha = if r.pedidos > 0 {
-        (r.total_falhas() as f64 / r.pedidos as f64 * 1000.0).round() / 10.0
+    // Comandos AT que falharam contam como falha, junto com os pedidos.
+    let enviados = r.pedidos + r.comandos_at;
+    r.pct_falha = if enviados > 0 {
+        ((r.total_falhas() + r.at_falhos) as f64 / enviados as f64 * 1000.0).round() / 10.0
     } else {
         0.0
     };
@@ -914,7 +918,12 @@ pub fn sondar(elm: &mut Elm327, dids: &[Did]) -> Result<Vec<Sondagem>> {
         if !comando_permitido(c) {
             return Err(ObdError::Refused("blocked_write"));
         }
-        elm.raw_command(c, Duration::from_millis(1_500))?;
+        // Um tempo esgotado aqui só deixa a sondagem menos confiável.
+        if let Err(e @ (ObdError::NotConnected | ObdError::Io(_))) =
+            elm.raw_command(c, Duration::from_millis(1_500))
+        {
+            return Err(e);
+        }
     }
     for d in dids {
         let cmd = d.chave();
@@ -956,8 +965,11 @@ pub fn sondar(elm: &mut Elm327, dids: &[Did]) -> Result<Vec<Sondagem>> {
             bruto: linhas.join(" | ").chars().take(160).collect(),
         });
     }
-    elm.raw_command("ATH0", Duration::from_millis(1_500))?;
-    Ok(out)
+    match elm.raw_command("ATH0", Duration::from_millis(1_500)) {
+        Err(e @ (ObdError::NotConnected | ObdError::Io(_))) => Err(e),
+        // Cada rodada começa com ATH0 de novo.
+        _ => Ok(out),
+    }
 }
 
 /// Uma estratégia somando as passadas, comparada com a maneira atual.
@@ -993,8 +1005,8 @@ fn somar(
     let dur: f64 = rs.iter().map(|r| r.duracao_s).sum();
     let voltas: usize = rs.iter().map(|r| r.voltas).sum();
     let leituras: usize = rs.iter().map(|r| r.leituras).sum();
-    let pedidos: usize = rs.iter().map(|r| r.pedidos).sum();
-    let falhas: usize = rs.iter().map(|r| r.total_falhas()).sum();
+    let pedidos: usize = rs.iter().map(|r| r.pedidos + r.comandos_at).sum();
+    let falhas: usize = rs.iter().map(|r| r.total_falhas() + r.at_falhos).sum();
     let at: usize = rs.iter().map(|r| r.comandos_at).sum();
     let mut por_chave = BTreeMap::new();
     let mut valores: BTreeMap<String, Vec<f64>> = BTreeMap::new();
@@ -1058,9 +1070,29 @@ pub fn comparar(estr: &[Estrategia], rodadas: &[Rodada]) -> Vec<Comparacao> {
                     0.0
                 }
             };
+            // Item rápido (turbo, rotação, carga...) lido em menos de 80% das
+            // voltas também conta como faltando: a regra é toda volta.
+            let voltas: usize = de(&e.id).iter().map(|r| r.voltas).sum();
+            let lentos22: Vec<String> = dids_padrao()
+                .iter()
+                .filter(|d| d.lento)
+                .map(Did::chave)
+                .collect();
+            let rapido = |k: &str| {
+                let pid01 = k
+                    .strip_prefix("01")
+                    .and_then(|p| u8::from_str_radix(p, 16).ok());
+                match pid01 {
+                    Some(p) => !PIDS_LENTOS.contains(&p),
+                    None => !lentos22.iter().any(|l| l == k),
+                }
+            };
             let faltando: Vec<String> = bchaves
                 .keys()
-                .filter(|k| !chaves.contains_key(*k))
+                .filter(|k| {
+                    let n = chaves.get(*k).copied().unwrap_or(0);
+                    n == 0 || (rapido(k) && !e.le_menos() && (n as f64) < 0.8 * voltas as f64)
+                })
                 .filter(|k| e.ler_22 || !k.starts_with("22"))
                 .filter(|k| !e.calcula.iter().any(|d| **k == format!("22{d:04X}")))
                 .cloned()
@@ -1079,7 +1111,10 @@ pub fn comparar(estr: &[Estrategia], rodadas: &[Rodada]) -> Vec<Comparacao> {
             let veredito = if e.id == base_id {
                 "base de comparação".to_string()
             } else if !faltando.is_empty() {
-                format!("NÃO SERVE: não leu {}", faltando.join(" "))
+                format!(
+                    "NÃO SERVE: não leu (ou leu em poucas voltas) {}",
+                    faltando.join(" ")
+                )
             } else if pct > 2.0 {
                 format!("NÃO SERVE: {:.1}% de falhas", pct)
             } else if !diferentes.is_empty() {
@@ -1094,6 +1129,10 @@ pub fn comparar(estr: &[Estrategia], rodadas: &[Rodada]) -> Vec<Comparacao> {
                     )
                 } else if e.le_menos() {
                     format!("mais rápida (+{gv:.0}%), mas lê o turbo menos vezes: só referência")
+                } else if !e.calcula.is_empty() {
+                    format!(
+                        "MELHOR: +{gv:.0}% voltas/s, lê tudo (conferir a conta 010B menos 0133 contra o 22 20E3 da atual)"
+                    )
                 } else {
                     format!("MELHOR: +{gv:.0}% voltas/s, lê tudo")
                 }
@@ -1124,17 +1163,33 @@ pub fn comparar(estr: &[Estrategia], rodadas: &[Rodada]) -> Vec<Comparacao> {
 
 /// A melhor estratégia que lê tudo, na frequência de hoje.
 pub fn recomendacao(c: &[Comparacao]) -> String {
-    let boa = c
-        .iter()
-        .filter(|x| x.veredito.starts_with("MELHOR"))
-        .max_by(|a, b| a.voltas_s.total_cmp(&b.voltas_s));
-    match boa {
-        Some(b) => format!(
-            "Recomendação (turbo lido em toda volta): \"{}\" ({}): {:.1} voltas/s ({:+.0}%), {:.1} leituras/s, {:.2}% de falhas.",
+    let melhor = |calculada: bool| {
+        c.iter()
+            .filter(|x| x.veredito.starts_with("MELHOR"))
+            .filter(|x| x.veredito.contains("conferir a conta") == calculada)
+            .max_by(|a, b| a.voltas_s.total_cmp(&b.voltas_s))
+    };
+    let linha = |b: &Comparacao| {
+        format!(
+            "\"{}\" ({}): {:.1} voltas/s ({:+.0}%), {:.1} leituras/s, {:.2}% de falhas.",
             b.estrategia, b.titulo, b.voltas_s, b.ganho_voltas, b.leituras_s, b.pct_falha
-        ),
-        None => "Nenhuma maneira que lê o turbo em toda volta foi pelo menos 10% mais rápida sem erros: manter a atual.".into(),
+        )
+    };
+    // A pressão do turbo calculada ainda precisa ser conferida contra a
+    // leitura da central: só entra como alternativa, se for mais rápida.
+    let mut t = match melhor(false) {
+        Some(b) => format!("Recomendação (turbo lido em toda volta): {}", linha(b)),
+        None => "Nenhuma maneira que lê o turbo da central em toda volta foi pelo menos 10% mais rápida sem erros: manter a atual.".into(),
+    };
+    if let Some(calc) = melhor(true)
+        && melhor(false).is_none_or(|b| calc.voltas_s > b.voltas_s)
+    {
+        t.push_str(&format!(
+            "\nAlternativa, se a conta do turbo bater com a central: {}",
+            linha(calc)
+        ));
     }
+    t
 }
 
 /// Relatório completo do teste.
@@ -1155,6 +1210,8 @@ pub struct RelatorioOnix {
     pub comparacoes: Vec<Comparacao>,
     pub recomendacao: String,
     pub adaptador_restaurado: bool,
+    /// O teste parou antes do fim (o relatório traz o que foi medido).
+    pub interrompido: Option<String>,
 }
 
 /// Ordem das rodadas: ida na ordem da lista e volta ao contrário, para que
@@ -1185,6 +1242,11 @@ pub fn texto(r: &RelatorioOnix) -> String {
         "Ferramenta: {} {} | Conexão: {} | Adaptador: {} | Protocolo: {}",
         r.ferramenta, r.versao, r.conexao, r.adaptador, r.protocolo
     ));
+    if let Some(i) = &r.interrompido {
+        l(format!(
+            "ATENÇÃO: o teste parou antes do fim ({i}). Abaixo, o que deu para medir."
+        ));
+    }
     l(format!(
         "Modo 01: {} (lentos, a cada 1 s como o programa: {})",
         r.pids_01.join(" "),
@@ -1306,6 +1368,20 @@ pub fn texto(r: &RelatorioOnix) -> String {
         }
     }
     l(String::new());
+    // Para conferir o turbo calculado: valores brutos da maneira atual.
+    if let Some(a) = r.rodadas.iter().find(|x| x.estrategia == "atual") {
+        let v = |k: &str| {
+            a.valor_mediano
+                .get(k)
+                .map_or("sem leitura".to_string(), |x| format!("{x:.0}"))
+        };
+        l(format!(
+            "Conta do turbo (maneira atual, valores brutos): 010B = {} kPa, 0133 = {} kPa, 22 20E3 = {}",
+            v("010B"),
+            v("0133"),
+            v("2220E3")
+        ));
+    }
     l(r.recomendacao.clone());
     l(format!(
         "Adaptador restaurado no fim (ATD + ATZ): {}",

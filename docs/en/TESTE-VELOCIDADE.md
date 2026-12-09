@@ -32,7 +32,7 @@ Runs everything and produces the **full connection report**:
 
 Each test compares the normal setting (A) with the variation (B) in A-B-A and gives a verdict. If the adapter refuses a command, the test is skipped and the report says so. The battery voltage is noted at the start and at the end.
 
-### Onix hypotheses (about 9 minutes)
+### Onix hypotheses (about 10 minutes)
 
 `.\obd2-teste-velocidade.exe --onix`
 
@@ -45,7 +45,7 @@ First it asks, with headers on (`ATH1`), who answers each service 22 reading on 
 
 Owner rule (2026-12-09): what has inertia and changes slowly (temperatures, fuel level, gearbox) may be read less often; what is critical and changes fast (boost, rpm, load, timing, mixture, oxygen sensors) is read on every round. In every way, as in the program, coolant, intake air, fuel level, oil and gearbox are read every 1 s and the rest on every round.
 
-Each way gets a verdict: **MELHOR** (better: at least 10% more rounds per second, reading everything, no errors), **igual** (same), **pior** (worse), **reference only** (reads boost less often; owner decision of 2026-12-09: boost always stays at the speed of the other readings, only the gearbox may be read slowly), **CONFERIR** (check: a service 22 value differs from today's, another unit may have answered) or **NÃO SERVE** (no good: a reading was missing or more than 2% errors). A recommendation closes the report. Nothing changes in the main program: fixes come later, with the results.
+Each way gets a verdict: **MELHOR** (better: at least 10% more rounds per second, reading everything, no errors), **igual** (same), **pior** (worse), **reference only** (reads boost less often; owner decision of 2026-12-09: boost always stays at the speed of the other readings, only the gearbox may be read slowly), **CONFERIR** (check: a service 22 value differs from today's, another unit may have answered) or **NÃO SERVE** (no good: a reading was missing or more than 2% errors). A fast item read on fewer than 80% of rounds counts as missing, and failed AT commands count as errors. A recommendation closes the report; the calculated boost pressure only appears as an alternative until the calculation (`010B` minus `0133`, printed in the report) is checked against the control unit's `22 20E3`. If the connection drops midway, the report is saved with what was already measured. Nothing changes in the main program: fixes come later, with the results.
 
 ## How to run (step by step)
 

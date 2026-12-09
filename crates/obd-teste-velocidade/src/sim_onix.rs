@@ -40,6 +40,8 @@ pub struct OpcoesOnix {
     pub geral_responde_22: bool,
     /// A central aceita vários DIDs numa pergunta só.
     pub aceita_agrupado: bool,
+    /// A cada quantos `ATSH`/`ATCRA` um responde `?` (clone instável).
+    pub at_falha_a_cada: Option<usize>,
     /// Tempo de rádio de cada comando (ms).
     pub base_ms: u64,
     /// Espera do adaptador sem o dígito de respostas (ms).
@@ -51,6 +53,7 @@ impl Default for OpcoesOnix {
         Self {
             geral_responde_22: true,
             aceita_agrupado: true,
+            at_falha_a_cada: None,
             base_ms: 4,
             espera_ms: 25,
         }
@@ -67,6 +70,7 @@ pub struct OnixConexao {
     /// `ATAT0/1/2` e `ATST xx` (unidades de 4 ms).
     modo_at: u8,
     st: Option<u64>,
+    enderecos: usize,
     pendente: Vec<u8>,
     saida: VecDeque<u8>,
     enviados: Arc<Mutex<Vec<String>>>,
@@ -92,6 +96,7 @@ impl OnixConexao {
             com_cabecalhos: false,
             modo_at: 1,
             st: None,
+            enderecos: 0,
             pendente: Vec::new(),
             saida: VecDeque::new(),
             enviados: enviados.clone(),
@@ -194,6 +199,17 @@ impl OnixConexao {
 
     fn medir(&mut self, c: &str) -> Result<()> {
         sleep(Duration::from_millis(self.o.base_ms));
+        if c.starts_with("ATSH") || c.starts_with("ATCRA") {
+            self.enderecos += 1;
+            if self
+                .o
+                .at_falha_a_cada
+                .is_some_and(|n| self.enderecos.is_multiple_of(n))
+            {
+                self.saida.extend(b"?\r\r>".iter().copied());
+                return Ok(());
+            }
+        }
         if let Some(h) = c.strip_prefix("ATSH") {
             self.cabecalho = h.to_string();
             self.saida.extend(b"OK\r\r>".iter().copied());

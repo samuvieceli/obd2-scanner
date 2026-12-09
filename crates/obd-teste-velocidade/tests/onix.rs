@@ -75,7 +75,9 @@ fn no_onix_que_aceita_tudo_as_ideias_ganham_da_atual() {
     // Sem o perfil fica mais lento que com ele.
     assert!(de(&c, "sem_perfil").voltas_s < atual.voltas_s);
     assert!(de(&c, "sp_espera_curta").voltas_s > de(&c, "sem_perfil").voltas_s);
-    assert!(hipoteses::recomendacao(&c).starts_with("Recomendação"));
+    let rec = hipoteses::recomendacao(&c);
+    assert!(rec.starts_with("Recomendação"));
+    assert!(!rec.lines().next().unwrap().contains("calculad"), "{rec}");
     // Turbo calculado: não pede o 20E3 e não conta como leitura faltando.
     let calc = de(&c, "turbo_calculado");
     assert!(calc.faltando.is_empty() && !calc.le_menos);
@@ -105,4 +107,22 @@ fn geral_calado_e_agrupado_recusado_sao_apontados() {
         assert!(x.veredito.starts_with("NÃO SERVE"), "{id}: {}", x.veredito);
     }
     assert!(de(&c, "motor").veredito.starts_with("MELHOR"));
+}
+
+#[test]
+fn clone_que_recusa_troca_de_endereco_aparece_nas_falhas() {
+    let (mut elm, _) = ligar(OpcoesOnix {
+        at_falha_a_cada: Some(5),
+        ..Default::default()
+    });
+    let painel = Painel::novo(hipoteses::PIDS_PAINEL, hipoteses::dids_padrao());
+    let estr = hipoteses::estrategias();
+    let r = hipoteses::rodar(&mut elm, &painel, &estr[0], 1, Duration::from_millis(400))
+        .expect("rodada");
+    assert!(r.at_falhos > 0);
+    assert!(r.pct_falha > 0.0);
+    // Depois de uma falha o endereço é mandado de novo e as leituras
+    // continuam chegando.
+    assert!(r.leituras_por_chave.contains_key("22328A"));
+    assert!(r.at_por_volta < 8.0, "{}", r.at_por_volta);
 }

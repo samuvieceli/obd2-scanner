@@ -32,7 +32,7 @@ Roda tudo e gera o **relatório completo da conexão**:
 
 Cada teste compara a configuração normal (A) com a variação (B) em A-B-A e dá o veredito. Se o adaptador recusar um comando, o teste é pulado e o relatório diz isso. A tensão da bateria é anotada no início e no fim.
 
-### Hipóteses do Onix (uns 9 minutos)
+### Hipóteses do Onix (uns 10 minutos)
 
 `.\obd2-teste-velocidade.exe --onix`
 
@@ -45,7 +45,7 @@ Primeiro pergunta, com os cabeçalhos ligados (`ATH1`), quem responde a cada lei
 
 Regra do dono (09/12/2026): o que tem inércia e muda devagar (temperaturas, nível do tanque, câmbio) pode ser lido com menos frequência; o que é crítico e muda rápido (turbo, rotação, carga, avanço, mistura, sondas) é lido em toda volta. Em todas as maneiras, como no programa, água, ar de admissão, tanque, óleo e câmbio são lidos a cada 1 s e o resto em toda volta.
 
-Cada maneira recebe um veredito: **MELHOR** (pelo menos 10% mais voltas por segundo, lendo tudo, sem erros), **igual**, **pior**, **só referência** (lê o turbo menos vezes; decisão do dono de 09/12/2026: o turbo fica sempre na velocidade das outras leituras, só o câmbio pode ser lido devagar), **CONFERIR** (valor de uma leitura 22 diferente do de hoje: outra central pode ter respondido) ou **NÃO SERVE** (faltou leitura ou mais de 2% de erros). No fim vem a recomendação. Nada muda no programa principal: as correções vêm depois, com os resultados.
+Cada maneira recebe um veredito: **MELHOR** (pelo menos 10% mais voltas por segundo, lendo tudo, sem erros), **igual**, **pior**, **só referência** (lê o turbo menos vezes; decisão do dono de 09/12/2026: o turbo fica sempre na velocidade das outras leituras, só o câmbio pode ser lido devagar), **CONFERIR** (valor de uma leitura 22 diferente do de hoje: outra central pode ter respondido) ou **NÃO SERVE** (faltou leitura ou mais de 2% de erros). Um item rápido lido em menos de 80% das voltas conta como faltando, e comandos AT que falham contam como erro. No fim vem a recomendação; a pressão do turbo calculada só aparece como alternativa, até a conta (`010B` menos `0133`, impressa no relatório) ser conferida contra o `22 20E3` da central. Se a conexão cair no meio, o relatório é gravado com o que já foi medido. Nada muda no programa principal: as correções vêm depois, com os resultados.
 
 ## Como rodar (passo a passo)
 
