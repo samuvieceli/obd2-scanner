@@ -27,7 +27,7 @@ Mudou um componente: atualize `docs/DIAGRAMAS.md` (T11). Função nova ou tela n
 ## Fluxo de trabalho
 
 1. **Escopo (T1–T3, T17).** Auditoria começa só lendo. Confira sugestões de outras IAs no código real. Correção confirmada dentro do escopo autorizado pode seguir. Função nova ou ampliação de escopo: apresente o resumo em linguagem simples (o que muda, por quê, riscos, opções, recomendação) e o bloco técnico autocontido, e espere a aprovação.
-2. **Isolamento (T5, T10, T18).** Uma tarefa, uma branch, uma IA. Use o prefixo da sua IA (`claude/`, `codex/`, `gemini/`, `copilot/`). Antes de começar, liste os PRs abertos e os arquivos que eles mexem; evite os mesmos arquivos. Abra o PR em rascunho no primeiro envio, com a ficha de passagem (veja "Trabalho em paralelo, créditos e retomada").
+2. **Isolamento (T5, T10, T18).** Uma tarefa, uma branch, uma IA. Use o prefixo da sua IA (`claude/`, `codex/`, `gemini/`, `copilot/`). Antes de começar, liste os PRs abertos e os arquivos que eles mexem; evite os mesmos arquivos. Em tarefa longa, abra o PR em rascunho no primeiro envio, com a ficha de passagem (veja "Trabalho em paralelo, créditos e retomada").
    - Auditoria ou correção de uma área com cerca de cinco arquivos fica com um agente. Subagentes em paralelo só para áreas grandes e independentes.
    - Antes de abrir o PR, rode `gh api 'repos/samuvieceli/obd2-scanner/pulls?state=open' --jq '.[].number'` e confira os arquivos de cada PR aberto. Só um agente da conversa abre o PR de cada entrega. Se já corrigirem o mesmo ponto em outro PR, comente nele.
    - Cole a saída de `node tools/check-rules.mjs --corpo` no corpo do PR e mantenha o texto dos itens do checklist.
@@ -52,8 +52,8 @@ Um comando longo (CI, compilação) **trava o turno**: mensagens do dono só sã
 
 A IA não recebe aviso de que os créditos estão acabando: o limite de uso (janela de ~5 horas e semanal, no Claude e no Codex) pode parar o trabalho no meio. Por isso o trabalho fica sempre salvo e visível, sem depender de aviso.
 
-1. **Salve sempre.** Faça commit e envie à branch da tarefa a cada etapa concluída, no máximo a cada ~20 minutos de edição, e antes de qualquer passo longo (teste completo, compilação). Confira o conteúdo antes de enviar: senhas, chaves, configurações pessoais e dados do carro ficam fora do commit, dos comentários e dos registros de teste.
-2. **Abra o PR em rascunho no primeiro envio** (`node tools/check-rules.mjs --corpo --rascunho` gera o corpo). O rascunho marca a área para as outras IAs. Antes de começar, liste os rascunhos abertos e não mexa na mesma tarefa: `gh api 'repos/samuvieceli/obd2-scanner/pulls?state=open' --jq '.[]|select(.draft)|[.number,.head.ref,.updated_at,.title]|@tsv'`. Ao terminar, marque o PR como pronto e siga o passo 4 do fluxo; o merge automático só é ligado depois disso.
+1. **Salve sempre.** Faça commit e envie à branch da tarefa a cada etapa concluída e antes de qualquer passo longo (teste completo, compilação). **Tarefa longa** (mais de ~30 minutos ou de ~8 arquivos): envie também a cada ~20 minutos de edição e siga os passos 2 e 3. **Tarefa curta:** abra o PR já pronto, sem rascunho nem ficha. Confira o conteúdo antes de enviar: senhas, chaves, configurações pessoais e dados do carro ficam fora do commit, dos comentários e dos registros de teste.
+2. **Tarefa longa: abra o PR em rascunho no primeiro envio** (`node tools/check-rules.mjs --corpo --rascunho` gera o corpo). O rascunho marca a área para as outras IAs. Antes de começar, liste os rascunhos abertos e não mexa na mesma tarefa: `gh api 'repos/samuvieceli/obd2-scanner/pulls?state=open' --jq '.[]|select(.draft)|[.number,.head.ref,.updated_at,.title]|@tsv'`. Ao terminar, marque o PR como pronto e siga o passo 4 do fluxo; o merge automático só é ligado depois disso.
 3. **Mantenha a ficha de passagem** no topo do rascunho, atualizada a cada envio (o Checklist do PR exige os 6 campos; escreva "nada" se não houver):
    - `Responsável:` IA e modelo (ex.: Claude Sonnet 5.5 médio).
    - `Escopo aprovado:` o que o dono pediu, com o link da decisão.
@@ -67,11 +67,11 @@ A IA não recebe aviso de que os créditos estão acabando: o limite de uso (jan
 
 ## Modelo e esforço (T24)
 
-Comece pelo modelo mais barato que serve e suba um degrau só se travar (falhou 2 vezes no mesmo ponto, mais de ~8 arquivos ou ~300 linhas, duas áreas, causa desconhecida). Modelo ou esforço mais caro só com aprovação do dono; nunca `xhigh`, `max` ou `ultra`. A escada de cada IA fica em um arquivo próprio; leia só o da sua: [Claude Code](docs/ia/claude.md), [Codex](docs/ia/codex.md). Gemini e Copilot seguem a do Codex.
+Comece pelo modelo mais barato que serve e suba um degrau só se travar (falhou 2 vezes no mesmo ponto, mais de ~8 arquivos ou ~300 linhas, duas áreas, causa desconhecida). Modelo ou esforço mais caro só com aprovação do dono; nunca `xhigh`, `max` ou `ultra`. A escada de cada IA fica em um arquivo próprio; leia só o da sua: [Claude Code](docs/ia/claude.md), [Codex](docs/ia/codex.md), [Gemini](docs/ia/gemini.md), [Copilot](docs/ia/copilot.md).
 
 ## Comandos e mapa do código
 
-- Núcleo Rust: `cargo test -p obd-core --all-features`; Markdown e privacidade: `cargo test -p obd-ai`
+- Núcleo Rust: `cargo test -p obd-core --all-features`; Markdown e privacidade: `cargo test -p obd-ai`. Na nuvem (Linux sem `libdbus-1-dev` e `libudev-dev`): instale-as com `sudo apt-get install -y libdbus-1-dev libudev-dev pkg-config` ou rode `cargo test -p obd-core --no-default-features` e diga no PR o que não rodou
 - Interface: `npm ci`, depois `npm run typecheck` e `npm test` (um arquivo: `npx vitest run src/docs.test.ts`)
 - Tudo o que a mudança pede, de uma vez: `npm run verificar`
 - Regras: `node tools/check-rules.mjs` (`--regras` para o PR; `--ler [área]` para ler só as regras da área)

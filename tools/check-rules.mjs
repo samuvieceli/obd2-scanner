@@ -351,7 +351,7 @@ export function handoffCard(body, draft) {
     lines.push(line);
   }
   const empty = HANDOFF_FIELDS.filter((field) => !lines.some((line) => new RegExp(`^- (\\*\\*)?${field}:(\\*\\*)?\\s*\\S`).test(line)));
-  return empty.length ? [`PR em rascunho: preencha na ficha "${HANDOFF_TITLE.slice(3)}" (T5): ${empty.join(", ")} (escreva "nada" se não houver)`] : [];
+  return empty.length ? [`PR em rascunho: preencha na ficha "${HANDOFF_TITLE.slice(3)}" (T5): ${empty.join(", ")} (escreva "nada" se não houver). Modelo:\n${skeleton}`] : [];
 }
 
 function checklistLine(item, index) {
