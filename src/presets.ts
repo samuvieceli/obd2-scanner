@@ -16,7 +16,7 @@ const FRONT_O2_B1 = ["lambda_b1s1", "wb_lambda_s1", "o2_b1s1"];
 const REAR_O2_B1 = ["lambda_b1s2", "wb_lambda_s2", "o2_b1s2"];
 const FUEL_SUPPLY = ["ethanol_percent", "fuel_pressure"];
 // Boost and manifold pressure may come from sensors on opposite sides of the throttle.
-const TURBO: Entry[] = ["boost_pressure_a", ["intake_map", "intake_map_a"], "intake_map_b", "boost_pressure_cmd_a", "baro_pressure",
+const TURBO: Entry[] = [["boost_pressure_a", "mfr_onix_boost"], ["intake_map", "intake_map_a"], "intake_map_b", ["boost_pressure_cmd_a", "mfr_onix_intake_pressure_desired"], "baro_pressure",
   "wastegate_cmd_a", "wastegate_a", "wastegate_cmd_b", "wastegate_b"];
 
 const OIL_TEMP = ["oil_temp", "mfr_onix_oil_temp"];
@@ -34,7 +34,7 @@ export const PRESETS: Record<PresetId, Entry[]> = {
   warmup: [COOLANT, OIL_TEMP, "intake_temp", "ambient_temp", "closed_loop_b1", "mfr_onix_time_since_start", "rpm", "stft_b1"],
   injection: ["stft_b1", "ltft_b1", "stft_b2", "ltft_b2", ...FUEL_SUPPLY, FUEL_PRESSURE, FRONT_O2_B1, ["maf", "intake_map"], "rpm", "engine_load"],
   turbo: [...TURBO, "boost_pressure_b", "boost_pressure_cmd_b", ["maf", "maf_a"], ["intake_temp", "intake_temp_b1s1"], "throttle", "rpm", "engine_load"],
-  cooling: [COOLANT, "coolant_temp_2", "oil_temp", "ambient_temp", "rpm", "speed"],
+  cooling: [COOLANT, "coolant_temp_2", OIL_TEMP, "mfr_onix_trans_temp", "ambient_temp", "rpm", "speed"],
   electrical: ["battery_voltage", "module_voltage", "rpm"],
   emissions: [FRONT_O2_B1, REAR_O2_B1, "o2_b2s1", "o2_b2s2", "catalyst_temp_b1s1", "catalyst_temp_b2s1", "egr_commanded", "egr_error",
     "dpf_pressure_delta_b1", "dpf_pressure_delta_b2", "dpf_temp_in_b1", "dpf_temp_in_b2", "def_level"],
