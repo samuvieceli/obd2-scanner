@@ -85,6 +85,10 @@ fn cambio_e_recusas() {
     assert_eq!(achar(&cambio, 0x1940), &Resultado::Responde(vec![0x70]));
     let (_, motor) = varrer_tudo(&mut elm, Central::Motor, (0x2222, 0x2222));
     assert_eq!(achar(&motor, 0x2222), &Resultado::Condicao(0x22));
+    // "Aguarde" que não termina: anotado, mas perguntado de novo depois.
+    let (_, motor) = varrer_tudo(&mut elm, Central::Motor, (0x7878, 0x7878));
+    assert_eq!(achar(&motor, 0x7878), &Resultado::Condicao(0x78));
+    assert!(!achar(&motor, 0x7878).definitivo());
 }
 
 #[test]

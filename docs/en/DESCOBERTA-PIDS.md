@@ -8,7 +8,8 @@ A **separate** tool (not part of the installer) that finds out which Chevrolet-s
 - It only talks to two control units, at the addresses the 2022 Onix answered on: engine (`DA11`) and transmission (`DA18`).
 - **It does not keep the VIN.** The files only carry the model year.
 - It reads the trouble codes at the start and at the end and warns when a new one appears. If one does, **do not clear it**: send the screen text and the files for analysis.
-- Every 200 questions it checks that the engine still answers the standard RPM reading. If it does not, the tool stops by itself.
+- Every 200 questions, and after 3 silent answers in a row, it checks that the engine still answers the standard RPM reading. If it does not, the tool stops by itself. In recording mode, 3 rounds in a row without any standard reading also end it.
+- At the end it resets the adapter (`ATD` and `ATZ`), which goes back to normal.
 - It uses the **fast path** when the adapter accepts it: the digit `1` at the end of the request (`22005C1`) makes the ELM327 hand over the answer without waiting for the timeout. If the adapter refuses it, the tool goes back to the normal path by itself. `--sem-digito` turns it off.
 
 ## Two modes
@@ -20,7 +21,7 @@ A **separate** tool (not part of the installer) that finds out which Chevrolet-s
 1. It first asks the **~130 candidates** from OBDb: numbers other Chevrolet cars already use, with names that serve as hints.
 2. Then it asks **all 65,536 numbers** of the engine unit, followed by those of the transmission unit.
 
-For each number it writes one line to `descoberta-onix.csv`: answered (with the bytes), does not exist (refusal `31`), exists but did not answer now (another refusal, with its code) or silent. Each line is saved right away. **Press Enter to stop** at any time: run it again and the tool carries on where it stopped, asking again only the silent ones.
+For each number it writes one line to `descoberta-onix.csv`: answered (with the bytes), does not exist (refusal `31`), exists but did not answer now (another refusal, with its code) or silent. Each line is saved right away. **Press Enter to stop** at any time: run it again and the tool carries on where it stopped, asking again only the silent ones and the "please wait" answers.
 
 At the end it shows and saves a summary (`descoberta-onix.resumo.txt`) with everything that answered and the name OBDb gives each number, when there is one.
 

@@ -7,7 +7,7 @@
 //! que só conhece as duas centrais de 29 bits que o Onix 2022 usa. Nenhuma
 //! pergunta abre sessão de diagnóstico, pede senha ou aciona peças.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -98,9 +98,13 @@ impl Resultado {
         })
     }
 
-    /// Silêncio e erro são perguntados de novo quando a varredura continua.
+    /// Silêncio, erro e "aguarde" (0x78) são perguntados de novo quando a
+    /// varredura continua.
     pub fn definitivo(&self) -> bool {
-        !matches!(self, Resultado::Silencio | Resultado::Erro(_))
+        !matches!(
+            self,
+            Resultado::Silencio | Resultado::Erro(_) | Resultado::Condicao(0x78)
+        )
     }
 }
 
@@ -184,7 +188,13 @@ impl Perguntador {
             }
         }
         let r = perguntar(elm, central, did);
-        self.pronto = (!matches!(r, Resultado::Erro(_))).then_some(central);
+        // Só uma resposta da central prova que o endereço ficou ajustado
+        // (um silêncio pode vir de um ATSH/ATCRA que falhou no meio).
+        let respondeu = matches!(
+            r,
+            Resultado::Responde(_) | Resultado::NaoExiste | Resultado::Condicao(_)
+        );
+        self.pronto = respondeu.then_some(central);
         r
     }
 
@@ -210,6 +220,8 @@ fn rapido(elm: &mut Elm327, did: u16) -> Option<Resultado> {
     let eco = did.to_be_bytes();
     Some(
         match filter_responses(assemble_messages(&linhas), 0x22, &eco) {
+            // Resposta só com o eco, sem dados: igual ao caminho normal.
+            Ok(m) if m[0].len() <= 1 + eco.len() => Resultado::Silencio,
             Ok(m) => Resultado::Responde(m[0][1 + eco.len()..].to_vec()),
             Err(e) => de_erro(e),
         },
@@ -248,10 +260,16 @@ impl Linha {
 /// Linhas de um arquivo de varredura (comentários `#` e cabeçalho ignorados).
 /// Uma pergunta repetida vale pela última resposta.
 pub fn ler_varredura(texto: &str) -> Vec<Linha> {
+    let mut posicao: HashMap<(Central, u16), usize> = HashMap::new();
     let mut out: Vec<Linha> = Vec::new();
     for l in texto.lines().filter_map(Linha::de_texto) {
-        out.retain(|x| (x.central, x.did) != (l.central, l.did));
-        out.push(l);
+        match posicao.get(&(l.central, l.did)) {
+            Some(&i) => out[i] = l,
+            None => {
+                posicao.insert((l.central, l.did), out.len());
+                out.push(l);
+            }
+        }
     }
     out
 }
@@ -496,6 +514,16 @@ mod tests {
         let f = feitos(&linhas, Central::Motor);
         // O silêncio é perguntado de novo; o câmbio não conta para o motor.
         assert_eq!(f, HashSet::from([0x0001, 0x0003]));
+        // A mesma pergunta repetida vale pela última resposta.
+        let de_novo = ler_varredura(&format!(
+            "{texto}DA11;0002;responde;05\nDA11;0004;condicao_78;\n"
+        ));
+        assert_eq!(de_novo.len(), 5);
+        assert_eq!(de_novo[1].resultado, Resultado::Responde(vec![5]));
+        assert!(
+            !feitos(&de_novo, Central::Motor).contains(&0x0004),
+            "0x78 é perguntado de novo"
+        );
         let o = ordem(Central::Motor, Some((0x0000, 0x0004)), &f);
         assert!(o.ends_with(&[0x0000, 0x0002, 0x0004]));
         assert!(!o.contains(&0x0001) && !o.contains(&0x0003));

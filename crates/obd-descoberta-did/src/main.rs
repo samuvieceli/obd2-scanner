@@ -5,7 +5,6 @@ use std::collections::HashSet;
 use std::fs::OpenOptions;
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -131,7 +130,10 @@ fn main() {
         }
         return;
     }
-    let codigo = match rodar(&o) {
+    // Um só leitor do teclado para o programa todo (o Enter de parar, as
+    // marcas da gravação e o Enter final).
+    let teclas = teclado();
+    let codigo = match rodar(&o, &teclas) {
         Ok(()) => 0,
         Err(e) => {
             eprintln!("\nNão deu para terminar: {e}");
@@ -139,9 +141,10 @@ fn main() {
         }
     };
     if o.pausa {
+        while teclas.try_recv().is_ok() {}
         print!("\nAperte Enter para fechar.");
         let _ = std::io::stdout().flush();
-        let _ = std::io::stdin().lock().lines().next();
+        let _ = teclas.recv();
     }
     std::process::exit(codigo);
 }
@@ -160,7 +163,7 @@ fn teclado() -> mpsc::Receiver<String> {
     rx
 }
 
-fn rodar(o: &Opcoes) -> Result<(), String> {
+fn rodar(o: &Opcoes, teclas: &mpsc::Receiver<String>) -> Result<(), String> {
     println!("OBD2 Scanner: descoberta de leituras da montadora (só leitura).");
     let mut elm = conectar(o)?;
     if !elm.info.is_can() {
@@ -175,9 +178,9 @@ fn rodar(o: &Opcoes) -> Result<(), String> {
     println!("Códigos de falha antes: {}", texto_codigos(&antes));
     let _ = std::fs::create_dir_all(&o.saida);
     let resultado = if o.gravar {
-        gravacao(o, &mut elm, ano)
+        gravacao(o, &mut elm, ano, teclas)
     } else {
-        varredura(o, &mut elm, ano)
+        varredura(o, &mut elm, ano, teclas)
     };
     let _ = elm.standard_addressing();
     let depois = codigos(&mut elm);
@@ -228,7 +231,12 @@ fn caminho(o: &Opcoes) -> PathBuf {
     o.saida.join(&o.arquivo)
 }
 
-fn varredura(o: &Opcoes, elm: &mut Elm327, ano: Option<u16>) -> Result<(), String> {
+fn varredura(
+    o: &Opcoes,
+    elm: &mut Elm327,
+    ano: Option<u16>,
+    teclas: &mpsc::Receiver<String>,
+) -> Result<(), String> {
     let arquivo = caminho(o);
     let anteriores = std::fs::read_to_string(&arquivo).unwrap_or_default();
     let linhas = ler_varredura(&anteriores);
@@ -254,14 +262,8 @@ fn varredura(o: &Opcoes, elm: &mut Elm327, ano: Option<u16>) -> Result<(), Strin
         );
     }
     let faixa = (!o.candidatas_so).then_some(o.faixa);
-    let parar = Arc::new(AtomicBool::new(false));
-    let rx = teclado();
-    let p2 = parar.clone();
-    std::thread::spawn(move || {
-        if rx.recv().is_ok() {
-            p2.store(true, Ordering::Relaxed);
-        }
-    });
+    let parar = AtomicBool::new(false);
+    while teclas.try_recv().is_ok() {}
     println!("Para parar a qualquer momento, aperte Enter. Dá para continuar depois.");
     let mut p = Perguntador::novo(o.rapido);
     let mut todas = linhas.clone();
@@ -298,6 +300,9 @@ fn varredura(o: &Opcoes, elm: &mut Elm327, ano: Option<u16>) -> Result<(), Strin
                 f.flush()
             },
             |feitas, total| {
+                if teclas.try_recv().is_ok() {
+                    parar.store(true, Ordering::Relaxed);
+                }
                 if ultima.elapsed() >= Duration::from_secs(10) || feitas == total {
                     ultima = Instant::now();
                     let s = inicio.elapsed().as_secs_f64();
@@ -345,7 +350,12 @@ fn varredura(o: &Opcoes, elm: &mut Elm327, ano: Option<u16>) -> Result<(), Strin
     Ok(())
 }
 
-fn gravacao(o: &Opcoes, elm: &mut Elm327, ano: Option<u16>) -> Result<(), String> {
+fn gravacao(
+    o: &Opcoes,
+    elm: &mut Elm327,
+    ano: Option<u16>,
+    teclas: &mpsc::Receiver<String>,
+) -> Result<(), String> {
     let arquivo = caminho(o);
     let texto = std::fs::read_to_string(&arquivo).map_err(|e| {
         format!(
@@ -391,14 +401,14 @@ fn gravacao(o: &Opcoes, elm: &mut Elm327, ano: Option<u16>) -> Result<(), String
     println!(
         "Marque cada etapa digitando o número e Enter: 1 = motor frio, ignição ligada sem partida; 2 = partida a frio e marcha lenta; 3 = uso normal; 4 = depois do uso. Para um gesto, digite o nome (ex.: ar ligado) e Enter. Para terminar, digite fim e Enter."
     );
-    let rx = teclado();
     let inicio = Instant::now();
     let mut p = Perguntador::novo(o.rapido);
     let mut voltas = 0u64;
+    let mut mudas = 0;
     let mut ultima = Instant::now();
     loop {
         let mut acabou = false;
-        while let Ok(l) = rx.try_recv() {
+        while let Ok(l) = teclas.try_recv() {
             let l = l.trim().replace(';', ",");
             if l.eq_ignore_ascii_case("fim") {
                 acabou = true;
@@ -410,8 +420,22 @@ fn gravacao(o: &Opcoes, elm: &mut Elm327, ano: Option<u16>) -> Result<(), String
         if acabou || (o.simulador && voltas >= 3) {
             break;
         }
-        for l in rodada(elm, &mut p, &pids, &dids, inicio) {
+        let linhas = rodada(elm, &mut p, &pids, &dids, inicio);
+        // Sem nenhuma leitura padrão em 3 voltas seguidas, o carro parou de
+        // responder (ignição desligada, adaptador solto): a gravação termina.
+        mudas = if linhas.iter().any(|l| l.contains(";pid;")) {
+            0
+        } else {
+            mudas + 1
+        };
+        for l in linhas {
             writeln!(f, "{l}").map_err(erro)?;
+        }
+        if mudas >= 3 {
+            println!(
+                "O carro parou de responder às leituras padrão; a gravação terminou. Rode de novo para continuar em outro arquivo."
+            );
+            break;
         }
         f.flush().map_err(erro)?;
         voltas += 1;

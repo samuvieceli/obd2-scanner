@@ -26,6 +26,8 @@ const CAMBIO: &[(u16, &[u8])] = &[(0x1940, &[0x70])];
 const CONDICAO: u16 = 0x2222;
 /// Fica em silêncio.
 const SILENCIO: u16 = 0x4444;
+/// Sempre pede para aguardar (0x78).
+const AGUARDE: u16 = 0x7878;
 
 pub struct OnixSimulado {
     inner: Simulator,
@@ -96,6 +98,9 @@ impl OnixSimulado {
         }
         if did == CONDICAO && tabela == MOTOR {
             return "7F 22 22".into();
+        }
+        if did == AGUARDE && tabela == MOTOR {
+            return "7F 22 78".into();
         }
         match tabela.iter().find(|(d, _)| *d == did) {
             Some((_, dados)) => {

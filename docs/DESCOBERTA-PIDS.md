@@ -8,7 +8,8 @@ Uma ferramenta **separada** do programa (não está no instalador) que descobre 
 - Só conversa com duas centrais, nos endereços que o Onix 2022 respondeu: motor (`DA11`) e câmbio (`DA18`).
 - **Não guarda o chassi.** Os arquivos trazem só o ano-modelo.
 - Lê os códigos de falha no começo e no fim e avisa se apareceu algum novo. Se aparecer, **não apague**: mande o texto da tela e os arquivos para análise.
-- A cada 200 perguntas confere se o motor continua respondendo a rotação padrão. Se não responder, para sozinha.
+- A cada 200 perguntas, e depois de 3 silêncios seguidos, confere se o motor continua respondendo a rotação padrão. Se não responder, para sozinha. Na gravação, 3 voltas seguidas sem nenhuma leitura padrão também encerram.
+- No fim reinicia o adaptador (`ATD` e `ATZ`), que volta ao normal.
 - Usa o **caminho rápido** quando o adaptador aceita: o dígito `1` no fim do pedido (`22005C1`) faz o ELM327 entregar a resposta sem esperar o tempo limite. Se o adaptador não aceitar, volta sozinha ao caminho normal. `--sem-digito` desliga.
 
 ## Dois modos
@@ -20,7 +21,7 @@ Uma ferramenta **separada** do programa (não está no instalador) que descobre 
 1. Pergunta primeiro as **~130 candidatas** do OBDb: números que outros Chevrolet já usam, com nomes que servem de pista.
 2. Depois pergunta **todos os 65.536 números** da central do motor e, em seguida, os da central do câmbio.
 
-Para cada número, anota numa linha do arquivo `descoberta-onix.csv`: respondeu (com os bytes), não existe (recusa `31`), existe mas não respondeu agora (outra recusa, com o código) ou ficou em silêncio. Cada linha é gravada na hora. **Aperte Enter para parar** a qualquer momento: rodando de novo, a ferramenta continua de onde parou e pergunta de novo só os silêncios.
+Para cada número, anota numa linha do arquivo `descoberta-onix.csv`: respondeu (com os bytes), não existe (recusa `31`), existe mas não respondeu agora (outra recusa, com o código) ou ficou em silêncio. Cada linha é gravada na hora. **Aperte Enter para parar** a qualquer momento: rodando de novo, a ferramenta continua de onde parou e pergunta de novo só os silêncios e os pedidos de "aguarde".
 
 No fim, mostra e grava um resumo (`descoberta-onix.resumo.txt`) com tudo o que respondeu e o nome que o OBDb dá a cada número, quando dá.
 
