@@ -50,6 +50,46 @@ export function writeJson(key: string, value: unknown, store: Writer | undefined
   }
 }
 
+/** The text saved under `key`, or null (nothing saved, storage blocked). */
+export function readText(key: string, store: Reader | undefined = local()): string | null {
+  try {
+    return store?.getItem(key) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Saves a plain text. False when it could not be saved (storage full or blocked). */
+export function writeText(key: string, value: string, store: Writer | undefined = local()): boolean {
+  try {
+    if (!store) return false;
+    store.setItem(key, value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Forgets `key`. False when the storage is blocked. */
+export function removeKey(key: string, store: Pick<Storage, "removeItem"> | undefined = local()): boolean {
+  try {
+    if (!store) return false;
+    store.removeItem(key);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Names of everything saved, sorted (for the debug diary). */
+export function storedKeys(store: Storage | undefined = local()): string[] {
+  try {
+    return store ? Object.keys(store).sort() : [];
+  } catch {
+    return [];
+  }
+}
+
 export function isStringArray(v: unknown): v is string[] {
   return Array.isArray(v) && v.every((x) => typeof x === "string");
 }

@@ -7,7 +7,7 @@ import { busy, button, clear, confirmSheet, errorText, h, infoTip, section, toas
 import { addProfileForVin, addProfileWithoutVin, adoptVin, matchVin, prefs, profile, profilesWithoutVin, savePrefs, saveProfile, setActiveProfile, STANDARD_PROFILE } from "../prefs";
 import { chooseCar } from "./car-choice";
 import { adapterPlace, rememberProtocol, withRememberedProtocol } from "../protocolmemory";
-import { isRecord } from "../storage";
+import { isRecord, readText, writeJson, writeText } from "../storage";
 import { normalizeVin } from "../vin";
 import { driveInProgress, endDriveForOtherVehicle } from "./drive-summary";
 import { active as activeJourney, endJourney } from "../journey-live";
@@ -422,21 +422,17 @@ export function parseConnectionForm(raw: unknown): Form {
 
 function loadForm(): Form {
   try {
-    const v = localStorage.getItem("connectionForm");
+    const v = readText("connectionForm");
     if (v) return parseConnectionForm(JSON.parse(v));
   } catch {
-    /* ignore */
+    /* damaged: start from the default */
   }
   return structuredClone(DEFAULT_FORM);
 }
 
 function saveForm(f: Form) {
   if (f.kind === "demo") return;
-  try {
-    localStorage.setItem("connectionForm", JSON.stringify({ ...f, quirky: false }));
-  } catch {
-    /* ignore */
-  }
+  writeJson("connectionForm", { ...f, quirky: false });
 }
 
 export function markDisconnected() {
@@ -591,22 +587,13 @@ export function mount(root: HTMLElement) {
 
   /** Short "first steps" card, until the user hides it. */
   const firstSteps = () => {
-    let hidden = false;
-    try {
-      hidden = localStorage.getItem("firstStepsHidden") === "1";
-    } catch {
-      /* show it */
-    }
+    let hidden = readText("firstStepsHidden") === "1";
     if (isDemo()) hidden = demoFirstStepsHidden ?? hidden;
     else demoFirstStepsHidden = undefined;
     const setHidden = (v: boolean) => {
       if (isDemo()) demoFirstStepsHidden = v;
       else {
-        try {
-          localStorage.setItem("firstStepsHidden", v ? "1" : "0");
-        } catch {
-          /* only for this session */
-        }
+        writeText("firstStepsHidden", v ? "1" : "0"); // if it fails, only for this session
       }
       render();
     };

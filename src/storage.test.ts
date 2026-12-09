@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isFiniteNumber, isRecord, isStringArray, readJson, readList, writeJson } from "./storage";
+import { isFiniteNumber, isRecord, isStringArray, readJson, readList, readText, removeKey, storedKeys, writeJson, writeText } from "./storage";
 
 function memory(initial: Record<string, string> = {}) {
   const data = new Map(Object.entries(initial));
@@ -41,6 +41,29 @@ describe("saved settings and lists", () => {
     };
     expect(writeJson("k", [1], full)).toBe(false);
     expect(readJson("k", isStringArray, [], { getItem: () => { throw new Error("blocked"); } })).toEqual([]);
+  });
+
+  it("keeps plain texts and forgets keys, quietly when the storage is blocked", () => {
+    const s = memory({ theme: "dark" });
+    expect(readText("theme", s)).toBe("dark");
+    expect(readText("missing", s)).toBeNull();
+    expect(writeText("lang", "pt-BR", s)).toBe(true);
+    expect(readText("lang", s)).toBe("pt-BR");
+    const blocked = () => {
+      throw new Error("SecurityError");
+    };
+    expect(readText("theme", { getItem: blocked })).toBeNull();
+    expect(writeText("theme", "dark", { setItem: blocked })).toBe(false);
+    expect(removeKey("theme", { removeItem: blocked })).toBe(false);
+    expect(readText("theme", undefined)).toBeNull();
+    expect(writeText("theme", "dark", undefined)).toBe(false);
+    expect(storedKeys(undefined)).toEqual([]);
+  });
+
+  it("forgets a key", () => {
+    const data = new Map([["fill:a", "{}"]]);
+    expect(removeKey("fill:a", { removeItem: (k: string) => void data.delete(k) })).toBe(true);
+    expect(data.has("fill:a")).toBe(false);
   });
 
   it("checks numbers usable in calculations", () => {

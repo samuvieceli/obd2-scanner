@@ -4,6 +4,7 @@
 import ptBR, { type Messages } from "./locales/pt-BR";
 import enUS from "./locales/en-US";
 import enGB from "./locales/en-GB";
+import { readText, writeText } from "./storage";
 
 /** "en-GB" is shown as "English (Europe)": British spelling, metric units. */
 export type Lang = "pt-BR" | "en-US" | "en-GB";
@@ -27,12 +28,8 @@ export function langFor(locale: string): Lang {
 }
 
 function initialLang(): Lang {
-  try {
-    const saved = localStorage.getItem("lang");
-    if (isLang(saved)) return saved;
-  } catch {
-    /* storage unavailable */
-  }
+  const saved = readText("lang");
+  if (isLang(saved)) return saved;
   return langFor(navigator.language || "en-US");
 }
 
@@ -45,11 +42,7 @@ export function getLang(): Lang {
 
 export function setLang(l: Lang) {
   lang = l;
-  try {
-    localStorage.setItem("lang", l);
-  } catch {
-    /* ignore */
-  }
+  writeText("lang", l);
   if (typeof document !== "undefined") document.documentElement.lang = l;
   listeners.forEach((f) => f());
 }

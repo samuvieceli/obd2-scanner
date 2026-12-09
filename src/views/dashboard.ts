@@ -31,6 +31,7 @@ import { currentHistoryVehicle, promptAfterRecording } from "../history";
 import { goToDisplacement } from "./engine-settings";
 import { recordingStoppedNotice } from "../recording-events";
 import { PRESETS, PROBLEM_IDS, matchPreset, presetAfterClick, presetKeys, problemPanelKeys, type PresetId, type ProblemId } from "../presets";
+import { readText, writeText } from "../storage";
 
 const CATEGORY_ORDER: Category[] = ["engine", "fuel", "air", "temperature", "emissions", "electrical", "vehicle"];
 
@@ -325,12 +326,7 @@ export function mount(root: HTMLElement) {
     { el: HTMLElement; value: HTMLElement; range: HTMLElement; bar: HTMLElement | null; gauge?: (v: number | undefined) => void }
   >();
   const grid = h("div", { class: "value-grid" });
-  let style: "cards" | "gauges" = "cards";
-  try {
-    if (localStorage.getItem("dashStyle") === "gauges") style = "gauges";
-  } catch {
-    /* default */
-  }
+  let style: "cards" | "gauges" = readText("dashStyle") === "gauges" ? "gauges" : "cards";
   const styleBtns = (["cards", "gauges"] as const).map((s) =>
     h(
       "button",
@@ -339,11 +335,7 @@ export function mount(root: HTMLElement) {
         "aria-pressed": String(s === style),
         onclick: () => {
           style = s;
-          try {
-            if (!isDemo()) localStorage.setItem("dashStyle", s);
-          } catch {
-            /* not remembered */
-          }
+          if (!isDemo()) writeText("dashStyle", s);
           styleBtns.forEach((b, i) => b.setAttribute("aria-pressed", String((["cards", "gauges"] as const)[i] === style)));
           renderCards();
         },

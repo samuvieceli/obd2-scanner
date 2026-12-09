@@ -10,6 +10,7 @@ import { deleteJourney, listJourneys } from "./journey-store";
 import { loadPerfResults, savePerfResults } from "./perf";
 import { FIRST_PROFILE, STANDARD_PROFILE, prefs, replacePrefs, type Profile } from "./prefs";
 import { normalizeVin } from "./vin";
+import { readText, removeKey } from "./storage";
 
 export interface ProfileData {
   journeys: string[];
@@ -43,7 +44,7 @@ export async function profileData(p: Profile): Promise<ProfileData> {
     drives: drivesOf(p.id).length,
     perf: loadPerfResults().filter((r) => (r.profileId ?? FIRST_PROFILE) === p.id).length,
     fills: p.fills.length,
-    meters: localStorage.getItem(`trips:${p.id}`) !== null || localStorage.getItem(`fill:${p.id}`) !== null,
+    meters: readText(`trips:${p.id}`) !== null || readText(`fill:${p.id}`) !== null,
     links: prefs().linkProfiles.filter((l) => l.carProfile === p.id).length,
     history: history.filter((e: HistoryEntry) => mine(e.vehicle.profileId, e.vehicle.vin)).map((e) => e.id),
   };
@@ -65,8 +66,7 @@ export async function deleteProfile(p: Profile, d: ProfileData): Promise<boolean
     await api.historyRemoveProfileData({ profileId: p.id, profileName: p.name, vin: p.vin, demo: false, timeZone: null });
     if (!clearDrives(p.id)) return false;
     if (!savePerfResults(loadPerfResults().filter((r) => (r.profileId ?? FIRST_PROFILE) !== p.id))) return false;
-    localStorage.removeItem(`trips:${p.id}`);
-    localStorage.removeItem(`fill:${p.id}`);
+    if (!removeKey(`trips:${p.id}`) || !removeKey(`fill:${p.id}`)) return false;
     const current = prefs();
     const profiles = current.profiles.filter((x) => x.id !== p.id);
     replacePrefs({

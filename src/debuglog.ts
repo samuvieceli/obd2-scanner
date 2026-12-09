@@ -12,6 +12,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getLang, msgs } from "./i18n";
 import { prefs, type Prefs } from "./prefs";
 import { notSaving, on as observe, state } from "./store";
+import { readText, storedKeys } from "./storage";
 
 export type DebugCat = "ui" | "error" | "config" | "perf";
 
@@ -138,14 +139,8 @@ export function sendContext() {
   const scope = debugScope();
   if (!accepting || !scope) return;
   const p = prefs();
-  let theme: string | null = null;
-  let storageKeys: string[] = [];
-  try {
-    theme = localStorage.getItem("theme");
-    storageKeys = Object.keys(localStorage).sort();
-  } catch {
-    /* storage blocked */
-  }
+  const theme = readText("theme");
+  const storageKeys = storedKeys();
   const settings = settingsSnapshot(p, {
     lang: getLang(),
     theme,

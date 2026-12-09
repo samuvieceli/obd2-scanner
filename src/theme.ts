@@ -1,3 +1,5 @@
+import { readText, writeText } from "./storage";
+
 export const THEMES = ["system", "dark", "light", "night", "contrast", "amber", "terminal", "paper"] as const;
 export type Theme = (typeof THEMES)[number];
 
@@ -13,12 +15,8 @@ export const THEME_SWATCH: Record<Exclude<Theme, "system">, string[]> = {
 };
 
 export function getTheme(): Theme {
-  try {
-    const v = localStorage.getItem("theme");
-    if (v && (THEMES as readonly string[]).includes(v)) return v as Theme;
-  } catch {
-    /* ignore */
-  }
+  const v = readText("theme");
+  if (v && (THEMES as readonly string[]).includes(v)) return v as Theme;
   return "dark";
 }
 
@@ -26,11 +24,7 @@ export function applyTheme(theme: Theme = getTheme(), remember = true) {
   const root = document.documentElement;
   if (theme === "system") root.removeAttribute("data-theme");
   else root.setAttribute("data-theme", theme);
-  try {
-    if (remember) localStorage.setItem("theme", theme);
-  } catch {
-    /* ignore */
-  }
+  if (remember) writeText("theme", theme);
   window.dispatchEvent(new Event("themechange"));
 }
 
