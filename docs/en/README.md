@@ -47,6 +47,8 @@ Details and troubleshooting: [COMO-USAR.md](COMO-USAR.md).
 
 **Speed and connection quality tests (separate tool):** [TESTE-VELOCIDADE.md](TESTE-VELOCIDADE.md).
 
+**Discovering manufacturer readings on the Onix (separate tool):** [DESCOBERTA-PIDS.md](DESCOBERTA-PIDS.md).
+
 **Want to read or change the code without knowing how to program?** Start with the [beginner's guide](GUIA-INICIANTE.md).
 
 ## For developers

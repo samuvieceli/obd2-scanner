@@ -4,7 +4,7 @@ Diagramas de todos os componentes do OBD2 Scanner, em linguagem simples. O GitHu
 
 > **Regra do projeto:** quem mudar, criar ou remover um componente atualiza este arquivo no mesmo commit.
 
-Sumário: [1. Visão geral](#1-visão-geral) · [2. Do carro até a tela](#2-do-carro-até-a-tela) · [3. Formas de conectar](#3-formas-de-conectar) · [4. Motor (obd-core)](#4-motor-obd-core) · [5. Saúde da conexão](#5-saúde-da-conexão-travamento-e-reconexão) · [6. Telas e módulos da interface](#6-telas-e-módulos-da-interface) · [7. Perfis e unidades](#7-perfis-de-veículos-e-unidades) · [8. Onde os dados ficam guardados](#8-onde-os-dados-ficam-guardados) · [8a. Teste de velocidade](#8a-ferramenta-de-teste-de-velocidade-fora-do-app) · [9. Verificação automática (CI)](#9-verificação-automática-ci)
+Sumário: [1. Visão geral](#1-visão-geral) · [2. Do carro até a tela](#2-do-carro-até-a-tela) · [3. Formas de conectar](#3-formas-de-conectar) · [4. Motor (obd-core)](#4-motor-obd-core) · [5. Saúde da conexão](#5-saúde-da-conexão-travamento-e-reconexão) · [6. Telas e módulos da interface](#6-telas-e-módulos-da-interface) · [7. Perfis e unidades](#7-perfis-de-veículos-e-unidades) · [8. Onde os dados ficam guardados](#8-onde-os-dados-ficam-guardados) · [8a. Teste de velocidade](#8a-ferramenta-de-teste-de-velocidade-fora-do-app) · [8b. Descoberta de leituras](#8b-ferramenta-de-descoberta-de-leituras-da-montadora-fora-do-app) · [9. Verificação automática (CI)](#9-verificação-automática-ci)
 
 ---
 
@@ -760,6 +760,33 @@ flowchart LR
 ```
 
 *Legenda: a ferramenta reaproveita o núcleo do programa sem alterá-lo; o simulador deixa testar tudo sem carro.*
+
+---
+
+## 8b. Ferramenta de descoberta de leituras da montadora (fora do app)
+
+Programa separado, que **não entra no instalador**: pergunta às centrais do motor (`DA11`) e do câmbio (`DA18`) do Onix quais identificadores do serviço 22 existem, primeiro as candidatas do OBDb e depois todos os números, e grava as respostas para descobrir o que é cada leitura. Só lê, continua de onde parou e para sozinho se o carro deixar de responder. Passo a passo em [DESCOBERTA-PIDS.md](DESCOBERTA-PIDS.md).
+
+```mermaid
+flowchart LR
+    subgraph ferramenta["obd2-descoberta (crate separada)"]
+        cand["Candidatas do OBDb<br/>(candidatas_gm.json)"]
+        varre["Varredura 0000-FFFF<br/>motor e câmbio"]
+        grava["Gravação em ciclo<br/>com marcas das etapas"]
+        arq["descoberta-onix.csv<br/>e resumo, sem chassi"]
+    end
+    nucleo["obd-core<br/>read_manufacturer (só 21/22)<br/>e filtro de leitura"]
+    carro["Adaptador no carro"]
+    simul["Onix simulado<br/>(testes, sem carro)"]
+    cand --> varre --> arq
+    arq --> grava
+    varre --> nucleo
+    grava --> nucleo
+    nucleo --> carro
+    nucleo -.-> simul
+```
+
+*Legenda: a ferramenta reaproveita o núcleo do programa sem alterá-lo; as leituras confirmadas entram depois no perfil do Onix.*
 
 ---
 

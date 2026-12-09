@@ -4,7 +4,7 @@ Diagrams of all the components of OBD2 Scanner, in plain language. GitHub draws 
 
 > **Project rule:** whoever changes, creates or removes a component updates this file in the same commit (and its Portuguese original, `docs/DIAGRAMAS.md`).
 
-Contents: [1. Overview](#1-overview) · [2. From the car to the screen](#2-from-the-car-to-the-screen) · [3. Ways to connect](#3-ways-to-connect) · [4. Engine (obd-core)](#4-engine-obd-core) · [5. Connection health](#5-connection-health-freezes-and-reconnection) · [6. Screens and interface modules](#6-screens-and-interface-modules) · [7. Profiles and units](#7-vehicle-profiles-and-units) · [8. Where the data is stored](#8-where-the-data-is-stored) · [8a. Speed test tool](#8a-speed-test-tool-outside-the-app) · [9. Automatic checks (CI)](#9-automatic-checks-ci)
+Contents: [1. Overview](#1-overview) · [2. From the car to the screen](#2-from-the-car-to-the-screen) · [3. Ways to connect](#3-ways-to-connect) · [4. Engine (obd-core)](#4-engine-obd-core) · [5. Connection health](#5-connection-health-freezes-and-reconnection) · [6. Screens and interface modules](#6-screens-and-interface-modules) · [7. Profiles and units](#7-vehicle-profiles-and-units) · [8. Where the data is stored](#8-where-the-data-is-stored) · [8a. Speed test tool](#8a-speed-test-tool-outside-the-app) · [8b. Reading discovery](#8b-manufacturer-reading-discovery-tool-outside-the-app) · [9. Automatic checks (CI)](#9-automatic-checks-ci)
 
 ---
 
@@ -760,6 +760,33 @@ flowchart LR
 ```
 
 *Caption: the tool reuses the program's core without changing it; the simulator lets everything be tested without a car.*
+
+---
+
+## 8b. Manufacturer reading discovery tool (outside the app)
+
+A separate program that is **not in the installer**: it asks the Onix engine (`DA11`) and transmission (`DA18`) units which service 22 identifiers exist, first the OBDb candidates and then every number, and records the answers to work out what each reading is. It is read only, carries on where it stopped and stops by itself if the car stops answering. Step by step in [DESCOBERTA-PIDS.md](DESCOBERTA-PIDS.md).
+
+```mermaid
+flowchart LR
+    subgraph ferramenta["obd2-descoberta (separate crate)"]
+        cand["OBDb candidates<br/>(candidatas_gm.json)"]
+        varre["Sweep 0000-FFFF<br/>engine and transmission"]
+        grava["Loop recording<br/>with stage marks"]
+        arq["descoberta-onix.csv<br/>and summary, no VIN"]
+    end
+    nucleo["obd-core<br/>read_manufacturer (21/22 only)<br/>and read-only filter"]
+    carro["Adapter in the car"]
+    simul["Simulated Onix<br/>(tests, no car)"]
+    cand --> varre --> arq
+    arq --> grava
+    varre --> nucleo
+    grava --> nucleo
+    nucleo --> carro
+    nucleo -.-> simul
+```
+
+*Legend: the tool reuses the program's core without changing it; confirmed readings are added to the Onix profile later.*
 
 ---
 

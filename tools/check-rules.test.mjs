@@ -178,6 +178,7 @@ describe("verificador de regras", () => {
   it("T21: regras exigidas pela área mexida", () => {
     expect(requiredRules(["crates/obd-core/src/elm.rs"])).toEqual(["P1", "P2", "P8"]);
     expect(requiredRules(["crates/obd-teste-velocidade/src/lib.rs"])).toEqual(["P1", "P2", "P8"]);
+    expect(requiredRules(["crates/obd-descoberta-did/src/lib.rs"])).toEqual(["P1", "P2", "P8"]);
     expect(requiredRules(["crates/obd-core/data/dtc_brands.json"])).toEqual(["P1", "P2", "P5", "P8", "P16"]);
     expect(requiredRules(["src-tauri/windows/installer-hooks.nsh", "tools/testar-instalador.ps1"])).toEqual(["T20"]);
     expect(requiredRules(["index.html"])).toEqual(["P9"]);
