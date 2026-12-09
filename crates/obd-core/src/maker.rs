@@ -694,7 +694,9 @@ mod tests {
                 .all(|p| p.service == 0x22 && p.description.is_some())
         );
         for p in &readings {
-            let unit = if p.identifier == "1940" || p.identifier == "280D" {
+            // 1940 comes from the engine unit too (same value in the car
+            // test), so only 280D needs the transmission's address.
+            let unit = if p.identifier == "280D" {
                 "18DA18F1"
             } else {
                 "18DA11F1"

@@ -32,6 +32,7 @@ const DIDS: &[(&str, u16, &[u8])] = &[
     ("11", 0x20E3, &[0x00, 0x32]), // pressão do turbo
     ("11", 0x005C, &[0x7B]),       // óleo 83 °C
     ("18", 0x1940, &[0x70]),       // câmbio 72 °C
+    ("18", 0x280D, &[0x6E]),       // câmbio, segunda leitura 70 °C
 ];
 
 #[derive(Debug, Clone, Copy)]

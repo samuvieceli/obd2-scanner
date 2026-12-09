@@ -59,7 +59,14 @@ fn no_onix_que_aceita_tudo_as_ideias_ganham_da_atual() {
         assert!(x.pct_falha == 0.0);
     }
     assert!(de(&c, "geral").at_por_volta == 0.0);
-    assert!(de(&c, "motor").at_por_volta < 0.5);
+    // A troca para o câmbio (1 vez por segundo) pesa mais em máquina lenta,
+    // com poucas voltas em 400 ms: compara com a atual em vez de um número fixo.
+    assert!(
+        de(&c, "motor").at_por_volta < atual.at_por_volta / 2.0,
+        "motor {} x atual {}",
+        de(&c, "motor").at_por_volta,
+        atual.at_por_volta
+    );
     // Ler o turbo menos vezes nunca é recomendado; o câmbio lento pode.
     assert!(!de(&c, "turbo_devagar").veredito.starts_with("MELHOR"));
     assert!(!de(&c, "sp_turbo_devagar").veredito.starts_with("MELHOR"));

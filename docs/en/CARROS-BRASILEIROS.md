@@ -145,8 +145,8 @@ The workshop guides studied cover the **2020–2021 Onix Plus 1.0 Turbo** with p
   in four states (cold key-on, cold start, normal drive, hot idle). Added as **verified**, because they matched the
   standard PIDs or the dashboard: ignition voltage (`22 1141`), time since start (`22 11A1`), current gear
   (`22 3201`), fuel flow (`22 009D`) remaining oil life (`22 4DC0`, 85 % as on the dashboard) and, after a 27-minute recording, injection time (`22 12C3`, matches intake air per RPM), desired intake pressure (`22 328A`, follows the manifold pressure) and boost above atmosphere (`22 20E3`). Added as
-  **experimental** (shown only with **Show experimental parameters**): transmission temperatures (`22 1940` and
-  `22 280D` on the transmission unit), A/C refrigerant pressure (`22 1564`), ethanol content (`22 0052`), fuel level (`22 002F`),
+  **experimental** (shown only with **Show experimental parameters**): transmission temperatures (`22 1940`,
+  read from the engine unit, which passes on the same value, and `22 280D` on the transmission unit; both every 5 s), A/C refrigerant pressure (`22 1564`), ethanol content (`22 0052`), fuel level (`22 002F`),
   radiator fan (`22 13AF`), air filter life (`22 36A7`) and misfire counts per cylinder (`22 1201` to `22 1203`).
   None of them raises alerts or feeds the diagnosis. `22 1154` repeats `22 005C`, and `22 000D`, `0010` and `0042`
   repeat standard PIDs, so they were left out.
