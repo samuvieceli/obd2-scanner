@@ -95,7 +95,7 @@ testes do projeto em carros vendidos no Brasil.
 | Toyota Yaris | 701 | 517 |
 | Toyota Corolla | 1.031 | 577 (inclui o híbrido) |
 | Toyota RAV4 Hybrid XA50 (A25A-FXS) | 9 | 9 (amostras de 2023 e 2025) |
-| Chevrolet Onix (Brasil) | 19 | 6 (conferidos em um 2022; os outros 13 são experimentais) |
+| Chevrolet Onix (Brasil) | 19 | 9 (conferidos em um 2022; os outros 10 são experimentais) |
 | Ford Ranger | 215 | 153 (não conferidos para 2005 a 2018, outra geração) |
 | Mitsubishi L200 Triton | 200 | 126 |
 
@@ -143,10 +143,11 @@ e na Tracker 1.0 turbo 2021–2024. Ano-modelo, motor e versão da central ajuda
 - **Leituras da viagem de descoberta (09/12/2026):** a [ferramenta de descoberta](DESCOBERTA-PIDS.md) gravou o Onix 2022
   em quatro situações (ignição ligada a frio, partida a frio, uso normal, motor quente parado). Entraram como
   **conferidas**, por baterem com os PIDs padrão ou com o painel: tensão da ignição (`22 1141`), tempo desde a
-  partida (`22 11A1`), marcha engatada (`22 3201`), vazão de combustível (`22 009D`) e vida útil do óleo (`22 4DC0`,
-  85 % igual ao painel). Entraram como **experimentais** (só aparecem com **Mostrar parâmetros experimentais**):
+  partida (`22 11A1`), marcha engatada (`22 3201`), vazão de combustível (`22 009D`), vida útil do óleo (`22 4DC0`,
+  85 % igual ao painel) e, depois de uma gravação de 27 minutos, tempo de injeção (`22 12C3`, bate com o ar que entra por rotação),
+  pressão de admissão desejada (`22 328A`, acompanha a pressão do coletor) e pressão do turbo acima da atmosférica (`22 20E3`). Entraram como **experimentais** (só aparecem com **Mostrar parâmetros experimentais**):
   temperaturas do câmbio (`22 1940`, lida da central do motor, que repassa o mesmo valor, e `22 280D` na central do câmbio; as duas a cada 5 s), pressão do gás do ar-condicionado (`22 1564`),
-  pressão do turbo (`22 20E3`), pressão de admissão desejada (`22 328A`), tempo de injeção (`22 12C3`), teor de
+  teor de
   etanol (`22 0052`), nível de combustível (`22 002F`), ventoinha (`22 13AF`), vida do filtro de ar (`22 36A7`) e
   falhas de ignição por cilindro (`22 1201` a `22 1203`). Nenhuma delas gera alertas ou entra no diagnóstico.
   `22 1154` repete `22 005C` e `22 000D`, `0010` e `0042` repetem PIDs padrão, por isso ficaram de fora.

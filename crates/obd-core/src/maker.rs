@@ -684,7 +684,10 @@ mod tests {
             .filter(|p| p.verified)
             .map(|p| p.identifier.as_str())
             .collect();
-        assert_eq!(verified, ["005C", "1141", "11A1", "3201", "009D", "4DC0"]);
+        assert_eq!(
+            verified,
+            ["005C", "1141", "11A1", "3201", "009D", "4DC0", "20E3", "328A", "12C3"]
+        );
         assert!(
             readings
                 .iter()
