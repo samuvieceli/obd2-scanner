@@ -157,6 +157,9 @@ impl Ctx {
                 | "fuel_level"
                 | "oil_temp"
                 | "mfr_onix_oil_temp"
+                | "mfr_onix_trans_temp"
+                | "mfr_onix_trans_temp_2"
+                | "mfr_onix_fuel_level"
                 | "odometer"
                 | "run_time"
                 | "baro_pressure"
@@ -171,7 +174,9 @@ impl Ctx {
                 | "intake_temp_b2s1"
                 | "intake_temp_b2s2"
                 | "intake_temp_b2s3" => Duration::from_secs(1),
-                "ethanol_percent" => Duration::from_secs(5),
+                "ethanol_percent" | "mfr_onix_ethanol" => Duration::from_secs(5),
+                // They change over thousands of kilometres.
+                "mfr_onix_oil_life" | "mfr_onix_air_filter_life" => Duration::from_secs(30),
                 _ => continue,
             };
             self.next_sample.insert(key.clone(), now + interval);

@@ -2,7 +2,11 @@
   "id": "chevrolet-onix-br",
   "make": "Chevrolet",
   "model": "Onix (Brasil)",
-  "required_years": { "years": [2022] },
+  "required_years": {
+    "years": [
+      2022
+    ]
+  },
   "commands": [
     {
       "hdr": "DA11",
@@ -23,6 +27,409 @@
           "add": -40,
           "min": -40,
           "max": 160
+        }
+      ]
+    },
+    {
+      "hdr": "DA11",
+      "rax": "18DAF111",
+      "svc": 34,
+      "id": "1141",
+      "signals": [
+        {
+          "key": "mfr_onix_ignition_voltage",
+          "name": "Ignition voltage",
+          "name_pt": "Tensão da ignição",
+          "description": "Supply voltage seen by the engine control unit. Verified on a Brazilian 2022 Onix.",
+          "description_pt": "Tensão de alimentação vista pela central do motor. Conferida em um Onix 2022 brasileiro.",
+          "group": "Electrical",
+          "unit": "V",
+          "bix": 0,
+          "len": 8,
+          "factor": 0.1,
+          "min": 0,
+          "max": 25.5
+        }
+      ]
+    },
+    {
+      "hdr": "DA11",
+      "rax": "18DAF111",
+      "svc": 34,
+      "id": "11A1",
+      "signals": [
+        {
+          "key": "mfr_onix_time_since_start",
+          "name": "Time since engine start",
+          "name_pt": "Tempo desde a partida",
+          "description": "Seconds since the engine was started. Verified on a Brazilian 2022 Onix.",
+          "description_pt": "Segundos desde que o motor foi ligado. Conferida em um Onix 2022 brasileiro.",
+          "group": "Engine",
+          "unit": "s",
+          "bix": 0,
+          "len": 16,
+          "min": 0,
+          "max": 65535
+        }
+      ]
+    },
+    {
+      "hdr": "DA11",
+      "rax": "18DAF111",
+      "svc": 34,
+      "id": "3201",
+      "signals": [
+        {
+          "key": "mfr_onix_gear",
+          "name": "Current gear",
+          "name_pt": "Marcha engatada",
+          "description": "Gear engaged (0 = none, 1 to 6). Verified on a Brazilian 2022 Onix.",
+          "description_pt": "Marcha engatada (0 = nenhuma, 1 a 6). Conferida em um Onix 2022 brasileiro.",
+          "group": "Transmission",
+          "unit": "",
+          "bix": 0,
+          "len": 8,
+          "min": 0,
+          "max": 6
+        }
+      ]
+    },
+    {
+      "hdr": "DA11",
+      "rax": "18DAF111",
+      "svc": 34,
+      "id": "009D",
+      "signals": [
+        {
+          "key": "mfr_onix_fuel_flow",
+          "name": "Fuel flow",
+          "name_pt": "Vazão de combustível",
+          "description": "Fuel mass the engine control unit injects per second. Verified on a Brazilian 2022 Onix.",
+          "description_pt": "Massa de combustível que a central injeta por segundo. Conferida em um Onix 2022 brasileiro.",
+          "group": "Fuel",
+          "unit": "g/s",
+          "bix": 0,
+          "len": 16,
+          "factor": 0.02,
+          "min": 0,
+          "max": 20
+        }
+      ]
+    },
+    {
+      "hdr": "DA11",
+      "rax": "18DAF111",
+      "svc": 34,
+      "id": "4DC0",
+      "signals": [
+        {
+          "key": "mfr_onix_oil_life",
+          "name": "Remaining oil life",
+          "name_pt": "Vida útil restante do óleo",
+          "description": "Oil life left until the next change, as shown on the dashboard. Verified on a Brazilian 2022 Onix.",
+          "description_pt": "Vida útil do óleo até a próxima troca, a mesma do painel. Conferida em um Onix 2022 brasileiro.",
+          "group": "Engine",
+          "unit": "%",
+          "bix": 0,
+          "len": 8,
+          "factor": 0.39215686274509803,
+          "min": 0,
+          "max": 100
+        }
+      ]
+    },
+    {
+      "hdr": "DA18",
+      "rax": "18DAF118",
+      "svc": 34,
+      "id": "1940",
+      "dbg": true,
+      "signals": [
+        {
+          "key": "mfr_onix_trans_temp",
+          "name": "Transmission fluid temperature",
+          "name_pt": "Temperatura do fluido do câmbio",
+          "description": "Transmission fluid temperature reported by the transmission control unit. Experimental: seen on a Brazilian 2022 Onix, meaning not yet confirmed.",
+          "description_pt": "Temperatura do fluido do câmbio informada pela central do câmbio. Experimental: observada em um Onix 2022 brasileiro, significado ainda não confirmado.",
+          "group": "Transmission",
+          "unit": "°C",
+          "bix": 0,
+          "len": 8,
+          "add": -40,
+          "min": -40,
+          "max": 215
+        }
+      ]
+    },
+    {
+      "hdr": "DA18",
+      "rax": "18DAF118",
+      "svc": 34,
+      "id": "280D",
+      "dbg": true,
+      "signals": [
+        {
+          "key": "mfr_onix_trans_temp_2",
+          "name": "Transmission temperature (second reading)",
+          "name_pt": "Temperatura do câmbio (segunda leitura)",
+          "description": "Second transmission temperature, 1 to 5 °C above the first. Experimental: seen on a Brazilian 2022 Onix, meaning not yet confirmed.",
+          "description_pt": "Segunda temperatura do câmbio, de 1 a 5 °C acima da primeira. Experimental: observada em um Onix 2022 brasileiro, significado ainda não confirmado.",
+          "group": "Transmission",
+          "unit": "°C",
+          "bix": 0,
+          "len": 8,
+          "add": -40,
+          "min": -40,
+          "max": 215
+        }
+      ]
+    },
+    {
+      "hdr": "DA11",
+      "rax": "18DAF111",
+      "svc": 34,
+      "id": "1564",
+      "dbg": true,
+      "signals": [
+        {
+          "key": "mfr_onix_ac_pressure",
+          "name": "A/C high-side pressure",
+          "name_pt": "Pressão do gás do ar-condicionado",
+          "description": "Refrigerant pressure; it cycles with the compressor. Experimental: seen on a Brazilian 2022 Onix, meaning not yet confirmed.",
+          "description_pt": "Pressão do gás refrigerante; sobe e desce com o compressor. Experimental: observada em um Onix 2022 brasileiro, significado ainda não confirmado.",
+          "group": "Climate",
+          "unit": "kPa",
+          "bix": 0,
+          "len": 8,
+          "factor": 13.9,
+          "min": 0,
+          "max": 3545
+        }
+      ]
+    },
+    {
+      "hdr": "DA11",
+      "rax": "18DAF111",
+      "svc": 34,
+      "id": "20E3",
+      "dbg": true,
+      "signals": [
+        {
+          "key": "mfr_onix_boost",
+          "name": "Boost pressure above atmosphere",
+          "name_pt": "Pressão do turbo acima da atmosférica",
+          "description": "Turbo pressure relative to the outside air. Experimental: seen on a Brazilian 2022 Onix, meaning not yet confirmed.",
+          "description_pt": "Pressão do turbo em relação ao ar externo. Experimental: observada em um Onix 2022 brasileiro, significado ainda não confirmado.",
+          "group": "Engine",
+          "unit": "kPa",
+          "bix": 0,
+          "len": 16,
+          "factor": 0.01,
+          "min": 0,
+          "max": 655.35
+        }
+      ]
+    },
+    {
+      "hdr": "DA11",
+      "rax": "18DAF111",
+      "svc": 34,
+      "id": "328A",
+      "dbg": true,
+      "signals": [
+        {
+          "key": "mfr_onix_intake_pressure_desired",
+          "name": "Desired intake pressure (absolute)",
+          "name_pt": "Pressão de admissão desejada (absoluta)",
+          "description": "Intake pressure the engine control unit is asking for. Experimental: seen on a Brazilian 2022 Onix, meaning not yet confirmed.",
+          "description_pt": "Pressão de admissão que a central está pedindo. Experimental: observada em um Onix 2022 brasileiro, significado ainda não confirmado.",
+          "group": "Engine",
+          "unit": "kPa",
+          "bix": 0,
+          "len": 16,
+          "factor": 0.01,
+          "min": 0,
+          "max": 655.35
+        }
+      ]
+    },
+    {
+      "hdr": "DA11",
+      "rax": "18DAF111",
+      "svc": 34,
+      "id": "12C3",
+      "dbg": true,
+      "signals": [
+        {
+          "key": "mfr_onix_injection_time",
+          "name": "Injection time",
+          "name_pt": "Tempo de injeção",
+          "description": "How long each injector stays open. Experimental: seen on a Brazilian 2022 Onix, meaning not yet confirmed.",
+          "description_pt": "Quanto tempo cada bico injetor fica aberto. Experimental: observada em um Onix 2022 brasileiro, significado ainda não confirmado.",
+          "group": "Fuel",
+          "unit": "ms",
+          "bix": 0,
+          "len": 16,
+          "factor": 0.015,
+          "min": 0,
+          "max": 983
+        }
+      ]
+    },
+    {
+      "hdr": "DA11",
+      "rax": "18DAF111",
+      "svc": 34,
+      "id": "0052",
+      "dbg": true,
+      "signals": [
+        {
+          "key": "mfr_onix_ethanol",
+          "name": "Ethanol content",
+          "name_pt": "Teor de etanol",
+          "description": "Share of ethanol in the fuel, as the engine control unit estimates it. Experimental: seen on a Brazilian 2022 Onix, meaning not yet confirmed.",
+          "description_pt": "Parte de etanol no combustível, estimada pela central. Experimental: observada em um Onix 2022 brasileiro, significado ainda não confirmado.",
+          "group": "Fuel",
+          "unit": "%",
+          "bix": 0,
+          "len": 8,
+          "factor": 0.39215686274509803,
+          "min": 0,
+          "max": 100
+        }
+      ]
+    },
+    {
+      "hdr": "DA11",
+      "rax": "18DAF111",
+      "svc": 34,
+      "id": "002F",
+      "dbg": true,
+      "signals": [
+        {
+          "key": "mfr_onix_fuel_level",
+          "name": "Fuel level",
+          "name_pt": "Nível de combustível",
+          "description": "Fuel tank level. Experimental: seen on a Brazilian 2022 Onix, meaning not yet confirmed.",
+          "description_pt": "Nível do tanque de combustível. Experimental: observada em um Onix 2022 brasileiro, significado ainda não confirmado.",
+          "group": "Fuel",
+          "unit": "%",
+          "bix": 0,
+          "len": 8,
+          "factor": 0.39215686274509803,
+          "min": 0,
+          "max": 100
+        }
+      ]
+    },
+    {
+      "hdr": "DA11",
+      "rax": "18DAF111",
+      "svc": 34,
+      "id": "13AF",
+      "dbg": true,
+      "signals": [
+        {
+          "key": "mfr_onix_fan",
+          "name": "Radiator fan",
+          "name_pt": "Ventoinha do radiador",
+          "description": "Fan command (0 = off, 100 = on). Experimental: seen on a Brazilian 2022 Onix, meaning not yet confirmed.",
+          "description_pt": "Comando da ventoinha (0 = desligada, 100 = ligada). Experimental: observada em um Onix 2022 brasileiro, significado ainda não confirmado.",
+          "group": "Engine",
+          "unit": "%",
+          "bix": 0,
+          "len": 8,
+          "factor": 0.39215686274509803,
+          "min": 0,
+          "max": 100
+        }
+      ]
+    },
+    {
+      "hdr": "DA11",
+      "rax": "18DAF111",
+      "svc": 34,
+      "id": "36A7",
+      "dbg": true,
+      "signals": [
+        {
+          "key": "mfr_onix_air_filter_life",
+          "name": "Remaining air filter life",
+          "name_pt": "Vida útil restante do filtro de ar",
+          "description": "Air filter life left until replacement. Experimental: seen on a Brazilian 2022 Onix, meaning not yet confirmed.",
+          "description_pt": "Vida útil do filtro de ar até a troca. Experimental: observada em um Onix 2022 brasileiro, significado ainda não confirmado.",
+          "group": "Engine",
+          "unit": "%",
+          "bix": 0,
+          "len": 16,
+          "min": 0,
+          "max": 100
+        }
+      ]
+    },
+    {
+      "hdr": "DA11",
+      "rax": "18DAF111",
+      "svc": 34,
+      "id": "1201",
+      "dbg": true,
+      "signals": [
+        {
+          "key": "mfr_onix_misfire_cyl1",
+          "name": "Misfire count, cylinder 1",
+          "name_pt": "Falhas de ignição, cilindro 1",
+          "description": "Recent misfire count for cylinder 1. Experimental: seen on a Brazilian 2022 Onix, meaning not yet confirmed.",
+          "description_pt": "Contagem recente de falhas de ignição no cilindro 1. Experimental: observada em um Onix 2022 brasileiro, significado ainda não confirmado.",
+          "group": "Engine",
+          "unit": "",
+          "bix": 0,
+          "len": 16,
+          "min": 0,
+          "max": 65535
+        }
+      ]
+    },
+    {
+      "hdr": "DA11",
+      "rax": "18DAF111",
+      "svc": 34,
+      "id": "1202",
+      "dbg": true,
+      "signals": [
+        {
+          "key": "mfr_onix_misfire_cyl2",
+          "name": "Misfire count, cylinder 2",
+          "name_pt": "Falhas de ignição, cilindro 2",
+          "description": "Recent misfire count for cylinder 2. Experimental: seen on a Brazilian 2022 Onix, meaning not yet confirmed.",
+          "description_pt": "Contagem recente de falhas de ignição no cilindro 2. Experimental: observada em um Onix 2022 brasileiro, significado ainda não confirmado.",
+          "group": "Engine",
+          "unit": "",
+          "bix": 0,
+          "len": 16,
+          "min": 0,
+          "max": 65535
+        }
+      ]
+    },
+    {
+      "hdr": "DA11",
+      "rax": "18DAF111",
+      "svc": 34,
+      "id": "1203",
+      "dbg": true,
+      "signals": [
+        {
+          "key": "mfr_onix_misfire_cyl3",
+          "name": "Misfire count, cylinder 3",
+          "name_pt": "Falhas de ignição, cilindro 3",
+          "description": "Recent misfire count for cylinder 3. Experimental: seen on a Brazilian 2022 Onix, meaning not yet confirmed.",
+          "description_pt": "Contagem recente de falhas de ignição no cilindro 3. Experimental: observada em um Onix 2022 brasileiro, significado ainda não confirmado.",
+          "group": "Engine",
+          "unit": "",
+          "bix": 0,
+          "len": 16,
+          "min": 0,
+          "max": 65535
         }
       ]
     }

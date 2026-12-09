@@ -95,7 +95,7 @@ testes do projeto em carros vendidos no Brasil.
 | Toyota Yaris | 701 | 517 |
 | Toyota Corolla | 1.031 | 577 (inclui o híbrido) |
 | Toyota RAV4 Hybrid XA50 (A25A-FXS) | 9 | 9 (amostras de 2023 e 2025) |
-| Chevrolet Onix (Brasil) | 1 | 1 (temperatura do óleo em um 2022) |
+| Chevrolet Onix (Brasil) | 19 | 6 (conferidos em um 2022; os outros 13 são experimentais) |
 | Ford Ranger | 215 | 153 (não conferidos para 2005 a 2018, outra geração) |
 | Mitsubishi L200 Triton | 200 | 126 |
 
@@ -140,9 +140,16 @@ e na Tracker 1.0 turbo 2021–2024. Ano-modelo, motor e versão da central ajuda
   (`22 005C`) quando o chassi indica ano-modelo 2022. A leitura coincidiu com `22 1154` a frio,
   após desligar o motor e ao fim de um trajeto, de 23 a 81 °C. No ensaio, a central respondeu por CAN de 29 bits
   com o ELM327. Selecione o perfil e verifique os parâmetros da montadora no carro conectado.
-- **Câmbio em estudo:** `22 1940` e `22 280D` acompanharam o aquecimento, com diferenças de 1 a 5 °C.
-  As [capturas do Trax](https://pelican.clutch.engineering/cars/chevrolet/trax/parameters) descrevem os dois como leituras de temperatura do fluido. O número de
-  sensores e a origem de cada valor no Onix seguem em investigação.
+- **Leituras da viagem de descoberta (09/12/2026):** a [ferramenta de descoberta](DESCOBERTA-PIDS.md) gravou o Onix 2022
+  em quatro situações (ignição ligada a frio, partida a frio, uso normal, motor quente parado). Entraram como
+  **conferidas**, por baterem com os PIDs padrão ou com o painel: tensão da ignição (`22 1141`), tempo desde a
+  partida (`22 11A1`), marcha engatada (`22 3201`), vazão de combustível (`22 009D`) e vida útil do óleo (`22 4DC0`,
+  85 % igual ao painel). Entraram como **experimentais** (só aparecem com **Mostrar parâmetros experimentais**):
+  temperaturas do câmbio (`22 1940` e `22 280D` na central do câmbio), pressão do gás do ar-condicionado (`22 1564`),
+  pressão do turbo (`22 20E3`), pressão de admissão desejada (`22 328A`), tempo de injeção (`22 12C3`), teor de
+  etanol (`22 0052`), nível de combustível (`22 002F`), ventoinha (`22 13AF`), vida do filtro de ar (`22 36A7`) e
+  falhas de ignição por cilindro (`22 1201` a `22 1203`). Nenhuma delas gera alertas ou entra no diagnóstico.
+  `22 1154` repete `22 005C` e `22 000D`, `0010` e `0042` repetem PIDs padrão, por isso ficaram de fora.
 
 [Fontes e licenças](CREDITOS.md) registra os guias de oficina e as referências de aplicação e conexão.
 
