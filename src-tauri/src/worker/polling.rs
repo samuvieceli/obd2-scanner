@@ -433,6 +433,10 @@ const PERFORMANCE_ALWAYS: &[&str] = &[
     "intake_map_a",
     "boost_pressure_a",
     "engine_load",
+    // Manufacturer turbo readings (owner, 09/12/2026, together with the
+    // engine route of PR #261: one read costs ~15 ms instead of ~95 ms).
+    "mfr_onix_boost",
+    "mfr_onix_intake_pressure_desired",
 ];
 
 /// Speed, rpm, throttle, manifold pressure and load in every cycle (in as
@@ -460,7 +464,12 @@ pub(super) fn performance_groups(ctx: &Ctx, keys: Vec<String>, multi: bool) -> V
         .into_iter()
         .filter(|key| {
             let pid = pid::find_by_key(key).map(|def| def.pid);
-            match pid.and_then(|pid| fixed.iter_mut().find(|g| g.pids.contains(&pid))) {
+            let request = maker::request_of(key);
+            let shared = fixed.iter_mut().find(|g| {
+                pid.is_some_and(|pid| g.pids.contains(&pid))
+                    || request.is_some_and(|id| g.maker == Some(id))
+            });
+            match shared {
                 Some(group) => {
                     group.keys.push(key.clone());
                     false
@@ -504,7 +513,21 @@ pub(super) fn performance_groups(ctx: &Ctx, keys: Vec<String>, multi: bool) -> V
 /// frame with the connection profile, not a group that failed before).
 fn critical_groups(ctx: &Ctx, keys: &[String], capacity: usize) -> Vec<Group> {
     let mut groups: Vec<Group> = Vec::new();
+    let mut maker_groups: Vec<Group> = Vec::new();
     for key in keys {
+        // A manufacturer request is one request per identifier, at the end
+        // of the fixed requests (like the ordinary cycle).
+        if let Some(id) = maker::request_of(key) {
+            match maker_groups.iter_mut().find(|g| g.maker == Some(id)) {
+                Some(group) => group.keys.push(key.clone()),
+                None => maker_groups.push(Group {
+                    pids: vec![],
+                    maker: Some(id),
+                    keys: vec![key.clone()],
+                }),
+            }
+            continue;
+        }
         let Some(pid) = pid::find_by_key(key).map(|def| def.pid) else {
             continue;
         };
@@ -529,6 +552,7 @@ fn critical_groups(ctx: &Ctx, keys: &[String], capacity: usize) -> Vec<Group> {
             keys: vec![key.clone()],
         });
     }
+    groups.extend(maker_groups);
     groups
 }
 
