@@ -45,6 +45,16 @@ struct Model {
     /// the car): the data here is not confirmed for them.
     #[serde(default)]
     other_years: Vec<(u16, u16)>,
+    /// Engine route: the unit that answers the standard live data too, so
+    /// every live reading of this car can go through its address (see
+    /// [`live_route`]). Set only after a car test showed it.
+    live_route: Option<RouteSpec>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RouteSpec {
+    hdr: String,
+    rax: Option<String>,
 }
 
 /// Model years, as OBDb writes them: a range (`from`..=`to`), the years
@@ -450,30 +460,45 @@ pub fn sender_of(RequestId(model, command): RequestId) -> Option<u32> {
 
 impl Command {
     fn addressing(&self) -> Addressing {
-        if self.hdr.len() == 3 {
-            let receive = self.rax.clone().unwrap_or_else(|| {
-                let id = u16::from_str_radix(&self.hdr, 16).unwrap_or(0x7E0);
-                format!("{:03X}", id + 8)
-            });
-            return Addressing {
-                header: self.hdr.clone(),
-                receive,
-                flow_control: self.fc,
-            };
-        }
-        // 29-bit: "DA10" -> header DA10F1, answer 18DAF110 (or the rax).
-        let receive = match self.rax.as_deref() {
-            Some(r) if r.len() == 8 => r.to_string(),
-            Some(r) if r.len() == 6 => format!("18{r}"),
-            Some(r) => format!("18DAF1{r:0>2}"),
-            None => format!("18DAF1{}", &self.hdr[2..]),
-        };
-        Addressing {
-            header: format!("{}F1", self.hdr),
-            receive,
-            flow_control: self.fc,
-        }
+        address(&self.hdr, self.rax.as_deref(), self.fc)
     }
+}
+
+/// Address of a request header as the catalogue writes it.
+fn address(hdr: &str, rax: Option<&str>, fc: bool) -> Addressing {
+    if hdr.len() == 3 {
+        let receive = rax.map(str::to_owned).unwrap_or_else(|| {
+            let id = u16::from_str_radix(hdr, 16).unwrap_or(0x7E0);
+            format!("{:03X}", id + 8)
+        });
+        return Addressing {
+            header: hdr.to_owned(),
+            receive,
+            flow_control: fc,
+        };
+    }
+    // 29-bit: "DA10" -> header DA10F1, answer 18DAF110 (or the rax).
+    let receive = match rax {
+        Some(r) if r.len() == 8 => r.to_string(),
+        Some(r) if r.len() == 6 => format!("18{r}"),
+        Some(r) => format!("18DAF1{r:0>2}"),
+        None => format!("18DAF1{}", &hdr[2..]),
+    };
+    Addressing {
+        header: format!("{hdr}F1"),
+        receive,
+        flow_control: fc,
+    }
+}
+
+/// Engine route for these live keys: when one of them belongs to a model
+/// whose data names one (`live_route`, from a car test), the address every
+/// live reading of that car may go through. `None` = the usual broadcast.
+pub fn live_route(keys: &[String]) -> Option<Addressing> {
+    keys.iter()
+        .filter_map(|key| request_of(key))
+        .find_map(|RequestId(m, _)| catalog().models.get(m)?.live_route.as_ref())
+        .map(|r| address(&r.hdr, r.rax.as_deref(), false))
 }
 
 /// Reads one request and returns `(key, value)` for each of `keys` that it
@@ -616,6 +641,21 @@ mod tests {
     }
 
     #[test]
+    fn only_the_onix_has_an_engine_route() {
+        let onix = live_route(&["rpm".into(), "mfr_onix_boost".into()]).expect("Onix route");
+        assert_eq!(onix.header, "DA11F1");
+        assert_eq!(onix.receive, "18DAF111");
+        assert!(!onix.flow_control);
+        assert!(live_route(&["rpm".into(), "speed".into()]).is_none());
+        let others: Vec<String> = index()
+            .keys()
+            .filter(|key| !key.starts_with("mfr_onix_"))
+            .map(|key| key.to_string())
+            .collect();
+        assert!(live_route(&others).is_none());
+    }
+
+    #[test]
     fn onix_oil_temperature_requires_the_verified_model_year() {
         let model = "chevrolet-onix-br";
         for year in [None, Some(2021), Some(2023)] {
@@ -645,7 +685,11 @@ mod tests {
             .map(|p| p.identifier.as_str())
             .collect();
         assert_eq!(verified, ["005C", "1141", "11A1", "3201", "009D", "4DC0"]);
-        assert!(readings.iter().all(|p| p.service == 0x22 && p.description.is_some()));
+        assert!(
+            readings
+                .iter()
+                .all(|p| p.service == 0x22 && p.description.is_some())
+        );
         for p in &readings {
             let unit = if p.identifier == "1940" || p.identifier == "280D" {
                 "18DA18F1"

@@ -82,8 +82,20 @@ impl Elm327 {
         if !self.info.is_can() {
             return Err(ObdError::Refused("maker_needs_can"));
         }
-        self.select_address(to)?;
-        let msgs = self.request_as_set(service, id)?;
+        let msgs = if self.live_route.as_ref() == Some(to) {
+            if let Err(error) = self.select_address(to) {
+                if matches!(error, ObdError::UnknownCommand | ObdError::NoData) {
+                    self.route_failed(&error);
+                }
+                return Err(error);
+            }
+            self.read_routed_manufacturer(to, service, id)?
+        } else {
+            self.select_address(to)?;
+            let msgs = self.request_as_set(service, id)?;
+            self.confirm_route(to);
+            msgs
+        };
         if msgs.is_empty() || msgs[0].len() <= 1 + id.len() {
             return Err(ObdError::NoData);
         }
@@ -92,7 +104,17 @@ impl Elm327 {
 
     pub(crate) fn select_address(&mut self, to: &Addressing) -> Result<()> {
         if !self.addressing_ready || self.addressing.as_ref() != Some(to) {
-            self.standard_addressing()?;
+            // From one unit straight to another when nothing else (flow
+            // control) needs undoing: the broadcast in between only cost
+            // two more commands per switch.
+            let direct = self.addressing_ready
+                && self
+                    .addressing
+                    .as_ref()
+                    .is_some_and(|from| !from.flow_control);
+            if !direct {
+                self.standard_addressing()?;
+            }
             // Recorded first and marked unfinished, so a failure below is
             // undone (back to broadcast) before the next request of any kind.
             self.addressing = Some(to.clone());
