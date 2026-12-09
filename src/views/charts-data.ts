@@ -24,6 +24,39 @@ export type ChartViewMode = "stacked" | "overlay";
 
 export const CATEGORY_ORDER = ["engine", "fuel", "air", "temperature", "emissions", "electrical", "vehicle"];
 
+interface ConvertedCache {
+  unit: string;
+  t0: number;
+  ys: (number | null)[];
+}
+
+const converted = new WeakMap<Series, ConvertedCache>();
+
+/**
+ * Values of a series in the unit shown on screen, aligned with `s.v`. The
+ * result is kept per series and only new readings are converted on the next
+ * frame; a unit change or dropped old readings convert everything again (I-3).
+ * The returned array is shared: copy it (slice) before handing it out.
+ */
+export function displaySeries(s: Series, unit: string, convert: (v: number) => number): (number | null)[] {
+  const cache = converted.get(s);
+  if (cache && cache.unit === unit && cache.t0 === s.t[0] && cache.ys.length <= s.v.length) {
+    for (let i = cache.ys.length; i < s.v.length; i++) {
+      const x = s.v[i];
+      cache.ys.push(x === null ? null : convert(x));
+    }
+    return cache.ys;
+  }
+  const ys = s.v.map((x) => (x === null ? null : convert(x)));
+  converted.set(s, { unit, t0: s.t[0], ys });
+  return ys;
+}
+
+/** Minutes covered by a live series, for the "only the last minutes" notice. */
+export function seriesMinutes(s: Series): number {
+  return s.t.length < 2 ? 0 : Math.max(1, Math.round((s.t[s.t.length - 1] - s.t[0]) / 60));
+}
+
 export function overlayKeys(keys: string[]): string[] {
   return keys.slice(0, MAX_OVERLAY_SERIES);
 }

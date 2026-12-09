@@ -277,6 +277,7 @@ Com o veículo conectado, use **Iniciar leitura** se ainda não houver coleta. S
 - **Escolher parâmetros:** abre a lista completa, por categoria e com busca. Dá para escolher qualquer parâmetro que o carro informa, mesmo que não esteja no Painel: o programa passa a lê-lo também (e ele entra nas gravações). Para tirar um gráfico, clique no nome dele (com ✕).
 - **Calculados pelo programa:** o consumo instantâneo em **L/h** e em **km/L** (ou L/100 km / mpg, conforme as Unidades) não vem do carro: é calculado como no computador de bordo e pode ser desenhado como qualquer outro parâmetro.
 - Quanto mais parâmetros lidos, mais devagar cada um atualiza.
+- Ao vivo, cada parâmetro guarda as últimas 6.000 leituras. Em **Tudo**, quando as mais antigas saem, um aviso diz quantos minutos aparecem; para ver a viagem inteira, grave e abra a gravação.
 
 Com uma gravação aberta, a lista mostra os parâmetros que existem nela, mais os calculados a partir deles. O cabeçalho mostra a duração, a quantidade de quadros e o trecho visível, com os **marcadores na timeline** exibidos sobre o eixo de tempo. Arraste sobre um gráfico ou escolha uma **Janela de tempo** para ajustar todos juntos. Use **Trecho anterior**, **Próximo trecho** e **Ver gravação inteira** para navegar. As pausas longas e as ausências de leitura aparecem como espaços na curva na resolução do gráfico.
 

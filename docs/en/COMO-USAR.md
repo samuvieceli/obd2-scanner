@@ -277,6 +277,7 @@ With the vehicle connected, use **Start reading** if the program has yet to coll
 - **Choose parameters:** opens the full list, by category and with a search. You can choose any parameter the car reports, even if it is not on the Dashboard: the program starts reading it too (and it goes into the recordings). To remove a chart, click its name (with ✕).
 - **Calculated by the app:** the instantaneous consumption in **L/h** and in **km/L** (or L/100 km / mpg, according to the Units) does not come from the car: it is calculated as in the trip computer and can be drawn like any other parameter.
 - The more parameters are read, the slower each one updates.
+- Live, each parameter keeps its last 6,000 readings. In **All**, once the oldest ones drop out, a notice says how many minutes are shown; to see the whole trip, record it and open the recording.
 
 With a recording open, the list shows the parameters that exist in it, plus those calculated from them. The header shows its duration, frame count and the visible segment, with **timeline pins** shown along the time axis. Drag on a chart or choose a **Time window** to adjust them all together. Use **Previous segment**, **Next segment**, and **Show entire recording** to navigate. Long pauses and missing readings appear as gaps at the chart’s resolution.
 
