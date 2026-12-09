@@ -5,12 +5,43 @@ use super::*;
 impl Elm327 {
     /// Leaves headers on between live requests. Any ordinary OBD request
     /// restores the adapter's usual format first.
-    pub(super) fn live_can_messages(&mut self, cmd: &str, retry: bool) -> Result<Option<Vec<(u32, Vec<u8>)>>> {
+    pub(super) fn live_can_messages(
+        &mut self,
+        cmd: &str,
+        retry: bool,
+    ) -> Result<Option<Vec<(u32, Vec<u8>)>>> {
+        self.live_can_messages_via(cmd, retry, None)
+    }
+
+    /// [`Self::live_can_messages`] through `route` (the engine route) instead
+    /// of the broadcast address.
+    pub(super) fn live_can_messages_via(
+        &mut self,
+        cmd: &str,
+        retry: bool,
+        route: Option<Addressing>,
+    ) -> Result<Option<Vec<(u32, Vec<u8>)>>> {
         if !self.info.is_can() || self.live_headers_unsupported {
             return Ok(None);
         }
-        if self.addressing.is_some() || !self.restore_headers {
-            self.standard_addressing()?;
+        let placed = match &route {
+            Some(r) => self.addressing_ready && self.addressing.as_ref() == Some(r),
+            None => self.addressing.is_none(),
+        };
+        if let Some(r) = route.as_ref().filter(|_| !placed) {
+            match self.select_address(r) {
+                Ok(()) => {}
+                Err(ObdError::UnknownCommand | ObdError::NoData) => {
+                    self.refuse_route();
+                    self.standard_addressing()?;
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        if (route.is_none() && !placed) || !self.restore_headers {
+            if route.is_none() {
+                self.standard_addressing()?;
+            }
             self.restore_headers = true;
             match self.at_confirmed("ATH1") {
                 Ok(()) => {}
@@ -50,12 +81,31 @@ impl Elm327 {
     /// answer fits one CAN frame gets the response-count digit once it was
     /// seen answered by one unit; a failed digit answer is asked again
     /// without it, and repeated failures turn the profile off.
+    /// With the engine route (see [`Self::set_live_route`]), the group is
+    /// asked through the engine address; the first time, it is compared with
+    /// the broadcast when the route answers worse.
     pub fn read_live_pids(&mut self, pids: &[u8]) -> Result<Vec<(String, f64, Option<u32>)>> {
         self.digit_retried = false;
         if pids.is_empty() {
             return Err(ObdError::NoData);
         }
         let pids = &pids[..pids.len().min(6)];
+        let result = if self.info.is_can() && self.routes_group(pids) {
+            let routed = self.read_live_pids_inner(pids, true);
+            self.check_routed_group(pids, routed)
+        } else {
+            self.read_live_pids_inner(pids, false)
+        };
+        self.route_now = false;
+        result
+    }
+
+    pub(super) fn read_live_pids_inner(
+        &mut self,
+        pids: &[u8],
+        routed: bool,
+    ) -> Result<Vec<(String, f64, Option<u32>)>> {
+        self.route_now = routed;
         let digit_allowed = self.optimization.response_count
             && self.info.is_can()
             && optimize::fits_single_frame(pids);
@@ -162,7 +212,8 @@ impl Elm327 {
             cmd.push('1');
         }
         self.last_live_senders = 0;
-        let Some(messages) = self.live_can_messages(&cmd, !digit)? else {
+        let route = self.route_now.then(|| self.live_route.clone()).flatten();
+        let Some(messages) = self.live_can_messages_via(&cmd, !digit, route)? else {
             let readings = if let [pid] = pids {
                 self.read_pid_values(*pid)?
             } else {
@@ -307,7 +358,11 @@ impl Elm327 {
         Ok(out)
     }
 
-    pub(super) fn append_pid_values(pid: u8, data: &[u8], out: &mut Vec<(String, f64)>) -> Result<()> {
+    pub(super) fn append_pid_values(
+        pid: u8,
+        data: &[u8],
+        out: &mut Vec<(String, f64)>,
+    ) -> Result<()> {
         for def in crate::pid::defs_for(pid) {
             match def.decode_value(data) {
                 Ok(reading) => out.push((def.key.to_owned(), reading.value)),

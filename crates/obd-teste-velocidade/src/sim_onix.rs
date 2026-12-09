@@ -46,6 +46,8 @@ pub struct OpcoesOnix {
     pub base_ms: u64,
     /// Espera do adaptador sem o dígito de respostas (ms).
     pub espera_ms: u64,
+    /// PIDs do modo 01 que o motor só responde pelo endereço geral.
+    pub so_geral_01: &'static [u8],
 }
 
 impl Default for OpcoesOnix {
@@ -56,6 +58,7 @@ impl Default for OpcoesOnix {
             at_falha_a_cada: None,
             base_ms: 4,
             espera_ms: 25,
+            so_geral_01: &[],
         }
     }
 }
@@ -158,6 +161,22 @@ impl OnixConexao {
             self.saida.extend(format!("{linha}\r").bytes());
             return;
         }
+        if self.com_cabecalhos {
+            // Mensagem longa com cabeçalhos: quadro inicial (1x) e quadros
+            // seguintes (2x), como o adaptador mostra com ATH1.
+            let mut primeiro = vec![0x10 | (bytes.len() >> 8) as u8, bytes.len() as u8];
+            primeiro.extend_from_slice(&bytes[..6]);
+            self.saida
+                .extend(format!("18 DA F1 {central} {}\r", hex(&primeiro)).bytes());
+            for (n, pedaco) in bytes[6..].chunks(7).enumerate() {
+                let mut quadro = vec![0x20 | ((n + 1) % 16) as u8];
+                quadro.extend_from_slice(pedaco);
+                quadro.resize(8, 0);
+                self.saida
+                    .extend(format!("18 DA F1 {central} {}\r", hex(&quadro)).bytes());
+            }
+            return;
+        }
         // Mensagem longa: linha do tamanho e quadros numerados.
         self.saida.extend(format!("{:03X}\r", bytes.len()).bytes());
         let mut i = 0;
@@ -257,7 +276,9 @@ impl OnixConexao {
             "01" => {
                 // Só a central do motor responde ao modo 01; o texto vem do
                 // carro virtual como está (uma ou várias linhas).
-                if self.destinos().contains(&"11") && self.passa_filtro("11") {
+                let pids = obd_core::response::parse_hex_line(&base[2..]).unwrap_or_default();
+                let so_geral = !geral && pids.iter().any(|p| self.o.so_geral_01.contains(p));
+                if self.destinos().contains(&"11") && self.passa_filtro("11") && !so_geral {
                     let texto = self.perguntar(base)?;
                     let linhas: Vec<String> = texto
                         .split(['\r', '\n'])
@@ -268,8 +289,15 @@ impl OnixConexao {
                     if linhas.iter().any(|l| l.replace(' ', "").contains("41")) {
                         let espera = if digito == Some(1) { 0 } else { self.espera() };
                         sleep(Duration::from_millis(espera));
-                        for l in linhas {
-                            self.saida.extend(format!("{l}\r").bytes());
+                        if self.com_cabecalhos {
+                            // Com ATH1, cada quadro leva o endereço do motor.
+                            for m in obd_core::response::assemble_messages(&linhas) {
+                                self.escrever("11", &m);
+                            }
+                        } else {
+                            for l in linhas {
+                                self.saida.extend(format!("{l}\r").bytes());
+                            }
                         }
                         self.saida.extend(b"\r>".iter().copied());
                         return Ok(());

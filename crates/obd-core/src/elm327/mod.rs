@@ -6,7 +6,7 @@
 //! * Commands that a clone does not support (`?`) are skipped during setup.
 //! * A raw traffic log callback feeds the AT terminal in the UI.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -15,13 +15,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::dtc::{Dtc, decode_dtc_response};
 use crate::optimize::{self, LinkOptimization};
-use crate::safety::CheckedCommand;
 use crate::pid::{PIDS, PidValue, decode_supported};
 use crate::readiness::{MonitorState, Readiness, decode_readiness};
 use crate::response::{
     assemble_can_with_headers, assemble_can_with_senders, assemble_messages, check_errors,
     clean_lines, filter_responses, has_interleaved_frames,
 };
+use crate::safety::CheckedCommand;
 use crate::transport::Transport;
 use crate::vin::assemble_mode09_string;
 use crate::{ObdError, Result};
@@ -31,6 +31,7 @@ mod codes;
 mod discovery;
 mod identity;
 mod live;
+mod route;
 
 /// Tunable timings and options. Defaults suit most adapters, including clones.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -334,6 +335,20 @@ pub struct Elm327 {
     optimization_event: Option<&'static str>,
     /// Units that answered the last live request (0 = unknown, no headers).
     last_live_senders: usize,
+    /// Engine route (see [`Elm327::set_live_route`]): live mode 01 requests
+    /// and that unit's manufacturer requests share one physical address, so
+    /// the adapter does not switch addresses every polling cycle.
+    live_route: Option<Addressing>,
+    /// The adapter refused the route's address commands: not tried again.
+    route_refused: bool,
+    /// The live request being read goes through the route.
+    route_now: bool,
+    /// Live groups checked once through the route: `true` = the route
+    /// answers them as well as the broadcast, `false` = asked broadcast.
+    route_checked: HashMap<Vec<u8>, bool>,
+    /// Manufacturer requests (service + identifier) seen answered in one
+    /// CAN frame through the route: they may get the response-count digit.
+    maker_digit_checked: HashSet<Vec<u8>>,
 }
 
 /// Failed digit answers that turn the connection profile off.
@@ -388,6 +403,11 @@ impl Elm327 {
             digit_retried: false,
             optimization_event: None,
             last_live_senders: 0,
+            live_route: None,
+            route_refused: false,
+            route_now: false,
+            route_checked: HashMap::new(),
+            maker_digit_checked: HashSet::new(),
         }
     }
 
@@ -404,6 +424,7 @@ impl Elm327 {
     pub(crate) fn set_optimization(&mut self, active: LinkOptimization) {
         self.optimization = active;
         self.digit_checked.clear();
+        self.maker_digit_checked.clear();
         self.digit_strikes = 0;
         self.digit_good = 0;
     }

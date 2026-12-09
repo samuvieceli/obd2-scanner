@@ -448,6 +448,10 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
             .collect();
         let multi = link.elm.config.multi_pid && link.elm.info.is_can();
         ctx.short_groups = multi && link.elm.optimization().short_groups;
+        // Engine route (car test of the 2022 Onix): live readings through
+        // the engine's address when the car's data names one (the core
+        // ignores a route that does not fit the car's CAN identifiers).
+        link.elm.set_live_route(obd_core::maker::live_route(&keys));
         let now = Instant::now();
         let groups = polling_groups(&mut ctx, &keys, multi, now);
         if groups.is_empty() {
@@ -1460,7 +1464,11 @@ mod tests {
             tracker.record_ok_cycle();
         }
         tracker.record_request(&Err(ObdError::Timeout), Duration::from_millis(500), false);
-        tracker.record_request(&Err(ObdError::Bus("STOPPED".into())), Duration::from_millis(50), true);
+        tracker.record_request(
+            &Err(ObdError::Bus("STOPPED".into())),
+            Duration::from_millis(50),
+            true,
+        );
         tracker.record_recovery();
 
         let snap = tracker.snapshot(start + Duration::from_secs(2));
