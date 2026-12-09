@@ -1,5 +1,3 @@
-import { readText, writeText } from "./storage";
-
 export const THEMES = ["system", "dark", "light", "night", "contrast", "amber", "terminal", "paper"] as const;
 export type Theme = (typeof THEMES)[number];
 
@@ -14,9 +12,15 @@ export const THEME_SWATCH: Record<Exclude<Theme, "system">, string[]> = {
   paper: ["#f6f1e7", "#fffdf8", "#9a3412", "#2b2418"],
 };
 
+// No imports here, so plain try/catch instead of ./storage: the screen sweep
+// (tools/varredura-telas.mjs) loads this file directly in Node.
 export function getTheme(): Theme {
-  const v = readText("theme");
-  if (v && (THEMES as readonly string[]).includes(v)) return v as Theme;
+  try {
+    const v = localStorage.getItem("theme");
+    if (v && (THEMES as readonly string[]).includes(v)) return v as Theme;
+  } catch {
+    /* ignore */
+  }
   return "dark";
 }
 
@@ -24,7 +28,11 @@ export function applyTheme(theme: Theme = getTheme(), remember = true) {
   const root = document.documentElement;
   if (theme === "system") root.removeAttribute("data-theme");
   else root.setAttribute("data-theme", theme);
-  if (remember) writeText("theme", theme);
+  try {
+    if (remember) localStorage.setItem("theme", theme);
+  } catch {
+    /* ignore */
+  }
   window.dispatchEvent(new Event("themechange"));
 }
 
