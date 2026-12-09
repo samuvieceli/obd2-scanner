@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// Answers of a live request, one per CAN message: (sender id, data bytes).
+type CanMessages = Vec<(u32, Vec<u8>)>;
+
 impl Elm327 {
     /// Leaves headers on between live requests. Any ordinary OBD request
     /// restores the adapter's usual format first.
@@ -9,7 +12,7 @@ impl Elm327 {
         &mut self,
         cmd: &str,
         retry: bool,
-    ) -> Result<Option<Vec<(u32, Vec<u8>)>>> {
+    ) -> Result<Option<CanMessages>> {
         self.live_can_messages_via(cmd, retry, None)
     }
 
@@ -20,7 +23,7 @@ impl Elm327 {
         cmd: &str,
         retry: bool,
         route: Option<Addressing>,
-    ) -> Result<Option<Vec<(u32, Vec<u8>)>>> {
+    ) -> Result<Option<CanMessages>> {
         if !self.info.is_can() || self.live_headers_unsupported {
             return Ok(None);
         }

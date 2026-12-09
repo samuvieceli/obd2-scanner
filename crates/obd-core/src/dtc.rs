@@ -83,9 +83,11 @@ pub fn encode_dtc(code: &str) -> Option<[u8; 2]> {
 /// On CAN the first byte is the number of codes; other protocols pad with `00 00`.
 pub fn decode_dtc_response(payload: &[u8], can: bool) -> Vec<Dtc> {
     let pairs = |d: &[u8], max: usize| -> Vec<Dtc> {
-        d.chunks_exact(2)
+        d.as_chunks::<2>()
+            .0
+            .iter()
             .take(max)
-            .filter_map(|c| decode_dtc(c[0], c[1]))
+            .filter_map(|&[a, b]| decode_dtc(a, b))
             .collect()
     };
     let Some((&count, rest)) = payload.split_first() else {

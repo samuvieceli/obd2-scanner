@@ -366,14 +366,14 @@ impl Transport for Noise {
         let pieces = self.next() % 24;
         for _ in 0..pieces {
             let roll = self.next();
-            if roll % 11 == 0 {
+            if roll.is_multiple_of(11) {
                 self.out.push_back((roll >> 8) as u8);
             } else {
                 let piece = PIECES[(roll >> 8) as usize % PIECES.len()];
                 self.out.extend(piece.bytes());
             }
         }
-        if self.next() % 10 != 0 {
+        if !self.next().is_multiple_of(10) {
             self.out.extend(b"\r\r>");
         }
         Ok(())

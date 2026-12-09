@@ -134,7 +134,14 @@ jobs:
         if: needs.changes.outputs.docs_only != 'true'
       - run: cargo test -p obd-core --all-features
         if: needs.changes.outputs.docs_only != 'true'
-      # Acesso da IA: pasta criptografada, filtro de privacidade, registro
+      # Corretor do Rust só no núcleo: qualquer aviso reprova (F-7). Versão fixa,
+      # para um Rust novo não reprovar PRs de surpresa; suba a versão num PR próprio.
+      - name: Conferir o núcleo com o clippy
+        if: needs.changes.outputs.docs_only != 'true'
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal --component clippy
+          cargo +1.100.0 clippy -p obd-core --all-features --all-targets -- -D warnings
+      # Markdown e privacidade (obd-ai)
       - run: cargo test -p obd-ai
         if: needs.changes.outputs.docs_only != 'true'
       - run: npm ci
