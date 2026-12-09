@@ -134,7 +134,7 @@ pub fn evaluate(claimed: Option<String>, probes: Vec<Probe>) -> AdapterReport {
 pub fn test_adapter(elm: &mut Elm327) -> Result<AdapterReport> {
     let mut probes = Vec::new();
     for (version, command) in PROBES {
-        let result = match elm.raw_command(command, std::time::Duration::from_millis(1_500)) {
+        let result = match elm.raw_unchecked(command, std::time::Duration::from_millis(1_500)) {
             Ok(raw) => {
                 let lines = clean_lines(&raw, command);
                 // Silence, "?" or an error line all mean the command was not

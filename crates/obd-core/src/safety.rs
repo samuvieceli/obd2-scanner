@@ -68,6 +68,23 @@ pub fn normalize(cmd: &str) -> String {
 }
 
 /// Checks one terminal line; send [`normalize`]`(cmd)`, never the raw text.
+/// A command that passed [`check_terminal_command`], normalized. Code
+/// outside the core can only send to the adapter through it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckedCommand(String);
+
+impl CheckedCommand {
+    /// Checks `cmd` against the read-only filter.
+    pub fn new(cmd: &str) -> Result<Self, Blocked> {
+        check_terminal_command(cmd)?;
+        Ok(Self(normalize(cmd)))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 pub fn check_terminal_command(cmd: &str) -> Result<(), Blocked> {
     let c = normalize(cmd);
     if c.is_empty() {

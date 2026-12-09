@@ -402,7 +402,7 @@ The program can learn how to read more quickly with **your adapter in your car**
 - **Export** (next to one of your profiles) saves a small `.obd2-conexao.json` file to use on another computer or to send to someone with the same adapter and car. Before saving you check the adapter name, the make and the model, and see the whole content of the file: it holds no VIN, profile name, port or personal data.
 - **Import optimization** opens one of these files. It is checked before entering the list (unknown fields, long texts or numbers out of the normal range make the file be refused) and always enters as *Tested by someone else*. The file has only two reading options, never commands for the car or the adapter, and nothing is sent over the internet.
 
-It is read-only: nothing is written to the car or to the adapter. When connecting, the program checks the profile with a few readings; if the adapter refuses, an answer comes back cut or two control units answer, it goes back to standard mode by itself and explains why. The profile does not keep the vehicle identification number (VIN). Repeat the test now and then: the result varies a little from day to day.
+It is read-only: nothing is written to the car or to the adapter. When connecting, the program checks the profile with a few readings; if the adapter refuses, an answer comes back cut or two control units answer, it goes back to standard mode by itself and explains why. Turning the ignition off or starting the engine (the car stops answering for a moment) does not turn the profile off. The profile does not keep the vehicle identification number (VIN). Repeat the test now and then: the result varies a little from day to day.
 
 ## 13. Adapter test and the car's control units
 

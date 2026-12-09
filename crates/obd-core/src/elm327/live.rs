@@ -68,7 +68,7 @@ impl Elm327 {
                     .is_ok_and(|got| optimize::count_read(pids, got) == pids.len())
                 {
                     self.forgive_optimization_failure();
-                } else if !self.link_lost() {
+                } else if !self.link_lost() && short_group_failed(pids, &result) {
                     self.digit_strikes += 1;
                     if self.digit_strikes >= DIGIT_STRIKES {
                         self.disable_live_optimization();
@@ -352,5 +352,18 @@ impl Elm327 {
             .replace(',', ".")
             .parse::<f64>()
             .map_err(|_| ObdError::Parse(format!("ATRV: {text}")))
+    }
+}
+
+/// Whether a short group really failed, rather than the car being silent.
+/// No answer at all (`NO DATA`, `CAN ERROR`, timeout, nothing read) is what
+/// an ignition turned off or a start looks like, and the plain path has the same: it
+/// must not turn the connection profile off. A partial answer or a cut
+/// one is the group itself not working.
+fn short_group_failed(pids: &[u8], result: &Result<Vec<(String, f64, Option<u32>)>>) -> bool {
+    match result {
+        Ok(got) => optimize::count_read(pids, got) > 0,
+        Err(ObdError::NoData | ObdError::Timeout | ObdError::Bus(_)) => false,
+        Err(_) => true,
     }
 }

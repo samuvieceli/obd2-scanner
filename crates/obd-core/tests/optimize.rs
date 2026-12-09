@@ -463,20 +463,49 @@ fn complete_aborts_when_the_adapter_drops_in_an_optimized_round() {
 
 #[test]
 fn short_groups_are_validated_and_turn_off_after_repeated_missing_answers() {
-    let mut elm = can_adapter(
-        ScriptedTransport::new()
-            .expect("ATH1", "OK\r>")
-            .expect("010C0D", BOTH),
-    );
+    let mut script = ScriptedTransport::new()
+        .expect("ATH1", "OK\r>")
+        .expect("010C0D", BOTH);
+    // The car answers, but the group comes back cut: the group is the problem.
+    for _ in 0..3 {
+        script = script.expect("010C0D", "7E8 04 41 0C 0F A0\r\r>");
+    }
+    let mut elm = can_adapter(script);
     assert_eq!(
         optimize::apply(&mut elm, LinkOptimization::SHORT_GROUPS).active,
         LinkOptimization::SHORT_GROUPS
     );
     for _ in 0..3 {
-        assert!(elm.read_live_pids(&[0x0C, 0x0D]).is_err());
+        assert_eq!(elm.read_live_pids(&[0x0C, 0x0D]).unwrap().len(), 1);
     }
     assert_eq!(elm.optimization(), LinkOptimization::STANDARD);
     assert_eq!(elm.take_optimization_event(), Some(reason::FALLBACK));
+}
+
+#[test]
+fn short_groups_stay_on_when_the_ignition_is_turned_off() {
+    let mut script = ScriptedTransport::new()
+        .expect("ATH1", "OK\r>")
+        .expect("010C0D", BOTH);
+    // Ignition off or a start: the car is silent, the group did nothing wrong
+    // (a silent request may be asked twice, hence the spare answers).
+    for _ in 0..8 {
+        script = script.expect("010C0D", "NO DATA\r\r>");
+    }
+    for _ in 0..8 {
+        script = script.expect("010C0D", "CAN ERROR\r\r>");
+    }
+    let mut elm = can_adapter(script);
+    assert_eq!(
+        optimize::apply(&mut elm, LinkOptimization::SHORT_GROUPS).active,
+        LinkOptimization::SHORT_GROUPS
+    );
+    for _ in 0..8 {
+        let got = elm.read_live_pids(&[0x0C, 0x0D]);
+        assert!(got.as_ref().map_or(true, |v| v.is_empty()), "{got:?}");
+    }
+    assert_eq!(elm.optimization(), LinkOptimization::SHORT_GROUPS);
+    assert_eq!(elm.take_optimization_event(), None);
 }
 
 #[test]

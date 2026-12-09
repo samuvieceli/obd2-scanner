@@ -567,10 +567,9 @@ pub(crate) async fn send_raw(
 ) -> CmdResult<String> {
     // Read-only: commands that would write to the car or the adapter never
     // leave the program (see obd_core::safety).
-    obd_core::safety::check_terminal_command(&command)
+    let checked = obd_core::safety::CheckedCommand::new(&command)
         .map_err(|b| CmdError::other(b.code(), command.trim()))?;
     let changes_setup = obd_core::safety::changes_adapter_setup(&command);
-    let command = obd_core::safety::normalize(&command);
     let t = Duration::from_millis(timeout_ms.unwrap_or(5_000).clamp(100, 60_000));
     on_worker(&state, move |elm| {
         let app_state = app.state::<AppState>();
@@ -581,7 +580,7 @@ pub(crate) async fn send_raw(
         if changes_setup {
             terminal.store(true, Ordering::Relaxed);
         }
-        elm.raw_command(&command, t)
+        elm.send_checked(&checked, t)
     })
     .await
     .map(|raw| {

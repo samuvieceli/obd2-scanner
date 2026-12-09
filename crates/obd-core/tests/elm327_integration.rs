@@ -80,7 +80,7 @@ fn full_session_against_simulator() {
             Err(ObdError::Refused("engine_running"))
         ));
         assert_eq!(elm.read_stored_dtcs().unwrap().len(), 2);
-        elm.command("ATSIMOFF").unwrap();
+        elm.checked_command("ATSIMOFF").unwrap();
         elm.clear_dtcs().unwrap();
         assert!(elm.read_stored_dtcs().unwrap().is_empty());
         let r = elm.read_readiness().unwrap();
@@ -457,7 +457,7 @@ fn an_old_identity_reply_cannot_confirm_a_new_probe() {
         .expect("ATRV", "b\r>ELM327 v1.4b\r>12.6V\r>")
         .expect("010D", "41 0D 32\r>");
     let mut elm = Elm327::new(Box::new(t), fast_config());
-    assert!(matches!(elm.command("ATI"), Err(ObdError::Timeout)));
+    assert!(matches!(elm.checked_command("ATI"), Err(ObdError::Timeout)));
     assert_eq!(elm.read_pid(0x0D).unwrap().value, 50.0);
 }
 
@@ -1038,7 +1038,7 @@ fn fault_watch_notices_a_new_code() {
     );
     assert!(w.codes(&s, &p).is_empty());
 
-    elm.command("ATSIMDTC").unwrap();
+    elm.checked_command("ATSIMDTC").unwrap();
     let r = elm.read_readiness().unwrap();
     assert!(w.status(r.mil_on, r.dtc_count), "the code count went up");
     let (s, p) = (
