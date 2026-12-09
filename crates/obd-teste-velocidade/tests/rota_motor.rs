@@ -211,3 +211,19 @@ fn carro_que_nao_responde_a_montadora_fica_no_endereco_geral() {
     let linhas = tirar(&enviados);
     assert!(!linhas.iter().any(|l| l == "ATSHDA11F1"), "{linhas:?}");
 }
+
+#[test]
+fn temperatura_do_cambio_1940_vem_pelo_motor_sem_trocar_de_endereco() {
+    // No carro, a central do motor também responde o 22 1940 (mesmo valor).
+    let id = maker::request_of("mfr_onix_trans_temp").unwrap();
+    assert_eq!(maker::sender_of(id), Some(0x18DA_F111));
+    let (mut elm, enviados) = ligar(OpcoesOnix::default(), true);
+    let mfr = ["mfr_onix_boost", "mfr_onix_trans_temp"];
+    elm.set_live_route(maker::live_route(&chaves(&mfr)));
+    volta(&mut elm, &mfr[..1]);
+    tirar(&enviados);
+    let _ = maker::read(&mut elm, id, &chaves(&mfr[1..]));
+    let linhas = tirar(&enviados);
+    assert!(linhas.iter().all(|l| !l.starts_with("ATSH")), "{linhas:?}");
+    assert!(linhas.iter().any(|l| l.starts_with("221940")), "{linhas:?}");
+}
