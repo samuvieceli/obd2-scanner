@@ -171,6 +171,9 @@ pub struct Estrategia {
     pub lentos_ms: u64,
     /// Intervalo mínimo das leituras do câmbio (ms), por cima do padrão.
     pub minimo_cambio_ms: u64,
+    /// DIDs que não são pedidos porque o programa pode calcular o valor
+    /// (o `20E3` é a pressão do coletor `010B` menos a barométrica).
+    pub calcula: Vec<u16>,
 }
 
 impl Estrategia {
@@ -198,6 +201,7 @@ fn est(id: &str, titulo: &str, endereco: Endereco22) -> Estrategia {
         minimo_rapidos_ms: 0,
         lentos_ms: 1_000,
         minimo_cambio_ms: 0,
+        calcula: vec![],
     }
 }
 
@@ -287,6 +291,24 @@ pub fn estrategias() -> Vec<Estrategia> {
     );
     e.minimo_rapidos_ms = 1_000;
     v.push(e);
+    // Pressão do turbo calculada (010B menos barométrica), sem pedir 20E3:
+    // o turbo continua em toda volta, pelo modo 01.
+    for (base, id) in [
+        ("atual", "turbo_calculado"),
+        ("motor", "motor_turbo_calculado"),
+        ("geral_digito", "geral_digito_turbo_calculado"),
+    ] {
+        if let Some(b) = v.iter().find(|e| e.id == base) {
+            let mut e = b.clone();
+            e.id = id.into();
+            e.titulo = format!(
+                "{} + pressão do turbo calculada (010B menos barométrica), sem pedir 22 20E3",
+                b.titulo
+            );
+            e.calcula = vec![0x20E3];
+            v.push(e);
+        }
+    }
     let mut e = est(
         "lentos_devagar",
         "Como hoje, itens lentos (água, ar, tanque, óleo, câmbio) a cada 5 s; turbo e o resto em toda volta",
@@ -800,7 +822,7 @@ pub fn rodar(
                 let devidos: Vec<&Did> = painel
                     .dids
                     .iter()
-                    .filter(|d| d.central == central)
+                    .filter(|d| d.central == central && !e.calcula.contains(&d.id))
                     .filter(|d| proxima.get(&d.id).is_none_or(|t| agora >= *t))
                     .collect();
                 if devidos.is_empty() {
@@ -1040,6 +1062,7 @@ pub fn comparar(estr: &[Estrategia], rodadas: &[Rodada]) -> Vec<Comparacao> {
                 .keys()
                 .filter(|k| !chaves.contains_key(*k))
                 .filter(|k| e.ler_22 || !k.starts_with("22"))
+                .filter(|k| !e.calcula.iter().any(|d| **k == format!("22{d:04X}")))
                 .cloned()
                 .collect();
             // Só o serviço 22: o modo 01 muda sozinho (marcha lenta, carga)

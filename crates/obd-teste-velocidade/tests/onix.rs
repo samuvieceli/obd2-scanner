@@ -76,6 +76,10 @@ fn no_onix_que_aceita_tudo_as_ideias_ganham_da_atual() {
     assert!(de(&c, "sem_perfil").voltas_s < atual.voltas_s);
     assert!(de(&c, "sp_espera_curta").voltas_s > de(&c, "sem_perfil").voltas_s);
     assert!(hipoteses::recomendacao(&c).starts_with("Recomendação"));
+    // Turbo calculado: não pede o 20E3 e não conta como leitura faltando.
+    let calc = de(&c, "turbo_calculado");
+    assert!(calc.faltando.is_empty() && !calc.le_menos);
+    assert!(calc.voltas_s > atual.voltas_s);
 }
 
 #[test]
