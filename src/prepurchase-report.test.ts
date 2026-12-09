@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { evaluate, overall, type SavedCheck } from "./prepurchase";
-import { buildPrepurchaseHtml } from "./views/prepurchase-report";
+import { buildPrepurchaseHtml, itemText } from "./views/prepurchase-report";
 
 describe("pre-purchase report", () => {
   it("shows the light, the items and escapes what the user typed", () => {
@@ -11,5 +11,10 @@ describe("pre-purchase report", () => {
     expect(html).not.toContain("<b>Gol</b>");
     expect(html).toContain("P0420 — Catalisador");
     expect(html).not.toMatch(/prepurchase\.items\./);
+  });
+
+  it("shows the coolant before the start in the user's unit (82 °C in °F)", () => {
+    const warm = evaluate({ startCoolant: 82 }).find((i) => i.id === "cold_start")!;
+    expect(itemText(warm)).toMatch(/^180 °F/);
   });
 });

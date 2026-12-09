@@ -42,4 +42,7 @@ export const COOLANT = {
   hot: 108,
   /** Overheating: problem (live: 5 s at or above it). */
   overheat: 115,
+  /** Pre-purchase: above this before the start, the engine was warmed up
+   *  before the visit (hides hard starts and a rough cold idle). */
+  warmStart: 50,
 };

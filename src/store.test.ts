@@ -14,6 +14,18 @@ afterEach(() => {
 });
 
 describe("selected dashboard parameters", () => {
+  it("a first use has no panel chosen yet; any choice, or an older one, counts", async () => {
+    localSettings();
+    const fresh = await import("./store");
+    expect(fresh.panelChosen()).toBe(false);
+    fresh.setLiveKeys(["speed"]);
+    expect(fresh.panelChosen()).toBe(true);
+
+    vi.resetModules();
+    localSettings({ liveKeys: '["rpm"]' });
+    expect((await import("./store")).panelChosen()).toBe(true);
+  });
+
   it("keeps the old selection on upgrade and restores it after using a preset and reopening", async () => {
     localSettings({ liveKeys: '["rpm","intake_map"]' });
     const first = await import("./store");
