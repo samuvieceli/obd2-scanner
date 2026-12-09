@@ -56,6 +56,25 @@ describe("focused engine panels", () => {
   });
 });
 
+describe("existing panels on the Onix", () => {
+  const has = new Set(["rpm", "speed", "coolant_temp", "intake_map", "intake_temp", "baro_pressure", "module_voltage", "stft_b1", "o2_b1s1",
+    "mfr_onix_boost", "mfr_onix_intake_pressure_desired", "mfr_onix_oil_temp", "mfr_onix_trans_temp", "mfr_onix_injection_time", "mfr_onix_ignition_voltage"]);
+  const supported = (key: string) => has.has(key);
+
+  it("shows the Onix boost, oil, transmission, injection and ignition readings", () => {
+    expect(presetKeys("turbo", supported)).toEqual(expect.arrayContaining(["mfr_onix_boost", "mfr_onix_intake_pressure_desired"]));
+    expect(presetKeys("cooling", supported)).toEqual(expect.arrayContaining(["mfr_onix_oil_temp", "mfr_onix_trans_temp"]));
+    expect(presetKeys("injection", supported)).toContain("mfr_onix_injection_time");
+    expect(presetKeys("electrical", supported)).toContain("mfr_onix_ignition_voltage");
+    expect(chartPresetKeys("turbo", supported)).toContain("mfr_onix_boost");
+    expect(chartPresetKeys("temperatures", supported)).toContain("mfr_onix_trans_temp");
+  });
+
+  it("leaves them out on cars without them", () => {
+    expect(presetKeys("turbo", (k) => k === "rpm")).not.toContain("mfr_onix_boost");
+  });
+});
+
 describe("problem panels", () => {
   it("keeps the focused lists short even when the vehicle reports every signal", () => {
     for (const id of PROBLEM_IDS) {
