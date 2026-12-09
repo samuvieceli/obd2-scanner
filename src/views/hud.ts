@@ -7,24 +7,17 @@ import { displayKeys, hasLiveSource, isDemo, on, shownValue, state } from "../st
 import { warmBadge, button, clear, fmtValue, h, notConnected, toast, errorText, unitOf } from "../ui";
 import { autoStartReading, markButton, readingLabel, startPolling } from "./dashboard";
 import { enterMini } from "./mini";
+import { readText, writeText } from "../storage";
 
 const MAX = 4;
 const PREFERRED = ["speed", "rpm", "coolant_temp", "battery_voltage"];
 
 function load(key: string): string | null {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
+  return readText(key);
 }
 function save(key: string, value: string) {
   if (isDemo()) return;
-  try {
-    localStorage.setItem(key, value);
-  } catch {
-    /* storage unavailable: setting just isn't remembered */
-  }
+  writeText(key, value); // storage unavailable: the setting just isn't remembered
 }
 
 function available(): string[] {

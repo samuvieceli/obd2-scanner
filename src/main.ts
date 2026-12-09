@@ -46,6 +46,7 @@ import * as docs from "./views/docs";
 import * as settings from "./views/settings";
 import { faultPanel } from "./views/playback-fault";
 import { toggleDebugMode } from "./views/debug-mode";
+import { readText, writeText } from "./storage";
 
 type View = { mount: (root: HTMLElement) => (() => void) | void };
 
@@ -277,17 +278,9 @@ function renderDayNight() {
   const pick = (target: Theme) => {
     let next = target;
     if (current === target) {
-      try {
-        next = (localStorage.getItem("themeBeforeQuick") as Theme | null) ?? "dark";
-      } catch {
-        next = "dark";
-      }
+      next = (readText("themeBeforeQuick") as Theme | null) ?? "dark";
     } else if (current !== "contrast" && current !== "night") {
-      try {
-        if (!isDemo()) localStorage.setItem("themeBeforeQuick", current);
-      } catch {
-        /* not remembered */
-      }
+      if (!isDemo()) writeText("themeBeforeQuick", current);
     }
     applyTheme(next, !isDemo());
   };

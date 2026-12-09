@@ -12,7 +12,7 @@ import { emit } from "./store";
 import { getLang, LANGS, t, type Lang } from "./i18n";
 import { LANG_FUELS, LANG_UNITS, UNIT_PRESETS } from "./unit-presets";
 import { normalizeVin } from "./vin";
-import { isStringArray } from "./storage";
+import { isStringArray, readText, writeJson } from "./storage";
 
 import { equivalentFuel, isFuelRegion, migrateFuel, type FuelRegion, type FuelType } from "./fuels";
 import { validFuelMix, type FillResult, type FuelMethod, type FuelMix } from "./refuel";
@@ -148,7 +148,7 @@ type Stored = Partial<Prefs> & Partial<Omit<Profile, "id" | "name" | "vin">> & {
 
 function load(): Prefs {
   try {
-    return parsePrefs(JSON.parse(localStorage.getItem("prefs") ?? "{}"));
+    return parsePrefs(JSON.parse(readText("prefs") ?? "{}"));
   } catch {
     return parsePrefs({});
   }
@@ -275,6 +275,9 @@ export function replacePrefs(next: Prefs) {
     demoPrefs = checked;
     return;
   }
+  // Throws on a full or blocked disk on purpose, before `cache` changes:
+  // callers (panels, profiles, connection profiles) then keep what was there
+  // and tell the person, instead of a change that vanishes on restart.
   localStorage.setItem("prefs", JSON.stringify(checked));
   cache = checked;
 }
@@ -343,11 +346,7 @@ export function savePrefs(change: Partial<Prefs>) {
     return;
   }
   cache = next;
-  try {
-    localStorage.setItem("prefs", JSON.stringify(cache));
-  } catch {
-    /* not remembered, still applied for this session */
-  }
+  writeJson("prefs", cache); // if it fails: not remembered, still applied for this session
 }
 
 /** The active vehicle profile. */

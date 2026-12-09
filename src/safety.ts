@@ -1,3 +1,5 @@
+import { readText, writeText } from "./storage";
+
 // Safety notice shown when the program opens. The user confirms it once;
 // it comes back only when its text changes in an important way (raise
 // SAFETY_VERSION then). Kept in the window storage, like the preferences.
@@ -17,18 +19,10 @@ export function needsSafetyNotice(accepted: string | null): boolean {
 }
 
 export function safetyPending(): boolean {
-  try {
-    return needsSafetyNotice(localStorage.getItem(KEY));
-  } catch {
-    // No storage: show it every time rather than never.
-    return true;
-  }
+  // No storage: readText gives null and the notice shows every time rather than never.
+  return needsSafetyNotice(readText(KEY));
 }
 
 export function acceptSafety() {
-  try {
-    localStorage.setItem(KEY, String(SAFETY_VERSION));
-  } catch {
-    /* shown again next time */
-  }
+  writeText(KEY, String(SAFETY_VERSION)); // if it fails, shown again next time
 }

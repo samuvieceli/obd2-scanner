@@ -12,6 +12,8 @@ export const THEME_SWATCH: Record<Exclude<Theme, "system">, string[]> = {
   paper: ["#f6f1e7", "#fffdf8", "#9a3412", "#2b2418"],
 };
 
+// No imports here, so plain try/catch instead of ./storage: the screen sweep
+// (tools/varredura-telas.mjs) loads this file directly in Node.
 export function getTheme(): Theme {
   try {
     const v = localStorage.getItem("theme");

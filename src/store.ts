@@ -25,7 +25,7 @@ import type {
   TestResult,
   VehicleInfo,
 } from "./api";
-import { isStringArray, readJson, writeJson } from "./storage";
+import { isStringArray, readJson, removeKey, writeJson } from "./storage";
 
 export type Topic = "maker" | "connection" | "frame" | "findings" | "log" | "recording" | "live-keys" | "fuel-inputs" | "fuel-source" | "map-sample" | "session" | "playback" | "trip" | "seek" | "alerts" | "profile" | "link" | "units" | "dtcs" | "journey" | "history" | "car-save" | "test-state" | "prefs";
 
@@ -290,12 +290,8 @@ export function setDashboardPanel(keys: string[], selected: boolean, savedTitle:
 export function setChartKeys(keys: string[] | null) {
   state.chartKeys = keys;
   if (isDemo()) return;
-  try {
-    if (keys) localStorage.setItem("chartKeys", JSON.stringify(keys));
-    else localStorage.removeItem("chartKeys");
-  } catch {
-    /* ignore */
-  }
+  if (keys) writeJson("chartKeys", keys);
+  else removeKey("chartKeys");
 }
 
 /**
