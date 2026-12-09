@@ -179,7 +179,7 @@ flowchart LR
     pick --> modes["Modes 02, 06 and 09<br/>read on demand"]
     list --> keys["Ticked parameters<br/>enter the live reading"]
     list --> glossary["Search and Glossary<br/>service, identifier, CAN address and bit position"]
-    keys --> worker["worker/polling.rs: at the end of each cycle,<br/>one request per group"]
+    keys --> worker["worker/polling.rs: at the end of each cycle,<br/>one request per group, at the pace<br/>of its band (rate.rs)"]
     worker --> addr["ATSH + ATCRA<br/>(one control unit's address)"] --> ask["21 xx or 22 xxxx<br/>(read-only)"] --> dec["maker.rs decodes<br/>(bits, scale, unit)"]
     named["Saved layout: title and parameters"] --> dec
     dec --> screen["Cards, charts<br/>and recordings"]

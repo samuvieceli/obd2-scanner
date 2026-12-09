@@ -149,35 +149,15 @@ impl Ctx {
             if self.mode == PollingMode::Guided && key != "ethanol_percent" {
                 continue;
             }
-            let interval = match key.as_str() {
-                BATTERY_VOLTAGE_KEY => Duration::from_millis(250),
-                "coolant_temp"
-                | "intake_temp"
-                | "ambient_temp"
-                | "fuel_level"
-                | "oil_temp"
-                | "mfr_onix_oil_temp"
-                | "mfr_onix_trans_temp"
-                | "mfr_onix_trans_temp_2"
-                | "mfr_onix_fuel_level"
-                | "odometer"
-                | "run_time"
-                | "baro_pressure"
-                | "distance_mil"
-                | "distance_since_clear"
-                | "warmups_since_clear"
-                | "coolant_temp_1"
-                | "coolant_temp_2"
-                | "intake_temp_b1s1"
-                | "intake_temp_b1s2"
-                | "intake_temp_b1s3"
-                | "intake_temp_b2s1"
-                | "intake_temp_b2s2"
-                | "intake_temp_b2s3" => Duration::from_secs(1),
-                "ethanol_percent" | "mfr_onix_ethanol" => Duration::from_secs(5),
-                // They change over thousands of kilometres.
-                "mfr_onix_oil_life" | "mfr_onix_air_filter_life" => Duration::from_secs(30),
-                _ => continue,
+            // The band of each parameter (owner's rule, `obd_core::rate`):
+            // critical and fast-changing ones have no pause.
+            let interval = if key == BATTERY_VOLTAGE_KEY {
+                Duration::from_millis(250)
+            } else {
+                match obd_core::rate::of(key).interval() {
+                    Some(interval) => interval,
+                    None => continue,
+                }
             };
             self.next_sample.insert(key.clone(), now + interval);
         }
@@ -440,22 +420,40 @@ impl optimize::LinkTestSchedule for LiveLinkTestSchedule {
     }
 }
 
-/// Always schedule speed; spend the rest of this cycle on the least
-/// recently attempted group. On CAN a known-good group can share the speed
-/// request, which leaves more bus time for the next cycle.
-pub(super) fn performance_groups(ctx: &Ctx, mut keys: Vec<String>, multi: bool) -> Vec<Group> {
-    let speed = keys
-        .iter()
-        .position(|key| key == "speed")
-        .map(|ix| keys.remove(ix));
-    let capacity = if multi && speed.is_some() {
-        5
-    } else if multi {
-        6
+/// Critical parameters of performance mode, by priority: read in every
+/// cycle (owner's rule, 09/12/2026), never left to the rotation.
+const PERFORMANCE_ALWAYS: &[&str] = &[
+    "speed",
+    "rpm",
+    "throttle",
+    "relative_throttle",
+    "accel_pedal_d",
+    "relative_pedal",
+    "intake_map",
+    "intake_map_a",
+    "boost_pressure_a",
+    "engine_load",
+];
+
+/// Speed, rpm, throttle, manifold pressure and load in every cycle (in as
+/// few requests as fit); the rest of this cycle goes to the least recently
+/// attempted group of the other parameters. On CAN that group can share the
+/// speed request, which leaves more bus time for the next cycle. Without
+/// multi-PID requests (one PID per request, slow buses) only speed and rpm
+/// are fixed, so speed keeps a fine resolution for the timed runs.
+pub(super) fn performance_groups(ctx: &Ctx, keys: Vec<String>, multi: bool) -> Vec<Group> {
+    let fixed_keys: &[&str] = if multi {
+        PERFORMANCE_ALWAYS
     } else {
-        1
+        &PERFORMANCE_ALWAYS[..2]
     };
-    let other = request_groups_sized(&keys, capacity, ctx.short_groups, &ctx.smaller_groups)
+    let (mut always, rest): (Vec<String>, Vec<String>) = keys
+        .into_iter()
+        .partition(|key| fixed_keys.contains(&key.as_str()));
+    always.sort_by_key(|key| fixed_keys.iter().position(|k| k == key));
+    let capacity = if multi { 6 } else { 1 };
+    let mut fixed = critical_groups(ctx, &always, capacity);
+    let other = request_groups_sized(&rest, capacity, ctx.short_groups, &ctx.smaller_groups)
         .into_iter()
         .min_by_key(|group| {
             group
@@ -464,29 +462,58 @@ pub(super) fn performance_groups(ctx: &Ctx, mut keys: Vec<String>, multi: bool) 
                 .map(|key| ctx.last_attempt.get(key).copied())
                 .min()
         });
-    let Some(speed) = speed else {
-        return other.into_iter().collect();
+    let Some(other) = other else {
+        return fixed;
     };
-    let mut request = Group {
-        pids: vec![0x0D],
-        maker: None,
-        keys: vec![speed],
-    };
-    if let Some(other) = other {
-        if multi && !other.pids.is_empty() {
-            let merged: Vec<_> = request.pids.iter().chain(&other.pids).copied().collect();
-            if !ctx.smaller_groups.contains(&merged)
+    if multi
+        && !other.pids.is_empty()
+        && let Some(first) = fixed.first_mut().filter(|g| !g.pids.is_empty())
+    {
+        let merged: Vec<_> = first.pids.iter().chain(&other.pids).copied().collect();
+        if merged.len() <= capacity
+            && !ctx.smaller_groups.contains(&merged)
+            && (!ctx.short_groups || optimize::fits_single_frame(&merged))
+        {
+            first.pids = merged;
+            first.keys.extend(other.keys);
+            return fixed;
+        }
+    }
+    fixed.push(other);
+    fixed
+}
+
+/// Requests for the critical keys, in priority order: each key joins the
+/// current request while the answer still fits it (`capacity` PIDs, one CAN
+/// frame with the connection profile, not a group that failed before).
+fn critical_groups(ctx: &Ctx, keys: &[String], capacity: usize) -> Vec<Group> {
+    let mut groups: Vec<Group> = Vec::new();
+    for key in keys {
+        let Some(pid) = pid::find_by_key(key).map(|def| def.pid) else {
+            continue;
+        };
+        if let Some(group) = groups.iter_mut().find(|g| g.pids.contains(&pid)) {
+            group.keys.push(key.clone());
+            continue;
+        }
+        if let Some(group) = groups.last_mut() {
+            let merged: Vec<u8> = group.pids.iter().copied().chain([pid]).collect();
+            if merged.len() <= capacity
+                && !ctx.smaller_groups.contains(&merged)
                 && (!ctx.short_groups || optimize::fits_single_frame(&merged))
             {
-                request.pids = merged;
-                request.keys.extend(other.keys);
-                return vec![request];
+                group.pids = merged;
+                group.keys.push(key.clone());
+                continue;
             }
         }
-        vec![request, other]
-    } else {
-        vec![request]
+        groups.push(Group {
+            pids: vec![pid],
+            maker: None,
+            keys: vec![key.clone()],
+        });
     }
+    groups
 }
 
 pub(super) struct SampleRate {

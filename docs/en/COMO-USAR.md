@@ -172,7 +172,7 @@ One test at a time: tick **Do this test** on the card of the test you will do (0
 
 The program shows why it discards a run, for example if speed reverses, stops making progress for three seconds or readings are lost. It estimates the speed crossings between samples and shows the actual speed sample rate. With only a few readings, treat the time as approximate.
 
-In normal mode, speed has priority and the other selected sensors are still read in turn. **Precise mode for one run** reads speed alone. Press it before the maneuver. If the test does not start within 45 seconds, the other readings resume. They also resume when the run finishes or is discarded, when you cancel or when you leave the screen. An active recording keeps the speed and marks the interruption of the other sensors. **Do tests only in a closed and safe place, never on public roads.** A recording can also be played back to estimate a run from the speed samples it contains.
+In normal mode, speed, rpm, throttle, manifold pressure (boost) and load are read every time; the other selected sensors are still read in turn. **Precise mode for one run** reads speed alone. Press it before the maneuver. If the test does not start within 45 seconds, the other readings resume. They also resume when the run finishes or is discarded, when you cancel or when you leave the screen. An active recording keeps the speed and marks the interruption of the other sensors. **Do tests only in a closed and safe place, never on public roads.** A recording can also be played back to estimate a run from the speed samples it contains.
 
 ## 6c. Guided tests
 

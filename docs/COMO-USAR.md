@@ -172,7 +172,7 @@ Um teste por vez: marque **Fazer esta prova** no cartão da prova que vai fazer 
 
 O programa mostra o motivo do descarte, por exemplo se a velocidade muda no sentido contrário, deixa de avançar por três segundos ou faltam leituras. Ele estima o cruzamento das velocidades entre duas amostras e mostra a frequência real de leitura da velocidade. Com poucas leituras, o tempo é aproximado.
 
-No modo normal, a velocidade tem prioridade e os outros sensores selecionados continuam sendo lidos em rodízio. **Modo preciso para uma prova** lê só a velocidade. Aperte antes da manobra. Se a prova não começar em 45 segundos, as outras leituras voltam. Elas também voltam quando a prova termina ou é descartada, quando você cancela ou quando sai da tela. Uma gravação ativa conserva a velocidade e marca a interrupção dos demais sensores. **Faça testes só em local fechado e seguro, nunca em via pública.** Ao reproduzir uma gravação, o programa também pode estimar a prova com as leituras de velocidade disponíveis.
+No modo normal, a velocidade, a rotação, o acelerador, a pressão do coletor (turbo) e a carga são lidos em toda leitura; os outros sensores selecionados continuam sendo lidos em rodízio. **Modo preciso para uma prova** lê só a velocidade. Aperte antes da manobra. Se a prova não começar em 45 segundos, as outras leituras voltam. Elas também voltam quando a prova termina ou é descartada, quando você cancela ou quando sai da tela. Uma gravação ativa conserva a velocidade e marca a interrupção dos demais sensores. **Faça testes só em local fechado e seguro, nunca em via pública.** Ao reproduzir uma gravação, o programa também pode estimar a prova com as leituras de velocidade disponíveis.
 
 ## 6c. Testes guiados
 
