@@ -32,6 +32,7 @@ import { markEvent } from "./views/dashboard";
 import * as charts from "./views/charts";
 import * as journey from "./views/journey";
 import { autoQuickCheck } from "./views/quick-check";
+import { initUnhandledNotice } from "./unhandled";
 import { initJourney } from "./journey-live";
 import * as hud from "./views/hud";
 import * as performance from "./views/performance";
@@ -769,6 +770,7 @@ async function boot() {
   on("connection", autoQuickCheck);
   on("car-save", autoQuickCheck);
   debugScreen(currentRoute());
+  initUnhandledNotice();
   await initDebug();
   await getCurrentWindow().onCloseRequested(pauseDebugEvents);
   layout();
