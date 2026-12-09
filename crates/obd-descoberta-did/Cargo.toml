@@ -1,0 +1,18 @@
+[package]
+name = "obd-descoberta-did"
+description = "Ferramenta de teste separada (não faz parte do instalador): descobre quais leituras da montadora (serviço 22) o carro responde"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "obd2-descoberta"
+path = "src/main.rs"
+
+[dependencies]
+# Só a leitura do carro: transporte serial, protocolo ELM327 e simulador.
+obd-core = { path = "../obd-core" }
+serde.workspace = true
+serde_json.workspace = true

@@ -1,0 +1,2243 @@
+{
+ "fonte": "OBDb (https://github.com/OBDb), CC BY-SA 4.0: Chevrolet, Chevrolet-Onix, Chevrolet-Trax, Chevrolet-Equinox",
+ "aviso": "Hipóteses de outros Chevrolet; nada confirmado no Onix.",
+ "candidatas": [
+  {
+   "central": "DA11",
+   "did": "000D",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Vehicle speed",
+     "formula": {
+      "len": 8,
+      "unit": "kilometersPerHour"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "0010",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Mass airflow sensor",
+     "formula": {
+      "len": 16,
+      "mul": 100,
+      "div": 10000,
+      "unit": "gramsPerSecond"
+     }
+    },
+    {
+     "fonte": "Chevrolet",
+     "nome": "Mass airflow sensor",
+     "formula": {
+      "len": 16,
+      "div": 100,
+      "unit": "gramsPerSecond"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "002F",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Fuel remaining",
+     "formula": {
+      "len": 8,
+      "mul": 100,
+      "div": 255,
+      "unit": "percent"
+     }
+    },
+    {
+     "fonte": "Chevrolet",
+     "nome": "Battery voltage",
+     "formula": {
+      "len": 8,
+      "div": 10,
+      "unit": "volts"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "0042",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Control module voltage",
+     "formula": {
+      "len": 16,
+      "div": 1000,
+      "unit": "volts"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "0052",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Ethanol content of fuel",
+     "formula": {
+      "len": 8,
+      "mul": 100,
+      "div": 255,
+      "unit": "percent"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "005C",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Engine oil temperature",
+     "formula": {
+      "len": 8,
+      "add": -40,
+      "unit": "celsius"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "005E",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Fuel consumption rate",
+     "formula": {
+      "len": 16,
+      "mul": 500,
+      "div": 10000,
+      "unit": "liters"
+     }
+    },
+    {
+     "fonte": "Chevrolet",
+     "nome": "Fuel consumption rate",
+     "formula": {
+      "len": 16,
+      "div": 20,
+      "unit": "liters"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "0078",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Diesel particulate filter, exhaust gas temperature 4",
+     "formula": {
+      "len": 16,
+      "bix": 56,
+      "div": 10,
+      "add": -40,
+      "unit": "celsius"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "009D",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Total fuel consumption rate",
+     "formula": {
+      "len": 16,
+      "mul": 200,
+      "div": 10000,
+      "unit": "gramsPerSecond"
+     }
+    },
+    {
+     "fonte": "Chevrolet",
+     "nome": "Total fuel consumption rate",
+     "formula": {
+      "len": 16,
+      "div": 50,
+      "unit": "gramsPerSecond"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "1141",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Ignition 1 voltage",
+     "formula": {
+      "len": 8,
+      "div": 10,
+      "unit": "volts"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "1145",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Heated oxygen sensor",
+     "formula": {
+      "len": 8,
+      "unit": "millivolts"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "114B",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Exhaust gas recirculation voltage",
+     "formula": {
+      "len": 8,
+      "div": 51,
+      "unit": "volts"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "1154",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Calculated engine oil temperature",
+     "formula": {
+      "len": 8,
+      "add": -40,
+      "unit": "celsius"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "115C",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Engine oil pressure 2",
+     "formula": {
+      "len": 8,
+      "mul": 3,
+      "div": 5,
+      "add": -21.6,
+      "unit": "psi"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "1161",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Outside air temperature",
+     "formula": {
+      "len": 8,
+      "add": -40,
+      "unit": "celsius"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "1170",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Evaporative emissions purge",
+     "formula": {
+      "len": 8,
+      "div": 2.55,
+      "unit": "percent"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "1171",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Exhaust gas recirculation duty cycle",
+     "formula": {
+      "len": 8,
+      "div": 2.55,
+      "unit": "percent"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "1172",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Idle air control position",
+     "formula": {
+      "len": 8,
+      "unit": "scalar"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "1192",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Desired idle speed",
+     "formula": {
+      "len": 8,
+      "mul": 12.5,
+      "unit": "rpm"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "1193",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Injector pulse width, cylinder 1",
+     "formula": {
+      "len": 16,
+      "div": 65.535,
+      "unit": "milliseconds"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "1194",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Fuel injection, cylinder 2",
+     "formula": {
+      "len": 16,
+      "mul": 1000,
+      "div": 65535,
+      "unit": "milliseconds"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "1195",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Fuel injection, cylinder 3",
+     "formula": {
+      "len": 16,
+      "mul": 1000,
+      "div": 65535,
+      "unit": "milliseconds"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "1196",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Fuel injection, cylinder 4",
+     "formula": {
+      "len": 16,
+      "mul": 1000,
+      "div": 65535,
+      "unit": "milliseconds"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "1197",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Fuel injection, cylinder 5",
+     "formula": {
+      "len": 16,
+      "mul": 1000,
+      "div": 65535,
+      "unit": "milliseconds"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "1198",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Fuel injection, cylinder 6",
+     "formula": {
+      "len": 16,
+      "mul": 1000,
+      "div": 65535,
+      "unit": "milliseconds"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "1199",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Fuel injection, cylinder 7",
+     "formula": {
+      "len": 16,
+      "mul": 1000,
+      "div": 65535,
+      "unit": "milliseconds"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "119D",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Barometric pressure",
+     "formula": {
+      "len": 8,
+      "unit": "kilopascal"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "119E",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Air/fuel ratio, commanded",
+     "formula": {
+      "len": 8,
+      "div": 10,
+      "unit": "scalar"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "119F",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Remaining oil life",
+     "formula": {
+      "len": 8,
+      "unit": "percent"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "11A1",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Time since engine start",
+     "formula": {
+      "len": 16,
+      "unit": "seconds"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "11A6",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Knock retard",
+     "formula": {
+      "len": 8,
+      "mul": 22,
+      "div": 100,
+      "unit": "degrees"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "11EA",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Misfires, current, cylinder 5",
+     "formula": {
+      "len": 8,
+      "mul": 100,
+      "div": 255,
+      "unit": "percent"
+     }
+    },
+    {
+     "fonte": "Chevrolet",
+     "nome": "Misfires current, cylinder 5",
+     "formula": {
+      "len": 8,
+      "mul": 20,
+      "div": 51,
+      "unit": "percent"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "11EB",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Misfires, current, cylinder 6",
+     "formula": {
+      "len": 8,
+      "mul": 100,
+      "div": 255,
+      "unit": "percent"
+     }
+    },
+    {
+     "fonte": "Chevrolet",
+     "nome": "Misfires current, cylinder 6",
+     "formula": {
+      "len": 8,
+      "mul": 20,
+      "div": 51,
+      "unit": "percent"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "11EC",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Misfires, current, cylinder 7",
+     "formula": {
+      "len": 8,
+      "mul": 100,
+      "div": 255,
+      "unit": "percent"
+     }
+    },
+    {
+     "fonte": "Chevrolet",
+     "nome": "Misfires current, cylinder 7",
+     "formula": {
+      "len": 8,
+      "mul": 20,
+      "div": 51,
+      "unit": "percent"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "11ED",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Misfires, current, cylinder 8",
+     "formula": {
+      "len": 8,
+      "mul": 100,
+      "div": 255,
+      "unit": "percent"
+     }
+    },
+    {
+     "fonte": "Chevrolet",
+     "nome": "Misfires current, cylinder 8",
+     "formula": {
+      "len": 8,
+      "mul": 20,
+      "div": 51,
+      "unit": "percent"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "11F8",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Misfire history, cylinder 5",
+     "formula": {
+      "len": 16,
+      "unit": "scalar"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "11F9",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Misfire history, cylinder 6",
+     "formula": {
+      "len": 16,
+      "unit": "scalar"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "11FA",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Misfire history, cylinder 7",
+     "formula": {
+      "len": 16,
+      "unit": "scalar"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "11FB",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Misfire history, cylinder 8",
+     "formula": {
+      "len": 16,
+      "unit": "scalar"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "1200",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Total misfire",
+     "formula": {
+      "len": 8,
+      "unit": "scalar"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "1201",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Misfire history, cylinder 1",
+     "formula": {
+      "len": 16,
+      "unit": "scalar"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "1202",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Misfire history, cylinder 2",
+     "formula": {
+      "len": 16,
+      "unit": "scalar"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "1203",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Misfire history, cylinder 3",
+     "formula": {
+      "len": 16,
+      "unit": "scalar"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "1204",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Misfire history, cylinder 4",
+     "formula": {
+      "len": 16,
+      "unit": "scalar"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "1205",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Misfires, current, cylinder 2",
+     "formula": {
+      "len": 8,
+      "mul": 100,
+      "div": 255,
+      "unit": "percent"
+     }
+    },
+    {
+     "fonte": "Chevrolet",
+     "nome": "Misfires current, cylinder 2",
+     "formula": {
+      "len": 8,
+      "mul": 20,
+      "div": 51,
+      "unit": "percent"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "1206",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Misfires, current, cylinder 1",
+     "formula": {
+      "len": 8,
+      "mul": 100,
+      "div": 255,
+      "unit": "percent"
+     }
+    },
+    {
+     "fonte": "Chevrolet",
+     "nome": "Misfires current, cylinder 1",
+     "formula": {
+      "len": 8,
+      "mul": 20,
+      "div": 51,
+      "unit": "percent"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "1207",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Misfires, current, cylinder 3",
+     "formula": {
+      "len": 8,
+      "mul": 100,
+      "div": 255,
+      "unit": "percent"
+     }
+    },
+    {
+     "fonte": "Chevrolet",
+     "nome": "Misfires current, cylinder 3",
+     "formula": {
+      "len": 8,
+      "mul": 20,
+      "div": 51,
+      "unit": "percent"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "1208",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Misfires, current, cylinder 4",
+     "formula": {
+      "len": 8,
+      "mul": 100,
+      "div": 255,
+      "unit": "percent"
+     }
+    },
+    {
+     "fonte": "Chevrolet",
+     "nome": "Misfires current, cylinder 4",
+     "formula": {
+      "len": 8,
+      "mul": 20,
+      "div": 51,
+      "unit": "percent"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "1251",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Barometric pressure, alternate",
+     "formula": {
+      "len": 8,
+      "unit": "kilopascal"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "125D",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Knock retard, alternate",
+     "formula": {
+      "len": 8,
+      "unit": "degrees"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "125E",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Knock sensor active counter",
+     "formula": {
+      "len": 8,
+      "unit": "scalar"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "129A",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Injector pulse width, cylinder 8",
+     "formula": {
+      "len": 16,
+      "div": 65.535,
+      "unit": "milliseconds"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "12C3",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Injector duty cycle bank 1",
+     "formula": {
+      "len": 16,
+      "mul": 150,
+      "div": 10000,
+      "unit": "milliseconds"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "12C4",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Injector duty cycle bank 2",
+     "formula": {
+      "len": 16,
+      "mul": 150,
+      "div": 10000,
+      "unit": "milliseconds"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "12D9",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Total knock retard",
+     "formula": {
+      "len": 8,
+      "mul": 45,
+      "div": 100,
+      "unit": "degrees"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "13AF",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Cooling fan motor command",
+     "formula": {
+      "len": 8,
+      "mul": 100,
+      "div": 255,
+      "unit": "percent"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "1470",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Engine oil pressure",
+     "formula": {
+      "len": 8,
+      "mul": 400,
+      "div": 100,
+      "unit": "kilopascal"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "1538",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Intake air temperature 2",
+     "formula": {
+      "len": 8,
+      "add": -40,
+      "unit": "celsius"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "153E",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Engine oil temperature",
+     "formula": {
+      "len": 8,
+      "add": -40,
+      "unit": "celsius"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "1564",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Air conditioning high side pressure",
+     "formula": {
+      "len": 8,
+      "mul": 2.02,
+      "unit": "psi"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "162F",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Balance rate, cylinder 1",
+     "formula": {
+      "len": 16,
+      "div": 64,
+      "add": -512,
+      "unit": "scalar"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "1630",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Balance rate, cylinder 2",
+     "formula": {
+      "len": 16,
+      "div": 64,
+      "add": -512,
+      "unit": "scalar"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "1631",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Balance rate, cylinder 3",
+     "formula": {
+      "len": 16,
+      "div": 64,
+      "add": -512,
+      "unit": "scalar"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "1632",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Balance rate, cylinder 4",
+     "formula": {
+      "len": 16,
+      "div": 64,
+      "add": -512,
+      "unit": "scalar"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "1633",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Balance rate, cylinder 5",
+     "formula": {
+      "len": 16,
+      "div": 64,
+      "add": -512,
+      "unit": "scalar"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "1634",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Balance rate, cylinder 6",
+     "formula": {
+      "len": 16,
+      "div": 64,
+      "add": -512,
+      "unit": "scalar"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "1635",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Balance rate, cylinder 7",
+     "formula": {
+      "len": 16,
+      "div": 64,
+      "add": -512,
+      "unit": "scalar"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "1636",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Balance rate, cylinder 8",
+     "formula": {
+      "len": 16,
+      "div": 64,
+      "add": -512,
+      "unit": "scalar"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "1940",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Transmission fluid temperature, variant 1",
+     "formula": {
+      "len": 8,
+      "add": -40,
+      "unit": "celsius"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "1991",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Torque converter clutch slip speed",
+     "formula": {
+      "len": 16,
+      "div": 8,
+      "sign": true,
+      "unit": "rpm"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "1992",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Last shift time",
+     "formula": {
+      "len": 8,
+      "div": 40,
+      "unit": "seconds"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "1993",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "1-2 shift time",
+     "formula": {
+      "len": 8,
+      "div": 40,
+      "unit": "seconds"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "1994",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "2-3 shift time",
+     "formula": {
+      "len": 8,
+      "div": 40,
+      "unit": "seconds"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "1995",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "3-4 shift time",
+     "formula": {
+      "len": 8,
+      "div": 40,
+      "unit": "seconds"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "1997",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "1-2 shift error",
+     "formula": {
+      "len": 8,
+      "div": 40,
+      "unit": "seconds"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "1998",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "2-3 shift error",
+     "formula": {
+      "len": 8,
+      "div": 40,
+      "unit": "seconds"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "1999",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "3-4 shift error",
+     "formula": {
+      "len": 8,
+      "div": 40,
+      "unit": "seconds"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "199A",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Current gear",
+     "formula": {
+      "len": 8,
+      "unit": "scalar"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "199E",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Pressure control solenoid current, actual",
+     "formula": {
+      "len": 8,
+      "unit": "milliamps"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "199F",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Pressure control solenoid current, reference",
+     "formula": {
+      "len": 8,
+      "unit": "milliamps"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "19DE",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Engine torque",
+     "formula": {
+      "len": 16,
+      "unit": "newtonMeters"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "1C1B",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Calculated engine oil pressure",
+     "formula": {
+      "len": 8,
+      "mul": 400,
+      "div": 100,
+      "unit": "kilopascal"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "203F",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Engine torque",
+     "formula": {
+      "len": 16,
+      "div": 4,
+      "unit": "newtonMeters"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "20AC",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Fuel injection, cylinder 1",
+     "formula": {
+      "len": 16,
+      "mul": 10,
+      "div": 10000,
+      "unit": "milliseconds"
+     }
+    },
+    {
+     "fonte": "Chevrolet",
+     "nome": "Fuel injection, cylinder 1",
+     "formula": {
+      "len": 16,
+      "div": 10000,
+      "unit": "milliseconds"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "20AD",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Fuel injection, cylinder 2",
+     "formula": {
+      "len": 16,
+      "div": 10000,
+      "unit": "milliseconds"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "20AE",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Fuel injection, cylinder 3",
+     "formula": {
+      "len": 16,
+      "div": 10000,
+      "unit": "milliseconds"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "20AF",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Fuel injection, cylinder 4",
+     "formula": {
+      "len": 16,
+      "div": 10000,
+      "unit": "milliseconds"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "20B0",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Fuel injection, cylinder 5",
+     "formula": {
+      "len": 16,
+      "div": 10000,
+      "unit": "milliseconds"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "20B1",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Fuel injection, cylinder 6",
+     "formula": {
+      "len": 16,
+      "div": 10000,
+      "unit": "milliseconds"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "20B3",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Fuel injection, cylinder 8",
+     "formula": {
+      "len": 16,
+      "mul": 10,
+      "div": 10000,
+      "unit": "milliseconds"
+     }
+    },
+    {
+     "fonte": "Chevrolet",
+     "nome": "Fuel injection, cylinder 8",
+     "formula": {
+      "len": 16,
+      "div": 1000,
+      "unit": "milliseconds"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "20E3",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Boost pressure: actual",
+     "formula": {
+      "len": 16,
+      "mul": 100,
+      "div": 10000,
+      "unit": "kilopascal"
+     }
+    },
+    {
+     "fonte": "Chevrolet",
+     "nome": "Boost pressure, actual",
+     "formula": {
+      "len": 16,
+      "div": 100,
+      "unit": "kilopascal"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "20F3",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Diesel particulate filter, engine run time since last regeneration",
+     "formula": {
+      "len": 16,
+      "mul": 8,
+      "div": 60,
+      "unit": "minutes"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "20F5",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Diesel particulate filter, calculated flow resistance [kpa/(l/s)]",
+     "formula": {
+      "len": 8,
+      "div": 100,
+      "unit": "scalar"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "20F7",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Diesel particulate filter, average distance between regenerations",
+     "formula": {
+      "len": 16,
+      "unit": "kilometers"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "20F8",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Diesel particulate filter, average filter inlet temperature during regeneration",
+     "formula": {
+      "len": 16,
+      "div": 10,
+      "add": -40,
+      "unit": "seconds"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "20F9",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Diesel particulate filter, average regeneration duration",
+     "formula": {
+      "len": 16,
+      "mul": 2040,
+      "div": 65535,
+      "unit": "seconds"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "2344",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Engine oil absolute pressure sensor",
+     "formula": {
+      "len": 8,
+      "mul": 4,
+      "unit": "kilopascal"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "2345",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Engine oil pressure: actual",
+     "formula": {
+      "len": 8,
+      "mul": 4,
+      "unit": "kilopascal"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "248E",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Left front tire pressure",
+     "formula": {
+      "len": 8,
+      "unit": "psi"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "248F",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Right front tire pressure",
+     "formula": {
+      "len": 8,
+      "unit": "psi"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "2490",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Right rear tire pressure",
+     "formula": {
+      "len": 8,
+      "unit": "psi"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "2491",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Left rear tire pressure",
+     "formula": {
+      "len": 8,
+      "unit": "psi"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "3035",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Diesel particulate filter, pressure sensor",
+     "formula": {
+      "len": 16,
+      "mul": 100,
+      "div": 65535,
+      "unit": "percent"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "3039",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Diesel particulate filter, distance since last regeneration",
+     "formula": {
+      "len": 16,
+      "unit": "kilometers"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "303A",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Diesel particulate filter, exhaust gas temperature 1",
+     "formula": {
+      "len": 16,
+      "div": 10,
+      "add": -40,
+      "unit": "celsius"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "303B",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Diesel particulate filter, exhaust gas temperature 2",
+     "formula": {
+      "len": 16,
+      "div": 10,
+      "add": -40,
+      "unit": "celsius"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "303E",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Diesel particulate filter, regeneration reason",
+     "formula": {
+      "len": 8,
+      "unit": "scalar"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "304B",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Diesel particulate filter, number of completed regenerations",
+     "formula": {
+      "len": 16,
+      "unit": "scalar"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "30A9",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Diesel particulate filter, exhaust gas temperature 3",
+     "formula": {
+      "len": 16,
+      "div": 10,
+      "add": -40,
+      "unit": "celsius"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "30AB",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Diesel particulate filter, exhaust gas temperature 5",
+     "formula": {
+      "len": 16,
+      "div": 10,
+      "add": -40,
+      "unit": "celsius"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "30AD",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Charge air cooler temperature sensor 1",
+     "formula": {
+      "len": 8,
+      "add": -40,
+      "unit": "celsius"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "30AE",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Charge air cooler temperature sensor 2",
+     "formula": {
+      "len": 8,
+      "add": -40,
+      "unit": "celsius"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "3201",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Current gear, variant 3",
+     "formula": {
+      "len": 8,
+      "unit": "scalar"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "3218",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Fuel temperature",
+     "formula": {
+      "len": 8,
+      "mul": 50,
+      "div": 100,
+      "unit": "celsius"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "328A",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Boost pressure: desired",
+     "formula": {
+      "len": 16,
+      "mul": 100,
+      "div": 10000,
+      "unit": "kilopascal"
+     }
+    },
+    {
+     "fonte": "Chevrolet",
+     "nome": "Boost pressure, desired",
+     "formula": {
+      "len": 16,
+      "div": 100,
+      "unit": "kilopascal"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "3318",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Engine oil pressure control solenoid valve command",
+     "formula": {
+      "len": 1,
+      "unit": "offon"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "3372",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Particulate matter sensor temperature",
+     "formula": {
+      "len": 16,
+      "mul": 1000,
+      "div": 10000,
+      "unit": "celsius"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "3375",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Diesel particulate filter, regeneration status",
+     "formula": {
+      "len": 8,
+      "unit": "scalar"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "34D8",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Particulate filter pressure",
+     "formula": {
+      "len": 16,
+      "mul": 100,
+      "div": 10000,
+      "unit": "kilopascal"
+     }
+    },
+    {
+     "fonte": "Chevrolet",
+     "nome": "Diesel particulate filter, pressure",
+     "formula": {
+      "len": 16,
+      "mul": 100,
+      "div": 10000,
+      "sign": true,
+      "unit": "kilopascal"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "34D9",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Diesel particulate filter, corrected pressure",
+     "formula": {
+      "len": 16,
+      "mul": 100,
+      "div": 10000,
+      "sign": true,
+      "unit": "kilopascal"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "3635",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Particulate matter sensor soot accumulation",
+     "formula": {
+      "len": 16,
+      "mul": 100,
+      "div": 10000,
+      "sign": true,
+      "unit": "percent"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "36A7",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Air filter life remaining",
+     "formula": {
+      "len": 8,
+      "unit": "percent"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "37A7",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Engine oil pressure, desired",
+     "formula": {
+      "len": 8,
+      "mul": 4,
+      "unit": "kilopascal"
+     }
+    },
+    {
+     "fonte": "Chevrolet-Trax",
+     "nome": "Engine oil pressure, desired",
+     "formula": {
+      "len": 8,
+      "mul": 4,
+      "unit": "kilopascal"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "3812",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Cooling fan command",
+     "formula": {
+      "len": 8,
+      "mul": 100,
+      "div": 255,
+      "unit": "percent"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "4DC0",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Engine oil life remaining",
+     "formula": {
+      "len": 8,
+      "mul": 100,
+      "div": 255,
+      "unit": "percent"
+     }
+    },
+    {
+     "fonte": "Chevrolet",
+     "nome": "Engine oil life remaining",
+     "formula": {
+      "len": 8,
+      "mul": 20,
+      "div": 51,
+      "unit": "percent"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA11",
+   "did": "F432",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Fuel tank pressure",
+     "formula": {
+      "len": 16,
+      "div": 33333.3333333333,
+      "unit": "psi"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA18",
+   "did": "1940",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Transmission fluid temperature",
+     "formula": {
+      "len": 8,
+      "add": -40,
+      "unit": "celsius"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA18",
+   "did": "1942",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "AT output shaft speed",
+     "formula": {
+      "len": 16,
+      "div": 4,
+      "sign": true,
+      "unit": "rpm"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA18",
+   "did": "1991",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Torque converter clutch slip speed",
+     "formula": {
+      "len": 16,
+      "mul": 1250,
+      "div": 10000,
+      "sign": true,
+      "unit": "rpm"
+     }
+    },
+    {
+     "fonte": "Chevrolet",
+     "nome": "Torque converter clutch slip speed",
+     "formula": {
+      "len": 16,
+      "div": 8,
+      "sign": true,
+      "unit": "rpm"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA18",
+   "did": "1B30",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Current gear",
+     "formula": {
+      "len": 8,
+      "add": -3,
+      "unit": "scalar"
+     }
+    },
+    {
+     "fonte": "Chevrolet",
+     "nome": "Shift gear",
+     "formula": {
+      "len": 8
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA18",
+   "did": "280D",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Transmission fluid temperature, variant 6",
+     "formula": {
+      "len": 8,
+      "add": -40,
+      "unit": "celsius"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA18",
+   "did": "2862",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Transmission pressure",
+     "formula": {
+      "len": 16,
+      "sign": true,
+      "unit": "scalar"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA18",
+   "did": "2889",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Gear, AT position",
+     "formula": {
+      "len": 8,
+      "unit": "scalar"
+     }
+    }
+   ]
+  },
+  {
+   "central": "DA18",
+   "did": "295A",
+   "hipoteses": [
+    {
+     "fonte": "Chevrolet",
+     "nome": "Transmission fluid temperature, filtered",
+     "formula": {
+      "len": 8,
+      "add": -40,
+      "unit": "celsius"
+     }
+    }
+   ]
+  }
+ ]
+}

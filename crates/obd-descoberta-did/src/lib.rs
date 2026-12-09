@@ -1,0 +1,521 @@
+//! `obd2-descoberta`: descobre quais leituras da montadora (serviço 0x22,
+//! "ler dado por identificador") a central do motor e a do câmbio respondem.
+//! Veja `docs/DESCOBERTA-PIDS.md`.
+//!
+//! Só leitura: cada pergunta passa por [`Elm327::read_manufacturer`], que
+//! aceita apenas os serviços 0x21 e 0x22, e o endereço vem de [`Central`],
+//! que só conhece as duas centrais de 29 bits que o Onix 2022 usa. Nenhuma
+//! pergunta abre sessão de diagnóstico, pede senha ou aciona peças.
+
+use std::collections::HashSet;
+use std::fmt::Write as _;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use obd_core::ObdError;
+use obd_core::elm327::{Addressing, Elm327};
+use obd_core::response::{assemble_messages, check_errors, clean_lines, filter_responses};
+use serde::Deserialize;
+
+pub mod sim;
+
+/// Centrais que a ferramenta sabe perguntar. Os endereços são os que o
+/// Onix 2022 respondeu nos ensaios de 04–05/12/2026 (motor) e os do mesmo
+/// padrão da GM para o câmbio.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Central {
+    Motor,
+    Cambio,
+}
+
+impl Central {
+    pub const TODAS: [Central; 2] = [Central::Motor, Central::Cambio];
+
+    /// Sigla usada no OBDb e nos arquivos: `DA11` ou `DA18`.
+    pub fn sigla(self) -> &'static str {
+        match self {
+            Central::Motor => "DA11",
+            Central::Cambio => "DA18",
+        }
+    }
+
+    pub fn nome(self) -> &'static str {
+        match self {
+            Central::Motor => "motor",
+            Central::Cambio => "câmbio",
+        }
+    }
+
+    pub fn de_sigla(s: &str) -> Option<Self> {
+        Self::TODAS.into_iter().find(|c| c.sigla() == s)
+    }
+
+    pub fn endereco(self) -> Addressing {
+        let unidade = &self.sigla()[2..];
+        Addressing {
+            header: format!("DA{unidade}F1"),
+            receive: format!("18DAF1{unidade}"),
+            flow_control: false,
+        }
+    }
+}
+
+/// O que a central disse sobre um identificador.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Resultado {
+    /// Resposta positiva: os bytes depois do eco do identificador.
+    Responde(Vec<u8>),
+    /// Recusa 0x31 ("fora da faixa"): o identificador não existe.
+    NaoExiste,
+    /// Outra recusa (0x22 condições, 0x33 acesso, 0x7F sessão...): o
+    /// identificador provavelmente existe, mas não responde agora.
+    Condicao(u8),
+    /// Nenhuma resposta.
+    Silencio,
+    /// Falha do adaptador ou da porta.
+    Erro(String),
+}
+
+impl Resultado {
+    /// Texto da coluna `resultado` e da coluna `dados` do arquivo.
+    pub fn colunas(&self) -> (String, String) {
+        match self {
+            Resultado::Responde(b) => ("responde".into(), hex(b)),
+            Resultado::NaoExiste => ("nao_existe".into(), String::new()),
+            Resultado::Condicao(c) => (format!("condicao_{c:02X}"), String::new()),
+            Resultado::Silencio => ("silencio".into(), String::new()),
+            Resultado::Erro(e) => ("erro".into(), e.replace([';', '\n', '\r'], " ")),
+        }
+    }
+
+    fn de_colunas(resultado: &str, dados: &str) -> Option<Self> {
+        Some(match resultado {
+            "responde" => Resultado::Responde(de_hex(dados)?),
+            "nao_existe" => Resultado::NaoExiste,
+            "silencio" => Resultado::Silencio,
+            "erro" => Resultado::Erro(dados.into()),
+            r => Resultado::Condicao(u8::from_str_radix(r.strip_prefix("condicao_")?, 16).ok()?),
+        })
+    }
+
+    /// Silêncio e erro são perguntados de novo quando a varredura continua.
+    pub fn definitivo(&self) -> bool {
+        !matches!(self, Resultado::Silencio | Resultado::Erro(_))
+    }
+}
+
+pub fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02X}")).collect()
+}
+
+fn de_hex(s: &str) -> Option<Vec<u8>> {
+    if s.len() % 2 != 0 {
+        return None;
+    }
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok())
+        .collect()
+}
+
+/// Pergunta um identificador a uma central pelo caminho normal do núcleo.
+/// A recusa 0x78 ("aguarde") é perguntada de novo uma vez.
+pub fn perguntar(elm: &mut Elm327, central: Central, did: u16) -> Resultado {
+    let endereco = central.endereco();
+    let mut aguardou = false;
+    loop {
+        return match elm.read_manufacturer(&endereco, 0x22, &did.to_be_bytes()) {
+            Ok(dados) => Resultado::Responde(dados),
+            Err(e) => match de_erro(e) {
+                Resultado::Condicao(0x78) if !aguardou => {
+                    aguardou = true;
+                    std::thread::sleep(Duration::from_millis(100));
+                    continue;
+                }
+                r => r,
+            },
+        };
+    }
+}
+
+fn de_erro(e: ObdError) -> Resultado {
+    match e {
+        ObdError::NegativeResponse(0x31) => Resultado::NaoExiste,
+        ObdError::NegativeResponse(c) => Resultado::Condicao(c),
+        ObdError::NoData | ObdError::Timeout => Resultado::Silencio,
+        e => Resultado::Erro(e.to_string()),
+    }
+}
+
+/// Faz as perguntas, pelo caminho rápido quando dá.
+///
+/// Caminho rápido: com o endereço da central já ajustado, manda `22xxxx1`.
+/// O dígito final diz ao ELM327 que só uma resposta virá, e ele entrega
+/// assim que ela chega, sem esperar o tempo limite (no Onix, 50 ms → 16 ms
+/// por pedido no teste de velocidade de 01/12/2026). O texto passa pelo
+/// filtro de leitura do programa ([`Elm327::raw_command`]). Se o adaptador
+/// não entende o dígito (`?`), a ferramenta volta ao caminho normal.
+pub struct Perguntador {
+    pub rapido: bool,
+    /// Central cujo endereço está ajustado no adaptador agora.
+    pronto: Option<Central>,
+}
+
+impl Perguntador {
+    pub fn novo(rapido: bool) -> Self {
+        Self {
+            rapido,
+            pronto: None,
+        }
+    }
+
+    pub fn perguntar(&mut self, elm: &mut Elm327, central: Central, did: u16) -> Resultado {
+        if self.rapido && self.pronto == Some(central) {
+            match rapido(elm, did) {
+                Some(Resultado::Condicao(0x78)) => {
+                    std::thread::sleep(Duration::from_millis(300));
+                }
+                Some(Resultado::Erro(e)) => {
+                    self.pronto = None;
+                    return Resultado::Erro(e);
+                }
+                Some(r) => return r,
+                None => self.rapido = false,
+            }
+        }
+        let r = perguntar(elm, central, did);
+        self.pronto = (!matches!(r, Resultado::Erro(_))).then_some(central);
+        r
+    }
+
+    /// Uma leitura padrão desfaz o endereço da central.
+    pub fn esquecer(&mut self) {
+        self.pronto = None;
+    }
+}
+
+/// `None`: o adaptador não aceitou o dígito.
+fn rapido(elm: &mut Elm327, did: u16) -> Option<Resultado> {
+    let cmd = format!("22{did:04X}1");
+    let bruto = match elm.raw_command(&cmd, Duration::from_millis(1_000)) {
+        Ok(t) => t,
+        Err(e) => return Some(de_erro(e)),
+    };
+    let linhas = clean_lines(&bruto, &cmd);
+    match check_errors(&linhas) {
+        Err(ObdError::UnknownCommand) => return None,
+        Err(e) => return Some(de_erro(e)),
+        Ok(()) => {}
+    }
+    let eco = did.to_be_bytes();
+    Some(
+        match filter_responses(assemble_messages(&linhas), 0x22, &eco) {
+            Ok(m) => Resultado::Responde(m[0][1 + eco.len()..].to_vec()),
+            Err(e) => de_erro(e),
+        },
+    )
+}
+
+/// Uma linha do arquivo da varredura: `DA11;005C;responde;7B`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Linha {
+    pub central: Central,
+    pub did: u16,
+    pub resultado: Resultado,
+}
+
+pub const CABECALHO: &str = "central;did;resultado;dados";
+
+impl Linha {
+    pub fn texto(&self) -> String {
+        let (r, d) = self.resultado.colunas();
+        format!("{};{:04X};{r};{d}", self.central.sigla(), self.did)
+    }
+
+    pub fn de_texto(l: &str) -> Option<Self> {
+        let mut c = l.trim().split(';');
+        let central = Central::de_sigla(c.next()?)?;
+        let did = u16::from_str_radix(c.next()?, 16).ok()?;
+        let resultado = Resultado::de_colunas(c.next()?, c.next().unwrap_or(""))?;
+        Some(Self {
+            central,
+            did,
+            resultado,
+        })
+    }
+}
+
+/// Linhas de um arquivo de varredura (comentários `#` e cabeçalho ignorados).
+/// Uma pergunta repetida vale pela última resposta.
+pub fn ler_varredura(texto: &str) -> Vec<Linha> {
+    let mut out: Vec<Linha> = Vec::new();
+    for l in texto.lines().filter_map(Linha::de_texto) {
+        out.retain(|x| (x.central, x.did) != (l.central, l.did));
+        out.push(l);
+    }
+    out
+}
+
+/// Identificadores com resposta definitiva numa central (não precisam ser
+/// perguntados de novo).
+pub fn feitos(linhas: &[Linha], central: Central) -> HashSet<u16> {
+    linhas
+        .iter()
+        .filter(|l| l.central == central && l.resultado.definitivo())
+        .map(|l| l.did)
+        .collect()
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Hipotese {
+    pub fonte: String,
+    pub nome: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Candidata {
+    pub central: String,
+    pub did: String,
+    pub hipoteses: Vec<Hipotese>,
+}
+
+#[derive(Deserialize)]
+struct Catalogo {
+    candidatas: Vec<Candidata>,
+}
+
+/// Candidatas do OBDb (gerado por `tools/obdb_gm_dids.py`).
+pub fn candidatas() -> Vec<Candidata> {
+    serde_json::from_str::<Catalogo>(include_str!("../data/candidatas_gm.json"))
+        .expect("candidatas_gm.json é válido")
+        .candidatas
+}
+
+/// Nome que o OBDb dá a um identificador, quando tem.
+pub fn nome_obdb(central: Central, did: u16) -> Option<String> {
+    let did = format!("{did:04X}");
+    candidatas()
+        .into_iter()
+        .find(|c| c.central == central.sigla() && c.did == did)
+        .and_then(|c| c.hipoteses.into_iter().next())
+        .map(|h| h.nome)
+}
+
+/// Ordem das perguntas: primeiro as candidatas do OBDb dessa central, depois
+/// a faixa pedida (`None` = só as candidatas), sem repetir nem refazer o que
+/// já tem resposta definitiva.
+pub fn ordem(central: Central, faixa: Option<(u16, u16)>, feitos: &HashSet<u16>) -> Vec<u16> {
+    let mut vistos = feitos.clone();
+    let mut out = Vec::new();
+    let cand = candidatas()
+        .into_iter()
+        .filter(|c| c.central == central.sigla())
+        .filter_map(|c| u16::from_str_radix(&c.did, 16).ok());
+    let resto = faixa.into_iter().flat_map(|(a, b)| a..=b);
+    for did in cand.chain(resto) {
+        if vistos.insert(did) {
+            out.push(did);
+        }
+    }
+    out
+}
+
+/// Como a varredura terminou.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fim {
+    Terminou,
+    /// A pessoa pediu para parar (Enter).
+    Parada,
+    /// O carro deixou de responder até a rotação padrão: a ferramenta para.
+    CarroNaoResponde,
+}
+
+/// A cada quantas perguntas a ferramenta confere se o motor continua
+/// respondendo a leitura padrão de rotação.
+pub const CHECAGEM_A_CADA: usize = 200;
+
+/// Silêncios seguidos que levam a uma checagem antecipada.
+const SILENCIOS_PARA_CHECAR: usize = 3;
+
+/// O carro ainda responde à rotação padrão (`010C`)?
+pub fn carro_responde(elm: &mut Elm327, p: &mut Perguntador) -> bool {
+    p.esquecer();
+    (0..2).any(|_| elm.read_pid(0x0C).is_ok())
+}
+
+/// Pergunta cada identificador de `dids`, anota cada resposta assim que chega
+/// (`anotar`) e para sozinha se o carro deixar de responder.
+pub fn varrer(
+    elm: &mut Elm327,
+    p: &mut Perguntador,
+    central: Central,
+    dids: &[u16],
+    parar: &AtomicBool,
+    mut anotar: impl FnMut(&Linha) -> std::io::Result<()>,
+    mut progresso: impl FnMut(usize, usize),
+) -> Result<Fim, String> {
+    let mut silencios = 0;
+    for (i, &did) in dids.iter().enumerate() {
+        if parar.load(Ordering::Relaxed) {
+            return Ok(Fim::Parada);
+        }
+        let resultado = p.perguntar(elm, central, did);
+        silencios = if resultado.definitivo() {
+            0
+        } else {
+            silencios + 1
+        };
+        let linha = Linha {
+            central,
+            did,
+            resultado,
+        };
+        anotar(&linha).map_err(|e| format!("não consegui gravar o arquivo: {e}"))?;
+        let feitas = i + 1;
+        if (feitas % CHECAGEM_A_CADA == 0 || silencios >= SILENCIOS_PARA_CHECAR)
+            && !carro_responde(elm, p)
+        {
+            return Ok(Fim::CarroNaoResponde);
+        }
+        if silencios >= SILENCIOS_PARA_CHECAR {
+            silencios = 0;
+        }
+        progresso(feitas, dids.len());
+    }
+    Ok(Fim::Terminou)
+}
+
+/// Leituras padrão gravadas junto com as da montadora, para comparar:
+/// rotação, água, ar, MAP, velocidade, tensão do módulo, borboleta, carga,
+/// avanço, pressão barométrica, ar ambiente, fluxo de ar.
+pub const PIDS_PADRAO: &[u8] = &[
+    0x0C, 0x05, 0x0F, 0x0B, 0x0D, 0x42, 0x11, 0x04, 0x0E, 0x33, 0x46, 0x10,
+];
+
+/// Uma volta da gravação: lê as leituras padrão (de 6 em 6) e cada
+/// identificador da lista. Cada valor vira uma linha `ms;origem;chave;valor`.
+pub fn rodada(
+    elm: &mut Elm327,
+    p: &mut Perguntador,
+    pids: &[u8],
+    dids: &[(Central, u16)],
+    inicio: Instant,
+) -> Vec<String> {
+    let ms = || inicio.elapsed().as_millis();
+    let mut out = Vec::new();
+    p.esquecer();
+    for grupo in pids.chunks(6) {
+        if let Ok(v) = elm.read_live_pids(grupo) {
+            for (chave, valor, _) in v {
+                out.push(format!("{};pid;{chave};{valor}", ms()));
+            }
+        }
+    }
+    for &(central, did) in dids {
+        let (r, d) = p.perguntar(elm, central, did).colunas();
+        let valor = if r == "responde" { d } else { format!("-{r}") };
+        out.push(format!("{};{};{did:04X};{valor}", ms(), central.sigla()));
+    }
+    out
+}
+
+/// Resumo legível da varredura: quantos de cada tipo, e a lista dos que
+/// responderam, com o nome do OBDb quando há.
+pub fn resumo(linhas: &[Linha]) -> String {
+    let mut t = String::new();
+    for central in Central::TODAS {
+        let da: Vec<&Linha> = linhas.iter().filter(|l| l.central == central).collect();
+        if da.is_empty() {
+            continue;
+        }
+        let conta = |f: fn(&Resultado) -> bool| da.iter().filter(|l| f(&l.resultado)).count();
+        let responde = conta(|r| matches!(r, Resultado::Responde(_)));
+        let condicao = conta(|r| matches!(r, Resultado::Condicao(_)));
+        let silencio = conta(|r| !r.definitivo());
+        let _ = writeln!(
+            t,
+            "Central do {} ({}): {} perguntas, {responde} responderam, {condicao} existem mas não responderam agora, {silencio} sem resposta.",
+            central.nome(),
+            central.sigla(),
+            da.len()
+        );
+        for l in &da {
+            if let Resultado::Responde(b) = &l.resultado {
+                let nome = nome_obdb(central, l.did)
+                    .map(|n| format!("  (OBDb: {n})"))
+                    .unwrap_or_default();
+                let _ = writeln!(t, "  22 {:04X} = {}{nome}", l.did, hex(b));
+            }
+        }
+    }
+    t
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn enderecos_sao_os_do_onix() {
+        let m = Central::Motor.endereco();
+        assert_eq!(
+            (m.header.as_str(), m.receive.as_str()),
+            ("DA11F1", "18DAF111")
+        );
+        let c = Central::Cambio.endereco();
+        assert_eq!(
+            (c.header.as_str(), c.receive.as_str()),
+            ("DA18F1", "18DAF118")
+        );
+    }
+
+    #[test]
+    fn linha_vai_e_volta() {
+        for r in [
+            Resultado::Responde(vec![0x7B, 0x00]),
+            Resultado::NaoExiste,
+            Resultado::Condicao(0x22),
+            Resultado::Silencio,
+        ] {
+            let l = Linha {
+                central: Central::Cambio,
+                did: 0x1940,
+                resultado: r,
+            };
+            assert_eq!(Linha::de_texto(&l.texto()), Some(l));
+        }
+        assert_eq!(Linha::de_texto(CABECALHO), None);
+        assert_eq!(Linha::de_texto("# comentário"), None);
+        assert_eq!(Linha::de_texto("DA11;005C;responde;7"), None);
+    }
+
+    #[test]
+    fn continua_de_onde_parou() {
+        let texto = "# ano=2022\ncentral;did;resultado;dados\nDA11;0001;nao_existe;\nDA11;0002;silencio;\nDA11;0003;responde;01\nDA18;0001;nao_existe;\n";
+        let linhas = ler_varredura(texto);
+        let f = feitos(&linhas, Central::Motor);
+        // O silêncio é perguntado de novo; o câmbio não conta para o motor.
+        assert_eq!(f, HashSet::from([0x0001, 0x0003]));
+        let o = ordem(Central::Motor, Some((0x0000, 0x0004)), &f);
+        assert!(o.ends_with(&[0x0000, 0x0002, 0x0004]));
+        assert!(!o.contains(&0x0001) && !o.contains(&0x0003));
+    }
+
+    #[test]
+    fn candidatas_vem_primeiro_e_sem_repetir() {
+        let o = ordem(Central::Motor, Some((0x0000, 0xFFFF)), &HashSet::new());
+        assert_eq!(o.len(), 0x10000);
+        // A temperatura do óleo, já conferida no Onix, é candidata do OBDb.
+        let pos = o.iter().position(|&d| d == 0x005C).unwrap();
+        assert!(pos < 200, "005C deveria vir entre as candidatas");
+        let so = ordem(Central::Cambio, None, &HashSet::new());
+        assert!(!so.is_empty() && so.len() < 50);
+        assert!(so.contains(&0x1940));
+    }
+
+    #[test]
+    fn nome_vem_do_obdb() {
+        assert!(nome_obdb(Central::Motor, 0x005C).unwrap().contains("oil"));
+        assert_eq!(nome_obdb(Central::Motor, 0xABCD), None);
+    }
+}
