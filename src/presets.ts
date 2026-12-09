@@ -5,7 +5,7 @@
 // "Full" shows everything the car supports; clicking the active preset again
 // goes back to it.
 
-export type PresetId = "full" | "daily" | "engine" | "injection" | "turbo" | "cooling" | "electrical" | "emissions" | "trip";
+export type PresetId = "full" | "daily" | "engine" | "idle" | "misfire" | "purge" | "airflow" | "warmup" | "injection" | "turbo" | "cooling" | "electrical" | "emissions" | "trip";
 
 type Entry = string | readonly string[];
 
@@ -16,17 +16,26 @@ const FRONT_O2_B1 = ["lambda_b1s1", "wb_lambda_s1", "o2_b1s1"];
 const REAR_O2_B1 = ["lambda_b1s2", "wb_lambda_s2", "o2_b1s2"];
 const FUEL_SUPPLY = ["ethanol_percent", "fuel_pressure"];
 // Boost and manifold pressure may come from sensors on opposite sides of the throttle.
-const TURBO: Entry[] = ["boost_pressure_a", ["intake_map", "intake_map_a"], "intake_map_b", "boost_pressure_cmd_a", "baro_pressure",
+const TURBO: Entry[] = [["boost_pressure_a", "mfr_onix_boost"], ["intake_map", "intake_map_a"], "intake_map_b", ["boost_pressure_cmd_a", "mfr_onix_intake_pressure_desired"], "baro_pressure",
   "wastegate_cmd_a", "wastegate_a", "wastegate_cmd_b", "wastegate_b"];
+
+const OIL_TEMP = ["oil_temp", "mfr_onix_oil_temp"];
+const MISFIRE_COUNTERS = ["mfr_onix_misfire_cyl1", "mfr_onix_misfire_cyl2", "mfr_onix_misfire_cyl3"];
 
 export const PRESETS: Record<PresetId, Entry[]> = {
   full: [],
   daily: ["speed", "rpm", "coolant_temp", "battery_voltage", "fuel_level", ...CONSUMPTION],
   engine: ["rpm", "engine_load", "timing_advance", "throttle", ["accel_pedal_d", "relative_pedal"], COOLANT, "speed"],
-  injection: ["stft_b1", "ltft_b1", "stft_b2", "ltft_b2", ...FUEL_SUPPLY, FUEL_PRESSURE, FRONT_O2_B1, ["maf", "intake_map"], "rpm", "engine_load"],
+  // Focused engine checks. Each one keeps few signals so they refresh more often.
+  idle: ["rpm", "engine_load", "stft_b1", "ltft_b1", ["intake_map", "maf"], "timing_advance", "throttle", COOLANT],
+  misfire: ["rpm", "engine_load", "timing_advance", ...MISFIRE_COUNTERS, "stft_b1", FRONT_O2_B1, "mfr_onix_injection_time"],
+  purge: ["evap_purge", "stft_b1", "ltft_b1", FRONT_O2_B1, "rpm", "engine_load", "fuel_level"],
+  airflow: [["maf", "maf_a"], ["intake_map", "intake_map_a"], "baro_pressure", "intake_temp", "throttle", "commanded_throttle", ["accel_pedal_d", "relative_pedal"], "rpm"],
+  warmup: [COOLANT, OIL_TEMP, "intake_temp", "ambient_temp", "closed_loop_b1", "mfr_onix_time_since_start", "rpm", "stft_b1"],
+  injection: ["stft_b1", "ltft_b1", "stft_b2", "ltft_b2", ...FUEL_SUPPLY, FUEL_PRESSURE, FRONT_O2_B1, ["maf", "intake_map"], "mfr_onix_injection_time", "rpm", "engine_load"],
   turbo: [...TURBO, "boost_pressure_b", "boost_pressure_cmd_b", ["maf", "maf_a"], ["intake_temp", "intake_temp_b1s1"], "throttle", "rpm", "engine_load"],
-  cooling: [COOLANT, "coolant_temp_2", "oil_temp", "ambient_temp", "rpm", "speed"],
-  electrical: ["battery_voltage", "module_voltage", "rpm"],
+  cooling: [COOLANT, "coolant_temp_2", OIL_TEMP, "mfr_onix_trans_temp", "ambient_temp", "rpm", "speed"],
+  electrical: ["battery_voltage", "module_voltage", "mfr_onix_ignition_voltage", "rpm"],
   emissions: [FRONT_O2_B1, REAR_O2_B1, "o2_b2s1", "o2_b2s2", "catalyst_temp_b1s1", "catalyst_temp_b2s1", "egr_commanded", "egr_error",
     "dpf_pressure_delta_b1", "dpf_pressure_delta_b2", "dpf_temp_in_b1", "dpf_temp_in_b2", "def_level"],
   trip: ["speed", "fuel_level", "engine_load", "coolant_temp", "rpm", ...CONSUMPTION],
@@ -99,9 +108,9 @@ export type ChartPresetId = "dashboard" | "mixture" | "temperatures" | "electric
 
 export const CHART_PRESETS: Record<ChartPresetId, Entry[]> = {
   dashboard: [],
-  mixture: ["stft_b1", "ltft_b1", ...FUEL_SUPPLY, ["o2_b1s1", "lambda_b1s1", "wb_lambda_s1"], "o2_b1s2", ["maf", "intake_map"], "rpm"],
-  temperatures: ["coolant_temp", "intake_temp", "oil_temp", "ambient_temp", "catalyst_temp_b1s1"],
-  electrical: ["battery_voltage", "module_voltage", "rpm"],
+  mixture: ["stft_b1", "ltft_b1", ...FUEL_SUPPLY, ["o2_b1s1", "lambda_b1s1", "wb_lambda_s1"], "o2_b1s2", ["maf", "intake_map"], "mfr_onix_injection_time", "rpm"],
+  temperatures: ["coolant_temp", "intake_temp", OIL_TEMP, "mfr_onix_trans_temp", "ambient_temp", "catalyst_temp_b1s1"],
+  electrical: ["battery_voltage", "module_voltage", "mfr_onix_ignition_voltage", "rpm"],
   consumption: ["calc_fuel_flow", "calc_economy", "speed", "rpm", "engine_load"],
   acceleration: ["speed", "rpm", "throttle", ["accel_pedal_d", "relative_pedal"], "engine_load", "timing_advance"],
   turbo: [...TURBO, "intake_temp", "timing_advance", "throttle", "rpm"],

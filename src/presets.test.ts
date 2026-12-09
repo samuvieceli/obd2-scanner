@@ -35,6 +35,46 @@ describe("dashboard presets", () => {
   });
 });
 
+describe("focused engine panels", () => {
+  const onix = new Set(["rpm", "engine_load", "stft_b1", "ltft_b1", "intake_map", "timing_advance", "throttle", "coolant_temp", "evap_purge", "o2_b1s1",
+    "mfr_onix_misfire_cyl1", "mfr_onix_misfire_cyl2", "mfr_onix_misfire_cyl3", "mfr_onix_oil_temp", "mfr_onix_time_since_start", "baro_pressure", "intake_temp"]);
+  const supported = (key: string) => onix.has(key);
+
+  it("builds each panel from what the car confirms, never from unknown keys", () => {
+    for (const id of ["idle", "misfire", "purge", "airflow", "warmup"] as const) {
+      const keys = presetKeys(id, supported);
+      expect(keys.length).toBeGreaterThan(2);
+      expect(keys.every(supported)).toBe(true);
+      expect(matchPreset(keys, supported)).toBe(id);
+    }
+  });
+
+  it("uses the Onix manufacturer readings where the standard ones are missing", () => {
+    expect(presetKeys("misfire", supported)).toContain("mfr_onix_misfire_cyl2");
+    expect(presetKeys("warmup", supported)).toContain("mfr_onix_oil_temp");
+    expect(presetKeys("purge", supported)).toContain("evap_purge");
+  });
+});
+
+describe("existing panels on the Onix", () => {
+  const has = new Set(["rpm", "speed", "coolant_temp", "intake_map", "intake_temp", "baro_pressure", "module_voltage", "stft_b1", "o2_b1s1",
+    "mfr_onix_boost", "mfr_onix_intake_pressure_desired", "mfr_onix_oil_temp", "mfr_onix_trans_temp", "mfr_onix_injection_time", "mfr_onix_ignition_voltage"]);
+  const supported = (key: string) => has.has(key);
+
+  it("shows the Onix boost, oil, transmission, injection and ignition readings", () => {
+    expect(presetKeys("turbo", supported)).toEqual(expect.arrayContaining(["mfr_onix_boost", "mfr_onix_intake_pressure_desired"]));
+    expect(presetKeys("cooling", supported)).toEqual(expect.arrayContaining(["mfr_onix_oil_temp", "mfr_onix_trans_temp"]));
+    expect(presetKeys("injection", supported)).toContain("mfr_onix_injection_time");
+    expect(presetKeys("electrical", supported)).toContain("mfr_onix_ignition_voltage");
+    expect(chartPresetKeys("turbo", supported)).toContain("mfr_onix_boost");
+    expect(chartPresetKeys("temperatures", supported)).toContain("mfr_onix_trans_temp");
+  });
+
+  it("leaves them out on cars without them", () => {
+    expect(presetKeys("turbo", (k) => k === "rpm")).not.toContain("mfr_onix_boost");
+  });
+});
+
 describe("problem panels", () => {
   it("keeps the focused lists short even when the vehicle reports every signal", () => {
     for (const id of PROBLEM_IDS) {
