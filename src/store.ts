@@ -27,7 +27,7 @@ import type {
 } from "./api";
 import { isStringArray, readJson, removeKey, writeJson } from "./storage";
 
-export type Topic = "maker" | "connection" | "frame" | "findings" | "log" | "recording" | "live-keys" | "fuel-inputs" | "fuel-source" | "map-sample" | "session" | "playback" | "trip" | "seek" | "alerts" | "profile" | "link" | "units" | "dtcs" | "journey" | "history" | "car-save" | "test-state" | "prefs";
+export type Topic = "maker" | "connection" | "frame" | "findings" | "log" | "recording" | "live-keys" | "fuel-inputs" | "fuel-source" | "map-sample" | "session" | "playback" | "trip" | "seek" | "alerts" | "profile" | "link" | "units" | "dtcs" | "journey" | "history" | "car-save" | "test-state" | "prefs" | "quick-check";
 
 export interface Series {
   t: number[];

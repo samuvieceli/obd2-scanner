@@ -501,6 +501,13 @@ const ptBR = {
     btHelpTitle: "Como usar um adaptador Bluetooth clássico",
     btHelp: "1. Ligue a ignição do carro com o adaptador encaixado. 2. No Windows, abra Configurações > Bluetooth e dispositivos > Adicionar dispositivo. 3. Escolha o adaptador (geralmente \"OBDII\" ou \"V-LINK\") e use o PIN 1234 ou 0000. 4. Volte aqui, clique em Atualizar e escolha a porta COM marcada como Bluetooth (se houver duas, tente a primeira).",
     connected: "Conectado a {transport}",
+    details: "Detalhes da conexão (adaptador, protocolo e parâmetros)",
+    quickCheck: {
+      title: "Checagem rápida",
+      running: "Checando o carro: códigos de falha, luz de injeção, bateria e temperatura (uns segundos)…",
+      details: "Ver os códigos de falha",
+      again: "Checar de novo",
+    },
     adapterVersion: "Adaptador",
     protocolDetected: "Protocolo do veículo",
     supportedPids: "Parâmetros suportados",

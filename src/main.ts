@@ -31,6 +31,7 @@ import * as dashboard from "./views/dashboard";
 import { markEvent } from "./views/dashboard";
 import * as charts from "./views/charts";
 import * as journey from "./views/journey";
+import { autoQuickCheck } from "./views/quick-check";
 import { initJourney } from "./journey-live";
 import * as hud from "./views/hud";
 import * as performance from "./views/performance";
@@ -764,6 +765,9 @@ async function boot() {
   onDebugChange(renderDebugShortcut);
   on("prefs", renderDebugShortcut);
   on("connection", renderDebugShortcut);
+  // A car that connects gets the quick check by itself (once per connection).
+  on("connection", autoQuickCheck);
+  on("car-save", autoQuickCheck);
   debugScreen(currentRoute());
   await initDebug();
   await getCurrentWindow().onCloseRequested(pauseDebugEvents);
