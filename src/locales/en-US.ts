@@ -2465,6 +2465,7 @@ const enUS: Messages = {
     maker: "From the carmaker",
   },
   errors: {
+    unexpected: "Something went wrong with this action: {message}. Try again. If it happens again, turn on Debug mode, repeat it and send the diary.",
     history_io: "Could not access local history ({message}).",
     history_not_found: "This item is no longer in history.",
     debug_folder: "Could not use the debug folder: {message}",
