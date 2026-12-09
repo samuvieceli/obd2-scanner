@@ -135,8 +135,9 @@ export function replay(name: string, session: Session) {
   location.hash = "#/dashboard";
 }
 
-/** Shows a report over the screen, with save as PDF, print and save (HTML). */
-export function openReport(html: string, fileName?: string, keep?: () => Promise<void>, saved = false, previewOnly = false) {
+/** Shows a report over the screen, with save as PDF, print and save (HTML);
+ * `extra` adds a button of the caller (for a recording: ask an AI). */
+export function openReport(html: string, fileName?: string, keep?: () => Promise<void>, saved = false, previewOnly = false, extra?: () => HTMLElement) {
   const frame = h("iframe", { class: "report-frame", title: t("sessions.reportTitle"), sandbox: "allow-same-origin allow-modals" });
   const close = () => {
     overlay.remove();
@@ -204,6 +205,7 @@ export function openReport(html: string, fileName?: string, keep?: () => Promise
       previewOnly ? null : pdfBtn,
       previewOnly ? null : button(t("sessions.reportPrint"), print, "secondary", { title: t("sessions.reportPrintDesc"), "data-debug-action": "print-report" }),
       previewOnly ? null : button(t("sessions.reportHtml"), saveHtml, "secondary", { "data-debug-action": "save-report-html" }),
+      previewOnly || !extra ? null : extra(),
       folderBtn,
       keep && !saved && !previewOnly ? keepBtn : null,
       button(t("common.close"), close, "ghost"),

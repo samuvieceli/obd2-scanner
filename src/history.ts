@@ -6,7 +6,8 @@ import { diagnosticsSaved } from "./recording-diagnostics";
 import { emit, isDemo, notSaving, state } from "./store";
 import { canImportVehicleData, recordingIsDemo } from "./recording-owner";
 import { exportPrivacy, setExportPrivacy } from "./privacy";
-import { button, errorText, h, toast } from "./ui";
+import { askAi } from "./analysis-export";
+import { busy, button, errorText, h, toast } from "./ui";
 import { buildReportHtml } from "./views/report";
 import { openReport } from "./views/sessions";
 
@@ -166,6 +167,12 @@ export async function unpinHistoryItem(id: string) {
   emit("history");
 }
 
+/** "Ask an AI" in a recording's report: copies the ready question. */
+function askAiButton(item: HistoryEntry): HTMLElement {
+  const btn: HTMLButtonElement = button(t("analysis.askAi"), () => busy(btn, () => askAi(item)), "secondary", { title: t("analysis.askAiHelp") });
+  return btn;
+}
+
 export async function openHistoryReport(
   report: Parameters<typeof buildReportHtml>[0],
   item: HistoryEntry | null,
@@ -200,6 +207,7 @@ export async function openHistoryReport(
     keep,
     item?.saved,
     previewOnly,
+    item && !isDemo() ? () => askAiButton(item) : undefined,
   );
 }
 

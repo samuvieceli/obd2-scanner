@@ -24,6 +24,19 @@ export async function copyAnalysisText(item: HistoryEntry) {
   toast(t("analysis.copied"), "ok");
 }
 
+/**
+ * "Ask an AI": the recording's Markdown (made with the privacy chosen in
+ * Settings) behind a ready question in plain language, on the clipboard,
+ * for the person to paste into the AI they use.
+ */
+export async function askAi(item: HistoryEntry) {
+  if (!canImportVehicleData()) return;
+  const text = await api.historyReadAnalysis(item.id, getLang() === "pt-BR");
+  await navigator.clipboard.writeText(`${t("analysis.aiQuestion")}\n\n${text}`);
+  emit("history");
+  toast(t("analysis.aiCopied"), "ok");
+}
+
 export async function saveAnalysisFile(item: HistoryEntry) {
   if (!canImportVehicleData()) return;
   const path = await pickExport(`${historyFileName(item)}-COMPLETO.md`);

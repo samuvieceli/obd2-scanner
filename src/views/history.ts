@@ -12,7 +12,7 @@ import { emit, on, state } from "../store";
 import { busy, button, clear, confirmSheet, errorText, h, section, toast } from "../ui";
 import { normalizeVin } from "../vin";
 import { replay, viewRecordingCharts } from "./sessions";
-import { analysisSizes, copyAnalysisText, displayedSize, saveAnalysisFile } from "../analysis-export";
+import { analysisSizes, askAi, copyAnalysisText, displayedSize, saveAnalysisFile } from "../analysis-export";
 
 const kinds: HistoryKind[] = ["session", "debug"];
 
@@ -56,6 +56,7 @@ export function historySection(offs: (() => void)[]) {
           run(t("sessions.csvBr"), exportFile("csv_br")),
           run(t("sessions.csv"), exportFile("csv")),
           run(t("sessions.json"), exportFile("json")),
+          run(t("analysis.askAi"), () => askAi(item)),
           run(t("analysis.copyDirect"), () => copyAnalysisText(item)),
           run(t("analysis.saveDirect"), () => saveAnalysisFile(item)),
         ];

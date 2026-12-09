@@ -139,7 +139,7 @@ A tela **Checagem pré-compra** ajuda a olhar um carro usado antes de comprar. E
 2. **Motor desligado** (ignição ligada): o programa lê o chassi gravado na central, os códigos (confirmados, pendentes e permanentes), os autotestes de prontidão, os contadores desde a última limpeza de códigos, os km rodados com a luz de injeção acesa, o hodômetro (quando o carro informa), a bateria em repouso, a temperatura da água e o chassi gravado em cada central. Água acima de 50 °C antes da partida deixa o item **Partida a frio** amarelo: o motor já estava quente quando você chegou, e isso esconde partida difícil, marcha lenta irregular no frio e fumaça. Se puder, volte outro dia e peça para não ligar o carro antes.
 3. **Partida e marcha lenta**: dê a partida quando o programa pedir e deixe 3 minutos em marcha lenta. Ele mede a queda de tensão na partida, o alternador, a mistura de combustível e os alertas da interpretação automática; no fim, lê os testes da central (Modo 06) e os códigos de novo. Momentos com o carro andando ficam fora da conta da mistura. Um alternador entre 12,8 e 13,2 V em marcha lenta fica **verde** com uma nota: é o que fazem de propósito os carros com carga inteligente quando a bateria está cheia. No modo de demonstração, o carro virtual fica parado em marcha lenta durante esta etapa.
 4. **Volta de teste** (opcional): o programa grava a volta e analisa a gravação como qualquer outra. Quem dirige não mexe no computador.
-5. **Resultado**: cada item explicado, **Relatório (PDF)** e a checagem salva no histórico. No início da tela, marque dois ou três carros para comparar lado a lado.
+5. **Resultado**: no topo, o semáforo, **Pergunte ao vendedor** (até cinco itens com problema ou atenção) e **Negociar, seguir ou desistir**, com o próximo passo. Embaixo, cada item explicado: os com problema ou atenção ficam abertos e os demais (verdes e não verificados) ficam recolhidos em uma linha por grupo, que abre com um clique; **Relatório (PDF)** e a checagem salva no histórico. No início da tela, marque dois ou três carros para comparar lado a lado.
 
 | Sinal | O que quer dizer |
 | --- | --- |
@@ -438,6 +438,8 @@ Em **Gravações e relatórios → Histórico** (e nos recortes da tela **Gráfi
 1. O arquivo é um só (**Direto**): tabelas TSV escapadas em blocos de 5 minutos, com compressão sem perdas, que a IA lê direto no chat.
 2. Confira a **Privacidade** em **Configurações**: em **Privado** (padrão), chassi (VIN), nome do perfil e caminhos locais ficam ocultos; datas, marca, ano e leituras dos sensores permanecem completos.
 3. Clique em **Copiar MD** ou **Salvar MD** (`.md`) no histórico ou no recorte de **Gráficos**. O arquivo gerado no histórico também pode ser inspecionado pelo botão **Abrir pasta**.
+
+O jeito mais simples é **Perguntar a uma IA**, no histórico e no relatório da gravação: o programa copia uma pergunta pronta, em linguagem simples ("o carro tem algum problema? o que pode ser, quão urgente é e o que pedir ao mecânico?"), seguida da gravação em Markdown, já com a privacidade escolhida. Abra a IA que você usa, cole com Ctrl+V e envie.
 
 Os arquivos são totalmente offline e **só leitura**: nada envia dados sozinho para a internet. As conclusões da IA são indícios, como as do próprio programa: confirme no carro.
 
