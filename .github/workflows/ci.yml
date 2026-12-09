@@ -125,6 +125,7 @@ jobs:
         if: needs.changes.outputs.docs_only != 'true'
         with:
           toolchain: stable
+          components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         if: needs.changes.outputs.docs_only != 'true'
         with:
@@ -134,7 +135,11 @@ jobs:
         if: needs.changes.outputs.docs_only != 'true'
       - run: cargo test -p obd-core --all-features
         if: needs.changes.outputs.docs_only != 'true'
-      # Acesso da IA: pasta criptografada, filtro de privacidade, registro
+      # Corretor do Rust só no núcleo: qualquer aviso reprova (F-7)
+      - name: Conferir o núcleo com o clippy
+        if: needs.changes.outputs.docs_only != 'true'
+        run: cargo clippy -p obd-core --all-features --all-targets -- -D warnings
+      # Markdown e privacidade (obd-ai)
       - run: cargo test -p obd-ai
         if: needs.changes.outputs.docs_only != 'true'
       - run: npm ci

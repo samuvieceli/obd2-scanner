@@ -267,7 +267,7 @@ pub fn fuel_reading(
     let props = fuel_props(&s.fuel, ethanol, &s.fuel_region)?;
     let base_lph = ((air / props.afr) * 3600.0) / props.density;
     let lph = base_lph * correction;
-    if lph.is_finite() && lph >= 0.0 && lph <= MAX_PLAUSIBLE_LPH {
+    if lph.is_finite() && (0.0..=MAX_PLAUSIBLE_LPH).contains(&lph) {
         Some(FuelReading {
             lph,
             method: Some(method),

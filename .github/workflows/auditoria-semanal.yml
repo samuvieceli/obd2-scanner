@@ -1,0 +1,63 @@
+# Uma vez por semana, procura alertas de segurança nas bibliotecas de terceiros
+# (Rust e interface). Abre um aviso (issue) só quando o conjunto de alertas é
+# novo; nada é atualizado sozinho (F-7).
+name: Auditoria semanal das bibliotecas
+
+on:
+  schedule:
+    - cron: "41 9 * * 1" # segunda, 06:41 em Brasília
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: auditoria-semanal
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    name: Procurar alertas nas bibliotecas
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 26
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - name: Instalar o cargo-audit
+        run: cargo install cargo-audit --locked
+      - name: Procurar alertas
+        shell: bash
+        run: |
+          # Os dois saem com erro quando acham alerta; o script confere se os relatórios vieram inteiros.
+          cargo audit --json > rust.json || true
+          npm audit --json --package-lock-only > npm.json || true
+          node tools/auditoria-bibliotecas.mjs rust.json npm.json > aviso.md
+      - name: Abrir aviso se houver novidade
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ ! -s aviso.md ]]; then
+            echo "Nenhum alerta nas bibliotecas." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          cat aviso.md >> "$GITHUB_STEP_SUMMARY"
+          title="Bibliotecas com alerta de segurança"
+          mark=$(head -n 1 aviso.md)
+          same=$(gh api --method GET "repos/$GITHUB_REPOSITORY/issues" -f state=open -f per_page=100 \
+            | jq --arg t "$title" --arg m "$mark" '[.[] | select(.pull_request == null and .title == $t and (((.body // "") | split("\n")[0] | rtrimstr("\r")) == $m))] | length')
+          if [[ "$same" -gt 0 ]]; then
+            echo "O mesmo conjunto de alertas já tem aviso aberto." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          gh api --method POST "repos/$GITHUB_REPOSITORY/issues" -f title="$title" -F body=@aviso.md --silent

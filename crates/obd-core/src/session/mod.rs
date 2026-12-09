@@ -145,7 +145,8 @@ fn intern(name: &str) -> Arc<str> {
 
 /// The shared copy of a sorted list of names.
 fn shared_keys(keys: Vec<Arc<str>>) -> Arc<[Arc<str>]> {
-    static SETS: OnceLock<Mutex<HashSet<Arc<[Arc<str>]>>>> = OnceLock::new();
+    type KeySet = Arc<[Arc<str>]>;
+    static SETS: OnceLock<Mutex<HashSet<KeySet>>> = OnceLock::new();
     let mut sets = SETS
         .get_or_init(Default::default)
         .lock()
