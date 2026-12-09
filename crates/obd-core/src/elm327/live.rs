@@ -31,8 +31,8 @@ impl Elm327 {
         if let Some(r) = route.as_ref().filter(|_| !placed) {
             match self.select_address(r) {
                 Ok(()) => {}
-                Err(ObdError::UnknownCommand | ObdError::NoData) => {
-                    self.refuse_route();
+                Err(error @ (ObdError::UnknownCommand | ObdError::NoData)) => {
+                    self.route_failed(&error);
                     self.standard_addressing()?;
                 }
                 Err(error) => return Err(error),

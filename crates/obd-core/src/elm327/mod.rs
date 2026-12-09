@@ -339,6 +339,11 @@ pub struct Elm327 {
     /// and that unit's manufacturer requests share one physical address, so
     /// the adapter does not switch addresses every polling cycle.
     live_route: Option<Addressing>,
+    /// Route named by the car's data, waiting for a manufacturer answer
+    /// through it before it is used.
+    route_wanted: Option<Addressing>,
+    /// Address commands of the route that failed.
+    route_strikes: u8,
     /// The adapter refused the route's address commands: not tried again.
     route_refused: bool,
     /// The live request being read goes through the route.
@@ -404,6 +409,8 @@ impl Elm327 {
             optimization_event: None,
             last_live_senders: 0,
             live_route: None,
+            route_wanted: None,
+            route_strikes: 0,
             route_refused: false,
             route_now: false,
             route_checked: HashMap::new(),

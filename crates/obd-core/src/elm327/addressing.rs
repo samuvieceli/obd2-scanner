@@ -85,14 +85,16 @@ impl Elm327 {
         let msgs = if self.live_route.as_ref() == Some(to) {
             if let Err(error) = self.select_address(to) {
                 if matches!(error, ObdError::UnknownCommand | ObdError::NoData) {
-                    self.refuse_route();
+                    self.route_failed(&error);
                 }
                 return Err(error);
             }
             self.read_routed_manufacturer(to, service, id)?
         } else {
             self.select_address(to)?;
-            self.request_as_set(service, id)?
+            let msgs = self.request_as_set(service, id)?;
+            self.confirm_route(to);
+            msgs
         };
         if msgs.is_empty() || msgs[0].len() <= 1 + id.len() {
             return Err(ObdError::NoData);

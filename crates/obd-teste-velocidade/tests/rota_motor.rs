@@ -46,6 +46,15 @@ fn volta(elm: &mut Elm327, mfr: &[&str]) -> Vec<(String, f64)> {
     lidos
 }
 
+/// Liga a rota como o worker: pedida pelos dados, usada depois que uma
+/// leitura da montadora respondeu pelo endereço do motor.
+fn ligar_rota(elm: &mut Elm327) {
+    elm.set_live_route(maker::live_route(&chaves(RAPIDOS)));
+    assert!(elm.live_route().is_none(), "só depois de uma resposta");
+    let id = maker::request_of(RAPIDOS[0]).unwrap();
+    maker::read(elm, id, &chaves(&RAPIDOS[..1])).expect("turbo");
+}
+
 fn tirar(enviados: &Enviados) -> Vec<String> {
     std::mem::take(&mut *enviados.lock().unwrap())
 }
@@ -61,7 +70,7 @@ fn o_onix_tem_rota_do_motor_e_o_demo_nao() {
 #[test]
 fn com_a_rota_a_volta_nao_troca_de_endereco_e_usa_o_digito() {
     let (mut elm, enviados) = ligar(OpcoesOnix::default(), true);
-    elm.set_live_route(maker::live_route(&chaves(RAPIDOS)));
+    ligar_rota(&mut elm);
     assert!(elm.live_route().is_some());
     // Primeiras voltas: escolhe o endereço e confere cada pedido.
     for _ in 0..3 {
@@ -135,7 +144,7 @@ fn grupo_que_o_motor_nao_responde_pela_rota_volta_ao_geral() {
         ..Default::default()
     };
     let (mut elm, enviados) = ligar(o, false);
-    elm.set_live_route(maker::live_route(&chaves(RAPIDOS)));
+    ligar_rota(&mut elm);
     for _ in 0..2 {
         let got = elm.read_live_pids(&[0x11]).expect("pelo geral");
         assert_eq!(got.len(), 1);
@@ -160,6 +169,11 @@ fn adaptador_que_recusa_o_endereco_desliga_a_rota() {
     };
     let (mut elm, _) = ligar(o, false);
     elm.set_live_route(maker::live_route(&chaves(RAPIDOS)));
+    // Com o adaptador recusando o endereço, a leitura da montadora falha e
+    // a rota nem chega a ser usada.
+    let id = maker::request_of(RAPIDOS[0]).unwrap();
+    assert!(maker::read(&mut elm, id, &chaves(&RAPIDOS[..1])).is_err());
+    assert!(elm.live_route().is_none());
     // O simulador só fala CAN 11 bits depois do ATZ que desfaz o endereço,
     // então aqui só importa que a rota foi desligada.
     let _ = elm.read_live_pids(&[0x0C, 0x0D]);
@@ -174,5 +188,26 @@ fn rota_de_29_bits_nao_vale_em_carro_de_11_bits() {
     let (mut elm, _) = ligar(OpcoesOnix::default(), false);
     elm.info.protocol_number = "6".into();
     elm.set_live_route(maker::live_route(&chaves(RAPIDOS)));
+    let id = maker::request_of(RAPIDOS[0]).unwrap();
+    let _ = maker::read(&mut elm, id, &chaves(&RAPIDOS[..1]));
     assert!(elm.live_route().is_none());
+}
+
+#[test]
+fn carro_que_nao_responde_a_montadora_fica_no_endereco_geral() {
+    // Chave do Onix no painel, mas o carro não responde ao serviço 22 pelo
+    // endereço do motor (outro carro de 29 bits): nada muda no modo 01.
+    let (s, chave, enviados) = OnixConexao::novo(OpcoesOnix::default());
+    let mut elm = Elm327::new(Box::new(s), ElmConfig::default());
+    elm.initialize().unwrap();
+    chave.store(true, Ordering::Relaxed);
+    elm.info.protocol_number = "7".into();
+    elm.set_live_route(maker::live_route(&chaves(&["mfr_onix_ac_pressure"])));
+    let id = maker::request_of("mfr_onix_ac_pressure").unwrap();
+    assert!(maker::read(&mut elm, id, &chaves(&["mfr_onix_ac_pressure"])).is_err());
+    assert!(elm.live_route().is_none());
+    tirar(&enviados);
+    elm.read_live_pids(&[0x0C, 0x0D]).unwrap();
+    let linhas = tirar(&enviados);
+    assert!(!linhas.iter().any(|l| l == "ATSHDA11F1"), "{linhas:?}");
 }
