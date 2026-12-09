@@ -115,7 +115,9 @@ fn convert(uas_id: u8, raw: u16) -> (f64, &'static str, bool) {
 /// Decodes the records of one or more mode 06 answers (payload after `46`).
 pub fn decode_records(payload: &[u8]) -> Vec<TestResult> {
     payload
-        .chunks_exact(9)
+        .as_chunks::<9>()
+        .0
+        .iter()
         // MID 0 / TID 0 is padding after the last record, not a test.
         .filter(|r| r[0] != 0 || r[1] != 0)
         .map(|r| {
