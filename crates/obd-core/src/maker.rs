@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::elm327::{Addressing, Elm327};
 use crate::pid::{PidCategory, PidMeta};
+use crate::rate::ReadRate;
 use crate::{ObdError, Result};
 
 /// Prefix of every manufacturer parameter key (`mfr_corolla_eot`).
@@ -120,6 +121,11 @@ struct Signal {
     nullmin: Option<f64>,
     nullmax: Option<f64>,
     states: Option<Vec<State>>,
+    /// Reading band (`fast`, `medium`, `slow`, `very_slow`); missing =
+    /// automatic, from the unit and the key (see [`crate::rate`]).
+    rate: Option<String>,
+    /// Pause of a `very_slow` band, in seconds (default 30).
+    rate_s: Option<u16>,
 }
 
 fn one() -> f64 {
@@ -404,6 +410,18 @@ fn find(key: &str) -> Option<(&'static Signal, &'static Command)> {
     Some((&cmd.signals[s], cmd))
 }
 
+/// How often `key` is read while polling; `None` when it is not a
+/// manufacturer parameter.
+pub fn read_rate(key: &str) -> Option<ReadRate> {
+    let (s, _) = find(key)?;
+    Some(
+        s.rate
+            .as_deref()
+            .and_then(|name| ReadRate::from_name(name, s.rate_s))
+            .unwrap_or_else(|| crate::rate::guess_maker(&s.key, &s.unit)),
+    )
+}
+
 /// The request that reads `key`. Keys read by the same request share it,
 /// so they are asked for once per cycle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -565,6 +583,15 @@ mod tests {
                         sig.key
                     );
                     assert!(crate::session::is_param_name(&sig.key), "{}", sig.key);
+                    // A misspelt band would silently fall back to automatic.
+                    assert!(
+                        sig.rate
+                            .as_deref()
+                            .is_none_or(|r| ReadRate::from_name(r, sig.rate_s).is_some()),
+                        "{at} {}",
+                        sig.key
+                    );
+                    assert!(sig.rate_s.is_none() || sig.rate.as_deref() == Some("very_slow"));
                 }
             }
         }
@@ -763,6 +790,8 @@ mod tests {
             nullmin: None,
             nullmax: None,
             states: None,
+            rate: None,
+            rate_s: None,
         };
         assert_eq!(decode(&s, &[0xF6]), Some(-10.0));
         assert_eq!(decode(&s, &[0x7F]), Some(127.0));

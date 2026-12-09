@@ -1136,9 +1136,10 @@ mod tests {
         assert_eq!(first.len(), 1);
         assert_eq!(first[0].pids, [0x0D, 0x0C, 0x10]);
         ctx.smaller_groups.insert(first[0].pids.clone());
+        // Speed and rpm stay together (both critical); maf goes apart.
         let separated = performance_groups(&ctx, keys, true);
-        assert_eq!(separated[0].pids, [0x0D]);
-        assert_eq!(separated[1].pids, [0x0C, 0x10]);
+        assert_eq!(separated[0].pids, [0x0D, 0x0C]);
+        assert_eq!(separated[1].pids, [0x10]);
     }
 
     #[test]
@@ -1148,22 +1149,116 @@ mod tests {
         let keys = ["rpm", "speed", "coolant_temp", "maf", "battery_voltage"].map(str::to_owned);
         ctx.set_mode(PollingMode::Performance, now);
         let mut seen = HashSet::new();
-        for i in 0..4 {
+        for i in 0..3 {
             let tick = now + Duration::from_millis(i * 80);
             let groups = polling_groups(&mut ctx, &keys, false, tick);
-            assert_eq!(groups.len(), 2);
+            // One PID per request: speed and rpm every cycle, one other.
+            assert_eq!(groups.len(), 3);
             assert_eq!(groups[0].pids, [0x0D]);
-            for key in &groups[1].keys {
+            assert_eq!(groups[1].pids, [0x0C]);
+            for key in &groups[2].keys {
                 ctx.last_attempt.insert(key.clone(), tick);
                 seen.insert(key.clone());
             }
         }
-        assert_eq!(seen.len(), 4);
+        assert_eq!(seen.len(), 3);
         ctx.set_mode(PollingMode::Precise, now);
         ctx.expire_precision(now + Duration::from_secs(119));
         assert_eq!(ctx.mode, PollingMode::Precise);
         ctx.expire_precision(now + Duration::from_secs(120));
         assert_eq!(ctx.mode, PollingMode::Performance);
+    }
+
+    #[test]
+    fn performance_reads_critical_signals_every_cycle() {
+        // Owner's rule (09/12/2026): rpm, throttle, manifold pressure and
+        // load are never left to the rotation, even with a wide panel.
+        let now = Instant::now();
+        let mut ctx = Ctx::new(now);
+        let keys = [
+            "coolant_temp",
+            "maf",
+            "speed",
+            "timing_advance",
+            "rpm",
+            "throttle",
+            "intake_map",
+            "engine_load",
+            "stft_b1",
+            "intake_temp",
+        ]
+        .map(str::to_owned);
+        ctx.set_mode(PollingMode::Performance, now);
+        for short in [false, true] {
+            ctx.short_groups = short;
+            for i in 0..5 {
+                let tick = now + Duration::from_millis(i * 80);
+                let groups = polling_groups(&mut ctx, &keys, true, tick);
+                assert_eq!(groups[0].pids[0], 0x0D, "speed leads");
+                let asked: Vec<&String> = groups.iter().flat_map(|g| &g.keys).collect();
+                for key in ["speed", "rpm", "throttle", "intake_map", "engine_load"] {
+                    assert!(asked.iter().any(|k| *k == key), "{key} in cycle {i}");
+                }
+                assert!(
+                    !short || groups.iter().all(|g| optimize::fits_single_frame(&g.pids)),
+                    "short groups in cycle {i}"
+                );
+                for key in asked {
+                    ctx.last_attempt.insert(key.clone(), tick);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn performance_never_repeats_a_pid_of_the_fixed_requests() {
+        let now = Instant::now();
+        let mut ctx = Ctx::new(now);
+        // Measured and commanded boost share PID 0x70; no speed selected.
+        let keys = ["boost_pressure_cmd_a", "rpm", "boost_pressure_a", "maf"].map(str::to_owned);
+        ctx.set_mode(PollingMode::Performance, now);
+        for short in [false, true] {
+            ctx.short_groups = short;
+            let groups = polling_groups(&mut ctx, &keys, true, now);
+            assert_eq!(groups[0].pids[0], 0x0C, "rpm leads without speed");
+            let pids: Vec<u8> = groups.iter().flat_map(|g| g.pids.clone()).collect();
+            assert_eq!(pids.iter().filter(|&&p| p == 0x70).count(), 1, "{pids:?}");
+            let asked: Vec<&String> = groups.iter().flat_map(|g| &g.keys).collect();
+            assert!(asked.iter().any(|k| *k == "boost_pressure_cmd_a"));
+        }
+    }
+
+    #[test]
+    fn bands_follow_the_owner_rule() {
+        let now = Instant::now();
+        let mut ctx = Ctx::new(now);
+        let group = |keys: &[&str]| Group {
+            pids: vec![],
+            maker: None,
+            keys: keys.iter().map(|k| (*k).to_owned()).collect(),
+        };
+        ctx.schedule_next(
+            &group(&[
+                "rpm",
+                "mfr_onix_boost",
+                "evap_purge",
+                "coolant_temp",
+                "mfr_onix_fan",
+                "catalyst_temp_b1s1",
+                "odometer",
+                "unknown_key",
+            ]),
+            now,
+        );
+        let after = |key: &str| ctx.next_sample.get(key).map(|at| *at - now);
+        assert_eq!(after("rpm"), None);
+        assert_eq!(after("mfr_onix_boost"), None);
+        assert_eq!(after("unknown_key"), None);
+        assert_eq!(after("evap_purge"), Some(Duration::from_millis(500)));
+        assert_eq!(after("mfr_onix_fan"), Some(Duration::from_millis(500)));
+        assert_eq!(after("coolant_temp"), Some(Duration::from_secs(1)));
+        assert_eq!(after("catalyst_temp_b1s1"), Some(Duration::from_secs(1)));
+        assert_eq!(after("odometer"), Some(Duration::from_secs(30)));
     }
 
     #[test]

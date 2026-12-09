@@ -34,6 +34,7 @@ pub mod maker;
 pub mod mode06;
 pub mod optimize;
 pub mod pid;
+pub mod rate;
 pub mod readiness;
 pub mod report;
 pub mod response;
