@@ -188,17 +188,15 @@ Se algo estiver errado no rascunho, é só apagar (botão **Delete**) e pedir a 
 
 ---
 
-## Merge de PRs aprovados pelo dono
+## PRs que esperam você
 
-Com a automação ativa, colocar `aprovado-pelo-dono` em um PR de regras ou CI autoriza a integração da versão revisada. O GitHub espera pelos dois checks obrigatórios e pelo fim do rascunho. Se a versão mudar, revise e reaplique o rótulo. Retire o rótulo enquanto o PR aguarda para cancelar a aprovação. A automação confere o rótulo novamente imediatamente antes de pedir a integração.
+Alguns PRs esperam a sua aprovação antes de entrar: os que mexem nas regras, nas instruções das IAs, no CI (`.github/`), no verificador, na lista de comandos proibidos ao carro, nas permissões do app, nas bibliotecas de terceiros ou no instalador, e os que marcam uma pendência como "aprovada". O **Checklist do PR** fica vermelho até você agir.
 
-Para colocar em funcionamento:
+1. Leia o resumo que a IA mandou no chat (o que muda e por quê).
+2. No PR, clique em **Labels** e escolha `aprovado-pelo-dono`. O Checklist roda de novo.
+3. Com os dois checks verdes, clique em **Squash and merge**.
 
-1. Configure o Claude Code e o Codex com credenciais diferentes da conta do dono. Confirme no GitHub que as ações dos agentes aparecem com outra identidade.
-2. Instale um GitHub App exclusivo neste repositório, fora da lista de exceções da proteção da `main`. Permissões do App: gravação em **Contents** e leitura em **Checks**, **Issues** e **Pull requests**. No ambiente `owner-approved-merge` do GitHub Actions, restrito à `main`, configure a variável `OWNER_MERGE_APP_CLIENT_ID` com o Client ID e o segredo `OWNER_MERGE_APP_PRIVATE_KEY` com a chave privada.
-3. Em um repositório de teste com as mesmas proteções, ative a variável do repositório `OWNER_APPROVAL_AUTO_MERGE=true`. Confirme que a conta de um agente não consegue autorizar a integração, que uma versão nova invalida a aprovação anterior e que o CI da `main` roda depois do merge. Ative a variável no projeto após esses testes.
-
-Com a variável desativada, vale o merge manual. Se um PR continuar aberto após o prazo de espera, confira a execução em **Actions** e reaplique o rótulo se você ainda aprovar a versão atual.
+Se a IA mudar o PR depois do rótulo, confira de novo antes do merge. PRs do núcleo ou com mais de 500 linhas trazem a linha "Revisão de outra IA", com quem revisou e o resultado.
 
 ## 11. Problemas comuns
 
