@@ -167,7 +167,7 @@ The automated script also checks backup restoration, the Terminal, playback of a
 1. You ask for the change in the project chat.
 2. The agent (Claude, Codex, Gemini or Copilot) makes the changes in a separate working directory and branch, runs the tests and opens or updates a **pull request**.
 3. When the change is within an approved request, the agent can merge with **CI aprovado** and **Checklist do PR**, including via auto-merge (T2, T18). PRs that change the rules, the AI instructions or CI wait for you: review them and click **Squash and merge**. If the request expands the scope, the agent presents the proposal for you to approve. Check the changes on the **Files changed** tab.
-4. After the merge and the CI run for `main`, the test packages are under **Actions → Artifacts → obd2-scanner-windows-pacotes**.
+4. After the merge and the CI run for `main`, the test packages are under **Actions → Artifacts → obd2-scanner-windows-pacotes**. Once a day, the **Versão de teste** pre-release on the Releases page is rebuilt from them; that is what you install for the routes in `docs/TESTAR-NO-WINDOWS.md`.
 5. In VS Code, go back to the `main` branch and click **Sync** to be up to date.
 
 **Golden rule:** always click **Sync** before you start changing things and after you commit. That way you and the agents are always on the same version.
