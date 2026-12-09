@@ -688,6 +688,8 @@ function rememberCodes(r: Run, list: DtcInfo[]) {
 function idleStep(box: HTMLElement, r: Run, go: Go): () => void {
   const polling = focusPolling();
   const battery = new BatteryTest();
+  // The seller's car stays with the ignition on between steps 2 and 3.
+  battery.restWithIgnitionOn();
   const idle = new IdleCollector();
   let vKey = "battery_voltage";
   /** "start": waiting for the engine to start; "idle": counting; "reading": Mode 06 and codes. */
