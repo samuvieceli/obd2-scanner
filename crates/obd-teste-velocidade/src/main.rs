@@ -11,7 +11,9 @@ use obd_core::elm327::{Elm327, ElmConfig};
 use obd_core::transport::serial::{list_ports, open_auto};
 use obd_core::transport::{COMMON_BAUD_RATES, Transport};
 use obd_teste_velocidade::bateria::{self, AdaptadorInfo, Bateria, Conexao};
+use obd_teste_velocidade::hipoteses::{self, Painel, RelatorioOnix};
 use obd_teste_velocidade::sim::{AdaptadorSimulado, Cenario};
+use obd_teste_velocidade::sim_onix::{OnixConexao, OpcoesOnix};
 use obd_teste_velocidade::{
     Medida, PIDS_MODO01, Relatorio, Variante, comparar, plano, rodar, texto, veredito_geral,
 };
@@ -23,6 +25,9 @@ Só leitura: não grava nada no carro nem na memória do adaptador.
 Uso: obd2-teste-velocidade [opções]
   (sem opções)        bateria completa (uns 12 minutos) com relatório detalhado
   --rapido            só o teste rápido (uns 2,5 minutos): o dígito de respostas acelera?
+  --onix              hipóteses do Onix 2022 para o serviço 22, com e sem o
+                      perfil salvo (uns 10 minutos; motor ligado, carro parado)
+  --passadas 2        com --onix: quantas passadas (ida e volta) por maneira
   --listar            lista as portas COM e sai
   --porta COM3        porta do adaptador (padrão: detecta sozinho)
   --baud 38400        velocidade da porta (padrão: detecta sozinho)
@@ -39,6 +44,8 @@ Uso: obd2-teste-velocidade [opções]
 struct Opcoes {
     listar: bool,
     bateria: bool,
+    onix: bool,
+    passadas: usize,
     porta: Option<String>,
     baud: Option<u32>,
     duracao: Option<f64>,
@@ -54,6 +61,8 @@ fn ler_opcoes() -> Result<Option<Opcoes>, String> {
     let mut o = Opcoes {
         listar: false,
         bateria: true,
+        onix: false,
+        passadas: 2,
         porta: None,
         baud: None,
         duracao: None,
@@ -72,6 +81,14 @@ fn ler_opcoes() -> Result<Option<Opcoes>, String> {
             "--listar" => o.listar = true,
             "--bateria" => o.bateria = true,
             "--rapido" => o.bateria = false,
+            "--onix" => o.onix = true,
+            "--passadas" => {
+                o.passadas = valor("--passadas")?
+                    .parse()
+                    .ok()
+                    .filter(|n| (1..=6).contains(n))
+                    .ok_or("--passadas aceita de 1 a 6")?;
+            }
             "--sem-pausa" => o.pausa = false,
             "--simulador" => {
                 o.simulador = true;
@@ -184,8 +201,13 @@ fn escolher_porta(portas: Vec<String>, interativo: bool) -> Result<Vec<String>, 
 /// abrir a porta e a primeira escrita pode falhar: tenta até 3 voltas.
 fn conectar(o: &Opcoes) -> Result<Ligado, String> {
     if o.simulador {
-        let (s, chave) = AdaptadorSimulado::novo(o.cenario);
-        let mut elm = Elm327::new(Box::new(s), ElmConfig::default());
+        let (mut elm, chave) = if o.onix {
+            let (s, chave, _) = OnixConexao::novo(OpcoesOnix::default());
+            (Elm327::new(Box::new(s), ElmConfig::default()), chave)
+        } else {
+            let (s, chave) = AdaptadorSimulado::novo(o.cenario);
+            (Elm327::new(Box::new(s), ElmConfig::default()), chave)
+        };
         elm.initialize().map_err(|e| e.to_string())?;
         return Ok(Ligado {
             elm,
@@ -312,6 +334,32 @@ fn executar(o: &Opcoes) -> Result<(), String> {
     }
     let chave = lig.chave.clone();
     let conexao = lig.conexao.clone();
+    if o.onix {
+        let r = rodar_onix(o, &mut lig.elm, &info, &conexao);
+        let restaurado = restaurar(&mut lig.elm);
+        return match r {
+            Ok(mut r) => {
+                r.adaptador_restaurado = restaurado;
+                let t = hipoteses::texto(&r);
+                println!("\n{t}");
+                gravar(
+                    o,
+                    "teste-onix",
+                    &t,
+                    &serde_json::to_string_pretty(&r).map_err(|e| e.to_string())?,
+                    None,
+                )
+            }
+            Err(e) => Err(format!(
+                "Teste interrompido: {e}. Adaptador {}.",
+                if restaurado {
+                    "restaurado"
+                } else {
+                    "não restaurado: desligue e ligue de novo"
+                }
+            )),
+        };
+    }
     let (mut medida, usados) = medida_de(&mut lig.elm);
     println!(
         "Parâmetros: {}\nNão dirija durante o teste.\n",
@@ -369,6 +417,93 @@ fn executar(o: &Opcoes) -> Result<(), String> {
             }
         )),
     }
+}
+
+/// Teste das hipóteses do Onix: sondagem pelo endereço geral e cada
+/// maneira de ler o painel, em ida e volta.
+fn rodar_onix(
+    o: &Opcoes,
+    elm: &mut Elm327,
+    info: &obd_core::elm327::AdapterInfo,
+    conexao: &Conexao,
+) -> Result<RelatorioOnix, String> {
+    // Os endereços do teste são de CAN 29 bits (o Onix 2022 usa o protocolo 7).
+    if !o.simulador && !matches!(info.known_protocol(), Some("7" | "9")) {
+        return Err(format!(
+            "o teste --onix é para carros em CAN 29 bits (como o Onix 2022), e este carro está no protocolo {}",
+            info.protocol
+        ));
+    }
+    let suportados = &info.supported_pids;
+    let pids: Vec<(u8, usize)> = hipoteses::PIDS_PAINEL
+        .iter()
+        .copied()
+        .filter(|(p, _)| suportados.is_empty() || suportados.contains(p))
+        .collect();
+    let painel = Painel::novo(&pids, hipoteses::dids_padrao());
+    let estr = hipoteses::estrategias();
+    let dur = o.duracao.unwrap_or(8.0);
+    let ordem = hipoteses::ordem(estr.len(), o.passadas);
+    println!(
+        "{} maneiras x {} passadas de {dur} s (cerca de {:.0} min). Motor ligado, carro parado, não mexa no acelerador.\n",
+        estr.len(),
+        o.passadas,
+        (ordem.len() as f64 * dur / 60.0).ceil()
+    );
+    println!("Perguntando quem responde ao serviço 22 pelo endereço geral...");
+    let e = |x: obd_core::ObdError| x.to_string();
+    let sondagem = hipoteses::sondar(elm, &painel.dids).map_err(e)?;
+    let mut rodadas = Vec::new();
+    let mut interrompido = None;
+    for (n, (i, passada)) in ordem.iter().enumerate() {
+        let est = &estr[*i];
+        println!(
+            "[{}/{}] {} (passada {passada})...",
+            n + 1,
+            ordem.len(),
+            est.id
+        );
+        // Uma queda da conexão no meio não joga fora o que já foi medido.
+        let r = match hipoteses::rodar(elm, &painel, est, *passada, Duration::from_secs_f64(dur)) {
+            Ok(r) => r,
+            Err(x) => {
+                let msg = format!("na maneira {} (passada {passada}): {x}", est.id);
+                println!("        parou: {msg}");
+                interrompido = Some(msg);
+                break;
+            }
+        };
+        println!(
+            "        {:.1} voltas/s, {:.1} leituras/s, {} falhas",
+            r.voltas_s,
+            r.leituras_s,
+            r.total_falhas()
+        );
+        rodadas.push(r);
+    }
+    let comparacoes = hipoteses::comparar(&estr, &rodadas);
+    Ok(RelatorioOnix {
+        ferramenta: "obd2-teste-velocidade".into(),
+        versao: env!("CARGO_PKG_VERSION").into(),
+        simulado: o.simulador,
+        conexao: if o.simulador {
+            "simulador (Onix)".into()
+        } else {
+            format!("{} @ {}", conexao.porta, conexao.velocidade)
+        },
+        adaptador: info.version.clone(),
+        protocolo: info.protocol.clone(),
+        pids_01: pids.iter().map(|(p, _)| format!("01{p:02X}")).collect(),
+        dids: painel.dids.clone(),
+        duracao_por_rodada_s: dur,
+        passadas: o.passadas,
+        sondagem,
+        recomendacao: hipoteses::recomendacao(&comparacoes),
+        comparacoes,
+        rodadas,
+        adaptador_restaurado: false,
+        interrompido,
+    })
 }
 
 enum Saida {

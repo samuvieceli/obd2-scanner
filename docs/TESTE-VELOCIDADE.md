@@ -8,7 +8,7 @@ Uma ferramenta **separada** do programa (não está no instalador) para medir a 
 - Os únicos comandos de configuração usados são temporários (`ATAT`, `ATST`, `ATS0`): o `ATZ` desfaz. No fim o adaptador é restaurado (`ATD` e `ATZ`).
 - **Detecta a velocidade sozinha** e a porta quando só há uma. Havendo mais de uma porta COM, mostra a lista e pede para você escolher (nunca manda comandos a todas, para não mexer em outros aparelhos como GPS ou impressora 3D); sem janela interativa exige `--porta`. Se quiser forçar, use `--porta` e `--baud`.
 
-## Dois modos
+## Três modos
 
 ### Teste rápido (uns 2,5 minutos)
 
@@ -32,6 +32,21 @@ Roda tudo e gera o **relatório completo da conexão**:
 
 Cada teste compara a configuração normal (A) com a variação (B) em A-B-A e dá o veredito. Se o adaptador recusar um comando, o teste é pulado e o relatório diz isso. A tensão da bateria é anotada no início e no fim.
 
+### Hipóteses do Onix (uns 10 minutos)
+
+`.\obd2-teste-velocidade.exe --onix`
+
+Feito para o Onix 2022 (CAN 29 bits). Na gravação de 09/12/2026 o painel caiu de 7 para 3,1 voltas por segundo quando entraram as leituras da montadora (serviço 22), porque a cada volta o programa troca o "endereço" do adaptador para a central do motor e depois volta ao endereço geral. Este modo lê o mesmo painel de várias maneiras e compara **voltas por segundo**, **leituras por segundo** e **erros** com a maneira de hoje.
+
+Primeiro pergunta, com os cabeçalhos ligados (`ATH1`), quem responde a cada leitura 22 pelo endereço geral. Depois roda cada maneira por 8 s, em ida e volta (a ordem inverte na segunda passada, para o aquecimento do motor não favorecer ninguém):
+
+- **Com o perfil salvo** (Vgate + Onix 2022: perguntas curtas que cabem numa mensagem + dígito "1"), que é como o programa roda hoje: `atual` (imita o programa), dígito "1" também no 22, troca só do cabeçalho (sem o filtro `ATCRA`), vários DIDs numa pergunta 22 (com e sem dígito), **tudo pelo endereço do motor** `DA11F1` inclusive o modo 01 (com e sem `ATCRA`, e agrupado), **22 pelo endereço geral** sem trocar nunca (com e sem dígito), **pressão do turbo calculada** (coletor `010B` menos a barométrica, sem pedir o `22 20E3`; sozinha, pelo endereço do motor e pelo geral), câmbio só a cada 5 s, **itens lentos a cada 5 s** (água, ar de admissão, tanque, óleo e câmbio; sozinho e junto com as três ideias mais promissoras), turbo só a cada 1 s e só o modo 01 (essas duas são só referência de velocidade).
+- **Sem o perfil** (até 6 PIDs por pergunta, nenhum dígito): as mesmas ideias (`sp_...`) e ajustes de espera do adaptador, que só fazem diferença sem o dígito: espera adaptativa agressiva (`ATAT2`) e espera fixa de 60 ms (`ATAT0` + `ATST0F`).
+
+Regra do dono (09/12/2026): o que tem inércia e muda devagar (temperaturas, nível do tanque, câmbio) pode ser lido com menos frequência; o que é crítico e muda rápido (turbo, rotação, carga, avanço, mistura, sondas) é lido em toda volta. Em todas as maneiras, como no programa, água, ar de admissão, tanque, óleo e câmbio são lidos a cada 1 s e o resto em toda volta.
+
+Cada maneira recebe um veredito: **MELHOR** (pelo menos 10% mais voltas por segundo, lendo tudo, sem erros), **igual**, **pior**, **só referência** (lê o turbo menos vezes; decisão do dono de 09/12/2026: o turbo fica sempre na velocidade das outras leituras, só o câmbio pode ser lido devagar), **CONFERIR** (valor de uma leitura 22 diferente do de hoje: outra central pode ter respondido) ou **NÃO SERVE** (faltou leitura ou mais de 2% de erros). Um item rápido lido em menos de 80% das voltas conta como faltando, e comandos AT que falham contam como erro. No fim vem a recomendação; a pressão do turbo calculada só aparece como alternativa, até a conta (`010B` menos `0133`, impressa no relatório) ser conferida contra o `22 20E3` da central. Se a conexão cair no meio, o relatório é gravado com o que já foi medido. Nada muda no programa principal: as correções vêm depois, com os resultados.
+
 ## Como rodar (passo a passo)
 
 1. **Baixe o programa.** No GitHub, abra a aba **Actions**, escolha a execução mais recente de **Teste de velocidade** (a mais recente, com ✓ verde) e baixe **obd2-teste-velocidade-windows** (um .zip). Extraia numa pasta.
@@ -39,7 +54,7 @@ Cada teste compara a configuração normal (A) com a variação (B) em A-B-A e d
 3. **Abra o PowerShell na pasta.** No Explorador de Arquivos, clique na barra de endereço, apague o caminho, digite `powershell` e aperte Enter.
 4. **Rode:** `.\obd2-teste-velocidade.exe` (ou dê dois cliques no `.exe`: ele já faz a bateria completa).
 5. **Espere.** Ele mostra o andamento. Não dirija durante o teste.
-6. **Mande os arquivos.** São gravados na mesma pasta: `relatorio-conexao-NÚMERO.txt` (leitura), `.json` (completo) e `.csv` (todos os pedidos, para planilha). Nenhum traz chassi.
+6. **Mande os arquivos.** São gravados na mesma pasta: `relatorio-conexao-NÚMERO.txt` (leitura), `.json` (completo) e `.csv` (todos os pedidos, para planilha). No modo `--onix`: `teste-onix-NÚMERO.txt` e `.json`. Nenhum traz chassi.
 
 ## Opções
 
@@ -47,10 +62,12 @@ Cada teste compara a configuração normal (A) com a variação (B) em A-B-A e d
 | --- | --- |
 | `--bateria` | Bateria completa (já é o padrão) |
 | `--rapido` | Só o teste rápido do dígito de respostas |
+| `--onix` | Hipóteses do Onix para o serviço 22, com e sem o perfil salvo |
+| `--passadas 2` | Com `--onix`: quantas passadas (ida e volta) por maneira, de 1 a 6 |
 | `--listar` | Mostra as portas COM e sai |
 | `--porta COM3` | Porta do adaptador (padrão: usa a única porta, ou pergunta qual) |
 | `--baud 38400` | Velocidade da porta (padrão: detecta sozinho) |
-| `--duracao 30` | Segundos de cada rodada (padrão 30; na bateria, 15) |
+| `--duracao 30` | Segundos de cada rodada (padrão 30; na bateria, 15; no `--onix`, 8) |
 | `--estabilidade 3` | Minutos do teste de estabilidade (0 desliga) |
 | `--digitos 1,2` | Dígitos do teste rápido (padrão `1,2`) |
 | `--saida PASTA` | Onde gravar os relatórios (padrão: pasta atual) |
@@ -58,7 +75,7 @@ Cada teste compara a configuração normal (A) com a variação (B) em A-B-A e d
 | `--simulador` | Usa um adaptador de mentira, sem carro |
 | `--cenario ganha\|igual\|recusa` | Com `--simulador`: o que o adaptador falso faz |
 
-Para ver a ferramenta funcionando sem o carro: `.\obd2-teste-velocidade.exe --simulador --duracao 2 --estabilidade 0.3`.
+Para ver a ferramenta funcionando sem o carro: `.\obd2-teste-velocidade.exe --simulador --duracao 2 --estabilidade 0.3` (ou `--onix --simulador --duracao 1`).
 
 ## O que o relatório traz
 
@@ -79,6 +96,7 @@ Para ver a ferramenta funcionando sem o carro: `.\obd2-teste-velocidade.exe --si
 
 - Código em `crates/obd-teste-velocidade/` (programa `obd2-teste-velocidade`). Reaproveita o transporte serial e o protocolo ELM327 de `obd-core` sem alterá-lo.
 - Todo pedido passa por um filtro (`pedido_permitido`: modo 01 com 1 a 6 PIDs, ou só `0900`, e no máximo um dígito de 1 a 9 no fim) e todo comando AT por outro (`at_permitido`: só `ATRV`, `ATS0/1`, `ATAT0/1/2` e `ATST` com 2 dígitos hexadecimais).
+- No `--onix` (`src/hipoteses.rs`), todo comando passa pelo filtro do núcleo e por `comando_permitido`: modo 01 com 1 a 6 PIDs, serviço 22 com 1 a 3 DIDs (cada pedido com no máximo um dígito), `ATSH` só para `DB33F1`, `DA11F1` e `DA18F1`, `ATCRA` (vazio, `18DAF111` ou `18DAF118`), `ATH0/1`, `ATAT0/1/2` e `ATST` com 2 dígitos. O Onix simulado (`src/sim_onix.rs`) imita as duas centrais, o endereço geral, o filtro e as esperas, e tem os casos ruins (geral calado, pergunta agrupada recusada).
 - Testes com adaptador simulado: `cargo test -p obd-teste-velocidade`. O simulador imita duas centrais, com espera extra sem o dígito (`ganha`), sem espera (`igual`) ou recusando o dígito (`recusa`).
 - O fluxo `.github/workflows/teste-velocidade.yml` testa e gera o `.exe` solto como arquivo da execução. Ele não toca no instalador nem no CI principal.
 - Não faz parte do app: não mexe na tela, nos dados do usuário nem no modo demonstração.
