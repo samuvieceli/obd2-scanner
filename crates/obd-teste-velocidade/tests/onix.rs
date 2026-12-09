@@ -60,8 +60,17 @@ fn no_onix_que_aceita_tudo_as_ideias_ganham_da_atual() {
     }
     assert!(de(&c, "geral").at_por_volta == 0.0);
     assert!(de(&c, "motor").at_por_volta < 0.5);
-    // Ler menos vezes não conta como "melhor".
+    // Ler o turbo menos vezes nunca é recomendado; o câmbio lento pode.
     assert!(!de(&c, "turbo_devagar").veredito.starts_with("MELHOR"));
+    assert!(!de(&c, "sp_turbo_devagar").veredito.starts_with("MELHOR"));
+    assert!(!de(&c, "cambio_devagar").le_menos);
+    assert!(!de(&c, "lentos_devagar").le_menos);
+    assert!(
+        de(&c, "motor_lentos_devagar")
+            .veredito
+            .starts_with("MELHOR")
+    );
+    assert!(!hipoteses::recomendacao(&c).contains("turbo_devagar"));
     assert!(de(&c, "so_modo01").le_menos);
     // Sem o perfil fica mais lento que com ele.
     assert!(de(&c, "sem_perfil").voltas_s < atual.voltas_s);

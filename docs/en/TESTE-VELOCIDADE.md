@@ -8,7 +8,7 @@ A **separate** tool (not part of the installer) that measures the speed and qual
 - The only configuration commands used are temporary ones (`ATAT`, `ATST`, `ATS0`): `ATZ` undoes them. At the end the adapter is restored (`ATD` and `ATZ`).
 - **It detects the speed by itself**, and the port when there is only one. With several COM ports it shows the list and asks you to pick one (it never sends commands to all of them, so other devices such as a GPS or a 3D printer are left alone); without an interactive window it requires `--porta`. To force them, use `--porta` and `--baud`.
 
-## Two modes
+## Three modes
 
 ### Quick test (about 2.5 minutes)
 
@@ -32,6 +32,21 @@ Runs everything and produces the **full connection report**:
 
 Each test compares the normal setting (A) with the variation (B) in A-B-A and gives a verdict. If the adapter refuses a command, the test is skipped and the report says so. The battery voltage is noted at the start and at the end.
 
+### Onix hypotheses (about 9 minutes)
+
+`.\obd2-teste-velocidade.exe --onix`
+
+Made for the 2022 Onix (29-bit CAN). In the 2026-12-09 recording the dashboard dropped from 7 to 3.1 rounds per second once the manufacturer readings (service 22) were added, because on every round the program switches the adapter's "address" to the engine control unit and then back to the general address. This mode reads the same dashboard in several ways and compares **rounds per second**, **readings per second** and **errors** with today's way.
+
+First it asks, with headers on (`ATH1`), who answers each service 22 reading on the general address. Then it runs each way for 8 s, there and back (the order is reversed in the second pass, so engine warm-up favours no one):
+
+- **With the saved profile** (Vgate + 2022 Onix: short requests that fit one message + the "1" digit), which is how the program runs today: `atual` (imitates the program), the "1" digit on service 22 too, switching only the header (without the `ATCRA` filter), several DIDs in one service 22 request (with and without the digit), **everything on the engine address** `DA11F1` including mode 01 (with and without `ATCRA`, and grouped), **service 22 on the general address** never switching (with and without the digit), gearbox only every 5 s, **slow items every 5 s** (coolant, intake air, fuel level, oil and gearbox; alone and combined with the three most promising ideas), boost only every 1 s and mode 01 only (these two are only speed references).
+- **Without the profile** (up to 6 PIDs per request, no digit): the same ideas (`sp_...`) and adapter wait settings, which only matter without the digit: aggressive adaptive wait (`ATAT2`) and a fixed 60 ms wait (`ATAT0` + `ATST0F`).
+
+Owner rule (2026-12-09): what has inertia and changes slowly (temperatures, fuel level, gearbox) may be read less often; what is critical and changes fast (boost, rpm, load, timing, mixture, oxygen sensors) is read on every round. In every way, as in the program, coolant, intake air, fuel level, oil and gearbox are read every 1 s and the rest on every round.
+
+Each way gets a verdict: **MELHOR** (better: at least 10% more rounds per second, reading everything, no errors), **igual** (same), **pior** (worse), **reference only** (reads boost less often; owner decision of 2026-12-09: boost always stays at the speed of the other readings, only the gearbox may be read slowly), **CONFERIR** (check: a service 22 value differs from today's, another unit may have answered) or **NÃO SERVE** (no good: a reading was missing or more than 2% errors). A recommendation closes the report. Nothing changes in the main program: fixes come later, with the results.
+
 ## How to run (step by step)
 
 1. **Download the tool.** On GitHub open the **Actions** tab, pick the latest **Teste de velocidade** run (the latest one, with a green check) and download **obd2-teste-velocidade-windows** (a .zip). Extract it to a folder.
@@ -39,7 +54,7 @@ Each test compares the normal setting (A) with the variation (B) in A-B-A and gi
 3. **Open PowerShell in the folder.** In File Explorer click the address bar, delete the path, type `powershell` and press Enter.
 4. **Run:** `.\obd2-teste-velocidade.exe` (or double-click the `.exe`: it already runs the full battery).
 5. **Wait.** It shows progress. Do not drive during the test.
-6. **Send the files.** They are saved in the same folder: `relatorio-conexao-NUMBER.txt` (to read), `.json` (complete) and `.csv` (every request, for a spreadsheet). None has a VIN.
+6. **Send the files.** They are saved in the same folder: `relatorio-conexao-NUMBER.txt` (to read), `.json` (complete) and `.csv` (every request, for a spreadsheet). None has a VIN. In `--onix` mode: `teste-onix-NUMBER.txt` and `.json`.
 
 ## Options
 
@@ -47,10 +62,12 @@ Each test compares the normal setting (A) with the variation (B) in A-B-A and gi
 | --- | --- |
 | `--bateria` | Full battery (already the default) |
 | `--rapido` | Only the quick test of the answers digit |
+| `--onix` | Onix hypotheses for service 22, with and without the saved profile |
+| `--passadas 2` | With `--onix`: how many passes (there and back) per way, 1 to 6 |
 | `--listar` | Lists the COM ports and exits |
 | `--porta COM3` | Adapter port (default: uses the only port, or asks which one) |
 | `--baud 38400` | Port speed (default: detects it) |
-| `--duracao 30` | Seconds per round (default 30; in the battery, 15) |
+| `--duracao 30` | Seconds per round (default 30; in the battery, 15; in `--onix`, 8) |
 | `--estabilidade 3` | Minutes of the stability test (0 turns it off) |
 | `--digitos 1,2` | Digits of the quick test (default `1,2`) |
 | `--saida FOLDER` | Where to save the reports (default: current folder) |
@@ -58,7 +75,7 @@ Each test compares the normal setting (A) with the variation (B) in A-B-A and gi
 | `--simulador` | Uses a fake adapter, no car needed |
 | `--cenario ganha\|igual\|recusa` | With `--simulador`: what the fake adapter does |
 
-To see the tool working without the car: `.\obd2-teste-velocidade.exe --simulador --duracao 2 --estabilidade 0.3`.
+To see the tool working without the car: `.\obd2-teste-velocidade.exe --simulador --duracao 2 --estabilidade 0.3` (or `--onix --simulador --duracao 1`).
 
 ## What the report contains
 
@@ -79,6 +96,7 @@ To see the tool working without the car: `.\obd2-teste-velocidade.exe --simulado
 
 - Code in `crates/obd-teste-velocidade/` (program `obd2-teste-velocidade`). It reuses the serial transport and ELM327 protocol of `obd-core` without changing it.
 - Every request goes through a filter (`pedido_permitido`: mode 01 with 1 to 6 PIDs, or only `0900`, and at most one digit from 1 to 9 at the end) and every AT command through another (`at_permitido`: only `ATRV`, `ATS0/1`, `ATAT0/1/2` and `ATST` with 2 hexadecimal digits).
+- In `--onix` (`src/hipoteses.rs`), every command goes through the core filter and through `comando_permitido`: mode 01 with 1 to 6 PIDs, service 22 with 1 to 3 DIDs (each request with at most one digit), `ATSH` only to `DB33F1`, `DA11F1` and `DA18F1`, `ATCRA` (empty, `18DAF111` or `18DAF118`), `ATH0/1`, `ATAT0/1/2` and `ATST` with 2 digits. The simulated Onix (`src/sim_onix.rs`) imitates both control units, the general address, the filter and the waits, and has the bad cases (silent general address, grouped request refused).
 - Tests with a simulated adapter: `cargo test -p obd-teste-velocidade`. The simulator imitates two control units, with an extra wait without the digit (`ganha`), no wait (`igual`) or refusing the digit (`recusa`).
 - The workflow `.github/workflows/teste-velocidade.yml` tests and builds the loose `.exe` as a run artifact. It does not touch the installer or the main CI.
 - It is not part of the app: no screen, no user data and no demo mode involved.

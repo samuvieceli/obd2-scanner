@@ -260,7 +260,7 @@ impl OnixConexao {
                     }
                 }
             }
-            "22" if base.len() >= 6 && (base.len() - 2) % 4 == 0 => {
+            "22" if base.len() >= 6 && (base.len() - 2).is_multiple_of(4) => {
                 let dids: Vec<u16> = (2..base.len())
                     .step_by(4)
                     .filter_map(|i| u16::from_str_radix(&base[i..i + 4], 16).ok())

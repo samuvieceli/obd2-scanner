@@ -71,6 +71,12 @@ impl Central {
     }
 }
 
+/// PIDs do modo 01 que mudam devagar (temperaturas, nível): o programa os
+/// lê a cada 1 s, como estes testes. Regra do dono (09/12/2026): o que tem
+/// inércia pode ser lido mais devagar; o que é crítico e muda rápido
+/// (turbo, rotação, carga, avanço, mistura) fica em toda volta.
+pub const PIDS_LENTOS: &[u8] = &[0x05, 0x0F, 0x2F];
+
 /// Uma leitura da montadora no painel.
 #[derive(Debug, Clone, Copy, Serialize)]
 pub struct Did {
@@ -80,6 +86,8 @@ pub struct Did {
     pub bytes: usize,
     /// De quanto em quanto tempo o programa lê (0 = toda volta).
     pub intervalo_ms: u64,
+    /// Muda devagar (temperatura, câmbio): pode ser lida menos vezes.
+    pub lento: bool,
 }
 
 impl Did {
@@ -98,24 +106,28 @@ pub fn dids_padrao() -> Vec<Did> {
             id: 0x328A,
             bytes: 2,
             intervalo_ms: 0,
+            lento: false,
         },
         Did {
             central: Central::Motor,
             id: 0x20E3,
             bytes: 2,
             intervalo_ms: 0,
+            lento: false,
         },
         Did {
             central: Central::Motor,
             id: 0x005C,
             bytes: 1,
             intervalo_ms: 1_000,
+            lento: true,
         },
         Did {
             central: Central::Cambio,
             id: 0x1940,
             bytes: 1,
             intervalo_ms: 1_000,
+            lento: true,
         },
     ]
 }
@@ -151,17 +163,23 @@ pub struct Estrategia {
     /// Vários DIDs da mesma central numa pergunta só (até 3).
     pub agrupar_22: bool,
     pub ler_22: bool,
-    /// Intervalo mínimo das leituras do motor (ms), por cima do padrão.
-    pub minimo_motor_ms: u64,
+    /// Intervalo mínimo das leituras rápidas do motor (turbo), por cima do
+    /// padrão (0 = toda volta). Só referência: nunca recomendado.
+    pub minimo_rapidos_ms: u64,
+    /// Intervalo das leituras lentas do motor (modo 01 lento e óleo); o
+    /// programa usa 1 s.
+    pub lentos_ms: u64,
     /// Intervalo mínimo das leituras do câmbio (ms), por cima do padrão.
     pub minimo_cambio_ms: u64,
 }
 
 impl Estrategia {
-    /// Lê parte dos dados menos vezes que o painel de hoje (não é ganho
-    /// "de graça": compare as leituras por segundo de cada chave).
+    /// Lê o motor (turbo, óleo) menos vezes que o painel de hoje, ou nem lê
+    /// o serviço 22: só referência, nunca recomendada (decisão do dono em
+    /// 09/12/2026: o turbo fica na velocidade das outras leituras). Ler o
+    /// câmbio mais devagar é aceito.
     pub fn le_menos(&self) -> bool {
-        !self.ler_22 || self.minimo_motor_ms > 0 || self.minimo_cambio_ms > 0
+        !self.ler_22 || self.minimo_rapidos_ms > 0
     }
 }
 
@@ -177,7 +195,8 @@ fn est(id: &str, titulo: &str, endereco: Endereco22) -> Estrategia {
         digito_22: false,
         agrupar_22: false,
         ler_22: true,
-        minimo_motor_ms: 0,
+        minimo_rapidos_ms: 0,
+        lentos_ms: 1_000,
         minimo_cambio_ms: 0,
     }
 }
@@ -263,11 +282,30 @@ pub fn estrategias() -> Vec<Estrategia> {
     v.push(e);
     let mut e = est(
         "turbo_devagar",
-        "Como hoje, leituras do motor só a cada 1 s (referência)",
+        "Como hoje, turbo e óleo só a cada 1 s (só referência, não recomendada)",
         Troca,
     );
-    e.minimo_motor_ms = 1_000;
+    e.minimo_rapidos_ms = 1_000;
     v.push(e);
+    let mut e = est(
+        "lentos_devagar",
+        "Como hoje, itens lentos (água, ar, tanque, óleo, câmbio) a cada 5 s; turbo e o resto em toda volta",
+        Troca,
+    );
+    e.lentos_ms = 5_000;
+    e.minimo_cambio_ms = 5_000;
+    v.push(e);
+    // Combinações das ideias mais promissoras com os itens lentos devagar.
+    for base in ["motor", "geral_digito", "troca_sem_filtro"] {
+        if let Some(b) = v.iter().find(|e| e.id == base) {
+            let mut e = b.clone();
+            e.id = format!("{base}_lentos_devagar");
+            e.titulo = format!("{} + itens lentos a cada 5 s", b.titulo);
+            e.lentos_ms = 5_000;
+            e.minimo_cambio_ms = 5_000;
+            v.push(e);
+        }
+    }
     let mut e = est(
         "so_modo01",
         "Só o modo 01, sem 22 (teto de velocidade)",
@@ -291,6 +329,7 @@ fn sem_perfil(com: &[Estrategia]) -> Vec<Estrategia> {
         "motor_agrupado",
         "geral",
         "cambio_devagar",
+        "lentos_devagar",
         "turbo_devagar",
         "so_modo01",
     ];
@@ -671,17 +710,25 @@ impl Medidor<'_> {
 /// O painel: grupos do modo 01 (uma mensagem por resposta) e as leituras 22.
 #[derive(Debug, Clone)]
 pub struct Painel {
-    pub grupos01: Vec<Pedido>,
-    /// Modo padrão (sem o perfil): até 6 PIDs por pergunta.
-    pub grupos01_padrao: Vec<Pedido>,
+    /// PIDs que mudam rápido, em toda volta: com o perfil (uma mensagem por
+    /// resposta) e sem ele (até 6 PIDs por pergunta).
+    pub rapidos: Vec<Pedido>,
+    pub rapidos_padrao: Vec<Pedido>,
+    /// PIDs lentos ([`PIDS_LENTOS`]), lidos a cada `lentos_ms`.
+    pub lentos: Vec<Pedido>,
+    pub lentos_padrao: Vec<Pedido>,
     pub dids: Vec<Did>,
 }
 
 impl Painel {
     pub fn novo(pids: &[(u8, usize)], dids: Vec<Did>) -> Self {
+        let (lentos, rapidos): (Vec<_>, Vec<_>) =
+            pids.iter().partition(|(p, _)| PIDS_LENTOS.contains(p));
         Self {
-            grupos01: montar_grupos(pids, UM_QUADRO),
-            grupos01_padrao: montar_grupos(pids, 6),
+            rapidos: montar_grupos(&rapidos, UM_QUADRO),
+            rapidos_padrao: montar_grupos(&rapidos, 6),
+            lentos: montar_grupos(&lentos, UM_QUADRO),
+            lentos_padrao: montar_grupos(&lentos, 6),
             dids,
         }
     }
@@ -723,6 +770,7 @@ pub fn rodar(
     }
     let base_at = m.r.comandos_at;
     let mut proxima: HashMap<u16, Instant> = HashMap::new();
+    let mut proximos_lentos = Instant::now();
     let t0 = Instant::now();
     while t0.elapsed() < duracao {
         // Modo 01.
@@ -731,13 +779,19 @@ pub fn rodar(
             _ => GERAL,
         };
         m.ir(&onde01)?;
-        let grupos = if e.grupos_curtos {
-            &painel.grupos01
+        let (rapidos, lentos) = if e.grupos_curtos {
+            (&painel.rapidos, &painel.lentos)
         } else {
-            &painel.grupos01_padrao
+            (&painel.rapidos_padrao, &painel.lentos_padrao)
         };
-        for p in grupos {
+        for p in rapidos {
             m.pedir_01(p, e.digito_01)?;
+        }
+        if Instant::now() >= proximos_lentos {
+            proximos_lentos = Instant::now() + Duration::from_millis(e.lentos_ms);
+            for p in lentos {
+                m.pedir_01(p, e.digito_01)?;
+            }
         }
         // Serviço 22, central por central.
         if e.ler_22 {
@@ -752,11 +806,12 @@ pub fn rodar(
                 if devidos.is_empty() {
                     continue;
                 }
-                let minimo = match central {
-                    Central::Motor => e.minimo_motor_ms,
-                    Central::Cambio => e.minimo_cambio_ms,
-                };
                 for d in &devidos {
+                    let minimo = match (central, d.lento) {
+                        (Central::Cambio, _) => e.minimo_cambio_ms,
+                        (Central::Motor, true) => e.lentos_ms,
+                        (Central::Motor, false) => e.minimo_rapidos_ms,
+                    };
                     let ms = d.intervalo_ms.max(minimo);
                     if ms > 0 {
                         proxima.insert(d.id, agora + Duration::from_millis(ms));
@@ -1010,8 +1065,12 @@ pub fn comparar(estr: &[Estrategia], rodadas: &[Rodada]) -> Vec<Comparacao> {
                     diferentes.join(" ")
                 )
             } else if gv >= 10.0 && pct <= 0.5 {
-                if e.le_menos() {
-                    format!("mais rápida (+{gv:.0}%), mas lê parte dos dados menos vezes")
+                if !e.ler_22 {
+                    format!(
+                        "mais rápida (+{gv:.0}%), mas sem as leituras da montadora: só referência"
+                    )
+                } else if e.le_menos() {
+                    format!("mais rápida (+{gv:.0}%), mas lê o turbo menos vezes: só referência")
                 } else {
                     format!("MELHOR: +{gv:.0}% voltas/s, lê tudo")
                 }
@@ -1048,10 +1107,10 @@ pub fn recomendacao(c: &[Comparacao]) -> String {
         .max_by(|a, b| a.voltas_s.total_cmp(&b.voltas_s));
     match boa {
         Some(b) => format!(
-            "Recomendação: \"{}\" ({}): {:.1} voltas/s ({:+.0}%), {:.1} leituras/s, {:.2}% de falhas.",
+            "Recomendação (turbo lido em toda volta): \"{}\" ({}): {:.1} voltas/s ({:+.0}%), {:.1} leituras/s, {:.2}% de falhas.",
             b.estrategia, b.titulo, b.voltas_s, b.ganho_voltas, b.leituras_s, b.pct_falha
         ),
-        None => "Nenhuma maneira que lê tudo foi pelo menos 10% mais rápida sem erros: manter a atual e, se preciso, ler o turbo menos vezes.".into(),
+        None => "Nenhuma maneira que lê o turbo em toda volta foi pelo menos 10% mais rápida sem erros: manter a atual.".into(),
     }
 }
 
@@ -1103,7 +1162,15 @@ pub fn texto(r: &RelatorioOnix) -> String {
         "Ferramenta: {} {} | Conexão: {} | Adaptador: {} | Protocolo: {}",
         r.ferramenta, r.versao, r.conexao, r.adaptador, r.protocolo
     ));
-    l(format!("Modo 01: {}", r.pids_01.join(" ")));
+    l(format!(
+        "Modo 01: {} (lentos, a cada 1 s como o programa: {})",
+        r.pids_01.join(" "),
+        PIDS_LENTOS
+            .iter()
+            .map(|p| format!("01{p:02X}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    ));
     l(format!(
         "Serviço 22: {}",
         r.dids
@@ -1116,8 +1183,8 @@ pub fn texto(r: &RelatorioOnix) -> String {
                 } else {
                     "câmbio"
                 },
-                if d.intervalo_ms > 0 {
-                    format!(", a cada {} ms", d.intervalo_ms)
+                if d.lento {
+                    format!(", lenta: a cada {} ms", d.intervalo_ms)
                 } else {
                     ", toda volta".into()
                 }
@@ -1153,12 +1220,12 @@ pub fn texto(r: &RelatorioOnix) -> String {
     }
     l("-- Resultado por maneira (somando as passadas):".into());
     l(format!(
-        "   {:<17} {:>8} {:>8} {:>9} {:>8} {:>7}  {}",
+        "   {:<32} {:>8} {:>8} {:>9} {:>8} {:>7}  {}",
         "maneira", "voltas/s", "ganho", "leituras/s", "falhas%", "AT/volta", "veredito"
     ));
     for c in &r.comparacoes {
         l(format!(
-            "   {:<17} {:>8.1} {:>7.0}% {:>9.1} {:>8.2} {:>7.2}  {}",
+            "   {:<32} {:>8.1} {:>7.0}% {:>9.1} {:>8.2} {:>7.2}  {}",
             c.estrategia,
             c.voltas_s,
             c.ganho_voltas,

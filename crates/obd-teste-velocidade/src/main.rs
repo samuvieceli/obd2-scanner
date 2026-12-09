@@ -26,7 +26,7 @@ Uso: obd2-teste-velocidade [opções]
   (sem opções)        bateria completa (uns 12 minutos) com relatório detalhado
   --rapido            só o teste rápido (uns 2,5 minutos): o dígito de respostas acelera?
   --onix              hipóteses do Onix 2022 para o serviço 22, com e sem o
-                      perfil salvo (uns 8 minutos; motor ligado, carro parado)
+                      perfil salvo (uns 9 minutos; motor ligado, carro parado)
   --passadas 2        com --onix: quantas passadas (ida e volta) por maneira
   --listar            lista as portas COM e sai
   --porta COM3        porta do adaptador (padrão: detecta sozinho)
