@@ -5,7 +5,7 @@
 // "Full" shows everything the car supports; clicking the active preset again
 // goes back to it.
 
-export type PresetId = "full" | "daily" | "engine" | "injection" | "turbo" | "cooling" | "electrical" | "emissions" | "trip";
+export type PresetId = "full" | "daily" | "engine" | "idle" | "misfire" | "purge" | "airflow" | "warmup" | "injection" | "turbo" | "cooling" | "electrical" | "emissions" | "trip";
 
 type Entry = string | readonly string[];
 
@@ -19,10 +19,19 @@ const FUEL_SUPPLY = ["ethanol_percent", "fuel_pressure"];
 const TURBO: Entry[] = ["boost_pressure_a", ["intake_map", "intake_map_a"], "intake_map_b", "boost_pressure_cmd_a", "baro_pressure",
   "wastegate_cmd_a", "wastegate_a", "wastegate_cmd_b", "wastegate_b"];
 
+const OIL_TEMP = ["oil_temp", "mfr_onix_oil_temp"];
+const MISFIRE_COUNTERS = ["mfr_onix_misfire_cyl1", "mfr_onix_misfire_cyl2", "mfr_onix_misfire_cyl3"];
+
 export const PRESETS: Record<PresetId, Entry[]> = {
   full: [],
   daily: ["speed", "rpm", "coolant_temp", "battery_voltage", "fuel_level", ...CONSUMPTION],
   engine: ["rpm", "engine_load", "timing_advance", "throttle", ["accel_pedal_d", "relative_pedal"], COOLANT, "speed"],
+  // Focused engine checks. Each one keeps few signals so they refresh more often.
+  idle: ["rpm", "engine_load", "stft_b1", "ltft_b1", ["intake_map", "maf"], "timing_advance", "throttle", COOLANT],
+  misfire: ["rpm", "engine_load", "timing_advance", ...MISFIRE_COUNTERS, "stft_b1", FRONT_O2_B1, "mfr_onix_injection_time"],
+  purge: ["evap_purge", "stft_b1", "ltft_b1", FRONT_O2_B1, "rpm", "engine_load", "fuel_level"],
+  airflow: [["maf", "maf_a"], ["intake_map", "intake_map_a"], "baro_pressure", "intake_temp", "throttle", "commanded_throttle", ["accel_pedal_d", "relative_pedal"], "rpm"],
+  warmup: [COOLANT, OIL_TEMP, "intake_temp", "ambient_temp", "closed_loop_b1", "mfr_onix_time_since_start", "rpm", "stft_b1"],
   injection: ["stft_b1", "ltft_b1", "stft_b2", "ltft_b2", ...FUEL_SUPPLY, FUEL_PRESSURE, FRONT_O2_B1, ["maf", "intake_map"], "rpm", "engine_load"],
   turbo: [...TURBO, "boost_pressure_b", "boost_pressure_cmd_b", ["maf", "maf_a"], ["intake_temp", "intake_temp_b1s1"], "throttle", "rpm", "engine_load"],
   cooling: [COOLANT, "coolant_temp_2", "oil_temp", "ambient_temp", "rpm", "speed"],

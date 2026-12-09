@@ -35,6 +35,27 @@ describe("dashboard presets", () => {
   });
 });
 
+describe("focused engine panels", () => {
+  const onix = new Set(["rpm", "engine_load", "stft_b1", "ltft_b1", "intake_map", "timing_advance", "throttle", "coolant_temp", "evap_purge", "o2_b1s1",
+    "mfr_onix_misfire_cyl1", "mfr_onix_misfire_cyl2", "mfr_onix_misfire_cyl3", "mfr_onix_oil_temp", "mfr_onix_time_since_start", "baro_pressure", "intake_temp"]);
+  const supported = (key: string) => onix.has(key);
+
+  it("builds each panel from what the car confirms, never from unknown keys", () => {
+    for (const id of ["idle", "misfire", "purge", "airflow", "warmup"] as const) {
+      const keys = presetKeys(id, supported);
+      expect(keys.length).toBeGreaterThan(2);
+      expect(keys.every(supported)).toBe(true);
+      expect(matchPreset(keys, supported)).toBe(id);
+    }
+  });
+
+  it("uses the Onix manufacturer readings where the standard ones are missing", () => {
+    expect(presetKeys("misfire", supported)).toContain("mfr_onix_misfire_cyl2");
+    expect(presetKeys("warmup", supported)).toContain("mfr_onix_oil_temp");
+    expect(presetKeys("purge", supported)).toContain("evap_purge");
+  });
+});
+
 describe("problem panels", () => {
   it("keeps the focused lists short even when the vehicle reports every signal", () => {
     for (const id of PROBLEM_IDS) {
