@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import uPlot from "uplot";
 import type { RecordingReport, Session } from "./api";
-import { buildOverlayConfig, cleanupPlots, fitRecordingWindow, MAX_OVERLAY_SERIES, overlayKeys, recordedSeries, recordingWindow } from "./views/charts";
+import { buildOverlayConfig, cleanupPlots, fitRecordingWindow, MAX_OVERLAY_SERIES, overlayKeys, recordedSeries, recordingWindow } from "./views/charts-data";
 import { recordingStatistics, reportStatistics } from "./recording-statistics";
 import sampleStatistics from "../crates/obd-core/tests/fixtures/sample_statistics.json";
 
