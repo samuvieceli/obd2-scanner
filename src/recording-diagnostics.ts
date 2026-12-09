@@ -1,8 +1,9 @@
 // Diagnostic reads saved with each recording, so its report can be made
 // later from the file alone: vehicle data, trouble codes with the freeze
-// frame, readiness and Mode 06 at the start, and the codes and readiness
-// again at the end (a code can appear during the trip). Reads only: nothing
-// is written to the car.
+// frame, readiness and Mode 06 at the start, and the codes, readiness and
+// Mode 06 again at the end (a code can appear during the trip, and the misfire
+// counters and catalyst test of this drive are only ready after it). Reads
+// only: nothing is written to the car.
 import { api, type DiagnosticSnapshot } from "./api";
 import { getLang } from "./i18n";
 import { emit, state } from "./store";
@@ -52,11 +53,9 @@ async function capture(moment: "start" | "end", id: string, connectionId: number
   snap.readiness = await attempt(api.readReadiness);
   if (!current()) return;
   if (snap.readiness) state.readiness = snap.readiness;
-  if (moment === "start") {
-    snap.mode06 = await attempt(api.readMode06);
-    if (!current()) return;
-    if (snap.mode06) state.mode06 = snap.mode06;
-  }
+  snap.mode06 = await attempt(api.readMode06);
+  if (!current()) return;
+  if (snap.mode06) state.mode06 = snap.mode06;
   // Failed reads leave their part undefined: save only when something was read.
   if (Object.values(snap).some((v) => v !== undefined)) {
     await attempt(() => api.addRecordingDiagnostics(id, { ...snap, moment }, linkRevision));

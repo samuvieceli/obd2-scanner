@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { api, type DtcReport, type Readiness, type VehicleInfo } from "./api";
+import { api, type DtcReport, type Readiness, type TestResult, type VehicleInfo } from "./api";
 import { diagnosticsSaved, saveDiagnostics, savingDiagnostics } from "./recording-diagnostics";
 import { state } from "./store";
 
@@ -62,6 +62,25 @@ describe("recording diagnostics", () => {
     expect(addSpy).toHaveBeenCalledTimes(2);
     expect(addSpy.mock.calls[0][1]).toMatchObject({ moment: "start", vehicle, dtcs, readiness });
     expect(addSpy.mock.calls[1][1]).toMatchObject({ moment: "end", dtcs, readiness });
+  });
+
+  it("reads Mode 06 again at the end, when this drive's tests are ready", async () => {
+    const early = [{ mid: 0xa2, tid: 0x0b, uas_id: 0x24, value: 0, min: 0, max: 10, passed: true, unit: "", scaled: true }] as unknown as TestResult[];
+    const late = [{ ...early[0], value: 4 }];
+    vi.spyOn(api, "readVehicleInfo").mockResolvedValue(vehicle);
+    vi.spyOn(api, "readDtcs").mockResolvedValue(dtcs);
+    vi.spyOn(api, "readFreezeFrame").mockRejectedValue(new Error("no freeze"));
+    vi.spyOn(api, "readReadiness").mockResolvedValue(readiness);
+    vi.spyOn(api, "readMode06").mockResolvedValueOnce(early).mockResolvedValueOnce(late);
+    const addSpy = vi.spyOn(api, "addRecordingDiagnostics").mockResolvedValue(true);
+
+    saveDiagnostics("start", "rec-1");
+    saveDiagnostics("end", "rec-1");
+    await diagnosticsSaved();
+
+    expect(addSpy.mock.calls[0][1]).toMatchObject({ moment: "start", mode06: early });
+    expect(addSpy.mock.calls[1][1]).toMatchObject({ moment: "end", mode06: late });
+    expect(state.mode06).toEqual(late);
   });
 
   it("aborts saving if the link revision changes mid-capture", async () => {

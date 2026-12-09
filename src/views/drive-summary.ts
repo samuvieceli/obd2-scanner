@@ -14,6 +14,7 @@ import { isSeeking } from "../playback";
 import { button, fmtValue, h, lockBackground, unitOf } from "../ui";
 import { consumption, displayUnit, toDisplay } from "../units";
 import { coverageNote, coverageText } from "./drive-history";
+import { gradeCharge } from "../battery";
 
 const drive = new Drive();
 let lastT: number | null = null;
@@ -38,8 +39,11 @@ export function summaryRows(s: DriveSummary): [string, string][] {
   if (s.maxSpeed !== undefined) rows.push([t("summary.maxSpeed"), `${fmtValue("speed", s.maxSpeed)} ${unitOf("speed")}`]);
   if (s.maxRpm !== undefined) rows.push([t("summary.maxRpm"), `${fmtValue("rpm", s.maxRpm)} ${unitOf("rpm")}`]);
   if (s.maxCoolant !== undefined) rows.push([t("summary.maxCoolant"), `${fmtValue("coolant_temp", s.maxCoolant)} ${unitOf("coolant_temp")}`]);
-  if (s.minBatteryRunning !== undefined)
-    rows.push([t("summary.minBattery"), `${fmtValue("battery_voltage", s.minBatteryRunning)} ${unitOf("battery_voltage")}`]);
+  if (s.minBatteryRunning !== undefined) {
+    // Same verdict as the battery test and the check before the road (limits.ts).
+    const verdict = t(`summary.batteryVerdict.${gradeCharge(s.minBatteryRunning).note ?? "ok"}`);
+    rows.push([t("summary.minBattery"), `${fmtValue("battery_voltage", s.minBatteryRunning)} ${unitOf("battery_voltage")}: ${verdict}`]);
+  }
   if (driveHasFuel(s)) {
     // Litres and cost cover the whole drive only when the fuel flow was read
     // almost all the time (the trip computer may have started halfway).

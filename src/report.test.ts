@@ -88,6 +88,22 @@ describe("diagnostic report from a recording", () => {
     expect(onlyEnd).not.toContain(t("report.readAtStart"));
   });
 
+  it("shows the Mode 06 read at the end, with this drive's results, over the start one", () => {
+    const test = (value: number, passed: boolean) => ({
+      mid: 0xa2, tid: 0x0b, uas_id: 0x24, value, min: 0, max: 10, passed,
+      unit: "", scaled: true,
+    }) as NonNullable<RecordingReport["diagnostics"][number]["mode06"]>[number];
+    const html = buildReportHtml(report({
+      diagnostics: [
+        { moment: "start", t_ms: 0, mode06: [test(1, true)] },
+        { moment: "end", t_ms: 600_000, mode06: [test(25, false)] },
+      ],
+    }));
+    const mode06 = html.slice(html.indexOf(t("mode06.title")));
+    expect(mode06).toContain(t("report.readAtEnd"));
+    expect(mode06).toContain(t("mode06.failed"));
+  });
+
   it("shows codes read at the start and those that appeared by the end", () => {
     const html = buildReportHtml(
       report({

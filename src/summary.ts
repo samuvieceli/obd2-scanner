@@ -8,6 +8,7 @@
 
 import { SpeedFilter } from "./speedcheck";
 import { fuelInterval } from "./fuel-calculation";
+import { CHARGE_SETTLE_S } from "./limits";
 
 /** Engine counts as running above this RPM. */
 export const RUNNING_RPM = 400;
@@ -40,7 +41,11 @@ export interface DriveSummary {
   maxSpeed?: number;
   maxRpm?: number;
   maxCoolant?: number;
-  /** Lowest battery voltage with the engine running (alternator charging). */
+  /**
+   * Lowest 10-second average of the battery voltage with the engine running
+   * (alternator charging), after the voltage settled from the start. One
+   * low reading alone (a fan or the glow plugs switching on) does not count.
+   */
   minBatteryRunning?: number;
   /** Parameter keys whose alert fired during the drive, in order. */
   alerts: string[];
@@ -51,12 +56,32 @@ export interface DriveSummary {
 const max = (a: number | undefined, b: number | undefined) => (b === undefined ? a : a === undefined ? b : Math.max(a, b));
 const min = (a: number | undefined, b: number | undefined) => (b === undefined ? a : a === undefined ? b : Math.min(a, b));
 
+/** Battery voltage averaged over the last 10 s of the timeline. */
+export class VoltageAverage {
+  static readonly WINDOW_S = 10;
+  private samples: [number, number][] = [];
+
+  reset() {
+    this.samples = [];
+  }
+
+  /** Adds a reading at time `t` (s); the average once 10 s are covered, else undefined. */
+  push(t: number, volts: number | undefined): number | undefined {
+    if (volts === undefined || !Number.isFinite(volts)) return undefined;
+    this.samples.push([t, volts]);
+    while (this.samples.length > 1 && t - this.samples[1][0] >= VoltageAverage.WINDOW_S) this.samples.shift();
+    if (t - this.samples[0][0] < VoltageAverage.WINDOW_S) return undefined;
+    return this.samples.reduce((a, [, v]) => a + v, 0) / this.samples.length;
+  }
+}
+
 export class Drive {
   private s = Drive.empty();
   private stoppedFor = 0;
   /** Counted seconds since the start (for the speed check). */
   private t = 0;
   private speed = new SpeedFilter();
+  private voltage = new VoltageAverage();
   /** The engine was seen running in this drive. */
   started = false;
 
@@ -80,6 +105,7 @@ export class Drive {
 
   reset() {
     this.s = Drive.empty();
+    this.voltage.reset();
     this.speed.reset();
     this.stoppedFor = 0;
     this.started = false;
@@ -126,8 +152,9 @@ export class Drive {
     s.maxSpeed = max(s.maxSpeed, speed);
     s.maxRpm = max(s.maxRpm, rpm);
     s.maxCoolant = max(s.maxCoolant, v.coolant_temp);
-    // Skip the first seconds: the voltage settles after the start.
-    if (running && s.runningS > 10) s.minBatteryRunning = min(s.minBatteryRunning, v.battery_voltage);
+    // Skip the first seconds: the alternator refills what the starter used.
+    if (running && s.runningS > CHARGE_SETTLE_S) s.minBatteryRunning = min(s.minBatteryRunning, this.voltage.push(this.t, v.battery_voltage));
+    else this.voltage.reset();
     return undefined;
   }
 

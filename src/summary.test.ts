@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { fuelCoverage } from "./fuel-coverage";
-import { Drive, MIN_DRIVE_S, STOP_HOLD_S } from "./summary";
+import { Drive, MIN_DRIVE_S, STOP_HOLD_S, VoltageAverage } from "./summary";
 
 function drive(d: Drive, seconds: number, v: Record<string, number>, lph?: number) {
   let out;
@@ -28,9 +28,32 @@ describe("post-trip summary", () => {
     expect(s.avgMovingKmh).toBeCloseTo(60, 0);
     expect(s.maxRpm).toBe(2500);
     expect(s.maxCoolant).toBe(92);
-    expect(s.minBatteryRunning).toBe(13.9);
+    expect(s.minBatteryRunning).toBeCloseTo(13.9, 5);
     expect(s.alerts).toEqual(["coolant_temp"]);
     expect(s.endedAt).toBe(1000);
+  });
+
+  it("judges the battery by its 10-second average, not by one low reading", () => {
+    const d = new Drive();
+    drive(d, 60, { rpm: 800, speed: 0, battery_voltage: 14.0 });
+    drive(d, 1, { rpm: 800, speed: 0, battery_voltage: 12.0 }); // a fan switching on
+    drive(d, 60, { rpm: 800, speed: 0, battery_voltage: 14.0 });
+    const s = drive(d, STOP_HOLD_S + 1, { rpm: 0, speed: 0 })!;
+    expect(s.minBatteryRunning).toBeGreaterThan(13.7);
+    // The 15 V right after the start (alternator refilling) is not waited for, nor judged.
+    const fresh = new Drive();
+    drive(fresh, 15, { rpm: 800, speed: 0, battery_voltage: 11.0 });
+    drive(fresh, 120, { rpm: 800, speed: 0, battery_voltage: 13.0 });
+    expect(drive(fresh, STOP_HOLD_S + 1, { rpm: 0 })!.minBatteryRunning).toBeCloseTo(13.0, 5);
+  });
+
+  it("averages only once 10 s are covered and drops older readings", () => {
+    const a = new VoltageAverage();
+    expect(a.push(0, 14)).toBeUndefined();
+    expect(a.push(5, 14)).toBeUndefined();
+    expect(a.push(10, 12)).toBeCloseTo(13.333, 2);
+    expect(a.push(20, 12)).toBeCloseTo(12, 5);
+    expect(a.push(21, undefined)).toBeUndefined();
   });
 
   it("skips short drives and engine-off frames before the start", () => {
