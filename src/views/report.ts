@@ -355,8 +355,9 @@ export function buildReportHtml(r: RecordingReport, name?: string, opts?: Report
     );
   } else parts.push(notSaved);
 
-  // Mode 06: failed tests first.
-  const monitors = diag.find((snap) => snap.mode06?.length);
+  // Mode 06: the newest read (the end one has this drive's misfire counters
+  // and catalyst test), failed tests first.
+  const monitors = [...diag].reverse().find((snap) => snap.mode06?.length);
   if (monitors?.mode06) {
     const sorted = [...monitors.mode06].sort((a, b) => Number(a.passed) - Number(b.passed) || a.mid - b.mid);
     parts.push(`<h2>${e(t("mode06.title"))}</h2>`, readWhen(monitors, "start"));
