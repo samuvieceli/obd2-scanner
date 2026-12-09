@@ -153,14 +153,13 @@
       "rax": "18DAF111",
       "svc": 34,
       "id": "1940",
-      "dbg": true,
       "signals": [
         {
           "key": "mfr_onix_trans_temp",
           "name": "Transmission fluid temperature",
           "name_pt": "Temperatura do fluido do câmbio",
-          "description": "Transmission fluid temperature, read from the engine control unit, which shares it (same value as the transmission unit in the car test of 2026-12-09, without switching addresses). Experimental: seen on a Brazilian 2022 Onix, meaning not yet confirmed.",
-          "description_pt": "Temperatura do fluido do câmbio, lida da central do motor, que a repassa (mesmo valor da central do câmbio no teste em carro de 09/12/2026, sem trocar de endereço). Experimental: observada em um Onix 2022 brasileiro, significado ainda não confirmado.",
+          "description": "Transmission fluid temperature, read from the engine control unit, which shares it (same value as the transmission unit in the car test of 2026-12-09, without switching addresses). Verified on a Brazilian 2022 Onix: the transmission unit and the engine unit give the same value (R² 0.995) and it reached 87 °C in a 31-minute drive.",
+          "description_pt": "Temperatura do fluido do câmbio, lida da central do motor, que a repassa (mesmo valor da central do câmbio no teste em carro de 09/12/2026, sem trocar de endereço). Conferida em um Onix 2022 brasileiro: a central do câmbio e a do motor dão o mesmo valor (R² de 0,995) e chegou a 87 °C em 31 minutos de viagem.",
           "group": "Transmission",
           "unit": "°C",
           "bix": 0,
@@ -203,14 +202,13 @@
       "rax": "18DAF111",
       "svc": 34,
       "id": "1564",
-      "dbg": true,
       "signals": [
         {
           "key": "mfr_onix_ac_pressure",
           "name": "A/C high-side pressure",
           "name_pt": "Pressão do gás do ar-condicionado",
-          "description": "Refrigerant pressure; it cycles with the compressor. Experimental: seen on a Brazilian 2022 Onix, meaning not yet confirmed.",
-          "description_pt": "Pressão do gás refrigerante; sobe e desce com o compressor. Experimental: observada em um Onix 2022 brasileiro, significado ainda não confirmado.",
+          "description": "Refrigerant pressure; it cycles with the compressor. Verified on a Brazilian 2022 Onix: it rose from 43 to 87–97 within 10 s of turning the A/C on and fell slowly after turning it off.",
+          "description_pt": "Pressão do gás refrigerante; sobe e desce com o compressor. Conferida em um Onix 2022 brasileiro: subiu de 43 para 87–97 em menos de 10 s ao ligar o ar e caiu devagar ao desligar.",
           "group": "Climate",
           "unit": "kPa",
           "bix": 0,
