@@ -95,7 +95,7 @@ and project tests on cars sold in Brazil.
 | Toyota Yaris | 701 | 517 |
 | Toyota Corolla | 1,031 | 577 (includes the hybrid) |
 | Toyota RAV4 Hybrid XA50 (A25A-FXS) | 9 | 9 (2023 and 2025 samples) |
-| Chevrolet Onix (Brazil) | 19 | 6 (verified on a 2022 Onix; the other 13 are experimental) |
+| Chevrolet Onix (Brazil) | 19 | 9 (verified on a 2022 Onix; the other 10 are experimental) |
 | Ford Ranger | 215 | 153 (not verified for 2005 to 2018, another generation) |
 | Mitsubishi L200 Triton | 200 | 126 |
 
@@ -144,10 +144,9 @@ The workshop guides studied cover the **2020–2021 Onix Plus 1.0 Turbo** with p
 - **Readings from the discovery trip (2026-12-09):** the [discovery tool](DESCOBERTA-PIDS.md) recorded the 2022 Onix
   in four states (cold key-on, cold start, normal drive, hot idle). Added as **verified**, because they matched the
   standard PIDs or the dashboard: ignition voltage (`22 1141`), time since start (`22 11A1`), current gear
-  (`22 3201`), fuel flow (`22 009D`) and remaining oil life (`22 4DC0`, 85 % as on the dashboard). Added as
+  (`22 3201`), fuel flow (`22 009D`) remaining oil life (`22 4DC0`, 85 % as on the dashboard) and, after a 27-minute recording, injection time (`22 12C3`, matches intake air per RPM), desired intake pressure (`22 328A`, follows the manifold pressure) and boost above atmosphere (`22 20E3`). Added as
   **experimental** (shown only with **Show experimental parameters**): transmission temperatures (`22 1940` and
-  `22 280D` on the transmission unit), A/C refrigerant pressure (`22 1564`), boost pressure (`22 20E3`), desired
-  intake pressure (`22 328A`), injection time (`22 12C3`), ethanol content (`22 0052`), fuel level (`22 002F`),
+  `22 280D` on the transmission unit), A/C refrigerant pressure (`22 1564`), ethanol content (`22 0052`), fuel level (`22 002F`),
   radiator fan (`22 13AF`), air filter life (`22 36A7`) and misfire counts per cylinder (`22 1201` to `22 1203`).
   None of them raises alerts or feeds the diagnosis. `22 1154` repeats `22 005C`, and `22 000D`, `0010` and `0042`
   repeat standard PIDs, so they were left out.
