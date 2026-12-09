@@ -11,7 +11,7 @@
 | --- | --- | --- |
 | `crates/obd-core/`, `crates/obd-teste-velocidade/` | P1, P2, P8 | `crates/obd-core/src/safety.rs`; seção do motor em `docs/ARQUITETURA.md` |
 | `crates/obd-core/data/`, `tools/*.py` (bases de dados) | P5, P16 | `docs/CREDITOS.md` |
-| `crates/obd-ai/` (acesso da IA) | P18, P19 | seção da IA em `docs/ARQUITETURA.md` |
+| `crates/obd-ai/` (Markdown e privacidade) | P18, P19 | seção da IA em `docs/ARQUITETURA.md` |
 | `src-tauri/src/` (app em Rust) | P1, P18 | seção correspondente em `docs/ARQUITETURA.md` |
 | `src/locales/` (textos) | P12, P13 | |
 | `src/` (interface) | P12, P18 | seção da tela em `docs/ARQUITETURA.md` |
@@ -71,12 +71,12 @@ Comece pelo modelo mais barato que serve e suba um degrau só se travar (falhou 
 
 ## Comandos e mapa do código
 
-- Núcleo Rust: `cargo test -p obd-core --all-features`; acesso da IA: `cargo test -p obd-ai`
+- Núcleo Rust: `cargo test -p obd-core --all-features`; Markdown e privacidade: `cargo test -p obd-ai`
 - Interface: `npm ci`, depois `npm run typecheck` e `npm test` (um arquivo: `npx vitest run src/docs.test.ts`)
 - Tudo o que a mudança pede, de uma vez: `npm run verificar`
 - Regras: `node tools/check-rules.mjs` (`--regras` para o PR; `--ler [área]` para ler só as regras da área)
 - Janela real no Windows: `npm run qa:windows` (`-- --manual` para revisão visual, `--reuse` para reaproveitar a compilação); roteiro em [docs/GUIA-INICIANTE.md](docs/GUIA-INICIANTE.md#testar-a-janela-no-windows)
-- Pastas: `crates/obd-core` (núcleo), `crates/obd-ai` (acesso da IA), `src-tauri` (app Tauri), `src` (interface), `src/locales` (textos), `docs` e `docs/en`, `tools` (importação de dados e verificador)
+- Pastas: `crates/obd-core` (núcleo), `crates/obd-ai` (Markdown e privacidade), `src-tauri` (app Tauri), `src` (interface), `src/locales` (textos), `docs` e `docs/en`, `tools` (importação de dados e verificador)
 - Mapa de componentes: [docs/ARQUITETURA.md](docs/ARQUITETURA.md) e [docs/DIAGRAMAS.md](docs/DIAGRAMAS.md): abra só a seção da área.
 
 ## O que o CI confere (`.github/workflows/ci.yml`)

@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { changedPaths, declaredRules, handoffCard, HANDOFF_FIELDS, ownerApproval, touchesGuarded, requiredRules, rulesForReading, p2CommandsInCode, pullRequestChecklist, ruleIdsMatch, whoChecksCovers, agentsLength, elmWriteInUi, externalResources, missingEnglishCopies, msiTargets, pointerFiles, ptPtTerms, runAll, unknownRuleCodes } from "./check-rules.mjs";
+import { approvedPendingRows, changedPaths, declaredRules, pendingApproval, secondReview, handoffCard, HANDOFF_FIELDS, ownerApproval, touchesGuarded, requiredRules, rulesForReading, p2CommandsInCode, pullRequestChecklist, ruleIdsMatch, whoChecksCovers, agentsLength, elmWriteInUi, externalResources, missingEnglishCopies, msiTargets, pointerFiles, ptPtTerms, runAll, unknownRuleCodes } from "./check-rules.mjs";
 
 describe("verificador de regras", () => {
   it("T19: acha documento sem cópia em inglês, órfão em docs/en/ e aceita docs/en/README.md", () => {
@@ -39,6 +39,37 @@ describe("verificador de regras", () => {
       expect(ownerApproval([f], ["aprovado-pelo-dono"])).toEqual([]);
     }
     expect(ownerApproval(["src/App.tsx", "docs/COMO-USAR.md", "docs/PENDENCIAS-HISTORICO.md", "tools/qa-windows.mjs"], [])).toEqual([]);
+  });
+  it("T18: também guarda a lista de comandos proibidos, as permissões do app, as bibliotecas e o instalador", () => {
+    for (const f of ["crates/obd-core/src/safety.rs", "src-tauri/tauri.conf.json", "src-tauri/capabilities/default.json", "Cargo.toml", "Cargo.lock", "crates/obd-core/Cargo.toml", "src-tauri/Cargo.toml", "package.json", "package-lock.json", "packaging/portable.txt", "tools/package-windows.ps1", "tools/testar-instalador.ps1"]) {
+      expect(touchesGuarded([f]), f).toBe(true);
+    }
+    for (const f of ["crates/obd-core/src/safety_notes.rs", "crates/obd-core/src/live.rs", "src-tauri/src/main.rs", "src/package.ts", "docs/Cargo.md"]) {
+      expect(touchesGuarded([f]), f).toBe(false);
+    }
+  });
+  it("T18: pendência marcada como aprovada só passa com o rótulo do dono", () => {
+    const approves = "@@ -1 +1 @@\n-| 05/12/2026 | Tema | Pergunta? | Sim | aberta |\n+| 05/12/2026 | Tema | Pergunta? | Sim | **aprovada** |";
+    const approvesEn = "+| 12/05/2026 | Topic | Question? | Yes | approved |";
+    const other = "+| 05/12/2026 | Tema | Aprovada a ideia? | Sim | aberta |\n+| 05/12/2026 | Tema | Pergunta? | Sim | feita |";
+    expect(approvedPendingRows(approves)).toHaveLength(1);
+    expect(approvedPendingRows(approvesEn)).toHaveLength(1);
+    expect(approvedPendingRows(other)).toEqual([]);
+    expect(pendingApproval(approves, [])).toHaveLength(1);
+    expect(pendingApproval(approves, ["aprovado-pelo-dono"])).toEqual([]);
+    expect(pendingApproval(other, [])).toEqual([]);
+    expect(pendingApproval("", [])).toEqual([]);
+  });
+  it("T18: PR do núcleo ou com mais de 500 linhas pede a revisão de outra IA", () => {
+    const ok = "texto\nRevisão de outra IA: Codex — sem problemas, 2 sugestões aplicadas\n";
+    expect(secondReview("", ["src/main.ts"], 120)).toEqual([]);
+    expect(secondReview("", ["crates/obd-core/src/live.rs"], 10)).toHaveLength(1);
+    expect(secondReview("", ["src/main.ts"], 501)).toHaveLength(1);
+    expect(secondReview(ok, ["crates/obd-core/src/live.rs"], 10)).toEqual([]);
+    expect(secondReview(ok, ["src/main.ts"], 900)).toEqual([]);
+    expect(secondReview("Revisão de outra IA: ok", ["crates/obd-core/src/live.rs"], 10)).toHaveLength(1);
+    expect(secondReview("<!-- Revisão de outra IA: Codex — sem problemas -->", ["crates/obd-core/src/live.rs"], 10)).toHaveLength(1);
+    expect(secondReview("", ["crates/obd-core/tests/live.rs"], 10)).toEqual([]);
   });
   it("cita regra inexistente", () => {
     const rules = "| P1 | a |\n| T2 | b |";

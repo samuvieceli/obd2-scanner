@@ -131,9 +131,18 @@ export function p2CommandsInCode(rulesText, safetyRs) {
   return out;
 }
 
-/** Arquivos que mudam as regras do jogo: o dono precisa olhar (T18). */
-export const GUARDED_FILES =
+/** Arquivos que mudam as regras do jogo: regras, instruções das IAs, .github/ e o verificador (T18, T21, T22). */
+export const RULES_FILES =
   /^(AGENTS\.md|CLAUDE\.md|GEMINI\.md|docs\/(en\/)?(REGRAS-DO-PROJETO|DECISOES-RECENTES)\.md|docs\/ia\/|\.github\/|\.cursor\/|tools\/(check-rules|verificar))/;
+
+/**
+ * Arquivos que o dono precisa olhar antes do merge (T18): os de regras e mais
+ * a lista de comandos proibidos ao carro (safety.rs), as proteções e permissões
+ * do app, as bibliotecas de terceiros e o instalador.
+ */
+export const GUARDED_FILES = new RegExp(
+  `${RULES_FILES.source}|^(crates\\/obd-core\\/src\\/safety\\.rs$|src-tauri\\/(tauri\\.conf\\.json$|capabilities\\/)|(.+\\/)?Cargo\\.(toml|lock)$|package(-lock)?\\.json$|packaging\\/|tools\\/(package-windows|testar-instalador)\\.ps1$)`,
+);
 
 // Regras que a IA precisa ler conforme a área mexida (T21). A mesma tabela está em AGENTS.md.
 export const AREA_RULES = [
@@ -146,7 +155,7 @@ export const AREA_RULES = [
   [/^src\/(?!locales\/).*\.ts$/, ["P12", "P18"]],
   [/^index\.html$/, ["P9"]],
   [/^(docs\/|README\.md$)/, ["T19"]],
-  [GUARDED_FILES, ["T18", "T21", "T22"]],
+  [RULES_FILES, ["T18", "T21", "T22"]],
 ];
 
 /** T18: rótulo que só o dono põe no PR. */
@@ -160,7 +169,52 @@ export function touchesGuarded(paths) {
 /** T18: PR que mexe em regras ou no CI só passa com o rótulo posto pelo dono. */
 export function ownerApproval(paths, labels) {
   if (!touchesGuarded(paths) || labels.includes(OWNER_LABEL)) return [];
-  return [`Este PR mexe em regras, instruções das IAs, decisões recentes, .github/ ou no verificador: espera o dono. Ele põe o rótulo "${OWNER_LABEL}" quando aprovar (T18)`];
+  return [`Este PR mexe em regras, instruções das IAs, .github/, verificador, comandos proibidos (safety.rs), permissões do app, bibliotecas ou instalador: espera o dono. Ele põe o rótulo "${OWNER_LABEL}" quando aprovar (T18)`];
+}
+
+/** T18: linhas da tabela de pendências que o PR põe como "aprovada". */
+export function approvedPendingRows(diff) {
+  return diff
+    .split("\n")
+    .filter((line) => line.startsWith("+|"))
+    .filter((line) => {
+      const cells = line.slice(1).split("|").map((c) => c.replace(/[*_`]/g, "").trim()).filter(Boolean);
+      return /^(aprovad[ao]|approved)\b/i.test(cells.at(-1) ?? "");
+    });
+}
+
+/** T18: só o dono aprova uma pendência (a IA não se autoaprova). */
+export function pendingApproval(diff, labels) {
+  if (!approvedPendingRows(diff).length || labels.includes(OWNER_LABEL)) return [];
+  return [`Este PR marca uma pendência como "aprovada" em docs/PENDENCIAS.md: só o dono aprova. Ele põe o rótulo "${OWNER_LABEL}" quando concordar (T18)`];
+}
+
+/** T18: PR do núcleo ou grande pede a revisão de outra IA. */
+export const SECOND_REVIEW_LINES = 500;
+export const SECOND_REVIEW_PATHS = /^crates\/obd-core\/src\//;
+
+export function secondReview(body, paths, changedLines) {
+  const core = paths.some((p) => SECOND_REVIEW_PATHS.test(p));
+  if (!core && changedLines <= SECOND_REVIEW_LINES) return [];
+  const text = (body ?? "").replace(/<!--[\s\S]*?(?:-->|$)/g, "");
+  const line = /^Revisão de outra IA:(.*)$/m.exec(text);
+  if (line && line[1].trim().length >= 10) return [];
+  const why = core ? "mexe no núcleo (crates/obd-core/src/)" : `muda mais de ${SECOND_REVIEW_LINES} linhas`;
+  return [`Este PR ${why}: peça a revisão de outra IA e registre no PR a linha "Revisão de outra IA: <quem revisou> — <resultado>" (T18)`];
+}
+
+/** Linhas mudadas pelo PR (somadas; sem arquivos binários nem as listas travadas de versões, que mudam sozinhas). */
+export function changedLineCount(root, base) {
+  const out = execFileSync("git", ["diff", "--numstat", ...prRange(root, base), "--", ".", ":(exclude)**/Cargo.lock", ":(exclude)**/package-lock.json"], { cwd: root, encoding: "utf8" });
+  return out.split("\n").reduce((sum, row) => {
+    const [added, removed] = row.split("\t");
+    return sum + (Number(added) || 0) + (Number(removed) || 0);
+  }, 0);
+}
+
+/** Mudanças do PR nas tabelas de pendências (pt e en). */
+export function pendingDiff(root, base) {
+  return execFileSync("git", ["diff", ...prRange(root, base), "--", "docs/PENDENCIAS.md", "docs/en/PENDENCIAS.md"], { cwd: root, encoding: "utf8" });
 }
 
 /** T21: regras ligadas aos arquivos mudados, em ordem (P antes de T). */
@@ -190,6 +244,18 @@ function hasGitRef(root, ref) {
   }
 }
 
+/** Intervalo do PR para o git diff: no merge sintético do GitHub Actions, HEAD^1 é a main atual e HEAD^2 é o PR. */
+export function prRange(root, base, head = "HEAD") {
+  if (
+    head === "HEAD" &&
+    (process.env.GITHUB_EVENT_NAME === "pull_request" || /^refs\/pull\/\d+\/merge$/.test(process.env.GITHUB_REF ?? "")) &&
+    hasGitRef(root, "HEAD^2")
+  ) {
+    return ["HEAD^1", "HEAD"];
+  }
+  return [`${base}...${head}`];
+}
+
 // Sem "HEAD", o git compara com a pasta de trabalho (inclui o que ainda não virou commit).
 export function changedPaths(root, base, head = "HEAD") {
   const options = { cwd: root, encoding: "utf8" };
@@ -203,15 +269,8 @@ export function changedPaths(root, base, head = "HEAD") {
       // Sem HEAD ou ancestral comum: compara direto com `base`.
     }
     diffArgs = ["diff", "--name-only", "--no-renames", "-z", diffBase];
-  } else if (
-    head === "HEAD" &&
-    (process.env.GITHUB_EVENT_NAME === "pull_request" || /^refs\/pull\/\d+\/merge$/.test(process.env.GITHUB_REF ?? "")) &&
-    hasGitRef(root, "HEAD^2")
-  ) {
-    // No merge sintético do PR no GitHub Actions, HEAD^1 é a main atual e HEAD^2 é o PR.
-    diffArgs = ["diff", "--name-only", "--no-renames", "-z", "HEAD^1", "HEAD"];
   } else {
-    diffArgs = ["diff", "--name-only", "--no-renames", "-z", `${base}...${head}`];
+    diffArgs = ["diff", "--name-only", "--no-renames", "-z", ...prRange(root, base, head)];
   }
   const tracked = execFileSync("git", diffArgs, options);
   const untracked = head ? "" : execFileSync("git", ["ls-files", "--others", "--exclude-standard", "-z"], options);
@@ -350,11 +409,17 @@ export function runAll(root) {
   problems.push(...p2CommandsInCode(rules, r("crates/obd-core/src/safety.rs") ?? ""), ...p2CommandsInCode(rulesEn, r("crates/obd-core/src/safety.rs") ?? ""));
   if (process.env.PR_BODY !== undefined) {
     problems.push(...pullRequestChecklist(process.env.PR_BODY, r(".github/pull_request_template.md")));
-    if (process.env.PR_BASE) problems.push(...declaredRules(process.env.PR_BODY, changedPaths(root, process.env.PR_BASE)));
+    if (process.env.PR_BASE) {
+      const paths = changedPaths(root, process.env.PR_BASE);
+      problems.push(...declaredRules(process.env.PR_BODY, paths));
+      problems.push(...secondReview(process.env.PR_BODY, paths, changedLineCount(root, process.env.PR_BASE)));
+    }
     problems.push(...handoffCard(process.env.PR_BODY, process.env.PR_DRAFT === "true"));
   }
   if (process.env.PR_BASE && process.env.PR_LABELS !== undefined) {
-    problems.push(...ownerApproval(changedPaths(root, process.env.PR_BASE), process.env.PR_LABELS.split(",").filter(Boolean)));
+    const labels = process.env.PR_LABELS.split(",").filter(Boolean);
+    problems.push(...ownerApproval(changedPaths(root, process.env.PR_BASE), labels));
+    problems.push(...pendingApproval(pendingDiff(root, process.env.PR_BASE), labels));
   }
   for (const f of walk(join(root, "src"), [".ts"])) if (!f.endsWith(".test.ts")) problems.push(...elmWriteInUi(relative(root, f).replace(/\\/g, "/"), readFileSync(f, "utf8")));
   return problems;

@@ -6,7 +6,7 @@ Use a versão mais nova disponível de cada modelo, em velocidade padrão. Comec
 
 - GPT-6 Luna baixo para tarefas triviais, como corrigir links ou consultar o estado de um PR.
 - GPT-6.2 Sol baixo para textos, traduções, documentação e pequenas correções de causa conhecida.
-- GPT-6.2 Sol médio para propostas, revisões, funções novas aprovadas, acesso da IA e bases de dados. Todo trabalho em `crates/obd-core/` começa pelo menos neste degrau. Este é o teto sem aprovação do dono.
+- GPT-6.2 Sol médio para propostas, revisões, funções novas aprovadas, Markdown e privacidade (`crates/obd-ai`) e bases de dados. Todo trabalho em `crates/obd-core/` começa pelo menos neste degrau. Este é o teto sem aprovação do dono.
 - GPT-6.2 Sol alto só com aprovação do dono.
 - GPT-6.2 Astra médio, o mais caro desta escada, só em situação extrema, como um problema crítico do núcleo ou de segurança que persistiu no Sol alto. Peça nova aprovação.
 

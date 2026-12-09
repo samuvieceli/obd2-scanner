@@ -10,6 +10,8 @@
 
 Regras lidas: <!-- as regras da área mexida, pela tabela de AGENTS.md (ex.: P1, P2, P8). Confira com: node tools/check-rules.mjs --regras -->
 
+Revisão de outra IA: <!-- só em PR do núcleo (crates/obd-core/src/) ou com mais de 500 linhas: quem revisou — resultado (T18). Apague a linha nos outros PRs. -->
+
 ## Checklist (T22) — marque o que se aplica
 
 <!-- O CI já confere sozinho: cópias em docs/en (T19), termos de Portugal (P13), instalador sem .msi (T20) e recursos externos (P9). -->
