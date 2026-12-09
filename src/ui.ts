@@ -62,11 +62,23 @@ let toastBox: HTMLElement | null = null;
 /** Messages shown at the same time; older ones make room. */
 const MAX_TOASTS = 4;
 
+/**
+ * Where floating things (messages, tooltips) go: inside the newest open modal
+ * window when there is one, because a modal <dialog> covers everything else.
+ */
+export function floatingHost(): HTMLElement {
+  return [...document.querySelectorAll<HTMLDialogElement>("dialog[open]")].at(-1) ?? document.body;
+}
+
+function toastHost(): HTMLElement {
+  toastBox ??= h("div", { class: "toasts", role: "status", "aria-live": "polite" });
+  const host = floatingHost();
+  if (toastBox.parentElement !== host) host.append(toastBox);
+  return toastBox;
+}
+
 export function toast(message: string, kind: "info" | "ok" | "error" = "info") {
-  if (!toastBox) {
-    toastBox = h("div", { class: "toasts", role: "status", "aria-live": "polite" });
-    document.body.append(toastBox);
-  }
+  const toastBox = toastHost();
   // The same text already on screen is not stacked again (a value going in
   // and out of its alert range), and at most a few are kept.
   if ([...toastBox.children].some((c) => c.textContent === message && !c.classList.contains("hide"))) return;
@@ -81,10 +93,7 @@ export function toast(message: string, kind: "info" | "ok" | "error" = "info") {
 
 /** A message with one button (for example "Desfazer"); stays long enough to be reached. */
 export function toastAction(message: string, label: string, onclick: () => void) {
-  if (!toastBox) {
-    toastBox = h("div", { class: "toasts", role: "status", "aria-live": "polite" });
-    document.body.append(toastBox);
-  }
+  const toastBox = toastHost();
   while (toastBox.childElementCount >= MAX_TOASTS) toastBox.firstElementChild?.remove();
   const el = h("div", { class: "toast toast-ok row wrap" }, h("span", { class: "grow" }, message));
   el.append(button(label, () => {
@@ -96,43 +105,62 @@ export function toastAction(message: string, label: string, onclick: () => void)
   setTimeout(() => el.remove(), 9600);
 }
 
-let backgroundLocks = 0;
+
+
+export interface Modal {
+  dialog: HTMLDialogElement;
+  close: () => void;
+}
+
+export interface ModalOptions {
+  /** Read by screen readers as the window's name. */
+  label?: string;
+  /** Extra classes: `overlay-top` (near the top) or `report-overlay` (full size). */
+  className?: string;
+  /** A click (or press) outside the content closes the window. */
+  closeOnBackdrop?: "click" | "mousedown";
+  onClose?: () => void;
+}
 
 /**
- * While a window made of plain elements (not a <dialog>) is open, the screen
- * behind it cannot be reached with Tab or read by a screen reader. Call it
- * before adding the window; the function it returns undoes it and puts the
- * focus back where it was.
+ * One way to open a window over the screen (I-4): the browser's own modal
+ * <dialog>, so Esc, keeping focus inside and the darkened, unreachable
+ * background behave the same everywhere. Closing removes it and gives focus
+ * back to what had it before.
  */
-export function lockBackground(): () => void {
-  const app = document.getElementById("app");
+export function openModal(content: (Node | string | null)[], opts: ModalOptions = {}): Modal {
   const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-  const lockedSiblings: HTMLElement[] = [];
-  if (app) {
-    backgroundLocks++;
-    app.inert = true;
-  }
-  if (typeof document.body?.children !== "undefined") {
-    for (const child of Array.from(document.body.children)) {
-      if (
-        child instanceof HTMLElement &&
-        child !== app &&
-        !child.inert &&
-        (child.matches?.(".overlay, [role='dialog'][aria-modal='true']") || child.querySelector?.("[role='dialog'][aria-modal='true']"))
-      ) {
-        child.inert = true;
-        lockedSiblings.push(child);
-      }
-    }
-  }
-  let released = false;
-  return () => {
-    if (released) return;
-    released = true;
-    if (app && --backgroundLocks === 0) app.inert = false;
-    for (const el of lockedSiblings) el.inert = false;
+  let closed = false;
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    if (dialog.open && typeof dialog.close === "function") dialog.close();
+    dialog.remove();
     if (opener?.isConnected) opener.focus({ preventScroll: true });
+    opts.onClose?.();
   };
+  const dialog = h(
+    "dialog",
+    {
+      class: ["modal", opts.className].filter(Boolean).join(" "),
+      "aria-modal": "true",
+      "aria-label": opts.label,
+      oncancel: (event: Event) => {
+        event.preventDefault();
+        close();
+      },
+      // Where the browser has no modal dialog, Esc still closes.
+      onkeydown: (event: KeyboardEvent) => {
+        if (event.key === "Escape" && !event.defaultPrevented) close();
+      },
+    },
+    ...content,
+  ) as HTMLDialogElement;
+  if (opts.closeOnBackdrop) dialog.addEventListener(opts.closeOnBackdrop, (event) => event.target === dialog && close());
+  document.body.append(dialog);
+  if (typeof dialog.showModal === "function") dialog.showModal();
+  else dialog.setAttribute("open", "");
+  return { dialog, close };
 }
 
 /** Gap kept between a tooltip and the window edges or its icon, in px. */
@@ -155,6 +183,8 @@ export function installTooltips() {
   };
   const show = (tip: HTMLElement) => {
     current = tip;
+    const host = tip.closest<HTMLElement>("dialog[open]") ?? document.body;
+    if (bubble.parentElement !== host) host.append(bubble);
     bubble.textContent = tip.dataset.tip ?? "";
     bubble.hidden = false;
     const icon = tip.getBoundingClientRect();

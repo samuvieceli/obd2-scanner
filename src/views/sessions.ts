@@ -4,7 +4,7 @@ import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { api, type Session } from "../api";
 import { getLang, t } from "../i18n";
 import { isDemo, notSaving, on, state } from "../store";
-import { busy, button, clear, errorText, h, lockBackground, section, timestampForFile, toast } from "../ui";
+import { busy, button, clear, errorText, h, openModal, section, timestampForFile, toast } from "../ui";
 import { startPlayback, stopPlayback } from "../playback";
 import { savingDiagnostics } from "../recording-diagnostics";
 import { openExternalRecordingReport, type HistoryEntry } from "../history";
@@ -139,11 +139,7 @@ export function replay(name: string, session: Session) {
  * `extra` adds a button of the caller (for a recording: ask an AI). */
 export function openReport(html: string, fileName?: string, keep?: () => Promise<void>, saved = false, previewOnly = false, extra?: () => HTMLElement) {
   const frame = h("iframe", { class: "report-frame", title: t("sessions.reportTitle"), sandbox: "allow-same-origin allow-modals" });
-  const close = () => {
-    overlay.remove();
-    document.removeEventListener("keydown", onKey);
-    unlock();
-  };
+  const close = () => modal.close();
   const onKey = (ev: KeyboardEvent) => {
     if (ev.key === "Escape") close();
   };
@@ -196,9 +192,7 @@ export function openReport(html: string, fileName?: string, keep?: () => Promise
       keepBtn.textContent = t("archive.saved");
     }
   }, "secondary");
-  const overlay = h(
-    "div",
-    { class: "report-overlay", role: "dialog", "aria-modal": "true", "aria-label": t("sessions.reportTitle") },
+  const modal = openModal([
     h(
       "div",
       { class: "report-bar" },
@@ -211,10 +205,8 @@ export function openReport(html: string, fileName?: string, keep?: () => Promise
       button(t("common.close"), close, "ghost"),
     ),
     frame,
-  );
-  const unlock = lockBackground();
-  document.body.append(overlay);
-  document.addEventListener("keydown", onKey);
+  ], { label: t("sessions.reportTitle"), className: "report-overlay" });
+  // Esc pressed inside the report itself also closes it.
   frame.addEventListener("load", () => frame.contentDocument?.addEventListener("keydown", onKey));
   frame.srcdoc = html;
   if (previewOnly) frame.focus();

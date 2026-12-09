@@ -1,21 +1,18 @@
 // "Abasteci" window: asks how much fuel the pump showed (litres or gallons), shows what the program
 // calculated since "Tanque cheio" and applies the pump calibration (refuel.ts).
 import { fmtNum, getLang, t } from "../i18n";
-import { button, confirmSheet, h, lockBackground, toast } from "../ui";
+import { button, confirmSheet, h, openModal, toast, type Modal } from "../ui";
 import { displayUnit, fromDisplay, toDisplay } from "../units";
 import { MIN_CALC_L, MIN_KM, type FillResult } from "../refuel";
 import { correction, fillTracker, finishFill } from "../trip";
 import { profile } from "../prefs";
 
-let open: HTMLElement | null = null;
-
-let unlock: (() => void) | null = null;
+let open: Modal | null = null;
 
 function close() {
-  open?.remove();
+  const modal = open;
   open = null;
-  unlock?.();
-  unlock = null;
+  modal?.close();
 }
 
 /** Amount of fuel in the chosen volume unit, e.g. "38,5 L" or "10.2 gal". */
@@ -66,16 +63,7 @@ export function openRefuelDialog() {
   input.addEventListener("keydown", (e) => {
     if (e.key === "Enter") confirm();
   });
-  const box = h(
-    "div",
-    {
-      class: "overlay",
-      role: "dialog",
-      "aria-modal": "true",
-      "aria-label": t("refuel.done"),
-      onclick: (e: Event) => e.target === box && close(),
-      onkeydown: (e: KeyboardEvent) => e.key === "Escape" && close(),
-    },
+  const modal = openModal([
     h(
       "div",
       { class: "card sheet" },
@@ -95,9 +83,7 @@ export function openRefuelDialog() {
       h("label", { class: "field" }, h("span", null, t("refuel.pumpLitres", { unit })), input),
       h("div", { class: "row" }, button(t("refuel.confirm"), confirm, "primary"), button(t("common.cancel"), close, "ghost")),
     ),
-  );
-  unlock = lockBackground();
-  document.body.append(box);
-  open = box;
+  ], { label: t("refuel.done"), closeOnBackdrop: "click", onClose: () => { if (open === modal) open = null; } });
+  open = modal;
   input.focus();
 }
