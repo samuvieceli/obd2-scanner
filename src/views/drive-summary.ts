@@ -11,7 +11,7 @@ import { emit, hasLiveReadings, notSaving, on, recentValues, state } from "../st
 import { Drive, type DriveSummary } from "../summary";
 import { captureFuelSnapshot, replayFuelSnapshot, trip } from "../trip";
 import { isSeeking } from "../playback";
-import { button, fmtValue, h, lockBackground, unitOf } from "../ui";
+import { button, fmtValue, h, openModal, unitOf, type Modal } from "../ui";
 import { consumption, displayUnit, toDisplay } from "../units";
 import { coverageNote, coverageText } from "./drive-history";
 import { gradeCharge } from "../battery";
@@ -20,7 +20,7 @@ const drive = new Drive();
 let lastT: number | null = null;
 /** The newest finished drive, kept until the app closes. */
 export let lastDrive: DriveSummary | null = null;
-let open: HTMLElement | null = null;
+let open: Modal | null = null;
 
 const duration = (s: number) => {
   const m = Math.round(s / 60);
@@ -70,13 +70,11 @@ function alertText(s: DriveSummary): string {
   return s.alerts.length ? t("summary.alerts", { names: s.alerts.map((k) => pidText(k).name).join(", ") }) : t("summary.noAlerts");
 }
 
-let unlock: (() => void) | null = null;
 
 export function closeSummary() {
-  open?.remove();
+  const modal = open;
   open = null;
-  unlock?.();
-  unlock = null;
+  modal?.close();
 }
 
 export function showSummary(s: DriveSummary, shareable = !notSaving()) {
@@ -89,9 +87,7 @@ export function showSummary(s: DriveSummary, shareable = !notSaving()) {
     lines.push({ text: alertText(s), gap: !fuelNote(s), bold: s.alerts.length > 0 });
     void copyCard(drawCard(title, lines), "obd2-resumo-viagem");
   };
-  const box = h(
-    "div",
-    { class: "overlay", role: "dialog", "aria-modal": "true", "aria-label": title, onclick: (e: Event) => e.target === box && closeSummary() },
+  const modal = openModal([
     h(
       "div",
       { class: "card sheet" },
@@ -112,11 +108,9 @@ export function showSummary(s: DriveSummary, shareable = !notSaving()) {
         button(t("common.close"), closeSummary, "primary"),
       ),
     ),
-  );
-  unlock = lockBackground();
-  document.body.append(box);
-  open = box;
-  (box.querySelector(".btn-primary") as HTMLElement | null)?.focus();
+  ], { label: title, closeOnBackdrop: "click", onClose: () => { if (open === modal) open = null; } });
+  open = modal;
+  (modal.dialog.querySelector(".btn-primary") as HTMLElement | null)?.focus();
 }
 
 let origin: (DriveOrigin & { demo: boolean }) | null = null;
@@ -150,9 +144,6 @@ function finished(s: DriveSummary | undefined) {
 
 export function initDriveSummary(): () => void {
   let replaying = false;
-  const onKeydown = (e: KeyboardEvent) => {
-    if (open && e.key === "Escape") closeSummary();
-  };
   const offs = [
     on("frame", () => {
       if (!state.playback && !hasLiveReadings()) return;
@@ -193,10 +184,8 @@ export function initDriveSummary(): () => void {
       }
     }),
   ];
-  document.addEventListener("keydown", onKeydown);
   return () => {
     offs.forEach((f) => f());
-    document.removeEventListener?.("keydown", onKeydown);
     closeSummary();
     drive.reset();
     origin = null;

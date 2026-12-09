@@ -1,6 +1,6 @@
 import { maxEfficiency, parseDecimal, validDisplacement, validEfficiency, type EngineSettings } from "../engine-settings";
 import { fmtNum, t } from "../i18n";
-import { h, infoTip, lockBackground, button } from "../ui";
+import { h, infoTip, openModal, button } from "../ui";
 import { profile, saveEngineSettings, saveProfile } from "../prefs";
 import { emit, needsMapProbe, on, state } from "../store";
 import { dieselVehicle } from "../trip";
@@ -26,11 +26,8 @@ export function initEnginePrompt() {
     const fields = engineInputs(p, { hideTurbo: dieselVehicle() });
     const current = () => state.connectionId === connection && state.linkRevision === revision
       && state.connection === "connected" && state.carSave === "saving" && !state.playback && profile().id === p.id;
-    const unlock = lockBackground();
-    const close = () => { dialog.remove(); unlock(); off(); };
-    const dialog = h("div", { class: "overlay", role: "dialog", "aria-modal": "true", "aria-label": t("journey.engine.promptTitle"),
-      onkeydown: (event: KeyboardEvent) => { if (event.key === "Escape") close(); },
-    }, h("form", { class: "card sheet", onsubmit: (event: Event) => {
+    const close = () => modal.close();
+    const form = h("form", { class: "card sheet", onsubmit: (event: Event) => {
       event.preventDefault();
       close();
       if (current()) saveEngineSettings(fields.read(), p.id);
@@ -42,9 +39,9 @@ export function initEnginePrompt() {
         h("button", { class: "btn btn-primary", type: "submit" }, t("engine.save")),
         button(t("journey.engine.skip"), close, "ghost"),
       ),
-    ));
+    );
     const off = on("connection", () => { if (!current()) close(); });
-    document.body.append(dialog);
+    const modal = openModal([form], { label: t("journey.engine.promptTitle"), onClose: off });
     saveProfile({ enginePromptSeen: true }, p.id);
     emit("fuel-inputs");
     fields.displacement.focus();

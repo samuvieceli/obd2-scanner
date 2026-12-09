@@ -542,7 +542,10 @@ button.pill { cursor: pointer; font: inherit; }
 .first-steps .goals .btn { padding: 12px 14px; font-size: 1.05em; text-align: center; }
 
 /* Dialog over the whole window (post-trip summary). */
-.overlay { position: fixed; inset: 0; background: rgb(0 0 0 / 0.45); display: grid; place-items: center; z-index: 90; padding: 16px; }
+/* One way to open a window over the screen (ui.ts openModal, I-4): the dialog fills the window and centres its content. */
+dialog.modal { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 16px; border: 0; background: transparent; color: inherit; box-sizing: border-box; }
+dialog.modal[open] { display: grid; place-items: center; }
+dialog.modal::backdrop { background: rgb(0 0 0 / 0.45); }
 .sheet { width: min(520px, 100%); max-height: calc(100vh - 32px); overflow: auto; }
 .sheet h2 { margin: 0; }
 
@@ -555,7 +558,7 @@ button.pill { cursor: pointer; font: inherit; }
 .safety-list { margin: 0; padding-left: 22px; display: grid; gap: 8px; line-height: 1.45; }
 
 /* Global search (Ctrl+F / Ctrl+K). */
-.overlay-top { place-items: start center; padding-top: 10vh; }
+dialog.modal.overlay-top[open] { place-items: start center; padding-top: 10vh; }
 .search-sheet { width: min(640px, 100%); padding: 12px; display: flex; flex-direction: column; gap: 8px; }
 .search-input { width: 100%; font-size: 1.05rem; padding: 10px 12px; }
 .search-results { list-style: none; margin: 0; padding: 0; max-height: 55vh; overflow: auto; }
@@ -586,7 +589,8 @@ body.mini-mode > :not(.mini) { display: none !important; }
 .mini-unit { color: var(--muted); font-size: 0.85rem; }
 
 /* Report preview (Recordings & reports) */
-.report-overlay { position: fixed; inset: 0; z-index: 90; display: flex; flex-direction: column; background: rgba(0, 0, 0, 0.55); padding: 16px; gap: 10px; }
+dialog.modal.report-overlay[open] { display: flex; flex-direction: column; place-items: stretch; gap: 10px; }
+dialog.modal.report-overlay::backdrop { background: rgb(0 0 0 / 0.55); }
 .report-bar { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .report-frame { flex: 1; width: 100%; border: 0; border-radius: var(--radius); background: #fff; }
 .refuel-box { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); }

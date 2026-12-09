@@ -6,13 +6,13 @@ import { getLang, msgs, t } from "../i18n";
 import { makerOffered } from "../maker";
 import { isDtcCode, search, type Entry, type Kind } from "../search";
 import { state } from "../store";
-import { clear, h, lockBackground, pidEntry } from "../ui";
+import { clear, h, openModal, pidEntry, type Modal } from "../ui";
 import { openDtcLookup } from "./diagnostics";
 import { openGlossary } from "./glossary";
 import { openDocs } from "./docs";
 import { docSections } from "../docs";
 
-let open: HTMLElement | null = null;
+let open: Modal | null = null;
 let screens: string[] = [];
 
 function entries(): Entry[] {
@@ -61,18 +61,15 @@ function go(e: Entry) {
   }
 }
 
-let unlock: (() => void) | null = null;
-
 export function close() {
-  open?.remove();
+  const modal = open;
   open = null;
-  unlock?.();
-  unlock = null;
+  modal?.close();
 }
 
 export function openSearch() {
   if (open) {
-    open.querySelector("input")?.select();
+    open.dialog.querySelector("input")?.select();
     return;
   }
   const all = entries();
@@ -171,20 +168,16 @@ export function openSearch() {
     }
   });
 
-  const box = h(
-    "div",
-    { class: "overlay overlay-top", onmousedown: (e: Event) => e.target === box && close() },
+  const modal = openModal([
     h(
       "div",
-      { class: "card sheet search-sheet", role: "dialog", "aria-modal": "true", "aria-label": t("search.title") },
+      { class: "card sheet search-sheet" },
       input,
       list,
       h("p", { class: "muted small search-keys" }, t("search.keys")),
     ),
-  );
-  unlock = lockBackground();
-  document.body.append(box);
-  open = box;
+  ], { label: t("search.title"), className: "overlay-top", closeOnBackdrop: "mousedown", onClose: () => { if (open === modal) open = null; } });
+  open = modal;
   paint();
   input.focus();
 }
