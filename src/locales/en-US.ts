@@ -503,6 +503,13 @@ const enUS: Messages = {
     btHelpTitle: "Using a Bluetooth classic adapter",
     btHelp: "1. Turn the ignition on with the adapter plugged in. 2. On Windows open Settings > Bluetooth & devices > Add device. 3. Pick the adapter (usually \"OBDII\" or \"V-LINK\") and use PIN 1234 or 0000. 4. Come back, click Refresh and choose the COM port marked Bluetooth (if there are two, try the first one).",
     connected: "Connected to {transport}",
+    details: "Connection details (adapter, protocol and parameters)",
+    quickCheck: {
+      title: "Quick check",
+      running: "Checking the car: trouble codes, check engine light, battery and temperature (a few seconds)…",
+      details: "See the trouble codes",
+      again: "Check again",
+    },
     adapterVersion: "Adapter",
     protocolDetected: "Vehicle protocol",
     supportedPids: "Supported parameters",

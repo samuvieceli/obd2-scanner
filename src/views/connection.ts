@@ -15,6 +15,7 @@ import { loadMaker } from "../maker";
 import { currentHistoryVehicle } from "../history";
 import { applyLinkProfile, carIdentified, linkChoiceField, linkModeBadge, openLinkTestChoice } from "./link-optimization";
 import { DEMO_FAULTS, loadForm, PROTOCOLS, saveForm, type Kind } from "./connection-form";
+import { checkView, quickCheckResult, quickCheckRunning, startQuickCheck } from "./quick-check";
 
 export { parseConnectionForm } from "./connection-form";
 
@@ -406,6 +407,7 @@ export function mount(root: HTMLElement) {
   const page = h("div", { class: "page" });
   root.append(page);
   let linkOff: (() => void) | null = null;
+  let quickOff: (() => void) | null = null;
 
   // "Turn the ignition on" while the adapter answers and the car does not.
   // One element, shown by a ticker, so the form is not redrawn each second.
@@ -922,7 +924,12 @@ export function mount(root: HTMLElement) {
     const a = state.adapter!;
     const card = section(
       t("connection.connected", { transport: a.transport }),
+      quickCheckBox(),
       h(
+        "details",
+        { class: "help" },
+        h("summary", null, t("connection.details")),
+        h(
         "dl",
         { class: "kv" },
         h("dt", null, t("connection.adapterVersion")),
@@ -938,6 +945,7 @@ export function mount(root: HTMLElement) {
         h("dd", null, String(a.supported_pids.length)),
         a.unsupported_at.length ? h("dt", null, t("connection.unsupportedAt"), " ", infoTip(t("connection.unsupportedAtHelp"))) : null,
         a.unsupported_at.length ? h("dd", { class: "mono" }, a.unsupported_at.join(", ")) : null,
+        ),
       ),
     );
     if (state.vehicleError) {
@@ -973,6 +981,31 @@ export function mount(root: HTMLElement) {
     card.append(adapterTestBox());
     if (a.transport.startsWith("Demo")) card.append(demoFaults());
     return card;
+  };
+
+  /** The quick check read by itself on connecting: a traffic light in plain language. */
+  const quickCheckBox = () => {
+    const box = h("div", { class: "quick-check" });
+    const fill = () => {
+      clear(box);
+      const result = quickCheckResult();
+      if (quickCheckRunning()) {
+        box.append(h("p", { class: "muted", role: "status" }, t("connection.quickCheck.running")));
+        return;
+      }
+      if (!result) return;
+      const again = button(t("connection.quickCheck.again"), () => startQuickCheck(), "ghost", { class: "btn btn-ghost btn-sm" });
+      box.append(
+        h("h3", null, t("connection.quickCheck.title")),
+        checkView(result),
+        h("div", { class: "row wrap" }, h("a", { class: "btn btn-secondary btn-sm", href: "#/diagnostics" }, t("connection.quickCheck.details")), again),
+      );
+    };
+    fill();
+    // Updated on its own: a redraw of the card would close the open sections.
+    quickOff?.();
+    quickOff = on("quick-check", fill);
+    return box;
   };
 
   /** Connection profile in use, the choice of profile and "Test my connection". */
@@ -1105,6 +1138,7 @@ export function mount(root: HTMLElement) {
     window.clearInterval(hintTicker);
     cancelAnimationFrame(logRaf);
     linkOff?.();
+    quickOff?.();
     offs.forEach((f) => f());
   };
 }

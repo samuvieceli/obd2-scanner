@@ -9,13 +9,13 @@ import { fmtNum, getLang, pidText, t } from "../i18n";
 import { fuelReading, validFuelSnapshot } from "../fuel-calculation";
 import { isDieselFuel } from "../fuels";
 import { advantage, analyze, applyCuts, averageOf, compare, keepOnly, logFromFrames, seriesOf, winner, type CompareRow, type Cut, type JourneyAnalysis, type JourneyLog } from "../journey";
-import { ENGINE_RUNNING_RPM, evaluate, overall, type CheckItem } from "../precheck";
 import { active, activeTotals, canReadTrip, endJourney, noteFuelMethod, setJourneyTotals, startJourney, tripProfileMatches } from "../journey-live";
 import { deleteJourney, listJourneys, loadLog, saveJourney, type JourneyMeta } from "../journey-store";
 import { prefs, profile } from "../prefs";
 import { canImportVehicleData, importOwner as resolveImportOwner } from "../recording-owner";
 import { copyCard, drawCard } from "../share";
-import { emit, isDemo, isSupported, notSaving, on, readKeys, recentValues, setTestActive, state } from "../store";
+import { isDemo, notSaving, on, state } from "../store";
+import { checkView, quickCheckResult, quickCheckRunning, startQuickCheck } from "./quick-check";
 import { busy, button, clear, displayValue, errorText, fmtValue, h, infoTip, section, timestampForFile, toast, unitOf } from "../ui";
 import { coverageNote, coverageText, driveHistorySection, distanceText, economyText, moneyText, volumeText } from "./drive-history";
 import { fuelCoverage } from "../fuel-coverage";
@@ -47,101 +47,6 @@ let openId: string | null = null;
 let compareIds: [string, string] | null = null;
 /** Trips ticked in the list for comparing (at most two). */
 let picked: string[] = [];
-/** Result of the last pre-trip check, until the program closes. */
-let lastCheck: { at: number; items: CheckItem[] } | null = null;
-/** The pre-trip check is running (reading changes meanwhile: keep the screen still). */
-let checking = false;
-
-/** Seconds to wait for fresh values during the pre-trip check. */
-const CHECK_WAIT_MS = 4000;
-
-/**
- * Pre-trip check: reads trouble codes, the warning light and, for a few
- * seconds, engine speed, battery voltage and coolant temperature. Reading
- * goes back to how it was afterwards.
- */
-async function runCheck(): Promise<CheckItem[] | null> {
-  const { connectionId, linkRevision } = state;
-  const sameLink = () => state.connection === "connected" && state.connectionId === connectionId && state.linkRevision === linkRevision;
-  const wasPolling = state.polling;
-  state.extraKeys = ["rpm", "coolant_temp", "battery_voltage"];
-  let values: Record<string, number> = {};
-  try {
-    await api.setLive(readKeys(), true);
-    if (!sameLink()) return null;
-    state.polling = true;
-    emit("connection");
-    const since = state.lastFrameT;
-    const until = Date.now() + CHECK_WAIT_MS;
-    // Wait for a frame newer than the ones before the check (or give up).
-    while (sameLink() && Date.now() < until && (state.lastFrameT === since || recentValues().battery_voltage === undefined)) {
-      await new Promise((r) => setTimeout(r, 250));
-    }
-    if (!sameLink()) return null;
-    values = recentValues();
-  } finally {
-    if (state.connectionId === connectionId) state.extraKeys = [];
-    if (sameLink()) {
-      await api.setLive(readKeys(), wasPolling).catch(() => undefined);
-      if (sameLink()) {
-        state.polling = wasPolling;
-        emit("connection");
-      }
-    }
-  }
-  const dtcs = await api.readDtcs(getLang()).catch(() => null);
-  if (!sameLink()) return null;
-  if (dtcs) {
-    state.dtcs = dtcs;
-    emit("dtcs");
-  }
-  const readiness = await api.readReadiness().catch(() => null);
-  if (!sameLink()) return null;
-  return evaluate({
-    codes: dtcs ? { stored: dtcs.stored.length, pending: dtcs.pending.length, permanent: dtcs.permanent.length, complete: dtcs.storedAvailable !== false && dtcs.pendingAvailable !== false } : undefined,
-    mil: readiness?.mil_on,
-    rpm: isSupported("rpm") ? values.rpm : undefined,
-    voltage: values.battery_voltage,
-    coolant: isSupported("coolant_temp") ? values.coolant_temp : undefined,
-    runningS: secondsSinceStart(),
-  });
-}
-
-/**
- * Seconds since the RPM was last seen below "running" (a start), from the
- * readings already on screen. Unknown when no stop was seen: an engine
- * running before the readings began is not taken as just started.
- */
-function secondsSinceStart(): number | undefined {
-  const s = state.history.get("rpm");
-  const now = state.lastFrameT;
-  if (!s || now === undefined) return undefined;
-  for (let i = s.t.length - 1; i >= 0; i--) {
-    const v = s.v[i];
-    if (v !== null && v < ENGINE_RUNNING_RPM) return now - s.t[i];
-  }
-  return undefined;
-}
-
-const CHECK_ICON = { ok: "✓", warn: "!", bad: "✗", unknown: "?" } as const;
-
-function checkView(c: { at: number; items: CheckItem[] }): HTMLElement {
-  const all = overall(c.items);
-  return h(
-    "div",
-    { class: `journey-check check-${all}` },
-    h("p", null, h("strong", null, t(`journey.check.overall.${all}`)), " ", h("span", { class: "muted small" }, new Date(c.at).toLocaleTimeString(getLang(), { hour: "2-digit", minute: "2-digit" }))),
-    h(
-      "ul",
-      { class: "plain-list" },
-      c.items.map((i) =>
-        h("li", { class: `check-item check-${i.status}` }, h("span", { class: "check-icon", "aria-hidden": "true" }, CHECK_ICON[i.status]), t(`journey.check.items.${i.id}.${i.variant ?? i.status}`, i.params)),
-      ),
-    ),
-    h("p", { class: "muted small" }, t("journey.check.note")),
-  );
-}
-
 function analysisOf(m: JourneyMeta, log: JourneyLog): JourneyAnalysis {
   return analyze(log, {
     diesel: isDieselFuel(m.fuel),
@@ -242,24 +147,12 @@ export function mount(root: HTMLElement) {
     const startBtn = button(t("journey.start"), async () => {
       await busy(startBtn, () => startJourney());
       renderNow();
-    }, "primary", { class: "btn btn-primary btn-lg", disabled: !canReadTrip() || checking });
+    }, "primary", { class: "btn btn-primary btn-lg", disabled: !canReadTrip() || quickCheckRunning() });
     const checkBox = h("div");
-    if (lastCheck && !checking) checkBox.append(checkView(lastCheck));
-    const checkBtn = button(checking ? t("journey.check.running") : t("journey.check.button"), async () => {
-      checking = true;
-      setTestActive("journey-check", true);
-      renderNow();
-      try {
-        const items = await runCheck();
-        if (items) lastCheck = { at: Date.now(), items };
-      } catch (e) {
-        toast(errorText(e), "error");
-      } finally {
-        checking = false;
-        setTestActive("journey-check", false);
-        renderNow();
-      }
-    }, "secondary", { title: t("journey.check.help"), disabled: checking || !connected || !!state.playback });
+    const lastCheck = quickCheckResult();
+    if (lastCheck && !quickCheckRunning()) checkBox.append(checkView(lastCheck));
+    const checkBtn = button(quickCheckRunning() ? t("journey.check.running") : t("journey.check.button"), () => startQuickCheck(),
+      "secondary", { title: t("journey.check.help"), disabled: quickCheckRunning() || !connected || !!state.playback });
     nowBox.append(
       h("p", null, t("journey.startHelp")),
       isDemo() ? h("p", { class: "muted small" }, t("demoMode.journey")) : "",
@@ -702,11 +595,12 @@ export function mount(root: HTMLElement) {
   let lastLive = 0;
   const offs = [
     on("connection", () => {
-      if (!checking) renderNow();
+      if (!quickCheckRunning()) renderNow();
     }),
     on("car-save", () => {
-      if (!checking) renderNow();
+      if (!quickCheckRunning()) renderNow();
     }),
+    on("quick-check", () => renderNow()),
     on("journey", () => {
       if (!active !== !liveEl) return renderNow();
       const now = Date.now();
