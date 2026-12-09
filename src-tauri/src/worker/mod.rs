@@ -1233,6 +1233,40 @@ mod tests {
     }
 
     #[test]
+    fn performance_reads_the_maker_turbo_every_cycle() {
+        // Owner, 09/12/2026: with the engine route the Onix turbo readings
+        // join speed in every cycle of performance mode.
+        let now = Instant::now();
+        let mut ctx = Ctx::new(now);
+        let keys = [
+            "speed",
+            "rpm",
+            "maf",
+            "coolant_temp",
+            "mfr_onix_oil_temp",
+            "mfr_onix_boost",
+            "mfr_onix_intake_pressure_desired",
+        ]
+        .map(str::to_owned);
+        ctx.set_mode(PollingMode::Performance, now);
+        for i in 0..4 {
+            let tick = now + Duration::from_millis(i * 80);
+            let groups = polling_groups(&mut ctx, &keys, true, tick);
+            assert_eq!(groups[0].pids[0], 0x0D);
+            let asked: Vec<&String> = groups.iter().flat_map(|g| &g.keys).collect();
+            for key in ["mfr_onix_boost", "mfr_onix_intake_pressure_desired"] {
+                assert_eq!(asked.iter().filter(|k| **k == key).count(), 1, "{key} in cycle {i}");
+            }
+            for key in asked {
+                ctx.last_attempt.insert(key.clone(), tick);
+            }
+        }
+        // Without multi-PID requests only speed and rpm stay fixed.
+        let groups = performance_groups(&ctx, keys.to_vec(), false);
+        assert_eq!(groups.len(), 3);
+    }
+
+    #[test]
     fn bands_follow_the_owner_rule() {
         let now = Instant::now();
         let mut ctx = Ctx::new(now);
