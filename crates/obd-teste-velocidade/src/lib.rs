@@ -21,7 +21,9 @@ use obd_core::{ObdError, Result};
 use serde::Serialize;
 
 pub mod bateria;
+pub mod hipoteses;
 pub mod sim;
+pub mod sim_onix;
 
 /// PIDs do modo 01 usados: `(PID, bytes de dados)`. Todos já lidos pelo app.
 pub const PIDS_MODO01: &[(u8, usize)] = &[
@@ -1014,11 +1016,7 @@ mod testes {
             Resultado::Cortada
         );
         // Resposta parcial de outra central antes da resposta completa do motor.
-        let (r, n, v) = classificar(
-            "41 0C 1A F8\r41 0C 1A F8 0D 32\r\r>",
-            "010C0D",
-            &grupo,
-        );
+        let (r, n, v) = classificar("41 0C 1A F8\r41 0C 1A F8 0D 32\r\r>", "010C0D", &grupo);
         assert_eq!(
             (r, n, v),
             (
@@ -1027,11 +1025,7 @@ mod testes {
                 vec![("010C".to_string(), 6904.0), ("010D".to_string(), 50.0)]
             )
         );
-        let (r, n, v) = classificar(
-            "41 0D 32\r41 0C 1A F8 0D 32\r\r>",
-            "010C0D",
-            &grupo,
-        );
+        let (r, n, v) = classificar("41 0D 32\r41 0C 1A F8 0D 32\r\r>", "010C0D", &grupo);
         assert_eq!((r, n, v.len()), (Resultado::Ok, 2, 2));
     }
 
