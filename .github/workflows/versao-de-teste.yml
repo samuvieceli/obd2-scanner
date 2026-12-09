@@ -1,0 +1,121 @@
+# Uma vez por dia, publica como pré-versão ("Versão de teste") os pacotes do
+# último CI aprovado da main, para o dono instalar antes dos roteiros de
+# docs/TESTAR-NO-WINDOWS.md. Nunca mexe na versão oficial (tags v*), que
+# continua sendo publicada só pelo dono pelo fluxo Release.
+name: Versão de teste
+
+on:
+  schedule:
+    - cron: "17 9 * * *" # 06:17 em Brasília
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: versao-de-teste
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publicar a versão de teste
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Achar o último CI aprovado da main com pacotes
+        id: source
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" != refs/heads/main ]]; then
+            echo "O disparo manual só é permitido na main." >&2
+            exit 1
+          fi
+          runs=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
+            -f event=push -f branch=main -f status=success -f per_page=30 \
+            --jq '.workflow_runs[] | "\(.id) \(.head_sha)"')
+          while read -r run sha; do
+            [[ "$run" =~ ^[0-9]+$ && "$sha" =~ ^[0-9a-f]{40}$ ]] || continue
+            found=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts" \
+              --jq '[.artifacts[] | select(.name == "obd2-scanner-windows-pacotes" and (.expired | not))] | length')
+            if [[ "$found" -gt 0 ]]; then
+              echo "run_id=$run" >> "$GITHUB_OUTPUT"
+              echo "commit_sha=$sha" >> "$GITHUB_OUTPUT"
+              echo "Usando o CI $run (commit $sha)."
+              exit 0
+            fi
+          done <<< "$runs"
+          echo "Nenhum CI aprovado recente da main tem os pacotes do Windows." >&2
+          exit 1
+      - name: Ver se já está publicada
+        id: current
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ steps.source.outputs.commit_sha }}
+        run: |
+          tag="teste-${COMMIT:0:12}"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" --silent 2>/dev/null; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "A versão de teste deste commit já está publicada."
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: steps.current.outputs.skip == 'false'
+        with:
+          ref: ${{ steps.source.outputs.commit_sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.current.outputs.skip == 'false'
+        with:
+          name: obd2-scanner-windows-pacotes
+          path: dist-teste
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.source.outputs.run_id }}
+      - name: Conferir os pacotes
+        if: steps.current.outputs.skip == 'false'
+        shell: bash
+        working-directory: dist-teste
+        run: |
+          version=$(jq -er '.version | strings' ../src-tauri/tauri.conf.json)
+          installer="OBD2-Scanner-$version-Windows-instalador.exe"
+          portable="OBD2-Scanner-$version-Windows-portatil.zip"
+          test -s "$installer"
+          test -s "$portable"
+          test "$(cat SHA256SUMS.txt)" = "$(sha256sum "$installer" "$portable")"
+      - name: Trocar a versão de teste anterior pela nova
+        if: steps.current.outputs.skip == 'false'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.current.outputs.tag }}
+          COMMIT: ${{ steps.source.outputs.commit_sha }}
+        run: |
+          version=$(jq -er '.version | strings' src-tauri/tauri.conf.json)
+          today=$(TZ=America/Sao_Paulo date +%d/%m/%Y)
+          cat > notas.md <<NOTES
+          Versão de teste de $today, feita do commit ${COMMIT:0:12} da \`main\` (CI aprovado).
+
+          Serve só para os roteiros de \`docs/TESTAR-NO-WINDOWS.md\`. Não é a versão oficial: pode ter erros e é trocada sozinha pela próxima.
+          NOTES
+          gh release create "$TAG" \
+            "dist-teste/OBD2-Scanner-$version-Windows-instalador.exe" \
+            "dist-teste/OBD2-Scanner-$version-Windows-portatil.zip" \
+            dist-teste/SHA256SUMS.txt \
+            --prerelease --latest=false --target "$COMMIT" \
+            --title "Versão de teste $today" \
+            --notes-file notas.md
+          # Apaga as versões de teste anteriores (só as com tag teste-*), e as tags delas.
+          old=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq ".[] | select(.prerelease and (.tag_name | startswith(\"teste-\")) and .tag_name != \"$TAG\") | \"\(.id) \(.tag_name)\"")
+          while read -r id oldtag; do
+            [[ "$id" =~ ^[0-9]+$ && "$oldtag" =~ ^teste-[0-9a-f]{12}$ ]] || continue
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/releases/$id"
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$oldtag" || true
+          done <<< "$old"
