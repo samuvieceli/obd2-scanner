@@ -36,6 +36,29 @@ describe("battery test", () => {
     expect(b.result.rest).toMatchObject({ grade: "warn" });
   });
 
+  it("judges a rest read with the ignition on with limits 0.2 V lower", () => {
+    expect(gradeRest(12.25).grade).toBe("warn");
+    expect(gradeRest(12.25, true).grade).toBe("ok");
+    expect(gradeRest(11.9, true).grade).toBe("warn");
+    expect(gradeRest(11.7, true).grade).toBe("bad");
+    expect(gradeRest(12.8, true).note).toBe("surface");
+
+    const off = new BatteryTest();
+    feed(off, 0, 40, 0.1, () => 12.25);
+    expect(off.result).toMatchObject({ rest: { grade: "warn" }, restIgnitionOn: false });
+
+    const on = new BatteryTest();
+    feed(on, 0, 20, 0.1, () => 12.25);
+    on.restWithIgnitionOn();
+    // Starts the measurement over: the samples before the switch do not count.
+    expect(on.status().progress).toBe(0);
+    feed(on, 2, 40, 0.1, () => 12.25);
+    expect(on.result).toMatchObject({ rest: { grade: "ok" }, restIgnitionOn: true });
+    // Only during the rest step.
+    on.restWithIgnitionOn();
+    expect(on.step).toBe("crank");
+  });
+
   it("refuses a rest value with the engine running", () => {
     const b = new BatteryTest();
     feed(b, 0, 50, 0.1, () => 14.1);

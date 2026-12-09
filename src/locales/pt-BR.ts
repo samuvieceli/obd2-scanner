@@ -1023,7 +1023,7 @@ const ptBR = {
       },
       battery_rest: {
         title: "Bateria em repouso",
-        help: "Tensão da bateria com o motor desligado. Uma bateria carregada fica acima de 12,4 V.",
+        help: "Tensão da bateria com o motor desligado e a ignição ligada. Com as centrais puxando corrente, uma bateria carregada fica acima de 12,2 V (sem nada ligado, 12,4 V).",
         ok: "{v} V: bateria carregada.",
         surface: "{v} V: parece ótima, mas o motor rodou há pouco (carga superficial). O valor real pode ser menor.",
         warn: "{v} V: bateria com pouca carga.",
@@ -1121,11 +1121,14 @@ const ptBR = {
     steps: {
       rest: {
         title: "Bateria em repouso",
-        do: "Ligue a chave sem dar partida (painel aceso, motor desligado) e espere uns segundos com a tensão estável.",
+        do: "Desligue a ignição (chave toda para trás; em carro com botão, painel apagado) e espere uns segundos com a tensão estável. O adaptador mede a bateria sozinho, pela tomada OBD, sem nada puxando corrente.",
+        doIgnitionOn: "Ligue a chave sem dar partida (painel aceso, motor desligado) e espere uns segundos com a tensão estável. Com a ignição ligada as centrais puxam corrente, então o limite fica 0,2 V menor.",
+        adapterOff: "O adaptador apagou ou parou de medir com a ignição desligada?",
+        useIgnitionOn: "Medir com a ignição ligada",
       },
       crank: {
         title: "Partida",
-        do: "Agora dê a partida normalmente. O programa registra a menor tensão enquanto o motor de partida gira.",
+        do: "Agora ligue a ignição e dê a partida normalmente. O programa registra a menor tensão enquanto o motor de partida gira.",
       },
       charge: {
         title: "Alternador",
@@ -1134,7 +1137,7 @@ const ptBR = {
       },
     },
     hold: {
-      engine_running: "O motor parece ligado (tensão de alternador). Desligue o motor e deixe só a chave ligada.",
+      engine_running: "O motor parece ligado (tensão de alternador). Desligue o motor.",
       engine_off: "O motor parece desligado. Ligue o motor para continuar.",
       not_idle: "Esperando a marcha lenta (solte o acelerador).",
       rpm_range: "Esperando a rotação perto de 2.000 rpm.",
@@ -1157,6 +1160,7 @@ const ptBR = {
       },
     },
     notes: {
+      ignition_on: "Medida com a ignição ligada: as centrais puxam corrente, então os limites ficam 0,2 V menores (boa a partir de 12,2 V).",
       surface: "Acima de 12,9 V a bateria ainda tem a \"carga de superfície\" da última viagem e parece melhor do que está. Para um valor justo, teste com o carro parado há algumas horas.",
       few_samples: "Poucas leituras durante a partida: o ponto mais baixo pode ter passado entre elas.",
       smart: "Muitos carros recentes controlam o alternador (carga inteligente) e ficam nessa faixa de propósito quando a bateria está cheia. Se o seu não é desse tipo, pode ser falta de carga.",

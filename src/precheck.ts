@@ -3,8 +3,9 @@
 // trouble codes, the warning light, the battery or alternator voltage and the
 // engine temperature, each as ok / attention / problem / not read.
 //
-// Battery limits (12 V lead-acid): engine off, 12.4 V or more is charged,
-// 12.0–12.4 V low, below 12.0 V discharged. Engine running, the alternator
+// Battery limits (12 V lead-acid): engine off with the ignition on (the
+// control units draw current), 12.2 V or more is charged, 11.8–12.2 V low,
+// below 11.8 V discharged (0.2 V below a battery at true rest). Engine running, the alternator
 // should give 13.2–14.8 V; 12.8–13.2 V can be "smart charging" (cars that
 // charge the battery only when needed) but is worth a look; below that the
 // battery is not charging; above 15 V it overcharges.
@@ -57,7 +58,8 @@ export function evaluate(x: CheckInput): CheckItem[] {
     const variant = { overcharge: "over", high: "high", smart: "smart", not_charging: "low" } as const;
     items.push({ id: "alternator", status: r.grade, params: { v }, variant: r.note ? variant[r.note as keyof typeof variant] : undefined });
   } else {
-    items.push({ id: "battery", status: gradeRest(v).grade, params: { v } });
+    // Connected, engine off: the ignition is on (lower limits).
+    items.push({ id: "battery", status: gradeRest(v, true).grade, params: { v } });
   }
 
   const temp = x.coolant;

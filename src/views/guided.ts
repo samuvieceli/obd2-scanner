@@ -178,7 +178,7 @@ function batteryPanel(box: HTMLElement): () => void {
   const render = () => {
     const st = test.status();
     const r = test.result;
-    const phaseKey = `${st.step}:${st.charge}:${st.hold ?? ""}:${st.progress > 0}:${Boolean(r.rest)}:${Boolean(r.crank)}:${Boolean(r.idle)}:${Boolean(r.loaded)}:${r.crank === null ? r.crankMissed : ""}:${isDemo()}`;
+    const phaseKey = `${test.ignitionOn}:${st.step}:${st.charge}:${st.hold ?? ""}:${st.progress > 0}:${Boolean(r.rest)}:${Boolean(r.crank)}:${Boolean(r.idle)}:${Boolean(r.loaded)}:${r.crank === null ? r.crankMissed : ""}:${isDemo()}`;
     if (phaseKey === renderedPhase) {
       if (progressEl && st.progress > 0) progressEl.value = st.progress;
       return;
@@ -193,15 +193,29 @@ function batteryPanel(box: HTMLElement): () => void {
       const body: (HTMLElement | string | null)[] = [h("h3", null, t(`battery.steps.${step}.title`))];
       const demoCharge = step === "charge" && isDemo();
       if (state_ === "current") {
-        const sub = demoCharge ? `battery.demo.${st.charge}` : step === "charge" ? `battery.steps.charge.${st.charge}` : `battery.steps.${step}.do`;
+        const sub = demoCharge ? `battery.demo.${st.charge}`
+          : step === "charge" ? `battery.steps.charge.${st.charge}`
+          : step === "rest" && test.ignitionOn ? "battery.steps.rest.doIgnitionOn"
+          : `battery.steps.${step}.do`;
         body.push(h("p", null, t(sub)));
+        // The adapter may go dark without the ignition: measure with it on.
+        if (step === "rest" && !test.ignitionOn && !isDemo()) {
+          body.push(h("p", { class: "small" }, t("battery.steps.rest.adapterOff"), " ", button(t("battery.steps.rest.useIgnitionOn"), () => {
+            test.restWithIgnitionOn();
+            renderedPhase = "";
+            render();
+          }, "ghost", { class: "btn btn-ghost btn-sm" })));
+        }
         if (st.hold && !demoCharge) body.push(h("p", { class: "warn-text small" }, t(`battery.hold.${st.hold}`)));
         if (st.progress > 0) {
           progressEl = h("progress", { max: 1, value: st.progress });
           body.push(progressEl);
         }
       }
-      if (step === "rest") body.push(readingLine(r.rest, "rest"));
+      if (step === "rest") {
+        body.push(readingLine(r.rest, "rest"));
+        if (r.rest && r.restIgnitionOn) body.push(h("p", { class: "muted small" }, t("battery.notes.ignition_on")));
+      }
       if (step === "crank") {
         if (r.crank) body.push(readingLine(r.crank, "crank"));
         else if (r.crank === null) body.push(h("p", { class: "muted" }, t(`battery.crankMissed.${r.crankMissed}`)));
@@ -260,6 +274,7 @@ function batteryPanel(box: HTMLElement): () => void {
 
   const restart = () => {
     test = new BatteryTest();
+    if (vKey !== "battery_voltage") test.restWithIgnitionOn();
     void polling.set(keysFor());
     render();
   };
@@ -301,6 +316,8 @@ function batteryPanel(box: HTMLElement): () => void {
   const onDropped = () => {
     if (state.lastDeferred.includes(vKey) && vKey === "battery_voltage" && isSupported("module_voltage")) {
       vKey = "module_voltage";
+      // The engine computer only answers with the ignition on.
+      test.restWithIgnitionOn();
       void polling.set(keysFor());
     }
   };

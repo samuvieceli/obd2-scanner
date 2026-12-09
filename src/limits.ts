@@ -16,6 +16,12 @@ export const VOLTS = {
   restGood: 12.4,
   /** Engine off: below this, discharged. */
   restLow: 12.0,
+  /**
+   * The rest limits above are for a battery with nothing drawing current.
+   * With the ignition on, control units and the fuel pump pull it down by
+   * about this much: rest values read that way use limits this much lower.
+   */
+  restIgnitionDrop: 0.2,
   /** Lowest point while cranking: fine from here up. */
   crankGood: 10.0,
   /** Lowest point while cranking: below this, a weak battery. */

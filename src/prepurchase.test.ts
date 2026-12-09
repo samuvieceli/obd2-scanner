@@ -150,7 +150,10 @@ describe("pre-purchase check", () => {
   });
 
   it("battery, cranking and charging follow the battery test", () => {
-    expect(light({ ...healthy(), restV: 11.8 }, "battery_rest").light).toBe("bad");
+    // Read with the ignition on: limits 0.2 V lower than a battery at true rest.
+    expect(light({ ...healthy(), restV: 11.7 }, "battery_rest").light).toBe("bad");
+    expect(light({ ...healthy(), restV: 12.0 }, "battery_rest").light).toBe("warn");
+    expect(light({ ...healthy(), restV: 12.25 }, "battery_rest").light).toBe("ok");
     expect(light({ ...healthy(), restV: 12.6, engineWasRunning: true }, "battery_rest").light).toBe("unknown");
     expect(light({ ...healthy(), crank: { volts: 9.2, samples: 5 } }, "crank").light).toBe("bad");
     expect(light({ ...healthy(), crank: null }, "crank").text).toBe("missed");

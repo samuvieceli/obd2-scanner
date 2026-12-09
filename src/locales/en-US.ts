@@ -1025,7 +1025,7 @@ const enUS: Messages = {
       },
       battery_rest: {
         title: "Battery at rest",
-        help: "Battery voltage with the engine off. A charged battery stays above 12.4 V.",
+        help: "Battery voltage with the engine off and the ignition on. With the control units drawing current, a charged battery stays above 12.2 V (with nothing on, 12.4 V).",
         ok: "{v} V: battery charged.",
         surface: "{v} V: looks great, but the engine ran recently (surface charge). The real value may be lower.",
         warn: "{v} V: battery low on charge.",
@@ -1123,11 +1123,14 @@ const enUS: Messages = {
     steps: {
       rest: {
         title: "Battery at rest",
-        do: "Turn the key on without starting (dashboard lit, engine off) and wait a few seconds with a steady voltage.",
+        do: "Turn the ignition off (key all the way back; with a start button, dashboard dark) and wait a few seconds with a steady voltage. The adapter measures the battery alone, through the OBD socket, with nothing drawing current.",
+        doIgnitionOn: "Turn the key on without starting (dashboard lit, engine off) and wait a few seconds with a steady voltage. With the ignition on the control units draw current, so the limit is 0.2 V lower.",
+        adapterOff: "Did the adapter go dark or stop measuring with the ignition off?",
+        useIgnitionOn: "Measure with the ignition on",
       },
       crank: {
         title: "Starting",
-        do: "Now start the engine as usual. The program records the lowest voltage while the starter motor turns.",
+        do: "Now turn the ignition on and start the engine as usual. The program records the lowest voltage while the starter motor turns.",
       },
       charge: {
         title: "Alternator",
@@ -1136,7 +1139,7 @@ const enUS: Messages = {
       },
     },
     hold: {
-      engine_running: "The engine seems to be running (alternator voltage). Stop the engine and leave only the key on.",
+      engine_running: "The engine seems to be running (alternator voltage). Stop the engine.",
       engine_off: "The engine seems to be off. Start it to continue.",
       not_idle: "Waiting for idle (release the pedal).",
       rpm_range: "Waiting for the engine speed to be near 2,000 rpm.",
@@ -1159,6 +1162,7 @@ const enUS: Messages = {
       },
     },
     notes: {
+      ignition_on: "Read with the ignition on: the control units draw current, so the limits are 0.2 V lower (good from 12.2 V).",
       surface: "Above 12.9 V the battery still holds the \"surface charge\" of the last drive and looks better than it is. For a fair value, test after the car has stood for a few hours.",
       few_samples: "Few readings during the start: the lowest point may have fallen between them.",
       smart: "Many recent cars manage the alternator (smart charging) and stay in this range on purpose when the battery is full. If yours is not one of them, it may be undercharging.",

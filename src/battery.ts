@@ -3,8 +3,12 @@
 // Pure logic, no DOM: it receives voltage samples (and RPM in the last step)
 // and moves through three steps on its own:
 //
-// 1. rest   – ignition on, engine off. Waits for 3 s of steady voltage and
-//             keeps the median (one odd reading does not decide).
+// 1. rest   – ignition off, engine off: the adapter measures the battery
+//             alone through the OBD socket (ATRV). Waits for 3 s of steady
+//             voltage and keeps the median (one odd reading does not decide).
+//             When the adapter goes dark without the ignition, or the voltage
+//             comes from the engine computer, it is read with the ignition on
+//             and judged with limits 0.2 V lower (`restWithIgnitionOn`).
 // 2. crank  – waits for the start. Cranking is a drop of more than 0.8 V
 //             below the rest value; the lowest sample is the cranking voltage.
 //             The step ends when the alternator is clearly charging
@@ -18,7 +22,8 @@
 //
 // Limits (plain 12 V lead-acid batteries; they are indications, not a load
 // tester's verdict):
-// - rest:   ≥ 12.4 V good, 12.0–12.4 low charge, < 12.0 discharged.
+// - rest:   ≥ 12.4 V good, 12.0–12.4 low charge, < 12.0 discharged
+//           (ignition on: 12.2 and 11.8).
 //           Above 12.9 V the battery still holds "surface charge" from the
 //           last drive and looks better than it is.
 // - crank:  ≥ 10.0 V good, 9.6–10.0 worn, < 9.6 weak (the classic 9.6 V
@@ -52,6 +57,8 @@ export interface CrankReading extends Reading {
 
 export interface BatteryResult {
   rest?: Reading;
+  /** The rest value was read with the ignition on (lower limits). */
+  restIgnitionOn?: boolean;
   /** null = the start happened but its dip was not seen (see `crankMissed`). */
   crank?: CrankReading | null;
   /** Why the cranking voltage is missing: `missed`, `adapter_reset` or `skipped`. */
@@ -84,10 +91,14 @@ const CHARGE_S = 5;
 const IDLE_RPM: [number, number] = [500, 1200];
 const LOADED_RPM: [number, number] = [1700, 2600];
 
-export function gradeRest(v: number): Reading {
-  if (v > VOLTS.restSurface) return { volts: v, grade: "ok", note: "surface" };
-  if (v >= VOLTS.restGood) return { volts: v, grade: "ok" };
-  if (v >= VOLTS.restLow) return { volts: v, grade: "warn" };
+/** Engine off. `ignitionOn`: read with the ignition on (units drawing
+ * current), judged with limits `VOLTS.restIgnitionDrop` lower. */
+export function gradeRest(v: number, ignitionOn = false): Reading {
+  // Rounded to 0.01 V: 12.4 - 0.2 must be 12.2, not 12.200000000000001.
+  const limit = (x: number) => Math.round((x - (ignitionOn ? VOLTS.restIgnitionDrop : 0)) * 100) / 100;
+  if (v > limit(VOLTS.restSurface)) return { volts: v, grade: "ok", note: "surface" };
+  if (v >= limit(VOLTS.restGood)) return { volts: v, grade: "ok" };
+  if (v >= limit(VOLTS.restLow)) return { volts: v, grade: "warn" };
   return { volts: v, grade: "bad" };
 }
 
@@ -114,6 +125,9 @@ export function median(xs: number[]): number {
 export class BatteryTest {
   step: BatteryStep = "rest";
   charge: "idle" | "loaded" = "idle";
+  /** Rest measured with the ignition on: the adapter goes dark without it,
+   * or the voltage comes from the engine computer. */
+  ignitionOn = false;
   result: BatteryResult = {};
   /** Samples of the measurement in progress: [t, volts]. */
   private window: [number, number][] = [];
@@ -138,6 +152,13 @@ export class BatteryTest {
   /** The adapter restarted (typical during cranking: its supply dips too). */
   adapterReset() {
     if (this.step === "crank") this.resetDuringCrank = true;
+  }
+
+  /** Measures the rest with the ignition on (lower limits) from now on. */
+  restWithIgnitionOn() {
+    if (this.step !== "rest" || this.ignitionOn) return;
+    this.ignitionOn = true;
+    this.window = [];
   }
 
   /** Goes to the next step without a measurement for this one. */
@@ -186,7 +207,8 @@ export class BatteryTest {
       return;
     }
     if (t - this.window[0][0] >= REST_S) {
-      this.result.rest = gradeRest(median(vs));
+      this.result.rest = gradeRest(median(vs), this.ignitionOn);
+      this.result.restIgnitionOn = this.ignitionOn;
       this.window = [];
       this.step = "crank";
     }

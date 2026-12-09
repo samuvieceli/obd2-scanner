@@ -18,8 +18,10 @@ describe("pre-trip check", () => {
   });
 
   it("checks the battery with the engine off and the alternator with it running", () => {
-    expect(byId(evaluate({ rpm: 0, voltage: 12.2 })).battery.status).toBe("warn");
-    expect(byId(evaluate({ voltage: 11.8 })).battery.status).toBe("bad");
+    // Connected means ignition on: rest limits 0.2 V lower (12.2 / 11.8 V).
+    expect(byId(evaluate({ rpm: 0, voltage: 12.2 })).battery.status).toBe("ok");
+    expect(byId(evaluate({ rpm: 0, voltage: 12.1 })).battery.status).toBe("warn");
+    expect(byId(evaluate({ voltage: 11.7 })).battery.status).toBe("bad");
     expect(byId(evaluate({ rpm: 850, voltage: 14.1 })).alternator.status).toBe("ok");
     expect(byId(evaluate({ rpm: 850, voltage: 13.0 })).alternator).toMatchObject({ status: "ok", variant: "smart" });
     expect(byId(evaluate({ rpm: 850, voltage: 12.4 })).alternator).toMatchObject({ status: "bad", variant: "low" });

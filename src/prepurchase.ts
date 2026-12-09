@@ -295,7 +295,8 @@ const volts = (v: number) => Math.round(v * 100) / 100;
 function batteryRest(d: CheckData): CheckItem {
   if (d.restV === undefined) return item("battery_rest", "electrical", "unknown", {}, "notRead");
   if (d.engineWasRunning) return item("battery_rest", "electrical", "unknown", { v: volts(d.restV) }, "engineRunning");
-  const r = gradeRest(d.restV);
+  // Read with the ignition on (step 2 needs it): lower limits.
+  const r = gradeRest(d.restV, true);
   return item("battery_rest", "electrical", fromGrade(r.grade), { v: volts(d.restV) }, r.note === "surface" ? "surface" : r.grade);
 }
 

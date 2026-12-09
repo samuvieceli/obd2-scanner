@@ -972,10 +972,13 @@ impl Interpreter {
         } else if self.engine_off() && self.sustained("rpm", 30.0, |r| r < 50.0) {
             // Judged after 30 s off: a start-stop pause at a traffic light
             // (the battery feeds everything for a few seconds) is no verdict.
+            // The computer answers the RPM, so the ignition is on and the
+            // units draw current: limits 0.2 V below a battery at true rest
+            // (VOLTS.restIgnitionDrop in src/limits.ts).
             if self.hyst(
                 "battery_low",
-                self.sustained(key, 5.0, |x| x < 12.0),
-                v < 12.2,
+                self.sustained(key, 5.0, |x| x < 11.8),
+                v < 12.0,
             ) {
                 out.push(finding("battery_low", Warning, &[("value", v)]).because(&[
                     "battery_discharged",
@@ -986,8 +989,8 @@ impl Interpreter {
                 ]));
             } else if self.hyst(
                 "battery_partial",
-                self.sustained(key, 5.0, |x| x < 12.4),
-                v < 12.5,
+                self.sustained(key, 5.0, |x| x < 12.2),
+                v < 12.3,
             ) {
                 out.push(finding("battery_partial", Info, &[("value", v)]).because(&[
                     "battery_discharged",
@@ -1836,10 +1839,13 @@ mod tests {
         let off = |v: f64| [("rpm", 0.0), ("battery_voltage", v)];
         let mut i = Interpreter::new();
         // A start-stop pause (engine off for a few seconds) is no verdict.
-        assert!(feed(&mut i, 0, 8, &off(11.8)).is_empty());
-        assert!(has(&feed(&mut i, 8, 30, &off(11.8)), "battery_low"));
+        assert!(feed(&mut i, 0, 8, &off(11.6)).is_empty());
+        assert!(has(&feed(&mut i, 8, 30, &off(11.6)), "battery_low"));
         let mut i = Interpreter::new();
-        assert!(has(&feed(&mut i, 0, 35, &off(12.3)), "battery_partial"));
+        assert!(has(&feed(&mut i, 0, 35, &off(12.1)), "battery_partial"));
+        // Ignition on (the computer answers): 12.25 V is a charged battery.
+        let mut i = Interpreter::new();
+        assert!(has(&feed(&mut i, 0, 35, &off(12.25)), "battery_ok"));
         let mut i = Interpreter::new();
         assert!(has(&feed(&mut i, 0, 35, &off(12.6)), "battery_ok"));
         // Without RPM we cannot tell whether the engine runs: no verdict.
@@ -2887,13 +2893,13 @@ mod tests {
             "mixture_unverified_b1"
         ));
 
-        // battery_partial debounce and hysteresis: 1 s dip ignored; stays < 12.5 V after trigger.
+        // battery_partial debounce and hysteresis: 1 s dip ignored; stays < 12.3 V after trigger.
         let off = |v: f64| [("rpm", 0.0), ("battery_voltage", v)];
         let mut i = Interpreter::new();
         feed(&mut i, 0, 35, &off(12.6));
-        assert!(has(&feed(&mut i, 35, 1, &off(12.3)), "battery_ok"));
-        assert!(has(&feed(&mut i, 36, 6, &off(12.3)), "battery_partial"));
-        assert!(has(&feed(&mut i, 42, 3, &off(12.45)), "battery_partial"));
+        assert!(has(&feed(&mut i, 35, 1, &off(12.1)), "battery_ok"));
+        assert!(has(&feed(&mut i, 36, 6, &off(12.1)), "battery_partial"));
+        assert!(has(&feed(&mut i, 42, 3, &off(12.25)), "battery_partial"));
         assert!(has(&feed(&mut i, 45, 2, &off(12.6)), "battery_ok"));
 
         // coolant_sensor_open triggers with ignition on (engine off).
