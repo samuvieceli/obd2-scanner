@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::dtc::{Dtc, decode_dtc_response};
 use crate::optimize::{self, LinkOptimization};
+use crate::safety::CheckedCommand;
 use crate::pid::{PIDS, PidValue, decode_supported};
 use crate::readiness::{MonitorState, Readiness, decode_readiness};
 use crate::response::{
@@ -474,7 +475,7 @@ impl Elm327 {
     /// terminal log). Any answer counts, even `?`.
     pub fn ping(&mut self) -> Result<()> {
         let logger = self.logger.take();
-        let r = self.raw_command("ATRV", Duration::from_millis(1_500));
+        let r = self.raw_unchecked("ATRV", Duration::from_millis(1_500));
         self.logger = logger;
         let raw = r?;
         if clean_lines(&raw, "ATRV")
@@ -507,8 +508,23 @@ impl Elm327 {
         }
     }
 
-    /// Sends a command and returns the raw text up to the `>` prompt.
+    /// Sends a command from outside the core (the AT terminal, tools, tests)
+    /// and returns the raw text up to the `>` prompt. It must pass the
+    /// read-only filter ([`CheckedCommand`]): one that would write to the car
+    /// or the adapter's memory is refused before it leaves the program.
     pub fn raw_command(&mut self, cmd: &str, timeout: Duration) -> Result<String> {
+        let checked = CheckedCommand::new(cmd).map_err(|b| ObdError::Refused(b.code()))?;
+        self.send_checked(&checked, timeout)
+    }
+
+    /// Sends a command that already passed the read-only filter.
+    pub fn send_checked(&mut self, cmd: &CheckedCommand, timeout: Duration) -> Result<String> {
+        self.raw_unchecked(cmd.as_str(), timeout)
+    }
+
+    /// Sends a command of the core itself, without the filter: only the
+    /// core's own setup and requests may use it (never text from outside).
+    pub(crate) fn raw_unchecked(&mut self, cmd: &str, timeout: Duration) -> Result<String> {
         self.raw_command_before(cmd, timeout, None)
     }
 
@@ -664,11 +680,21 @@ impl Elm327 {
             })
     }
 
-    /// Sends a command and returns the cleaned response lines.
-    pub fn command(&mut self, cmd: &str) -> Result<Vec<String>> {
+    /// Sends a command of the core itself and returns the cleaned response
+    /// lines (no filter: never text from outside the core).
+    pub(crate) fn command(&mut self, cmd: &str) -> Result<Vec<String>> {
         let t = Duration::from_millis(self.config.command_timeout_ms);
-        let raw = self.raw_command(cmd, t)?;
+        let raw = self.raw_unchecked(cmd, t)?;
         Ok(clean_lines(&raw, cmd))
+    }
+
+    /// Sends a command from outside the core through the read-only filter
+    /// and returns the cleaned response lines.
+    pub fn checked_command(&mut self, cmd: &str) -> Result<Vec<String>> {
+        let checked = CheckedCommand::new(cmd).map_err(|b| ObdError::Refused(b.code()))?;
+        let t = Duration::from_millis(self.config.command_timeout_ms);
+        let raw = self.send_checked(&checked, t)?;
+        Ok(clean_lines(&raw, checked.as_str()))
     }
 
     fn command_once_checked(&mut self, cmd: &str) -> Result<Vec<String>> {

@@ -402,7 +402,7 @@ O programa pode aprender a ler os dados mais rápido com **o seu adaptador no se
 - **Exportar** (ao lado de um perfil seu) salva um arquivo pequeno `.obd2-conexao.json` para usar em outro computador ou mandar a alguém com o mesmo adaptador e carro. Antes de salvar você confere o nome do adaptador, a marca e o modelo, e vê o conteúdo inteiro do arquivo: ele não leva chassi (VIN), nome do perfil, porta nem dados seus.
 - **Importar otimização** abre um desses arquivos. Ele é conferido antes de entrar na lista (campos desconhecidos, textos longos ou números fora do normal fazem o arquivo ser recusado) e sempre entra como *Testado por outra pessoa*. O arquivo só tem duas opções de leitura, nunca comandos para o carro ou o adaptador, e nada é enviado pela internet.
 
-É só leitura: nada é gravado no carro nem no adaptador. Ao conectar, o programa confere o perfil com algumas leituras; se o adaptador recusar, se uma resposta vier cortada ou se duas centrais responderem, ele volta sozinho ao modo padrão e explica o motivo. O perfil não guarda o chassi (VIN). Repita o teste de vez em quando: o resultado varia um pouco entre um dia e outro.
+É só leitura: nada é gravado no carro nem no adaptador. Ao conectar, o programa confere o perfil com algumas leituras; se o adaptador recusar, se uma resposta vier cortada ou se duas centrais responderem, ele volta sozinho ao modo padrão e explica o motivo. Desligar a ignição ou dar a partida (o carro fica um instante sem responder) não desliga o perfil. O perfil não guarda o chassi (VIN). Repita o teste de vez em quando: o resultado varia um pouco entre um dia e outro.
 
 ## 13. Teste do adaptador e centrais do carro
 

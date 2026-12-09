@@ -16,7 +16,7 @@ impl Elm327 {
         // Wake-up: some adapters ignore the first command after opening the
         // port. `ATI` is harmless; a bare CR would repeat the last command
         // the adapter received (possibly from another program).
-        let _ = self.raw_command("ATI", Duration::from_millis(300));
+        let _ = self.raw_unchecked("ATI", Duration::from_millis(300));
         if self.needs_sync {
             // Protocol number has a distinct shape from the wake-up banner.
             // Voltage is optional and may be absent on a working clone.
@@ -34,7 +34,7 @@ impl Elm327 {
             self.needs_sync = false;
         }
         let reset = Duration::from_millis(self.config.reset_timeout_ms);
-        let lines = clean_lines(&self.raw_command("ATZ", reset)?, "ATZ");
+        let lines = clean_lines(&self.raw_unchecked("ATZ", reset)?, "ATZ");
         if !lines.is_empty() {
             check_errors(&lines)?;
         }
@@ -230,7 +230,7 @@ impl Elm327 {
     /// Checks whether the adapter still answers even if the bus is silent.
     pub fn verify_adapter(&mut self) -> Result<()> {
         for wait_ms in [1_000, 2_000] {
-            match self.raw_command("ATI", Duration::from_millis(wait_ms)) {
+            match self.raw_unchecked("ATI", Duration::from_millis(wait_ms)) {
                 Ok(raw) if raw.contains('>') || raw.to_ascii_uppercase().contains("ELM") => {
                     return Ok(());
                 }
@@ -270,7 +270,7 @@ impl Elm327 {
     /// First OBD request (`0100`): the adapter searches the protocol, which can
     /// take seconds.
     pub(super) fn first_contact(&mut self, timeout_ms: u64) -> Result<Vec<Vec<u8>>> {
-        let raw = self.raw_command("0100", Duration::from_millis(timeout_ms))?;
+        let raw = self.raw_unchecked("0100", Duration::from_millis(timeout_ms))?;
         let lines = clean_lines(&raw, "0100");
         if lines.iter().any(|line| is_reset_banner(line)) {
             return Err(ObdError::AdapterReset);

@@ -155,7 +155,7 @@ impl Elm327 {
         self.standard_addressing()?;
         self.restore_standard_headers()?;
         let cmd = format!("01{pid:02X}");
-        let raw = self.raw_command(&cmd, Duration::from_millis(self.config.command_timeout_ms))?;
+        let raw = self.raw_unchecked(&cmd, Duration::from_millis(self.config.command_timeout_ms))?;
         let lines = clean_lines(&raw, &cmd);
         if lines.iter().any(|line| is_reset_banner(line)) {
             return Err(ObdError::AdapterReset);
