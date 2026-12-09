@@ -240,9 +240,13 @@ mod tests {
     #[test]
     fn onix_bands_come_from_the_data_file() {
         assert_eq!(of("mfr_onix_oil_temp"), ReadRate::Slow);
-        assert_eq!(of("mfr_onix_trans_temp"), ReadRate::Slow);
+        // Gearbox temperatures every 5 s (owner, 2026-12-09).
+        for key in ["mfr_onix_trans_temp", "mfr_onix_trans_temp_2"] {
+            assert_eq!(of(key).interval(), Some(Duration::from_secs(5)), "{key}");
+        }
         assert_eq!(of("mfr_onix_fan"), ReadRate::Medium);
-        assert_eq!(of("mfr_onix_misfire_cyl1"), ReadRate::Medium);
+        // Accumulated counters: once a second (owner, 2026-12-09).
+        assert_eq!(of("mfr_onix_misfire_cyl1"), ReadRate::Slow);
         assert_eq!(of("mfr_onix_ethanol").interval(), Some(ETHANOL));
         assert_eq!(of("mfr_onix_oil_life").interval(), Some(VERY_SLOW));
     }

@@ -145,7 +145,7 @@ e na Tracker 1.0 turbo 2021–2024. Ano-modelo, motor e versão da central ajuda
   **conferidas**, por baterem com os PIDs padrão ou com o painel: tensão da ignição (`22 1141`), tempo desde a
   partida (`22 11A1`), marcha engatada (`22 3201`), vazão de combustível (`22 009D`) e vida útil do óleo (`22 4DC0`,
   85 % igual ao painel). Entraram como **experimentais** (só aparecem com **Mostrar parâmetros experimentais**):
-  temperaturas do câmbio (`22 1940` e `22 280D` na central do câmbio), pressão do gás do ar-condicionado (`22 1564`),
+  temperaturas do câmbio (`22 1940`, lida da central do motor, que repassa o mesmo valor, e `22 280D` na central do câmbio; as duas a cada 5 s), pressão do gás do ar-condicionado (`22 1564`),
   pressão do turbo (`22 20E3`), pressão de admissão desejada (`22 328A`), tempo de injeção (`22 12C3`), teor de
   etanol (`22 0052`), nível de combustível (`22 002F`), ventoinha (`22 13AF`), vida do filtro de ar (`22 36A7`) e
   falhas de ignição por cilindro (`22 1201` a `22 1203`). Nenhuma delas gera alertas ou entra no diagnóstico.

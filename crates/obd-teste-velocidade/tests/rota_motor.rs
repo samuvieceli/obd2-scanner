@@ -113,17 +113,17 @@ fn sem_a_rota_continua_como_antes() {
 #[test]
 fn o_cambio_troca_direto_e_volta_para_o_motor() {
     let (mut elm, enviados) = ligar(OpcoesOnix::default(), true);
-    let mfr = ["mfr_onix_boost", "mfr_onix_trans_temp"];
+    let mfr = ["mfr_onix_boost", "mfr_onix_trans_temp_2"];
     elm.set_live_route(maker::live_route(&chaves(&mfr)));
     volta(&mut elm, &mfr);
     tirar(&enviados);
     let lidos = volta(&mut elm, &mfr);
     let linhas = tirar(&enviados);
-    // Câmbio 0x70 - 40 = 72 °C.
+    // Câmbio, segunda leitura: 0x6E - 40 = 70 °C.
     assert!(
         lidos
             .iter()
-            .any(|(k, v)| k == "mfr_onix_trans_temp" && *v == 72.0),
+            .any(|(k, v)| k == "mfr_onix_trans_temp_2" && *v == 70.0),
         "{lidos:?}"
     );
     assert!(
