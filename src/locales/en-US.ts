@@ -1474,6 +1474,7 @@ const enUS: Messages = {
     seconds: "{n} s",
     minutes: "{n} min",
     all: "All",
+    allTrimmed: "In \"All\", the live chart shows only the last {n} min of each parameter. To see the whole trip, record it and open the recording.",
     pause: "Freeze",
     resume: "Resume",
     exportPng: "Save image (PNG)",

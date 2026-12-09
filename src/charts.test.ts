@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import uPlot from "uplot";
 import type { RecordingReport, Session } from "./api";
-import { buildOverlayConfig, cleanupPlots, fitRecordingWindow, MAX_OVERLAY_SERIES, overlayKeys, recordedSeries, recordingWindow } from "./views/charts-data";
+import { buildOverlayConfig, cleanupPlots, displaySeries, fitRecordingWindow, MAX_OVERLAY_SERIES, overlayKeys, recordedSeries, recordingWindow, seriesMinutes } from "./views/charts-data";
+import { historyTrimmed, MAX_POINTS, pushFrame, resetDisplayedReadings, state } from "./store";
 import { recordingStatistics, reportStatistics } from "./recording-statistics";
 import sampleStatistics from "../crates/obd-core/tests/fixtures/sample_statistics.json";
 
@@ -188,5 +189,40 @@ describe("overlay mode and sync cleanup", () => {
     expect(sync.plots).toHaveLength(0);
     expect(destroyA).toHaveBeenCalledTimes(1);
     expect(destroyB).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("live chart conversion and the kept readings (I-3)", () => {
+  it("converts only the new readings and redoes everything when the unit changes", () => {
+    const s = { t: [0, 1, 2], v: [10, null, 30] as (number | null)[] };
+    const convert = vi.fn((v: number) => v * 2);
+    expect(displaySeries(s, "°F", convert)).toEqual([20, null, 60]);
+    expect(convert).toHaveBeenCalledTimes(2);
+    s.t.push(3);
+    s.v.push(40);
+    expect(displaySeries(s, "°F", convert)).toEqual([20, null, 60, 80]);
+    expect(convert).toHaveBeenCalledTimes(3);
+    expect(displaySeries(s, "°C", (v) => v)).toEqual([10, null, 30, 40]);
+  });
+
+  it("converts again when old readings were dropped", () => {
+    const s = { t: [0, 1, 2], v: [1, 2, 3] as (number | null)[] };
+    displaySeries(s, "x", (v) => v);
+    s.t.splice(0, 1);
+    s.v.splice(0, 1);
+    s.t.push(3);
+    s.v.push(4);
+    expect(displaySeries(s, "x", (v) => v)).toEqual([2, 3, 4]);
+  });
+
+  it("marks a live series only after it lost its oldest readings", () => {
+    resetDisplayedReadings();
+    for (let i = 0; i < MAX_POINTS; i++) pushFrame({ t_ms: i * 100, values: { rpm: 800 }, missing: [], deferred: [], rate_hz: 10 });
+    expect(historyTrimmed(state.history.get("rpm"))).toBe(false);
+    for (let i = MAX_POINTS; i < MAX_POINTS + 600; i++) pushFrame({ t_ms: i * 100, values: { rpm: 800 }, missing: [], deferred: [], rate_hz: 10 });
+    const s = state.history.get("rpm")!;
+    expect(historyTrimmed(s)).toBe(true);
+    expect(seriesMinutes(s)).toBe(Math.round((s.t.at(-1)! - s.t[0]) / 60));
+    expect(historyTrimmed(undefined)).toBe(false);
   });
 });

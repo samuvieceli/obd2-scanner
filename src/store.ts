@@ -34,7 +34,9 @@ export interface Series {
   v: (number | null)[];
 }
 
-const MAX_POINTS = 6000;
+/** Live readings kept per parameter for the charts (older ones are dropped). */
+export const MAX_POINTS = 6000;
+const trimmedSeries = new WeakSet<Series>();
 const MAX_LOG = 1500;
 const FLOW_KEYS = new Set(FUEL_INPUTS.flatMap(({ keys }) => keys));
 const deferredFuelKeys = new Set<string>();
@@ -384,7 +386,13 @@ function appendPoint(s: Series, t: number, v: number | null) {
   if (s.t.length > MAX_POINTS + 512) {
     s.t.splice(0, s.t.length - MAX_POINTS);
     s.v.splice(0, s.v.length - MAX_POINTS);
+    trimmedSeries.add(s);
   }
+}
+
+/** Whether this live series already lost its oldest readings to MAX_POINTS (I-3). */
+export function historyTrimmed(s: Series | undefined): boolean {
+  return !!s && trimmedSeries.has(s);
 }
 
 export function pushFrame(f: LiveFrame) {

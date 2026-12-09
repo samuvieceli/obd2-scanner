@@ -5,7 +5,7 @@ import { responsivePlot } from "../plot-size";
 import { pickExport } from "../file-dialog";
 import { api, type Session } from "../api";
 import { pidText, t, getLang } from "../i18n";
-import { confirmedParameterKeys, displayKeys, emit, isDemo, isLiveAvailable, isMakerKey, isSupported, on, readKeys, setChartKeys, state, vehicleParametersReady, type Series } from "../store";
+import { confirmedParameterKeys, displayKeys, emit, isDemo, isLiveAvailable, isMakerKey, isSupported, on, readKeys, setChartKeys, state, vehicleParametersReady, historyTrimmed, type Series } from "../store";
 import { CALC_KEYS, calcInputs, isCalc } from "../calc";
 import { isDieselFuel } from "../fuels";
 import { profile } from "../prefs";
@@ -39,6 +39,8 @@ import {
   recordingTime,
   recordingWindow,
   WINDOWS,
+  displaySeries,
+  seriesMinutes,
   type ChartViewMode,
 } from "./charts-data";
 import { stackCharts } from "./chart-image";
@@ -642,7 +644,6 @@ export function mount(root: HTMLElement) {
   const dataFor = (key: string): uPlot.AlignedData => {
     const s = (viewing ? sessionSeries : state.history).get(key);
     if (!s || !s.t.length) return [[], []];
-    const shown = (v: Series["v"]) => v.map((x) => x === null ? null : displayValue(key, x));
     // Include the cursor or final marker when it falls beyond the last sample
     // of this sensor. Null extends the axis without presenting a new reading.
     const end = Math.max(s.t.at(-1)!, viewing ? duration : (state.playback?.posMs ?? 0) / 1000, viewing ? 0 : (state.lastFrameT ?? 0));
@@ -652,7 +653,7 @@ export function mount(root: HTMLElement) {
       while (i > 0 && s.t[i - 1] >= end - windowS) i--;
     }
     const xs = s.t.slice(i);
-    const ys = shown(s.v.slice(i));
+    const ys = displaySeries(s, unitOf(key), (x) => displayValue(key, x)).slice(i);
     if (recording && xs.at(-1)! < end) {
       xs.push(end);
       ys.push(null);
@@ -744,6 +745,7 @@ export function mount(root: HTMLElement) {
     ),
   );
   const visibleRange = h("output", { class: "muted small mono" });
+  const trimNote = h("p", { class: "muted small", hidden: true });
   const annotationList = h("div", { class: "chips" });
   const markerName = h("input", { type: "text", maxLength: 120, placeholder: t("charts.markerName"), "aria-label": t("charts.markerName") });
   const addMarker = () => {
@@ -931,6 +933,10 @@ export function mount(root: HTMLElement) {
       else if (!data && builtKeys.length) hint = t("charts.waitingData");
     }
     if (readingText.textContent !== hint) readingText.textContent = hint;
+    const trimmed = live() && !windowS ? activeKeys().map((k) => state.history.get(k)).filter((s) => historyTrimmed(s)) : [];
+    const note = trimmed.length ? t("charts.allTrimmed", { n: Math.min(...trimmed.map((s) => seriesMinutes(s!))) }) : "";
+    if (trimNote.textContent !== note) trimNote.textContent = note;
+    trimNote.hidden = !note;
     readingBanner.hidden = !hint;
     connectLink.hidden = connected;
     readingBtn.hidden = !connected || state.polling;
@@ -982,7 +988,7 @@ export function mount(root: HTMLElement) {
         h("div", { class: "row wrap" }, markerName, markerButton, excerptButton),
         h("p", { class: "muted small" }, t("charts.annotationHelp")), annotationList));
     }
-  } else if (live()) page.append(readingBanner);
+  } else if (live()) page.append(readingBanner, trimNote);
   page.append(presetRow, h("div", { class: "field" }, h("span", { class: "label" }, t("charts.params")), chips), picker);
   if (marks.length && (viewing || faults.length)) {
     // Jump chips: zoom all charts to 30 s around each marked event.

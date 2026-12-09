@@ -1472,6 +1472,7 @@ const ptBR = {
     seconds: "{n} s",
     minutes: "{n} min",
     all: "Tudo",
+    allTrimmed: "Em \"Tudo\", o gráfico ao vivo mostra só os últimos {n} min de cada parâmetro. Para ver a viagem inteira, grave e abra a gravação.",
     pause: "Congelar",
     resume: "Continuar",
     exportPng: "Salvar imagem (PNG)",
