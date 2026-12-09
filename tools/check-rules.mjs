@@ -147,7 +147,7 @@ export const GUARDED_FILES = new RegExp(
 // Regras que a IA precisa ler conforme a área mexida (T21). A mesma tabela está em AGENTS.md.
 export const AREA_RULES = [
   [/^crates\/obd-core\/data\/|^tools\/.*\.py$/, ["P5", "P16"]],
-  [/^crates\/(obd-core|obd-teste-velocidade)\//, ["P1", "P2", "P8"]],
+  [/^crates\/(obd-core|obd-teste-velocidade|obd-descoberta-did)\//, ["P1", "P2", "P8"]],
   [/^crates\/obd-ai\//, ["P18", "P19"]],
   [/^src-tauri\/(tauri\.conf\.json$|windows\/)|^packaging\/|^tools\/(package-windows|testar-instalador)\.ps1$/, ["T20"]],
   [/^src-tauri\/src\//, ["P1", "P18"]],

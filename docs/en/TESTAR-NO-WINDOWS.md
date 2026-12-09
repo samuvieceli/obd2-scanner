@@ -52,6 +52,7 @@ Readings with the engine running, still parked.
 
 | Item | How to test | Requested by | Status |
 | --- | --- | --- | --- |
+| Discovering manufacturer readings on the Onix (separate tool) | Follow [DESCOBERTA-PIDS.md](DESCOBERTA-PIDS.md): run `obd2-descoberta.exe --so-candidatas` with the engine idling and check that `22 005C` shows as answered. Then run the full sweep (Enter stops it and it carries on another day) and check at the end that no new code appeared. Send `descoberta-onix.csv` and the summary. | Onix PID plan, 2026-12-09 | to test |
 | Oil temperature on the 2022 Onix | Under **Live dashboard → Choose parameters → Manufacturer parameters**, select **Chevrolet Onix (Brasil)** and check the parameters. Check that the temperature appears with ignition on, follow it during warm-up and compare it with `22 005C` in the AT terminal. Make and reopen a short recording to check the saved reading. Check that it stays unavailable for a different model year. | Onix tests, 2026-12-05 | to test |
 | Screens with real car data | With the car parked and the adapter connected, open the screens and compare expected readings. | 2026-12-02 audits | to test |
 | Optimized profile with the ignition off | With an optimized profile chosen, connect with the ignition off, start the engine and check that the badge goes back to "optimized" on its own. | 2026-12-03 connection audit | to test |

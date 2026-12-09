@@ -48,6 +48,8 @@ Detalhes e solução de problemas: [docs/COMO-USAR.md](docs/COMO-USAR.md).
 
 **Testes de velocidade e qualidade da conexão (ferramenta separada):** [TESTE-VELOCIDADE.md](docs/TESTE-VELOCIDADE.md).
 
+**Descoberta de leituras da montadora no Onix (ferramenta separada):** [DESCOBERTA-PIDS.md](docs/DESCOBERTA-PIDS.md).
+
 **Quer ver ou alterar o código sem saber programar?** Comece pelo [guia para iniciantes](docs/GUIA-INICIANTE.md).
 
 ## Para desenvolvedores

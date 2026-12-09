@@ -9,7 +9,7 @@
 
 | Área mexida | Regras para ler | Onde mais olhar |
 | --- | --- | --- |
-| `crates/obd-core/`, `crates/obd-teste-velocidade/` | P1, P2, P8 | `crates/obd-core/src/safety.rs`; seção do motor em `docs/ARQUITETURA.md` |
+| `crates/obd-core/`, `crates/obd-teste-velocidade/`, `crates/obd-descoberta-did/` | P1, P2, P8 | `crates/obd-core/src/safety.rs`; seção do motor em `docs/ARQUITETURA.md` |
 | `crates/obd-core/data/`, `tools/*.py` (bases de dados) | P5, P16 | `docs/CREDITOS.md` |
 | `crates/obd-ai/` (Markdown e privacidade) | P18, P19 | seção da IA em `docs/ARQUITETURA.md` |
 | `src-tauri/src/` (app em Rust) | P1, P18 | seção correspondente em `docs/ARQUITETURA.md` |

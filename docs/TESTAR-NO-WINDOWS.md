@@ -52,6 +52,7 @@ Leituras com o motor funcionando, ainda parado.
 
 | Item | Como testar | Quem pediu | Status |
 | --- | --- | --- | --- |
+| Descoberta de leituras da montadora no Onix (ferramenta separada) | Siga [DESCOBERTA-PIDS.md](DESCOBERTA-PIDS.md): rode `obd2-descoberta.exe --so-candidatas` com o motor em marcha lenta e confira se `22 005C` aparece como respondido. Depois rode a varredura completa (pode parar com Enter e continuar outro dia) e confira no fim que nenhum código novo apareceu. Mande `descoberta-onix.csv` e o resumo. | Plano dos PIDs do Onix, 09/12/2026 | a testar |
 | Temperatura do óleo no Onix 2022 | No **Painel ao vivo → Escolher parâmetros → Parâmetros do fabricante**, escolha **Chevrolet Onix (Brasil)** e verifique os parâmetros. Confirme que a temperatura aparece com a ignição ligada, acompanhe a leitura durante o aquecimento e compare com `22 005C` no Terminal AT. Grave um trecho curto e confira a leitura ao reabri-lo. Em ano diferente, confirme que a leitura fica indisponível. | Ensaios do Onix de 05/12/2026 | a testar |
 | Telas com dados reais | Com o carro parado e o adaptador conectado, abra as telas e compare as leituras esperadas. | Auditorias de 02/12/2026 | a testar |
 | Perfil otimizado com a ignição desligada | Com um perfil otimizado escolhido, conecte com a ignição desligada, ligue o motor e confira se o selo volta a "otimizado" sozinho. | Auditoria de conexão 03/12/2026 | a testar |

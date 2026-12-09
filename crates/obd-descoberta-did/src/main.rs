@@ -192,6 +192,9 @@ fn rodar(o: &Opcoes) -> Result<(), String> {
             );
         }
     }
+    // P2: devolve o adaptador como estava (desfaz cabeçalho e filtros).
+    let _ = elm.raw_command("ATD", Duration::from_millis(1_500));
+    let _ = elm.raw_command("ATZ", Duration::from_millis(5_000));
     elm.close();
     resultado
 }

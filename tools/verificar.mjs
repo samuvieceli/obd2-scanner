@@ -17,6 +17,7 @@ export function plan(paths, platform = process.platform) {
   if (any(/^(crates\/obd-core\/|Cargo\.(toml|lock)$)/)) steps.push(["Núcleo Rust", "cargo", ["test", "-p", "obd-core", "--all-features"]]);
   if (any(/^(crates\/(obd-core|obd-ai)\/|Cargo\.(toml|lock)$)/)) steps.push(["Acesso da IA", "cargo", ["test", "-p", "obd-ai"]]);
   if (any(/^(crates\/(obd-core|obd-teste-velocidade)\/|Cargo\.(toml|lock)$)/)) steps.push(["Teste de velocidade", "cargo", ["test", "-p", "obd-teste-velocidade"]]);
+  if (any(/^(crates\/(obd-core|obd-descoberta-did)\/|Cargo\.(toml|lock)$)/)) steps.push(["Descoberta de PIDs", "cargo", ["test", "-p", "obd-descoberta-did"]]);
   if (platform === "win32" && any(/^(src-tauri\/|crates\/(obd-core|obd-ai)\/|Cargo\.(toml|lock)$)/)) {
     steps.push(["App Windows", "cargo", ["test", "-p", "obd2-scanner", "--lib"]]);
   }
