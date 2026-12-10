@@ -1092,6 +1092,8 @@ const enUS: Messages = {
         misfire_multiple: "{count} cylinders misfiring: something they share (fuel, air leak, single coil pack).",
         misfire_general: "The general misfire test failed in the computer.",
         notSupported: "Not checked: the car does not report misfires per cylinder.",
+        notCompleted: "Not checked: the computer has not completed the misfire tests.",
+        partiallyCompleted: "{n} {n|test is|tests are} still pending. Check again after driving.",
       },
       catalyst: {
         title: "Catalytic converter (Mode 06)",
@@ -1101,6 +1103,7 @@ const enUS: Messages = {
         catalyst_near_limit: "The catalytic converter passed, but close to the limit: it is aging.",
         notSupported: "Not checked: the car does not report the catalytic converter test.",
         notCompleted: "Not checked: the computer has not run this test yet. This happens when the codes were cleared or the battery was disconnected recently. Ask the seller and, if you can, check again after a few days of driving.",
+        partiallyCompleted: "{n} {n|test is|tests are} still pending. Check again after driving.",
       },
       o2: {
         title: "Oxygen sensors (Mode 06)",
@@ -1110,6 +1113,7 @@ const enUS: Messages = {
         o2_heater_test_failed: "The heater of sensor {sensor} of bank {bank} failed the computer's test.",
         notSupported: "Not checked: the car does not report the sensor tests.",
         notCompleted: "Not checked: the computer has not run these tests yet. This happens when the codes were cleared or the battery was disconnected recently. Ask the seller and, if you can, check again after a few days of driving.",
+        partiallyCompleted: "{n} {n|test is|tests are} still pending. Check again after driving.",
       },
       idle_findings: {
         title: "Alerts at idle",
@@ -1440,8 +1444,9 @@ const enUS: Messages = {
     read: "Read tests",
     onlyCan: "Only available on CAN vehicles (most cars built from 2008–2010 on).",
     none: "The vehicle reported no test results.",
-    summaryFailed: "{failed} of {total} tests outside the limits.",
-    summaryOk: "All {total} tests within the limits.",
+    summaryFailed: "{failed} of {total} completed {total|test|tests} outside the limits.",
+    summaryOk: "{total} completed {total|test|tests} within the limits.",
+    summaryPending: "{total} {total|test|tests} not completed.",
     monitor: "Monitor",
     test: "Test",
     value: "Value",

@@ -27,6 +27,7 @@
 // through the battery test grades (battery.ts);
 // fuel trims follow the live interpretation (±10 % attention, ±20 % problem).
 import type { DtcReport, Finding, Readiness, Severity, TestResult } from "./api";
+import { summarizeMode06 } from "./mode06";
 import { normalizeVin } from "./vin";
 export { normalizeVin } from "./vin";
 import { gradeCharge, gradeCrank, gradeRest } from "./battery";
@@ -347,10 +348,12 @@ function mode06Item(d: CheckData, id: "misfire" | "catalyst" | "o2", groups: str
   if (!mine.length) return item(id, "engine", "unknown", {}, "notSupported");
   // After the codes are cleared the ECU zeroes its tests until it runs them
   // again: a car "prepared" for the sale must not come out green here.
-  if (mine.every((r) => r.completed === false)) return item(id, "engine", "unknown", {}, "notCompleted");
+  const { notRun } = summarizeMode06(mine);
+  if (notRun === mine.length) return item(id, "engine", "unknown", {}, "notCompleted");
   const hints = mode06Hints(list).filter((f) => f.id.startsWith(prefix));
-  if (!hints.length) return item(id, "engine", "ok");
   const light: Light = hints.some((f) => f.severity === "warning" || f.severity === "critical") ? "warn" : "ok";
+  if (notRun && light === "ok") return item(id, "engine", "unknown", { n: notRun }, "partiallyCompleted");
+  if (!hints.length) return item(id, "engine", "ok");
   const first = hints[0];
   return item(id, "engine", light, { ...first.values }, first.id.replace(/_b[12]$/, ""), hints.map((f) => f.id));
 }

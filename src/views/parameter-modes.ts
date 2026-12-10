@@ -1,5 +1,6 @@
 import { api } from "../api";
 import { getLang, pidText, t } from "../i18n";
+import { mode06Result } from "../mode06";
 import { adapterIsCan, state, vehicleParametersReady } from "../store";
 import { busy, button, fmtValue, h, pidTip, unitOf } from "../ui";
 import { fmtTest, monitorName, testName } from "./diagnostics";
@@ -36,7 +37,7 @@ async function readMode(mode: Exclude<ParameterMode, "live">, connectionId: numb
     return table(tests.map((test) => h("tr", null,
       h("th", { scope: "row" }, monitorName(test), " · ", testName(test)),
       h("td", { class: "num" }, fmtTest(test, test.value)),
-      h("td", null, t(test.passed ? "mode06.passed" : "mode06.failed")),
+      h("td", null, t(`mode06.${mode06Result(test)}`)),
     )));
   }
   const items = await api.readVehicleParameters(connectionId);

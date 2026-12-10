@@ -21,6 +21,7 @@
 // test moves "misfire" to the top of the catalyst's causes, because misfires
 // damage the catalyst and must be fixed first.
 import type { Finding, TestResult } from "./api";
+import { mode06Result } from "./mode06";
 
 /** Misfire counts that start to matter (average of 10 cycles / last cycle). */
 export const MISFIRE_AVG = 5;
@@ -102,7 +103,7 @@ function misfireHints(list: TestResult[]): Finding[] {
 function catalystHints(list: TestResult[], misfires: boolean): Finding[] {
   const out: Finding[] = [];
   for (const bank of [1, 2]) {
-    const tests = list.filter((r) => r.group === "catalyst" && r.index === bank && r.scaled && r.completed !== false);
+    const tests = list.filter((r) => r.group === "catalyst" && r.index === bank && r.scaled);
     if (tests.some((r) => !r.passed)) {
       const causes = ["catalyst_worn", "misfire", "rich_mixture", "exhaust_leak_rear", "rear_o2"];
       out.push({
@@ -121,7 +122,7 @@ function catalystHints(list: TestResult[], misfires: boolean): Finding[] {
 function o2Hints(list: TestResult[]): Finding[] {
   const out: Finding[] = [];
   for (const group of ["o2_sensor", "o2_heater"]) {
-    const failed = new Set(list.filter((r) => r.group === group && r.scaled && r.completed !== false && !r.passed).map((r) => r.index));
+    const failed = new Set(list.filter((r) => r.group === group && r.scaled && !r.passed).map((r) => r.index));
     for (const index of [...failed].sort((a, b) => a - b)) {
       const idx = Math.max(1, index);
       out.push({
@@ -137,6 +138,7 @@ function o2Hints(list: TestResult[]): Finding[] {
 
 /** Hints for a list of Mode 06 results, most important first. */
 export function mode06Hints(list: TestResult[]): Finding[] {
-  const misfires = misfireHints(list);
-  return [...misfires, ...catalystHints(list, misfires.length > 0), ...o2Hints(list)];
+  const completed = list.filter((r) => mode06Result(r) !== "notRun");
+  const misfires = misfireHints(completed);
+  return [...misfires, ...catalystHints(completed, misfires.length > 0), ...o2Hints(completed)];
 }

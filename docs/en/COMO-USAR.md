@@ -289,7 +289,7 @@ With a recording open, the list shows the parameters that exist in it, plus thos
 
 ## 7. Control unit tests (Mode 06)
 
-Under **Trouble codes → On-board test results**, click **Read tests**. Each line is a self-test of the control unit with the measured value and the accepted limits. A **failed** test usually points to the faulty component even before a trouble code appears. A **not completed** test (value and limits all zero) has not run yet: it happens right after the codes are cleared or the battery is disconnected, and it does not count as a pass. Available on cars with a CAN network (most from 2008–2010 on).
+Under **Trouble codes → On-board test results**, click **Read tests**. Each line is a self-test of the control unit with the measured value and the accepted limits. A **failed** test usually points to the faulty component even before a trouble code appears. A **not completed** test (value and limits all zero) has yet to run. This can happen just after the codes are cleared or the battery is disconnected. The summary counts passes and failures among completed tests and shows pending tests in a separate count. Available on cars with a CAN network (most from 2008–2010 on).
 
 Above the table, **What the tests suggest** sums up the known patterns, always as a hint:
 

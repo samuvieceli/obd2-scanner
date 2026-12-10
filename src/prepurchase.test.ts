@@ -335,4 +335,19 @@ describe("saved checks", () => {
     const blank = [{ group: "catalyst", index: 1, mid: 0x21, tid: 0x80, uas_id: 0x01, value: 0, min: 0, max: 0, unit: "", scaled: true, passed: true, completed: false, test: null }] as unknown as TestResult[];
     expect(byId({ mode06: blank }).catalyst).toMatchObject({ light: "unknown", text: "notCompleted" });
   });
+
+  it("keeps a partly completed Mode 06 check open and preserves real failures", () => {
+    const pending: TestResult = {
+      group: "catalyst", index: 1, mid: 0x21, tid: 0x80, uas_id: 1,
+      value: 0, min: 0, max: 0, unit: "", scaled: true, passed: true, completed: false, test: null,
+    };
+    const passed = { ...pending, index: 2, mid: 0x22, value: 5, max: 10, completed: true };
+    expect(light({ ...healthy(), mode06: [pending, passed] }, "catalyst")).toMatchObject({
+      light: "unknown", text: "partiallyCompleted", values: { n: 1 },
+    });
+    const failed = { ...passed, value: 11, passed: false };
+    expect(light({ ...healthy(), mode06: [pending, failed] }, "catalyst")).toMatchObject({
+      light: "warn", text: "catalyst_test_failed",
+    });
+  });
 });

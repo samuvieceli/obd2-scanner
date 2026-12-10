@@ -319,6 +319,7 @@ flowchart LR
         ppmod["prepurchase.ts<br/>traffic light of each item,<br/>history and comparison"]
         ppreport["views/prepurchase-report.ts<br/>pre-purchase report"]
         m06hints["mode06hints.ts<br/>hints from the control unit<br/>tests (Mode 06)"]
+        m06status["mode06.ts<br/>passed, failed<br/>and pending tests"]
         dtcadvice["dtcadvice.ts<br/>notice for a carmaker code<br/>with no reliable description"]
         dtcpat["dtcpatterns.ts<br/>what the codes<br/>suggest together"]
         makerts["maker.ts + views/maker-picker.ts<br/>car model and manufacturer<br/>parameters on the Dashboard"]
@@ -374,6 +375,7 @@ flowchart LR
     charts -- "open recording: synchronized zoom, overlay mode,<br/>timeline pins and line breaks at every gap" --> playback
     store --> calc
     diagnostics --> m06hints
+    diagnostics & reportview & ppmod & m06hints --> m06status
     dashboard --> summary
     summary --> trip & cost & share
     summary --> drives
