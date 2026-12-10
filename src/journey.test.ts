@@ -230,6 +230,26 @@ describe("trip analysis", () => {
     expect(applyCuts(l, undefined)).toBe(l);
   });
 
+  it("shows partial economy and suppresses a winner when speed or fuel readings are missing", () => {
+    const complete = analyze(log(cruise(1201, 60, 8)));
+    const partial = analyze(log(cruise(1201, 60, 4).map((sample, i) => i < 240 ? sample : { ...sample, lph: undefined })));
+    const rows = compare(complete, partial);
+    for (const id of ["economy", "cityEconomy"]) {
+      const row = rows.find((item) => item.id === id)!;
+      expect(row.a).toBeCloseTo(7.5);
+      expect(row.b).toBeCloseTo(15);
+      expect(row.coverage?.a).toBe(1);
+      expect(row.coverage?.b).toBeCloseTo(239 / 1200);
+      expect(winner(row)).toBeNull();
+      expect(advantage(row)).toBeUndefined();
+    }
+    const missingSpeed = analyze(log(cruise(1201, 60, 4).map((sample, i) => i < 240 ? sample : { ...sample, speed: undefined })));
+    const economy = compare(complete, missingSpeed).find((item) => item.id === "economy")!;
+    expect(fuelCoverage(missingSpeed.fuelReadS, missingSpeed.fuelDueS)).toBe("complete");
+    expect(economy.coverage?.b).toBeCloseTo(239 / 1200);
+    expect(winner(economy)).toBeNull();
+  });
+
   it("compares two trips and says which did better", () => {
     const a = analyze(log(cruise(1800, 80, 5))); // 16 km/L
     const b = analyze(log(cruise(1800, 80, 4))); // 20 km/L

@@ -332,7 +332,10 @@ const enUS: Messages = {
       result: "Result",
       betterShort: "{who} better",
       better: "{who} better by {pct}%",
-      bandsHelp: "Average economy in each speed band on both trips. It is the fairest comparison between different routes.",
+      bandsHelp: "Measured economy in each speed band on both trips.",
+      coverage: "Readings for {pct}% of the time",
+      coveragePartial: "Measured segment: {pct}% of the time",
+      coverageUnknown: "Unknown coverage",
       rows: {
         distance: "Distance",
         running: "Time with engine running",
