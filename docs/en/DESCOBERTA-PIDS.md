@@ -9,7 +9,7 @@ A **separate** tool (not part of the installer) that finds out which Chevrolet-s
 - **It does not keep the VIN.** The files only carry the model year.
 - It reads the trouble codes at the start and at the end and warns when a new one appears. If one does, **do not clear it**: send the screen text and the files for analysis.
 - Every 200 questions, and after 3 silent answers in a row, it checks that the engine still answers the standard RPM reading. If it does not, the tool stops by itself. In recording mode, 3 rounds in a row without any standard reading also end it.
-- At the end it resets the adapter (`ATD` and `ATZ`), which goes back to normal.
+- At the end it resets the adapter (`ATD` and `ATZ`) and reports if it could not confirm the reset.
 - It uses the **fast path** when the adapter accepts it: the digit `1` at the end of the request (`22005C1`) makes the ELM327 hand over the answer without waiting for the timeout. If the adapter refuses it, the tool goes back to the normal path by itself. `--sem-digito` turns it off.
 
 ## Two modes

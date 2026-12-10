@@ -5,7 +5,7 @@ Uma ferramenta **separada** do programa (não está no instalador) para medir a 
 ## O que ela faz (e não faz)
 
 - **Só lê.** Usa pedidos do modo 01 (os mesmos parâmetros do painel ao vivo) e o `0900` (lista de parâmetros do modo 09). Não apaga códigos, não escreve em central e não grava nada na memória do adaptador (regras P1 e P2). **Não lê o chassi**, então o relatório não traz chassi.
-- Os únicos comandos de configuração usados são temporários (`ATAT`, `ATST`, `ATS0`): o `ATZ` desfaz. No fim o adaptador é restaurado (`ATD` e `ATZ`).
+- Os únicos comandos de configuração usados são temporários (`ATAT`, `ATST`, `ATS0`): o `ATZ` desfaz. No fim a ferramenta confirma a restauração do adaptador (`ATD` e `ATZ`) e avisa se não conseguiu confirmá-la.
 - **Detecta a velocidade sozinha** e a porta quando só há uma. Havendo mais de uma porta COM, mostra a lista e pede para você escolher (nunca manda comandos a todas, para não mexer em outros aparelhos como GPS ou impressora 3D); sem janela interativa exige `--porta`. Se quiser forçar, use `--porta` e `--baud`.
 
 ## Três modos
