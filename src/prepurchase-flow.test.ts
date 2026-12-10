@@ -2,8 +2,12 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api, type AdapterInfo, type VehicleInfo } from "./api";
 import { t } from "./i18n";
 import { loadChecks } from "./prepurchase";
+import { setExportPrivacy } from "./privacy";
 import { emit, state } from "./store";
 import { mount } from "./views/prepurchase";
+import { openReport } from "./views/sessions";
+
+vi.mock("./views/sessions", () => ({ openReport: vi.fn() }));
 
 class Element {
   children: unknown[] = [];
@@ -102,6 +106,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setExportPrivacy("private");
+  vi.clearAllMocks();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -187,4 +193,38 @@ it("keeps idleStep mounted during cranking link recovery and updates linkRevisio
   await click(root, "prepurchase.drive.skip");
   await click(root, "prepurchase.result.backStart");
   unmount();
+});
+
+it("applies the current privacy setting to reports opened from the result and history", async () => {
+  state.carSave = "saving";
+  const root = new Element("", true);
+  const unmount = mount(root as unknown as HTMLElement);
+  try {
+    await click(root, "prepurchase.start");
+    await click(root, "prepurchase.next");
+    await click(root, "prepurchase.off.read");
+    await click(root, "prepurchase.next");
+    await click(root, "prepurchase.skipStep");
+    await click(root, "prepurchase.drive.skip");
+    expect(loadChecks()[0]?.vin).toBe(vin);
+
+    await click(root, "prepurchase.reportButton");
+    expect(openReport).toHaveBeenLastCalledWith(expect.not.stringContaining(vin), "obd2-pre-compra", undefined, false, false);
+    setExportPrivacy("full");
+    await click(root, "prepurchase.reportButton");
+    expect(openReport).toHaveBeenLastCalledWith(expect.stringContaining(vin), "obd2-pre-compra", undefined, false, false);
+
+    await click(root, "prepurchase.result.backStart");
+    await click(root, "prepurchase.history.open");
+    await click(root, "prepurchase.reportButton");
+    expect(openReport).toHaveBeenLastCalledWith(expect.stringContaining(vin), "obd2-pre-compra");
+    setExportPrivacy("private");
+    await click(root, "prepurchase.reportButton");
+    expect(openReport).toHaveBeenLastCalledWith(expect.not.stringContaining(vin), "obd2-pre-compra");
+    expect(loadChecks()[0]?.vin).toBe(vin);
+    await click(root, "prepurchase.back");
+  } finally {
+    state.carSave = "pending";
+    unmount();
+  }
 });

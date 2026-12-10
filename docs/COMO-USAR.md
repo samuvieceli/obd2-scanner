@@ -143,6 +143,8 @@ A tela **Checagem pré-compra** ajuda a olhar um carro usado antes de comprar. E
 4. **Volta de teste** (opcional): o programa grava a volta e analisa a gravação como qualquer outra. Quem dirige não mexe no computador.
 5. **Resultado**: no topo, o semáforo, **Pergunte ao vendedor** (até cinco itens com problema ou atenção) e **Negociar, seguir ou desistir**, com o próximo passo. Embaixo, cada item explicado: os com problema ou atenção ficam abertos e os demais (verdes e não verificados) ficam recolhidos em uma linha por grupo, que abre com um clique; **Relatório (PDF)** e a checagem salva no histórico. No início da tela, marque dois ou três carros para comparar lado a lado.
 
+Ao abrir o relatório pelo resultado ou pelo histórico, a opção de **Privacidade** das Configurações vale para a prévia, a impressão e os arquivos HTML e PDF. Em **Privado**, o relatório omite o apelido e os números dos chassis. Você ainda pode consultar esses dados na avaliação dentro do programa. Em **Tudo liberado**, o relatório inclui o apelido e os números disponíveis. O nome de arquivo sugerido usa a data e a hora da exportação.
+
 | Sinal | O que quer dizer |
 | --- | --- |
 | Poucos km, aquecimentos ou horas desde a última limpeza (menos de 300 km, 10 aquecimentos ou 8 h) | Códigos apagados ou bateria desligada há pouco tempo. Pode ser inocente; pergunte ao vendedor. |

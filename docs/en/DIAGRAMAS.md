@@ -442,7 +442,9 @@ flowchart LR
     idle["3. Start and idle<br/>drop at starting (battery.ts),<br/>alternator, mixture, alerts;<br/>then Mode 06 and codes again"] --> drive
     drive["4. Test drive (optional)<br/>normal recording analyzed<br/>by the automatic interpretation"] --> rules
     rules["prepurchase.ts<br/>evaluate(): green, yellow,<br/>red or not checked<br/>for each item"] --> res["5. Result<br/>overall traffic light = worst item"]
-    res --> hist[("History on the computer<br/>(up to 30 checks)")] & pdf["Report (PDF)"]
+    res --> hist[("History on the computer<br/>(up to 30 checks)")]
+    res & hist --> report["Pre-purchase report<br/>applies the Privacy setting"]
+    report --> output["Preview, HTML and PDF"]
     hist --> cmp["Compare 2 or 3 cars<br/>side by side"]
 ```
 

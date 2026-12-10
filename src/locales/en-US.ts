@@ -952,6 +952,8 @@ const enUS: Messages = {
         help: "The engine computer stores the VIN of the car it came with. If it differs from the document, the computer came from another car (replaced after a fault, theft or cloning).",
         ok: "The engine computer's VIN matches the document ({vin}).",
         bad: "Different! Document: {doc}. Engine computer: {ecu}. Ask the seller why the computer was replaced and check the document carefully.",
+        okPrivate: "The engine computer's VIN matches the document.",
+        badPrivate: "The engine computer's VIN differs from the document. Ask the seller why the computer was replaced and check the document carefully.",
         noDoc: "Not compared: the VIN from the document was not typed.",
         noEcu: "Not compared: the engine computer does not report the VIN (common on older cars).",
       },
