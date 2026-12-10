@@ -765,7 +765,7 @@ flowchart LR
 
 ## 8b. Ferramenta de descoberta de leituras da montadora (fora do app)
 
-Programa separado, que **não entra no instalador**: pergunta às centrais do motor (`DA11`) e do câmbio (`DA18`) do Onix quais identificadores do serviço 22 existem, primeiro as candidatas do OBDb e depois todos os números, e grava as respostas para descobrir o que é cada leitura. Só lê, continua de onde parou e para sozinho se o carro deixar de responder. Passo a passo em [DESCOBERTA-PIDS.md](DESCOBERTA-PIDS.md).
+Programa separado, que **não entra no instalador**: pergunta às centrais do motor (`DA11`) e do câmbio (`DA18`) do Onix, e a outras centrais achadas com `--listar-centrais`, quais identificadores do serviço 22 existem, primeiro as candidatas do OBDb e depois todos os números, e grava as respostas para descobrir o que é cada leitura. Só lê, continua de onde parou e para sozinho se o carro deixar de responder. Passo a passo em [DESCOBERTA-PIDS.md](DESCOBERTA-PIDS.md).
 
 ```mermaid
 flowchart LR

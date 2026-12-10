@@ -212,3 +212,46 @@ fn caminho_rapido_usa_o_digito_e_volta_ao_normal_se_recusado() {
     );
     assert!(!p.rapido, "deveria ter voltado ao caminho normal");
 }
+
+#[test]
+fn acha_as_centrais_que_existem_sem_guardar_os_bytes() {
+    let (sim, enviados) = OnixSimulado::novo();
+    let mut elm = conectar(sim);
+    let achadas = procurar_centrais(&mut elm, &AtomicBool::new(false), |_| {});
+    let enderecos: Vec<u8> = achadas.iter().map(|(u, _)| *u).collect();
+    // Carroceria (DA40) responde ao F186; motor e câmbio recusam (0x31).
+    assert_eq!(enderecos, [0x11, 0x18, 0x40], "{achadas:?}");
+    assert_eq!(achadas[2].1, "responde");
+    assert_eq!(achadas[0].1, "nao_existe");
+    // Só pedidos de leitura (serviço 22) e comandos AT saíram.
+    for cmd in enviados.lock().unwrap().iter() {
+        assert!(check_terminal_command(cmd).is_ok(), "{cmd}");
+    }
+}
+
+#[test]
+fn varre_uma_central_nova_e_grava_com_o_endereco_dela() {
+    let (sim, _) = OnixSimulado::novo();
+    let mut elm = conectar(sim);
+    let (fim, linhas) = varrer_tudo(&mut elm, Central::Outra(0x40), (0xF185, 0xF187));
+    assert_eq!(fim, Fim::Terminou);
+    assert_eq!(achar(&linhas, 0xF186), &Resultado::Responde(vec![0x01]));
+    assert_eq!(achar(&linhas, 0xF185), &Resultado::NaoExiste);
+    let texto = linhas
+        .iter()
+        .map(Linha::texto)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(texto.contains("DA40;F186;responde;01"), "{texto}");
+    // Lida de volta, a linha volta como a mesma central.
+    assert!(
+        ler_varredura(&texto)
+            .iter()
+            .all(|l| l.central == Central::Outra(0x40))
+    );
+    assert_eq!(Central::de_sigla("DA11"), Some(Central::Motor));
+    assert_eq!(Central::de_sigla("da18"), Some(Central::Cambio));
+    assert_eq!(Central::de_sigla("40"), Some(Central::Outra(0x40)));
+    assert_eq!(Central::de_sigla("DAF1"), None, "F1 é o testador");
+    assert_eq!(Central::de_sigla("DA4"), None);
+}

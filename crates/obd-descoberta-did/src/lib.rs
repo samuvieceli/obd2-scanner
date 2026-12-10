@@ -19,39 +19,62 @@ use serde::Deserialize;
 
 pub mod sim;
 
-/// Centrais que a ferramenta sabe perguntar. Os endereços são os que o
-/// Onix 2022 respondeu nos ensaios de 04–05/12/2026 (motor) e os do mesmo
-/// padrão da GM para o câmbio.
+/// Centrais que a ferramenta sabe perguntar. Motor e câmbio são os endereços
+/// que o Onix 2022 respondeu nos ensaios de 04–05/12/2026 (motor) e os do
+/// mesmo padrão da GM para o câmbio. [`Central::Outra`] é qualquer outro
+/// endereço de 29 bits (`DAxx`), achado por [`procurar_centrais`]: carroceria,
+/// direção, freios, painel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Central {
     Motor,
     Cambio,
+    Outra(u8),
 }
 
 impl Central {
+    /// As duas centrais da varredura padrão.
     pub const TODAS: [Central; 2] = [Central::Motor, Central::Cambio];
 
-    /// Sigla usada no OBDb e nos arquivos: `DA11` ou `DA18`.
-    pub fn sigla(self) -> &'static str {
+    fn unidade(self) -> u8 {
         match self {
-            Central::Motor => "DA11",
-            Central::Cambio => "DA18",
+            Central::Motor => 0x11,
+            Central::Cambio => 0x18,
+            Central::Outra(u) => u,
         }
     }
 
-    pub fn nome(self) -> &'static str {
+    /// Sigla usada no OBDb e nos arquivos: `DA11`, `DA18`, `DA40`...
+    pub fn sigla(self) -> String {
+        format!("DA{:02X}", self.unidade())
+    }
+
+    pub fn nome(self) -> String {
         match self {
-            Central::Motor => "motor",
-            Central::Cambio => "câmbio",
+            Central::Motor => "motor".into(),
+            Central::Cambio => "câmbio".into(),
+            Central::Outra(_) => self.sigla(),
         }
     }
 
+    /// `DA11`, `da40` ou só `40`. O endereço do testador (F1) não vale.
     pub fn de_sigla(s: &str) -> Option<Self> {
-        Self::TODAS.into_iter().find(|c| c.sigla() == s)
+        let s = s.trim();
+        let hex = match s.get(..2) {
+            Some(p) if p.eq_ignore_ascii_case("DA") && s.len() == 4 => &s[2..],
+            _ if s.len() == 2 => s,
+            _ => return None,
+        };
+        let u = u8::from_str_radix(hex, 16).ok()?;
+        Some(match u {
+            0xF1 => return None,
+            0x11 => Central::Motor,
+            0x18 => Central::Cambio,
+            u => Central::Outra(u),
+        })
     }
 
     pub fn endereco(self) -> Addressing {
-        let unidade = &self.sigla()[2..];
+        let unidade = format!("{:02X}", self.unidade());
         Addressing {
             header: format!("DA{unidade}F1"),
             receive: format!("18DAF1{unidade}"),
@@ -149,6 +172,45 @@ fn de_erro(e: ObdError) -> Resultado {
         ObdError::NoData | ObdError::Timeout => Resultado::Silencio,
         e => Resultado::Erro(e.to_string()),
     }
+}
+
+/// Identificador que toda central de diagnóstico tem (sessão ativa).
+/// Serve só para saber quem responde: o conteúdo nunca é guardado.
+const DID_SESSAO: u16 = 0xF186;
+
+/// Endereços que a ferramenta não pergunta: o do testador (F1).
+fn endereco_valido(u: u8) -> bool {
+    u != 0xF1
+}
+
+/// Descobre quais centrais existem no carro. Pergunta o identificador `F186`
+/// (só leitura) a cada endereço `DA00`..`DAFF` e anota quem respondeu, mesmo
+/// com recusa: uma recusa também prova que a central existe. Guarda só o
+/// endereço e o tipo de resposta, nunca os bytes.
+///
+/// `progresso` recebe quantos endereços já foram perguntados (de 256).
+/// Para quando `parar` fica verdadeiro.
+pub fn procurar_centrais(
+    elm: &mut Elm327,
+    parar: &AtomicBool,
+    mut progresso: impl FnMut(usize),
+) -> Vec<(u8, String)> {
+    let mut achadas = Vec::new();
+    for (i, u) in (0..=0xFFu8).filter(|&u| endereco_valido(u)).enumerate() {
+        if parar.load(Ordering::Relaxed) {
+            break;
+        }
+        progresso(i);
+        let tipo = match perguntar(elm, Central::Outra(u), DID_SESSAO) {
+            // Os bytes da resposta são descartados de propósito.
+            Resultado::Responde(_) => "responde".to_string(),
+            Resultado::NaoExiste => "nao_existe".to_string(),
+            Resultado::Condicao(c) => format!("condicao_{c:02X}"),
+            Resultado::Silencio | Resultado::Erro(_) => continue,
+        };
+        achadas.push((u, tipo));
+    }
+    achadas
 }
 
 /// Faz as perguntas, pelo caminho rápido quando dá.
@@ -441,7 +503,14 @@ pub fn rodada(
 /// responderam, com o nome do OBDb quando há.
 pub fn resumo(linhas: &[Linha]) -> String {
     let mut t = String::new();
-    for central in Central::TODAS {
+    let mut centrais: Vec<Central> = Vec::new();
+    for l in linhas {
+        if !centrais.contains(&l.central) {
+            centrais.push(l.central);
+        }
+    }
+    centrais.sort_by_key(|c| (c.unidade() != 0x11, c.unidade() != 0x18, c.unidade()));
+    for central in centrais {
         let da: Vec<&Linha> = linhas.iter().filter(|l| l.central == central).collect();
         if da.is_empty() {
             continue;

@@ -5,7 +5,7 @@ A **separate** tool (not part of the installer) that finds out which Chevrolet-s
 ## What it does (and does not do)
 
 - **Read only.** Every question uses service `22` ("read data by identifier"), the same one the program already uses for the oil temperature. It goes through the program's read-only filter. It does not clear codes, open a diagnostic session, ask the control unit for a password or drive any part (rules P1 and P2).
-- It only talks to two control units, at the addresses the 2022 Onix answered on: engine (`DA11`) and transmission (`DA18`).
+- By default it only talks to the two control units the 2022 Onix answered on: engine (`DA11`) and transmission (`DA18`). With `--listar-centrais` and `--central DA40` (an example) it also asks the car's other control units, such as body, steering and brakes. It still only reads.
 - **It does not keep the VIN.** The files only carry the model year.
 - It reads the trouble codes at the start and at the end and warns when a new one appears. If one does, **do not clear it**: send the screen text and the files for analysis.
 - Every 200 questions, and after 3 silent answers in a row, it checks that the engine still answers the standard RPM reading. If it does not, the tool stops by itself. In recording mode, 3 rounds in a row without any standard reading also end it.
@@ -28,6 +28,14 @@ At the end it shows and saves a summary (`descoberta-onix.resumo.txt`) with ever
 Expected time: with the fast path, about 20 minutes per unit; without it, more than an hour per unit. It can be split over several days.
 
 `--so-candidatas` asks only the candidates (about 2 minutes). `--central motor` or `--central cambio` limits it to one unit. `--faixa 1000-1FFF` limits the full sweep to a range.
+
+### Other control units (lights, steering, brakes, cluster)
+
+Lights, steering and the gear lever are probably not on the engine control unit. To find where they are:
+
+1. `.\obd2-descoberta.exe --listar-centrais` asks identifier `F186` (active session, which every diagnostic control unit has) at each address `DA00` to `DAFF`, in about 2 minutes, and writes `centrais-onix.csv` with who answered. **Only the address and the kind of answer are kept, never the bytes.**
+2. `.\obd2-descoberta.exe --central DA40 --arquivo descoberta-outras.csv` sweeps all 65,536 numbers of a new control unit (replace `DA40` with the address found). The file is separate so it does not mix with the engine's.
+3. Recording reads the readings from any file: `.\obd2-descoberta.exe --gravar --arquivo descoberta-outras.csv`. Without `--central`, it uses every control unit in the file.
 
 ### Recording (trip 2 to the car): how each reading changes
 
