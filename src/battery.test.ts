@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { BatteryTest, gradeCharge, gradeRest, overall } from "./battery";
 
 /** Feeds `volts` every `dt` seconds from `t0`; returns the next time. */
-function feed(b: BatteryTest, t0: number, n: number, dt: number, volts: (i: number) => number, rpm?: number): number {
+function feed(b: BatteryTest, t0: number, n: number, dt: number, volts: (i: number) => number, rpm = b.step === "rest" ? 0 : undefined): number {
   for (let i = 0; i < n; i++) b.push(t0 + i * dt, volts(i), rpm);
   return t0 + n * dt;
 }
@@ -64,6 +64,88 @@ describe("battery test", () => {
     feed(b, 0, 50, 0.1, () => 14.1);
     expect(b.step).toBe("rest");
     expect(b.status().hold).toBe("engine_running");
+  });
+
+  it("requires a zero RPM reading or explicit confirmation of ignition-off rest", () => {
+    const b = new BatteryTest();
+    for (let t = 0; t <= 10; t++) b.push(t, 12.6);
+    expect(b.result.rest).toBeUndefined();
+    expect(b.status().hold).toBe("rest_unconfirmed");
+    b.confirmRestEngineOff();
+    for (let t = 11; t <= 14; t++) b.push(t, 12.6);
+    expect(b.result.rest).toMatchObject({ volts: 12.6, grade: "ok" });
+  });
+
+  it("requires measured zero RPM during ignition-on rest", () => {
+    const b = new BatteryTest();
+    b.restWithIgnitionOn();
+    for (let t = 0; t <= 10; t++) b.push(t, 12.6);
+    expect(b.result.rest).toBeUndefined();
+    expect(b.status().hold).toBe("rest_no_rpm");
+    feed(b, 11, 4, 1, () => 12.6, 0);
+    expect(b.result).toMatchObject({ rest: { grade: "ok" }, restIgnitionOn: true });
+  });
+
+  it("rejects a running engine even at rest voltage and after manual confirmation", () => {
+    const b = new BatteryTest();
+    b.push(0, 12.6);
+    b.confirmRestEngineOff();
+    b.push(1, 12.6);
+    b.push(2, 12.6, 800);
+    expect(b.status()).toMatchObject({ hold: "engine_running", progress: 0 });
+    b.push(3, 12.6);
+    expect(b.needsRestConfirmation()).toBe(true);
+    expect(b.result.rest).toBeUndefined();
+  });
+
+  it("restarts rest after a voltage gap and accepts a slow, continuous run", () => {
+    const b = new BatteryTest();
+    b.push(0, 12.6, 0);
+    b.push(17, 12.6, 0);
+    expect(b.result.rest).toBeUndefined();
+    expect(b.status()).toMatchObject({ progress: 0, interruption: "sample_gap" });
+    feed(b, 18.5, 2, 1.5, () => 12.6, 0);
+    expect(b.result.rest).toMatchObject({ grade: "ok" });
+  });
+
+  it("restarts both charge phases after sparse readings", () => {
+    const b = new BatteryTest();
+    b.skip();
+    b.skip();
+    b.push(0, 14, 800);
+    b.push(30, 14, 800);
+    expect(b.result.idle).toBeUndefined();
+    expect(b.status()).toMatchObject({ progress: 0, interruption: "sample_gap" });
+    feed(b, 31.5, 4, 1.5, () => 14, 800);
+    expect(b.result.idle).toMatchObject({ grade: "ok" });
+    b.push(37.5, 14, 2000);
+    b.push(67.5, 14, 2000);
+    expect(b.result.loaded).toBeUndefined();
+    expect(b.status()).toMatchObject({ charge: "loaded", progress: 0, interruption: "sample_gap" });
+    feed(b, 69, 4, 1.5, () => 14, 2000);
+    expect(b.result.loaded).toMatchObject({ grade: "ok" });
+    expect(b.step).toBe("done");
+  });
+
+  it("clears the window even when loss of voltage arrives before the next valid reading", () => {
+    const b = new BatteryTest();
+    feed(b, 0, 3, 1, () => 12.6, 0);
+    b.push(4, undefined, 0);
+    expect(b.status()).toMatchObject({ progress: 0, interruption: "sample_gap" });
+    expect(b.result.rest).toBeUndefined();
+  });
+
+  it("clears a charge window on adapter reset even when the next sample arrives promptly", () => {
+    const b = new BatteryTest();
+    b.skip();
+    b.skip();
+    feed(b, 0, 5, 1, () => 14, 800);
+    b.adapterReset();
+    b.push(5, 14, 800);
+    expect(b.status()).toMatchObject({ progress: 0, interruption: "connection_lost" });
+    expect(b.result.idle).toBeUndefined();
+    feed(b, 6, 5, 1, () => 14, 800);
+    expect(b.result.idle).toMatchObject({ grade: "ok" });
   });
 
   it("says when the start was not seen", () => {

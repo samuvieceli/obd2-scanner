@@ -1,6 +1,6 @@
 // Guided battery and alternator test.
 //
-// Pure logic, no DOM: it receives voltage samples (and RPM in the last step)
+// Pure logic, no DOM: it receives voltage and RPM samples
 // and moves through three steps on its own:
 //
 // 1. rest   – ignition off, engine off: the adapter measures the battery
@@ -75,9 +75,12 @@ export interface BatteryStatus {
   progress: number;
   /** The car is not where the step needs it (key under `battery.hold`). */
   hold?: string;
+  interruption?: "sample_gap" | "connection_lost";
 }
 
 const REST_S = 3;
+/** Maximum time between valid voltage readings during rest and charge. */
+const MAX_VOLTAGE_GAP_S = 1.5;
 const REST_SPREAD = 0.2;
 const CRANK_DROP = 0.8;
 const RUNNING_V = 13.0;
@@ -139,26 +142,55 @@ export class BatteryTest {
   private lastT: number | undefined;
   private resetDuringCrank = false;
   private hold: string | undefined;
+  private interruption: BatteryStatus["interruption"];
+  private restConfirmed = false;
 
-  /** Feeds one sample. `rpm` is only needed in the charge step. */
-  push(t: number, volts: number, rpm?: number) {
+  /** Feeds one frame, including frames with no fresh voltage reading. */
+  push(t: number, volts?: number, rpm?: number) {
+    if (!Number.isFinite(t) || this.step === "done") return;
     this.hold = undefined;
+    const lastVoltage = this.window.at(-1);
+    if (lastVoltage && (t <= lastVoltage[0] || t - lastVoltage[0] > MAX_VOLTAGE_GAP_S)) {
+      this.window = [];
+      this.interruption = "sample_gap";
+    }
     this.lastT = t;
-    if (this.step === "rest") this.pushRest(t, volts, rpm);
-    else if (this.step === "crank") this.pushCrank(t, volts, rpm);
-    else if (this.step === "charge") this.pushCharge(t, volts, rpm);
+    const validVolts = Number.isFinite(volts) ? volts : undefined;
+    const validRpm = rpm !== undefined && Number.isFinite(rpm) && rpm >= 0 ? rpm : undefined;
+    if (this.step === "rest") this.pushRest(t, validVolts, validRpm);
+    else if (this.step === "charge") this.pushCharge(t, validVolts, validRpm);
+    else if (validVolts !== undefined) this.pushCrank(t, validVolts, validRpm);
   }
 
   /** The adapter restarted (typical during cranking: its supply dips too). */
   adapterReset() {
+    if (this.step === "rest" || this.step === "charge") {
+      this.window = [];
+      this.restConfirmed = false;
+      this.interruption = "connection_lost";
+      return;
+    }
     if (this.step === "crank") this.resetDuringCrank = true;
+  }
+
+  needsRestConfirmation(): boolean {
+    return this.step === "rest" && !this.ignitionOn && !this.restConfirmed && this.hold === "rest_unconfirmed";
+  }
+
+  /** With the ignition off, the ECU may be unable to report RPM. */
+  confirmRestEngineOff() {
+    if (!this.needsRestConfirmation()) return;
+    this.restConfirmed = true;
+    this.window = [];
+    this.hold = undefined;
   }
 
   /** Measures the rest with the ignition on (lower limits) from now on. */
   restWithIgnitionOn() {
-    if (this.step !== "rest" || this.ignitionOn) return;
+    if (this.step !== "rest") return;
     this.ignitionOn = true;
     this.window = [];
+    this.interruption = undefined;
   }
 
   /** Goes to the next step without a measurement for this one. */
@@ -167,15 +199,15 @@ export class BatteryTest {
     else if (this.step === "crank") this.endCrank(true);
     else if (this.step === "charge") this.step = "done";
     this.window = [];
+    this.interruption = undefined;
   }
 
   /**
-   * Whether the screen should read the RPM too: in the charge step, and in
-   * the crank step after a while without a dip (to see the engine running
-   * when the voltage alone cannot tell).
+   * Check engine state during rest and charge. During cranking, keep all
+   * voltage samples and request RPM only if the dip has not appeared.
    */
   needsRpm(): boolean {
-    if (this.step === "charge") return true;
+    if (this.step === "rest" || this.step === "charge") return true;
     if (this.step !== "crank" || this.dip.length || this.crankSince === undefined || this.lastT === undefined) return false;
     return this.lastT - this.crankSince >= CRANK_RPM_AFTER_S;
   }
@@ -184,21 +216,26 @@ export class BatteryTest {
     const need = this.step === "rest" ? REST_S : CHARGE_S;
     const span = this.window.length ? this.window[this.window.length - 1][0] - this.window[0][0] : 0;
     const progress = this.step === "crank" || this.step === "done" ? 0 : Math.min(1, span / need);
-    return { step: this.step, charge: this.step === "charge" ? this.charge : undefined, progress, hold: this.hold };
+    return {
+      step: this.step, charge: this.step === "charge" ? this.charge : undefined,
+      progress, hold: this.hold, interruption: this.interruption,
+    };
   }
 
-  private pushRest(t: number, v: number, rpm?: number) {
-    if (rpm !== undefined && rpm > 0) {
+  private pushRest(t: number, v?: number, rpm?: number) {
+    // Voltage alone can disqualify a reading but cannot establish engine-off.
+    if ((rpm !== undefined && rpm > 0) || (v !== undefined && v >= RUNNING_V)) {
+      this.restConfirmed = false;
       this.hold = "engine_running";
       this.window = [];
       return;
     }
-    // Engine already running: the alternator voltage is not a rest value.
-    if (v >= RUNNING_V) {
-      this.hold = "engine_running";
+    if (rpm === undefined && (this.ignitionOn || !this.restConfirmed)) {
+      this.hold = this.ignitionOn ? "rest_no_rpm" : "rest_unconfirmed";
       this.window = [];
       return;
     }
+    if (v === undefined) return;
     this.window.push([t, v]);
     const vs = this.window.map((w) => w[1]);
     if (Math.max(...vs) - Math.min(...vs) > REST_SPREAD) {
@@ -210,6 +247,7 @@ export class BatteryTest {
       this.result.rest = gradeRest(median(vs), this.ignitionOn);
       this.result.restIgnitionOn = this.ignitionOn;
       this.window = [];
+      this.interruption = undefined;
       this.step = "crank";
     }
   }
@@ -248,17 +286,19 @@ export class BatteryTest {
     this.window = [];
   }
 
-  private pushCharge(t: number, v: number, rpm?: number) {
+  private pushCharge(t: number, v?: number, rpm?: number) {
     const [lo, hi] = this.charge === "idle" ? IDLE_RPM : LOADED_RPM;
     if (rpm === undefined || rpm < lo || rpm > hi) {
-      this.hold = rpm === undefined || rpm < 300 ? "engine_off" : this.charge === "idle" ? "not_idle" : "rpm_range";
+      this.hold = rpm === undefined ? "charge_no_rpm" : rpm < 300 ? "engine_off" : this.charge === "idle" ? "not_idle" : "rpm_range";
       this.window = [];
       return;
     }
+    if (v === undefined) return;
     this.window.push([t, v]);
     if (t - this.window[0][0] < CHARGE_S) return;
     const reading = gradeCharge(median(this.window.map((w) => w[1])));
     this.window = [];
+    this.interruption = undefined;
     if (this.charge === "idle") {
       this.result.idle = reading;
       this.charge = "loaded";

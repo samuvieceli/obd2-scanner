@@ -178,7 +178,7 @@ function batteryPanel(box: HTMLElement): () => void {
   const render = () => {
     const st = test.status();
     const r = test.result;
-    const phaseKey = `${test.ignitionOn}:${st.step}:${st.charge}:${st.hold ?? ""}:${st.progress > 0}:${Boolean(r.rest)}:${Boolean(r.crank)}:${Boolean(r.idle)}:${Boolean(r.loaded)}:${r.crank === null ? r.crankMissed : ""}:${isDemo()}`;
+    const phaseKey = `${test.ignitionOn}:${st.step}:${st.charge}:${st.hold ?? ""}:${st.interruption ?? ""}:${st.progress > 0}:${Boolean(r.rest)}:${Boolean(r.crank)}:${Boolean(r.idle)}:${Boolean(r.loaded)}:${r.crank === null ? r.crankMissed : ""}:${isDemo()}`;
     if (phaseKey === renderedPhase) {
       if (progressEl && st.progress > 0) progressEl.value = st.progress;
       return;
@@ -207,6 +207,13 @@ function batteryPanel(box: HTMLElement): () => void {
           }, "ghost", { class: "btn btn-ghost btn-sm" })));
         }
         if (st.hold && !demoCharge) body.push(h("p", { class: "warn-text small" }, t(`battery.hold.${st.hold}`)));
+        if (test.needsRestConfirmation() && !isDemo()) {
+          body.push(button(t("battery.confirmRest"), () => {
+            test.confirmRestEngineOff();
+            render();
+          }, "ghost"));
+        }
+        if (st.interruption) body.push(h("p", { class: "warn-text small", role: "status" }, t(`battery.interruption.${st.interruption}`)));
         if (st.progress > 0) {
           progressEl = h("progress", { max: 1, value: st.progress });
           body.push(progressEl);
@@ -297,20 +304,14 @@ function batteryPanel(box: HTMLElement): () => void {
     resultEl,
   );
 
-  let lastStep = test.step;
-  let lastCharge = test.charge;
-  let lastRpm = test.needsRpm();
   const onFrame = () => {
     const tS = state.lastFrameT;
     const v = fresh(vKey);
     rateEl.textContent = t("guided.rate", { rate: fmtNum(state.rateHz, 1) });
-    if (v === undefined || tS === undefined) return;
-    voltsEl.textContent = fmtV(v);
+    if (tS === undefined) return;
+    voltsEl.textContent = v === undefined ? "—" : fmtV(v);
     test.push(tS, v, fresh("rpm"));
-    if (test.step !== lastStep || test.charge !== lastCharge || test.needsRpm() !== lastRpm) void polling.set(keysFor());
-    lastStep = test.step;
-    lastCharge = test.charge;
-    lastRpm = test.needsRpm();
+    void polling.set(keysFor());
     render();
   };
   const onDropped = () => {
@@ -321,9 +322,11 @@ function batteryPanel(box: HTMLElement): () => void {
       void polling.set(keysFor());
     }
   };
-  // A restart of the adapter during cranking hides the real dip.
   const onLink = () => {
-    if (state.link?.state === "recovering" || state.link?.state === "reconnecting") test.adapterReset();
+    if (state.link?.state === "recovering" || state.link?.state === "reconnecting" || state.vehicleError) {
+      test.adapterReset();
+      render();
+    }
   };
 
   render();

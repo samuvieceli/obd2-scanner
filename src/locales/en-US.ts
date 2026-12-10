@@ -1150,8 +1150,16 @@ const enUS: Messages = {
         loaded: "Turn the headlights on and hold the engine near 2,000 rpm for about 5 seconds.",
       },
     },
+    confirmRest: "Confirm engine and ignition are off",
+    interruption: {
+      sample_gap: "The measurement restarted because voltage readings were missing.",
+      connection_lost: "The measurement restarted because the connection was interrupted.",
+    },
     hold: {
-      engine_running: "The engine seems to be running (alternator voltage). Stop the engine.",
+      rest_unconfirmed: "No engine speed reading. Confirm that the engine and ignition are off.",
+      rest_no_rpm: "Waiting for a 0 rpm reading to confirm the engine is off.",
+      charge_no_rpm: "Waiting for an engine speed reading to test the alternator.",
+      engine_running: "The engine speed or voltage suggests the engine may be running. Stop the engine.",
       engine_off: "The engine seems to be off. Start it to continue.",
       not_idle: "Waiting for idle (release the pedal).",
       rpm_range: "Waiting for the engine speed to be near 2,000 rpm.",

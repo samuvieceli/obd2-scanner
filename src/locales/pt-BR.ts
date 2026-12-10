@@ -1148,8 +1148,16 @@ const ptBR = {
         loaded: "Ligue os faróis e segure o motor perto de 2.000 rpm por uns 5 segundos.",
       },
     },
+    confirmRest: "Confirmar motor e ignição desligados",
+    interruption: {
+      sample_gap: "A medição reiniciou porque faltaram leituras de tensão.",
+      connection_lost: "A medição reiniciou porque a conexão foi interrompida.",
+    },
     hold: {
-      engine_running: "O motor parece ligado (tensão de alternador). Desligue o motor.",
+      rest_unconfirmed: "Sem leitura de rotação. Confirme que o motor e a ignição estão desligados.",
+      rest_no_rpm: "Aguardando leitura de 0 rpm para confirmar que o motor está desligado.",
+      charge_no_rpm: "Aguardando uma leitura de rotação para medir o alternador.",
+      engine_running: "A rotação ou a tensão indica que o motor pode estar ligado. Desligue o motor.",
       engine_off: "O motor parece desligado. Ligue o motor para continuar.",
       not_idle: "Esperando a marcha lenta (solte o acelerador).",
       rpm_range: "Esperando a rotação perto de 2.000 rpm.",
