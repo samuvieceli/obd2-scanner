@@ -1,0 +1,73 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { api, type TestResult } from "./api";
+import { setLang, t } from "./i18n";
+import { state } from "./store";
+import { mount } from "./views/diagnostics";
+import { diagnosticParameterMode } from "./views/parameter-modes";
+
+const passed: TestResult = {
+  mid: 1, tid: 7, uas_id: 1, value: 5, min: 0, max: 10,
+  unit: "", scaled: true, passed: true, group: "o2_sensor", index: 1, test: null,
+};
+const failed: TestResult = { ...passed, tid: 8, value: 11, passed: false, completed: true };
+const pending: TestResult = { ...passed, tid: 9, value: 0, max: 0, completed: false };
+
+beforeEach(() => {
+  setLang("pt-BR");
+  state.connection = "connected";
+  state.adapter = {
+    version: "ELM327", protocol: "CAN", protocol_number: "6", transport: "Serial",
+    likely_clone: false, supported_pids: [], unsupported_at: [],
+  };
+});
+
+afterEach(() => {
+  state.connection = "disconnected";
+  state.adapter = null;
+  state.mode06 = null;
+  document.body.replaceChildren();
+  vi.restoreAllMocks();
+});
+
+function testsSection(tests: TestResult[]): HTMLElement {
+  state.mode06 = tests;
+  const root = document.createElement("div");
+  const dispose = mount(root);
+  dispose?.();
+  return [...root.querySelectorAll("section")].find((section) => section.querySelector("h2")?.textContent === t("mode06.title"))!;
+}
+
+it("shows a neutral pending count when the central has only unfinished tests", () => {
+  const section = testsSection([pending, { ...pending, tid: 10, passed: false }]);
+  expect(section.textContent).toContain("2 testes não concluídos.");
+  expect(section.querySelector(".ok-text, .warn-text, .row-fail")).toBeNull();
+  expect([...section.querySelectorAll("tbody .badge")].map((badge) => badge.textContent)).toEqual([
+    t("mode06.notRun"), t("mode06.notRun"),
+  ]);
+});
+
+it("keeps a real failure and excludes unfinished tests from the total", () => {
+  const section = testsSection([passed, pending, failed]);
+  expect(section.querySelector(".warn-text")?.textContent).toBe("1 de 2 testes concluídos fora do limite.");
+  expect(section.textContent).toContain("1 teste não concluído.");
+  expect(section.querySelectorAll("tbody .row-fail")).toHaveLength(1);
+  expect(section.querySelector("tbody .row-fail .badge")?.textContent).toBe(t("mode06.failed"));
+});
+
+it("counts completed tests and preserves legacy results without the completion field", () => {
+  const section = testsSection([passed, { ...passed, tid: 8, completed: true }]);
+  expect(section.querySelector(".ok-text")?.textContent).toBe("2 testes concluídos dentro do limite.");
+  expect(section.textContent).not.toContain("não concluído");
+});
+
+it("uses the same status for tests read from the parameter picker", async () => {
+  vi.spyOn(api, "readMode06").mockResolvedValue([pending, failed, passed]);
+  const view = diagnosticParameterMode("tests");
+  document.body.append(view);
+  view.querySelector("button")?.click();
+  await vi.waitFor(() => expect(view.querySelectorAll("tbody tr")).toHaveLength(3));
+  expect([...view.querySelectorAll("tbody tr")].map((row) => row.lastElementChild?.textContent)).toEqual([
+    t("mode06.notRun"), t("mode06.failed"), t("mode06.passed"),
+  ]);
+});

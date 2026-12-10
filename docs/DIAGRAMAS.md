@@ -319,6 +319,7 @@ flowchart LR
         ppmod["prepurchase.ts<br/>semáforo de cada item,<br/>histórico e comparação"]
         ppreport["views/prepurchase-report.ts<br/>relatório pré-compra"]
         m06hints["mode06hints.ts<br/>indícios dos testes<br/>da central (Modo 06)"]
+        m06status["mode06.ts<br/>aprovados, reprovados<br/>e pendentes"]
         dtcadvice["dtcadvice.ts<br/>aviso de código da montadora<br/>sem descrição confiável"]
         dtcpat["dtcpatterns.ts<br/>o que os códigos<br/>indicam juntos"]
         makerts["maker.ts + views/maker-picker.ts<br/>modelo do carro e parâmetros<br/>do fabricante no Painel"]
@@ -374,6 +375,7 @@ flowchart LR
     charts -- "gravação aberta: zoom sincronizado, modo sobrepor,<br/>marcadores na timeline e linha interrompida em cada lacuna" --> playback
     store --> calc
     diagnostics --> m06hints
+    diagnostics & reportview & ppmod & m06hints --> m06status
     dashboard --> summary
     summary --> trip & cost & share
     summary --> drives

@@ -1087,6 +1087,8 @@ const ptBR = {
         misfire_multiple: "{count} cilindros com falhas: algo que todos dividem (combustível, entrada de ar, bobina única).",
         misfire_general: "O teste geral de falhas de combustão foi reprovado pela central.",
         notSupported: "Não verificado: o carro não informa as falhas por cilindro.",
+        notCompleted: "Não verificado: a central ainda não concluiu os testes de falha de combustão.",
+        partiallyCompleted: "{n} {n|teste ainda não foi concluído|testes ainda não foram concluídos}. Confira de novo após dirigir.",
       },
       catalyst: {
         title: "Catalisador (Modo 06)",
@@ -1096,6 +1098,7 @@ const ptBR = {
         catalyst_near_limit: "O catalisador passou, mas perto do limite: está envelhecendo.",
         notSupported: "Não verificado: o carro não informa o teste do catalisador.",
         notCompleted: "Não verificado: a central ainda não fez este teste. Acontece quando os códigos foram apagados ou a bateria foi desligada há pouco. Pergunte ao vendedor e, se puder, repita depois de alguns dias de uso.",
+        partiallyCompleted: "{n} {n|teste ainda não foi concluído|testes ainda não foram concluídos}. Confira de novo após dirigir.",
       },
       o2: {
         title: "Sondas lambda (Modo 06)",
@@ -1105,6 +1108,7 @@ const ptBR = {
         o2_heater_test_failed: "O aquecedor da sonda {sensor} do banco {bank} falhou no teste da central.",
         notSupported: "Não verificado: o carro não informa os testes das sondas.",
         notCompleted: "Não verificado: a central ainda não fez estes testes. Acontece quando os códigos foram apagados ou a bateria foi desligada há pouco. Pergunte ao vendedor e, se puder, repita depois de alguns dias de uso.",
+        partiallyCompleted: "{n} {n|teste ainda não foi concluído|testes ainda não foram concluídos}. Confira de novo após dirigir.",
       },
       idle_findings: {
         title: "Alertas em marcha lenta",
@@ -1423,8 +1427,9 @@ const ptBR = {
     read: "Ler testes",
     onlyCan: "Disponível apenas em carros com rede CAN (a maioria dos fabricados a partir de 2008–2010).",
     none: "O veículo não informou resultados de testes.",
-    summaryFailed: "{failed} de {total} testes fora do limite.",
-    summaryOk: "Todos os {total} testes dentro do limite.",
+    summaryFailed: "{failed} de {total} {total|teste concluído|testes concluídos} fora do limite.",
+    summaryOk: "{total} {total|teste concluído|testes concluídos} dentro do limite.",
+    summaryPending: "{total} {total|teste não concluído|testes não concluídos}.",
     monitor: "Monitor",
     test: "Teste",
     value: "Valor",

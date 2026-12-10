@@ -3,6 +3,7 @@ import { api, type DtcInfo, type TestResult } from "../api";
 import { fmtNum, getLang, pidText, t } from "../i18n";
 import { emit, isDemo, on, state } from "../store";
 import { dtcPatterns } from "../dtcpatterns";
+import { compareMode06, mode06Result, summarizeMode06 } from "../mode06";
 import { mode06Hints } from "../mode06hints";
 import { copyCard, drawCard, type Line } from "../share";
 import { findingLine, findingList } from "./findings";
@@ -253,15 +254,16 @@ export function mount(root: HTMLElement) {
       m06Box.append(h("p", { class: "muted" }, t("mode06.none")));
       return;
     }
-    const failed = list.filter((r) => !r.passed).length;
-    const sorted = [...list].sort((a, b) => Number(a.passed) - Number(b.passed) || a.mid - b.mid || a.tid - b.tid);
-    m06Box.append(
-      h(
+    const { passed, failed, notRun } = summarizeMode06(list);
+    const total = passed + failed;
+    if (total) {
+      m06Box.append(h(
         "p",
         { class: failed ? "warn-text" : "ok-text" },
-        failed ? t("mode06.summaryFailed", { failed, total: list.length }) : t("mode06.summaryOk", { total: list.length }),
-      ),
-    );
+        failed ? t("mode06.summaryFailed", { failed, total }) : t("mode06.summaryOk", { total }),
+      ));
+    }
+    if (notRun) m06Box.append(h("p", { class: "muted" }, t("mode06.summaryPending", { total: notRun })));
     const hints = mode06Hints(list);
     if (hints.length) m06Box.append(h("h4", null, t("mode06.hints")), findingList(hints));
     m06Box.append(
@@ -279,10 +281,11 @@ export function mount(root: HTMLElement) {
           h(
             "tbody",
             null,
-            sorted.map((r) =>
-              h(
+            [...list].sort(compareMode06).map((r) => {
+              const result = mode06Result(r);
+              return h(
                 "tr",
-                { class: r.passed ? "" : "row-fail" },
+                { class: result === "failed" ? "row-fail" : "" },
                 h("td", null, monitorName(r)),
                 h("td", { title: r.scaled ? "" : t("mode06.rawNote") }, testName(r), r.scaled ? null : " *"),
                 h("td", { class: "num" }, fmtTest(r, r.value)),
@@ -290,12 +293,12 @@ export function mount(root: HTMLElement) {
                 h(
                   "td",
                   null,
-                  r.completed === false
+                  result === "notRun"
                     ? h("span", { class: "badge", title: t("mode06.notRunHelp") }, t("mode06.notRun"))
-                    : h("span", { class: `badge ${r.passed ? "badge-ok" : "badge-danger"}` }, r.passed ? t("mode06.passed") : t("mode06.failed")),
+                    : h("span", { class: `badge ${result === "passed" ? "badge-ok" : "badge-danger"}` }, t(`mode06.${result}`)),
                 ),
-              ),
-            ),
+              );
+            }),
           ),
         ),
       ),

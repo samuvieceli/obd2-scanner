@@ -96,12 +96,17 @@ describe("diagnostic report from a recording", () => {
     const html = buildReportHtml(report({
       diagnostics: [
         { moment: "start", t_ms: 0, mode06: [test(1, true)] },
-        { moment: "end", t_ms: 600_000, mode06: [test(25, false)] },
+        { moment: "end", t_ms: 600_000, mode06: [{ ...test(0, true), completed: false }, test(25, false)] },
       ],
     }));
     const mode06 = html.slice(html.indexOf(t("mode06.title")));
     expect(mode06).toContain(t("report.readAtEnd"));
-    expect(mode06).toContain(t("mode06.failed"));
+    const failed = `<b>${t("mode06.failed")}</b>`;
+    const pending = t("mode06.notRun");
+    expect(mode06).toContain(failed);
+    expect(mode06).toContain(pending);
+    expect(mode06).not.toContain(`<b>${pending}</b>`);
+    expect(mode06.indexOf(failed)).toBeLessThan(mode06.indexOf(pending));
   });
 
   it("shows codes read at the start and those that appeared by the end", () => {

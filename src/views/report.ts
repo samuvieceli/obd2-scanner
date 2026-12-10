@@ -3,6 +3,7 @@
 // Mode 06) and what happened along the trip (minimum, average and maximum
 // of each parameter, findings, charts of the main parameters).
 import { fmtNum, getLang, msgs, pidText, t } from "../i18n";
+import { compareMode06, mode06Result } from "../mode06";
 import { escapeHtml as e, decimalsFor, displayValue, fmtValue, unitOf } from "../ui";
 import { dtcPatterns } from "../dtcpatterns";
 import { findingCausesHtml, findingText } from "./findings";
@@ -359,15 +360,19 @@ export function buildReportHtml(r: RecordingReport, name?: string, opts?: Report
   // and catalyst test), failed tests first.
   const monitors = [...diag].reverse().find((snap) => snap.mode06?.length);
   if (monitors?.mode06) {
-    const sorted = [...monitors.mode06].sort((a, b) => Number(a.passed) - Number(b.passed) || a.mid - b.mid);
+    const sorted = [...monitors.mode06].sort(compareMode06);
     parts.push(`<h2>${e(t("mode06.title"))}</h2>`, readWhen(monitors, "start"));
     parts.push(
       table(
-        sorted.map((x) => [
-          `${monitorName(x)} — ${testName(x)}`,
-          `${x.completed === false ? e(t("mode06.notRun")) : x.passed ? e(t("mode06.passed")) : `<b>${e(t("mode06.failed"))}</b>`}: ${e(fmtTest(x, x.value))} <span class="muted">(${e(fmtTest(x, x.min))} … ${e(fmtTest(x, x.max))})</span>`,
-          true,
-        ]),
+        sorted.map((x) => {
+          const result = mode06Result(x);
+          const label = e(t(`mode06.${result}`));
+          return [
+            `${monitorName(x)} — ${testName(x)}`,
+            `${result === "failed" ? `<b>${label}</b>` : label}: ${e(fmtTest(x, x.value))} <span class="muted">(${e(fmtTest(x, x.min))} … ${e(fmtTest(x, x.max))})</span>`,
+            true,
+          ];
+        }),
       ),
     );
   }
