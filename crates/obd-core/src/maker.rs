@@ -662,7 +662,7 @@ mod tests {
             assert!(params(model, year, "pt-BR").is_empty());
         }
         let readings = params(model, Some(2022), "pt-BR");
-        assert_eq!(readings.len(), 19);
+        assert_eq!(readings.len(), 22);
         let oil = &readings[0];
         assert!(oil.verified);
         assert_eq!(oil.name, "Temperatura do óleo do motor");
@@ -686,7 +686,7 @@ mod tests {
             .collect();
         assert_eq!(
             verified,
-            ["005C", "1141", "11A1", "3201", "009D", "4DC0", "1940", "1564", "20E3", "328A", "12C3"]
+            ["005C", "1141", "11A1", "3201", "009D", "4DC0", "1940", "1564", "20E3", "328A", "12C3", "0062", "009E"]
         );
         assert!(
             readings
@@ -717,6 +717,10 @@ mod tests {
             ("mfr_onix_injection_time", &[0x00, 0x7B], 1.845),
             ("mfr_onix_air_filter_life", &[0x00, 0x50], 80.0),
             ("mfr_onix_misfire_cyl3", &[0x00, 0x04], 4.0),
+            // Recorded in the 2026-12-09 drive: 0x87 is 10 % of 159 Nm.
+            ("mfr_onix_torque", &[0x87], 15.9),
+            ("mfr_onix_torque_demand", &[0x7D], 0.0),
+            ("mfr_onix_exhaust_flow", &[0x00, 0x27], 7.8),
         ] {
             let got = decode(find(key).unwrap().0, data).unwrap();
             assert!((got - value).abs() < 0.01, "{key}: {got} != {value}");

@@ -453,6 +453,78 @@
           "rate": "slow"
         }
       ]
+    },
+    {
+      "hdr": "DA11",
+      "rax": "18DAF111",
+      "svc": 34,
+      "id": "0062",
+      "signals": [
+        {
+          "key": "mfr_onix_torque",
+          "name": "Engine actual torque",
+          "name_pt": "Torque real do motor",
+          "description": "Torque the engine is delivering, from the engine control unit: the percentage of the reference torque (159 Nm, read at 22 0063 and constant in the test) minus 125. Verified on a Brazilian 2022 Onix: the power it gives (torque times rpm) is 0.93 kW per g/s of intake air, which is what the fuel energy predicts. It reached 126 Nm on a 31-minute drive.",
+          "description_pt": "Torque que o motor está entregando, informado pela central do motor: a porcentagem do torque de referência (159 N·m, lido em 22 0063 e constante no teste) menos 125. Conferida em um Onix 2022 brasileiro: a potência que resulta (torque vezes rotação) é de 0,93 kW por g/s de ar admitido, o que a energia do combustível prevê. Chegou a 126 N·m em 31 minutos de viagem.",
+          "group": "Engine",
+          "unit": "Nm",
+          "bix": 0,
+          "len": 8,
+          "factor": 1.59,
+          "add": -198.75,
+          "min": -50,
+          "max": 210,
+          "rate": "fast"
+        }
+      ]
+    },
+    {
+      "hdr": "DA11",
+      "rax": "18DAF111",
+      "svc": 34,
+      "id": "009E",
+      "signals": [
+        {
+          "key": "mfr_onix_exhaust_flow",
+          "name": "Exhaust gas flow",
+          "name_pt": "Vazão dos gases de escape",
+          "description": "Mass of exhaust gas leaving the engine, in kg/h (each unit is 0.2 kg/h). Verified on a Brazilian 2022 Onix: it equals intake air plus fuel (ratio 1.07 to the air flow, R² 0.90).",
+          "description_pt": "Massa de gases que sai do motor, em kg/h (cada unidade vale 0,2 kg/h). Conferida em um Onix 2022 brasileiro: é igual ao ar que entra mais o combustível (razão de 1,07 sobre o fluxo de ar, R² de 0,90).",
+          "group": "Engine",
+          "unit": "kg/h",
+          "bix": 0,
+          "len": 16,
+          "factor": 0.2,
+          "min": 0,
+          "max": 600,
+          "rate": "medium"
+        }
+      ]
+    },
+    {
+      "hdr": "DA11",
+      "rax": "18DAF111",
+      "svc": 34,
+      "id": "0061",
+      "dbg": true,
+      "signals": [
+        {
+          "key": "mfr_onix_torque_demand",
+          "name": "Engine demanded torque",
+          "name_pt": "Torque pedido ao motor",
+          "description": "Torque requested from the engine (driver and systems), same scale as the actual torque. Experimental: it follows the actual torque (R² 0.88) in a Brazilian 2022 Onix, but was not checked on its own.",
+          "description_pt": "Torque pedido ao motor (pelo motorista e pelos sistemas), na mesma escala do torque real. Experimental: acompanha o torque real (R² de 0,88) em um Onix 2022 brasileiro, mas não foi conferido sozinho.",
+          "group": "Engine",
+          "unit": "Nm",
+          "bix": 0,
+          "len": 8,
+          "factor": 1.59,
+          "add": -198.75,
+          "min": -50,
+          "max": 210,
+          "rate": "fast"
+        }
+      ]
     }
   ]
 }
