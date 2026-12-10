@@ -203,7 +203,7 @@ flowchart TB
     btn["Clear codes button"] --> confirm["Confirmation"] --> eng{"Asks the car now:<br/>RPM and speed, complete replies"}
     eng -- "zero RPM and speed within the deadline" --> clear["Sends 04"] --> reread["Reads the codes again<br/>and shows whether they went away"]
     eng -- "engine turning<br/>or car moving" --> no4["Refused: switch the engine off"]
-    eng -- "a reading is missing" --> no5["Refused: check that the ignition is on"]
+    eng -- "a reading is missing or incomplete" --> no5["Refused: check that the ignition is on"]
     send -- "AT that changes the configuration<br/>(ATZ, ATH1, ATSH...)" --> mark["Notes: configuration changed"]
     mark -- "meanwhile" --> pause["Live reading paused"]
     mark -- "on leaving the terminal" --> restore["Reconfigures the adapter<br/>as the program expects"]

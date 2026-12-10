@@ -76,7 +76,6 @@ impl Elm327 {
         }
     }
 
-    /// Clears trouble codes and turns the MIL off (mode 04).
     /// Clears trouble codes (mode 04), only with the engine stopped and the
     /// car standing still: refused with [`ObdError::Refused`]`("engine_running")`
     /// otherwise, or when the car does not say (see [`Self::engine_running`]).
@@ -170,7 +169,7 @@ impl Elm327 {
         }
         let msgs = filter_responses(messages, 0x01, &[pid])?;
         let mut best: Option<PidValue> = None;
-        let mut last_err = ObdError::NoData;
+        let mut decode_error = None;
         for m in &msgs {
             match def.decode_value(&m[2..]) {
                 Ok(value) => {
@@ -178,10 +177,18 @@ impl Elm327 {
                         best = Some(value);
                     }
                 }
-                Err(e) => last_err = e,
+                Err(error) => decode_error = Some(error),
             }
         }
-        best.ok_or(last_err)
+        match (best, decode_error) {
+            // A valid positive reading is enough to block a clear. A zero
+            // cannot confirm a stop if another unit's reading was incomplete.
+            (Some(value), Some(_)) if value.value == 0.0 => {
+                Err(ObdError::Refused("engine_unknown"))
+            }
+            (Some(value), _) => Ok(value),
+            (None, error) => Err(error.unwrap_or(ObdError::NoData)),
+        }
     }
 
     /// Monitor status since DTCs cleared (mode 01 PID 01). With several
