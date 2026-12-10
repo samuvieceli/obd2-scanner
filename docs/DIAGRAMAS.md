@@ -314,7 +314,7 @@ flowchart LR
         cost["cost.ts + fuels.ts<br/>combustíveis por região,<br/>custo e gasolina × etanol"]
         perf["perf.ts<br/>detecção 0-100 etc."]
         battery["battery.ts<br/>etapas e limites do<br/>teste de bateria"]
-        o2test["o2test.ts<br/>sondas e catalisador"]
+        o2test["o2test.ts<br/>temperatura e cobertura das sondas<br/>antes do resultado do catalisador"]
         trims["trims.ts<br/>mapa de correção<br/>de combustível"]
         ppmod["prepurchase.ts<br/>semáforo de cada item,<br/>histórico e comparação"]
         ppreport["views/prepurchase-report.ts<br/>relatório pré-compra"]

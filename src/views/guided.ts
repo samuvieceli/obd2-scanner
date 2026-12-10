@@ -417,19 +417,24 @@ function o2Panel(box: HTMLElement): () => void {
   const renderResult = (r: O2Result | undefined) => {
     clear(resultEl);
     if (!r) return;
-    const fmtTrace = (label: string, tr: O2Result["pre"], narrow: boolean) =>
-      h(
+    const fmtTrace = (label: string, signal: O2Result["pre"], narrow: boolean) => {
+      const tr = signal.trace;
+      return h(
         "li",
         null,
         `${label}: `,
-        narrow ? t("o2test.crossings", { n: fmtNum(tr.crossPer10s, 1) }) + " · " : "",
-        t("o2test.swing", { v: fmtNum(tr.amp, 2), unit: narrow ? "V" : unitPre }),
+        t("o2test.samples", { n: signal.samples, rate: fmtNum(signal.rateHz, 1) }),
+        tr && narrow ? " · " + t("o2test.crossings", { n: fmtNum(tr.crossPer10s, 1) }) : "",
+        tr ? " · " + t("o2test.swing", { v: fmtNum(tr.amp, 2), unit: narrow ? "V" : unitPre }) : "",
       );
+    };
     resultEl.append(
       h(
         "section",
         { class: "card" },
         h("h2", null, t("o2test.result")),
+        !r.temperatureConfirmed ? h("p", { class: "guided-reading" }, gradeBadge("warn"), " ",
+          t("o2test.temperatureUnconfirmed", { warm: WARM_C })) : null,
         verdictLine(r.sensor, "sensorLabel"),
         wide ? h("p", { class: "muted small" }, t("o2test.wideNote")) : null,
         verdictLine(r.catalyst, "catalystLabel"),
@@ -438,8 +443,7 @@ function o2Panel(box: HTMLElement): () => void {
           "ul",
           { class: "muted small" },
           fmtTrace(pidText(preKey).short, r.pre, !wide),
-          r.post ? fmtTrace(pidText(postKey!).short, r.post, true) : null,
-          h("li", null, t("guided.rate", { rate: fmtNum(r.rateHz, 1) }), r.lowRate ? ` · ${t("o2test.lowRate")}` : ""),
+          r.post && postKey ? fmtTrace(pidText(postKey).short, r.post, true) : null,
         ),
         h("p", { class: "muted small" }, t("o2test.precision")),
         h("div", { class: "actions" }, button(t("battery.restart"), () => {
@@ -538,7 +542,7 @@ function o2Panel(box: HTMLElement): () => void {
       if (live) void polling.set(keys());
     }
     const before = test.phase;
-    test.push(tS, { rpm: fresh("rpm"), coolant: fresh("coolant_temp") ?? state.latest.coolant_temp, pre: fresh(preKey), post: postKey ? fresh(postKey) : undefined });
+    test.push(tS, { rpm: fresh("rpm"), coolant: fresh("coolant_temp"), pre: fresh(preKey), post: postKey ? fresh(postKey) : undefined });
     refreshPlot();
     if (before !== test.phase || test.phase !== "done") render();
   };

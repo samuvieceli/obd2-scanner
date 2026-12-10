@@ -195,8 +195,10 @@ Na etapa do alternador, o programa registra a tensão em marcha lenta e em rota�
 **Sondas e catalisador** (funciona também com uma gravação reproduzida):
 
 1. Rode uns 10 minutos para o catalisador esquentar e pare o carro em lugar aberto.
-2. Com o motor acima de 80 °C, acelere e segure entre 2.000 e 3.000 rpm por 20 segundos. Em marcha lenta até uma sonda boa oscila devagar, por isso o teste é feito mais alto.
+2. Com o líquido de arrefecimento a pelo menos 80 °C, acelere e segure entre 2.000 e 3.000 rpm por 20 segundos. Em marcha lenta até uma sonda boa oscila devagar, por isso o teste é feito mais alto.
 3. O gráfico mostra as duas sondas sobrepostas e o resultado aparece sozinho.
+
+O resultado mostra quantas leituras cada sonda forneceu e a frequência de cada uma. O teste precisa confirmar a temperatura ao longo da medição. Cada sonda precisa fornecer pelo menos 10 leituras, sem lacunas maiores que 2,5 segundos durante a janela. Para avaliar oscilações, a sonda de banda estreita precisa de ao menos 4 leituras por segundo e intervalos de até 0,75 segundo entre leituras. Se faltarem dados, a tela mostra a condição inconclusiva. Com amostragem suficiente da sonda da frente, ela ainda pode ser avaliada quando faltarem dados da traseira.
 
 | O que o programa vê | Indicação |
 | --- | --- |

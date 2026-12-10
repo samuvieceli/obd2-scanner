@@ -51,13 +51,17 @@ export interface Verdict {
 }
 
 export interface O2Result {
-  pre: Trace;
-  post?: Trace;
+  temperatureConfirmed: boolean;
+  pre: SignalTrace;
+  post?: SignalTrace;
   sensor?: Verdict;
   catalyst?: Verdict;
-  /** Samples per second of each sensor during the window. */
+}
+
+interface SignalTrace {
+  samples: number;
   rateHz: number;
-  lowRate: boolean;
+  trace?: Trace;
 }
 
 export const WARM_C = 80;
@@ -65,8 +69,11 @@ export const RPM_RANGE: [number, number] = [2000, 3000];
 export const WINDOW_S = 20;
 const LO = 0.35;
 const HI = 0.55;
-const LOW_RATE_HZ = 4;
-/** Fewer front-sensor readings than this in the window: no verdict. */
+/** Below this rate, the adapter can hide a narrowband sensor's switching. */
+const MIN_SWITCH_RATE_HZ = 4;
+/** Allow up to three expected intervals between narrowband readings. */
+const MAX_SWITCH_GAP_S = 3 / MIN_SWITCH_RATE_HZ;
+/** Fewer readings than this in the window: no verdict for that signal. */
 const MIN_SAMPLES = 10;
 /** Readings this far apart (s) mean the adapter stalled: start the window again. */
 export const MAX_GAP_S = 2.5;
@@ -95,15 +102,13 @@ export function trace(values: number[], seconds: number, narrow: boolean): Trace
   };
 }
 
-export function judge(pre: Trace, post: Trace | undefined, wide: boolean, rateHz: number): Pick<O2Result, "sensor" | "catalyst"> {
-  const lowRate = rateHz < LOW_RATE_HZ;
+function judge(pre: Trace, post: Trace | undefined, wide: boolean): Pick<O2Result, "sensor" | "catalyst"> {
   let sensor: Verdict | undefined;
   if (!wide) {
     if (pre.amp < 0.3) {
       sensor = { grade: "bad", id: pre.mean < 0.3 ? "pre_stuck_lean" : pre.mean > 0.6 ? "pre_stuck_rich" : "pre_stuck_mid" };
     } else if (pre.crossPer10s < 4) {
-      // Too few readings can hide fast switching.
-      sensor = lowRate ? { grade: "warn", id: "pre_unclear_rate" } : { grade: "warn", id: "pre_slow" };
+      sensor = { grade: "warn", id: "pre_slow" };
     } else {
       sensor = { grade: "ok", id: "pre_ok" };
     }
@@ -126,22 +131,57 @@ export function judge(pre: Trace, post: Trace | undefined, wide: boolean, rateHz
   return { sensor, catalyst };
 }
 
+interface WindowSample extends O2Sample {
+  t: number;
+}
+
+/** Time with no reading, including the start and end of the window. */
+function windowSignal(win: WindowSample[], key: "coolant" | "pre" | "post") {
+  const start = win[0].t;
+  const end = win[win.length - 1].t;
+  let last = start;
+  let gap = 0;
+  const values: number[] = [];
+  for (const sample of win) {
+    const value = sample[key];
+    if (value === undefined || !Number.isFinite(value)) continue;
+    values.push(value);
+    gap = Math.max(gap, sample.t - last);
+    last = sample.t;
+  }
+  return { values, rateHz: values.length / (end - start), gap: Math.max(gap, end - last) };
+}
+
+function sensorEvidence(signal: ReturnType<typeof windowSignal>, narrow: boolean) {
+  if (signal.values.length < MIN_SAMPLES || signal.gap > MAX_GAP_S) return "no_data";
+  if (narrow && (signal.rateHz < MIN_SWITCH_RATE_HZ || signal.gap > MAX_SWITCH_GAP_S)) return "unclear_rate";
+  return undefined;
+}
+
+function observedSignal(signal: ReturnType<typeof windowSignal>, narrow: boolean, seconds: number): SignalTrace {
+  return {
+    samples: signal.values.length,
+    rateHz: signal.rateHz,
+    trace: signal.values.length >= 2 ? trace(signal.values, seconds, narrow) : undefined,
+  };
+}
+
 export class O2Test {
   phase: O2Phase = "warmup";
   result: O2Result | undefined;
-  private win: { t: number; pre?: number; post?: number }[] = [];
+  private win: WindowSample[] = [];
 
   /** `wide`: the upstream sensor is a wideband one (lambda, not volts). */
   constructor(readonly wide: boolean, readonly hasPost: boolean) {}
 
   push(t: number, s: O2Sample) {
-    if (this.phase === "done") return;
+    if (this.phase === "done" || !Number.isFinite(t)) return;
     if (s.coolant !== undefined && s.coolant < WARM_C) {
       this.phase = "warmup";
       this.win = [];
       return;
     }
-    if (s.rpm === undefined) {
+    if (s.rpm === undefined || !Number.isFinite(s.rpm)) {
       // RPM lost (NO DATA): the window is no longer trustworthy.
       this.phase = "hold";
       this.win = [];
@@ -158,7 +198,7 @@ export class O2Test {
     const last = this.win[this.win.length - 1];
     // Time going back (a jump back in a replay) also starts over.
     if (last && (t - last.t > MAX_GAP_S || t <= last.t)) this.win = [];
-    this.win.push({ t, pre: s.pre, post: s.post });
+    this.win.push({ t, ...s });
     if (t - this.win[0].t >= WINDOW_S) this.finish();
   }
 
@@ -171,15 +211,24 @@ export class O2Test {
 
   private finish() {
     const secs = this.win[this.win.length - 1].t - this.win[0].t;
-    const pres = this.win.map((w) => w.pre).filter((v): v is number => v !== undefined);
-    const posts = this.win.map((w) => w.post).filter((v): v is number => v !== undefined);
-    const rateHz = pres.length / secs;
-    const pre = trace(pres, secs, !this.wide);
-    const post = this.hasPost && posts.length ? trace(posts, secs, true) : undefined;
-    // The front sensor hardly answered: no reading is not a dead sensor.
-    const verdict: Pick<O2Result, "sensor" | "catalyst"> =
-      pres.length < MIN_SAMPLES ? { sensor: { grade: "warn", id: "pre_no_data" } } : judge(pre, post, this.wide, rateHz);
-    this.result = { pre, post, rateHz, lowRate: rateHz < LOW_RATE_HZ, ...verdict };
+    const temperatureConfirmed = windowSignal(this.win, "coolant").gap <= MAX_GAP_S;
+    const preSignal = windowSignal(this.win, "pre");
+    const postSignal = this.hasPost ? windowSignal(this.win, "post") : undefined;
+    const pre = observedSignal(preSignal, !this.wide, secs);
+    const post = postSignal ? observedSignal(postSignal, true, secs) : undefined;
+    const preIssue = sensorEvidence(preSignal, !this.wide);
+    const postIssue = postSignal ? sensorEvidence(postSignal, true) : undefined;
+    const result: O2Result = { temperatureConfirmed, pre, post };
+    if (temperatureConfirmed) {
+      if (preIssue || !pre.trace) {
+        if (!this.wide) result.sensor = { grade: "warn", id: `pre_${preIssue ?? "no_data"}` };
+        if (postSignal) result.catalyst = { grade: "warn", id: "cat_no_pre" };
+      } else {
+        Object.assign(result, judge(pre.trace, postIssue ? undefined : post?.trace, this.wide));
+        if (postIssue) result.catalyst = { grade: "warn", id: `post_${postIssue}` };
+      }
+    }
+    this.result = result;
     this.phase = "done";
     this.win = [];
   }
