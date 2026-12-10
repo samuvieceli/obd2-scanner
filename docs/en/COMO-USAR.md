@@ -279,7 +279,7 @@ On the **Charts** screen, each parameter gets its own chart, all with the same s
 
 With the vehicle connected, use **Start reading** if the program has yet to collect data. If reading was paused, the charts show the available history and offer **Resume reading**. **Freeze** holds the charts in place so you can examine the values.
 
-- **Presets:** one click chooses a ready-made group: **From dashboard** (the same as the Live dashboard), **Mixture (fuel)**, **Temperatures**, **Electrical**, **Economy**, **Acceleration** and **Turbo**. Only what the car reports is included.
+- **Presets:** one click chooses a ready-made group: **From dashboard** (the same as the Live dashboard), **Mixture (fuel)**, **Temperatures**, **Electrical**, **Economy**, **Acceleration** and **Turbo**. Only what the car reports is included. Activate the current preset again to return to **From dashboard**. With a recording open, the second activation returns to the first four available signals.
 - **Choose parameters:** opens the full list, by category and with a search. You can choose any parameter the car reports, even if it is not on the Dashboard: the program starts reading it too (and it goes into the recordings). To remove a chart, click its name (with ✕).
 - **Calculated by the app:** the instantaneous consumption in **L/h** and in **km/L** (or L/100 km / mpg, according to the Units) does not come from the car: it is calculated as in the trip computer and can be drawn like any other parameter.
 - The more parameters are read, the slower each one updates.

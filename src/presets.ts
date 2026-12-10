@@ -60,11 +60,12 @@ export function presetKeys(id: PresetId, supported: (key: string) => boolean, al
 }
 
 /** The preset whose parameters are exactly `keys`, if any. */
-export function matchPreset(keys: string[], supported: (key: string) => boolean, all: string[] = []): PresetId | undefined {
-  return (Object.keys(PRESETS) as PresetId[]).find((id) => {
+export function matchPreset(keys: string[], supported: (key: string) => boolean, all: string[] = [], preferred: PresetId | null = null): PresetId | undefined {
+  const matches = (id: PresetId) => {
     const p = presetKeys(id, supported, all);
     return p.length > 0 && p.length === keys.length && p.every((k) => keys.includes(k));
-  });
+  };
+  return preferred && matches(preferred) ? preferred : (Object.keys(PRESETS) as PresetId[]).find(matches);
 }
 
 /** What a click on preset `id` selects: the active one again goes back to "full". */
@@ -123,10 +124,11 @@ export function chartPresetKeys(id: ChartPresetId, available: (key: string) => b
 }
 
 /** The chart preset matching the chosen keys (null = following the dashboard). */
-export function matchChartPreset(keys: string[] | null, available: (key: string) => boolean): ChartPresetId | undefined {
+export function matchChartPreset(keys: string[] | null, available: (key: string) => boolean, preferred: ChartPresetId | null = null): ChartPresetId | undefined {
   if (keys === null) return "dashboard";
-  return (Object.keys(CHART_PRESETS) as ChartPresetId[]).find((id) => {
+  const matches = (id: ChartPresetId) => {
     const p = chartPresetKeys(id, available);
     return !!p && p.length > 0 && p.length === keys.length && p.every((k) => keys.includes(k));
-  });
+  };
+  return preferred && matches(preferred) ? preferred : (Object.keys(CHART_PRESETS) as ChartPresetId[]).find(matches);
 }

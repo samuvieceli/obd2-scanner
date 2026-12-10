@@ -330,7 +330,7 @@ flowchart LR
         gauge["gauge.ts<br/>mostradores"]
         theme["theme.ts<br/>temas e botão dia/noite"]
         presets["presets.ts<br/>painéis por sistema, por problema e gráficos<br/>turbo e MAP separados<br/>etanol e pressão na mistura"]
-        selected["store.ts<br/>salva a seleção manual<br/>e limita a fila durante a busca"]
+        selected["store.ts<br/>salva os sinais e o painel escolhido<br/>e limita a fila durante a busca"]
         calc["calc.ts<br/>parâmetros calculados<br/>(consumo L/h e km/L)"]
         share["share.ts<br/>cartão 'Copiar imagem'"]
         warmup["warmup.ts<br/>motor frio / pronto"]
