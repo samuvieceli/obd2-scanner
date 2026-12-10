@@ -24,7 +24,7 @@ import { eventLabel } from "./recording-events";
 import { fmtNum } from "./i18n";
 import { loadMaker } from "./maker";
 import { listenLinkOptimization } from "./views/link-optimization";
-import { debugOn, debugScreen, initDebug, onDebugChange, pauseDebugEvents, sendContext } from "./debuglog";
+import { debugOn, debugScreen, initDebug, onDebugChange, pauseDebugEvents, resumeDebugEvents, sendContext } from "./debuglog";
 
 import * as connection from "./views/connection";
 import * as dashboard from "./views/dashboard";
@@ -691,7 +691,10 @@ async function boot() {
     const btn = button(t(label), () => busy(btn, async () => {
       if (action === "discard" && !await confirmSheet(t("analysis.discardQuestion"), { kind: "warning" })) return;
       await api.resolveClose(action);
-      if (action === "keepOpen") closeDialog.close();
+      if (action === "keepOpen") {
+        resumeDebugEvents();
+        closeDialog.close();
+      }
     }), "secondary");
     return btn;
   };
