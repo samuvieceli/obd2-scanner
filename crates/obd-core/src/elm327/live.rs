@@ -85,8 +85,8 @@ impl Elm327 {
     /// seen answered by one unit; a failed digit answer is asked again
     /// without it, and repeated failures turn the profile off.
     /// With the engine route (see [`Self::set_live_route`]), the group is
-    /// asked through the engine address; the first time, it is compared with
-    /// the broadcast when the route answers worse.
+    /// compared with the broadcast when the engine address gives partial or
+    /// no data and the group does not yet have a confirmed route.
     pub fn read_live_pids(&mut self, pids: &[u8]) -> Result<Vec<(String, f64, Option<u32>)>> {
         self.digit_retried = false;
         if pids.is_empty() {
