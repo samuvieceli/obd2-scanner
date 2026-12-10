@@ -283,6 +283,8 @@ pub(crate) struct HistoryEntry {
     pub privacy_rendered: Option<Privacy>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub portuguese_rendered: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub markdown_schema_version: Option<String>,
     pub session_bytes: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub markdown_sizes: Option<MarkdownSizes>,
@@ -312,6 +314,7 @@ impl Default for HistoryEntry {
             derived_revision: 0,
             privacy_rendered: None,
             portuguese_rendered: None,
+            markdown_schema_version: None,
             session_bytes: 0,
             markdown_sizes: None,
             baseline: None,
@@ -575,9 +578,106 @@ mod tests {
         assert!(root.join(&id).join(REPORT_FILE).is_file());
         assert!(root.join(&id).join(DIRECT_MD_FILE).is_file());
 
-        // Flipping privacy to Full regenerates on demand
-        let path = ensure_fresh_analysis(&state, &format!("session:{id}"), true).unwrap();
-        assert!(path.is_file());
+        with_fresh_analysis(&state, &format!("session:{id}"), true, |_, path| {
+            assert!(path.is_file());
+            Ok(())
+        })
+        .unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn reading_and_saving_analysis_validates_policy_language_and_schema_under_the_writer_lock() {
+        use obd_ai::debug::{
+            Cat,
+            collector::{CapturedEvent, PreConnectRing},
+        };
+        use obd_ai::markdown::SCHEMA_VERSION;
+
+        let state = state();
+        let root = root(&state).unwrap();
+        let now = now_ms();
+        let profile = "Perfil Simulado";
+        let plate = "ZZZ0Z99";
+        let system_user = "usuario-sintetico";
+        let capture = Capture::new(
+            HistoryVehicle {
+                vin: Some(VIN_A.into()),
+                profile_id: Some("perfil-sintetico".into()),
+                profile_name: Some(profile.into()),
+                ..Default::default()
+            },
+            now,
+        );
+        let mut debug = SessionDebugCollector::start(now, &mut PreConnectRing::default());
+        debug.push(CapturedEvent::new(
+            now + 5,
+            Cat::System,
+            None,
+            None,
+            format!("C:/Users/{system_user}/saida.md"),
+            Some(serde_json::json!({ "plate": plate })),
+        ));
+        archive_session_raw(&state, &capture, now + 1_000, 1_000, &session(now), Some(&debug)).unwrap();
+        let id = format!("session:{}", capture.id);
+        let folder = root.join(&capture.id);
+        let meta_path = folder.join(META_FILE);
+        let analysis_path = folder.join(DIRECT_MD_FILE);
+
+        build_derived_artifacts(&state, &capture.id, None, Privacy::Private, true, |_| {}).unwrap();
+        // Simulate a queued job whose privacy snapshot came from the previous setting.
+        build_derived_artifacts(&state, &capture.id, None, Privacy::Full, true, |step| {
+            if step == 4 {
+                let pending = entry(&root, &id).unwrap();
+                assert!(!pending.derived_ready);
+                assert!(incomplete_sessions(&state).unwrap().contains(&capture.id));
+            }
+        })
+        .unwrap();
+        let full = fs::read_to_string(&analysis_path).unwrap();
+        for sensitive in [VIN_A, profile, plate, system_user] {
+            assert!(full.contains(sensitive), "synthetic fixture is missing {sensitive}");
+        }
+
+        let read_copy = || {
+            with_fresh_analysis(&state, &id, false, |_, path| {
+                assert!(state.derived_io.try_lock().is_err());
+                assert!(state.history_io.try_lock().is_err());
+                fs::read_to_string(path).map_err(io_error)
+            })
+            .unwrap()
+        };
+        let private = read_copy();
+        for sensitive in [VIN_A, profile, plate, system_user] {
+            assert!(!private.contains(sensitive), "Private retained synthetic {sensitive}");
+        }
+        assert!(private.starts_with("# OBD2 Scanner · COMPLETE"));
+        let summary = private.split_once("```json\n").unwrap().1.split_once("\n```").unwrap().0;
+        let summary: serde_json::Value = serde_json::from_str(summary).unwrap();
+        assert_eq!(summary["md_schema_version"], SCHEMA_VERSION);
+
+        let destination = root.join("export.md");
+        for stale_version in [None, Some("0.0.0".to_owned())] {
+            let mut old = entry(&root, &id).unwrap();
+            old.markdown_schema_version = stale_version;
+            write_json(&meta_path, &old).unwrap();
+            fs::write(&analysis_path, "Markdown de uma versão anterior").unwrap();
+            with_fresh_analysis(&state, &id, false, |_, path| {
+                files::copy_atomic(path, &destination).map_err(io_error)
+            })
+            .unwrap();
+            assert_eq!(fs::read_to_string(&destination).unwrap(), private);
+            let meta = entry(&root, &id).unwrap();
+            assert_eq!(meta.markdown_schema_version.as_deref(), Some(SCHEMA_VERSION));
+        }
+        let mut renamed = capture.vehicle.clone();
+        renamed.profile_name = Some("Perfil renomeado".into());
+        rename_profile(&state, &renamed).unwrap();
+        assert!(!entry(&root, &id).unwrap().derived_ready);
+        *state.privacy.lock().unwrap() = Privacy::Full;
+        let full_after_rename = read_copy();
+        assert!(full_after_rename.contains("Perfil renomeado"));
+        assert!(!full_after_rename.contains(profile));
         fs::remove_dir_all(root).unwrap();
     }
 

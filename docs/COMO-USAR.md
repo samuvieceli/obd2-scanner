@@ -445,7 +445,7 @@ Em **Gravações e relatórios → Histórico** (e nos recortes da tela **Gráfi
 
 1. O arquivo é um só (**Direto**): tabelas TSV escapadas em blocos de 5 minutos, com compressão sem perdas, que a IA lê direto no chat.
 2. Confira a **Privacidade** em **Configurações**: em **Privado** (padrão), chassi (VIN), nome do perfil e caminhos locais ficam ocultos; datas, marca, ano e leituras dos sensores permanecem completos.
-3. Clique em **Copiar MD** ou **Salvar MD** (`.md`) no histórico ou no recorte de **Gráficos**. O arquivo gerado no histórico também pode ser inspecionado pelo botão **Abrir pasta**.
+3. Clique em **Copiar MD** ou **Salvar MD** (`.md`) no histórico ou no recorte de **Gráficos**. O histórico atualiza o Markdown ao copiar ou salvar se os dados da gravação, a privacidade, o idioma ou a versão do formato tiverem mudado. Para conferir a saída, abra o arquivo exportado ou cole o texto copiado em um editor de texto.
 
 O jeito mais simples é **Perguntar a uma IA**, no histórico e no relatório da gravação: o programa copia uma pergunta pronta, em linguagem simples ("o carro tem algum problema? o que pode ser, quão urgente é e o que pedir ao mecânico?"), seguida da gravação em Markdown, já com a privacidade escolhida. Abra a IA que você usa, cole com Ctrl+V e envie.
 
