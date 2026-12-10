@@ -314,7 +314,7 @@ flowchart LR
         cost["cost.ts + fuels.ts<br/>fuels by region,<br/>cost and gasoline × ethanol"]
         perf["perf.ts<br/>0-100 detection etc."]
         battery["battery.ts<br/>steps and limits of the<br/>battery test"]
-        o2test["o2test.ts<br/>sensors and catalytic converter"]
+        o2test["o2test.ts<br/>temperature and sensor coverage<br/>before the catalyst result"]
         trims["trims.ts<br/>fuel trim<br/>map"]
         ppmod["prepurchase.ts<br/>traffic light of each item,<br/>history and comparison"]
         ppreport["views/prepurchase-report.ts<br/>pre-purchase report"]

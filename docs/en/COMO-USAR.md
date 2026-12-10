@@ -195,8 +195,10 @@ In the alternator step, the program records voltage at idle and at higher engine
 **O2 sensors and catalyst** (also works with a recording played back):
 
 1. Drive for about 10 minutes so the catalytic converter warms up and stop the car in an open place.
-2. With the engine above 80 °C, accelerate and hold between 2,000 and 3,000 rpm for 20 seconds. At idle even a good sensor swings slowly, which is why the test is done higher.
+2. With the coolant at or above 80 °C, accelerate and hold between 2,000 and 3,000 rpm for 20 seconds. At idle even a good sensor swings slowly, which is why the test is done higher.
 3. The chart shows the two sensors overlaid and the result appears by itself.
+
+The result shows each sensor's reading count and rate. The test needs to confirm the coolant temperature throughout the measurement. Each sensor needs at least 10 readings, with no gaps longer than 2.5 seconds during the window. A narrowband sensor needs at least 4 readings per second and gaps of at most 0.75 seconds to assess switching. If the data is insufficient, the screen explains why the result is inconclusive. A front sensor with sufficient readings can still be assessed when there is insufficient rear sensor data.
 
 | What the program sees | Indication |
 | --- | --- |
