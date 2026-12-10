@@ -386,7 +386,8 @@ flowchart LR
     docsview --> docsmod & safetydlg & glossary
     settings --> docsview
     performance --> perf
-    guided --> battery & o2test & trims
+    guided -- "estado do motor e<br/>leituras contínuas de tensão" --> battery
+    guided --> o2test & trims
     prepurchase --> ppmod & ppreport & recdiag
     ppmod --> battery & m06hints
     sessions --> playback
