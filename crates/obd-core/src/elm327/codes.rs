@@ -167,9 +167,10 @@ impl Elm327 {
         {
             return Err(ObdError::Refused("engine_unknown"));
         }
+        let missing_pid = messages.iter().any(|message| message == &[0x41]);
         let msgs = filter_responses(messages, 0x01, &[pid])?;
         let mut best: Option<PidValue> = None;
-        let mut decode_error = None;
+        let mut decode_error = missing_pid.then_some(ObdError::Refused("engine_unknown"));
         for m in &msgs {
             match def.decode_value(&m[2..]) {
                 Ok(value) => {
