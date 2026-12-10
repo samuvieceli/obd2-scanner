@@ -27,7 +27,8 @@ describe("npm run verificar", () => {
       ["App Windows", "cargo", ["test", "-p", "obd2-scanner", "--lib"]],
     ]);
   });
-  it("workflow: só as regras", () => {
-    expect(names([".github/workflows/ci.yml"])).toEqual(["Regras do projeto"]);
+  it("workflow principal e toolchain: as duas ferramentas são verificadas", () => {
+    expect(names([".github/workflows/ci.yml"])).toEqual(["Regras do projeto", "Teste de velocidade", "Descoberta de PIDs"]);
+    expect(names(["rust-toolchain.toml"])).toEqual(["Regras do projeto", "Teste de velocidade", "Descoberta de PIDs"]);
   });
 });
