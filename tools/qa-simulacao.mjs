@@ -1,10 +1,18 @@
 import assert from "node:assert/strict";
-import { readdir, readFile } from "node:fs/promises";
+import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { runQa } from "./qa-windows.mjs";
 import { createCarState, startElmSimulator } from "./sim-elm-tcp.mjs";
+
+const profileName = "Civic Simulado";
+const alertSignals = [
+  { key: "coolant_temp", name: "Temperatura do líquido de arrefecimento (ECT)", reading: /^115$/ },
+  // ATRV adds the adapter's offset. PID 07 reports LTFT at the wire resolution.
+  { key: "battery_voltage", name: "Tensão no conector OBD", reading: /^11,50$/ },
+  { key: "ltft_b1", name: "Correção de combustível de longo prazo – banco 1", reading: /^24,2$/ },
+];
 
 async function acceptSafety(page) {
   const safety = page.locator('dialog[aria-labelledby="safety-title"]');
@@ -18,7 +26,64 @@ async function openNav(page, name) {
   await page.locator("#content > *").first().waitFor({ state: "attached" });
 }
 
-async function simulate(page, _run, data) {
+async function checkAlerts(page) {
+  const picker = page.getByRole("button", { name: "Escolher parâmetros", exact: true });
+  await picker.click();
+  for (const { key } of alertSignals) {
+    await page.locator(`input[data-debug-action="dashboard-parameter-${key}"]`).check();
+  }
+  await picker.click();
+  for (const { name, reading } of alertSignals) {
+    await page.getByRole("article", { name, exact: true }).locator(".value").filter({ hasText: reading }).waitFor();
+  }
+
+  // LTFT must stay above the limit for five seconds of live readings.
+  const alertPill = page.locator(".topbar .status button.pill-rec");
+  const names = alertSignals.map(({ name }) => name);
+  await page.waitForFunction((expected) => {
+    const title = document.querySelector(".topbar .status button.pill-rec")?.getAttribute("title");
+    return title && expected.every((name) => title.includes(name));
+  }, names);
+  await openNav(page, "Gráficos");
+  await alertPill.click();
+  const summary = page.getByRole("dialog", { name: "Alertas da conexão", exact: true });
+  await summary.getByRole("heading", { name: "Ativos agora", exact: true }).waitFor();
+  const active = await summary.locator(".alerts-sheet-item.active strong").allTextContents();
+  assert.deepEqual(active.sort(), names.sort(), "Alertas ativos mostrados no resumo.");
+  assert.equal(await alertPill.innerText(), `${names.length} alertas ativos`);
+  await summary.getByRole("button", { name: "Fechar", exact: true }).click();
+  await summary.waitFor({ state: "hidden" });
+  console.log("Alertas confirmados: " + names.join(", ") + ".");
+}
+
+async function captureFailure(page, run, step, error, errors, state) {
+  const ui = await page.evaluate(() => ({
+    route: location.hash,
+    status: [...document.querySelectorAll(".topbar .status > *")].map((el) => ({
+      text: el.textContent, title: el.getAttribute("title"),
+    })),
+    readings: [...document.querySelectorAll(".value-grid article")].map((el) => ({
+      name: el.getAttribute("aria-label"), value: el.querySelector(".value")?.textContent,
+    })),
+    dialogs: [...document.querySelectorAll("dialog[open]")].map((el) => el.innerText),
+  })).catch((err) => ({ unavailable: err.message }));
+  const results = await Promise.allSettled([
+    page.screenshot({ path: join(run, "falha.png"), timeout: 3000 }),
+    writeFile(join(run, "falha-simulacao.json"), JSON.stringify({
+      step, error: error.message, pageErrors: errors, ui,
+      simulator: {
+        scenario: state.scenario, engineOff: state.engineOff, commandsHandled: state.commandsHandled,
+        coolant: state.coolant, voltage: state.voltage, ltft: state.ltft, supportedPids: state.supportedPids,
+        storedDtcs: state.storedDtcs, pendingDtcs: state.pendingDtcs, permanentDtcs: state.permanentDtcs,
+      },
+    }, null, 2)),
+  ]);
+  for (const result of results) {
+    if (result.status === "rejected") console.warn("Falha ao salvar evidência do ensaio: " + result.reason.message);
+  }
+}
+
+async function simulate(page, run, data) {
   page.setDefaultTimeout(15_000);
   await page.waitForURL((url) => ["http://tauri.localhost", "https://tauri.localhost"].includes(url.origin));
   const errors = [];
@@ -26,15 +91,17 @@ async function simulate(page, _run, data) {
 
   await acceptSafety(page);
 
-  // 1. Settings privacy check in pt-BR and en-US (no raw translation keys).
+  // 1. A clean portable profile starts with private export settings.
   await openNav(page, "Configurações");
   const settingsPt = await page.locator("main").textContent();
   assert.equal(settingsPt?.includes("ai.privacy"), false);
-  assert.ok(settingsPt?.includes("Privacidade"));
+  const privateExport = page.getByRole("radio", { name: /Privado \(recomendado\)/ });
+  assert.ok(await privateExport.isChecked(), "A configuração padrão deve ser Privado.");
 
   // 2. Connect via Wi-Fi to synthetic MAP-only vehicle with active alerts & DTCs.
   const state = createCarState("trouble_map_only");
   const sim = await startElmSimulator(state);
+  let step = "Conexão e criação do perfil";
   try {
     await openNav(page, "Conexão");
     await page.getByRole("radio", { name: /Wi-Fi/i }).click();
@@ -47,7 +114,7 @@ async function simulate(page, _run, data) {
     await carDialog.waitFor({ state: "visible", timeout: 10_000 });
     assert.equal((await carDialog.textContent())?.includes("caixa-preta"), false);
     const nameInput = carDialog.locator('input[type="text"]');
-    await nameInput.fill("Civic Simulado");
+    await nameInput.fill(profileName);
     await carDialog.getByRole("button", { name: /Criar um perfil para este carro/i }).click();
     await carDialog.waitFor({ state: "hidden" });
 
@@ -56,14 +123,14 @@ async function simulate(page, _run, data) {
       await linkDialog.getByRole("button", { name: /Decidir depois/i }).click();
     }
 
-    // 3. Dashboard: MAP-only prompt, overheating badge, fuel source badge, and 3 persistent alerts.
+    // 3. Dashboard: MAP-only prompt, overheating badge, trip computer and persistent alerts.
+    step = "Painel ao vivo e aviso de motor MAP";
     await openNav(page, "Painel ao vivo");
     await page.getByText(/\d+ amostras válidas\/s/).waitFor({ timeout: 15_000 });
-    const mapDialog = page.locator('[role="dialog"][aria-modal="true"]').last();
+    const mapDialog = page.getByRole("dialog", { name: "Dados do motor", exact: true });
     await mapDialog.waitFor({ state: "visible", timeout: 10_000 });
     const mapText = await mapDialog.textContent();
     assert.equal(mapText?.includes("engine.promptTitle"), false);
-    assert.ok(mapText?.includes("Dados do motor"));
     await mapDialog.getByRole("button", { name: "Pular", exact: true }).click();
     await mapDialog.waitFor({ state: "hidden" });
 
@@ -72,21 +139,16 @@ async function simulate(page, _run, data) {
     await page.getByRole("button", { name: "Ativar computador de bordo", exact: true }).click();
     await page.getByText("Consumo agora", { exact: true }).waitFor();
 
-    const alertPill = page.locator('.topbar .status button.pill-rec');
-    await alertPill.filter({ hasText: "3 alertas ativos" }).waitFor({ timeout: 12_000 });
-    await openNav(page, "Gráficos");
-    await alertPill.click();
-    const alertsSummary = page.locator('dialog[open][aria-labelledby="alerts-summary-title"]');
-    await alertsSummary.waitFor({ state: "visible" });
-    assert.ok((await alertsSummary.textContent())?.includes("Ativos agora"));
-    await alertsSummary.getByRole("button", { name: "Fechar", exact: true }).click();
-    await alertsSummary.waitFor({ state: "hidden" });
+    step = "Seleção de parâmetros e alertas ativos";
+    await checkAlerts(page);
 
     // 3b. Performance screen shows live detector readiness status beside speedometer.
+    step = "Testes de desempenho";
     await openNav(page, "Testes de desempenho");
     await page.locator(".perf-live .perf-status").filter({ hasText: /0–100 km\/h/ }).waitFor({ timeout: 10_000 });
 
     // 4. Unified in-app confirmation dialog for Clear DTCs (works in WebView2!).
+    step = "Confirmação de apagamento dos códigos simulados";
     state.engineOff = true;
     await openNav(page, "Códigos de falha");
     await page.getByRole("button", { name: "Ler códigos", exact: true }).click();
@@ -99,8 +161,10 @@ async function simulate(page, _run, data) {
     await page.getByText("Nenhum código.", { exact: true }).first().waitFor({ timeout: 10_000 });
     assert.equal(await page.getByText("P0301", { exact: true }).count(), 0);
     await page.getByText("P0420", { exact: true }).first().waitFor();
+    assert.deepEqual(state.storedDtcs, [], "O simulador deve confirmar o apagamento dos códigos armazenados.");
 
     // 5. Active recording + TCP drop + reconnect + Markdown v3.0.0 privacy check.
+    step = "Gravação, queda de Wi-Fi e reconexão";
     state.engineOff = false;
     await openNav(page, "Gravações e relatórios");
     await page.getByRole("button", { name: "Iniciar gravação", exact: true }).click();
@@ -114,24 +178,37 @@ async function simulate(page, _run, data) {
     await postRec.getByRole("button", { name: "Concluir", exact: true }).click();
     await postRec.waitFor({ state: "hidden" });
 
-    const histIds = await readdir(join(data, "historico"));
-    assert.ok(histIds.length >= 1);
-    const mdPath = join(data, "historico", histIds[0], "COMPLETO_DIRETO.md");
+    step = "Geração do Markdown privado";
+    const history = join(data, "historico");
+    const histIds = await readdir(history, { withFileTypes: true });
+    const sessions = histIds.filter((item) => item.isDirectory());
+    assert.equal(sessions.length, 1, "Deve haver uma gravação no histórico portátil.");
+    const sessionFolder = join(history, sessions[0].name);
+    const mdPath = join(sessionFolder, "COMPLETO_DIRETO.md");
     let mdDireto = "";
     for (let i = 0; i < 20; i++) {
-      mdDireto = await readFile(mdPath, "utf8").catch(() => "");
+      mdDireto = await readFile(mdPath, "utf8").catch((readError) => {
+        if (readError.code !== "ENOENT") throw readError;
+        return "";
+      });
       if (mdDireto) break;
       await delay(250);
     }
-    assert.ok(mdDireto.length > 0);
-    assert.equal(mdDireto.includes("93HFA16808Z123456"), false);
+    assert.match(mdDireto, /"md_schema_version":\s*"3\.0\.0"/);
+    const raw = JSON.parse(await readFile(join(sessionFolder, "session.json"), "utf8"));
+    assert.equal(raw.vehicle.vin, state.vin, "O VIN sintético deve estar presente na gravação local.");
+    assert.ok(raw.frames.length > 0, "A gravação deve conter leituras simuladas.");
+    assert.ok(!mdDireto.includes(state.vin), "O Markdown Privado expôs o VIN sintético.");
+    assert.ok(!mdDireto.includes(profileName), "O Markdown Privado expôs o nome do perfil.");
 
+    assert.deepEqual(errors, [], "Erros de JavaScript na simulação.");
     console.log("Simulação Wi-Fi completa aprovada (perfil customizado, alertas, limpeza de DTCs, queda TCP e Markdown v3.0.0).");
+  } catch (error) {
+    await captureFailure(page, run, step, error, errors, state);
+    throw error;
   } finally {
     await sim.close();
   }
-
-  assert.deepEqual(errors, [], "Erros de JavaScript na simulação.");
 }
 
 const { values: options } = parseArgs({

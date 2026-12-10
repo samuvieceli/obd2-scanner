@@ -399,7 +399,8 @@ export async function runQa(options, check, command) {
     }
     passed = true;
   } catch (error) {
-    if (page) await page.screenshot({ path: join(run, "falha.png"), timeout: 3000 }).catch(() => {});
+    const screenshot = join(run, "falha.png");
+    if (page) await access(screenshot).catch(() => page.screenshot({ path: screenshot, timeout: 3000 }).catch(() => {}));
     throw error;
   } finally {
     await browser?.close().catch(() => {});
