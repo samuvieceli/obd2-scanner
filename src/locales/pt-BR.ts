@@ -330,7 +330,10 @@ const ptBR = {
       result: "Resultado",
       betterShort: "{who} melhor",
       better: "{who} melhor em {pct}%",
-      bandsHelp: "Consumo médio em cada faixa de velocidade nas duas viagens. É a comparação mais justa entre rotas diferentes.",
+      bandsHelp: "Rendimento medido em cada faixa de velocidade das duas viagens.",
+      coverage: "{pct}% do tempo com leitura",
+      coveragePartial: "Trecho medido: {pct}% do tempo",
+      coverageUnknown: "Cobertura desconhecida",
       rows: {
         distance: "Distância",
         running: "Tempo com motor ligado",

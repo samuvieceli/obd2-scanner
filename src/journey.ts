@@ -10,7 +10,7 @@
 
 import { COOLANT } from "./limits";
 import { SpeedFilter, speedSpikes } from "./speedcheck";
-import { fuelCoverage } from "./fuel-coverage";
+import { COMPLETE_SHARE, fuelCoverage, fuelCoverageShare } from "./fuel-coverage";
 import { fuelInputs, fuelInterval, recordingValues, validFlow } from "./fuel-calculation";
 
 /** Car values a trip keeps, besides what the fuel calculation needs. */
@@ -108,6 +108,8 @@ export interface JourneyAnalysis {
    */
   fuelReadS: number;
   fuelDueS: number;
+  /** Seconds with both speed and fuel flow during the analyzed engine-on time. */
+  economyReadS: number;
   kmPerL?: number;
   /** Seconds without data (link lost, program closed) left out of every total. */
   gapS: number;
@@ -226,6 +228,7 @@ export function analyze(log: JourneyLog, opts: AnalyzeOptions = {}): JourneyAnal
     economyFuelL: 0,
     fuelReadS: 0,
     fuelDueS: 0,
+    economyReadS: 0,
     idle: emptyBucket(),
     city: emptyBucket(),
     road: emptyBucket(),
@@ -293,7 +296,10 @@ export function analyze(log: JourneyLog, opts: AnalyzeOptions = {}): JourneyAnal
     const step = fuelInterval(dt, speed, lph);
     if (fuelDue(v.rpm)) {
       a.fuelDueS += dt;
-      if (lph !== undefined) a.fuelReadS += dt;
+      if (step.fuelL !== undefined) {
+        a.fuelReadS += dt;
+        if (validFlow(speed)) a.economyReadS += dt;
+      }
     }
     a.distanceKm += step.distanceKm;
     a.fuelKm += step.fuelKm;
@@ -614,6 +620,7 @@ export interface CompareRow {
   b?: number;
   /** Which way is better, to colour the difference (null = neither). */
   better: Better;
+  coverage?: { a?: number; b?: number };
   /** How the numbers are shown: km/L, km, L, %, s, count, km/h, °C, R$. */
   kind: "economy" | "km" | "L" | "share" | "time" | "count" | "speed" | "trim" | "money";
 }
@@ -628,17 +635,27 @@ export function compare(a: JourneyAnalysis, b: JourneyAnalysis, costA?: number, 
   if (!whole(a)) costA = undefined;
   if (!whole(b)) costB = undefined;
   const per100 = (x: JourneyAnalysis) => (x.distanceKm >= 5 ? ((x.hardAccels + x.hardBrakes) / x.distanceKm) * 100 : undefined);
+  const economy = (id: string, valueA: number | undefined, valueB: number | undefined, aShare?: number, bShare?: number): CompareRow => {
+    return {
+      id, a: valueA, b: valueB, kind: "economy",
+      better: (aShare ?? 0) >= COMPLETE_SHARE && (bShare ?? 0) >= COMPLETE_SHARE ? "higher" : null,
+      coverage: { a: aShare, b: bShare },
+    };
+  };
   const rows: CompareRow[] = [
     { id: "distance", a: a.distanceKm, b: b.distanceKm, better: null, kind: "km" },
     { id: "running", a: a.runningS, b: b.runningS, better: null, kind: "time" },
     { id: "fuel", a: whole(a) ? a.fuelL : undefined, b: whole(b) ? b.fuelL : undefined, better: null, kind: "L" },
-    { id: "economy", a: a.kmPerL, b: b.kmPerL, better: "higher", kind: "economy" },
+    economy("economy", a.kmPerL, b.kmPerL,
+      fuelCoverageShare(a.economyReadS, a.fuelDueS), fuelCoverageShare(b.economyReadS, b.fuelDueS)),
     { id: "cost", a: costA, b: costB, better: null, kind: "money" },
     { id: "costPerKm", a: costA !== undefined && a.distanceKm >= 1 ? costA / a.distanceKm : undefined, b: costB !== undefined && b.distanceKm >= 1 ? costB / b.distanceKm : undefined, better: "lower", kind: "money" },
     { id: "avgSpeed", a: a.avgMovingKmh, b: b.avgMovingKmh, better: null, kind: "speed" },
     { id: "idleTime", a: share(a.idle.timeS, a.runningS), b: share(b.idle.timeS, b.runningS), better: "lower", kind: "share" },
-    { id: "cityEconomy", a: a.city.kmPerL, b: b.city.kmPerL, better: "higher", kind: "economy" },
-    { id: "roadEconomy", a: a.road.kmPerL, b: b.road.kmPerL, better: "higher", kind: "economy" },
+    economy("cityEconomy", a.city.kmPerL, b.city.kmPerL,
+      fuelCoverageShare(a.city.fuelTimeS, a.city.timeS), fuelCoverageShare(b.city.fuelTimeS, b.city.timeS)),
+    economy("roadEconomy", a.road.kmPerL, b.road.kmPerL,
+      fuelCoverageShare(a.road.fuelTimeS, a.road.timeS), fuelCoverageShare(b.road.fuelTimeS, b.road.timeS)),
     { id: "hardPer100", a: per100(a), b: per100(b), better: "lower", kind: "count" },
     { id: "highRpm", a: a.highRpmShare, b: b.highRpmShare, better: "lower", kind: "share" },
     { id: "coast", a: a.coastShare, b: b.coastShare, better: "higher", kind: "share" },

@@ -18,7 +18,7 @@ import { isDemo, notSaving, on, state } from "../store";
 import { checkView, quickCheckResult, quickCheckRunning, startQuickCheck } from "./quick-check";
 import { busy, button, clear, displayValue, errorText, fmtValue, h, infoTip, section, timestampForFile, toast, unitOf } from "../ui";
 import { coverageNote, coverageText, driveHistorySection, distanceText, economyText, moneyText, volumeText } from "./drive-history";
-import { fuelCoverage } from "../fuel-coverage";
+import { COMPLETE_SHARE, fuelCoverage, fuelCoverageShare } from "../fuel-coverage";
 import {
   bandRows,
   buildJourneyCsv,
@@ -502,9 +502,23 @@ export function mount(root: HTMLElement) {
       const who = w.toUpperCase();
       return h("span", { class: "ok-text" }, pct === undefined ? t("journey.compare.betterShort", { who }) : t("journey.compare.better", { who, pct: Math.round(pct) }));
     };
+    const withCoverage = (value: string, measured: number | undefined, coverage: number | undefined) => {
+      if (measured === undefined) return value;
+      const detail = coverage === undefined
+        ? t("journey.compare.coverageUnknown")
+        : t(coverage < COMPLETE_SHARE ? "journey.compare.coveragePartial" : "journey.compare.coverage", { pct: fmtNum(coverage * 100, 0) });
+      return [value, h("div", { class: "muted small" }, detail)];
+    };
+    const cell = (r: CompareRow, side: "a" | "b") => {
+      const value = compareValue(r, r[side]);
+      return r.coverage ? withCoverage(value, r[side], r.coverage[side]) : value;
+    };
     // Economy per speed band, both trips.
     const froms = [...new Set([...a.bands, ...b.bands].filter((x) => x.kmPerL !== undefined).map((x) => x.from))].sort((x, y) => x - y);
-    const bandOf = (x: JourneyAnalysis, f: number) => x.bands.find((z) => z.from === f)?.kmPerL;
+    const bandOf = (x: JourneyAnalysis, f: number) => {
+      const band = x.bands.find((z) => z.from === f);
+      return withCoverage(economyText(band?.kmPerL), band?.kmPerL, fuelCoverageShare(band?.fuelTimeS, band?.timeS));
+    };
     mainBox.append(
       h(
         "section",
@@ -528,7 +542,7 @@ export function mount(root: HTMLElement) {
             h(
               "tbody",
               null,
-              rows.map((r) => h("tr", null, h("th", null, t(`journey.compare.rows.${r.id}`)), h("td", null, compareValue(r, r.a)), h("td", null, compareValue(r, r.b)), h("td", null, verdict(r)))),
+              rows.map((r) => h("tr", null, h("th", null, t(`journey.compare.rows.${r.id}`)), h("td", null, cell(r, "a")), h("td", null, cell(r, "b")), h("td", null, verdict(r)))),
             ),
           ),
         ),
@@ -553,8 +567,8 @@ export function mount(root: HTMLElement) {
                       "tr",
                       null,
                       h("th", null, band.to === null ? t("journey.bandTop", { from: f }) : t("journey.band", { from: f, to: band.to })),
-                      h("td", null, economyText(bandOf(a, f))),
-                      h("td", null, economyText(bandOf(b, f))),
+                      h("td", null, bandOf(a, f)),
+                      h("td", null, bandOf(b, f)),
                     );
                   }),
                 ),
