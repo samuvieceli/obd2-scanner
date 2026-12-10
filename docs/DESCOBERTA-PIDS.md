@@ -9,7 +9,7 @@ Uma ferramenta **separada** do programa (não está no instalador) que descobre 
 - **Não guarda o chassi.** Os arquivos trazem só o ano-modelo.
 - Lê os códigos de falha no começo e no fim e avisa se apareceu algum novo. Se aparecer, **não apague**: mande o texto da tela e os arquivos para análise.
 - A cada 200 perguntas, e depois de 3 silêncios seguidos, confere se o motor continua respondendo a rotação padrão. Se não responder, para sozinha. Na gravação, 3 voltas seguidas sem nenhuma leitura padrão também encerram.
-- No fim reinicia o adaptador (`ATD` e `ATZ`), que volta ao normal.
+- No fim reinicia o adaptador (`ATD` e `ATZ`) e avisa se não conseguiu confirmar a restauração.
 - Usa o **caminho rápido** quando o adaptador aceita: o dígito `1` no fim do pedido (`22005C1`) faz o ELM327 entregar a resposta sem esperar o tempo limite. Se o adaptador não aceitar, volta sozinha ao caminho normal. `--sem-digito` desliga.
 
 ## Dois modos

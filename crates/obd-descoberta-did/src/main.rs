@@ -195,7 +195,10 @@ fn rodar(o: &Opcoes, teclas: &mpsc::Receiver<String>) -> Result<(), String> {
     println!("OBD2 Scanner: descoberta de leituras da montadora (só leitura).");
     let mut elm = conectar(o)?;
     if !elm.info.is_can() {
-        return Err("o carro não fala CAN; esta ferramenta só serve para CAN.".into());
+        return finalizar(
+            elm,
+            Err("o carro não fala CAN; esta ferramenta só serve para CAN.".into()),
+        );
     }
     let ano = ano_modelo(&mut elm);
     println!(
@@ -225,11 +228,21 @@ fn rodar(o: &Opcoes, teclas: &mpsc::Receiver<String>) -> Result<(), String> {
             );
         }
     }
-    // P2: devolve o adaptador como estava (desfaz cabeçalho e filtros).
-    let _ = elm.raw_command("ATD", Duration::from_millis(1_500));
-    let _ = elm.raw_command("ATZ", Duration::from_millis(5_000));
+    finalizar(elm, resultado)
+}
+
+fn finalizar<T>(mut elm: Elm327, resultado: Result<T, String>) -> Result<T, String> {
+    let restauracao = elm.restore_tool_defaults();
     elm.close();
-    resultado
+    match (resultado, restauracao) {
+        (resultado, Ok(())) => resultado,
+        (Ok(_), Err(error)) => Err(format!(
+            "Não foi possível confirmar a restauração do adaptador: {error}."
+        )),
+        (Err(motivo), Err(error)) => Err(format!(
+            "{motivo} Também não foi possível confirmar a restauração do adaptador: {error}."
+        )),
+    }
 }
 
 fn ano_modelo(elm: &mut Elm327) -> Option<u16> {
@@ -535,7 +548,9 @@ fn conectar(o: &Opcoes) -> Result<Elm327, String> {
     if o.simulador {
         let (s, _) = OnixSimulado::novo();
         let mut elm = Elm327::new(Box::new(s), ElmConfig::default());
-        elm.initialize().map_err(|e| e.to_string())?;
+        if let Err(error) = elm.initialize() {
+            return finalizar(elm, Err(error.to_string()));
+        }
         return Ok(elm);
     }
     let portas: Vec<String> = match &o.porta {
@@ -563,7 +578,9 @@ fn conectar(o: &Opcoes) -> Result<Elm327, String> {
         format!("não consegui abrir {porta}: {e}. Feche o OBD2 Scanner e outros programas que usem o adaptador.")
     })?;
     let mut elm = Elm327::new(Box::new(t) as Box<dyn Transport>, ElmConfig::default());
-    elm.initialize()
-        .map_err(|e| format!("falei com {porta}, mas não com o carro: {e}. Ligue a ignição."))?;
+    if let Err(error) = elm.initialize() {
+        let motivo = format!("falei com {porta}, mas não com o carro: {error}. Ligue a ignição.");
+        return finalizar(elm, Err(motivo));
+    }
     Ok(elm)
 }

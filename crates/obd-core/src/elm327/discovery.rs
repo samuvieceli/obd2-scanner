@@ -109,7 +109,11 @@ impl Elm327 {
         self.discover_vehicle(timeout, Search::Known)
     }
 
-    pub(super) fn discover_vehicle(&mut self, timeout_ms: u64, search: Search) -> Result<&AdapterInfo> {
+    pub(super) fn discover_vehicle(
+        &mut self,
+        timeout_ms: u64,
+        search: Search,
+    ) -> Result<&AdapterInfo> {
         self.standard_addressing()?;
         let automatic = self.config.protocol == "0";
         let remembered = if search != Search::Known && automatic {
@@ -239,6 +243,35 @@ impl Elm327 {
             }
         }
         Err(ObdError::Connection("the adapter stopped answering".into()))
+    }
+
+    /// Ends a tool session by restoring the adapter's temporary defaults.
+    /// Always tries the reset, including when setting defaults fails.
+    pub fn restore_tool_defaults(&mut self) -> Result<()> {
+        let defaults = self.at_confirmed("ATD");
+        let reset = Duration::from_millis(self.config.reset_timeout_ms.max(5_000));
+        let synced = !self.needs_sync;
+        // A reset is the recovery action after an unresponsive command. Do
+        // not require a successful synchronization probe before sending it.
+        let deadline = self.command_deadline(reset)?;
+        let cleared = self.transport.clear_input();
+        self.io(cleared)?;
+        self.write_command("ATZ", deadline)?;
+        let lines = clean_lines(
+            &self.read_reply(deadline, (!synced).then_some("ATZ"))?,
+            "ATZ",
+        );
+        check_errors(&lines)?;
+        if !lines
+            .iter()
+            .any(|line| is_reset_banner(line) || line.eq_ignore_ascii_case("OK"))
+        {
+            return Err(ObdError::NoData);
+        }
+        self.addressing = None;
+        self.addressing_ready = true;
+        self.restore_headers = false;
+        defaults
     }
 
     /// Restores adapter settings, using the already known protocol.

@@ -5,7 +5,7 @@ A **separate** tool (not part of the installer) that measures the speed and qual
 ## What it does (and does not do)
 
 - **Read only.** It uses mode 01 requests (the same parameters as the live panel) and `0900` (the list of mode 09 parameters). It does not clear codes, write to any control unit or write to the adapter's memory (rules P1 and P2). It **does not read the VIN**, so the report has no VIN.
-- The only configuration commands used are temporary ones (`ATAT`, `ATST`, `ATS0`): `ATZ` undoes them. At the end the adapter is restored (`ATD` and `ATZ`).
+- The only configuration commands used are temporary ones (`ATAT`, `ATST`, `ATS0`): `ATZ` undoes them. At the end the tool verifies the adapter reset (`ATD` and `ATZ`) and reports if it could not confirm it.
 - **It detects the speed by itself**, and the port when there is only one. With several COM ports it shows the list and asks you to pick one (it never sends commands to all of them, so other devices such as a GPS or a 3D printer are left alone); without an interactive window it requires `--porta`. To force them, use `--porta` and `--baud`.
 
 ## Three modes

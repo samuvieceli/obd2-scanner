@@ -1399,6 +1399,31 @@ fn remembered_protocol_on_a_real_can_29_car() {
 }
 
 #[test]
+fn tool_restore_requires_acknowledgements_and_always_tries_reset() {
+    for (defaults, reset, expected) in [
+        ("OK\r>", "ELM327 v1.5\r>", true),
+        ("?\r>", "ELM327 v1.5\r>", false),
+        ("", "ELM327 v1.5\r>", false),
+        ("OK\r>", "?\r>", false),
+        ("OK\r>", "ATZ\r>", false),
+    ] {
+        let transport = ScriptedTransport::new()
+            .expect("ATD", defaults)
+            .expect("ATZ", reset);
+        let mut elm = Elm327::new(Box::new(transport), fast_config());
+        let commands = Arc::new(Mutex::new(Vec::new()));
+        let sent = commands.clone();
+        elm.set_logger(Box::new(move |direction, text| {
+            if matches!(direction, LogDirection::Tx) {
+                sent.lock().unwrap().push(text.to_owned());
+            }
+        }));
+        assert_eq!(elm.restore_tool_defaults().is_ok(), expected);
+        assert_eq!(*commands.lock().unwrap(), ["ATD", "ATZ"]);
+    }
+}
+
+#[test]
 fn clear_accepts_promptless_and_mixed_no_data_or_truncated_rpm_frames() {
     // Promptless CR-terminated replies and NO DATA from a non-answering ECU.
     let t = ScriptedTransport::new()

@@ -145,9 +145,13 @@ fn esperar_enter(pausa: bool) {
 
 /// Devolve o adaptador ao estado de fábrica da sessão: `ATD` (padrões) e `ATZ`.
 fn restaurar(elm: &mut Elm327) -> bool {
-    let d = elm.raw_command("ATD", Duration::from_millis(1_500)).is_ok();
-    let z = elm.raw_command("ATZ", Duration::from_millis(5_000)).is_ok();
-    d && z
+    match elm.restore_tool_defaults() {
+        Ok(()) => true,
+        Err(error) => {
+            eprintln!("Não foi possível confirmar a restauração do adaptador: {error}.");
+            false
+        }
+    }
 }
 
 struct Ligado {
@@ -208,7 +212,10 @@ fn conectar(o: &Opcoes) -> Result<Ligado, String> {
             let (s, chave) = AdaptadorSimulado::novo(o.cenario);
             (Elm327::new(Box::new(s), ElmConfig::default()), chave)
         };
-        elm.initialize().map_err(|e| e.to_string())?;
+        if let Err(error) = elm.initialize() {
+            restaurar(&mut elm);
+            return Err(error.to_string());
+        }
         return Ok(Ligado {
             elm,
             chave: Some(chave),
@@ -365,7 +372,7 @@ fn executar(o: &Opcoes) -> Result<(), String> {
         "Parâmetros: {}\nNão dirija durante o teste.\n",
         usados.join(" ")
     );
-    let resultado = if o.bateria {
+    let mut resultado = if o.bateria {
         rodar_bateria(
             o,
             &mut medida,
@@ -379,6 +386,9 @@ fn executar(o: &Opcoes) -> Result<(), String> {
         rodar_rapido(o, &mut medida, &info, conexao, usados)
     };
     let _ = chave;
+    if let Ok(Saida::Bateria(ref mut relatorio)) = resultado {
+        relatorio.adaptador.tensao_final = bateria::tensao(&mut lig.elm);
+    }
     let restaurado = restaurar(&mut lig.elm);
     match resultado {
         Ok(Saida::Rapido(mut r)) => {
@@ -394,7 +404,6 @@ fn executar(o: &Opcoes) -> Result<(), String> {
             )
         }
         Ok(Saida::Bateria(mut b)) => {
-            b.adaptador.tensao_final = bateria::tensao(&mut lig.elm);
             b.adaptador_restaurado = restaurado;
             b.duracao_total_s = (inicio.elapsed().as_secs_f64() * 10.0).round() / 10.0;
             b.conclusoes = bateria::conclusoes(&b);
