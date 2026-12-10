@@ -1,11 +1,22 @@
-// `npm run verificar [base]`: roda localmente só as verificações que o CI vai rodar
+// `npm run verificar [base]`: roda verificações locais proporcionais à mudança. O CI também empacota o app.
 // para os arquivos mudados (commits e pasta de trabalho) em relação à base (padrão origin/main).
 // Menos idas e voltas com o CI falhando, e menos tempo e tokens das IAs.
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { changedPaths, requiredRules } from "./check-rules.mjs";
+
+/** Seleção compartilhada com o CI para os binários fora do instalador. */
+export function consumerChecks(paths) {
+  const shared = paths.some((p) => /^(crates\/obd-core\/|Cargo\.(toml|lock)$|rust-toolchain(\.toml)?$|\.cargo\/|\.github\/workflows\/ci\.yml$)/.test(p));
+  const needs = (crate, workflow) => shared || paths.some((p) =>
+    p.startsWith("crates/" + crate + "/") || p === ".github/workflows/" + workflow + ".yml");
+  return {
+    test_speed: needs("obd-teste-velocidade", "teste-velocidade"),
+    test_discovery: needs("obd-descoberta-did", "descoberta-pids"),
+  };
+}
 
 /** Quais verificações cada conjunto de arquivos pede (função pura, testada). */
 export function plan(paths, platform = process.platform) {
@@ -16,8 +27,9 @@ export function plan(paths, platform = process.platform) {
   }
   if (any(/^(crates\/obd-core\/|Cargo\.(toml|lock)$)/)) steps.push(["Núcleo Rust", "cargo", ["test", "-p", "obd-core", "--all-features"]]);
   if (any(/^(crates\/(obd-core|obd-ai)\/|Cargo\.(toml|lock)$)/)) steps.push(["Acesso da IA", "cargo", ["test", "-p", "obd-ai"]]);
-  if (any(/^(crates\/(obd-core|obd-teste-velocidade)\/|Cargo\.(toml|lock)$)/)) steps.push(["Teste de velocidade", "cargo", ["test", "-p", "obd-teste-velocidade"]]);
-  if (any(/^(crates\/(obd-core|obd-descoberta-did)\/|Cargo\.(toml|lock)$)/)) steps.push(["Descoberta de PIDs", "cargo", ["test", "-p", "obd-descoberta-did"]]);
+  const consumers = consumerChecks(paths);
+  if (consumers.test_speed) steps.push(["Teste de velocidade", "cargo", ["test", "-p", "obd-teste-velocidade"]]);
+  if (consumers.test_discovery) steps.push(["Descoberta de PIDs", "cargo", ["test", "-p", "obd-descoberta-did"]]);
   if (platform === "win32" && any(/^(src-tauri\/|crates\/(obd-core|obd-ai)\/|Cargo\.(toml|lock)$)/)) {
     steps.push(["App Windows", "cargo", ["test", "-p", "obd2-scanner", "--lib"]]);
   }
@@ -25,6 +37,11 @@ export function plan(paths, platform = process.platform) {
 }
 
 if (Boolean(process.argv[1]) && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  if (process.argv[2] === "--ferramentas") {
+    const paths = readFileSync(process.argv[3], "utf8").split("\0").filter(Boolean);
+    for (const [key, value] of Object.entries(consumerChecks(paths))) console.log(key + "=" + value);
+    process.exit(0);
+  }
   const base = process.argv[2] ?? "origin/main";
   const paths = changedPaths(process.cwd(), base, null);
   if (!paths.length) { console.log(`Nada mudou em relação a ${base}.`); process.exit(0); }
@@ -35,7 +52,7 @@ if (Boolean(process.argv[1]) && resolve(process.argv[1]) === fileURLToPath(impor
     console.log("Aviso: os testes do app (src-tauri) só rodam no Windows; o CI confere.");
   }
   const steps = plan(paths);
-  if (steps.some(([, cmd, args]) => cmd === "cargo" && args.includes("obd2-scanner")) && !existsSync("dist")) {
+  if (steps.some(([, cmd, args]) => cmd === "cargo" && args.includes("obd2-scanner"))) {
     console.log("\n▶ Gerar interface para os testes do app: npm run build");
     const build = spawnSync("npm", ["run", "build"], { stdio: "inherit", shell: process.platform === "win32" });
     if (build.status !== 0) { console.error("✗ Build da interface falhou."); process.exit(build.status ?? 1); }

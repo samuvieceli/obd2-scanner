@@ -35,6 +35,8 @@ jobs:
       scan_screens: ${{ steps.paths.outputs.scan_screens }}
       rules_touched: ${{ steps.paths.outputs.rules_touched }}
       core_windows: ${{ steps.paths.outputs.core_windows }}
+      test_speed: ${{ steps.paths.outputs.test_speed }}
+      test_discovery: ${{ steps.paths.outputs.test_discovery }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -92,6 +94,10 @@ jobs:
             done < "$RUNNER_TEMP/ci-paths"
             # A lista de arquivos de regras fica só no verificador da base (T18); o CI não repete.
             rules_touched=$(node .verificador-main/tools/check-rules.mjs --toca-regras "$DIFF_BASE")
+            node tools/verificar.mjs --ferramentas "$RUNNER_TEMP/ci-paths" >> "$GITHUB_OUTPUT"
+          else
+            echo "test_speed=true" >> "$GITHUB_OUTPUT"
+            echo "test_discovery=true" >> "$GITHUB_OUTPUT"
           fi
           echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
           echo "package_windows=$package_windows" >> "$GITHUB_OUTPUT"
@@ -178,6 +184,10 @@ jobs:
       - run: npm ci
       - run: cargo test -p obd-core --all-features
         if: needs.changes.outputs.core_windows == 'true'
+      - run: cargo test -p obd-teste-velocidade
+        if: needs.changes.outputs.test_speed == 'true'
+      - run: cargo test -p obd-descoberta-did
+        if: needs.changes.outputs.test_discovery == 'true'
       # No Windows a chave é guardada pelo DPAPI de verdade
       - run: cargo test -p obd-ai
         if: needs.changes.outputs.core_windows == 'true'
