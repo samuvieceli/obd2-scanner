@@ -159,7 +159,15 @@ impl Elm327 {
         if lines.iter().any(|line| is_reset_banner(line)) {
             return Err(ObdError::AdapterReset);
         }
+        // A bus error invalidates a zero even if another unit supplied data.
+        // NO DATA can accompany a broadcast reply when one unit stays silent.
         check_errors(&lines)?;
+        for line in &lines {
+            match check_errors(std::slice::from_ref(line)) {
+                Ok(()) | Err(ObdError::NoData) => {}
+                Err(error) => return Err(error),
+            }
+        }
         let messages = assemble_messages(&lines);
         if messages
             .iter()
@@ -170,7 +178,15 @@ impl Elm327 {
         let missing_pid = messages.iter().any(|message| message == &[0x41]);
         let msgs = filter_responses(messages, 0x01, &[pid])?;
         let mut best: Option<PidValue> = None;
-        let mut decode_error = missing_pid.then_some(ObdError::Refused("engine_unknown"));
+        let malformed_reply = lines.iter().any(|line| {
+            let hex: String = line
+                .chars()
+                .filter(|c| !c.is_whitespace())
+                .collect();
+            hex.starts_with("41") && crate::response::parse_hex_line(line).is_none()
+        });
+        let mut decode_error =
+            (missing_pid || malformed_reply).then_some(ObdError::Refused("engine_unknown"));
         for m in &msgs {
             match def.decode_value(&m[2..]) {
                 Ok(value) => {
