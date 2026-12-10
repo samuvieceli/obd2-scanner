@@ -445,7 +445,7 @@ Under **Recordings & reports → History** (and from **Charts** window excerpts)
 
 1. There is a single file (**Direct**): escaped TSV tables in 5-minute blocks, with lossless compression, that the AI reads directly in the chat.
 2. Check **Privacy** in **Settings**: in **Private** mode (default), VIN, profile name, and local paths are masked; timestamps, vehicle make, model year, and sensor values remain intact.
-3. Click **Copy MD** or **Save MD** (`.md`) in History or inside a **Charts** excerpt. Generated history files can also be inspected via **Open folder**.
+3. Click **Copy MD** or **Save MD** (`.md`) in History or inside a **Charts** excerpt. History refreshes the Markdown when you copy or save if the recording data, privacy, language, or format version has changed. To check the output, open the exported file or paste the copied text into a text editor.
 
 The simplest way is **Ask an AI**, in History and in the recording report: the program copies a ready question in plain language ("does the car have a problem? what could it be, how urgent is it and what should I ask the mechanic?"), followed by the recording in Markdown, already with the chosen privacy. Open the AI you use, paste with Ctrl+V and send.
 

@@ -1,6 +1,7 @@
 //! Writing to the archive: retention, raw sessions, derived files (report and Markdown), diagnostics, debug archives and removal.
 
 use super::*;
+use obd_ai::markdown::SCHEMA_VERSION;
 use std::borrow::Cow;
 
 pub(crate) fn prune(state: &AppState, root: &Path) -> CmdResult<()> {
@@ -218,9 +219,21 @@ pub(crate) fn build_derived_artifacts(
     in_mem_session: Option<&Session>,
     privacy: Privacy,
     portuguese: bool,
+    on_step: impl FnMut(u8),
+) -> CmdResult<bool> {
+    let build = state.derived_io.lock().unwrap();
+    build_derived_artifacts_locked(state, &build, source_id, in_mem_session, privacy, portuguese, on_step)
+}
+
+fn build_derived_artifacts_locked(
+    state: &AppState,
+    _build: &std::sync::MutexGuard<'_, ()>,
+    source_id: &str,
+    in_mem_session: Option<&Session>,
+    privacy: Privacy,
+    portuguese: bool,
     mut on_step: impl FnMut(u8),
 ) -> CmdResult<bool> {
-    let _build = state.derived_io.lock().unwrap();
     let root = root(state)?;
     let session_id = format!("session:{source_id}");
     let meta = {
@@ -345,6 +358,21 @@ fn write_derived_with_session(
     };
     on_step(3);
     let summary = export.summary()?;
+    // The existing Markdown stops being eligible before the shared file changes.
+    // A crash before publishing the new metadata leaves a pending recording.
+    let meta_path = folder.join(META_FILE);
+    {
+        let _archive = state.history_io.lock().unwrap();
+        let mut current = entry(root, &meta_snapshot.id)?;
+        if current.revision != meta_snapshot.revision {
+            return Ok(false);
+        }
+        if current.derived_ready || current.derived_failure.is_some() {
+            current.derived_ready = false;
+            current.derived_failure = None;
+            write_json(&meta_path, &current)?;
+        }
+    }
     let direct_bytes = write_md_file(&folder.join(DIRECT_MD_FILE), |out| {
         export.write(out, &summary)
     })?;
@@ -363,11 +391,12 @@ fn write_derived_with_session(
     current.report_diagnostics_revision = Some(meta_snapshot.diagnostics_revision);
     current.privacy_rendered = Some(privacy);
     current.portuguese_rendered = Some(portuguese);
+    current.markdown_schema_version = Some(SCHEMA_VERSION.to_owned());
     current.session_bytes = session_bytes(&folder);
     current.markdown_sizes = Some(MarkdownSizes { direct: direct_bytes });
     current.baseline = Some(baseline);
     current.event_summary = Some(event_summary);
-    write_json(&folder.join(META_FILE), &current)?;
+    write_json(&meta_path, &current)?;
     let _ = prune_with_protected(state, root, Some(source_id));
     Ok(true)
 }
@@ -393,32 +422,48 @@ pub(super) fn write_md_file(
     Ok(fs::metadata(path).map_err(io_error)?.len())
 }
 
-/// Ensures `COMPLETO_DIRETO.md` matches current revision, privacy, and language.
-pub(super) fn ensure_fresh_analysis(
+fn analysis_is_current(meta: &HistoryEntry, privacy: Privacy, portuguese: bool) -> bool {
+    meta.derived_ready
+        && meta.derived_revision == meta.revision
+        && meta.privacy_rendered == Some(privacy)
+        && meta.portuguese_rendered == Some(portuguese)
+        && meta.markdown_schema_version.as_deref() == Some(SCHEMA_VERSION)
+}
+
+/// Resolves the current analysis and consumes it before another writer or
+/// change to the recording can replace the validated contents.
+pub(super) fn with_fresh_analysis<T>(
     state: &AppState,
     id: &str,
     portuguese: bool,
-) -> CmdResult<PathBuf> {
+    consume: impl FnOnce(&Path, &Path) -> CmdResult<T>,
+) -> CmdResult<T> {
+    let build = state.derived_io.lock().unwrap();
     let privacy = state.privacy();
     let root = root(state)?;
-    let (_, source_id) = parts(id)?;
-    let folder = root.join(source_id);
-    let file_path = folder.join(DIRECT_MD_FILE);
-    let needs_rebuild = {
-        let _archive = state.history_io.lock().unwrap();
-        let meta = entry(&root, id)?;
-        !meta.derived_ready
-            || meta.derived_revision != meta.revision
-            || meta.privacy_rendered != Some(privacy)
-            || meta.portuguese_rendered != Some(portuguese)
-            || !file_path.exists()
-    };
-    if needs_rebuild
-        && !build_derived_artifacts(state, source_id, None, privacy, portuguese, |_| {})?
-    {
+    let (kind, source_id) = parts(id)?;
+    if kind != Kind::Session {
+        return Err(not_found());
+    }
+    let path = root.join(source_id).join(DIRECT_MD_FILE);
+    let mut archive = state.history_io.lock().unwrap();
+    let mut meta = entry(&root, id)?;
+    if !analysis_is_current(&meta, privacy, portuguese) || !path.exists() {
+        drop(archive);
+        if !build_derived_artifacts_locked(state, &build, source_id, None, privacy, portuguese, |_| {})? {
+            return Err(io_error("recording changed during processing"));
+        }
+        archive = state.history_io.lock().unwrap();
+        meta = entry(&root, id)?;
+    }
+    let active_privacy = state.privacy.lock().unwrap();
+    if *active_privacy != privacy || !analysis_is_current(&meta, privacy, portuguese) {
         return Err(io_error("recording changed during processing"));
     }
-    Ok(file_path)
+    files::verify_target(&path, false)?;
+    let result = consume(&root, &path);
+    drop(archive);
+    result
 }
 
 /// Store diagnostics received after recording closed, increment revision, and mark derived stale.

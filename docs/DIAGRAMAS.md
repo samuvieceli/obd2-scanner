@@ -707,9 +707,9 @@ flowchart LR
     sess["Sessão + RecordingReport"] --> gen["obd_ai::markdown (v3.0.0)"]
     gen --> redact
     redact --> direct["Direct (COMPLETO_DIRETO.md)<br/>MixedRle + TSV escapado"]
-    direct --> regen{"Mudou revisão,<br/>privacidade ou idioma?"}
+    direct --> regen{"Mudou revisão, privacidade,<br/>idioma ou versão do formato?"}
     regen -- sim --> gen
-    regen -- não --> out(["Arquivo reutilizado do histórico"])
+    regen -- não --> out(["Histórico valida e lê ou salva<br/>com o arquivo protegido"])
 ```
 
 ### Modo Desenvolvedor (coletor em RAM)

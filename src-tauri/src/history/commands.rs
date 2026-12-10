@@ -185,9 +185,9 @@ pub(crate) async fn history_read_analysis(
             return Err(not_found());
         }
         let portuguese = portuguese.unwrap_or_else(|| state.portuguese());
-        let path = ensure_fresh_analysis(&state, &id, portuguese)?;
-        files::verify_target(&path, false)?;
-        fs::read_to_string(path).map_err(io_error)
+        with_fresh_analysis(&state, &id, portuguese, |_, path| {
+            fs::read_to_string(path).map_err(io_error)
+        })
     })
     .await
 }
@@ -207,13 +207,11 @@ pub(crate) async fn history_export_analysis(
             return Err(not_found());
         }
         let portuguese = portuguese.unwrap_or_else(|| state.portuguese());
-        let src = ensure_fresh_analysis(&state, &id, portuguese)?;
-        let _archive = state.history_io.lock().unwrap();
-        let root = root(&state)?;
-        files::verify_target(&src, false)?;
-        files::copy_atomic(&src, &dest).map_err(io_error)?;
-        set_saved(&root, &id, true)?;
-        Ok(())
+        with_fresh_analysis(&state, &id, portuguese, |root, path| {
+            files::copy_atomic(path, &dest).map_err(io_error)?;
+            set_saved(root, &id, true)?;
+            Ok(())
+        })
     })
     .await
 }
