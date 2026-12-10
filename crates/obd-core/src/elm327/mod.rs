@@ -348,9 +348,8 @@ pub struct Elm327 {
     route_refused: bool,
     /// The live request being read goes through the route.
     route_now: bool,
-    /// Live groups checked once through the route: `true` = the route
-    /// answers them as well as the broadcast, `false` = asked broadcast.
-    route_checked: HashMap<Vec<u8>, bool>,
+    /// Live routing verdicts and when to retry inconclusive comparisons.
+    route_checked: HashMap<Vec<u8>, route::GroupCheck>,
     /// Manufacturer requests (service + identifier) seen answered in one
     /// CAN frame through the route: they may get the response-count digit.
     maker_digit_checked: HashSet<Vec<u8>>,

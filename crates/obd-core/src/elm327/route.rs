@@ -13,15 +13,26 @@
 //! ([`crate::maker::live_route`]):
 //! * The address commands are the usual temporary ones (`ATSH`, `ATCRA`,
 //!   as for any manufacturer request), restored when live reading stops.
-//! * Each live group is checked once: when the engine address answers it
-//!   worse than the broadcast (no answer, or fewer PIDs), that group goes
-//!   back to the broadcast.
+//! * Each live group uses the engine route if it answers all PIDs. A better
+//!   broadcast reply takes over. When both are incomplete, the comparison
+//!   is retried without probing the two paths on every polling cycle.
 //! * An adapter that refuses the address commands turns the route off.
 //! * With the receive filter only the engine answers, so a manufacturer
 //!   request whose answer fits one CAN frame may get the digit of the
 //!   connection profile; a failed digit answer is asked again without it.
 
 use super::*;
+
+pub(super) enum GroupCheck {
+    Routed,
+    Broadcast,
+    RetryAt {
+        at: Instant,
+        broadcast_preferred: bool,
+    },
+}
+
+const GROUP_RECHECK_DELAY: Duration = Duration::from_secs(2);
 
 impl Elm327 {
     /// Sets (or clears) the wanted engine route. Only for CAN with matching
@@ -76,7 +87,15 @@ impl Elm327 {
 
     /// Whether this live group goes through the route.
     pub(super) fn routes_group(&self, pids: &[u8]) -> bool {
-        self.live_route.is_some() && self.route_checked.get(pids) != Some(&false)
+        self.live_route.is_some()
+            && match self.route_checked.get(pids) {
+                Some(GroupCheck::Broadcast) => false,
+                Some(GroupCheck::RetryAt {
+                    at,
+                    broadcast_preferred: true,
+                }) => Instant::now() >= *at,
+                _ => true,
+            }
     }
 
     /// The route's address commands failed. A refusal (`?`) turns it off
@@ -95,23 +114,33 @@ impl Elm327 {
         }
     }
 
-    /// First reading of a group through the route: compares it with the
-    /// broadcast when the route answered nothing or fewer PIDs.
+    /// Compare an unverified group when the route gives no or partial data.
     pub(super) fn check_routed_group(
         &mut self,
         pids: &[u8],
         routed: Result<Vec<(String, f64, Option<u32>)>>,
     ) -> Result<Vec<(String, f64, Option<u32>)>> {
-        if self.route_checked.contains_key(pids) || self.link_lost {
+        if self.link_lost {
             return routed;
         }
+        let broadcast_preferred = match self.route_checked.get(pids) {
+            Some(GroupCheck::Routed | GroupCheck::Broadcast) => return routed,
+            Some(GroupCheck::RetryAt { at, .. }) if Instant::now() < *at => return routed,
+            Some(GroupCheck::RetryAt {
+                broadcast_preferred,
+                ..
+            }) => *broadcast_preferred,
+            None => false,
+        };
         let complete = |got: &Vec<(String, f64, Option<u32>)>| optimize::count_read(pids, got);
         match &routed {
             Ok(got) if complete(got) == pids.len() => {
-                self.route_checked.insert(pids.to_vec(), true);
+                self.route_checked.insert(pids.to_vec(), GroupCheck::Routed);
                 return routed;
             }
             Ok(_) | Err(ObdError::NoData | ObdError::NegativeResponse(_)) => {}
+            Err(ObdError::Timeout | ObdError::Parse(_) | ObdError::Bus(_))
+                if broadcast_preferred => {}
             // Timeouts and adapter errors are not the route's verdict.
             Err(_) => return routed,
         }
@@ -120,8 +149,12 @@ impl Elm327 {
         let better = broadcast
             .as_ref()
             .is_ok_and(|got| complete(got) > routed_count);
-        self.route_checked.insert(pids.to_vec(), !better);
-        if better {
+        if broadcast
+            .as_ref()
+            .is_ok_and(|got| complete(got) == pids.len())
+        {
+            self.route_checked
+                .insert(pids.to_vec(), GroupCheck::Broadcast);
             self.log(
                 LogDirection::Info,
                 &format!(
@@ -129,10 +162,17 @@ impl Elm327 {
                     pids.iter().map(|p| format!("{p:02X}")).collect::<String>()
                 ),
             );
-            broadcast
-        } else {
-            routed
+            return broadcast;
         }
+
+        self.route_checked.insert(
+            pids.to_vec(),
+            GroupCheck::RetryAt {
+                at: Instant::now() + GROUP_RECHECK_DELAY,
+                broadcast_preferred: better,
+            },
+        );
+        if better { broadcast } else { routed }
     }
 
     /// Manufacturer request through the route, with headers on (as the live
@@ -221,5 +261,99 @@ impl Elm327 {
                 .collect()
         };
         filter_responses(messages, service, id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::transport::scripted::ScriptedTransport;
+
+    #[test]
+    fn partial_route_is_rechecked_after_the_broadcast_recovers() {
+        let transport = ScriptedTransport::new()
+            .expect("010C0D", "NO DATA\r>")
+            .expect("010C0D", "41 0C 0F A0 0D 14\r>");
+        let mut elm = Elm327::new(Box::new(transport), ElmConfig::default());
+        let pids = [0x0C, 0x0D];
+        let partial = vec![("rpm".into(), 1000.0, None)];
+
+        assert_eq!(
+            elm.check_routed_group(&pids, Ok(partial.clone())).unwrap(),
+            partial
+        );
+        assert!(matches!(
+            elm.route_checked.get(pids.as_slice()),
+            Some(GroupCheck::RetryAt {
+                broadcast_preferred: false,
+                ..
+            })
+        ));
+        assert_eq!(
+            elm.check_routed_group(&pids, Ok(partial.clone())).unwrap(),
+            partial
+        );
+
+        elm.route_checked.insert(
+            pids.to_vec(),
+            GroupCheck::RetryAt {
+                at: Instant::now(),
+                broadcast_preferred: false,
+            },
+        );
+        let recovered = elm.check_routed_group(&pids, Ok(partial)).unwrap();
+        assert!(
+            recovered
+                .iter()
+                .any(|(key, value, _)| key == "speed" && *value == 20.0)
+        );
+        assert!(matches!(
+            elm.route_checked.get(pids.as_slice()),
+            Some(GroupCheck::Broadcast)
+        ));
+    }
+
+    #[test]
+    fn a_better_partial_broadcast_is_preferred_temporarily_and_compared_again() {
+        let transport = ScriptedTransport::new()
+            .expect("010C0D05", "41 0C 0F A0 0D 14\r>")
+            .expect("010C0D05", "41 0C 0F A0 0D 14 05 50\r>");
+        let mut elm = Elm327::new(Box::new(transport), ElmConfig::default());
+        elm.live_route = Some(Addressing {
+            header: "7E0".into(),
+            receive: "7E8".into(),
+            flow_control: false,
+        });
+        let pids = [0x0C, 0x0D, 0x05];
+        let partial = vec![("rpm".into(), 1000.0, None)];
+
+        let better = elm.check_routed_group(&pids, Ok(partial.clone())).unwrap();
+        assert_eq!(better.len(), 2);
+        assert!(matches!(
+            elm.route_checked.get(pids.as_slice()),
+            Some(GroupCheck::RetryAt {
+                broadcast_preferred: true,
+                ..
+            })
+        ));
+        assert!(!elm.routes_group(&pids));
+
+        elm.route_checked.insert(
+            pids.to_vec(),
+            GroupCheck::RetryAt {
+                at: Instant::now(),
+                broadcast_preferred: true,
+            },
+        );
+        assert!(elm.routes_group(&pids));
+        let complete = elm
+            .check_routed_group(&pids, Err(ObdError::Timeout))
+            .unwrap();
+        assert_eq!(complete.len(), 3);
+        assert!(!elm.routes_group(&pids));
+        assert!(matches!(
+            elm.route_checked.get(pids.as_slice()),
+            Some(GroupCheck::Broadcast)
+        ));
     }
 }
