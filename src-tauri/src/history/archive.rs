@@ -1,6 +1,7 @@
 //! Writing to the archive: retention, raw sessions, derived files (report and Markdown), diagnostics, debug archives and removal.
 
 use super::*;
+use std::borrow::Cow;
 
 pub(crate) fn prune(state: &AppState, root: &Path) -> CmdResult<()> {
     prune_with_protected(state, root, None)
@@ -69,7 +70,7 @@ pub(crate) fn prune_with_protected(
     Ok(())
 }
 
-/// Passo 1: atomic write of raw session, optional debug.jsonl, and `meta.json` (`derivedReady = false`).
+/// Passo 1: publish a session once both its metadata and raw recording exist.
 #[cfg(test)]
 pub(crate) fn archive_session_raw(
     state: &AppState,
@@ -109,42 +110,103 @@ pub(crate) fn archive_session_raw_locked(
     fs::create_dir_all(&folder).map_err(io_error)?;
 
     let session_path = folder.join(SESSION_FILE);
-    if !session_path.exists() {
-        write_json(&session_path, &session.file())?;
-        crate::debug::saved("history_recording", &session_path);
+    let mut item = HistoryEntry::new(Kind::Session, capture, ended_at_unix_ms, duration_ms);
+    if entry(&root, &item.id).is_ok() {
+        return Ok(());
     }
-    let mut session_bytes = fs::metadata(&session_path).map_or(0, |m| m.len());
+    // The raw file is the commit point. A restart before it exists leaves
+    // no visible entry; a restart after it exists has the original owner.
+    item.event_summary = Some(EventSummary::from_session(session, None));
+    write_json(&folder.join(META_FILE), &item)
+        .map_err(|err| io_error(format!("{META_FILE}: {}", err.message)))?;
+    write_json(&session_path, &session.file())
+        .map_err(|err| io_error(format!("{SESSION_FILE}: {}", err.message)))?;
+    crate::debug::saved("history_recording", &session_path);
 
     if let Some(col) = debug_col {
         let debug_path = folder.join(DEBUG_JSONL_FILE);
-        files::write_atomic_with(&debug_path, |out| {
-            col.write_jsonl(out).map_err(std::io::Error::other)
-        })
-        .map_err(io_error)?;
-        session_bytes = session_bytes.saturating_add(fs::metadata(&debug_path).map_or(0, |m| m.len()));
+        if files::verify_target(&debug_path, true).is_ok() {
+            let _ = files::write_atomic_with(&debug_path, |out| {
+                col.write_jsonl(out).map_err(std::io::Error::other)
+            });
+        }
     }
 
-    let mut item = HistoryEntry::new(Kind::Session, capture, ended_at_unix_ms, duration_ms);
-    if let Ok(prev) = entry(&root, &item.id) {
-        item.saved = prev.saved;
-        item.revision = prev.revision;
-        item.annotations = prev.annotations;
+    let _ = prune_with_protected(state, &root, Some(&capture.id));
+    Ok(())
+}
+
+pub(super) fn session_bytes(folder: &Path) -> u64 {
+    [SESSION_FILE, DEBUG_JSONL_FILE]
+        .iter()
+        .filter_map(|name| fs::symlink_metadata(folder.join(name)).ok())
+        .filter(|meta| meta.is_file())
+        .map(|meta| meta.len())
+        .sum()
+}
+
+// Older builds wrote the raw file before metadata. Recover only what can
+// be inferred from a valid recording in a UUID folder in the local archive.
+fn recover_legacy_raw(root: &Path) {
+    let Ok(folders) = fs::read_dir(root) else {
+        return;
+    };
+    for folder in folders.flatten() {
+        if !folder.file_type().is_ok_and(|ty| ty.is_dir()) {
+            continue;
+        }
+        let name = folder.file_name();
+        let Some(source) = name.to_str().filter(|name| valid_uuid(name)) else {
+            continue;
+        };
+        let folder = folder.path();
+        let meta = folder.join(META_FILE);
+        if !matches!(fs::symlink_metadata(&meta), Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
+            continue;
+        }
+        let raw = folder.join(SESSION_FILE);
+        if files::verify_target(&raw, false).is_err() {
+            continue;
+        }
+        let Ok(session) = crate::read_session(&raw) else {
+            continue;
+        };
+        if is_demo_session(&session) || session.frames.is_empty() {
+            continue;
+        }
+        let capture = Capture {
+            id: source.to_owned(),
+            vehicle: HistoryVehicle {
+                vin: session.vehicle.vin.as_deref().and_then(vin),
+                ..HistoryVehicle::default()
+            },
+            started_at_unix_ms: session.started_at_unix_ms,
+        };
+        let duration = session.frames.last().map_or(0, |frame| frame.t_ms);
+        let mut item = HistoryEntry::new(
+            Kind::Session,
+            &capture,
+            capture.started_at_unix_ms.saturating_add(duration),
+            duration,
+        );
+        item.session_bytes = session_bytes(&folder);
+        item.event_summary = Some(EventSummary::from_session(&session, None));
+        let _ = write_json(&meta, &item);
     }
-    item.derived_ready = false;
-    item.derived_revision = 0;
-    item.session_bytes = session_bytes;
-    item.event_summary = Some(EventSummary::from_session(session, None));
-    write_json(&folder.join(META_FILE), &item)?;
-    prune_with_protected(state, &root, Some(&capture.id))
+}
+
+pub(crate) fn has_raw_recording(state: &AppState, source: &str) -> bool {
+    root(state).is_ok_and(|root| entry(&root, &format!("session:{source}")).is_ok())
 }
 
 /// Lists sessions in `historico/` whose Passo 2 artifacts are not up to date yet.
 pub(crate) fn incomplete_sessions(state: &AppState) -> CmdResult<Vec<String>> {
     let root = root(state)?;
     let _archive = state.history_io.lock().unwrap();
+    recover_legacy_raw(&root);
     Ok(list(&root)?
         .into_iter()
-        .filter(|e| e.kind == Kind::Session && !e.derived_ready)
+        .filter(|e| e.kind == Kind::Session && !e.derived_ready && e.derived_failure.is_none())
         .filter_map(|e| e.parts().ok().map(|(_, s)| s.to_owned()))
         .collect())
 }
@@ -157,77 +219,87 @@ pub(crate) fn build_derived_artifacts(
     privacy: Privacy,
     portuguese: bool,
     mut on_step: impl FnMut(u8),
-) -> CmdResult<()> {
-    if !valid_uuid(source_id) {
-        return Err(not_found());
-    }
+) -> CmdResult<bool> {
+    let _build = state.derived_io.lock().unwrap();
     let root = root(state)?;
     let session_id = format!("session:{source_id}");
-    let meta;
-    let session_owned;
-    let cached_report;
+    let meta = {
+        let _archive = state.history_io.lock().unwrap();
+        entry(&root, &session_id)?
+    };
+    let mut failure = DerivedFailure::Report;
+    let result = generate_derived(
+        state, &root, source_id, &meta, in_mem_session, privacy, portuguese, |step| {
+            failure = match step {
+                3 => DerivedFailure::Markdown,
+                4 => DerivedFailure::Metadata,
+                _ => failure,
+            };
+            on_step(step);
+        },
+    );
+    if result.is_err() {
+        let _archive = state.history_io.lock().unwrap();
+        if let Ok(mut current) = entry(&root, &session_id)
+            && current.revision == meta.revision
+        {
+            current.derived_ready = false;
+            current.derived_failure = Some(failure);
+            if write_json(&root.join(source_id).join(META_FILE), &current).is_err() {
+                state.postprocess.remember_failure(&session_id, current.revision, failure);
+            }
+        }
+    } else {
+        state.postprocess.clear_failure(&session_id);
+    }
+    result
+}
+
+#[allow(clippy::too_many_arguments)]
+fn generate_derived(
+    state: &AppState,
+    root: &Path,
+    source_id: &str,
+    meta: &HistoryEntry,
+    in_mem_session: Option<&Session>,
+    privacy: Privacy,
+    portuguese: bool,
+    mut on_step: impl FnMut(u8),
+) -> CmdResult<bool> {
     let folder = root.join(source_id);
     let report_path = folder.join(REPORT_FILE);
-    {
+    let (session, cached_report) = {
         let _archive = state.history_io.lock().unwrap();
-        meta = entry(&root, &session_id)?;
+        if entry(root, &meta.id)?.revision != meta.revision {
+            return Ok(false);
+        }
         let report_fresh = meta.report_diagnostics_revision == Some(meta.diagnostics_revision)
             && report_path.exists();
-        cached_report = if report_fresh {
+        let cached_report = if report_fresh {
             read_optional_json::<RecordingReport>(&report_path)?
         } else {
             None
         };
-        let has_extra_diag = folder.join("diagnostics.json").exists();
-        if let Some(mem) = in_mem_session {
-            if !has_extra_diag {
-                let report_cached = cached_report.is_some();
-                let report = match cached_report {
-                    Some(r) => r,
-                    None => RecordingReport::from_session(mem),
-                };
-                drop(_archive);
-                return write_derived_with_session(
-                    state,
-                    &root,
-                    source_id,
-                    &meta,
-                    mem,
-                    &report,
-                    report_cached,
-                    privacy,
-                    portuguese,
-                    &mut on_step,
-                );
+        let path = folder.join("diagnostics.json");
+        let session = match in_mem_session {
+            Some(session) if !path.exists() => Cow::Borrowed(session),
+            Some(session) => {
+                let mut overlay = session.clone();
+                overlay_diagnostics(&mut overlay, &path, meta)?;
+                Cow::Owned(overlay)
             }
-            let extra_snapshots =
-                read_optional_json::<Vec<Snapshot>>(&folder.join("diagnostics.json"))?;
-            let mut overlay = mem.clone();
-            if let Some(snaps) = extra_snapshots {
-                for snap in snaps {
-                    crate::recorder::merge_diagnostic_snapshot(&mut overlay.diagnostics, snap);
-                }
-            }
-            if let Some(vin) = &meta.vehicle.vin {
-                overlay.vehicle.vin = Some(vin.clone());
-            }
-            session_owned = Some(overlay);
-        } else {
-            session_owned = Some(load_from(&root, &session_id)?);
-        }
-    }
-    let session = session_owned.as_ref().unwrap();
-    let report_cached = cached_report.is_some();
-    let report = match cached_report {
-        Some(r) => r,
-        None => RecordingReport::from_session(session),
+            None => Cow::Owned(load_from(root, &meta.id)?),
+        };
+        (session, cached_report)
     };
+    let report_cached = cached_report.is_some();
+    let report = cached_report.unwrap_or_else(|| RecordingReport::from_session(&session));
     write_derived_with_session(
         state,
-        &root,
+        root,
         source_id,
-        &meta,
-        session,
+        meta,
+        &session,
         &report,
         report_cached,
         privacy,
@@ -237,7 +309,7 @@ pub(crate) fn build_derived_artifacts(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn write_derived_with_session(
+fn write_derived_with_session(
     state: &AppState,
     root: &Path,
     source_id: &str,
@@ -248,7 +320,7 @@ pub(super) fn write_derived_with_session(
     privacy: Privacy,
     portuguese: bool,
     on_step: &mut impl FnMut(u8),
-) -> CmdResult<()> {
+) -> CmdResult<bool> {
     if is_demo_session(session) || !meta_snapshot.vehicle.can_archive() {
         return Err(not_found());
     }
@@ -258,7 +330,9 @@ pub(super) fn write_derived_with_session(
     }
 
     let debug_jsonl_path = folder.join(DEBUG_JSONL_FILE);
-    let debug_jsonl = debug_jsonl_path.exists().then_some(debug_jsonl_path.as_path());
+    let debug_jsonl = files::verify_target(&debug_jsonl_path, false)
+        .is_ok()
+        .then_some(debug_jsonl_path.as_path());
     let export = Export {
         vehicle: &meta_snapshot.vehicle,
         session: Some(session),
@@ -269,35 +343,33 @@ pub(super) fn write_derived_with_session(
         privacy,
         portuguese,
     };
-    let summary = export.summary()?;
-
     on_step(3);
+    let summary = export.summary()?;
     let direct_bytes = write_md_file(&folder.join(DIRECT_MD_FILE), |out| {
-        let res = export.write(out, &summary);
-        on_step(4);
-        res
+        export.write(out, &summary)
     })?;
+    on_step(4);
 
     let baseline = SessionBaseline::from_session_report(session, report);
     let event_summary = EventSummary::from_session(session, Some(report));
-    let session_bytes = fs::metadata(folder.join(SESSION_FILE)).map_or(0, |m| m.len())
-        + debug_jsonl.map_or(0, |p| fs::metadata(p).map_or(0, |m| m.len()));
-
     let _archive = state.history_io.lock().unwrap();
-    let session_id = format!("session:{source_id}");
-    if let Ok(mut current) = entry(root, &session_id) {
-        current.derived_ready = true;
-        current.derived_revision = meta_snapshot.revision;
-        current.report_diagnostics_revision = Some(meta_snapshot.diagnostics_revision);
-        current.privacy_rendered = Some(privacy);
-        current.portuguese_rendered = Some(portuguese);
-        current.session_bytes = session_bytes;
-        current.markdown_sizes = Some(MarkdownSizes { direct: direct_bytes });
-        current.baseline = Some(baseline);
-        current.event_summary = Some(event_summary);
-        write_json(&folder.join(META_FILE), &current)?;
+    let mut current = entry(root, &meta_snapshot.id)?;
+    if current.revision != meta_snapshot.revision {
+        return Ok(false);
     }
-    prune_with_protected(state, root, Some(source_id))
+    current.derived_ready = true;
+    current.derived_failure = None;
+    current.derived_revision = meta_snapshot.revision;
+    current.report_diagnostics_revision = Some(meta_snapshot.diagnostics_revision);
+    current.privacy_rendered = Some(privacy);
+    current.portuguese_rendered = Some(portuguese);
+    current.session_bytes = session_bytes(&folder);
+    current.markdown_sizes = Some(MarkdownSizes { direct: direct_bytes });
+    current.baseline = Some(baseline);
+    current.event_summary = Some(event_summary);
+    write_json(&folder.join(META_FILE), &current)?;
+    let _ = prune_with_protected(state, root, Some(source_id));
+    Ok(true)
 }
 
 pub(super) fn write_md_file(
@@ -341,8 +413,10 @@ pub(super) fn ensure_fresh_analysis(
             || meta.portuguese_rendered != Some(portuguese)
             || !file_path.exists()
     };
-    if needs_rebuild {
-        build_derived_artifacts(state, source_id, None, privacy, portuguese, |_| {})?;
+    if needs_rebuild
+        && !build_derived_artifacts(state, source_id, None, privacy, portuguese, |_| {})?
+    {
+        return Err(io_error("recording changed during processing"));
     }
     Ok(file_path)
 }
@@ -393,6 +467,7 @@ pub(crate) fn append_diagnostics_locked(
     item.revision = item.revision.saturating_add(1);
     item.diagnostics_revision = item.diagnostics_revision.saturating_add(1);
     item.derived_ready = false;
+    item.derived_failure = None;
     crate::recorder::merge_diagnostic_snapshot(&mut snapshots, snap);
     write_json(&path, &snapshots)?;
     write_json(&folder.join(META_FILE), &item)?;
@@ -431,16 +506,20 @@ pub(super) fn load_from(root: &Path, id: &str) -> CmdResult<Session> {
     }
     let folder = root.join(source);
     let mut session = crate::read_session(&folder.join(SESSION_FILE))?;
-    let path = folder.join("diagnostics.json");
-    if let Some(snapshots) = read_optional_json::<Vec<Snapshot>>(&path)? {
+    overlay_diagnostics(&mut session, &folder.join("diagnostics.json"), &entry)?;
+    Ok(session)
+}
+
+fn overlay_diagnostics(session: &mut Session, path: &Path, entry: &HistoryEntry) -> CmdResult<()> {
+    if let Some(snapshots) = read_optional_json::<Vec<Snapshot>>(path)? {
         for snap in snapshots {
             crate::recorder::merge_diagnostic_snapshot(&mut session.diagnostics, snap);
         }
     }
-    if let Some(vin) = entry.vehicle.vin {
-        session.vehicle.vin = Some(vin);
+    if entry.vehicle.vin.is_some() {
+        session.vehicle.vin.clone_from(&entry.vehicle.vin);
     }
-    Ok(session)
+    Ok(())
 }
 
 pub(crate) fn archive_debug(

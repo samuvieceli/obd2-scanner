@@ -103,7 +103,11 @@ pub(crate) async fn history_list(
         }
         let _archive = state.history_io.lock().unwrap();
         let root = root(&state)?;
-        list_with_mode(&root, strict)
+        let mut items = list_with_mode(&root, strict)?;
+        for item in &mut items {
+            state.postprocess.show_failure(item);
+        }
+        Ok(items)
     })
     .await
 }
@@ -222,7 +226,9 @@ pub(crate) async fn history_delete(app: AppHandle, id: String) -> CmdResult<()> 
         let root = root(&state)?;
         let item = entry(&root, &id)?;
         remove_original_debug(&state, &item)?;
-        remove_item(&root, &item)
+        remove_item(&root, &item)?;
+        state.postprocess.clear_failure(&id);
+        Ok(())
     })
     .await
 }
@@ -277,6 +283,7 @@ pub(super) fn add_annotation(
         item.saved = true;
         item.revision = item.revision.saturating_add(1);
         item.derived_ready = false;
+        item.derived_failure = None;
         write_json(&root.join(source).join(kind.metadata()), &item)?;
     }
     Ok(item.annotations)
@@ -318,6 +325,27 @@ pub(crate) async fn history_load_recording(
 }
 
 #[tauri::command]
+pub(crate) async fn history_retry_processing(app: AppHandle, id: String) -> CmdResult<()> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        let (kind, source) = parts(&id)?;
+        if state.is_demo() || kind != Kind::Session {
+            return Err(not_found());
+        }
+        let _archive = state.history_io.lock().unwrap();
+        let root = root(&state)?;
+        let mut item = entry(&root, &id)?;
+        if item.derived_failure.take().is_some() {
+            write_json(&root.join(source).join(META_FILE), &item)?;
+        }
+        state.postprocess.clear_failure(&id);
+        state.postprocess.enqueue(source.to_owned(), None);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
 pub(crate) async fn history_read_report(
     app: AppHandle,
     id: String,
@@ -345,9 +373,7 @@ pub(crate) async fn history_read_report(
             return Ok(r);
         }
         let session = load_recording(&state, &id)?;
-        let report = RecordingReport::from_session(&session);
-        let _ = write_json(&report_path, &report);
-        Ok(report)
+        Ok(RecordingReport::from_session(&session))
     })
     .await
 }

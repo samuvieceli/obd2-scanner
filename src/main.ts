@@ -7,7 +7,7 @@ import { loadExportPrivacy } from "./privacy";
 import { api, events, isTauri } from "./api";
 import { getLang, LANGS, onLangChange, pidText, t, type Lang } from "./i18n";
 import { emit, hasActiveTest, invalidateLiveReadings, isDemo, on, pushFrame, pushLog, readKeys, state } from "./store";
-import { button, clear, fmtValue, h, installTooltips, toast, errorText, unitOf } from "./ui";
+import { busy, button, clear, confirmSheet, fmtValue, h, installTooltips, toast, errorText, unitOf } from "./ui";
 import { applyTheme, getTheme, type Theme } from "./theme";
 import { enterDemoProfile, leaveDemoProfile, prefs, setActiveProfile } from "./prefs";
 import { changeLanguage } from "./units";
@@ -683,32 +683,47 @@ async function boot() {
     if (recording.historyError) toast(errorText(recording.historyError), "error");
   });
   await events.sessionProcessing((ev) => {
-    if (ev.ready) emit("history");
+    if (ev.ready || ev.failed) emit("history");
   });
-  let closeDialog: HTMLDialogElement | null = null;
-  let closeMsg: HTMLElement | null = null;
-  let closeSkipBtn: HTMLButtonElement | null = null;
-  await events.closeProgress(({ step, total, canSkip }) => {
-    if (!closeDialog) {
-      closeMsg = h("p", null, t("analysis.closingStep", { step, total }));
-      closeSkipBtn = button(t("analysis.exitNow"), () => {
-        if (closeSkipBtn) closeSkipBtn.disabled = true;
-        void api.exitAfterRawSaved().catch(() => undefined);
-      }, "secondary");
-      closeDialog = h(
-        "dialog",
-        { class: "close-progress-dialog" },
-        h("h2", null, t("analysis.closingTitle")),
-        closeMsg,
-        h("div", { class: "row" }, closeSkipBtn),
-      );
-      closeDialog.addEventListener("cancel", (e) => e.preventDefault());
-      document.body.append(closeDialog);
-      closeDialog.showModal();
-    } else if (closeMsg) {
-      closeMsg.textContent = t("analysis.closingStep", { step, total });
+  const closeMsg = h("p", { role: "status" });
+  const closeTitle = h("h2", { id: "close-progress-title" });
+  const closeAction = (label: string, action: Parameters<typeof api.resolveClose>[0]) => {
+    const btn = button(t(label), () => busy(btn, async () => {
+      if (action === "discard" && !await confirmSheet(t("analysis.discardQuestion"), { kind: "warning" })) return;
+      await api.resolveClose(action);
+      if (action === "keepOpen") closeDialog.close();
+    }), "secondary");
+    return btn;
+  };
+  const closeSkip = closeAction("analysis.exitNow", "exit");
+  const closeRetry = closeAction("analysis.retrySave", "retry");
+  const closeKeep = closeAction("analysis.keepOpen", "keepOpen");
+  const closeDiscard = closeAction("analysis.discardRecording", "discard");
+  const closeDialog = h(
+    "dialog",
+    { class: "close-progress-dialog", "aria-labelledby": closeTitle.id },
+    closeTitle,
+    closeMsg,
+    h("div", { class: "row wrap" }, closeSkip, closeRetry, closeKeep, closeDiscard),
+  );
+  closeDialog.addEventListener("cancel", (e) => e.preventDefault());
+  document.body.append(closeDialog);
+  await events.closeProgress(({ step, total, canSkip, error }) => {
+    closeMsg.textContent = error
+      ? t("analysis.closingFailed", { reason: errorText(error) })
+      : t("analysis.closingStep", { step, total });
+    closeSkip.hidden = !canSkip;
+    for (const btn of [closeRetry, closeKeep, closeDiscard]) {
+      btn.hidden = !error;
     }
-    if (closeSkipBtn) closeSkipBtn.disabled = !canSkip;
+    if (!closeDialog.open) {
+      closeTitle.textContent = t("analysis.closingTitle");
+      closeSkip.textContent = t("analysis.exitNow");
+      closeRetry.textContent = t("analysis.retrySave");
+      closeKeep.textContent = t("analysis.keepOpen");
+      closeDiscard.textContent = t("analysis.discardRecording");
+      closeDialog.showModal();
+    }
   });
 
   initTrip();

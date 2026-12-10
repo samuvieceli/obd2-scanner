@@ -1,18 +1,24 @@
 //! Background post-processing queue (Passo 2) and graceful shutdown
 //! coordinator for unified trip sessions.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use obd_core::session::Session;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::{AppState, history};
+use crate::{AppState, CmdError, CmdResult, history};
+use history::DerivedFailure;
 
 const SHUTDOWN_WATCHDOG: Duration = Duration::from_secs(30);
+const OPEN: u8 = 0;
+const SAVING: u8 = 1;
+const SAVE_FAILED: u8 = 2;
+const RAW_SAVED: u8 = 3;
+const EXITING: u8 = 4;
 
 struct PendingJob {
     id: String,
@@ -26,6 +32,7 @@ struct SessionProcessingEvent {
     step: u8,
     total: u8,
     ready: bool,
+    failed: bool,
 }
 
 #[derive(Serialize, Clone)]
@@ -34,14 +41,16 @@ struct CloseProgressEvent {
     step: u8,
     total: u8,
     can_skip: bool,
+    error: Option<CmdError>,
 }
 
 pub(crate) struct PostprocessState {
     queue: Mutex<VecDeque<PendingJob>>,
     cv: Condvar,
     active_id: Mutex<Option<String>>,
+    failures: Mutex<HashMap<String, (u64, DerivedFailure)>>,
     step: AtomicU8,
-    shutting_down: AtomicBool,
+    close_state: AtomicU8,
     force_exit: AtomicBool,
 }
 
@@ -51,8 +60,9 @@ impl Default for PostprocessState {
             queue: Mutex::new(VecDeque::new()),
             cv: Condvar::new(),
             active_id: Mutex::new(None),
+            failures: Mutex::new(HashMap::new()),
             step: AtomicU8::new(0),
-            shutting_down: AtomicBool::new(false),
+            close_state: AtomicU8::new(OPEN),
             force_exit: AtomicBool::new(false),
         }
     }
@@ -60,7 +70,8 @@ impl Default for PostprocessState {
 
 impl PostprocessState {
     pub fn is_busy(&self) -> bool {
-        self.active_id.lock().unwrap().is_some() || !self.queue.lock().unwrap().is_empty()
+        let queue = self.queue.lock().unwrap();
+        !queue.is_empty() || self.active_id.lock().unwrap().is_some()
     }
 
     pub fn active_id(&self) -> Option<String> {
@@ -79,9 +90,25 @@ impl PostprocessState {
         self.cv.notify_all();
     }
 
-    pub fn request_force_exit(&self) {
-        self.force_exit.store(true, Ordering::SeqCst);
-        self.cv.notify_all();
+    pub fn is_closing(&self) -> bool {
+        self.close_state.load(Ordering::SeqCst) != OPEN
+    }
+
+    pub fn remember_failure(&self, id: &str, revision: u64, failure: DerivedFailure) {
+        self.failures.lock().unwrap().insert(id.to_owned(), (revision, failure));
+    }
+
+    pub fn clear_failure(&self, id: &str) {
+        self.failures.lock().unwrap().remove(id);
+    }
+
+    pub fn show_failure(&self, entry: &mut history::HistoryEntry) {
+        if let Some(&(revision, failure)) = self.failures.lock().unwrap().get(&entry.id)
+            && entry.revision == revision
+        {
+            entry.derived_ready = false;
+            entry.derived_failure = Some(failure);
+        }
     }
 }
 
@@ -93,61 +120,44 @@ pub(crate) fn start(app: &AppHandle) {
         .expect("spawn postprocess worker");
 }
 
-pub(crate) fn enqueue_incomplete(app: &AppHandle) {
-    let state = app.state::<AppState>();
-    let Ok(items) = history::incomplete_sessions(&state) else {
-        return;
-    };
-    for id in items {
-        state.postprocess.enqueue(id, None);
-    }
-}
-
 fn worker_loop(app: AppHandle) {
     let state = app.state::<AppState>();
+    if let Ok(items) = history::incomplete_sessions(&state) {
+        for id in items {
+            state.postprocess.enqueue(id, None);
+        }
+    }
     loop {
         let job = {
             let mut q = state.postprocess.queue.lock().unwrap();
             loop {
                 if let Some(job) = q.pop_front() {
+                    *state.postprocess.active_id.lock().unwrap() = Some(job.id.clone());
                     break job;
                 }
                 q = state.postprocess.cv.wait(q).unwrap();
             }
         };
-        *state.postprocess.active_id.lock().unwrap() = Some(job.id.clone());
-        let _ = run_job(&app, &state, job);
+        run_job(&app, &state, job);
         *state.postprocess.active_id.lock().unwrap() = None;
         state.postprocess.step.store(0, Ordering::Relaxed);
         state.postprocess.cv.notify_all();
     }
 }
 
-fn emit_step(app: &AppHandle, state: &AppState, id: &str, step: u8, ready: bool) {
+fn close_progress(app: &AppHandle, step: u8, can_skip: bool, error: Option<CmdError>) {
+    let _ = app.emit("close-progress", CloseProgressEvent { step, total: 4, can_skip, error });
+}
+
+fn emit_step(app: &AppHandle, state: &AppState, step: u8) {
     state.postprocess.step.store(step, Ordering::Relaxed);
-    let _ = app.emit(
-        "session-processing",
-        SessionProcessingEvent {
-            id: id.to_owned(),
-            step,
-            total: 4,
-            ready,
-        },
-    );
-    if state.postprocess.shutting_down.load(Ordering::Relaxed) && !ready {
-        let _ = app.emit(
-            "close-progress",
-            CloseProgressEvent {
-                step,
-                total: 4,
-                can_skip: true,
-            },
-        );
+    if state.postprocess.close_state.load(Ordering::SeqCst) == RAW_SAVED {
+        close_progress(app, step, true, None);
     }
 }
 
-fn run_job(app: &AppHandle, state: &AppState, job: PendingJob) -> crate::CmdResult<()> {
-    emit_step(app, state, &job.id, 2, false);
+fn run_job(app: &AppHandle, state: &AppState, job: PendingJob) {
+    emit_step(app, state, 2);
     let privacy = state.privacy();
     let portuguese = state.portuguese();
     let result = history::build_derived_artifacts(
@@ -156,65 +166,108 @@ fn run_job(app: &AppHandle, state: &AppState, job: PendingJob) -> crate::CmdResu
         job.session.as_deref(),
         privacy,
         portuguese,
-        |step| emit_step(app, state, &job.id, step, false),
+        |step| emit_step(app, state, step),
     );
-    emit_step(app, state, &job.id, 0, true);
-    let _ = app.emit("history", ());
-    result
+    let _ = app.emit("session-processing", SessionProcessingEvent {
+        id: job.id.clone(),
+        step: 0,
+        total: 4,
+        ready: matches!(result, Ok(true)),
+        failed: result.is_err(),
+    });
+    if matches!(result, Ok(false)) {
+        state.postprocess.enqueue(job.id, None);
+    }
 }
 
 /// Returns `true` if close should be prevented while finalization runs.
 pub(crate) fn handle_close_request(app: &AppHandle) -> bool {
     let state = app.state::<AppState>();
-    let recording = state.recorder.lock().unwrap().is_recording();
-    let busy = state.postprocess.is_busy();
-    if !recording && !busy {
+    let recorder = state.recorder.lock().unwrap();
+    if state.postprocess.is_closing() {
+        return true;
+    }
+    if !recorder.is_recording() && recorder.pending_save.is_none() && !state.postprocess.is_busy() {
+        state.postprocess.close_state.store(EXITING, Ordering::SeqCst);
+        drop(recorder);
         let _ = crate::debug::stop(&state);
         return false;
     }
-    if state
-        .postprocess
-        .shutting_down
-        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-        .is_ok()
-    {
-        let app = app.clone();
-        std::thread::Builder::new()
-            .name("shutdown-coordinator".into())
-            .spawn(move || shutdown_coordinator(app))
-            .expect("spawn shutdown coordinator");
-    }
+    state.postprocess.close_state.store(SAVING, Ordering::SeqCst);
+    drop(recorder);
+    start_shutdown(app.clone());
     true
+}
+
+fn start_shutdown(app: AppHandle) {
+    std::thread::Builder::new()
+        .name("shutdown-coordinator".into())
+        .spawn(move || shutdown_coordinator(app))
+        .expect("spawn shutdown coordinator");
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum CloseAction {
+    Exit,
+    Retry,
+    KeepOpen,
+    Discard,
+}
+
+#[tauri::command]
+pub(crate) fn resolve_close(app: AppHandle, action: CloseAction) -> CmdResult<()> {
+    let state = app.state::<AppState>();
+    let (expected, next) = match action {
+        CloseAction::Exit => (RAW_SAVED, EXITING),
+        CloseAction::Retry => (SAVE_FAILED, SAVING),
+        CloseAction::KeepOpen => (SAVE_FAILED, OPEN),
+        CloseAction::Discard => (SAVE_FAILED, EXITING),
+    };
+    state.postprocess.close_state
+        .compare_exchange(expected, next, Ordering::SeqCst, Ordering::SeqCst)
+        .map_err(|_| CmdError::other("history_io", "the close action is no longer available"))?;
+    match action {
+        CloseAction::Exit => {
+            state.postprocess.force_exit.store(true, Ordering::SeqCst);
+            state.postprocess.cv.notify_all();
+        }
+        CloseAction::Retry => start_shutdown(app.clone()),
+        CloseAction::KeepOpen => (),
+        CloseAction::Discard => {
+            std::thread::spawn(move || {
+                let _ = crate::debug::stop(&app.state::<AppState>());
+                app.exit(0);
+            });
+        }
+    }
+    Ok(())
 }
 
 fn shutdown_coordinator(app: AppHandle) {
     let state = app.state::<AppState>();
-    let _ = app.emit(
-        "close-progress",
-        CloseProgressEvent {
-            step: 1,
-            total: 4,
-            can_skip: false,
-        },
-    );
+    close_progress(&app, 1, false, None);
     state.recording_scope.lock().unwrap().clear();
-    let _ = state.finish_recording(None);
+    if let Some(status) = state.finish_recording(None) {
+        let _ = app.emit("recording-status", &status);
+        if let Some(error) = status.history_error {
+            state.postprocess.close_state.store(SAVE_FAILED, Ordering::SeqCst);
+            close_progress(&app, 1, false, Some(error));
+            return;
+        }
+        if let Some(id) = status.last_id {
+            state.enqueue_recording(id);
+        }
+    }
 
-    // Passo 1 is durably written to disk; allow immediate "Sair agora".
+    state.postprocess.close_state.store(RAW_SAVED, Ordering::SeqCst);
     let step = state.postprocess.step.load(Ordering::Relaxed).max(2);
-    let _ = app.emit(
-        "close-progress",
-        CloseProgressEvent {
-            step,
-            total: 4,
-            can_skip: true,
-        },
-    );
+    close_progress(&app, step, true, None);
 
     let deadline = Instant::now() + SHUTDOWN_WATCHDOG;
     let mut q = state.postprocess.queue.lock().unwrap();
     while !state.postprocess.force_exit.load(Ordering::SeqCst)
-        && ( !q.is_empty() || state.postprocess.active_id.lock().unwrap().is_some() )
+        && (!q.is_empty() || state.postprocess.active_id.lock().unwrap().is_some())
     {
         let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
             break;

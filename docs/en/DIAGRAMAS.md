@@ -635,8 +635,14 @@ flowchart LR
     start --> frames["Frames in memory<br/>with each reply time"]
     stop(["Stop recording"]) --> snap2["Reads again:<br/>codes and readiness"]
     snap1 & frames & snap2 --> rec[("Arc&lt;Session&gt; in memory")]
-    rec -- "Step 1 (immediate)" --> p1[("historico/&lt;uuid&gt;/<br/>session.json + debug.jsonl + meta.json")]
-    p1 -- "Step 2 (background queue)" --> p2[("report.json +<br/>COMPLETO_DIRETO.md")]
+    rec -- "Step 1" --> save["Writes meta.json and publishes session.json"]
+    save -- "Save fails" --> retry["Samples stay in memory<br/>so saving can be retried"]
+    retry --> save
+    save -- "Raw data saved" --> p1[("historico/&lt;uuid&gt;/<br/>Optional debug JSONL")]
+    p1 -- "Step 2 (background queue)" --> derive["Builds report and Markdown"]
+    derive --> p2[("report.json +<br/>COMPLETO_DIRETO.md")]
+    derive -- "Processing fails" --> failed["History keeps the raw recording<br/>and offers a retry"]
+    failed --> derive
     stop --> ask["Pin in History?<br/>Open report?"]
     ask -- pin --> pin["history_save()<br/>(spares from retention)"]
     ask -- open report --> p2

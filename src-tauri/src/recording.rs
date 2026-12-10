@@ -52,7 +52,7 @@ pub(crate) fn recording_status(r: &Recorder) -> RecordingStatus {
             .map(|(capture, _, _)| capture.started_at_unix_ms),
         last_ended_at_unix_ms: r.last_capture.as_ref().map(|(_, end, _)| *end),
         last_capture_duration_ms: r.last_capture.as_ref().map(|(_, _, duration)| *duration),
-        history_error: None,
+        history_error: r.pending_save.as_ref().and_then(|pending| pending.error.clone()),
         events: r
             .events()
             .iter()
@@ -96,6 +96,21 @@ pub(crate) async fn start_recording(
         let state = app.state::<AppState>();
         let _io = state.connection_io.lock().unwrap();
         check_connection_attempt(&attempt)?;
+        let pending_id = {
+            let recorder = state.recorder.lock().unwrap();
+            recorder.pending_save.as_ref()
+                .and(recorder.last_capture.as_ref())
+                .map(|(capture, _, _)| capture.id.clone())
+        };
+        if let Some(id) = pending_id
+            && let Some(status) = state.finish_recording(Some(&id))
+        {
+            if let Some(error) = status.history_error {
+                return Err(error);
+            }
+            state.enqueue_recording(id);
+            let _ = app.emit("history", ());
+        }
         let suspended = {
             let worker = state.worker.lock().unwrap();
             worker
@@ -115,6 +130,9 @@ pub(crate) async fn start_recording(
         }
         template.fuel_snapshot = fuel_snapshot;
         let mut r = state.recorder.lock().unwrap();
+        if state.postprocess.is_closing() || r.pending_save.is_some() {
+            return Err(CmdError::other("history_io", "recording is being saved"));
+        }
         r.start(template, vehicle);
         if let Some(id) = r.active_id().map(str::to_owned) {
             if !r.active_is_demo()
@@ -254,20 +272,12 @@ pub(crate) async fn add_recording_diagnostics(
 }
 
 #[tauri::command]
-pub(crate) fn finish_recording_diagnostics(state: State<'_, AppState>, recording_id: String) {
-    let session = {
-        let r = state.recorder.lock().unwrap();
-        r.last_capture
-            .as_ref()
-            .filter(|(c, _, _)| c.id == recording_id)
-            .and_then(|_| r.last.clone())
-    };
-    state.postprocess.enqueue(recording_id, session);
-}
-
-#[tauri::command]
-pub(crate) fn exit_after_raw_saved(state: State<'_, AppState>) {
-    state.postprocess.request_force_exit();
+pub(crate) async fn finish_recording_diagnostics(app: AppHandle, recording_id: String) -> CmdResult<()> {
+    blocking(move || {
+        app.state::<AppState>().enqueue_recording(recording_id);
+        Ok(())
+    })
+    .await
 }
 
 /// Summary for the diagnostic report: of the recording saved at `path`, or

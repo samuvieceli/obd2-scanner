@@ -1,7 +1,7 @@
 //! Unified local history archive (`historico/<uuid>/`).
 //!
-//! Each trip stores `session.json`, optional `debug.jsonl`, and `meta.json`
-//! immediately in Passo 1, then derives `report.json` and `COMPLETO_DIRETO.md`
+//! Each recording publishes `session.json` after `meta.json` in Passo 1,
+//! then derives `report.json` and `COMPLETO_DIRETO.md`
 //! asynchronously in Passo 2. Retention keeps unpinned
 //! items for up to 30 days and 1 GiB total archive size.
 
@@ -249,6 +249,14 @@ impl EventSummary {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum DerivedFailure {
+    Report,
+    Markdown,
+    Metadata,
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub(crate) struct HistoryEntry {
@@ -268,6 +276,8 @@ pub(crate) struct HistoryEntry {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub annotations: Vec<RecordingAnnotation>,
     pub derived_ready: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub derived_failure: Option<DerivedFailure>,
     pub derived_revision: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub privacy_rendered: Option<Privacy>,
@@ -298,6 +308,7 @@ impl Default for HistoryEntry {
             report_diagnostics_revision: None,
             annotations: Vec::new(),
             derived_ready: false,
+            derived_failure: None,
             derived_revision: 0,
             privacy_rendered: None,
             portuguese_rendered: None,
@@ -417,9 +428,17 @@ fn write_json(path: &Path, data: &impl Serialize) -> CmdResult<()> {
 
 fn entry(root: &Path, id: &str) -> CmdResult<HistoryEntry> {
     let (kind, source) = parts(id)?;
-    let entry: HistoryEntry = read_json(&root.join(source).join(kind.metadata()))?;
+    let folder = root.join(source);
+    let mut entry: HistoryEntry = read_json(&folder.join(kind.metadata()))?;
     if entry.id != id || entry.kind != kind || entry.vehicle.demo {
         return Err(not_found());
+    }
+    if kind == Kind::Session {
+        let raw = folder.join(SESSION_FILE);
+        files::verify_target(&raw, false)?;
+        if entry.session_bytes == 0 {
+            entry.session_bytes = session_bytes(&folder);
+        }
     }
     Ok(entry)
 }
@@ -462,6 +481,8 @@ fn list_with_mode(root: &Path, strict: bool) -> CmdResult<Vec<HistoryEntry>> {
                     .join(kind.metadata())
                     .try_exists()
                     .map_err(io_error)?
+                && (kind != Kind::Session
+                    || folder.path().join(SESSION_FILE).try_exists().map_err(io_error)?)
             {
                 entries.push(entry(root, &id)?);
             } else if let Ok(item) = entry(root, &id) {
@@ -534,7 +555,7 @@ mod tests {
     }
 
     #[test]
-    fn passo1_then_passo2_creates_unified_meta_report_and_both_markdown_files() {
+    fn passo1_then_passo2_creates_unified_meta_report_and_markdown() {
         let state = state();
         let root = root(&state).unwrap();
         let id = record(&state, now_ms() - 5_000, profile_without_vin());
@@ -557,6 +578,119 @@ mod tests {
         // Flipping privacy to Full regenerates on demand
         let path = ensure_fresh_analysis(&state, &format!("session:{id}"), true).unwrap();
         assert!(path.is_file());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn failed_raw_write_keeps_samples_for_retry_and_leaves_one_pending_entry_on_restart() {
+        let app = state();
+        let root = root(&app).unwrap();
+        let id = {
+            let mut recorder = app.recorder.lock().unwrap();
+            recorder.start(session(now_ms()), profile_without_vin());
+            recorder.active_id().unwrap().to_owned()
+        };
+        let folder = root.join(&id);
+        let blocked = folder.join(SESSION_FILE);
+        fs::create_dir_all(&blocked).unwrap();
+
+        let failed = app.finish_recording(None).unwrap();
+        assert!(failed.history_error.unwrap().message.contains(SESSION_FILE));
+        assert_eq!(failed.last_id.as_deref(), Some(id.as_str()));
+        assert_eq!(failed.last_frames, 1);
+        assert!(app.recorder.lock().unwrap().pending_save.is_some());
+        assert!(folder.join(META_FILE).is_file());
+        assert!(list(&root).unwrap().is_empty());
+
+        fs::remove_dir(blocked).unwrap();
+        assert!(list_with_mode(&root, true).unwrap().is_empty());
+        assert!(app.finish_recording(None).unwrap().history_error.is_none());
+        assert!(app.recorder.lock().unwrap().pending_save.is_none());
+        assert!(app.finish_recording(None).is_none());
+
+        let restarted = AppState::default();
+        restarted.history_dir.set(root.clone()).unwrap();
+        assert_eq!(incomplete_sessions(&restarted).unwrap(), vec![id.clone()]);
+        build_derived_artifacts(&restarted, &id, None, Privacy::Private, true, |_| {}).unwrap();
+        let entries = list(&root).unwrap();
+        assert_eq!(entries.len(), 1);
+        let item = &entries[0];
+        assert_eq!(item.id, format!("session:{id}"));
+        assert_eq!(item.vehicle.profile_id.as_deref(), Some("default"));
+        assert!(item.derived_ready);
+        let recovered = load_recording(&restarted, &item.id).unwrap();
+        assert_eq!(recovered.frames.len(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn blocked_optional_debug_file_keeps_raw_session_and_derived_artifacts_available() {
+        use obd_ai::debug::collector::PreConnectRing;
+
+        let app = state();
+        let root = root(&app).unwrap();
+        let now = now_ms();
+        let capture = Capture::new(profile_without_vin(), now);
+        let blocked = root.join(&capture.id).join(DEBUG_JSONL_FILE);
+        fs::create_dir_all(&blocked).unwrap();
+        let collector = SessionDebugCollector::start(now, &mut PreConnectRing::default());
+        archive_session_raw(&app, &capture, now + 1_000, 1_000, &session(now), Some(&collector)).unwrap();
+        assert_eq!(incomplete_sessions(&app).unwrap(), vec![capture.id.clone()]);
+        assert!(build_derived_artifacts(&app, &capture.id, None, Privacy::Private, true, |_| {}).unwrap());
+        assert_eq!(list(&root).unwrap().len(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn restart_recovers_legacy_raw_file_without_metadata_once() {
+        let app = state();
+        let root = root(&app).unwrap();
+        let now = now_ms();
+        let id = uuid::Uuid::new_v4().to_string();
+        let folder = root.join(&id);
+        fs::create_dir_all(&folder).unwrap();
+        let mut recorded = session(now);
+        recorded.vehicle.vin = Some(VIN_A.into());
+        write_json(&folder.join(SESSION_FILE), &recorded.file()).unwrap();
+        assert!(list(&root).unwrap().is_empty());
+
+        assert_eq!(incomplete_sessions(&app).unwrap(), vec![id.clone()]);
+        assert_eq!(incomplete_sessions(&app).unwrap(), vec![id.clone()]);
+        let items = list(&root).unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].vehicle.vin.as_deref(), Some(VIN_A));
+        assert_eq!(items[0].duration_ms, 1_000);
+        assert!(!items[0].derived_ready);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn report_and_markdown_failures_keep_raw_access_and_allow_retry() {
+        let app = state();
+        let root = root(&app).unwrap();
+        let id = record(&app, now_ms(), profile_without_vin());
+        let session_id = format!("session:{id}");
+        let process = || build_derived_artifacts(&app, &id, None, Privacy::Private, true, |_| {});
+        for (artifact, failure) in [
+            (REPORT_FILE, DerivedFailure::Report),
+            (DIRECT_MD_FILE, DerivedFailure::Markdown),
+        ] {
+            let blocked = root.join(&id).join(artifact);
+            fs::create_dir(&blocked).unwrap();
+            assert!(process().is_err());
+            let item = entry(&root, &session_id).unwrap();
+            assert_eq!(item.derived_failure, Some(failure));
+            assert!(!item.derived_ready);
+            assert!(incomplete_sessions(&app).unwrap().is_empty());
+            assert_eq!(load_recording(&app, &session_id).unwrap().frames.len(), 1);
+            fs::remove_dir(blocked).unwrap();
+        }
+        assert!(process().unwrap());
+        let item = entry(&root, &session_id).unwrap();
+        assert!(item.derived_ready);
+        assert!(item.derived_failure.is_none());
+        assert!(root.join(&id).join(REPORT_FILE).is_file());
+        assert!(root.join(&id).join(DIRECT_MD_FILE).is_file());
         fs::remove_dir_all(root).unwrap();
     }
 

@@ -60,6 +60,12 @@ export function historySection(offs: (() => void)[]) {
           run(t("analysis.copyDirect"), () => copyAnalysisText(item)),
           run(t("analysis.saveDirect"), () => saveAnalysisFile(item)),
         ];
+    if (item.derivedFailure) {
+      actions.unshift(run(t("archive.retryProcessing"), async () => {
+        await api.historyRetryProcessing(item.id);
+        emit("history");
+      }));
+    }
 
     const summary = item.eventSummary;
     const eventBadges = summary
@@ -84,7 +90,9 @@ export function historySection(offs: (() => void)[]) {
         null,
         h("strong", null, t(`archive.${item.kind}`), " · ", historyVehicleName(item.vehicle)),
         item.saved ? h("span", { class: "badge" }, t("archive.saved")) : null,
-        item.kind === "session" && !item.derivedReady ? h("span", { class: "badge" }, t("archive.processing")) : null,
+        item.kind === "session" && !item.derivedReady
+          ? h("span", { class: "badge" }, t(item.derivedFailure ? `archive.processingFailure.${item.derivedFailure}` : "archive.processing"))
+          : null,
         h("div", { class: "muted small" }, t("archive.timeRange", {
           start: historyDate(item.startedAtUnixMs, timeZone),
           end: historyDate(item.endedAtUnixMs, timeZone),
