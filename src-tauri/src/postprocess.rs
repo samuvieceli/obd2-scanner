@@ -180,23 +180,23 @@ fn run_job(app: &AppHandle, state: &AppState, job: PendingJob) {
     }
 }
 
-/// Returns `true` if close should be prevented while finalization runs.
-pub(crate) fn handle_close_request(app: &AppHandle) -> bool {
+/// Called once the window has paused and drained its debug events.
+#[tauri::command]
+pub(crate) fn request_close(app: AppHandle) {
     let state = app.state::<AppState>();
     let recorder = state.recorder.lock().unwrap();
     if state.postprocess.is_closing() {
-        return true;
+        return;
     }
     if !recorder.is_recording() && recorder.pending_save.is_none() && !state.postprocess.is_busy() {
         state.postprocess.close_state.store(EXITING, Ordering::SeqCst);
         drop(recorder);
-        let _ = crate::debug::stop(&state);
-        return false;
+        app.exit(0);
+        return;
     }
     state.postprocess.close_state.store(SAVING, Ordering::SeqCst);
     drop(recorder);
-    start_shutdown(app.clone());
-    true
+    start_shutdown(app);
 }
 
 fn start_shutdown(app: AppHandle) {

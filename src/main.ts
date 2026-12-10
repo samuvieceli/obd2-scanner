@@ -790,7 +790,21 @@ async function boot() {
   debugScreen(currentRoute());
   initUnhandledNotice();
   await initDebug();
-  await getCurrentWindow().onCloseRequested(pauseDebugEvents);
+  let requestingClose = false;
+  await getCurrentWindow().onCloseRequested(async (event) => {
+    event.preventDefault();
+    if (requestingClose || closeDialog.open) return;
+    requestingClose = true;
+    try {
+      await pauseDebugEvents();
+      await api.requestClose();
+    } catch (error) {
+      resumeDebugEvents();
+      toast(errorText(error), "error");
+    } finally {
+      requestingClose = false;
+    }
+  });
   layout();
   // Safety notice on top of everything until the user confirms it.
   initSafety();

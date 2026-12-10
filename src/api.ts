@@ -590,6 +590,7 @@ export const api = {
     invoke<void>("history_export_analysis", { id, path, portuguese }),
   finishRecordingDiagnostics: (recordingId: string) =>
     invoke<void>("finish_recording_diagnostics", { recordingId }),
+  requestClose: () => invoke<void>("request_close"),
   resolveClose: (action: "exit" | "retry" | "keepOpen" | "discard") => invoke<void>("resolve_close", { action }),
   historyLoadRecording: (id: string) => receiveSession(invoke<SessionLoad>("history_load_recording", { id })),
   historyReadReport: (id: string) => invoke<RecordingReport>("history_read_report", { id }),

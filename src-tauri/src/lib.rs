@@ -589,6 +589,7 @@ pub fn run() {
             record_alert_event,
             add_recording_diagnostics,
             finish_recording_diagnostics,
+            postprocess::request_close,
             postprocess::resolve_close,
             recording_report,
             recording_file_identity,
@@ -629,14 +630,6 @@ pub fn run() {
             debug::debug_export,
             debug::debug_delete,
         ])
-        .on_window_event(|window, event| {
-            if window.label() == "main"
-                && let tauri::WindowEvent::CloseRequested { api, .. } = event
-                && postprocess::handle_close_request(window.app_handle())
-            {
-                api.prevent_close();
-            }
-        })
         .build(tauri::generate_context!())
         .expect("error while running the application")
         .run(|app, event| {
