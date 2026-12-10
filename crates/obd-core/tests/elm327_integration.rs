@@ -933,6 +933,7 @@ fn clear_rejects_incomplete_or_conflicting_standstill_readings() {
         ("41 0C 00 00", "timeout"),
         ("41 0C 00 00\r7F 01 22\r>", "refused"),
         ("41 0C 00 00\rBUFFER FULL\r>", "bus"),
+        ("CAN ERROR\r41 0C 00 00\r>", "bus"),
     ] {
         let transport = ScriptedTransport::new().expect("010C", reply);
         let mut elm = Elm327::new(Box::new(transport), fast_config());
@@ -1416,6 +1417,23 @@ fn clear_accepts_promptless_and_mixed_no_data_or_truncated_rpm_frames() {
         elm.clear_dtcs(),
         Err(ObdError::Refused("engine_running"))
     ));
+
+    // A zero reading cannot prove a stop when a unit's reading is incomplete.
+    for (rpm_reply, speed_reply) in [
+        ("41 0C 00\r41 0C 00 00\r>", "41 0D 00\r>"),
+        ("41 0C 00 00\r>", "41 0D\r41 0D 00\r>"),
+        ("41\r41 0C 00 00\r>", "41 0D 00\r>"),
+        ("41 0C 0\r41 0C 00 00\r>", "41 0D 00\r>"),
+    ] {
+        let transport = ScriptedTransport::new()
+            .expect("010C", rpm_reply)
+            .expect("010D", speed_reply);
+        let mut elm = Elm327::new(Box::new(transport), fast_config());
+        assert!(matches!(
+            elm.clear_dtcs(),
+            Err(ObdError::Refused("engine_unknown"))
+        ));
+    }
 
     // When all RPM frames are truncated, an error is still returned.
     let t = ScriptedTransport::new().expect("010C", "41 0C 00\r>");

@@ -203,7 +203,7 @@ flowchart TB
     btn["Botão Apagar códigos"] --> confirm["Confirmação"] --> eng{"Pergunta ao carro agora:<br/>giro e velocidade, respostas completas"}
     eng -- "giro e velocidade zero no prazo" --> clear["Envia 04"] --> reread["Lê os códigos de novo<br/>e mostra se sumiram"]
     eng -- "motor girando<br/>ou carro andando" --> no4["Recusado: desligue o motor"]
-    eng -- "faltou uma leitura" --> no5["Recusado: confirme a ignição ligada"]
+    eng -- "leitura ausente ou incompleta" --> no5["Recusado: confirme a ignição ligada"]
     send -- "AT que muda a configuração<br/>(ATZ, ATH1, ATSH...)" --> mark["Anota: configuração mudou"]
     mark -- "enquanto isso" --> pause["Leitura ao vivo pausada"]
     mark -- "ao sair do Terminal" --> restore["Reconfigura o adaptador<br/>como o programa espera"]
