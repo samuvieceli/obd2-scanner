@@ -26,7 +26,11 @@ Uso: obd2-descoberta [opções]
                        do câmbio. Pode parar (Enter) e continuar depois: a
                        ferramenta segue de onde parou.
   --so-candidatas      só as candidatas do OBDb (uns 2 minutos)
-  --central NOME       motor, cambio ou ambas (padrão: ambas)
+  --central NOME       motor, cambio ou ambas (padrão: ambas). Também aceita o
+                       endereço de outra central (DA40) e vários separados por
+                       vírgula (motor,DA40)
+  --listar-centrais    pergunta a cada endereço quem existe no carro (uns 2
+                       minutos) e grava centrais-onix.csv
   --faixa 0000-FFFF    faixa da varredura completa
   --gravar             gravação: lê em ciclo as leituras que responderam na
                        varredura, junto com as leituras padrão
@@ -44,8 +48,11 @@ Uso: obd2-descoberta [opções]
 struct Opcoes {
     listar: bool,
     gravar: bool,
+    listar_centrais: bool,
     candidatas_so: bool,
     centrais: Vec<Central>,
+    /// `--central` foi dado (senão a gravação usa todas as do arquivo).
+    centrais_dadas: bool,
     faixa: (u16, u16),
     arquivo: String,
     rapido: bool,
@@ -60,8 +67,10 @@ fn ler_opcoes() -> Result<Option<Opcoes>, String> {
     let mut o = Opcoes {
         listar: false,
         gravar: false,
+        listar_centrais: false,
         candidatas_so: false,
         centrais: Central::TODAS.to_vec(),
+        centrais_dadas: false,
         faixa: (0x0000, 0xFFFF),
         arquivo: "descoberta-onix.csv".into(),
         rapido: true,
@@ -78,6 +87,7 @@ fn ler_opcoes() -> Result<Option<Opcoes>, String> {
             "--ajuda" | "-h" | "--help" => return Ok(None),
             "--listar" => o.listar = true,
             "--gravar" => o.gravar = true,
+            "--listar-centrais" => o.listar_centrais = true,
             "--so-candidatas" => o.candidatas_so = true,
             "--sem-digito" => o.rapido = false,
             "--sem-pausa" => o.pausa = false,
@@ -86,12 +96,30 @@ fn ler_opcoes() -> Result<Option<Opcoes>, String> {
                 o.pausa = false;
             }
             "--central" => {
-                o.centrais = match valor("--central")?.as_str() {
-                    "motor" => vec![Central::Motor],
-                    "cambio" | "câmbio" => vec![Central::Cambio],
-                    "ambas" => Central::TODAS.to_vec(),
-                    _ => return Err("--central aceita motor, cambio ou ambas".into()),
+                let mut lista = Vec::new();
+                for nome in valor("--central")?.split(',') {
+                    let nome = nome.trim();
+                    let achadas = match nome.to_lowercase().as_str() {
+                        "motor" => vec![Central::Motor],
+                        "cambio" | "câmbio" => vec![Central::Cambio],
+                        "ambas" => Central::TODAS.to_vec(),
+                        _ => match Central::de_sigla(nome) {
+                            Some(c) => vec![c],
+                            None => {
+                                return Err(format!(
+                                    "--central: não entendi \"{nome}\" (use motor, cambio, ambas ou um endereço como DA40)"
+                                ));
+                            }
+                        },
+                    };
+                    for c in achadas {
+                        if !lista.contains(&c) {
+                            lista.push(c);
+                        }
+                    }
                 }
+                o.centrais = lista;
+                o.centrais_dadas = true;
             }
             "--faixa" => {
                 let t = valor("--faixa")?;
@@ -177,7 +205,9 @@ fn rodar(o: &Opcoes, teclas: &mpsc::Receiver<String>) -> Result<(), String> {
     let antes = codigos(&mut elm);
     println!("Códigos de falha antes: {}", texto_codigos(&antes));
     let _ = std::fs::create_dir_all(&o.saida);
-    let resultado = if o.gravar {
+    let resultado = if o.listar_centrais {
+        listar_centrais(o, &mut elm, ano, teclas)
+    } else if o.gravar {
         gravacao(o, &mut elm, ano, teclas)
     } else {
         varredura(o, &mut elm, ano, teclas)
@@ -350,6 +380,52 @@ fn varredura(
     Ok(())
 }
 
+/// `--listar-centrais`: quem existe no carro. Só leitura (identificador F186
+/// de cada endereço); grava o endereço e o tipo de resposta, nunca os bytes.
+fn listar_centrais(
+    o: &Opcoes,
+    elm: &mut Elm327,
+    ano: Option<u16>,
+    teclas: &mpsc::Receiver<String>,
+) -> Result<(), String> {
+    let parar = AtomicBool::new(false);
+    while teclas.try_recv().is_ok() {}
+    println!("Perguntando a cada endereço quem existe no carro. Enter para parar.");
+    let achadas = procurar_centrais(elm, &parar, |i| {
+        if i % 32 == 0 {
+            println!("  {i} de 255 endereços...");
+        }
+        if teclas.try_recv().is_ok() {
+            parar.store(true, Ordering::Relaxed);
+        }
+    });
+    let destino = o.saida.join("centrais-onix.csv");
+    let mut texto = format!(
+        "# obd2-descoberta --listar-centrais, ano-modelo {}\nendereco;resultado\n",
+        ano.map_or("?".into(), |a| a.to_string())
+    );
+    println!("\nCentrais que responderam:");
+    for (u, tipo) in &achadas {
+        let c = Central::de_sigla(&format!("{u:02X}")).unwrap_or(Central::Outra(*u));
+        let como = if tipo == "responde" {
+            "respondeu"
+        } else {
+            "existe (recusou a pergunta, é normal)"
+        };
+        println!("  {} ({}): {como}", c.sigla(), c.nome());
+        texto.push_str(&format!("{};{tipo}\n", c.sigla()));
+    }
+    if achadas.is_empty() {
+        println!("  nenhuma");
+    }
+    std::fs::write(&destino, texto).map_err(|e| format!("não consegui gravar: {e}"))?;
+    println!(
+        "\nArquivo: {}\nPara varrer uma delas (ex.: DA40): obd2-descoberta --central DA40 --arquivo descoberta-outras.csv",
+        destino.display()
+    );
+    Ok(())
+}
+
 fn gravacao(
     o: &Opcoes,
     elm: &mut Elm327,
@@ -365,7 +441,7 @@ fn gravacao(
     })?;
     let dids: Vec<(Central, u16)> = ler_varredura(&texto)
         .into_iter()
-        .filter(|l| o.centrais.contains(&l.central))
+        .filter(|l| !o.centrais_dadas || o.centrais.contains(&l.central))
         .filter(|l| matches!(l.resultado, Resultado::Responde(_)))
         .map(|l| (l.central, l.did))
         .collect();

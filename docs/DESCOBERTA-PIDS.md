@@ -5,7 +5,7 @@ Uma ferramenta **separada** do programa (não está no instalador) que descobre 
 ## O que ela faz (e não faz)
 
 - **Só lê.** Cada pergunta é do serviço `22` ("ler dado por identificador"), a mesma que o programa já usa para a temperatura do óleo. Ela passa pelo filtro de leitura do programa. Não apaga códigos, não abre sessão de diagnóstico, não pede senha à central e não aciona peças (regras P1 e P2).
-- Só conversa com duas centrais, nos endereços que o Onix 2022 respondeu: motor (`DA11`) e câmbio (`DA18`).
+- Por padrão só conversa com as duas centrais que o Onix 2022 respondeu: motor (`DA11`) e câmbio (`DA18`). Com `--listar-centrais` e `--central DA40` (exemplo) também pergunta às outras centrais do carro, como carroceria, direção e freios. Continua só lendo.
 - **Não guarda o chassi.** Os arquivos trazem só o ano-modelo.
 - Lê os códigos de falha no começo e no fim e avisa se apareceu algum novo. Se aparecer, **não apague**: mande o texto da tela e os arquivos para análise.
 - A cada 200 perguntas, e depois de 3 silêncios seguidos, confere se o motor continua respondendo a rotação padrão. Se não responder, para sozinha. Na gravação, 3 voltas seguidas sem nenhuma leitura padrão também encerram.
@@ -28,6 +28,14 @@ No fim, mostra e grava um resumo (`descoberta-onix.resumo.txt`) com tudo o que r
 Tempo esperado: com o caminho rápido, uns 20 minutos por central; sem ele, mais de uma hora por central. Pode dividir em vários dias.
 
 `--so-candidatas` pergunta só as candidatas (uns 2 minutos). `--central motor` ou `--central cambio` limita a uma central. `--faixa 1000-1FFF` limita a varredura completa a uma faixa.
+
+### Outras centrais (faróis, volante, freios, painel)
+
+Faróis, volante e alavanca de marcha provavelmente não estão na central do motor. Para achar onde estão:
+
+1. `.\obd2-descoberta.exe --listar-centrais` pergunta o identificador `F186` (sessão ativa, que toda central de diagnóstico tem) a cada endereço `DA00` a `DAFF`, em uns 2 minutos, e grava `centrais-onix.csv` com quem respondeu. **Só o endereço e o tipo de resposta ficam no arquivo, nunca os bytes.**
+2. `.\obd2-descoberta.exe --central DA40 --arquivo descoberta-outras.csv` varre os 65.536 números de uma central nova (troque `DA40` pelo endereço achado). O arquivo é separado para não misturar com o do motor.
+3. A gravação lê as leituras de qualquer arquivo: `.\obd2-descoberta.exe --gravar --arquivo descoberta-outras.csv`. Sem `--central`, ela usa todas as centrais que estão no arquivo.
 
 ### Gravação (ida 2 ao carro): como cada leitura varia
 
@@ -64,6 +72,6 @@ Para um gesto, digite o nome e Enter, por exemplo `ar ligado`, `ar desligado`, `
 
 ## Para quem mexe no código
 
-- Código: `crates/obd-descoberta-did` (`lib.rs`: perguntas, varredura e gravação; `sim.rs`: Onix simulado; `main.rs`: linha de comando).
+- Código: `crates/obd-descoberta-did` (`lib.rs`: perguntas, centrais, varredura e gravação; `sim.rs`: Onix simulado; `main.rs`: linha de comando).
 - Candidatas: `crates/obd-descoberta-did/data/candidatas_gm.json`, gerado por `tools/obdb_gm_dids.py` a partir do [OBDb](https://github.com/OBDb) (CC BY-SA 4.0). Os nomes e fórmulas do OBDb são hipóteses: nenhum está confirmado no Onix.
 - O `.exe` é gerado pelo fluxo `.github/workflows/descoberta-pids.yml`, separado do CI principal.

@@ -22,6 +22,8 @@ const MOTOR: &[(u16, &[u8])] = &[
     (0x7A01, &[0x12, 0x34]), // um que nenhuma lista pública tem
 ];
 const CAMBIO: &[(u16, &[u8])] = &[(0x1940, &[0x70])];
+/// Uma central de carroceria (`DA40`): só responde a sessão ativa (F186).
+const CARROCERIA: &[(u16, &[u8])] = &[(0xF186, &[0x01])];
 /// Existe, mas recusa por condição (0x22).
 const CONDICAO: u16 = 0x2222;
 /// Fica em silêncio.
@@ -90,6 +92,7 @@ impl OnixSimulado {
         let tabela = match self.cabecalho.as_str() {
             "DA11F1" => MOTOR,
             "DA18F1" => CAMBIO,
+            "DA40F1" => CARROCERIA,
             _ => return "NO DATA".into(),
         };
         let [a, b] = did.to_be_bytes();

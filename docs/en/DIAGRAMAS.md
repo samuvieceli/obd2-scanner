@@ -765,7 +765,7 @@ flowchart LR
 
 ## 8b. Manufacturer reading discovery tool (outside the app)
 
-A separate program that is **not in the installer**: it asks the Onix engine (`DA11`) and transmission (`DA18`) units which service 22 identifiers exist, first the OBDb candidates and then every number, and records the answers to work out what each reading is. It is read only, carries on where it stopped and stops by itself if the car stops answering. Step by step in [DESCOBERTA-PIDS.md](DESCOBERTA-PIDS.md).
+A separate program that is **not in the installer**: it asks the Onix engine (`DA11`) and transmission (`DA18`) units, and other units found with `--listar-centrais`, which service 22 identifiers exist, first the OBDb candidates and then every number, and records the answers to work out what each reading is. It is read only, carries on where it stopped and stops by itself if the car stops answering. Step by step in [DESCOBERTA-PIDS.md](DESCOBERTA-PIDS.md).
 
 ```mermaid
 flowchart LR
