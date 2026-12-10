@@ -530,6 +530,11 @@ pub(crate) fn rename_profile(state: &AppState, profile: &HistoryVehicle) -> CmdR
         .filter(|item| item.vehicle.belongs_to(profile))
     {
         if item.vehicle.rename_if_owned(profile) {
+            if item.kind == Kind::Session {
+                item.revision = item.revision.saturating_add(1);
+                item.derived_ready = false;
+                item.derived_failure = None;
+            }
             let (kind, source) = item.parts()?;
             write_json(&root.join(source).join(kind.metadata()), &item)?;
         }

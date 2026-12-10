@@ -603,6 +603,7 @@ mod tests {
         let capture = Capture::new(
             HistoryVehicle {
                 vin: Some(VIN_A.into()),
+                profile_id: Some("perfil-sintetico".into()),
                 profile_name: Some(profile.into()),
                 ..Default::default()
             },
@@ -651,7 +652,9 @@ mod tests {
             assert!(!private.contains(sensitive), "Private retained synthetic {sensitive}");
         }
         assert!(private.starts_with("# OBD2 Scanner · COMPLETE"));
-        assert!(private.contains(&format!(r#""md_schema_version": "{SCHEMA_VERSION}""#)));
+        let summary = private.split_once("```json\n").unwrap().1.split_once("\n```").unwrap().0;
+        let summary: serde_json::Value = serde_json::from_str(summary).unwrap();
+        assert_eq!(summary["md_schema_version"], SCHEMA_VERSION);
 
         let destination = root.join("export.md");
         for stale_version in [None, Some("0.0.0".to_owned())] {
@@ -667,6 +670,14 @@ mod tests {
             let meta = entry(&root, &id).unwrap();
             assert_eq!(meta.markdown_schema_version.as_deref(), Some(SCHEMA_VERSION));
         }
+        let mut renamed = capture.vehicle.clone();
+        renamed.profile_name = Some("Perfil renomeado".into());
+        rename_profile(&state, &renamed).unwrap();
+        assert!(!entry(&root, &id).unwrap().derived_ready);
+        *state.privacy.lock().unwrap() = Privacy::Full;
+        let full_after_rename = read_copy();
+        assert!(full_after_rename.contains("Perfil renomeado"));
+        assert!(!full_after_rename.contains(profile));
         fs::remove_dir_all(root).unwrap();
     }
 
