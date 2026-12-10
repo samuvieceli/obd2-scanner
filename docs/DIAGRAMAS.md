@@ -442,7 +442,9 @@ flowchart LR
     idle["3. Partida e marcha lenta<br/>queda na partida (battery.ts),<br/>alternador, mistura, alertas;<br/>depois Modo 06 e códigos de novo"] --> drive
     drive["4. Volta de teste (opcional)<br/>gravação normal analisada<br/>pela interpretação automática"] --> rules
     rules["prepurchase.ts<br/>evaluate(): verde, amarelo,<br/>vermelho ou não verificado<br/>para cada item"] --> res["5. Resultado<br/>semáforo geral = pior item"]
-    res --> hist[("Histórico no computador<br/>(até 30 checagens)")] & pdf["Relatório (PDF)"]
+    res --> hist[("Histórico no computador<br/>(até 30 checagens)")]
+    res & hist --> report["Relatório de pré-compra<br/>aplica a opção de Privacidade"]
+    report --> output["Prévia, HTML e PDF"]
     hist --> cmp["Comparar 2 ou 3 carros<br/>lado a lado"]
 ```
 

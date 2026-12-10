@@ -1,6 +1,7 @@
 // Pre-purchase check report: a standalone HTML page (printed to PDF from the
 // report window) with the car's light, every item and what to do next.
 import { getLang, t } from "../i18n";
+import { exportPrivacy } from "../privacy";
 import { escapeHtml as e } from "../ui";
 import { SECTIONS, missingKeyItems, summaryKey, type CheckItem, type Light, type SavedCheck } from "../prepurchase";
 import { findingLine } from "./findings";
@@ -26,11 +27,12 @@ const COLOR: Record<Light, string> = { ok: "#15803d", warn: "#b45309", bad: "#b9
 
 export function buildPrepurchaseHtml(c: SavedCheck, appVersion = ""): string {
   const lang = getLang();
+  const includeIdentifiers = exportPrivacy() === "full";
   const parts: string[] = [];
   const rows: [string, string][] = [];
-  if (c.name) rows.push([t("prepurchase.info.name"), c.name]);
+  if (includeIdentifiers && c.name) rows.push([t("prepurchase.info.name"), c.name]);
   rows.push([t("prepurchase.report.date"), new Date(c.at).toLocaleString(lang)]);
-  if (c.vin) rows.push([t("vehicle.vin"), c.vin]);
+  if (includeIdentifiers && c.vin) rows.push([t("vehicle.vin"), c.vin]);
   if (c.dashKm !== undefined) rows.push([t("prepurchase.report.dashKm"), t("prepurchase.report.km", { km: Math.round(c.dashKm) })]);
   if (validEngineFacts(c.engine)) rows.push(...engineFacts(c.engine, c.engine.mapCalibrated));
   parts.push(`<table>${rows.map(([k, v]) => `<tr><th>${e(k)}</th><td>${e(v)}</td></tr>`).join("")}</table>`);
@@ -49,9 +51,13 @@ export function buildPrepurchaseHtml(c: SavedCheck, appVersion = ""): string {
     if (!list.length) continue;
     parts.push(`<h2>${e(t(`prepurchase.sections.${sec}`))}</h2><table class="items">`);
     for (const i of list) {
-      const details = itemDetails(i, c.dtcText ?? {});
+      // Keep the comparison and the count of divergent units, without the VINs.
+      const text = !includeIdentifiers && i.id === "vin_match" && (i.text === "ok" || i.text === "bad")
+        ? t(`prepurchase.items.vin_match.${i.text}Private`)
+        : itemText(i);
+      const details = !includeIdentifiers && i.id === "unit_vins" ? [] : itemDetails(i, c.dtcText ?? {});
       parts.push(
-        `<tr><td class="light"><span style="color:${COLOR[i.light]}">●</span> ${e(t(`prepurchase.light.${i.light}`))}</td><th>${e(t(`prepurchase.items.${i.id}.title`))}</th><td>${e(itemText(i))}${
+        `<tr><td class="light"><span style="color:${COLOR[i.light]}">●</span> ${e(t(`prepurchase.light.${i.light}`))}</td><th>${e(t(`prepurchase.items.${i.id}.title`))}</th><td>${e(text)}${
           details.length ? `<ul>${details.map((d) => `<li>${e(d)}</li>`).join("")}</ul>` : ""
         }</td></tr>`,
       );

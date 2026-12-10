@@ -950,6 +950,8 @@ const ptBR = {
         help: "A central do motor guarda o número do chassi do carro de fábrica. Se for diferente do documento, a central veio de outro carro (troca por defeito, roubo ou clonagem).",
         ok: "O chassi da central do motor é igual ao do documento ({vin}).",
         bad: "Diferente! Documento: {doc}. Central do motor: {ecu}. Pergunte ao vendedor por que a central foi trocada e confira o documento com cuidado.",
+        okPrivate: "O chassi da central do motor é igual ao do documento.",
+        badPrivate: "O chassi da central do motor é diferente do chassi do documento. Pergunte ao vendedor por que a central foi trocada e confira o documento com cuidado.",
         noDoc: "Não comparado: o chassi do documento não foi digitado.",
         noEcu: "Não comparado: a central do motor não informa o chassi (comum em carros mais antigos).",
       },

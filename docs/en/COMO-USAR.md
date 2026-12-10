@@ -143,6 +143,8 @@ The **Pre-purchase check** screen helps you look at a used car before buying it.
 4. **Test drive** (optional): the program records the drive and analyzes the recording like any other. Whoever drives does not touch the computer.
 5. **Result**: at the top, the traffic light, **Ask the seller** (up to five items with a problem or point of attention) and **Negotiate, go ahead or walk away**, with the next step. Below, each item explained: those with a problem or point of attention stay open and the rest (green and not checked) fold into one line per group that opens with a click; **Report (PDF)** and the check saved in the history. At the top of the screen, tick two or three cars to compare side by side.
 
+When you open the report from the result or history, the **Privacy** setting applies to the preview, printing, and the HTML and PDF files. In **Private** mode, the report omits the nickname and VINs. You can still see those details in the check inside the app. In **Everything** mode, the report includes the nickname and available VINs. The suggested file name uses the export date and time.
+
 | Sign | What it means |
 | --- | --- |
 | Few km, warm-ups or hours since the last clearing (under 300 km, 10 warm-ups or 8 h) | Codes cleared or the battery disconnected a short time ago. It may be innocent; ask the seller. |
