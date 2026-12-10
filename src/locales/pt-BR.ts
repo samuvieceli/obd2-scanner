@@ -377,6 +377,8 @@ const ptBR = {
           warn: "Bateria com {v} V (motor desligado): carga baixa. Ligue o motor e cheque de novo para ver o alternador.",
           bad: "Bateria com {v} V (motor desligado): descarregada. Pode não dar partida.",
           unknown: "Não foi possível ler a tensão da bateria.",
+          engineUnknown: "Tensão medida: {v} V. Sem confirmar o estado do motor, não dá para avaliar a bateria ou o alternador.",
+          engineUnknownNoReading: "Não foi possível ler a tensão nem confirmar o estado do motor."
         },
         alternator: {
           ok: "Alternador carregando: {v} V com o motor ligado.",
@@ -390,6 +392,7 @@ const ptBR = {
         coolant: {
           ok: "Temperatura do motor: {c} °C.",
           off: "Temperatura do motor: {c} °C (motor desligado).",
+          engineUnknown: "Temperatura medida: {c} °C. Confirme o estado do motor para interpretar o valor.",
           warm: "Motor a {c} °C: quente. Acontece por pouco tempo no trânsito; se subir mais, pare e verifique o arrefecimento.",
           hot: "Motor a {c} °C: quente demais. Não viaje antes de verificar o arrefecimento.",
           unknown: "O carro não informou a temperatura do motor.",
