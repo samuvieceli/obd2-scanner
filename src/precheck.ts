@@ -47,9 +47,14 @@ export function evaluate(x: CheckInput): CheckItem[] {
 
   if (x.mil !== undefined) items.push({ id: "mil", status: x.mil ? "bad" : "ok", params: {} });
 
-  const running = x.rpm !== undefined && x.rpm >= ENGINE_RUNNING_RPM;
+  const running = x.rpm !== undefined && Number.isFinite(x.rpm) && x.rpm >= ENGINE_RUNNING_RPM;
+  const engineUnknown = x.rpm !== 0 && !running;
   const v = x.voltage;
-  if (v === undefined) items.push({ id: running ? "alternator" : "battery", status: "unknown", params: {} });
+  if (engineUnknown) {
+    items.push(v === undefined
+      ? { id: "battery", status: "unknown", params: {}, variant: "engineUnknownNoReading" }
+      : { id: "battery", status: "unknown", params: { v }, variant: "engineUnknown" });
+  } else if (v === undefined) items.push({ id: running ? "alternator" : "battery", status: "unknown", params: {} });
   else if (running && x.runningS !== undefined && x.runningS < CHARGE_SETTLE_S) {
     // Just started: the alternator is still refilling what the starter used.
     items.push({ id: "alternator", status: "unknown", params: { v }, variant: "settling" });
@@ -64,6 +69,7 @@ export function evaluate(x: CheckInput): CheckItem[] {
 
   const temp = x.coolant;
   if (temp === undefined) items.push({ id: "coolant", status: "unknown", params: {} });
+  else if (engineUnknown) items.push({ id: "coolant", status: "unknown", params: { c: Math.round(temp) }, variant: "engineUnknown" });
   // With the engine off the coolant climbs by itself for a while (heat soak): never a problem.
   else if (temp >= COOLANT.overheat && running) items.push({ id: "coolant", status: "bad", params: { c: Math.round(temp) }, variant: "hot" });
   else if (temp >= COOLANT.hot && running) items.push({ id: "coolant", status: "warn", params: { c: Math.round(temp) }, variant: "warm" });
@@ -72,14 +78,16 @@ export function evaluate(x: CheckInput): CheckItem[] {
 }
 
 /**
- * The worst status of all items, ignoring what could not be read, except
- * the codes: "all fine" needs them read, otherwise it says "attention".
+ * The worst status, with attention when missing codes or an unconfirmed
+ * engine state prevents a reliable overall result.
  */
 export function overall(items: CheckItem[]): CheckStatus {
   const order: CheckStatus[] = ["bad", "warn", "ok"];
   for (const s of order) {
     if (!items.some((i) => i.status === s)) continue;
-    return s === "ok" && items.some((i) => i.id === "codes" && i.status === "unknown") ? "warn" : s;
+    const incomplete = items.some((i) => i.status === "unknown"
+      && (i.id === "codes" || i.variant === "engineUnknown" || i.variant === "engineUnknownNoReading"));
+    return s === "ok" && incomplete ? "warn" : s;
   }
   return "unknown";
 }

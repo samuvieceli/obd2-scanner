@@ -21,7 +21,7 @@ describe("pre-trip check", () => {
     // Connected means ignition on: rest limits 0.2 V lower (12.2 / 11.8 V).
     expect(byId(evaluate({ rpm: 0, voltage: 12.2 })).battery.status).toBe("ok");
     expect(byId(evaluate({ rpm: 0, voltage: 12.1 })).battery.status).toBe("warn");
-    expect(byId(evaluate({ voltage: 11.7 })).battery.status).toBe("bad");
+    expect(byId(evaluate({ rpm: 0, voltage: 11.7 })).battery.status).toBe("bad");
     expect(byId(evaluate({ rpm: 850, voltage: 14.1 })).alternator.status).toBe("ok");
     expect(byId(evaluate({ rpm: 850, voltage: 13.0 })).alternator).toMatchObject({ status: "ok", variant: "smart" });
     expect(byId(evaluate({ rpm: 850, voltage: 12.4 })).alternator).toMatchObject({ status: "bad", variant: "low" });
@@ -42,11 +42,23 @@ describe("pre-trip check", () => {
     expect(byId(evaluate({ codes, rpm: 900, voltage: 14, coolant: 108 })).coolant).toMatchObject({ status: "warn", variant: "warm" });
   });
 
-  it("flags an overheating engine and ignores what could not be read in the overall result", () => {
+  it("does not infer a stopped engine from absent or inconclusive RPM", () => {
+    const input = { codes: { stored: 0, pending: 0, permanent: 0 }, mil: false, voltage: 12.3, coolant: 118 };
+    for (const rpm of [undefined, 120]) {
+      const items = evaluate({ ...input, rpm });
+      expect(byId(items).battery).toMatchObject({ status: "unknown", variant: "engineUnknown", params: { v: 12.3 } });
+      expect(byId(items).coolant).toMatchObject({ status: "unknown", variant: "engineUnknown", params: { c: 118 } });
+      expect(overall(items)).toBe("warn");
+    }
+    expect(overall(evaluate({ ...input, rpm: 0 }))).toBe("ok");
+    expect(overall(evaluate({ ...input, rpm: 800 }))).toBe("bad");
+  });
+
+  it("flags an overheating engine and warns when the engine state is unknown", () => {
     const items = evaluate({ codes: { stored: 0, pending: 0, permanent: 0 }, rpm: 900, voltage: 14, coolant: 116 });
     expect(byId(items).coolant).toMatchObject({ status: "bad", variant: "hot", params: { c: 116 } });
     expect(overall(items)).toBe("bad");
-    expect(overall(evaluate({ codes: { stored: 0, pending: 0, permanent: 0 } }))).toBe("ok");
+    expect(overall(evaluate({ codes: { stored: 0, pending: 0, permanent: 0 } }))).toBe("warn");
     expect(overall([])).toBe("unknown");
     // Codes unreadable: never "all fine".
     expect(overall(evaluate({ rpm: 900, voltage: 14, coolant: 90 }))).toBe("warn");

@@ -379,6 +379,8 @@ const enUS: Messages = {
           warn: "Battery at {v} V (engine off): low charge. Start the engine and check again to see the alternator.",
           bad: "Battery at {v} V (engine off): discharged. It may not start the engine.",
           unknown: "The battery voltage could not be read.",
+          engineUnknown: "Measured voltage: {v} V. Confirm whether the engine is running to assess the battery or alternator.",
+          engineUnknownNoReading: "The voltage and engine state could not be confirmed."
         },
         alternator: {
           ok: "Alternator charging: {v} V with the engine running.",
@@ -392,6 +394,7 @@ const enUS: Messages = {
         coolant: {
           ok: "Engine temperature: {c} °C.",
           off: "Engine temperature: {c} °C (engine off).",
+          engineUnknown: "Measured temperature: {c} °C. Confirm whether the engine is running to interpret this reading.",
           warm: "Engine at {c} °C: hot. It happens for a short while in traffic; if it climbs further, stop and check the cooling system.",
           hot: "Engine at {c} °C: too hot. Do not travel before checking the cooling system.",
           unknown: "The car did not report the engine temperature.",
