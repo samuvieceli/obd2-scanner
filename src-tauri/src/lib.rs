@@ -115,6 +115,7 @@ struct AppState {
     recording_scope: Mutex<std::collections::VecDeque<(String, Arc<AtomicBool>)>>,
     history_dir: OnceLock<std::path::PathBuf>,
     history_io: Mutex<()>,
+    derived_io: Mutex<()>,
     adapter: Mutex<Option<AdapterInfo>>,
     identity: Mutex<VehicleIdentity>,
     /// Language of the UI, used when describing newly detected faults/freeze frames.
@@ -174,24 +175,40 @@ impl AppState {
         // Order the initial archive and any late diagnostics, but release the
         // live recorder before streaming large sessions to disk.
         let archive = self.history_io.lock().unwrap();
-        let (mut status, finished, debug_col) = {
+        let (status, finished, debug_col) = {
             let mut recorder = self.recorder.lock().unwrap();
-            let id = recorder.active_id()?.to_owned();
-            if expected.is_some_and(|expected| expected != id) {
-                return None;
-            }
-            recorder.stop();
-            let debug_col = debug::finish_recording(&id);
-            let status = recording_status(&recorder);
-            let finished = recorder
-                .last_capture
-                .as_ref()
+            let (id, debug_col) = if let Some(id) = recorder.active_id().map(str::to_owned) {
+                if expected.is_some_and(|expected| expected != id) {
+                    return None;
+                }
+                recorder.stop();
+                let debug_col = debug::finish_recording(&id);
+                (id, debug_col)
+            } else {
+                let (capture, _, _) = recorder.last_capture.as_ref()?;
+                if expected.is_some_and(|expected| expected != capture.id) {
+                    return None;
+                }
+                (capture.id.clone(), recorder.pending_save.as_ref()?.debug.clone())
+            };
+            let finished = recorder.last_capture.clone()
                 .filter(|(capture, _, _)| capture.id == id)
-                .and_then(|meta| recorder.last.clone().map(|session| (meta.clone(), session)));
-            (status, finished, debug_col)
+                .zip(recorder.last.clone());
+            if finished.as_ref().is_some_and(|((capture, _, _), session)| {
+                capture.vehicle.can_archive()
+                    && !history::is_demo_session(session)
+                    && !session.frames.is_empty()
+            }) {
+                recorder.pending_save = Some(recorder::PendingSave {
+                    debug: debug_col.clone(),
+                    error: None,
+                });
+            }
+            (recording_status(&recorder), finished, debug_col)
         };
+        let mut status = status;
         if let Some(((capture, end, duration), session)) = finished {
-            if let Err(error) = history::archive_session_raw_locked(
+            let result = history::archive_session_raw_locked(
                 self,
                 &archive,
                 &capture,
@@ -199,8 +216,16 @@ impl AppState {
                 duration,
                 &session,
                 debug_col.as_deref(),
-            ) {
-                status.history_error = Some(error);
+            );
+            let mut recorder = self.recorder.lock().unwrap();
+            match result {
+                Ok(()) => recorder.pending_save = None,
+                Err(error) => {
+                    if let Some(pending) = &mut recorder.pending_save {
+                        pending.error = Some(error.clone());
+                    }
+                    status.history_error = Some(error);
+                }
             }
         }
         Some(status)
@@ -211,11 +236,23 @@ impl AppState {
         // stop can accept outstanding diagnostic reads on the same link.
         self.recording_scope.lock().unwrap().clear();
         if let Some(status) = self.finish_recording(None) {
-            if let Some(id) = status.last_id.clone() {
-                let session = self.recorder.lock().ok().and_then(|r| r.last.clone());
-                self.postprocess.enqueue(id, session);
+            if status.history_error.is_none()
+                && let Some(id) = status.last_id.clone()
+            {
+                self.enqueue_recording(id);
             }
             let _ = app.emit("recording-status", status);
+        }
+    }
+
+    fn enqueue_recording(&self, recording_id: String) {
+        let _archive = self.history_io.lock().unwrap();
+        if history::has_raw_recording(self, &recording_id) {
+            let recorder = self.recorder.lock().unwrap();
+            let session = recorder.last_capture.as_ref()
+                .filter(|(capture, _, _)| capture.id == recording_id)
+                .and_then(|_| recorder.last.clone());
+            self.postprocess.enqueue(recording_id, session);
         }
     }
 }
@@ -506,7 +543,6 @@ pub fn run() {
             }
             debug::start_if_on(app.handle());
             postprocess::start(app.handle());
-            postprocess::enqueue_incomplete(app.handle());
             let mut window = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?;
             if let Some(dir) = portable_data {
                 window = window.data_directory(dir);
@@ -553,7 +589,8 @@ pub fn run() {
             record_alert_event,
             add_recording_diagnostics,
             finish_recording_diagnostics,
-            exit_after_raw_saved,
+            postprocess::request_close,
+            postprocess::resolve_close,
             recording_report,
             recording_file_identity,
             get_recording_status,
@@ -566,6 +603,7 @@ pub fn run() {
             history::history_save,
             history::history_unsave,
             history::history_add_annotation,
+            history::history_retry_processing,
             history::history_read_analysis,
             history::history_export_analysis,
             history::history_load_recording,
@@ -592,14 +630,6 @@ pub fn run() {
             debug::debug_export,
             debug::debug_delete,
         ])
-        .on_window_event(|window, event| {
-            if window.label() == "main"
-                && let tauri::WindowEvent::CloseRequested { api, .. } = event
-                && postprocess::handle_close_request(window.app_handle())
-            {
-                api.prevent_close();
-            }
-        })
         .build(tauri::generate_context!())
         .expect("error while running the application")
         .run(|app, event| {

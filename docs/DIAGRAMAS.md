@@ -637,8 +637,14 @@ flowchart LR
     start --> frames["Quadros em memória<br/>com hora de cada resposta"]
     stop(["Parar gravação"]) --> snap2["Lê de novo:<br/>códigos e prontidão"]
     snap1 & frames & snap2 --> rec[("Arc&lt;Session&gt; em memória")]
-    rec -- "Passo 1 (imediato)" --> p1[("historico/&lt;uuid&gt;/<br/>session.json + debug.jsonl + meta.json")]
-    p1 -- "Passo 2 (fila em 2º plano)" --> p2[("report.json +<br/>COMPLETO_DIRETO.md")]
+    rec -- "Passo 1" --> save["Grava meta.json e publica session.json"]
+    save -- "Falha ao salvar" --> retry["Amostras ficam em memória<br/>para tentar novamente"]
+    retry --> save
+    save -- "Bruto salvo" --> p1[("historico/&lt;uuid&gt;/<br/>JSONL de depuração opcional")]
+    p1 -- "Passo 2 (fila em 2º plano)" --> derive["Gera relatório e Markdown"]
+    derive --> p2[("report.json +<br/>COMPLETO_DIRETO.md")]
+    derive -- "Falha ao gerar" --> failed["Histórico mantém o bruto e<br/>oferece nova tentativa"]
+    failed --> derive
     stop --> ask["Fixar no histórico?<br/>Abrir relatório?"]
     ask -- fixar --> pin["history_save()<br/>(protege da retenção)"]
     ask -- abrir relatório --> p2

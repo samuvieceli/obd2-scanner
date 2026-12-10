@@ -57,6 +57,7 @@ export interface HistoryEntry {
   revision: number;
   annotations?: RecordingAnnotation[];
   derivedReady?: boolean;
+  derivedFailure?: "report" | "markdown" | "metadata";
   derivedRevision?: number;
   sessionBytes?: number;
   markdownSizes?: { direct: number };

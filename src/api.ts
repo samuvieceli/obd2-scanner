@@ -583,13 +583,15 @@ export const api = {
   historyUnsave: (id: string) => invoke<HistoryEntry>("history_unsave", { id }),
   historyAddAnnotation: (id: string, annotation: RecordingAnnotation) =>
     invoke<RecordingAnnotation[]>("history_add_annotation", { id, annotation }),
+  historyRetryProcessing: (id: string) => invoke<void>("history_retry_processing", { id }),
   historyReadAnalysis: (id: string, portuguese: boolean) =>
     invoke<string>("history_read_analysis", { id, portuguese }),
   historyExportAnalysis: (id: string, path: string, portuguese: boolean) =>
     invoke<void>("history_export_analysis", { id, path, portuguese }),
   finishRecordingDiagnostics: (recordingId: string) =>
     invoke<void>("finish_recording_diagnostics", { recordingId }),
-  exitAfterRawSaved: () => invoke<void>("exit_after_raw_saved"),
+  requestClose: () => invoke<void>("request_close"),
+  resolveClose: (action: "exit" | "retry" | "keepOpen" | "discard") => invoke<void>("resolve_close", { action }),
   historyLoadRecording: (id: string) => receiveSession(invoke<SessionLoad>("history_load_recording", { id })),
   historyReadReport: (id: string) => invoke<RecordingReport>("history_read_report", { id }),
   historyExport: (id: string, format: "csv" | "csv_br" | "json" | "md", path: string) =>
@@ -637,8 +639,8 @@ export const events = {
     listen<{ connectionId: number; error: CmdError }>("connection-lost", (e) => f(e.payload)),
   recordingStatus: (f: (e: RecordingStatus) => void): Promise<UnlistenFn> =>
     listen<RecordingStatus>("recording-status", (e) => f(e.payload)),
-  sessionProcessing: (f: (e: { id: string; step: number; total: number; ready: boolean }) => void): Promise<UnlistenFn> =>
-    listen<{ id: string; step: number; total: number; ready: boolean }>("session-processing", (e) => f(e.payload)),
-  closeProgress: (f: (e: { step: number; total: number; canSkip: boolean }) => void): Promise<UnlistenFn> =>
-    listen<{ step: number; total: number; canSkip: boolean }>("close-progress", (e) => f(e.payload)),
+  sessionProcessing: (f: (e: { ready: boolean; failed: boolean }) => void): Promise<UnlistenFn> =>
+    listen<{ ready: boolean; failed: boolean }>("session-processing", (e) => f(e.payload)),
+  closeProgress: (f: (e: { step: number; total: number; canSkip: boolean; error: CmdError | null }) => void): Promise<UnlistenFn> =>
+    listen<{ step: number; total: number; canSkip: boolean; error: CmdError | null }>("close-progress", (e) => f(e.payload)),
 };

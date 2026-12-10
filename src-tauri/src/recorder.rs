@@ -88,8 +88,14 @@ pub struct Recorder {
     /// Shared (`Arc`) so exporting or reporting a long recording hands out the
     /// same copy instead of duplicating hundreds of megabytes.
     pub last: Option<Arc<Session>>,
+    pub(crate) pending_save: Option<PendingSave>,
     /// Live link statistics collected while this recording was active.
     link_stats: Option<LinkStats>,
+}
+
+pub(crate) struct PendingSave {
+    pub debug: Option<Arc<obd_ai::debug::collector::SessionDebugCollector>>,
+    pub error: Option<crate::CmdError>,
 }
 
 impl Recorder {
@@ -345,6 +351,7 @@ impl Recorder {
         {
             self.last_capture = None;
             self.last = None;
+            self.pending_save = None;
         }
         Ok(())
     }
