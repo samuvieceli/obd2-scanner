@@ -139,7 +139,9 @@ For review by an agent or by yourself, use `npm run qa:windows -- --manual`. The
 
 Run `npm run qa:telas` to open the main screens with the virtual car in all three languages, in all themes, and at viewport sizes of 960 × 620 and 1280 × 800. The scan looks for raw translation keys, invalid values, buttons without an accessible name, and content that exceeds the available width. If you already built the same revision with `npm run qa:windows`, use `npm run qa:telas -- --reuse`. In CI, this step stays informational (the hosted runner lacks an interactive session for WebView2); run it locally to validate layout, text and accessibility.
 
-The automated script also checks backup restoration, the Terminal, playback of a synthetic 15-minute recording and the pre-purchase check. The script also checks that demo mode blocks recording the test drive and generating a report. Add `--reuse` if you have already built the same revision.
+The automated script also checks the Terminal, playback of a synthetic 15-minute recording and the pre-purchase check. The script also checks that demo mode blocks recording the test drive and generating a report. Add `--reuse` if you have already built the same revision.
+
+To back up the scanner data, close the app and copy its entire data folder. For the installed app, use `%LOCALAPPDATA%\io.github.samuvieceli.obd2scanner`. For the portable app, use `OBD2-Scanner-dados` next to the executable. Include any files exported to other folders if you need them. A Git backup protects source commits, branches, and tags. Keep a separate copy of scanner data.
 
 1. Accept the notice in the test copy and confirm the portable folder in **Settings → About**. Use only **Demo** on the **Connection** screen, with AI access and debug mode off.
 2. Connect, check RPM and the sample rate on the **Live dashboard** and read the synthetic codes on **Trouble codes**. When relevant to the change, pause and resume readings, navigate by keyboard and resize the window.

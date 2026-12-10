@@ -139,7 +139,9 @@ Para revisão por um agente ou por você, use `npm run qa:windows -- --manual`. 
 
 Rode `npm run qa:telas` para abrir as telas principais com o carro virtual nos três idiomas, em todos os temas e nas áreas de 960 × 620 e 1280 × 800. A varredura procura texto de tradução cru, valores inválidos, botões sem nome acessível e conteúdo que ultrapassa a largura disponível. Se você já compilou a mesma revisão com `npm run qa:windows`, use `npm run qa:telas -- --reuse`. No CI, o passo segue informativo (o runner hospedado não tem sessão interativa para o WebView2); rode-o localmente para validar layout, texto e acessibilidade.
 
-O roteiro automatizado também verifica a restauração de cópias, o Terminal, a reprodução de uma gravação sintética de 15 minutos e a checagem pré-compra. O roteiro também confere que a demonstração bloqueia a gravação da volta e a geração de relatório. Junte `--reuse` se já compilou a mesma revisão.
+O roteiro automatizado também verifica o Terminal, a reprodução de uma gravação sintética de 15 minutos e a checagem pré-compra. O roteiro também confere que a demonstração bloqueia a gravação da volta e a geração de relatório. Junte `--reuse` se já compilou a mesma revisão.
+
+Para guardar uma cópia dos dados do scanner, feche o app e copie a pasta inteira. No app instalado, use `%LOCALAPPDATA%\io.github.samuvieceli.obd2scanner`. No portátil, use `OBD2-Scanner-dados` ao lado do executável. Guarde os arquivos exportados em outras pastas junto da cópia, se precisar deles. O backup Git protege commits, branches e tags do código. Os dados do app precisam de uma cópia própria.
 
 1. Aceite o aviso da cópia de teste e confirme a pasta portátil em **Configurações → Sobre**. Use só **Demonstração** na tela **Conexão**, com acesso da IA e modo depuração desligados.
 2. Conecte, confira RPM e taxa de amostras no **Painel ao vivo** e leia os códigos sintéticos em **Códigos de falha**. Se a área alterada justificar, pause e retome as leituras, navegue por teclado e redimensione a janela.
