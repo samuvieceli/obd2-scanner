@@ -212,11 +212,15 @@ export function mount(root: HTMLElement) {
   const confirmed = (key: string) => !state.adapter || isSupported(key);
   /** Name of the saved panel whose parameters were just changed by hand (drives the "Atualizar" notice). */
   let modifiedFrom: string | null = null;
-  const applyPanel = async (keys: string[], selected: boolean, savedTitle: string | null = null, from: string | null = null) => {
+  const applyPanel = async (
+    keys: string[],
+    selected: boolean,
+    { savedTitle = null, from = null, preset = null }: { savedTitle?: string | null; from?: string | null; preset?: PresetId | null } = {},
+  ) => {
     if (changingProblem) return;
     modifiedFrom = from;
     problemOpen = false;
-    setDashboardPanel(keys, selected, savedTitle);
+    setDashboardPanel(keys, selected, savedTitle, preset);
     if (state.connection !== "connected") return;
     try {
       await api.setLive(readKeys(), state.polling);
@@ -254,7 +258,7 @@ export function mount(root: HTMLElement) {
     }
     const list = h("div", { class: "pid-picker-list" });
     const makerBox = h("div", { class: "maker-box" });
-    const apply = (keys: string[]) => void applyPanel(keys, true, null, state.savedPanelTitle ?? modifiedFrom);
+    const apply = (keys: string[]) => void applyPanel(keys, true, { from: state.savedPanelTitle ?? modifiedFrom });
     const check = async () => {
       if (makerProbe) {
         makerProbe.abort();
@@ -387,6 +391,8 @@ export function mount(root: HTMLElement) {
   const savedRow = h("div", { class: "chips preset-row", role: "group", "aria-label": t("dashboard.savedPanels.group"), hidden: true });
   const noticeRow = h("div", { class: "card row wrap", role: "status", hidden: true });
   const renderPresets = () => {
+    const activeElement = document.activeElement;
+    const focusedPreset = activeElement instanceof HTMLButtonElement && presetRow.contains(activeElement) ? activeElement.dataset.preset : undefined;
     const focused = savedRow.contains(document.activeElement) ? document.activeElement?.textContent : null;
     clear(presetRow);
     clear(savedRow);
@@ -394,31 +400,32 @@ export function mount(root: HTMLElement) {
     const all = state.catalog.map((m) => m.key);
     const panels = prefs().savedPanels;
     const activeTitle = state.problemPanel ? null : panels.find((panel) => panel.title === state.savedPanelTitle)?.title;
-    const active = state.problemPanel || activeTitle ? undefined : state.selectedPanelActive ? "selected" : matchPreset(state.liveKeys, confirmed, all);
+    const active = state.problemPanel || activeTitle ? undefined : state.selectedPanelActive ? "selected" : matchPreset(state.liveKeys, confirmed, all, state.dashboardPreset);
     presetRow.append(h("span", { class: "muted small" }, t("dashboard.presets")));
     const ids = ["selected", ...Object.keys(PRESETS) as PresetId[]] as const;
     for (const id of ids) {
-      presetRow.append(
-        h(
-          "button",
-          {
-            type: "button",
-            class: `chip ${id === active ? "on" : ""}`,
-            "aria-pressed": String(id === active),
-            title: t(`dashboard.preset.${id}.help`),
-            disabled: id !== "selected" && !presetKeys(id, confirmed, all).length,
-            onclick: async () => {
-              if (id === "selected") {
-                await applyPanel(state.selectedKeys, true);
-                return;
-              }
-              const keys = presetKeys(presetAfterClick(id, active === "selected" ? undefined : active), confirmed, all);
-              await applyPanel(keys, false);
-            },
+      const chip = h(
+        "button",
+        {
+          type: "button",
+          class: `chip ${id === active ? "on" : ""}`,
+          "aria-pressed": String(id === active),
+          "data-preset": id,
+          title: t(`dashboard.preset.${id}.help`),
+          disabled: id !== "selected" && !presetKeys(id, confirmed, all).length,
+          onclick: async () => {
+            if (id === "selected") {
+              await applyPanel(state.selectedKeys, true);
+              return;
+            }
+            const preset = presetAfterClick(id, active === "selected" ? undefined : active);
+            await applyPanel(presetKeys(preset, confirmed, all), false, { preset });
           },
-          t(`dashboard.preset.${id}.name`),
-        ),
+        },
+        t(`dashboard.preset.${id}.name`),
       );
+      presetRow.append(chip);
+      if (id === focusedPreset && !chip.disabled) chip.focus({ preventScroll: true });
     }
     savedRow.hidden = false;
     savedRow.append(h("span", { class: "muted small" }, t("dashboard.savedPanels.group")));
@@ -442,7 +449,7 @@ export function mount(root: HTMLElement) {
         "data-debug-action": "open-saved-dashboard",
         disabled: !available,
         title: available ? panel.title : t("dashboard.savedPanels.unavailable"),
-        onclick: () => void applyPanel(panel.keys, false, panel.title),
+        onclick: () => void applyPanel(panel.keys, false, { savedTitle: panel.title }),
       }, panel.title);
       const changed = (updated: SavedPanel | null) => {
         if (state.savedPanelTitle === panel.title) {

@@ -6,7 +6,7 @@ import { isDieselFuel, type FuelType } from "./fuels";
 import { journeyInputs } from "./journey";
 import type { HistoryEntry } from "./history";
 import { prefs, profile } from "./prefs";
-import { problemPanelKeys, type ProblemId } from "./presets";
+import { CHART_PRESETS, PRESETS, problemPanelKeys, type ChartPresetId, type PresetId, type ProblemId } from "./presets";
 import type {
   AdapterInfo,
   CmdError,
@@ -90,6 +90,7 @@ export const state = {
   /** Manufacturer parameters of the car model chosen in the profile (maker.ts). */
   maker: new Map<string, MakerParam>(),
   liveKeys: savedLiveKeys ?? [...DEFAULT_KEYS],
+  dashboardPreset: readJson<PresetId | null>("dashboardPreset", (v): v is PresetId => typeof v === "string" && Object.hasOwn(PRESETS, v), null),
   selectedKeys: loadKeys("selectedPanelKeys") ?? savedLiveKeys ?? [...DEFAULT_KEYS],
   selectedPanelActive: readJson("selectedPanelActive", (value): value is boolean => typeof value === "boolean", false),
   savedPanelTitle: null as string | null,
@@ -97,6 +98,7 @@ export const state = {
   answeredLiveKeys: new Set<string>(),
   /** Parameters chosen on the Charts screen; null = follow the dashboard. */
   chartKeys: loadKeys("chartKeys"),
+  chartPreset: readJson<ChartPresetId | null>("chartPreset", (v): v is ChartPresetId => typeof v === "string" && Object.hasOwn(CHART_PRESETS, v), null),
   polling: false,
   /** The user pressed "Pause reading": opening the Live dashboard or the HUD
    *  does not start reading again until "Resume reading" (reset on connect). */
@@ -277,15 +279,20 @@ export function setProblemPanel(id: ProblemId | null) {
   emit("live-keys");
 }
 
-export function setLiveKeys(keys: string[]) {
+export function setLiveKeys(keys: string[], preset: PresetId | null = null) {
   liveKeysChosen = true;
   state.liveKeys = keys;
-  if (!isDemo()) writeJson("liveKeys", keys);
+  state.dashboardPreset = preset;
+  if (!isDemo()) {
+    writeJson("liveKeys", keys);
+    if (preset) writeJson("dashboardPreset", preset);
+    else removeKey("dashboardPreset");
+  }
   emit("live-keys");
 }
 
 /** Save manual edits separately so ready-made panels can be used temporarily. */
-export function setDashboardPanel(keys: string[], selected: boolean, savedTitle: string | null = null) {
+export function setDashboardPanel(keys: string[], selected: boolean, savedTitle: string | null = null, preset: PresetId | null = null) {
   state.savedPanelTitle = savedTitle;
   setProblemPanel(null);
   if (selected) state.selectedKeys = keys;
@@ -293,15 +300,18 @@ export function setDashboardPanel(keys: string[], selected: boolean, savedTitle:
   if (!isDemo()) writeJson("selectedPanelKeys", state.selectedKeys);
   state.selectedPanelActive = selected;
   if (!isDemo()) writeJson("selectedPanelActive", selected);
-  setLiveKeys(keys);
+  setLiveKeys(keys, preset);
 }
 
 /** Keeps the chart choice and makes sure those parameters are read too. */
-export function setChartKeys(keys: string[] | null) {
+export function setChartKeys(keys: string[] | null, preset: ChartPresetId | null = null) {
   state.chartKeys = keys;
+  state.chartPreset = preset;
   if (isDemo()) return;
   if (keys) writeJson("chartKeys", keys);
   else removeKey("chartKeys");
+  if (preset) writeJson("chartPreset", preset);
+  else removeKey("chartPreset");
 }
 
 /**

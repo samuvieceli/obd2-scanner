@@ -5,6 +5,7 @@ function localSettings(initial: Record<string, string> = {}) {
   vi.stubGlobal("localStorage", {
     getItem: (key: string) => data.get(key) ?? null,
     setItem: (key: string, value: string) => void data.set(key, value),
+    removeItem: (key: string) => void data.delete(key),
   });
 }
 
@@ -14,6 +15,25 @@ afterEach(() => {
 });
 
 describe("selected dashboard parameters", () => {
+  it("restores explicit preset choices and drops their identity on manual edits", async () => {
+    localSettings();
+    const first = await import("./store");
+    first.setDashboardPanel(["rpm"], false, null, "purge");
+    first.setChartKeys(["rpm"], "acceleration");
+
+    vi.resetModules();
+    const next = await import("./store");
+    expect(next.state.dashboardPreset).toBe("purge");
+    expect(next.state.chartPreset).toBe("acceleration");
+    next.setDashboardPanel(["rpm"], true);
+    next.setChartKeys(["rpm"]);
+
+    vi.resetModules();
+    const edited = await import("./store");
+    expect(edited.state.dashboardPreset).toBeNull();
+    expect(edited.state.chartPreset).toBeNull();
+  });
+
   it("a first use has no panel chosen yet; any choice, or an older one, counts", async () => {
     localSettings();
     const fresh = await import("./store");

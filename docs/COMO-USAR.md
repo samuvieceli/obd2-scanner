@@ -275,7 +275,7 @@ Na tela **Gráficos**, cada parâmetro ganha um gráfico próprio, todos com o m
 
 Com o veículo conectado, use **Iniciar leitura** se ainda não houver coleta. Se a leitura foi pausada, os gráficos mostram o histórico disponível e oferecem **Retomar leitura**. **Congelar** segura apenas a imagem dos gráficos para você examinar os valores.
 
-- **Predefinições:** um clique escolhe um grupo pronto: **Do painel** (os mesmos do Painel ao vivo), **Mistura (injeção)**, **Temperaturas**, **Elétrica**, **Consumo**, **Aceleração** e **Turbo**. Só entra o que o carro informa.
+- **Predefinições:** um clique escolhe um grupo pronto: **Do painel** (os mesmos do Painel ao vivo), **Mistura (injeção)**, **Temperaturas**, **Elétrica**, **Consumo**, **Aceleração** e **Turbo**. Só entra o que o carro informa. Acione a predefinição ativa de novo para voltar a **Do painel**. Ao abrir uma gravação, o segundo acionamento volta aos quatro primeiros sinais disponíveis.
 - **Escolher parâmetros:** abre a lista completa, por categoria e com busca. Dá para escolher qualquer parâmetro que o carro informa, mesmo que não esteja no Painel: o programa passa a lê-lo também (e ele entra nas gravações). Para tirar um gráfico, clique no nome dele (com ✕).
 - **Calculados pelo programa:** o consumo instantâneo em **L/h** e em **km/L** (ou L/100 km / mpg, conforme as Unidades) não vem do carro: é calculado como no computador de bordo e pode ser desenhado como qualquer outro parâmetro.
 - Quanto mais parâmetros lidos, mais devagar cada um atualiza.

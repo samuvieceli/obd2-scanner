@@ -49,6 +49,7 @@ let windowS = 60;
 let viewMode: ChartViewMode = "stacked";
 /** Choice for a recording (opened or replayed); live data uses state.chartKeys. */
 let recChosen: string[] | null = null;
+let recPreset: ChartPresetId | null = null;
 let recSession: Session | undefined;
 
 export function mount(root: HTMLElement) {
@@ -65,6 +66,7 @@ export function mount(root: HTMLElement) {
   if (recording !== recSession) {
     recSession = recording;
     recChosen = null;
+    recPreset = null;
   }
   const sessionSeries = new Map<string, Series>();
   const overviewSeries = new Map<string, Series>();
@@ -193,37 +195,43 @@ export function mount(root: HTMLElement) {
   };
 
   /** Changes the charted parameters; live, the adapter starts reading new ones. */
-  const choose = (keys: string[] | null) => {
+  const choose = (keys: string[] | null, preset: ChartPresetId | null = null) => {
     if (live()) {
-      setChartKeys(keys);
+      setChartKeys(keys, preset);
       if (state.connection === "connected") api.setLive(readKeys(), state.polling).catch((e) => toast(errorText(e), "error"));
-    } else recChosen = keys;
+    } else {
+      recChosen = keys;
+      recPreset = preset;
+    }
     renderAll();
   };
 
   const renderPresets = () => {
     presetRow.hidden = focused();
     if (presetRow.hidden) return;
+    const activeElement = document.activeElement;
+    const focusedPreset = activeElement instanceof HTMLButtonElement && presetRow.contains(activeElement) ? activeElement.dataset.preset : undefined;
     clear(presetRow);
     presetRow.append(h("span", { class: "muted small" }, t("charts.presets")));
-    const active = matchChartPreset(stored(), has);
+    const active = matchChartPreset(stored(), has, live() ? state.chartPreset : recPreset);
     for (const id of Object.keys(CHART_PRESETS) as ChartPresetId[]) {
       const keys = chartPresetKeys(id, has);
       // A recording has no dashboard to follow; skip groups with nothing to show.
       if (id === "dashboard" ? !live() : !keys?.length) continue;
-      presetRow.append(
-        h(
-          "button",
-          {
-            type: "button",
-            class: `chip ${id === active ? "on" : ""}`,
-            "aria-pressed": String(id === active),
-            title: t(`charts.preset.${id}.help`),
-            onclick: () => choose(keys),
-          },
-          t(`charts.preset.${id}.name`),
-        ),
+      const chip = h(
+        "button",
+        {
+          type: "button",
+          class: `chip ${id === active ? "on" : ""}`,
+          "aria-pressed": String(id === active),
+          "data-preset": id,
+          title: t(`charts.preset.${id}.help`),
+          onclick: () => id === active ? choose(null) : choose(keys, id),
+        },
+        t(`charts.preset.${id}.name`),
       );
+      presetRow.append(chip);
+      if (id === focusedPreset) chip.focus({ preventScroll: true });
     }
   };
 

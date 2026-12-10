@@ -329,7 +329,7 @@ flowchart LR
         gauge["gauge.ts<br/>dials"]
         theme["theme.ts<br/>themes and day/night button"]
         presets["presets.ts<br/>system and troubleshooting panels and charts<br/>separate boost and MAP<br/>ethanol and fuel pressure in mixture"]
-        selected["store.ts<br/>saves the manual selection<br/>and limits polling during troubleshooting"]
+        selected["store.ts<br/>saves the signals and chosen layout<br/>and limits polling during troubleshooting"]
         calc["calc.ts<br/>calculated parameters<br/>(consumption L/h and km/L)"]
         share["share.ts<br/>'Copy image' card"]
         warmup["warmup.ts<br/>engine cold / ready"]
