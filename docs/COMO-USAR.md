@@ -153,7 +153,7 @@ Ao abrir o relatório pelo resultado ou pelo histórico, a opção de **Privacid
 | 2 ou mais autotestes incompletos | Mesmo sinal: os autotestes recomeçam quando os códigos são apagados. Um incompleto sozinho é comum. |
 | Código permanente sem o código confirmado igual | Os códigos foram apagados, mas o defeito continua (vermelho). |
 | Km com a luz de injeção acesa | Um defeito ficou sem conserto por um tempo. |
-| Chassi da central diferente do documento | Central de outro carro (vermelho). Outra central com chassi diferente é amarelo. |
+| Chassi da central diferente do documento | Confira o chassi digitado contra o documento. Se a divergência persistir, investigue a origem (vermelho). Divergência em outra central recebe atenção (amarelo). |
 | Hodômetro da central diferente do painel (mais de 50 km ou 2 %) | Quilometragem alterada ou painel trocado (vermelho). Só funciona nos carros que informam o hodômetro. |
 | Bateria, partida e alternador | Mesmos limites do teste guiado de bateria. |
 | Mistura em marcha lenta (correção curta + longa) | Até ±10 % normal, até ±20 % atenção, acima disso problema. |

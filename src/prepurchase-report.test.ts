@@ -41,6 +41,8 @@ describe("pre-purchase report", () => {
     }
     expect(privateHtml).toContain("The engine computer&#39;s VIN differs from the document.");
     expect(privateHtml).toContain("1 of 2 units store another VIN");
+    expect(privateHtml).toContain("Check that the VIN you entered matches the document.");
+    expect(itemText(items.find((i) => i.id === "vin_match")!)).toContain("Check that the VIN you entered matches the document.");
     expect(privateHtml).not.toMatch(/\{(?:vin|doc|ecu)\}/);
 
     setExportPrivacy("full");
