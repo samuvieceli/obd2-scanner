@@ -200,7 +200,7 @@ flowchart TB
     chk -- "apagar códigos (04, 14)" --> no2["Recusado: use o botão<br/>Apagar códigos"]
     chk -- "grava, testa peças ou reinicia<br/>central (2E, 31, 27, 11, 08...)" --> no3["Recusado"]
     chk -- "cabeçalho fora de diagnóstico, adaptador enviando sozinho<br/>(ATSH 2A0, ATFCSH, ATRTR, ATCP...) ou dois AT colados" --> no6["Recusado"]
-    btn["Botão Apagar códigos"] --> confirm["Confirmação"] --> eng{"Pergunta ao carro agora:<br/>giro e velocidade, respostas completas"}
+    btn["Botão Apagar códigos"] --> confirm["Confirmação"] --> eng{"Pergunta ao carro agora:<br/>giro e velocidade, cada resposta termina em >"}
     eng -- "giro e velocidade zero no prazo" --> clear["Envia 04"] --> reread["Lê os códigos de novo<br/>e mostra se sumiram"]
     eng -- "motor girando<br/>ou carro andando" --> no4["Recusado: desligue o motor"]
     eng -- "leitura ausente ou incompleta" --> no5["Recusado: confirme a ignição ligada"]
