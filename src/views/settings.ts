@@ -24,6 +24,33 @@ import { canImportVehicleData } from "../recording-owner";
 const REPO_URL = "https://github.com/samuvieceli/obd2-scanner";
 let profileRenameSync = Promise.resolve();
 
+function buildIdentity(): HTMLElement[] {
+  const version = t("settings.version", { version: state.appVersion || "?" });
+  const revision = import.meta.env.OBD2_BUILD_REVISION;
+  const channel = t("settings.buildChannel", {
+    channel: t(revision ? "settings.buildCI" : "settings.buildLocal"),
+  });
+  const revisionLabel = t("settings.buildRevision");
+  const revisionText = revision || t("settings.buildUnknown");
+  const text = `${version} · ${channel} · ${revisionLabel} ${revisionText}`;
+  return [
+    h("p", null, h("strong", null, t("app.name")), " — ", version),
+    h(
+      "div",
+      { class: "row wrap" },
+      h("span", null, channel, " · ", revisionLabel, " ", revision ? h("code", null, revision) : revisionText),
+      button(t("settings.buildCopy"), async () => {
+        try {
+          await navigator.clipboard.writeText(text);
+          toast(t("settings.buildCopied"), "ok");
+        } catch {
+          toast(t("terminal.copyFailed"), "error");
+        }
+      }),
+    ),
+  ];
+}
+
 function saveProfile(change: Partial<Profile>) {
   if (state.deletingProfile || (notSaving() && !isDemo())) {
     toast(t("carSave.importBlocked"), "info");
@@ -733,7 +760,7 @@ export function mount(root: HTMLElement) {
     ...(isDemo() ? [] : [privacySection(), developerSection(offs)]),
     section(
       t("settings.about"),
-      h("p", null, h("strong", null, t("app.name")), " — ", t("settings.version", { version: state.appVersion })),
+      buildIdentity(),
       state.portableData ? h("p", null, t("settings.portable", { folder: state.portableData })) : null,
       h("p", null, t("settings.aboutText")),
       h(
