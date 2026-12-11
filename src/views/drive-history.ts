@@ -19,7 +19,13 @@ export const economyText = (kmPerL: number | undefined) => {
   return `${fmtNum(v, 1)} ${unit}`;
 };
 export const distanceText = (km: number) => `${fmtNum(toDisplay("km", km), 1)} ${displayUnit("km")}`;
-export const volumeText = (l: number) => `${fmtNum(toDisplay("L", l), 1)} ${displayUnit("L")}`;
+export function volumeText(litres: number): string {
+  const volume = toDisplay("L", litres);
+  const unit = displayUnit("L");
+  return volume > 0 && volume < 0.05
+    ? `< ${fmtNum(0.1, 1)} ${unit}`
+    : `${fmtNum(volume, 1)} ${unit}`;
+}
 export const moneyText = (x: number | undefined, region: FuelRegion = prefs().fuelRegion) => (x === undefined ? "—" : `${CURRENCY[region]} ${fmtNum(x, 2)}`);
 /**
  * Litres or cost with the coverage of the fuel reading: the plain value when
@@ -165,5 +171,8 @@ export function driveHistorySection(): HTMLElement {
   };
 
   render();
-  return section(t("history.title", { car: profile().name }), h("p", { class: "muted" }, t("history.intro")), body);
+  return section(t("history.title", { car: profile().name }),
+    h("p", { class: "muted" }, t("history.intro")),
+    !prefs().tripComputer ? h("p", { class: "muted small" }, t("history.computerOff")) : "",
+    body);
 }

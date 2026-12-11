@@ -40,12 +40,15 @@ export function mainRows(m: JourneyMeta, a: JourneyAnalysis): Row[] {
     [t("journey.facts.distance"), distanceText(a.distanceKm)],
     [t("journey.facts.running"), durationText(a.runningS)],
   ];
+  // Partial reading: litres and cost are only what was read, and say so.
+  const cover = fuelCoverage(a.fuelReadS, a.fuelDueS);
+  if (a.fuelL !== undefined) rows.push([t("journey.facts.fuel"), coverageText(volumeText(a.fuelL), cover)]);
+  const economy = a.kmPerL === undefined
+    ? t(a.economyReadS > 0 ? "journey.facts.economyMinimum" : "journey.facts.economyMissing")
+    : economyText(a.kmPerL);
+  rows.push([t("journey.facts.economy"), economy]);
   if (a.fuelL !== undefined) {
     const region = m.fuelRegion ?? prefs().fuelRegion;
-    // Partial reading: litres and cost are only what was read, and say so.
-    const cover = fuelCoverage(a.fuelReadS, a.fuelDueS);
-    rows.push([t("journey.facts.fuel"), coverageText(volumeText(a.fuelL), cover)]);
-    rows.push([t("journey.facts.economy"), economyText(a.kmPerL)]);
     const c = journeyCost(m, a);
     if (c) rows.push([t("journey.facts.cost"), c.cost !== undefined ? coverageText(moneyText(c.cost, region), cover) : t("journey.facts.noPrice")]);
     if (m.fuel === "auto" && c?.asGasoline !== undefined && c.asEthanol !== undefined) {

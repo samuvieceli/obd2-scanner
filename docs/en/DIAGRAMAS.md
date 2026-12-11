@@ -336,7 +336,7 @@ flowchart LR
         warmup["warmup.ts<br/>engine cold / ready"]
         summary["summary.ts + drive-summary.ts<br/>summary when the engine stops"]
         fcover["fuel-coverage.ts<br/>how much of the time fuel was read:<br/>whole, partial or no total"]
-        drives["drives.ts + views/drive-history.ts<br/>trip history,<br/>gasoline × ethanol, monthly totals"]
+        drives["drives.ts + views/drive-history.ts<br/>automatic drive summaries,<br/>gasoline × ethanol, monthly totals"]
         jlive["journey-live.ts<br/>records the trip<br/>(1 sample per second)"]
         janalyze["journey.ts<br/>analysis: where the fuel<br/>went, speed bands,<br/>driving style, tips"]
         jstore["journey-store.ts<br/>saved trips (IndexedDB)"]
