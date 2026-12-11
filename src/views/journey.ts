@@ -277,6 +277,7 @@ export function mount(root: HTMLElement) {
     mainBox.append(
       section(
         t("journey.listTitle"),
+        h("p", { class: "muted" }, t("journey.listIntro")),
         mine.length > 1 ? h("p", { class: "muted small" }, t("journey.compare.help")) : "",
         list,
         mine.length > 1 ? compareBtn : "",
