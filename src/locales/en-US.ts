@@ -215,6 +215,8 @@ const enUS: Messages = {
     saved: "Trip saved. See the analysis below.",
     tooShort: "Trip too short (under 1 minute of data): nothing was saved.",
     storageFailed: "The trip could not be saved on this computer. The analysis lasts only until the program closes.",
+    checkpointFailed: "Could not save the trip. Recent samples are still in memory and the app will try saving them again.",
+    closingFailed: "Some trip samples are still in memory. Retry saving to close the app, or keep the window open.",
     listTitle: "Analyzed trips",
     listEmpty: "No trips yet. Press Start trip at the beginning of the drive, or analyze a saved recording.",
     import: "Analyze a recording",

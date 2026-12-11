@@ -421,6 +421,9 @@ Supporting files that have no box of their own in the drawing, for anyone search
 flowchart LR
     start["Start trip"] --> live["journey-live.ts<br/>asks the adapter for what the<br/>analysis needs and keeps<br/>1 line per second"]
     live -- "every 30 s" --> db[("IndexedDB<br/>(survives if the program closes)")]
+    db -- "save failed" --> retry["Show a warning and keep<br/>the samples for another attempt"]
+    retry --> live
+    close["Close the app"] -- "wait for the trip to save" --> db
     stop["End"] --> db
     rec["Saved recording (.json)"] -- "Analyze a recording" --> db
     db --> an["journey.ts<br/>analyze()"]
