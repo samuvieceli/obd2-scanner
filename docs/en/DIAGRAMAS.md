@@ -784,20 +784,27 @@ flowchart LR
         cand["OBDb candidates<br/>(candidatas_gm.json)"]
         varre["Sweep 0000-FFFF<br/>engine and transmission"]
         grava["Loop recording<br/>with stage marks"]
-        arq["descoberta-onix.csv<br/>and summary, no VIN"]
+        lista["Control unit listing"]
+        enderecos["Control unit CSV"]
+        arq["Sweep CSV<br/>control unit on each reading"]
+        confere["Checks type, source,<br/>trial and model year"]
     end
     nucleo["obd-core<br/>read_manufacturer (21/22 only)<br/>and read-only filter"]
     carro["Adapter in the car"]
     simul["Simulated Onix<br/>(tests, no car)"]
     cand --> varre --> arq
-    arq --> grava
+    lista --> enderecos
+    lista --> nucleo
+    arq --> confere
+    confere -->|Resume| varre
+    confere --> grava
     varre --> nucleo
     grava --> nucleo
     nucleo --> carro
     nucleo -.-> simul
 ```
 
-*Legend: the tool reuses the program's core without changing it; confirmed readings are added to the Onix profile later.*
+*Legend: car and simulator CSVs go into separate trial directories. The header identifies the source without storing the VIN.*
 
 ---
 
