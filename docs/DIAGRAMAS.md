@@ -359,6 +359,7 @@ flowchart LR
     dashboard --> savedLayouts["Meus painéis<br/>criar, renomear, editar, duplicar, excluir e desfazer"] --> prefs
     diagnostics --> dtcadvice
     diagnostics --> dtcpat
+    settings --> buildinfo["Sobre<br/>versão do app + revisão incorporada pelo Vite"]
     settings --> safetydlg
     safetydlg --> safety
     safetydlg --> bbintro

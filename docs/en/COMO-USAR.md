@@ -435,6 +435,8 @@ While live reading is on, a recording is in progress or the **HUD** screen is op
 
 ## 13c. Documentation
 
+Under **Settings → About**, check the version, build channel and short revision. **Copy build details** puts them in a single line to paste into a problem report. The **CI (GitHub Actions)** channel identifies the build used in packages, and the revision matches the start of the commit shown in the test release notes. A test release and an official release can use the same CI package. Local builds show **Local** with an unknown revision. Both viewing and copying work offline.
+
 The **Documentation** screen (in the menu, just below the Glossary) gathers, with no need for internet:
 
 - **Start:** shortcuts and the **program's data** (how many parameters, trouble codes, brand tables and manufacturers it knows).

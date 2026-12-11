@@ -435,6 +435,8 @@ Enquanto a leitura ao vivo estiver ligada, uma gravação estiver em andamento o
 
 ## 13c. Documentação
 
+Em **Configurações → Sobre**, confira a versão, o canal da compilação e a revisão curta. **Copiar identificação** reúne esses dados em um texto para colar em um relato de problema. O canal **CI (GitHub Actions)** identifica a compilação usada nos pacotes e a revisão corresponde ao início do commit que aparece nas notas da versão de teste. Um mesmo pacote do CI pode ser usado na versão de teste e na oficial. Compilações locais aparecem como **Local**, com revisão indeterminada. A consulta e a cópia funcionam sem internet.
+
 A tela **Documentação** (no menu, logo abaixo do Glossário) reúne, sem precisar de internet:
 
 - **Início:** atalhos e os **dados do programa** (quantos parâmetros, códigos de falha, tabelas de marcas e fabricantes ele conhece).

@@ -359,6 +359,7 @@ flowchart LR
     dashboard --> savedLayouts["My layouts<br/>create, rename, edit, duplicate, delete and undo"] --> prefs
     diagnostics --> dtcadvice
     diagnostics --> dtcpat
+    settings --> buildinfo["About<br/>app version + revision embedded by Vite"]
     settings --> safetydlg
     safetydlg --> safety
     safetydlg --> bbintro
