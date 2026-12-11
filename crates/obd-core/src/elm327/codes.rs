@@ -372,11 +372,7 @@ impl Elm327 {
 
     /// Supported identifiers announced by mode 02 (frame zero) or mode 09.
     /// A missing first bitmap is distinct from a valid, empty bitmap.
-    pub(super) fn diagnostic_ids(
-        &mut self,
-        mode: u8,
-        frame: Option<u8>,
-    ) -> Result<Option<Vec<u8>>> {
+    pub(super) fn diagnostic_ids(&mut self, mode: u8, frame: Option<u8>) -> Result<Option<Vec<u8>>> {
         let mut found = None::<Vec<u8>>;
         for base in (0..=0xE0u8).step_by(0x20) {
             let args = [base, frame.unwrap_or_default()];
