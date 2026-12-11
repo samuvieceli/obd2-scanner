@@ -153,7 +153,7 @@ When you open the report from the result or history, the **Privacy** setting app
 | 2 or more incomplete self-tests | The same sign: the self-tests restart when the codes are cleared. One incomplete on its own is common. |
 | Permanent code with no matching confirmed code | The codes were cleared, but the fault is still there (red). |
 | Km with the check engine light on | A fault was left unrepaired for a while. |
-| Control unit VIN different from the document | A control unit from another car (red). Another control unit with a different VIN is yellow. |
+| Control unit VIN different from the document | Check the VIN you entered against the document. If the mismatch remains, investigate its cause (red). A mismatch in another control unit calls for attention (yellow). |
 | Control unit odometer different from the dashboard (more than 50 km or 2 %) | Mileage tampered with or dashboard replaced (red). Only works on cars that report the odometer. |
 | Battery, starting and alternator | The same limits as the guided battery test. |
 | Mixture at idle (short + long trim) | Up to ±10 % normal, up to ±20 % attention, above that a problem. |
