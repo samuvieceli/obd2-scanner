@@ -177,7 +177,7 @@ export function mount(root: HTMLElement) {
   const warmEl = h("span", { class: "warm-badge", hidden: true, role: "status" });
   const findingsBox = h("div");
   const tripBox = h("div");
-  const picker = h("div", { class: "picker", hidden: true });
+  const picker = h("div", { id: "dashboard-parameter-picker", class: "picker", hidden: true });
 
   const pollBtn = button("", async () => {
     await busy(pollBtn, () => startPolling(!state.polling));
@@ -187,11 +187,25 @@ export function mount(root: HTMLElement) {
     await busy(recBtn, toggleRecording);
     renderToolbar();
   }, "secondary", { "data-rec": "", "data-debug-action": "toggle-recording" });
-  const chooseBtn = button(t("dashboard.choose"), () => {
-    picker.hidden = !picker.hidden;
-    if (!picker.hidden) renderPicker(true);
+  const chooseBtn = button(t("dashboard.choose"), () => setPickerOpen(Boolean(picker.hidden)), "ghost", {
+    "data-debug-action": "choose-dashboard-parameters", "aria-controls": picker.id, "aria-expanded": "false",
+  });
+
+  function setPickerOpen(open: boolean) {
+    picker.hidden = !open;
+    chooseBtn.setAttribute("aria-expanded", String(open));
+    if (open) renderPicker(true);
     else makerProbe?.abort();
-  }, "ghost", { "data-debug-action": "choose-dashboard-parameters" });
+  }
+
+  const closePickerOnEscape = (event: KeyboardEvent) => {
+    if (event.key !== "Escape" || event.defaultPrevented || picker.hidden || chooseBtn.hidden) return;
+    if (event.target instanceof Element && event.target.closest("dialog, [role='dialog'][aria-modal='true']")) return;
+    if (document.querySelector("dialog[open], [role='dialog'][aria-modal='true']:not([hidden])")) return;
+    event.preventDefault();
+    setPickerOpen(false);
+    chooseBtn.focus();
+  };
 
   const renderToolbar = () => {
     pollBtn.textContent = readingLabel();
@@ -514,7 +528,7 @@ export function mount(root: HTMLElement) {
     const previous = state.problemPanel;
     const connectionId = state.connectionId;
     changingProblem = true;
-    if (id) picker.hidden = true;
+    if (id) setPickerOpen(false);
     setProblemPanel(id);
     renderProblem();
     try {
@@ -544,7 +558,7 @@ export function mount(root: HTMLElement) {
       return;
     }
     problemOpen = !problemOpen;
-    if (problemOpen) picker.hidden = true;
+    if (problemOpen) setPickerOpen(false);
     renderProblem();
     if (problemOpen && !problemSelect.disabled) problemSelect.focus();
   }, "secondary", { "aria-controls": "dashboard-problem-panel" });
@@ -962,8 +976,10 @@ export function mount(root: HTMLElement) {
       if (!picker.hidden) renderPicker();
     }),
   ];
+  window.addEventListener("keydown", closePickerOnEscape);
   void autoStartReading();
   return () => {
+    window.removeEventListener("keydown", closePickerOnEscape);
     makerProbe?.abort();
     offs.forEach((f) => f());
     cancelAnimationFrame(raf);

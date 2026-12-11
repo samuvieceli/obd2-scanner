@@ -481,7 +481,7 @@ Links between documents open on the same screen; links to websites and to code f
 
 ### When live reading turns on and off
 
-Connecting does not turn reading on. It starts when you open the Live dashboard or the HUD and continues when you change screens, so the charts, the trip computer and the recording keep receiving data. The **Pause reading** button turns it off; after that it becomes **Resume reading**, and the Dashboard and the HUD do not turn it back on by themselves until you resume or connect again. What decides this is `autoStartReading` in `views/dashboard.ts`, with the `readingPaused` mark in `store.ts`. For saved layouts and **Selected**, the dashboard and polling queue use the same selection, including parameters still awaiting confirmation.
+Connecting does not turn reading on. It starts when you open the Live dashboard or the HUD and continues when you change screens, so the charts, the trip computer and the recording keep receiving data. The **Pause reading** button turns it off; after that it becomes **Resume reading**, and the Dashboard and the HUD do not turn it back on by themselves until you resume or connect again. What decides this is `autoStartReading` in `views/dashboard.ts`, with the `readingPaused` mark in `store.ts`. For saved layouts and **Selected**, the dashboard and polling queue use the same selection, including parameters still awaiting confirmation. The picker opens within the page. Press **Esc** to collapse it and return focus to its button after closing any open dialog.
 
 ```mermaid
 stateDiagram-v2

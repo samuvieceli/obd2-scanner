@@ -4,6 +4,7 @@ import { api } from "./api";
 import { t } from "./i18n";
 import { saveNamedPanel } from "./prefs";
 import { emit, setChartKeys, setDashboardPanel, state } from "./store";
+import { openModal } from "./ui";
 import { mount as mountCharts } from "./views/charts";
 import { mount as mountDashboard } from "./views/dashboard";
 
@@ -86,6 +87,42 @@ it("keeps the selected dashboard preset and keyboard focus when presets share al
   expect(button("full").getAttribute("aria-pressed")).toBe("true");
   expect(button("purge").getAttribute("aria-pressed")).toBe("false");
   expect(document.activeElement).toBe(button("purge"));
+});
+
+it("collapses the dashboard parameter picker on Escape after any open dialog", () => {
+  mount(mountDashboard);
+  const button = document.querySelector<HTMLButtonElement>('[data-debug-action="choose-dashboard-parameters"]')!;
+  const picker = document.getElementById(button.getAttribute("aria-controls")!)!;
+  expect(button.getAttribute("aria-expanded")).toBe("false");
+  button.click();
+  const input = picker.querySelector<HTMLInputElement>('input[type="search"]')!;
+  expect(document.activeElement).toBe(input);
+  expect(button.getAttribute("aria-expanded")).toBe("true");
+
+  const rpm = picker.querySelector<HTMLInputElement>('[data-debug-action="dashboard-parameter-rpm"]')!;
+  rpm.click();
+  expect(state.liveKeys).not.toContain("rpm");
+
+  const escape = () => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", {
+    key: "Escape", bubbles: true, cancelable: true,
+  }));
+  const inner = document.createElement("button");
+  inner.textContent = "Dialog action";
+  const dialog = openModal([inner], { label: "Test dialog" });
+  inner.focus();
+  escape();
+  // Native modal cancellation is handled by the browser. A key event from
+  // this dialog must leave the inline picker open either way.
+  expect(picker.hidden).toBe(false);
+  dialog.close();
+  picker.querySelector<HTMLInputElement>('input[type="search"]')!.focus();
+  escape();
+  expect(picker.hidden).toBe(true);
+  expect(button.getAttribute("aria-expanded")).toBe("false");
+  expect(document.activeElement).toBe(button);
+
+  button.click();
+  expect(picker.querySelector<HTMLInputElement>('[data-debug-action="dashboard-parameter-rpm"]')?.checked).toBe(false);
 });
 
 it("keeps the chosen chart preset and focus through a refresh and returns to Dashboard on a second activation", () => {
