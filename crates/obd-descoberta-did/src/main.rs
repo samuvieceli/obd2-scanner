@@ -2,9 +2,9 @@
 //! Veja `docs/DESCOBERTA-PIDS.md`.
 
 use std::collections::HashSet;
-use std::fs::OpenOptions;
+use std::fs::File;
 use std::io::{BufRead, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -16,13 +16,19 @@ use obd_core::vin::decode_vin;
 use obd_descoberta_did::sim::OnixSimulado;
 use obd_descoberta_did::*;
 
+mod csv;
+use csv::{Procedencia, Tipo};
+
 const AJUDA: &str = "\
 Descobre quais leituras da montadora (serviço 22) o carro responde.
 Só leitura: não grava nada no carro nem na memória do adaptador.
 
-Uso: obd2-descoberta [opções]
-  (sem opções)         varredura completa: primeiro as ~130 candidatas do OBDb,
-                       depois todos os 65.536 números da central do motor e da
+Uso: obd2-descoberta --ensaio CODIGO [opções]
+  --ensaio CODIGO      código local exclusivo deste ensaio (ex.: teste-01).
+                       Use até 16 letras ASCII, dígitos, hífens ou sublinhados.
+                       Repita o código para o mesmo carro e ensaio, sem usar chassi.
+  (só --ensaio)        varredura completa: primeiro as ~130 candidatas do OBDb,
+                       depois a faixa de DIDs das centrais do motor e da
                        do câmbio. Pode parar (Enter) e continuar depois: a
                        ferramenta segue de onde parou.
   --so-candidatas      só as candidatas do OBDb (uns 2 minutos)
@@ -30,22 +36,25 @@ Uso: obd2-descoberta [opções]
                        endereço de outra central (DA40) e vários separados por
                        vírgula (motor,DA40)
   --listar-centrais    pergunta a cada endereço quem existe no carro (uns 2
-                       minutos) e grava centrais-onix.csv
+                       minutos) e grava centrais-onix-<número>.csv
   --faixa 0000-FFFF    faixa da varredura completa
   --gravar             gravação: lê em ciclo as leituras que responderam na
                        varredura, junto com as leituras padrão
-  --arquivo NOME       arquivo da varredura (padrão: descoberta-onix.csv)
+  --arquivo NOME       CSV da varredura na pasta do ensaio ou caminho absoluto
+                       (padrão: descoberta-onix.csv)
   --sem-digito         não usa o caminho rápido (dígito 1 no fim do pedido)
   --listar             lista as portas COM e sai
   --porta COM3         porta do adaptador (padrão: detecta sozinho)
   --baud 38400         velocidade da porta (padrão: detecta sozinho)
-  --saida PASTA        onde gravar os arquivos (padrão: pasta atual)
+  --saida PASTA        raiz para real/ensaio-CODIGO ou simulador/ensaio-CODIGO
+                       (padrão: pasta atual)
   --simulador          usa um Onix de mentira (não precisa de carro)
   --sem-pausa          não espera Enter no fim
   --ajuda              mostra este texto
 ";
 
 struct Opcoes {
+    ensaio: String,
     listar: bool,
     gravar: bool,
     listar_centrais: bool,
@@ -65,6 +74,7 @@ struct Opcoes {
 
 fn ler_opcoes() -> Result<Option<Opcoes>, String> {
     let mut o = Opcoes {
+        ensaio: String::new(),
         listar: false,
         gravar: false,
         listar_centrais: false,
@@ -94,6 +104,20 @@ fn ler_opcoes() -> Result<Option<Opcoes>, String> {
             "--simulador" => {
                 o.simulador = true;
                 o.pausa = false;
+            }
+            "--ensaio" => {
+                let codigo = valor("--ensaio")?;
+                if !(1..=16).contains(&codigo.len())
+                    || !codigo
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+                {
+                    return Err(
+                        "--ensaio: use de 1 a 16 letras ASCII, dígitos, hífens ou sublinhados."
+                            .into(),
+                    );
+                }
+                o.ensaio = codigo.to_ascii_lowercase();
             }
             "--central" => {
                 let mut lista = Vec::new();
@@ -136,6 +160,15 @@ fn ler_opcoes() -> Result<Option<Opcoes>, String> {
             "--saida" => o.saida = PathBuf::from(valor("--saida")?),
             outro => return Err(format!("opção desconhecida: {outro} (use --ajuda)")),
         }
+    }
+    if !o.listar && o.ensaio.is_empty() {
+        return Err("Informe --ensaio com um código local (ex.: teste-01). Use --ajuda.".into());
+    }
+    if !Path::new(&o.arquivo)
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("csv"))
+    {
+        return Err("--arquivo deve terminar em .csv.".into());
     }
     Ok(Some(o))
 }
@@ -193,7 +226,14 @@ fn teclado() -> mpsc::Receiver<String> {
 
 fn rodar(o: &Opcoes, teclas: &mpsc::Receiver<String>) -> Result<(), String> {
     println!("OBD2 Scanner: descoberta de leituras da montadora (só leitura).");
-    let mut elm = conectar(o)?;
+    rodar_conectado(o, teclas, conectar(o)?)
+}
+
+fn rodar_conectado(
+    o: &Opcoes,
+    teclas: &mpsc::Receiver<String>,
+    mut elm: Elm327,
+) -> Result<(), String> {
     if !elm.info.is_can() {
         return finalizar(
             elm,
@@ -207,14 +247,26 @@ fn rodar(o: &Opcoes, teclas: &mpsc::Receiver<String>) -> Result<(), String> {
     );
     let antes = codigos(&mut elm);
     println!("Códigos de falha antes: {}", texto_codigos(&antes));
-    let _ = std::fs::create_dir_all(&o.saida);
-    let resultado = if o.listar_centrais {
-        listar_centrais(o, &mut elm, ano, teclas)
-    } else if o.gravar {
-        gravacao(o, &mut elm, ano, teclas)
-    } else {
-        varredura(o, &mut elm, ano, teclas)
+    let procedencia = Procedencia {
+        origem: if o.simulador { "simulador" } else { "real" },
+        ensaio: &o.ensaio,
+        ano,
     };
+    let pasta = o
+        .saida
+        .join(procedencia.origem)
+        .join(format!("ensaio-{}", o.ensaio));
+    let resultado = std::fs::create_dir_all(&pasta)
+        .map_err(|e| format!("não consegui criar {}: {e}", pasta.display()))
+        .and_then(|()| {
+            if o.listar_centrais {
+                listar_centrais(o, &mut elm, &pasta, &procedencia, teclas)
+            } else if o.gravar {
+                gravacao(o, &mut elm, &pasta, &procedencia, teclas)
+            } else {
+                varredura(o, &mut elm, &pasta, &procedencia, teclas)
+            }
+        });
     let _ = elm.standard_addressing();
     let depois = codigos(&mut elm);
     println!("Códigos de falha depois: {}", texto_codigos(&depois));
@@ -270,34 +322,17 @@ fn texto_codigos(c: &Option<Vec<String>>) -> String {
     }
 }
 
-fn caminho(o: &Opcoes) -> PathBuf {
-    o.saida.join(&o.arquivo)
-}
-
 fn varredura(
     o: &Opcoes,
     elm: &mut Elm327,
-    ano: Option<u16>,
+    pasta: &Path,
+    procedencia: &Procedencia<'_>,
     teclas: &mpsc::Receiver<String>,
 ) -> Result<(), String> {
-    let arquivo = caminho(o);
-    let anteriores = std::fs::read_to_string(&arquivo).unwrap_or_default();
-    let linhas = ler_varredura(&anteriores);
-    let mut f = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&arquivo)
-        .map_err(|e| format!("não consegui abrir {}: {e}", arquivo.display()))?;
+    let arquivo = pasta.join(&o.arquivo);
+    let (mut f, linhas, novo) = csv::abrir_varredura(&arquivo, procedencia)?;
     let erro = |e: std::io::Error| format!("não consegui gravar: {e}");
-    if anteriores.is_empty() {
-        writeln!(
-            f,
-            "# obd2-descoberta, ano-modelo {}",
-            ano.map_or("?".into(), |a| a.to_string())
-        )
-        .map_err(erro)?;
-        writeln!(f, "{CABECALHO}").map_err(erro)?;
-    } else {
+    if !novo {
         println!(
             "Continuando a varredura de {} ({} respostas já anotadas).",
             arquivo.display(),
@@ -376,13 +411,7 @@ fn varredura(
     if !p.rapido && o.rapido {
         println!("(O adaptador não aceitou o caminho rápido; usei o normal.)");
     }
-    let resumo = resumo(&ler_varredura(
-        &todas
-            .iter()
-            .map(Linha::texto)
-            .collect::<Vec<_>>()
-            .join("\n"),
-    ));
+    let resumo = resumo(&mesclar_varredura(todas));
     let txt = arquivo.with_extension("resumo.txt");
     std::fs::write(&txt, &resumo).map_err(erro)?;
     println!(
@@ -398,7 +427,8 @@ fn varredura(
 fn listar_centrais(
     o: &Opcoes,
     elm: &mut Elm327,
-    ano: Option<u16>,
+    pasta: &Path,
+    procedencia: &Procedencia<'_>,
     teclas: &mpsc::Receiver<String>,
 ) -> Result<(), String> {
     let parar = AtomicBool::new(false);
@@ -412,11 +442,8 @@ fn listar_centrais(
             parar.store(true, Ordering::Relaxed);
         }
     });
-    let destino = o.saida.join("centrais-onix.csv");
-    let mut texto = format!(
-        "# obd2-descoberta --listar-centrais, ano-modelo {}\nendereco;resultado\n",
-        ano.map_or("?".into(), |a| a.to_string())
-    );
+    let (destino, mut arquivo) = criar_saida(pasta, "centrais-onix")?;
+    let mut texto = procedencia.cabecalho(Tipo::Centrais);
     println!("\nCentrais que responderam:");
     for (u, tipo) in &achadas {
         let c = Central::de_sigla(&format!("{u:02X}")).unwrap_or(Central::Outra(*u));
@@ -431,10 +458,15 @@ fn listar_centrais(
     if achadas.is_empty() {
         println!("  nenhuma");
     }
-    std::fs::write(&destino, texto).map_err(|e| format!("não consegui gravar: {e}"))?;
+    arquivo
+        .write_all(texto.as_bytes())
+        .map_err(|e| format!("não consegui gravar: {e}"))?;
     println!(
-        "\nArquivo: {}\nPara varrer uma delas (ex.: DA40): obd2-descoberta --central DA40 --arquivo descoberta-outras.csv",
-        destino.display()
+        "\nArquivo: {}\nPara varrer uma delas (ex.: DA40) neste ensaio: obd2-descoberta{} --ensaio {} --saida \"{}\" --central DA40",
+        destino.display(),
+        if o.simulador { " --simulador" } else { "" },
+        o.ensaio,
+        o.saida.display(),
     );
     Ok(())
 }
@@ -442,17 +474,12 @@ fn listar_centrais(
 fn gravacao(
     o: &Opcoes,
     elm: &mut Elm327,
-    ano: Option<u16>,
+    pasta: &Path,
+    procedencia: &Procedencia<'_>,
     teclas: &mpsc::Receiver<String>,
 ) -> Result<(), String> {
-    let arquivo = caminho(o);
-    let texto = std::fs::read_to_string(&arquivo).map_err(|e| {
-        format!(
-            "não achei a varredura {} ({e}). Faça a varredura antes da gravação.",
-            arquivo.display()
-        )
-    })?;
-    let dids: Vec<(Central, u16)> = ler_varredura(&texto)
+    let arquivo = pasta.join(&o.arquivo);
+    let dids: Vec<(Central, u16)> = csv::ler_para_gravacao(&arquivo, procedencia)?
         .into_iter()
         .filter(|l| !o.centrais_dadas || o.centrais.contains(&l.central))
         .filter(|l| matches!(l.resultado, Resultado::Responde(_)))
@@ -467,20 +494,10 @@ fn gravacao(
         .copied()
         .filter(|p| suportados.is_empty() || suportados.contains(p))
         .collect();
-    let carimbo = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    let destino = o.saida.join(format!("gravacao-onix-{carimbo}.csv"));
-    let mut f = std::fs::File::create(&destino)
-        .map_err(|e| format!("não consegui criar {}: {e}", destino.display()))?;
+    let (destino, mut f) = criar_saida(pasta, "gravacao-onix")?;
     let erro = |e: std::io::Error| format!("não consegui gravar: {e}");
-    writeln!(
-        f,
-        "# obd2-descoberta --gravar, ano-modelo {}",
-        ano.map_or("?".into(), |a| a.to_string())
-    )
-    .map_err(erro)?;
-    writeln!(f, "ms;origem;chave;valor").map_err(erro)?;
+    f.write_all(procedencia.cabecalho(Tipo::Gravacao).as_bytes())
+        .map_err(erro)?;
     println!(
         "Gravando {} leituras padrão e {} da montadora em {}.",
         pids.len(),
@@ -543,6 +560,16 @@ fn gravacao(
     Ok(())
 }
 
+fn criar_saida(pasta: &Path, prefixo: &str) -> Result<(PathBuf, File), String> {
+    let carimbo = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let destino = pasta.join(format!("{prefixo}-{carimbo}.csv"));
+    let arquivo = File::create_new(&destino)
+        .map_err(|e| format!("não consegui criar {}: {e}", destino.display()))?;
+    Ok((destino, arquivo))
+}
+
 /// Abre a porta pedida (ou a única porta possível) e prepara o adaptador.
 fn conectar(o: &Opcoes) -> Result<Elm327, String> {
     if o.simulador {
@@ -584,3 +611,6 @@ fn conectar(o: &Opcoes) -> Result<Elm327, String> {
     }
     Ok(elm)
 }
+
+#[cfg(test)]
+mod tests;

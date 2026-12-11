@@ -19,6 +19,9 @@ use serde::Deserialize;
 
 pub mod sim;
 
+/// Identificador UDS padronizado para o chassi, excluído dos arquivos.
+const DID_CHASSI: u16 = 0xF190;
+
 /// Centrais que a ferramenta sabe perguntar. Motor e câmbio são os endereços
 /// que o Onix 2022 respondeu nos ensaios de 04–05/12/2026 (motor) e os do
 /// mesmo padrão da GM para o câmbio. [`Central::Outra`] é qualquer outro
@@ -204,7 +207,7 @@ pub fn procurar_centrais(
         let tipo = match perguntar(elm, Central::Outra(u), DID_SESSAO) {
             // Os bytes da resposta são descartados de propósito.
             Resultado::Responde(_) => "responde".to_string(),
-            Resultado::NaoExiste => "nao_existe".to_string(),
+            Resultado::NaoExiste => "recusou_31".to_string(),
             Resultado::Condicao(c) => format!("condicao_{c:02X}"),
             Resultado::Silencio | Resultado::Erro(_) => continue,
         };
@@ -307,10 +310,26 @@ impl Linha {
     }
 
     pub fn de_texto(l: &str) -> Option<Self> {
-        let mut c = l.trim().split(';');
+        let mut c = l.split(';');
         let central = Central::de_sigla(c.next()?)?;
-        let did = u16::from_str_radix(c.next()?, 16).ok()?;
-        let resultado = Resultado::de_colunas(c.next()?, c.next().unwrap_or(""))?;
+        let id = c.next()?;
+        let did = u16::from_str_radix(id, 16).ok()?;
+        let codigo = c.next()?;
+        let dados = c.next()?;
+        let resultado = Resultado::de_colunas(codigo, dados)?;
+        if c.next().is_some() || id.len() != 4 || did == DID_CHASSI {
+            return None;
+        }
+        match &resultado {
+            Resultado::Responde(b) if b.is_empty() => return None,
+            Resultado::Condicao(_) if codigo.len() != "condicao_00".len() => return None,
+            Resultado::NaoExiste | Resultado::Silencio | Resultado::Condicao(_)
+                if !dados.is_empty() =>
+            {
+                return None;
+            }
+            _ => {}
+        }
         Some(Self {
             central,
             did,
@@ -319,12 +338,23 @@ impl Linha {
     }
 }
 
-/// Linhas de um arquivo de varredura (comentários `#` e cabeçalho ignorados).
-/// Uma pergunta repetida vale pela última resposta.
-pub fn ler_varredura(texto: &str) -> Vec<Linha> {
+/// Lê o corpo após o cabeçalho de uma varredura com procedência válida.
+pub fn ler_varredura(texto: &str) -> Result<Vec<Linha>, String> {
+    let linhas = texto
+        .lines()
+        .enumerate()
+        .map(|(i, linha)| {
+            Linha::de_texto(linha).ok_or_else(|| format!("linha {} do CSV é inválida.", i + 3))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(mesclar_varredura(linhas))
+}
+
+/// Uma pergunta repetida vale pela última resposta da mesma central.
+pub fn mesclar_varredura(linhas: impl IntoIterator<Item = Linha>) -> Vec<Linha> {
     let mut posicao: HashMap<(Central, u16), usize> = HashMap::new();
     let mut out: Vec<Linha> = Vec::new();
-    for l in texto.lines().filter_map(Linha::de_texto) {
+    for l in linhas {
         match posicao.get(&(l.central, l.did)) {
             Some(&i) => out[i] = l,
             None => {
@@ -393,7 +423,7 @@ pub fn ordem(central: Central, faixa: Option<(u16, u16)>, feitos: &HashSet<u16>)
         .filter_map(|c| u16::from_str_radix(&c.did, 16).ok());
     let resto = faixa.into_iter().flat_map(|(a, b)| a..=b);
     for did in cand.chain(resto) {
-        if vistos.insert(did) {
+        if did != DID_CHASSI && vistos.insert(did) {
             out.push(did);
         }
     }
@@ -578,15 +608,16 @@ mod tests {
 
     #[test]
     fn continua_de_onde_parou() {
-        let texto = "# ano=2022\ncentral;did;resultado;dados\nDA11;0001;nao_existe;\nDA11;0002;silencio;\nDA11;0003;responde;01\nDA18;0001;nao_existe;\n";
-        let linhas = ler_varredura(texto);
+        let texto = "DA11;0001;nao_existe;\nDA11;0002;silencio;\nDA11;0003;responde;01\nDA18;0001;nao_existe;\n";
+        let linhas = ler_varredura(texto).unwrap();
         let f = feitos(&linhas, Central::Motor);
         // O silêncio é perguntado de novo; o câmbio não conta para o motor.
         assert_eq!(f, HashSet::from([0x0001, 0x0003]));
         // A mesma pergunta repetida vale pela última resposta.
         let de_novo = ler_varredura(&format!(
             "{texto}DA11;0002;responde;05\nDA11;0004;condicao_78;\n"
-        ));
+        ))
+        .unwrap();
         assert_eq!(de_novo.len(), 5);
         assert_eq!(de_novo[1].resultado, Resultado::Responde(vec![5]));
         assert!(
@@ -601,7 +632,8 @@ mod tests {
     #[test]
     fn candidatas_vem_primeiro_e_sem_repetir() {
         let o = ordem(Central::Motor, Some((0x0000, 0xFFFF)), &HashSet::new());
-        assert_eq!(o.len(), 0x10000);
+        assert_eq!(o.len(), 0xFFFF);
+        assert!(!o.contains(&DID_CHASSI));
         // A temperatura do óleo, já conferida no Onix, é candidata do OBDb.
         let pos = o.iter().position(|&d| d == 0x005C).unwrap();
         assert!(pos < 200, "005C deveria vir entre as candidatas");

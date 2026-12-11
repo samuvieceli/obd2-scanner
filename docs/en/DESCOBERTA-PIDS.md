@@ -6,20 +6,26 @@ A **separate** tool (not part of the installer) that finds out which Chevrolet-s
 
 - **Read only.** Every question uses service `22` ("read data by identifier"), the same one the program already uses for the oil temperature. It goes through the program's read-only filter. It does not clear codes, open a diagnostic session, ask the control unit for a password or drive any part (rules P1 and P2).
 - By default it only talks to the two control units the 2022 Onix answered on: engine (`DA11`) and transmission (`DA18`). With `--listar-centrais` and `--central DA40` (an example) it also asks the car's other control units, such as body, steering and brakes. It still only reads.
-- **It does not keep the VIN.** The files only carry the model year.
+- The files keep only the model year from the VIN. The sweep skips the VIN identifier `F190`.
 - It reads the trouble codes at the start and at the end and warns when a new one appears. If one does, **do not clear it**: send the screen text and the files for analysis.
 - Every 200 questions, and after 3 silent answers in a row, it checks that the engine still answers the standard RPM reading. If it does not, the tool stops by itself. In recording mode, 3 rounds in a row without any standard reading also end it.
 - At the end it resets the adapter (`ATD` and `ATZ`) and reports if it could not confirm the reset.
 - It uses the **fast path** when the adapter accepts it: the digit `1` at the end of the request (`22005C1`) makes the ELM327 hand over the answer without waiting for the timeout. If the adapter refuses it, the tool goes back to the normal path by itself. `--sem-digito` turns it off.
 
-## Two modes
+## Trial files
+
+Choose a local code such as `--ensaio teste-01` and reuse it to continue the same trial on the same car. Use a different code for a different car or trial, even if the model year is the same. Use up to 16 characters from ASCII letters, digits, hyphens and underscores. Letters are converted to lowercase. Keep personal information out of the code and recording markers.
+
+Files go into `real/ensaio-teste-01` or `simulador/ensaio-teste-01`, under the current directory or the root you choose with `--saida`. Each CSV header identifies its type, real or simulated source, trial code and model year (`?` if unavailable). Each DID row retains its control unit address.
+
+To resume or record, the CSV must be a sweep with matching source, code and year. A known year differs from `?`. If the year is unavailable in both connections, identification relies on the unique trial code. Keep older CSVs as records. To resume or record, run a new sweep with this version.
 
 ### Sweep (trip 1 to the car): who answers?
 
-`.\obd2-descoberta.exe` (or double-click the file)
+`.\obd2-descoberta.exe --ensaio teste-01`
 
 1. It first asks the **~130 candidates** from OBDb: numbers other Chevrolet cars already use, with names that serve as hints.
-2. Then it asks **all 65,536 numbers** of the engine unit, followed by those of the transmission unit.
+2. Then it goes through the engine unit's identifier range, followed by the transmission unit's.
 
 For each number it writes one line to `descoberta-onix.csv`: answered (with the bytes), does not exist (refusal `31`), exists but did not answer now (another refusal, with its code) or silent. Each line is saved right away. **Press Enter to stop** at any time: run it again and the tool carries on where it stopped, asking again only the silent ones and the "please wait" answers.
 
@@ -33,13 +39,13 @@ Expected time: with the fast path, about 20 minutes per unit; without it, more t
 
 Lights, steering and the gear lever are probably not on the engine control unit. To find where they are:
 
-1. `.\obd2-descoberta.exe --listar-centrais` asks identifier `F186` (active session, which every diagnostic control unit has) at each address `DA00` to `DAFF`, in about 2 minutes, and writes `centrais-onix.csv` with who answered. **Only the address and the kind of answer are kept, never the bytes.**
-2. `.\obd2-descoberta.exe --central DA40 --arquivo descoberta-outras.csv` sweeps all 65,536 numbers of a new control unit (replace `DA40` with the address found). The file is separate so it does not mix with the engine's.
-3. Recording reads the readings from any file: `.\obd2-descoberta.exe --gravar --arquivo descoberta-outras.csv`. Without `--central`, it uses every control unit in the file.
+1. `.\obd2-descoberta.exe --ensaio teste-01 --listar-centrais` asks for identifier `F186` (active session) at each address `DA00` to `DAFF`, in about 2 minutes, and writes `centrais-onix-<number>.csv`. Each row lists the address and the kind of answer. `recusou_31` confirms the control unit answered and refused the DID.
+2. `.\obd2-descoberta.exe --ensaio teste-01 --central DA40` sweeps a new control unit (replace `DA40` with the address found). The same CSV can hold new units and ranges from the same trial. Use `--arquivo descoberta-outras.csv` to save to a different file in the trial directory or specify an absolute path.
+3. Without `--central`, recording uses every control unit in the CSV. If you chose a different file for the sweep, repeat `--arquivo` when recording.
 
 ### Recording (trip 2 to the car): how each reading changes
 
-`.\obd2-descoberta.exe --gravar`
+`.\obd2-descoberta.exe --ensaio teste-01 --gravar`
 
 It reads in a loop the readings that answered in the sweep, together with 12 standard readings (RPM, coolant, intake air, MAP, speed, voltage, throttle, load, timing, barometric pressure, ambient air and air flow). Everything goes to `gravacao-onix-<number>.csv`, one line per value (`ms;origem;chave;valor`). Comparing with the standard readings then shows what each number is and its formula.
 
@@ -57,7 +63,7 @@ For a gesture, type its name and Enter, for example `ar ligado`, `ar desligado`,
 1. **Download the program.** On GitHub, open the **Actions** tab, pick the latest run of **Descoberta de PIDs** (with a green ✓) and download **obd2-descoberta-windows** (a .zip). Extract it to a folder.
 2. **Prepare the car.** For the sweep: car parked in a ventilated place, parking brake on, gearbox in P, **engine idling** (with the engine off a long sweep drains the battery). Close OBD2 Scanner and any other program that uses the adapter.
 3. **Open PowerShell in the folder.** In File Explorer, click the address bar, delete the path, type `powershell` and press Enter.
-4. **Run:** `.\obd2-descoberta.exe`. With more than one COM port, say which with `--porta COM4` (`--listar` shows the ports).
+4. **Run** `.\obd2-descoberta.exe --ensaio teste-01`, replacing `teste-01` with your code. With more than one COM port, say which with `--porta COM4` (`--listar` shows the ports).
 5. **Send the files** `descoberta-onix.csv`, `descoberta-onix.resumo.txt` and, after trip 2, `gravacao-onix-....csv`.
 
 ## If something happens
@@ -68,7 +74,7 @@ For a gesture, type its name and Enter, for example `ar ligado`, `ar desligado`,
 
 ## Without a car
 
-`.\obd2-descoberta.exe --simulador` uses a pretend Onix to check the tool. The automated tests (`cargo test -p obd-descoberta-did`) use the same simulator and check that only read requests go out.
+`.\obd2-descoberta.exe --simulador --ensaio teste-01 --so-candidatas` uses a pretend Onix to check the tool. The automated tests (`cargo test -p obd-descoberta-did`) use the same simulator and check that only read requests go out.
 
 ## For people who work on the code
 

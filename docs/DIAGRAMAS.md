@@ -784,20 +784,27 @@ flowchart LR
         cand["Candidatas do OBDb<br/>(candidatas_gm.json)"]
         varre["Varredura 0000-FFFF<br/>motor e câmbio"]
         grava["Gravação em ciclo<br/>com marcas das etapas"]
-        arq["descoberta-onix.csv<br/>e resumo, sem chassi"]
+        lista["Listagem de centrais"]
+        enderecos["CSV de centrais"]
+        arq["CSV de varredura<br/>central em cada leitura"]
+        confere["Confere tipo, origem,<br/>ensaio e ano-modelo"]
     end
     nucleo["obd-core<br/>read_manufacturer (só 21/22)<br/>e filtro de leitura"]
     carro["Adaptador no carro"]
     simul["Onix simulado<br/>(testes, sem carro)"]
     cand --> varre --> arq
-    arq --> grava
+    lista --> enderecos
+    lista --> nucleo
+    arq --> confere
+    confere -->|Retomar| varre
+    confere --> grava
     varre --> nucleo
     grava --> nucleo
     nucleo --> carro
     nucleo -.-> simul
 ```
 
-*Legenda: a ferramenta reaproveita o núcleo do programa sem alterá-lo; as leituras confirmadas entram depois no perfil do Onix.*
+*Legenda: os CSVs do carro e do simulador ficam em pastas separadas por ensaio. O cabeçalho identifica a procedência sem guardar o chassi.*
 
 ---
 
