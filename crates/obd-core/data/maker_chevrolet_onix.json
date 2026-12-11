@@ -198,6 +198,32 @@
       ]
     },
     {
+      "hdr": "DA18",
+      "rax": "18DAF118",
+      "svc": 34,
+      "id": "281F",
+      "signals": [
+        {
+          "key": "mfr_onix_reverse",
+          "name": "Reverse gear (transmission)",
+          "name_pt": "Marcha à ré (câmbio)",
+          "description": "63 = reverse engaged; 191 = not in reverse. Park and neutral look the same. Verified on a Brazilian 2022 Onix (two engagements matched the marks).",
+          "description_pt": "63 = ré engatada; 191 = fora da ré. Estacionar (P) e neutro (N) parecem iguais. Conferida em um Onix 2022 brasileiro (duas engatadas bateram com as marcas).",
+          "group": "Transmission",
+          "unit": "",
+          "bix": 0,
+          "len": 8,
+          "min": 0,
+          "max": 255,
+          "states": [
+            { "raw": 63, "en": "Reverse", "pt": "Ré engatada" },
+            { "raw": 191, "en": "Not in reverse", "pt": "Fora da ré" }
+          ],
+          "rate": "slow"
+        }
+      ]
+    },
+    {
       "hdr": "DA11",
       "rax": "18DAF111",
       "svc": 34,
@@ -347,17 +373,20 @@
       "signals": [
         {
           "key": "mfr_onix_fan",
-          "name": "Radiator fan",
-          "name_pt": "Ventoinha do radiador",
-          "description": "Fan command (0 = off, 100 = on). Experimental: seen on a Brazilian 2022 Onix, meaning not yet confirmed.",
-          "description_pt": "Comando da ventoinha (0 = desligada, 100 = ligada). Experimental: observada em um Onix 2022 brasileiro, significado ainda não confirmado.",
+          "name": "Radiator fan (low speed)",
+          "name_pt": "Ventoinha do radiador (velocidade baixa)",
+          "description": "255 = fan at low speed; 0 = off or at high speed (the two cannot be told apart). Experimental: matched two recordings on a Brazilian 2022 Onix, meaning not yet confirmed.",
+          "description_pt": "255 = ventoinha em velocidade baixa; 0 = desligada ou em velocidade alta (os dois não se distinguem). Experimental: bateu com duas gravações em um Onix 2022 brasileiro, significado ainda não confirmado.",
           "group": "Engine",
-          "unit": "%",
+          "unit": "",
           "bix": 0,
           "len": 8,
-          "factor": 0.39215686274509803,
           "min": 0,
-          "max": 100,
+          "max": 255,
+          "states": [
+            { "raw": 0, "en": "Off or high speed", "pt": "Desligada ou forte" },
+            { "raw": 255, "en": "Low speed", "pt": "Velocidade baixa" }
+          ],
           "rate": "medium"
         }
       ]
