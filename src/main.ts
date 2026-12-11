@@ -33,7 +33,7 @@ import * as charts from "./views/charts";
 import * as journey from "./views/journey";
 import { autoQuickCheck } from "./views/quick-check";
 import { initUnhandledNotice } from "./unhandled";
-import { initJourney } from "./journey-live";
+import { active as activeJourney, initJourney, resumeJourneyAfterClose, saveJourneyBeforeClose } from "./journey-live";
 import * as hud from "./views/hud";
 import * as performance from "./views/performance";
 import * as guided from "./views/guided";
@@ -101,7 +101,13 @@ const dayNightEl = h("div", { class: "seg daynight", role: "group" });
 const faultEl = h("div", { hidden: true });
 const playerEl = h("div", { class: "player", hidden: true });
 const linkEl = h("div", { class: "link-banner", hidden: true, role: "status" });
+const journeyStorageEl = h("div", { class: "link-banner", hidden: true, role: "status" });
 let cleanup: (() => void) | void;
+
+function renderJourneyStorage() {
+  journeyStorageEl.hidden = !activeJourney?.saveFailed;
+  journeyStorageEl.textContent = activeJourney?.saveFailed ? t("journey.checkpointFailed") : "";
+}
 
 function currentRoute(): string {
   const id = location.hash.replace(/^#\//, "");
@@ -553,6 +559,7 @@ function layout() {
         dayNightEl,
       ),
       linkEl,
+      journeyStorageEl,
       playerEl,
       faultEl,
       content,
@@ -566,6 +573,7 @@ function layout() {
   renderDebugShortcut();
   renderDayNight();
   renderLink();
+  renderJourneyStorage();
   renderView();
   content.scrollTop = scroll;
 }
@@ -685,6 +693,7 @@ async function boot() {
   await events.sessionProcessing((ev) => {
     if (ev.ready || ev.failed) emit("history");
   });
+  let requestingClose = false;
   const closeMsg = h("p", { role: "status" });
   const closeTitle = h("h2", { id: "close-progress-title" });
   const closeAction = (label: string, action: Parameters<typeof api.resolveClose>[0]) => {
@@ -693,6 +702,8 @@ async function boot() {
       await api.resolveClose(action);
       if (action === "keepOpen") {
         resumeDebugEvents();
+        resumeJourneyAfterClose();
+        requestingClose = false;
         closeDialog.close();
       }
     }), "secondary");
@@ -739,6 +750,7 @@ async function boot() {
   initAlerts();
   initKeepAwake();
   on("connection", renderStatus);
+  on("journey-storage", renderJourneyStorage);
   on("link", renderLink);
   // Another car: screens show its settings, alerts and results.
   on("profile", layout);
@@ -790,19 +802,30 @@ async function boot() {
   debugScreen(currentRoute());
   initUnhandledNotice();
   await initDebug();
-  let requestingClose = false;
   await getCurrentWindow().onCloseRequested(async (event) => {
     event.preventDefault();
     if (requestingClose || closeDialog.open) return;
     requestingClose = true;
     try {
+      while (!(await saveJourneyBeforeClose())) {
+        resumeJourneyAfterClose();
+        const retry = await confirmSheet(t("journey.closingFailed"), {
+          title: t("analysis.closingTitle"),
+          okLabel: t("analysis.retrySave"),
+          cancelLabel: t("analysis.keepOpen"),
+        });
+        if (!retry) {
+          requestingClose = false;
+          return;
+        }
+      }
       await pauseDebugEvents();
       await api.requestClose();
     } catch (error) {
       resumeDebugEvents();
-      toast(errorText(error), "error");
-    } finally {
+      resumeJourneyAfterClose();
       requestingClose = false;
+      toast(errorText(error), "error");
     }
   });
   layout();

@@ -10,7 +10,7 @@ Sumário: [1. Visão geral](#1-visão-geral) · [2. Do carro até a tela](#2-do-
 
 ## 1. Visão geral
 
-O programa tem três andares. Embaixo, o **motor** (Rust) sabe conversar com o adaptador e entender as respostas do carro. No meio, a **casca** (Tauri) transforma o motor num programa de Windows e leva as mensagens entre os andares. Em cima, a **interface** (as telas) mostra tudo para você. Ao lado, a **camada de análise e depuração** (`obd-ai`) gera o arquivo Markdown v3.0.0 (`Direct`) sob o filtro de privacidade global e mantém o coletor em RAM quando o Modo Desenvolvedor está ativo.
+O programa tem três andares. Embaixo, o **motor** (Rust) sabe conversar com o adaptador e entender as respostas do carro. No meio, a **casca** (Tauri) transforma o motor num programa de Windows e leva as mensagens entre os andares. Em cima, a **interface** (as telas) mostra tudo para você. Ao lado, a **camada de análise e depuração** (`obd-ai`) gera o arquivo Markdown v3.0.1 (`Direct`) sob o filtro de privacidade global e mantém o coletor em RAM quando o Modo Desenvolvedor está ativo.
 
 ```mermaid
 flowchart TB
@@ -29,7 +29,7 @@ flowchart TB
         pdfapp["Salvar PDF direto<br/>pdf.rs"]
     end
     subgraph AI["Análise e depuração: crates/obd-ai/ (Rust, sem porta nem rede)"]
-        aimd["Markdown v3.0.0 (Direct)<br/>markdown/"]
+        aimd["Markdown v3.0.1 (Direct)<br/>markdown/"]
         aipriv["Filtro de privacidade global<br/>privacy.rs, redact.rs"]
         aidebug["Coletor RAM e diário (Modo Dev)<br/>debug/ (collector, read, export)"]
     end
@@ -412,7 +412,7 @@ Arquivos de apoio que não têm caixa própria no desenho, para quem procura no 
 
 - **Telas menores e partes de telas (`src/views/`):** `chart-image.ts` e `charts-data.ts` (figura e dados da tela Gráficos), `connection-form.ts` (formulário da Conexão), `dashboard-panels.ts` (painéis salvos do Painel), `debug-mode.ts` (Modo Desenvolvedor), `engine-settings.ts` (dados do motor em carro só com MAP), `history.ts` (histórico unificado e cota), `link-optimization.ts` (Conexão otimizada), `parameter-modes.ts` (visões do Painel: quadro congelado, testes e identificação), `playback-fault.ts` (aviso de falha na reprodução) e `quick-check.ts` (checagem rápida ao conectar, a mesma da checagem antes da estrada); as demais telas (`charts.ts`, `connection.ts`, `glossary.ts`, `guided.ts`, `hud.ts`, `performance.ts`, `sessions.ts`, `settings.ts`, `terminal.ts`, `vehicle.ts`) têm caixa própria acima.
 - **Módulos (`src/`):** `main.ts` (início do programa e diálogo de fechamento), `ui.ts` (peças de tela comuns), `recording-events.ts` (registro de eventos), `awake.ts` (manter a tela ligada e o computador acordado), `debuglog.ts` (diário do Modo Desenvolvedor), `linkprofile.ts` (perfil da conexão otimizada), `protocolmemory.ts` (protocolo lembrado por adaptador e carro), `playback-faults.ts` (falhas na reprodução), `vin.ts` (chassi), `profile-data.ts` (exclusão de dados do perfil no histórico, mantendo o perfil se a remoção for parcial), `views/car-choice.ts` (pergunta "Qual carro é este?"), `file-dialog.ts` (janelas de abrir e salvar), `plot-size.ts` (tamanho dos gráficos), `analysis-export.ts` (exportação Markdown `Direct`), `engine-settings.ts` (validação de cilindrada e eficiência volumétrica), `fuel-calculation.ts` (cálculo da vazão de combustível), `readiness-summary.ts` (resumo da prontidão), `recording-owner.ts` (confirmação do veículo dono ao importar ou exportar), `recording-statistics.ts` (estatísticas e percentis de gravações) `extremes.ts` (mínimo e máximo ao vivo, sem as leituras de motor parado) `privacy.ts` (escolha de privacidade guardada para os nomes de arquivo) e `limits.ts` (tabela única de limites de tensão e temperatura, igual em todas as telas).
-- **App em Rust (`src-tauri/src/`):** `files.rs` (abrir e salvar arquivos com permissão de uso único), `history/` (histórico unificado `historico/<uuid>/`, retenção e baselines), `postprocess.rs` (fila em segundo plano Passo 2), `analysis_export.rs` (exportação Markdown v3.0.0) e `main.rs` (ponto de entrada do aplicativo).
+- **App em Rust (`src-tauri/src/`):** `files.rs` (abrir e salvar arquivos com permissão de uso único), `history/` (histórico unificado `historico/<uuid>/`, retenção e baselines), `postprocess.rs` (fila em segundo plano Passo 2), `analysis_export.rs` (exportação Markdown v3.0.1) e `main.rs` (ponto de entrada do aplicativo).
 - **Núcleo, análise e teste de velocidade:** `crates/obd-core/src/optimize.rs` (conexão otimizada) e `elm327/route.rs` (rota do motor, com nova comparação após respostas inconclusivas), `fault_watch.rs` (`FaultWatch`), `error.rs` e `transport/mod.rs` (interface comum dos transportes); `crates/obd-ai/src/markdown.rs` e `markdown/` (`metadata.rs`, `encoding.rs`), `privacy.rs`, `redact.rs` e `debug/` (`collector.rs`, `read.rs`, `export.rs`, `writer.rs`); e `crates/obd-teste-velocidade/src/` (`lib.rs`, `bateria.rs`, `hipoteses.rs`, `sim.rs`, `sim_onix.rs`, `main.rs`).
 
 ### Tela Viagem: do botão Iniciar ao relatório
@@ -421,6 +421,9 @@ Arquivos de apoio que não têm caixa própria no desenho, para quem procura no 
 flowchart LR
     start["Iniciar viagem"] --> live["journey-live.ts<br/>pede ao adaptador o que a<br/>análise precisa e guarda<br/>1 linha por segundo"]
     live -- "a cada 30 s" --> db[("IndexedDB<br/>(sobrevive se o programa fechar)")]
+    db -- "falha ao salvar" --> retry["Avisa na janela e mantém<br/>as amostras para nova tentativa"]
+    retry --> live
+    close["Fechar o programa"] -- "aguarda salvar a viagem" --> db
     stop["Encerrar"] --> db
     rec["Gravação salva (.json)"] -- "Analisar uma gravação" --> db
     db --> an["journey.ts<br/>analyze()"]
@@ -702,17 +705,18 @@ flowchart LR
 
 ### Privacidade e geração de análises (Direct)
 
-A política de privacidade é global (`Privado` por padrão, em `config.json`) e pode ser ajustada em **Configurações**. Ao exportar um arquivo Markdown v3.0.0 — seja pelo Histórico ou pelo recorte dos Gráficos —, `obd-ai` aplica o filtro `Redactor` e gera um formato único sem perdas em blocos de 5 minutos (`B000`): **Direct** (TSV com resumo para leitura imediata).
+A política de privacidade é global (`Privado` por padrão, em `config.json`) e pode ser ajustada em **Configurações**. Ao exportar um arquivo Markdown v3.0.1 — seja pelo Histórico ou pelo recorte dos Gráficos —, `obd-ai` aplica o filtro `Redactor` e gera um formato único sem perdas em blocos de 5 minutos (`B000`): **Direct** (TSV com resumo para leitura imediata).
 
 ```mermaid
 flowchart LR
     cfg["Configurações → Privacidade<br/>(Privado por padrão / Completo)"] --> redact["Redactor (privacy.rs / redact.rs)<br/>oculta VIN, perfil e caminhos em Privado"]
-    sess["Sessão + RecordingReport"] --> gen["obd_ai::markdown (v3.0.0)"]
+    sess["Sessão + RecordingReport"] --> gen["obd_ai::markdown (v3.0.1)"]
     gen --> redact
-    redact --> direct["Direct (COMPLETO_DIRETO.md)<br/>MixedRle + TSV escapado"]
+    redact --> direct["Direct (COMPLETO_DIRETO.md)<br/>Privacidade aplicada + MixedRle e TSV escapado"]
     direct --> regen{"Mudou revisão, privacidade,<br/>idioma ou versão do formato?"}
     regen -- sim --> gen
     regen -- não --> out(["Histórico valida e lê ou salva<br/>com o arquivo protegido"])
+    out --> ask(["Perguntar a uma IA<br/>copia pergunta + Markdown para conferir"])
 ```
 
 ### Modo Desenvolvedor (coletor em RAM)
@@ -784,20 +788,27 @@ flowchart LR
         cand["Candidatas do OBDb<br/>(candidatas_gm.json)"]
         varre["Varredura 0000-FFFF<br/>motor e câmbio"]
         grava["Gravação em ciclo<br/>com marcas das etapas"]
-        arq["descoberta-onix.csv<br/>e resumo, sem chassi"]
+        lista["Listagem de centrais"]
+        enderecos["CSV de centrais"]
+        arq["CSV de varredura<br/>central em cada leitura"]
+        confere["Confere tipo, origem,<br/>ensaio e ano-modelo"]
     end
     nucleo["obd-core<br/>read_manufacturer (só 21/22)<br/>e filtro de leitura"]
     carro["Adaptador no carro"]
     simul["Onix simulado<br/>(testes, sem carro)"]
     cand --> varre --> arq
-    arq --> grava
+    lista --> enderecos
+    lista --> nucleo
+    arq --> confere
+    confere -->|Retomar| varre
+    confere --> grava
     varre --> nucleo
     grava --> nucleo
     nucleo --> carro
     nucleo -.-> simul
 ```
 
-*Legenda: a ferramenta reaproveita o núcleo do programa sem alterá-lo; as leituras confirmadas entram depois no perfil do Onix.*
+*Legenda: os CSVs do carro e do simulador ficam em pastas separadas por ensaio. O cabeçalho identifica a procedência sem guardar o chassi.*
 
 ---
 

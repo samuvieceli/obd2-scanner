@@ -163,7 +163,7 @@ async function simulate(page, run, data) {
     await page.getByText("P0420", { exact: true }).first().waitFor();
     assert.deepEqual(state.storedDtcs, [], "O simulador deve confirmar o apagamento dos códigos armazenados.");
 
-    // 5. Active recording + TCP drop + reconnect + Markdown v3.0.0 privacy check.
+    // 5. Active recording + TCP drop + reconnect + Markdown v3.0.1 privacy check.
     step = "Gravação, queda de Wi-Fi e reconexão";
     state.engineOff = false;
     await openNav(page, "Gravações e relatórios");
@@ -194,7 +194,8 @@ async function simulate(page, run, data) {
       if (mdDireto) break;
       await delay(250);
     }
-    assert.match(mdDireto, /"md_schema_version":\s*"3\.0\.0"/);
+    assert.match(mdDireto, /"md_schema_version":\s*"3\.0\.1"/);
+    assert.match(mdDireto, /^\*\*Privacidade aplicada:\*\* Privado$/m);
     const raw = JSON.parse(await readFile(join(sessionFolder, "session.json"), "utf8"));
     assert.equal(raw.vehicle.vin, state.vin, "O VIN sintético deve estar presente na gravação local.");
     assert.ok(raw.frames.length > 0, "A gravação deve conter leituras simuladas.");
@@ -202,7 +203,7 @@ async function simulate(page, run, data) {
     assert.ok(!mdDireto.includes(profileName), "O Markdown Privado expôs o nome do perfil.");
 
     assert.deepEqual(errors, [], "Erros de JavaScript na simulação.");
-    console.log("Simulação Wi-Fi completa aprovada (perfil customizado, alertas, limpeza de DTCs, queda TCP e Markdown v3.0.0).");
+    console.log("Simulação Wi-Fi completa aprovada (perfil customizado, alertas, limpeza de DTCs, queda TCP e Markdown v3.0.1).");
   } catch (error) {
     await captureFailure(page, run, step, error, errors, state);
     throw error;

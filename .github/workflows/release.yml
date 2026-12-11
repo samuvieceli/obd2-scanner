@@ -115,20 +115,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.approved-build.outputs.tag }}
           COMMIT: ${{ needs.approved-build.outputs.commit_sha }}
-        run: |
-          version="${TAG#v}"
-          flags=()
-          if [[ "$version" == *-* ]]; then flags+=(--prerelease); fi
-          # Só rascunhos da mesma versão podem ser substituídos.
-          drafts=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
-            --jq ".[] | select(.draft and .tag_name == \"$TAG\") | .id")
-          for draft in $drafts; do
-            gh api --method DELETE "repos/$GITHUB_REPOSITORY/releases/$draft"
-          done
-          gh release create "$TAG" \
-            "dist-release/OBD2-Scanner-$version-Windows-instalador.exe" \
-            "dist-release/OBD2-Scanner-$version-Windows-portatil.zip" \
-            dist-release/SHA256SUMS.txt \
-            --draft "${flags[@]}" --target "$COMMIT" \
-            --title "OBD2 Scanner $version" \
-            --notes-file "docs/release-notes/$TAG.md"
+        run: node tools/atualizar-rascunho.mjs

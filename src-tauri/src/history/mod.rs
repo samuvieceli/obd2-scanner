@@ -635,6 +635,7 @@ mod tests {
         })
         .unwrap();
         let full = fs::read_to_string(&analysis_path).unwrap();
+        assert!(full.contains("\n**Privacidade aplicada:** Tudo liberado\n"));
         for sensitive in [VIN_A, profile, plate, system_user] {
             assert!(full.contains(sensitive), "synthetic fixture is missing {sensitive}");
         }
@@ -648,6 +649,7 @@ mod tests {
             .unwrap()
         };
         let private = read_copy();
+        assert!(private.contains("\n**Privacy applied:** Private\n"));
         for sensitive in [VIN_A, profile, plate, system_user] {
             assert!(!private.contains(sensitive), "Private retained synthetic {sensitive}");
         }
@@ -657,7 +659,7 @@ mod tests {
         assert_eq!(summary["md_schema_version"], SCHEMA_VERSION);
 
         let destination = root.join("export.md");
-        for stale_version in [None, Some("0.0.0".to_owned())] {
+        for stale_version in [None, Some("3.0.0".to_owned())] {
             let mut old = entry(&root, &id).unwrap();
             old.markdown_schema_version = stale_version;
             write_json(&meta_path, &old).unwrap();

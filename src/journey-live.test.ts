@@ -1,14 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { JourneyLog } from "./journey";
+import type { JourneyMeta } from "./journey-store";
 
 const io = vi.hoisted(() => ({
   setLive: vi.fn(),
   saveJourney: vi.fn(),
   deleteJourney: vi.fn(),
+  listJourneys: vi.fn(),
+  loadLog: vi.fn(),
 }));
 
 vi.mock("./api", () => ({ api: { setLive: io.setLive } }));
 vi.mock("./journey-store", () => ({
-  listJourneys: async () => [],
+  listJourneys: io.listJourneys,
+  loadLog: io.loadLog,
   saveJourney: io.saveJourney,
   saveJourneyBatch: io.saveJourney,
   deleteJourney: io.deleteJourney,
@@ -23,6 +28,7 @@ beforeEach(() => {
   io.setLive.mockResolvedValue(undefined);
   io.saveJourney.mockResolvedValue(true);
   io.deleteJourney.mockResolvedValue(true);
+  io.listJourneys.mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -51,6 +57,103 @@ async function setup() {
 }
 
 describe("live trips", () => {
+  it("reports failed initial and periodic checkpoints and restores every confirmed sample", async () => {
+    const { store, journey } = await setup();
+    const changes: boolean[] = [];
+    store.on("journey-storage", () => changes.push(journey.active!.saveFailed));
+    let savedMeta: JourneyMeta | undefined;
+    const savedRows: JourneyLog["rows"] = [];
+    let abort = true;
+    io.saveJourney.mockImplementation(async (meta: JourneyMeta, log: JourneyLog, from: number, until: number) => {
+      if (abort) return false;
+      expect(from).toBe(savedRows.length);
+      savedMeta = meta;
+      savedRows.push(...log.rows.slice(from, until));
+      return true;
+    });
+    const frame = () => {
+      vi.advanceTimersByTime(31_000);
+      store.pushFrame({ t_ms: Date.now(), values: { rpm: 800, speed: 36 }, missing: [], deferred: [], rate_hz: 1 });
+      return journey.active!.checkpoint;
+    };
+
+    await journey.startJourney();
+    expect(changes).toEqual([true]);
+    expect(savedMeta).toBeUndefined();
+    abort = false;
+    await frame();
+    expect(changes).toEqual([true, false]);
+    expect(savedRows).toHaveLength(1);
+
+    abort = true;
+    await frame();
+    expect(changes).toEqual([true, false, true]);
+    expect(savedRows).toHaveLength(1);
+    expect(journey.active?.log.rows).toHaveLength(2);
+
+    abort = false;
+    await frame();
+    expect(changes).toEqual([true, false, true, false]);
+    expect(savedRows.map((row) => row[0])).toEqual([31, 62, 93]);
+
+    io.listJourneys.mockResolvedValue([savedMeta]);
+    io.loadLog.mockResolvedValue({ keys: journey.active!.log.keys, rows: savedRows });
+    vi.resetModules();
+    const reopened = await import("./journey-live");
+    await reopened.initJourney();
+    expect(reopened.active?.log.rows).toEqual(journey.active?.log.rows);
+    expect(reopened.active?.savedRows).toBe(3);
+    expect(reopened.active?.saveFailed).toBe(false);
+  });
+
+  it("waits for the in-flight checkpoint and retries a failed close with all remaining rows", async () => {
+    const { store, journey } = await setup();
+    await journey.startJourney();
+    let finishCheckpoint!: (saved: boolean) => void;
+    io.saveJourney.mockReturnValueOnce(new Promise<boolean>((resolve) => { finishCheckpoint = resolve; }));
+    const frame = (ms: number) => {
+      vi.advanceTimersByTime(ms);
+      store.pushFrame({ t_ms: Date.now(), values: { rpm: 800, speed: 36 }, missing: [], deferred: [], rate_hz: 1 });
+    };
+    frame(31_000);
+    frame(1_000);
+    io.saveJourney.mockResolvedValueOnce(false);
+    const closing = journey.saveJourneyBeforeClose();
+    frame(1_000);
+    await Promise.resolve();
+    expect(io.saveJourney).toHaveBeenCalledTimes(2);
+    expect(journey.active?.log.rows).toHaveLength(2);
+
+    finishCheckpoint(true);
+    await expect(closing).resolves.toBe(false);
+    expect(io.saveJourney).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), 1, 2);
+    expect(journey.active?.saveFailed).toBe(true);
+
+    journey.resumeJourneyAfterClose();
+    frame(1_000);
+    await expect(journey.saveJourneyBeforeClose()).resolves.toBe(true);
+    expect(io.saveJourney).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), 1, 3);
+    expect(journey.active?.saveFailed).toBe(false);
+    expect(journey.active?.log.breaks).toEqual([2]);
+  });
+
+  it("keeps a failed final batch available when closing immediately after ending a trip", async () => {
+    const { store, journey } = await setup();
+    await journey.startJourney();
+    store.pushFrame({ t_ms: Date.now(), values: { rpm: 800 }, missing: [], deferred: [], rate_hz: 1 });
+    io.saveJourney.mockResolvedValueOnce(false).mockResolvedValueOnce(false);
+
+    const ending = journey.endJourney(true);
+    const closing = journey.saveJourneyBeforeClose();
+    await expect(ending).resolves.toMatchObject({ saved: false });
+    await expect(closing).resolves.toBe(false);
+    expect(journey.active).toBeNull();
+    await expect(journey.saveJourneyBeforeClose()).resolves.toBe(true);
+    expect(io.saveJourney.mock.calls.slice(1)).toEqual(Array.from({ length: 3 }, () => [
+      expect.objectContaining({ active: false }), expect.objectContaining({ rows: expect.any(Array) }), 0, 1,
+    ]));
+  });
+
   it("starts only after the worker accepts reading and allows retry after a failure", async () => {
     const { store, journey } = await setup();
     let rejectStart!: (error: Error) => void;

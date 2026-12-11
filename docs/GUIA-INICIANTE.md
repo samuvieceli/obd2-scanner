@@ -183,7 +183,7 @@ A página **Releases** do GitHub é onde qualquer pessoa baixa o instalador. Uma
 1. A versão nova fica escrita em três arquivos (`package.json`, `src-tauri/tauri.conf.json` e `Cargo.toml`, no campo `version`) e as novidades ficam em `docs/release-notes/vX.Y.Z.md` (português e inglês no mesmo arquivo). Uma versão de teste leva um hífen, como `0.9.0-beta`: ela sai como **pré-lançamento** (pre-release). Pode pedir ao agente no chat: "prepare a versão 1.1".
 2. Faça o merge do PR na `main` e aguarde **CI aprovado** no commit dessa branch.
 3. Crie a **tag** da versão (por exemplo, `v1.0.0`) no commit aprovado. Outra opção é abrir **Actions → Release → Run workflow**, com a `main` selecionada. Nesse caminho, a tag é criada quando você publica o rascunho.
-4. O fluxo **Release** confere o commit e reaproveita os pacotes .exe e .zip da execução aprovada do CI. Se os pacotes não estiverem disponíveis, confira o CI na aba **Actions**. Depois de verificados, os pacotes entram no rascunho da versão.
+4. O fluxo **Release** confere o commit e reaproveita os pacotes .exe e .zip da execução aprovada do CI. Se os pacotes não estiverem disponíveis, confira o CI na aba **Actions**. O fluxo confere no GitHub os três arquivos e seus hashes antes de trocar o rascunho. Se já houver um rascunho para a versão, ele é mantido como cópia de recuperação com os arquivos e as notas anteriores.
 5. Abra **Releases** no repositório, clique no rascunho, confira o texto e os arquivos e clique em **Publish release**. Pronto: a versão aparece no link "Baixar a versão mais recente" do README.
 
 Se algo estiver errado no rascunho, é só apagar (botão **Delete**) e pedir a correção. Nada foi publicado.

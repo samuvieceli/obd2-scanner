@@ -25,6 +25,7 @@ interface ActiveJourney {
   log: JourneyLog;
   persisted: boolean;
   savedRows: number;
+  saveFailed: boolean;
   summary: JourneyTotals;
   checkpoint?: Promise<void>;
 }
@@ -38,6 +39,10 @@ let breakBeforeSample = false;
 const speedFilter = new SpeedFilter();
 let starting = false;
 let discarding = false;
+let closing = false;
+type EndedJourney = { meta: JourneyMeta; log: JourneyLog; saved: boolean };
+let ending: Promise<EndedJourney | null> | undefined;
+const pendingFinalSaves = new Set<ActiveJourney>();
 
 /** Keep the sources that actually produced a sample. */
 export function noteFuelMethod(meta: JourneyMeta, method?: FuelMethod | null) {
@@ -113,10 +118,14 @@ function persist(trip: ActiveJourney): Promise<boolean> {
   const meta = { ...trip.meta };
   const until = trip.log.rows.length;
   const write = (trip.checkpoint ?? Promise.resolve()).then(async () => {
-    const saved = await saveJourneyBatch(meta, trip.log, trip.savedRows, until);
+    const saved = await saveJourneyBatch(meta, trip.log, trip.savedRows, until).catch(() => false);
     if (saved) {
       trip.savedRows = until;
       trip.persisted = true;
+    }
+    if (trip.saveFailed !== !saved) {
+      trip.saveFailed = !saved;
+      if (active === trip) emit("journey-storage");
     }
     return saved;
   });
@@ -125,9 +134,34 @@ function persist(trip: ActiveJourney): Promise<boolean> {
 }
 
 async function checkpoint() {
-  if (!active || discarding) return;
+  if (!active || discarding || closing) return;
   lastSaveMs = Date.now();
   await persist(active);
+}
+
+async function persistFinished(trip: ActiveJourney): Promise<boolean> {
+  const saved = await persist(trip);
+  if (saved) pendingFinalSaves.delete(trip);
+  return saved;
+}
+
+/** Stop adding samples and confirm every pending row before the window can exit. */
+export async function saveJourneyBeforeClose(): Promise<boolean> {
+  closing = true;
+  // A finish already in progress may delete a short trip or write its final batch.
+  await ending?.catch(() => null);
+  if (active && !(await persist(active))) return false;
+  for (const trip of pendingFinalSaves) {
+    if (!(await persistFinished(trip))) return false;
+  }
+  return true;
+}
+
+export function resumeJourneyAfterClose() {
+  if (!closing) return;
+  closing = false;
+  pauseSampling();
+  resumeIfNeeded();
 }
 
 export function canReadTrip(): boolean {
@@ -139,7 +173,7 @@ export function tripProfileMatches(): boolean {
 }
 
 export async function startJourney(): Promise<void> {
-  if (active || starting || !canReadTrip()) return;
+  if (active || starting || ending || closing || !canReadTrip()) return;
   const p = profile();
   const fuelSnapshot = captureFuelSnapshot();
   const connectionId = state.connectionId;
@@ -148,7 +182,7 @@ export async function startJourney(): Promise<void> {
   starting = true;
   try {
     await api.setLive(readKeys(true), true, undefined, connectionId);
-    if (!canReadTrip() || !sameLink() || profile().id !== p.id) {
+    if (closing || !canReadTrip() || !sameLink() || profile().id !== p.id) {
       if (canReadTrip() && sameLink()) {
         await api.setLive(readKeys(), state.polling, undefined, connectionId).catch(() => undefined);
       }
@@ -180,6 +214,7 @@ export async function startJourney(): Promise<void> {
     log: { keys, rows: [] },
     persisted: false,
     savedRows: 0,
+    saveFailed: false,
     summary: new JourneyTotals(),
   };
   state.journeyActive = true;
@@ -201,9 +236,13 @@ export async function startJourney(): Promise<void> {
  * not, the screen still shows its analysis from memory), or null when it was
  * too short to keep (it is then deleted).
  */
-export async function endJourney(keepShort = false): Promise<{ meta: JourneyMeta; log: JourneyLog; saved: boolean } | null> {
-  if (!active || discarding) return null;
-  const trip = active;
+export async function endJourney(keepShort = false): Promise<EndedJourney | null> {
+  if (!active || ending) return null;
+  ending = finishJourney(active, keepShort).finally(() => { ending = undefined; });
+  return ending;
+}
+
+async function finishJourney(trip: ActiveJourney, keepShort: boolean): Promise<EndedJourney | null> {
   const { meta, log } = trip;
   const tooShort = !keepShort && log.rows.length < MIN_SAMPLES;
   if (tooShort) {
@@ -226,10 +265,12 @@ export async function endJourney(keepShort = false): Promise<{ meta: JourneyMeta
   meta.ethanolPercent = averageOf(log, "ethanol_percent");
   setJourneyTotals(meta, log);
   emit("journey");
+  if (trip.saveFailed) emit("journey-storage");
   // Stop reading the extra parameters (keeps reading the dashboard's).
   if (state.polling) void api.setLive(readKeys(), true, undefined, state.connectionId).catch(() => undefined);
   if (tooShort) return null;
-  const saved = await persist(trip);
+  pendingFinalSaves.add(trip);
+  const saved = await persistFinished(trip);
   return { meta, log, saved };
 }
 
@@ -244,7 +285,7 @@ export function setJourneyTotals(meta: JourneyMeta, log: JourneyLog) {
 }
 
 function onFrame() {
-  if (!active || discarding || !state.polling || !canReadTrip() || !tripProfileMatches()) return;
+  if (!active || discarding || closing || !state.polling || !canReadTrip() || !tripProfileMatches()) return;
   // Monotonic clock for the pacing: a system clock set back would stop sampling.
   const tick = performance.now();
   if (tick - lastSampleMs < SAMPLE_EVERY_S * 1000 * 0.95) return;
@@ -287,7 +328,7 @@ function pauseSampling(after = state.lastFrameT ?? -Infinity) {
 }
 
 function resumeIfNeeded() {
-  if (!active || !tripProfileMatches() || !canReadTrip() || state.polling || state.readingPaused) return;
+  if (!active || closing || !tripProfileMatches() || !canReadTrip() || state.polling || state.readingPaused) return;
   const trip = active;
   const connectionId = state.connectionId;
   const linkRevision = state.linkRevision;
@@ -314,7 +355,7 @@ export async function initJourney() {
         if (log.rows.length < MIN_SAMPLES) await deleteJourney(open.id);
         else await saveJourney(open);
       } else {
-        active = { meta: open, log, persisted: true, savedRows: log.rows.length, summary: summarize(log) };
+        active = { meta: open, log, persisted: true, savedRows: log.rows.length, saveFailed: false, summary: summarize(log) };
         state.journeyActive = true;
         state.journeyFuel = { profileId: open.profileId, fuel: open.fuel };
         pauseSampling();
@@ -342,6 +383,5 @@ export async function initJourney() {
     if (active && state.playback) pauseSampling(-Infinity);
     else resumeIfNeeded();
   });
-  window.addEventListener("beforeunload", () => void checkpoint());
   resumeIfNeeded();
 }

@@ -111,6 +111,8 @@ The **Trip** screen is for understanding how much a route cost and why, without 
 2. When you arrive, press **End trip**. The analysis opens right away (trips with less than 1 minute of data are not kept).
 3. Give it a name and a note, if you like (e.g. "Drive to the beach", "A/C on").
 
+If saving fails during the trip, a warning appears in the window. The app keeps the samples in memory for the next attempt. When you close the app normally, it waits for the save. If saving fails, choose **Retry saving** or **Keep app open**.
+
 What the analysis shows:
 
 - **Main numbers**: distance, time with the engine on, liters, average consumption, cost in the region's currency (with the price entered in Settings), the same trip with gasoline and with ethanol (flex), average and maximum speed and the comparison with the car's average (from the history, with the same fuel, from 3 trips and 20 km). Fuel coverage is measured in **time with the engine on**, not in distance: if the reading was missing for part of the trip (even when stopped and idling), liters and cost show **(partial)** with a note and are left out of the comparison between trips; if almost nothing was read, they are not shown. A flow of exactly zero (fuel cut-off) counts as a reading; only a missing value counts as a gap.
@@ -348,7 +350,7 @@ In **View on charts**, zoom with **+**, **−**, or **Ctrl + scroll** over a cha
 
 When you open a recording from **History**, point to the time and press **M** with the chart focused, or click **Add marker** to create timeline pins. The name is optional. Use **Save this window as an excerpt** or drag across the chart to save a specific range as an excerpt. Click a marker or excerpt to return to it. History keeps the names and times alongside the recording in the car's profile. Adding a note keeps the recording in history, and deleting the recording or vehicle also deletes its notes.
 
-When you finish a real-car recording, the program saves raw session files right away (`session.json` + `meta.json`) inside the unified **History** folder and starts background processing to build the report (`report.json`) and the v3.0.0 Markdown file (`COMPLETO_DIRETO.md`: human- and AI-readable layout with escaped TSV tables, in 5-minute blocks). When Developer Mode captured session events, they can accompany the analysis. From **Charts**, you can also export the selected window straight to **`.csv`** or **`.md`**. The Markdown file obeys the global **Privacy** setting (`Private` by default) and regenerate automatically whenever the language, privacy level, or format revision changes. History shows quota usage (30 days or 1 GiB limit) and lets you copy, save, or delete sessions.
+When you finish a real-car recording, the program saves raw session files right away (`session.json` + `meta.json`) inside the unified **History** folder and starts background processing to build the report (`report.json`) and the v3.0.1 Markdown file (`COMPLETO_DIRETO.md`: human- and AI-readable layout with escaped TSV tables, in 5-minute blocks). When Developer Mode captured session events, they can accompany the analysis. From **Charts**, you can also export the selected window straight to **`.csv`** or **`.md`**. The Markdown file obeys the global **Privacy** setting (`Private` by default) and regenerate automatically whenever the language, privacy level, or format revision changes. History shows quota usage (30 days or 1 GiB limit) and lets you copy, save, or delete sessions.
 
 **Automatic fault monitoring (`FaultWatch`):** while reading is on, the app periodically checks whether the check-engine light turned on (every 5 s) and reads pending codes (every 30 s). Codes the car already had when you connected are ignored. If a new trouble code or configured threshold alert fires during a recording, that moment is saved as a marker (`★`) and an event inside the active recording, together with permanent codes and the freeze frame when available. In demo mode, **Create new fault** (under *Simulate clone adapter failures*) tests in-memory detection without writing files to disk.
 
@@ -443,13 +445,15 @@ All the documents are available in the three languages of the program: they appe
 
 ## 13d. Markdown export for AI
 
-Under **Recordings & reports → History** (and from **Charts** window excerpts), you can export your recordings in Markdown (`v3.0.0`), ready to paste or attach in any AI assistant you choose (Claude, ChatGPT, Gemini...):
+Under **Recordings & reports → History** (and from **Charts** window excerpts), you can export your recordings in Markdown (`v3.0.1`), ready to paste or attach in any AI assistant you choose (Claude, ChatGPT, Gemini...):
 
 1. There is a single file (**Direct**): escaped TSV tables in 5-minute blocks, with lossless compression, that the AI reads directly in the chat.
-2. Check **Privacy** in **Settings**: in **Private** mode (default), VIN, profile name, and local paths are masked; timestamps, vehicle make, model year, and sensor values remain intact.
-3. Click **Copy MD** or **Save MD** (`.md`) in History or inside a **Charts** excerpt. History refreshes the Markdown when you copy or save if the recording data, privacy, language, or format version has changed. To check the output, open the exported file or paste the copied text into a text editor.
+2. Choose your **Privacy** setting in **Settings**. In **Private** mode (default), VIN, profile name, and local paths are masked. Timestamps, vehicle make, model year, and sensor values remain in the Markdown.
+3. Click **Copy MD** or **Save MD** (`.md`) in History or inside a **Charts** excerpt. History refreshes the Markdown when you copy or save if the recording data, privacy, language, or format version has changed.
 
-The simplest way is **Ask an AI**, in History and in the recording report: the program copies a ready question in plain language ("does the car have a problem? what could it be, how urgent is it and what should I ask the mechanic?"), followed by the recording in Markdown, already with the chosen privacy. Open the AI you use, paste with Ctrl+V and send.
+The **Ask an AI** option in History and in the recording report copies a ready question followed by the recording in Markdown. The question asks the AI to cite measurements, point out gaps, and explain how to test each hypothesis.
+
+Before sharing, open the `.md` file you plan to attach or paste the copied text into a text editor. Look for the **Privacy applied** line at the top of the recording and review the contents you want to share. To change the privacy policy, update it in **Settings** and copy or save again. Check the destination service, account, and conversation before pasting or attaching.
 
 Everything stays local and **read-only**: nothing sends data over the internet automatically. AI conclusions are hints, just like the program's own findings: verify on the vehicle.
 

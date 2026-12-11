@@ -9,7 +9,7 @@ use serde_json::{Map, Value, json};
 
 use crate::iso_utc;
 
-pub const SCHEMA_VERSION: &str = "3.0.0";
+pub const SCHEMA_VERSION: &str = "3.0.1";
 pub const BLOCK_MS: u64 = 300_000;
 
 fn resolve_unit<'a>(
