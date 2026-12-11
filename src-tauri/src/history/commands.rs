@@ -61,33 +61,67 @@ pub(crate) async fn history_remove_profile_data(
             remove_original_debug(&state, &item)?;
             remove_item(&root, &item)?;
         }
-        if let Some(debug_root) = state.debug_dir.lock().unwrap().as_ref()
-            && let Ok(entries) = fs::read_dir(debug_root)
-        {
+        let debug_root = state.debug_dir.lock().unwrap().clone();
+        if let Some(debug_root) = debug_root {
             let active = crate::debug::DIARY.status().session;
-            for entry in entries.flatten() {
-                let name = entry.file_name();
-                let Some(id) = name.to_str().filter(|id| debug::valid_session(id)) else {
-                    continue;
-                };
-                if active.as_deref() == Some(id) {
-                    continue;
-                }
-                let owner_path = entry.path().join(obd_ai::debug::writer::Recorder::OWNER_FILE);
-                let Ok(bytes) = fs::read(&owner_path) else {
-                    continue;
-                };
-                let Ok(owner) = serde_json::from_slice::<HistoryVehicle>(&bytes) else {
-                    continue;
-                };
-                if owner.belongs_to(&vehicle) {
-                    let _ = read::delete(debug_root, id);
-                }
-            }
+            remove_profile_diaries(&debug_root, &vehicle, active.as_deref())?;
         }
         Ok(())
     })
     .await
+}
+
+fn remove_profile_diaries(
+    root: &Path,
+    vehicle: &HistoryVehicle,
+    active: Option<&str>,
+) -> CmdResult<()> {
+    let entries = match fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(io_error(error)),
+    };
+    let owner_file = obd_ai::debug::writer::Recorder::OWNER_FILE;
+    for entry in entries {
+        let entry = entry.map_err(io_error)?;
+        let name = entry.file_name();
+        let Some(id) = name.to_str().filter(|id| debug::valid_session(id)) else {
+            continue;
+        };
+        let path = entry.path();
+        let owner_path = path.join(owner_file);
+        files::verify_target(&owner_path, true)?;
+        let owner: HistoryVehicle = match fs::read(&owner_path) {
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(io_error)?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(io_error(error)),
+        };
+        if !owner.belongs_to(vehicle) {
+            continue;
+        }
+        if active == Some(id) {
+            return Err(CmdError::other(
+                "history_io",
+                "the profile's diary is still active",
+            ));
+        }
+        // Retain ownership until after the capture files are gone. A partial
+        // deletion can then be retried without losing the profile association.
+        for child in fs::read_dir(&path).map_err(io_error)? {
+            let child = child.map_err(io_error)?;
+            if child.file_name() == owner_file {
+                continue;
+            }
+            if child.file_type().map_err(io_error)?.is_dir() {
+                fs::remove_dir_all(child.path()).map_err(io_error)?;
+            } else {
+                fs::remove_file(child.path()).map_err(io_error)?;
+            }
+        }
+        fs::remove_file(owner_path).map_err(io_error)?;
+        fs::remove_dir(&path).map_err(io_error)?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -344,10 +378,7 @@ pub(crate) async fn history_retry_processing(app: AppHandle, id: String) -> CmdR
 }
 
 #[tauri::command]
-pub(crate) async fn history_read_report(
-    app: AppHandle,
-    id: String,
-) -> CmdResult<RecordingReport> {
+pub(crate) async fn history_read_report(app: AppHandle, id: String) -> CmdResult<RecordingReport> {
     blocking(move || {
         let state = app.state::<AppState>();
         let root = root(&state)?;
@@ -486,4 +517,57 @@ pub(crate) async fn history_export_excerpt(
         keep_after_export(&root, &id)
     })
     .await
+}
+
+#[cfg(all(test, windows))]
+mod profile_deletion_tests {
+    use super::*;
+    use std::os::windows::fs::OpenOptionsExt;
+
+    #[test]
+    fn locked_diary_keeps_its_owner_for_retry() {
+        let root =
+            std::env::temp_dir().join(format!("obd-profile-diaries-{}", uuid::Uuid::new_v4()));
+        let user_dir = root.join("2026-01-01_00-00-00");
+        let other_dir = root.join("2026-01-02_00-00-00");
+        let unowned_dir = root.join("2026-01-03_00-00-00");
+        let owner_file = obd_ai::debug::writer::Recorder::OWNER_FILE;
+        let target = HistoryVehicle {
+            profile_id: Some("fixture-a".into()),
+            ..Default::default()
+        };
+        let other = HistoryVehicle {
+            profile_id: Some("fixture-b".into()),
+            ..Default::default()
+        };
+        for dir in [&user_dir, &other_dir, &unowned_dir] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        fs::write(
+            user_dir.join(owner_file),
+            serde_json::to_vec(&target).unwrap(),
+        )
+        .unwrap();
+        fs::write(
+            other_dir.join(owner_file),
+            serde_json::to_vec(&other).unwrap(),
+        )
+        .unwrap();
+        let diary = user_dir.join("eventos-001.jsonl");
+        fs::write(&diary, b"fixture").unwrap();
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&diary)
+            .unwrap();
+
+        assert!(remove_profile_diaries(&root, &target, None).is_err());
+        assert!(user_dir.join(owner_file).exists());
+        drop(lock);
+        remove_profile_diaries(&root, &target, None).unwrap();
+        assert!(!user_dir.exists());
+        assert!(other_dir.join(owner_file).exists());
+        assert!(unowned_dir.exists());
+        fs::remove_dir_all(&root).unwrap();
+    }
 }
