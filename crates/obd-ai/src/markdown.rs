@@ -1,4 +1,4 @@
-//! Markdown export (`v3.0.0`) for recorded trips and debug sessions: one
+//! Markdown export (`v3.0.1`) for recorded trips and debug sessions: one
 //! format, readable by people and AI agents without any decoder (5-min
 //! blocks in JSON lines, debug events in safe TSV).
 
@@ -478,7 +478,15 @@ impl Export<'_> {
             "Gravação completa em blocos de 5 min e TSV. Para trechos longos, comece pelo resumo.",
             "Complete recording in 5-min blocks and TSV. For long captures, start with the summary.",
         );
-        writeln!(out, "# OBD2 Scanner · {title}\n\n> {notice}\n\n{summary}")?;
+        let policy = match self.privacy {
+            Privacy::Private => self.text("Privado", "Private"),
+            Privacy::Full => self.text("Tudo liberado", "Everything"),
+        };
+        let privacy_label = self.text("Privacidade aplicada", "Privacy applied");
+        writeln!(
+            out,
+            "# OBD2 Scanner · {title}\n\n**{privacy_label}:** {policy}\n\n> {notice}\n\n{summary}"
+        )?;
         self.write_details(out, &prepared)
     }
 
@@ -852,7 +860,7 @@ mod tests {
         };
         let summary = export.summary().unwrap();
         let sum_json: Value = serde_json::from_str(extract_fences(&summary)[0].1).unwrap();
-        assert_eq!(sum_json["md_schema_version"], "3.0.0");
+        assert_eq!(sum_json["md_schema_version"], "3.0.1");
         assert_eq!(sum_json["block_index"][0]["block"], "B000");
         assert_eq!(sum_json["block_index"][1]["block"], "B001");
         assert!(sum_json["statistics"]["channels"]["rpm"].get("time_weighted_mean").is_some());
@@ -861,6 +869,7 @@ mod tests {
         let mut direct_bytes = Vec::new();
         export.write(&mut direct_bytes, &summary).unwrap();
         let direct_md = String::from_utf8(direct_bytes).unwrap();
+        assert!(direct_md.contains("\n**Privacy applied:** Private\n"));
         assert!(!direct_md.contains("9BWAB45UXRT000123"));
         assert!(!direct_md.contains("Onix de teste"));
         assert!(direct_md.contains(r#""same_as_start_pids":true"#));

@@ -25,9 +25,8 @@ export async function copyAnalysisText(item: HistoryEntry) {
 }
 
 /**
- * "Ask an AI": the recording's Markdown (made with the privacy chosen in
- * Settings) behind a ready question in plain language, on the clipboard,
- * for the person to paste into the AI they use.
+ * "Ask an AI": a ready question followed by the recording's Markdown.
+ * The Markdown itself states which privacy policy was applied.
  */
 export async function askAi(item: HistoryEntry) {
   if (!canImportVehicleData()) return;
