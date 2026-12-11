@@ -200,7 +200,7 @@ flowchart TB
     chk -- "clear codes (04, 14)" --> no2["Refused: use the<br/>Clear codes button"]
     chk -- "writes, tests parts or restarts a<br/>control unit (2E, 31, 27, 11, 08...)" --> no3["Refused"]
     chk -- "non-diagnostic header, adapter sending on its own<br/>(ATSH 2A0, ATFCSH, ATRTR, ATCP...) or two ATs glued" --> no6["Refused"]
-    btn["Clear codes button"] --> confirm["Confirmation"] --> eng{"Asks the car now:<br/>RPM and speed, complete replies"}
+    btn["Clear codes button"] --> confirm["Confirmation"] --> eng{"Asks the car now:<br/>RPM and speed, each reply ends in >"}
     eng -- "zero RPM and speed within the deadline" --> clear["Sends 04"] --> reread["Reads the codes again<br/>and shows whether they went away"]
     eng -- "engine turning<br/>or car moving" --> no4["Refused: switch the engine off"]
     eng -- "a reading is missing or incomplete" --> no5["Refused: check that the ignition is on"]

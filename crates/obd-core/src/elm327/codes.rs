@@ -85,8 +85,11 @@ impl Elm327 {
         let previous = self.deadline.replace(deadline);
         let running = self.engine_running();
         self.deadline = previous;
-        if running? {
-            return Err(ObdError::Refused("engine_running"));
+        match running {
+            Ok(true) => return Err(ObdError::Refused("engine_running")),
+            Ok(false) => {}
+            Err(ObdError::Timeout) => return Err(ObdError::Refused("engine_unknown")),
+            Err(error) => return Err(error),
         }
         self.remaining(deadline)?;
         // Some units take seconds to erase: a short wait would report a
@@ -154,7 +157,8 @@ impl Elm327 {
         self.standard_addressing()?;
         self.restore_standard_headers()?;
         let cmd = format!("01{pid:02X}");
-        let raw = self.raw_unchecked(&cmd, Duration::from_millis(self.config.command_timeout_ms))?;
+        let raw =
+            self.raw_unchecked(&cmd, Duration::from_millis(self.config.command_timeout_ms))?;
         let lines = clean_lines(&raw, &cmd);
         if lines.iter().any(|line| is_reset_banner(line)) {
             return Err(ObdError::AdapterReset);
@@ -179,10 +183,7 @@ impl Elm327 {
         let msgs = filter_responses(messages, 0x01, &[pid])?;
         let mut best: Option<PidValue> = None;
         let malformed_reply = lines.iter().any(|line| {
-            let hex: String = line
-                .chars()
-                .filter(|c| !c.is_whitespace())
-                .collect();
+            let hex: String = line.chars().filter(|c| !c.is_whitespace()).collect();
             hex.starts_with("41") && crate::response::parse_hex_line(line).is_none()
         });
         let mut decode_error =
@@ -197,14 +198,15 @@ impl Elm327 {
                 Err(error) => decode_error = Some(error),
             }
         }
-        match (best, decode_error) {
+        let incomplete = decode_error.is_some() || !raw.ends_with('>');
+        match best {
             // A valid positive reading is enough to block a clear. A zero
-            // cannot confirm a stop if another unit's reading was incomplete.
-            (Some(value), Some(_)) if value.value == 0.0 => {
+            // needs the end of the entire reply, not just one ECU's line.
+            Some(value) if value.value == 0.0 && incomplete => {
                 Err(ObdError::Refused("engine_unknown"))
             }
-            (Some(value), _) => Ok(value),
-            (None, error) => Err(error.unwrap_or(ObdError::NoData)),
+            Some(value) => Ok(value),
+            None => Err(decode_error.unwrap_or(ObdError::NoData)),
         }
     }
 
@@ -370,7 +372,11 @@ impl Elm327 {
 
     /// Supported identifiers announced by mode 02 (frame zero) or mode 09.
     /// A missing first bitmap is distinct from a valid, empty bitmap.
-    pub(super) fn diagnostic_ids(&mut self, mode: u8, frame: Option<u8>) -> Result<Option<Vec<u8>>> {
+    pub(super) fn diagnostic_ids(
+        &mut self,
+        mode: u8,
+        frame: Option<u8>,
+    ) -> Result<Option<Vec<u8>>> {
         let mut found = None::<Vec<u8>>;
         for base in (0..=0xE0u8).step_by(0x20) {
             let args = [base, frame.unwrap_or_default()];

@@ -1424,13 +1424,53 @@ fn tool_restore_requires_acknowledgements_and_always_tries_reset() {
 }
 
 #[test]
-fn clear_accepts_promptless_and_mixed_no_data_or_truncated_rpm_frames() {
-    // Promptless CR-terminated replies and NO DATA from a non-answering ECU.
+fn clear_rejects_zero_without_end_of_reply() {
+    for (rpm, speed, config) in [
+        ("41 0C 00 00\r", "41 0D 00\r>", fast_config()),
+        ("41 0C 00 00\r>", "41 0D 00\r", fast_config()),
+        ("41 0C 00 00\r", "41 0D 00\r>", ElmConfig::default()),
+    ] {
+        let transport = ScriptedTransport::new()
+            .expect("010C", rpm)
+            .expect("010D", speed)
+            .expect("ATI", "ELM327 v1.5\r>")
+            .expect("04", "44\r>");
+        let mut elm = Elm327::new(Box::new(transport), config);
+        let commands = Arc::new(Mutex::new(Vec::new()));
+        let sent = commands.clone();
+        elm.set_logger(Box::new(move |direction, text| {
+            if matches!(direction, LogDirection::Tx) {
+                sent.lock().unwrap().push(text.to_owned());
+            }
+        }));
+        assert!(matches!(
+            elm.clear_dtcs(),
+            Err(ObdError::Refused("engine_unknown"))
+        ));
+        assert!(
+            !commands
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|command| command == "04")
+        );
+    }
+
+    // A positive line can still show rotation without authorizing any write.
+    let transport = ScriptedTransport::new().expect("010C", "41 0C 0F A0\r");
+    let mut elm = Elm327::new(Box::new(transport), fast_config());
+    assert!(matches!(
+        elm.clear_dtcs(),
+        Err(ObdError::Refused("engine_running"))
+    ));
+}
+
+#[test]
+fn clear_handles_mixed_no_data_or_truncated_rpm_frames() {
+    // A complete reply can include NO DATA from a non-answering ECU.
     let t = ScriptedTransport::new()
-        .expect("010C", "41 0C 00 00\rNO DATA\r")
-        .expect("ATI", "ELM327 v1.5\r>")
-        .expect("010D", "41 0D 00\r")
-        .expect("ATI", "ELM327 v1.5\r>")
+        .expect("010C", "41 0C 00 00\rNO DATA\r>")
+        .expect("010D", "41 0D 00\r>")
         .expect("04", "44\r>");
     let mut elm = Elm327::new(Box::new(t), fast_config());
     assert!(elm.clear_dtcs().is_ok());
