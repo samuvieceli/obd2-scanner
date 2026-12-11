@@ -192,6 +192,8 @@ If something in the draft is wrong, just delete it (**Delete** button) and ask f
 
 ## PRs that wait for you
 
+To approve a pull request protected by T18, check its commit. Post `Aprovo FULL_SHA` as a new comment, replacing `FULL_SHA` with the 40 characters you reviewed, then apply `aprovado-pelo-dono`. If the comment needs a correction or the branch receives another commit, post a new comment with the SHA you reviewed. For core pull requests or pull requests changing more than 500 lines, record the commit and any remaining restrictions in the second review. The **Aprovação do dono** check validates the owner's account and the exact revision.
+
 Some PRs wait for your approval before merging: those that change the rules, the AI instructions, CI (`.github/`), the checker, the list of commands forbidden to the car, the app's permissions, third-party libraries or the installer, and those that mark an open item as "aprovada". The **Checklist do PR** stays red until you act.
 
 1. Read the summary the AI sent in the chat (what changes and why).

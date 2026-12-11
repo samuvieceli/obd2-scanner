@@ -133,7 +133,7 @@ export function p2CommandsInCode(rulesText, safetyRs) {
 
 /** Arquivos que mudam as regras do jogo: regras, instruções das IAs, .github/ e o verificador (T18, T21, T22). */
 export const RULES_FILES =
-  /^(AGENTS\.md|CLAUDE\.md|GEMINI\.md|docs\/(en\/)?(REGRAS-DO-PROJETO|DECISOES-RECENTES)\.md|docs\/ia\/|\.github\/|\.cursor\/|tools\/(check-rules|verificar))/;
+  /^(AGENTS\.md|CLAUDE\.md|GEMINI\.md|docs\/(en\/)?(REGRAS-DO-PROJETO|DECISOES-RECENTES)\.md|docs\/ia\/|\.github\/|\.cursor\/|tools\/(aprovacao-pr|check-rules|verificar))/;
 
 /**
  * Arquivos que o dono precisa olhar antes do merge (T18): os de regras e mais
