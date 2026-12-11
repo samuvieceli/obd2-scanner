@@ -222,7 +222,7 @@ fn acha_as_centrais_que_existem_sem_guardar_os_bytes() {
     // Carroceria (DA40) responde ao F186; motor e câmbio recusam (0x31).
     assert_eq!(enderecos, [0x11, 0x18, 0x40], "{achadas:?}");
     assert_eq!(achadas[2].1, "responde");
-    assert_eq!(achadas[0].1, "nao_existe");
+    assert_eq!(achadas[0].1, "recusou_31");
     // Só pedidos de leitura (serviço 22) e comandos AT saíram.
     for cmd in enviados.lock().unwrap().iter() {
         assert!(check_terminal_command(cmd).is_ok(), "{cmd}");
@@ -246,6 +246,7 @@ fn varre_uma_central_nova_e_grava_com_o_endereco_dela() {
     // Lida de volta, a linha volta como a mesma central.
     assert!(
         ler_varredura(&texto)
+            .unwrap()
             .iter()
             .all(|l| l.central == Central::Outra(0x40))
     );
