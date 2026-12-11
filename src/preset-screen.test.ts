@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api } from "./api";
 import { t } from "./i18n";
+import { saveNamedPanel } from "./prefs";
 import { emit, setChartKeys, setDashboardPanel, state } from "./store";
 import { mount as mountCharts } from "./views/charts";
 import { mount as mountDashboard } from "./views/dashboard";
@@ -36,6 +37,7 @@ afterEach(() => {
   dispose?.();
   dispose = undefined;
   state.adapter = null;
+  state.maker.clear();
   state.catalog = [];
   state.connection = "disconnected";
   state.readingPaused = false;
@@ -43,6 +45,24 @@ afterEach(() => {
   setChartKeys(null);
   document.body.replaceChildren();
   vi.restoreAllMocks();
+});
+
+it("opens a saved panel with only unconfirmed manufacturer readings and requests its cards", () => {
+  const keys = ["mfr_onix_boost", "mfr_onix_intake_pressure_desired", "mfr_onix_injection_time"];
+  state.maker = new Map(keys.map((key, index) => [key, {
+    key, name: key, service: 34, identifier: ["20E3", "328A", "12C3"][index], header: "18DA11F1",
+    request_group: index, bit: 0, group: "Engine", unit: "", min: 0, max: 100, verified: true,
+  }]));
+  expect(saveNamedPanel("Turbo e injeção", keys)).toBe("saved");
+  mount(mountDashboard);
+
+  const panel = document.querySelector<HTMLButtonElement>(".saved-panel")!;
+  expect(panel.disabled).toBe(false);
+  panel.click();
+
+  expect(document.querySelector(".saved-panel")?.getAttribute("aria-pressed")).toBe("true");
+  expect(document.querySelectorAll(".value-card")).toHaveLength(keys.length);
+  expect(api.setLive).toHaveBeenLastCalledWith(keys, state.polling);
 });
 
 function mount(mountView: typeof mountDashboard) {

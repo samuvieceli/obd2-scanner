@@ -94,6 +94,29 @@ describe("selected dashboard parameters", () => {
     expect(displayKeys()).toEqual(["rpm"]);
   });
 
+  it("tries unconfirmed readings from a restored saved layout and keeps ready layouts confirmed-only", async () => {
+    const keys = ["rpm", "oil_temp"];
+    localSettings({
+      liveKeys: JSON.stringify(keys),
+      prefs: JSON.stringify({ savedPanels: [{ title: "Motor", keys }] }),
+    });
+    const { state, displayKeys, readKeys, setDashboardPanel } = await import("./store");
+    state.connection = "connected";
+    state.adapter = {
+      version: "ELM327", protocol: "CAN", protocol_number: "6", transport: "test", likely_clone: false,
+      supported_pids: [0x0c], unsupported_at: [], unconfirmed_pid_from: 0x41,
+    };
+    state.catalog = [{ key: "rpm", pid: 0x0c }, { key: "oil_temp", pid: 0x5c }]
+      .map((signal) => ({ ...signal, unit: "", min: 0, max: 100, category: "engine" as const }));
+
+    expect(displayKeys()).toEqual(keys);
+    expect(readKeys()).toEqual(keys);
+
+    setDashboardPanel(keys, false, null, "full");
+    expect(displayKeys()).toEqual(["rpm"]);
+    expect(readKeys()).toEqual(["rpm"]);
+  });
+
   it("requests only confirmed problem signals and restores the previous readings when focus ends", async () => {
     localSettings();
     const { state, setDashboardPanel, setChartKeys, setProblemPanel, readKeys, displayKeys } = await import("./store");

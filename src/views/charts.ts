@@ -5,7 +5,7 @@ import { responsivePlot } from "../plot-size";
 import { pickExport } from "../file-dialog";
 import { api, type Session } from "../api";
 import { pidText, t, getLang } from "../i18n";
-import { confirmedParameterKeys, displayKeys, emit, isDemo, isLiveAvailable, isMakerKey, isSupported, on, readKeys, setChartKeys, state, vehicleParametersReady, historyTrimmed, type Series } from "../store";
+import { confirmedParameterKeys, dashboardAllowsUnconfirmed, displayKeys, emit, isDemo, isLiveAvailable, isMakerKey, isSupported, on, readKeys, setChartKeys, state, vehicleParametersReady, historyTrimmed, type Series } from "../store";
 import { CALC_KEYS, calcInputs, isCalc } from "../calc";
 import { isDieselFuel } from "../fuels";
 import { profile } from "../prefs";
@@ -190,7 +190,10 @@ export function mount(root: HTMLElement) {
     const avail = available();
     const sel = stored();
     if (sel && (live() || !sel.length || sel.some(has))) return sel.filter(has);
-    if (live()) return state.liveKeys.filter((k) => (state.selectedPanelActive ? has(k) : isSupported(k)) || state.history.has(k));
+    if (live()) {
+      const chartable = dashboardAllowsUnconfirmed() ? has : isSupported;
+      return state.liveKeys.filter((key) => chartable(key) || state.history.has(key));
+    }
     return avail.slice(0, 4);
   };
 
