@@ -9,6 +9,13 @@ function drive(d: Drive, seconds: number, v: Record<string, number>, lph?: numbe
 }
 
 describe("post-trip summary", () => {
+  it.each([119, 120])("uses engine-running seconds for the automatic history boundary (%i)", (seconds) => {
+    const d = new Drive();
+    drive(d, seconds, { rpm: 800, speed: 0 });
+    const summary = d.finish("disconnected");
+    expect(summary?.runningS).toBe(seconds === 120 ? 120 : undefined);
+  });
+
   it("adds moving and idle time, distance, fuel and peaks", () => {
     const d = new Drive();
     d.push(0, { rpm: 800, speed: 0 });

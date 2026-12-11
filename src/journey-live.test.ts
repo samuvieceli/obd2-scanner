@@ -57,6 +57,24 @@ async function setup() {
 }
 
 describe("live trips", () => {
+  it.each([59, 60])("uses recorded samples when deciding whether to keep a completed trip (%i)", async (count) => {
+    const { store, journey } = await setup();
+    await journey.startJourney();
+    for (let i = 0; i < count; i++) {
+      vi.advanceTimersByTime(1000);
+      store.pushFrame({ t_ms: Date.now(), values: { rpm: 1800, speed: 36 }, missing: [], deferred: [], rate_hz: 1 });
+    }
+    expect(journey.active?.log.rows).toHaveLength(count);
+    const result = await journey.endJourney();
+    if (count === 59) {
+      expect(result).toBeNull();
+      expect(io.deleteJourney).toHaveBeenCalledOnce();
+    } else {
+      expect(result).toMatchObject({ saved: true, log: { rows: expect.any(Array) } });
+      expect(io.deleteJourney).not.toHaveBeenCalled();
+    }
+  });
+
   it("reports failed initial and periodic checkpoints and restores every confirmed sample", async () => {
     const { store, journey } = await setup();
     const changes: boolean[] = [];
