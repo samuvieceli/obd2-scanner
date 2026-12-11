@@ -192,6 +192,8 @@ Se algo estiver errado no rascunho, é só apagar (botão **Delete**) e pedir a 
 
 ## PRs que esperam você
 
+Para aprovar um PR protegido por T18, confira o commit do PR. Escreva `Aprovo SHA_COMPLETO` em um comentário novo, substituindo `SHA_COMPLETO` pelos 40 caracteres que você revisou, e aplique `aprovado-pelo-dono`. Se precisar alterar o texto ou se a branch receber outro commit, publique um comentário novo com o SHA revisado. Em PRs do núcleo ou com mais de 500 linhas alteradas, o registro da segunda revisão também deve identificar o commit lido e as restrições que permaneceram. A verificação **Aprovação do dono** confere a versão exata e a conta do dono.
+
 Alguns PRs esperam a sua aprovação antes de entrar: os que mexem nas regras, nas instruções das IAs, no CI (`.github/`), no verificador, na lista de comandos proibidos ao carro, nas permissões do app, nas bibliotecas de terceiros ou no instalador, e os que marcam uma pendência como "aprovada". O **Checklist do PR** fica vermelho até você agir.
 
 1. Leia o resumo que a IA mandou no chat (o que muda e por quê).
