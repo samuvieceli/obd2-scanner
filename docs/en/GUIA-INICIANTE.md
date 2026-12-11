@@ -183,7 +183,7 @@ GitHub's **Releases** page is where anyone downloads the installer. A new versio
 1. The new version number is written in three files (`package.json`, `src-tauri/tauri.conf.json` and `Cargo.toml`, in the `version` field) and the news goes in `docs/release-notes/vX.Y.Z.md` (Portuguese and English in the same file). A test version has a dash, like `0.9.0-beta`: it comes out as a **pre-release**. You can ask the agent in the chat: "prepare version 1.1".
 2. Merge the PR into `main` and wait for **CI aprovado** on that branch's commit.
 3. Create the version **tag** (for example, `v1.0.0`) on the approved commit. Alternatively, open **Actions → Release → Run workflow** with `main` selected. In this case, the tag is created when you publish the draft.
-4. The **Release** workflow checks the commit and reuses the .exe and .zip packages from its successful CI run. If the packages are unavailable, check CI on the **Actions** tab. After verification, the packages are attached to the release draft.
+4. The **Release** workflow checks the commit and reuses the .exe and .zip packages from its successful CI run. If the packages are unavailable, check CI on the **Actions** tab. The workflow checks all three uploaded files and their hashes before replacing the draft. An earlier draft for that version remains available as a recovery copy with its previous files and notes.
 5. Open **Releases** in the repository, click the draft, check the text and the files and click **Publish release**. Done: the version shows up behind the "Download the latest version" link in the README.
 
 If something in the draft is wrong, just delete it (**Delete** button) and ask for the fix. Nothing has been published.
