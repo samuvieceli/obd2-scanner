@@ -111,6 +111,8 @@ A tela **Viagem** serve para entender quanto um trajeto custou e por quê, sem p
 2. Ao chegar, aperte **Encerrar viagem**. A análise abre na hora (viagens com menos de 1 minuto de dados não são guardadas).
 3. Dê um nome e uma anotação, se quiser (ex.: "Ida para a praia", "ar-condicionado ligado").
 
+Se o salvamento falhar durante a viagem, aparece um aviso na janela. O programa mantém as amostras na memória para a próxima tentativa. Ao fechar normalmente, ele espera o salvamento. Em caso de falha, escolha **Tentar salvar novamente** ou **Manter aberto**.
+
 O que a análise mostra:
 
 - **Números principais**: distância, tempo com o motor ligado, litros, consumo médio, custo na moeda da região (com o preço informado em Configurações), a mesma viagem com gasolina e com etanol (flex), velocidade média e máxima e a comparação com a média do carro (do histórico, com o mesmo combustível, a partir de 3 viagens e 20 km). A cobertura do consumo é medida em **tempo com o motor ligado**, não em distância: se a leitura faltou durante parte da viagem (inclusive parado em marcha lenta), litros e custo ganham **(parcial)** e um aviso, e ficam de fora da comparação entre viagens; se quase nada foi lido, não aparecem. Uma vazão igual a zero (corte de combustível) conta como leitura; só a falta de valor conta como lacuna.

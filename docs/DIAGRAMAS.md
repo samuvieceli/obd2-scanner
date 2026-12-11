@@ -421,6 +421,9 @@ Arquivos de apoio que não têm caixa própria no desenho, para quem procura no 
 flowchart LR
     start["Iniciar viagem"] --> live["journey-live.ts<br/>pede ao adaptador o que a<br/>análise precisa e guarda<br/>1 linha por segundo"]
     live -- "a cada 30 s" --> db[("IndexedDB<br/>(sobrevive se o programa fechar)")]
+    db -- "falha ao salvar" --> retry["Avisa na janela e mantém<br/>as amostras para nova tentativa"]
+    retry --> live
+    close["Fechar o programa"] -- "aguarda salvar a viagem" --> db
     stop["Encerrar"] --> db
     rec["Gravação salva (.json)"] -- "Analisar uma gravação" --> db
     db --> an["journey.ts<br/>analyze()"]

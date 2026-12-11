@@ -111,6 +111,8 @@ The **Trip** screen is for understanding how much a route cost and why, without 
 2. When you arrive, press **End trip**. The analysis opens right away (trips with less than 1 minute of data are not kept).
 3. Give it a name and a note, if you like (e.g. "Drive to the beach", "A/C on").
 
+If saving fails during the trip, a warning appears in the window. The app keeps the samples in memory for the next attempt. When you close the app normally, it waits for the save. If saving fails, choose **Retry saving** or **Keep app open**.
+
 What the analysis shows:
 
 - **Main numbers**: distance, time with the engine on, liters, average consumption, cost in the region's currency (with the price entered in Settings), the same trip with gasoline and with ethanol (flex), average and maximum speed and the comparison with the car's average (from the history, with the same fuel, from 3 trips and 20 km). Fuel coverage is measured in **time with the engine on**, not in distance: if the reading was missing for part of the trip (even when stopped and idling), liters and cost show **(partial)** with a note and are left out of the comparison between trips; if almost nothing was read, they are not shown. A flow of exactly zero (fuel cut-off) counts as a reading; only a missing value counts as a gap.

@@ -213,6 +213,8 @@ const ptBR = {
     saved: "Viagem salva. Veja a análise abaixo.",
     tooShort: "Viagem curta demais (menos de 1 minuto de dados): nada foi salvo.",
     storageFailed: "Não foi possível salvar a viagem no computador. A análise vale só até fechar o programa.",
+    checkpointFailed: "Falha ao salvar a viagem. As amostras recentes continuam na memória e o programa vai tentar salvá-las novamente.",
+    closingFailed: "Ainda há amostras da viagem na memória. Tente salvar novamente para fechar o programa ou mantenha a janela aberta.",
     listTitle: "Viagens analisadas",
     listEmpty: "Nenhuma viagem ainda. Aperte Iniciar viagem no começo do trajeto, ou analise uma gravação já salva.",
     import: "Analisar uma gravação",
