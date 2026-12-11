@@ -10,7 +10,7 @@ Contents: [1. Overview](#1-overview) · [2. From the car to the screen](#2-from-
 
 ## 1. Overview
 
-The program has three floors. At the bottom, the **engine** (Rust) knows how to talk to the adapter and understand the car's answers. In the middle, the **shell** (Tauri) turns the engine into a Windows program and carries messages between the floors. On top, the **interface** (the screens) shows everything to you. On the side, the **analysis and debug layer** (`obd-ai`) builds the Markdown v3.0.0 file (`Direct`) under the global privacy filter and runs the RAM collector when Developer Mode is enabled.
+The program has three floors. At the bottom, the **engine** (Rust) knows how to talk to the adapter and understand the car's answers. In the middle, the **shell** (Tauri) turns the engine into a Windows program and carries messages between the floors. On top, the **interface** (the screens) shows everything to you. On the side, the **analysis and debug layer** (`obd-ai`) builds the Markdown v3.0.1 file (`Direct`) under the global privacy filter and runs the RAM collector when Developer Mode is enabled.
 
 ```mermaid
 flowchart TB
@@ -29,7 +29,7 @@ flowchart TB
         pdfapp["Save PDF directly<br/>pdf.rs"]
     end
     subgraph AI["Analysis and debug: crates/obd-ai/ (Rust, no port or network)"]
-        aimd["Markdown v3.0.0 (Direct)<br/>markdown/"]
+        aimd["Markdown v3.0.1 (Direct)<br/>markdown/"]
         aipriv["Global privacy filter<br/>privacy.rs, redact.rs"]
         aidebug["RAM collector & diary (Dev Mode)<br/>debug/ (collector, read, export)"]
     end
@@ -413,7 +413,7 @@ Supporting files that have no box of their own in the drawing, for anyone search
 
 - **Smaller screens and screen parts (`src/views/`):** `chart-image.ts` and `charts-data.ts` (picture and data of the Charts screen), `connection-form.ts` (Connection form), `dashboard-panels.ts` (Dashboard saved panels), `debug-mode.ts` (Developer Mode), `engine-settings.ts` (engine settings dialog for MAP-only cars), `history.ts` (unified history and quota), `link-optimization.ts` (Optimized connection), `parameter-modes.ts` (Dashboard views: freeze frame, tests and identification), `playback-fault.ts` (playback fault notice) and `quick-check.ts` (quick check on connecting, the same as the pre-trip check); the remaining screens (`charts.ts`, `connection.ts`, `glossary.ts`, `guided.ts`, `hud.ts`, `performance.ts`, `sessions.ts`, `settings.ts`, `terminal.ts`, `vehicle.ts`) have their own boxes above.
 - **Modules (`src/`):** `main.ts` (program start and closing progress dialog), `ui.ts` (shared screen pieces), `recording-events.ts` (event recording), `awake.ts` (keep the screen on and the computer awake), `debuglog.ts` (Developer Mode diary), `linkprofile.ts` (optimized connection profile), `protocolmemory.ts` (protocol remembered per adapter and car), `playback-faults.ts` (playback faults), `vin.ts` (VIN), `profile-data.ts` (removing profile data from history), `views/car-choice.ts` ("Which car is this?" question), `file-dialog.ts` (open and save windows), `plot-size.ts` (chart size), `analysis-export.ts` (`Direct` Markdown export), `engine-settings.ts` (displacement and volumetric efficiency validation), `fuel-calculation.ts` (fuel-flow calculation), `readiness-summary.ts` (readiness summary), `recording-owner.ts` (confirming the owning vehicle on import or export), `recording-statistics.ts` (recording statistics and percentiles) `extremes.ts` (live minimum and maximum, without engine-stopped readings) `privacy.ts` (privacy choice kept for file names) and `limits.ts` (single table of voltage and temperature limits, the same on every screen).
-- **Rust app (`src-tauri/src/`):** `files.rs` (open and save files with one-time permission), `history/` (unified `historico/<uuid>/` history, retention and baselines), `postprocess.rs` (Step 2 background queue), `analysis_export.rs` (Markdown v3.0.0 export) and `main.rs` (executable entry point).
+- **Rust app (`src-tauri/src/`):** `files.rs` (open and save files with one-time permission), `history/` (unified `historico/<uuid>/` history, retention and baselines), `postprocess.rs` (Step 2 background queue), `analysis_export.rs` (Markdown v3.0.1 export) and `main.rs` (executable entry point).
 - **Core, analysis and speed test tool:** `crates/obd-core/src/optimize.rs` (optimized connection) and `elm327/route.rs` (engine route, with a new comparison after inconclusive replies), `fault_watch.rs` (`FaultWatch`), `error.rs` and `transport/mod.rs` (shared transport interface); `crates/obd-ai/src/markdown.rs` and `markdown/` (`metadata.rs`, `encoding.rs`), `privacy.rs`, `redact.rs` and `debug/` (`collector.rs`, `read.rs`, `export.rs`, `writer.rs`); and `crates/obd-teste-velocidade/src/` (`lib.rs`, `bateria.rs`, `hipoteses.rs`, `sim.rs`, `sim_onix.rs`, `main.rs`).
 ### Trip screen: from the Start button to the report
 
@@ -702,17 +702,18 @@ flowchart LR
 
 ### Privacy and analysis export (Direct)
 
-Privacy is a global setting (`Private` by default, stored in `config.json`) configurable under **Settings**. When exporting a v3.0.0 Markdown file — either from History or from a Charts slice — `obd-ai` applies `Redactor` and writes lossless 5-minute `B000` blocks in a single format: **Direct** (TSV with summary for immediate reading).
+Privacy is a global setting (`Private` by default, stored in `config.json`) configurable under **Settings**. When exporting a v3.0.1 Markdown file — either from History or from a Charts slice — `obd-ai` applies `Redactor` and writes lossless 5-minute `B000` blocks in a single format: **Direct** (TSV with summary for immediate reading).
 
 ```mermaid
 flowchart LR
     cfg["Settings → Privacy<br/>(Private by default / Full)"] --> redact["Redactor (privacy.rs / redact.rs)<br/>masks VIN, profile and paths in Private"]
-    sess["Session + RecordingReport"] --> gen["obd_ai::markdown (v3.0.0)"]
+    sess["Session + RecordingReport"] --> gen["obd_ai::markdown (v3.0.1)"]
     gen --> redact
-    redact --> direct["Direct (COMPLETO_DIRETO.md)<br/>MixedRle + escaped TSV"]
+    redact --> direct["Direct (COMPLETO_DIRETO.md)<br/>Privacy applied + MixedRle and escaped TSV"]
     direct --> regen{"Revision, privacy, language<br/>or format version changed?"}
     regen -- yes --> gen
     regen -- no --> out(["History validates and reads or saves<br/>with the file protected"])
+    out --> ask(["Ask an AI<br/>copies question + Markdown for review"])
 ```
 
 ### Developer Mode (RAM collector)

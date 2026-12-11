@@ -69,14 +69,16 @@ it("blocks export/copy when vehicle data import is blocked", async () => {
   expect(mocks.readAnalysis).not.toHaveBeenCalled();
 });
 
-it("asks an AI: a ready question in plain language before the recording, nothing when saving is not allowed", async () => {
-  mocks.readAnalysis.mockResolvedValue("# OBD2 Scanner");
+it("copies the question with the recording and its original privacy label", async () => {
+  const markdown = "# OBD2 Scanner · COMPLETO\n\n**Privacidade aplicada:** Privado\n\nRPM: 820";
+  mocks.readAnalysis.mockResolvedValue(markdown);
   mocks.writeText.mockResolvedValue(undefined);
   await askAi(entry);
-  expect(mocks.writeText).toHaveBeenCalledWith("analysis.aiQuestion:{}\n\n# OBD2 Scanner");
+  expect(mocks.writeText).toHaveBeenCalledWith(`analysis.aiQuestion:{}\n\n${markdown}`);
   expect(mocks.toast).toHaveBeenCalledWith("analysis.aiCopied:{}", "ok");
+});
 
-  vi.resetAllMocks();
+it("does not prepare an AI question when saving is blocked", async () => {
   mocks.canSave.mockReturnValue(false);
   await askAi(entry);
   expect(mocks.readAnalysis).not.toHaveBeenCalled();

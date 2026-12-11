@@ -1,4 +1,4 @@
-//! Descriptive Markdown for a closed capture (`v3.0.0`, backed by `obd_ai::markdown`).
+//! Descriptive Markdown for a closed capture (`v3.0.1`, backed by `obd_ai::markdown`).
 
 use std::io::Write;
 use std::path::Path;
