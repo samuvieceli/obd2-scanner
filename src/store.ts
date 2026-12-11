@@ -261,8 +261,15 @@ export function hasLiveReadings(): boolean {
   return state.connection === "connected" && state.polling && !state.recheckingVehicle && !state.link && !state.vehicleError;
 }
 
+/** Saved layouts keep explicit choices, even before this connection confirms them. */
+export function dashboardAllowsUnconfirmed(): boolean {
+  return state.selectedPanelActive || state.savedPanelTitle !== null
+    || (liveKeysChosen && state.dashboardPreset === null && prefs().savedPanels.some(({ keys }) =>
+      keys.length === state.liveKeys.length && keys.every((key, index) => key === state.liveKeys[index])));
+}
+
 function selectedLiveKeys(): string[] {
-  return state.liveKeys.filter(state.selectedPanelActive ? isLiveAvailable : isSupported);
+  return state.liveKeys.filter(dashboardAllowsUnconfirmed() ? isLiveAvailable : isSupported);
 }
 
 /** Keys shown on the dashboard and HUD right now. */
@@ -324,7 +331,7 @@ export function readKeys(includeJourney = state.journeyActive && (!state.journey
   if (state.problemPanel && !includeJourney) {
     return state.extraKeys.length ? state.extraKeys.filter(supports) : problemPanelKeys(state.problemPanel, supports);
   }
-  const out = new Set(state.liveKeys.filter(state.selectedPanelActive ? available : supports));
+  const out = new Set(state.liveKeys.filter(dashboardAllowsUnconfirmed() ? available : supports));
   if (needsMapProbe()) for (const key of FUEL_INPUTS[2].keys) out.add(key);
   const fuel = profile().fuel;
   const journeyFuel = state.journeyFuel?.fuel ?? fuel;

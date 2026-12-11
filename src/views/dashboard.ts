@@ -3,7 +3,7 @@ import { canAddress } from "../units";
 // Live dashboard: value cards for the selected parameters + interpretation.
 import { api } from "../api";
 import { pidText, t } from "../i18n";
-import { confirmedParameterKeys, DEFAULT_KEYS, displayKeys, emit, hasLiveReadings, hasLiveSource, invalidateLiveReadings, isDemo, isLiveAvailable, notSaving, isSupported, meta, on, panelChosen, readKeys, setDashboardPanel, setLiveKeys, setProblemPanel, shownValue, state, supportStatus, vehicleParametersReady } from "../store";
+import { confirmedParameterKeys, dashboardAllowsUnconfirmed, DEFAULT_KEYS, displayKeys, emit, hasLiveReadings, hasLiveSource, invalidateLiveReadings, isDemo, isLiveAvailable, notSaving, isSupported, meta, on, panelChosen, readKeys, setDashboardPanel, setLiveKeys, setProblemPanel, shownValue, state, supportStatus, vehicleParametersReady } from "../store";
 import { warmBadge, busy, button, clear, confirmSheet, displayValue, errorText, fmtValue, h, infoTip, notConnected, pidMatches, pidPickerText, pidTip, toast, unitOf } from "../ui";
 import type { Category } from "../api";
 import { findingList } from "./findings";
@@ -439,7 +439,7 @@ export function mount(root: HTMLElement) {
     }, "secondary", { disabled: !currentKeys.length, title: t("dashboard.savedPanels.saveHelp") }));
     if (!panels.length) savedRow.append(h("span", { class: "muted small" }, t("dashboard.savedPanels.empty")));
     for (const panel of panels) {
-      const available = vehicleParametersReady() && panel.keys.some(isSupported);
+      const available = vehicleParametersReady() && panel.keys.some(isLiveAvailable);
       const chosen = panel.title === activeTitle;
       const chip = h("button", {
         type: "button",
@@ -899,7 +899,7 @@ export function mount(root: HTMLElement) {
   // First visit after connecting. The very first car gets the "Daily use"
   // panel (only what it supports, read as usual); later, a panel this car
   // does not support falls back to the default parameters it has.
-  if (!state.problemPanel && !state.selectedPanelActive && !state.savedPanelTitle && !state.playback && vehicleParametersReady()) {
+  if (!state.problemPanel && !dashboardAllowsUnconfirmed() && !state.playback && vehicleParametersReady()) {
     const daily = panelChosen() ? [] : presetKeys("daily", isSupported);
     if (daily.length) setLiveKeys(daily);
     else if (state.liveKeys.every((k) => !isSupported(k) || k === "battery_voltage")) setLiveKeys(DEFAULT_KEYS.filter(isSupported));
