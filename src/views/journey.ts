@@ -47,6 +47,15 @@ let openId: string | null = null;
 let compareIds: [string, string] | null = null;
 /** Trips ticked in the list for comparing (at most two). */
 let picked: string[] = [];
+let selectionProfile: string | undefined;
+
+function resetSelection() {
+  selectionProfile = profile().id;
+  openId = null;
+  compareIds = null;
+  picked = [];
+}
+
 function analysisOf(m: JourneyMeta, log: JourneyLog): JourneyAnalysis {
   return analyze(log, {
     diesel: isDieselFuel(m.fuel),
@@ -72,6 +81,8 @@ export function importOwner(session: Session) {
 }
 
 export function mount(root: HTMLElement) {
+  // Profile changes on other screens happen while our listener is detached.
+  if (selectionProfile !== profile().id) resetSelection();
   const page = h("div", { class: "page journey" });
   root.append(page);
   const nowBox = h("div");
@@ -118,10 +129,15 @@ export function mount(root: HTMLElement) {
       liveEl = h("div");
       const endBtn = button(t("journey.end"), async () => {
         if (!canImportVehicleData()) return toast(t("carSave.importBlocked"), "info");
+        const owner = profile().id;
         const ended = await busy(endBtn, () => endJourney());
+        if (!mainBox.isConnected || owner !== profile().id) return;
         renderNow();
+        if (ended) {
+          compareIds = null;
+          openId = ended.saved ? ended.meta.id : null;
+        }
         if (ended?.saved) {
-          openId = ended.meta.id;
           toast(t("journey.saved"), "ok");
         } else if (ended) {
           // Not on disk (storage full or blocked): show it from memory.
@@ -171,10 +187,12 @@ export function mount(root: HTMLElement) {
 
   const importRecording = async (btn: HTMLButtonElement) => {
     if (!canImportVehicleData()) return toast(t("carSave.importBlocked"), "info");
+    const seq = renderSeq;
     const path = await pickRecording();
     if (!path || Array.isArray(path)) return;
     await busy(btn, async () => {
       const session = await api.loadSession(path);
+      if (seq !== renderSeq || !mainBox.isConnected) return;
       const p = await importOwner(session);
       if (!p) return;
       const s = validFuelSnapshot(session.fuel_snapshot) ? session.fuel_snapshot : undefined;
@@ -208,13 +226,16 @@ export function mount(root: HTMLElement) {
       setJourneyTotals(meta, log);
       if (!canImportVehicleData() || !prefs().profiles.some((owner) => owner.id === p.id && owner.vin === p.vin)) return;
       if (!(await saveJourney(meta, log))) toast(t("journey.storageFailed"), "error");
+      if (seq !== renderSeq || !mainBox.isConnected) return;
       openId = meta.id;
       await renderMain(meta, log);
     });
   };
 
   const renderList = async () => {
+    const seq = ++renderSeq;
     const mine = (await listJourneys()).filter((m) => m.profileId === profile().id && !m.active);
+    if (seq !== renderSeq || !mainBox.isConnected) return;
     clear(mainBox);
     const importBtn: HTMLButtonElement = button(t("journey.import"), () => importRecording(importBtn), "secondary");
     const list = mine.length
@@ -290,25 +311,27 @@ export function mount(root: HTMLElement) {
     clear(mainBox);
     const log = applyCuts(fullLog, m.cuts);
     const a = analysisOf(m, log);
-    const saveMeta = () => { if (canImportVehicleData()) void saveJourney(m); };
+    const saveMeta = async (key: "name" | "note", ev: Event) => {
+      const input = ev.target as HTMLInputElement | HTMLTextAreaElement;
+      if (!canImportVehicleData()) {
+        input.value = m[key];
+        return toast(t("carSave.importBlocked"), "info");
+      }
+      m[key] = input.value;
+      if (!(await saveJourney(m))) toast(t("journey.storageFailed"), "error");
+    };
     const nameIn = h("input", {
       type: "text",
       value: m.name,
       placeholder: t("journey.namePlaceholder"),
       "aria-label": t("journey.name"),
-      onchange: (ev: Event) => {
-        m.name = (ev.target as HTMLInputElement).value;
-        saveMeta();
-      },
+      onchange: (ev: Event) => saveMeta("name", ev),
     });
     const noteIn = h("textarea", {
       rows: 2,
       placeholder: t("journey.notePlaceholder"),
       "aria-label": t("journey.note"),
-      onchange: (ev: Event) => {
-        m.note = (ev.target as HTMLTextAreaElement).value;
-        saveMeta();
-      },
+      onchange: (ev: Event) => saveMeta("note", ev),
     });
     noteIn.value = m.note;
     const when = `${new Date(m.startedAt).toLocaleString(getLang(), { dateStyle: "long", timeStyle: "short" })}${m.endedAt ? ` – ${new Date(m.endedAt).toLocaleTimeString(getLang(), { hour: "2-digit", minute: "2-digit" })}` : ""}`;
@@ -419,6 +442,7 @@ export function mount(root: HTMLElement) {
     let from = 0;
     let to = end;
     const sp = seriesOf(fullLog, "speed");
+    const speeds = sp.v.map((x) => displayValue("speed", x));
     const title = `${pidText("speed").name} (${unitOf("speed")})`;
     const chart = h("div", { class: "journey-charts" });
     const label = h("p", { class: "mono" });
@@ -426,15 +450,23 @@ export function mount(root: HTMLElement) {
       const shades: { from: number; to: number; kind: "cut" | "sel" }[] = (m.cuts ?? []).map(([a, b]) => ({ from: a, to: b, kind: "cut" }));
       // Highlight only once a stretch is chosen (the whole trip is the default).
       if (from > 0 || to < end) shades.push({ from, to, kind: "sel" });
-      chart.innerHTML = seriesSvg(title, sp.t, sp.v.map((x) => displayValue("speed", x)), end, [], false, shades);
+      chart.innerHTML = seriesSvg(title, sp.t, speeds, end, [], false, shades);
       label.textContent = t("journey.trim.selection", { from: clock(from), to: clock(to), len: clock(to - from) });
     };
-    const slider = (value: number, set: (v: number) => void, name: string) =>
-      h("label", { class: "field grow" }, h("span", null, name), h("input", { type: "range", min: "0", max: String(Math.ceil(end)), step: "1", value: String(value), oninput: (ev: Event) => (set(Number((ev.target as HTMLInputElement).value)), draw()) }));
+    const slider = (value: number, set: (v: number) => number, name: string) =>
+      h("label", { class: "field grow" }, h("span", null, name), h("input", {
+        type: "range", min: "0", max: String(Math.ceil(end)), step: "1", value: String(value),
+        oninput: (ev: Event) => {
+          const input = ev.target as HTMLInputElement;
+          input.value = String(set(Number(input.value)));
+          draw();
+        },
+      }));
     const fromIn = slider(0, (v) => (from = Math.min(v, to - 10)), t("journey.trim.from"));
     const toIn = slider(end, (v) => (to = Math.max(v, from + 10)), t("journey.trim.to"));
     const apply = async (cuts: Cut[] | undefined) => {
       if (!canImportVehicleData()) return toast(t("carSave.importBlocked"), "info");
+      const seq = ++renderSeq;
       const before = m.cuts;
       m.cuts = cuts;
       const l = applyCuts(fullLog, cuts);
@@ -445,7 +477,7 @@ export function mount(root: HTMLElement) {
       }
       setJourneyTotals(m, l);
       if (!(await saveJourney(m))) toast(t("journey.storageFailed"), "error");
-      renderAnalysis(m, fullLog);
+      if (seq === renderSeq && mainBox.isConnected) renderAnalysis(m, fullLog);
     };
     draw();
     return h(
@@ -466,7 +498,7 @@ export function mount(root: HTMLElement) {
     );
   };
 
-  const compareValue = (r: CompareRow, x: number | undefined): string => {
+  const compareValue = (r: CompareRow, x: number | undefined, meta: JourneyMeta): string => {
     if (x === undefined) return "—";
     switch (r.kind) {
       case "economy":
@@ -486,7 +518,7 @@ export function mount(root: HTMLElement) {
       case "trim":
         return `${x > 0 ? "+" : ""}${fmtNum(x, 1)}%`;
       case "money":
-        return moneyText(x);
+        return moneyText(x, meta.fuelRegion);
     }
   };
 
@@ -497,6 +529,9 @@ export function mount(root: HTMLElement) {
     const rows = compare(a, b, journeyCost(ma, a)?.cost, journeyCost(mb, b)?.cost);
     const name = (m: JourneyMeta, k: string) => h("span", null, h("span", { class: "badge" }, k), " ", journeyTitle(m));
     const verdict = (r: CompareRow) => {
+      if (r.kind === "money" && (ma.fuelRegion ?? prefs().fuelRegion) !== (mb.fuelRegion ?? prefs().fuelRegion)) {
+        return h("span", { class: "muted" }, "—");
+      }
       const w = winner(r);
       if (!w) return h("span", { class: "muted" }, "—");
       const pct = advantage(r);
@@ -511,7 +546,7 @@ export function mount(root: HTMLElement) {
       return [value, h("div", { class: "muted small" }, detail)];
     };
     const cell = (r: CompareRow, side: "a" | "b") => {
-      const value = compareValue(r, r[side]);
+      const value = compareValue(r, r[side], side === "a" ? ma : mb);
       return r.coverage ? withCoverage(value, r[side], r.coverage[side]) : value;
     };
     // Economy per speed band, both trips.
@@ -625,9 +660,7 @@ export function mount(root: HTMLElement) {
       }
     }),
     on("profile", () => {
-      openId = null;
-      compareIds = null;
-      picked = [];
+      resetSelection();
       deleting = null;
       renderNow();
       void renderMain();

@@ -2,7 +2,7 @@
 // is kept by itself (see drive-summary.ts). Shows this car's real averages
 // per fuel, totals per month (distance, fuel, cost) and the drives one by
 // one, each of which can be deleted.
-import { clearDrives, compareByFuel, driveCoverage, driveEconomy, drivesOf, fuelGroup, monthlyTotals, removeDrive, type StoredDrive } from "../drives";
+import { clearDrives, compareByFuel, driveCoverage, driveEconomy, driveRegion, drivesOf, fuelGroup, monthlyTotals, removeDrive, type StoredDrive } from "../drives";
 import type { FuelRegion } from "../fuels";
 import { fmtNum, getLang, t } from "../i18n";
 import { fuelCoverage, fuelCoverageShare, type FuelCoverage } from "../fuel-coverage";
@@ -26,6 +26,13 @@ export function volumeText(litres: number): string {
     ? `< ${fmtNum(0.1, 1)} ${unit}`
     : `${fmtNum(volume, 1)} ${unit}`;
 }
+function driveCostText(d: StoredDrive) {
+  const region = driveRegion(d);
+  if (d.cost === undefined) return "";
+  const cost = region ? moneyText(d.cost, region) : `? ${fmtNum(d.cost, 2)}`;
+  return ` · ${coverageText(cost, driveCoverage(d))}`;
+}
+
 export const moneyText = (x: number | undefined, region: FuelRegion = prefs().fuelRegion) => (x === undefined ? "—" : `${CURRENCY[region]} ${fmtNum(x, 2)}`);
 /**
  * Litres or cost with the coverage of the fuel reading: the plain value when
@@ -103,10 +110,10 @@ export function driveHistorySection(): HTMLElement {
           distanceText(m.distanceKm),
           m.hasFuel ? volumeText(m.fuelL) + (m.partialFuel ? " **" : "") : m.partialFuel ? "— **" : "—",
           economyText(m.kmPerL),
-          m.cost === undefined ? "—" : moneyText(m.cost) + (m.noCost ? " *" : "") + (m.partialFuel ? " **" : ""),
+          !m.costs.size ? "—" : [...m.costs].map(([region, cost]) => moneyText(cost, region)).join(" / ") + (m.noCost ? " *" : "") + (m.partialFuel ? " **" : ""),
         ]),
       ),
-      months.some((m) => m.noCost && m.cost !== undefined) ? h("p", { class: "muted small" }, t("history.costPartial")) : "",
+      months.some((m) => m.noCost && m.costs.size) ? h("p", { class: "muted small" }, t("history.costPartial")) : "",
       months.some((m) => m.partialFuel) ? h("p", { class: "muted small" }, t("history.fuelPartial")) : "",
       h("h3", null, t("history.latest")),
       h(
@@ -124,7 +131,7 @@ export function driveHistorySection(): HTMLElement {
               distanceText(d.distanceKm),
               " · ",
               economyText(driveEconomy(d)),
-              d.cost !== undefined ? ` · ${coverageText(moneyText(d.cost), driveCoverage(d))}` : "",
+              driveCostText(d),
               " · ",
               t(`history.group.${fuelGroup(d)}`),
             ),

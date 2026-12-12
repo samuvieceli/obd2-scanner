@@ -22,7 +22,7 @@ function fmtEconomy(kmPerL: number): string {
 import { calibratedFills, calibrationMethod, cancelFill, captureFuelSnapshot, dieselVehicle, fillTracker, meters, replayFuelSnapshot, resetTrip, resetTripMeter, setTripComputer, setTripRunning, startFillTracker, trip } from "../trip";
 import { distanceText, openRefuelDialog, volumeText } from "./refuel-dialog";
 import { TRIP_IDS, average, averageSpeed, type TripId } from "../trips";
-import { lastDrive, showSummary } from "./drive-summary";
+import { lastDriveForProfile, showSummary } from "./drive-summary";
 import { CURRENCY, tripCost } from "../cost";
 import { flexPair, type FuelId } from "../fuels";
 import { prefs, profile, saveProfile, updateNamedPanel, type SavedPanel } from "../prefs";
@@ -666,6 +666,7 @@ export function mount(root: HTMLElement) {
   tripBox.append(tripData, tripActions);
   let actionsFor = "";
   const renderTripActions = () => {
+    const lastDrive = lastDriveForProfile();
     const enabled = prefs().tripComputer;
     const playback = !!state.playback;
     const toggleButton = () => {
@@ -677,7 +678,7 @@ export function mount(root: HTMLElement) {
     };
     const links = () => h("div", { class: "row" },
       playback ? button(t("trip.reset"), resetTrip, "ghost") : "",
-      lastDrive ? button(t("summary.open"), () => lastDrive && showSummary(lastDrive), "ghost") : "",
+      lastDrive ? button(t("summary.open"), () => lastDrive === lastDriveForProfile() && showSummary(lastDrive), "ghost") : "",
       h("a", { class: "btn btn-ghost", href: "#/performance" }, t("nav.performance")),
     );
     if (!enabled && !playback) {

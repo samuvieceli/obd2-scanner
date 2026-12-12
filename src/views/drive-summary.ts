@@ -5,7 +5,7 @@ import { activeAlerts } from "../alerts";
 import { CURRENCY, tripCost } from "../cost";
 import { fmtNum, getLang, pidText, t } from "../i18n";
 import { prefs, profile } from "../prefs";
-import { addDrive, driveCoverage, driveEconomy, driveHasFuel, storedDrive, type DriveOrigin } from "../drives";
+import { addDrive, driveCoverage, driveEconomy, driveHasFuel, storedDrive, type StoredDrive, type DriveOrigin } from "../drives";
 import { copyCard, drawCard, type Line } from "../share";
 import { emit, hasLiveReadings, notSaving, on, recentValues, state } from "../store";
 import { Drive, type DriveSummary } from "../summary";
@@ -19,7 +19,11 @@ import { gradeCharge } from "../battery";
 const drive = new Drive();
 let lastT: number | null = null;
 /** The newest finished drive, kept until the app closes. */
-export let lastDrive: DriveSummary | null = null;
+export let lastDrive: StoredDrive | null = null;
+export function lastDriveForProfile() {
+  return lastDrive?.profileId === profile().id ? lastDrive : null;
+}
+
 let open: Modal | null = null;
 
 const duration = (s: number) => {
@@ -53,6 +57,13 @@ export function summaryRows(s: DriveSummary): [string, string][] {
     if (kmpl !== undefined) {
       const [v, unit] = consumption(kmpl);
       rows.push([t("summary.economy"), `${fmtNum(v, 1)} ${unit}`]);
+    }
+    if (s === lastDrive) {
+      const { cost, fuelRegion } = lastDrive;
+      if (cost !== undefined && fuelRegion && cover !== "none") {
+        rows.push([t("cost.trip"), coverageText(`${CURRENCY[fuelRegion]} ${fmtNum(cost, 2)}`, cover)]);
+      }
+      return rows;
     }
     const context = state.playback ? replayFuelSnapshot() : captureFuelSnapshot();
     if (context && cover !== "none") {
@@ -113,7 +124,7 @@ export function showSummary(s: DriveSummary, shareable = !notSaving()) {
   (modal.dialog.querySelector(".btn-primary") as HTMLElement | null)?.focus();
 }
 
-let origin: (DriveOrigin & { demo: boolean }) | null = null;
+let origin: (DriveOrigin & { demo: boolean; region: StoredDrive["fuelRegion"] }) | null = null;
 
 /** A reconnection found another car: the running drive ends here, with the profile it started with. */
 /** A drive is being counted now (the car moved since the last summary). */
@@ -134,8 +145,9 @@ function finished(s: DriveSummary | undefined) {
   const p = profile();
   // Real drives go to the trip history and can be re-opened/shared; demo/unsaved/replays do not.
   if (from && !from.demo && !notSaving() && !state.playback) {
-    lastDrive = s;
-    addDrive(storedDrive(s, from, state.latest.ethanol_percent, p.id, prefs().fuelPrices, prefs().fuelRegion));
+    lastDrive = storedDrive(s, from, state.latest.ethanol_percent, p.id, prefs().fuelPrices, from.region ?? prefs().fuelRegion);
+    addDrive(lastDrive);
+    s = lastDrive;
   }
   emit("trip");
   // A jump in a replay passes over old drives: keep them without a pop-up.
@@ -159,7 +171,8 @@ export function initDriveSummary(): () => void {
         const p = profile();
         // A drive that starts before the car's profile is settled (or of a car
         // the person chose not to save) is shown but not kept.
-        origin = { profileId: p.id, fuel: p.fuel, ethanolPercent: state.latest.ethanol_percent, demo: notSaving() };
+        const { fuel, fuelRegion } = captureFuelSnapshot();
+        origin = { profileId: p.id, fuel, region: fuelRegion, ethanolPercent: state.latest.ethanol_percent, demo: notSaving() };
       }
       if (result) finished(result);
     }),
