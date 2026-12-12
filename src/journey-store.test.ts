@@ -38,6 +38,33 @@ it("reports an aborted deletion and retries both stores in one transaction", asy
   expect(deleteBatches.mock.calls).toEqual([["trip range"], ["trip range"]]);
 });
 
+it("rolls back the list entry if queuing the log fails synchronously", async () => {
+  vi.resetModules();
+  const abort = vi.fn();
+  const put = vi.fn();
+  const transaction = () => ({
+    abort,
+    objectStore: (name: string) => name === "journeys" ? { put } : {
+      put: () => { throw new DOMException("cannot clone", "DataCloneError"); },
+    },
+  });
+  vi.stubGlobal("indexedDB", {
+    open: () => {
+      const request = { result: { transaction }, onsuccess: () => {} };
+      queueMicrotask(() => request.onsuccess());
+      return request;
+    },
+  });
+  const { saveJourney } = await import("./journey-store");
+  const meta = {
+    id: "trip", profileId: "car", name: "", note: "", startedAt: 1, fuel: "auto", source: "live",
+    method: null, calibrated: false, distanceKm: 0, runningS: 0,
+  } as const;
+  expect(await saveJourney(meta, { keys: [], rows: [] })).toBe(false);
+  expect(put).toHaveBeenCalledWith(meta);
+  expect(abort).toHaveBeenCalledOnce();
+});
+
 it("checks ownership again in the transaction before repairing missing samples", async () => {
   vi.resetModules();
   const add = vi.fn();

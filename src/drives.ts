@@ -5,7 +5,7 @@
 // drives; the newest MAX_DRIVES of all cars together are stored.
 import { fuelCoverage, type FuelCoverage } from "./fuel-coverage";
 import { tripCost, type Prices } from "./cost";
-import { FUELS, type FuelRegion, type FuelType } from "./fuels";
+import { FUELS, isFuelRegion, type FuelRegion, type FuelType } from "./fuels";
 import { isFiniteNumber, isRecord, readList, writeJson } from "./storage";
 import type { DriveSummary } from "./summary";
 
@@ -20,6 +20,7 @@ export interface StoredDrive extends DriveSummary {
   ethanolPercent?: number;
   /** Fuel cost with the pump prices of that day (missing in older drives). */
   cost?: number;
+  fuelRegion?: FuelRegion;
 }
 
 /** The vehicle profile a drive started with: it keeps the drive even if the profile changes on the way. */
@@ -45,7 +46,7 @@ export function storedDrive(
   const ethanolPercent = from.ethanolPercent ?? (from.profileId === currentProfileId ? latestEthanol : undefined);
   // Almost no fuel reading: no cost for a total that says nothing about the drive.
   const cost = driveHasFuel(s) && driveCoverage(s) !== "none" ? tripCost(s.fuelL, from.fuel, ethanolPercent, prices, region).cost : undefined;
-  return { ...s, profileId: from.profileId, fuel: from.fuel, ethanolPercent, cost };
+  return { ...s, profileId: from.profileId, fuel: from.fuel, ethanolPercent, fuelRegion: region, cost };
 }
 
 export type FuelGroup = "gasoline" | "ethanol" | "mixed" | "other";
@@ -169,11 +170,17 @@ export interface MonthTotals {
   hasFuel: boolean;
   /** Drives whose fuel flow was read only in part: the litres (and cost) are a lower bound. */
   partialFuel: number;
-  /** Sum of the drives that have a cost (undefined when none has). */
-  cost?: number;
+  /** Never add prices in different currencies. */
+  costs: Map<FuelRegion, number>;
   /** Drives without a cost (older ones, or no price set). */
   noCost: number;
   kmPerL?: number;
+}
+
+/** Old records only identify the currency when the fuel is region-specific. */
+export function driveRegion(d: StoredDrive): FuelRegion | undefined {
+  if (isFuelRegion(d.fuelRegion)) return d.fuelRegion;
+  return d.fuel !== "auto" ? FUELS[d.fuel]?.region : undefined;
 }
 
 /** Totals per calendar month (local time), newest month first. */
@@ -183,7 +190,7 @@ export function monthlyTotals(drives: StoredDrive[]): MonthTotals[] {
     const at = new Date(d.endedAt);
     const month = `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, "0")}`;
     let m = by.get(month);
-    if (!m) by.set(month, (m = { month, drives: 0, distanceKm: 0, fuelL: 0, fuelKm: 0, economyFuelL: 0, hasFuel: false, partialFuel: 0, noCost: 0 }));
+    if (!m) by.set(month, (m = { month, drives: 0, distanceKm: 0, fuelL: 0, fuelKm: 0, economyFuelL: 0, hasFuel: false, partialFuel: 0, noCost: 0, costs: new Map() }));
     m.drives++;
     m.distanceKm += d.distanceKm;
     // Almost-unread fuel is hidden on the drive itself; keep it out of the month's litres too.
@@ -194,7 +201,8 @@ export function monthlyTotals(drives: StoredDrive[]): MonthTotals[] {
     m.economyFuelL += covered.liters;
     m.hasFuel ||= driveHasFuel(d) && !hidden;
     if (driveHasFuel(d) && ["partial", "none"].includes(driveCoverage(d))) m.partialFuel++;
-    if (d.cost !== undefined) m.cost = (m.cost ?? 0) + d.cost;
+    const region = driveRegion(d);
+    if (region && isFiniteNumber(d.cost)) m.costs.set(region, (m.costs.get(region) ?? 0) + d.cost);
     else m.noCost++;
   }
   const out = [...by.values()].sort((a, b) => b.month.localeCompare(a.month));

@@ -4,7 +4,7 @@ import { t } from "./i18n";
 import { FIRST_PROFILE, newProfile, savePrefs } from "./prefs";
 import { pushFrame, state } from "./store";
 import { markDisconnected } from "./views/connection";
-import { closeSummary, initDriveSummary, lastDrive, showSummary } from "./views/drive-summary";
+import { closeSummary, initDriveSummary, lastDrive, lastDriveForProfile, showSummary } from "./views/drive-summary";
 
 vi.mock("./playback", async (original) => ({
   ...await original<typeof import("./playback")>(),
@@ -146,6 +146,13 @@ describe("drive-summary privacy and sharing", () => {
     driveTwoMinutes("Serial COM3", "saving");
     expect(lastDrive).not.toBeNull();
     expect(findText(body, t("share.copy"))).toBe(true);
+  });
+
+  it("only reopens the last summary for the profile that made it", () => {
+    driveTwoMinutes("Serial COM3", "saving");
+    expect(lastDriveForProfile()).toBeTruthy();
+    savePrefs({ profiles: [newProfile("Other", "other")], activeProfile: "other" });
+    expect(lastDriveForProfile()).toBeNull();
   });
 
   it("hides share.copy when showSummary is called directly while notSaving()", () => {

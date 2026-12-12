@@ -18,6 +18,18 @@ function drive(fuel: StoredDrive["fuel"], km: number, l: number, extra: Partial<
 }
 
 describe("trip history", () => {
+  it("keeps currencies separate and does not guess the currency of old automatic drives", () => {
+    const [month] = monthlyTotals([
+      drive("gasoline", 10, 1, { cost: 6 }),
+      drive("auto", 10, 1, { cost: 2, fuelRegion: "us" }),
+      drive("auto", 10, 1, { cost: 3 }),
+      drive("us_regular", 10, 1, { cost: 1 }),
+    ]);
+    expect([...month.costs]).toEqual([["br", 6], ["us", 3]]);
+    expect(month.noCost).toBe(1);
+    expect(month.distanceKm).toBe(40);
+  });
+
   it("groups flex drives by the ethanol the car reported", () => {
     expect(fuelGroup(drive("auto", 10, 1, { ethanolPercent: 30 }))).toBe("gasoline");
     expect(fuelGroup(drive("auto", 10, 1, { ethanolPercent: 95 }))).toBe("ethanol");
@@ -62,9 +74,10 @@ describe("trip history", () => {
       drive("gasoline", 20, 1, { endedAt: nov }),
     ]);
     expect(months.map((m) => m.month)).toEqual(["2026-11", "2026-10"]);
-    expect(months[0]).toMatchObject({ drives: 2, distanceKm: 50, fuelL: 3, cost: 12.6, noCost: 1 });
+    expect(months[0]).toMatchObject({ drives: 2, distanceKm: 50, fuelL: 3, noCost: 1 });
+    expect(months[0].costs.get("br")).toBeCloseTo(12.6);
     expect(months[0].kmPerL).toBeCloseTo(50 / 3);
-    expect(months[1].cost).toBeCloseTo(6.3);
+    expect(months[1].costs.get("br")).toBeCloseTo(6.3);
   });
 
   it("knows the usual economy only with enough history", () => {
@@ -114,6 +127,7 @@ describe("drive origin", () => {
   it("keeps the profile and fuel the drive started with, even if the profile changed", () => {
     const d = storedDrive(summary, { profileId: "car-a", fuel: "diesel" }, 90, "car-b", prices, "br");
     expect(d.profileId).toBe("car-a");
+    expect(d.fuelRegion).toBe("br");
     expect(d.fuel).toBe("diesel");
   });
 

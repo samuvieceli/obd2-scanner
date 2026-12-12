@@ -110,7 +110,16 @@ function run<T>(stores: string[], mode: IDBTransactionMode, work: (tx: IDBTransa
     (d) =>
       new Promise<T | undefined>((resolve, reject) => {
         const tx = d.transaction(stores, mode);
-        const result = work(tx);
+        let result: (() => T) | void;
+        try {
+          result = work(tx);
+        } catch (error) {
+          // A synchronous failure (e.g. cloning the log) does not cancel
+          // previous requests. Roll them back before reporting failure.
+          tx.abort();
+          reject(error);
+          return;
+        }
         tx.oncomplete = () => {
           try { resolve(result?.()); } catch (error) { reject(error); }
         };
