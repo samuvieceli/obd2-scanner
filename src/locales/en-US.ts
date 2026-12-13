@@ -217,6 +217,7 @@ const enUS: Messages = {
     runningHelp: "Feel free to use the other screens: the trip keeps recording. If the program closes, the trip goes on when it opens again.",
     saved: "Trip saved. See the analysis below.",
     tooShort: "Trip too short (under 1 minute of data): nothing was saved.",
+    temporary: "Temporary analysis. This trip falls outside the 30 most recent trips in the last 30 days.",
     storageFailed: "The trip could not be saved on this computer. The analysis lasts only until the program closes.",
     checkpointFailed: "Could not save the trip. Recent samples are still in memory and the app will try saving them again.",
     closingFailed: "Some trip samples are still in memory. Retry saving to close the app, or keep the window open.",

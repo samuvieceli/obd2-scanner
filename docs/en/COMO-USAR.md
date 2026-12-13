@@ -105,6 +105,8 @@ On the **Head-up display (HUD)** screen, choose up to 4 parameters (they come fr
 
 ## 6a. Trip: analyzing the fuel use of a journey
 
+An active trip saves data every 30 seconds of sampling. Changing the Windows clock does not change elapsed time. Imported trips outside the 30 most recent trips or ending more than 30 days ago are shown temporarily. The limit applies across profiles. The original file is kept intact.
+
 The **Trip** screen is for understanding how much a route cost and why, without having to build a dashboard or choose parameters.
 
 1. Connect to the car, open **Trip** and press **Start trip** when you set off. The program starts reading by itself what the analysis needs and keeps one line per second. You can use the other screens freely. If you switch vehicle profiles, recording pauses and resumes when you switch back to the original profile. The paused interval is left out of the analysis.

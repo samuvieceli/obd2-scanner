@@ -33,6 +33,7 @@ interface ActiveJourney {
 export let active: ActiveJourney | null = null;
 let lastSampleMs = -Infinity;
 let lastSaveMs = 0;
+let elapsedOrigin = 0;
 let sampleAfter = -Infinity;
 let breakBeforeSample = false;
 /** Same check as the final analysis (`speedSpikes`), applied sample by sample while recording. */
@@ -43,6 +44,24 @@ let closing = false;
 type EndedJourney = { meta: JourneyMeta; log: JourneyLog; saved: boolean };
 let ending: Promise<EndedJourney | null> | undefined;
 const pendingFinalSaves = new Set<ActiveJourney>();
+
+// The profile deletion dialog owns the inventory until it closes. Wait for
+// any final write already in flight, including a trip with no saved rows.
+export async function pendingJourneys(profileId: string) {
+  await ending;
+  const owned = [...pendingFinalSaves].filter(t => t.meta.profileId === profileId);
+  await Promise.all(owned.map(t => t.checkpoint));
+  return owned.filter(t => pendingFinalSaves.has(t)).map(t => t.meta.id);
+}
+
+export function profileJourneysRemoved(profileId: string, removed: Set<string>, complete: boolean) {
+  for (const trip of pendingFinalSaves) {
+    if (trip.meta.profileId !== profileId) continue;
+    if (complete) pendingFinalSaves.delete(trip);
+    // On a partial failure the profile remains. Retry from RAM in full.
+    else if (removed.has(trip.meta.id)) trip.savedRows = 0;
+  }
+}
 
 /** Keep the sources that actually produced a sample. */
 export function noteFuelMethod(meta: JourneyMeta, method?: FuelMethod | null) {
@@ -135,7 +154,7 @@ function persist(trip: ActiveJourney): Promise<boolean> {
 
 async function checkpoint() {
   if (!active || discarding || closing) return;
-  lastSaveMs = Date.now();
+  lastSaveMs = performance.now();
   await persist(active);
 }
 
@@ -147,6 +166,7 @@ async function persistFinished(trip: ActiveJourney): Promise<boolean> {
 
 /** Stop adding samples and confirm every pending row before the window can exit. */
 export async function saveJourneyBeforeClose(): Promise<boolean> {
+  if (state.deletingProfile) return false;
   closing = true;
   // A finish already in progress may delete a short trip or write its final batch.
   await ending?.catch(() => null);
@@ -192,6 +212,7 @@ export async function startJourney(): Promise<void> {
     starting = false;
   }
   const now = Date.now();
+  elapsedOrigin = performance.now();
   const keys = journeyInputs(isSupported, !isDieselFuel(fuelSnapshot.fuel), fuelSnapshot.fuel === "auto");
   active = {
     meta: {
@@ -289,7 +310,7 @@ function onFrame() {
   // Monotonic clock for the pacing: a system clock set back would stop sampling.
   const tick = performance.now();
   if (tick - lastSampleMs < SAMPLE_EVERY_S * 1000 * 0.95) return;
-  const now = Date.now();
+  const elapsed = (tick - elapsedOrigin) / 1000;
   const v = recentFuelValues(sampleAfter);
   const { meta, log } = active;
   // A parameter the trip needs that was not read when it started (the car
@@ -310,15 +331,20 @@ function onFrame() {
   // An impossible speed (255 km/h for one sample) is a reading error: leave it out
   // of the row, so the live totals and the final analysis see the same trip.
   // A frame of another sensor repeats the cached speed: same sample, same verdict.
-  if (v.speed !== undefined && speedFilter.push((now - meta.startedAt) / 1000, v.speed, state.speedReadT) === undefined) {
+  if (v.speed !== undefined && speedFilter.push(elapsed, v.speed, state.speedReadT) === undefined) {
     delete v.speed;
   }
   const fuel = fuelReading(v, context);
   noteFuelMethod(meta, fuel?.method);
-  const row = [(now - meta.startedAt) / 1000, fuel?.lph ?? null, ...log.keys.map((k) => v[k] ?? null)];
+  const wall = Date.now();
+  const offset = wall - meta.startedAt - elapsed * 1000;
+  if (Math.abs(offset - (meta.clockChanges?.at(-1)?.offsetMs ?? 0)) > 1000) {
+    (meta.clockChanges ??= []).push({ atS: elapsed, offsetMs: offset });
+  }
+  const row = [elapsed, fuel?.lph ?? null, ...log.keys.map((k) => v[k] ?? null)];
   log.rows.push(row);
   active.summary.add(row, log.keys, newSegment);
-  if (now - lastSaveMs > SAVE_EVERY_MS) void checkpoint();
+  if (tick - lastSaveMs >= SAVE_EVERY_MS) void checkpoint();
   emit("journey");
 }
 
@@ -346,7 +372,7 @@ export async function initJourney() {
     const log = await loadLog(open.id);
     if (!active && !starting && log) {
       const lastT = log.rows.at(-1)?.[0] ?? 0;
-      const lastMs = open.startedAt + lastT * 1000;
+      const lastMs = open.startedAt + lastT * 1000 + (open.clockChanges?.at(-1)?.offsetMs ?? 0);
       if (Date.now() - lastMs > STALE_MS) {
         // A trip left open for days ends at its last recorded sample.
         setJourneyTotals(open, log);
@@ -355,6 +381,8 @@ export async function initJourney() {
         if (log.rows.length < MIN_SAMPLES) await deleteJourney(open.id);
         else await saveJourney(open);
       } else {
+        lastSaveMs = performance.now();
+        elapsedOrigin = lastSaveMs - Math.max(0, lastT * 1000 + Date.now() - lastMs);
         active = { meta: open, log, persisted: true, savedRows: log.rows.length, saveFailed: false, summary: summarize(log) };
         state.journeyActive = true;
         state.journeyFuel = { profileId: open.profileId, fuel: open.fuel };

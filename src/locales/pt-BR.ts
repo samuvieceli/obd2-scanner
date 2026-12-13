@@ -215,6 +215,7 @@ const ptBR = {
     runningHelp: "Pode usar as outras telas à vontade: a viagem continua sendo gravada. Se o programa fechar, ela continua quando ele abrir de novo.",
     saved: "Viagem salva. Veja a análise abaixo.",
     tooShort: "Viagem curta demais (menos de 1 minuto de dados): nada foi salvo.",
+    temporary: "Análise temporária. Esta viagem está fora do histórico das 30 viagens mais recentes nos últimos 30 dias.",
     storageFailed: "Não foi possível salvar a viagem no computador. A análise vale só até fechar o programa.",
     checkpointFailed: "Falha ao salvar a viagem. As amostras recentes continuam na memória e o programa vai tentar salvá-las novamente.",
     closingFailed: "Ainda há amostras da viagem na memória. Tente salvar novamente para fechar o programa ou mantenha a janela aberta.",

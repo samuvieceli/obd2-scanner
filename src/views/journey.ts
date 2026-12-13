@@ -10,7 +10,7 @@ import { fuelReading, validFuelSnapshot } from "../fuel-calculation";
 import { isDieselFuel } from "../fuels";
 import { advantage, analyze, applyCuts, averageOf, compare, keepOnly, logFromFrames, seriesOf, winner, type CompareRow, type Cut, type JourneyAnalysis, type JourneyLog } from "../journey";
 import { active, activeTotals, canReadTrip, endJourney, noteFuelMethod, setJourneyTotals, startJourney, tripProfileMatches } from "../journey-live";
-import { deleteJourney, listJourneys, loadLog, saveJourney, type JourneyMeta } from "../journey-store";
+import { deleteJourney, listJourneys, loadLog, saveJourney, storeJourney, type JourneyMeta } from "../journey-store";
 import { prefs, profile } from "../prefs";
 import { canImportVehicleData, importOwner as resolveImportOwner } from "../recording-owner";
 import { copyCard, drawCard } from "../share";
@@ -226,8 +226,12 @@ export function mount(root: HTMLElement) {
       meta.ethanolPercent = averageOf(log, "ethanol_percent");
       setJourneyTotals(meta, log);
       if (!canImportVehicleData() || !prefs().profiles.some((owner) => owner.id === p.id && owner.vin === p.vin)) return;
-      if (!(await saveJourney(meta, log))) toast(t("journey.storageFailed"), "error");
+      const result = await storeJourney(meta, log, { insertOnly: true });
       if (seq !== renderSeq || !mainBox.isConnected) return;
+      if (result !== "saved") {
+        openId = null;
+        return renderAnalysis(meta, log, result === "expired" ? t("journey.temporary") : t("journey.storageFailed"));
+      }
       openId = meta.id;
       await renderMain(meta, log);
     });
@@ -313,13 +317,13 @@ export function mount(root: HTMLElement) {
     );
   };
 
-  const renderAnalysis = (m: JourneyMeta, fullLog: JourneyLog) => {
+  const renderAnalysis = (m: JourneyMeta, fullLog: JourneyLog, temporary = "") => {
     clear(mainBox);
     const log = applyCuts(fullLog, m.cuts);
     const a = analysisOf(m, log);
     const saveMeta = async (key: "name" | "note", ev: Event) => {
       const input = ev.target as HTMLInputElement | HTMLTextAreaElement;
-      if (!canImportVehicleData()) {
+      if (temporary || !canImportVehicleData()) {
         input.value = m[key];
         return toast(t("carSave.importBlocked"), "info");
       }
@@ -330,14 +334,14 @@ export function mount(root: HTMLElement) {
     const nameIn = h("input", {
       type: "text",
       value: m.name,
-      disabled: !canEdit,
+      disabled: !!temporary || !canEdit,
       placeholder: t("journey.namePlaceholder"),
       "aria-label": t("journey.name"),
       onchange: (ev: Event) => saveMeta("name", ev),
     });
     const noteIn = h("textarea", {
       rows: 2,
-      disabled: !canEdit,
+      disabled: !!temporary || !canEdit,
       placeholder: t("journey.notePlaceholder"),
       "aria-label": t("journey.note"),
       onchange: (ev: Event) => saveMeta("note", ev),
@@ -382,6 +386,7 @@ export function mount(root: HTMLElement) {
           h("h2", null, t("journey.analysisTitle")),
           button(t("journey.back"), () => ((openId = null), void renderMain()), "ghost"),
         ),
+        temporary ? h("p", { class: "alert alert-warning", role: "status" }, temporary) : "",
         h("p", { class: "muted" }, when),
         h("div", { class: "row" }, h("label", { class: "field grow" }, h("span", null, t("journey.name")), nameIn)),
         h("label", { class: "field" }, h("span", null, t("journey.note")), noteIn),
@@ -393,7 +398,7 @@ export function mount(root: HTMLElement) {
           imageBtn,
         ),
       ),
-      trimSection(m, fullLog),
+      temporary ? "" : trimSection(m, fullLog),
       h(
         "div",
         { class: "two-col" },

@@ -105,6 +105,8 @@ Na tela **Head-up display (HUD)**, escolha até 4 parâmetros (eles vêm da list
 
 ## 6a. Viagem: analisar o consumo de um trecho
 
+A viagem em andamento salva os dados a cada 30 segundos de coleta. Ajustar o relógio do Windows não altera o tempo percorrido. Ao importar, a análise fica temporária se a viagem estiver fora das 30 mais recentes ou tiver terminado há mais de 30 dias. O limite considera todos os perfis. O arquivo original permanece intacto.
+
 A tela **Viagem** serve para entender quanto um trajeto custou e por quê, sem precisar montar painel nem escolher parâmetros.
 
 1. Conecte no carro, abra **Viagem** e aperte **Iniciar viagem** ao sair. O programa passa a ler sozinho o que a análise precisa e guarda uma linha por segundo. Pode usar as outras telas à vontade. Se trocar o perfil do carro, a coleta pausa e continua quando você voltar ao perfil original. O intervalo pausado fica fora da análise.

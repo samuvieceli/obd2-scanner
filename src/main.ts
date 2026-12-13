@@ -867,7 +867,7 @@ async function boot() {
   await initDebug();
   await getCurrentWindow().onCloseRequested(async (event) => {
     event.preventDefault();
-    if (requestingClose || closeDialog.open) return;
+    if (requestingClose || closeDialog.open || state.deletingProfile) return;
     requestingClose = true;
     try {
       while (!(await saveJourneyBeforeClose())) {

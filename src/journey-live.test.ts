@@ -10,7 +10,7 @@ const io = vi.hoisted(() => ({
   loadLog: vi.fn(),
 }));
 
-vi.mock("./api", () => ({ api: { setLive: io.setLive } }));
+vi.mock("./api", () => ({ api: { setLive: io.setLive, historyList: async () => [], historyRemoveProfileData: async () => {} } }));
 vi.mock("./journey-store", () => ({
   listJourneys: io.listJourneys,
   loadLog: io.loadLog,
@@ -24,7 +24,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   vi.useFakeTimers({ now: 1_000, toFake: ["Date", "performance"] });
   vi.stubGlobal("window", { addEventListener: vi.fn() });
-  vi.stubGlobal("localStorage", { getItem: () => null, setItem: vi.fn() });
+  vi.stubGlobal("localStorage", { getItem: () => null, setItem: vi.fn(), removeItem: vi.fn() });
   io.setLive.mockResolvedValue(undefined);
   io.saveJourney.mockResolvedValue(true);
   io.deleteJourney.mockResolvedValue(true);
@@ -290,4 +290,43 @@ describe("live trips", () => {
     expect(totals.fuelDueS).toBe(3);
     expect(totals.fuelReadS).toBe(0);
   });
+});
+
+it("drops a failed final batch only after its profile has been removed", async () => {
+  const { store, journey, original } = await setup();
+  const { profileData, deleteProfile } = await import("./profile-data");
+  await journey.startJourney();
+  for (let i = 1; i <= 65; i++) {
+    vi.advanceTimersByTime(1000);
+    store.pushFrame({ t_ms: i * 1000, values: { rpm: 1800 }, missing: [], deferred: [], rate_hz: 1 });
+  }
+  await journey.active!.checkpoint;
+  io.saveJourney.mockResolvedValueOnce(false);
+  const trip = (await journey.endJourney())!;
+  expect(trip.saved).toBe(false);
+  store.state.connection = "disconnected";
+  const data = await profileData(original);
+  expect(data.journeys).toEqual([trip.meta.id]);
+  expect(await deleteProfile(original, data)).toBe(true);
+  io.saveJourney.mockClear();
+  expect(await journey.saveJourneyBeforeClose()).toBe(true);
+  expect(io.saveJourney).not.toHaveBeenCalled();
+});
+
+it.each([-3600000, 3600000])("keeps elapsed times and checkpoints across a clock change of %i ms", async (shift) => {
+  const { journey, store } = await setup();
+  await journey.startJourney();
+  for (let i = 1; i <= 105; i++) {
+    if (i === 36) {
+      await journey.active!.checkpoint;
+      io.saveJourney.mockClear();
+      vi.setSystemTime(Date.now() + shift);
+    }
+    vi.advanceTimersByTime(1000);
+    store.pushFrame({ t_ms: i * 1000, values: { rpm: 1800 }, missing: [], deferred: [], rate_hz: 1 });
+  }
+  await journey.active!.checkpoint;
+  expect(journey.active!.log.rows[35][0]).toBe(36);
+  expect(journey.active!.meta.clockChanges).toEqual([{ atS: 36, offsetMs: shift }]);
+  expect(io.saveJourney.mock.calls.length).toBeGreaterThanOrEqual(2);
 });
