@@ -77,7 +77,7 @@ const LABELLED: &[&str] = &[
 
 /// The session's initial privacy does not describe every event. Names may
 /// be present in labels and are unavailable when reading the diary back.
-fn hide_label(e: &mut Event) {
+pub(super) fn hide_label(e: &mut Event) {
     if !matches!(e.cat, Cat::Ui | Cat::Error) || !LABELLED.iter().any(|p| e.text.starts_with(p)) {
         return;
     }

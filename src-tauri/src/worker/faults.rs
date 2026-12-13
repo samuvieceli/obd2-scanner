@@ -165,6 +165,9 @@ impl FaultChecks {
         }) else {
             return Flow::Stop;
         };
+        if link.generation != generation {
+            return Flow::Go;
+        }
         let permanent = permanent.flatten();
         let confirmed = faults
             .iter()
@@ -175,6 +178,9 @@ impl FaultChecks {
             }) else {
                 return Flow::Stop;
             };
+            if link.generation != generation {
+                return Flow::Go;
+            }
             freeze.filter(|snapshot| {
                 snapshot.dtc.as_ref().is_some_and(|dtc| {
                     faults
@@ -207,8 +213,14 @@ impl FaultChecks {
         if !active {
             tauri::async_runtime::spawn_blocking(move || {
                 let state = app.state::<crate::AppState>();
-                let archive = state.history_io.lock().unwrap();
-                let _ = crate::history::append_diagnostics_locked(&state, &archive, &id, snap, true);
+                let appended = {
+                    let archive = state.history_io.lock().unwrap();
+                    crate::history::append_diagnostics_locked(&state, &archive, &id, snap, true)
+                        .unwrap_or(false)
+                };
+                if appended {
+                    state.postprocess.enqueue(id, None);
+                }
             });
         }
         Flow::Go

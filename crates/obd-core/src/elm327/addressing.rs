@@ -2,16 +2,36 @@
 
 use super::*;
 
+fn check_read_service(mode: u8) -> Result<()> {
+    crate::safety::check_terminal_command(&format!("{mode:02X}"))
+        .map_err(|blocked| ObdError::Refused(blocked.code()))
+}
+
+pub(super) fn validate_addressing(to: &Addressing) -> Result<()> {
+    let header_hex = !to.header.is_empty() && to.header.bytes().all(|b| b.is_ascii_hexdigit());
+    let header_ok = header_hex
+        && crate::safety::check_terminal_command(&format!("ATSH{}", to.header)).is_ok();
+    let receive_ok = to.receive.is_empty()
+        || (matches!(to.receive.len(), 3 | 8) && to.receive.bytes().all(|b| b.is_ascii_hexdigit()));
+    if header_ok && receive_ok {
+        Ok(())
+    } else {
+        Err(ObdError::Refused("blocked_write"))
+    }
+}
+
 impl Elm327 {
-    /// Sends an OBD request (`mode` + `data`) and returns the positive answers,
-    /// one per responding ECU.
+    /// Sends a read-only OBD request (`mode` + `data`) and returns the positive
+    /// answers, one per responding ECU. Write/clear services are refused.
     pub fn request(&mut self, mode: u8, data: &[u8]) -> Result<Vec<Vec<u8>>> {
+        check_read_service(mode)?;
         self.standard_addressing()?;
         self.request_as_set(mode, data)
     }
 
     /// [`Self::request`] with the addressing as it is now.
     pub(crate) fn request_as_set(&mut self, mode: u8, data: &[u8]) -> Result<Vec<Vec<u8>>> {
+        check_read_service(mode)?;
         let mut cmd = format!("{mode:02X}");
         for b in data {
             cmd.push_str(&format!("{b:02X}"));
@@ -103,6 +123,7 @@ impl Elm327 {
     }
 
     pub(crate) fn select_address(&mut self, to: &Addressing) -> Result<()> {
+        validate_addressing(to)?;
         if !self.addressing_ready || self.addressing.as_ref() != Some(to) {
             // From one unit straight to another when nothing else (flow
             // control) needs undoing: the broadcast in between only cost
@@ -195,6 +216,112 @@ impl Elm327 {
             Ok(())
         } else {
             Err(ObdError::NoData)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::transport::scripted::ScriptedTransport;
+
+    #[test]
+    fn request_allows_read_services_and_blocks_writes_and_clears() {
+        let transport = ScriptedTransport::new().expect("010C", "41 0C 0F A0\r>");
+        let mut elm = Elm327::new(Box::new(transport), ElmConfig::default());
+        assert_eq!(elm.request(0x01, &[0x0C]).unwrap(), vec![vec![0x41, 0x0C, 0x0F, 0xA0]]);
+
+        for (mode, expected_code) in [
+            (0x04, "blocked_clear_codes"),
+            (0x14, "blocked_clear_codes"),
+            (0x2E, "blocked_write"),
+            (0x31, "blocked_write"),
+            (0x11, "blocked_write"),
+            (0x27, "blocked_write"),
+            (0x08, "blocked_write"),
+        ] {
+            let err = elm.request(mode, &[0x01]).unwrap_err();
+            assert!(
+                matches!(err, ObdError::Refused(code) if code == expected_code),
+                "mode {mode:02X}: {err:?}"
+            );
+            let err = elm.request_as_set(mode, &[0x01]).unwrap_err();
+            assert!(
+                matches!(err, ObdError::Refused(code) if code == expected_code),
+                "request_as_set mode {mode:02X}: {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn select_address_validates_diagnostic_header_and_receive_filter() {
+        let transport = ScriptedTransport::new()
+            .expect("ATSH7E0", "OK\r>")
+            .expect("ATCRA7E8", "OK\r>");
+        let mut elm = Elm327::new(Box::new(transport), ElmConfig::default());
+
+        // Positive case: valid 11-bit diagnostic header and 3-digit hex receive filter.
+        let valid = Addressing {
+            header: "7E0".into(),
+            receive: "7E8".into(),
+            flow_control: false,
+        };
+        assert!(elm.select_address(&valid).is_ok());
+        assert!(validate_addressing(&Addressing {
+            header: "DA11F1".into(),
+            receive: "18DAF111".into(),
+            flow_control: false,
+        })
+        .is_ok());
+        assert!(validate_addressing(&Addressing {
+            header: "7E0".into(),
+            receive: String::new(),
+            flow_control: false,
+        })
+        .is_ok());
+
+        // Negative cases: non-diagnostic header, injection characters, invalid receive filter.
+        for bad in [
+            Addressing {
+                header: "123".into(),
+                receive: "7E8".into(),
+                flow_control: false,
+            },
+            Addressing {
+                header: "7E0\rATZ".into(),
+                receive: "7E8".into(),
+                flow_control: false,
+            },
+            Addressing {
+                header: "7E0 ".into(),
+                receive: "7E8".into(),
+                flow_control: false,
+            },
+            Addressing {
+                header: "00AAF1".into(),
+                receive: "18DAF110".into(),
+                flow_control: false,
+            },
+            Addressing {
+                header: "7E0".into(),
+                receive: "7E8\rATZ".into(),
+                flow_control: false,
+            },
+            Addressing {
+                header: "7E0".into(),
+                receive: "7E".into(),
+                flow_control: false,
+            },
+            Addressing {
+                header: "7E0".into(),
+                receive: "ZZZZ".into(),
+                flow_control: false,
+            },
+        ] {
+            assert!(
+                matches!(elm.select_address(&bad), Err(ObdError::Refused("blocked_write"))),
+                "{bad:?}"
+            );
         }
     }
 }

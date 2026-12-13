@@ -293,4 +293,30 @@ describe("diagnostic report from a recording", () => {
     expect(svg.match(/<polyline\b/g)?.length).toBe(2);
     expect(svg.match(/<circle\b/g)?.length).toBe(4);
   });
+
+  it("reports true peak severity localized instead of findings[0] raw string", () => {
+    setLang("pt-BR");
+    const htmlPt = buildReportHtml(report({
+      findings: [
+        { id: "battery_low", severity: "info", values: { battery_voltage: 12.1 }, first_s: 1, last_s: 5, seconds: 4 },
+        { id: "coolant_hot", severity: "critical", values: { coolant_temp: 118 }, first_s: 10, last_s: 30, seconds: 20 },
+        { id: "mixture_lean", severity: "warning", values: { ltft_b1: 15 }, first_s: 40, last_s: 60, seconds: 20 },
+      ],
+    }));
+    const execPt = htmlPt.match(/<section class="exec-summary">(.+?)<\/section>/)?.[1] ?? "";
+    expect(execPt).toContain(t("report.severity.critical"));
+    expect(execPt).not.toContain("(severidade máxima: info)");
+    expect(execPt).not.toContain("(severidade máxima: critical)");
+
+    setLang("en-US");
+    const htmlEn = buildReportHtml(report({
+      findings: [
+        { id: "battery_low", severity: "ok", values: {}, first_s: 1, last_s: 5, seconds: 4 },
+        { id: "mixture_lean", severity: "warning", values: { ltft_b1: 15 }, first_s: 10, last_s: 20, seconds: 10 },
+      ],
+    }));
+    const execEn = htmlEn.match(/<section class="exec-summary">(.+?)<\/section>/)?.[1] ?? "";
+    expect(execEn).toContain("peak severity: warning");
+    setLang("pt-BR");
+  });
 });

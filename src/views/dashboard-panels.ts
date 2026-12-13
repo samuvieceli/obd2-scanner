@@ -5,6 +5,7 @@ import { button, h, pidMatches, pidPickerText, toast, toastAction } from "../ui"
 import { PANEL_TITLE_MAX, duplicateNamedPanel, prefs, removeNamedPanel, restoreNamedPanel, saveNamedPanel, updateNamedPanel, type SavedPanel } from "../prefs";
 
 export function openSavePanel(container: HTMLElement, keys: string[], saved: () => void) {
+  const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const name = h("input", { type: "text", required: true, maxLength: PANEL_TITLE_MAX });
   const error = h("p", { role: "alert", class: "small", hidden: true });
   const dialog = h("dialog", { class: "card sheet", "aria-labelledby": "dashboard-panel-dialog-title" });
@@ -34,7 +35,10 @@ export function openSavePanel(container: HTMLElement, keys: string[], saved: () 
       button(t("common.cancel"), () => dialog.close(), "ghost"),
     ),
   ));
-  dialog.addEventListener("close", () => dialog.remove(), { once: true });
+  dialog.addEventListener("close", () => {
+    dialog.remove();
+    if (!document.querySelector("dialog[open]") && opener?.isConnected) opener.focus({ preventScroll: true });
+  }, { once: true });
   container.append(dialog);
   dialog.showModal();
   name.focus();
@@ -42,6 +46,7 @@ export function openSavePanel(container: HTMLElement, keys: string[], saved: () 
 
 /** `rename` shows only the title; otherwise title and parameters can be changed. */
 export function openPanelEditor(container: HTMLElement, original: SavedPanel, changed: (panel: SavedPanel | null) => void, rename = false) {
+  const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const selected = new Set(original.keys);
   const available = vehicleParametersReady() ? confirmedParameterKeys() : state.catalog.map((parameter) => parameter.key);
   const keys = [...new Set([...original.keys, ...available])];
@@ -96,7 +101,10 @@ export function openPanelEditor(container: HTMLElement, original: SavedPanel, ch
       button(t("common.cancel"), () => dialog.close(), "ghost"),
     ),
   ));
-  dialog.addEventListener("close", () => dialog.remove(), { once: true });
+  dialog.addEventListener("close", () => {
+    dialog.remove();
+    if (!document.querySelector("dialog[open]") && opener?.isConnected) opener.focus({ preventScroll: true });
+  }, { once: true });
   container.append(dialog);
   dialog.showModal();
   name.focus();
@@ -129,6 +137,7 @@ export function deletePanel(panel: SavedPanel, changed: (panel: SavedPanel | nul
 }
 
 export function openPanelMenu(container: HTMLElement, panel: SavedPanel, actions: Record<"rename" | "edit" | "duplicate" | "remove", () => void>) {
+  const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const dialog = h("dialog", { class: "card sheet", "aria-labelledby": "panel-menu-title" });
   const run = (action: () => void) => () => {
     dialog.close();
@@ -145,7 +154,10 @@ export function openPanelMenu(container: HTMLElement, panel: SavedPanel, actions
       button(t("common.cancel"), () => dialog.close(), "ghost"),
     ),
   );
-  dialog.addEventListener("close", () => dialog.remove(), { once: true });
+  dialog.addEventListener("close", () => {
+    dialog.remove();
+    if (!document.querySelector("dialog[open]") && opener?.isConnected) opener.focus({ preventScroll: true });
+  }, { once: true });
   container.append(dialog);
   dialog.showModal();
 }

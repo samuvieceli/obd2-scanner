@@ -8,7 +8,7 @@ import { escapeHtml as e, decimalsFor, displayValue, fmtValue, unitOf } from "..
 import { dtcPatterns } from "../dtcpatterns";
 import { findingCausesHtml, findingText } from "./findings";
 import { fmtTest, monitorName, testName } from "./diagnostics";
-import type { AutoEvent, DiagnosticSnapshot, DtcInfo, RecordedEvent, RecordingReport } from "../api";
+import type { AutoEvent, DiagnosticSnapshot, DtcInfo, RecordedEvent, RecordingReport, Severity } from "../api";
 import type { HistoryBaseline } from "../history";
 import { makerInfoAdvice, needsMakerInfo } from "../dtcadvice";
 import { eventLabel } from "../recording-events";
@@ -95,6 +95,16 @@ function sameFuelContext(currentFuel: string | null | undefined, ethanolPct: num
   return !cur && !base || cur === null || base === null;
 }
 
+const SEVERITY_RANK: Record<Severity, number> = { ok: 0, info: 1, warning: 2, critical: 3 };
+
+function peakSeverity(findings: RecordingReport["findings"]): Severity {
+  let best: Severity = "ok";
+  for (const f of findings) {
+    if (SEVERITY_RANK[f.severity] > SEVERITY_RANK[best]) best = f.severity;
+  }
+  return best;
+}
+
 function executiveSummaryHtml(r: RecordingReport, startDtcs: DiagnosticSnapshot["dtcs"], endDtcs: DiagnosticSnapshot["dtcs"], linkStats: DiagnosticSnapshot["link_stats"]): string {
   const codeSet = new Set<string>();
   for (const snap of [startDtcs, endDtcs]) {
@@ -113,7 +123,7 @@ function executiveSummaryHtml(r: RecordingReport, startDtcs: DiagnosticSnapshot[
     r.findings.length > 0
       ? t("report.execFindingsSome", {
           count: r.findings.length,
-          severity: r.findings[0].severity,
+          severity: t(`report.severity.${peakSeverity(r.findings)}`),
         })
       : t("report.execFindingsNone"),
   ];

@@ -2,7 +2,7 @@
 import { api } from "../api";
 import { t } from "../i18n";
 import { isDemo, on, state } from "../store";
-import { button, errorText, h, notConnected, toast } from "../ui";
+import { busy, button, errorText, h, notConnected, toast } from "../ui";
 
 const history: string[] = [];
 const output: { kind: "tx" | "rx" | "err" | "note"; text: string }[] = [];
@@ -23,13 +23,17 @@ export function explain(reply: string): string | null {
   return r.trim() === "?" ? "unknown" : null;
 }
 
-let demoOutput = false;
+let lastConnectionId = state.connectionId;
+let demoOutput = isDemo();
 on("connection", () => {
   const demo = isDemo();
-  if (demoOutput === demo) return;
+  const demoChanged = demoOutput !== demo;
+  const connectionChanged = state.connection === "disconnected" || state.connectionId !== lastConnectionId;
+  if (!demoChanged && !connectionChanged) return;
+  lastConnectionId = state.connectionId;
   demoOutput = demo;
   output.length = 0;
-  history.length = 0;
+  if (demoChanged) history.length = 0;
 });
 
 export function mount(root: HTMLElement) {
@@ -48,10 +52,12 @@ export function mount(root: HTMLElement) {
   const screen = h("pre", { class: "terminal" });
   const said = h("div", { class: "sr-only", "aria-live": "polite" });
   const lineText = (o: (typeof output)[number]) => (o.kind === "tx" ? "> " : o.kind === "err" ? "! " : o.kind === "note" ? "  ↳ " : "") + o.text;
-  const render = () => {
-    screen.textContent = showAll
+  const displayedText = () =>
+    showAll
       ? state.logs.slice(-400).map((l) => (l.dir === "tx" ? "> " : l.dir === "rx" ? "" : "# ") + l.text).join("\n")
       : output.map(lineText).join("\n");
+  const render = () => {
+    screen.textContent = displayedText();
     screen.scrollTop = screen.scrollHeight;
   };
   const input = h("input", { type: "text", class: "mono grow", placeholder: t("terminal.placeholder"), autocomplete: "off", spellcheck: false, "aria-label": t("terminal.placeholder") });
@@ -78,13 +84,14 @@ export function mount(root: HTMLElement) {
     if (output.length > 500) output.splice(0, output.length - 500);
     render();
   };
-  const updateSend = () => { sendBtn.disabled = !input.value.trim(); };
+  const updateSend = () => { sendBtn.disabled = sendBtn.getAttribute("aria-busy") === "true" || !input.value.trim(); };
   const submit = () => {
-    void send(input.value);
+    const cmd = input.value.trim();
+    if (!cmd || sendBtn.disabled) return;
     input.value = "";
-    updateSend();
+    void busy(sendBtn, () => send(cmd)).finally(updateSend);
   };
-  const sendBtn = button(t("terminal.send"), submit, "primary");
+  const sendBtn: HTMLButtonElement = button(t("terminal.send"), submit, "primary");
   updateSend();
   input.addEventListener("input", updateSend);
   input.addEventListener("keydown", (e) => {
@@ -105,7 +112,10 @@ export function mount(root: HTMLElement) {
       "div",
       { class: "row" },
       h("span", { class: "muted small" }, t("terminal.quick")),
-      quick.map((q) => button(q, () => send(q), "ghost", { class: "btn btn-ghost btn-sm mono", title: t(`terminal.quickHelp.${q}`) })),
+      quick.map((q) => {
+        const btn: HTMLButtonElement = button(q, () => busy(btn, () => send(q)), "ghost", { class: "btn btn-ghost btn-sm mono", title: t(`terminal.quickHelp.${q}`) });
+        return btn;
+      }),
     ),
     screen,
     said,
@@ -116,7 +126,7 @@ export function mount(root: HTMLElement) {
       sendBtn,
       button(t("terminal.copy"), () => {
         if (isDemo()) return;
-        navigator.clipboard.writeText(output.map(lineText).join("\n")).then(
+        navigator.clipboard.writeText(displayedText()).then(
           () => toast(t("terminal.copied"), "ok"),
           () => toast(t("terminal.copyFailed"), "error"),
         );

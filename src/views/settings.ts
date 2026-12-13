@@ -97,7 +97,13 @@ function engineFields(p: Profile): HTMLElement[] {
         h("span", { class: "muted" }, t(`profiles.correction.${m}`), " ", infoTip(t(`profiles.correction.${m}Help`))),
         h("strong", null, `${fmtNum(p.mafFactor * 100, 0)}%`),
         h("span", { class: `badge ${n ? "badge-ok" : ""}` }, n ? t("refuel.calibrated", { n }) : t("refuel.notCalibrated")),
-        button(t("profiles.correction.reset"), () => resetCalibration(m), "ghost"),
+        button(t("profiles.correction.reset"), () => {
+          if (!canEdit()) {
+            toast(t("carSave.importBlocked"), "info");
+            return;
+          }
+          resetCalibration(m);
+        }, "ghost", { disabled: !canEdit() }),
       ),
     );
   }
@@ -432,14 +438,32 @@ function privacySection(): HTMLElement {
   return section(t("ai.privacyTitle"), body);
 }
 
-function connectionSection(): HTMLElement {
-  const p = prefs();
+function connectionSection(offs: (() => void)[]): HTMLElement {
+  const locked = () => notSaving() || state.deletingProfile;
+  const input = h("input", {
+    type: "checkbox",
+    checked: prefs().autoReconnect,
+    disabled: locked(),
+    onchange: () => {
+      if (locked()) {
+        input.checked = prefs().autoReconnect;
+        toast(t("carSave.importBlocked"), "info");
+        return;
+      }
+      savePrefs({ autoReconnect: input.checked });
+    },
+  });
+  const sync = () => {
+    input.checked = prefs().autoReconnect;
+    input.disabled = locked();
+  };
+  offs.push(on("connection", sync), on("car-save", sync));
   return section(
     t("settings.connection"),
     h(
       "label",
       { class: "check" },
-      h("input", { type: "checkbox", checked: p.autoReconnect, onchange: (e: Event) => savePrefs({ autoReconnect: (e.target as HTMLInputElement).checked }) }),
+      input,
       h("span", null, t("link.autoReconnect")),
       infoTip(t("link.autoReconnectHelp")),
     ),
@@ -719,9 +743,37 @@ export function mount(root: HTMLElement) {
       ? [THEME_SWATCH.light[0], THEME_SWATCH.light[2], THEME_SWATCH.dark[0], THEME_SWATCH.dark[2]]
       : THEME_SWATCH[id];
   const cards: HTMLButtonElement[] = [];
+  const syncThemes = () => {
+    const active = getTheme();
+    THEMES.forEach((id, i) => {
+      const checked = id === active;
+      cards[i].setAttribute("aria-checked", String(checked));
+      cards[i].tabIndex = checked ? 0 : -1;
+    });
+  };
+  const selectTheme = (id: Theme, focus = false) => {
+    applyTheme(id, !isDemo());
+    syncThemes();
+    if (focus) cards[THEMES.indexOf(id)]?.focus();
+  };
   const theme = h(
     "div",
-    { class: "theme-grid", role: "radiogroup", "aria-label": t("settings.theme") },
+    {
+      class: "theme-grid",
+      role: "radiogroup",
+      "aria-label": t("settings.theme"),
+      onkeydown: (e: KeyboardEvent) => {
+        const idx = Math.max(0, THEMES.indexOf(getTheme()));
+        let nextIdx = -1;
+        if (e.key === "ArrowRight" || e.key === "ArrowDown") nextIdx = (idx + 1) % THEMES.length;
+        else if (e.key === "ArrowLeft" || e.key === "ArrowUp") nextIdx = (idx - 1 + THEMES.length) % THEMES.length;
+        else if (e.key === "Home") nextIdx = 0;
+        else if (e.key === "End") nextIdx = THEMES.length - 1;
+        if (nextIdx < 0) return;
+        e.preventDefault();
+        selectTheme(THEMES[nextIdx], true);
+      },
+    },
     THEMES.map((id) => {
       const card = h(
         "button",
@@ -729,11 +781,7 @@ export function mount(root: HTMLElement) {
           type: "button",
           role: "radio",
           class: "theme-card",
-          "aria-checked": String(id === getTheme()),
-          onclick: () => {
-            applyTheme(id, !isDemo());
-            cards.forEach((c) => c.setAttribute("aria-checked", String(c === card)));
-          },
+          onclick: () => selectTheme(id),
         },
         h("span", { class: "swatch", "aria-hidden": "true" }, swatch(id).map((c) => h("span", { style: `background:${c}` }))),
         h("strong", null, t(`settings.themes.${id}.name`)),
@@ -743,6 +791,9 @@ export function mount(root: HTMLElement) {
       return card;
     }),
   );
+  syncThemes();
+  window.addEventListener("themechange", syncThemes);
+  offs.push(() => window.removeEventListener("themechange", syncThemes));
   page.append(
     h("h1", null, t("settings.title")),
     section(
@@ -753,7 +804,7 @@ export function mount(root: HTMLElement) {
     ),
     profilesSection(offs),
     unitsSection(offs),
-    connectionSection(),
+    connectionSection(offs),
     linkSettingsSection(offs),
     pricesSection(offs),
     alertsSection(offs),

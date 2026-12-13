@@ -576,7 +576,9 @@ impl Elm327 {
             };
             self.write_command(probe, sync_deadline)?;
             let confirmation = self.read_reply(sync_deadline, Some(probe))?;
-            self.needs_sync = false;
+            if confirmation.ends_with('>') {
+                self.needs_sync = false;
+            }
             if cmd.eq_ignore_ascii_case(probe) {
                 return Ok(confirmation);
             }
@@ -700,10 +702,14 @@ impl Elm327 {
                     return matches!(upper.as_bytes(), [b'0'..=b'9' | b'A'..=b'C'])
                         || matches!(upper.as_bytes(), [b'A', b'0'..=b'9' | b'A'..=b'C']);
                 }
+                if cmd == "ATZ" && upper == "OK" {
+                    return true;
+                }
                 ["ELM", "STN", "OBDLINK", "VLINK"]
                     .iter()
                     .any(|prefix| upper.starts_with(prefix))
-                    || line.eq_ignore_ascii_case(&self.info.version)
+                    || (!self.info.version.is_empty()
+                        && line.eq_ignore_ascii_case(&self.info.version))
             })
     }
 
@@ -807,5 +813,67 @@ mod tests {
         );
         assert_eq!(protocol_from_description("ISO 9141-2"), Some("3"));
         assert_eq!(protocol_from_description("?"), None);
+    }
+
+    #[test]
+    fn matches_probe_accepts_ok_for_atz_and_rejects_unrelated_lines() {
+        let elm = Elm327::new(
+            Box::new(crate::transport::scripted::ScriptedTransport::new()),
+            ElmConfig::default(),
+        );
+        assert!(elm.matches_probe("ATZ", b"OK\r>"));
+        assert!(elm.matches_probe("ATZ", b"ELM327 v1.5\r>"));
+        assert!(!elm.matches_probe("ATZ", b"41 0C 0F A0\r>"));
+        // "OK" must not satisfy an ATI probe (would accept a stale OK from another AT command).
+        assert!(!elm.matches_probe("ATI", b"OK\r>"));
+    }
+
+    #[test]
+    fn needs_sync_stays_true_until_prompt_is_received() {
+        use crate::transport::scripted::ScriptedTransport;
+
+        let cfg = ElmConfig {
+            command_timeout_ms: 80,
+            reset_timeout_ms: 100,
+            search_timeout_ms: 100,
+            ..Default::default()
+        };
+        // First command returns complete line without '>': needs_sync stays true.
+        // Next command is ATI (same as sync probe) and ALSO omits '>': needs_sync MUST stay true!
+        // Third command sends ATI probe with '>': needs_sync clears to false.
+        let t = ScriptedTransport::new()
+            .expect("010C", "41 0C 0F A0\r\r")
+            .expect("ATI", "ELM327 v1.5\r\r")
+            .expect("ATI", "ELM327 v1.5\r>")
+            .expect("010D", "41 0D 32\r>");
+        let mut elm = Elm327::new(Box::new(t), cfg);
+        assert_eq!(elm.read_pid(0x0C).unwrap().value, 1000.0);
+        assert!(elm.needs_sync);
+        let _ = elm.raw_command("ATI", Duration::from_millis(80)).unwrap();
+        assert!(elm.needs_sync, "needs_sync must remain true without '>'");
+        assert_eq!(elm.read_pid(0x0D).unwrap().value, 50.0);
+        assert!(!elm.needs_sync);
+    }
+
+    #[test]
+    fn restore_tool_defaults_accepts_ok_atz_without_timeout_when_unsynced() {
+        use crate::transport::scripted::ScriptedTransport;
+
+        let cfg = ElmConfig {
+            command_timeout_ms: 100,
+            reset_timeout_ms: 5_000,
+            search_timeout_ms: 100,
+            ..Default::default()
+        };
+        let t = ScriptedTransport::new()
+            .expect("ATD", "OK\r")
+            .expect("ATZ", "OK\r>");
+        let mut elm = Elm327::new(Box::new(t), cfg);
+        let started = Instant::now();
+        elm.restore_tool_defaults().unwrap();
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "ATZ returning OK must not hit the 5 s reset timeout"
+        );
     }
 }

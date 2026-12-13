@@ -219,7 +219,14 @@ export function joinPath(from: string, rel: string): string {
   return parts.join("/");
 }
 
+const sectionsCache = new Map<Lang, { doc: Doc; heading: Heading }[]>();
+
 /** Sections of every document, for the global search. */
 export function docSections(lang: Lang): { doc: Doc; heading: Heading }[] {
-  return docsFor(lang).flatMap((doc) => headings(doc.text).filter((x) => x.level >= 2 && x.level <= 3).map((heading) => ({ doc, heading })));
+  let sections = sectionsCache.get(lang);
+  if (!sections) {
+    sections = docsFor(lang).flatMap((doc) => headings(doc.text).filter((x) => x.level >= 2 && x.level <= 3).map((heading) => ({ doc, heading })));
+    sectionsCache.set(lang, sections);
+  }
+  return sections;
 }

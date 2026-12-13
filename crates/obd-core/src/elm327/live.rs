@@ -13,15 +13,16 @@ impl Elm327 {
         cmd: &str,
         retry: bool,
     ) -> Result<Option<CanMessages>> {
-        self.live_can_messages_via(cmd, retry, None)
+        self.live_can_messages_via(cmd, false, retry, None)
     }
 
     /// [`Self::live_can_messages`] through `route` (the engine route) instead
     /// of the broadcast address.
     pub(super) fn live_can_messages_via(
         &mut self,
-        cmd: &str,
-        retry: bool,
+        base_cmd: &str,
+        mut digit: bool,
+        mut retry: bool,
         route: Option<Addressing>,
     ) -> Result<Option<CanMessages>> {
         if !self.info.is_can() || self.live_headers_unsupported {
@@ -37,6 +38,10 @@ impl Elm327 {
                 Err(error @ (ObdError::UnknownCommand | ObdError::NoData)) => {
                     self.route_failed(&error);
                     self.standard_addressing()?;
+                    // Falling back to broadcast: never send the single-response
+                    // digit `'1'` when multiple ECUs may answer.
+                    digit = false;
+                    retry = true;
                 }
                 Err(error) => return Err(error),
             }
@@ -56,13 +61,20 @@ impl Elm327 {
                 Err(error) => return Err(error),
             }
         }
+        let with_digit;
+        let cmd = if digit {
+            with_digit = format!("{base_cmd}1");
+            with_digit.as_str()
+        } else {
+            base_cmd
+        };
         let lines = if retry {
             self.command_with_retry(cmd)?
         } else {
             self.command_once_checked(cmd)?
         };
         let mut messages = assemble_can_with_senders(&lines);
-        let service = u8::from_str_radix(&cmd[..2], 16).unwrap_or_default();
+        let service = u8::from_str_radix(&base_cmd[..2], 16).unwrap_or_default();
         if messages.is_empty()
             && assemble_messages(&lines)
                 .iter()
@@ -206,17 +218,14 @@ impl Elm327 {
         pids: &[u8],
         digit: bool,
     ) -> Result<Vec<(String, f64, Option<u32>)>> {
-        let mut cmd = pids.iter().fold(String::from("01"), |mut cmd, pid| {
+        let cmd = pids.iter().fold(String::from("01"), |mut cmd, pid| {
             use std::fmt::Write as _;
             let _ = write!(cmd, "{pid:02X}");
             cmd
         });
-        if digit {
-            cmd.push('1');
-        }
         self.last_live_senders = 0;
         let route = self.route_now.then(|| self.live_route.clone()).flatten();
-        let Some(messages) = self.live_can_messages_via(&cmd, !digit, route)? else {
+        let Some(messages) = self.live_can_messages_via(&cmd, digit, !digit, route)? else {
             let readings = if let [pid] = pids {
                 self.read_pid_values(*pid)?
             } else {
@@ -304,15 +313,27 @@ impl Elm327 {
         for p in pids {
             cmd.push_str(&format!("{p:02X}"));
         }
+        let mut negative = None;
+        let mut has_positive = false;
         let mut out = Vec::new();
         let mut seen = Vec::new();
         for message in self.reply_messages(&cmd)? {
+            if message.len() >= 3 && message[0] == 0x7F && message[1] == 0x01 {
+                negative = Some(message[2]);
+                continue;
+            }
+            if message.first() == Some(&0x41) {
+                has_positive = true;
+            }
             if let Some(readings) = Self::decode_live_group(&message, pids, &mut seen)? {
                 out.extend(readings);
             }
         }
         if out.is_empty() {
-            return Err(ObdError::NoData);
+            return Err(match negative {
+                Some(code) if !has_positive => ObdError::NegativeResponse(code),
+                _ => ObdError::NoData,
+            });
         }
         Ok(out)
     }
@@ -423,5 +444,54 @@ fn short_group_failed(pids: &[u8], result: &Result<Vec<(String, f64, Option<u32>
         Ok(got) => optimize::count_read(pids, got) > 0,
         Err(ObdError::NoData | ObdError::Timeout | ObdError::Bus(_)) => false,
         Err(_) => true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::transport::scripted::ScriptedTransport;
+
+    #[test]
+    fn read_pids_multi_preserves_negative_response_and_decodes_positive() {
+        let t = ScriptedTransport::new()
+            .expect("010C0D", "7F 01 12\r>")
+            .expect("010C0D", "41 0C 0F A0 0D 14\r>");
+        let mut elm = Elm327::new(Box::new(t), ElmConfig::default());
+        assert!(matches!(
+            elm.read_pids_multi(&[0x0C, 0x0D]),
+            Err(ObdError::NegativeResponse(0x12))
+        ));
+        let got = elm.read_pids_multi(&[0x0C, 0x0D]).unwrap();
+        assert_eq!(got, vec![("rpm".into(), 1000.0), ("speed".into(), 20.0)]);
+    }
+
+    #[test]
+    fn route_fallback_to_broadcast_drops_single_response_digit() {
+        // When select_address fails during a digit-enabled routed read, the
+        // fallback broadcast command must NOT carry the trailing '1'.
+        let t = ScriptedTransport::new()
+            .expect("ATSH7E0", "OK\r>")
+            .expect("ATCRA7E8", "?\r>")
+            .expect("ATSH7DF", "OK\r>")
+            .expect("ATCRA", "OK\r>")
+            .expect("ATH1", "OK\r>")
+            .expect("010C0D", "7E8 06 41 0C 0F A0 0D 14\r>");
+        let mut elm = Elm327::new(Box::new(t), ElmConfig::default());
+        elm.info.protocol_number = "6".into();
+        elm.live_route = Some(Addressing {
+            header: "7E0".into(),
+            receive: "7E8".into(),
+            flow_control: false,
+        });
+        elm.route_now = true;
+        let got = elm.read_live_once(&[0x0C, 0x0D], true).unwrap();
+        assert_eq!(
+            got,
+            vec![
+                ("rpm".into(), 1000.0, Some(0x7E8)),
+                ("speed".into(), 20.0, Some(0x7E8)),
+            ]
+        );
     }
 }

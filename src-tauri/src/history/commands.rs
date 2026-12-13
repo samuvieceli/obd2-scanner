@@ -2,38 +2,87 @@
 
 use super::*;
 
+fn check_not_demo_history(state: &AppState) -> CmdResult<()> {
+    if state.is_demo() {
+        return Err(CmdError::other(
+            "demo_artifact",
+            "history unavailable in demo mode",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn rename_profile_and_enqueue(
+    state: &AppState,
+    vehicle: &HistoryVehicle,
+) -> CmdResult<()> {
+    if state.is_demo() {
+        return Err(CmdError::other(
+            "demo_artifact",
+            "cannot rename a profile during a demo",
+        ));
+    }
+    let renamed_ids = {
+        let _archive = state.history_io.lock().unwrap();
+        let ids = rename_profile(state, vehicle)?;
+        state.recorder.lock().unwrap().rename_profile(vehicle);
+        ids
+    };
+    for id in renamed_ids {
+        if let Ok((Kind::Session, source)) = parts(&id) {
+            state.postprocess.enqueue(source.to_owned(), None);
+        }
+    }
+    crate::debug::rename_active_vehicle(state, vehicle)?;
+    Ok(())
+}
+
 #[tauri::command]
 pub(crate) async fn history_rename_profile(
     app: AppHandle,
     vehicle: HistoryVehicle,
 ) -> CmdResult<()> {
     let vehicle = vehicle.normalized();
-    let name = vehicle
+    if !vehicle
         .profile_name
         .as_deref()
-        .filter(|name| !name.is_empty() && name.chars().count() <= 40)
-        .ok_or_else(|| CmdError::other("file", "missing profile name"))?;
-    let _ = name;
+        .is_some_and(|name| !name.is_empty() && name.chars().count() <= 40)
+    {
+        return Err(CmdError::other("file", "missing profile name"));
+    }
     if vehicle.identified_profile_id().is_none() || vehicle.demo {
         return Err(CmdError::other("file", "missing vehicle profile"));
     }
-    blocking(move || {
-        let state = app.state::<AppState>();
-        if state.is_demo() {
-            return Err(CmdError::other(
-                "demo_artifact",
-                "cannot rename a profile during a demo",
-            ));
-        }
-        {
-            let _archive = state.history_io.lock().unwrap();
-            let _ = rename_profile(&state, &vehicle)?;
-            state.recorder.lock().unwrap().rename_profile(&vehicle);
-        }
-        crate::debug::rename_active_vehicle(&state, &vehicle)?;
-        Ok(())
-    })
-    .await
+    blocking(move || rename_profile_and_enqueue(&app.state::<AppState>(), &vehicle)).await
+}
+
+pub(super) fn remove_profile_data_inner(
+    state: &AppState,
+    vehicle: &HistoryVehicle,
+) -> CmdResult<()> {
+    check_not_demo_history(state)?;
+    // Canonical lock order: derived_io -> history_io (prevents racing with postprocess-worker).
+    let _build = state.derived_io.lock().unwrap();
+    let _archive = state.history_io.lock().unwrap();
+    state
+        .recorder
+        .lock()
+        .unwrap()
+        .remove_profile_data(vehicle)?;
+    let root = root(state)?;
+    for item in list(&root)?
+        .into_iter()
+        .filter(|item| item.vehicle.belongs_to(vehicle))
+    {
+        remove_original_debug(state, &item)?;
+        remove_item(&root, &item)?;
+    }
+    let debug_root = state.debug_dir.lock().unwrap().clone();
+    if let Some(debug_root) = debug_root {
+        let active = crate::debug::DIARY.status().session;
+        remove_profile_diaries(&debug_root, vehicle, active.as_deref())?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -45,30 +94,7 @@ pub(crate) async fn history_remove_profile_data(
     if vehicle.identified_profile_id().is_none() || vehicle.demo {
         return Err(CmdError::other("file", "missing vehicle profile"));
     }
-    blocking(move || {
-        let state = app.state::<AppState>();
-        let _archive = state.history_io.lock().unwrap();
-        state
-            .recorder
-            .lock()
-            .unwrap()
-            .remove_profile_data(&vehicle)?;
-        let root = root(&state)?;
-        for item in list(&root)?
-            .into_iter()
-            .filter(|item| item.vehicle.belongs_to(&vehicle))
-        {
-            remove_original_debug(&state, &item)?;
-            remove_item(&root, &item)?;
-        }
-        let debug_root = state.debug_dir.lock().unwrap().clone();
-        if let Some(debug_root) = debug_root {
-            let active = crate::debug::DIARY.status().session;
-            remove_profile_diaries(&debug_root, &vehicle, active.as_deref())?;
-        }
-        Ok(())
-    })
-    .await
+    blocking(move || remove_profile_data_inner(&app.state::<AppState>(), &vehicle)).await
 }
 
 fn remove_profile_diaries(
@@ -234,58 +260,70 @@ pub(crate) async fn history_export_analysis(
     portuguese: Option<bool>,
 ) -> CmdResult<()> {
     let state = app.state::<AppState>();
+    // Check Demo mode BEFORE consuming the one-shot write grant (P18).
+    crate::check_not_demo_export(&state)?;
     let dest = files::write_grant(&state, &path, &["md"])?;
     blocking(move || {
         let state = app.state::<AppState>();
-        if state.is_demo() {
-            return Err(not_found());
-        }
+        crate::check_not_demo_export(&state)?;
         let portuguese = portuguese.unwrap_or_else(|| state.portuguese());
-        with_fresh_analysis(&state, &id, portuguese, |root, path| {
-            files::copy_atomic(path, &dest).map_err(io_error)?;
-            set_saved(root, &id, true)?;
-            Ok(())
-        })
+        // Read the validated analysis under the locks, then release them before
+        // writing to potentially slow external storage (USB drive).
+        let (root, content) = with_fresh_analysis(&state, &id, portuguese, |root, path| {
+            let content = fs::read(path).map_err(io_error)?;
+            Ok((root.to_path_buf(), content))
+        })?;
+        files::write_atomic(&dest, &content).map_err(io_error)?;
+        crate::debug::saved("analysis_export", &dest);
+        let _archive = state.history_io.lock().unwrap();
+        keep_after_export(&root, &id)
     })
     .await
+}
+
+pub(super) fn delete_history_item(state: &AppState, id: &str) -> CmdResult<()> {
+    check_not_demo_history(state)?;
+    // Canonical lock order: derived_io -> history_io (prevents racing with postprocess-worker).
+    let _build = state.derived_io.lock().unwrap();
+    let _archive = state.history_io.lock().unwrap();
+    let root = root(state)?;
+    let item = entry(&root, id)?;
+    remove_original_debug(state, &item)?;
+    remove_item(&root, &item)?;
+    state.postprocess.clear_failure(id);
+    Ok(())
 }
 
 #[tauri::command]
 pub(crate) async fn history_delete(app: AppHandle, id: String) -> CmdResult<()> {
-    blocking(move || {
-        let state = app.state::<AppState>();
-        let _archive = state.history_io.lock().unwrap();
-        let root = root(&state)?;
-        let item = entry(&root, &id)?;
-        remove_original_debug(&state, &item)?;
-        remove_item(&root, &item)?;
-        state.postprocess.clear_failure(&id);
-        Ok(())
-    })
-    .await
+    blocking(move || delete_history_item(&app.state::<AppState>(), &id)).await
+}
+
+pub(super) fn save_history_item(state: &AppState, id: &str) -> CmdResult<HistoryEntry> {
+    check_not_demo_history(state)?;
+    let _archive = state.history_io.lock().unwrap();
+    set_saved(&root(state)?, id, true)
 }
 
 #[tauri::command]
 pub(crate) async fn history_save(app: AppHandle, id: String) -> CmdResult<HistoryEntry> {
-    blocking(move || {
-        let state = app.state::<AppState>();
-        let _archive = state.history_io.lock().unwrap();
-        set_saved(&root(&state)?, &id, true)
-    })
-    .await
+    blocking(move || save_history_item(&app.state::<AppState>(), &id)).await
+}
+
+pub(super) fn unsave_history_item(state: &AppState, id: &str) -> CmdResult<HistoryEntry> {
+    check_not_demo_history(state)?;
+    let _archive = state.history_io.lock().unwrap();
+    let root = root(state)?;
+    // Returns the unpinned entry metadata even if `prune()` immediately removes
+    // it under the 30-day / 1 GiB retention policy.
+    let item = set_saved(&root, id, false)?;
+    prune(state, &root)?;
+    Ok(item)
 }
 
 #[tauri::command]
 pub(crate) async fn history_unsave(app: AppHandle, id: String) -> CmdResult<HistoryEntry> {
-    blocking(move || {
-        let state = app.state::<AppState>();
-        let _archive = state.history_io.lock().unwrap();
-        let root = root(&state)?;
-        let item = set_saved(&root, &id, false)?;
-        prune(&state, &root)?;
-        Ok(item)
-    })
-    .await
+    blocking(move || unsave_history_item(&app.state::<AppState>(), &id)).await
 }
 
 pub(super) fn add_annotation(
@@ -344,16 +382,20 @@ pub(crate) async fn history_add_annotation(
     .await
 }
 
+pub(super) fn load_history_recording_for_window(
+    state: &AppState,
+    id: &str,
+) -> CmdResult<files::SessionLoad> {
+    check_not_demo_history(state)?;
+    files::load_for_window(state, || load_recording(state, id))
+}
+
 #[tauri::command]
 pub(crate) async fn history_load_recording(
     app: AppHandle,
     id: String,
 ) -> CmdResult<files::SessionLoad> {
-    blocking(move || {
-        let state = app.state::<AppState>();
-        files::load_for_window(&state, || load_recording(&state, &id))
-    })
-    .await
+    blocking(move || load_history_recording_for_window(&app.state::<AppState>(), &id)).await
 }
 
 #[tauri::command]
@@ -377,34 +419,35 @@ pub(crate) async fn history_retry_processing(app: AppHandle, id: String) -> CmdR
     .await
 }
 
+pub(super) fn read_history_report(state: &AppState, id: &str) -> CmdResult<RecordingReport> {
+    check_not_demo_history(state)?;
+    let root = root(state)?;
+    let (kind, source) = parts(id)?;
+    if kind != Kind::Session {
+        return Err(not_found());
+    }
+    let report_path = root.join(source).join(REPORT_FILE);
+    let cached: Option<RecordingReport> = {
+        let _archive = state.history_io.lock().unwrap();
+        let meta = entry(&root, id)?;
+        if meta.report_diagnostics_revision == Some(meta.diagnostics_revision)
+            && report_path.exists()
+        {
+            read_optional_json(&report_path)?
+        } else {
+            None
+        }
+    };
+    if let Some(r) = cached {
+        return Ok(r);
+    }
+    let session = load_recording(state, id)?;
+    Ok(RecordingReport::from_session(&session))
+}
+
 #[tauri::command]
 pub(crate) async fn history_read_report(app: AppHandle, id: String) -> CmdResult<RecordingReport> {
-    blocking(move || {
-        let state = app.state::<AppState>();
-        let root = root(&state)?;
-        let (kind, source) = parts(&id)?;
-        if kind != Kind::Session {
-            return Err(not_found());
-        }
-        let report_path = root.join(source).join(REPORT_FILE);
-        let cached: Option<RecordingReport> = {
-            let _archive = state.history_io.lock().unwrap();
-            let meta = entry(&root, &id)?;
-            if meta.report_diagnostics_revision == Some(meta.diagnostics_revision)
-                && report_path.exists()
-            {
-                read_optional_json(&report_path)?
-            } else {
-                None
-            }
-        };
-        if let Some(r) = cached {
-            return Ok(r);
-        }
-        let session = load_recording(&state, &id)?;
-        Ok(RecordingReport::from_session(&session))
-    })
-    .await
+    blocking(move || read_history_report(&app.state::<AppState>(), &id)).await
 }
 
 #[tauri::command]

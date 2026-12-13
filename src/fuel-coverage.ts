@@ -38,6 +38,3 @@ export function fuelCoverageShare(readS: number | undefined, dueS: number | unde
   if (readS === undefined || dueS === undefined || !(dueS > 0)) return undefined;
   return Math.min(1, Math.max(0, readS / dueS));
 }
-
-/** Litres and cost can be shown (as the whole or as a partial value). */
-export const fuelTotalsShown = (c: FuelCoverage) => c !== "none";

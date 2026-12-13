@@ -161,6 +161,7 @@ impl AppState {
         *self.adapter.lock().unwrap() = None;
         *self.identity.lock().unwrap() = VehicleIdentity::default();
         self.terminal_changed_setup.store(false, Ordering::Relaxed);
+        debug::set_demo_capture(false);
     }
 
     fn is_demo(&self) -> bool {
@@ -172,6 +173,17 @@ impl AppState {
     }
 
     fn finish_recording(&self, expected: Option<&str>) -> Option<RecordingStatus> {
+        self.finish_recording_outcome(expected)
+            .map(|(status, _)| status)
+    }
+
+    /// Stops the active recording (or retries a pending raw save) and returns
+    /// the updated status plus the recording ID ONLY when a new non-empty
+    /// non-demo recording was actually archived to disk.
+    fn finish_recording_outcome(
+        &self,
+        expected: Option<&str>,
+    ) -> Option<(RecordingStatus, Option<String>)> {
         // Order the initial archive and any late diagnostics, but release the
         // live recorder before streaming large sessions to disk.
         let archive = self.history_io.lock().unwrap();
@@ -207,7 +219,11 @@ impl AppState {
             (recording_status(&recorder), finished, debug_col)
         };
         let mut status = status;
+        let mut archived_id = None;
         if let Some(((capture, end, duration), session)) = finished {
+            let will_archive = capture.vehicle.can_archive()
+                && !history::is_demo_session(&session)
+                && !session.frames.is_empty();
             let result = history::archive_session_raw_locked(
                 self,
                 &archive,
@@ -219,7 +235,12 @@ impl AppState {
             );
             let mut recorder = self.recorder.lock().unwrap();
             match result {
-                Ok(()) => recorder.pending_save = None,
+                Ok(()) => {
+                    recorder.pending_save = None;
+                    if will_archive {
+                        archived_id = Some(capture.id);
+                    }
+                }
                 Err(error) => {
                     if let Some(pending) = &mut recorder.pending_save {
                         pending.error = Some(error.clone());
@@ -228,16 +249,16 @@ impl AppState {
                 }
             }
         }
-        Some(status)
+        Some((status, archived_id))
     }
 
     fn stop_active_recording(&self, app: &AppHandle) {
         // A changed link can point to a different vehicle. Only a voluntary
         // stop can accept outstanding diagnostic reads on the same link.
         self.recording_scope.lock().unwrap().clear();
-        if let Some(status) = self.finish_recording(None) {
+        if let Some((status, archived_id)) = self.finish_recording_outcome(None) {
             if status.history_error.is_none()
-                && let Some(id) = status.last_id.clone()
+                && let Some(id) = archived_id
             {
                 self.enqueue_recording(id);
             }
@@ -633,9 +654,11 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while running the application")
         .run(|app, event| {
-            // Closing: the debug diary is written to the end.
+            // Closing: stop polling/adapter cleanly and flush the debug diary.
             if let tauri::RunEvent::Exit = event {
-                let _ = debug::stop(&app.state::<AppState>());
+                let state = app.state::<AppState>();
+                state.close_connection(app);
+                let _ = debug::stop(&state);
             }
         });
 }
@@ -1095,6 +1118,53 @@ mod tests {
         let demo_status = state.finish_recording(Some(&demo_id)).unwrap();
         assert!(demo_status.history_error.is_none());
         assert!(!history_root.join(&demo_id).exists());
+
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn stopping_zero_frame_recording_does_not_re_enqueue_previous_recording() {
+        let dir = std::env::temp_dir().join(format!("obd2-zero-frame-{}", uuid::Uuid::new_v4()));
+        let history_root = dir.join(history::DIR);
+        let state = AppState::default();
+        let _ = state.history_dir.set(history_root.clone());
+        *state.adapter.lock().unwrap() = Some(AdapterInfo {
+            version: "ELM327 v1.5".into(),
+            transport: "USB (COM4)".into(),
+            ..Default::default()
+        });
+        let vehicle = history::HistoryVehicle {
+            profile_id: Some("car-1".into()),
+            demo: false,
+            ..Default::default()
+        };
+
+        // First recording with 1 frame -> archived_id is Some(first_id).
+        let first_id = {
+            let mut r = state.recorder.lock().unwrap();
+            r.start(session_template(&state), vehicle.clone());
+            let id = r.active_id().unwrap().to_owned();
+            r.push(
+                obd_core::session::Frame {
+                    values: [("rpm", 900.0)].into(),
+                    ..Default::default()
+                },
+                std::time::Instant::now(),
+            );
+            id
+        };
+        let (status1, archived1) = state.finish_recording_outcome(None).unwrap();
+        assert_eq!(status1.last_id.as_deref(), Some(first_id.as_str()));
+        assert_eq!(archived1.as_deref(), Some(first_id.as_str()));
+
+        // Second recording with 0 frames -> keeps previous last_id, but archived_id MUST be None!
+        {
+            let mut r = state.recorder.lock().unwrap();
+            r.start(session_template(&state), vehicle);
+        }
+        let (status2, archived2) = state.finish_recording_outcome(None).unwrap();
+        assert_eq!(status2.last_id.as_deref(), Some(first_id.as_str()));
+        assert_eq!(archived2, None);
 
         std::fs::remove_dir_all(dir).unwrap();
     }

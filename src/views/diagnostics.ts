@@ -162,33 +162,35 @@ export function mount(root: HTMLElement) {
   };
 
   // Picture of the codes (and the freeze frame, if read) for a mechanic.
-  const shareBtn = button(t("share.copy"), async () => {
+  const shareBtn: HTMLButtonElement = button(t("share.copy"), () => {
     if (isDemo()) return;
-    const r = state.dtcs;
-    if (!r) {
-      toast(t("share.readFirst"), "info");
-      return;
-    }
-    const lines: Line[] = [];
-    const block = (title: string, items: DtcInfo[], available?: boolean) => {
-      lines.push({ text: `${title}: ${available === false ? t("dtc.unavailable") : items.length}`, bold: true, gap: true });
-      for (const d of items) lines.push({ tag: d.code, text: d.description });
-    };
-    block(t("dtc.stored"), r.stored, r.storedAvailable);
-    block(t("dtc.pending"), r.pending, r.pendingAvailable);
-    if (r.permanent.length) block(t("dtc.permanent"), r.permanent);
-    const patterns = dtcPatterns(r);
-    if (patterns.length) {
-      lines.push({ text: t("findings.dtcPatterns"), bold: true, gap: true });
-      for (const p of patterns) lines.push({ text: findingLine(p) });
-    }
-    const f = state.freeze;
-    if (f?.dtc) {
-      lines.push({ text: `${t("dtc.freezeFrame")} (${f.dtc.code})`, bold: true, gap: true });
-      for (const v of f.values.slice(0, 8)) lines.push({ text: `${pidText(v.key).name}: ${fmtValue(v.key, v.value)} ${unitOf(v.key)}` });
-    }
-    lines.push({ text: t("share.dtcNote"), muted: true, gap: true });
-    await copyCard(drawCard(t("dtc.title"), lines), "obd2-codigos");
+    void busy(shareBtn, async () => {
+      const r = state.dtcs;
+      if (!r) {
+        toast(t("share.readFirst"), "info");
+        return;
+      }
+      const lines: Line[] = [];
+      const block = (title: string, items: DtcInfo[], available?: boolean) => {
+        lines.push({ text: `${title}: ${available === false ? t("dtc.unavailable") : items.length}`, bold: true, gap: true });
+        for (const d of items) lines.push({ tag: d.code, text: d.description });
+      };
+      block(t("dtc.stored"), r.stored, r.storedAvailable);
+      block(t("dtc.pending"), r.pending, r.pendingAvailable);
+      if (r.permanent.length) block(t("dtc.permanent"), r.permanent);
+      const patterns = dtcPatterns(r);
+      if (patterns.length) {
+        lines.push({ text: t("findings.dtcPatterns"), bold: true, gap: true });
+        for (const p of patterns) lines.push({ text: findingLine(p) });
+      }
+      const f = state.freeze;
+      if (f?.dtc) {
+        lines.push({ text: `${t("dtc.freezeFrame")} (${f.dtc.code})`, bold: true, gap: true });
+        for (const v of f.values.slice(0, 8)) lines.push({ text: `${pidText(v.key).name}: ${fmtValue(v.key, v.value)} ${unitOf(v.key)}` });
+      }
+      lines.push({ text: t("share.dtcNote"), muted: true, gap: true });
+      await copyCard(drawCard(t("dtc.title"), lines), "obd2-codigos");
+    });
   }, "ghost", { title: t("share.help"), disabled: isDemo() });
 
   const readBtn = button(t("dtc.readCodes"), async () => {

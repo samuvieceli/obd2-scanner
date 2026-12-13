@@ -241,15 +241,19 @@ impl Perguntador {
     pub fn perguntar(&mut self, elm: &mut Elm327, central: Central, did: u16) -> Resultado {
         if self.rapido && self.pronto == Some(central) {
             match rapido(elm, did) {
-                Some(Resultado::Condicao(0x78)) => {
+                Rapido::Resultado(Resultado::Condicao(0x78)) => {
                     std::thread::sleep(Duration::from_millis(300));
                 }
-                Some(Resultado::Erro(e)) => {
+                Rapido::Resultado(Resultado::Erro(e)) => {
                     self.pronto = None;
                     return Resultado::Erro(e);
                 }
-                Some(r) => return r,
-                None => self.rapido = false,
+                Rapido::Resultado(r) => return r,
+                Rapido::MultiframeIncompleto => {
+                    // Resposta multi-frame cortada pelo dígito '1': refaz sem '1'
+                    // mantendo o modo rápido ativo para os próximos DIDs curtos.
+                }
+                Rapido::Recusado => self.rapido = false,
             }
         }
         let r = perguntar(elm, central, did);
@@ -269,28 +273,86 @@ impl Perguntador {
     }
 }
 
-/// `None`: o adaptador não aceitou o dígito.
-fn rapido(elm: &mut Elm327, did: u16) -> Option<Resultado> {
+enum Rapido {
+    Resultado(Resultado),
+    /// O adaptador não aceitou o dígito (`?`).
+    Recusado,
+    /// O dígito `'1'` cortou uma resposta ISO-TP multi-frame no primeiro quadro.
+    MultiframeIncompleto,
+}
+
+/// Detecta sinais de início de resposta ISO-TP multi-frame nas linhas brutas:
+/// linha de tamanho de 3 dígitos hex (`00C`, `014`), quadro indexado (`0: 62...`)
+/// ou PCI de primeiro quadro (`10 xx` com ou sem cabeçalho CAN).
+fn parece_multiframe(linhas: &[String]) -> bool {
+    linhas.iter().any(|linha| {
+        let trimmed = linha.trim();
+        if let Some((idx, rest)) = trimmed.split_once(':') {
+            let idx = idx.trim();
+            if idx.len() == 1
+                && u8::from_str_radix(idx, 16) == Ok(0)
+                && rest.bytes().any(|b| b.is_ascii_hexdigit())
+                && rest
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() || b.is_ascii_whitespace())
+            {
+                return true;
+            }
+        }
+        let compact: String = trimmed
+            .chars()
+            .filter(|c| !c.is_ascii_whitespace())
+            .collect();
+        if compact.is_empty() || !compact.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return false;
+        }
+        // Linha de tamanho ISO-TP (3 dígitos hex, ex.: "00C", "014").
+        if compact.len() == 3 {
+            return usize::from_str_radix(&compact, 16).is_ok_and(|n| n > 0);
+        }
+        // Primeiro quadro ISO-TP sem cabeçalho (`10 0C 62 ...`).
+        if compact.len() >= 4
+            && compact.len().is_multiple_of(2)
+            && u8::from_str_radix(&compact[..2], 16).is_ok_and(|pci| pci >> 4 == 1)
+        {
+            return true;
+        }
+        // Primeiro quadro com cabeçalho CAN 11-bit (`7E8 10 0C 62 ...`).
+        if compact.len() >= 7
+            && !compact.len().is_multiple_of(2)
+            && u16::from_str_radix(&compact[..3], 16).is_ok_and(|id| id <= 0x7FF)
+            && u8::from_str_radix(&compact[3..5], 16).is_ok_and(|pci| pci >> 4 == 1)
+        {
+            return true;
+        }
+        // Primeiro quadro com cabeçalho CAN 29-bit (`18DAF111 10 0C 62 ...`).
+        compact.len() >= 12
+            && compact.len().is_multiple_of(2)
+            && u32::from_str_radix(&compact[..8], 16).is_ok_and(|id| id <= 0x1FFF_FFFF)
+            && u8::from_str_radix(&compact[8..10], 16).is_ok_and(|pci| pci >> 4 == 1)
+    })
+}
+
+fn rapido(elm: &mut Elm327, did: u16) -> Rapido {
     let cmd = format!("22{did:04X}1");
     let bruto = match elm.raw_command(&cmd, Duration::from_millis(1_000)) {
         Ok(t) => t,
-        Err(e) => return Some(de_erro(e)),
+        Err(e) => return Rapido::Resultado(de_erro(e)),
     };
     let linhas = clean_lines(&bruto, &cmd);
     match check_errors(&linhas) {
-        Err(ObdError::UnknownCommand) => return None,
-        Err(e) => return Some(de_erro(e)),
+        Err(ObdError::UnknownCommand) => return Rapido::Recusado,
+        Err(e) => return Rapido::Resultado(de_erro(e)),
         Ok(()) => {}
     }
     let eco = did.to_be_bytes();
-    Some(
-        match filter_responses(assemble_messages(&linhas), 0x22, &eco) {
-            // Resposta só com o eco, sem dados: igual ao caminho normal.
-            Ok(m) if m[0].len() <= 1 + eco.len() => Resultado::Silencio,
-            Ok(m) => Resultado::Responde(m[0][1 + eco.len()..].to_vec()),
-            Err(e) => de_erro(e),
-        },
-    )
+    match filter_responses(assemble_messages(&linhas), 0x22, &eco) {
+        // Resposta só com o eco, sem dados: igual ao caminho normal.
+        Ok(m) if m[0].len() <= 1 + eco.len() => Rapido::Resultado(Resultado::Silencio),
+        Ok(m) => Rapido::Resultado(Resultado::Responde(m[0][1 + eco.len()..].to_vec())),
+        Err(ObdError::NoData) if parece_multiframe(&linhas) => Rapido::MultiframeIncompleto,
+        Err(e) => Rapido::Resultado(de_erro(e)),
+    }
 }
 
 /// Uma linha do arquivo da varredura: `DA11;005C;responde;7B`.
@@ -394,21 +456,31 @@ struct Catalogo {
     candidatas: Vec<Candidata>,
 }
 
+fn catalogo() -> &'static [Candidata] {
+    static CACHE: std::sync::OnceLock<Vec<Candidata>> = std::sync::OnceLock::new();
+    CACHE
+        .get_or_init(|| {
+            serde_json::from_str::<Catalogo>(include_str!("../data/candidatas_gm.json"))
+                .expect("candidatas_gm.json é válido")
+                .candidatas
+        })
+        .as_slice()
+}
+
 /// Candidatas do OBDb (gerado por `tools/obdb_gm_dids.py`).
 pub fn candidatas() -> Vec<Candidata> {
-    serde_json::from_str::<Catalogo>(include_str!("../data/candidatas_gm.json"))
-        .expect("candidatas_gm.json é válido")
-        .candidatas
+    catalogo().to_vec()
 }
 
 /// Nome que o OBDb dá a um identificador, quando tem.
 pub fn nome_obdb(central: Central, did: u16) -> Option<String> {
     let did = format!("{did:04X}");
-    candidatas()
-        .into_iter()
-        .find(|c| c.central == central.sigla() && c.did == did)
-        .and_then(|c| c.hipoteses.into_iter().next())
-        .map(|h| h.nome)
+    let sigla = central.sigla();
+    catalogo()
+        .iter()
+        .find(|c| c.central == sigla && c.did == did)
+        .and_then(|c| c.hipoteses.first())
+        .map(|h| h.nome.clone())
 }
 
 /// Ordem das perguntas: primeiro as candidatas do OBDb dessa central, depois
@@ -417,9 +489,10 @@ pub fn nome_obdb(central: Central, did: u16) -> Option<String> {
 pub fn ordem(central: Central, faixa: Option<(u16, u16)>, feitos: &HashSet<u16>) -> Vec<u16> {
     let mut vistos = feitos.clone();
     let mut out = Vec::new();
-    let cand = candidatas()
-        .into_iter()
-        .filter(|c| c.central == central.sigla())
+    let sigla = central.sigla();
+    let cand = catalogo()
+        .iter()
+        .filter(|c| c.central == sigla)
         .filter_map(|c| u16::from_str_radix(&c.did, 16).ok());
     let resto = faixa.into_iter().flat_map(|(a, b)| a..=b);
     for did in cand.chain(resto) {
@@ -646,5 +719,52 @@ mod tests {
     fn nome_vem_do_obdb() {
         assert!(nome_obdb(Central::Motor, 0x005C).unwrap().contains("oil"));
         assert_eq!(nome_obdb(Central::Motor, 0xABCD), None);
+    }
+
+    #[test]
+    fn rapido_refaz_sem_digito_quando_multiframe_e_cortado_mas_mantem_silencio() {
+        use obd_core::elm327::ElmConfig;
+        use obd_core::transport::scripted::ScriptedTransport;
+
+        // 1) Primeiro DID configura o endereço da central no Perguntador.
+        // 2) Segundo DID (0x1234) em modo rápido (`2212341`) recebe só o 1º quadro
+        //    ISO-TP cortado (`00A\r0: 62 12 34 AA BB CC\r>`): deve refazer sem `'1'`
+        //    (`221234`) e retornar os 7 bytes completos, mantendo `p.rapido = true`.
+        // 3) Terceiro DID (0x1235) em modo rápido recebe `NO DATA`: não deve refazer.
+        let t = ScriptedTransport::new()
+            .expect("ATSHDA11F1", "OK\r>")
+            .expect("ATCRA18DAF111", "OK\r>")
+            .expect("22005C", "62 00 5C 7B\r>")
+            .expect("2212341", "00A\r0: 62 12 34 AA BB CC\r>")
+            .expect(
+                "221234",
+                "00A\r0: 62 12 34 AA BB CC\r1: DD EE FF 11\r>",
+            )
+            .expect("2212351", "NO DATA\r>");
+        let mut elm = Elm327::new(Box::new(t), ElmConfig::default());
+        elm.info.protocol_number = "7".into();
+
+        let mut p = Perguntador::novo(true);
+        assert_eq!(
+            p.perguntar(&mut elm, Central::Motor, 0x005C),
+            Resultado::Responde(vec![0x7B])
+        );
+        assert_eq!(
+            p.perguntar(&mut elm, Central::Motor, 0x1234),
+            Resultado::Responde(vec![0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF, 0x11])
+        );
+        assert!(p.rapido, "modo rápido deve continuar ativo após multi-frame");
+        assert_eq!(
+            p.perguntar(&mut elm, Central::Motor, 0x1235),
+            Resultado::Silencio
+        );
+
+        // Testes diretos do detector de primeiro quadro ISO-TP.
+        assert!(parece_multiframe(&["00C".into(), "0: 62 12 34 01 02 03".into()]));
+        assert!(parece_multiframe(&["0: 62 12 34 01 02 03".into()]));
+        assert!(parece_multiframe(&["10 0C 62 12 34 01 02 03".into()]));
+        assert!(parece_multiframe(&["7E8 10 0C 62 12 34 01 02 03".into()]));
+        assert!(!parece_multiframe(&["NO DATA".into()]));
+        assert!(!parece_multiframe(&["62 12 34 01".into()]));
     }
 }

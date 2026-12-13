@@ -65,7 +65,10 @@ pub fn of(key: &str) -> ReadRate {
     if let Some(rate) = standard(key) {
         return rate;
     }
-    maker::read_rate(key).unwrap_or(ReadRate::Fast)
+    if key.starts_with(maker::KEY_PREFIX) {
+        return maker::read_rate(key).unwrap_or(ReadRate::Fast);
+    }
+    ReadRate::Fast
 }
 
 /// Standard parameters that may be read less often. Everything else

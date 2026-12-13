@@ -553,15 +553,25 @@ fn bits(data: &[u8], start: usize, len: usize, lsb_first: bool) -> Option<u64> {
     if len == 0 || len > 64 || start + len > data.len() * 8 {
         return None;
     }
-    let mut bytes = data.to_vec();
     if lsb_first && len > 8 {
         let first = start / 8;
-        let last = (first + len.div_ceil(8)).min(bytes.len());
-        bytes[first..last].reverse();
+        let end_byte = (start + len).div_ceil(8);
+        let span = end_byte - first;
+        let rev_len = len.div_ceil(8).min(data.len() - first);
+        let mut buf = [0u8; 9];
+        buf[..span].copy_from_slice(&data[first..end_byte]);
+        buf[..rev_len].reverse();
+        let offset = start % 8;
+        let mut v = 0u64;
+        for i in offset..offset + len {
+            let bit = (buf[i / 8] >> (7 - i % 8)) & 1;
+            v = (v << 1) | bit as u64;
+        }
+        return Some(v);
     }
     let mut v = 0u64;
     for i in start..start + len {
-        let bit = (bytes[i / 8] >> (7 - i % 8)) & 1;
+        let bit = (data[i / 8] >> (7 - i % 8)) & 1;
         v = (v << 1) | bit as u64;
     }
     Some(v)
@@ -629,7 +639,12 @@ mod tests {
         assert_eq!(bits(&[0b1010_0000], 0, 3, false), Some(0b101));
         assert_eq!(bits(&[0x00, 0b0001_0000], 11, 1, false), Some(1));
         assert_eq!(bits(&[0x34, 0x12], 0, 16, true), Some(0x1234));
+        assert_eq!(bits(&[0x78, 0x56, 0x34, 0x12], 0, 32, true), Some(0x1234_5678));
+        // Unaligned lsb_first spanning into an extra trailing byte.
+        assert_eq!(bits(&[0x11, 0x22, 0x33], 4, 16, true), Some(0x2113));
         assert_eq!(bits(&[0x01], 0, 16, false), None);
+        assert_eq!(bits(&[0x01, 0x02], 0, 0, false), None);
+        assert_eq!(bits(&[0x01; 9], 0, 65, false), None);
     }
 
     #[test]

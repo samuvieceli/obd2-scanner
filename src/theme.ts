@@ -12,9 +12,11 @@ export const THEME_SWATCH: Record<Exclude<Theme, "system">, string[]> = {
   paper: ["#f6f1e7", "#fffdf8", "#9a3412", "#2b2418"],
 };
 
+let activeTheme: Theme | null = null;
+
 // No imports here, so plain try/catch instead of ./storage: the screen sweep
 // (tools/varredura-telas.mjs) loads this file directly in Node.
-export function getTheme(): Theme {
+export function savedTheme(): Theme {
   try {
     const v = localStorage.getItem("theme");
     if (v && (THEMES as readonly string[]).includes(v)) return v as Theme;
@@ -24,7 +26,19 @@ export function getTheme(): Theme {
   return "dark";
 }
 
-export function applyTheme(theme: Theme = getTheme(), remember = true) {
+export function getTheme(): Theme {
+  if (activeTheme) return activeTheme;
+  try {
+    const attr = typeof document !== "undefined" ? document.documentElement?.getAttribute("data-theme") : null;
+    if (attr && (THEMES as readonly string[]).includes(attr)) return attr as Theme;
+  } catch {
+    /* ignore */
+  }
+  return savedTheme();
+}
+
+export function applyTheme(theme: Theme = savedTheme(), remember = true) {
+  activeTheme = theme;
   const root = document.documentElement;
   if (theme === "system") root.removeAttribute("data-theme");
   else root.setAttribute("data-theme", theme);

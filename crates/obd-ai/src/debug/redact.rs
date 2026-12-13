@@ -27,7 +27,10 @@
 use serde_json::Value;
 
 use super::{Cat, Dir, Event};
-use crate::privacy::{Filter, HIDDEN, Privacy};
+use crate::privacy::{
+    Filter, HIDDEN, Privacy, hide_ipv4, hide_mac_and_ble, hide_plates, hide_user_paths,
+    is_name_key, sensitive_key,
+};
 
 /// Commands whose answer holds the VIN or a serial number (normalized:
 /// upper case, no spaces).
@@ -41,6 +44,9 @@ pub struct Redactor {
     privacy: Privacy,
     names: Vec<String>,
     vins: Vec<String>,
+    /// Secrets learned via `learn()` / `event()` / `value()` so `rebuild()`
+    /// never discards them. Tuple is `(is_name_key, raw_text)`.
+    learned_secrets: Vec<(bool, String)>,
     filter: Filter,
     /// Last command sent, normalized.
     last_tx: String,
@@ -52,6 +58,7 @@ impl Redactor {
             privacy,
             names: Vec::new(),
             vins: Vec::new(),
+            learned_secrets: Vec::new(),
             filter: Filter::new(privacy, std::iter::empty::<&str>()),
             last_tx: String::new(),
         }
@@ -70,6 +77,9 @@ impl Redactor {
         let mut f = Filter::new(self.privacy, &self.names);
         for v in &self.vins {
             f.add_vin(v);
+        }
+        for (as_name, secret) in &self.learned_secrets {
+            f.add_learned(secret, *as_name);
         }
         self.filter = f;
     }
@@ -121,9 +131,65 @@ impl Redactor {
     }
 
     /// Learns the private texts of a settings snapshot or session details
-    /// (values under `vin`, `profile`... keys).
+    /// (values under `vin`, `profile`... keys), keeping them across rebuilds
+    /// and registering learned VINs for hex detection too.
     pub fn learn(&mut self, v: &Value) {
-        self.filter.learn(v);
+        self.learn_from(v);
+    }
+
+    fn learn_from(&mut self, v: &Value) {
+        match v {
+            Value::Object(map) => {
+                for (k, x) in map {
+                    if sensitive_key(k) && !x.is_object() {
+                        self.learn_all(x, is_name_key(k));
+                    }
+                    self.learn_from(x);
+                }
+                if let (Some(Value::String(k)), Some(x)) = (map.get("key"), map.get("value"))
+                    && sensitive_key(k)
+                {
+                    self.learn_all(x, is_name_key(k));
+                }
+            }
+            Value::Array(items) => items.iter().for_each(|x| self.learn_from(x)),
+            _ => {}
+        }
+    }
+
+    fn learn_all(&mut self, v: &Value, as_name: bool) {
+        match v {
+            Value::String(s) => {
+                let alnum: String = s
+                    .chars()
+                    .filter(char::is_ascii_alphanumeric)
+                    .map(|c| c.to_ascii_uppercase())
+                    .collect();
+                if alnum.len() >= 17 {
+                    if !self.vins.contains(&alnum) {
+                        self.vins.push(alnum);
+                    }
+                    self.filter.add_vin(s);
+                } else {
+                    let entry = (as_name, s.clone());
+                    if !self.learned_secrets.contains(&entry) {
+                        self.learned_secrets.push(entry);
+                    }
+                    self.filter.add_learned(s, as_name);
+                }
+            }
+            Value::Number(n) => {
+                let text = n.to_string();
+                let entry = (false, text.clone());
+                if !self.learned_secrets.contains(&entry) {
+                    self.learned_secrets.push(entry);
+                }
+                self.filter.add_learned(&text, false);
+            }
+            Value::Array(items) => items.iter().for_each(|x| self.learn_all(x, as_name)),
+            Value::Object(_) => self.learn_from(v),
+            _ => {}
+        }
     }
 
     /// Hides what may not leave, in place. Call for every event, in order.
@@ -140,11 +206,11 @@ impl Redactor {
         if self.privacy == Privacy::Full {
             return;
         }
-        if e.cat == Cat::Elm && e.dir == Some(Dir::Rx) {
-            let secret_cmd = SECRET_COMMANDS.iter().any(|c| self.last_tx.starts_with(c));
-            if secret_cmd || self.spells_known_vin(&e.text) {
-                e.text = mask_hex(&e.text);
-            }
+        if e.cat == Cat::Elm
+            && e.dir == Some(Dir::Rx)
+            && (is_secret_command(&self.last_tx) || self.spells_known_vin(&e.text))
+        {
+            e.text = mask_hex(&e.text);
         }
         if let Some(data) = e.data.as_mut() {
             if e.cat == Cat::System
@@ -154,7 +220,8 @@ impl Redactor {
             {
                 *path = HIDDEN.into();
             }
-            self.filter.learn(data);
+            self.learn_from(data);
+            self.hide_users_in_value(data);
             self.filter.apply(data);
             self.strings(data);
         }
@@ -166,7 +233,11 @@ impl Redactor {
         if self.privacy == Privacy::Full {
             return s.to_owned();
         }
-        hide_mac(&hide_user(&self.filter.text(s)))
+        // Apply `[usuário]` before `Filter::text` (which preserves already-masked
+        // `[...]` user segments while redacting secrets, VINs, IPs, BLE/MAC, plates).
+        let with_user = hide_user(s);
+        let filtered = self.filter.text(&with_user);
+        hide_plates(&hide_ipv4(&hide_mac(&filtered), HIDDEN), HIDDEN)
     }
 
     /// Any JSON value (session details), keys and texts.
@@ -174,14 +245,26 @@ impl Redactor {
         if self.privacy == Privacy::Full {
             return;
         }
-        self.filter.learn(v);
+        self.learn_from(v);
+        self.hide_users_in_value(v);
         self.filter.apply(v);
         self.strings(v);
     }
 
+    fn hide_users_in_value(&self, v: &mut Value) {
+        match v {
+            Value::String(s) => *s = hide_user(s),
+            Value::Array(items) => items.iter_mut().for_each(|x| self.hide_users_in_value(x)),
+            Value::Object(map) => map.values_mut().for_each(|x| self.hide_users_in_value(x)),
+            _ => {}
+        }
+    }
+
     fn strings(&self, v: &mut Value) {
         match v {
-            Value::String(s) => *s = hide_mac(&hide_user(s)),
+            Value::String(s) => {
+                *s = hide_plates(&hide_ipv4(&hide_mac(&hide_user(s)), HIDDEN), HIDDEN);
+            }
             Value::Array(items) => items.iter_mut().for_each(|x| self.strings(x)),
             Value::Object(map) => map.values_mut().for_each(|x| self.strings(x)),
             _ => {}
@@ -189,12 +272,13 @@ impl Redactor {
     }
 
     /// Whether the hex bytes of an answer spell a VIN already seen (or its
-    /// last 8 characters).
+    /// last 8 characters), both with spaces and in compact `ATS0` form.
     fn spells_known_vin(&self, text: &str) -> bool {
         if self.vins.is_empty() {
             return false;
         }
-        let spelled: String = hex_tokens(text)
+        let spelled: String = hex_bytes_any_format(text)
+            .into_iter()
             .filter_map(|b| vin_char(b).then_some(b as char))
             .collect();
         if spelled.len() < 8 {
@@ -206,11 +290,69 @@ impl Redactor {
     }
 }
 
-/// Bytes written as two hex digits between spaces.
-fn hex_tokens(text: &str) -> impl Iterator<Item = u8> + '_ {
-    text.split_whitespace()
-        .filter(|t| t.len() == 2)
-        .filter_map(|t| u8::from_str_radix(t, 16).ok())
+/// Whether `tx` (normalized uppercase, no spaces) reads a VIN or serial number,
+/// including UDS multi-DID service 0x22 requests carrying `F190` or `F18C`.
+fn is_secret_command(tx: &str) -> bool {
+    if SECRET_COMMANDS.iter().any(|c| tx.starts_with(c)) {
+        return true;
+    }
+    if let Some(rest) = tx.strip_prefix("22") {
+        let mut i = 0;
+        while i + 4 <= rest.len() {
+            let did = &rest[i..i + 4];
+            if did == "F190" || did == "F18C" {
+                return true;
+            }
+            i += 4;
+        }
+    }
+    false
+}
+
+/// Extracts hex bytes from spaced (`49 02 01 39`), frame-indexed compact
+/// (`0: 490201394257`) and headered compact (`7E81014490201394257`) answers.
+fn hex_bytes_any_format(text: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        let body = match trimmed.split_once(':') {
+            Some((idx, rest))
+                if idx.trim().len() == 1
+                    && idx.trim().bytes().all(|b| b.is_ascii_hexdigit()) =>
+            {
+                rest
+            }
+            _ => trimmed,
+        };
+        for tok in body.split_whitespace() {
+            if tok.len() == 2 {
+                if let Ok(b) = u8::from_str_radix(tok, 16) {
+                    out.push(b);
+                }
+            } else if tok.len() >= 4
+                && tok.len().is_multiple_of(2)
+                && tok.bytes().all(|b| b.is_ascii_hexdigit())
+            {
+                for i in (0..tok.len()).step_by(2) {
+                    if let Ok(b) = u8::from_str_radix(&tok[i..i + 2], 16) {
+                        out.push(b);
+                    }
+                }
+            } else if tok.len() >= 5
+                && !tok.len().is_multiple_of(2)
+                && tok.bytes().all(|b| b.is_ascii_hexdigit())
+            {
+                // 11-bit CAN compact line: 3-nibble ID + even payload bytes.
+                let payload = &tok[3..];
+                for i in (0..payload.len()).step_by(2) {
+                    if let Ok(b) = u8::from_str_radix(&payload[i..i + 2], 16) {
+                        out.push(b);
+                    }
+                }
+            }
+        }
+    }
+    out
 }
 
 /// A byte that may be a character of a VIN: digits and capital letters
@@ -219,9 +361,22 @@ fn vin_char(b: u8) -> bool {
     (b.is_ascii_digit() || b.is_ascii_uppercase()) && !matches!(b, b'I' | b'O' | b'Q')
 }
 
+/// Masks every byte that may be a VIN character in a compact even-length hex token.
+fn mask_compact_hex_token(tok: &str) -> String {
+    let mut out = String::with_capacity(tok.len());
+    for i in (0..tok.len()).step_by(2) {
+        let pair = &tok[i..i + 2];
+        match u8::from_str_radix(pair, 16) {
+            Ok(b) if vin_char(b) => out.push_str(MASKED_BYTE),
+            _ => out.push_str(pair),
+        }
+    }
+    out
+}
+
 /// The answer with every byte that may be a VIN character replaced by
-/// `**`. A line without spaces (`ATS0`) cannot be cut into bytes safely and
-/// is hidden whole when it is long.
+/// `**`. Compact (`ATS0`) lines without spaces, or compact hex payloads after
+/// a frame index (`0: 490201394257...`), are masked too.
 fn mask_hex(text: &str) -> String {
     text.split('\n')
         .map(|line| {
@@ -235,15 +390,39 @@ fn mask_hex(text: &str) -> String {
                     line.to_owned()
                 };
             }
-            line.split(' ')
-                .map(|tok| {
-                    let byte = (tok.len() == 2)
-                        .then(|| u8::from_str_radix(tok, 16).ok())
-                        .flatten();
-                    match byte {
-                        Some(b) if vin_char(b) => MASKED_BYTE,
-                        _ => tok,
+            let tokens: Vec<&str> = line.split(' ').collect();
+            let count = tokens.len();
+            tokens
+                .into_iter()
+                .enumerate()
+                .map(|(idx, tok)| {
+                    if idx == 0
+                        && count > 1
+                        && tok.len() == 8
+                        && tok.bytes().all(|b| b.is_ascii_hexdigit())
+                    {
+                        // Keep 29-bit CAN header intact.
+                        return tok.to_owned();
                     }
+                    if tok.len() == 2 {
+                        let byte = u8::from_str_radix(tok, 16).ok();
+                        return match byte {
+                            Some(b) if vin_char(b) => MASKED_BYTE.to_owned(),
+                            _ => tok.to_owned(),
+                        };
+                    }
+                    if tok.len() >= 4
+                        && tok.len().is_multiple_of(2)
+                        && tok.bytes().all(|b| b.is_ascii_hexdigit())
+                    {
+                        return mask_compact_hex_token(tok);
+                    }
+                    if tok.len() > 8
+                        && tok.bytes().all(|b| b.is_ascii_hexdigit() || b == b':')
+                    {
+                        return HIDDEN.to_owned();
+                    }
+                    tok.to_owned()
                 })
                 .collect::<Vec<_>>()
                 .join(" ")
@@ -252,68 +431,15 @@ fn mask_hex(text: &str) -> String {
         .join("\n")
 }
 
-/// `C:\Users\<name>\...` (any drive, either slash, any case) with the name
-/// replaced.
+/// `C:\Users\<name>\...`, `C:\\Users\\<name>\\...`, and `/home/<name>/...`
+/// with the user name replaced by [`USER`].
 fn hide_user(s: &str) -> String {
-    let lower = s.to_ascii_lowercase();
-    let mut out = String::with_capacity(s.len());
-    let mut last = 0;
-    let mut from = 0;
-    while let Some(pos) = lower[from..].find("users") {
-        let at = from + pos;
-        let after = at + "users".len();
-        from = after;
-        let before_ok = at > 0 && matches!(s.as_bytes()[at - 1], b'\\' | b'/');
-        let sep = s.as_bytes().get(after).copied();
-        if !before_ok || !matches!(sep, Some(b'\\' | b'/')) {
-            continue;
-        }
-        let name_start = after + 1;
-        let name_end = s[name_start..]
-            .find(['\\', '/', '"', '\'', '\n', ',', ';'])
-            .map_or(s.len(), |i| name_start + i);
-        if name_end == name_start || s[name_start..name_end].eq_ignore_ascii_case("public") {
-            continue;
-        }
-        out.push_str(&s[last..name_start]);
-        out.push_str(USER);
-        last = name_end;
-        from = name_end;
-    }
-    out.push_str(&s[last..]);
-    out
+    hide_user_paths(s, USER)
 }
 
-/// Bluetooth addresses `AA:BB:CC:DD:EE:FF` (or with `-`) keep only their
-/// first half.
+/// Bluetooth addresses (separated, `BTHENUM` 12-hex, and `BLE ` identifiers).
 fn hide_mac(s: &str) -> String {
-    let b = s.as_bytes();
-    if b.len() < 17 {
-        return s.to_owned();
-    }
-    let mut out = String::with_capacity(s.len());
-    let mut i = 0;
-    let mut last = 0;
-    while i + 17 <= b.len() {
-        let w = &b[i..i + 17];
-        let sep = w[2];
-        let is_mac = matches!(sep, b':' | b'-')
-            && (0..6).all(|k| w[k * 3].is_ascii_hexdigit() && w[k * 3 + 1].is_ascii_hexdigit())
-            && (0..5).all(|k| w[k * 3 + 2] == sep)
-            && b.get(i + 17)
-                .is_none_or(|c| !c.is_ascii_hexdigit() && *c != sep);
-        if is_mac {
-            let sep = sep as char;
-            out.push_str(&s[last..i + 8]);
-            out.push_str(&format!("{sep}xx{sep}xx{sep}xx"));
-            i += 17;
-            last = i;
-        } else {
-            i += 1;
-        }
-    }
-    out.push_str(&s[last..]);
-    out
+    hide_mac_and_ble(s, HIDDEN)
 }
 
 #[cfg(test)]
@@ -364,7 +490,8 @@ mod tests {
     /// hex bytes.
     fn leaks(text: &str) -> bool {
         let letters: String = text.chars().filter(char::is_ascii_alphanumeric).collect();
-        let bytes: String = hex_tokens(text)
+        let bytes: String = hex_bytes_any_format(text)
+            .into_iter()
             .map(|b| b as char)
             .filter(char::is_ascii_alphanumeric)
             .collect();
@@ -498,5 +625,88 @@ mod tests {
         r.set_privacy(Privacy::Full);
         assert_eq!(r.privacy(), Privacy::Full);
         assert_eq!(r.text(VIN), VIN);
+    }
+
+    #[test]
+    fn rebuild_preserves_learned_secrets_and_registers_learned_vins_for_hex() {
+        let mut r = Redactor::new(Privacy::Private);
+        r.learn(&json!({"profile": "Carro da Ana", "vin": VIN, "owner": "Ana"}));
+        // Calling add_name triggers rebuild(): previously learned secrets & VIN must survive.
+        r.add_name("Outro Perfil");
+        assert!(!r.text("perfil Carro da Ana").contains("Ana"));
+        assert_eq!(r.text("relatorio_ana_2026.pdf"), "relatorio_[oculto]_2026.pdf");
+
+        // Learned VIN must also be detected in hex replies after an unrelated command.
+        let mut tx = elm(Dir::Tx, "22F1A0");
+        r.event(&mut tx);
+        let mut rx = elm(Dir::Rx, &format!("62F1A0{}", VIN.bytes().map(|b| format!("{b:02X}")).collect::<String>()));
+        r.event(&mut rx);
+        assert!(!rx.text.contains("394257"), "{}", rx.text);
+    }
+
+    #[test]
+    fn compact_ats0_frame_indexed_and_multi_did_secret_commands_are_masked() {
+        let b: Vec<String> = VIN.bytes().map(|b| format!("{b:02X}")).collect();
+        let compact_indexed = format!(
+            "014\n0: 490201{}\n1: {}\n2: {}",
+            b[..3].concat(),
+            b[3..10].concat(),
+            b[10..].concat()
+        );
+        let mut r = Redactor::new(Privacy::Private);
+        let mut tx = elm(Dir::Tx, "0902");
+        r.event(&mut tx);
+        let mut rx = elm(Dir::Rx, &compact_indexed);
+        r.event(&mut rx);
+        assert!(rx.text.contains("0: 490201******"), "{}", rx.text);
+        assert!(!rx.text.contains("394257"), "{}", rx.text);
+
+        // Known VIN in compact ATS0 form after a non-secret command is detected by spells_known_vin.
+        let mut r2 = Redactor::new(Privacy::Private);
+        r2.add_vin(VIN);
+        let mut tx = elm(Dir::Tx, "22F1AA");
+        r2.event(&mut tx);
+        let mut rx = elm(Dir::Rx, &compact_indexed);
+        r2.event(&mut rx);
+        assert!(!rx.text.contains("394257"), "{}", rx.text);
+
+        // Multi-DID UDS 22 request containing F190 or F18C is recognized as secret.
+        assert!(is_secret_command("22F187F190"));
+        assert!(is_secret_command("22F187F18C"));
+        assert!(is_secret_command("22F187F1901"));
+        assert!(!is_secret_command("22F187"));
+        assert!(!is_secret_command("2200F19000"));
+        let mut r3 = Redactor::new(Privacy::Private);
+        let mut tx = elm(Dir::Tx, "22 F1 87 F1 90");
+        r3.event(&mut tx);
+        let mut rx = elm(Dir::Rx, &format!("62 F1 87 01 F1 90 {}", hex(VIN)));
+        r3.event(&mut rx);
+        assert!(!leaks(&rx.text), "{}", rx.text);
+    }
+
+    #[test]
+    fn hides_escaped_paths_linux_home_unseparated_macs_ips_and_plates() {
+        let r = Redactor::new(Privacy::Private);
+        assert_eq!(
+            r.text(r"C:\\Users\\samue\\AppData\\Local\\obd.log"),
+            r"C:\\Users\\[usuário]\\AppData\\Local\\obd.log"
+        );
+        assert_eq!(
+            r.text("abrir /home/samuel/logs/obd.jsonl agora"),
+            "abrir /home/[usuário]/logs/obd.jsonl agora"
+        );
+        assert_eq!(
+            r.text(r"BTHENUM\{00001101-0000-1000-8000-00805f9b34fb}_LOCALMFG&0002\7&12345678&0&001DA568988B_C00000000"),
+            r"BTHENUM\{00001101-0000-1000-8000-00805f9b34fb}_LOCALMFG&0002\7&12345678&0&001DA5xxxxxx_C00000000"
+        );
+        assert_eq!(r.text("BLE 001DA568988B"), "BLE 001DA5xxxxxx");
+        assert_eq!(r.text("Wi-Fi 192.168.0.10:35000"), "Wi-Fi [oculto]:35000");
+        assert_eq!(
+            r.text("placa ABC-1234 e mercosul ABC1D23"),
+            "placa [oculto] e mercosul [oculto]"
+        );
+        // Negative cases: DTCs, normal hex, protocols stay intact.
+        assert_eq!(r.text("DTC P0171 U0100 B1234 C0035"), "DTC P0171 U0100 B1234 C0035");
+        assert_eq!(r.text("ISO-9141 KWP-2000 41 0C 1A F8"), "ISO-9141 KWP-2000 41 0C 1A F8");
     }
 }

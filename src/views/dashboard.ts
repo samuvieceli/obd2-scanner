@@ -129,7 +129,9 @@ function syncMark(b: HTMLButtonElement) {
 
 // One listener for every mark button on screen: a listener per button kept
 // each visited screen alive after leaving it (nothing removed it).
-on("recording", () => document.querySelectorAll<HTMLButtonElement>(".mark-btn").forEach(syncMark));
+on("recording", () => {
+  if (typeof document !== "undefined") document.querySelectorAll<HTMLButtonElement>(".mark-btn").forEach(syncMark);
+});
 
 export function mount(root: HTMLElement) {
   const page = h("div", { class: "page" });
@@ -689,25 +691,33 @@ export function mount(root: HTMLElement) {
       tripActions.append(h("p", { class: "muted small" }, t("trip.disabled")), toggleButton(), links());
       return;
     }
-    const noPrice = tripCost(1, profile().fuel, state.latest.ethanol_percent, prefs().fuelPrices, prefs().fuelRegion).cost === undefined;
+    const p = profile();
+    const receiving = hasLiveReadings();
+    const map = trip.source === "map" || (trip.source === null && p.fuelMethod === "map" && !dieselVehicle());
+    const needDisplacement = !playback && receiving && map && p.displacementL === null && !notSaving();
+    const noPrice = tripCost(1, p.fuel, state.latest.ethanol_percent, prefs().fuelPrices, prefs().fuelRegion).cost === undefined;
     // Most Brazilian flex cars do not report the ethanol share (PID 52): in
     // "auto" the program would silently assume gasoline and show too low a
     // consumption with ethanol in the tank. Ask instead, with one click.
-    const flexBlind = profile().fuel === "auto" && !playback && (trip.source === "maf" || trip.source === "map") && state.latest.ethanol_percent === undefined;
+    const flexBlind = p.fuel === "auto" && !playback && !notSaving() && (trip.source === "maf" || trip.source === "map") && state.latest.ethanol_percent === undefined;
     const m = playback ? undefined : meters();
     const cal = playback ? null : calibrationMethod();
     const f = playback ? null : fillTracker();
     const filling = f && f.method === cal ? f : null;
-    const key = `${cal}|${filling?.since ?? ""}|${cal ? calibratedFills(cal) : 0}|${playback}|${lastDrive?.endedAt ?? ""}|${noPrice}|${flexBlind}|${getLang()}|${m?.a.running}|${m?.b.running}|${profile().id}|${profile().fuel}`;
+    const key = `${cal}|${filling?.since ?? ""}|${cal ? calibratedFills(cal) : 0}|${playback}|${lastDrive?.endedAt ?? ""}|${noPrice}|${flexBlind}|${needDisplacement}|${notSaving()}|${getLang()}|${m?.a.running}|${m?.b.running}|${p.id}|${p.fuel}`;
     if (key === actionsFor) return;
     actionsFor = key;
     clear(tripActions);
+    if (needDisplacement) {
+      tripActions.append(button(t("engine.enterDisplacement"), goToDisplacement, "ghost"));
+    }
     if (!playback && dieselVehicle() && !!state.adapter && !isSupported("fuel_rate")) {
       tripActions.append(h("p", { class: "muted small" }, t("trip.dieselNoRate")));
     }
     if (flexBlind) {
       const pair = flexPair(prefs().fuelRegion);
       const pick = (fuel: FuelId) => () => {
+        if (notSaving() || state.deletingProfile) return;
         saveProfile({ fuel });
         emit("profile");
         actionsFor = "";
@@ -782,12 +792,79 @@ export function mount(root: HTMLElement) {
     return h("details", { class: "help refuel-box", open: filling }, h("summary", null, t("refuel.advanced")), head, body);
   };
 
+  type LiveTripView = {
+    sourceWrap: HTMLElement;
+    sourceBadge: HTMLElement;
+    instantVal: HTMLElement;
+    headStatus: Record<TripId, HTMLElement>;
+    cells: Record<"avg" | "dist" | "speed" | "fuel" | "time" | "cost", Record<TripId, HTMLElement>>;
+    costRow: HTMLElement;
+    fillProgress: HTMLElement;
+  };
+  let liveTripView: LiveTripView | null = null;
+  const ensureLiveTripView = (): LiveTripView => {
+    if (liveTripView) return liveTripView;
+    clear(tripData);
+    const sourceBadge = h("span", { class: "badge" });
+    const sourceWrap = h("p", { class: "row wrap", hidden: true }, sourceBadge);
+    const instantVal = h("strong", null, "—");
+    const headStatus = {} as Record<TripId, HTMLElement>;
+    const headCols = TRIP_IDS.map((id) => {
+      const st = h("span", { class: "small muted" });
+      headStatus[id] = st;
+      return h("th", { class: "num" }, t(`trip.meter.${id}`), h("br"), st);
+    });
+    const makeRow = (label: string) => {
+      const rowCells = {} as Record<TripId, HTMLElement>;
+      const tr = h(
+        "tr",
+        null,
+        h("th", null, label),
+        ...TRIP_IDS.map((id) => {
+          const td = h("td", { class: "num" }, "—");
+          rowCells[id] = td;
+          return td;
+        }),
+      );
+      return { tr, rowCells };
+    };
+    const avgR = makeRow(t("trip.average"));
+    const distR = makeRow(t("trip.distance"));
+    const speedR = makeRow(t("trip.avgSpeed"));
+    const fuelR = makeRow(t("trip.fuel"));
+    const timeR = makeRow(t("trip.time"));
+    const costR = makeRow(t("cost.trip"));
+    const fillProgress = h("p", { class: "muted small", hidden: true });
+    tripData.append(
+      sourceWrap,
+      h("div", { class: "kv-row" }, h("span", { class: "muted" }, t("trip.instant")), instantVal),
+      h(
+        "table",
+        { class: "table trip-table" },
+        h("thead", null, h("tr", null, h("th", null, ""), headCols)),
+        h("tbody", null, avgR.tr, distR.tr, speedR.tr, fuelR.tr, timeR.tr, costR.tr),
+      ),
+      fillProgress,
+    );
+    liveTripView = {
+      sourceWrap,
+      sourceBadge,
+      instantVal,
+      headStatus,
+      cells: { avg: avgR.rowCells, dist: distR.rowCells, speed: speedR.rowCells, fuel: fuelR.rowCells, time: timeR.rowCells, cost: costR.rowCells },
+      costRow: costR.tr,
+      fillProgress,
+    };
+    return liveTripView;
+  };
+
   const renderTrip = () => {
-    const tripBox = tripData;
-    if (tripBox.hasChildNodes()) clear(tripBox);
     renderTripActions();
-    if (!state.playback && !prefs().tripComputer) return;
-    const row = (label: string, value: string) => h("div", { class: "kv-row" }, h("span", { class: "muted" }, label), h("strong", null, value));
+    if (!state.playback && !prefs().tripComputer) {
+      tripData.hidden = true;
+      return;
+    }
+    tripData.hidden = false;
     const receiving = hasLiveReadings();
     let instant = "—";
     if (receiving || state.playback) {
@@ -802,64 +879,55 @@ export function mount(root: HTMLElement) {
     };
     const speedText = (v: number | undefined) => (v !== undefined ? `${fmtNum(toDisplay("km/h", v), 0)} ${displayUnit("km/h")}` : "—");
     if (!state.playback) {
+      const view = ensureLiveTripView();
       const p = profile();
       const map = trip.source === "map" || (trip.source === null && p.fuelMethod === "map" && !dieselVehicle());
       if (receiving && map && (p.displacementL === null || p.volumetricEff === null)) instant = t("engine.unavailable");
-      // Trip A and Trip B side by side, the instant consumption shared above.
       const m = meters();
-      const cost = (fuelL: number) => tripCost(fuelL, profile().fuel, state.latest.ethanol_percent, prefs().fuelPrices, prefs().fuelRegion).cost;
-      const line = (label: string, f: (id: TripId) => string) =>
-        h("tr", null, h("th", null, label), ...TRIP_IDS.map((id) => h("td", { class: "num" }, f(id))));
-      const meterHead = (id: TripId) => {
-        const counting = m[id].running && receiving;
-        const label = counting ? "trip.counting" : m[id].running ? "trip.waiting" : "trip.paused";
-        return h("th", { class: "num" }, t(`trip.meter.${id}`), h("br"), h("span", { class: counting ? "small ok-text" : "small muted" }, t(label)));
-      };
+      const cost = (fuelL: number) => tripCost(fuelL, p.fuel, state.latest.ethanol_percent, prefs().fuelPrices, prefs().fuelRegion).cost;
       const method = trip.source ?? (!dieselVehicle() && p.fuelMethod ? p.fuelMethod : p.fuelMethod === "pid" ? "pid" : null);
       const sourceText = isDemo() ? t("engine.demo") : method === "map"
         ? t(calibratedFills("map") ? p.turbo ? "engine.calibratedTurbo" : "engine.calibratedMap" : p.turbo ? "engine.estimatedTurbo" : "engine.estimated")
         : method ? t(`trip.source.${method}`) : null;
+      view.sourceWrap.hidden = !sourceText;
       if (sourceText) {
         const okSource = method === "pid" || ((method === "maf" || method === "map") && calibratedFills(method));
-        tripBox.append(h("p", { class: "row wrap" }, h("span", { class: `badge ${okSource ? "badge-ok" : ""}` }, sourceText)));
+        view.sourceBadge.className = `badge ${okSource ? "badge-ok" : ""}`;
+        view.sourceBadge.textContent = sourceText;
       }
-      tripBox.append(
-        row(t("trip.instant"), instant),
-        h(
-          "table",
-          { class: "table trip-table" },
-          h(
-            "thead",
-            null,
-            h("tr", null, h("th", null, ""), TRIP_IDS.map(meterHead)),
-          ),
-          h(
-            "tbody",
-            null,
-            line(t("trip.average"), (id) => {
-              const a = average(m[id]);
-              return a !== undefined ? fmtEconomy(a) : "—";
-            }),
-            line(t("trip.distance"), (id) => `${fmtNum(toDisplay("km", m[id].distanceKm), 1)} ${displayUnit("km")}`),
-            line(t("trip.avgSpeed"), (id) => speedText(averageSpeed(m[id]))),
-            line(t("trip.fuel"), (id) => m[id].fuelTimeS || m[id].fuelL > 0 ? volumeText(m[id].fuelL) : "—"),
-            line(t("trip.time"), (id) => duration(m[id].timeS)),
-            ...(cost(1) !== undefined ? [line(t("cost.trip"), (id) => m[id].fuelTimeS || m[id].fuelL > 0 ? money(cost(m[id].fuelL) ?? 0) : "—")] : []),
-          ),
-        ),
-      );
+      view.instantVal.textContent = instant;
+      const hasCost = cost(1) !== undefined;
+      view.costRow.hidden = !hasCost;
+      for (const id of TRIP_IDS) {
+        const counting = m[id].running && receiving;
+        const label = counting ? "trip.counting" : m[id].running ? "trip.waiting" : "trip.paused";
+        view.headStatus[id].className = counting ? "small ok-text" : "small muted";
+        view.headStatus[id].textContent = t(label);
+        const a = average(m[id]);
+        view.cells.avg[id].textContent = a !== undefined ? fmtEconomy(a) : "—";
+        view.cells.dist[id].textContent = `${fmtNum(toDisplay("km", m[id].distanceKm), 1)} ${displayUnit("km")}`;
+        view.cells.speed[id].textContent = speedText(averageSpeed(m[id]));
+        view.cells.fuel[id].textContent = m[id].fuelTimeS || m[id].fuelL > 0 ? volumeText(m[id].fuelL) : "—";
+        view.cells.time[id].textContent = duration(m[id].timeS);
+        if (hasCost) {
+          view.cells.cost[id].textContent = m[id].fuelTimeS || m[id].fuelL > 0 ? money(cost(m[id].fuelL) ?? 0) : "—";
+        }
+      }
       const f = fillTracker();
-      const correction = f?.method === "map" ? p.volumetricEff : p.mafFactor;
-      if (f && f.method === calibrationMethod())
-        tripBox.append(
-          h("p", { class: "muted small" }, correction === null ? t("refuel.progressDistance", { dist: distanceText(f.distanceKm) })
-            : t("refuel.progress", { dist: distanceText(f.distanceKm), vol: volumeText(f.baseL * correction) })),
-        );
-      if (receiving && map && p.displacementL === null && !notSaving()) {
-        tripBox.append(button(t("engine.enterDisplacement"), goToDisplacement, "ghost"));
+      const showFill = !!f && f.method === calibrationMethod();
+      view.fillProgress.hidden = !showFill;
+      if (showFill && f) {
+        const correction = f.method === "map" ? p.volumetricEff : p.mafFactor;
+        view.fillProgress.textContent = correction === null
+          ? t("refuel.progressDistance", { dist: distanceText(f.distanceKm) })
+          : t("refuel.progress", { dist: distanceText(f.distanceKm), vol: volumeText(f.baseL * correction) });
       }
       return;
     }
+    liveTripView = null;
+    const tripBox = tripData;
+    if (tripBox.hasChildNodes()) clear(tripBox);
+    const row = (label: string, value: string) => h("div", { class: "kv-row" }, h("span", { class: "muted" }, label), h("strong", null, value));
     {
       const avg = average(trip);
       const context = replayFuelSnapshot();
@@ -967,7 +1035,15 @@ export function mount(root: HTMLElement) {
       refreshPicker();
     }),
     on("recording", renderToolbar),
-    on("car-save", renderToolbar),
+    on("profile", () => {
+      actionsFor = "";
+      renderTrip();
+    }),
+    on("car-save", () => {
+      renderToolbar();
+      actionsFor = "";
+      renderTrip();
+    }),
     on("connection", () => {
       renderToolbar();
       renderCards();

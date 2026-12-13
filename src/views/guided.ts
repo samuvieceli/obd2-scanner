@@ -405,12 +405,37 @@ function o2Panel(box: HTMLElement): () => void {
     while (i > 0 && s.t[i - 1] >= from) i--;
     const x = s.t.slice(i);
     const post = postKey ? state.history.get(postKey) : undefined;
-    // Align the downstream values on the upstream timestamps (same frames).
-    const postVals = x.map((tt) => {
-      if (!post) return null;
-      const j = post.t.lastIndexOf(tt);
-      return j >= 0 ? post.v[j] : null;
-    });
+    // Align the downstream values on the upstream timestamps (same frames) in O(N + M).
+    let postVals: (number | null)[];
+    if (!post || !post.t.length) {
+      postVals = x.map(() => null);
+    } else {
+      postVals = new Array(x.length);
+      const pt = post.t;
+      const pv = post.v;
+      const pn = pt.length;
+      let lo = 0;
+      let hi = pn;
+      const firstX = x[0];
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (pt[mid] < firstX) lo = mid + 1;
+        else hi = mid;
+      }
+      let j = lo;
+      for (let k = 0; k < x.length; k++) {
+        const tt = x[k];
+        while (j < pn && pt[j] < tt) j++;
+        if (j < pn && pt[j] === tt) {
+          let last = j;
+          while (last + 1 < pn && pt[last + 1] === tt) last++;
+          postVals[k] = pv[last];
+          j = last;
+        } else {
+          postVals[k] = null;
+        }
+      }
+    }
     plot.setData([x, s.v.slice(i), postVals]);
   };
 
@@ -484,23 +509,31 @@ function o2Panel(box: HTMLElement): () => void {
     historyEl.append(h("p", { class: "muted small" }, t("o2test.mode06")));
   };
 
+  const phaseTitle = h("h2");
+  const phaseDesc = h("p");
+  const phaseProg = h("progress", { max: 1, value: 0, hidden: true });
+  const phaseStats = h("p", { class: "muted small" });
+  statusEl.append(phaseTitle, phaseDesc, phaseProg, phaseStats);
+  let renderedPhase = "";
+  let renderedResult: O2Result | undefined;
+
   const render = () => {
     const ph = test.phase;
-    clear(statusEl);
     const rpm = state.latest.rpm;
     const cool = state.latest.coolant_temp;
-    statusEl.append(
-      h("h2", null, t(`o2test.phase.${ph}`)),
-      h("p", null, t(`o2test.do.${ph}`, { warm: WARM_C, lo: RPM_RANGE[0], hi: RPM_RANGE[1], s: WINDOW_S })),
-      ph === "measuring" ? h("progress", { max: 1, value: test.progress() }) : "",
-      h(
-        "p",
-        { class: "muted small" },
-        `${pidText("rpm").short}: ${rpm === undefined ? "—" : fmtNum(rpm, 0)} · ${pidText("coolant_temp").short}: ${cool === undefined ? "—" : `${fmtValue("coolant_temp", cool)} ${unitOf("coolant_temp")}`} · `,
-        t("guided.rate", { rate: fmtNum(state.rateHz, 1) }),
-      ),
-    );
-    renderResult(test.result);
+    if (ph !== renderedPhase) {
+      renderedPhase = ph;
+      phaseTitle.textContent = t(`o2test.phase.${ph}`);
+      phaseDesc.textContent = t(`o2test.do.${ph}`, { warm: WARM_C, lo: RPM_RANGE[0], hi: RPM_RANGE[1], s: WINDOW_S });
+      phaseProg.hidden = ph !== "measuring";
+    }
+    if (ph === "measuring") phaseProg.value = test.progress();
+    phaseStats.textContent =
+      `${pidText("rpm").short}: ${rpm === undefined ? "—" : fmtNum(rpm, 0)} · ${pidText("coolant_temp").short}: ${cool === undefined ? "—" : `${fmtValue("coolant_temp", cool)} ${unitOf("coolant_temp")}`} · ${t("guided.rate", { rate: fmtNum(state.rateHz, 1) })}`;
+    if (test.result !== renderedResult) {
+      renderedResult = test.result;
+      renderResult(test.result);
+    }
     renderDemo();
   };
 
@@ -532,6 +565,23 @@ function o2Panel(box: HTMLElement): () => void {
     historyEl,
   );
 
+  let raf = 0;
+  let pendingRender = false;
+  const scheduleUi = (renderToo: boolean) => {
+    if (renderToo) pendingRender = true;
+    if (!raf) {
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        if (disposed) return;
+        refreshPlot();
+        if (pendingRender) {
+          pendingRender = false;
+          render();
+        }
+      });
+    }
+  };
+
   const onFrame = () => {
     const tS = state.lastFrameT;
     if (tS === undefined) return;
@@ -546,8 +596,7 @@ function o2Panel(box: HTMLElement): () => void {
     }
     const before = test.phase;
     test.push(tS, { rpm: fresh("rpm"), coolant: fresh("coolant_temp"), pre: fresh(preKey), post: postKey ? fresh(postKey) : undefined });
-    refreshPlot();
-    if (before !== test.phase || test.phase !== "done") render();
+    scheduleUi(before !== test.phase || test.phase !== "done");
   };
 
   render();
@@ -571,6 +620,7 @@ function o2Panel(box: HTMLElement): () => void {
   const offs = [on("frame", onFrame)];
   return () => {
     disposed = true;
+    cancelAnimationFrame(raf);
     offs.forEach((f) => f());
     plot.destroy();
     if (live) polling.restore();

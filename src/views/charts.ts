@@ -95,21 +95,25 @@ export function mount(root: HTMLElement) {
     ...[...recordingMarkSet].filter((ms) => !faultTimes.has(ms)).map((ms) => ({ s: ms / 1000, fault: undefined, faultIndex: -1 })),
     ...faults.map((fault, faultIndex) => ({ s: fault.t_ms / 1000, fault, faultIndex })),
   ].sort((a, b) => a.s - b.s);
+  const sessionMarks = [...recordingMarkSet].sort((a, b) => a - b);
+  const sessionEvents = (recording?.events ?? [])
+    .filter((ev) => Number.isFinite(ev.t_ms) && ev.t_ms >= 0 && !(ev.kind === "manual" && recordingMarkSet.has(ev.t_ms)))
+    .sort((a, b) => a.t_ms - b.t_ms);
+  let savedMarks = annotations.filter((annotation) => annotation.kind === "marker");
+  const readMarkColors = () => ({
+    info: cssVar("--info") || "#60a5fa",
+    danger: cssVar("--danger") || "#f87171",
+    warn: cssVar("--warn") || "#fbbf24",
+    marker: cssVar("--c1") || "#22d3ee",
+  });
+  let markColors = readMarkColors();
   const drawMarks = (u: uPlot) => {
-    const savedMarks = annotations.filter((annotation) => annotation.kind === "marker");
-    const sessionMarks = [...recordingMarkSet].sort((a, b) => a - b);
-    const sessionEvents = (recording?.events ?? [])
-      .filter((ev) => Number.isFinite(ev.t_ms) && ev.t_ms >= 0 && !(ev.kind === "manual" && recordingMarkSet.has(ev.t_ms)))
-      .sort((a, b) => a.t_ms - b.t_ms);
     if (!sessionMarks.length && !sessionEvents.length && !savedMarks.length) return;
     const ctx = u.ctx;
     const { top, height, left, width } = u.bbox;
     const dpr = uPlot.pxRatio;
     const maxS = viewing ? Infinity : (state.playback?.posMs ?? 0) / 1000;
-    const infoColor = cssVar("--info") || "#60a5fa";
-    const dangerColor = cssVar("--danger") || "#f87171";
-    const warnColor = cssVar("--warn") || "#fbbf24";
-    const markerColor = cssVar("--c1") || "#22d3ee";
+    const { info: infoColor, danger: dangerColor, warn: warnColor, marker: markerColor } = markColors;
     ctx.save();
     ctx.lineWidth = dpr * 1.5;
     ctx.setLineDash([6 * dpr, 4 * dpr]);
@@ -801,6 +805,7 @@ export function mount(root: HTMLElement) {
     refreshAnnotations();
     try {
       annotations = await api.historyAddAnnotation(archive.id, annotation);
+      savedMarks = annotations.filter((item) => item.kind === "marker");
       archive.annotations = annotations;
       archive.saved = true;
       if (annotation.kind === "marker") markerName.value = "";
@@ -1052,7 +1057,10 @@ export function mount(root: HTMLElement) {
   const scheduleRefresh = () => {
     if (!raf) raf = requestAnimationFrame(() => ((raf = 0), refresh()));
   };
-  const onTheme = () => buildPlots();
+  const onTheme = () => {
+    markColors = readMarkColors();
+    buildPlots();
+  };
   window.addEventListener("themechange", onTheme);
   const offs = [
     on("frame", scheduleRefresh),

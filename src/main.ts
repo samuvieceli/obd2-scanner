@@ -204,6 +204,7 @@ function renderStatus() {
 }
 
 function openAlertsSummary() {
+  const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const active = getActiveAlerts();
   const activeKeys = new Set(active.map((a) => a.key));
   const resolved = getAlertHistory().filter((entry) => entry.clearedAt !== null && !activeKeys.has(entry.key)).reverse();
@@ -212,6 +213,7 @@ function openAlertsSummary() {
   const close = () => {
     dialog.close();
     dialog.remove();
+    if (!document.querySelector("dialog[open]") && opener?.isConnected) opener.focus({ preventScroll: true });
   };
   const renderRow = (entry: { key: string; value: number; limit: number; triggeredAt: number; clearedAt?: number | null }, isActive: boolean) =>
     h(
@@ -279,6 +281,8 @@ function renderDebugShortcut() {
   debugBtn.setAttribute("aria-pressed", String(active));
 }
 
+let demoThemeBeforeQuick: Theme | null = null;
+
 function renderDayNight() {
   clear(dayNightEl);
   dayNightEl.setAttribute("aria-label", t("daynight.label"));
@@ -286,9 +290,10 @@ function renderDayNight() {
   const pick = (target: Theme) => {
     let next = target;
     if (current === target) {
-      next = (readText("themeBeforeQuick") as Theme | null) ?? "dark";
+      next = isDemo() ? (demoThemeBeforeQuick ?? (readText("themeBeforeQuick") as Theme | null) ?? "dark") : ((readText("themeBeforeQuick") as Theme | null) ?? "dark");
     } else if (current !== "contrast" && current !== "night") {
-      if (!isDemo()) writeText("themeBeforeQuick", current);
+      if (isDemo()) demoThemeBeforeQuick = current;
+      else writeText("themeBeforeQuick", current);
     }
     applyTheme(next, !isDemo());
   };
@@ -484,7 +489,25 @@ function renderPlayer() {
   playBtn!.textContent = p.playing ? t("playback.pause") : t("playback.play");
 }
 
+const CONNECTION_DEPENDENT_VIEWS = new Set(["dashboard", "diagnostics", "vehicle", "terminal", "hud", "guided", "performance", "prepurchase"]);
+let viewRenderSeq = 0;
+let renderedProfileId = prefs().activeProfile;
+let renderedDemo = isDemo();
+
+function syncProfileSelect() {
+  const picker = document.getElementById("side-profile") as HTMLSelectElement | null;
+  if (!picker) return;
+  const p = prefs();
+  const focused = document.activeElement === picker;
+  clear(picker);
+  picker.append(...p.profiles.map((x) => h("option", { value: x.id, selected: x.id === p.activeProfile }, x.name)));
+  picker.value = p.activeProfile;
+  picker.disabled = state.connection !== "disconnected";
+  if (focused) picker.focus({ preventScroll: true });
+}
+
 function renderView() {
+  ++viewRenderSeq;
   if (cleanup) cleanup();
   clear(content);
   renderNav();
@@ -499,6 +522,8 @@ function renderView() {
 
 function layout() {
   // Rebuilt on a language or profile change: stay where the user was.
+  renderedProfileId = prefs().activeProfile;
+  renderedDemo = isDemo();
   const scroll = content.scrollTop;
   clear(app);
   const p = prefs();
@@ -598,13 +623,33 @@ async function boot() {
   }
   // The demo works on its own "Padrão" profile; the car's profile comes back
   // when it closes. Registered first so every other screen sees the right one.
+  let wasDemo = false;
+  let lastConnected = state.connection === "connected";
   on("connection", () => {
-    if (state.connection === "connected" && isDemo()) enterDemoProfile();
-    else leaveDemoProfile();
+    const demoNow = state.connection === "connected" && isDemo();
+    if (demoNow) enterDemoProfile();
+    else {
+      leaveDemoProfile();
+      if (wasDemo) {
+        demoThemeBeforeQuick = null;
+        applyTheme();
+      }
+    }
+    wasDemo = demoNow;
     const picker = document.getElementById("side-profile") as HTMLSelectElement | null;
     if (picker) picker.disabled = state.connection !== "disconnected";
     const langSel = document.getElementById("side-lang") as HTMLSelectElement | null;
     if (langSel) langSel.disabled = isDemo() || hasActiveTest() || state.recording.recording;
+    const nowConnected = state.connection === "connected";
+    if (nowConnected !== lastConnected) {
+      lastConnected = nowConnected;
+      if (!state.playback && CONNECTION_DEPENDENT_VIEWS.has(currentRoute())) {
+        const seq = viewRenderSeq;
+        queueMicrotask(() => {
+          if (seq === viewRenderSeq && !state.playback && CONNECTION_DEPENDENT_VIEWS.has(currentRoute())) renderView();
+        });
+      }
+    }
   });
   const syncLangSelect = () => {
     const langSel = document.getElementById("side-lang") as HTMLSelectElement | null;
@@ -693,7 +738,9 @@ async function boot() {
   await events.sessionProcessing((ev) => {
     if (ev.ready || ev.failed) emit("history");
   });
+  await events.history(() => emit("history"));
   let requestingClose = false;
+  let closeOpener: HTMLElement | null = null;
   const closeMsg = h("p", { role: "status" });
   const closeTitle = h("h2", { id: "close-progress-title" });
   const closeAction = (label: string, action: Parameters<typeof api.resolveClose>[0]) => {
@@ -705,6 +752,9 @@ async function boot() {
         resumeJourneyAfterClose();
         requestingClose = false;
         closeDialog.close();
+        const target = closeOpener;
+        closeOpener = null;
+        if (target?.isConnected) target.focus({ preventScroll: true });
       }
     }), "secondary");
     return btn;
@@ -715,7 +765,7 @@ async function boot() {
   const closeDiscard = closeAction("analysis.discardRecording", "discard");
   const closeDialog = h(
     "dialog",
-    { class: "close-progress-dialog", "aria-labelledby": closeTitle.id },
+    { class: "card sheet close-progress-dialog", "aria-labelledby": closeTitle.id },
     closeTitle,
     closeMsg,
     h("div", { class: "row wrap" }, closeSkip, closeRetry, closeKeep, closeDiscard),
@@ -731,6 +781,7 @@ async function boot() {
       btn.hidden = !error;
     }
     if (!closeDialog.open) {
+      closeOpener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       closeTitle.textContent = t("analysis.closingTitle");
       closeSkip.textContent = t("analysis.exitNow");
       closeRetry.textContent = t("analysis.retrySave");
@@ -753,7 +804,19 @@ async function boot() {
   on("journey-storage", renderJourneyStorage);
   on("link", renderLink);
   // Another car: screens show its settings, alerts and results.
-  on("profile", layout);
+  on("profile", () => {
+    const nextId = prefs().activeProfile;
+    const demoNow = isDemo();
+    const route = currentRoute();
+    if (nextId === renderedProfileId && demoNow === renderedDemo && (route === "settings" || route === "dashboard")) {
+      syncProfileSelect();
+      renderStatus();
+      return;
+    }
+    renderedProfileId = nextId;
+    renderedDemo = demoNow;
+    layout();
+  });
   let renderedPlayback: Playback | null = null;
   on("playback", () => {
     renderPlayer();

@@ -508,6 +508,7 @@ impl Link {
             .link_revision
             .fetch_add(1, Ordering::Relaxed);
         self.suspend_capture();
+        self.clear_optimization();
         let deadline = Instant::now() + health::RECONNECT_GIVE_UP;
         let mut last =
             cause.unwrap_or_else(|| CmdError::from(ObdError::Connection("link lost".into())));

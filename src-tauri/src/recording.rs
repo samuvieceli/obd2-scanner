@@ -156,30 +156,33 @@ pub(crate) async fn start_recording(
 
 /// Pauses recording when the active link's vehicle is temporarily uncertain.
 #[tauri::command]
-pub(crate) fn set_recording_suspended(
-    _app: AppHandle,
-    state: State<'_, AppState>,
+pub(crate) async fn set_recording_suspended(
+    app: AppHandle,
     connection_id: u64,
     link_revision: u64,
     suspended: bool,
 ) -> CmdResult<()> {
-    {
-        let worker = state.worker.lock().unwrap();
-        let worker = worker
-            .as_ref()
-            .filter(|worker| worker.connection_id == connection_id)
-            .ok_or(ObdError::NotConnected)?;
-        if state.link_revision.load(Ordering::Relaxed) != link_revision {
-            return Err(ObdError::NotConnected.into());
+    blocking(move || {
+        let state = app.state::<AppState>();
+        {
+            let worker = state.worker.lock().unwrap();
+            let worker = worker
+                .as_ref()
+                .filter(|worker| worker.connection_id == connection_id)
+                .ok_or(ObdError::NotConnected)?;
+            if state.link_revision.load(Ordering::Relaxed) != link_revision {
+                return Err(ObdError::NotConnected.into());
+            }
+            if !worker.set_recording_suspended(suspended, link_revision) {
+                return Err(ObdError::NotConnected.into());
+            }
         }
-        if !worker.set_recording_suspended(suspended, link_revision) {
-            return Err(ObdError::NotConnected.into());
+        if suspended {
+            debug::suspend_vehicle_capture_scoped(&state, Some(link_revision));
         }
-    }
-    if suspended {
-        debug::suspend_vehicle_capture_scoped(&state, Some(link_revision));
-    }
-    Ok(())
+        Ok(())
+    })
+    .await
 }
 
 /// Records an alert threshold event into the active recording (ignoring Demo).

@@ -3,6 +3,8 @@
 // Escreve o texto do aviso; a primeira linha ("Impressão: ...") identifica o
 // conjunto de alertas, para não abrir aviso repetido quando nada mudou.
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 function readJson(path) {
   try {
@@ -57,7 +59,7 @@ export function complete(rustReport, npmReport) {
   return problems;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const rustReport = readJson(process.argv[2]);
   const npmReport = readJson(process.argv[3]);
   const problems = complete(rustReport, npmReport);

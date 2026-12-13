@@ -76,6 +76,19 @@ const OVERRIDES: Tree = {
   },
 };
 
-const enGB = merge(mapTree(enUS as unknown as Tree, british), OVERRIDES) as unknown as Messages;
+let cached: Messages | null = null;
+
+/** Builds and caches the British English dictionary on first demand. */
+export function getEnGB(): Messages {
+  return (cached ??= merge(mapTree(enUS as unknown as Tree, british), OVERRIDES) as unknown as Messages);
+}
+
+const enGB = new Proxy({} as Messages, {
+  get: (_, prop) => Reflect.get(getEnGB(), prop),
+  has: (_, prop) => Reflect.has(getEnGB(), prop),
+  ownKeys: () => Reflect.ownKeys(getEnGB()),
+  getOwnPropertyDescriptor: (_, prop) => Reflect.getOwnPropertyDescriptor(getEnGB(), prop),
+  getPrototypeOf: () => Object.getPrototypeOf(getEnGB()),
+});
 
 export default enGB;

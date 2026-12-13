@@ -5,14 +5,24 @@ import { getLang, LANGS, onLangChange, t, type Lang } from "../i18n";
 import { changeLanguage } from "../units";
 import { button, h } from "../ui";
 import { acceptSafety, SAFETY_ITEMS, safetyPending } from "../safety";
+import { hasActiveTest, isDemo, notSaving, on, state } from "../store";
 
 let open: HTMLDialogElement | null = null;
 let openReview = false;
+let opener: HTMLElement | null = null;
+let offs: (() => void)[] = [];
 
-function close() {
+function close(restoreFocus = true) {
+  offs.forEach((f) => f());
+  offs = [];
   open?.close();
   open?.remove();
   open = null;
+  if (restoreFocus) {
+    const target = opener;
+    opener = null;
+    if (target?.isConnected && typeof target.focus === "function") target.focus({ preventScroll: true });
+  }
 }
 
 // The language can be picked right in the notice (first start), so it
@@ -27,13 +37,33 @@ onLangChange(() => {
  * outside do nothing, so it is not dismissed by accident.
  */
 export function openSafetyNotice(review = false) {
-  close();
+  if (!open) {
+    const active = typeof document !== "undefined" ? (document.activeElement as HTMLElement | null) : null;
+    opener = active && typeof active.focus === "function" ? active : null;
+  }
+  close(false);
   openReview = review;
+  const langDisabled = () => isDemo() || notSaving() || hasActiveTest() || state.recording.recording;
   const lang = h(
     "select",
-    { class: "lang-select", "aria-label": t("settings.language"), onchange: (e: Event) => changeLanguage((e.target as HTMLSelectElement).value as Lang) },
+    {
+      class: "lang-select",
+      "aria-label": t("settings.language"),
+      disabled: langDisabled(),
+      onchange: (e: Event) => {
+        if (langDisabled()) {
+          (e.target as HTMLSelectElement).value = getLang();
+          return;
+        }
+        changeLanguage((e.target as HTMLSelectElement).value as Lang);
+      },
+    },
     LANGS.map((l) => h("option", { value: l.id, selected: l.id === getLang() }, l.label)),
   );
+  const syncLang = () => {
+    lang.disabled = langDisabled();
+  };
+  offs = [on("connection", syncLang), on("car-save", syncLang), on("recording", syncLang), on("test-state", syncLang)];
   const ok = button(review ? t("common.close") : t("safety.accept"), () => {
     if (!review) acceptSafety();
     close();

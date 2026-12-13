@@ -128,15 +128,27 @@ export interface ModalOptions {
  * background behave the same everywhere. Closing removes it and gives focus
  * back to what had it before.
  */
+export function activeOpener(): HTMLElement | null {
+  if (typeof document === "undefined") return null;
+  const active = document.activeElement as HTMLElement | null;
+  return active && typeof active.focus === "function" ? active : null;
+}
+
+export function restoreFocus(opener: HTMLElement | null) {
+  if (!opener || !opener.isConnected || typeof opener.focus !== "function") return;
+  if (typeof document !== "undefined" && typeof document.querySelector === "function" && document.querySelector("dialog[open]")) return;
+  opener.focus({ preventScroll: true });
+}
+
 export function openModal(content: (Node | string | null)[], opts: ModalOptions = {}): Modal {
-  const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const opener = activeOpener();
   let closed = false;
   const close = () => {
     if (closed) return;
     closed = true;
     if (dialog.open && typeof dialog.close === "function") dialog.close();
     dialog.remove();
-    if (opener?.isConnected) opener.focus({ preventScroll: true });
+    restoreFocus(opener);
     opts.onClose?.();
   };
   const dialog = h(
@@ -177,12 +189,18 @@ export function installTooltips() {
   document.body.append(bubble);
   let current: HTMLElement | null = null;
 
+  const observer = new MutationObserver(() => {
+    if (current && !current.isConnected) hide();
+  });
   const hide = () => {
     current = null;
     bubble.hidden = true;
+    observer.disconnect();
   };
   const show = (tip: HTMLElement) => {
+    const wasHidden = current === null;
     current = tip;
+    if (wasHidden) observer.observe(document.body, { childList: true, subtree: true });
     const host = tip.closest<HTMLElement>("dialog[open]") ?? document.body;
     if (bubble.parentElement !== host) host.append(bubble);
     bubble.textContent = tip.dataset.tip ?? "";
@@ -224,9 +242,6 @@ export function installTooltips() {
   const follow = () => current && show(current);
   document.addEventListener("scroll", follow, true);
   window.addEventListener("resize", follow);
-  new MutationObserver(() => {
-    if (current && !current.isConnected) hide();
-  }).observe(document.body, { childList: true, subtree: true });
 }
 
 /** Small "i" bubble showing an explanation on hover/focus. */
@@ -390,6 +405,7 @@ export interface ConfirmOptions {
  */
 export function confirmSheet(message: string, opts: ConfirmOptions = {}): Promise<boolean> {
   return new Promise((resolve) => {
+    const opener = activeOpener();
     let settled = false;
     const finish = (ok: boolean) => {
       if (settled) return;
@@ -400,6 +416,7 @@ export function confirmSheet(message: string, opts: ConfirmOptions = {}): Promis
         /* ignore if not open */
       }
       dialog.remove();
+      restoreFocus(opener);
       resolve(ok);
     };
     const titleId = `confirm-title-${Math.random().toString(36).slice(2, 8)}`;
@@ -419,6 +436,7 @@ export function confirmSheet(message: string, opts: ConfirmOptions = {}): Promis
       {
         class: "card sheet",
         "aria-labelledby": opts.title ? titleId : undefined,
+        "aria-label": opts.title ? undefined : t("common.confirm"),
         oncancel: (event: Event) => {
           event.preventDefault();
           finish(false);

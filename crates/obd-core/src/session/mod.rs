@@ -184,6 +184,21 @@ impl Values {
     pub fn is_empty(&self) -> bool {
         self.vals.is_empty()
     }
+
+    /// Builds `Values` from keys that are already strictly sorted, unique,
+    /// and interned, avoiding repeated `NAMES` mutex locks and map allocations.
+    pub(super) fn from_sorted_interned(keys: Vec<Arc<str>>, vals: Vec<f64>) -> Self {
+        debug_assert_eq!(keys.len(), vals.len());
+        debug_assert!(keys.windows(2).all(|w| w[0] < w[1]));
+        debug_assert!(vals.iter().all(|v| v.is_finite()));
+        if keys.is_empty() {
+            return Self::default();
+        }
+        Self {
+            keys: shared_keys(keys),
+            vals: vals.into_boxed_slice(),
+        }
+    }
 }
 
 impl<'a> IntoIterator for &'a Values {
@@ -218,6 +233,9 @@ impl<K: AsRef<str>> FromIterator<(K, f64)> for Values {
             .filter(|(_, v)| v.is_finite())
             .map(|(k, v)| (intern(k.as_ref()), v))
             .collect();
+        if map.is_empty() {
+            return Values::default();
+        }
         let (keys, vals): (Vec<_>, Vec<_>) = map.into_iter().unzip();
         Values {
             keys: shared_keys(keys),
@@ -1043,6 +1061,121 @@ mod tests {
         assert_eq!(
             b.iter().collect::<Vec<_>>(),
             vec![("rpm", &4.0), ("speed", &5.0)]
+        );
+    }
+
+    #[test]
+    fn csv_header_escapes_separator_quotes_and_newlines() {
+        let mut s = Session {
+            format_version: FORMAT_VERSION,
+            pids: vec![
+                PidMeta {
+                    pid: 0,
+                    key: "custom_a".into(),
+                    unit: "g/s, \"est\"".into(),
+                    min: 0.0,
+                    max: 100.0,
+                    category: crate::pid::PidCategory::Vehicle,
+                },
+                PidMeta {
+                    pid: 0,
+                    key: "custom_b".into(),
+                    unit: "a;b\nc".into(),
+                    min: 0.0,
+                    max: 100.0,
+                    category: crate::pid::PidCategory::Vehicle,
+                },
+                PidMeta {
+                    pid: 0,
+                    key: "plain".into(),
+                    unit: "rpm".into(),
+                    min: 0.0,
+                    max: 8000.0,
+                    category: crate::pid::PidCategory::Engine,
+                },
+            ],
+            frames: vec![Frame {
+                t_ms: 0,
+                values: [("custom_a", 1.5), ("custom_b", 2.5), ("plain", 800.0)].into(),
+                ..Frame::default()
+            }],
+            ..Default::default()
+        };
+        let std_csv = s.to_csv(CsvStyle::Standard);
+        assert!(
+            std_csv.starts_with(
+                "time_s,\"custom_a (g/s, \"\"est\"\")\",\"custom_b (a;b\nc)\",plain (rpm)\r\n"
+            ),
+            "{std_csv:?}"
+        );
+        let br_csv = s.to_csv(CsvStyle::ExcelBr);
+        assert!(
+            br_csv.starts_with(
+                "time_s;\"custom_a (g/s, \"\"est\"\")\";\"custom_b (a;b\nc)\";plain (rpm)\r\n"
+            ),
+            "{br_csv:?}"
+        );
+        // Unit containing only comma does not need quoting under ExcelBr (';' separator).
+        s.pids = vec![PidMeta {
+            pid: 0,
+            key: "comma_unit".into(),
+            unit: "a,b".into(),
+            min: 0.0,
+            max: 10.0,
+            category: crate::pid::PidCategory::Vehicle,
+        }];
+        s.frames = vec![Frame {
+            t_ms: 0,
+            values: [("comma_unit", 1.0)].into(),
+            ..Frame::default()
+        }];
+        assert!(
+            s.to_csv(CsvStyle::Standard)
+                .starts_with("time_s,\"comma_unit (a,b)\"\r\n")
+        );
+        assert!(
+            s.to_csv(CsvStyle::ExcelBr)
+                .starts_with("time_s;comma_unit (a,b)\r\n")
+        );
+    }
+
+    #[test]
+    fn expand_sources_reuses_frame_value_keys_when_all_readings_have_senders() {
+        let ecm = f64::from(0x7E8u32);
+        let s = Session {
+            frames: vec![
+                with_sources(0, &[("rpm", 800.0), ("speed", 0.0)], &[("rpm", ecm), ("speed", ecm)]),
+                with_sources(100, &[("rpm", 900.0), ("speed", 10.0)], &[("rpm", ecm), ("speed", ecm)]),
+            ],
+            ..Default::default()
+        };
+        let back = Session::from_json(&s.to_json()).unwrap();
+        assert_eq!(back.frames, s.frames);
+        assert!(Arc::ptr_eq(&back.frames[0].values.keys, &back.frames[0].sources.keys));
+        assert!(Arc::ptr_eq(&back.frames[1].values.keys, &back.frames[1].sources.keys));
+    }
+
+    #[test]
+    fn compact_frames_enforce_max_session_values_while_streaming() {
+        // Build a compact v3 frame stream with null values whose total exceeds
+        // MAX_SESSION_VALUES: must fail during streaming deserialization.
+        let vals = vec![serde_json::Value::Null; MAX_FRAME_VALUES];
+        let frames_needed = MAX_SESSION_VALUES / MAX_FRAME_VALUES + 1;
+        let mut json = String::from(
+            r#"{"format_version":3,"app_version":"","started_at_unix_ms":0,"adapter":"","protocol":"","vehicle":{},"pids":[],"schemas":[[]],"frames":["#,
+        );
+        let one_frame = format!("[0,0,{}]", serde_json::to_string(&vals).unwrap());
+        for i in 0..frames_needed {
+            if i > 0 {
+                json.push(',');
+            }
+            json.push_str(&one_frame);
+        }
+        json.push_str("]}");
+        let err = Session::from_json(&json).unwrap_err();
+        assert!(
+            err.to_string().contains("too many readings"),
+            "unexpected error: {err}"
         );
     }
 }

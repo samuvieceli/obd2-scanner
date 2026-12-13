@@ -14,6 +14,11 @@ use obd_core::session::{
 
 use crate::history::{Capture, HistoryVehicle, now_ms};
 
+/// Bounds on auxiliary session vectors so long recordings cannot grow RAM unboundedly.
+pub(crate) const MAX_SESSION_MARKS: usize = 10_000;
+pub(crate) const MAX_SESSION_EVENTS: usize = 10_000;
+pub(crate) const MAX_SESSION_DIAGNOSTICS: usize = 2_000;
+
 /// Merges a diagnostic snapshot into `diagnostics`.
 ///
 /// A session has at most one `DiagnosticMoment::End` snapshot: `Recorder::stop`
@@ -49,7 +54,9 @@ pub(crate) fn merge_diagnostic_snapshot(diagnostics: &mut Vec<Snapshot>, incomin
         }
         return;
     }
-    diagnostics.push(incoming);
+    if diagnostics.len() < MAX_SESSION_DIAGNOSTICS {
+        diagnostics.push(incoming);
+    }
 }
 
 /// Adds the unit and range of the manufacturer parameters the recording
@@ -150,8 +157,10 @@ impl Recorder {
     /// Marks this moment of the recording; returns the number of marks.
     pub fn mark(&mut self) -> Option<usize> {
         let (start, s) = self.active.as_mut()?;
-        let t_ms = start.elapsed().as_millis() as u64;
-        s.marks.push(t_ms);
+        if s.marks.len() < MAX_SESSION_MARKS {
+            let t_ms = start.elapsed().as_millis() as u64;
+            s.marks.push(t_ms);
+        }
         Some(s.marks.len())
     }
 
@@ -181,10 +190,12 @@ impl Recorder {
         let (start, s) = self.active.as_mut()?;
         let t_ms = detected.checked_duration_since(*start)?.as_millis() as u64;
         event.t_ms = t_ms;
-        if event.performance.is_none() {
+        if event.performance.is_none() && s.marks.len() < MAX_SESSION_MARKS {
             s.marks.push(t_ms);
         }
-        s.events.push(event);
+        if s.events.len() < MAX_SESSION_EVENTS {
+            s.events.push(event);
+        }
         Some((capture.id.clone(), t_ms))
     }
 
@@ -547,5 +558,32 @@ mod tests {
         assert_eq!(end.link_stats.as_ref().map(|s| s.ok_cycles), Some(42));
         assert!(end.dtcs.is_some());
         assert!(end.readiness.is_some());
+    }
+
+    #[test]
+    fn marks_events_and_diagnostics_enforce_memory_caps() {
+        let mut r = Recorder::default();
+        r.start(Session::default(), HistoryVehicle::default());
+        let id = r.active_id().unwrap().to_owned();
+        r.push(frame(850.0), Instant::now());
+
+        for _ in 0..(MAX_SESSION_MARKS + 25) {
+            r.mark().unwrap();
+        }
+        for _ in 0..(MAX_SESSION_EVENTS + 25) {
+            assert!(r.event("alert", "coolant_temp"));
+        }
+        for i in 0..(MAX_SESSION_DIAGNOSTICS + 25) {
+            let mut snap = Snapshot {
+                t_ms: i as u64,
+                ..Default::default()
+            };
+            assert!(r.attach(&id, &mut snap));
+        }
+
+        let saved = r.stop().unwrap();
+        assert_eq!(saved.marks.len(), MAX_SESSION_MARKS);
+        assert_eq!(saved.events.len(), MAX_SESSION_EVENTS);
+        assert_eq!(saved.diagnostics.len(), MAX_SESSION_DIAGNOSTICS);
     }
 }

@@ -83,11 +83,22 @@ export function openSearch() {
   });
   const list = h("ul", { class: "search-results", role: "listbox", "aria-label": t("search.title") });
   let shown: Entry[] = [];
+  let items: HTMLLIElement[] = [];
   let sel = 0;
   let seq = 0;
 
+  const syncSelection = (scroll = false) => {
+    items.forEach((li, i) => {
+      const active = i === sel;
+      li.classList.toggle("on", active);
+      li.setAttribute("aria-selected", active ? "true" : "false");
+    });
+    if (scroll) items[sel]?.scrollIntoView({ block: "nearest" });
+  };
+
   const paint = () => {
     clear(list);
+    items = [];
     const q = input.value.trim();
     if (!q) {
       list.append(h("li", { class: "muted small search-hint" }, t("search.hint")));
@@ -97,37 +108,37 @@ export function openSearch() {
       list.append(h("li", { class: "muted search-hint" }, t("search.none")));
       return;
     }
-    shown.forEach((e, i) =>
-      list.append(
-        h(
-          "li",
-          {
-            role: "option",
-            class: `search-item ${i === sel ? "on" : ""}`,
-            "aria-selected": i === sel ? "true" : "false",
-            onmousedown: (ev: Event) => {
-              ev.preventDefault();
-              go(e);
-            },
-            onmousemove: () => {
-              if (sel !== i) {
-                sel = i;
-                paint();
-              }
-            },
+    shown.forEach((e, i) => {
+      const li = h(
+        "li",
+        {
+          role: "option",
+          class: `search-item ${i === sel ? "on" : ""}`,
+          "aria-selected": i === sel ? "true" : "false",
+          onmousedown: (ev: Event) => {
+            ev.preventDefault();
+            go(e);
           },
-          h("span", { class: `search-kind kind-${e.kind}` }, t(`search.kinds.${e.kind}`)),
-          h(
-            "span",
-            { class: "search-text" },
-            h("strong", null, e.title),
-            e.alias && e.alias !== e.title ? h("span", { class: "muted" }, ` · ${e.alias}`) : "",
-            e.detail ? h("span", { class: "muted small search-detail" }, e.detail) : "",
-          ),
+          onmousemove: () => {
+            if (sel !== i) {
+              sel = i;
+              syncSelection(false);
+            }
+          },
+        },
+        h("span", { class: `search-kind kind-${e.kind}` }, t(`search.kinds.${e.kind}`)),
+        h(
+          "span",
+          { class: "search-text" },
+          h("strong", null, e.title),
+          e.alias && e.alias !== e.title ? h("span", { class: "muted" }, ` · ${e.alias}`) : "",
+          e.detail ? h("span", { class: "muted small search-detail" }, e.detail) : "",
         ),
-      ),
-    );
-    list.querySelector(".on")?.scrollIntoView({ block: "nearest" });
+      );
+      items.push(li);
+      list.append(li);
+    });
+    items[sel]?.scrollIntoView({ block: "nearest" });
   };
 
   const update = async () => {
@@ -158,7 +169,7 @@ export function openSearch() {
       e.preventDefault();
       if (!shown.length) return;
       sel = (sel + (e.key === "ArrowDown" ? 1 : shown.length - 1)) % shown.length;
-      paint();
+      syncSelection(true);
     } else if (e.key === "Enter") {
       e.preventDefault();
       if (shown[sel]) go(shown[sel]);

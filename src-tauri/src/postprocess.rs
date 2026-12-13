@@ -191,7 +191,12 @@ pub(crate) fn request_close(app: AppHandle) {
     if !recorder.is_recording() && recorder.pending_save.is_none() && !state.postprocess.is_busy() {
         state.postprocess.close_state.store(EXITING, Ordering::SeqCst);
         drop(recorder);
-        app.exit(0);
+        std::thread::spawn(move || {
+            let state = app.state::<AppState>();
+            state.close_connection(&app);
+            let _ = crate::debug::stop(&state);
+            app.exit(0);
+        });
         return;
     }
     state.postprocess.close_state.store(SAVING, Ordering::SeqCst);
@@ -236,7 +241,10 @@ pub(crate) fn resolve_close(app: AppHandle, action: CloseAction) -> CmdResult<()
         CloseAction::KeepOpen => (),
         CloseAction::Discard => {
             std::thread::spawn(move || {
-                let _ = crate::debug::stop(&app.state::<AppState>());
+                let state = app.state::<AppState>();
+                state.recorder.lock().unwrap().pending_save = None;
+                state.close_connection(&app);
+                let _ = crate::debug::stop(&state);
                 app.exit(0);
             });
         }
@@ -248,17 +256,19 @@ fn shutdown_coordinator(app: AppHandle) {
     let state = app.state::<AppState>();
     close_progress(&app, 1, false, None);
     state.recording_scope.lock().unwrap().clear();
-    if let Some(status) = state.finish_recording(None) {
+    if let Some((status, archived_id)) = state.finish_recording_outcome(None) {
         let _ = app.emit("recording-status", &status);
         if let Some(error) = status.history_error {
             state.postprocess.close_state.store(SAVE_FAILED, Ordering::SeqCst);
             close_progress(&app, 1, false, Some(error));
             return;
         }
-        if let Some(id) = status.last_id {
+        if let Some(id) = archived_id {
             state.enqueue_recording(id);
         }
     }
+    // Stop live polling and release COM/BLE adapter before waiting on post-processing.
+    state.close_connection(&app);
 
     state.postprocess.close_state.store(RAW_SAVED, Ordering::SeqCst);
     let step = state.postprocess.step.load(Ordering::Relaxed).max(2);

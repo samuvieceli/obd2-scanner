@@ -19,7 +19,6 @@ export interface PlaybackCheckpoint {
   latestSources: Record<string, number>;
   lastValid: Record<string, { t: number; v: number }>;
   missing: string[];
-  values: Record<string, number>;
   minmax: Extremes;
   lastFrameT: number | undefined;
   lastSpeedT: number | undefined;
@@ -103,7 +102,6 @@ function buildCheckpoints(session: Session): PlaybackCheckpoint[] {
     latestSources: { ...latestSources },
     lastValid: Object.fromEntries(Object.entries(lastValid).map(([k, v]) => [k, { t: v.t, v: v.v }])),
     missing: [...missingSet],
-    values: { ...latest },
     minmax: copyExtremes(minmax),
     lastFrameT,
     lastSpeedT,

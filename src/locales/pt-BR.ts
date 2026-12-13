@@ -50,6 +50,7 @@ const ptBR = {
     goToConnection: "Ir para Conexão",
     saved: "Arquivo salvo: {path}",
     copy: "Copiar",
+    confirm: "Confirmação",
     learnMore: "Ver no glossário",
   },
   daynight: {
@@ -144,6 +145,7 @@ const ptBR = {
     latest: "Últimas viagens",
     clear: "Apagar o histórico deste carro",
     clearConfirm: "Clique de novo para confirmar",
+    clearQuestion: "Apagar todo o histórico automático de viagens de \"{name}\"? Não dá para desfazer.",
     byFuel: "Médias por combustível",
     byMonth: "Totais por mês",
     costPartial: "* Algumas viagens do mês não têm custo (feitas antes de informar o preço ou de versões anteriores).",
@@ -1773,6 +1775,12 @@ const ptBR = {
     delete: "Apagar",
     deleteQuestion: "Apagar este item do histórico?",
     timeRange: "{start} até {end} · {duration}",
+    eventCounts: {
+      dtc: "{n} {n|código|códigos}",
+      alert: "{n} {n|alerta|alertas}",
+      mark: "{n} {n|marca|marcas}",
+      finding: "{n} {n|indício|indícios}",
+    },
   },
   sessions: {
     historyMoved: "O histórico de viagens e a análise de consumo de um trecho ficam na tela",
@@ -1863,6 +1871,12 @@ const ptBR = {
     execCodesNone: "Nenhum código de falha confirmado foi registrado nas consultas do início/fim.",
     execFindingsSome: "Durante o trajeto apareceram {count} indício(s) operacionais (severidade máxima: {severity}); avalie o contexto antes de substituir peças.",
     execFindingsNone: "Nenhum indício operacional anômalo foi disparado nas regras contínuas.",
+    severity: {
+      critical: "crítica",
+      warning: "atenção",
+      info: "informativa",
+      ok: "normal",
+    },
     execLinkNote: "Taxa média do adaptador: {rate} ciclos/s ({timeouts} timeouts, {retries} retentativas).",
     correlationTitle: "Correlação entre subsistemas",
     correlationTrimDtc: "Mistura de combustível e códigos de falha ou emissões ocorreram na mesma captura — admissão, sensores, ignição ou escapamento podem influenciar em conjunto.",

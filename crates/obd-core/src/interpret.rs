@@ -219,7 +219,40 @@ fn settled_ltft(stft: f64, lw: &Stats, latest: f64) -> f64 {
 const TRIM_MEMORY_S: f64 = 900.0;
 /// Difference between idle and cruise corrections that counts (points of %).
 const TRIM_SPLIT: f64 = 8.0;
-const BANKS: [&str; 2] = ["b1", "b2"];
+
+struct BankKeys {
+    name: &'static str,
+    stft: &'static str,
+    ltft: &'static str,
+    unverified: &'static str,
+    very_lean: &'static str,
+    lean: &'static str,
+    very_rich: &'static str,
+    rich: &'static str,
+}
+
+const BANKS: [BankKeys; 2] = [
+    BankKeys {
+        name: "b1",
+        stft: "stft_b1",
+        ltft: "ltft_b1",
+        unverified: "mixture_unverified_b1",
+        very_lean: "mixture_very_lean_b1",
+        lean: "mixture_lean_b1",
+        very_rich: "mixture_very_rich_b1",
+        rich: "mixture_rich_b1",
+    },
+    BankKeys {
+        name: "b2",
+        stft: "stft_b2",
+        ltft: "ltft_b2",
+        unverified: "mixture_unverified_b2",
+        very_lean: "mixture_very_lean_b2",
+        lean: "mixture_lean_b2",
+        very_rich: "mixture_very_rich_b2",
+        rich: "mixture_rich_b2",
+    },
+];
 
 impl Interpreter {
     pub fn new() -> Self {
@@ -245,13 +278,17 @@ impl Interpreter {
         }
         self.now = self.now.max(t);
         if implausible(key, value) {
-            if self.history.contains_key(key) {
+            if self.history.contains_key(key) && !self.missing.contains(key) {
                 self.missing.insert(key.to_string());
             }
             return;
         }
         self.missing.remove(key);
-        let h = self.history.entry(key.to_string()).or_default();
+        let h = if let Some(series) = self.history.get_mut(key) {
+            series
+        } else {
+            self.history.entry(key.to_string()).or_default()
+        };
         if h.back().is_some_and(|(prev_t, _)| t < *prev_t) {
             return;
         }
@@ -280,6 +317,7 @@ impl Interpreter {
         let was_running = self.running_since.is_some();
         if rpm >= RUNNING_RPM && !was_running {
             self.running_since = Some(t);
+            self.catalyst_first = None;
             // We only know the cranking voltage if we saw the engine stopped
             // just before (not when reading starts with the engine running).
             let limit = self.stale_limit("rpm");
@@ -307,6 +345,7 @@ impl Interpreter {
             self.running_since = None;
             self.warm_peak = 0.0;
             self.crank_min = None;
+            self.catalyst_first = None;
         }
     }
 
@@ -361,19 +400,25 @@ impl Interpreter {
 
     /// Statistics over the last `secs` seconds (fresh parameters only).
     fn window(&self, key: &str, secs: f64) -> Option<Stats> {
-        let s = self.samples(key, secs);
-        let (first, last) = (s.first()?.0, s.last()?.0);
-        let (mut min, mut max, mut sum) = (f64::MAX, f64::MIN, 0.0);
-        for (_, v) in &s {
-            min = min.min(*v);
-            max = max.max(*v);
+        self.latest(key)?;
+        let from = self.now - secs;
+        let h = self.history.get(key)?;
+        let mut iter = h.iter().filter(|(t, _)| *t >= from);
+        let &(first_t, first_v) = iter.next()?;
+        let (mut last_t, mut min, mut max, mut sum, mut count) =
+            (first_t, first_v, first_v, first_v, 1usize);
+        for &(t, v) in iter {
+            last_t = t;
+            min = min.min(v);
+            max = max.max(v);
             sum += v;
+            count += 1;
         }
         Some(Stats {
-            dt: last - first,
+            dt: last_t - first_t,
             min,
             max,
-            mean: sum / s.len() as f64,
+            mean: sum / count as f64,
         })
     }
 
@@ -522,12 +567,16 @@ impl Interpreter {
         let held = self.held_now.take();
         if let Some(f) = out
             .iter_mut()
-            .find(|f| f.id == "catalyst_efficiency_suspect" && !held.contains(&f.id))
+            .find(|f| f.id == "catalyst_efficiency_suspect")
         {
-            let first = *self.catalyst_first.get_or_insert(self.now);
-            if self.now - first < CATALYST_REPEAT_S {
-                f.severity = Severity::Info;
+            if !held.contains(&f.id) {
+                let first = *self.catalyst_first.get_or_insert(self.now);
+                if self.now - first < CATALYST_REPEAT_S {
+                    f.severity = Severity::Info;
+                }
             }
+        } else {
+            self.catalyst_first = None;
         }
         out.sort_by_key(|f| std::cmp::Reverse(f.severity));
         self.confirmed_at
@@ -821,9 +870,9 @@ impl Interpreter {
 
     /// Total correction of a bank: short-term trim averaged over 10 s plus
     /// the long-term trim (`None` without 8 s of short-term samples).
-    fn bank_total(&self, bank: &str) -> Option<f64> {
-        let s = self.window(&format!("stft_{bank}"), 10.0)?;
-        let l = self.latest(&format!("ltft_{bank}"))?;
+    fn bank_total(&self, bank: &BankKeys) -> Option<f64> {
+        let s = self.window(bank.stft, 10.0)?;
+        let l = self.latest(bank.ltft)?;
         (s.dt >= 8.0).then_some(s.mean + l)
     }
 
@@ -855,12 +904,12 @@ impl Interpreter {
     fn mixture_rules(&self, out: &mut Vec<Finding>) {
         use Severity::*;
         let steady = self.steady_mixture();
-        let totals = BANKS.map(|b| self.bank_total(b));
+        let totals = [self.bank_total(&BANKS[0]), self.bank_total(&BANKS[1])];
         for (i, bank) in BANKS.iter().enumerate() {
             let (Some(s), Some(lw), Some(latest)) = (
-                self.window(&format!("stft_{bank}"), 10.0),
-                self.window(&format!("ltft_{bank}"), LTFT_SETTLE_S),
-                self.latest(&format!("ltft_{bank}")),
+                self.window(bank.stft, 10.0),
+                self.window(bank.ltft, LTFT_SETTLE_S),
+                self.latest(bank.ltft),
             ) else {
                 continue;
             };
@@ -871,26 +920,24 @@ impl Interpreter {
             let total = s.mean + l;
             let vals = [("stft", s.mean), ("ltft", l), ("total", total)];
             if !steady {
-                let id = format!("mixture_unverified_{bank}");
                 if self.mixture_conditions()
                     && self.latest("closed_loop_b1").is_none()
-                    && self.hyst(&id, total.abs() > 10.0, total.abs() > 8.0)
+                    && self.hyst(bank.unverified, total.abs() > 10.0, total.abs() > 8.0)
                 {
-                    out.push(finding(&id, Info, &vals));
+                    out.push(finding(bank.unverified, Info, &vals));
                 }
                 continue;
             }
-            let id = |what: &str| format!("mixture_{what}_{bank}");
-            let found = if self.hyst(&id("very_lean"), total > 20.0, total > 17.0) {
-                finding(&id("very_lean"), Warning, &vals)
-            } else if self.hyst(&id("lean"), total > 10.0, total > 8.0) {
-                finding(&id("lean"), Info, &vals)
-            } else if self.hyst(&id("very_rich"), total < -20.0, total < -17.0) {
-                finding(&id("very_rich"), Warning, &vals)
-            } else if self.hyst(&id("rich"), total < -10.0, total < -8.0) {
-                finding(&id("rich"), Info, &vals)
+            let found = if self.hyst(bank.very_lean, total > 20.0, total > 17.0) {
+                finding(bank.very_lean, Warning, &vals)
+            } else if self.hyst(bank.lean, total > 10.0, total > 8.0) {
+                finding(bank.lean, Info, &vals)
+            } else if self.hyst(bank.very_rich, total < -20.0, total < -17.0) {
+                finding(bank.very_rich, Warning, &vals)
+            } else if self.hyst(bank.rich, total < -10.0, total < -8.0) {
+                finding(bank.rich, Info, &vals)
             } else {
-                if *bank == "b1" {
+                if bank.name == "b1" {
                     out.push(finding("mixture_ok", Ok, &vals));
                 }
                 continue;
@@ -2906,5 +2953,48 @@ mod tests {
         let mut i = Interpreter::new();
         let f = feed(&mut i, 0, 8, &[("rpm", 0.0), ("coolant_temp", -40.0)]);
         assert!(has(&f, "coolant_sensor_open"));
+    }
+
+    #[test]
+    fn catalyst_first_resets_after_recovery_and_engine_restart() {
+        let cruise = with(
+            &WARM_IDLE,
+            &[("rpm", 2400.0), ("speed", 90.0), ("engine_load", 40.0)],
+        );
+        let mut i = Interpreter::new();
+        feed(&mut i, 0, 10, &cruise);
+
+        let push_window = |i: &mut Interpreter, from: usize, to: usize, bad: bool| {
+            let mut last = None;
+            for n in from..to {
+                let up = if n % 2 == 0 { 0.1 } else { 0.8 };
+                let down = if bad { up } else { 0.65 };
+                for (k, val) in with(&cruise, &[("o2_b1s1", up), ("o2_b1s2", down)]) {
+                    i.push(k, n as f64, val);
+                }
+                last = i
+                    .evaluate()
+                    .into_iter()
+                    .find(|f| f.id == "catalyst_efficiency_suspect")
+                    .map(|f| f.severity);
+            }
+            last
+        };
+
+        // First tired window -> Info, sets catalyst_first.
+        assert_eq!(push_window(&mut i, 10, 35, true), Some(Severity::Info));
+        assert!(i.catalyst_first.is_some());
+        // Catalyst returns to normal -> catalyst_first resets to None.
+        assert_eq!(push_window(&mut i, 35, 65, false), None);
+        assert!(i.catalyst_first.is_none());
+        // A later single tired window starts fresh as Info (not immediately Warning).
+        assert_eq!(push_window(&mut i, 65, 90, true), Some(Severity::Info));
+        assert!(i.catalyst_first.is_some());
+
+        // Engine stops and restarts -> catalyst_first resets to None.
+        i.push("rpm", 91.0, 0.0);
+        assert!(i.catalyst_first.is_none());
+        i.push("rpm", 92.0, 900.0);
+        assert!(i.catalyst_first.is_none());
     }
 }

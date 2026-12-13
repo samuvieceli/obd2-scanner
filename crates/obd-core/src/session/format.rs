@@ -21,7 +21,9 @@ pub(super) fn expand_sources(frames: &mut [Frame], changes_only: bool) {
         if !changes_only && frame.sources.is_empty() {
             continue;
         }
-        let mut out = Vec::new();
+        let n = frame.values.keys.len();
+        let mut keys = Vec::with_capacity(n);
+        let mut vals = Vec::with_capacity(n);
         for key in frame.values.keys.iter() {
             let sender = match frame.sources.get(key) {
                 Some(&id) => {
@@ -33,11 +35,19 @@ pub(super) fn expand_sources(frames: &mut [Frame], changes_only: bool) {
                 None if changes_only => last.get(key).copied().unwrap_or(UNKNOWN_SOURCE),
                 None => continue,
             };
-            if valid_sender(&frame.values, key, sender) {
-                out.push((key.clone(), sender));
+            if sender.fract() == 0.0 && (0.0..=f64::from(0x1FFF_FFFF_u32)).contains(&sender) {
+                keys.push(key.clone());
+                vals.push(sender);
             }
         }
-        frame.sources = out.into_iter().collect();
+        frame.sources = if vals.len() == n && n > 0 {
+            Values {
+                keys: frame.values.keys.clone(),
+                vals: vals.into_boxed_slice(),
+            }
+        } else {
+            Values::from_sorted_interned(keys, vals)
+        };
     }
 }
 
@@ -249,12 +259,15 @@ pub(super) fn validate_object_frame<E: serde::de::Error>(
         .iter()
         .any(|(key, id)| !kept_sender(&frame.values, key, *id))
     {
-        frame.sources = frame
-            .sources
-            .iter()
-            .filter(|(key, id)| kept_sender(&frame.values, key, **id))
-            .map(|(key, id)| (key, *id))
-            .collect();
+        let mut kept_keys = Vec::with_capacity(frame.sources.len());
+        let mut kept_vals = Vec::with_capacity(frame.sources.len());
+        for (key, &id) in frame.sources.keys.iter().zip(frame.sources.vals.iter()) {
+            if kept_sender(&frame.values, key, id) {
+                kept_keys.push(key.clone());
+                kept_vals.push(id);
+            }
+        }
+        frame.sources = Values::from_sorted_interned(kept_keys, kept_vals);
     }
     if frames.len() >= MAX_SESSION_FRAMES
         || *samples > MAX_SESSION_VALUES
@@ -303,7 +316,11 @@ pub(super) fn deserialize_raw_frames<'de, D: Deserializer<'de>>(d: D) -> Result<
                             return Err(S::Error::custom("mixed frame formats in recording"));
                         }
                         let list = compact.get_or_insert_with(Vec::new);
-                        if list.len() >= MAX_SESSION_FRAMES {
+                        samples = samples
+                            .saturating_add(cf.vals.len())
+                            .saturating_add(cf.missing_idx.len())
+                            .saturating_add(cf.ecu_changes.len());
+                        if list.len() >= MAX_SESSION_FRAMES || samples > MAX_SESSION_VALUES {
                             return Err(S::Error::custom("too many readings in one recording"));
                         }
                         list.push(cf);
@@ -423,16 +440,20 @@ pub(super) fn expand_compact_frames(
             missing.push(name.clone());
         }
 
-        let mut src_entries = Vec::new();
-        for (col_idx, sender) in cf.ecu_changes {
-            let key = schema
-                .get(col_idx)
-                .ok_or_else(|| "invalid source column index".to_string())?;
-            if kept_sender(&values, key, sender) {
-                src_entries.push((key.as_str(), sender));
+        let sources = if cf.ecu_changes.is_empty() {
+            Values::default()
+        } else {
+            let mut src_entries = Vec::with_capacity(cf.ecu_changes.len());
+            for (col_idx, sender) in cf.ecu_changes {
+                let key = schema
+                    .get(col_idx)
+                    .ok_or_else(|| "invalid source column index".to_string())?;
+                if kept_sender(&values, key, sender) {
+                    src_entries.push((key.as_str(), sender));
+                }
             }
-        }
-        let sources: Values = src_entries.into_iter().collect();
+            src_entries.into_iter().collect()
+        };
 
         let frame = Frame {
             t_ms,
