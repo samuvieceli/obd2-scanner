@@ -16,7 +16,7 @@ import { canImportVehicleData, importOwner as resolveImportOwner } from "../reco
 import { copyCard, drawCard } from "../share";
 import { isDemo, notSaving, on, state } from "../store";
 import { checkView, quickCheckResult, quickCheckRunning, startQuickCheck } from "./quick-check";
-import { busy, button, clear, displayValue, errorText, fmtValue, h, infoTip, section, timestampForFile, toast, unitOf } from "../ui";
+import { busy, button, clear, displayValue, fmtValue, h, infoTip, section, timestampForFile, toast, unitOf } from "../ui";
 import { coverageNote, coverageText, driveHistorySection, distanceText, economyText, moneyText, volumeText } from "./drive-history";
 import { COMPLETE_SHARE, fuelCoverage, fuelCoverageShare } from "../fuel-coverage";
 import {
@@ -83,6 +83,7 @@ export function importOwner(session: Session) {
 export function mount(root: HTMLElement) {
   // Profile changes on other screens happen while our listener is detached.
   if (selectionProfile !== profile().id) resetSelection();
+  const offs: (() => void)[] = [];
   const page = h("div", { class: "page journey" });
   root.append(page);
   const nowBox = h("div");
@@ -92,7 +93,7 @@ export function mount(root: HTMLElement) {
     h("p", { class: "muted lead" }, t("journey.intro")),
     section(t("journey.nowTitle"), nowBox),
     mainBox,
-    driveHistorySection(),
+    driveHistorySection(offs),
   );
 
   // --- Trip in progress ------------------------------------------------------
@@ -237,7 +238,11 @@ export function mount(root: HTMLElement) {
     const mine = (await listJourneys()).filter((m) => m.profileId === profile().id && !m.active);
     if (seq !== renderSeq || !mainBox.isConnected) return;
     clear(mainBox);
-    const importBtn: HTMLButtonElement = button(t("journey.import"), () => importRecording(importBtn), "secondary");
+    const canEdit = canImportVehicleData();
+    const importBtn: HTMLButtonElement = button(t("journey.import"), () => importRecording(importBtn), "secondary", {
+      disabled: !canEdit,
+      title: canEdit ? undefined : t("carSave.importBlocked"),
+    });
     const list = mine.length
       ? h(
           "ul",
@@ -272,6 +277,7 @@ export function mount(root: HTMLElement) {
               button(
                 deleting === m.id ? t("history.deleteConfirm") : t("history.delete"),
                 async (event) => {
+                  if (!canImportVehicleData()) return toast(t("carSave.importBlocked"), "info");
                   if (deleting !== m.id) {
                     deleting = m.id;
                     return renderList();
@@ -283,7 +289,7 @@ export function mount(root: HTMLElement) {
                   await renderList();
                 },
                 deleting === m.id ? "danger" : "ghost",
-                { class: `btn btn-sm btn-${deleting === m.id ? "danger" : "ghost"}` },
+                { class: `btn btn-sm btn-${deleting === m.id ? "danger" : "ghost"}`, disabled: !canEdit, title: canEdit ? undefined : t("carSave.importBlocked") },
               ),
             ),
           ),
@@ -320,15 +326,18 @@ export function mount(root: HTMLElement) {
       m[key] = input.value;
       if (!(await saveJourney(m))) toast(t("journey.storageFailed"), "error");
     };
+    const canEdit = canImportVehicleData();
     const nameIn = h("input", {
       type: "text",
       value: m.name,
+      disabled: !canEdit,
       placeholder: t("journey.namePlaceholder"),
       "aria-label": t("journey.name"),
       onchange: (ev: Event) => saveMeta("name", ev),
     });
     const noteIn = h("textarea", {
       rows: 2,
+      disabled: !canEdit,
       placeholder: t("journey.notePlaceholder"),
       "aria-label": t("journey.note"),
       onchange: (ev: Event) => saveMeta("note", ev),
@@ -336,22 +345,28 @@ export function mount(root: HTMLElement) {
     noteIn.value = m.note;
     const when = `${new Date(m.startedAt).toLocaleString(getLang(), { dateStyle: "long", timeStyle: "short" })}${m.endedAt ? ` – ${new Date(m.endedAt).toLocaleTimeString(getLang(), { hour: "2-digit", minute: "2-digit" })}` : ""}`;
 
-    const report = () => openReport(buildJourneyReportHtml(m, a, log, state.appVersion), "obd2-viagem");
+    const report = () => openReport(buildJourneyReportHtml(m, a, log, state.appVersion), "obd2-viagem", undefined, false, !canImportVehicleData());
     const csv = async () => {
       if (!canImportVehicleData()) return toast(t("carSave.importBlocked"), "info");
       const path = await pickExport(`obd2-viagem-${timestampForFile()}.csv`);
-      if (!path || !canImportVehicleData()) return;
-      try {
-        await api.saveText(path, buildJourneyCsv(m, log));
-        toast(t("common.saved", { path }), "ok");
-      } catch (e) {
-        toast(errorText(e), "error");
-      }
+      if (!path) return;
+      if (!canImportVehicleData()) return toast(t("carSave.importBlocked"), "info");
+      await api.saveText(path, buildJourneyCsv(m, log));
+      toast(t("common.saved", { path }), "ok");
     };
-    const image = () => {
+    const image = async () => {
+      if (!canImportVehicleData()) return toast(t("carSave.importBlocked"), "info");
       const c = cardLines(m, a);
-      void copyCard(drawCard(c.title, c.lines), "obd2-viagem");
+      await copyCard(drawCard(c.title, c.lines, undefined, { started_at_unix_ms: m.startedAt }), "obd2-viagem");
     };
+    const csvBtn: HTMLButtonElement = button(t("journey.csv.button"), () => {
+      if (!canImportVehicleData()) return toast(t("carSave.importBlocked"), "info");
+      void busy(csvBtn, csv);
+    }, "secondary", { title: canEdit ? t("journey.csv.help") : t("carSave.importBlocked"), disabled: !canEdit });
+    const imageBtn: HTMLButtonElement = button(t("share.copy"), () => {
+      if (!canImportVehicleData()) return toast(t("carSave.importBlocked"), "info");
+      void busy(imageBtn, image);
+    }, "secondary", { title: canEdit ? t("share.help") : t("carSave.importBlocked"), disabled: !canEdit });
 
     const bands = bandRows(a);
     const head = ["", "time", "distance", "fuel", "economy"].map((c) => (c ? t(`journey.split.col.${c}`) : ""));
@@ -374,8 +389,8 @@ export function mount(root: HTMLElement) {
         m.cuts?.length ? h("div", { class: "alert" }, t("journey.trim.active", { n: m.cuts.length })) : "",
         h("div", { class: "row wrap journey-actions" },
           button(t("journey.report"), report, "primary", { title: t("journey.reportHelp") }),
-          button(t("journey.csv.button"), csv, "secondary", { title: t("journey.csv.help") }),
-          button(t("share.copy"), image, "secondary", { title: t("share.help") }),
+          csvBtn,
+          imageBtn,
         ),
       ),
       trimSection(m, fullLog),
@@ -491,9 +506,9 @@ export function mount(root: HTMLElement) {
       h(
         "div",
         { class: "row wrap" },
-        button(t("journey.trim.keep"), () => apply([...(m.cuts ?? []), ...keepOnly(from, to, end)]), "primary"),
-        button(t("journey.trim.remove"), () => apply([...(m.cuts ?? []), [from, to]]), "secondary"),
-        m.cuts?.length ? button(t("journey.trim.undo"), () => apply(undefined), "ghost") : "",
+        button(t("journey.trim.keep"), () => apply([...(m.cuts ?? []), ...keepOnly(from, to, end)]), "primary", { disabled: !canImportVehicleData(), title: canImportVehicleData() ? undefined : t("carSave.importBlocked") }),
+        button(t("journey.trim.remove"), () => apply([...(m.cuts ?? []), [from, to]]), "secondary", { disabled: !canImportVehicleData(), title: canImportVehicleData() ? undefined : t("carSave.importBlocked") }),
+        m.cuts?.length ? button(t("journey.trim.undo"), () => apply(undefined), "ghost", { disabled: !canImportVehicleData(), title: canImportVehicleData() ? undefined : t("carSave.importBlocked") }) : "",
       ),
     );
   };
@@ -643,12 +658,13 @@ export function mount(root: HTMLElement) {
   renderNow();
   void renderMain();
   let lastLive = 0;
-  const offs = [
+  offs.push(
     on("connection", () => {
       if (!quickCheckRunning()) renderNow();
     }),
     on("car-save", () => {
       if (!quickCheckRunning()) renderNow();
+      void renderMain();
     }),
     on("quick-check", () => renderNow()),
     on("journey", () => {
@@ -665,6 +681,6 @@ export function mount(root: HTMLElement) {
       renderNow();
       void renderMain();
     }),
-  ];
+  );
   return () => offs.forEach((f) => f());
 }

@@ -28,4 +28,20 @@ describe("confirmSheet on a real page", () => {
     await expect(answer).resolves.toBe(false);
     expect(document.body.children.length).toBe(0);
   });
+
+  it("sets aria-label when title is omitted and returns focus to opener on close", async () => {
+    const trigger = document.createElement("button");
+    trigger.textContent = "Abrir";
+    document.body.append(trigger);
+    trigger.focus();
+    expect(document.activeElement).toBe(trigger);
+
+    const answer = confirmSheet("Confirmar ação?");
+    expect(dialog()?.getAttribute("aria-labelledby")).toBeNull();
+    expect(dialog()?.getAttribute("aria-label")).toBeTruthy();
+
+    buttons()[1].click();
+    await expect(answer).resolves.toBe(false);
+    expect(document.activeElement).toBe(trigger);
+  });
 });

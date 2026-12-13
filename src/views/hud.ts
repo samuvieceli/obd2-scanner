@@ -4,7 +4,7 @@
 import { activeAlerts } from "../alerts";
 import { pidText, t } from "../i18n";
 import { displayKeys, hasLiveSource, isDemo, on, shownValue, state } from "../store";
-import { warmBadge, button, clear, fmtValue, h, notConnected, toast, errorText, unitOf } from "../ui";
+import { warmBadge, busy, button, clear, fmtValue, h, notConnected, toast, unitOf } from "../ui";
 import { autoStartReading, markButton, readingLabel, startPolling } from "./dashboard";
 import { enterMini } from "./mini";
 import { readText, writeText } from "../storage";
@@ -56,12 +56,8 @@ export function mount(root: HTMLElement) {
   const boxes = new Map<string, HTMLElement>();
   const warmEl = h("span", { class: "warm-badge hud-warm", hidden: true });
 
-  const pollBtn = button("", async () => {
-    try {
-      await startPolling(!state.polling);
-    } catch (e) {
-      toast(errorText(e), "error");
-    }
+  const pollBtn: HTMLButtonElement = button("", async () => {
+    await busy(pollBtn, () => startPolling(!state.polling));
     renderToolbar();
   }, "primary");
   const mirrorBtn = button("", () => {

@@ -421,6 +421,7 @@ pub fn read_filtered_jsonl(
     if let Some(vin) = vin {
         redactor.add_vin(vin);
     }
+    redactor.learn(&header);
     redactor.value(&mut header);
     let mut out = Vec::with_capacity(rows.len());
     for row in rows {
@@ -433,6 +434,9 @@ pub fn read_filtered_jsonl(
             dur_ms: row.dur_ms,
             data: row.data,
         };
+        if privacy == crate::Privacy::Private {
+            super::read::hide_label(&mut ev);
+        }
         redactor.event(&mut ev);
         out.push((row.t_ms, ev));
     }
@@ -534,5 +538,60 @@ mod tests {
         ));
         assert!(!is_elm_anomaly(Some(Dir::Tx), "7F 01 12"));
         assert!(is_elm_anomaly(Some(Dir::Rx), "?"));
+    }
+
+    #[test]
+    fn read_filtered_jsonl_hides_ui_and_error_labels_in_private_mode() {
+        let mut ring = PreConnectRing::default();
+        let mut collector = SessionDebugCollector::start(10_000, &mut ring);
+        collector.push(CapturedEvent::new(
+            10_500,
+            Cat::Ui,
+            None,
+            None,
+            "click button: Meu Carro Particular",
+            None,
+        ));
+        collector.push(CapturedEvent::new(
+            10_600,
+            Cat::Error,
+            None,
+            None,
+            "console.error: falha no perfil Meu Carro Particular",
+            Some(json!({"stack": "Error: Meu Carro Particular"})),
+        ));
+        collector.push(CapturedEvent::new(
+            10_700,
+            Cat::Ui,
+            None,
+            None,
+            "screen dashboard",
+            None,
+        ));
+
+        let path = std::env::temp_dir().join(format!(
+            "obd-col-labels-{}.jsonl",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut file = std::fs::File::create(&path).unwrap();
+        collector.write_jsonl(&mut file).unwrap();
+        drop(file);
+
+        let (_, priv_events) =
+            read_filtered_jsonl(&path, crate::Privacy::Private, None, None).unwrap();
+        assert_eq!(priv_events[0].1.text, "click button: [oculto]");
+        assert_eq!(priv_events[1].1.text, "console.error: [oculto]");
+        assert!(priv_events[1].1.data.is_none());
+        assert_eq!(priv_events[2].1.text, "screen dashboard");
+
+        let (_, full_events) =
+            read_filtered_jsonl(&path, crate::Privacy::Full, None, None).unwrap();
+        assert_eq!(full_events[0].1.text, "click button: Meu Carro Particular");
+        assert!(full_events[1].1.data.is_some());
+
+        let _ = std::fs::remove_file(&path);
     }
 }

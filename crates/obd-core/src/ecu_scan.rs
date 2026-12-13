@@ -68,6 +68,20 @@ pub fn parse_headed_line(line: &str, can: bool) -> Option<(String, Vec<u8>)> {
         let bytes = parse_hex_line(&tokens[1..].join(" "))?;
         return Some((tokens[0].to_ascii_uppercase(), single_frame(&bytes)?));
     }
+    if can && tokens.len() == 1 && !tokens[0].len().is_multiple_of(2) {
+        // Compact 11-bit CAN without spaces (`ATS0`): 3-hex header + even payload >= 2 hex.
+        let compact = tokens[0];
+        if compact.len() < 5 || !compact.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        let (head, payload) = compact.split_at(3);
+        let id = u16::from_str_radix(head, 16).ok()?;
+        if id > 0x7FF {
+            return None;
+        }
+        let bytes = parse_hex_line(payload)?;
+        return Some((head.to_ascii_uppercase(), single_frame(&bytes)?));
+    }
     let bytes = parse_hex_line(&tokens.join(" "))?;
     if can {
         // 29-bit CAN: "18 DA F1 10 06 41 00 ..."
@@ -140,6 +154,17 @@ pub fn scan_ecus(elm: &mut Elm327) -> Result<Vec<EcuInfo>> {
     Ok(list)
 }
 
+fn is_fatal_scan_error(e: &ObdError) -> bool {
+    matches!(
+        e,
+        ObdError::Io(_)
+            | ObdError::Connection(_)
+            | ObdError::Port(..)
+            | ObdError::NotConnected
+            | ObdError::AdapterReset
+    )
+}
+
 fn scan_inner(elm: &mut Elm327) -> Result<Vec<EcuInfo>> {
     let can = elm.info.is_can();
     elm.begin_headed_read()?;
@@ -185,16 +210,18 @@ fn scan_inner(elm: &mut Elm327) -> Result<Vec<EcuInfo>> {
             Err(ObdError::UnknownCommand | ObdError::NoData) => continue,
             Err(error) => return Err(error),
         }
-        ecu.name = elm
-            .request_as_set(0x09, &[0x0A])
-            .ok()
-            .and_then(|m| assemble_mode09_string(&m, true));
-        ecu.vin = elm
-            .request_as_set(0x09, &[0x02])
-            .ok()
-            .and_then(|m| assemble_mode09_string(&m, true))
-            .map(|v| v.trim().to_string())
-            .filter(|v| v.len() == 17);
+        ecu.name = match elm.request_as_set(0x09, &[0x0A]) {
+            Ok(m) => assemble_mode09_string(&m, true),
+            Err(e) if is_fatal_scan_error(&e) => return Err(e),
+            Err(_) => None,
+        };
+        ecu.vin = match elm.request_as_set(0x09, &[0x02]) {
+            Ok(m) => assemble_mode09_string(&m, true)
+                .map(|v| v.trim().to_string())
+                .filter(|v| crate::vin::valid_vehicle_vin(v)),
+            Err(e) if is_fatal_scan_error(&e) => return Err(e),
+            Err(_) => None,
+        };
         for (did, key) in DIDS {
             match elm.request_as_set(0x22, &[(did >> 8) as u8, *did as u8]) {
                 Ok(msgs) => {
@@ -205,15 +232,7 @@ fn scan_inner(elm: &mut Elm327) -> Result<Vec<EcuInfo>> {
                 Err(ObdError::NegativeResponse(_)) => {}
                 // No answer at all: this unit does not speak UDS.
                 Err(ObdError::Timeout | ObdError::NoData) if ecu.ids.is_empty() => break,
-                Err(
-                    e @ (ObdError::Io(_)
-                    | ObdError::Connection(_)
-                    | ObdError::Port(..)
-                    | ObdError::NotConnected
-                    | ObdError::AdapterReset),
-                ) => {
-                    return Err(e);
-                }
+                Err(e) if is_fatal_scan_error(&e) => return Err(e),
                 Err(_) => {}
             }
         }
@@ -338,5 +357,79 @@ mod tests {
         elm.info.protocol_number = "6".into();
         elm.set_cancellation(cancel);
         assert!(matches!(scan_ecus(&mut elm), Err(ObdError::NotConnected)));
+    }
+
+    #[test]
+    fn parses_compact_11_bit_can_without_spaces_and_rejects_invalid() {
+        let (a, d) = parse_headed_line("7E8064100BE3FA813", true).unwrap();
+        assert_eq!(a, "7E8");
+        assert_eq!(d, vec![0x41, 0x00, 0xBE, 0x3F, 0xA8, 0x13]);
+
+        // Negative cases: ID > 0x7FF, too short, non-hex, multi-frame first frame.
+        assert!(parse_headed_line("800064100BE3FA813", true).is_none());
+        assert!(parse_headed_line("7E8", true).is_none());
+        assert!(parse_headed_line("7E806ZZZZ", true).is_none());
+        assert!(parse_headed_line("7E81014490201314731", true).is_none());
+    }
+
+    #[test]
+    fn mode09_propagates_fatal_errors_and_rejects_placeholder_vins() {
+        use crate::elm327::ElmConfig;
+        use crate::transport::scripted::ScriptedTransport;
+
+        let cfg = ElmConfig {
+            command_timeout_ms: 300,
+            reset_timeout_ms: 500,
+            search_timeout_ms: 500,
+            ..Default::default()
+        };
+
+        // Fatal error on 090A must propagate instead of being swallowed.
+        let t = ScriptedTransport::new()
+            .expect("ATH1", "OK\r>")
+            .expect("0100", "7E8 06 41 00 BE 1F A8 13\r>")
+            .expect("ATH0", "OK\r>")
+            .expect("ATSH7E0", "OK\r>")
+            .expect("ATCRA7E8", "OK\r>")
+            .expect("090A", "LV RESET\r>")
+            .expect("ATSH7DF", "OK\r>")
+            .expect("ATCRA", "OK\r>");
+        let mut elm = Elm327::new(Box::new(t), cfg.clone());
+        elm.info.protocol_number = "6".into();
+        assert!(matches!(scan_ecus(&mut elm), Err(ObdError::AdapterReset)));
+
+        // Fatal error on 0902 must also propagate.
+        let t = ScriptedTransport::new()
+            .expect("ATH1", "OK\r>")
+            .expect("0100", "7E8 06 41 00 BE 1F A8 13\r>")
+            .expect("ATH0", "OK\r>")
+            .expect("ATSH7E0", "OK\r>")
+            .expect("ATCRA7E8", "OK\r>")
+            .expect("090A", "NO DATA\r>")
+            .expect("0902", "ELM327 v1.5\r>")
+            .expect("ATSH7DF", "OK\r>")
+            .expect("ATCRA", "OK\r>");
+        let mut elm = Elm327::new(Box::new(t), cfg.clone());
+        elm.info.protocol_number = "6".into();
+        assert!(matches!(scan_ecus(&mut elm), Err(ObdError::AdapterReset)));
+
+        // Placeholder VIN (all zeros) is rejected by valid_vehicle_vin.
+        let zeros = "30 ".repeat(17);
+        let t = ScriptedTransport::new()
+            .expect("ATH1", "OK\r>")
+            .expect("0100", "7E8 06 41 00 BE 1F A8 13\r>")
+            .expect("ATH0", "OK\r>")
+            .expect("ATSH7E0", "OK\r>")
+            .expect("ATCRA7E8", "OK\r>")
+            .expect("090A", "NO DATA\r>")
+            .expect("0902", &format!("49 02 01 {zeros}\r>"))
+            .expect("22F190", "NO DATA\r>")
+            .expect("ATSH7DF", "OK\r>")
+            .expect("ATCRA", "OK\r>");
+        let mut elm = Elm327::new(Box::new(t), cfg);
+        elm.info.protocol_number = "6".into();
+        let ecus = scan_ecus(&mut elm).unwrap();
+        assert_eq!(ecus.len(), 1);
+        assert_eq!(ecus[0].vin, None);
     }
 }

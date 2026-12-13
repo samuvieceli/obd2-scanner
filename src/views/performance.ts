@@ -196,13 +196,17 @@ export function mount(root: HTMLElement) {
         ),
       ),
       button(t("perf.clear"), async () => {
+        if (notSaving() || state.deletingProfile) {
+          toast(t("carSave.importBlocked"), "info");
+          return;
+        }
         const ok = await confirmSheet(t("perf.clearConfirm", { name: me.name }), { kind: "warning", okLabel: t("perf.clear"), cancelLabel: t("common.cancel") }).catch(() => false);
-        if (!ok) return;
+        if (!ok || disposed || notSaving() || state.deletingProfile || profile().id !== me.id) return;
         history = [];
         store();
         renderHistory();
         renderCards();
-      }, "ghost"),
+      }, "ghost", { disabled: notSaving() || state.deletingProfile, title: notSaving() || state.deletingProfile ? t("carSave.importBlocked") : undefined }),
     );
   };
 
@@ -331,6 +335,7 @@ export function mount(root: HTMLElement) {
     on("frame", onFrame),
     on("car-save", () => {
       endAttempt();
+      renderHistory();
       renderCards();
     }),
     on("link", () => {

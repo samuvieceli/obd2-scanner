@@ -8,6 +8,7 @@ import { fuelCoverage } from "../fuel-coverage";
 import { flexPair } from "../fuels";
 import { fmtNum, getLang, pidText, t } from "../i18n";
 import { prefs } from "../prefs";
+import { exportPrivacy } from "../privacy";
 import { baseUnitOf, escapeHtml as e, displayValue, fmtValue, unitOf } from "../ui";
 import { consumption, displayUnit, toDisplay } from "../units";
 import { coverageNote, coverageText, distanceText, economyText, moneyText, volumeText } from "./drive-history";
@@ -21,9 +22,9 @@ const speedText = (kmh: number | undefined) => (kmh === undefined ? "—" : `${f
 const pct = (x: number) => `${fmtNum(x * 100, 0)}%`;
 
 /** "Ida para a praia" or the date and time it started. */
-export function journeyTitle(m: JourneyMeta): string {
+export function journeyTitle(m: JourneyMeta, includeName = true): string {
   const when = new Date(m.startedAt).toLocaleString(getLang(), { dateStyle: "short", timeStyle: "short" });
-  return m.name.trim() ? `${m.name.trim()} (${when})` : t("journey.untitled", { date: when });
+  return includeName && m.name.trim() ? `${m.name.trim()} (${when})` : t("journey.untitled", { date: when });
 }
 
 export function journeyCost(m: JourneyMeta, a: JourneyAnalysis) {
@@ -178,8 +179,9 @@ const rowsTable = (rows: Row[]) => `<table>${rows.map(([k, v]) => `<tr><th>${e(k
 
 /** Printable report of one trip. */
 export function buildJourneyReportHtml(m: JourneyMeta, a: JourneyAnalysis, log: JourneyLog, appVersion: string): string {
+  const includePersonal = exportPrivacy() === "full";
   const parts: string[] = [];
-  parts.push(`<p><b>${e(journeyTitle(m))}</b>${m.note.trim() ? `<br>${e(m.note.trim())}` : ""}</p>`);
+  parts.push(`<p><b>${e(journeyTitle(m, includePersonal))}</b>${includePersonal && m.note.trim() ? `<br>${e(m.note.trim())}` : ""}</p>`);
   const notes = trustNotes(m, a);
   if (notes.length) parts.push(`<p class="muted">${notes.map(e).join("<br>")}</p>`);
   parts.push(`<h2>${e(t("journey.mainTitle"))}</h2>`, rowsTable(mainRows(m, a)));
@@ -226,8 +228,9 @@ export function buildJourneyCsv(m: JourneyMeta, log: JourneyLog): string {
 
 /** Short title + lines for the image card. */
 export function cardLines(m: JourneyMeta, a: JourneyAnalysis): { title: string; lines: { text: string; bold?: boolean; gap?: boolean; muted?: boolean }[] } {
+  const includePersonal = exportPrivacy() === "full";
   const lines = mainRows(m, a).map(([k, v]) => ({ text: `${k}: ${v}` }));
   const tips = a.tips.slice(0, 4).map((x, i) => ({ text: `• ${tipText(x)}`, gap: i === 0 }));
-  return { title: journeyTitle(m), lines: [...lines, ...tips, { text: t("journey.estimate"), muted: true, gap: true }] };
+  return { title: journeyTitle(m, includePersonal), lines: [...lines, ...tips, { text: t("journey.estimate"), muted: true, gap: true }] };
 }
 

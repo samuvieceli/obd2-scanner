@@ -363,10 +363,12 @@ function historyCard(draw: () => void): HTMLElement {
                 }, "ghost"),
                 boughtButton(c, draw),
                 button(t("prepurchase.history.delete"), async () => {
+                  if (!canImportVehicleData()) return toast(t("carSave.importBlocked"), "info");
                   if (!(await confirmAsk(t("prepurchase.history.deleteConfirm", { name: c.name || fmtDate(c.at) })))) return;
+                  if (!canImportVehicleData()) return toast(t("carSave.importBlocked"), "info");
                   deleteCheck(c.id);
                   draw();
-                }, "ghost"),
+                }, "ghost", { disabled: !canImportVehicleData(), title: canImportVehicleData() ? undefined : t("carSave.importBlocked") }),
               ),
             ),
           ),
@@ -390,7 +392,10 @@ function boughtButton(c: SavedCheck, draw: () => void): HTMLElement | null {
   const owner = prefs().profiles.find((p) => normalizeVin(p.vin) === vin);
   if (owner) return h("span", { class: "muted small" }, t("prepurchase.history.isProfile", { name: owner.name }));
   return button(t("prepurchase.history.bought"), () => {
-    if (!canImportVehicleData()) return;
+    if (!canImportVehicleData()) {
+      toast(t("carSave.importBlocked"), "info");
+      return;
+    }
     try {
       const created = addProfileForVin(vin, c.name.trim().slice(0, 40), false);
       toast(t("prepurchase.history.boughtDone", { name: created.name }), "ok");
@@ -407,7 +412,11 @@ function savedView(page: HTMLElement, c: SavedCheck, draw: () => void) {
     h(
       "div",
       { class: "actions" },
-      button(t("prepurchase.reportButton"), () => openReport(buildPrepurchaseHtml(c, state.appVersion), "obd2-pre-compra"), "primary"),
+      button(t("prepurchase.reportButton"), () => {
+        const html = buildPrepurchaseHtml(c, state.appVersion);
+        if (canImportVehicleData()) openReport(html, "obd2-pre-compra");
+        else openReport(html, "obd2-pre-compra", undefined, false, true);
+      }, "primary"),
       button(t("prepurchase.back"), () => {
         viewing = null;
         draw();

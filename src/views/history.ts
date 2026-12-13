@@ -13,6 +13,7 @@ import { busy, button, clear, confirmSheet, errorText, h, section, toast } from 
 import { normalizeVin } from "../vin";
 import { replay, viewRecordingCharts } from "./sessions";
 import { analysisSizes, askAi, copyAnalysisText, displayedSize, saveAnalysisFile } from "../analysis-export";
+import { canImportVehicleData } from "../recording-owner";
 
 const kinds: HistoryKind[] = ["session", "debug"];
 
@@ -31,12 +32,14 @@ export function historySection(offs: (() => void)[]) {
   let previousActive: string | null = null;
   let refreshId = 0;
 
-  const run = (label: string, task: () => Promise<unknown>) => {
-    const btn = button(label, () => busy(btn, task), "secondary");
+  const run = (label: string, task: () => Promise<unknown>, extra?: Record<string, unknown>) => {
+    const btn = button(label, () => busy(btn, task), "secondary", extra);
     return btn;
   };
 
   const row = (item: HistoryEntry) => {
+    const canMutate = canImportVehicleData();
+    const blockedAttrs = canMutate ? undefined : { disabled: true, title: t("carSave.importBlocked") };
     const name = historyFileName(item);
     const { timeZone } = item.vehicle;
     const exportFile = (format: "csv" | "csv_br" | "json" | "md") => async () => {
@@ -50,7 +53,7 @@ export function historySection(offs: (() => void)[]) {
     const actions: HTMLElement[] = item.kind === "debug"
       ? [run(t("debug.export"), exportFile("md"))]
       : [
-          run(t("archive.openReport"), async () => openHistoryReport(await api.historyReadReport(item.id), item)),
+          run(t("archive.openReport"), async () => openHistoryReport(await api.historyReadReport(item.id), item, undefined, !canImportVehicleData())),
           run(t("sessions.openCharts"), async () => viewRecordingCharts(name, await api.historyLoadRecording(item.id), item)),
           run(t("sessions.replay"), async () => replay(name, await api.historyLoadRecording(item.id))),
           run(t("sessions.csvBr"), exportFile("csv_br")),
@@ -62,18 +65,22 @@ export function historySection(offs: (() => void)[]) {
         ];
     if (item.derivedFailure) {
       actions.unshift(run(t("archive.retryProcessing"), async () => {
+        if (!canImportVehicleData()) {
+          toast(t("carSave.importBlocked"), "info");
+          return;
+        }
         await api.historyRetryProcessing(item.id);
         emit("history");
-      }));
+      }, blockedAttrs));
     }
 
     const summary = item.eventSummary;
     const eventBadges = summary
       ? [
-          summary.dtcCount ? `${summary.dtcCount} DTC` : "",
-          summary.alertCount ? `${summary.alertCount} alt` : "",
-          summary.markCount ? `${summary.markCount} mk` : "",
-          summary.findingCount ? `${summary.findingCount} ind` : "",
+          summary.dtcCount ? t("archive.eventCounts.dtc", { n: summary.dtcCount }) : "",
+          summary.alertCount ? t("archive.eventCounts.alert", { n: summary.alertCount }) : "",
+          summary.markCount ? t("archive.eventCounts.mark", { n: summary.markCount }) : "",
+          summary.findingCount ? t("archive.eventCounts.finding", { n: summary.findingCount }) : "",
         ].filter(Boolean).join(" · ")
       : "";
     const metaInfo = [
@@ -112,13 +119,21 @@ export function historySection(offs: (() => void)[]) {
           }
         }),
         item.saved
-          ? run(t("archive.unsave"), () => unpinHistoryItem(item.id))
-          : run(t("archive.save"), () => keepHistoryItem(item.id)),
+          ? run(t("archive.unsave"), async () => {
+              if (!canImportVehicleData()) return toast(t("carSave.importBlocked"), "info");
+              await unpinHistoryItem(item.id);
+            }, blockedAttrs)
+          : run(t("archive.save"), async () => {
+              if (!canImportVehicleData()) return toast(t("carSave.importBlocked"), "info");
+              await keepHistoryItem(item.id);
+            }, blockedAttrs),
         run(t("archive.delete"), async () => {
+          if (!canImportVehicleData()) return toast(t("carSave.importBlocked"), "info");
           if (!await confirmSheet(t("archive.deleteQuestion"), { kind: "warning" })) return;
+          if (!canImportVehicleData()) return toast(t("carSave.importBlocked"), "info");
           await api.historyDelete(item.id);
           emit("history");
-        }),
+        }, blockedAttrs),
       ),
     );
   };
@@ -193,7 +208,7 @@ export function historySection(offs: (() => void)[]) {
     }
   };
   offs.push(
-    on("history", () => void refresh()), on("profile", () => void refresh()), on("connection", () => void refresh()),
+    on("history", () => void refresh()), on("profile", () => void refresh()), on("connection", () => void refresh()), on("car-save", () => void refresh()),
     () => { refreshId++; },
   );
   choose.hidden = true;

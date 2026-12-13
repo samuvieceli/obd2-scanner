@@ -36,7 +36,7 @@ import {
 import { makerModels } from "../maker";
 import { prefs, profile, replacePrefs, savePrefs, STANDARD_PROFILE } from "../prefs";
 import { emit, isDemo, notSaving, on, state } from "../store";
-import { button, clear, confirmSheet, errorText, h, infoTip, section, toast } from "../ui";
+import { activeOpener, busy, button, clear, confirmSheet, errorText, h, infoTip, restoreFocus, section, toast } from "../ui";
 
 /** Connection profile in use on the current connection (null = not connected). */
 let current: OptimizationUpdate | null = null;
@@ -185,11 +185,23 @@ function trustBadge(trust: LinkTrust): HTMLElement {
 
 /** Three or four answers, so a small window of our own (the system one has two buttons). */
 function openQuestion(carId: string, ready: LinkRecipe | null) {
+  const opener = activeOpener();
   const sameContext = currentLinkContext();
-  const box = h("dialog", { class: "card sheet", "aria-labelledby": "link-ask-title", oncancel: (e: Event) => e.preventDefault() });
-  const done = () => {
-    box.close();
+  let cleaned = false;
+  const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
     box.remove();
+    restoreFocus(opener);
+  };
+  const box = h("dialog", { class: "card sheet", "aria-labelledby": "link-ask-title", oncancel: (e: Event) => e.preventDefault(), onclose: cleanup });
+  const done = () => {
+    try {
+      box.close();
+    } catch {
+      /* ignore */
+    }
+    cleanup();
   };
   const confirm = (action: () => void) => () => {
     done();
@@ -263,12 +275,24 @@ export function openLinkTestChoice() {
     toast(t("linkOpt.testNeedsConnection"), "info");
     return;
   }
+  const opener = activeOpener();
   testing = true;
   const sameContext = currentLinkContext();
-  const done = () => {
+  let cleaned = false;
+  const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
     testing = false;
-    box.close();
     box.remove();
+    restoreFocus(opener);
+  };
+  const done = () => {
+    try {
+      box.close();
+    } catch {
+      /* ignore */
+    }
+    cleanup();
   };
   const start = (mode: LinkTestMode) => () => {
     done();
@@ -278,7 +302,7 @@ export function openLinkTestChoice() {
   const box = h("dialog", { class: "card sheet", "aria-labelledby": "link-test-choice-title", oncancel: (event: Event) => {
     event.preventDefault();
     done();
-  } },
+  }, onclose: cleanup },
   h("h2", { id: "link-test-choice-title" }, t("linkOpt.test")),
   h("p", null, t("linkOpt.basicHelp")),
   button(t("linkOpt.basic"), start("basic"), "primary"),
@@ -321,11 +345,23 @@ export async function openLinkTest(mode: LinkTestMode = "basic") {
     toast(t("linkOpt.verdictChanged"), "info");
     return;
   }
+  const opener = activeOpener();
   let cancelled = false;
+  let cleaned = false;
+  const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
+    box.remove();
+    restoreFocus(opener);
+  };
   const body = h("div", null, h("p", { role: "status" }, t(mode === "basic" ? "linkOpt.testRunning" : "linkOpt.completeRunning")));
   const close = button(t("common.close"), () => {
-    box.close();
-    box.remove();
+    try {
+      box.close();
+    } catch {
+      /* ignore */
+    }
+    cleanup();
   }, "secondary");
   close.disabled = true;
   const cancel = button(t("linkOpt.testCancel"), () => {
@@ -335,7 +371,7 @@ export async function openLinkTest(mode: LinkTestMode = "basic") {
   }, "ghost");
   const box = h(
     "dialog",
-    { class: "card sheet", "aria-labelledby": "link-test-title", oncancel: (e: Event) => { if (testing) e.preventDefault(); }, onclose: () => box.remove() },
+    { class: "card sheet", "aria-labelledby": "link-test-title", oncancel: (e: Event) => { if (testing) e.preventDefault(); }, onclose: cleanup },
     h("h2", { id: "link-test-title" }, t("linkOpt.test")),
     body,
     h("div", { class: "row" }, cancel, close),
@@ -469,6 +505,7 @@ async function useFromList(r: LinkRecipe, confirmFit = false) {
 
 /** Export: the person checks the names that go in the file and sees all of it before saving. */
 function openExport(r: LinkRecipe) {
+  const opener = activeOpener();
   const fit: LinkFit = { ...r.fit };
   const preview = h("pre", { class: "mono small link-file-preview" });
   const show = () => {
@@ -487,25 +524,32 @@ function openExport(r: LinkRecipe) {
     });
     return h("label", { class: "field", for: `link-export-${key}` }, h("span", null, label), input);
   };
-  const done = () => {
-    box.close();
+  let cleaned = false;
+  const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
     box.remove();
+    restoreFocus(opener);
   };
-  const save = button(t("linkOpt.file.save"), async () => {
+  const done = () => {
+    try {
+      box.close();
+    } catch {
+      /* ignore */
+    }
+    cleanup();
+  };
+  const save: HTMLButtonElement = button(t("linkOpt.file.save"), () => busy(save, async () => {
     const data = toLinkFile(r, fit);
     const path = await pickExport(linkFileName(data.fit));
     if (!path) return;
-    try {
-      await api.saveText(path, `${JSON.stringify(data, null, 2)}\n`);
-      toast(t("common.saved", { path }), "ok");
-      done();
-    } catch (error) {
-      toast(errorText(error), "error");
-    }
-  }, "primary");
+    await api.saveText(path, `${JSON.stringify(data, null, 2)}\n`);
+    toast(t("common.saved", { path }), "ok");
+    done();
+  }), "primary");
   const box = h(
     "dialog",
-    { class: "card sheet", "aria-labelledby": "link-export-title" },
+    { class: "card sheet", "aria-labelledby": "link-export-title", onclose: cleanup },
     h("h2", { id: "link-export-title" }, t("linkOpt.file.exportTitle")),
     h("p", { class: "small" }, t("linkOpt.file.exportText")),
     field("adapterName", t("linkOpt.file.adapterName")),

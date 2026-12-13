@@ -8,8 +8,8 @@ import { getCurrentWindow, LogicalSize, PhysicalPosition, PhysicalSize } from "@
 import config from "../../src-tauri/tauri.conf.json";
 import { activeAlerts } from "../alerts";
 import { pidText, t } from "../i18n";
-import { on, shownValue, state } from "../store";
-import { clear, fmtValue, h, unitOf, warmBadge } from "../ui";
+import { hasLiveSource, on, shownValue, state } from "../store";
+import { clear, fmtValue, h, restoreFocus, unitOf, warmBadge } from "../ui";
 import { startPolling } from "./dashboard";
 import { initialKeys } from "./hud";
 
@@ -19,6 +19,7 @@ const { minWidth, minHeight } = config.app.windows[0];
 const NORMAL_MIN = new LogicalSize(minWidth, minHeight);
 
 let root: HTMLElement | null = null;
+let opener: HTMLElement | null = null;
 let offs: (() => void)[] = [];
 let saved: { size: PhysicalSize; pos: PhysicalPosition; maximized: boolean } | null = null;
 let windowTransition = Promise.resolve();
@@ -30,10 +31,6 @@ const win = () => {
     return null;
   }
 };
-
-export function inMini(): boolean {
-  return !!root;
-}
 
 async function shrink(rows: number) {
   const w = win();
@@ -74,6 +71,9 @@ export async function exitMini() {
   root.remove();
   root = null;
   document.body.classList.remove("mini-mode");
+  const target = opener;
+  opener = null;
+  restoreFocus(target);
   // Escape can arrive while the native window is still shrinking.
   windowTransition = windowTransition.then(restore);
   await windowTransition;
@@ -81,6 +81,7 @@ export async function exitMini() {
 
 export async function enterMini() {
   if (root) return;
+  opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const keys = initialKeys();
   const cells = new Map<string, HTMLElement>();
   const rows = new Map<string, HTMLElement>();
@@ -108,7 +109,7 @@ export async function enterMini() {
   };
   root = h(
     "div",
-    { class: "mini", role: "region", "aria-label": t("mini.title") },
+    { class: "mini", role: "region", "aria-label": t("mini.title"), tabindex: "-1" },
     // The top strip moves the window (it has no title bar of its own here).
     h(
       "div",
@@ -121,13 +122,19 @@ export async function enterMini() {
   );
   document.body.classList.add("mini-mode");
   document.body.append(root);
+  root.focus({ preventScroll: true });
   render();
   let raf = 0;
+  const checkLive = () => {
+    if (!hasLiveSource()) void exitMini();
+    else update();
+  };
   offs = [
     on("frame", () => {
       if (!raf) raf = requestAnimationFrame(() => ((raf = 0), update()));
     }),
-    on("connection", () => update()),
+    on("connection", checkLive),
+    on("playback", checkLive),
     on("alerts", () => update()),
     () => cancelAnimationFrame(raf),
   ];
@@ -139,6 +146,6 @@ export async function enterMini() {
 
 export function initMini() {
   document.addEventListener("keydown", (e) => {
-    if (root && e.key === "Escape") void exitMini();
+    if (root && e.key === "Escape" && !document.querySelector("dialog[open]")) void exitMini();
   });
 }

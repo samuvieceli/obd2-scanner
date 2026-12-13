@@ -456,8 +456,8 @@ pub(super) fn with_fresh_analysis<T>(
         archive = state.history_io.lock().unwrap();
         meta = entry(&root, id)?;
     }
-    let active_privacy = state.privacy.lock().unwrap();
-    if *active_privacy != privacy || !analysis_is_current(&meta, privacy, portuguese) {
+    let active_privacy = *state.privacy.lock().unwrap_or_else(|e| e.into_inner());
+    if active_privacy != privacy || !analysis_is_current(&meta, privacy, portuguese) {
         return Err(io_error("recording changed during processing"));
     }
     files::verify_target(&path, false)?;
@@ -745,7 +745,7 @@ pub(crate) fn remove_debug_archives(
     Ok(())
 }
 
-    pub(crate) fn mark_debug_saved(state: &AppState, id: &str) -> CmdResult<()> {
+pub(crate) fn mark_debug_saved(state: &AppState, id: &str) -> CmdResult<()> {
     if !debug::valid_session(id) {
         return Ok(());
     }

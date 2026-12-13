@@ -204,7 +204,7 @@ pub fn pick_characteristics(chars: &[Characteristic]) -> Option<(Characteristic,
 }
 
 pub struct BleTransport {
-    rt: Runtime,
+    rt: Option<Runtime>,
     peripheral: Peripheral,
     write_char: Characteristic,
     write_type: WriteType,
@@ -335,7 +335,7 @@ impl BleTransport {
             WriteType::WithResponse
         };
         Ok(Self {
-            rt,
+            rt: Some(rt),
             peripheral,
             write_char,
             write_type,
@@ -353,7 +353,10 @@ impl Transport for BleTransport {
     }
 
     fn write_all_with_timeout(&mut self, data: &[u8], timeout: Duration) -> Result<()> {
-        self.rt.block_on(async {
+        let Some(rt) = self.rt.as_ref() else {
+            return Err(err("adapter transport closed"));
+        };
+        rt.block_on(async {
             tokio::time::timeout(timeout, async {
                 for chunk in data.chunks(CHUNK) {
                     if let Err(e) = self
@@ -421,10 +424,33 @@ impl Transport for BleTransport {
     }
 }
 
+/// Runs `cleanup` on `rt` and drops `rt` safely, spawning a helper OS thread
+/// when called from inside an active Tokio runtime so neither `block_on` nor
+/// `Runtime::drop` can panic.
+fn shutdown_runtime(rt: Runtime, cleanup: impl FnOnce(&Runtime) + Send + 'static) {
+    let run = move || {
+        cleanup(&rt);
+        drop(rt);
+    };
+    if tokio::runtime::Handle::try_current().is_ok() {
+        let _ = std::thread::Builder::new()
+            .name("ble-drop".into())
+            .spawn(run);
+    } else {
+        run();
+    }
+}
+
 impl Drop for BleTransport {
     fn drop(&mut self) {
-        let _ = self.rt.block_on(async {
-            tokio::time::timeout(Duration::from_millis(250), self.peripheral.disconnect()).await
+        let Some(rt) = self.rt.take() else {
+            return;
+        };
+        let peripheral = self.peripheral.clone();
+        shutdown_runtime(rt, move |rt| {
+            let _ = rt.block_on(async {
+                tokio::time::timeout(Duration::from_millis(250), peripheral.disconnect()).await
+            });
         });
     }
 }
@@ -523,5 +549,31 @@ mod tests {
         assert!(looks_like_obd("IOS-Vlink"));
         assert!(looks_like_obd("OBDII"));
         assert!(!looks_like_obd("Galaxy Buds"));
+    }
+
+    #[test]
+    fn shutdown_runtime_does_not_panic_inside_or_outside_tokio() {
+        use std::sync::mpsc;
+
+        // Outside Tokio runtime.
+        let rt_out = runtime().unwrap();
+        let (tx, rx) = mpsc::channel();
+        shutdown_runtime(rt_out, move |rt| {
+            rt.block_on(async {});
+            let _ = tx.send(true);
+        });
+        assert_eq!(rx.recv_timeout(Duration::from_secs(2)), Ok(true));
+
+        // Inside an active Tokio runtime: must offload to a separate thread without panicking.
+        let outer = runtime().unwrap();
+        let (tx2, rx2) = mpsc::channel();
+        outer.block_on(async move {
+            let inner = runtime().unwrap();
+            shutdown_runtime(inner, move |rt| {
+                rt.block_on(async {});
+                let _ = tx2.send(true);
+            });
+        });
+        assert_eq!(rx2.recv_timeout(Duration::from_secs(2)), Ok(true));
     }
 }

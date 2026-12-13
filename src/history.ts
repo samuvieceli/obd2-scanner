@@ -7,7 +7,7 @@ import { emit, isDemo, notSaving, state } from "./store";
 import { canImportVehicleData, recordingIsDemo } from "./recording-owner";
 import { exportPrivacy, setExportPrivacy } from "./privacy";
 import { askAi } from "./analysis-export";
-import { busy, button, errorText, h, toast } from "./ui";
+import { activeOpener, busy, button, errorText, h, restoreFocus, toast } from "./ui";
 import { buildReportHtml } from "./views/report";
 import { openReport } from "./views/sessions";
 
@@ -109,24 +109,35 @@ export function historyVehicleName(vehicle: HistoryVehicle): string {
   return t(vehicle.vin ? "archive.noProfile" : "archive.unidentified");
 }
 
-function dateFormat(timeZone: string | null, opts: Intl.DateTimeFormatOptions, locale: string) {
+const dateFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function dateFormat(timeZone: string | null, mode: "display" | "file", locale: string) {
+  const tz = timeZone ?? "UTC";
+  const key = `${locale}|${mode}|${tz}`;
+  let fmt = dateFormatters.get(key);
+  if (fmt) return fmt;
+  const opts: Intl.DateTimeFormatOptions = mode === "display"
+    ? { ...dateFields, timeZoneName: "shortOffset" }
+    : { ...dateFields, hourCycle: "h23" };
   try {
-    return new Intl.DateTimeFormat(locale, { ...opts, timeZone: timeZone ?? "UTC" });
+    fmt = new Intl.DateTimeFormat(locale, { ...opts, timeZone: tz });
   } catch {
-    return new Intl.DateTimeFormat(locale, { ...opts, timeZone: "UTC" });
+    fmt = new Intl.DateTimeFormat(locale, { ...opts, timeZone: "UTC" });
   }
+  dateFormatters.set(key, fmt);
+  return fmt;
 }
 
 const dateFields = { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" } as const;
 
 export function historyDate(value: number, timeZone: string | null): string {
-  const format = dateFormat(timeZone, { ...dateFields, timeZoneName: "shortOffset" }, getLang());
+  const format = dateFormat(timeZone, "display", getLang());
   return value > 0 && value <= 8.64e15 ? format.format(value) : t("archive.unknownDate");
 }
 
 function fileTime(value: number, timeZone: string | null): string {
   if (value <= 0 || value > 8.64e15) return filenamePart(t("archive.unknownDate"));
-  const format = dateFormat(timeZone, { ...dateFields, hourCycle: "h23" }, "en-CA");
+  const format = dateFormat(timeZone, "file", "en-CA");
   const parts = Object.fromEntries(format.formatToParts(value).map(({ type, value }) => [type, value]));
   return `${parts.year}-${parts.month}-${parts.day}_${parts.hour}-${parts.minute}-${parts.second}`;
 }
@@ -246,16 +257,23 @@ export function promptAfterRecording(status: RecordingStatus): Promise<void> {
   if (status.historyError) toast(errorText(status.historyError), "error");
 
   return new Promise((resolve) => {
+    const opener = activeOpener();
     const durationMs = status.lastCaptureDurationMs ?? Math.round(status.lastDurationS * 1000);
     const pinInput = h("input", { type: "checkbox", checked: false });
-    const dlg = h("dialog", { class: "post-recording-dialog" });
+    const titleId = `post-recording-title-${Math.random().toString(36).slice(2, 8)}`;
+    const dlg = h("dialog", { class: "card sheet post-recording-dialog", "aria-labelledby": titleId });
 
     let resolved = false;
     const finish = (pin: boolean, action?: () => Promise<unknown>) => {
       if (resolved) return;
       resolved = true;
-      dlg.close();
+      try {
+        dlg.close();
+      } catch {
+        /* ignore if not open */
+      }
       dlg.remove();
+      restoreFocus(opener);
       void (async () => {
         try {
           if (pin && !demo && !status.historyError && canImportVehicleData()) {
@@ -277,7 +295,7 @@ export function promptAfterRecording(status: RecordingStatus): Promise<void> {
     actions.push(button(t("archive.postDone"), () => finish(pinInput.checked), actions.length ? "ghost" : "primary"));
 
     dlg.append(
-      h("h2", null, t("archive.postTitle")),
+      h("h2", { id: titleId }, t("archive.postTitle")),
       h("p", null, t("archive.postSummary", { frames: status.lastFrames, duration: historyDuration(durationMs) })),
       ...(!demo && !status.historyError ? [h("p", { class: "muted small" }, t("archive.postRetention"))] : []),
       ...(!demo && !status.historyError && canImportVehicleData()

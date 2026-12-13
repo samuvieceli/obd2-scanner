@@ -439,6 +439,14 @@ pub(crate) async fn set_link_optimization(
     .await
 }
 
+struct LinkTestGuard<'a>(&'a AtomicBool);
+
+impl Drop for LinkTestGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
 /// Measures connection profiles using only read requests.
 #[tauri::command]
 pub(crate) async fn test_link_speed(
@@ -452,8 +460,9 @@ pub(crate) async fn test_link_speed(
     if state.link_test_running.swap(true, Ordering::AcqRel) {
         return Err(ObdError::Refused("link_test_running").into());
     }
+    let _running_guard = LinkTestGuard(&state.link_test_running);
     state.link_test_cancel.store(false, Ordering::Relaxed);
-    let result = on_worker_job(&state, Some(connection_id), true, move |elm| {
+    on_worker_job(&state, Some(connection_id), true, move |elm| {
         let app_state = app.state::<AppState>();
         if app_state.link_revision.load(Ordering::Relaxed) != link_revision {
             return Err(ObdError::NotConnected);
@@ -482,9 +491,7 @@ pub(crate) async fn test_link_speed(
         worker::report_optimization(&app, connection_id, link_revision, elm, &status);
         report
     })
-    .await;
-    state.link_test_running.store(false, Ordering::Release);
-    result
+    .await
 }
 
 /// Stops "Test my connection" at its next request.
@@ -530,15 +537,19 @@ pub(crate) async fn read_vehicle_info(app: AppHandle, state: State<'_, AppState>
     let (adapter, identity, voltage) = on_worker(&state, move |elm| {
         let identity = elm.read_vehicle_identity();
         let state = app.state::<AppState>();
+        let is_demo = elm.info.transport.starts_with("Demo");
         let previous = state.identity.lock().unwrap().vin.clone();
         if previous
             .as_ref()
             .zip(identity.vin.as_ref())
             .is_some_and(|(old, new)| !old.eq_ignore_ascii_case(new))
         {
+            debug::suspend_vehicle_capture(&state);
             state.stop_active_recording(&app);
         }
-        if let Some(v) = &identity.vin {
+        if let Some(v) = &identity.vin
+            && !is_demo
+        {
             debug::DIARY.add_vin(v);
         }
         *state.identity.lock().unwrap() = identity.clone();
@@ -607,4 +618,27 @@ pub(crate) async fn restore_adapter(app: AppHandle, state: State<'_, AppState>) 
         Ok(true)
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn link_test_guard_resets_flag_on_normal_drop_and_unwind() {
+        let running = AtomicBool::new(true);
+        {
+            let _guard = LinkTestGuard(&running);
+            assert!(running.load(Ordering::Acquire));
+        }
+        assert!(!running.load(Ordering::Acquire));
+
+        let running_panic = AtomicBool::new(true);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = LinkTestGuard(&running_panic);
+            panic!("simulated cancellation/panic");
+        }));
+        assert!(result.is_err());
+        assert!(!running_panic.load(Ordering::Acquire));
+    }
 }

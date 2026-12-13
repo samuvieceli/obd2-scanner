@@ -8,7 +8,7 @@ import { api, isTauri, type MakerModel, type MakerParam } from "./api";
 import { getLang, onLangChange, setExtraPidTexts, t } from "./i18n";
 import { british } from "./locales/en-GB";
 import { profile, saveProfile } from "./prefs";
-import { adapterIsCan, emit, isMakerKey, isSupported, on, readKeys, setLiveKeys, state, vehicleParametersReady } from "./store";
+import { adapterIsCan, emit, isMakerKey, isSupported, notSaving, on, readKeys, setLiveKeys, state, vehicleParametersReady } from "./store";
 
 let models: MakerModel[] = [];
 /** model|year|language of the parameters in state.maker. */
@@ -128,6 +128,7 @@ export function loadMaker(): Promise<void> {
 }
 
 export async function chooseMakerModel(id: string | null) {
+  if (notSaving() || state.deletingProfile) return;
   saveProfile({ makerModel: id });
   await loadMaker();
   if ((profile().makerModel ?? null) !== id) return;
@@ -139,6 +140,7 @@ export async function chooseMakerModel(id: string | null) {
 }
 
 export function setMakerExperimental(on_: boolean) {
+  if (notSaving() || state.deletingProfile) return;
   saveProfile({ makerExperimental: on_ });
   emit("maker");
 }

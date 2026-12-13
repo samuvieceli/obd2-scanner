@@ -4,7 +4,7 @@
 // save nothing, which is how an unknown car is used without a profile.
 import { t } from "../i18n";
 import { prefs, profilesWithoutVin, STANDARD_PROFILE } from "../prefs";
-import { button, h } from "../ui";
+import { activeOpener, button, h, restoreFocus } from "../ui";
 
 /** A VIN can only be adopted by a profile that has no VIN yet. */
 export type CarChoice = "new" | "off" | { newName: string } | { profileId: string };
@@ -16,6 +16,7 @@ export function chooseCar(
   suggestedName?: string,
 ): Promise<CarChoice> {
   return new Promise((resolve) => {
+    const opener = activeOpener();
     let answered = false;
     const answer = (choice: CarChoice) => () => {
       if (answered) return;
@@ -23,6 +24,7 @@ export function chooseCar(
       signal.removeEventListener("abort", cancel);
       box.close();
       box.remove();
+      restoreFocus(opener);
       resolve(choice);
     };
     const cancel = answer("off");

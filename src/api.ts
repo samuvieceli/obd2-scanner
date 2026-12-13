@@ -641,6 +641,7 @@ export const events = {
     listen<RecordingStatus>("recording-status", (e) => f(e.payload)),
   sessionProcessing: (f: (e: { ready: boolean; failed: boolean }) => void): Promise<UnlistenFn> =>
     listen<{ ready: boolean; failed: boolean }>("session-processing", (e) => f(e.payload)),
+  history: (f: () => void): Promise<UnlistenFn> => listen<unknown>("history", () => f()),
   closeProgress: (f: (e: { step: number; total: number; canSkip: boolean; error: CmdError | null }) => void): Promise<UnlistenFn> =>
     listen<{ step: number; total: number; canSkip: boolean; error: CmdError | null }>("close-progress", (e) => f(e.payload)),
 };

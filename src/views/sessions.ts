@@ -3,7 +3,7 @@ import { pickExport, pickRecording } from "../file-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { api, type Session } from "../api";
 import { getLang, t } from "../i18n";
-import { isDemo, notSaving, on, state } from "../store";
+import { emit, isDemo, notSaving, on, state } from "../store";
 import { busy, button, clear, errorText, h, openModal, section, timestampForFile, toast } from "../ui";
 import { startPlayback, stopPlayback } from "../playback";
 import { savingDiagnostics } from "../recording-diagnostics";
@@ -34,14 +34,14 @@ export function mount(root: HTMLElement) {
       return null;
     }
   };
-  const openBtn = button(t("sessions.openCharts"), async () => {
+  const openBtn: HTMLButtonElement = button(t("sessions.openCharts"), () => busy(openBtn, async () => {
     const r = await pick();
     if (r) viewRecordingCharts(r.name, r.session);
-  }, "secondary");
-  const replayBtn = button(t("sessions.replay"), async () => {
+  }), "secondary");
+  const replayBtn: HTMLButtonElement = button(t("sessions.replay"), () => busy(replayBtn, async () => {
     const r = await pick();
     if (r) replay(r.name, r.session);
-  }, "primary");
+  }), "primary");
   const fileReportBtn = button(t("sessions.reportFile"), async () => {
     const path = await pickRecording();
     if (!path) return;
@@ -93,8 +93,13 @@ export function mount(root: HTMLElement) {
     try {
       const status = await api.recordingStatus();
       if (disposed || state.connectionId !== connectionId) return;
+      const prev = state.recording;
+      const changed = prev.recording !== status.recording || prev.frames !== status.frames
+        || prev.marks !== status.marks || prev.full !== status.full
+        || prev.activeId !== status.activeId || prev.lastId !== status.lastId;
       state.recording = status;
-      renderStatus();
+      if (changed) emit("recording");
+      else renderStatus();
     } catch {
       /* ignore */
     }
@@ -138,22 +143,33 @@ export function replay(name: string, session: Session) {
 /** Shows a report over the screen, with save as PDF, print and save (HTML);
  * `extra` adds a button of the caller (for a recording: ask an AI). */
 export function openReport(html: string, fileName?: string, keep?: () => Promise<void>, saved = false, previewOnly = false, extra?: () => HTMLElement) {
+  const readOnly = previewOnly || !canImportVehicleData();
   const frame = h("iframe", { class: "report-frame", title: t("sessions.reportTitle"), sandbox: "allow-same-origin allow-modals" });
   const close = () => modal.close();
   const onKey = (ev: KeyboardEvent) => {
     if (ev.key === "Escape") close();
   };
   const print = () => {
-    if (!canImportVehicleData()) return;
+    if (!canImportVehicleData()) {
+      toast(t("carSave.importBlocked"), "info");
+      return;
+    }
     frame.contentWindow?.focus();
     frame.contentWindow?.print();
   };
   /** Asks where to save, writes the file and, for a saved report, archives it. */
   const saveAs = async (extension: "html" | "pdf", write: (path: string) => Promise<void>) => {
-    if (!canImportVehicleData()) return;
+    if (!canImportVehicleData()) {
+      toast(t("carSave.importBlocked"), "info");
+      return;
+    }
     const name = fileName && keep ? fileName : `${fileName ?? "obd2-relatorio"}-${timestampForFile()}`;
     const path = await pickExport(`${name}.${extension}`);
-    if (!path || !canImportVehicleData()) return;
+    if (!path) return;
+    if (!canImportVehicleData()) {
+      toast(t("carSave.importBlocked"), "info");
+      return;
+    }
     try {
       await write(path);
       toast(t("common.saved", { path }), "ok");
@@ -181,12 +197,16 @@ export function openReport(html: string, fileName?: string, keep?: () => Promise
   }, "secondary");
   folderBtn.hidden = true;
   const saveHtml = () => saveAs("html", (path) => api.saveText(path, html));
+  const htmlBtn: HTMLButtonElement = button(t("sessions.reportHtml"), () => busy(htmlBtn, saveHtml), "secondary", { "data-debug-action": "save-report-html" });
   const pdfBtn = button(t("sessions.reportPdf"), () => busy(pdfBtn, () => saveAs("pdf", (path) => api.saveReportPdf(path, html, getLang() === "en-US"))), "primary", {
     title: t("sessions.reportPdfDesc"),
     "data-debug-action": "save-report-pdf",
   });
   const keepBtn = button(t("archive.save"), async () => {
-    if (!canImportVehicleData()) return;
+    if (!canImportVehicleData()) {
+      toast(t("carSave.importBlocked"), "info");
+      return;
+    }
     if (keep && await busy(keepBtn, async () => { await keep(); return true; })) {
       keepBtn.disabled = true;
       keepBtn.textContent = t("archive.saved");
@@ -196,12 +216,12 @@ export function openReport(html: string, fileName?: string, keep?: () => Promise
     h(
       "div",
       { class: "report-bar" },
-      previewOnly ? null : pdfBtn,
-      previewOnly ? null : button(t("sessions.reportPrint"), print, "secondary", { title: t("sessions.reportPrintDesc"), "data-debug-action": "print-report" }),
-      previewOnly ? null : button(t("sessions.reportHtml"), saveHtml, "secondary", { "data-debug-action": "save-report-html" }),
-      previewOnly || !extra ? null : extra(),
+      readOnly ? null : pdfBtn,
+      readOnly ? null : button(t("sessions.reportPrint"), print, "secondary", { title: t("sessions.reportPrintDesc"), "data-debug-action": "print-report" }),
+      readOnly ? null : htmlBtn,
+      readOnly || !extra ? null : extra(),
       folderBtn,
-      keep && !saved && !previewOnly ? keepBtn : null,
+      keep && !saved && !readOnly ? keepBtn : null,
       button(t("common.close"), close, "ghost"),
     ),
     frame,
@@ -209,6 +229,6 @@ export function openReport(html: string, fileName?: string, keep?: () => Promise
   // Esc pressed inside the report itself also closes it.
   frame.addEventListener("load", () => frame.contentDocument?.addEventListener("keydown", onKey));
   frame.srcdoc = html;
-  if (previewOnly) frame.focus();
+  if (readOnly) frame.focus();
   else pdfBtn.focus();
 }

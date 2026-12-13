@@ -8,7 +8,9 @@ import { fmtNum, getLang, t } from "../i18n";
 import { fuelCoverage, fuelCoverageShare, type FuelCoverage } from "../fuel-coverage";
 import { prefs, profile } from "../prefs";
 import { CURRENCY } from "../cost";
-import { button, clear, fmtValue, h, section, unitOf } from "../ui";
+import { canImportVehicleData } from "../recording-owner";
+import { on } from "../store";
+import { button, clear, confirmSheet, fmtValue, h, section, toast, unitOf } from "../ui";
 import { consumption, displayUnit, toDisplay } from "../units";
 
 const LATEST = 10;
@@ -65,9 +67,8 @@ function table(head: string[], rows: (string | Node)[][]): HTMLElement {
   );
 }
 
-export function driveHistorySection(): HTMLElement {
+export function driveHistorySection(offs?: (() => void)[]): HTMLElement {
   const body = h("div");
-  let confirming = false;
   let showAll = false;
   /** Drive waiting for the second click on its delete button. */
   let deleting: number | null = null;
@@ -75,6 +76,7 @@ export function driveHistorySection(): HTMLElement {
   const render = () => {
     clear(body);
     const me = profile();
+    const canEdit = canImportVehicleData();
     const drives = drivesOf(me.id);
     if (!drives.length) {
       body.append(h("p", { class: "muted" }, t("history.empty")));
@@ -138,6 +140,10 @@ export function driveHistorySection(): HTMLElement {
             button(
               deleting === d.endedAt ? t("history.deleteConfirm") : t("history.delete"),
               () => {
+                if (!canImportVehicleData()) {
+                  toast(t("carSave.importBlocked"), "info");
+                  return;
+                }
                 if (deleting !== d.endedAt) {
                   deleting = d.endedAt;
                   render();
@@ -148,7 +154,7 @@ export function driveHistorySection(): HTMLElement {
                 render();
               },
               deleting === d.endedAt ? "danger" : "ghost",
-              { class: `btn btn-sm btn-${deleting === d.endedAt ? "danger" : "ghost"}` },
+              { class: `btn btn-sm btn-${deleting === d.endedAt ? "danger" : "ghost"}`, disabled: !canEdit, title: !canEdit ? t("carSave.importBlocked") : undefined },
             ),
           ),
         ),
@@ -161,23 +167,31 @@ export function driveHistorySection(): HTMLElement {
         : "",
       " ",
       button(
-        t(confirming ? "history.clearConfirm" : "history.clear"),
-        () => {
-          if (!confirming) {
-            confirming = true;
-            render();
+        t("history.clear"),
+        async () => {
+          if (!canImportVehicleData()) {
+            toast(t("carSave.importBlocked"), "info");
             return;
           }
+          const ok = await confirmSheet(t("history.clearQuestion", { name: me.name }), {
+            title: t("history.clear"),
+            kind: "warning",
+            okLabel: t("history.clear"),
+            cancelLabel: t("common.cancel"),
+          }).catch(() => false);
+          if (!ok || !canImportVehicleData() || profile().id !== me.id) return;
           clearDrives(me.id);
-          confirming = false;
+          deleting = null;
           render();
         },
-        confirming ? "danger" : "ghost",
+        "ghost",
+        { disabled: !canEdit, title: !canEdit ? t("carSave.importBlocked") : undefined },
       ),
     );
   };
 
   render();
+  offs?.push(on("trip", render), on("car-save", render), on("connection", render));
   return section(t("history.title", { car: profile().name }),
     h("p", { class: "muted" }, t("history.intro")),
     !prefs().tripComputer ? h("p", { class: "muted small" }, t("history.computerOff")) : "",

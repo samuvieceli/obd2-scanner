@@ -107,6 +107,16 @@ pub fn sensitive_key(key: &str) -> bool {
         || (words.iter().any(|w| w == "identification") && words.iter().any(|w| w == "number"))
 }
 
+/// Whether a key names a user/vehicle/plate label whose short values (2-3 chars)
+/// should be learned with delimited-context protection via [`Filter::add_name`].
+pub(crate) fn is_name_key(key: &str) -> bool {
+    key_words(key).iter().any(|w| {
+        matches!(
+            w.as_str(),
+            "profile" | "owner" | "proprietario" | "nome" | "plate" | "placa"
+        )
+    })
+}
 /// Make, model year and country decoded from the VIN: what Private still
 /// shows about the car.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -179,11 +189,28 @@ impl Filter {
             marker: HIDDEN,
         };
         for n in names {
-            let text = n.as_ref();
-            let delimited_only = folded(text).len() < MIN_NAME_LEN;
-            f.add(text, true, delimited_only, MIN_SHORT_NAME_LEN);
+            f.add_name(n.as_ref());
         }
         f
+    }
+
+    /// Registers a private name (profile, owner, plate). Names of 4+
+    /// alphanumeric characters are hidden as whole words anywhere; 2-3
+    /// character names ("Gol", "Ka", "Ana") are hidden only in delimited or
+    /// identifying contexts.
+    pub fn add_name(&mut self, name: &str) {
+        let delimited_only = folded(name).len() < MIN_NAME_LEN;
+        self.add(name, true, delimited_only, MIN_SHORT_NAME_LEN);
+    }
+
+    pub(crate) fn add_learned(&mut self, text: &str, as_name: bool) {
+        if folded(text).len() >= 17 {
+            self.add_vin(text);
+        } else if as_name {
+            self.add_name(text);
+        } else {
+            self.add(text, true, false, MIN_VIN_PART);
+        }
     }
 
     pub fn privacy(&self) -> Privacy {
@@ -233,7 +260,7 @@ impl Filter {
                     // A group under a sensitive key (`vinInfo`) is read
                     // field by field below: its make and year are not secret.
                     if sensitive_key(k) && !x.is_object() {
-                        self.learn_all(x);
+                        self.learn_all(x, is_name_key(k));
                     }
                     self.learn(x);
                 }
@@ -241,7 +268,7 @@ impl Filter {
                 if let (Some(Value::String(k)), Some(x)) = (map.get("key"), map.get("value"))
                     && sensitive_key(k)
                 {
-                    self.learn_all(x);
+                    self.learn_all(x, is_name_key(k));
                 }
             }
             Value::Array(items) => items.iter().for_each(|x| self.learn(x)),
@@ -250,12 +277,11 @@ impl Filter {
     }
 
     /// Every text under a sensitive key, also inside lists and numbers.
-    fn learn_all(&mut self, v: &Value) {
+    fn learn_all(&mut self, v: &Value, as_name: bool) {
         match v {
-            Value::String(s) if folded(s).len() >= 17 => self.add_vin(s),
-            Value::String(s) => self.add(s, true, false, MIN_VIN_PART),
+            Value::String(s) => self.add_learned(s, as_name),
             Value::Number(n) => self.add(&n.to_string(), true, false, MIN_VIN_PART),
-            Value::Array(items) => items.iter().for_each(|x| self.learn_all(x)),
+            Value::Array(items) => items.iter().for_each(|x| self.learn_all(x, as_name)),
             Value::Object(_) => self.learn(v),
             _ => {}
         }
@@ -331,7 +357,14 @@ impl Filter {
         } else {
             cut(s, ranges, self.marker)
         };
-        hide_vin_shapes(&out, self.marker)
+        let out = hide_vin_shapes(&out, self.marker);
+        if !names {
+            return out;
+        }
+        let out = hide_user_paths(&out, self.marker);
+        let out = hide_mac_and_ble(&out, self.marker);
+        let out = hide_ipv4(&out, self.marker);
+        hide_plates(&out, self.marker)
     }
 }
 
@@ -435,6 +468,306 @@ fn hide_vin_shapes(s: &str, marker: &str) -> String {
     if let Some(st) = run_start {
         flush(&mut out, &s[st..]);
     }
+    out
+}
+
+/// Replaces Windows (`C:\Users\<name>\...`, `C:\\Users\\<name>\\...`,
+/// `c:/users/<name>/...`) and Linux (`/home/<name>/...`) user folder names
+/// with `replacement`. Already-masked `[...]` segments and `Users\Public` stay.
+pub(crate) fn hide_user_paths(s: &str, replacement: &str) -> String {
+    let lower = s.to_ascii_lowercase();
+    let bytes = s.as_bytes();
+    let mut out = String::with_capacity(s.len());
+    let mut last = 0;
+    let mut from = 0;
+
+    while from < bytes.len() {
+        let next_users = lower[from..].find("users").map(|p| (from + p, true));
+        let next_home = lower[from..].find("home").map(|p| (from + p, false));
+        let Some((at, is_users)) = (match (next_users, next_home) {
+            (Some(a), Some(b)) => Some(if a.0 <= b.0 { a } else { b }),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        }) else {
+            break;
+        };
+        let word_len = if is_users { "users".len() } else { "home".len() };
+        let after = at + word_len;
+        from = after;
+
+        let sep = bytes.get(after).copied();
+        let valid_prefix = if is_users {
+            at > 0 && matches!(bytes[at - 1], b'\\' | b'/') && matches!(sep, Some(b'\\' | b'/'))
+        } else {
+            at > 0
+                && bytes[at - 1] == b'/'
+                && sep == Some(b'/')
+                && (at == 1
+                    || !matches!(
+                        bytes[at - 2],
+                        b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'.' | b'-' | b'_'
+                    ))
+        };
+        if !valid_prefix {
+            continue;
+        }
+        let mut name_start = after + 1;
+        // Support JSON-escaped double backslashes (`C:\\Users\\name\\...`).
+        if is_users && sep == Some(b'\\') && bytes.get(name_start) == Some(&b'\\') {
+            name_start += 1;
+        }
+        let name_end = if is_users {
+            s[name_start..]
+                .find(['\\', '/', '"', '\'', '\n', '\r', ',', ';'])
+                .map_or(s.len(), |i| name_start + i)
+        } else {
+            s[name_start..]
+                .find(['\\', '/', '"', '\'', '\n', '\r', ',', ';', ' ', '\t', ')'])
+                .map_or(s.len(), |i| name_start + i)
+        };
+        let name = &s[name_start..name_end];
+        if name.is_empty()
+            || (is_users && name.eq_ignore_ascii_case("public"))
+            || (name.starts_with('[') && name.ends_with(']'))
+        {
+            continue;
+        }
+        out.push_str(&s[last..name_start]);
+        out.push_str(replacement);
+        last = name_end;
+        from = name_end;
+    }
+    out.push_str(&s[last..]);
+    out
+}
+
+/// Masks separated MAC addresses (`AA:BB:CC:DD:EE:FF`, `AA-BB-CC-DD-EE-FF`),
+/// BlueZ `dev_AA_BB_CC_DD_EE_FF`, unseparated 12-hex Bluetooth addresses in
+/// `BTHENUM` / `BLE ` contexts, and BLE UUID identifiers (`BLE <uuid>`).
+pub(crate) fn hide_mac_and_ble(s: &str, marker: &str) -> String {
+    let mut step1 = hide_separated_macs(s);
+    if step1.to_ascii_uppercase().contains("BTHENUM") {
+        step1 = hide_bthenum_hex_macs(&step1);
+    }
+    hide_ble_identifiers(&step1, marker)
+}
+
+fn hide_separated_macs(s: &str) -> String {
+    let b = s.as_bytes();
+    if b.len() < 17 {
+        return s.to_owned();
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0;
+    let mut last = 0;
+    while i + 17 <= b.len() {
+        let w = &b[i..i + 17];
+        let sep = w[2];
+        let sep_ok = matches!(sep, b':' | b'-')
+            || (sep == b'_' && i >= 4 && b[i - 4..i].eq_ignore_ascii_case(b"dev_"));
+        let is_mac = sep_ok
+            && (0..6).all(|k| w[k * 3].is_ascii_hexdigit() && w[k * 3 + 1].is_ascii_hexdigit())
+            && (0..5).all(|k| w[k * 3 + 2] == sep)
+            && b.get(i + 17)
+                .is_none_or(|c| !c.is_ascii_hexdigit() && *c != sep);
+        if is_mac {
+            let sep = sep as char;
+            out.push_str(&s[last..i + 8]);
+            out.push_str(&format!("{sep}xx{sep}xx{sep}xx"));
+            i += 17;
+            last = i;
+        } else {
+            i += 1;
+        }
+    }
+    out.push_str(&s[last..]);
+    out
+}
+
+fn hide_bthenum_hex_macs(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0;
+    let mut last = 0;
+    while i + 12 <= b.len() {
+        let prev = i.checked_sub(1).map(|p| b[p]);
+        let next = b.get(i + 12).copied();
+        let bounded = prev.is_none_or(|c| !c.is_ascii_hexdigit() && c != b'-')
+            && next.is_none_or(|c| !c.is_ascii_hexdigit() && c != b'-');
+        if bounded
+            && b[i..i + 12].iter().all(u8::is_ascii_hexdigit)
+            && b[i..i + 12].iter().any(|&c| c != b'0')
+        {
+            out.push_str(&s[last..i + 6]);
+            out.push_str("xxxxxx");
+            i += 12;
+            last = i;
+        } else {
+            i += 1;
+        }
+    }
+    out.push_str(&s[last..]);
+    out
+}
+
+fn is_uuid_36(b: &[u8]) -> bool {
+    b.len() == 36
+        && b[8] == b'-'
+        && b[13] == b'-'
+        && b[18] == b'-'
+        && b[23] == b'-'
+        && b.iter()
+            .enumerate()
+            .all(|(i, c)| matches!(i, 8 | 13 | 18 | 23) || c.is_ascii_hexdigit())
+}
+
+fn hide_ble_identifiers(s: &str, marker: &str) -> String {
+    let lower = s.to_ascii_lowercase();
+    let bytes = s.as_bytes();
+    let mut out = String::with_capacity(s.len());
+    let mut last = 0;
+    let mut from = 0;
+    while let Some(pos) = lower[from..].find("ble ") {
+        let at = from + pos;
+        let id_start = at + 4;
+        from = id_start;
+        if at > 0 && bytes[at - 1].is_ascii_alphanumeric() {
+            continue;
+        }
+        let id_end = s[id_start..]
+            .find(|c: char| c.is_whitespace() || matches!(c, ')' | ']' | ',' | ';' | '"' | '\''))
+            .map_or(s.len(), |i| id_start + i);
+        let token = &s[id_start..id_end];
+        let tb = token.as_bytes();
+        if tb.len() == 12 && tb.iter().all(u8::is_ascii_hexdigit) {
+            out.push_str(&s[last..id_start + 6]);
+            out.push_str("xxxxxx");
+            last = id_end;
+            from = id_end;
+        } else if is_uuid_36(tb) {
+            out.push_str(&s[last..id_start]);
+            out.push_str(marker);
+            last = id_end;
+            from = id_end;
+        }
+    }
+    out.push_str(&s[last..]);
+    out
+}
+
+/// Replaces IPv4 addresses (`192.168.0.10`, including inside `Wi-Fi 192.168.0.10:35000`).
+pub(crate) fn hide_ipv4(s: &str, marker: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0;
+    let mut last = 0;
+    while i < b.len() {
+        if b[i].is_ascii_digit()
+            && (i == 0 || (!b[i - 1].is_ascii_alphanumeric() && b[i - 1] != b'.'))
+            && let Some(end) = match_ipv4(b, i)
+        {
+            out.push_str(&s[last..i]);
+            out.push_str(marker);
+            i = end;
+            last = end;
+            continue;
+        }
+        i += 1;
+    }
+    out.push_str(&s[last..]);
+    out
+}
+
+fn match_ipv4(b: &[u8], start: usize) -> Option<usize> {
+    let mut pos = start;
+    for octet_idx in 0..4 {
+        let oct_start = pos;
+        while pos < b.len() && b[pos].is_ascii_digit() && pos - oct_start < 3 {
+            pos += 1;
+        }
+        let oct_len = pos - oct_start;
+        if oct_len == 0 || (oct_len > 1 && b[oct_start] == b'0') {
+            return None;
+        }
+        let val: u16 = std::str::from_utf8(&b[oct_start..pos]).ok()?.parse().ok()?;
+        if val > 255 {
+            return None;
+        }
+        if octet_idx < 3 {
+            if b.get(pos) != Some(&b'.') {
+                return None;
+            }
+            pos += 1;
+        }
+    }
+    if b.get(pos)
+        .is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'.')
+    {
+        return None;
+    }
+    Some(pos)
+}
+
+const TECHNICAL_PREFIXES: &[&str] = &[
+    "ISO", "SAE", "KWP", "OBD", "CAN", "ECU", "ECM", "TCM", "ABS", "BCM", "PID", "DID", "DTC",
+    "ELM", "STN", "USB", "COM", "BLE", "TCP", "UDP", "MAC", "ERR", "RFC", "UTC", "CSV", "PDF",
+    "API", "APP", "LOG", "SIM", "WIN", "OSX",
+];
+
+fn same_ascii_case(letters: &[u8]) -> bool {
+    letters.iter().all(u8::is_ascii_uppercase) || letters.iter().all(u8::is_ascii_lowercase)
+}
+
+/// Replaces Brazilian license plates (`ABC-1234` and Mercosul `ABC1D23`) in
+/// free text without matching DTCs (`P0171`, `U0100`, `B1234`, `C0035`),
+/// parameter keys, or technical standards (`ISO-9141`, `KWP-2000`).
+pub(crate) fn hide_plates(s: &str, marker: &str) -> String {
+    let b = s.as_bytes();
+    if b.len() < 7 {
+        return s.to_owned();
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0;
+    let mut last = 0;
+    while i + 7 <= b.len() {
+        let prev_ok = i == 0 || !b[i - 1].is_ascii_alphanumeric();
+        if prev_ok && b[i].is_ascii_alphabetic() {
+            // Old format: LLL-DDDD (8 bytes).
+            if i + 8 <= b.len()
+                && b[i..i + 3].iter().all(u8::is_ascii_alphabetic)
+                && b[i + 3] == b'-'
+                && b[i + 4..i + 8].iter().all(u8::is_ascii_digit)
+                && b.get(i + 8).is_none_or(|c| !c.is_ascii_alphanumeric())
+                && same_ascii_case(&b[i..i + 3])
+            {
+                let prefix = s[i..i + 3].to_ascii_uppercase();
+                if !TECHNICAL_PREFIXES.contains(&prefix.as_str()) {
+                    out.push_str(&s[last..i]);
+                    out.push_str(marker);
+                    i += 8;
+                    last = i;
+                    continue;
+                }
+            }
+            // Mercosul format: LLL D L DD (7 bytes).
+            if b[i..i + 3].iter().all(u8::is_ascii_alphabetic)
+                && b[i + 3].is_ascii_digit()
+                && b[i + 4].is_ascii_alphabetic()
+                && b[i + 5..i + 7].iter().all(u8::is_ascii_digit)
+                && b.get(i + 7).is_none_or(|c| !c.is_ascii_alphanumeric())
+                && same_ascii_case(&[b[i], b[i + 1], b[i + 2], b[i + 4]])
+            {
+                out.push_str(&s[last..i]);
+                out.push_str(marker);
+                i += 7;
+                last = i;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    out.push_str(&s[last..]);
     out
 }
 
@@ -630,5 +963,78 @@ mod tests {
         assert_eq!(s.country, "Brazil");
         assert!(VehicleSummary::from_vin(Some("00000000000000000"), 2026).is_none());
         assert!(VehicleSummary::from_vin(None, 2026).is_none());
+    }
+
+    #[test]
+    fn redacts_ips_ble_ids_user_paths_and_brazilian_plates_without_false_positives() {
+        let f = Filter::new(Privacy::Private, Vec::<String>::new());
+
+        // Positive cases: IPv4, BLE MAC/UUID, Windows/escaped/Linux paths, BR plates.
+        assert_eq!(f.text("Wi-Fi 192.168.0.10:35000"), "Wi-Fi [oculto]:35000");
+        assert_eq!(f.text("host 10.0.0.1 ok"), "host [oculto] ok");
+        assert_eq!(
+            f.text("ELM327 v1.5 (BLE 00:1D:A5:68:98:8A)"),
+            "ELM327 v1.5 (BLE 00:1D:A5:xx:xx:xx)"
+        );
+        assert_eq!(f.text("BLE 001DA568988B"), "BLE 001DA5xxxxxx");
+        assert_eq!(
+            f.text("BLE 550E8400-E29B-41D4-A716-446655440000"),
+            "BLE [oculto]"
+        );
+        assert_eq!(
+            f.text(r"C:\Users\samue\AppData\file.json"),
+            r"C:\Users\[oculto]\AppData\file.json"
+        );
+        assert_eq!(
+            f.text(r"C:\\Users\\samue\\AppData\\file.json"),
+            r"C:\\Users\\[oculto]\\AppData\\file.json"
+        );
+        assert_eq!(f.text("/home/samuel/docs/a.json"), "/home/[oculto]/docs/a.json");
+        assert_eq!(f.text("placa ABC-1234 e mercosul ABC1D23"), "placa [oculto] e mercosul [oculto]");
+        assert_eq!(f.text("arquivo_BRA2E19.json"), "arquivo_[oculto].json");
+
+        // Negative cases: DTCs, PIDs, versions, protocols, public folder stay intact.
+        for keep in [
+            "P0171",
+            "U0100",
+            "B1234",
+            "C0035",
+            "coolant_temp",
+            "mfr_208_vss_6a8",
+            "stft_b1",
+            "ISO-9141",
+            "KWP-2000",
+            "SAE-1979",
+            "ELM327 v1.5",
+            "0.9.0-beta",
+            "v1.2.3.4",
+            "999.1.2.3",
+            r"C:\Users\Public\shared.json",
+            "https://example.com/home/about",
+        ] {
+            assert_eq!(f.text(keep), keep, "false positive on {keep}");
+        }
+    }
+
+    #[test]
+    fn short_names_learned_from_profile_and_owner_are_hidden_in_delimited_contexts() {
+        let mut v = json!({
+            "profile": "Gol",
+            "owner": "Ana",
+            "file": r"D:\Dados\relatorio_gol_2026.pdf",
+            "note": "Ana",
+            "prose": "O gol foi bonito e canal aberto",
+            "pid": "warm_up"
+        });
+        let mut f = Filter::new(Privacy::Private, Vec::<String>::new());
+        f.learn(&v);
+        f.apply(&mut v);
+        assert!(v.get("profile").is_none());
+        assert!(v.get("owner").is_none());
+        assert_eq!(v["file"], r"D:\Dados\relatorio_[oculto]_2026.pdf");
+        assert_eq!(v["note"], "[oculto]");
+        // Ordinary prose containing the 3-char name without delimiters is preserved.
+        assert_eq!(v["prose"], "O gol foi bonito e canal aberto");
+        assert_eq!(v["pid"], "warm_up");
     }
 }

@@ -52,6 +52,7 @@ const enUS: Messages = {
     goToConnection: "Go to Connection",
     saved: "File saved: {path}",
     copy: "Copy",
+    confirm: "Confirmation",
     learnMore: "See in glossary",
   },
   daynight: {
@@ -146,6 +147,7 @@ const enUS: Messages = {
     latest: "Latest drives",
     clear: "Delete this car's history",
     clearConfirm: "Click again to confirm",
+    clearQuestion: "Delete all automatic drive history for \"{name}\"? This cannot be undone.",
     byFuel: "Averages by fuel",
     byMonth: "Totals by month",
     costPartial: "* Some drives of the month have no cost (made before the price was set, or with older versions).",
@@ -1775,6 +1777,12 @@ const enUS: Messages = {
     delete: "Delete",
     deleteQuestion: "Delete this item from history?",
     timeRange: "{start} to {end} · {duration}",
+    eventCounts: {
+      dtc: "{n} {n|code|codes}",
+      alert: "{n} {n|alert|alerts}",
+      mark: "{n} {n|mark|marks}",
+      finding: "{n} {n|finding|findings}",
+    },
   },
   sessions: {
     historyMoved: "The trip history and the fuel analysis of a stretch are on the screen",
@@ -1865,6 +1873,12 @@ const enUS: Messages = {
     execCodesNone: "No trouble codes were reported in start/end diagnostic snapshots.",
     execFindingsSome: "{count} operational finding(s) triggered during the trip (peak severity: {severity}); review evidence together before replacing parts.",
     execFindingsNone: "No anomalous operational findings were triggered by live rules.",
+    severity: {
+      critical: "critical",
+      warning: "warning",
+      info: "info",
+      ok: "normal",
+    },
     execLinkNote: "Observed adapter rate: {rate} cycles/s ({timeouts} timeouts, {retries} retries).",
     correlationTitle: "Cross-subsystem evidence correlation",
     correlationTrimDtc: "Fuel-trim shifts and emission/combustion DTCs appeared in the same capture — intake air, sensors, ignition, or exhaust may contribute together.",

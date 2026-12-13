@@ -28,6 +28,11 @@ marked.use({ gfm: true, renderer: { html: ({ text }) => escapeHtml(text) } });
 
 export function mount(root: HTMLElement) {
   const offs: (() => void)[] = [];
+  let docOffs: (() => void)[] = [];
+  const clearDocOffs = () => {
+    docOffs.forEach((f) => f());
+    docOffs = [];
+  };
   const page = h("div", { class: "page" });
   root.append(page);
   const side = h("nav", { class: "docs-list", "aria-label": t("docs.title") });
@@ -37,6 +42,7 @@ export function mount(root: HTMLElement) {
 
   let opened = false;
   const show = (id: string, anchor?: string) => {
+    clearDocOffs();
     current = docById(id, getLang()) ? id : "home";
     clear(side);
     for (const d of ["home", ...docsFor(getLang()).map((x) => x.id)]) {
@@ -51,7 +57,7 @@ export function mount(root: HTMLElement) {
     }
     clear(body);
     const doc = docById(current, getLang());
-    if (doc) renderDoc(body, doc, show, offs);
+    if (doc) renderDoc(body, doc, show, docOffs);
     else renderHome(body, show);
     if (anchor) scrollToAnchor(body, anchor);
     // Another document chosen further down: bring its start into view. Not
@@ -63,7 +69,10 @@ export function mount(root: HTMLElement) {
   const want = pending;
   pending = null;
   show(want?.doc ?? current, want?.anchor);
-  return () => offs.forEach((f) => f());
+  return () => {
+    clearDocOffs();
+    offs.forEach((f) => f());
+  };
 }
 
 function scrollToAnchor(body: HTMLElement, id: string) {
@@ -203,7 +212,30 @@ function fitDiagram(box: HTMLElement) {
   const wide = width > box.clientWidth;
   box.classList.toggle("zoomable", wide);
   box.title = wide ? t("docs.zoom") : "";
-  box.onclick = wide ? () => box.classList.toggle("zoomed") : null;
+  if (wide) {
+    const toggle = () => {
+      const zoomed = box.classList.toggle("zoomed");
+      box.setAttribute("aria-expanded", String(zoomed));
+    };
+    box.setAttribute("role", "button");
+    box.tabIndex = 0;
+    box.setAttribute("aria-label", t("docs.zoom"));
+    box.setAttribute("aria-expanded", String(box.classList.contains("zoomed")));
+    box.onclick = toggle;
+    box.onkeydown = (e: KeyboardEvent) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        toggle();
+      }
+    };
+  } else {
+    box.removeAttribute("role");
+    box.removeAttribute("tabindex");
+    box.removeAttribute("aria-label");
+    box.removeAttribute("aria-expanded");
+    box.onclick = null;
+    box.onkeydown = null;
+  }
 }
 
 function showSource(box: HTMLElement, message: string) {

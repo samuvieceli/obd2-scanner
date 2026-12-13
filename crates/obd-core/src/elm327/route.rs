@@ -42,7 +42,11 @@ impl Elm327 {
     /// not the one in the data (a key left on the dashboard) keeps the
     /// broadcast.
     pub fn set_live_route(&mut self, route: Option<Addressing>) {
-        let route = route.filter(|r| !self.route_refused && self.route_fits(r));
+        let route = route.filter(|r| {
+            !self.route_refused
+                && super::addressing::validate_addressing(r).is_ok()
+                && self.route_fits(r)
+        });
         if self.route_wanted != route {
             self.route_wanted = route;
             if self.live_route.is_some() && self.live_route != self.route_wanted {
@@ -355,5 +359,42 @@ mod tests {
             elm.route_checked.get(pids.as_slice()),
             Some(GroupCheck::Broadcast)
         ));
+    }
+
+    #[test]
+    fn set_live_route_rejects_non_diagnostic_or_malformed_addresses() {
+        let mut elm = Elm327::new(Box::new(ScriptedTransport::new()), ElmConfig::default());
+        elm.info.protocol_number = "6".into();
+
+        // Positive case: valid 11-bit diagnostic header and receive filter.
+        let good = Addressing {
+            header: "7E0".into(),
+            receive: "7E8".into(),
+            flow_control: false,
+        };
+        elm.set_live_route(Some(good.clone()));
+        assert_eq!(elm.route_wanted.as_ref(), Some(&good));
+
+        // Negative cases: non-diagnostic header or invalid receive filter are rejected.
+        for bad in [
+            Addressing {
+                header: "2A0".into(),
+                receive: "7E8".into(),
+                flow_control: false,
+            },
+            Addressing {
+                header: "7E0".into(),
+                receive: "7E89".into(),
+                flow_control: false,
+            },
+            Addressing {
+                header: "7E0".into(),
+                receive: "7E8\rATZ".into(),
+                flow_control: false,
+            },
+        ] {
+            elm.set_live_route(Some(bad.clone()));
+            assert_eq!(elm.route_wanted, None, "{bad:?}");
+        }
     }
 }

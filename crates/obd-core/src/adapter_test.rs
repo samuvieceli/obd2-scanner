@@ -170,10 +170,13 @@ pub fn test_adapter(elm: &mut Elm327) -> Result<AdapterReport> {
     let report = evaluate(claimed, probes);
     match restored {
         Ok(()) => Ok(report),
-        // The adapter is fine; the car may simply be off.
-        Err(e) if !matches!(e, crate::ObdError::Io(_) | crate::ObdError::Connection(_)) => {
-            Ok(report)
-        }
+        // The adapter itself was restored; only tolerate vehicle-off errors
+        // from `reconnect_vehicle` when the link is still healthy.
+        Err(
+            crate::ObdError::UnableToConnect
+            | crate::ObdError::NoData
+            | crate::ObdError::Bus(_),
+        ) if !elm.info.protocol_number.is_empty() && !elm.link_lost() => Ok(report),
         Err(e) => Err(e),
     }
 }
@@ -233,5 +236,62 @@ mod tests {
         let mut p = probes("2.1");
         p.iter_mut().find(|x| x.command == "ATIGN").unwrap().result = ProbeResult::Rejected;
         assert_eq!(evaluate(None, p).real, Some("2.1"));
+    }
+
+    #[test]
+    fn test_adapter_propagates_restore_timeout_and_not_connected() {
+        use crate::elm327::ElmConfig;
+        use crate::transport::Transport;
+        use crate::transport::scripted::ScriptedTransport;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::Duration;
+
+        let cfg = ElmConfig {
+            command_timeout_ms: 80,
+            reset_timeout_ms: 80,
+            search_timeout_ms: 80,
+            ..Default::default()
+        };
+
+        // Timeout during ATZ in reconfigure() must be propagated, not swallowed.
+        let mut t = ScriptedTransport::new();
+        for &(_, cmd) in PROBES {
+            t = t.expect(cmd, "OK\r>");
+        }
+        t = t
+            .expect("ATI", "ELM327 v1.5\r>")
+            .expect("ATZ", ""); // silence -> Timeout
+        let mut elm = Elm327::new(Box::new(t), cfg.clone());
+        assert!(matches!(test_adapter(&mut elm), Err(crate::ObdError::Timeout)));
+
+        // Cancellation (NotConnected) during reconfigure() must also propagate.
+        struct CancelOnReset(ScriptedTransport, Arc<AtomicBool>);
+        impl Transport for CancelOnReset {
+            fn write_all(&mut self, data: &[u8]) -> Result<()> {
+                if String::from_utf8_lossy(data).trim() == "ATZ" {
+                    self.1.store(true, Ordering::Relaxed);
+                }
+                self.0.write_all(data)
+            }
+            fn read(&mut self, buf: &mut [u8], timeout: Duration) -> Result<usize> {
+                self.0.read(buf, timeout)
+            }
+            fn describe(&self) -> String {
+                "cancel-reset".into()
+            }
+        }
+        let mut t = ScriptedTransport::new();
+        for &(_, cmd) in PROBES {
+            t = t.expect(cmd, "OK\r>");
+        }
+        t = t.expect("ATI", "ELM327 v1.5\r>");
+        let cancel = Arc::new(AtomicBool::new(false));
+        let mut elm = Elm327::new(Box::new(CancelOnReset(t, cancel.clone())), cfg);
+        elm.set_cancellation(cancel);
+        assert!(matches!(
+            test_adapter(&mut elm),
+            Err(crate::ObdError::NotConnected)
+        ));
     }
 }

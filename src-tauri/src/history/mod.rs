@@ -412,11 +412,14 @@ fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> CmdResult<T> {
 }
 
 fn read_optional_json<T: serde::de::DeserializeOwned>(path: &Path) -> CmdResult<Option<T>> {
-    if !path.exists() {
+    if !path.try_exists().map_err(io_error)? {
         return Ok(None);
     }
-    match read_json(path) {
+    files::verify_target(path, false)?;
+    let file = File::open(path).map_err(io_error)?;
+    match serde_json::from_reader(BufReader::new(file)) {
         Ok(value) => Ok(Some(value)),
+        Err(err) if err.is_io() => Err(io_error(err)),
         Err(_) => {
             let _ = fs::rename(path, path.with_extension("danificado"));
             Ok(None)
@@ -981,6 +984,124 @@ mod tests {
         );
         assert!(loaded_end.dtcs.is_some());
         assert!(loaded_end.readiness.is_some());
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn with_fresh_analysis_releases_privacy_lock_before_consume() {
+        let state = state();
+        let root = root(&state).unwrap();
+        let id = record(&state, now_ms() - 2_000, profile_without_vin());
+        let sid = format!("session:{id}");
+
+        with_fresh_analysis(&state, &sid, true, |_, path| {
+            // Privacy lock MUST be free so set_privacy / get_privacy never block on I/O.
+            assert!(state.privacy.try_lock().is_ok());
+            assert!(path.is_file());
+            Ok(())
+        })
+        .unwrap();
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn read_optional_json_renames_corrupt_json_and_preserves_valid_files_on_io_error() {
+        let dir = std::env::temp_dir().join(format!("obd-opt-json-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+
+        // Missing file -> Ok(None).
+        let missing = dir.join("missing.json");
+        assert!(read_optional_json::<serde_json::Value>(&missing).unwrap().is_none());
+
+        // Valid JSON -> Ok(Some).
+        let valid = dir.join("valid.json");
+        fs::write(&valid, r#"{"ok":true}"#).unwrap();
+        let parsed: serde_json::Value = read_optional_json(&valid).unwrap().unwrap();
+        assert_eq!(parsed["ok"], true);
+
+        // Corrupt JSON -> renamed to .danificado and returns Ok(None).
+        let corrupt = dir.join("corrupt.json");
+        fs::write(&corrupt, b"{broken json").unwrap();
+        assert!(read_optional_json::<serde_json::Value>(&corrupt).unwrap().is_none());
+        assert!(!corrupt.exists());
+        assert!(corrupt.with_extension("danificado").is_file());
+
+        // Transient I/O error (locked file on Windows) -> returns Err and MUST NOT rename.
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let locked_path = dir.join("locked.json");
+            fs::write(&locked_path, r#"{"keep":1}"#).unwrap();
+            let _lock = fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(&locked_path)
+                .unwrap();
+            assert!(read_optional_json::<serde_json::Value>(&locked_path).is_err());
+            assert!(locked_path.is_file());
+            assert!(!locked_path.with_extension("danificado").exists());
+        }
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn history_commands_block_demo_mode_and_rename_enqueues_postprocess() {
+        let app = state();
+        let root = root(&app).unwrap();
+        let vehicle = HistoryVehicle {
+            profile_id: Some("car-demo-check".into()),
+            profile_name: Some("Nome Antigo".into()),
+            ..Default::default()
+        };
+        let id = record(&app, now_ms() - 2_000, vehicle.clone());
+        let sid = format!("session:{id}");
+
+        // Rename in real mode enqueues the session source UUID into postprocess.
+        let renamed = HistoryVehicle {
+            profile_name: Some("Nome Novo".into()),
+            ..vehicle.clone()
+        };
+        assert!(!app.postprocess.is_busy());
+        rename_profile_and_enqueue(&app, &renamed).unwrap();
+        assert!(app.postprocess.is_busy());
+
+        // Demo mode blocks all mutating/reading history operations (P18).
+        *app.adapter.lock().unwrap() = Some(obd_core::elm327::AdapterInfo {
+            transport: "Demo".into(),
+            ..Default::default()
+        });
+        assert_eq!(delete_history_item(&app, &sid).unwrap_err().code, "demo_artifact");
+        assert_eq!(save_history_item(&app, &sid).unwrap_err().code, "demo_artifact");
+        assert_eq!(unsave_history_item(&app, &sid).unwrap_err().code, "demo_artifact");
+        assert_eq!(
+            load_history_recording_for_window(&app, &sid)
+                .err()
+                .unwrap()
+                .code,
+            "demo_artifact"
+        );
+        assert_eq!(read_history_report(&app, &sid).unwrap_err().code, "demo_artifact");
+        assert_eq!(
+            remove_profile_data_inner(&app, &renamed).unwrap_err().code,
+            "demo_artifact"
+        );
+        assert_eq!(
+            rename_profile_and_enqueue(&app, &renamed).unwrap_err().code,
+            "demo_artifact"
+        );
+        // Entry must remain intact on disk.
+        assert!(entry(&root, &sid).is_ok());
+
+        // Real mode allows save/unsave/read_report/delete again.
+        *app.adapter.lock().unwrap() = None;
+        assert!(save_history_item(&app, &sid).unwrap().saved);
+        assert!(!unsave_history_item(&app, &sid).unwrap().saved);
+        assert_eq!(read_history_report(&app, &sid).unwrap().frames, 1);
+        delete_history_item(&app, &sid).unwrap();
+        assert!(entry(&root, &sid).is_err());
 
         fs::remove_dir_all(root).unwrap();
     }

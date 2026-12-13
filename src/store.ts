@@ -503,7 +503,7 @@ export function freshValue(key: string): number | undefined {
 
 export function pushLog(e: LogEvent) {
   state.logs.push({ t: Date.now(), dir: e.dir, text: e.text });
-  if (state.logs.length > MAX_LOG) state.logs.splice(0, state.logs.length - MAX_LOG);
+  if (state.logs.length > MAX_LOG + 256) state.logs.splice(0, state.logs.length - MAX_LOG);
   emit("log");
 }
 

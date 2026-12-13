@@ -46,6 +46,26 @@ impl Session {
             }
             out.write_all(num_buf.as_bytes())
         }
+        fn write_csv_field(
+            out: &mut impl std::io::Write,
+            sep: u8,
+            field: &str,
+        ) -> std::io::Result<()> {
+            let needs_quote = field
+                .bytes()
+                .any(|b| b == sep || b == b'"' || b == b'\r' || b == b'\n');
+            if !needs_quote {
+                return out.write_all(field.as_bytes());
+            }
+            out.write_all(b"\"")?;
+            for (i, part) in field.split('"').enumerate() {
+                if i > 0 {
+                    out.write_all(b"\"\"")?;
+                }
+                out.write_all(part.as_bytes())?;
+            }
+            out.write_all(b"\"")
+        }
         let mut num_buf = String::with_capacity(32);
         let cols = self.columns();
         let col_index: HashMap<&str, usize> = cols
@@ -73,9 +93,11 @@ impl Session {
         out.write_all(b"time_s")?;
         for (key, unit) in &cols {
             out.write_all(&[sep])?;
-            out.write_all(key.as_bytes())?;
-            if !unit.is_empty() {
-                write!(out, " ({unit})")?;
+            if unit.is_empty() {
+                write_csv_field(out, sep, key)?;
+            } else {
+                let header = format!("{key} ({unit})");
+                write_csv_field(out, sep, &header)?;
             }
         }
         if !self.marks.is_empty() {

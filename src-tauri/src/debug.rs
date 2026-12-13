@@ -27,7 +27,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use crate::history::{self, HistoryVehicle};
+use crate::history::{self, HistoryEntry, HistoryVehicle, now_ms};
 use crate::{AppState, CmdError, CmdResult, PortableData, blocking};
 
 /// The diary of this run of the program.
@@ -79,6 +79,14 @@ fn debug_vehicle(
                 .as_ref()
                 .is_some_and(|old| old.profile_id == vehicle.profile_id && old.vin == vehicle.vin)
         {
+            if let Some(name) = &vehicle.profile_name
+                && capture
+                    .as_ref()
+                    .and_then(|old| old.profile_name.as_deref())
+                    != Some(name.as_str())
+            {
+                DIARY.add_names(vec![name.clone()]);
+            }
             *capture = Some(vehicle);
             return Ok(());
         }
@@ -141,12 +149,6 @@ fn current_link(state: &AppState, connection_id: u64, link_revision: u64) -> boo
 /// Debug mode was found past its time and turned off: the
 /// settings screen tells the user once.
 static AUTO_TURNED_OFF: AtomicBool = AtomicBool::new(false);
-
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64)
-}
 
 /// True only while the worker is executing a routine live-polling `read_group`.
 static IN_LIVE_POLL: AtomicBool = AtomicBool::new(false);
@@ -435,7 +437,7 @@ pub(crate) fn stop(state: &AppState) -> CmdResult<()> {
     let mut deadline = DEADLINE.lock().unwrap();
     *deadline = None;
     DEADLINE_CHANGED.notify_one();
-    stop_session(state, history::now_ms())
+    stop_session(state, now_ms())
 }
 
 fn expire_if_due(
@@ -483,36 +485,43 @@ pub(crate) fn recover_vehicle_captures(state: &AppState) -> CmdResult<()> {
     };
     let active = DIARY.status().session;
     for entry in entries {
-        let entry = entry.map_err(|error| CmdError::other("debug_folder", error))?;
+        let Ok(entry) = entry else {
+            continue;
+        };
         let name = entry.file_name();
         let Some(id) = name.to_str().filter(|id| debug::valid_session(id)) else {
             continue;
         };
-        if active.as_deref() == Some(id) || history::has_debug_archive(state, id)? {
+        if active.as_deref() == Some(id) {
             continue;
+        }
+        match history::has_debug_archive(state, id) {
+            Ok(true) => continue,
+            Ok(false) => {}
+            Err(_) => continue,
         }
         let path = entry.path().join(Recorder::OWNER_FILE);
-        if !path
-            .try_exists()
-            .map_err(|error| CmdError::other("debug_folder", error))?
-        {
+        if !path.try_exists().unwrap_or(false) {
             continue;
         }
-        crate::files::verify_target(&path, false)?;
-        let owner = std::fs::read(&path).map_err(|error| CmdError::other("debug_folder", error))?;
-        let vehicle: HistoryVehicle = serde_json::from_slice(&owner)
-            .map_err(|error| CmdError::other("debug_folder", error))?;
-        if !vehicle.can_archive() {
-            return Err(CmdError::other(
-                "debug_folder",
-                "session has no vehicle owner",
-            ));
+        if crate::files::verify_target(&path, false).is_err() {
+            continue;
         }
-        let start = read::info(&root, id).map_err(io_error)?["started_at_unix_ms"]
-            .as_u64()
-            .unwrap_or(0);
+        let Ok(owner) = std::fs::read(&path) else {
+            continue;
+        };
+        let Ok(vehicle) = serde_json::from_slice::<HistoryVehicle>(&owner) else {
+            continue;
+        };
+        if !vehicle.can_archive() {
+            continue;
+        }
+        let Ok(info) = read::info(&root, id) else {
+            continue;
+        };
+        let start = info["started_at_unix_ms"].as_u64().unwrap_or(0);
         let end = start.saturating_add(read::events(&root, id).last().map_or(0, |event| event.ms));
-        history::archive_debug(state, id, vehicle, end)?;
+        let _ = history::archive_debug(state, id, vehicle, end);
     }
     Ok(())
 }
@@ -528,6 +537,9 @@ pub(crate) fn rename_active_vehicle(state: &AppState, profile: &HistoryVehicle) 
                 .map_err(|error| CmdError::other("debug_folder", error))?;
             crate::files::write_atomic(&path, &content)
                 .map_err(|error| CmdError::other("debug_folder", error))?;
+            if let Some(name) = &renamed.profile_name {
+                DIARY.add_names(vec![name.clone()]);
+            }
             *owner = renamed;
         }
     }
@@ -689,45 +701,75 @@ const MAX_UI_BATCH: usize = 500;
 /// Screens opened, buttons pressed, errors of the screens. Sent in groups
 /// about once a second, only while debug mode is on.
 #[tauri::command]
-pub(crate) fn debug_events(
-    state: State<'_, AppState>,
+pub(crate) async fn debug_events(
+    app: AppHandle,
     events: Vec<UiEvent>,
     connection_id: u64,
     link_revision: u64,
-) {
-    let _deadline = DEADLINE.lock().unwrap();
-    if !current_link(&state, connection_id, link_revision) || !on() {
-        return;
-    }
-    for e in events.into_iter().take(MAX_UI_BATCH) {
-        let cat = match e.cat.as_str() {
-            "error" => Cat::Error,
-            "config" => Cat::Config,
-            "perf" => Cat::Perf,
-            _ => Cat::Ui,
-        };
-        DIARY.record(cat, None, &e.text, e.data);
-    }
+) -> CmdResult<()> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        let _deadline = DEADLINE.lock().unwrap();
+        if !current_link(&state, connection_id, link_revision) || !on() {
+            return Ok(());
+        }
+        for e in events.into_iter().take(MAX_UI_BATCH) {
+            let cat = match e.cat.as_str() {
+                "error" => Cat::Error,
+                "config" => Cat::Config,
+                "perf" => Cat::Perf,
+                _ => Cat::Ui,
+            };
+            DIARY.record(cat, None, &e.text, e.data);
+        }
+        Ok(())
+    })
+    .await
 }
 
 /// Settings of the screens (language, units, theme...) and the names to
 /// hide (profile names, plates). Sent at start and when they change.
 #[tauri::command]
-pub(crate) fn debug_context(
-    state: State<'_, AppState>,
+pub(crate) async fn debug_context(
+    app: AppHandle,
     settings: Value,
     secrets: Vec<String>,
     connection_id: u64,
     link_revision: u64,
-) {
-    let _deadline = DEADLINE.lock().unwrap();
-    if !current_link(&state, connection_id, link_revision) || !on() {
-        return;
+) -> CmdResult<()> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        let _deadline = DEADLINE.lock().unwrap();
+        if !current_link(&state, connection_id, link_revision) || !on() {
+            return Ok(());
+        }
+        let secrets: Vec<String> = secrets.into_iter().take(100).collect();
+        DIARY.add_names(secrets);
+        DIARY.learn(settings.clone());
+        DIARY.record(Cat::Config, None, "settings", Some(settings));
+        Ok(())
+    })
+    .await
+}
+
+fn read_export_vehicle(export_root: &Path, id: &str) -> HistoryVehicle {
+    let owner_path = export_root.join(id).join(Recorder::OWNER_FILE);
+    if crate::files::verify_target(&owner_path, false).is_ok()
+        && let Some(vehicle) = std::fs::read(&owner_path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<HistoryVehicle>(&bytes).ok())
+    {
+        return vehicle;
     }
-    let secrets: Vec<String> = secrets.into_iter().take(100).collect();
-    DIARY.add_names(secrets);
-    DIARY.learn(settings.clone());
-    DIARY.record(Cat::Config, None, "settings", Some(settings));
+    let meta_path = export_root.join("debug.json");
+    if crate::files::verify_target(&meta_path, false).is_ok()
+        && let Some(entry) = std::fs::read(&meta_path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<HistoryEntry>(&bytes).ok())
+    {
+        return entry.vehicle;
+    }
+    HistoryVehicle::default()
 }
 
 /// Writes the chosen session as Markdown for inspection/AI; returns its size.
@@ -739,13 +781,7 @@ pub(crate) async fn debug_export(
     path: String,
     portuguese: Option<bool>,
 ) -> CmdResult<u64> {
-    if state
-        .adapter
-        .lock()
-        .unwrap()
-        .as_ref()
-        .is_some_and(|a| a.transport.starts_with("Demo"))
-    {
+    if state.is_demo() {
         return Err(CmdError::other("debug_folder", "cannot export from a demo"));
     }
     let id = ids
@@ -758,6 +794,9 @@ pub(crate) async fn debug_export(
     let portuguese = portuguese.unwrap_or(true);
     blocking(move || {
         let state = app.state::<AppState>();
+        if state.is_demo() {
+            return Err(CmdError::other("debug_folder", "cannot export from a demo"));
+        }
         DIARY.flush(Duration::from_secs(3));
         let export_root = if read::session_dir(&root, &id).is_ok() {
             root
@@ -765,11 +804,7 @@ pub(crate) async fn debug_export(
             history::debug_session_root(&state, &id)
                 .ok_or_else(|| io_error(obd_ai::Error::NotFound))?
         };
-        let owner_path = export_root.join(&id).join(Recorder::OWNER_FILE);
-        let vehicle: HistoryVehicle = std::fs::read(&owner_path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
+        let vehicle = read_export_vehicle(&export_root, &id);
         let export = crate::analysis_export::Export {
             vehicle: &vehicle,
             session: None,
@@ -797,38 +832,44 @@ pub(crate) async fn debug_export(
     .await
 }
 
+fn delete_debug_sessions(state: &AppState, id: Option<String>) -> CmdResult<DebugStatus> {
+    if state.is_demo() {
+        return Err(CmdError::other(
+            "demo_artifact",
+            "cannot delete debug sessions during a demo",
+        ));
+    }
+    let root = folder(state)?;
+    let privacy = state.privacy();
+    let current = DIARY.status().session;
+    if id.is_some() && id == current {
+        return Err(CmdError::other("debug_in_use", "session being written"));
+    }
+    if id
+        .as_deref()
+        .is_some_and(|id| !obd_ai::debug::valid_session(id))
+    {
+        return Err(io_error(obd_ai::Error::NotFound));
+    }
+    let archived_existed = id
+        .as_deref()
+        .is_some_and(|sid| history::has_debug_archive(state, sid).unwrap_or(false));
+    history::remove_debug_archives(state, id.as_deref(), current.as_deref())?;
+    match id {
+        Some(id) => match read::delete(&root, &id) {
+            Ok(()) => {}
+            Err(obd_ai::Error::NotFound) if archived_existed => {}
+            Err(error) => return Err(io_error(error)),
+        },
+        None => read::delete_all(&root, current.as_deref()).map_err(io_error)?,
+    }
+    Ok(status(state, &root, privacy))
+}
+
 /// Deletes one session, or every one but the session being written.
 #[tauri::command]
 pub(crate) async fn debug_delete(app: AppHandle, id: Option<String>) -> CmdResult<DebugStatus> {
-    blocking(move || {
-        let state = app.state::<AppState>();
-        let root = folder(&state)?;
-        let privacy = state.privacy();
-        let current = DIARY.status().session;
-        if id.is_some() && id == current {
-            return Err(CmdError::other("debug_in_use", "session being written"));
-        }
-        if id
-            .as_deref()
-            .is_some_and(|id| !obd_ai::debug::valid_session(id))
-        {
-            return Err(io_error(obd_ai::Error::NotFound));
-        }
-        let archived_existed = id
-            .as_deref()
-            .is_some_and(|sid| history::has_debug_archive(&state, sid).unwrap_or(false));
-        history::remove_debug_archives(&state, id.as_deref(), current.as_deref())?;
-        match id {
-            Some(id) => match read::delete(&root, &id) {
-                Ok(()) => {}
-                Err(obd_ai::Error::NotFound) if archived_existed => {}
-                Err(error) => return Err(io_error(error)),
-            },
-            None => read::delete_all(&root, current.as_deref()).map_err(io_error)?,
-        }
-        Ok(status(&state, &root, privacy))
-    })
-    .await
+    blocking(move || delete_debug_sessions(&app.state::<AppState>(), id)).await
 }
 
 #[cfg(test)]
@@ -841,5 +882,158 @@ mod demo_tests {
         link("demo link", None);
         error("demo error", None);
         perf("demo perf", serde_json::json!({}));
+    }
+
+    #[test]
+    fn debug_delete_is_blocked_in_demo_mode() {
+        let dir = std::env::temp_dir().join(format!("obd2-dbg-demo-del-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let state = AppState::default();
+        *state.debug_dir.lock().unwrap() = Some(dir.clone());
+        let _ = state.history_dir.set(dir.join("historico"));
+        *state.adapter.lock().unwrap() = Some(obd_core::elm327::AdapterInfo {
+            transport: "Demo".into(),
+            ..Default::default()
+        });
+
+        let err = delete_debug_sessions(&state, None).err().unwrap();
+        assert_eq!(err.code, "demo_artifact");
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn read_export_vehicle_falls_back_to_archived_debug_json_and_respects_privacy() {
+        let dir = std::env::temp_dir().join(format!("obd2-dbg-export-veh-{}", uuid::Uuid::new_v4()));
+        let session_id = "2026-04-10_12-00-00";
+        let group = dir.join(session_id);
+        let nested = group.join(session_id);
+        std::fs::create_dir_all(&nested).unwrap();
+
+        let vin = "9BWAB45UXRT000789";
+        let profile_name = "Onix do Teste";
+        let vehicle = HistoryVehicle {
+            vin: Some(vin.into()),
+            profile_id: Some("prof-1".into()),
+            profile_name: Some(profile_name.into()),
+            ..Default::default()
+        };
+        let meta = HistoryEntry {
+            id: format!("debug:{session_id}"),
+            kind: history::Kind::Debug,
+            vehicle: vehicle.clone(),
+            ..Default::default()
+        };
+        std::fs::write(
+            group.join("debug.json"),
+            serde_json::to_vec(&meta).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(
+            nested.join(debug::INFO_FILE),
+            serde_json::to_vec(&json!({
+                "started_at_unix_ms": 1_700_000_000_000u64,
+                "app_version": "1.0.0",
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        std::fs::write(
+            nested.join("eventos-001.jsonl"),
+            format!(
+                "{}\n",
+                json!({"ms": 10, "cat": "link", "text": format!("Perfil {profile_name} chassi {vin}")})
+            ),
+        )
+        .unwrap();
+
+        // No vehicle-owner.json present (archived layout): must recover vehicle from debug.json.
+        let loaded = read_export_vehicle(&group, session_id);
+        assert_eq!(loaded.profile_name.as_deref(), Some(profile_name));
+        assert_eq!(loaded.vin.as_deref(), Some(vin));
+
+        // Private export must redact both profile_name and VIN.
+        let mut private_buf = Vec::new();
+        let private_export = crate::analysis_export::Export {
+            vehicle: &loaded,
+            session: None,
+            report: None,
+            annotations: &[],
+            debug: Some((&group, session_id)),
+            debug_jsonl: None,
+            privacy: Privacy::Private,
+            portuguese: true,
+        };
+        let private_summary = private_export.summary().unwrap();
+        private_export
+            .write(&mut private_buf, &private_summary)
+            .unwrap();
+        let private_md = String::from_utf8(private_buf).unwrap();
+        assert!(!private_md.contains(vin));
+        assert!(!private_md.contains(profile_name));
+
+        // Full export preserves both.
+        let mut full_buf = Vec::new();
+        let full_export = crate::analysis_export::Export {
+            vehicle: &loaded,
+            session: None,
+            report: None,
+            annotations: &[],
+            debug: Some((&group, session_id)),
+            debug_jsonl: None,
+            privacy: Privacy::Full,
+            portuguese: true,
+        };
+        let full_summary = full_export.summary().unwrap();
+        full_export.write(&mut full_buf, &full_summary).unwrap();
+        let full_md = String::from_utf8(full_buf).unwrap();
+        assert!(full_md.contains(vin));
+        assert!(full_md.contains(profile_name));
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn recover_vehicle_captures_isolates_corrupt_entries_and_recovers_valid_ones() {
+        let dir = std::env::temp_dir().join(format!("obd2-dbg-recover-{}", uuid::Uuid::new_v4()));
+        let debug_root = dir.join("debug");
+        let history_root = dir.join("historico");
+        let bad_id = "2026-01-01_00-00-00";
+        let good_id = "2026-01-02_00-00-00";
+        std::fs::create_dir_all(debug_root.join(bad_id)).unwrap();
+        std::fs::create_dir_all(debug_root.join(good_id)).unwrap();
+
+        // Corrupt owner file in bad_id must NOT abort recovery of good_id.
+        std::fs::write(debug_root.join(bad_id).join(Recorder::OWNER_FILE), b"{not json").unwrap();
+
+        let owner = HistoryVehicle {
+            profile_id: Some("car-1".into()),
+            profile_name: Some("Carro Valido".into()),
+            ..Default::default()
+        };
+        std::fs::write(
+            debug_root.join(good_id).join(Recorder::OWNER_FILE),
+            serde_json::to_vec(&owner).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(
+            debug_root.join(good_id).join(debug::INFO_FILE),
+            serde_json::to_vec(&json!({
+                "started_at_unix_ms": 1_700_000_000_000u64,
+                "app_version": "1.0.0",
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let state = AppState::default();
+        *state.debug_dir.lock().unwrap() = Some(debug_root.clone());
+        let _ = state.history_dir.set(history_root.clone());
+
+        recover_vehicle_captures(&state).unwrap();
+        assert!(history::has_debug_archive(&state, good_id).unwrap());
+        assert!(!history::has_debug_archive(&state, bad_id).unwrap());
+
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -5,7 +5,7 @@
 import { pidText, t } from "../i18n";
 import { chooseMakerModel, makerExperimental, makerModels, makerOffered, makerYear, setMakerExperimental, suggestedModels, unconfirmedMakerGroups } from "../maker";
 import { profile } from "../prefs";
-import { adapterIsCan, isLiveAvailable, isSupported, state, supportStatus } from "../store";
+import { adapterIsCan, isLiveAvailable, isSupported, notSaving, state, supportStatus } from "../store";
 import { button, h, pidMatches, pidPickerText } from "../ui";
 
 /** Re-rendered by the dashboard picker; `apply` saves the live keys. */
@@ -23,10 +23,12 @@ export function makerPicker(
   const suggested = suggestedModels();
   const ordered = [...suggested, ...models.filter((m) => !suggested.includes(m))];
 
+  const locked = notSaving() || state.deletingProfile;
   const select = h(
     "select",
     {
       "aria-label": t("maker.model"),
+      disabled: locked,
       onchange: (e: Event) => void chooseMakerModel((e.target as HTMLSelectElement).value || null),
     },
     h("option", { value: "", selected: !chosen }, t("maker.none")),
@@ -59,6 +61,7 @@ export function makerPicker(
       h("input", {
         type: "checkbox",
         checked: makerExperimental(),
+        disabled: locked,
         onchange: (e: Event) => setMakerExperimental((e.target as HTMLInputElement).checked),
       }),
       h("span", null, t("maker.experimental")),

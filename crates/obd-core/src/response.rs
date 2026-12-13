@@ -73,15 +73,15 @@ pub fn check_errors(lines: &[String]) -> Result<()> {
         if l == "?" {
             return Err(ObdError::UnknownCommand);
         }
+        if l.contains("LV RESET") {
+            return Err(ObdError::AdapterReset);
+        }
         // These mean the data on screen may be truncated or corrupt even
         // when some hex is present: report them so the request is retried.
         if l.contains("BUFFER FULL") || l.contains("<DATA ERROR") || l == "STOPPED" {
             return Err(ObdError::Bus(l.to_string()));
         }
         if !has_data {
-            if l.contains("LV RESET") {
-                return Err(ObdError::AdapterReset);
-            }
             if l.contains("NO DATA") {
                 return Err(ObdError::NoData);
             }
@@ -114,6 +114,17 @@ fn split_frame_index(l: &str) -> Option<(u8, &str)> {
     let (idx, rest) = l.split_once(':')?;
     let idx = idx.trim();
     if idx.len() == 1 {
+        let mut hex_digits = 0usize;
+        for b in rest.bytes() {
+            if b.is_ascii_hexdigit() {
+                hex_digits += 1;
+            } else if !b.is_ascii_whitespace() {
+                return None;
+            }
+        }
+        if hex_digits < 2 {
+            return None;
+        }
         u8::from_str_radix(idx, 16).ok().map(|i| (i, rest))
     } else {
         None
@@ -504,5 +515,27 @@ mod tests {
     fn check_errors_treats_lv_reset_as_adapter_reset() {
         let lines = vec!["LV RESET".to_string()];
         assert!(matches!(check_errors(&lines), Err(ObdError::AdapterReset)));
+        // Even when preceded by valid hex data lines.
+        let mixed = vec!["41 0C 0F A0".to_string(), "LV RESET".to_string()];
+        assert!(matches!(check_errors(&mixed), Err(ObdError::AdapterReset)));
+    }
+
+    #[test]
+    fn split_frame_index_rejects_non_hex_status_lines() {
+        assert_eq!(split_frame_index("0: 49 02 01 31"), Some((0, " 49 02 01 31")));
+        assert_eq!(split_frame_index("A: 490201"), Some((0xA, " 490201")));
+        assert_eq!(split_frame_index("0: ERROR"), None);
+        assert_eq!(split_frame_index("A: NO DATA"), None);
+        assert_eq!(split_frame_index("0: "), None);
+        assert_eq!(split_frame_index("0: A"), None);
+
+        assert!(matches!(
+            check_errors(&lines(&["0: ERROR"])),
+            Err(ObdError::Bus(_))
+        ));
+        assert!(matches!(
+            check_errors(&lines(&["A: NO DATA"])),
+            Err(ObdError::NoData)
+        ));
     }
 }

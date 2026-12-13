@@ -3,9 +3,13 @@ import { beforeEach, expect, it } from "vitest";
 import { setLang, t } from "./i18n";
 import { analyze, type JourneyLog } from "./journey";
 import type { JourneyMeta } from "./journey-store";
+import { addDrive, clearDrives } from "./drives";
+import { profile } from "./prefs";
+import { setExportPrivacy } from "./privacy";
+import { emit, state } from "./store";
 import { saveUnits } from "./units";
 import { driveHistorySection, volumeText } from "./views/drive-history";
-import { buildJourneyCsv, buildJourneyReportHtml, mainRows, splitRows } from "./views/journey-report";
+import { buildJourneyCsv, buildJourneyReportHtml, cardLines, mainRows, splitRows } from "./views/journey-report";
 
 const meta: JourneyMeta = {
   id: "trip", profileId: "test", name: "", note: "", startedAt: 0,
@@ -20,8 +24,14 @@ function trip(fuel: number | null, seconds: number): JourneyLog {
 }
 
 beforeEach(() => {
+  document.body.innerHTML = "";
   setLang("pt-BR");
+  setExportPrivacy("private");
   saveUnits({ volume: "L" });
+  state.connection = "disconnected";
+  state.adapter = null;
+  state.carSave = "pending";
+  clearDrives(profile().id);
 });
 
 it("distinguishes missing readings, a short trip and a calculated economy in the screen and report", () => {
@@ -59,4 +69,96 @@ it("explains why the automatic summary area can be empty with the trip computer 
   expect(history.textContent).toContain("Resumos automáticos de viagem");
   expect(history.textContent).toContain(t("history.computerOff"));
   expect(history.textContent).toContain(t("history.empty"));
+});
+
+it("hides trip name and note in private mode and includes them in full mode", () => {
+  const named: JourneyMeta = {
+    ...meta,
+    startedAt: 1_700_000_000_000,
+    name: "Casa do João - Placa ABC1D23",
+    note: "Observação pessoal sigilosa",
+  };
+  const log = trip(2, 180);
+  const data = analyze(log);
+
+  setExportPrivacy("private");
+  const privateHtml = buildJourneyReportHtml(named, data, log, "test");
+  expect(privateHtml).not.toContain("Casa do João");
+  expect(privateHtml).not.toContain("Observação pessoal sigilosa");
+  expect(cardLines(named, data).title).not.toContain("Casa do João");
+
+  setExportPrivacy("full");
+  const fullHtml = buildJourneyReportHtml(named, data, log, "test");
+  expect(fullHtml).toContain("Casa do João - Placa ABC1D23");
+  expect(fullHtml).toContain("Observação pessoal sigilosa");
+  expect(cardLines(named, data).title).toContain("Casa do João - Placa ABC1D23");
+});
+
+it("uses confirmSheet to clear automatic drives, blocks mutation when notSaving, and refreshes on trip event", async () => {
+  const offs: (() => void)[] = [];
+  const p = profile();
+  addDrive({
+    profileId: p.id,
+    endedAt: Date.now() - 10_000,
+    runningS: 300,
+    movingS: 270,
+    idleS: 30,
+    distanceKm: 12,
+    fuelL: 1.0,
+    fuel: "gasoline",
+    alerts: [],
+    reason: "engine_off",
+  });
+  const el = driveHistorySection(offs);
+  document.body.append(el);
+  try {
+    const clearBtn = [...el.querySelectorAll("button")].find((b) => b.textContent === t("history.clear"))!;
+    expect(clearBtn.disabled).toBe(false);
+    // Cancel in confirmSheet keeps the drive
+    clearBtn.click();
+    const dlg = document.querySelector("dialog");
+    expect(dlg).not.toBeNull();
+    const cancelBtn = [...dlg!.querySelectorAll("button")].find((b) => b.textContent === t("common.cancel"))!;
+    cancelBtn.click();
+    await Promise.resolve();
+    expect(el.textContent).not.toContain(t("history.empty"));
+
+    // Negative case: when notSaving() is active, clear and delete buttons are disabled
+    state.connection = "connected";
+    state.carSave = "off";
+    emit("car-save");
+    const lockedClear = [...el.querySelectorAll("button")].find((b) => b.textContent === t("history.clear"))!;
+    expect(lockedClear.disabled).toBe(true);
+
+    // Positive case: disconnect -> saving allowed -> confirm clears all drives
+    state.connection = "disconnected";
+    emit("connection");
+    const activeClear = [...el.querySelectorAll("button")].find((b) => b.textContent === t("history.clear"))!;
+    expect(activeClear.disabled).toBe(false);
+    activeClear.click();
+    const dlg2 = document.querySelector("dialog")!;
+    const okBtn = [...dlg2.querySelectorAll("button")].find((b) => b.textContent === t("history.clear"))!;
+    okBtn.click();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(el.textContent).toContain(t("history.empty"));
+
+    // Adding a drive and emitting "trip" refreshes the list automatically
+    addDrive({
+      profileId: p.id,
+      endedAt: Date.now(),
+      runningS: 400,
+      movingS: 380,
+      idleS: 20,
+      distanceKm: 18,
+      fuelL: 1.5,
+      fuel: "gasoline",
+      alerts: [],
+      reason: "engine_off",
+    });
+    emit("trip");
+    expect(el.textContent).not.toContain(t("history.empty"));
+  } finally {
+    offs.forEach((f) => f());
+    clearDrives(p.id);
+  }
 });

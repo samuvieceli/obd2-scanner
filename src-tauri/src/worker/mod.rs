@@ -226,6 +226,12 @@ impl Worker {
                     stats: LinkStatsTracker::new(Instant::now()),
                 };
                 run_loop(&mut link, &rx, &recorder);
+                if let Some(id) = link.stats.recording_id.as_deref()
+                    && let Ok(mut rec) = recorder.lock()
+                    && !link.recording_gate.lock().unwrap().suspended
+                {
+                    rec.set_link_stats(Some(id), link.stats.snapshot(Instant::now()));
+                }
                 link.elm.finish_live_reading();
             })
             .expect("spawn worker thread");
@@ -343,6 +349,7 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
     let mut perf_total_wait = Duration::ZERO;
     let mut perf_slowest = Duration::ZERO;
     let mut last_traffic = Instant::now();
+    let mut last_stats_snapshot: Option<Instant> = None;
     let mut next_poll = None;
     let mut interpreter_generation = link.generation;
     let app = link.app.clone();
@@ -471,6 +478,9 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
             .lock()
             .ok()
             .and_then(|r| r.active_id().map(str::to_owned));
+        if link.stats.recording_id.as_deref() != active_id.as_deref() {
+            last_stats_snapshot = None;
+        }
         link.stats.sync_recording(active_id.as_deref(), now);
 
         let mut values = HashMap::new();
@@ -653,12 +663,19 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
         let rate_hz = 1.0 / last_cycle.elapsed().as_secs_f64().max(0.001);
         let samples_per_s = rate.record(now, values.len());
         last_cycle = Instant::now();
-        let link_stats = link.stats.snapshot(captured_at);
+        let link_stats =
+            if should_snapshot_stats(active_id.is_some(), last_stats_snapshot, captured_at) {
+                last_stats_snapshot = Some(captured_at);
+                Some(link.stats.snapshot(captured_at))
+            } else {
+                None
+            };
         let watching = if values.is_empty() {
-            if let Ok(mut rec) = recorder.lock()
+            if let Some(stats) = link_stats
+                && let Ok(mut rec) = recorder.lock()
                 && !link.recording_gate.lock().unwrap().suspended
             {
-                rec.set_link_stats(link.stats.recording_id.as_deref(), link_stats);
+                rec.set_link_stats(link.stats.recording_id.as_deref(), stats);
             }
             false
         } else {
@@ -684,7 +701,7 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
                 &link.recording_gate,
                 &frame,
                 captured_at,
-                Some(link_stats),
+                link_stats,
                 link.elm.info.transport.starts_with("Demo"),
             )
         };
@@ -767,6 +784,13 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
             return;
         }
     }
+}
+
+const STATS_SNAPSHOT_EVERY: Duration = Duration::from_secs(1);
+
+fn should_snapshot_stats(recording_active: bool, last: Option<Instant>, now: Instant) -> bool {
+    recording_active
+        && last.is_none_or(|at| now.saturating_duration_since(at) >= STATS_SNAPSHOT_EVERY)
 }
 
 /// Notes a change of the link in the debug diary.
@@ -1535,5 +1559,36 @@ mod tests {
             Some(obd_core::session::DiagnosticMoment::End)
         );
         assert_eq!(saved.diagnostics[0].link_stats.as_ref(), Some(&snap));
+    }
+
+    #[test]
+    fn link_stats_snapshot_is_throttled_to_once_per_second_and_only_while_recording() {
+        let t0 = Instant::now();
+        // Never snapshot when not recording.
+        assert!(!should_snapshot_stats(false, None, t0));
+        assert!(!should_snapshot_stats(
+            false,
+            Some(t0),
+            t0 + Duration::from_secs(5)
+        ));
+        // First snapshot while recording runs immediately.
+        assert!(should_snapshot_stats(true, None, t0));
+        // Subsequent snapshots within < 1s are skipped (avoids 30 Hz sort/clone).
+        assert!(!should_snapshot_stats(
+            true,
+            Some(t0),
+            t0 + Duration::from_millis(33)
+        ));
+        assert!(!should_snapshot_stats(
+            true,
+            Some(t0),
+            t0 + Duration::from_millis(999)
+        ));
+        // At >= 1s, snapshot runs again.
+        assert!(should_snapshot_stats(
+            true,
+            Some(t0),
+            t0 + Duration::from_secs(1)
+        ));
     }
 }

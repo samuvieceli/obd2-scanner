@@ -3,15 +3,15 @@
 // units in unit-presets.ts (LANG_UNITS).
 import ptBR, { type Messages } from "./locales/pt-BR";
 import enUS from "./locales/en-US";
-import enGB from "./locales/en-GB";
+import { getEnGB } from "./locales/en-GB";
 import { readText, writeText } from "./storage";
 
 /** "en-GB" is shown as "English (Europe)": British spelling, metric units. */
 export type Lang = "pt-BR" | "en-US" | "en-GB";
-export const LANGS: { id: Lang; label: string; short: string; messages: Messages }[] = [
+export const LANGS: { id: Lang; label: string; short: string; readonly messages: Messages }[] = [
   { id: "pt-BR", label: "Português (Brasil)", short: "PT-BR", messages: ptBR },
   { id: "en-US", label: "English (US)", short: "EN-US", messages: enUS },
-  { id: "en-GB", label: "English (Europe)", short: "EN-EU", messages: enGB },
+  { id: "en-GB", label: "English (Europe)", short: "EN-EU", get messages() { return getEnGB(); } },
 ];
 
 export function isLang(v: unknown): v is Lang {
@@ -100,9 +100,17 @@ export function t(path: string, params?: Params): string {
   return text;
 }
 
+const numFormatters = new Map<string, Intl.NumberFormat>();
+
 export function fmtNum(v: number, decimals?: number): string {
   const d = decimals ?? (Number.isInteger(v) ? 0 : 1);
-  return new Intl.NumberFormat(lang, { minimumFractionDigits: d, maximumFractionDigits: d }).format(v);
+  const key = `${lang}:${d}`;
+  let fmt = numFormatters.get(key);
+  if (!fmt) {
+    fmt = new Intl.NumberFormat(lang, { minimumFractionDigits: d, maximumFractionDigits: d });
+    numFormatters.set(key, fmt);
+  }
+  return fmt.format(v);
 }
 
 export interface PidText {

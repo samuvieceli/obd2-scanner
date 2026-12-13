@@ -257,15 +257,6 @@ function persist() {
   lastSave = Date.now();
 }
 
-/** Refresh a restored value before the next checkpoint or window unload. */
-export function refreshRestoredTripEntry(key: string) {
-  if (tripMeters && key === `trips:${metersFor}`) tripMeters = loadMeters(metersFor);
-  if (fillFor && key === `fill:${fillFor}`) {
-    fill = loadFill(fillFor);
-    if (fill?.method === "map") fill.longGap = true;
-  }
-}
-
 export function setTripRunning(id: TripId, running: boolean) {
   meters()[id].running = running;
   persist();

@@ -81,4 +81,79 @@ describe("Settings screen on a real page", () => {
     root.innerHTML = "";
     expect(document.querySelectorAll("dialog, .overlay").length).toBe(0);
   });
+
+  it("supports roving tabindex, arrow keys, and themechange sync in the theme radiogroup", async () => {
+    const { setLang } = await import("./i18n");
+    const { applyTheme, getTheme, THEMES } = await import("./theme");
+    const { mount } = await import("./views/settings");
+    setLang("pt-BR");
+    applyTheme("dark");
+    const root = document.getElementById("app")!;
+    const unmount = mount(root);
+    try {
+      const group = root.querySelector<HTMLElement>(".theme-grid[role='radiogroup']")!;
+      const cards = [...group.querySelectorAll<HTMLButtonElement>("button[role='radio']")];
+      expect(cards).toHaveLength(THEMES.length);
+      const darkIdx = THEMES.indexOf("dark");
+      expect(cards[darkIdx].tabIndex).toBe(0);
+      expect(cards[darkIdx].getAttribute("aria-checked")).toBe("true");
+      expect(cards.filter((_, i) => i !== darkIdx).every((c) => c.tabIndex === -1)).toBe(true);
+
+      // ArrowRight moves to next theme
+      cards[darkIdx].focus();
+      group.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+      const nextIdx = (darkIdx + 1) % THEMES.length;
+      expect(getTheme()).toBe(THEMES[nextIdx]);
+      expect(cards[nextIdx].tabIndex).toBe(0);
+      expect(cards[nextIdx].getAttribute("aria-checked")).toBe("true");
+      expect(cards[darkIdx].tabIndex).toBe(-1);
+
+      // End moves to last theme
+      group.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
+      expect(getTheme()).toBe(THEMES[THEMES.length - 1]);
+      expect(cards[THEMES.length - 1].getAttribute("aria-checked")).toBe("true");
+
+      // External themechange keeps aria-checked synced
+      applyTheme("night");
+      const nightIdx = THEMES.indexOf("night");
+      expect(cards[nightIdx].getAttribute("aria-checked")).toBe("true");
+      expect(cards[nightIdx].tabIndex).toBe(0);
+    } finally {
+      unmount();
+      applyTheme("dark");
+    }
+  });
+
+  it("locks autoReconnect when notSaving is active and allows editing when disconnected", async () => {
+    const { setLang } = await import("./i18n");
+    const { emit, state } = await import("./store");
+    const { prefs } = await import("./prefs");
+    const { mount } = await import("./views/settings");
+    setLang("pt-BR");
+    state.connection = "connected";
+    state.carSave = "off";
+    const root = document.getElementById("app")!;
+    const unmount = mount(root);
+    try {
+      const checkbox = [...root.querySelectorAll<HTMLInputElement>("input[type='checkbox']")]
+        .find((el) => el.parentElement?.textContent?.includes("Reconectar"))!;
+      expect(checkbox.disabled).toBe(true);
+      const before = prefs().autoReconnect;
+      checkbox.checked = !before;
+      checkbox.dispatchEvent(new Event("change"));
+      expect(prefs().autoReconnect).toBe(before);
+
+      // Disconnecting re-enables editing
+      state.connection = "disconnected";
+      emit("connection");
+      expect(checkbox.disabled).toBe(false);
+      checkbox.checked = !before;
+      checkbox.dispatchEvent(new Event("change"));
+      expect(prefs().autoReconnect).toBe(!before);
+    } finally {
+      state.connection = "disconnected";
+      state.carSave = "pending";
+      unmount();
+    }
+  });
 });
