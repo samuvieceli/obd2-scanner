@@ -1127,12 +1127,8 @@ pub static PIDS: &[PidDef] = &[
     ),
 ];
 
-static KEY_INDEX: LazyLock<HashMap<&'static str, usize>> = LazyLock::new(|| {
-    PIDS.iter()
-        .enumerate()
-        .map(|(i, d)| (d.key, i))
-        .collect()
-});
+static KEY_INDEX: LazyLock<HashMap<&'static str, usize>> =
+    LazyLock::new(|| PIDS.iter().enumerate().map(|(i, d)| (d.key, i)).collect());
 
 static PID_INDEX: LazyLock<HashMap<u8, Vec<usize>>> = LazyLock::new(|| {
     let mut map: HashMap<u8, Vec<usize>> = HashMap::new();

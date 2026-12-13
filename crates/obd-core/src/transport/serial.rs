@@ -440,37 +440,86 @@ mod tests {
             }
         }
         impl SerialPort for StubPort {
-            fn name(&self) -> Option<String> { None }
-            fn baud_rate(&self) -> serialport::Result<u32> { Ok(38400) }
-            fn data_bits(&self) -> serialport::Result<serialport::DataBits> { Ok(serialport::DataBits::Eight) }
-            fn flow_control(&self) -> serialport::Result<serialport::FlowControl> { Ok(serialport::FlowControl::None) }
-            fn parity(&self) -> serialport::Result<serialport::Parity> { Ok(serialport::Parity::None) }
-            fn stop_bits(&self) -> serialport::Result<serialport::StopBits> { Ok(serialport::StopBits::One) }
-            fn timeout(&self) -> Duration { self.timeout }
-            fn set_baud_rate(&mut self, _: u32) -> serialport::Result<()> { Ok(()) }
-            fn set_data_bits(&mut self, _: serialport::DataBits) -> serialport::Result<()> { Ok(()) }
-            fn set_flow_control(&mut self, _: serialport::FlowControl) -> serialport::Result<()> { Ok(()) }
-            fn set_parity(&mut self, _: serialport::Parity) -> serialport::Result<()> { Ok(()) }
-            fn set_stop_bits(&mut self, _: serialport::StopBits) -> serialport::Result<()> { Ok(()) }
+            fn name(&self) -> Option<String> {
+                None
+            }
+            fn baud_rate(&self) -> serialport::Result<u32> {
+                Ok(38400)
+            }
+            fn data_bits(&self) -> serialport::Result<serialport::DataBits> {
+                Ok(serialport::DataBits::Eight)
+            }
+            fn flow_control(&self) -> serialport::Result<serialport::FlowControl> {
+                Ok(serialport::FlowControl::None)
+            }
+            fn parity(&self) -> serialport::Result<serialport::Parity> {
+                Ok(serialport::Parity::None)
+            }
+            fn stop_bits(&self) -> serialport::Result<serialport::StopBits> {
+                Ok(serialport::StopBits::One)
+            }
+            fn timeout(&self) -> Duration {
+                self.timeout
+            }
+            fn set_baud_rate(&mut self, _: u32) -> serialport::Result<()> {
+                Ok(())
+            }
+            fn set_data_bits(&mut self, _: serialport::DataBits) -> serialport::Result<()> {
+                Ok(())
+            }
+            fn set_flow_control(&mut self, _: serialport::FlowControl) -> serialport::Result<()> {
+                Ok(())
+            }
+            fn set_parity(&mut self, _: serialport::Parity) -> serialport::Result<()> {
+                Ok(())
+            }
+            fn set_stop_bits(&mut self, _: serialport::StopBits) -> serialport::Result<()> {
+                Ok(())
+            }
             fn set_timeout(&mut self, timeout: Duration) -> serialport::Result<()> {
                 self.timeout = timeout;
                 self.set_calls.fetch_add(1, Ordering::Relaxed);
                 Ok(())
             }
-            fn write_request_to_send(&mut self, _: bool) -> serialport::Result<()> { Ok(()) }
-            fn write_data_terminal_ready(&mut self, _: bool) -> serialport::Result<()> { Ok(()) }
-            fn read_clear_to_send(&mut self) -> serialport::Result<bool> { Ok(false) }
-            fn read_data_set_ready(&mut self) -> serialport::Result<bool> { Ok(false) }
-            fn read_ring_indicator(&mut self) -> serialport::Result<bool> { Ok(false) }
-            fn read_carrier_detect(&mut self) -> serialport::Result<bool> { Ok(false) }
-            fn bytes_to_read(&self) -> serialport::Result<u32> { Ok(0) }
-            fn bytes_to_write(&self) -> serialport::Result<u32> { Ok(0) }
-            fn clear(&self, _: serialport::ClearBuffer) -> serialport::Result<()> { Ok(()) }
-            fn try_clone(&self) -> serialport::Result<Box<dyn SerialPort>> {
-                Err(serialport::Error::new(serialport::ErrorKind::NoDevice, "stub"))
+            fn write_request_to_send(&mut self, _: bool) -> serialport::Result<()> {
+                Ok(())
             }
-            fn set_break(&self) -> serialport::Result<()> { Ok(()) }
-            fn clear_break(&self) -> serialport::Result<()> { Ok(()) }
+            fn write_data_terminal_ready(&mut self, _: bool) -> serialport::Result<()> {
+                Ok(())
+            }
+            fn read_clear_to_send(&mut self) -> serialport::Result<bool> {
+                Ok(false)
+            }
+            fn read_data_set_ready(&mut self) -> serialport::Result<bool> {
+                Ok(false)
+            }
+            fn read_ring_indicator(&mut self) -> serialport::Result<bool> {
+                Ok(false)
+            }
+            fn read_carrier_detect(&mut self) -> serialport::Result<bool> {
+                Ok(false)
+            }
+            fn bytes_to_read(&self) -> serialport::Result<u32> {
+                Ok(0)
+            }
+            fn bytes_to_write(&self) -> serialport::Result<u32> {
+                Ok(0)
+            }
+            fn clear(&self, _: serialport::ClearBuffer) -> serialport::Result<()> {
+                Ok(())
+            }
+            fn try_clone(&self) -> serialport::Result<Box<dyn SerialPort>> {
+                Err(serialport::Error::new(
+                    serialport::ErrorKind::NoDevice,
+                    "stub",
+                ))
+            }
+            fn set_break(&self) -> serialport::Result<()> {
+                Ok(())
+            }
+            fn clear_break(&self) -> serialport::Result<()> {
+                Ok(())
+            }
         }
 
         let calls = Arc::new(AtomicUsize::new(0));
@@ -487,8 +536,12 @@ mod tests {
         transport.read(&mut buf, Duration::from_millis(50)).unwrap();
         assert_eq!(calls.load(Ordering::Relaxed), 0);
         // Changed timeout: one syscall, then repeated calls reuse it.
-        transport.write_all_with_timeout(b"ATI\r", Duration::from_millis(200)).unwrap();
-        transport.read(&mut buf, Duration::from_millis(200)).unwrap();
+        transport
+            .write_all_with_timeout(b"ATI\r", Duration::from_millis(200))
+            .unwrap();
+        transport
+            .read(&mut buf, Duration::from_millis(200))
+            .unwrap();
         assert_eq!(calls.load(Ordering::Relaxed), 1);
         // Zero timeout clamps to 1 ms and is cached as 1 ms.
         transport.read(&mut buf, Duration::ZERO).unwrap();

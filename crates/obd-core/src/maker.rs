@@ -639,7 +639,10 @@ mod tests {
         assert_eq!(bits(&[0b1010_0000], 0, 3, false), Some(0b101));
         assert_eq!(bits(&[0x00, 0b0001_0000], 11, 1, false), Some(1));
         assert_eq!(bits(&[0x34, 0x12], 0, 16, true), Some(0x1234));
-        assert_eq!(bits(&[0x78, 0x56, 0x34, 0x12], 0, 32, true), Some(0x1234_5678));
+        assert_eq!(
+            bits(&[0x78, 0x56, 0x34, 0x12], 0, 32, true),
+            Some(0x1234_5678)
+        );
         // Unaligned lsb_first spanning into an extra trailing byte.
         assert_eq!(bits(&[0x11, 0x22, 0x33], 4, 16, true), Some(0x2113));
         assert_eq!(bits(&[0x01], 0, 16, false), None);
@@ -701,7 +704,10 @@ mod tests {
             .collect();
         assert_eq!(
             verified,
-            ["005C", "1141", "11A1", "3201", "009D", "4DC0", "1940", "281F", "1564", "20E3", "328A", "12C3", "0062", "009E"]
+            [
+                "005C", "1141", "11A1", "3201", "009D", "4DC0", "1940", "281F", "1564", "20E3",
+                "328A", "12C3", "0062", "009E"
+            ]
         );
         assert!(
             readings

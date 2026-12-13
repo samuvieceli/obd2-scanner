@@ -52,7 +52,10 @@ pub(crate) fn recording_status(r: &Recorder) -> RecordingStatus {
             .map(|(capture, _, _)| capture.started_at_unix_ms),
         last_ended_at_unix_ms: r.last_capture.as_ref().map(|(_, end, _)| *end),
         last_capture_duration_ms: r.last_capture.as_ref().map(|(_, _, duration)| *duration),
-        history_error: r.pending_save.as_ref().and_then(|pending| pending.error.clone()),
+        history_error: r
+            .pending_save
+            .as_ref()
+            .and_then(|pending| pending.error.clone()),
         events: r
             .events()
             .iter()
@@ -98,7 +101,9 @@ pub(crate) async fn start_recording(
         check_connection_attempt(&attempt)?;
         let pending_id = {
             let recorder = state.recorder.lock().unwrap();
-            recorder.pending_save.as_ref()
+            recorder
+                .pending_save
+                .as_ref()
                 .and(recorder.last_capture.as_ref())
                 .map(|(capture, _, _)| capture.id.clone())
         };
@@ -267,7 +272,8 @@ pub(crate) async fn add_recording_diagnostics(
         if is_active || (attached && demo) {
             return Ok(attached);
         }
-        let archived = history::append_diagnostics_locked(&state, &archive, &id, snapshot, attached)?;
+        let archived =
+            history::append_diagnostics_locked(&state, &archive, &id, snapshot, attached)?;
         drop(archive);
         Ok(archived || attached)
     })
@@ -275,7 +281,10 @@ pub(crate) async fn add_recording_diagnostics(
 }
 
 #[tauri::command]
-pub(crate) async fn finish_recording_diagnostics(app: AppHandle, recording_id: String) -> CmdResult<()> {
+pub(crate) async fn finish_recording_diagnostics(
+    app: AppHandle,
+    recording_id: String,
+) -> CmdResult<()> {
     blocking(move || {
         app.state::<AppState>().enqueue_recording(recording_id);
         Ok(())
@@ -302,9 +311,7 @@ pub(crate) async fn recording_report(
             Arc::new(read_session(&path)?)
         } else {
             last_recording(&state, recording_id.as_deref()).or_else(|error| match recording_id {
-                Some(id) => {
-                    history::load_recording(&state, &format!("session:{id}")).map(Arc::new)
-                }
+                Some(id) => history::load_recording(&state, &format!("session:{id}")).map(Arc::new),
                 None => Err(error),
             })?
         };

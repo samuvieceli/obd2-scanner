@@ -173,9 +173,7 @@ pub fn test_adapter(elm: &mut Elm327) -> Result<AdapterReport> {
         // The adapter itself was restored; only tolerate vehicle-off errors
         // from `reconnect_vehicle` when the link is still healthy.
         Err(
-            crate::ObdError::UnableToConnect
-            | crate::ObdError::NoData
-            | crate::ObdError::Bus(_),
+            crate::ObdError::UnableToConnect | crate::ObdError::NoData | crate::ObdError::Bus(_),
         ) if !elm.info.protocol_number.is_empty() && !elm.link_lost() => Ok(report),
         Err(e) => Err(e),
     }
@@ -259,11 +257,12 @@ mod tests {
         for &(_, cmd) in PROBES {
             t = t.expect(cmd, "OK\r>");
         }
-        t = t
-            .expect("ATI", "ELM327 v1.5\r>")
-            .expect("ATZ", ""); // silence -> Timeout
+        t = t.expect("ATI", "ELM327 v1.5\r>").expect("ATZ", ""); // silence -> Timeout
         let mut elm = Elm327::new(Box::new(t), cfg.clone());
-        assert!(matches!(test_adapter(&mut elm), Err(crate::ObdError::Timeout)));
+        assert!(matches!(
+            test_adapter(&mut elm),
+            Err(crate::ObdError::Timeout)
+        ));
 
         // Cancellation (NotConnected) during reconfigure() must also propagate.
         struct CancelOnReset(ScriptedTransport, Arc<AtomicBool>);

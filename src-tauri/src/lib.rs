@@ -6,16 +6,16 @@
 
 mod analysis_export;
 mod connection;
+mod debug;
 mod diagnosis;
 mod export;
-mod recording;
-mod debug;
 mod files;
 mod history;
 mod pdf;
 mod portable;
 mod postprocess;
 mod recorder;
+mod recording;
 mod worker;
 
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
@@ -39,8 +39,8 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use connection::*;
 use diagnosis::*;
 use export::*;
-use recording::*;
 use recorder::Recorder;
+use recording::*;
 use worker::Worker;
 
 /// Error sent to the UI: a stable `code` (translated there) plus details.
@@ -201,9 +201,14 @@ impl AppState {
                 if expected.is_some_and(|expected| expected != capture.id) {
                     return None;
                 }
-                (capture.id.clone(), recorder.pending_save.as_ref()?.debug.clone())
+                (
+                    capture.id.clone(),
+                    recorder.pending_save.as_ref()?.debug.clone(),
+                )
             };
-            let finished = recorder.last_capture.clone()
+            let finished = recorder
+                .last_capture
+                .clone()
                 .filter(|(capture, _, _)| capture.id == id)
                 .zip(recorder.last.clone());
             if finished.as_ref().is_some_and(|((capture, _, _), session)| {
@@ -270,7 +275,9 @@ impl AppState {
         let _archive = self.history_io.lock().unwrap();
         if history::has_raw_recording(self, &recording_id) {
             let recorder = self.recorder.lock().unwrap();
-            let session = recorder.last_capture.as_ref()
+            let session = recorder
+                .last_capture
+                .as_ref()
                 .filter(|(capture, _, _)| capture.id == recording_id)
                 .and_then(|_| recorder.last.clone());
             self.postprocess.enqueue(recording_id, session);
@@ -785,21 +792,45 @@ mod tests {
         };
 
         let json_path = dir.join("out.json");
-        write_recording(&session, "json", &json_path, &Default::default(), obd_ai::Privacy::Full, true).unwrap();
+        write_recording(
+            &session,
+            "json",
+            &json_path,
+            &Default::default(),
+            obd_ai::Privacy::Full,
+            true,
+        )
+        .unwrap();
         assert_eq!(
             std::fs::read_to_string(&json_path).unwrap(),
             session.try_to_json().unwrap()
         );
 
         let csv_path = dir.join("out.csv");
-        write_recording(&session, "csv", &csv_path, &Default::default(), obd_ai::Privacy::Private, true).unwrap();
+        write_recording(
+            &session,
+            "csv",
+            &csv_path,
+            &Default::default(),
+            obd_ai::Privacy::Private,
+            true,
+        )
+        .unwrap();
         assert_eq!(
             std::fs::read_to_string(&csv_path).unwrap(),
             format!("\u{FEFF}{}", session.to_csv(CsvStyle::Standard))
         );
 
         let csv_br_path = dir.join("out-br.csv");
-        write_recording(&session, "csv_br", &csv_br_path, &Default::default(), obd_ai::Privacy::Private, true).unwrap();
+        write_recording(
+            &session,
+            "csv_br",
+            &csv_br_path,
+            &Default::default(),
+            obd_ai::Privacy::Private,
+            true,
+        )
+        .unwrap();
         assert_eq!(
             std::fs::read_to_string(&csv_br_path).unwrap(),
             format!("\u{FEFF}{}", session.to_csv(CsvStyle::ExcelBr))
@@ -979,7 +1010,10 @@ mod tests {
             transport: "Demo".into(),
             ..Default::default()
         });
-        assert_eq!(check_not_demo_export(&demo_state).unwrap_err().code, "demo_artifact");
+        assert_eq!(
+            check_not_demo_export(&demo_state).unwrap_err().code,
+            "demo_artifact"
+        );
 
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -1039,7 +1073,12 @@ mod tests {
             let t0 = std::time::Instant::now();
             recorder.push(
                 obd_core::session::Frame {
-                    values: [("rpm", 820.0), ("coolant_temp", 88.0), ("battery_voltage", 14.1)].into(),
+                    values: [
+                        ("rpm", 820.0),
+                        ("coolant_temp", 88.0),
+                        ("battery_voltage", 14.1),
+                    ]
+                    .into(),
                     ..Default::default()
                 },
                 t0,
@@ -1079,8 +1118,15 @@ mod tests {
 
         // Run Passo 2 derived build in Private mode (default).
         let session = state.recorder.lock().unwrap().last.clone().unwrap();
-        history::build_derived_artifacts(&state, &id, Some(&session), obd_ai::Privacy::Private, true, |_| {})
-            .unwrap();
+        history::build_derived_artifacts(
+            &state,
+            &id,
+            Some(&session),
+            obd_ai::Privacy::Private,
+            true,
+            |_| {},
+        )
+        .unwrap();
         assert!(session_dir.join(history::REPORT_FILE).is_file());
         let direct_md = std::fs::read_to_string(session_dir.join(history::DIRECT_MD_FILE)).unwrap();
         assert!(!direct_md.contains(&vin));

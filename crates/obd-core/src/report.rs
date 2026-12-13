@@ -354,7 +354,8 @@ fn record_sample<'a>(
         }
     }
     e.last = Some((t_ms, v));
-    if let Some(sender) = sender.filter(|id| id.fract() == 0.0 && (0.0..=536_870_911.0).contains(id))
+    if let Some(sender) =
+        sender.filter(|id| id.fract() == 0.0 && (0.0..=536_870_911.0).contains(id))
     {
         e.sources.insert(sender as u32);
     } else {
@@ -421,14 +422,7 @@ fn stats_and_coverage(s: &Session) -> (Vec<(&str, Totals)>, Vec<Coverage>) {
             .filter(|(t, _)| f.t_ms.saturating_sub(*t) <= COVERAGE_MAX_GAP_MS)
             .map(|(_, value)| value);
         for (k, &v) in &f.values {
-            record_sample(
-                &mut acc,
-                k,
-                v,
-                f.t_ms,
-                phase_rpm,
-                f.sources.get(k).copied(),
-            );
+            record_sample(&mut acc, k, v, f.t_ms, phase_rpm, f.sources.get(k).copied());
         }
 
         let derived = fuel_tracker.push(f);
@@ -925,6 +919,10 @@ mod tests {
             .find(|f| f.id == "coolant_overheat")
             .expect("overheat");
         assert_eq!(hot.episodes, 2);
-        assert!(hot.seconds >= 80, "expected real dt seconds, got {}", hot.seconds);
+        assert!(
+            hot.seconds >= 80,
+            "expected real dt seconds, got {}",
+            hot.seconds
+        );
     }
 }

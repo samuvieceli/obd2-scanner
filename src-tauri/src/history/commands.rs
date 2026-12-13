@@ -183,26 +183,26 @@ pub(crate) struct HistoryOverview {
 }
 
 fn quota_for(root: &Path, entries: &[HistoryEntry]) -> HistoryQuota {
-        let mut total_bytes = 0u64;
-        let mut pinned_bytes = 0u64;
-        let mut pinned_count = 0usize;
-        for item in entries {
-            if let Ok((_, source)) = item.parts() {
-                let bytes = dir_bytes(&root.join(source));
-                total_bytes = total_bytes.saturating_add(bytes);
-                if item.saved {
-                    pinned_bytes = pinned_bytes.saturating_add(bytes);
-                    pinned_count += 1;
-                }
+    let mut total_bytes = 0u64;
+    let mut pinned_bytes = 0u64;
+    let mut pinned_count = 0usize;
+    for item in entries {
+        if let Ok((_, source)) = item.parts() {
+            let bytes = dir_bytes(&root.join(source));
+            total_bytes = total_bytes.saturating_add(bytes);
+            if item.saved {
+                pinned_bytes = pinned_bytes.saturating_add(bytes);
+                pinned_count += 1;
             }
         }
-        HistoryQuota {
-            total_bytes,
-            pinned_bytes,
-            quota_bytes: RETENTION_MAX_BYTES,
-            session_count: entries.len(),
-            pinned_count,
-        }
+    }
+    HistoryQuota {
+        total_bytes,
+        pinned_bytes,
+        quota_bytes: RETENTION_MAX_BYTES,
+        session_count: entries.len(),
+        pinned_count,
+    }
 }
 
 #[tauri::command]
@@ -220,7 +220,8 @@ pub(crate) async fn history_overview(app: AppHandle) -> CmdResult<HistoryOvervie
         let items = visible_entries(&state, &root, false)?;
         let quota = quota_for(&root, &items);
         Ok(HistoryOverview { items, quota })
-    }).await
+    })
+    .await
 }
 
 pub(super) fn reveal_path(root: &Path, id: &str) -> CmdResult<String> {

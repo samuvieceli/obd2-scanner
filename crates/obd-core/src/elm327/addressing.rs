@@ -9,8 +9,8 @@ fn check_read_service(mode: u8) -> Result<()> {
 
 pub(super) fn validate_addressing(to: &Addressing) -> Result<()> {
     let header_hex = !to.header.is_empty() && to.header.bytes().all(|b| b.is_ascii_hexdigit());
-    let header_ok = header_hex
-        && crate::safety::check_terminal_command(&format!("ATSH{}", to.header)).is_ok();
+    let header_ok =
+        header_hex && crate::safety::check_terminal_command(&format!("ATSH{}", to.header)).is_ok();
     let receive_ok = to.receive.is_empty()
         || (matches!(to.receive.len(), 3 | 8) && to.receive.bytes().all(|b| b.is_ascii_hexdigit()));
     if header_ok && receive_ok {
@@ -229,7 +229,10 @@ mod tests {
     fn request_allows_read_services_and_blocks_writes_and_clears() {
         let transport = ScriptedTransport::new().expect("010C", "41 0C 0F A0\r>");
         let mut elm = Elm327::new(Box::new(transport), ElmConfig::default());
-        assert_eq!(elm.request(0x01, &[0x0C]).unwrap(), vec![vec![0x41, 0x0C, 0x0F, 0xA0]]);
+        assert_eq!(
+            elm.request(0x01, &[0x0C]).unwrap(),
+            vec![vec![0x41, 0x0C, 0x0F, 0xA0]]
+        );
 
         for (mode, expected_code) in [
             (0x04, "blocked_clear_codes"),
@@ -267,18 +270,22 @@ mod tests {
             flow_control: false,
         };
         assert!(elm.select_address(&valid).is_ok());
-        assert!(validate_addressing(&Addressing {
-            header: "DA11F1".into(),
-            receive: "18DAF111".into(),
-            flow_control: false,
-        })
-        .is_ok());
-        assert!(validate_addressing(&Addressing {
-            header: "7E0".into(),
-            receive: String::new(),
-            flow_control: false,
-        })
-        .is_ok());
+        assert!(
+            validate_addressing(&Addressing {
+                header: "DA11F1".into(),
+                receive: "18DAF111".into(),
+                flow_control: false,
+            })
+            .is_ok()
+        );
+        assert!(
+            validate_addressing(&Addressing {
+                header: "7E0".into(),
+                receive: String::new(),
+                flow_control: false,
+            })
+            .is_ok()
+        );
 
         // Negative cases: non-diagnostic header, injection characters, invalid receive filter.
         for bad in [
@@ -319,7 +326,10 @@ mod tests {
             },
         ] {
             assert!(
-                matches!(elm.select_address(&bad), Err(ObdError::Refused("blocked_write"))),
+                matches!(
+                    elm.select_address(&bad),
+                    Err(ObdError::Refused("blocked_write"))
+                ),
                 "{bad:?}"
             );
         }

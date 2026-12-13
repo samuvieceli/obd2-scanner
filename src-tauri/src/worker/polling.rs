@@ -292,7 +292,12 @@ pub(super) fn push_pid_group(
 
 /// Ordinary reads stay grouped. An overdue probe runs separately, so a
 /// missing PID in a grouped response gets another chance on its own.
-pub(super) fn polling_groups(ctx: &mut Ctx, keys: &[String], multi: bool, now: Instant) -> Vec<Group> {
+pub(super) fn polling_groups(
+    ctx: &mut Ctx,
+    keys: &[String],
+    multi: bool,
+    now: Instant,
+) -> Vec<Group> {
     let mut normal = Vec::new();
     let mut overdue = Vec::new();
     let mut waiting = Vec::new();

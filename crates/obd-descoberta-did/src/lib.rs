@@ -736,10 +736,7 @@ mod tests {
             .expect("ATCRA18DAF111", "OK\r>")
             .expect("22005C", "62 00 5C 7B\r>")
             .expect("2212341", "00A\r0: 62 12 34 AA BB CC\r>")
-            .expect(
-                "221234",
-                "00A\r0: 62 12 34 AA BB CC\r1: DD EE FF 11\r>",
-            )
+            .expect("221234", "00A\r0: 62 12 34 AA BB CC\r1: DD EE FF 11\r>")
             .expect("2212351", "NO DATA\r>");
         let mut elm = Elm327::new(Box::new(t), ElmConfig::default());
         elm.info.protocol_number = "7".into();
@@ -753,14 +750,20 @@ mod tests {
             p.perguntar(&mut elm, Central::Motor, 0x1234),
             Resultado::Responde(vec![0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF, 0x11])
         );
-        assert!(p.rapido, "modo rápido deve continuar ativo após multi-frame");
+        assert!(
+            p.rapido,
+            "modo rápido deve continuar ativo após multi-frame"
+        );
         assert_eq!(
             p.perguntar(&mut elm, Central::Motor, 0x1235),
             Resultado::Silencio
         );
 
         // Testes diretos do detector de primeiro quadro ISO-TP.
-        assert!(parece_multiframe(&["00C".into(), "0: 62 12 34 01 02 03".into()]));
+        assert!(parece_multiframe(&[
+            "00C".into(),
+            "0: 62 12 34 01 02 03".into()
+        ]));
         assert!(parece_multiframe(&["0: 62 12 34 01 02 03".into()]));
         assert!(parece_multiframe(&["10 0C 62 12 34 01 02 03".into()]));
         assert!(parece_multiframe(&["7E8 10 0C 62 12 34 01 02 03".into()]));

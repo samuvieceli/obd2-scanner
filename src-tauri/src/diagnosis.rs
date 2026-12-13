@@ -117,7 +117,10 @@ pub(crate) fn freeze_frame(
 }
 
 #[tauri::command]
-pub(crate) async fn read_freeze_frame(state: State<'_, AppState>, lang: String) -> CmdResult<FreezeFrame> {
+pub(crate) async fn read_freeze_frame(
+    state: State<'_, AppState>,
+    lang: String,
+) -> CmdResult<FreezeFrame> {
     let known_vin = state.identity.lock().unwrap().vin.clone();
     on_worker(&state, move |elm| {
         let brand = brand_of(ensure_vin(elm, known_vin).as_deref());

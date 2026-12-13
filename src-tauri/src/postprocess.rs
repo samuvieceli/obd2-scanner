@@ -95,7 +95,10 @@ impl PostprocessState {
     }
 
     pub fn remember_failure(&self, id: &str, revision: u64, failure: DerivedFailure) {
-        self.failures.lock().unwrap().insert(id.to_owned(), (revision, failure));
+        self.failures
+            .lock()
+            .unwrap()
+            .insert(id.to_owned(), (revision, failure));
     }
 
     pub fn clear_failure(&self, id: &str) {
@@ -146,7 +149,15 @@ fn worker_loop(app: AppHandle) {
 }
 
 fn close_progress(app: &AppHandle, step: u8, can_skip: bool, error: Option<CmdError>) {
-    let _ = app.emit("close-progress", CloseProgressEvent { step, total: 4, can_skip, error });
+    let _ = app.emit(
+        "close-progress",
+        CloseProgressEvent {
+            step,
+            total: 4,
+            can_skip,
+            error,
+        },
+    );
 }
 
 fn emit_step(app: &AppHandle, state: &AppState, step: u8) {
@@ -168,13 +179,16 @@ fn run_job(app: &AppHandle, state: &AppState, job: PendingJob) {
         portuguese,
         |step| emit_step(app, state, step),
     );
-    let _ = app.emit("session-processing", SessionProcessingEvent {
-        id: job.id.clone(),
-        step: 0,
-        total: 4,
-        ready: matches!(result, Ok(true)),
-        failed: result.is_err(),
-    });
+    let _ = app.emit(
+        "session-processing",
+        SessionProcessingEvent {
+            id: job.id.clone(),
+            step: 0,
+            total: 4,
+            ready: matches!(result, Ok(true)),
+            failed: result.is_err(),
+        },
+    );
     if matches!(result, Ok(false)) {
         state.postprocess.enqueue(job.id, None);
     }
@@ -189,7 +203,10 @@ pub(crate) fn request_close(app: AppHandle) {
         return;
     }
     if !recorder.is_recording() && recorder.pending_save.is_none() && !state.postprocess.is_busy() {
-        state.postprocess.close_state.store(EXITING, Ordering::SeqCst);
+        state
+            .postprocess
+            .close_state
+            .store(EXITING, Ordering::SeqCst);
         drop(recorder);
         std::thread::spawn(move || {
             let state = app.state::<AppState>();
@@ -199,7 +216,10 @@ pub(crate) fn request_close(app: AppHandle) {
         });
         return;
     }
-    state.postprocess.close_state.store(SAVING, Ordering::SeqCst);
+    state
+        .postprocess
+        .close_state
+        .store(SAVING, Ordering::SeqCst);
     drop(recorder);
     start_shutdown(app);
 }
@@ -229,7 +249,9 @@ pub(crate) fn resolve_close(app: AppHandle, action: CloseAction) -> CmdResult<()
         CloseAction::KeepOpen => (SAVE_FAILED, OPEN),
         CloseAction::Discard => (SAVE_FAILED, EXITING),
     };
-    state.postprocess.close_state
+    state
+        .postprocess
+        .close_state
         .compare_exchange(expected, next, Ordering::SeqCst, Ordering::SeqCst)
         .map_err(|_| CmdError::other("history_io", "the close action is no longer available"))?;
     match action {
@@ -259,7 +281,10 @@ fn shutdown_coordinator(app: AppHandle) {
     if let Some((status, archived_id)) = state.finish_recording_outcome(None) {
         let _ = app.emit("recording-status", &status);
         if let Some(error) = status.history_error {
-            state.postprocess.close_state.store(SAVE_FAILED, Ordering::SeqCst);
+            state
+                .postprocess
+                .close_state
+                .store(SAVE_FAILED, Ordering::SeqCst);
             close_progress(&app, 1, false, Some(error));
             return;
         }
@@ -270,7 +295,10 @@ fn shutdown_coordinator(app: AppHandle) {
     // Stop live polling and release COM/BLE adapter before waiting on post-processing.
     state.close_connection(&app);
 
-    state.postprocess.close_state.store(RAW_SAVED, Ordering::SeqCst);
+    state
+        .postprocess
+        .close_state
+        .store(RAW_SAVED, Ordering::SeqCst);
     let step = state.postprocess.step.load(Ordering::Relaxed).max(2);
     close_progress(&app, step, true, None);
 

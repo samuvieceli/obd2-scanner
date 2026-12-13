@@ -317,8 +317,7 @@ fn hex_bytes_any_format(text: &str) -> Vec<u8> {
         let trimmed = line.trim();
         let body = match trimmed.split_once(':') {
             Some((idx, rest))
-                if idx.trim().len() == 1
-                    && idx.trim().bytes().all(|b| b.is_ascii_hexdigit()) =>
+                if idx.trim().len() == 1 && idx.trim().bytes().all(|b| b.is_ascii_hexdigit()) =>
             {
                 rest
             }
@@ -417,9 +416,7 @@ fn mask_hex(text: &str) -> String {
                     {
                         return mask_compact_hex_token(tok);
                     }
-                    if tok.len() > 8
-                        && tok.bytes().all(|b| b.is_ascii_hexdigit() || b == b':')
-                    {
+                    if tok.len() > 8 && tok.bytes().all(|b| b.is_ascii_hexdigit() || b == b':') {
                         return HIDDEN.to_owned();
                     }
                     tok.to_owned()
@@ -634,12 +631,21 @@ mod tests {
         // Calling add_name triggers rebuild(): previously learned secrets & VIN must survive.
         r.add_name("Outro Perfil");
         assert!(!r.text("perfil Carro da Ana").contains("Ana"));
-        assert_eq!(r.text("relatorio_ana_2026.pdf"), "relatorio_[oculto]_2026.pdf");
+        assert_eq!(
+            r.text("relatorio_ana_2026.pdf"),
+            "relatorio_[oculto]_2026.pdf"
+        );
 
         // Learned VIN must also be detected in hex replies after an unrelated command.
         let mut tx = elm(Dir::Tx, "22F1A0");
         r.event(&mut tx);
-        let mut rx = elm(Dir::Rx, &format!("62F1A0{}", VIN.bytes().map(|b| format!("{b:02X}")).collect::<String>()));
+        let mut rx = elm(
+            Dir::Rx,
+            &format!(
+                "62F1A0{}",
+                VIN.bytes().map(|b| format!("{b:02X}")).collect::<String>()
+            ),
+        );
         r.event(&mut rx);
         assert!(!rx.text.contains("394257"), "{}", rx.text);
     }
@@ -706,7 +712,13 @@ mod tests {
             "placa [oculto] e mercosul [oculto]"
         );
         // Negative cases: DTCs, normal hex, protocols stay intact.
-        assert_eq!(r.text("DTC P0171 U0100 B1234 C0035"), "DTC P0171 U0100 B1234 C0035");
-        assert_eq!(r.text("ISO-9141 KWP-2000 41 0C 1A F8"), "ISO-9141 KWP-2000 41 0C 1A F8");
+        assert_eq!(
+            r.text("DTC P0171 U0100 B1234 C0035"),
+            "DTC P0171 U0100 B1234 C0035"
+        );
+        assert_eq!(
+            r.text("ISO-9141 KWP-2000 41 0C 1A F8"),
+            "ISO-9141 KWP-2000 41 0C 1A F8"
+        );
     }
 }

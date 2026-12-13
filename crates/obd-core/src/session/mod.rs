@@ -13,8 +13,8 @@ use crate::pid::PidMeta;
 mod csv;
 mod format;
 
-use format::*;
 pub use format::SessionFile;
+use format::*;
 
 /// One polling cycle: every PID read in that cycle.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -553,7 +553,6 @@ impl Session {
             events,
         }
     }
-
 }
 
 #[cfg(test)]
@@ -704,16 +703,10 @@ mod tests {
             .iter()
             .map(|f| f.as_array().unwrap().get(7).cloned())
             .collect();
-        assert_eq!(
-            written[0],
-            Some(serde_json::json!([[0, ecm], [1, ecm]]))
-        );
+        assert_eq!(written[0], Some(serde_json::json!([[0, ecm], [1, ecm]])));
         assert_eq!(written[1], None);
         assert_eq!(written[2], Some(serde_json::json!([[1, tcm]])));
-        assert_eq!(
-            written[3],
-            Some(serde_json::json!([[1, UNKNOWN_SOURCE]]))
-        );
+        assert_eq!(written[3], Some(serde_json::json!([[1, UNKNOWN_SOURCE]])));
         assert_eq!(written[4], None);
         assert_eq!(written[5], Some(serde_json::json!([[1, ecm]])));
         // Read back, every frame has its sources again, exactly as recorded.
@@ -794,7 +787,6 @@ mod tests {
         assert_eq!(from_v3.diagnostics, from_v2.diagnostics);
         assert_eq!(from_v3.events, from_v2.events);
         assert_eq!(from_v3.started_at_unix_ms, from_v2.started_at_unix_ms);
-
     }
 
     #[test]
@@ -862,11 +854,31 @@ mod tests {
                 map_calibrated: false,
             }),
             frames: vec![
-                with_sources(0, &[("rpm", 800.0), ("speed", 0.0)], &[("rpm", ecm), ("speed", tcm)]),
-                with_sources(500, &[("rpm", 900.0), ("speed", 10.0)], &[("rpm", ecm), ("speed", tcm)]),
-                with_sources(1000, &[("rpm", 1000.0), ("speed", 20.0)], &[("rpm", ecm), ("speed", tcm)]),
-                with_sources(1500, &[("rpm", 1100.0), ("speed", 30.0)], &[("rpm", ecm), ("speed", tcm)]),
-                with_sources(2000, &[("rpm", 1200.0), ("speed", 40.0)], &[("rpm", ecm), ("speed", tcm)]),
+                with_sources(
+                    0,
+                    &[("rpm", 800.0), ("speed", 0.0)],
+                    &[("rpm", ecm), ("speed", tcm)],
+                ),
+                with_sources(
+                    500,
+                    &[("rpm", 900.0), ("speed", 10.0)],
+                    &[("rpm", ecm), ("speed", tcm)],
+                ),
+                with_sources(
+                    1000,
+                    &[("rpm", 1000.0), ("speed", 20.0)],
+                    &[("rpm", ecm), ("speed", tcm)],
+                ),
+                with_sources(
+                    1500,
+                    &[("rpm", 1100.0), ("speed", 30.0)],
+                    &[("rpm", ecm), ("speed", tcm)],
+                ),
+                with_sources(
+                    2000,
+                    &[("rpm", 1200.0), ("speed", 40.0)],
+                    &[("rpm", ecm), ("speed", tcm)],
+                ),
             ],
             marks: vec![250, 1000, 1500, 2200],
             diagnostics: vec![
@@ -1144,15 +1156,29 @@ mod tests {
         let ecm = f64::from(0x7E8u32);
         let s = Session {
             frames: vec![
-                with_sources(0, &[("rpm", 800.0), ("speed", 0.0)], &[("rpm", ecm), ("speed", ecm)]),
-                with_sources(100, &[("rpm", 900.0), ("speed", 10.0)], &[("rpm", ecm), ("speed", ecm)]),
+                with_sources(
+                    0,
+                    &[("rpm", 800.0), ("speed", 0.0)],
+                    &[("rpm", ecm), ("speed", ecm)],
+                ),
+                with_sources(
+                    100,
+                    &[("rpm", 900.0), ("speed", 10.0)],
+                    &[("rpm", ecm), ("speed", ecm)],
+                ),
             ],
             ..Default::default()
         };
         let back = Session::from_json(&s.to_json()).unwrap();
         assert_eq!(back.frames, s.frames);
-        assert!(Arc::ptr_eq(&back.frames[0].values.keys, &back.frames[0].sources.keys));
-        assert!(Arc::ptr_eq(&back.frames[1].values.keys, &back.frames[1].sources.keys));
+        assert!(Arc::ptr_eq(
+            &back.frames[0].values.keys,
+            &back.frames[0].sources.keys
+        ));
+        assert!(Arc::ptr_eq(
+            &back.frames[1].values.keys,
+            &back.frames[1].sources.keys
+        ));
     }
 
     #[test]

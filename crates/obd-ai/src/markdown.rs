@@ -237,8 +237,7 @@ impl Export<'_> {
     }
 
     fn report_filter(&self) -> Filter {
-        let mut filter = Filter::new(self.privacy, self.profile_name)
-            .in_language(self.portuguese);
+        let mut filter = Filter::new(self.privacy, self.profile_name).in_language(self.portuguese);
         if let Some(vin) = self.vin {
             filter.add_vin(vin);
         }
@@ -301,11 +300,7 @@ impl Export<'_> {
                 self.text("Eventos e indícios", "Events and findings")
             );
             for mark in &report.marks {
-                let _ = writeln!(
-                    summary,
-                    "- {} · {mark} ms",
-                    self.text("Marcador", "Marker")
-                );
+                let _ = writeln!(summary, "- {} · {mark} ms", self.text("Marcador", "Marker"));
             }
             for annotation in self.annotations {
                 match *annotation {
@@ -348,13 +343,7 @@ impl Export<'_> {
             }
         }
         if let Some((root, id)) = self.debug {
-            let report = read::summary_with(
-                root,
-                id,
-                self.privacy,
-                self.profile_name,
-                self.vin,
-            )?;
+            let report = read::summary_with(root, id, self.privacy, self.profile_name, self.vin)?;
             let _ = writeln!(summary, "\n### {}\n", self.text("Depuração", "Debug diary"));
             for (heading, key) in [
                 (self.text("Eventos", "Events"), "events"),
@@ -426,13 +415,8 @@ impl Export<'_> {
         };
 
         let debug = if let Some((root, id)) = self.debug {
-            let (mut info, events) = read::filtered_with(
-                root,
-                id,
-                self.privacy,
-                self.profile_name,
-                self.vin,
-            )?;
+            let (mut info, events) =
+                read::filtered_with(root, id, self.privacy, self.profile_name, self.vin)?;
             filter.learn(&info);
             filter.apply(&mut info);
             let info_json = fence_safe_json(&info)?;
@@ -492,7 +476,11 @@ impl Export<'_> {
 
     fn write_details(&self, out: &mut impl Write, prepared: &PreparedExport<'_>) -> Result<()> {
         if let Some(context_json) = &prepared.context_json {
-            writeln!(out, "\n## {}\n", self.text("Dados da gravação", "Recording data"))?;
+            writeln!(
+                out,
+                "\n## {}\n",
+                self.text("Dados da gravação", "Recording data")
+            )?;
             writeln!(
                 out,
                 "### {}\n\n```json\n{}\n```\n",
@@ -538,7 +526,9 @@ impl Export<'_> {
         for (t_ms, json) in rows {
             let cat = json["cat"].as_str().unwrap_or("");
             let dir = json["dir"].as_str().unwrap_or("");
-            let dur = json["dur_ms"].as_u64().map_or_else(String::new, |d| d.to_string());
+            let dur = json["dur_ms"]
+                .as_u64()
+                .map_or_else(String::new, |d| d.to_string());
             let text = tsv_escape(json["text"].as_str().unwrap_or(""));
             let data = json
                 .get("data")
@@ -587,7 +577,9 @@ mod tests {
             .unwrap()
             .iter()
             .flat_map(|x| match x {
-                Value::Array(pair) => vec![pair[0].as_f64().unwrap(); pair[1].as_u64().unwrap() as usize],
+                Value::Array(pair) => {
+                    vec![pair[0].as_f64().unwrap(); pair[1].as_u64().unwrap() as usize]
+                }
                 _ => vec![x.as_f64().unwrap()],
             })
             .collect()
@@ -675,7 +667,8 @@ mod tests {
                     let idxs = if let Some(at) = col.get("at") {
                         decode_index_spec(at)
                     } else if let Some(omit) = col.get("omit_at") {
-                        let omitted: BTreeSet<usize> = decode_index_spec(omit).into_iter().collect();
+                        let omitted: BTreeSet<usize> =
+                            decode_index_spec(omit).into_iter().collect();
                         (0..n).filter(|i| !omitted.contains(i)).collect()
                     } else {
                         (0..n).collect()
@@ -750,7 +743,10 @@ mod tests {
         assert_eq!(expand_indices(&compressed), indices);
         // When almost all frames present, OmitAt beats At
         let present: Vec<usize> = (0..30).filter(|&i| i != 12).collect();
-        assert_eq!(Presence::from_indices(&present, 30), Presence::OmitAt(vec![IndexItem::Single(12)]));
+        assert_eq!(
+            Presence::from_indices(&present, 30),
+            Presence::OmitAt(vec![IndexItem::Single(12)])
+        );
         assert_eq!(Presence::from_indices(&present, 30).expand(30), present);
     }
 
@@ -810,7 +806,13 @@ mod tests {
                 let mut f = frames.clone();
                 // Single isolated reading (> 2500 ms from anything else) -> null time_weighted_mean (must be omitted).
                 let mut f0 = f[0].clone();
-                f0.values = [("ambient_temp", 25.0), ("rpm", 800.0), ("speed", 50.0), ("trim", -0.0)].into();
+                f0.values = [
+                    ("ambient_temp", 25.0),
+                    ("rpm", 800.0),
+                    ("speed", 50.0),
+                    ("trim", -0.0),
+                ]
+                .into();
                 f0.sample_ages_ms = [1, 10, 2, 5].into();
                 f0.sources = [("rpm", ecu), ("speed", ecu)].into();
                 f[0] = f0;
@@ -841,8 +843,15 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("obd-md-v3-{}", uuid_simple()));
         std::fs::create_dir_all(&dir).unwrap();
         let rec = crate::debug::writer::Recorder::new();
-        let did = rec.start(&dir, Privacy::Full, serde_json::json!({"note": "a```b"})).unwrap();
-        rec.record(crate::debug::Cat::Elm, Some(crate::debug::Dir::Tx), "AT\tOK\n```fence", None);
+        let did = rec
+            .start(&dir, Privacy::Full, serde_json::json!({"note": "a```b"}))
+            .unwrap();
+        rec.record(
+            crate::debug::Cat::Elm,
+            Some(crate::debug::Dir::Tx),
+            "AT\tOK\n```fence",
+            None,
+        );
         rec.stop();
 
         let precomputed = RecordingReport::from_session(&session);
@@ -851,7 +860,10 @@ mod tests {
             profile_name: Some("Onix de teste"),
             session: Some(&session),
             report: Some(&precomputed),
-            annotations: &[Annotation::Marker { time_ms: 500, name: "Ponto" }],
+            annotations: &[Annotation::Marker {
+                time_ms: 500,
+                name: "Ponto",
+            }],
             debug: Some((&dir, &did)),
             debug_jsonl: None,
             privacy: Privacy::Private,
@@ -862,8 +874,16 @@ mod tests {
         assert_eq!(sum_json["md_schema_version"], "3.0.1");
         assert_eq!(sum_json["block_index"][0]["block"], "B000");
         assert_eq!(sum_json["block_index"][1]["block"], "B001");
-        assert!(sum_json["statistics"]["channels"]["rpm"].get("time_weighted_mean").is_some());
-        assert!(sum_json["statistics"]["channels"]["ambient_temp"].get("time_weighted_mean").is_none());
+        assert!(
+            sum_json["statistics"]["channels"]["rpm"]
+                .get("time_weighted_mean")
+                .is_some()
+        );
+        assert!(
+            sum_json["statistics"]["channels"]["ambient_temp"]
+                .get("time_weighted_mean")
+                .is_none()
+        );
 
         let mut direct_bytes = Vec::new();
         export.write(&mut direct_bytes, &summary).unwrap();
@@ -884,7 +904,10 @@ mod tests {
             .map(|l| serde_json::from_str(l).unwrap())
             .collect();
         assert!(direct_blocks[1]["readings"]["rpm"].get("ecu").is_none());
-        assert_eq!(direct_blocks[1]["readings"]["speed"]["ecu"], serde_json::json!([[0, null]]));
+        assert_eq!(
+            direct_blocks[1]["readings"]["speed"]["ecu"],
+            serde_json::json!([[0, null]])
+        );
 
         let frames = &session.frames;
         let decoded_direct = decode_direct_frames(&direct_md);
@@ -895,10 +918,19 @@ mod tests {
             assert_eq!(orig.speed_age_ms, dec.speed_age_ms);
             assert_eq!(orig.missing.as_ref(), dec.missing.as_slice());
             for (k, v) in &orig.values {
-                assert_eq!(v.to_bits(), dec.values[k].to_bits(), "mismatch on {k} at {}", orig.t_ms);
+                assert_eq!(
+                    v.to_bits(),
+                    dec.values[k].to_bits(),
+                    "mismatch on {k} at {}",
+                    orig.t_ms
+                );
             }
             for (k, v) in &orig.sources {
-                assert_eq!(*v as u32, dec.sources[k], "ecu mismatch on {k} at {}", orig.t_ms);
+                assert_eq!(
+                    *v as u32, dec.sources[k],
+                    "ecu mismatch on {k} at {}",
+                    orig.t_ms
+                );
             }
             assert_eq!(orig.sources.iter().count(), dec.sources.len());
         }
@@ -925,13 +957,13 @@ mod tests {
                 serde_json::json!({ "profile": "Meu Onix" }),
             )
             .unwrap();
+        rec.record(crate::debug::Cat::Error, None, "falha em Meu Onix", None);
         rec.record(
-            crate::debug::Cat::Error,
-            None,
-            "falha em Meu Onix",
+            crate::debug::Cat::Elm,
+            Some(crate::debug::Dir::Tx),
+            "22F100",
             None,
         );
-        rec.record(crate::debug::Cat::Elm, Some(crate::debug::Dir::Tx), "22F100", None);
         rec.record(
             crate::debug::Cat::Elm,
             Some(crate::debug::Dir::Rx),
@@ -1005,16 +1037,28 @@ mod tests {
         };
         let summary = export.summary().unwrap();
         let sum_json: Value = serde_json::from_str(extract_fences(&summary)[0].1).unwrap();
-        assert_eq!(sum_json["statistics"]["channels"]["calc_fuel_flow"]["unit"], "L/h");
-        assert_eq!(sum_json["statistics"]["channels"]["calc_economy"]["unit"], "km/L");
+        assert_eq!(
+            sum_json["statistics"]["channels"]["calc_fuel_flow"]["unit"],
+            "L/h"
+        );
+        assert_eq!(
+            sum_json["statistics"]["channels"]["calc_economy"]["unit"],
+            "km/L"
+        );
 
         let mut direct_bytes = Vec::new();
         export.write(&mut direct_bytes, &summary).unwrap();
         let direct_md = String::from_utf8(direct_bytes).unwrap();
         let ctx_json: Value = serde_json::from_str(extract_fences(&direct_md)[1].1).unwrap();
-        assert_eq!(ctx_json["channel_catalog"]["calc_fuel_flow"]["source"], "derived");
+        assert_eq!(
+            ctx_json["channel_catalog"]["calc_fuel_flow"]["source"],
+            "derived"
+        );
         assert_eq!(ctx_json["channel_catalog"]["calc_fuel_flow"]["unit"], "L/h");
-        assert_eq!(ctx_json["channel_catalog"]["calc_economy"]["source"], "derived");
+        assert_eq!(
+            ctx_json["channel_catalog"]["calc_economy"]["source"],
+            "derived"
+        );
         assert_eq!(ctx_json["channel_catalog"]["calc_economy"]["unit"], "km/L");
     }
 
