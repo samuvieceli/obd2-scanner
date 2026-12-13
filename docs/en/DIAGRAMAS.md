@@ -618,6 +618,8 @@ flowchart TB
 
 ## 8. Where the data is stored
 
+New live trips receive random identifiers. On profile deletion the transaction checks ownership before deleting metadata, rows and batches.
+
 History reads one list for the screen and quota. If the combined request fails, the interface requests just the list. Long histories create controls when Actions expands.
 
 ```mermaid

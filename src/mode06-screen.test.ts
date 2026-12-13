@@ -91,3 +91,27 @@ it("ignores late results when the transport id is reused by another vehicle", as
   await vi.waitFor(() => expect(state.mode06).toEqual([passed]));
   dispose?.();
 });
+
+it("keeps only the latest request per diagnostic type and invalidates all on clearing", async () => {
+  const { diagnosticRequest, invalidateDiagnostics } = await import("./reading-context");
+  const tests = diagnosticRequest("mode06");
+  const freeze = diagnosticRequest("freeze");
+  const codes = diagnosticRequest("dtcs");
+  const newer = diagnosticRequest("mode06");
+  expect(tests()).toBe(false);
+  expect([freeze(), codes(), newer()]).toEqual([true, true, true]);
+  invalidateDiagnostics();
+  expect([freeze(), codes(), newer()]).toEqual([false, false, false]);
+});
+
+it("clears rendered results on a vehicle change without remounting the screen", async () => {
+  const { resetLiveData } = await import("./store");
+  state.mode06 = [failed];
+  const root = document.createElement("div");
+  document.body.append(root);
+  const dispose = mount(root);
+  expect(root.querySelector(".row-fail")).toBeTruthy();
+  resetLiveData();
+  expect(root.querySelector(".row-fail")).toBeNull();
+  dispose?.();
+});

@@ -107,6 +107,8 @@ Changing or disabling a rule ends its alert. The summary distinguishes rule chan
 
 ## 6a. Trip: analyzing the fuel use of a journey
 
+If data changes during profile deletion, review the new confirmation. On partial failure the screen lists completed removals and trips still in memory for a retry at close.
+
 An active trip saves data every 30 seconds of sampling. Changing the Windows clock does not change elapsed time. Imported trips outside the 30 most recent trips or ending more than 30 days ago are shown temporarily. The limit applies across profiles. The original file is kept intact.
 
 The **Trip** screen is for understanding how much a route cost and why, without having to build a dashboard or choose parameters.

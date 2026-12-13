@@ -330,3 +330,40 @@ it.each([-3600000, 3600000])("keeps elapsed times and checkpoints across a clock
   expect(journey.active!.meta.clockChanges).toEqual([{ atS: 36, offsetMs: shift }]);
   expect(io.saveJourney.mock.calls.length).toBeGreaterThanOrEqual(2);
 });
+
+it("preserves elapsed time and separates segments when the clock went back before restart", async () => {
+  const { journey, store } = await setup();
+  await journey.startJourney();
+  vi.advanceTimersByTime(100000);
+  store.pushFrame({ t_ms: 100000, values: { rpm: 800, speed: 36 }, missing: [], deferred: [], rate_hz: 1 });
+  await journey.active!.checkpoint;
+  io.listJourneys.mockResolvedValue([journey.active!.meta]);
+  io.loadLog.mockResolvedValue(journey.active!.log);
+  vi.setSystemTime(Date.now() - 3600000);
+  vi.resetModules();
+  const reopened = await setup();
+  reopened.store.state.polling = true;
+  vi.advanceTimersByTime(1000);
+  reopened.store.pushFrame({ t_ms: 1000, values: { rpm: 800, speed: 36 }, missing: [], deferred: [], rate_hz: 1 });
+  expect(reopened.journey.active!.log.rows.map(r => r[0])).toEqual([100, 101]);
+  expect(reopened.journey.active!.log.breaks).toEqual([1]);
+  expect(reopened.journey.activeTotals()?.distanceKm).toBe(0);
+});
+
+it("retains the whole pending trip if profile deletion fails after removing its saved prefix", async () => {
+  const { journey, store, original } = await setup();
+  await journey.startJourney();
+  for (let i = 1; i <= 65; i++) {
+    vi.advanceTimersByTime(1000);
+    store.pushFrame({ t_ms: i * 1000, values: { rpm: 800 }, missing: [], deferred: [], rate_hz: 1 });
+  }
+  await journey.active!.checkpoint;
+  io.saveJourney.mockResolvedValueOnce(false);
+  const trip = (await journey.endJourney())!;
+  store.state.deletingProfile = true;
+  expect(await journey.saveJourneyBeforeClose()).toBe(false);
+  expect(journey.profileJourneysRemoved(original.id, new Set([trip.meta.id]), false)).toBe(1);
+  store.state.deletingProfile = false;
+  expect(await journey.saveJourneyBeforeClose()).toBe(true);
+  expect(io.saveJourney).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), 0, 65);
+});

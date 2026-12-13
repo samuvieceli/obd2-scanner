@@ -48,6 +48,7 @@ const pendingFinalSaves = new Set<ActiveJourney>();
 // The profile deletion dialog owns the inventory until it closes. Wait for
 // any final write already in flight, including a trip with no saved rows.
 export async function pendingJourneys(profileId: string) {
+  if (closing) throw new Error("Closing");
   await ending;
   const owned = [...pendingFinalSaves].filter(t => t.meta.profileId === profileId);
   await Promise.all(owned.map(t => t.checkpoint));
@@ -55,12 +56,15 @@ export async function pendingJourneys(profileId: string) {
 }
 
 export function profileJourneysRemoved(profileId: string, removed: Set<string>, complete: boolean) {
+  let recoverable = 0;
   for (const trip of pendingFinalSaves) {
     if (trip.meta.profileId !== profileId) continue;
+    recoverable++;
     if (complete) pendingFinalSaves.delete(trip);
     // On a partial failure the profile remains. Retry from RAM in full.
     else if (removed.has(trip.meta.id)) trip.savedRows = 0;
   }
+  return recoverable;
 }
 
 /** Keep the sources that actually produced a sample. */
@@ -216,7 +220,7 @@ export async function startJourney(): Promise<void> {
   const keys = journeyInputs(isSupported, !isDieselFuel(fuelSnapshot.fuel), fuelSnapshot.fuel === "auto");
   active = {
     meta: {
-      id: `j${now.toString(36)}`,
+      id: `j${crypto.randomUUID()}`,
       profileId: p.id,
       name: "",
       note: "",
@@ -382,7 +386,7 @@ export async function initJourney() {
         else await saveJourney(open);
       } else {
         lastSaveMs = performance.now();
-        elapsedOrigin = lastSaveMs - Math.max(0, lastT * 1000 + Date.now() - lastMs);
+        elapsedOrigin = lastSaveMs - Math.max(0, lastT * 1000) - Math.max(0, Date.now() - lastMs);
         active = { meta: open, log, persisted: true, savedRows: log.rows.length, saveFailed: false, summary: summarize(log) };
         state.journeyActive = true;
         state.journeyFuel = { profileId: open.profileId, fuel: open.fuel };

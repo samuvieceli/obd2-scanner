@@ -4,7 +4,7 @@
 // for the whole program: it runs by itself when a car connects (the
 // Connection screen shows it) and from "Checagem antes da estrada" on the
 // Trip screen, and both show the same result. Reads only.
-import { readingContext, type ReadingContext } from "../reading-context";
+import { diagnosticRequest, readingContext, type ReadingContext } from "../reading-context";
 import { api } from "../api";
 import { getLang, t } from "../i18n";
 import { ENGINE_RUNNING_RPM, evaluate, overall, type CheckItem } from "../precheck";
@@ -128,14 +128,15 @@ async function readOnce(current: () => boolean): Promise<Record<string, number>>
 
 /** Codes and warning light, then the grades. */
 async function finish(values: Record<string, number>, sameLink: () => boolean): Promise<CheckItem[] | null> {
+  const latest = diagnosticRequest("dtcs");
   const dtcs = await api.readDtcs(getLang()).catch(() => null);
-  if (!sameLink()) return null;
+  if (!sameLink() || !latest()) return null;
   if (dtcs) {
     state.dtcs = dtcs;
     emit("dtcs");
   }
   const readiness = await api.readReadiness().catch(() => null);
-  if (!sameLink()) return null;
+  if (!sameLink() || !latest()) return null;
   return evaluate({
     codes: dtcs ? { stored: dtcs.stored.length, pending: dtcs.pending.length, permanent: dtcs.permanent.length, complete: dtcs.storedAvailable !== false && dtcs.pendingAvailable !== false } : undefined,
     mil: readiness?.mil_on,

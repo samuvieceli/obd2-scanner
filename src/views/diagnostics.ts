@@ -1,5 +1,5 @@
 // Trouble codes: read / clear DTCs, freeze frame and code lookup.
-import { readingContext } from "../reading-context";
+import { diagnosticRequest, invalidateDiagnostics, readingContext } from "../reading-context";
 import { api, type DtcInfo, type TestResult } from "../api";
 import { fmtNum, getLang, pidText, t } from "../i18n";
 import { emit, isDemo, on, state } from "../store";
@@ -195,12 +195,9 @@ export function mount(root: HTMLElement) {
   }, "ghost", { title: t("share.help"), disabled: isDemo() });
 
   let disposed = false;
-  const beginRead = () => {
-    const context = readingContext();
-    return () => !disposed && context.current();
-  };
   const readBtn = button(t("dtc.readCodes"), async () => {
-    const current = beginRead();
+    const latest = diagnosticRequest("dtcs");
+    const current = () => !disposed && latest();
     if (!current()) return;
     const r = await busy(readBtn, () => api.readDtcs(getLang()));
     if (r && current()) {
@@ -225,6 +222,7 @@ export function mount(root: HTMLElement) {
       return true;
     });
     if (res && current()) {
+      invalidateDiagnostics();
       state.dtcs = null;
       state.freeze = null;
       state.mode06 = null;
@@ -233,8 +231,9 @@ export function mount(root: HTMLElement) {
       emit("dtcs");
       // Read again to show whether the codes are really gone. Permanent
       // codes stay by design: the ECU erases them after a few clean drives.
+      const latest = diagnosticRequest("dtcs");
       const after = await api.readDtcs(getLang()).catch(() => null);
-      if (!current()) return;
+      if (!latest()) return;
       state.dtcs = after;
       emit("dtcs");
       const back = after ? after.stored.length + after.pending.length : 0;
@@ -246,7 +245,8 @@ export function mount(root: HTMLElement) {
     }
   }, "danger");
   const ffBtn = button(t("dtc.readFreezeFrame"), async () => {
-    const current = beginRead();
+    const latest = diagnosticRequest("freeze");
+    const current = () => !disposed && latest();
     if (!current()) return;
     const f = await busy(ffBtn, () => api.readFreezeFrame(getLang()));
     // A late answer must not land on another car's connection.
@@ -321,7 +321,8 @@ export function mount(root: HTMLElement) {
     return ["6", "7", "8", "9"].includes(n);
   })();
   const m06Btn = button(t("mode06.read"), async () => {
-    const current = beginRead();
+    const latest = diagnosticRequest("mode06");
+    const current = () => !disposed && latest();
     if (!current()) return;
     const connectionId = state.connectionId;
     const r = await busy(m06Btn, () => api.readMode06(connectionId));

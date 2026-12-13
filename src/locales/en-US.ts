@@ -2273,6 +2273,8 @@ const enUS: Messages = {
     removeNoUndo: "This cannot be undone. To keep anything, make a backup first.",
     removeAll: "Delete everything",
     removed: "Profile \"{name}\" and its data were deleted.",
+    removeChanged: "Data changed. Check the updated list.",
+    removePartial: "Items already removed from storage\n{items}\n\nTrips in memory to retry when closing the window — {pending}. Other data remains linked to the profile.",
     removeFailed: "Not everything could be deleted, so the profile was kept. Try again.",
     removeListFailed: "The data of this profile could not be listed, so nothing was deleted. Try again.",
     removeTripOpen: "End this car's running trip before deleting the profile.",

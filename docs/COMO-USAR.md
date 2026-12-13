@@ -107,6 +107,8 @@ Alterar ou desligar uma regra encerra o aviso correspondente. O resumo distingue
 
 ## 6a. Viagem: analisar o consumo de um trecho
 
+Se a lista de dados mudar durante a exclusão de um perfil, confira a nova confirmação. Em caso de falha parcial, a tela informa as remoções concluídas e as viagens que continuam em memória para uma tentativa ao fechar.
+
 A viagem em andamento salva os dados a cada 30 segundos de coleta. Ajustar o relógio do Windows não altera o tempo percorrido. Ao importar, a análise fica temporária se a viagem estiver fora das 30 mais recentes ou tiver terminado há mais de 30 dias. O limite considera todos os perfis. O arquivo original permanece intacto.
 
 A tela **Viagem** serve para entender quanto um trajeto custou e por quê, sem precisar montar painel nem escolher parâmetros.

@@ -547,4 +547,5 @@ export function resetLiveData() {
   state.mode06 = null;
   state.vehicle = null;
   state.ecus = null;
+  emit("dtcs");
 }

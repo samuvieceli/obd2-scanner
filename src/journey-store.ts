@@ -249,12 +249,21 @@ export async function saveJourneyBatch(meta: JourneyMeta, log: JourneyLog, from:
   }
 }
 
-export async function deleteJourney(id: string): Promise<boolean> {
+export async function deleteJourney(id: string, profileId?: string): Promise<boolean> {
   try {
     await run([META, LOGS, BATCHES], "readwrite", (tx) => {
-      tx.objectStore(META).delete(id);
-      tx.objectStore(LOGS).delete(id);
-      tx.objectStore(BATCHES).delete(batchesOf(id));
+      const entries = tx.objectStore(META);
+      const remove = () => {
+        entries.delete(id);
+        tx.objectStore(LOGS).delete(id);
+        tx.objectStore(BATCHES).delete(batchesOf(id));
+      };
+      if (profileId === undefined) return remove();
+      const owner = entries.get(id);
+      owner.onsuccess = () => {
+        if (owner.result && owner.result.profileId !== profileId) tx.abort();
+        else remove();
+      };
     });
     return true;
   } catch {

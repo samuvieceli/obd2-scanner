@@ -2271,6 +2271,8 @@ const ptBR = {
     removeNoUndo: "Não dá para desfazer. Se quiser guardar algo, faça antes uma cópia de segurança.",
     removeAll: "Excluir tudo",
     removed: "Perfil \"{name}\" e os dados dele foram excluídos.",
+    removeChanged: "Os dados mudaram. Confira a nova lista.",
+    removePartial: "Itens já removidos do armazenamento\n{items}\n\nViagens em memória que o programa tentará salvar ao fechar a janela — {pending}. Os demais dados continuam vinculados ao perfil.",
     removeFailed: "Nem tudo pôde ser apagado, então o perfil foi mantido. Tente de novo.",
     removeListFailed: "Não foi possível listar os dados deste perfil, então nada foi apagado. Tente de novo.",
     removeTripOpen: "Encerre a viagem em andamento deste carro antes de excluir o perfil.",

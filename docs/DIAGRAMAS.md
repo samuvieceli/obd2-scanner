@@ -618,6 +618,8 @@ flowchart TB
 
 ## 8. Onde os dados ficam guardados
 
+Novas viagens ao vivo recebem identificadores aleatórios. Ao excluir por perfil, a transação confere o proprietário antes de apagar metadados, linhas e lotes.
+
 O Histórico lê a lista uma vez para montar a tela e calcular a cota. Se a consulta conjunta falhar, a interface pede apenas a lista. Em históricos grandes, os controles são criados ao expandir Ações.
 
 ```mermaid

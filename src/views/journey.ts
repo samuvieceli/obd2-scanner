@@ -143,7 +143,8 @@ export function mount(root: HTMLElement) {
         } else if (ended) {
           // Not on disk (storage full or blocked): show it from memory.
           toast(t("journey.storageFailed"), "error");
-          return void renderMain(ended.meta, ended.log);
+          ++renderSeq;
+          return renderAnalysis(ended.meta, ended.log, t("journey.storageFailed"));
         } else if (ended === null) toast(t("journey.tooShort"), "info");
         void renderMain();
       }, "danger", { class: "btn btn-danger btn-lg" });
