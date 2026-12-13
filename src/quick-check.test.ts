@@ -10,7 +10,8 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("./api", () => ({ api: mocks, isTauri: () => false }));
 
-import { state } from "./store";
+import { overall } from "./precheck";
+import { pushFrame, resetLiveData, state } from "./store";
 import { autoQuickCheck, quickCheckResult, quickCheckRunning, startQuickCheck } from "./views/quick-check";
 
 const settle = async () => {
@@ -78,4 +79,48 @@ describe("quick check on connecting", () => {
     await settle();
     expect(mocks.readDtcs).not.toHaveBeenCalled();
   });
+});
+
+it("invalidates the previous check on both reconnection and manual identification", async () => {
+  await startQuickCheck();
+  expect(quickCheckResult()?.items[0].status).toBe("ok");
+  state.recheckingVehicle = true;
+  expect(quickCheckResult()).toBeNull();
+  state.recheckingVehicle = false;
+  state.linkRevision++;
+  expect(quickCheckResult()).toBeNull();
+  mocks.readDtcs.mockResolvedValue({ stored: [{}], pending: [], permanent: [] });
+  autoQuickCheck();
+  await settle();
+  expect(quickCheckResult()?.items[0].status).toBe("bad");
+  resetLiveData();
+  expect(quickCheckResult()).toBeNull();
+});
+
+it.each(["none", "rpm", "all"])("only grades samples from this check (%s)", async (mode) => {
+  resetLiveData();
+  state.catalog = [{key: "rpm", pid: 12}, {key: "coolant_temp", pid: 5}] as typeof state.catalog;
+  state.polling = true;
+  const frame = (t_ms: number, values: Record<string, number>) =>
+    pushFrame({ t_ms, values, missing: [], deferred: [], rate_hz: 1 });
+  frame(1000, { rpm: 0, coolant_temp: 30, battery_voltage: 12.6 });
+  vi.useFakeTimers();
+  try {
+    const pending = startQuickCheck();
+    await vi.advanceTimersByTimeAsync(250);
+    if (mode === "all") frame(1100, { battery_voltage: 12.7 });
+    await vi.advanceTimersByTimeAsync(250);
+    expect(mocks.readDtcs).not.toHaveBeenCalled();
+    if (mode !== "none") frame(1200, { rpm: 0 });
+    if (mode === "all") frame(1300, { coolant_temp: 32 });
+    await vi.advanceTimersByTimeAsync(4200);
+    await pending;
+    const items = quickCheckResult()!.items;
+    expect(items.find(i => i.id === "battery")?.status).toBe(mode === "all" ? "ok" : "unknown");
+    expect(items.find(i => i.id === "coolant")?.status).toBe(mode === "all" ? "ok" : "unknown");
+    expect(overall(items)).toBe(mode === "all" ? "ok" : "warn");
+    expect(state.extraKeys).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+  }
 });

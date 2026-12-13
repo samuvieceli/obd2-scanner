@@ -1004,7 +1004,9 @@ export function mount(root: HTMLElement) {
     fill();
     // Updated on its own: a redraw of the card would close the open sections.
     quickOff?.();
-    quickOff = on("quick-check", fill);
+    const offResult = on("quick-check", fill);
+    const offLink = on("connection", fill);
+    quickOff = () => { offResult(); offLink(); };
     return box;
   };
 

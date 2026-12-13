@@ -85,8 +85,7 @@ export function overall(items: CheckItem[]): CheckStatus {
   const order: CheckStatus[] = ["bad", "warn", "ok"];
   for (const s of order) {
     if (!items.some((i) => i.status === s)) continue;
-    const incomplete = items.some((i) => i.status === "unknown"
-      && (i.id === "codes" || i.variant === "engineUnknown" || i.variant === "engineUnknownNoReading"));
+    const incomplete = items.some((i) => i.status === "unknown");
     return s === "ok" && incomplete ? "warn" : s;
   }
   return "unknown";

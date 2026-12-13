@@ -215,6 +215,8 @@ Commands like `ATZ` (restart) or `ATH1` (show headers) change the way the adapte
 
 ## 5. Connection health: freezes and reconnection
 
+Each diagnostic request tracks the connection, link revision and vehicle identity. The screen discards stale replies. The quick check only uses samples received since the check started.
+
 Clone adapters sometimes freeze, restart by themselves on a voltage drop (when the engine starts) or lose Bluetooth. The connection worker (`worker/link.rs`) watches every answer with the help of `health.rs` and reacts by itself. The screen shows a yellow bar while this happens.
 
 ```mermaid

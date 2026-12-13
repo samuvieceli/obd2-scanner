@@ -215,6 +215,8 @@ Comandos como `ATZ` (reiniciar) ou `ATH1` (mostrar cabeçalhos) mudam o jeito co
 
 ## 5. Saúde da conexão: travamento e reconexão
 
+Cada pedido de diagnóstico guarda a conexão, a revisão do vínculo e a identificação do carro. A tela descarta respostas antigas. A checagem rápida usa apenas amostras recebidas desde o início da checagem.
+
 Adaptadores clones às vezes travam, reiniciam sozinhos numa queda de tensão (na partida do motor) ou perdem o Bluetooth. O trabalhador da conexão (`worker/link.rs`) observa cada resposta com a ajuda de `health.rs` e reage sozinho. A tela mostra uma faixa amarela enquanto isso acontece.
 
 ```mermaid

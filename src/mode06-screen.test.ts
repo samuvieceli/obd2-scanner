@@ -71,3 +71,23 @@ it("uses the same status for tests read from the parameter picker", async () => 
     t("mode06.notRun"), t("mode06.failed"), t("mode06.passed"),
   ]);
 });
+
+it("ignores late results when the transport id is reused by another vehicle", async () => {
+  const root = document.createElement("div");
+  document.body.append(root);
+  const dispose = mount(root);
+  let complete!: (tests: TestResult[]) => void;
+  const pending = new Promise<TestResult[]>(resolve => { complete = resolve; });
+  vi.spyOn(api, "readMode06").mockReturnValueOnce(pending).mockResolvedValue([passed]);
+  const read = [...root.querySelectorAll("button")].find(b => b.textContent === t("mode06.read"))!;
+  read.click();
+  state.linkRevision++;
+  state.mode06 = [passed];
+  complete([failed]);
+  await vi.waitFor(() => expect(read.disabled).toBe(false));
+  expect(state.mode06).toEqual([passed]);
+  state.mode06 = null;
+  read.click();
+  await vi.waitFor(() => expect(state.mode06).toEqual([passed]));
+  dispose?.();
+});

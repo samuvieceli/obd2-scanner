@@ -1,7 +1,8 @@
+import { readingContext } from "../reading-context";
 import { api } from "../api";
 import { getLang, pidText, t } from "../i18n";
 import { mode06Result } from "../mode06";
-import { adapterIsCan, state, vehicleParametersReady } from "../store";
+import { adapterIsCan } from "../store";
 import { busy, button, fmtValue, h, pidTip, unitOf } from "../ui";
 import { fmtTest, monitorName, testName } from "./diagnostics";
 
@@ -52,9 +53,10 @@ export function diagnosticParameterMode(mode: Exclude<ParameterMode, "live">): H
   if (mode === "tests" && !adapterIsCan()) return h("p", { class: "muted" }, t("mode06.onlyCan"));
   const results = h("div", { "aria-live": "polite" });
   const read = button(t("common.read"), async () => {
-    const { connectionId, adapter } = state;
-    const view = await busy(read, () => readMode(mode, connectionId));
-    if (view && results.isConnected && state.connectionId === connectionId && state.adapter === adapter && vehicleParametersReady()) {
+    const context = readingContext();
+    if (!context.current()) return;
+    const view = await busy(read, () => readMode(mode, context.connectionId));
+    if (view && results.isConnected && context.current()) {
       results.replaceChildren(view);
     }
   });

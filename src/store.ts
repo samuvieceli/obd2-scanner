@@ -73,6 +73,7 @@ export const state = {
   connection: "disconnected" as "disconnected" | "connecting" | "connected",
   connectionId: 0,
   linkRevision: 0,
+  vehicleEpoch: 0,
   identifyingVehicle: false,
   recheckingVehicle: false,
   /**
@@ -536,6 +537,7 @@ export function hasActiveTest(): boolean {
 }
 
 export function resetLiveData() {
+  state.vehicleEpoch++;
   resetDisplayedReadings();
   state.answeredLiveKeys.clear();
   deferredFuelKeys.clear();
