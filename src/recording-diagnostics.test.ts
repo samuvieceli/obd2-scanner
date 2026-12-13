@@ -17,6 +17,7 @@ const readiness: Readiness = { mil_on: false, dtc_count: 0, compression_ignition
 
 beforeEach(() => {
   state.connection = "connected";
+  state.adapter = vehicle.adapter;
   state.connectionId = 1;
   state.linkRevision = 1;
   state.link = null;
@@ -104,4 +105,22 @@ describe("recording diagnostics", () => {
     expect(addSpy).not.toHaveBeenCalled();
     expect(state.vehicle).toBeNull();
   });
+});
+
+it("drops pending and queued reads after reidentification on the same transport", async () => {
+  const { resetLiveData } = await import("./store");
+  let complete!: (r: DtcReport) => void;
+  const response = new Promise<DtcReport>(resolve => { complete = resolve; });
+  const read = vi.spyOn(api, "readDtcs").mockReturnValue(response);
+  const add = vi.spyOn(api, "addRecordingDiagnostics").mockResolvedValue(true);
+  vi.spyOn(api, "finishRecordingDiagnostics").mockResolvedValue(undefined);
+  saveDiagnostics("end", "first");
+  saveDiagnostics("end", "queued");
+  await vi.waitFor(() => expect(read).toHaveBeenCalledOnce());
+  resetLiveData();
+  complete(dtcs);
+  await diagnosticsSaved();
+  expect(read).toHaveBeenCalledOnce();
+  expect(state.dtcs).toBeNull();
+  expect(add).not.toHaveBeenCalled();
 });
