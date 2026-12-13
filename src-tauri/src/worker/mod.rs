@@ -1279,7 +1279,11 @@ mod tests {
             assert_eq!(groups[0].pids[0], 0x0D);
             let asked: Vec<&String> = groups.iter().flat_map(|g| &g.keys).collect();
             for key in ["mfr_onix_boost", "mfr_onix_intake_pressure_desired"] {
-                assert_eq!(asked.iter().filter(|k| **k == key).count(), 1, "{key} in cycle {i}");
+                assert_eq!(
+                    asked.iter().filter(|k| **k == key).count(),
+                    1,
+                    "{key} in cycle {i}"
+                );
             }
             for key in asked {
                 ctx.last_attempt.insert(key.clone(), tick);

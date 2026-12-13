@@ -180,8 +180,7 @@ async fn render(
     }
     let url = tauri::Url::from_file_path(&page)
         .map_err(|_| CmdError::other("file", "invalid temporary report path"))?;
-    let blank = tauri::Url::parse("about:blank")
-        .map_err(|e| CmdError::other("pdf", e))?;
+    let blank = tauri::Url::parse("about:blank").map_err(|e| CmdError::other("pdf", e))?;
 
     let (loaded_tx, loaded_rx) = mpsc::channel::<()>();
     let label = format!("pdf-{id}");
@@ -194,9 +193,7 @@ async fn render(
         .skip_taskbar(true)
         .inner_size(794.0, 1123.0)
         // Only about:blank (before scripts are disabled) and the report itself may load.
-        .on_navigation(move |u| {
-            u.as_str().eq_ignore_ascii_case("about:blank") || u == &allowed_nav
-        })
+        .on_navigation(move |u| u.as_str().eq_ignore_ascii_case("about:blank") || u == &allowed_nav)
         .on_page_load(move |_, payload| {
             if payload.event() == PageLoadEvent::Finished && payload.url() == &allowed_load {
                 let _ = loaded_tx.send(());
@@ -220,13 +217,8 @@ async fn render(
     })
     .await;
     page_guard.disarm();
-    if result.is_ok() {
-        pdf_guard.disarm();
-        Ok(pdf)
-    } else {
-        pdf_guard.disarm();
-        Err(result.unwrap_err())
-    }
+    pdf_guard.disarm();
+    result.map(|()| pdf)
 }
 
 #[cfg(windows)]
@@ -366,7 +358,8 @@ mod tests {
 
     #[test]
     fn inject_csp_places_policy_inside_head_or_at_top() {
-        let with_head = inject_csp("<!doctype html><html><head><title>R</title></head><body></body></html>");
+        let with_head =
+            inject_csp("<!doctype html><html><head><title>R</title></head><body></body></html>");
         assert!(with_head.contains(&format!("<head>{PDF_CSP_META}<title>")));
 
         let upper_attr = inject_csp("<html><HEAD lang=\"pt\"><style></style></HEAD></html>");

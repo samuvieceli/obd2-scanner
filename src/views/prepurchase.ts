@@ -11,6 +11,7 @@
 //
 // Only reads: nothing is written to the car. The grading rules live in
 // ../prepurchase.ts; this file gathers the reads and draws the screen.
+import { diagnosticRequest } from "../reading-context";
 import { api, type DtcInfo, type FreezeFrame } from "../api";
 import { fmtNum, getLang, pidText, t } from "../i18n";
 import { freshValue, isDemo, isSupported, notSaving, on, setTestActive, state } from "../store";
@@ -615,17 +616,22 @@ function offStep(box: HTMLElement, r: Run, go: Go) {
       d.ecuVin = vehicle.identity.vin;
       d.restV = vehicle.batteryVoltage ?? undefined;
     }
+    const latestCodes = diagnosticRequest("dtcs");
     const dtcs = await attempt("dtcs", () => api.readDtcs(lang), (v) => t("prepurchase.off.codesFound", { n: v.stored.length + v.pending.length + v.permanent.length }));
     if (!current()) return;
     if (dtcs) {
-      state.dtcs = dtcs;
+      if (latestCodes()) state.dtcs = dtcs;
       d.dtcs = dtcs;
       rememberCodes(r, [...dtcs.stored, ...dtcs.pending, ...dtcs.permanent]);
     }
     if (dtcs?.stored.length) {
+      const latestFreeze = diagnosticRequest("freeze");
       const freeze = await attempt("freeze", () => api.readFreezeFrame(lang));
       if (!current()) return;
-      if (freeze) state.freeze = r.freeze = freeze;
+      if (freeze) {
+        r.freeze = freeze;
+        if (latestFreeze()) state.freeze = freeze;
+      }
     }
     const readiness = await attempt("readiness", api.readReadiness);
     if (!current()) return;
@@ -789,9 +795,11 @@ function idleStep(box: HTMLElement, r: Run, go: Go): () => void {
     polling.restore();
     const lang = getLang();
     try {
+      const latestTests = diagnosticRequest("mode06");
       const mode06 = await api.readMode06(r.origin?.connectionId);
       if (!current()) return;
-      state.mode06 = d.mode06 = mode06;
+      d.mode06 = mode06;
+      if (latestTests()) state.mode06 = mode06;
     } catch {
       /* not every car answers Mode 06 */
     }

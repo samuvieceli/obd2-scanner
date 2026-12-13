@@ -80,9 +80,7 @@ fn debug_vehicle(
                 .is_some_and(|old| old.profile_id == vehicle.profile_id && old.vin == vehicle.vin)
         {
             if let Some(name) = &vehicle.profile_name
-                && capture
-                    .as_ref()
-                    .and_then(|old| old.profile_name.as_deref())
+                && capture.as_ref().and_then(|old| old.profile_name.as_deref())
                     != Some(name.as_str())
             {
                 DIARY.add_names(vec![name.clone()]);
@@ -244,7 +242,8 @@ fn record_ram(
         if !live || bypass_live_check {
             col.push(CapturedEvent::new(now_ms(), cat, dir, None, text, data));
         }
-    } else if matches!(cat, Cat::Link | Cat::Error) || (cat == Cat::Elm && (!live || bypass_live_check))
+    } else if matches!(cat, Cat::Link | Cat::Error)
+        || (cat == Cat::Elm && (!live || bypass_live_check))
     {
         hub.ring
             .push(CapturedEvent::new(now_ms(), cat, dir, None, text, data));
@@ -904,7 +903,8 @@ mod demo_tests {
 
     #[test]
     fn read_export_vehicle_falls_back_to_archived_debug_json_and_respects_privacy() {
-        let dir = std::env::temp_dir().join(format!("obd2-dbg-export-veh-{}", uuid::Uuid::new_v4()));
+        let dir =
+            std::env::temp_dir().join(format!("obd2-dbg-export-veh-{}", uuid::Uuid::new_v4()));
         let session_id = "2026-04-10_12-00-00";
         let group = dir.join(session_id);
         let nested = group.join(session_id);
@@ -924,11 +924,7 @@ mod demo_tests {
             vehicle: vehicle.clone(),
             ..Default::default()
         };
-        std::fs::write(
-            group.join("debug.json"),
-            serde_json::to_vec(&meta).unwrap(),
-        )
-        .unwrap();
+        std::fs::write(group.join("debug.json"), serde_json::to_vec(&meta).unwrap()).unwrap();
         std::fs::write(
             nested.join(debug::INFO_FILE),
             serde_json::to_vec(&json!({
@@ -1004,7 +1000,11 @@ mod demo_tests {
         std::fs::create_dir_all(debug_root.join(good_id)).unwrap();
 
         // Corrupt owner file in bad_id must NOT abort recovery of good_id.
-        std::fs::write(debug_root.join(bad_id).join(Recorder::OWNER_FILE), b"{not json").unwrap();
+        std::fs::write(
+            debug_root.join(bad_id).join(Recorder::OWNER_FILE),
+            b"{not json",
+        )
+        .unwrap();
 
         let owner = HistoryVehicle {
             profile_id: Some("car-1".into()),

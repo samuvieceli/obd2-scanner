@@ -53,8 +53,8 @@ describe("deleting a vehicle profile", () => {
   it("deletes the profile with everything it owns and leaves the other car untouched", async () => {
     const onix = prefs().profiles[0];
     expect(await deleteProfile(onix, await profileData(onix))).toBe(true);
-    expect(mocked.deleteJourney).toHaveBeenCalledWith("j1");
-    expect(mocked.deleteJourney).not.toHaveBeenCalledWith("j2");
+    expect(mocked.deleteJourney).toHaveBeenCalledWith("j1", "onix");
+    expect(mocked.deleteJourney).not.toHaveBeenCalledWith("j2", expect.anything());
     expect(mocked.historyDelete.mock.calls.map(([id]) => id)).toEqual(["recording:1", "report:2"]);
     expect(mocked.historyRemoveProfileData).toHaveBeenCalledWith({
       profileId: "onix", profileName: "Onix", vin: VIN, demo: false, timeZone: null,
@@ -81,4 +81,20 @@ describe("deleting a vehicle profile", () => {
     expect(mocked.deleteJourney).not.toHaveBeenCalled();
     expect(mocked.historyDelete).not.toHaveBeenCalled();
   });
+});
+
+it("reconfirms changed data and reports partial removal without touching the other car", async () => {
+  const p = prefs().profiles[0];
+  const data = await profileData(p);
+  mocked.journeys.push({ id: "j3", profileId: p.id });
+  const feedback = { reconfirm: vi.fn().mockResolvedValue(false), partial: vi.fn() };
+  expect(await deleteProfile(p, data, feedback)).toBe(false);
+  expect(feedback.reconfirm).toHaveBeenCalledWith(expect.objectContaining({ journeys: ["j1", "j3"] }));
+  expect(mocked.historyDelete).not.toHaveBeenCalled();
+  feedback.reconfirm.mockResolvedValue(true);
+  mocked.deleteJourney.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+  expect(await deleteProfile(p, data, feedback)).toBe(false);
+  expect(feedback.partial).toHaveBeenCalledWith(expect.objectContaining({ journeys: ["j1"], perf: 1, meters: true }), 0);
+  expect(mocked.deleteJourney).not.toHaveBeenCalledWith("j2", expect.anything());
+  expect(prefs().profiles[0].id).toBe(p.id);
 });

@@ -257,7 +257,10 @@ mod tests {
     #[test]
     fn automatic_maker_bands() {
         assert_eq!(guess_maker("mfr_corolla_eot", "°C"), ReadRate::Slow);
-        assert_eq!(guess_maker("mfr_ranger_exh_gas_t_1", "°C"), ReadRate::Medium);
+        assert_eq!(
+            guess_maker("mfr_ranger_exh_gas_t_1", "°C"),
+            ReadRate::Medium
+        );
         assert_eq!(
             guess_maker("mfr_hrv_odo", "km"),
             ReadRate::VerySlow(VERY_SLOW)

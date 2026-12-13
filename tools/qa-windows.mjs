@@ -6,7 +6,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { chromium } from "playwright-core";
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
@@ -357,6 +357,16 @@ export async function runQa(options, check, command) {
 
   const binary = process.env.OBD2_TEST_BINARY || join(repo, "target", "debug", "obd2-scanner.exe");
   await access(binary).catch(() => { throw new Error("Executável ausente. Rode npm run " + command + " para compilar."); });
+  const version = (program, args) => {
+    const result = spawnSync(program, args, { cwd: repo, encoding: "utf8", windowsHide: true });
+    return result.status === 0 ? result.stdout.trim() : "indisponível";
+  };
+  const revision = version("git", ["rev-parse", "HEAD"]);
+  const changes = version("git", ["status", "--porcelain"]);
+  const digest = createHash("sha256").update(await readFile(binary)).digest("hex");
+  console.log("Revisão local", revision, changes ? "(com alterações ou estado desconhecido)" : "(limpa)");
+  console.log("Rust local", version("rustc", ["-vV"]).replaceAll(/\r?\n/g, " "));
+  console.log(options.reuse || process.env.OBD2_TEST_BINARY ? "Reutilizado" : "Compilado", binary, "SHA256", digest);
   const parent = join(repo, "target", "qa-windows");
   await mkdir(parent, { recursive: true });
   const root = await realpath(parent);

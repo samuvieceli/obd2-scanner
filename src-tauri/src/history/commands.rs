@@ -163,51 +163,63 @@ pub(crate) async fn history_list(
         }
         let _archive = state.history_io.lock().unwrap();
         let root = root(&state)?;
-        let mut items = list_with_mode(&root, strict)?;
-        for item in &mut items {
-            state.postprocess.show_failure(item);
-        }
-        Ok(items)
+        visible_entries(&state, &root, strict)
     })
     .await
 }
 
+fn visible_entries(state: &AppState, root: &Path, strict: bool) -> CmdResult<Vec<HistoryEntry>> {
+    let mut items = list_with_mode(root, strict)?;
+    for item in &mut items {
+        state.postprocess.show_failure(item);
+    }
+    Ok(items)
+}
+
+#[derive(Serialize)]
+pub(crate) struct HistoryOverview {
+    items: Vec<HistoryEntry>,
+    quota: HistoryQuota,
+}
+
+fn quota_for(root: &Path, entries: &[HistoryEntry]) -> HistoryQuota {
+    let mut total_bytes = 0u64;
+    let mut pinned_bytes = 0u64;
+    let mut pinned_count = 0usize;
+    for item in entries {
+        if let Ok((_, source)) = item.parts() {
+            let bytes = dir_bytes(&root.join(source));
+            total_bytes = total_bytes.saturating_add(bytes);
+            if item.saved {
+                pinned_bytes = pinned_bytes.saturating_add(bytes);
+                pinned_count += 1;
+            }
+        }
+    }
+    HistoryQuota {
+        total_bytes,
+        pinned_bytes,
+        quota_bytes: RETENTION_MAX_BYTES,
+        session_count: entries.len(),
+        pinned_count,
+    }
+}
+
 #[tauri::command]
-pub(crate) async fn history_quota(app: AppHandle) -> CmdResult<HistoryQuota> {
+pub(crate) async fn history_overview(app: AppHandle) -> CmdResult<HistoryOverview> {
     blocking(move || {
         let state = app.state::<AppState>();
         if state.is_demo() {
-            return Ok(HistoryQuota {
-                total_bytes: 0,
-                pinned_bytes: 0,
-                quota_bytes: RETENTION_MAX_BYTES,
-                session_count: 0,
-                pinned_count: 0,
+            return Ok(HistoryOverview {
+                items: Vec::new(),
+                quota: quota_for(Path::new(""), &[]),
             });
         }
         let _archive = state.history_io.lock().unwrap();
         let root = root(&state)?;
-        let entries = list(&root)?;
-        let mut total_bytes = 0u64;
-        let mut pinned_bytes = 0u64;
-        let mut pinned_count = 0usize;
-        for item in &entries {
-            if let Ok((_, source)) = item.parts() {
-                let bytes = dir_bytes(&root.join(source));
-                total_bytes = total_bytes.saturating_add(bytes);
-                if item.saved {
-                    pinned_bytes = pinned_bytes.saturating_add(bytes);
-                    pinned_count += 1;
-                }
-            }
-        }
-        Ok(HistoryQuota {
-            total_bytes,
-            pinned_bytes,
-            quota_bytes: RETENTION_MAX_BYTES,
-            session_count: entries.len(),
-            pinned_count,
-        })
+        let items = visible_entries(&state, &root, false)?;
+        let quota = quota_for(&root, &items);
+        Ok(HistoryOverview { items, quota })
     })
     .await
 }
@@ -518,7 +530,6 @@ pub(crate) async fn history_export(
 #[tauri::command]
 pub(crate) async fn history_export_excerpt(
     app: AppHandle,
-    state: State<'_, AppState>,
     id: String,
     format: String,
     path: String,
@@ -526,6 +537,7 @@ pub(crate) async fn history_export_excerpt(
     end_ms: u64,
     preserve_clock: bool,
 ) -> CmdResult<()> {
+    let state = app.state::<AppState>();
     crate::check_not_demo_export(&state)?;
     let (kind, _) = parts(&id)?;
     if kind != Kind::Session {

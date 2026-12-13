@@ -211,3 +211,33 @@ describe("long-term fuel trim", () => {
     expect(alerts.getAlertHistory().every((e) => e.clearedAt !== null)).toBe(true);
   });
 });
+
+it("invalidates only changed rules and requires two fresh measurements", async () => {
+  const { send, alerts } = await setup();
+  const { saveProfile, savePrefs } = await import("./prefs");
+  const setLimit = (above: number) => saveProfile({ alerts: [
+    { key: "rpm", above, below: null, enabled: true },
+    { key: "battery_voltage", above: null, below: 12, enabled: true },
+  ] });
+  setLimit(6500);
+  send({ rpm: 7200, battery_voltage: 10 });
+  send({ rpm: 7200, battery_voltage: 10 });
+  expect(alerts.activeAlerts.size).toBe(2);
+  setLimit(6000);
+  expect([...alerts.activeAlerts]).toEqual(["battery_voltage"]);
+  expect(alerts.getAlertHistory()[0].ruleChanged).toBe(true);
+  send({ battery_voltage: 10 });
+  send({ rpm: 7200 });
+  expect(alerts.activeAlerts.has("rpm")).toBe(false);
+  send({ rpm: 7200 });
+  expect(alerts.getActiveAlerts().find((a) => a.key === "rpm")?.limit).toBe(6000);
+  savePrefs({ alertsEnabled: false });
+  expect(alerts.activeAlerts.size).toBe(0);
+  savePrefs({ alertsEnabled: true });
+  send({ rpm: 7200 });
+  expect(alerts.activeAlerts.has("rpm")).toBe(false);
+  send({ rpm: 7200 });
+  expect(alerts.activeAlerts.has("rpm")).toBe(true);
+  saveProfile({ alerts: [] });
+  expect(alerts.activeAlerts.size).toBe(0);
+});

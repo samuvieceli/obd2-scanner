@@ -4,6 +4,7 @@
 // for the whole program: it runs by itself when a car connects (the
 // Connection screen shows it) and from "Checagem antes da estrada" on the
 // Trip screen, and both show the same result. Reads only.
+import { diagnosticRequest, readingContext, type ReadingContext } from "../reading-context";
 import { api } from "../api";
 import { getLang, t } from "../i18n";
 import { ENGINE_RUNNING_RPM, evaluate, overall, type CheckItem } from "../precheck";
@@ -13,8 +14,7 @@ import { errorText, h, toast } from "../ui";
 export interface QuickCheck {
   at: number;
   items: CheckItem[];
-  /** Connection it was read on: a new car does not show the old result. */
-  connectionId: number;
+  context: ReadingContext;
 }
 
 /** Result of the last check, until the program closes. */
@@ -22,11 +22,11 @@ let lastCheck: QuickCheck | null = null;
 /** The check is running (reading changes meanwhile: keep the screens still). */
 let checking = false;
 /** Connection whose automatic check already ran (or was skipped). */
-let autoDoneFor = -1;
+let autoDoneFor: ReadingContext | undefined;
 
 /** The last result, only while that car is still connected. */
 export function quickCheckResult(): QuickCheck | null {
-  return lastCheck && lastCheck.connectionId === state.connectionId && state.connection === "connected" ? lastCheck : null;
+  return lastCheck?.context.current() ? lastCheck : null;
 }
 
 export function quickCheckRunning(): boolean {
@@ -35,21 +35,23 @@ export function quickCheckRunning(): boolean {
 
 /** Runs the check (once at a time) and tells the screens ("quick-check" topic). */
 export async function startQuickCheck(): Promise<void> {
-  if (checking || state.connection !== "connected" || state.playback) return;
+  const context = readingContext();
+  if (checking || !context.current()) return;
+  lastCheck = null;
   checking = true;
-  autoDoneFor = state.connectionId;
+  autoDoneFor = context;
   setTestActive("journey-check", true);
   emit("quick-check");
   try {
-    const connectionId = state.connectionId;
-    const items = await runCheck();
-    if (items) lastCheck = { at: Date.now(), items, connectionId };
+    const items = await runCheck(context);
+    if (items && context.current()) lastCheck = { at: Date.now(), items, context };
   } catch (e) {
-    toast(errorText(e), "error");
+    if (context.current()) toast(errorText(e), "error");
   } finally {
     checking = false;
     setTestActive("journey-check", false);
     emit("quick-check");
+    if (!context.current()) autoQuickCheck();
   }
 }
 
@@ -58,13 +60,13 @@ export async function startQuickCheck(): Promise<void> {
  * car answered (not in a replay, not while a test or trip needs the reading).
  */
 export function autoQuickCheck(): void {
-  if (autoDoneFor === state.connectionId || checking) return;
+  if (autoDoneFor?.current() || checking) return;
   if (state.connection !== "connected" || !state.adapter || state.vehicleError || state.link || state.playback) return;
   if (state.identifyingVehicle || state.recheckingVehicle) return;
   // Busy with a trip, a recording or a test: no check for this connection
   // (it would not be "on connecting" any more by the time they end).
   if (state.journeyActive || state.recording.recording || hasActiveTest()) {
-    autoDoneFor = state.connectionId;
+    autoDoneFor = readingContext();
     return;
   }
   void startQuickCheck();
@@ -78,35 +80,34 @@ const CHECK_WAIT_MS = 4000;
  * coolant temperature. With the reading on, the three values join it for a
  * few seconds; with it stopped, each is read once (reading stays stopped).
  */
-async function runCheck(): Promise<CheckItem[] | null> {
-  const { connectionId, linkRevision } = state;
-  const sameLink = () => state.connection === "connected" && state.connectionId === connectionId && state.linkRevision === linkRevision;
-  // Reading stopped: one read of each value, without starting the live
-  // reading (a screen that starts it meanwhile keeps it on).
+async function runCheck({ connectionId, current }: ReadingContext): Promise<CheckItem[] | null> {
   if (!state.polling) {
-    const values = await readOnce();
-    if (!sameLink()) return null;
-    return finish(values, sameLink);
+    const values = await readOnce(current);
+    return current() ? finish(values, current) : null;
   }
-  state.extraKeys = ["rpm", "coolant_temp", "battery_voltage"];
+
+  const keys = ["rpm", "coolant_temp", "battery_voltage"].filter(isSupported);
+  const previous = state.extraKeys;
+  const requested = [...new Set([...previous, ...keys])];
+  state.extraKeys = requested;
   let values: Record<string, number> = {};
   try {
-    // Reading is on: the three values join it for a moment.
-    await api.setLive(readKeys(), true);
-    if (!sameLink()) return null;
-    const since = state.lastFrameT;
-    const until = Date.now() + CHECK_WAIT_MS;
-    // Wait for a frame newer than the ones before the check (or give up).
-    while (sameLink() && Date.now() < until && (state.lastFrameT === since || recentValues().battery_voltage === undefined)) {
-      await new Promise((r) => setTimeout(r, 250));
+    const since = state.lastFrameT ?? -Infinity;
+    await api.setLive(readKeys(), true, undefined, connectionId);
+    const until = performance.now() + CHECK_WAIT_MS;
+    while (current() && state.polling) {
+      // An unrelated frame cannot refresh cached readings.
+      values = recentValues(3, since);
+      if (keys.every((key) => values[key] !== undefined) || performance.now() >= until) break;
+      await new Promise((resolve) => setTimeout(resolve, 250));
     }
-    if (!sameLink()) return null;
-    values = recentValues();
   } finally {
-    if (state.connectionId === connectionId) state.extraKeys = [];
-    if (sameLink()) await api.setLive(readKeys(), state.polling).catch(() => undefined);
+    if (state.extraKeys === requested) {
+      state.extraKeys = previous;
+      if (current()) await api.setLive(readKeys(), state.polling, undefined, connectionId).catch(() => undefined);
+    }
   }
-  return finish(values, sameLink);
+  return current() && state.polling ? finish(values, current) : null;
 }
 
 /** Matches the adapter's answer to ATRV ("12.6V"). */
@@ -114,8 +115,9 @@ const ATRV_ANSWER = /(\d{1,2}(?:[.,]\d+)?)\s*V/i;
 
 /** One read of the engine speed, the coolant and the battery (ATRV, read
  * only; the engine computer's voltage when the adapter cannot measure). */
-async function readOnce(): Promise<Record<string, number>> {
+async function readOnce(current: () => boolean): Promise<Record<string, number>> {
   const out: Record<string, number> = await api.readPids(["rpm", "coolant_temp", "module_voltage"]).catch(() => ({}));
+  if (!current()) return {};
   const answer = await api.sendRaw("ATRV", 1000).catch(() => "");
   const m = ATRV_ANSWER.exec(answer);
   const volts = m ? Number(m[1].replace(",", ".")) : NaN;
@@ -126,14 +128,15 @@ async function readOnce(): Promise<Record<string, number>> {
 
 /** Codes and warning light, then the grades. */
 async function finish(values: Record<string, number>, sameLink: () => boolean): Promise<CheckItem[] | null> {
+  const latest = diagnosticRequest("dtcs");
   const dtcs = await api.readDtcs(getLang()).catch(() => null);
-  if (!sameLink()) return null;
+  if (!sameLink() || !latest()) return null;
   if (dtcs) {
     state.dtcs = dtcs;
     emit("dtcs");
   }
   const readiness = await api.readReadiness().catch(() => null);
-  if (!sameLink()) return null;
+  if (!sameLink() || !latest()) return null;
   return evaluate({
     codes: dtcs ? { stored: dtcs.stored.length, pending: dtcs.pending.length, permanent: dtcs.permanent.length, complete: dtcs.storedAvailable !== false && dtcs.pendingAvailable !== false } : undefined,
     mil: readiness?.mil_on,

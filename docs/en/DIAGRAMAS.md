@@ -215,6 +215,10 @@ Commands like `ATZ` (restart) or `ATH1` (show headers) change the way the adapte
 
 ## 5. Connection health: freezes and reconnection
 
+Profile deletion includes trips still in memory. The queue waits for the current write and discards retries for the deleted profile. Diagnostic recordings remain in RAM until stopped.
+
+Each diagnostic request tracks the connection, link revision and vehicle identity. The screen discards stale replies. The quick check only uses samples received since the check started.
+
 Clone adapters sometimes freeze, restart by themselves on a voltage drop (when the engine starts) or lose Bluetooth. The connection worker (`worker/link.rs`) watches every answer with the help of `health.rs` and reacts by itself. The screen shows a yellow bar while this happens.
 
 ```mermaid
@@ -281,6 +285,10 @@ Caption: the "digit 1" at the end of a request (for example `010C0D1`) tells the
 ---
 
 ## 6. Screens and interface modules
+
+Search loads the local document index on opening. The documentation view loads the reader on demand and discards the result if the user has navigated away.
+
+Editing rules invalidates affected confirmations and refreshes the open summary. The rate has its own element. AT terminal shortcuts and keyboard share a single request bound to the connection and vehicle.
 
 Each screen is a file in `src/views/`. The calculation modules live in `src/` and work with the same live data, which is why they work the same with the car and with a recording played back.
 
@@ -609,6 +617,10 @@ flowchart TB
 ---
 
 ## 8. Where the data is stored
+
+New live trips receive random identifiers. On profile deletion the transaction checks ownership before deleting metadata, rows and batches.
+
+History reads one list for the screen and quota. If the combined request fails, the interface requests just the list. Long histories create controls when Actions expands.
 
 ```mermaid
 flowchart LR

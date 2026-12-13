@@ -220,6 +220,10 @@ impl PreConnectRing {
         (out, bytes)
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.events.is_empty()
+    }
+
     pub fn len(&self) -> usize {
         self.events.len()
     }
@@ -341,7 +345,12 @@ pub fn read_session_debug_jsonl(path: &Path) -> Result<(Value, Vec<SessionDebugR
                 .filter_map(|v| v.as_str().map(str::to_owned))
                 .collect()
         })
-        .unwrap_or_else(|| SESSION_DEBUG_CATS.iter().map(|c| cat_name(c).to_owned()).collect());
+        .unwrap_or_else(|| {
+            SESSION_DEBUG_CATS
+                .iter()
+                .map(|c| cat_name(c).to_owned())
+                .collect()
+        });
     let dirs: Vec<String> = header["dirs"]
         .as_array()
         .map(|arr| {
@@ -349,7 +358,12 @@ pub fn read_session_debug_jsonl(path: &Path) -> Result<(Value, Vec<SessionDebugR
                 .filter_map(|v| v.as_str().map(str::to_owned))
                 .collect()
         })
-        .unwrap_or_else(|| SESSION_DEBUG_DIRS.iter().map(|d| dir_name(d).to_owned()).collect());
+        .unwrap_or_else(|| {
+            SESSION_DEBUG_DIRS
+                .iter()
+                .map(|d| dir_name(d).to_owned())
+                .collect()
+        });
 
     let mut rows = Vec::new();
     for line in lines {
@@ -451,7 +465,14 @@ mod tests {
     fn ring_buffer_enforces_event_and_byte_bounds() {
         let mut ring = PreConnectRing::default();
         for i in 0..700_u64 {
-            ring.push(CapturedEvent::new(1000 + i, Cat::Link, None, None, "step", None));
+            ring.push(CapturedEvent::new(
+                1000 + i,
+                Cat::Link,
+                None,
+                None,
+                "step",
+                None,
+            ));
         }
         assert_eq!(ring.len(), MAX_PRECONNECT_EVENTS);
         let (drained, _) = ring.drain_rebased(1500);
@@ -463,7 +484,14 @@ mod tests {
         // Large payload enforces 256 KiB cap
         let big = "x".repeat(40 * 1024);
         for i in 0..12_u64 {
-            ring.push(CapturedEvent::new(2000 + i, Cat::Error, None, None, &big, None));
+            ring.push(CapturedEvent::new(
+                2000 + i,
+                Cat::Error,
+                None,
+                None,
+                &big,
+                None,
+            ));
         }
         assert!(ring.total_bytes() <= MAX_PRECONNECT_BYTES);
         assert!(ring.len() < 12);
@@ -526,7 +554,10 @@ mod tests {
         assert!(is_elm_anomaly(Some(Dir::Rx), "18DAF111037F2231"));
         assert!(is_elm_anomaly(Some(Dir::Rx), "009 \n0: 7F 09 12 AA AA AA"));
         assert!(!is_elm_anomaly(Some(Dir::Rx), "41 06 7F 07 78"));
-        assert!(!is_elm_anomaly(Some(Dir::Rx), "18 DA F1 11 07 41 04 4A 06 7F 07 76"));
+        assert!(!is_elm_anomaly(
+            Some(Dir::Rx),
+            "18 DA F1 11 07 41 04 4A 06 7F 07 76"
+        ));
         assert!(!is_elm_anomaly(Some(Dir::Rx), "7E8 06 41 06 7F 07 78 AA"));
         assert!(!is_elm_anomaly(
             Some(Dir::Rx),

@@ -343,10 +343,11 @@ export function savePrefs(change: Partial<Prefs>) {
   if (change.profiles) next.profiles = uniqueProfileVins(change.profiles);
   if (demoPrefs) {
     demoPrefs = next;
-    return;
+  } else {
+    cache = next;
+    writeJson("prefs", cache); // if it fails: not remembered, still applied for this session
   }
-  cache = next;
-  writeJson("prefs", cache); // if it fails: not remembered, still applied for this session
+  if (change.profiles || change.alertsEnabled !== undefined) emit("alert-rules");
 }
 
 /** The active vehicle profile. */

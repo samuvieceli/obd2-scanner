@@ -246,8 +246,8 @@ export async function recheckVehicle(reconnectedAdapter: AdapterInfo | null, man
       keep = await confirmVehicle(t("profiles.sameCarQuestion"), recording);
       if (!current()) return;
     }
-    if (manual && previousSave === "off") keep = true;
-    if (!keep && (recording || driveInProgress() || activeJourney || previousSave === "saving")) {
+    const keepOff = manual && previousSave === "off";
+    if (!keep && !keepOff && (recording || driveInProgress() || activeJourney || previousSave === "saving")) {
       endDriveForOtherVehicle();
       if (recording && state.recording.activeId === recording) {
         const status = await api.stopRecording(recording);
@@ -260,7 +260,7 @@ export async function recheckVehicle(reconnectedAdapter: AdapterInfo | null, man
       await finishJourneyForOtherVehicle();
       if (!current()) return;
     }
-    const vinChanged = !keep && !!vin && !!previousVin && previousVin !== vin;
+    const vinChanged = !keepOff && !keep && !!vin && !!previousVin && previousVin !== vin;
     const acceptVin = !vinChanged ||
       await confirmSheet(t("carSave.changedVinQuestion", { previous: previousVin, vin }), {
         title: t("carSave.title"), okLabel: t("carSave.yes"), cancelLabel: t("carSave.no"),
@@ -272,7 +272,7 @@ export async function recheckVehicle(reconnectedAdapter: AdapterInfo | null, man
     void loadMaker();
     identityCheck = null;
     state.recheckingVehicle = false;
-    if (keep || !acceptVin) {
+    if (keep || keepOff || !acceptVin) {
       const choice = keep ? previousSave : "off";
       askedCar = { connectionId, linkRevision, vin, cancel: new AbortController() };
       settleCar(choice);
@@ -1004,7 +1004,9 @@ export function mount(root: HTMLElement) {
     fill();
     // Updated on its own: a redraw of the card would close the open sections.
     quickOff?.();
-    quickOff = on("quick-check", fill);
+    const offResult = on("quick-check", fill);
+    const offLink = on("connection", fill);
+    quickOff = () => { offResult(); offLink(); };
     return box;
   };
 

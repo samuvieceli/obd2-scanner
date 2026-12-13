@@ -130,7 +130,8 @@ fn compact_diagnostics(snapshot: &Snapshot) -> Value {
                     }
                 };
                 if attention.len() < 12 {
-                    attention.push(json!({"mid": test["mid"], "tid": test["tid"], "status": status}));
+                    attention
+                        .push(json!({"mid": test["mid"], "tid": test["tid"], "status": status}));
                 }
             }
             json!({
@@ -268,7 +269,8 @@ pub(super) fn channel_catalog<'a>(
 }
 
 pub(super) fn pid_support_snapshots(session: &Session) -> Vec<Value> {
-    let mut first_signature: Option<(Vec<String>, Vec<String>, Value, Value, Value)> = None;
+    type SupportSignature = (Vec<String>, Vec<String>, Value, Value, Value);
+    let mut first_signature: Option<SupportSignature> = None;
     session
         .diagnostics
         .iter()
@@ -287,7 +289,11 @@ pub(super) fn pid_support_snapshots(session: &Session) -> Vec<Value> {
             };
             let ann = requests(announced);
             let rng = requests(ranges);
-            let unconf_from = json!(adapter["unconfirmed_pid_from"].as_u64().map(|id| format!("01{id:02X}")));
+            let unconf_from = json!(
+                adapter["unconfirmed_pid_from"]
+                    .as_u64()
+                    .map(|id| format!("01{id:02X}"))
+            );
             let unconf_keys = adapter["unconfirmed_pid_keys"].clone();
             let unsupp_keys = adapter["unsupported_pid_keys"].clone();
             let sig = (ann, rng, unconf_from, unconf_keys, unsupp_keys);

@@ -219,8 +219,12 @@ export function buildJourneyCsv(m: JourneyMeta, log: JourneyLog): string {
   const unit = (k: string) => (baseUnitOf(k) ? ` (${baseUnitOf(k)})` : "");
   const head = [t("journey.csv.time"), t("journey.csv.clock"), pidText("calc_fuel_flow").name, ...log.keys.map((k) => `${pidText(k).name}${unit(k)}`)];
   const lines = [head.map(quote).join(sep)];
+  const changes = m.clockChanges ?? [];
+  let index = 0, offset = 0;
   for (const r of log.rows) {
-    const at = new Date(m.startedAt + (r[0] ?? 0) * 1000).toLocaleTimeString(getLang());
+    const seconds = r[0] ?? 0;
+    while (index < changes.length && changes[index].atS <= seconds) offset = changes[index++].offsetMs;
+    const at = new Date(m.startedAt + seconds * 1000 + offset).toLocaleTimeString(getLang());
     lines.push([num(r[0], 1), at, num(r[1]), ...r.slice(2).map((x) => num(x))].join(sep));
   }
   return "﻿" + lines.join("\r\n") + "\r\n";

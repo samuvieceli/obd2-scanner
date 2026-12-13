@@ -10,9 +10,9 @@ use std::io::{BufReader, BufWriter};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use obd_ai::Privacy;
 use obd_ai::debug::collector::SessionDebugCollector;
 use obd_ai::debug::{self, read};
-use obd_ai::Privacy;
 use obd_core::report::RecordingReport;
 use obd_core::session::{Session, Snapshot};
 use obd_core::vin::normalize_vehicle_vin as vin;
@@ -488,7 +488,11 @@ fn list_with_mode(root: &Path, strict: bool) -> CmdResult<Vec<HistoryEntry>> {
                     .try_exists()
                     .map_err(io_error)?
                 && (kind != Kind::Session
-                    || folder.path().join(SESSION_FILE).try_exists().map_err(io_error)?)
+                    || folder
+                        .path()
+                        .join(SESSION_FILE)
+                        .try_exists()
+                        .map_err(io_error)?)
             {
                 entries.push(entry(root, &id)?);
             } else if let Ok(item) = entry(root, &id) {
@@ -621,7 +625,15 @@ mod tests {
             format!("C:/Users/{system_user}/saida.md"),
             Some(serde_json::json!({ "plate": plate })),
         ));
-        archive_session_raw(&state, &capture, now + 1_000, 1_000, &session(now), Some(&debug)).unwrap();
+        archive_session_raw(
+            &state,
+            &capture,
+            now + 1_000,
+            1_000,
+            &session(now),
+            Some(&debug),
+        )
+        .unwrap();
         let id = format!("session:{}", capture.id);
         let folder = root.join(&capture.id);
         let meta_path = folder.join(META_FILE);
@@ -640,7 +652,10 @@ mod tests {
         let full = fs::read_to_string(&analysis_path).unwrap();
         assert!(full.contains("\n**Privacidade aplicada:** Tudo liberado\n"));
         for sensitive in [VIN_A, profile, plate, system_user] {
-            assert!(full.contains(sensitive), "synthetic fixture is missing {sensitive}");
+            assert!(
+                full.contains(sensitive),
+                "synthetic fixture is missing {sensitive}"
+            );
         }
 
         let read_copy = || {
@@ -654,10 +669,19 @@ mod tests {
         let private = read_copy();
         assert!(private.contains("\n**Privacy applied:** Private\n"));
         for sensitive in [VIN_A, profile, plate, system_user] {
-            assert!(!private.contains(sensitive), "Private retained synthetic {sensitive}");
+            assert!(
+                !private.contains(sensitive),
+                "Private retained synthetic {sensitive}"
+            );
         }
         assert!(private.starts_with("# OBD2 Scanner · COMPLETE"));
-        let summary = private.split_once("```json\n").unwrap().1.split_once("\n```").unwrap().0;
+        let summary = private
+            .split_once("```json\n")
+            .unwrap()
+            .1
+            .split_once("\n```")
+            .unwrap()
+            .0;
         let summary: serde_json::Value = serde_json::from_str(summary).unwrap();
         assert_eq!(summary["md_schema_version"], SCHEMA_VERSION);
 
@@ -673,7 +697,10 @@ mod tests {
             .unwrap();
             assert_eq!(fs::read_to_string(&destination).unwrap(), private);
             let meta = entry(&root, &id).unwrap();
-            assert_eq!(meta.markdown_schema_version.as_deref(), Some(SCHEMA_VERSION));
+            assert_eq!(
+                meta.markdown_schema_version.as_deref(),
+                Some(SCHEMA_VERSION)
+            );
         }
         let mut renamed = capture.vehicle.clone();
         renamed.profile_name = Some("Perfil renomeado".into());
@@ -739,9 +766,20 @@ mod tests {
         let blocked = root.join(&capture.id).join(DEBUG_JSONL_FILE);
         fs::create_dir_all(&blocked).unwrap();
         let collector = SessionDebugCollector::start(now, &mut PreConnectRing::default());
-        archive_session_raw(&app, &capture, now + 1_000, 1_000, &session(now), Some(&collector)).unwrap();
+        archive_session_raw(
+            &app,
+            &capture,
+            now + 1_000,
+            1_000,
+            &session(now),
+            Some(&collector),
+        )
+        .unwrap();
         assert_eq!(incomplete_sessions(&app).unwrap(), vec![capture.id.clone()]);
-        assert!(build_derived_artifacts(&app, &capture.id, None, Privacy::Private, true, |_| {}).unwrap());
+        assert!(
+            build_derived_artifacts(&app, &capture.id, None, Privacy::Private, true, |_| {})
+                .unwrap()
+        );
         assert_eq!(list(&root).unwrap().len(), 1);
         fs::remove_dir_all(root).unwrap();
     }
@@ -901,7 +939,15 @@ mod tests {
             ..Default::default()
         };
         let unsaved_capture = Capture::new(unsaved, now - 2_000);
-        archive_session_raw(&state, &unsaved_capture, now - 1_000, 1_000, &session(now - 2_000), None).unwrap();
+        archive_session_raw(
+            &state,
+            &unsaved_capture,
+            now - 1_000,
+            1_000,
+            &session(now - 2_000),
+            None,
+        )
+        .unwrap();
         assert!(entry(&root, &format!("session:{}", unsaved_capture.id)).is_err());
 
         fs::remove_dir_all(root).unwrap();
@@ -967,7 +1013,15 @@ mod tests {
         end_snap.t_ms = 4_000;
         assert!(append_diagnostics(&state, &id, end_snap, true).unwrap());
 
-        build_derived_artifacts(&state, &id, Some(&mem_session), Privacy::Private, true, |_| {}).unwrap();
+        build_derived_artifacts(
+            &state,
+            &id,
+            Some(&mem_session),
+            Privacy::Private,
+            true,
+            |_| {},
+        )
+        .unwrap();
         let direct_md = fs::read_to_string(root.join(&id).join(DIRECT_MD_FILE)).unwrap();
         assert_eq!(direct_md.matches(r#""moment":"end""#).count(), 2); // once in summary diagnostic_snapshots, once in context diagnostics
 
@@ -1013,7 +1067,11 @@ mod tests {
 
         // Missing file -> Ok(None).
         let missing = dir.join("missing.json");
-        assert!(read_optional_json::<serde_json::Value>(&missing).unwrap().is_none());
+        assert!(
+            read_optional_json::<serde_json::Value>(&missing)
+                .unwrap()
+                .is_none()
+        );
 
         // Valid JSON -> Ok(Some).
         let valid = dir.join("valid.json");
@@ -1024,7 +1082,11 @@ mod tests {
         // Corrupt JSON -> renamed to .danificado and returns Ok(None).
         let corrupt = dir.join("corrupt.json");
         fs::write(&corrupt, b"{broken json").unwrap();
-        assert!(read_optional_json::<serde_json::Value>(&corrupt).unwrap().is_none());
+        assert!(
+            read_optional_json::<serde_json::Value>(&corrupt)
+                .unwrap()
+                .is_none()
+        );
         assert!(!corrupt.exists());
         assert!(corrupt.with_extension("danificado").is_file());
 
@@ -1073,9 +1135,18 @@ mod tests {
             transport: "Demo".into(),
             ..Default::default()
         });
-        assert_eq!(delete_history_item(&app, &sid).unwrap_err().code, "demo_artifact");
-        assert_eq!(save_history_item(&app, &sid).unwrap_err().code, "demo_artifact");
-        assert_eq!(unsave_history_item(&app, &sid).unwrap_err().code, "demo_artifact");
+        assert_eq!(
+            delete_history_item(&app, &sid).unwrap_err().code,
+            "demo_artifact"
+        );
+        assert_eq!(
+            save_history_item(&app, &sid).unwrap_err().code,
+            "demo_artifact"
+        );
+        assert_eq!(
+            unsave_history_item(&app, &sid).unwrap_err().code,
+            "demo_artifact"
+        );
         assert_eq!(
             load_history_recording_for_window(&app, &sid)
                 .err()
@@ -1083,7 +1154,10 @@ mod tests {
                 .code,
             "demo_artifact"
         );
-        assert_eq!(read_history_report(&app, &sid).unwrap_err().code, "demo_artifact");
+        assert_eq!(
+            read_history_report(&app, &sid).unwrap_err().code,
+            "demo_artifact"
+        );
         assert_eq!(
             remove_profile_data_inner(&app, &renamed).unwrap_err().code,
             "demo_artifact"

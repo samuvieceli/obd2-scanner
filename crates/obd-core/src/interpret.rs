@@ -1757,7 +1757,10 @@ mod tests {
         assert!(has(&feed(&mut i, 0, 12, &base), "mixture_ok"));
         for f in [feed(&mut i, 12, 1, &jump), feed(&mut i, 13, 3, &base)] {
             assert!(has(&f, "mixture_ok"), "{:?}", ids(&f));
-            assert!(!f.iter().any(|f| f.id.starts_with("mixture_very_rich") || f.id == "mixture_rich_b1"));
+            assert!(
+                !f.iter()
+                    .any(|f| f.id.starts_with("mixture_very_rich") || f.id == "mixture_rich_b1")
+            );
         }
         // Held for longer than LTFT_SETTLE_S it is a real finding.
         let f = feed(&mut i, 16, 7, &jump);
@@ -2347,7 +2350,12 @@ mod tests {
     #[test]
     fn rich_mixture_names_a_recent_fuel_switch() {
         let f = idle_cruise_idle((-8.0, -6.0), (0.0, -2.0));
-        assert!(get(&f, "mixture_rich_b1").causes.iter().any(|c| c == "flex_fuel"));
+        assert!(
+            get(&f, "mixture_rich_b1")
+                .causes
+                .iter()
+                .any(|c| c == "flex_fuel")
+        );
     }
 
     #[test]

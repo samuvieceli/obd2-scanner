@@ -27,7 +27,7 @@ import type {
 } from "./api";
 import { isStringArray, readJson, removeKey, writeJson } from "./storage";
 
-export type Topic = "maker" | "connection" | "frame" | "findings" | "log" | "recording" | "live-keys" | "fuel-inputs" | "fuel-source" | "map-sample" | "session" | "playback" | "trip" | "seek" | "alerts" | "profile" | "link" | "units" | "dtcs" | "journey" | "journey-storage" | "history" | "car-save" | "test-state" | "prefs" | "quick-check";
+export type Topic = "maker" | "connection" | "frame" | "findings" | "log" | "recording" | "live-keys" | "fuel-inputs" | "fuel-source" | "map-sample" | "session" | "playback" | "trip" | "seek" | "alerts" | "profile" | "link" | "units" | "dtcs" | "journey" | "journey-storage" | "history" | "car-save" | "test-state" | "prefs" | "quick-check" | "alert-rules" | "terminal";
 
 export interface Series {
   t: number[];
@@ -73,6 +73,7 @@ export const state = {
   connection: "disconnected" as "disconnected" | "connecting" | "connected",
   connectionId: 0,
   linkRevision: 0,
+  vehicleEpoch: 0,
   identifyingVehicle: false,
   recheckingVehicle: false,
   /**
@@ -536,6 +537,7 @@ export function hasActiveTest(): boolean {
 }
 
 export function resetLiveData() {
+  state.vehicleEpoch++;
   resetDisplayedReadings();
   state.answeredLiveKeys.clear();
   deferredFuelKeys.clear();
@@ -545,4 +547,5 @@ export function resetLiveData() {
   state.mode06 = null;
   state.vehicle = null;
   state.ecus = null;
+  emit("dtcs");
 }

@@ -3,6 +3,7 @@
 // the window (trips, drives, performance, Trip A/B, fill in progress,
 // connection profiles, remembered protocol) and in the program's data folder
 // (recordings, reports, debug diaries), found by profile id or VIN.
+import { active, pendingJourneys, profileJourneysRemoved } from "./journey-live";
 import { api } from "./api";
 import { clearDrives, drivesOf } from "./drives";
 import type { HistoryEntry } from "./history";
@@ -35,12 +36,13 @@ const owns = (p: Profile) => (profileId: string | null | undefined, itemVin: str
 /** What `p` owns. Throws when a list cannot be read: deleting then would leave data behind. */
 export async function profileData(p: Profile): Promise<ProfileData> {
   const mine = owns(p);
+  const pending = await pendingJourneys(p.id);
   const [journeys, history] = await Promise.all([
     listJourneys({ strict: true }),
     api.historyList(true),
   ]);
   return {
-    journeys: journeys.filter((j) => j.profileId === p.id).map((j) => j.id),
+    journeys: [...new Set([...pending, ...journeys.filter((j) => j.profileId === p.id).map((j) => j.id)])].sort(),
     drives: drivesOf(p.id).length,
     perf: loadPerfResults().filter((r) => (r.profileId ?? FIRST_PROFILE) === p.id).length,
     fills: p.fills.length,
@@ -58,15 +60,38 @@ export function isEmpty(d: ProfileData): boolean {
  * Deletes `p` and everything it owns. The profile itself goes last, and only
  * when every item went: a failure keeps it, so nothing is left without a car.
  */
-export async function deleteProfile(p: Profile, d: ProfileData): Promise<boolean> {
+export async function deleteProfile(p: Profile, d: ProfileData, feedback?: {
+  reconfirm: (latest: ProfileData) => Promise<boolean>;
+  partial: (removed: ProfileData, pending: number) => void;
+}): Promise<boolean> {
   if (p.id === STANDARD_PROFILE || prefs().profiles.length <= 1) return false;
+  if (active?.meta.profileId === p.id) return false;
+  const removed = new Set<string>();
+  const done: ProfileData = { journeys: [], history: [], drives: 0, perf: 0, meters: false, fills: 0, links: 0 };
+  let complete = false;
   try {
-    for (const id of d.journeys) if (!(await deleteJourney(id))) return false;
-    for (const id of d.history) await api.historyDelete(id);
+    let latest = await profileData(p);
+    while (JSON.stringify(latest) !== JSON.stringify(d)) {
+      if (!feedback || !await feedback.reconfirm(latest)) return false;
+      d = latest;
+      latest = await profileData(p);
+    }
+    for (const id of d.history) {
+      await api.historyDelete(id);
+      done.history.push(id);
+    }
     await api.historyRemoveProfileData({ profileId: p.id, profileName: p.name, vin: p.vin, demo: false, timeZone: null });
     if (!clearDrives(p.id)) return false;
+    done.drives = d.drives;
     if (!savePerfResults(loadPerfResults().filter((r) => (r.profileId ?? FIRST_PROFILE) !== p.id))) return false;
+    done.perf = d.perf;
     if (!removeKey(`trips:${p.id}`) || !removeKey(`fill:${p.id}`)) return false;
+    done.meters = d.meters;
+    for (const id of d.journeys) {
+      if (!(await deleteJourney(id, p.id))) return false;
+      removed.add(id);
+      done.journeys.push(id);
+    }
     const current = prefs();
     const profiles = current.profiles.filter((x) => x.id !== p.id);
     replacePrefs({
@@ -77,8 +102,12 @@ export async function deleteProfile(p: Profile, d: ProfileData): Promise<boolean
       linkChoices: current.linkChoices.filter((entry) => entry.carProfile !== p.id),
       protocolMemory: Object.fromEntries(Object.entries(current.protocolMemory).filter(([key]) => !key.startsWith(`${p.id}\n`))),
     });
+    complete = true;
     return true;
   } catch {
     return false;
+  } finally {
+    const pending = profileJourneysRemoved(p.id, removed, complete);
+    if (!complete && !isEmpty(done)) feedback?.partial(done, pending);
   }
 }

@@ -40,13 +40,13 @@ pub(crate) fn prune_with_protected(
     let mut survivors = Vec::with_capacity(items.len());
     for (item, bytes, protected) in items {
         let ts = item.archived_at_unix_ms.max(item.ended_at_unix_ms);
-        if !protected && ts < cutoff {
-            if item.kind != Kind::Debug || remove_original_debug(state, &item).is_ok() {
-                if remove_item(root, &item).is_ok() {
-                    total_bytes = total_bytes.saturating_sub(bytes);
-                    continue;
-                }
-            }
+        if !protected
+            && ts < cutoff
+            && (item.kind != Kind::Debug || remove_original_debug(state, &item).is_ok())
+            && remove_item(root, &item).is_ok()
+        {
+            total_bytes = total_bytes.saturating_sub(bytes);
+            continue;
         }
         survivors.push((item, bytes, protected));
     }
@@ -61,10 +61,10 @@ pub(crate) fn prune_with_protected(
             if total_bytes <= RETENTION_MAX_BYTES {
                 break;
             }
-            if item.kind != Kind::Debug || remove_original_debug(state, &item).is_ok() {
-                if remove_item(root, &item).is_ok() {
-                    total_bytes = total_bytes.saturating_sub(bytes);
-                }
+            if (item.kind != Kind::Debug || remove_original_debug(state, &item).is_ok())
+                && remove_item(root, &item).is_ok()
+            {
+                total_bytes = total_bytes.saturating_sub(bytes);
             }
         }
     }
@@ -162,7 +162,8 @@ fn recover_legacy_raw(root: &Path) {
         };
         let folder = folder.path();
         let meta = folder.join(META_FILE);
-        if !matches!(fs::symlink_metadata(&meta), Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
+        if !matches!(fs::symlink_metadata(&meta), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+        {
             continue;
         }
         let raw = folder.join(SESSION_FILE);
@@ -222,7 +223,15 @@ pub(crate) fn build_derived_artifacts(
     on_step: impl FnMut(u8),
 ) -> CmdResult<bool> {
     let build = state.derived_io.lock().unwrap();
-    build_derived_artifacts_locked(state, &build, source_id, in_mem_session, privacy, portuguese, on_step)
+    build_derived_artifacts_locked(
+        state,
+        &build,
+        source_id,
+        in_mem_session,
+        privacy,
+        portuguese,
+        on_step,
+    )
 }
 
 fn build_derived_artifacts_locked(
@@ -242,7 +251,14 @@ fn build_derived_artifacts_locked(
     };
     let mut failure = DerivedFailure::Report;
     let result = generate_derived(
-        state, &root, source_id, &meta, in_mem_session, privacy, portuguese, |step| {
+        state,
+        &root,
+        source_id,
+        &meta,
+        in_mem_session,
+        privacy,
+        portuguese,
+        |step| {
             failure = match step {
                 3 => DerivedFailure::Markdown,
                 4 => DerivedFailure::Metadata,
@@ -259,7 +275,9 @@ fn build_derived_artifacts_locked(
             current.derived_ready = false;
             current.derived_failure = Some(failure);
             if write_json(&root.join(source_id).join(META_FILE), &current).is_err() {
-                state.postprocess.remember_failure(&session_id, current.revision, failure);
+                state
+                    .postprocess
+                    .remember_failure(&session_id, current.revision, failure);
             }
         }
     } else {
@@ -393,7 +411,9 @@ fn write_derived_with_session(
     current.portuguese_rendered = Some(portuguese);
     current.markdown_schema_version = Some(SCHEMA_VERSION.to_owned());
     current.session_bytes = session_bytes(&folder);
-    current.markdown_sizes = Some(MarkdownSizes { direct: direct_bytes });
+    current.markdown_sizes = Some(MarkdownSizes {
+        direct: direct_bytes,
+    });
     current.baseline = Some(baseline);
     current.event_summary = Some(event_summary);
     write_json(&meta_path, &current)?;
@@ -450,7 +470,15 @@ pub(super) fn with_fresh_analysis<T>(
     let mut meta = entry(&root, id)?;
     if !analysis_is_current(&meta, privacy, portuguese) || !path.exists() {
         drop(archive);
-        if !build_derived_artifacts_locked(state, &build, source_id, None, privacy, portuguese, |_| {})? {
+        if !build_derived_artifacts_locked(
+            state,
+            &build,
+            source_id,
+            None,
+            privacy,
+            portuguese,
+            |_| {},
+        )? {
             return Err(io_error("recording changed during processing"));
         }
         archive = state.history_io.lock().unwrap();

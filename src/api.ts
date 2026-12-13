@@ -576,7 +576,7 @@ export const api = {
     preserveClock = true,
   ) => invoke<CmdError | null>("export_last_excerpt", { format, path, startMs, endMs, preserveClock }),
   historyList: (strict = false) => invoke<HistoryEntry[]>("history_list", { strict }),
-  historyQuota: () => invoke<{ totalBytes: number; pinnedBytes: number; quotaBytes: number; sessionCount: number; pinnedCount: number }>("history_quota"),
+  historyOverview: () => invoke<{ items: HistoryEntry[]; quota: { totalBytes: number; pinnedBytes: number; quotaBytes: number; sessionCount: number; pinnedCount: number } }>("history_overview"),
   historyRevealPath: (id: string) => invoke<string>("history_reveal_path", { id }),
   historyDelete: (id: string) => invoke<void>("history_delete", { id }),
   historySave: (id: string) => invoke<HistoryEntry>("history_save", { id }),

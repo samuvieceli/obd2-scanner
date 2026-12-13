@@ -121,3 +121,14 @@ it("prunes finished journeys older than 30 days or past 30 newest while sparing 
   expect(drop).toContain("expired-age");
   expect(drop).toHaveLength(3);
 });
+
+it("applies the exact age boundary to the end of the trip across profiles", async () => {
+  const { expiredJourneyIds, JOURNEY_RETENTION_MAX_AGE_MS: age } = await import("./journey-store");
+  const now = 2_000_000_000_000;
+  const entries = [29, 30, 31].map(days => ({
+    id: String(days), profileId: "car" + days, name: "", note: "", fuel: "auto" as const,
+    source: "recording" as const, method: null, calibrated: false, distanceKm: 1, runningS: 60,
+    startedAt: now - age * 2, endedAt: now - days * 86400000,
+  }));
+  expect(expiredJourneyIds(entries, now)).toEqual(["31"]);
+});

@@ -15,6 +15,8 @@ export interface JourneyMeta {
   note: string;
   /** ms since 1970. */
   startedAt: number;
+  /** Wall-clock corrections, independent of elapsed time and sampling. */
+  clockChanges?: { atS: number; offsetMs: number }[];
   endedAt?: number;
   /** Fuel chosen in the car's settings when the trip started. */
   fuel: FuelType;
@@ -66,13 +68,15 @@ export function expiredJourneyIds(entries: JourneyMeta[], nowMs = Date.now()): s
     .map((m) => m.id);
 }
 
-function pruneInactiveInTx(tx: IDBTransaction, nowMs = Date.now()) {
+function pruneInactiveInTx(tx: IDBTransaction, onDrop?: (ids: string[]) => void) {
+  const nowMs = Date.now();
   const metaStore = tx.objectStore(META);
   const req = metaStore.getAll?.();
   if (!req) return;
   req.onsuccess = () => {
     const entries = Array.isArray(req.result) ? (req.result as JourneyMeta[]) : [];
     const dropIds = expiredJourneyIds(entries, nowMs);
+    onDrop?.(dropIds);
     if (!dropIds.length) return;
     const logStore = tx.objectStore(LOGS);
     const batchStore = tx.objectStore(BATCHES);
@@ -187,7 +191,12 @@ export async function restoreMissingLog(id: string, profileId: string, log: Jour
 }
 
 /** Saves the list entry and, when given, the rows. Returns false when storage failed. */
-export async function saveJourney(meta: JourneyMeta, log?: JourneyLog, { insertOnly = false } = {}): Promise<boolean> {
+export async function saveJourney(meta: JourneyMeta, log?: JourneyLog, options: { insertOnly?: boolean } = {}): Promise<boolean> {
+  return await storeJourney(meta, log, options) === "saved";
+}
+
+export async function storeJourney(meta: JourneyMeta, log?: JourneyLog, { insertOnly = false } = {}): Promise<"saved" | "expired" | "failed"> {
+  let expired = false;
   try {
     await run([META, LOGS, BATCHES], "readwrite", (tx) => {
       const entries = tx.objectStore(META);
@@ -197,11 +206,11 @@ export async function saveJourney(meta: JourneyMeta, log?: JourneyLog, { insertO
         tx.objectStore(LOGS).put({ id: meta.id, log });
         tx.objectStore(BATCHES).delete(batchesOf(meta.id));
       }
-      if (!meta.active) pruneInactiveInTx(tx);
+      if (!meta.active) pruneInactiveInTx(tx, ids => { expired = ids.includes(meta.id); });
     });
-    return true;
+    return expired ? "expired" : "saved";
   } catch {
-    return false;
+    return "failed";
   }
 }
 
@@ -213,9 +222,16 @@ export async function saveJourneyBatch(meta: JourneyMeta, log: JourneyLog, from:
     await run([META, LOGS, BATCHES], "readwrite", (tx) => {
       const logs = tx.objectStore(LOGS);
       const parts = tx.objectStore(BATCHES);
+      const owner = tx.objectStore(META).get(id);
       const previous = logs.get(id);
       previous.onsuccess = () => {
         const header = previous.result as LogHeader | undefined;
+        const saved = owner.result as JourneyMeta | undefined;
+        if ((saved && (saved.profileId !== meta.profileId || !saved.active))
+          || (from > 0 && (!saved || !header))) {
+          tx.abort();
+          return;
+        }
         if (from === 0) parts.delete(batchesOf(id));
         else if (header && "log" in header) {
           // Convert an active trip from version 1 the first time it appends.
@@ -233,12 +249,21 @@ export async function saveJourneyBatch(meta: JourneyMeta, log: JourneyLog, from:
   }
 }
 
-export async function deleteJourney(id: string): Promise<boolean> {
+export async function deleteJourney(id: string, profileId?: string): Promise<boolean> {
   try {
     await run([META, LOGS, BATCHES], "readwrite", (tx) => {
-      tx.objectStore(META).delete(id);
-      tx.objectStore(LOGS).delete(id);
-      tx.objectStore(BATCHES).delete(batchesOf(id));
+      const entries = tx.objectStore(META);
+      const remove = () => {
+        entries.delete(id);
+        tx.objectStore(LOGS).delete(id);
+        tx.objectStore(BATCHES).delete(batchesOf(id));
+      };
+      if (profileId === undefined) return remove();
+      const owner = entries.get(id);
+      owner.onsuccess = () => {
+        if (owner.result && owner.result.profileId !== profileId) tx.abort();
+        else remove();
+      };
     });
     return true;
   } catch {

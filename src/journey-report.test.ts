@@ -162,3 +162,9 @@ it("uses confirmSheet to clear automatic drives, blocks mutation when notSaving,
     clearDrives(p.id);
   }
 });
+
+it("preserves the sampling clock in the CSV after a wall-clock adjustment", () => {
+  const csv = buildJourneyCsv({ ...meta, clockChanges: [{atS: 2, offsetMs: 3600000}] }, trip(1, 2));
+  expect(csv).toContain(new Date(1000).toLocaleTimeString("pt-BR"));
+  expect(csv).toContain(new Date(3602000).toLocaleTimeString("pt-BR"));
+});

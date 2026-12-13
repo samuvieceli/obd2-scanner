@@ -204,7 +204,10 @@ pub(super) enum VehicleAfterReconnect {
     Unconfirmed,
 }
 
-pub(super) fn vehicle_after_reconnect(previous: Option<&str>, current: Option<&str>) -> VehicleAfterReconnect {
+pub(super) fn vehicle_after_reconnect(
+    previous: Option<&str>,
+    current: Option<&str>,
+) -> VehicleAfterReconnect {
     match (previous, current) {
         (_, None) => VehicleAfterReconnect::Unconfirmed,
         (Some(before), Some(now)) if before.eq_ignore_ascii_case(now) => {
@@ -403,7 +406,12 @@ impl Link {
     }
 
     /// Records transport health. ECU silence is tracked separately by cycle.
-    pub(super) fn observe<T>(&mut self, r: &Result<T, ObdError>, rx: &Receiver<Msg>, ctx: &mut Ctx) -> Flow {
+    pub(super) fn observe<T>(
+        &mut self,
+        r: &Result<T, ObdError>,
+        rx: &Receiver<Msg>,
+        ctx: &mut Ctx,
+    ) -> Flow {
         if self.cancelled.load(Ordering::Relaxed) {
             return Flow::Stop;
         }
@@ -415,7 +423,12 @@ impl Link {
         }
     }
 
-    pub(super) fn recover(&mut self, rx: &Receiver<Msg>, ctx: &mut Ctx, adapter_restarted: bool) -> Flow {
+    pub(super) fn recover(
+        &mut self,
+        rx: &Receiver<Msg>,
+        ctx: &mut Ctx,
+        adapter_restarted: bool,
+    ) -> Flow {
         self.stats.record_recovery();
         self.app
             .state::<crate::AppState>()
@@ -491,7 +504,12 @@ impl Link {
 
     /// Closes the port and opens it again, with growing pauses, until it
     /// works, the user disconnects or [`health::RECONNECT_GIVE_UP`] passes.
-    pub(super) fn reconnect(&mut self, rx: &Receiver<Msg>, ctx: &mut Ctx, cause: Option<CmdError>) -> Flow {
+    pub(super) fn reconnect(
+        &mut self,
+        rx: &Receiver<Msg>,
+        ctx: &mut Ctx,
+        cause: Option<CmdError>,
+    ) -> Flow {
         struct ReconnectingGuard(Arc<AtomicBool>);
         impl Drop for ReconnectingGuard {
             fn drop(&mut self) {

@@ -287,7 +287,9 @@ pub(super) fn validate_object_frame<E: serde::de::Error>(
     Ok(())
 }
 
-pub(super) fn deserialize_raw_frames<'de, D: Deserializer<'de>>(d: D) -> Result<RawFrames, D::Error> {
+pub(super) fn deserialize_raw_frames<'de, D: Deserializer<'de>>(
+    d: D,
+) -> Result<RawFrames, D::Error> {
     struct Frames;
     impl<'de> Visitor<'de> for Frames {
         type Value = RawFrames;
@@ -308,7 +310,13 @@ pub(super) fn deserialize_raw_frames<'de, D: Deserializer<'de>>(d: D) -> Result<
                             return Err(S::Error::custom("mixed frame formats in recording"));
                         }
                         let list = objects.get_or_insert_with(Vec::new);
-                        validate_object_frame(&mut frame, list, &mut sets, &mut keys, &mut samples)?;
+                        validate_object_frame(
+                            &mut frame,
+                            list,
+                            &mut sets,
+                            &mut keys,
+                            &mut samples,
+                        )?;
                         list.push(frame);
                     }
                     FrameWire::Compact(cf) => {
@@ -383,8 +391,8 @@ pub(super) fn expand_compact_frames(
         if distinct_keys.len() > MAX_SESSION_KEYS {
             return Err("too many different recording parameters".into());
         }
-        let is_canonical = schema.iter().all(|k| is_param_name(k))
-            && schema.windows(2).all(|w| w[0] < w[1]);
+        let is_canonical =
+            schema.iter().all(|k| is_param_name(k)) && schema.windows(2).all(|w| w[0] < w[1]);
         if is_canonical {
             let interned: Vec<Arc<str>> = schema.iter().map(|k| intern(k)).collect();
             canonical_schemas.push(Some(shared_keys(interned)));

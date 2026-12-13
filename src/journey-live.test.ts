@@ -10,7 +10,7 @@ const io = vi.hoisted(() => ({
   loadLog: vi.fn(),
 }));
 
-vi.mock("./api", () => ({ api: { setLive: io.setLive } }));
+vi.mock("./api", () => ({ api: { setLive: io.setLive, historyList: async () => [], historyRemoveProfileData: async () => {} } }));
 vi.mock("./journey-store", () => ({
   listJourneys: io.listJourneys,
   loadLog: io.loadLog,
@@ -24,7 +24,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   vi.useFakeTimers({ now: 1_000, toFake: ["Date", "performance"] });
   vi.stubGlobal("window", { addEventListener: vi.fn() });
-  vi.stubGlobal("localStorage", { getItem: () => null, setItem: vi.fn() });
+  vi.stubGlobal("localStorage", { getItem: () => null, setItem: vi.fn(), removeItem: vi.fn() });
   io.setLive.mockResolvedValue(undefined);
   io.saveJourney.mockResolvedValue(true);
   io.deleteJourney.mockResolvedValue(true);
@@ -290,4 +290,80 @@ describe("live trips", () => {
     expect(totals.fuelDueS).toBe(3);
     expect(totals.fuelReadS).toBe(0);
   });
+});
+
+it("drops a failed final batch only after its profile has been removed", async () => {
+  const { store, journey, original } = await setup();
+  const { profileData, deleteProfile } = await import("./profile-data");
+  await journey.startJourney();
+  for (let i = 1; i <= 65; i++) {
+    vi.advanceTimersByTime(1000);
+    store.pushFrame({ t_ms: i * 1000, values: { rpm: 1800 }, missing: [], deferred: [], rate_hz: 1 });
+  }
+  await journey.active!.checkpoint;
+  io.saveJourney.mockResolvedValueOnce(false);
+  const trip = (await journey.endJourney())!;
+  expect(trip.saved).toBe(false);
+  store.state.connection = "disconnected";
+  const data = await profileData(original);
+  expect(data.journeys).toEqual([trip.meta.id]);
+  expect(await deleteProfile(original, data)).toBe(true);
+  io.saveJourney.mockClear();
+  expect(await journey.saveJourneyBeforeClose()).toBe(true);
+  expect(io.saveJourney).not.toHaveBeenCalled();
+});
+
+it.each([-3600000, 3600000])("keeps elapsed times and checkpoints across a clock change of %i ms", async (shift) => {
+  const { journey, store } = await setup();
+  await journey.startJourney();
+  for (let i = 1; i <= 105; i++) {
+    if (i === 36) {
+      await journey.active!.checkpoint;
+      io.saveJourney.mockClear();
+      vi.setSystemTime(Date.now() + shift);
+    }
+    vi.advanceTimersByTime(1000);
+    store.pushFrame({ t_ms: i * 1000, values: { rpm: 1800 }, missing: [], deferred: [], rate_hz: 1 });
+  }
+  await journey.active!.checkpoint;
+  expect(journey.active!.log.rows[35][0]).toBe(36);
+  expect(journey.active!.meta.clockChanges).toEqual([{ atS: 36, offsetMs: shift }]);
+  expect(io.saveJourney.mock.calls.length).toBeGreaterThanOrEqual(2);
+});
+
+it("preserves elapsed time and separates segments when the clock went back before restart", async () => {
+  const { journey, store } = await setup();
+  await journey.startJourney();
+  vi.advanceTimersByTime(100000);
+  store.pushFrame({ t_ms: 100000, values: { rpm: 800, speed: 36 }, missing: [], deferred: [], rate_hz: 1 });
+  await journey.active!.checkpoint;
+  io.listJourneys.mockResolvedValue([journey.active!.meta]);
+  io.loadLog.mockResolvedValue(journey.active!.log);
+  vi.setSystemTime(Date.now() - 3600000);
+  vi.resetModules();
+  const reopened = await setup();
+  reopened.store.state.polling = true;
+  vi.advanceTimersByTime(1000);
+  reopened.store.pushFrame({ t_ms: 1000, values: { rpm: 800, speed: 36 }, missing: [], deferred: [], rate_hz: 1 });
+  expect(reopened.journey.active!.log.rows.map(r => r[0])).toEqual([100, 101]);
+  expect(reopened.journey.active!.log.breaks).toEqual([1]);
+  expect(reopened.journey.activeTotals()?.distanceKm).toBe(0);
+});
+
+it("retains the whole pending trip if profile deletion fails after removing its saved prefix", async () => {
+  const { journey, store, original } = await setup();
+  await journey.startJourney();
+  for (let i = 1; i <= 65; i++) {
+    vi.advanceTimersByTime(1000);
+    store.pushFrame({ t_ms: i * 1000, values: { rpm: 800 }, missing: [], deferred: [], rate_hz: 1 });
+  }
+  await journey.active!.checkpoint;
+  io.saveJourney.mockResolvedValueOnce(false);
+  const trip = (await journey.endJourney())!;
+  store.state.deletingProfile = true;
+  expect(await journey.saveJourneyBeforeClose()).toBe(false);
+  expect(journey.profileJourneysRemoved(original.id, new Set([trip.meta.id]), false)).toBe(1);
+  store.state.deletingProfile = false;
+  expect(await journey.saveJourneyBeforeClose()).toBe(true);
+  expect(io.saveJourney).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), 0, 65);
 });

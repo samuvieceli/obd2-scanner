@@ -111,13 +111,17 @@ function engineFields(p: Profile): HTMLElement[] {
 }
 
 /** Plain list of what deleting `p` takes with it. */
-function removeSummary(p: Profile, d: ProfileData): string {
+function removedItems(d: ProfileData): string {
   const lines = [
     [d.journeys.length, "journeys"], [d.drives, "drives"], [d.perf, "perf"], [d.fills, "fills"],
     [d.history.length, "history"], [d.links, "links"], [d.meters ? 1 : 0, "meters"],
   ] as const;
   const items = lines.filter(([n]) => n > 0).map(([n, key]) => `• ${t(`profiles.removeItems.${key}`, { n })}`);
-  return `${t("profiles.removeQuestion", { name: p.name })}\n\n${items.join("\n")}\n\n${t("profiles.removeNoUndo")}`;
+  return items.join("\n");
+}
+
+function removeSummary(p: Profile, d: ProfileData): string {
+  return [t("profiles.removeQuestion", { name: p.name }), removedItems(d), t("profiles.removeNoUndo")].join("\n\n");
 }
 
 /** Vehicle profiles: one per car, with the data used by the calculations. */
@@ -191,8 +195,27 @@ function profilesSection(offs: (() => void)[]): HTMLElement {
                     cancelLabel: t("common.cancel"),
                   }).catch(() => false))) return;
                   if (profile().id !== p.id || state.connection !== "disconnected") return;
-                  if (!(await deleteProfile(p, data))) {
-                    toast(t("profiles.removeFailed"), "error");
+                  let cancelled = false;
+                  let partial = "";
+                  const deleted = await deleteProfile(p, data, {
+                    reconfirm: async (latest) => {
+                      const ok = await confirmSheet(removeSummary(p, latest), {
+                        title: t("profiles.removeChanged"), kind: "warning",
+                        okLabel: t("profiles.removeAll"), cancelLabel: t("common.cancel"),
+                      });
+                      cancelled = !ok || profile().id !== p.id || state.connection !== "disconnected";
+                      return !cancelled;
+                    },
+                    partial: (done, pending) => {
+                      partial = t("profiles.removePartial", { items: removedItems(done), pending });
+                    },
+                  });
+                  if (!deleted) {
+                    if (cancelled) return;
+                    if (partial) {
+                      emit("history");
+                      await confirmSheet(partial, { title: t("profiles.removeFailed"), kind: "warning", okLabel: t("common.close") });
+                    } else toast(t("profiles.removeFailed"), "error");
                     return;
                   }
                   const recording = await api.recordingStatus().catch(() => undefined);

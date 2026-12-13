@@ -609,12 +609,21 @@ fn commands_from_outside_the_core_pass_the_read_only_filter_first() {
     let (mut elm, log) = spied(ScriptedTransport::new().expect("010C", "41 0C 0F A0\r\r>"));
     for blocked in ["04", "2E F1 90 00", "ATPP 0C SV 19", "ATWM01"] {
         assert!(
-            matches!(elm.raw_command(blocked, Duration::from_millis(300)), Err(ObdError::Refused(_))),
+            matches!(
+                elm.raw_command(blocked, Duration::from_millis(300)),
+                Err(ObdError::Refused(_))
+            ),
             "{blocked}"
         );
-        assert!(matches!(elm.checked_command(blocked), Err(ObdError::Refused(_))), "{blocked}");
+        assert!(
+            matches!(elm.checked_command(blocked), Err(ObdError::Refused(_))),
+            "{blocked}"
+        );
     }
     assert!(log.lock().unwrap().is_empty());
-    assert_eq!(elm.checked_command("01 0c").unwrap(), vec!["41 0C 0F A0".to_string()]);
+    assert_eq!(
+        elm.checked_command("01 0c").unwrap(),
+        vec!["41 0C 0F A0".to_string()]
+    );
     assert_eq!(log.lock().unwrap().as_slice(), ["010C"]);
 }

@@ -71,3 +71,47 @@ it("uses the same status for tests read from the parameter picker", async () => 
     t("mode06.notRun"), t("mode06.failed"), t("mode06.passed"),
   ]);
 });
+
+it("ignores late results when the transport id is reused by another vehicle", async () => {
+  const root = document.createElement("div");
+  document.body.append(root);
+  const dispose = mount(root);
+  let complete!: (tests: TestResult[]) => void;
+  const pending = new Promise<TestResult[]>(resolve => { complete = resolve; });
+  vi.spyOn(api, "readMode06").mockReturnValueOnce(pending).mockResolvedValue([passed]);
+  const read = [...root.querySelectorAll("button")].find(b => b.textContent === t("mode06.read"))!;
+  read.click();
+  state.linkRevision++;
+  state.mode06 = [passed];
+  complete([failed]);
+  await vi.waitFor(() => expect(read.disabled).toBe(false));
+  expect(state.mode06).toEqual([passed]);
+  state.mode06 = null;
+  read.click();
+  await vi.waitFor(() => expect(state.mode06).toEqual([passed]));
+  dispose?.();
+});
+
+it("keeps only the latest request per diagnostic type and invalidates all on clearing", async () => {
+  const { diagnosticRequest, invalidateDiagnostics } = await import("./reading-context");
+  const tests = diagnosticRequest("mode06");
+  const freeze = diagnosticRequest("freeze");
+  const codes = diagnosticRequest("dtcs");
+  const newer = diagnosticRequest("mode06");
+  expect(tests()).toBe(false);
+  expect([freeze(), codes(), newer()]).toEqual([true, true, true]);
+  invalidateDiagnostics();
+  expect([freeze(), codes(), newer()]).toEqual([false, false, false]);
+});
+
+it("clears rendered results on a vehicle change without remounting the screen", async () => {
+  const { resetLiveData } = await import("./store");
+  state.mode06 = [failed];
+  const root = document.createElement("div");
+  document.body.append(root);
+  const dispose = mount(root);
+  expect(root.querySelector(".row-fail")).toBeTruthy();
+  resetLiveData();
+  expect(root.querySelector(".row-fail")).toBeNull();
+  dispose?.();
+});

@@ -522,7 +522,10 @@ mod tests {
 
     #[test]
     fn split_frame_index_rejects_non_hex_status_lines() {
-        assert_eq!(split_frame_index("0: 49 02 01 31"), Some((0, " 49 02 01 31")));
+        assert_eq!(
+            split_frame_index("0: 49 02 01 31"),
+            Some((0, " 49 02 01 31"))
+        );
         assert_eq!(split_frame_index("A: 490201"), Some((0xA, " 490201")));
         assert_eq!(split_frame_index("0: ERROR"), None);
         assert_eq!(split_frame_index("A: NO DATA"), None);

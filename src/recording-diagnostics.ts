@@ -5,6 +5,7 @@
 // counters and catalyst test of this drive are only ready after it). Reads
 // only: nothing is written to the car.
 import { api, type DiagnosticSnapshot } from "./api";
+import { diagnosticRequest } from "./reading-context";
 import { getLang } from "./i18n";
 import { emit, state } from "./store";
 
@@ -31,8 +32,9 @@ async function attempt<T>(read: () => Promise<T>): Promise<T | undefined> {
   }
 }
 
-async function capture(moment: "start" | "end", id: string, connectionId: number, linkRevision: number) {
+async function capture(moment: "start" | "end", id: string, connectionId: number, linkRevision: number, vehicleEpoch: number) {
   const current = () => state.connection === "connected" && !state.link &&
+    !state.identifyingVehicle && !state.recheckingVehicle && !state.playback && state.vehicleEpoch === vehicleEpoch &&
     state.connectionId === connectionId && state.linkRevision === linkRevision;
   if (!current()) return;
   const lang = getLang();
@@ -40,22 +42,38 @@ async function capture(moment: "start" | "end", id: string, connectionId: number
   if (moment === "start") {
     snap.vehicle = await attempt(api.readVehicleInfo);
     if (!current()) return;
-    if (snap.vehicle) state.vehicle = snap.vehicle;
+    if (snap.vehicle) {
+      const vin = state.vehicle?.identity.vin;
+      if (vin && snap.vehicle.identity.vin && vin !== snap.vehicle.identity.vin) return;
+      if (!vin || snap.vehicle.identity.vin) state.vehicle = snap.vehicle;
+    }
   }
+  const latestCodes = diagnosticRequest("dtcs");
   snap.dtcs = await attempt(() => api.readDtcs(lang));
   if (!current()) return;
-  if (snap.dtcs) state.dtcs = snap.dtcs;
+  if (snap.dtcs && latestCodes()) {
+    state.dtcs = snap.dtcs;
+    emit("dtcs");
+  }
   if (moment === "start") {
+    const latestFreeze = diagnosticRequest("freeze");
     snap.freeze = await attempt(() => api.readFreezeFrame(lang));
     if (!current()) return;
-    if (snap.freeze) state.freeze = snap.freeze;
+    if (snap.freeze && latestFreeze()) {
+      state.freeze = snap.freeze;
+      emit("dtcs");
+    }
   }
   snap.readiness = await attempt(api.readReadiness);
   if (!current()) return;
   if (snap.readiness) state.readiness = snap.readiness;
-  snap.mode06 = await attempt(api.readMode06);
+  const latestTests = diagnosticRequest("mode06");
+  snap.mode06 = await attempt(() => api.readMode06(connectionId));
   if (!current()) return;
-  if (snap.mode06) state.mode06 = snap.mode06;
+  if (snap.mode06 && latestTests()) {
+    state.mode06 = snap.mode06;
+    emit("dtcs");
+  }
   // Failed reads leave their part undefined: save only when something was read.
   if (Object.values(snap).some((v) => v !== undefined)) {
     await attempt(() => api.addRecordingDiagnostics(id, { ...snap, moment }, linkRevision));
@@ -64,8 +82,7 @@ async function capture(moment: "start" | "end", id: string, connectionId: number
 
 /** Starts saving the reads for `moment` in the background. */
 export function saveDiagnostics(moment: "start" | "end", id: string | null) {
-  const connectionId = state.connectionId;
-  const linkRevision = state.linkRevision;
+  const { connectionId, linkRevision, vehicleEpoch } = state;
   if (!id || state.playback) return;
   if (state.connection !== "connected") {
     if (moment === "end") {
@@ -79,7 +96,7 @@ export function saveDiagnostics(moment: "start" | "end", id: string | null) {
   running++;
   emit("recording");
   pending = pending
-    .then(() => capture(moment, id, connectionId, linkRevision))
+    .then(() => capture(moment, id, connectionId, linkRevision, vehicleEpoch))
     .finally(() => {
       running--;
       if (moment === "end") {

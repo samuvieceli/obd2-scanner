@@ -322,7 +322,10 @@ pub(crate) fn reopener(
 
 /// Tries to reach the vehicle again (e.g. after turning the ignition on).
 #[tauri::command]
-pub(crate) async fn retry_vehicle(app: AppHandle, state: State<'_, AppState>) -> CmdResult<AdapterInfo> {
+pub(crate) async fn retry_vehicle(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> CmdResult<AdapterInfo> {
     on_worker(&state, move |elm| {
         let state = app.state::<AppState>();
         // The setup may still need restoring when the previous attempt was
@@ -511,7 +514,9 @@ pub(crate) async fn test_adapter(
 
 /// Lists the control units that answer OBD requests, with their identity.
 #[tauri::command]
-pub(crate) async fn scan_ecus(state: State<'_, AppState>) -> CmdResult<Vec<obd_core::ecu_scan::EcuInfo>> {
+pub(crate) async fn scan_ecus(
+    state: State<'_, AppState>,
+) -> CmdResult<Vec<obd_core::ecu_scan::EcuInfo>> {
     on_worker(&state, obd_core::ecu_scan::scan_ecus).await
 }
 
@@ -533,7 +538,10 @@ pub(crate) fn current_year() -> u16 {
 }
 
 #[tauri::command]
-pub(crate) async fn read_vehicle_info(app: AppHandle, state: State<'_, AppState>) -> CmdResult<VehicleInfo> {
+pub(crate) async fn read_vehicle_info(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> CmdResult<VehicleInfo> {
     let (adapter, identity, voltage) = on_worker(&state, move |elm| {
         let identity = elm.read_vehicle_identity();
         let state = app.state::<AppState>();

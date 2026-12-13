@@ -6,7 +6,7 @@ const apiMock = {
   restoreAdapter: vi.fn().mockResolvedValue(false),
   setLive: vi.fn().mockResolvedValue(undefined),
   historyList: vi.fn().mockResolvedValue([]),
-  historyQuota: vi.fn().mockResolvedValue(null),
+  historyOverview: vi.fn().mockResolvedValue({ items: [], quota: null }),
   historySave: vi.fn().mockResolvedValue({}),
   historyUnsave: vi.fn().mockResolvedValue({}),
   historyDelete: vi.fn().mockResolvedValue(undefined),
@@ -267,12 +267,41 @@ describe("Safety notice language lock and focus restoration", () => {
 });
 
 describe("History view translated badges, notSaving lock, and post-recording dialog ARIA/focus", () => {
+  it("keeps first and last history actions reachable without building every button", async () => {
+    const { historySection } = await import("./views/history");
+    const { currentHistoryVehicle } = await import("./history");
+    const vehicle = currentHistoryVehicle();
+    const items = Array.from({ length: 300 }, (_, id) => ({
+      id: "session:" + id, kind: "session", vehicle,
+      startedAtUnixMs: 1700000000000, endedAtUnixMs: 1700000060000, durationMs: 60000,
+    }));
+    apiMock.historyOverview.mockResolvedValueOnce({ items, quota: { quotaBytes: 100, totalBytes: 99, pinnedBytes: 90 } });
+    const offs: (() => void)[] = [];
+    const sec = historySection(offs);
+    document.body.append(sec);
+    try {
+      await vi.waitFor(() => expect(sec.querySelectorAll(".auto-item").length, sec.textContent?.slice(-160)).toBe(300));
+      expect(sec.querySelector(".alert")?.hasAttribute("hidden")).toBe(false);
+      expect(sec.querySelectorAll(".auto-item button")).toHaveLength(0);
+      const menus = sec.querySelectorAll("details");
+      for (const menu of [menus[0], menus[299]]) {
+        menu.open = true;
+        menu.dispatchEvent(new Event("toggle"));
+        expect(menu.querySelector("button")).toBeTruthy();
+      }
+    } finally {
+      offs.forEach((f) => f());
+      sec.remove();
+    }
+  });
+
   it("renders translated event counts instead of abbreviations and disables mutations when notSaving", async () => {
     const { setLang, t } = await import("./i18n");
     const { state } = await import("./store");
     const { historySection } = await import("./views/history");
     setLang("pt-BR");
 
+    apiMock.historyOverview.mockRejectedValueOnce(new Error("quota"));
     apiMock.historyList.mockResolvedValue([
       {
         id: "session:abc",

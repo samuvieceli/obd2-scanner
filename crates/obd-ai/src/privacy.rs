@@ -406,8 +406,8 @@ fn is_delimited_short_match(s: &str, start: usize, end: usize) -> bool {
     let is_delim = |c: char| matches!(c, '_' | '-' | '\\' | '/' | ':' | '=');
     let before = s[..start].chars().next_back();
     let after = s[end..].chars().next();
-    let dot_ext = after == Some('.')
-        && s[end + 1..].starts_with(|c: char| c.is_ascii_alphanumeric());
+    let dot_ext =
+        after == Some('.') && s[end + 1..].starts_with(|c: char| c.is_ascii_alphanumeric());
     let before_delim = before.is_some_and(is_delim);
     let after_delim = after.is_some_and(is_delim) || dot_ext;
     (before_delim || after_delim)
@@ -492,7 +492,11 @@ pub(crate) fn hide_user_paths(s: &str, replacement: &str) -> String {
         }) else {
             break;
         };
-        let word_len = if is_users { "users".len() } else { "home".len() };
+        let word_len = if is_users {
+            "users".len()
+        } else {
+            "home".len()
+        };
         let after = at + word_len;
         from = after;
 
@@ -948,7 +952,10 @@ mod tests {
             f.text("relatorio_up_2026.pdf"),
             "relatorio_[oculto]_2026.pdf"
         );
-        assert_eq!(f.text("/home/ana/uno-2026.csv"), "/home/[oculto]/[oculto]-2026.csv");
+        assert_eq!(
+            f.text("/home/ana/uno-2026.csv"),
+            "/home/[oculto]/[oculto]-2026.csv"
+        );
         assert_eq!(f.text("ka.json"), "[oculto].json");
         assert_eq!(f.text("Gol"), "[oculto]");
         assert_eq!(f.text("warm_up e engine_up"), "warm_up e engine_up");
@@ -989,8 +996,14 @@ mod tests {
             f.text(r"C:\\Users\\samue\\AppData\\file.json"),
             r"C:\\Users\\[oculto]\\AppData\\file.json"
         );
-        assert_eq!(f.text("/home/samuel/docs/a.json"), "/home/[oculto]/docs/a.json");
-        assert_eq!(f.text("placa ABC-1234 e mercosul ABC1D23"), "placa [oculto] e mercosul [oculto]");
+        assert_eq!(
+            f.text("/home/samuel/docs/a.json"),
+            "/home/[oculto]/docs/a.json"
+        );
+        assert_eq!(
+            f.text("placa ABC-1234 e mercosul ABC1D23"),
+            "placa [oculto] e mercosul [oculto]"
+        );
         assert_eq!(f.text("arquivo_BRA2E19.json"), "arquivo_[oculto].json");
 
         // Negative cases: DTCs, PIDs, versions, protocols, public folder stay intact.

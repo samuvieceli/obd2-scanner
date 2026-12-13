@@ -63,6 +63,8 @@ On the **Head-up display (HUD)** screen, choose up to 4 parameters (they come fr
 
 ## 6. Trip computer, alerts and dials
 
+Changing or disabling a rule ends its alert. The summary distinguishes rule changes from normal readings. Use Tab and Enter to open the summary and Esc to return to the button or to search if the alert ended.
+
 - On the **Live dashboard**, the **Cards / Dials** button switches between big numbers and dials with a needle.
 - **My layouts:** adjust the parameters (in **Choose parameters** or by opening a layout) and click **Save layout**, which always sits in the **My layouts** row. Enter a title such as **Onix fuel mixture**; you can create as many as you like, each with its own name. The layout stays available after you close the app. Opening a saved layout tries the selected readings that may work on the current car, including readings still awaiting confirmation. If none can be requested, the layout is disabled with the reason next to it. **Selected** (in Ready layouts) is not a saved layout: it is only the draft of your last manual choice. If you change the parameters of a saved layout, a notice offers to **Update** that layout or **Save as new layout**. Each layout's **Options** button opens **Rename**, **Edit parameters**, **Duplicate** and **Delete**. Delete asks no question: **Undo** appears for a few seconds. Options also work while disconnected. Titles and selections are kept locally in your profile preferences.
 - **Ready-made layouts** group readings by system, such as **Engine and ignition**, **Cooling system**, and **Battery and alternator**. For a close look at the engine there are also **Idle**, **Misfire**, **Canister purge**, **Air and throttle**, and **Warm-up**, each with only a few signals (only what the car confirms; on the Onix they also include oil temperature, time since start, and per-cylinder misfire counters). The first time you connect a car, the Dashboard opens with **Overview** (speed, RPM, temperature, battery, fuel and fuel use), only with what the car reports. **Selected** restores your last manual selection, even after using another layout or closing the app. **Full** shows the OBD-II parameters the car reports. Clicking the active layout again returns to Full. **Choose parameters** waits for the car's support map. In **Live (01)**, search by name or PID (for example, `0x72`). **All** selects confirmed parameters, including manufacturer readings. With **Also show unconfirmed parameters**, you can try a parameter whose support is uncertain or uncheck an unavailable previous selection.
@@ -104,6 +106,10 @@ On the **Head-up display (HUD)** screen, choose up to 4 parameters (they come fr
 - **Alerts** (in **Settings**): warn with a message and a sound when, for example, the temperature goes above 110 °C or the battery drops below 11.8 V with the engine on. You can change the limits and include other parameters. The warning needs two readings in a row outside the limit. The long-term fuel trim (LTFT) must stay outside for 5 seconds, because some cars (GM, for example) report the value of the current load range, which jumps for a second or two even on a healthy engine.
 
 ## 6a. Trip: analyzing the fuel use of a journey
+
+If data changes during profile deletion, review the new confirmation. On partial failure the screen lists completed removals and trips still in memory for a retry at close.
+
+An active trip saves data every 30 seconds of sampling. Changing the Windows clock does not change elapsed time. Imported trips outside the 30 most recent trips or ending more than 30 days ago are shown temporarily. The limit applies across profiles. The original file is kept intact.
 
 The **Trip** screen is for understanding how much a route cost and why, without having to build a dashboard or choose parameters.
 
@@ -368,6 +374,8 @@ Under **Settings → Vehicles (profiles)**, click **New vehicle** for each car a
 
 ## 10a. Privacy and unified history
 
+When the selected vehicle has more than 30 items, open Actions on a recording to see the commands. Use Tab and Enter with the keyboard.
+
 Under **Settings → Privacy**, the setting defaults to **Private** (recommended): it masks the chassis number (VIN), vehicle profile name, license plate, and local paths inside in-app reports, exported Markdown and JSON files, and Developer Mode logs; what was masked shows as `[hidden]` (or `[oculto]` with the program in Portuguese). In Private, the suggested name for a saved file also leaves out the profile name (`OBD2_<type>_<date>_<time>`). A `.json` recording saved in Private does not carry the VIN: when you open it again, the program asks which car it belongs to. Switching to **Full** includes those details in reports and new exports (cached Markdown files in history regenerate automatically when opened or exported under a new privacy setting).
 
 Each real-car recording is stored under `historico/<uuid>/`, with automatic retention of **30 days or 1 GiB** (pinned items are excluded from automatic cleanup). A banner in **Recordings & reports → History** warns when usage reaches 80% or 100% of the quota. **Delete** a vehicle (only while disconnected) removes all associated local data — including its unified-history recordings and baselines — after confirmation. A profile's VIN cannot be forgotten or changed once linked.
@@ -387,6 +395,8 @@ When you change the language, the whole screen changes at once, without restarti
 Under **Settings → Units**, choose a preset (**Brazil**, **Europe**, **USA**, **United Kingdom**) or each unit separately: speed (km/h or mph), temperature (°C or °F), pressure (kPa, bar or psi), distance (km or miles), volume (liters or gallons), consumption (km/L, L/100 km, mpg) and torque. The change applies to the dashboard, dials, HUD, charts, alerts, trip computer, calibration at the pump, data interpretation, typical values in the glossary and the report. Recordings and exported files stay in the metric system, which is the OBD2 standard.
 
 ## 12. Automatic reconnection
+
+The quick check disappears while the app verifies the vehicle. Items without fresh readings stay ungraded. Review the items and repeat the check when readings resume.
 
 With **Reconnect automatically if the connection drops** on, the app retries for up to three minutes, with waits of 1, 2, 3, 5, 8 and then 10 seconds. The yellow bar shows the attempt and the time until the next one. The parameter selection is preserved. If the adapter is back while the ignition is still off, the app looks for the car for up to two minutes, even with live reading paused. The recording goes on when the VIN confirms the same car. If the car does not report its VIN, the app asks whether it is the same car: **Yes** keeps the recording, the trip and the profile; **No** ends the recording and the trip and asks which car this is (or to save nothing); nothing is saved until you answer. Recording and trip collection stay paused while the question is open. When connecting manually with an open trip, collection waits for vehicle confirmation. **Stop and disconnect** stops reconnection. **Cancel** on the Connection screen interrupts an opening in progress.
 
@@ -479,6 +489,8 @@ To check **Oxygen sensor locations**, use **Read information**. The app lists th
 On the **Vehicle & readiness** screen, readiness is read when the screen opens and starts with a summary: **ready for inspection**, **not yet** (with the missing tests and what to do) or **not ready** (warning light or codes). It is an indication; each inspection has its own rules. **Read information** shows the VIN and what it tells (manufacturer, country, model year), the adapter, the protocol, the battery voltage and what is in [§13a](#13a-obd-standard-fuel-and-vin). **Read readiness** shows the **check engine light** (on or off), how many confirmed codes there are and the **readiness monitors**: the self-tests the control unit runs on the emission systems (catalytic converter, oxygen sensors, EGR...). They become **incomplete** after the codes are cleared or the battery is disconnected, and go back to **complete** after a few days of normal driving. Vehicle inspections usually require them to be complete; when buying a used car, many incomplete ones may mean the codes were cleared recently.
 
 ## 13g. AT terminal
+
+The terminal waits for one reply at a time. You can type your next command while waiting. Submit it once the buttons are available.
 
 For advanced users: the **AT terminal** screen sends commands straight to the adapter (e.g. `ATRV` for the voltage, `010C` for the engine speed) and shows the raw answer. **Quick commands** has the most useful ones. Pause live reading to see only your commands. Commands that would write to the car or to the adapter's memory are refused with an explanation. If a command changes the adapter's setup (e.g. `ATZ`, `ATH1`, `ATSH`), live reading waits, and when you leave the screen the program sets the adapter up again; if it cannot (car off), it warns you, and **Try again** on the Connection screen does it again.
 

@@ -430,9 +430,11 @@ impl<'a> SessionFuelTracker<'a> {
 
         let reading = fuel_reading(|k| self.seen.get(k).map(|(_, v)| *v), self.snapshot);
         let lph = reading.map(|r| r.lph);
-        let speed = self
-            .speed_filter
-            .push(t, self.seen.get("speed").map(|(_, v)| *v), self.speed_read_t);
+        let speed = self.speed_filter.push(
+            t,
+            self.seen.get("speed").map(|(_, v)| *v),
+            self.speed_read_t,
+        );
         let economy = instant_economy(lph, speed);
         SessionFuelSample {
             lph,

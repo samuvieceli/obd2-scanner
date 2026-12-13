@@ -35,6 +35,7 @@ export interface AlertHistoryEntry {
   limit: number;
   triggeredAt: number;
   clearedAt: number | null;
+  ruleChanged?: boolean;
 }
 
 const MAX_ALERT_HISTORY = 40;
@@ -49,10 +50,11 @@ export function getAlertHistory(): AlertHistoryEntry[] {
   return [...alertHistory];
 }
 
-function closeOpenAlertHistory(key: string, at = Date.now()) {
+function closeOpenAlertHistory(key: string, ruleChanged = false) {
   for (let i = alertHistory.length - 1; i >= 0; i--) {
     if (alertHistory[i].key === key && alertHistory[i].clearedAt === null) {
-      alertHistory[i].clearedAt = at;
+      alertHistory[i].clearedAt = Date.now();
+      if (ruleChanged) alertHistory[i].ruleChanged = true;
       break;
     }
   }
@@ -157,7 +159,7 @@ function check() {
     const seen = out ? (outCount.get(rule.key) ?? 0) + (fresh ? 1 : 0) : 0;
     outCount.set(rule.key, seen);
     if (!out) outSince.delete(rule.key);
-    else if (!outSince.has(rule.key) && readAt !== undefined) outSince.set(rule.key, readAt);
+    else if (fresh && !outSince.has(rule.key) && readAt !== undefined) outSince.set(rule.key, readAt);
     const since = outSince.get(rule.key);
     const sustained = !SUSTAIN_S[rule.key] || (since !== undefined && readAt !== undefined && readAt - since >= SUSTAIN_S[rule.key]);
     if (out && seen >= CONFIRM && sustained && !activeAlerts.has(rule.key)) {
@@ -193,13 +195,38 @@ function check() {
 }
 
 export function initAlerts(): () => void {
+  const enabledRules = () => new Map(
+    profile().alerts.filter((rule) => prefs().alertsEnabled && rule.enabled)
+      .map(({ key, above, below }) => [key, JSON.stringify([above, below])] as const),
+  );
+  let previous = enabledRules();
+  const reconcileRules = () => {
+    const next = enabledRules();
+    let changed = false;
+    for (const key of new Set([...previous.keys(), ...next.keys()])) {
+      if (previous.get(key) === next.get(key)) continue;
+      outCount.delete(key);
+      outSince.delete(key);
+      // A slow sensor may still be present in the next frame.
+      countedAt.set(key, state.history.get(key)?.t.at(-1));
+      if (activeAlerts.delete(key)) {
+        activeDetails.delete(key);
+        closeOpenAlertHistory(key, true);
+        changed = true;
+      }
+    }
+    previous = next;
+    if (changed) emit("alerts");
+  };
   const resetSessionHistory = () => {
+    previous = enabledRules();
     alertHistory.length = 0;
     clearAlertsState();
   };
   let replaying = !!state.playback;
   const offs = [
     on("frame", check),
+    on("alert-rules", reconcileRules),
     on("profile", resetSessionHistory),
     on("car-save", resetSessionHistory),
     on("seek", clearAlertsState),

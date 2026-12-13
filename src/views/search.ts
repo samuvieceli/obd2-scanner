@@ -9,8 +9,7 @@ import { state } from "../store";
 import { clear, h, openModal, pidEntry, type Modal } from "../ui";
 import { openDtcLookup } from "./diagnostics";
 import { openGlossary } from "./glossary";
-import { openDocs } from "./docs";
-import { docSections } from "../docs";
+import { openDocs } from "./docs-route";
 
 let open: Modal | null = null;
 let screens: string[] = [];
@@ -23,10 +22,6 @@ function entries(): Entry[] {
   }
   for (const x of msgs().terms) out.push({ kind: "term", id: x.term, title: x.term, detail: x.desc });
   for (const [id, m] of Object.entries(msgs().monitors)) out.push({ kind: "monitor", id, title: m.name, detail: m.desc });
-  // Sections of the documents (Documentation screen).
-  for (const { doc, heading } of docSections(getLang())) {
-    out.push({ kind: "doc", id: `${doc.id}#${heading.id}`, title: heading.text, detail: t(`docs.list.${doc.id}.title`) });
-  }
   // Codes already read from the car.
   const d = state.dtcs;
   if (d) {
@@ -189,6 +184,13 @@ export function openSearch() {
     ),
   ], { label: t("search.title"), className: "overlay-top", closeOnBackdrop: "mousedown", onClose: () => { if (open === modal) open = null; } });
   open = modal;
+  void import("../docs").then(({ docSections }) => {
+    if (open !== modal) return;
+    for (const { doc, heading } of docSections(getLang())) {
+      all.push({ kind: "doc", id: doc.id + "#" + heading.id, title: heading.text, detail: t(`docs.list.${doc.id}.title`) });
+    }
+    if (input.value.trim() && !isDtcCode(input.value.trim())) void update();
+  }).catch(() => { /* other results remain searchable */ });
   paint();
   input.focus();
 }

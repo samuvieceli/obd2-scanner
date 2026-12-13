@@ -279,9 +279,8 @@ pub(crate) fn write_private_recording_json(
         diagnostics: &session.diagnostics,
         events: &session.events,
     })?;
-    let mut filter =
-        obd_ai::privacy::Filter::new(privacy, vehicle.profile_name.as_deref().into_iter())
-            .in_language(portuguese);
+    let mut filter = obd_ai::privacy::Filter::new(privacy, vehicle.profile_name.as_deref())
+        .in_language(portuguese);
     if let Some(vin) = &vehicle.vin {
         filter.add_vin(vin);
     }
@@ -361,14 +360,14 @@ pub(crate) fn write_recording(
     portuguese: bool,
 ) -> CmdResult<()> {
     match format {
-        "csv" => files::write_atomic_with(path, |out| {
-            session.write_csv(CsvStyle::Standard, true, out)
-        })
-        .map_err(|e| CmdError::other("file", e)),
-        "csv_br" => files::write_atomic_with(path, |out| {
-            session.write_csv(CsvStyle::ExcelBr, true, out)
-        })
-        .map_err(|e| CmdError::other("file", e)),
+        "csv" => {
+            files::write_atomic_with(path, |out| session.write_csv(CsvStyle::Standard, true, out))
+                .map_err(|e| CmdError::other("file", e))
+        }
+        "csv_br" => {
+            files::write_atomic_with(path, |out| session.write_csv(CsvStyle::ExcelBr, true, out))
+                .map_err(|e| CmdError::other("file", e))
+        }
         "json" if privacy == obd_ai::Privacy::Full => files::write_atomic_with(path, |out| {
             serde_json::to_writer(&mut *out, &session.file()).map_err(std::io::Error::other)
         })
@@ -459,7 +458,9 @@ pub(crate) struct RecordingFileIdentity {
     vin: Option<String>,
 }
 
-pub(crate) fn read_recording_json<T: serde::de::DeserializeOwned>(path: &std::path::Path) -> CmdResult<T> {
+pub(crate) fn read_recording_json<T: serde::de::DeserializeOwned>(
+    path: &std::path::Path,
+) -> CmdResult<T> {
     use std::io::Read;
     let text = path
         .to_str()
@@ -533,7 +534,11 @@ pub(crate) fn prepare_save(
 
 /// Saves bytes produced by the UI (PNG charts and images of the screens).
 #[tauri::command]
-pub(crate) async fn save_file(state: State<'_, AppState>, path: String, data: Vec<u8>) -> CmdResult<()> {
+pub(crate) async fn save_file(
+    state: State<'_, AppState>,
+    path: String,
+    data: Vec<u8>,
+) -> CmdResult<()> {
     let path = prepare_save(&state, &path, &["png"])?;
     blocking(move || {
         files::write_atomic(&path, &data).map_err(|e| CmdError::other("file", e))?;
@@ -545,7 +550,11 @@ pub(crate) async fn save_file(state: State<'_, AppState>, path: String, data: Ve
 
 /// Saves text produced by the UI (HTML report, trip CSV).
 #[tauri::command]
-pub(crate) async fn save_text(state: State<'_, AppState>, path: String, text: String) -> CmdResult<()> {
+pub(crate) async fn save_text(
+    state: State<'_, AppState>,
+    path: String,
+    text: String,
+) -> CmdResult<()> {
     let path = prepare_save(&state, &path, &["html", "csv", "json"])?;
     blocking(move || {
         files::write_atomic(&path, text.as_bytes()).map_err(|e| CmdError::other("file", e))?;
@@ -668,7 +677,7 @@ mod tests {
             let mut reference = serde_json::to_value(session.file()).unwrap();
             let mut filter = obd_ai::privacy::Filter::new(
                 obd_ai::Privacy::Private,
-                vehicle.profile_name.as_deref().into_iter(),
+                vehicle.profile_name.as_deref(),
             )
             .in_language(portuguese);
             filter.add_vin(vin);

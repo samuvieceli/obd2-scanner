@@ -1,4 +1,5 @@
 // Trouble codes: read / clear DTCs, freeze frame and code lookup.
+import { diagnosticRequest, invalidateDiagnostics, readingContext } from "../reading-context";
 import { api, type DtcInfo, type TestResult } from "../api";
 import { fmtNum, getLang, pidText, t } from "../i18n";
 import { emit, isDemo, on, state } from "../store";
@@ -193,20 +194,22 @@ export function mount(root: HTMLElement) {
     });
   }, "ghost", { title: t("share.help"), disabled: isDemo() });
 
+  let disposed = false;
   const readBtn = button(t("dtc.readCodes"), async () => {
-    const connectionId = state.connectionId;
+    const latest = diagnosticRequest("dtcs");
+    const current = () => !disposed && latest();
+    if (!current()) return;
     const r = await busy(readBtn, () => api.readDtcs(getLang()));
-    if (r && connectionId === state.connectionId) {
+    if (r && current()) {
       state.dtcs = r;
       renderLists();
     }
   }, "primary");
   const clearBtn = button(t("dtc.clearCodes"), async () => {
-    if (state.link) return;
-    const connectionId = state.connectionId;
-    const linkRevision = state.linkRevision;
+    const { current, connectionId, linkRevision } = readingContext();
+    if (!current()) return;
     const ok = await confirmSheet(t("dtc.clearConfirm"), { title: t("dtc.clearConfirmTitle"), kind: "warning", okLabel: t("dtc.clearCodes"), cancelLabel: t("common.cancel") }).catch(() => false);
-    if (!ok || connectionId !== state.connectionId || linkRevision !== state.linkRevision || state.link || state.connection !== "connected") return;
+    if (!ok || disposed || !current()) return;
     const res = await busy(clearBtn, async () => {
       try {
         await api.clearDtcs(connectionId, linkRevision);
@@ -218,17 +221,21 @@ export function mount(root: HTMLElement) {
       }
       return true;
     });
-    if (res && connectionId === state.connectionId && linkRevision === state.linkRevision) {
+    if (res && current()) {
+      invalidateDiagnostics();
       state.dtcs = null;
       state.freeze = null;
       state.mode06 = null;
       // Clearing also resets the readiness monitors: the old list is stale.
       state.readiness = null;
+      emit("dtcs");
       // Read again to show whether the codes are really gone. Permanent
       // codes stay by design: the ECU erases them after a few clean drives.
+      const latest = diagnosticRequest("dtcs");
       const after = await api.readDtcs(getLang()).catch(() => null);
-      if (connectionId !== state.connectionId) return;
+      if (!latest()) return;
       state.dtcs = after;
+      emit("dtcs");
       const back = after ? after.stored.length + after.pending.length : 0;
       const checked = after && after.storedAvailable !== false && after.pendingAvailable !== false;
       toast(back ? t("dtc.clearedSomeBack", { count: back }) : checked ? t("dtc.clearedConfirmed") : t("dtc.cleared"), back || !checked ? "info" : "ok");
@@ -238,10 +245,12 @@ export function mount(root: HTMLElement) {
     }
   }, "danger");
   const ffBtn = button(t("dtc.readFreezeFrame"), async () => {
-    const connectionId = state.connectionId;
+    const latest = diagnosticRequest("freeze");
+    const current = () => !disposed && latest();
+    if (!current()) return;
     const f = await busy(ffBtn, () => api.readFreezeFrame(getLang()));
     // A late answer must not land on another car's connection.
-    if (f && connectionId === state.connectionId && state.connection === "connected") {
+    if (f && current()) {
       state.freeze = f;
       renderFreeze();
     }
@@ -312,9 +321,12 @@ export function mount(root: HTMLElement) {
     return ["6", "7", "8", "9"].includes(n);
   })();
   const m06Btn = button(t("mode06.read"), async () => {
+    const latest = diagnosticRequest("mode06");
+    const current = () => !disposed && latest();
+    if (!current()) return;
     const connectionId = state.connectionId;
     const r = await busy(m06Btn, () => api.readMode06(connectionId));
-    if (r && connectionId === state.connectionId && state.connection === "connected") {
+    if (r && current()) {
       state.mode06 = r;
       renderMode06();
     }
@@ -339,10 +351,12 @@ export function mount(root: HTMLElement) {
   renderFreeze();
   renderMode06();
   // Codes read before a language change come back described in the new language.
-  return on("dtcs", () => {
+  const off = on("dtcs", () => {
     renderLists();
     renderFreeze();
+    renderMode06();
   });
+  return () => { disposed = true; off(); };
 }
 
 /** Describes the codes already on screen again in the current language. */

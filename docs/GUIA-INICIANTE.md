@@ -113,6 +113,8 @@ Dicas:
 
 ## 7. Testar antes de enviar
 
+Para testar no Windows de 64 bits, confira o campo host de `rustc -vV`. No PowerShell, use `$env:RUSTUP_TOOLCHAIN = 'stable-x86_64-pc-windows-msvc'` com essa ferramenta instalada. Confira a revisão com `git rev-parse HEAD`. Rode `npm run qa:windows` para compilar e testar. Use `-- --reuse` apenas se o executável corresponder ao código e aos recursos atuais. O relatório mostra a revisão local, a ferramenta, a origem e o SHA-256 do executável. Ao usar OBD2_TEST_BINARY, confira a origem separadamente.
+
 No terminal do VS Code:
 
 | Comando | O que verifica | Tempo |
