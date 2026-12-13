@@ -149,7 +149,21 @@ function renderNav() {
   }
 }
 
+const rateEl = h("span", { class: "muted small" });
+const announcement = h("span", { class: "sr-only", role: "status" });
+const alertButton = h("button", { type: "button", class: "pill pill-rec", onclick: openAlertsSummary });
+function renderRate() {
+  rateEl.hidden = !state.polling || state.samplesPerSecond <= 0;
+  rateEl.textContent = rateEl.hidden ? "" : t("status.rate", { rate: state.samplesPerSecond });
+}
+function focusStatus() {
+  if (document.querySelector("dialog[open]")) return;
+  const target = alertButton.isConnected ? alertButton : document.querySelector<HTMLElement>(".topbar .search-btn");
+  target?.focus({ preventScroll: true });
+}
+
 function renderStatus() {
+  const restore = document.activeElement === alertButton;
   clear(statusEl);
   let label = t("status.disconnected");
   let cls = "off";
@@ -178,44 +192,32 @@ function renderStatus() {
   if (state.connection === "connected" && state.adapter) {
     statusEl.append(h("span", { class: "muted small" }, state.adapter.transport));
   }
-  if (state.polling && state.samplesPerSecond > 0) {
-    statusEl.append(h("span", { class: "muted small" }, t("status.rate", { rate: state.samplesPerSecond })));
-  }
+  statusEl.append(rateEl);
+  renderRate();
   if (state.recording.recording) {
     statusEl.append(h("span", { class: "pill pill-rec" }, h("span", { class: "dot" }), t("status.recording")));
   }
   if (activeAlerts.size > 0) {
     const names = [...activeAlerts].map((k) => pidText(k).name).join(", ");
-    statusEl.append(
-      h(
-        "button",
-        {
-          type: "button",
-          class: "pill pill-rec",
-          role: "status",
-          title: t("alerts.activeHelp", { names }),
-          onclick: openAlertsSummary,
-        },
-        h("span", { class: "dot", "aria-hidden": "true" }),
-        t("alerts.activePill", { n: activeAlerts.size }),
-      ),
-    );
+    alertButton.title = t("alerts.activeHelp", { names });
+    alertButton.replaceChildren(h("span", { class: "dot", "aria-hidden": "true" }), t("alerts.activePill", { n: activeAlerts.size }));
+    statusEl.append(alertButton);
   }
+  const message = activeAlerts.size ? alertButton.title : "";
+  if (announcement.textContent !== message) announcement.textContent = message;
+  if (restore) focusStatus();
 }
 
 function openAlertsSummary() {
-  const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-  const active = getActiveAlerts();
-  const activeKeys = new Set(active.map((a) => a.key));
-  const resolved = getAlertHistory().filter((entry) => entry.clearedAt !== null && !activeKeys.has(entry.key)).reverse();
   const fmtClock = (ms: number) => new Date(ms).toLocaleTimeString(getLang(), { hour: "2-digit", minute: "2-digit", second: "2-digit" });
   const fmtReading = (key: string, val: number) => `${fmtValue(key, val)} ${unitOf(key)}`.trim();
   const close = () => {
+    off();
     dialog.close();
     dialog.remove();
-    if (!document.querySelector("dialog[open]") && opener?.isConnected) opener.focus({ preventScroll: true });
+    focusStatus();
   };
-  const renderRow = (entry: { key: string; value: number; limit: number; triggeredAt: number; clearedAt?: number | null }, isActive: boolean) =>
+  const renderRow = (entry: { key: string; value: number; limit: number; triggeredAt: number; clearedAt?: number | null; ruleChanged?: boolean }, isActive: boolean) =>
     h(
       "div",
       { class: `alerts-sheet-item ${isActive ? "active" : ""}` },
@@ -227,7 +229,7 @@ function openAlertsSummary() {
           "p",
           { class: "muted small" },
           entry.clearedAt
-            ? t("alerts.summaryCleared", { time: fmtClock(entry.clearedAt) })
+            ? t(entry.ruleChanged ? "alerts.summaryRuleChanged" : "alerts.summaryCleared", { time: fmtClock(entry.clearedAt) })
             : t("alerts.summarySince", { time: fmtClock(entry.triggeredAt) }),
         ),
       ),
@@ -237,6 +239,21 @@ function openAlertsSummary() {
         t("alerts.summaryValueLimit", { value: fmtReading(entry.key, entry.value), limit: fmtReading(entry.key, entry.limit) }),
       ),
     );
+  const body = h("div", null);
+  const refresh = () => {
+    const active = getActiveAlerts();
+    const activeKeys = new Set(active.map((a) => a.key));
+    const resolved = getAlertHistory().filter((entry) => entry.clearedAt !== null && !activeKeys.has(entry.key)).reverse();
+    body.replaceChildren(h("h3", null, t("alerts.summaryActive")),
+      active.length
+        ? h("div", { class: "alerts-sheet-list" }, active.map((a) => renderRow(a, true)))
+        : h("p", { class: "muted small" }, t("alerts.summaryEmpty")),
+    );
+    if (resolved.length) body.append(h("h3", null, t("alerts.summaryHistory")),
+      h("div", { class: "alerts-sheet-list" }, resolved.slice(0, 10).map((r) => renderRow(r, false))));
+  };
+  const off = on("alerts", refresh);
+  refresh();
   const dialog = h(
     "dialog",
     {
@@ -248,11 +265,7 @@ function openAlertsSummary() {
       },
     },
     h("h2", { id: "alerts-summary-title" }, t("alerts.summaryTitle")),
-    h("h3", null, t("alerts.summaryActive")),
-    active.length
-      ? h("div", { class: "alerts-sheet-list" }, active.map((a) => renderRow(a, true)))
-      : h("p", { class: "muted small" }, t("alerts.summaryEmpty")),
-    resolved.length ? [h("h3", null, t("alerts.summaryHistory")), h("div", { class: "alerts-sheet-list" }, resolved.slice(0, 10).map((r) => renderRow(r, false)))] : null,
+    body,
     h(
       "div",
       { class: "actions" },
@@ -573,6 +586,7 @@ function layout() {
         "header",
         { class: "topbar" },
         statusEl,
+        announcement,
         debugBtn,
         h(
           "button",
@@ -835,7 +849,7 @@ async function boot() {
   on("frame", () => {
     if (lastRate !== state.samplesPerSecond) {
       lastRate = state.samplesPerSecond;
-      renderStatus();
+      renderRate();
     }
   });
   window.addEventListener("themechange", renderDayNight);

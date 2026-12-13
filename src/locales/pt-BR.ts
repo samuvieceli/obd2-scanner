@@ -672,6 +672,7 @@ const ptBR = {
     summaryEmpty: "Nenhum alerta ativo no momento.",
     summaryValueLimit: "{value} (limite {limit})",
     summarySince: "Disparou às {time}",
+    summaryRuleChanged: "Regra alterada às {time}",
     summaryCleared: "Normalizou às {time}",
     goToDashboard: "Abrir Painel ao vivo",
   },

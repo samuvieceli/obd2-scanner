@@ -286,6 +286,8 @@ Caption: the "digit 1" at the end of a request (for example `010C0D1`) tells the
 
 ## 6. Screens and interface modules
 
+Editing rules invalidates affected confirmations and refreshes the open summary. The rate has its own element. AT terminal shortcuts and keyboard share a single request bound to the connection and vehicle.
+
 Each screen is a file in `src/views/`. The calculation modules live in `src/` and work with the same live data, which is why they work the same with the car and with a recording played back.
 
 ```mermaid

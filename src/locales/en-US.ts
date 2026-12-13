@@ -674,6 +674,7 @@ const enUS: Messages = {
     summaryEmpty: "No active alerts right now.",
     summaryValueLimit: "{value} (limit {limit})",
     summarySince: "Triggered at {time}",
+    summaryRuleChanged: "Rule changed at {time}",
     summaryCleared: "Cleared at {time}",
     goToDashboard: "Open Live dashboard",
   },
