@@ -280,7 +280,7 @@ pub(crate) fn write_private_recording_json(
         events: &session.events,
     })?;
     let mut filter =
-        obd_ai::privacy::Filter::new(privacy, vehicle.profile_name.as_deref().into_iter())
+        obd_ai::privacy::Filter::new(privacy, vehicle.profile_name.as_deref())
             .in_language(portuguese);
     if let Some(vin) = &vehicle.vin {
         filter.add_vin(vin);
@@ -668,7 +668,7 @@ mod tests {
             let mut reference = serde_json::to_value(session.file()).unwrap();
             let mut filter = obd_ai::privacy::Filter::new(
                 obd_ai::Privacy::Private,
-                vehicle.profile_name.as_deref().into_iter(),
+                vehicle.profile_name.as_deref(),
             )
             .in_language(portuguese);
             filter.add_vin(vin);

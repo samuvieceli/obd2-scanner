@@ -220,6 +220,10 @@ impl PreConnectRing {
         (out, bytes)
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.events.is_empty()
+    }
+
     pub fn len(&self) -> usize {
         self.events.len()
     }

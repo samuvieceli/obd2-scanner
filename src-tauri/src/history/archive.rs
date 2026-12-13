@@ -40,14 +40,12 @@ pub(crate) fn prune_with_protected(
     let mut survivors = Vec::with_capacity(items.len());
     for (item, bytes, protected) in items {
         let ts = item.archived_at_unix_ms.max(item.ended_at_unix_ms);
-        if !protected && ts < cutoff {
-            if item.kind != Kind::Debug || remove_original_debug(state, &item).is_ok() {
-                if remove_item(root, &item).is_ok() {
+        if !protected && ts < cutoff
+            && (item.kind != Kind::Debug || remove_original_debug(state, &item).is_ok())
+                && remove_item(root, &item).is_ok() {
                     total_bytes = total_bytes.saturating_sub(bytes);
                     continue;
                 }
-            }
-        }
         survivors.push((item, bytes, protected));
     }
 
@@ -61,11 +59,10 @@ pub(crate) fn prune_with_protected(
             if total_bytes <= RETENTION_MAX_BYTES {
                 break;
             }
-            if item.kind != Kind::Debug || remove_original_debug(state, &item).is_ok() {
-                if remove_item(root, &item).is_ok() {
+            if (item.kind != Kind::Debug || remove_original_debug(state, &item).is_ok())
+                && remove_item(root, &item).is_ok() {
                     total_bytes = total_bytes.saturating_sub(bytes);
                 }
-            }
         }
     }
     Ok(())

@@ -268,7 +268,8 @@ pub(super) fn channel_catalog<'a>(
 }
 
 pub(super) fn pid_support_snapshots(session: &Session) -> Vec<Value> {
-    let mut first_signature: Option<(Vec<String>, Vec<String>, Value, Value, Value)> = None;
+    type SupportSignature = (Vec<String>, Vec<String>, Value, Value, Value);
+    let mut first_signature: Option<SupportSignature> = None;
     session
         .diagnostics
         .iter()

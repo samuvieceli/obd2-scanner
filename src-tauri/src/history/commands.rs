@@ -529,7 +529,6 @@ pub(crate) async fn history_export(
 #[tauri::command]
 pub(crate) async fn history_export_excerpt(
     app: AppHandle,
-    state: State<'_, AppState>,
     id: String,
     format: String,
     path: String,
@@ -537,6 +536,7 @@ pub(crate) async fn history_export_excerpt(
     end_ms: u64,
     preserve_clock: bool,
 ) -> CmdResult<()> {
+    let state = app.state::<AppState>();
     crate::check_not_demo_export(&state)?;
     let (kind, _) = parts(&id)?;
     if kind != Kind::Session {

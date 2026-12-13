@@ -220,13 +220,8 @@ async fn render(
     })
     .await;
     page_guard.disarm();
-    if result.is_ok() {
-        pdf_guard.disarm();
-        Ok(pdf)
-    } else {
-        pdf_guard.disarm();
-        Err(result.unwrap_err())
-    }
+    pdf_guard.disarm();
+    result.map(|()| pdf)
 }
 
 #[cfg(windows)]

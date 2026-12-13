@@ -478,8 +478,7 @@ mod tests {
 
     #[test]
     fn a_recording_stops_adding_frames_where_a_file_can_still_be_reopened() {
-        let mut r = Recorder::default();
-        r.limits = Some((3, 100));
+        let mut r = Recorder { limits: Some((3, 100)), ..Default::default() };
         r.start(Session::default(), HistoryVehicle::default());
         for value in [800.0, 850.0, 900.0] {
             r.push(frame(value), Instant::now());

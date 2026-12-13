@@ -237,7 +237,7 @@ impl Export<'_> {
     }
 
     fn report_filter(&self) -> Filter {
-        let mut filter = Filter::new(self.privacy, self.profile_name.into_iter())
+        let mut filter = Filter::new(self.privacy, self.profile_name)
             .in_language(self.portuguese);
         if let Some(vin) = self.vin {
             filter.add_vin(vin);
@@ -790,7 +790,6 @@ mod tests {
                     sources: [("rpm", ecu)].into(),
                     missing: ["speed".into()].into(),
                     precise: true,
-                    ..Default::default()
                 }
             };
             frames.push(f);
