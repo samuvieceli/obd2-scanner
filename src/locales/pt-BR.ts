@@ -1736,6 +1736,7 @@ const ptBR = {
     },
   },
   archive: {
+    actions: "Ações",
     analysis: "Arquivos para análise",
     analysisList: "Arquivos para análise",
     title: "Histórico",

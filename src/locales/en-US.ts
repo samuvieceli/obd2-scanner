@@ -1738,6 +1738,7 @@ const enUS: Messages = {
     },
   },
   archive: {
+    actions: "Actions",
     analysis: "Analysis files",
     analysisList: "Analysis files",
     title: "History",

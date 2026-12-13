@@ -618,7 +618,7 @@ pub fn run() {
             get_privacy,
             set_privacy,
             history::history_list,
-            history::history_quota,
+            history::history_overview,
             history::history_delete,
             history::history_reveal_path,
             history::history_save,

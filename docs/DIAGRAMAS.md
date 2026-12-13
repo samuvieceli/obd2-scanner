@@ -616,6 +616,8 @@ flowchart TB
 
 ## 8. Onde os dados ficam guardados
 
+O Histórico lê a lista uma vez para montar a tela e calcular a cota. Se a consulta conjunta falhar, a interface pede apenas a lista. Em históricos grandes, os controles são criados ao expandir Ações.
+
 ```mermaid
 flowchart LR
     subgraph pc["No seu computador"]

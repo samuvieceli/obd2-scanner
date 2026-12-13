@@ -616,6 +616,8 @@ flowchart TB
 
 ## 8. Where the data is stored
 
+History reads one list for the screen and quota. If the combined request fails, the interface requests just the list. Long histories create controls when Actions expands.
+
 ```mermaid
 flowchart LR
     subgraph pc["On your computer"]

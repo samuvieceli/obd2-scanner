@@ -37,11 +37,10 @@ export function historySection(offs: (() => void)[]) {
     return btn;
   };
 
-  const row = (item: HistoryEntry) => {
+  const rowActions = (item: HistoryEntry) => {
     const canMutate = canImportVehicleData();
     const blockedAttrs = canMutate ? undefined : { disabled: true, title: t("carSave.importBlocked") };
     const name = historyFileName(item);
-    const { timeZone } = item.vehicle;
     const exportFile = (format: "csv" | "csv_br" | "json" | "md") => async () => {
       const path = await pickExport(`${name}.${format === "csv_br" ? "csv" : format}`);
       if (!path) return;
@@ -74,6 +73,48 @@ export function historySection(offs: (() => void)[]) {
       }, blockedAttrs));
     }
 
+    return h(
+        "div",
+        { class: "row wrap" },
+        ...actions,
+        run(t("archive.openFolder"), async () => {
+          try {
+            await revealItemInDir(await api.historyRevealPath(item.id));
+          } catch (e) {
+            toast(errorText(e), "error");
+          }
+        }),
+        item.saved
+          ? run(t("archive.unsave"), async () => {
+              if (!canImportVehicleData()) return toast(t("carSave.importBlocked"), "info");
+              await unpinHistoryItem(item.id);
+            }, blockedAttrs)
+          : run(t("archive.save"), async () => {
+              if (!canImportVehicleData()) return toast(t("carSave.importBlocked"), "info");
+              await keepHistoryItem(item.id);
+            }, blockedAttrs),
+        run(t("archive.delete"), async () => {
+          if (!canImportVehicleData()) return toast(t("carSave.importBlocked"), "info");
+          if (!await confirmSheet(t("archive.deleteQuestion"), { kind: "warning" })) return;
+          if (!canImportVehicleData()) return toast(t("carSave.importBlocked"), "info");
+          await api.historyDelete(item.id);
+          emit("history");
+        }, blockedAttrs),
+    );
+  };
+
+  const row = (item: HistoryEntry, compact: boolean) => {
+    const { timeZone } = item.vehicle;
+    let controls: HTMLElement;
+    if (compact) {
+      const menu = h("details", null, h("summary", null, t("archive.actions")));
+      menu.addEventListener("toggle", () => {
+        if (menu.open && menu.childElementCount === 1) menu.append(rowActions(item));
+      });
+      controls = menu;
+    } else {
+      controls = rowActions(item);
+    }
     const summary = item.eventSummary;
     const eventBadges = summary
       ? [
@@ -107,34 +148,7 @@ export function historySection(offs: (() => void)[]) {
         })),
         metaInfo ? h("div", { class: "muted small" }, metaInfo) : null,
       ),
-      h(
-        "div",
-        { class: "row wrap" },
-        ...actions,
-        run(t("archive.openFolder"), async () => {
-          try {
-            await revealItemInDir(await api.historyRevealPath(item.id));
-          } catch (e) {
-            toast(errorText(e), "error");
-          }
-        }),
-        item.saved
-          ? run(t("archive.unsave"), async () => {
-              if (!canImportVehicleData()) return toast(t("carSave.importBlocked"), "info");
-              await unpinHistoryItem(item.id);
-            }, blockedAttrs)
-          : run(t("archive.save"), async () => {
-              if (!canImportVehicleData()) return toast(t("carSave.importBlocked"), "info");
-              await keepHistoryItem(item.id);
-            }, blockedAttrs),
-        run(t("archive.delete"), async () => {
-          if (!canImportVehicleData()) return toast(t("carSave.importBlocked"), "info");
-          if (!await confirmSheet(t("archive.deleteQuestion"), { kind: "warning" })) return;
-          if (!canImportVehicleData()) return toast(t("carSave.importBlocked"), "info");
-          await api.historyDelete(item.id);
-          emit("history");
-        }, blockedAttrs),
-      ),
+      controls,
     );
   };
 
@@ -144,7 +158,7 @@ export function historySection(offs: (() => void)[]) {
     for (const kind of kinds) {
       const matching = items.filter((item) => item.kind === kind);
       if (!matching.length) continue;
-      details.append(h("h3", null, t(`archive.${kind}List`)), ...matching.map(row));
+      details.append(h("h3", null, t(`archive.${kind}List`)), ...matching.map((item) => row(item, items.length > 30)));
     }
     if (!items.length) details.append(h("p", { class: "muted" }, t("archive.none")));
   };
@@ -152,10 +166,9 @@ export function historySection(offs: (() => void)[]) {
   const refresh = async () => {
     const id = ++refreshId;
     try {
-      const [items, quota] = await Promise.all([
-        api.historyList(),
-        api.historyQuota().catch(() => null),
-      ]);
+      const { items, quota } = await api.historyOverview().catch(async () => ({
+        items: await api.historyList(), quota: null,
+      }));
       if (refreshId !== id) return;
       entries = items;
       if (quota && quota.quotaBytes > 0) {
