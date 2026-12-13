@@ -14,19 +14,10 @@ import { openSafetyNotice } from "./safety";
 
 /** Document open last time (kept while the program runs). */
 let current = "home";
-/** Set by the global search or a link: document and section to show. */
-let pending: { doc: string; anchor?: string } | null = null;
-
-export function openDocs(doc: string, anchor?: string) {
-  pending = { doc, anchor };
-  if (location.hash === "#/docs") window.dispatchEvent(new HashChangeEvent("hashchange"));
-  else location.hash = "#/docs";
-}
-
 // Raw HTML inside the documents is shown as text, never run.
 marked.use({ gfm: true, renderer: { html: ({ text }) => escapeHtml(text) } });
 
-export function mount(root: HTMLElement) {
+export function mount(root: HTMLElement, want: { doc: string; anchor?: string } | null = null) {
   const offs: (() => void)[] = [];
   let docOffs: (() => void)[] = [];
   const clearDocOffs = () => {
@@ -66,8 +57,6 @@ export function mount(root: HTMLElement) {
     opened = true;
   };
 
-  const want = pending;
-  pending = null;
   show(want?.doc ?? current, want?.anchor);
   return () => {
     clearDocOffs();

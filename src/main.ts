@@ -44,7 +44,7 @@ import * as vehicle from "./views/vehicle";
 import * as terminal from "./views/terminal";
 import * as sessions from "./views/sessions";
 import * as glossary from "./views/glossary";
-import * as docs from "./views/docs";
+import * as docs from "./views/docs-route";
 import * as settings from "./views/settings";
 import { faultPanel } from "./views/playback-fault";
 import { toggleDebugMode } from "./views/debug-mode";

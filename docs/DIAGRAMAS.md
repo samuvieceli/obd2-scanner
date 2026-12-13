@@ -286,6 +286,8 @@ Legenda: o "dígito 1" no fim do pedido (por exemplo `010C0D1`) avisa o adaptado
 
 ## 6. Telas e módulos da interface
 
+A busca carrega o índice local de documentos ao abrir. A tela de documentação carrega o leitor sob demanda e descarta o resultado se o usuário já mudou de tela.
+
 A edição de regras invalida as confirmações afetadas e atualiza o resumo aberto. A taxa tem um elemento próprio. Teclado e atalhos do Terminal AT compartilham um único pedido vinculado à conexão e ao veículo.
 
 Cada tela é um arquivo em `src/views/`. Os módulos de cálculo ficam em `src/` e trabalham com os mesmos dados ao vivo, por isso funcionam igual com o carro e com uma gravação reproduzida.
