@@ -8,6 +8,7 @@ import { pidText, t, getLang } from "../i18n";
 import { confirmedParameterKeys, dashboardAllowsUnconfirmed, displayKeys, emit, isDemo, isLiveAvailable, isMakerKey, isSupported, on, readKeys, setChartKeys, state, vehicleParametersReady, historyTrimmed, type Series } from "../store";
 import { CALC_KEYS, calcInputs, isCalc } from "../calc";
 import { isDieselFuel } from "../fuels";
+import { units } from "../units";
 import { profile } from "../prefs";
 import { CHART_PRESETS, chartPresetKeys, matchChartPreset, type ChartPresetId } from "../presets";
 import { cssVar } from "../theme";
@@ -418,20 +419,22 @@ export function mount(root: HTMLElement) {
     const generation = ++statisticsGeneration;
     const current = () => !disposed && generation === statisticsGeneration;
     const keys = [...statisticsRows.keys()];
+    const litersPer100km = units().consumption === "L/100km";
+    const reciprocal = (key: string) => litersPer100km && key === "calc_economy";
     const missing = keys.filter((key) => !fullStatistics.has(key));
     if (missing.length) {
       const all = reportStatsPromise.then(async (fromReport) => {
-        const remaining = missing.filter((key) => !fromReport?.has(key));
+        const remaining = missing.filter((key) => reciprocal(key) || !fromReport?.has(key));
         const computed = remaining.length
-          ? await recordingStatistics(viewing.session, remaining, undefined, true, () => !disposed)
+          ? await recordingStatistics(viewing.session, remaining, undefined, true, () => !disposed, litersPer100km)
           : new Map<string, ReadingStatistics | null>();
-        return new Map(missing.map((key) => [key, fromReport?.get(key) ?? computed.get(key) ?? null]));
+        return new Map(missing.map((key) => [key, computed.has(key) ? computed.get(key) ?? null : fromReport?.get(key) ?? null]));
       });
       for (const key of missing) fullStatistics.set(key, all.then((data) => data.get(key) ?? null));
     }
     const all = Promise.all(keys.map((key) => fullStatistics.get(key)!));
     const visible = count === 1 && !excerpt ? all : recordingStatistics(
-      viewing.session, keys, viewport, !!excerpt || viewport.max === duration, current,
+      viewing.session, keys, viewport, !!excerpt || viewport.max === duration, current, litersPer100km,
     ).then((data) => keys.map((key) => data.get(key) ?? null));
     const fields = ["count", "min", "max", "mean", "median", "deviation", "p5", "p95"] as const;
     keys.forEach((key, i) => {
@@ -439,7 +442,7 @@ export function mount(root: HTMLElement) {
       const renderRow = (label: string, data: ReadingStatistics | null) => h("tr", null,
         h("th", { scope: "row" }, label),
         fields.map((field) => h("td", null, field === "count" ? fmtNum(data?.count ?? 0, 0)
-          : data ? fmtNum(field === "deviation" ? Math.abs(displayValue(key, data[field]) - displayValue(key, 0))
+          : data ? fmtNum(reciprocal(key) ? data[field] : field === "deviation" ? Math.abs(displayValue(key, data[field]) - displayValue(key, 0))
             : displayValue(key, data[field]), Math.max(2, decimalsFor(key))) : "—")),
       );
       target.textContent = t("charts.statisticsLoading");
@@ -1075,6 +1078,10 @@ export function mount(root: HTMLElement) {
     }),
     on("live-keys", renderAll),
     on("maker", renderAll),
+    on("units", () => {
+      fullStatistics.clear();
+      renderAll();
+    }),
     // Connecting tells which parameters the car answers.
     on("connection", () => {
       if (archive) refreshAnnotations();

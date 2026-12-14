@@ -295,6 +295,8 @@ With the vehicle connected, use **Start reading** if the program has yet to coll
 
 With a recording open, the list shows the parameters that exist in it, plus those calculated from them. The header shows its duration, frame count and the visible segment, with **timeline pins** shown along the time axis. Drag on a chart or choose a **Time window** to adjust them all together. Use **Previous segment**, **Next segment**, and **Show entire recording** to navigate. Long pauses and missing readings appear as gaps at the chart’s resolution.
 
+In **L/100 km**, the fuel economy table converts each valid reading before calculating the mean, percentiles and standard deviation. The average of the readings can differ from trip consumption based on total fuel used and distance traveled.
+
 To **Export excerpt**, open the recording from **History** in **Charts** and select the time range. External JSON files can be viewed, but excerpt export is disabled.
 
 ## 7. Control unit tests (Mode 06)

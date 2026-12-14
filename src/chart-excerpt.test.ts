@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { api, type Session } from "./api";
 import type { HistoryEntry } from "./history";
 import { t } from "./i18n";
+import { saveUnits } from "./units";
 import { state } from "./store";
 import { mount } from "./views/charts";
 
@@ -40,10 +41,40 @@ function open(item?: HistoryEntry, adapter?: string) {
 afterEach(() => {
   dispose?.();
   dispose = undefined;
+  saveUnits({ consumption: "km/L" });
   state.viewSession = null;
   state.recording.lastFrames = 0;
   document.body.replaceChildren();
   vi.restoreAllMocks();
+});
+
+it.each([true, false])("converts individual samples before aggregating, archived=%s", async archived => {
+  saveUnits({ consumption: "km/L" });
+  const data = session(2000);
+  data.frames = [40, 44].map((speed, i) => ({ t_ms: i * 2000, values: { speed, fuel_rate: 4 } }));
+  state.viewSession = { name: "trip", session: data, archive: archived ? archive : undefined };
+  let finish!: () => void;
+  const gate = new Promise<void>(resolve => { finish = resolve; });
+  vi.spyOn(api, "historyReadReport").mockImplementation(async () => {
+    await gate;
+    return { ...data, frames: 2, marks: [], duration_s: 2, events: [], diagnostics: [], charts: [], findings: [],
+      stats: [{ key: "calc_economy", unit: "km/L", count: 2, min: 10, max: 11, avg: 10.5, median: 10.5, std_dev: 0.5, p05: 10.05, p95: 10.95 }] };
+  });
+  dispose = mount(document.body);
+  const card = () => [...document.querySelectorAll(".chart-card")].find(e => e.querySelector(".chart-title")?.textContent?.includes("km/L") || e.querySelector(".chart-title")?.textContent?.includes("L/100 km"));
+  const row = (i: number) => [...(card()?.querySelectorAll("tbody tr")[i]?.querySelectorAll("td") ?? [])].map(cell => cell.textContent?.replace(".", ","));
+  await vi.waitFor(() => expect(card()).toBeDefined());
+  saveUnits({ consumption: "L/100km" });
+  finish();
+  const expected = ["2", "9,09", "10,00", "9,55", "9,55", "0,45", "9,14", "9,95"];
+  await vi.waitFor(() => expect(row(1)).toEqual(expected));
+  expect(row(0)).toEqual(expected);
+  document.querySelector<HTMLButtonElement>(`button[aria-label="${t("charts.zoomIn")}"]`)!.click();
+  await vi.waitFor(() => expect(row(0)[0]).toBe("1"));
+  expect(row(0)[5]).toBe("0,00");
+  expect(row(1)).toEqual(expected);
+  saveUnits({ consumption: "km/L" });
+  await vi.waitFor(() => expect(row(1)[3]).toBe("10,50"));
 });
 
 it.each([0, 10])("never substitutes the last %i frames for the external recording", lastFrames => {
