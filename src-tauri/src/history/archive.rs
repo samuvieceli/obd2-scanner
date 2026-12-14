@@ -602,6 +602,27 @@ fn overlay_diagnostics(session: &mut Session, path: &Path, entry: &HistoryEntry)
     Ok(())
 }
 
+/// Check a staged prefix after a crash, or the entire file before publication
+/// and before deleting a duplicate. Memory use is independent of diary size.
+fn verify_copy(original: &Path, copy: &Path, partial: bool) -> CmdResult<()> {
+    use std::io::Read;
+    files::verify_target(original, false)?;
+    files::verify_target(copy, false)?;
+    let mut a = File::open(original).map_err(io_error)?;
+    let mut b = File::open(copy).map_err(io_error)?;
+    let mut x = [0; 16384];
+    let mut y = [0; 16384];
+    loop {
+        let n = b.read(&mut y).map_err(io_error)?;
+        if n == 0 && (partial || a.read(&mut x).map_err(io_error)? == 0) {
+            return Ok(());
+        }
+        if n == 0 || a.read_exact(&mut x[..n]).is_err() || x[..n] != y[..n] {
+            return Err(io_error("diary copies differ"));
+        }
+    }
+}
+
 pub(crate) fn archive_debug(
     state: &AppState,
     id: &str,
@@ -618,43 +639,122 @@ pub(crate) fn archive_debug(
         .clone()
         .ok_or_else(|| io_error("no debug folder"))?;
     let source_dir = read::session_dir(&source, id).map_err(io_error)?;
-    let info = read::info(&source, id).map_err(io_error)?;
-    let started_at_unix_ms = info["started_at_unix_ms"]
-        .as_u64()
-        .unwrap_or(ended_at_unix_ms);
-    let capture = Capture {
-        id: id.to_owned(),
-        vehicle: vehicle.normalized(),
-        started_at_unix_ms,
-    };
-    let item = HistoryEntry::new(
-        Kind::Debug,
-        &capture,
-        ended_at_unix_ms,
-        ended_at_unix_ms.saturating_sub(started_at_unix_ms),
-    );
     let _archive = state.history_io.lock().unwrap();
     let root = root(state)?;
     let group = root.join(id);
     let dest = group.join(id);
-    let events = read::checked_event_files(&source_dir).map_err(io_error)?;
-    fs::create_dir_all(&dest).map_err(io_error)?;
-    for file in std::iter::once(source_dir.join(debug::INFO_FILE)).chain(events) {
-        files::verify_target(&file, false)?;
-        let name = file.file_name().ok_or_else(not_found)?;
-        let target = dest.join(name);
-        files::verify_target(&target, true)?;
-        if fs::rename(&file, &target).is_err() {
-            fs::copy(&file, &target).map_err(io_error)?;
-            let _ = fs::remove_file(&file);
-        }
+    let owner_file = source_dir.join(obd_ai::debug::writer::Recorder::OWNER_FILE);
+    let owner: HistoryVehicle = read_json(&owner_file)?;
+    let vehicle = vehicle.normalized();
+    if owner.demo
+        || owner.identified_profile_id().is_none()
+        || !owner.belongs_to(&vehicle)
+        || owner.normalized().vin != vehicle.vin
+    {
+        return Err(io_error("diary owner mismatch"));
     }
-    let _ = fs::remove_file(source_dir.join(obd_ai::debug::writer::Recorder::OWNER_FILE));
-    let _ = fs::remove_dir(&source_dir);
-    let mut item = item;
-    item.saved = entry(&root, &item.id).is_ok_and(|e| e.saved);
-    write_json(&group.join(Kind::Debug.metadata()), &item)?;
-    prune(state, &root)
+    let mut sources = read::checked_event_files(&source_dir).map_err(io_error)?;
+    let info_path = source_dir.join(debug::INFO_FILE);
+    if info_path.try_exists().map_err(io_error)? {
+        sources.push(info_path.clone());
+    }
+    if fs::read_dir(&source_dir)
+        .map_err(io_error)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(io_error)?
+        .len()
+        != sources.len() + 1
+    {
+        return Err(io_error("unexpected diary files"));
+    }
+    let meta = group.join(Kind::Debug.metadata());
+    let published = meta.try_exists().map_err(io_error)?;
+    let start = |path: &Path| -> CmdResult<u64> {
+        read_json::<serde_json::Value>(path)?["started_at_unix_ms"]
+            .as_u64()
+            .ok_or_else(|| io_error("invalid diary start time"))
+    };
+    let started_at_unix_ms = if published {
+        let existing = entry(&root, &format!("debug:{id}"))?;
+        if !existing.vehicle.belongs_to(&vehicle) || existing.vehicle.vin != vehicle.vin {
+            return Err(io_error("archived diary owner mismatch"));
+        }
+        let archived_start = start(&dest.join(debug::INFO_FILE))?;
+        if archived_start != existing.started_at_unix_ms {
+            return Err(io_error("archived diary date mismatch"));
+        }
+        archived_start
+    } else {
+        start(&info_path)?
+    };
+
+    if !published && !dest.try_exists().map_err(io_error)? {
+        fs::create_dir_all(&group).map_err(io_error)?;
+        files::verify_target(&meta, true)?;
+        let stage = group.join(".copy");
+        if stage.try_exists().map_err(io_error)? {
+            // Reuse only proven prefixes of the intact source, never discard
+            // unknown or divergent files from an earlier attempt.
+            for file in fs::read_dir(&stage).map_err(io_error)? {
+                let file = file.map_err(io_error)?;
+                let original = source_dir.join(file.file_name());
+                if !sources.contains(&original) {
+                    return Err(io_error("unknown staged diary file"));
+                }
+                verify_copy(&original, &file.path(), true)?;
+                fs::remove_file(file.path()).map_err(io_error)?;
+            }
+            fs::remove_dir(&stage).map_err(io_error)?;
+        }
+        fs::create_dir(&stage).map_err(io_error)?;
+        for file in &sources {
+            files::verify_target(file, false)?;
+            let target = stage.join(file.file_name().ok_or_else(not_found)?);
+            let mut out = File::create_new(&target).map_err(io_error)?;
+            std::io::copy(&mut File::open(file).map_err(io_error)?, &mut out).map_err(io_error)?;
+            out.sync_all().map_err(io_error)?;
+            drop(out);
+            verify_copy(file, &target, false)?;
+        }
+        fs::rename(&stage, &dest).map_err(io_error)?;
+    }
+    for file in &sources {
+        verify_copy(
+            file,
+            &dest.join(file.file_name().ok_or_else(not_found)?),
+            false,
+        )?;
+    }
+    if !published {
+        let count = fs::read_dir(&dest)
+            .map_err(io_error)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(io_error)?
+            .len();
+        if count != sources.len() {
+            return Err(io_error("incomplete diary source"));
+        }
+        let capture = Capture {
+            id: id.to_owned(),
+            vehicle: vehicle.normalized(),
+            started_at_unix_ms,
+        };
+        let item = HistoryEntry::new(
+            Kind::Debug,
+            &capture,
+            ended_at_unix_ms,
+            ended_at_unix_ms.saturating_sub(started_at_unix_ms),
+        );
+        write_json(&meta, &item)?;
+    }
+    // Keep the owner until the last data file has gone. A retry after
+    // publication checks all remaining bytes and preserves pins and metadata.
+    for file in sources {
+        fs::remove_file(file).map_err(io_error)?;
+    }
+    fs::remove_file(owner_file).map_err(io_error)?;
+    fs::remove_dir(&source_dir).map_err(io_error)?;
+    prune_with_protected(state, &root, Some(id))
 }
 
 pub(crate) fn has_debug_archive(state: &AppState, id: &str) -> CmdResult<bool> {
@@ -738,6 +838,13 @@ pub(super) fn remove_original_debug(state: &AppState, item: &HistoryEntry) -> Cm
     if let Some(root) = state.debug_dir.lock().unwrap().as_ref() {
         let dir = root.join(id);
         if dir.try_exists().map_err(io_error)? {
+            if dir
+                .join(obd_ai::debug::writer::Recorder::OWNER_FILE)
+                .try_exists()
+                .map_err(io_error)?
+            {
+                return Err(io_error("diary recovery pending"));
+            }
             files::verify_target(&dir.join(debug::INFO_FILE), false)?;
             read::delete(root, id).map_err(io_error)?;
         }
@@ -765,11 +872,31 @@ pub(crate) fn remove_debug_archives(
 ) -> CmdResult<()> {
     let _archive = state.history_io.lock().unwrap();
     let root = root(state)?;
-    for item in list(&root)? {
-        let (kind, id) = item.parts()?;
-        if kind == Kind::Debug && only.is_none_or(|wanted| wanted == id) && Some(id) != keep {
-            remove_item(&root, &item)?;
+    if !root.try_exists().map_err(io_error)? {
+        return Ok(());
+    }
+    let source = state.debug_dir.lock().unwrap().clone();
+    let mut selected = Vec::new();
+    for group in fs::read_dir(&root).map_err(io_error)? {
+        let group = group.map_err(io_error)?;
+        let name = group.file_name();
+        let Some(id) = name.to_str().filter(|id| debug::valid_session(id)) else {
+            continue;
+        };
+        if only.is_some_and(|wanted| wanted != id) || Some(id) == keep {
+            continue;
         }
+        // A staged group or a duplicate may be the only copy with an owner.
+        // Never let delete-all erase its source while recovery is unresolved.
+        if let Some(root) = &source
+            && root.join(id).try_exists().map_err(io_error)?
+        {
+            return Err(io_error("diary recovery pending"));
+        }
+        selected.push(entry(&root, &format!("debug:{id}"))?);
+    }
+    for item in selected {
+        remove_item(&root, &item)?;
     }
     Ok(())
 }

@@ -136,10 +136,10 @@ it("stops accepting UI events when the active diary expires", async () => {
   let expire!: (event: { payload: string }) => void;
   listen.mockImplementation(async (_event, callback) => { expire = callback; });
   invoke.mockReset().mockImplementation(async (command: string) =>
-    command === "debug_status" ? { enabled: true, writer: { session: "new" } } : undefined,
+    command === "debug_status" ? { enabled: true, writer: { session: "new" }, historyError: { code: "history_io", message: "pending" } } : undefined,
   );
   try {
-    await initDebug();
+    expect(await initDebug()).toEqual({ code: "history_io", message: "pending" });
     expect(debugOn()).toBe(true);
     expire({ payload: "old" });
     expect(debugOn()).toBe(true);

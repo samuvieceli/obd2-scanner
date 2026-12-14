@@ -55,7 +55,7 @@ describe("deleting a vehicle profile", () => {
     expect(await deleteProfile(onix, await profileData(onix))).toBe(true);
     expect(mocked.deleteJourney).toHaveBeenCalledWith("j1", "onix");
     expect(mocked.deleteJourney).not.toHaveBeenCalledWith("j2", expect.anything());
-    expect(mocked.historyDelete.mock.calls.map(([id]) => id)).toEqual(["recording:1", "report:2"]);
+    expect(mocked.historyDelete).not.toHaveBeenCalled();
     expect(mocked.historyRemoveProfileData).toHaveBeenCalledWith({
       profileId: "onix", profileName: "Onix", vin: VIN, demo: false, timeZone: null,
     });
@@ -69,9 +69,15 @@ describe("deleting a vehicle profile", () => {
   });
 
   it("keeps the profile when an item could not be deleted", async () => {
-    mocked.historyDelete.mockRejectedValueOnce(new Error("locked"));
+    const error = { code: "history_partial", message: "locked" };
+    mocked.historyRemoveProfileData.mockRejectedValueOnce(error);
+    const feedback = { reconfirm: vi.fn(), partial: vi.fn(), nativeFailure: vi.fn() };
     const onix = prefs().profiles[0];
-    expect(await deleteProfile(onix, await profileData(onix))).toBe(false);
+    expect(await deleteProfile(onix, await profileData(onix), feedback)).toBe(false);
+    expect(feedback.nativeFailure).toHaveBeenCalledWith(error);
+    expect(mocked.historyDelete).not.toHaveBeenCalled();
+    expect(mocked.deleteJourney).not.toHaveBeenCalled();
+    expect(localStorage.getItem("trips:onix")).toBe("{}");
     expect(prefs().profiles.map((p) => p.id)).toContain("onix");
   });
 

@@ -341,8 +341,18 @@ impl Recorder {
             .unwrap_or(0)
     }
 
-    /// Clears the in-memory last recording if it belongs to `vehicle`.
-    pub(crate) fn remove_profile_data(&mut self, vehicle: &HistoryVehicle) -> crate::CmdResult<()> {
+    pub(crate) fn check_profile_removal(&self, vehicle: &HistoryVehicle) -> crate::CmdResult<()> {
+        if self.pending_save.is_some()
+            && self
+                .last_capture
+                .as_ref()
+                .is_none_or(|(capture, _, _)| capture.vehicle.belongs_to(vehicle))
+        {
+            return Err(crate::CmdError::other(
+                "history_io",
+                "recording pending save",
+            ));
+        }
         if self
             .active_capture
             .as_ref()
@@ -353,6 +363,11 @@ impl Recorder {
                 "recording still in progress",
             ));
         }
+        Ok(())
+    }
+
+    pub(crate) fn remove_profile_data(&mut self, vehicle: &HistoryVehicle) -> crate::CmdResult<()> {
+        self.check_profile_removal(vehicle)?;
         if self
             .last_capture
             .as_ref()
@@ -360,7 +375,6 @@ impl Recorder {
         {
             self.last_capture = None;
             self.last = None;
-            self.pending_save = None;
         }
         Ok(())
     }

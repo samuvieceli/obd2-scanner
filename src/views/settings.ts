@@ -206,6 +206,7 @@ function profilesSection(offs: (() => void)[]): HTMLElement {
                       cancelled = !ok || profile().id !== p.id || state.connection !== "disconnected";
                       return !cancelled;
                     },
+                    nativeFailure: (error) => { partial = errorText(error); },
                     partial: (done, pending) => {
                       partial = t("profiles.removePartial", { items: removedItems(done), pending });
                     },

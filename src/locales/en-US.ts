@@ -2540,6 +2540,7 @@ const enUS: Messages = {
   },
   errors: {
     unexpected: "Something went wrong with this action: {message}. Try again. If it happens again, turn on Debug mode, repeat it and send the diary.",
+    history_partial: "Deletion may be incomplete. Close any open files and try again ({message}).",
     history_io: "Could not access local history ({message}).",
     history_not_found: "This item is no longer in history.",
     debug_folder: "Could not use the debug folder: {message}",

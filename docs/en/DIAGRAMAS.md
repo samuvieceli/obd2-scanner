@@ -735,6 +735,8 @@ flowchart LR
 
 ### Developer Mode (RAM collector)
 
+History checks the copied files before publishing diary metadata. The source retains its owner until cleanup ends. On restart, the program compares remaining files with the archived copies and keeps both if they differ. Profile deletion checks recordings, diaries and pending saves before removing the first item.
+
 Disabled by default under **Settings → Developer Mode**. When enabled, `PreConnectRing` (256 KiB / 512 events before connecting) and `SessionDebugCollector` record connection events, live reads and 5 s `perf` summaries **in RAM only**. From the Developer Mode window you can filter and manually save the diary (and in real sessions, an optional debug archive can be saved in history). In Demo mode (P18) nothing is captured or written.
 
 ```mermaid

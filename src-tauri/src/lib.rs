@@ -132,6 +132,7 @@ struct AppState {
     privacy: Mutex<obd_ai::Privacy>,
     /// Folder of the debug mode diary (see debug.rs); `None` = no data folder.
     debug_dir: Mutex<Option<std::path::PathBuf>>,
+    diary_recovery_error: Mutex<Option<CmdError>>,
     /// Background post-processing queue and graceful shutdown coordinator.
     postprocess: postprocess::PostprocessState,
 }

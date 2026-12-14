@@ -878,7 +878,8 @@ async function boot() {
   on("car-save", autoQuickCheck);
   debugScreen(currentRoute());
   initUnhandledNotice();
-  await initDebug();
+  const recoveryError = await initDebug();
+  if (recoveryError) toast(errorText(recoveryError), "error");
   await getCurrentWindow().onCloseRequested(async (event) => {
     event.preventDefault();
     if (requestingClose || closeDialog.open || state.deletingProfile) return;

@@ -308,8 +308,9 @@ export async function initDebug() {
       expired = payload;
       if (session === payload || session === null) setDebugOn(false);
     }).catch(() => undefined);
-    const st = await invoke<{ enabled: boolean; writer: { session: string | null } }>("debug_status");
+    const st = await invoke<import("./api").DebugStatus>("debug_status");
     setDebugOn(st.enabled, st.writer.session);
+    return st.historyError;
   } catch {
     /* no data folder: debug mode unavailable */
   }
