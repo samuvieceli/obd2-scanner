@@ -38,7 +38,7 @@ import {
 } from "../prepurchase";
 import { fromDisplay, displayUnit } from "../units";
 import { diagnosticsSaved } from "../recording-diagnostics";
-import { busy, button, clear, confirmSheet, errorText, fmtValue, h, infoTip, notConnected, toast, unitOf } from "../ui";
+import { busy, button, clear, confirmSheet, errorText, fmtValue, h, infoTip, notConnected, preserveFocus, toast, unitOf } from "../ui";
 import { focusPolling } from "./guided";
 import { toggleRecording } from "./dashboard";
 import { openReport } from "./sessions";
@@ -102,7 +102,7 @@ export function mount(root: HTMLElement) {
   let cleanup: (() => void) | void;
   const currentLink = () => vehicleReady() ? `${state.connectionId}:${state.linkRevision}` : null;
   let renderedLink = currentLink();
-  const draw = () => {
+  const draw = () => preserveFocus(page, () => {
     cleanup?.();
     cleanup = undefined;
     clear(page);
@@ -112,7 +112,7 @@ export function mount(root: HTMLElement) {
     if (viewing) cleanup = savedView(page, viewing, draw);
     else if (!run) cleanup = startView(page, draw);
     else cleanup = stepView(page, run, draw);
-  };
+  });
   draw();
   const offConn = on("connection", () => {
     if (!run || run.step === "info" || run.step === "result") return;
@@ -343,6 +343,7 @@ function historyCard(draw: () => void): HTMLElement {
                 null,
                 h("input", {
                   type: "checkbox",
+                  "data-focus-id": `pp-cmp:${c.id}`,
                   "aria-label": `${t("prepurchase.history.compare")}: ${c.name || fmtDate(c.at)}`,
                   checked: compareIds.includes(c.id),
                   onchange: (ev: Event) => {
@@ -369,7 +370,7 @@ function historyCard(draw: () => void): HTMLElement {
                   if (!canImportVehicleData()) return toast(t("carSave.importBlocked"), "info");
                   deleteCheck(c.id);
                   draw();
-                }, "ghost", { disabled: !canImportVehicleData(), title: canImportVehicleData() ? undefined : t("carSave.importBlocked") }),
+                }, "ghost", { "data-focus-id": `pp-del:${c.id}`, disabled: !canImportVehicleData(), title: canImportVehicleData() ? undefined : t("carSave.importBlocked") }),
               ),
             ),
           ),

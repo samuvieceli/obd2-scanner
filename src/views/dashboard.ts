@@ -4,7 +4,7 @@ import { canAddress } from "../units";
 import { api } from "../api";
 import { pidText, t } from "../i18n";
 import { confirmedParameterKeys, dashboardAllowsUnconfirmed, DEFAULT_KEYS, displayKeys, emit, hasLiveReadings, hasLiveSource, invalidateLiveReadings, isDemo, isLiveAvailable, notSaving, isSupported, meta, on, panelChosen, readKeys, setDashboardPanel, setLiveKeys, setProblemPanel, shownValue, state, supportStatus, vehicleParametersReady } from "../store";
-import { warmBadge, busy, button, clear, confirmSheet, displayValue, errorText, fmtValue, h, infoTip, notConnected, pidMatches, pidPickerText, pidTip, toast, unitOf } from "../ui";
+import { warmBadge, busy, button, clear, confirmSheet, displayValue, errorText, fmtValue, h, infoTip, notConnected, pidMatches, pidPickerText, pidTip, preserveFocus, toast, unitOf } from "../ui";
 import type { Category } from "../api";
 import { findingList } from "./findings";
 import { makerPicker } from "./maker-picker";
@@ -298,7 +298,7 @@ export function mount(root: HTMLElement) {
         refreshPicker();
       }
     };
-    const renderList = () => {
+    const renderList = () => preserveFocus(list, () => {
       clear(list);
       let shown = 0;
       for (const cat of CATEGORY_ORDER) {
@@ -323,6 +323,7 @@ export function mount(root: HTMLElement) {
                 h("input", {
                   type: "checkbox",
                   "data-debug-action": `dashboard-parameter-${key}`,
+                  "data-focus-id": `dash-param:${key}`,
                   disabled: !supported && !checked,
                   checked,
                   onchange: (e: Event) => {
@@ -343,7 +344,7 @@ export function mount(root: HTMLElement) {
       const maker = makerPicker(query, apply, showUnconfirmed, check, checkProgress);
       if (!shown && !maker.querySelector("fieldset")) list.append(h("p", { class: "muted small" }, t("dashboard.pickerNone")));
       makerBox.replaceChildren(maker);
-    };
+    });
     const search = h("input", {
       type: "search",
       class: "grow",

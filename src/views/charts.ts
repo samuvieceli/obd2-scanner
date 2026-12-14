@@ -12,7 +12,7 @@ import { units } from "../units";
 import { profile } from "../prefs";
 import { CHART_PRESETS, chartPresetKeys, matchChartPreset, type ChartPresetId } from "../presets";
 import { cssVar } from "../theme";
-import { busy, button, clear, decimalsFor, displayValue, errorText, h, pidMatches, pidPickerText, pidTip, timestampForFile, toast, unitOf } from "../ui";
+import { busy, button, clear, decimalsFor, displayValue, errorText, h, pidMatches, pidPickerText, pidTip, preserveFocus, timestampForFile, toast, unitOf } from "../ui";
 import { fmtNum } from "../i18n";
 import { canExportHistoryItem, canImportVehicleData, recordingIsDemo } from "../recording-owner";
 import { historyFileName, type RecordingAnnotation } from "../history";
@@ -243,7 +243,7 @@ export function mount(root: HTMLElement) {
     }
   };
 
-  const renderChips = () => {
+  const renderChips = () => preserveFocus(chips, () => {
     clear(chips);
     if (focused()) {
       picker.hidden = true;
@@ -258,6 +258,7 @@ export function mount(root: HTMLElement) {
           {
             type: "button",
             class: "chip on",
+            "data-focus-id": `chart-chip:${k}`,
             title: `${pidText(k).name} · ${t("charts.remove")}`,
             onclick: () => choose(sel.filter((x) => x !== k)),
           },
@@ -271,22 +272,24 @@ export function mount(root: HTMLElement) {
         {
           type: "button",
           class: "chip",
+          "data-focus-id": "chart-toggle",
           "aria-expanded": String(!picker.hidden),
           onclick: () => {
             picker.hidden = !picker.hidden;
             renderAll();
             if (!picker.hidden) picker.querySelector<HTMLInputElement>("input[type=search]")?.focus();
+            else chips.querySelector<HTMLButtonElement>('[data-focus-id="chart-toggle"]')?.focus({ preventScroll: true });
           },
         },
         picker.hidden ? `+ ${t("charts.choose")}` : t("charts.closePicker"),
       ),
     );
-  };
+  }, "chart-toggle");
 
   // Full list by category with a search box, like the dashboard's picker.
   let query = "";
   const pickerList = h("div", { class: "pid-picker-list" });
-  const renderPickerList = () => {
+  const renderPickerList = () => preserveFocus(pickerList, () => {
     clear(pickerList);
     const waiting = live() && !vehicleParametersReady();
     pickerActions.hidden = waiting;
@@ -311,6 +314,7 @@ export function mount(root: HTMLElement) {
               { class: "check", title: pidText(k).desc },
               h("input", {
                 type: "checkbox",
+                "data-focus-id": `chart-param:${k}`,
                 checked: sel.includes(k),
                 onchange: (e: Event) => choose((e.target as HTMLInputElement).checked ? [...sel, k] : sel.filter((x) => x !== k)),
               }),
@@ -321,7 +325,14 @@ export function mount(root: HTMLElement) {
       );
     }
     if (!shown) pickerList.append(h("p", { class: "muted small" }, t(waiting ? "dashboard.pickerWaiting" : "dashboard.pickerNone")));
-  };
+  });
+  picker.addEventListener("keydown", (event: KeyboardEvent) => {
+    if (event.key !== "Escape" || event.defaultPrevented || picker.hidden) return;
+    event.preventDefault();
+    picker.hidden = true;
+    renderAll();
+    chips.querySelector<HTMLButtonElement>('[data-focus-id="chart-toggle"]')?.focus({ preventScroll: true });
+  });
   const pickerSearch = h("input", {
     type: "search",
     class: "grow",

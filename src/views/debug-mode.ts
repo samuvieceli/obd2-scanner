@@ -14,7 +14,7 @@ import { currentHistoryVehicle, historyFileName } from "../history";
 import { emit } from "../store";
 import { canImportVehicleData } from "../recording-owner";
 import { fmtNum, getLang, t } from "../i18n";
-import { busy, button, clear, confirmSheet, errorText, h, infoTip, section, timestampForFile, toast } from "../ui";
+import { busy, button, clear, confirmSheet, errorText, h, infoTip, preserveFocus, section, timestampForFile, toast } from "../ui";
 
 const when = (ms: number) => new Date(ms).toLocaleString(getLang(), { dateStyle: "short", timeStyle: "short" });
 const megabytes = (bytes: number) => fmtNum(bytes / (1024 * 1024), bytes < 10 * 1024 * 1024 ? 1 : 0);
@@ -133,6 +133,7 @@ export function debugSection(offs: (() => void)[]): HTMLElement {
         { class: "check grow" },
         h("input", {
           type: "checkbox",
+          "data-focus-id": `debug-session:${s.id}`,
           checked: chosen.has(s.id),
           onchange: (e: Event) => {
             if ((e.target as HTMLInputElement).checked) chosen.add(s.id);
@@ -166,15 +167,17 @@ export function debugSection(offs: (() => void)[]): HTMLElement {
   }
 
   function render() {
-    clear(body);
-    if (!st) {
-      body.append(h("p", { class: "muted small" }, t("debug.loading")));
-      return;
-    }
-    const s = st;
-    const toggleCheck = h("input", {
-      type: "checkbox",
-      checked: s.enabled,
+    preserveFocus(body, () => {
+      clear(body);
+      if (!st) {
+        body.append(h("p", { class: "muted small" }, t("debug.loading")));
+        return;
+      }
+      const s = st;
+      const toggleCheck = h("input", {
+        type: "checkbox",
+        "data-focus-id": "debug-toggle",
+        checked: s.enabled,
       disabled: !!operation,
       onchange: (e: Event) => {
         toggleCheck.disabled = true;
@@ -230,6 +233,7 @@ export function debugSection(offs: (() => void)[]): HTMLElement {
       body.append(h("p", { class: "muted small" }, t("debug.noSessions")));
     }
     body.append(h("p", { class: "muted small" }, t("debug.limits")));
+    }, "debug-toggle");
   }
 
   render();
