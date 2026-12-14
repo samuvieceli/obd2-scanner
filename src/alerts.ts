@@ -16,7 +16,14 @@ function recordAlert(key: string, now = Date.now()) {
   const last = lastAlert.get(key);
   if (last !== undefined && now - last < ALERT_COOLDOWN_MS) return;
   lastAlert.set(key, now);
-  void api.recordAlertEvent(key).catch(() => undefined);
+  void api
+    .recordAlertEvent(key, state.connectionId, state.linkRevision, state.recording.activeId)
+    .then((recorded) => {
+      if (!recorded && lastAlert.get(key) === now) lastAlert.delete(key);
+    })
+    .catch(() => {
+      if (lastAlert.get(key) === now) lastAlert.delete(key);
+    });
 }
 
 /** Keys currently outside their limits. */

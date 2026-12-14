@@ -106,7 +106,7 @@ export async function toggleRecording({ prompt = true, allowUnsaved = false } = 
 export async function markEvent() {
   if (!state.recording.recording) return;
   try {
-    state.recording = await api.addMark();
+    state.recording = await api.addMark(state.connectionId, state.linkRevision, state.recording.activeId);
     emit("recording");
     toast(t("marks.added", { n: state.recording.marks }), "ok");
   } catch (e) {

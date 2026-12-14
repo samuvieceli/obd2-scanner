@@ -147,6 +147,43 @@ impl AppState {
         self.lang.0.lock().unwrap().starts_with("pt")
     }
 
+    /// Clones the active worker's recording gate and immediately releases
+    /// `self.worker` so callers can acquire `recorder -> recording_gate`
+    /// without nesting `worker` with `recorder`.
+    pub(crate) fn active_recording_gate(
+        &self,
+        expected_connection_id: Option<u64>,
+    ) -> Option<Arc<Mutex<worker::RecordingGate>>> {
+        self.worker
+            .lock()
+            .unwrap()
+            .as_ref()
+            .filter(|w| expected_connection_id.is_none_or(|id| w.connection_id == id))
+            .map(Worker::recording_gate)
+    }
+
+    /// Runs `f` on the active recorder only when the link is active, not
+    /// suspended, and matches the expected `connection_id` and `link_revision`
+    /// while preserving lock order `recorder -> recording_gate`.
+    pub(crate) fn with_recording_gate<T>(
+        &self,
+        connection_id: Option<u64>,
+        link_revision: Option<u64>,
+        f: impl FnOnce(&mut Recorder) -> T,
+    ) -> Result<T, ObdError> {
+        let gate = self
+            .active_recording_gate(connection_id)
+            .ok_or(ObdError::NotConnected)?;
+        let mut recorder = self.recorder.lock().unwrap();
+        let g = gate.lock().unwrap();
+        if !g.allows_recording(link_revision)
+            || link_revision.is_some_and(|rev| self.link_revision.load(Ordering::Acquire) != rev)
+        {
+            return Err(ObdError::NotConnected);
+        }
+        Ok(f(&mut recorder))
+    }
+
     fn begin_connection_change(&self) -> Arc<AtomicBool> {
         let mut current = self.connection_attempt.lock().unwrap();
         current.store(true, Ordering::Relaxed);

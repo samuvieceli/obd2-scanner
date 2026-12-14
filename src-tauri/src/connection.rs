@@ -372,47 +372,54 @@ pub(crate) fn set_live(
     Ok(())
 }
 
+pub(crate) fn performance_event_inner(
+    state: &AppState,
+    connection_id: u64,
+    link_revision: Option<u64>,
+    recording_id: Option<&str>,
+    test: &str,
+    precise: bool,
+    performance: obd_core::session::PerformanceEvent,
+) -> bool {
+    if !matches!(test, "0-100" | "100-0" | "40-80" | "80-120") || state.is_demo() {
+        return false;
+    }
+    let recorded = state
+        .with_recording_gate(Some(connection_id), link_revision, |r| {
+            let Some(expected_id) = recording_id else {
+                return true;
+            };
+            if r.active_id() != Some(expected_id) || r.active_is_demo() {
+                return false;
+            }
+            r.push_event(obd_core::session::Event {
+                kind: if precise { "performance_precise" } else { "performance" }.into(),
+                code: test.into(),
+                performance: Some(performance.clone()),
+                ..Default::default()
+            })
+        })
+        .unwrap_or(false);
+    if recorded {
+        debug::perf(
+            "performance test",
+            serde_json::json!({ "test": test, "precise": precise, "event": performance }),
+        );
+    }
+    recorded
+}
+
 #[tauri::command]
 pub(crate) fn performance_event(
     state: State<'_, AppState>,
     connection_id: u64,
+    link_revision: Option<u64>,
     recording_id: Option<String>,
     test: String,
     precise: bool,
     performance: obd_core::session::PerformanceEvent,
-) {
-    if !matches!(test.as_str(), "0-100" | "100-0" | "40-80" | "80-120") {
-        return;
-    }
-    let guard = state.worker.lock().unwrap();
-    if guard
-        .as_ref()
-        .is_none_or(|w| w.connection_id != connection_id)
-    {
-        return;
-    }
-    debug::perf(
-        "performance test",
-        serde_json::json!({
-            "test": test,
-            "precise": precise,
-            "event": performance,
-        }),
-    );
-    let mut recorder = state.recorder.lock().unwrap();
-    if recording_id.is_some() && recorder.active_id() == recording_id.as_deref() {
-        recorder.push_event(obd_core::session::Event {
-            kind: if precise {
-                "performance_precise"
-            } else {
-                "performance"
-            }
-            .into(),
-            code: test,
-            performance: Some(performance),
-            ..Default::default()
-        });
-    }
+) -> bool {
+    performance_event_inner(&state, connection_id, link_revision, recording_id.as_deref(), &test, precise, performance)
 }
 
 /// Checks a connection profile (faster live readings) on this adapter and

@@ -517,9 +517,15 @@ export const api = {
   disconnect: () => invoke<void>("disconnect"),
   setLive: (keys: string[], polling: boolean, mode?: "normal" | "guided" | "performance" | "precise", connectionId?: number) =>
     invoke<void>("set_live", { keys, polling, mode, connectionId }),
-  performanceEvent: (connectionId: number, recordingId: string | null, test: import("./perf").PerfTestId,
-    precise: boolean, performance: PerformanceEvent) =>
-    invoke<void>("performance_event", { connectionId, recordingId, test, precise, performance }),
+  performanceEvent: (
+    connectionId: number,
+    recordingId: string | null,
+    test: import("./perf").PerfTestId,
+    precise: boolean,
+    performance: PerformanceEvent,
+    linkRevision?: number,
+  ) =>
+    invoke<boolean>("performance_event", { connectionId, linkRevision, recordingId, test, precise, performance }),
   readDtcs: (lang: string) =>
     invoke<DtcReport>("read_dtcs", { lang }).then((r) => {
       const fix = gbDtc(gb(lang));
@@ -557,8 +563,10 @@ export const api = {
   stopRecording: (recordingId: string | null) => invoke<RecordingStatus>("stop_recording", { recordingId }),
   setRecordingSuspended: (connectionId: number, linkRevision: number, suspended: boolean) =>
     invoke<void>("set_recording_suspended", { connectionId, linkRevision, suspended }),
-  addMark: () => invoke<RecordingStatus>("add_mark"),
-  recordAlertEvent: (key: string) => invoke<boolean>("record_alert_event", { key }),
+  addMark: (connectionId?: number, linkRevision?: number, recordingId?: string | null) =>
+    invoke<RecordingStatus>("add_mark", { connectionId, linkRevision, recordingId }),
+  recordAlertEvent: (key: string, connectionId?: number, linkRevision?: number, recordingId?: string | null) =>
+    invoke<boolean>("record_alert_event", { key, connectionId, linkRevision, recordingId }),
   addRecordingDiagnostics: (id: string, snapshot: DiagnosticSnapshot, linkRevision: number) =>
     invoke<boolean>("add_recording_diagnostics", { id, snapshot, linkRevision }),
   /** Report of the recording saved at `path`, or of the last recording. */

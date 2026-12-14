@@ -107,6 +107,31 @@ describe("alert diary", () => {
     expect(alerts.activeAlerts.has("rpm")).toBe(true);
     expect(debugEvent).not.toHaveBeenCalled();
   });
+
+  it("sends link context and does not consume cooldown when backend rejects a suspended alert", async () => {
+    const { send, state, recordAlertEvent } = await setup();
+    state.connection = "connected";
+    state.connectionId = 7;
+    state.linkRevision = 2;
+    state.carSave = "saving";
+    state.recording = { ...state.recording, recording: true, activeId: "rec-7" };
+    recordAlertEvent.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+
+    send({ rpm: 7000 });
+    send({ rpm: 7100 });
+    await Promise.resolve();
+    expect(recordAlertEvent).toHaveBeenNthCalledWith(1, "rpm", 7, 2, "rec-7");
+
+    // Clear and trigger again immediately: because the first attempt was rejected,
+    // cooldown was NOT marked and the second attempt is sent with the new revision.
+    send({ rpm: 5000 });
+    send({ rpm: 5000 });
+    state.linkRevision = 3;
+    send({ rpm: 7000 });
+    send({ rpm: 7100 });
+    await Promise.resolve();
+    expect(recordAlertEvent).toHaveBeenNthCalledWith(2, "rpm", 7, 3, "rec-7");
+  });
 });
 
 describe("confirmation", () => {

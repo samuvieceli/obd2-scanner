@@ -78,6 +78,16 @@ impl FaultChecks {
         }
         let now = Instant::now();
         let generation = link.generation;
+        let expected_revision = {
+            let gate = link.recording_gate.lock().unwrap();
+            if gate.suspended {
+                return Flow::Go;
+            }
+            gate.revision
+        };
+        let Some(expected_id) = recorder.lock().unwrap().active_id().map(str::to_owned) else {
+            return Flow::Go;
+        };
         let mut read_lists = false;
         if self.status_refused < CHECK_GIVE_UP && now >= self.next_status {
             self.next_status = now + STATUS_EVERY;
@@ -128,7 +138,13 @@ impl FaultChecks {
         } else {
             None
         };
-        if link.generation != generation {
+        if link.generation != generation
+            || !link
+                .recording_gate
+                .lock()
+                .unwrap()
+                .allows_recording(Some(expected_revision))
+        {
             return Flow::Go;
         }
         let stored_codes = stored.as_deref().map(codes);
@@ -145,15 +161,14 @@ impl FaultChecks {
         let app = link.app.clone();
         let state = app.state::<crate::AppState>();
         let lang = state.lang.0.lock().unwrap().clone();
-        let (recording, status) = {
-            let mut r = recorder.lock().unwrap();
-            let mut recording = None;
-            for f in &faults {
-                recording = r.event_at(detected, f.kind, &f.code);
-            }
-            (recording, crate::recording_status(&r))
-        };
-        let Some((id, t_ms)) = recording else {
+        let Some((id, t_ms, status)) = record_detected_faults(
+            recorder,
+            &link.recording_gate,
+            expected_revision,
+            &expected_id,
+            detected,
+            &faults,
+        ) else {
             return Flow::Go;
         };
         let _ = app.emit("recording-status", status);
@@ -204,25 +219,132 @@ impl FaultChecks {
             freeze: freeze.and_then(|f| serde_json::to_value(f).ok()),
             ..Snapshot::default()
         };
-        let active = {
-            let mut recorder = recorder.lock().unwrap();
-            let active = recorder.active_id() == Some(id.as_str());
-            recorder.attach_at(&id, Some(t_ms), &mut snap);
-            active
-        };
-        if !active {
+        let attach = attach_fault_snapshot(
+            recorder,
+            &link.recording_gate,
+            expected_revision,
+            &id,
+            t_ms,
+            &mut snap,
+        );
+        if attach == FaultAttach::Archived {
+            let gate = Arc::clone(&link.recording_gate);
             tauri::async_runtime::spawn_blocking(move || {
                 let state = app.state::<crate::AppState>();
+                let valid = || {
+                    gate.lock().unwrap().allows_recording(Some(expected_revision))
+                        && state.link_revision.load(Ordering::Acquire) == expected_revision
+                };
+                if !valid() {
+                    return;
+                }
                 let archive = state.history_io.lock().unwrap();
-                if crate::history::append_diagnostics_locked(&state, &archive, &id, snap, true)
-                    .unwrap_or(false)
+                if valid()
+                    && crate::history::append_diagnostics_locked(&state, &archive, &id, snap, true)
+                        .unwrap_or(false)
                 {
-                    state
-                        .postprocess
-                        .enqueue(&state.protected_sources, id, None);
+                    state.postprocess.enqueue(&state.protected_sources, id, None);
                 }
             });
         }
         Flow::Go
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum FaultAttach { Active, Archived, Rejected }
+
+/// Inserts newly detected fault events while preserving `recorder -> recording_gate`.
+pub(super) fn record_detected_faults(
+    recorder: &Mutex<Recorder>,
+    gate: &Mutex<RecordingGate>,
+    expected_revision: u64,
+    expected_id: &str,
+    detected: Instant,
+    faults: &[obd_core::fault_watch::Fault],
+) -> Option<(String, u64, crate::RecordingStatus)> {
+    let mut r = recorder.lock().unwrap();
+    let gate = gate.lock().unwrap();
+    if !gate.allows_recording(Some(expected_revision))
+        || r.active_id() != Some(expected_id)
+        || r.active_is_demo()
+    {
+        return None;
+    }
+    let recording = faults.iter().fold(None, |_, f| r.event_at(detected, f.kind, &f.code));
+    let (id, t_ms) = recording?;
+    Some((id, t_ms, crate::recording_status(&r)))
+}
+
+/// Attaches the follow-up DTC / freeze-frame snapshot while preserving `recorder -> recording_gate`.
+pub(super) fn attach_fault_snapshot(
+    recorder: &Mutex<Recorder>,
+    gate: &Mutex<RecordingGate>,
+    expected_revision: u64,
+    id: &str,
+    t_ms: u64,
+    snap: &mut Snapshot,
+) -> FaultAttach {
+    let mut r = recorder.lock().unwrap();
+    let gate = gate.lock().unwrap();
+    let last_demo = r
+        .last_capture
+        .as_ref()
+        .is_some_and(|(capture, _, _)| capture.id == id && capture.vehicle.demo);
+    if !gate.allows_recording(Some(expected_revision)) || r.active_is_demo() || last_demo {
+        return FaultAttach::Rejected;
+    }
+    let active = r.active_id() == Some(id);
+    let attached = r.attach_at(id, Some(t_ms), snap);
+    if active {
+        FaultAttach::Active
+    } else if attached {
+        FaultAttach::Archived
+    } else {
+        FaultAttach::Rejected
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use obd_core::fault_watch::Fault;
+
+    fn start_real(recorder: &Mutex<Recorder>, profile: &str) -> String {
+        let mut r = recorder.lock().unwrap();
+        let _ = r.stop();
+        r.start(
+            obd_core::session::Session { adapter: "ELM327 (USB)".into(), ..Default::default() },
+            crate::history::HistoryVehicle { profile_id: Some(profile.into()), profile_name: Some(profile.into()), ..Default::default() },
+        );
+        r.active_id().unwrap().to_owned()
+    }
+
+    #[test]
+    fn m8_fault_insertion_and_snapshot_respect_suspension_revision_and_recording_id() {
+        let recorder = Mutex::new(Recorder::default());
+        let gate = Mutex::new(RecordingGate { revision: 3, suspended: false });
+        let id_a = start_real(&recorder, "car-a");
+        let fault = [Fault { kind: "dtc_stored", code: "P0300".into() }];
+
+        gate.lock().unwrap().suspended = true;
+        assert!(record_detected_faults(&recorder, &gate, 3, &id_a, Instant::now(), &fault).is_none());
+        assert!(recorder.lock().unwrap().events().is_empty());
+
+        { let mut g = gate.lock().unwrap(); g.revision = 4; g.suspended = false; }
+        assert!(record_detected_faults(&recorder, &gate, 3, &id_a, Instant::now(), &fault).is_none());
+        let (rec_id, t_ms, _) = record_detected_faults(&recorder, &gate, 4, &id_a, Instant::now(), &fault).expect("confirmed revision");
+        assert_eq!(rec_id, id_a);
+        assert_eq!(recorder.lock().unwrap().events().len(), 1);
+
+        gate.lock().unwrap().suspended = true;
+        let mut snap = Snapshot { dtcs: Some(serde_json::json!({"stored": ["P0300"]})), ..Snapshot::default() };
+        assert_eq!(attach_fault_snapshot(&recorder, &gate, 4, &id_a, t_ms, &mut snap), FaultAttach::Rejected);
+
+        gate.lock().unwrap().suspended = false;
+        let id_b = start_real(&recorder, "car-b");
+        assert_ne!(id_a, id_b);
+        assert!(record_detected_faults(&recorder, &gate, 4, &id_a, Instant::now(), &fault).is_none());
+        assert!(recorder.lock().unwrap().events().is_empty());
     }
 }
