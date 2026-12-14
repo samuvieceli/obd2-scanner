@@ -91,8 +91,7 @@ function fuelCategory(fuel: string | null | undefined, ethanolPct: number | unde
 function sameFuelContext(currentFuel: string | null | undefined, ethanolPct: number | undefined, baseline: HistoryBaseline): boolean {
   const cur = fuelCategory(currentFuel, ethanolPct);
   const base = fuelCategory(baseline.fuelType, baseline.ethanolPercent ?? undefined);
-  if (cur && base) return cur === base;
-  return !cur && !base || cur === null || base === null;
+  return cur !== null && base !== null && cur === base;
 }
 
 const SEVERITY_RANK: Record<Severity, number> = { ok: 0, info: 1, warning: 2, critical: 3 };
@@ -192,6 +191,9 @@ function historicalComparisonHtml(r: RecordingReport, opts?: ReportOptions): str
   if (!baselines || !baselines.length) return "";
   const curEth = r.stats.find((s) => s.key === "ethanol_percent");
   const curEthAvg = curEth ? (curEth.time_avg ?? curEth.avg) : undefined;
+  if (fuelCategory(opts.currentFuel, curEthAvg) === null) {
+    return `<h2>${e(t("report.historyCompareTitle"))}</h2><p class="muted">${e(t("report.historyCompareUnknownFuel"))}</p>`;
+  }
   const compatible = baselines.filter((b) => sameFuelContext(opts.currentFuel, curEthAvg, b));
   if (compatible.length < 3) {
     return `<h2>${e(t("report.historyCompareTitle"))}</h2><p class="muted">${e(t("report.historyCompareNeedMore", { have: compatible.length }))}</p>`;

@@ -1899,6 +1899,7 @@ const ptBR = {
     linkHealthLatency: "Latência P50 por ECU",
     historyCompareTitle: "Comparação histórica deste veículo",
     historyCompareNeedMore: "São necessárias pelo menos 3 sessões compatíveis anteriores (mesmo perfil e contexto de combustível) para comparação confiável (atual: {have}).",
+    historyCompareUnknownFuel: "O combustível desta gravação não foi registrado; a comparação histórica foi omitida para evitar misturar combustíveis diferentes.",
     historyCompareDesc: "Comparado a {count} sessões anteriores compatíveis (mesmo combustível):",
     historyCompareParam: "Parâmetro",
     historyCompareCurrent: "Sessão atual",

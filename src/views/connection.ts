@@ -659,9 +659,10 @@ export function mount(root: HTMLElement) {
       if (!current()) return;
       toast(errorText(e), "error");
       bleDevices = [];
+    } finally {
+      scanning = false;
+      if (!disposed && state.connection === "disconnected") renderFormArea();
     }
-    scanning = false;
-    if (state.connection === "disconnected") renderFormArea();
   };
 
   const numberField = (label: string, value: number, set: (v: number) => void, min = 100, max = 60000) =>

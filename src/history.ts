@@ -185,6 +185,21 @@ function askAiButton(item: HistoryEntry): HTMLElement {
   return btn;
 }
 
+/**
+ * Resolves the fuel context for a recording report without ever borrowing the
+ * active profile of a different vehicle (M13): uses the recording's own fuel or
+ * detected ethanol blend first, falling back only to the recording's identified
+ * owner profile (never to another active car or removed profile).
+ */
+export function reportFuelContext(item: HistoryEntry | null): string | null {
+  if (!item) return null;
+  if (item.baseline?.fuelType) return item.baseline.fuelType;
+  if (item.baseline?.ethanolPercent != null && Number.isFinite(item.baseline.ethanolPercent)) {
+    return item.baseline.ethanolPercent >= 50 ? "flex_ethanol" : "flex_gasoline";
+  }
+  return ownerProfile(item.vehicle)?.fuel ?? null;
+}
+
 export async function openHistoryReport(
   report: Parameters<typeof buildReportHtml>[0],
   item: HistoryEntry | null,
@@ -215,7 +230,7 @@ export async function openHistoryReport(
     }
   }
   const canExportItem = item ? canExportHistoryItem(item.vehicle.demo) : false;
-  const currentFuel = profile()?.fuel ?? null;
+  const currentFuel = reportFuelContext(item);
   openReport(
     buildReportHtml(report, name, { privacy, baselines, currentFuel }),
     item ? historyFileName(item) : undefined,
