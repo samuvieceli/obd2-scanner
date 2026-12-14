@@ -4,7 +4,7 @@ import { STANDARD_PROFILE, prefs, profile, type Profile } from "./prefs";
 import { normalizeVin } from "./vin";
 import { diagnosticsSaved } from "./recording-diagnostics";
 import { emit, isDemo, notSaving, state } from "./store";
-import { canImportVehicleData, recordingIsDemo } from "./recording-owner";
+import { canExportHistoryItem, canImportVehicleData, recordingIsDemo } from "./recording-owner";
 import { exportPrivacy, setExportPrivacy } from "./privacy";
 import { askAi } from "./analysis-export";
 import { activeOpener, busy, button, errorText, h, restoreFocus, toast } from "./ui";
@@ -191,6 +191,7 @@ export async function openHistoryReport(
   name?: string,
   previewOnly = false,
 ) {
+  if (isDemo() || item?.vehicle.demo) return;
   const keep = item ? () => keepHistoryItem(item.id) : undefined;
   let privacy: "private" | "full" = "private";
   let baselines: HistoryBaseline[] = [];
@@ -200,6 +201,7 @@ export async function openHistoryReport(
         api.getPrivacy().catch(() => "private" as const),
         item ? api.historyList().catch(() => []) : Promise.resolve([]),
       ]);
+      if (isDemo()) return;
       privacy = priv;
       setExportPrivacy(priv);
       if (item) {
@@ -212,14 +214,15 @@ export async function openHistoryReport(
       /* fallback defaults */
     }
   }
+  const canExportItem = item ? canExportHistoryItem(item.vehicle.demo) : false;
   const currentFuel = profile()?.fuel ?? null;
   openReport(
     buildReportHtml(report, name, { privacy, baselines, currentFuel }),
     item ? historyFileName(item) : undefined,
     keep,
     item?.saved,
-    previewOnly,
-    item && !isDemo() ? () => askAiButton(item) : undefined,
+    previewOnly || (item ? !canExportItem : false),
+    item && canExportItem ? () => askAiButton(item) : undefined,
   );
 }
 
@@ -231,6 +234,7 @@ export async function openExternalRecordingReport(path: string, name?: string) {
   if (previewOnly) toast(t("carSave.reportPreview"), "info");
   if (isDemo()) return;
   const report = await api.recordingReport(path);
+  if (isDemo()) return;
   await openHistoryReport(report, null, name, previewOnly || !canImportVehicleData());
 }
 
@@ -243,8 +247,9 @@ export async function openSavedSessionReport(recordingId: string) {
     api.historyReadReport(entryId),
     api.historyList().catch(() => [] as HistoryEntry[]),
   ]);
+  if (isDemo()) return;
   const item = items.find((entry) => entry.id === entryId) ?? null;
-  const previewOnly = !canImportVehicleData() || !item;
+  const previewOnly = !item || !canExportHistoryItem(item.vehicle.demo);
   if (previewOnly) toast(t("carSave.reportPreview"), "info");
   await openHistoryReport(report, item, undefined, previewOnly);
 }

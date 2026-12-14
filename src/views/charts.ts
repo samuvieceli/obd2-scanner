@@ -14,7 +14,7 @@ import { CHART_PRESETS, chartPresetKeys, matchChartPreset, type ChartPresetId } 
 import { cssVar } from "../theme";
 import { busy, button, clear, decimalsFor, displayValue, errorText, h, pidMatches, pidPickerText, pidTip, timestampForFile, toast, unitOf } from "../ui";
 import { fmtNum } from "../i18n";
-import { canImportVehicleData, recordingIsDemo } from "../recording-owner";
+import { canExportHistoryItem, canImportVehicleData, recordingIsDemo } from "../recording-owner";
 import { historyFileName, type RecordingAnnotation } from "../history";
 import { copyCard, drawCard } from "../share";
 import { jumpToFault, recordingDurationMs, recordingKeys, seek } from "../playback";
@@ -852,7 +852,7 @@ export function mount(root: HTMLElement) {
   const archiveId = archive?.id;
   const canExportExcerpt = () => !disposed && !!archiveId && archive?.kind === "session"
     && state.viewSession === viewing && viewing?.archive?.id === archiveId && viewing.session === recording
-    && !archive.vehicle.demo && canExport() && duration > 0;
+    && canExportHistoryItem(archive.vehicle.demo) && canExport() && duration > 0;
   const exportExcerpt = async () => {
     if (!archive || !archiveId || !canExportExcerpt()) return;
     const format = excerptFormatSel.value as "csv" | "csv_br" | "json" | "md";
@@ -1082,9 +1082,18 @@ export function mount(root: HTMLElement) {
       fullStatistics.clear();
       renderAll();
     }),
+    on("car-save", () => {
+      if (archive) {
+        refreshAnnotations();
+        syncExcerptControls();
+      }
+    }),
     // Connecting tells which parameters the car answers.
     on("connection", () => {
-      if (archive) refreshAnnotations();
+      if (archive) {
+        refreshAnnotations();
+        syncExcerptControls();
+      }
       if (selected().join() !== builtKeys.join()) {
         renderAll();
         return;
