@@ -132,18 +132,17 @@ fn is_local_drive(_: &Path) -> bool {
 }
 
 /// Writes a file so that a failure halfway never destroys what was there:
-/// the data goes to a temporary file beside it, is flushed to the disk and
-/// only then replaces the destination.
+/// the data goes to an exclusive temporary file beside it, is flushed to the
+/// disk and only then replaces the destination with bounded transient retry.
 pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
-    replace_with(path, |temp| {
-        let mut file = std::fs::File::create(temp)?;
+    replace_with(path, |mut file| {
         std::io::Write::write_all(&mut file, data)?;
         file.sync_all()
     })
 }
 
-/// Streams into a buffered temporary file, flushes/syncs it, and atomically
-/// replaces `path`.
+/// Streams into a buffered exclusive temporary file, flushes/syncs it, and
+/// atomically replaces `path`.
 pub fn write_atomic_with(
     path: &Path,
     write: impl FnOnce(&mut std::io::BufWriter<std::fs::File>) -> std::io::Result<()>,
@@ -172,8 +171,8 @@ fn write_checked(
     write: impl FnOnce(&mut std::io::BufWriter<std::fs::File>) -> std::io::Result<()>,
     check: impl FnOnce() -> std::io::Result<()>,
 ) -> std::io::Result<()> {
-    replace_with(path, |temp| {
-        let mut writer = std::io::BufWriter::new(std::fs::File::create(temp)?);
+    replace_with(path, |file| {
+        let mut writer = std::io::BufWriter::new(file);
         write(&mut writer)?;
         std::io::Write::flush(&mut writer)?;
         writer.get_ref().sync_all()?;
@@ -183,28 +182,18 @@ fn write_checked(
 
 /// Same as [`write_atomic`] for a file that already exists elsewhere (copied).
 pub fn copy_atomic(from: &Path, path: &Path) -> std::io::Result<()> {
-    replace_with(path, |temp| {
-        std::fs::copy(from, temp)?;
-        // Windows only flushes a file opened for writing.
-        std::fs::OpenOptions::new()
-            .write(true)
-            .open(temp)?
-            .sync_all()
+    let mut source = std::fs::File::open(from)?;
+    replace_with(path, |mut file| {
+        std::io::copy(&mut source, &mut file)?;
+        file.sync_all()
     })
 }
 
 fn replace_with(
     path: &Path,
-    fill: impl FnOnce(&Path) -> std::io::Result<()>,
+    fill: impl FnOnce(std::fs::File) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
-    let mut name = path.file_name().unwrap_or_default().to_os_string();
-    name.push(format!(".{}.tmp", uuid::Uuid::new_v4().simple()));
-    let temp = path.with_file_name(name);
-    let result = fill(&temp).and_then(|()| std::fs::rename(&temp, path));
-    if result.is_err() {
-        let _ = std::fs::remove_file(&temp);
-    }
-    result
+    obd_ai::replace_file_with(path, fill)
 }
 
 /// Removes temporary files (`*.tmp`) left beside the real ones when the
@@ -483,6 +472,60 @@ mod tests {
         let names: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().collect();
         assert_eq!(names.len(), 2, "no temporary file left: {names:?}");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn atomic_write_recovers_from_transient_lock_and_preserves_original_on_stream_error() {
+        let dir = std::env::temp_dir().join(format!("obd2-m6-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("estado.json");
+        write_atomic(&file, b"original").unwrap();
+
+        // Mid-stream write failure keeps original readable and leaves no `.tmp`.
+        let err = write_atomic_with(&file, |out| {
+            std::io::Write::write_all(out, b"partial")?;
+            Err(std::io::Error::other("disk full"))
+        })
+        .unwrap_err();
+        assert!(err.to_string().contains("disk full"));
+        assert_eq!(std::fs::read(&file).unwrap(), b"original");
+
+        // Destination as directory fails permanently without leaving `.tmp`.
+        let subdir = dir.join("pasta");
+        std::fs::create_dir(&subdir).unwrap();
+        assert!(write_atomic(&subdir, b"nope").is_err());
+
+        // Transient Windows sharing lock released shortly after allows replacement.
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            use std::sync::{Arc, Barrier};
+            let locked = Arc::new(Barrier::new(2));
+            let locked_bg = Arc::clone(&locked);
+            let file_bg = file.clone();
+            let holder = std::thread::spawn(move || {
+                let guard = std::fs::OpenOptions::new()
+                    .read(true)
+                    .share_mode(0)
+                    .open(&file_bg)
+                    .unwrap();
+                locked_bg.wait();
+                std::thread::sleep(Duration::from_millis(30));
+                drop(guard);
+            });
+            locked.wait();
+            write_atomic(&file, b"updated").unwrap();
+            holder.join().unwrap();
+            assert_eq!(std::fs::read(&file).unwrap(), b"updated");
+        }
+
+        let leftovers: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.path().extension().is_some_and(|ext| ext == "tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "leftover temps: {leftovers:?}");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
