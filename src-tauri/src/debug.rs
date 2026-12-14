@@ -198,6 +198,30 @@ impl SessionDebugHub {
             active: None,
         }
     }
+
+    fn begin_recording(&mut self, id: &str, started_at_unix_ms: u64) -> bool {
+        if self.demo {
+            return false;
+        }
+        if self.active.as_ref().is_some_and(|(cur, _)| cur == id) {
+            return false;
+        }
+        let col = SessionDebugCollector::start(started_at_unix_ms, &mut self.ring);
+        self.active = Some((id.to_owned(), col));
+        true
+    }
+
+    fn finish_recording(&mut self, id: &str) -> Option<Arc<SessionDebugCollector>> {
+        if self.demo {
+            self.active = None;
+            return None;
+        }
+        if self.active.as_ref().is_some_and(|(cur, _)| cur == id) {
+            let (_, col) = self.active.take().unwrap();
+            return Some(Arc::new(col));
+        }
+        None
+    }
 }
 
 static SESSION_DEBUG: Mutex<SessionDebugHub> = Mutex::new(SessionDebugHub::new());
@@ -216,25 +240,13 @@ pub(crate) fn set_demo_capture(demo: bool) {
 
 pub(crate) fn begin_recording(id: &str, started_at_unix_ms: u64) {
     if let Ok(mut hub) = SESSION_DEBUG.lock() {
-        if hub.demo {
-            return;
-        }
-        let col = SessionDebugCollector::start(started_at_unix_ms, &mut hub.ring);
-        hub.active = Some((id.to_owned(), col));
+        hub.begin_recording(id, started_at_unix_ms);
     }
 }
 
 pub(crate) fn finish_recording(id: &str) -> Option<Arc<SessionDebugCollector>> {
     let mut hub = SESSION_DEBUG.lock().ok()?;
-    if hub.demo {
-        hub.active = None;
-        return None;
-    }
-    if hub.active.as_ref().is_some_and(|(cur, _)| cur == id) {
-        let (_, col) = hub.active.take().unwrap();
-        return Some(Arc::new(col));
-    }
-    None
+    hub.finish_recording(id)
 }
 
 pub(crate) fn collector_active() -> bool {
@@ -941,6 +953,41 @@ mod demo_tests {
         link("demo link", None);
         error("demo error", None);
         perf("demo perf", serde_json::json!({}));
+    }
+
+    #[test]
+    fn session_debug_hub_starts_once_per_id_and_isolates_next_session() {
+        let mut hub = SessionDebugHub::new();
+        assert!(hub.begin_recording("rec-1", 10_000));
+        if let Some((_, col)) = &mut hub.active {
+            col.push(CapturedEvent::new(now_ms(), Cat::Link, None, None, "ev-1", None));
+        }
+        // Repeated start for the same ID must be a no-op preserving accumulated events and clock.
+        assert!(!hub.begin_recording("rec-1", 20_000));
+        let col1 = hub.finish_recording("rec-1").unwrap();
+        let mut b1 = Vec::new();
+        col1.write_jsonl(&mut b1).unwrap();
+        let s1 = String::from_utf8(b1).unwrap();
+        assert!(s1.contains("ev-1"));
+        assert!(s1.contains("\"started_at_unix_ms\":10000"));
+
+        // Different ID gets an independent collector.
+        assert!(hub.begin_recording("rec-2", 30_000));
+        if let Some((_, col)) = &mut hub.active {
+            col.push(CapturedEvent::new(now_ms(), Cat::Link, None, None, "ev-2", None));
+        }
+        let col2 = hub.finish_recording("rec-2").unwrap();
+        let mut b2 = Vec::new();
+        col2.write_jsonl(&mut b2).unwrap();
+        let s2 = String::from_utf8(b2).unwrap();
+        assert!(!s2.contains("ev-1"));
+        assert!(s2.contains("ev-2"));
+        assert!(s2.contains("\"started_at_unix_ms\":30000"));
+
+        // Demo mode never starts a collector.
+        hub.demo = true;
+        assert!(!hub.begin_recording("rec-demo", 40_000));
+        assert!(hub.finish_recording("rec-demo").is_none());
     }
 
     #[test]

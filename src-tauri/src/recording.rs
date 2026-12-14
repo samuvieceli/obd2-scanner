@@ -134,29 +134,39 @@ pub(crate) async fn start_recording(
             ));
         }
         template.fuel_snapshot = fuel_snapshot;
-        let mut r = state.recorder.lock().unwrap();
-        if state.postprocess.is_closing() || r.pending_save.is_some() {
-            return Err(CmdError::other("history_io", "recording is being saved"));
-        }
-        r.start(template, vehicle);
-        if let Some(id) = r.active_id().map(str::to_owned) {
-            if !r.active_is_demo()
-                && let Some(started_ms) = r.started_at()
-            {
-                debug::begin_recording(&id, started_ms);
-            }
-            let mut scopes = state.recording_scope.lock().unwrap();
-            if !scopes.iter().any(|(known, _)| *known == id) {
-                scopes.retain(|(_, attempt)| !attempt.load(Ordering::Relaxed));
-                if scopes.len() >= 32 {
-                    scopes.pop_front();
-                }
-                scopes.push_back((id.to_owned(), attempt));
-            }
-        }
-        Ok(recording_status(&r))
+        start_recording_locked(&state, template, vehicle, attempt)
     })
     .await
+}
+
+fn start_recording_locked(
+    state: &AppState,
+    template: Session,
+    vehicle: history::HistoryVehicle,
+    attempt: Arc<AtomicBool>,
+) -> CmdResult<RecordingStatus> {
+    let mut r = state.recorder.lock().unwrap();
+    if state.postprocess.is_closing() || r.pending_save.is_some() {
+        return Err(CmdError::other("history_io", "recording is being saved"));
+    }
+    let started = r.start(template, vehicle);
+    if let Some(id) = r.active_id().map(str::to_owned) {
+        if started
+            && !r.active_is_demo()
+            && let Some(started_ms) = r.started_at()
+        {
+            debug::begin_recording(&id, started_ms);
+        }
+        let mut scopes = state.recording_scope.lock().unwrap();
+        if !scopes.iter().any(|(known, _)| *known == id) {
+            scopes.retain(|(_, attempt)| !attempt.load(Ordering::Relaxed));
+            if scopes.len() >= 32 {
+                scopes.pop_front();
+            }
+            scopes.push_back((id.to_owned(), attempt));
+        }
+    }
+    Ok(recording_status(&r))
 }
 
 /// Pauses recording when the active link's vehicle is temporarily uncertain.
@@ -372,4 +382,63 @@ pub(crate) async fn set_privacy(
         Ok(())
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repeated_recording_start_keeps_id_clock_and_debug_events() {
+        let state = AppState::default();
+        debug::set_demo_capture(false);
+        let vehicle = history::HistoryVehicle {
+            profile_id: Some("car-m7".into()),
+            profile_name: Some("Carro M7".into()),
+            ..Default::default()
+        };
+        let t1 = Session {
+            adapter: "ELM327 (USB)".into(),
+            ..Default::default()
+        };
+        let attempt = Arc::new(AtomicBool::new(false));
+        let status1 =
+            start_recording_locked(&state, t1.clone(), vehicle.clone(), Arc::clone(&attempt))
+                .unwrap();
+        let id1 = status1.active_id.clone().unwrap();
+        let started1 = status1.started_at_unix_ms.unwrap();
+        debug::link("m7-first-event", None);
+
+        // Repeat start_recording_locked AND direct begin_recording on the same ID.
+        let status_repeat =
+            start_recording_locked(&state, t1.clone(), vehicle.clone(), Arc::clone(&attempt))
+                .unwrap();
+        assert_eq!(status_repeat.active_id.as_deref(), Some(id1.as_str()));
+        assert_eq!(status_repeat.started_at_unix_ms, Some(started1));
+        debug::begin_recording(&id1, started1 + 5_000);
+        debug::link("m7-second-event", None);
+
+        let col1 = debug::finish_recording(&id1).expect("collector must exist");
+        let _ = state.recorder.lock().unwrap().stop();
+        let mut buf1 = Vec::new();
+        col1.write_jsonl(&mut buf1).unwrap();
+        let jsonl1 = String::from_utf8(buf1).unwrap();
+        assert!(jsonl1.contains("m7-first-event"));
+        assert!(jsonl1.contains("m7-second-event"));
+        assert!(jsonl1.contains(&format!("\"started_at_unix_ms\":{started1}")));
+
+        // Next recording must get a new ID and an independent collector.
+        let status2 = start_recording_locked(&state, t1, vehicle, attempt).unwrap();
+        let id2 = status2.active_id.unwrap();
+        assert_ne!(id2, id1);
+        debug::link("m7-next-session-event", None);
+        let col2 = debug::finish_recording(&id2).expect("next collector must exist");
+        let _ = state.recorder.lock().unwrap().stop();
+        let mut buf2 = Vec::new();
+        col2.write_jsonl(&mut buf2).unwrap();
+        let jsonl2 = String::from_utf8(buf2).unwrap();
+        assert!(!jsonl2.contains("m7-first-event"));
+        assert!(!jsonl2.contains("m7-second-event"));
+        assert!(jsonl2.contains("m7-next-session-event"));
+    }
 }
