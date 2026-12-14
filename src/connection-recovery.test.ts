@@ -109,6 +109,49 @@ it("keeps a completed demo drive out of history when disconnect clears the adapt
   }
 });
 
+it("unblocks a real retry without allowing saving after a failed or empty first read", async () => {
+  state.connection = "connected";
+  state.connectionId++;
+  state.adapter = adapter;
+  state.vehicle = null;
+  state.carSave = "pending";
+  state.identifyingVehicle = true;
+  const read = vi.spyOn(api, "readVehicleInfo").mockRejectedValueOnce(new Error("timeout")).mockResolvedValueOnce(undefined as never);
+  try {
+    await identifyVehicleAfterConnect();
+    expect(state.identifyingVehicle).toBe(false);
+    expect(state.carSave).toBe("pending");
+    await recheckVehicle(null, true);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(state.identifyingVehicle).toBe(false);
+    expect(state.vehicle).toBeNull();
+    expect(state.carSave).toBe("pending");
+  } finally { markDisconnected(); }
+});
+
+it.each(["connection", "revision", "same"])("does not end a newer identity check after a stale response (%s)", async change => {
+  state.connection = "connected";
+  state.adapter = adapter;
+  state.vehicle = null;
+  state.identifyingVehicle = true;
+  const pending: ((value: VehicleInfo) => void)[] = [];
+  vi.spyOn(api, "readVehicleInfo").mockImplementation(() => new Promise(resolve => pending.push(resolve)));
+  try {
+    const first = identifyVehicleAfterConnect();
+    if (change === "connection") state.connectionId++;
+    if (change === "revision") state.linkRevision++;
+    const second = identifyVehicleAfterConnect();
+    pending[0]({ adapter, identity: { vin: null, calibration_id: null, ecu_name: null }, vinInfo: null, batteryVoltage: null });
+    await first;
+    expect(state.identifyingVehicle).toBe(true);
+    expect(state.vehicle).toBeNull();
+    markDisconnected();
+    pending[1](undefined as never);
+    await second;
+    expect(state.identifyingVehicle).toBe(false);
+  } finally { markDisconnected(); }
+});
+
 it("suggests the ignition only after the car has been silent for a while", () => {
   state.connection = "connecting";
   state.connectionId = 41;

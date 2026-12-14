@@ -705,7 +705,7 @@ async function boot() {
         state.link = s;
         emit("link");
         emit("connection");
-        if (state.identifyingVehicle) {
+        if (connection.awaitingIdentification()) {
           if (s.adapter) state.adapter = s.adapter;
         } else {
           await connection.recheckVehicle(s.adapter);
@@ -716,7 +716,7 @@ async function boot() {
       }
       state.link = null;
       state.vehicleError = null;
-      if (state.identifyingVehicle) void connection.identifyVehicleAfterConnect();
+      if (connection.awaitingIdentification()) void connection.identifyVehicleAfterConnect();
       if ((!hadSupportList || state.problemPanel) && state.polling) {
         void api.setLive(readKeys(), true).catch((error) => toast(errorText(error), "error"));
       }

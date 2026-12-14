@@ -533,6 +533,7 @@ const enUS: Messages = {
     vehicleWaiting: "The adapter responds. Turn on the ignition or engine to resume readings.",
     ignitionHint: "The adapter answered, but the car has not yet. Check that the ignition is on (key in the ON position or engine running).",
     ignitionHintMore: "The program keeps looking for the car's protocol, which can take up to 1 minute. If the ignition was off, turn it on now: the search goes on by itself. If it was already on, wait or click Cancel and try again.",
+    identityFailed: "Could not identify the vehicle. Saving is still paused.",
     retryVehicle: "Try again",
     tryDemo: "Try Demo mode",
     stages: {

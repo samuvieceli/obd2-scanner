@@ -531,6 +531,7 @@ const ptBR = {
     vehicleWaiting: "O adaptador responde. Ligue a ignição ou o motor para o programa retomar as leituras.",
     ignitionHint: "O adaptador respondeu, mas o carro ainda não. Confira se a ignição está ligada (chave na posição de contato ou motor ligado).",
     ignitionHintMore: "O programa continua procurando o protocolo do carro e pode levar até 1 minuto. Se a ignição estava desligada, ligue-a agora: a busca segue sozinha. Se já estava ligada, aguarde ou clique em Cancelar e tente de novo.",
+    identityFailed: "Não foi possível identificar o veículo. O salvamento continua pausado.",
     retryVehicle: "Tentar de novo",
     tryDemo: "Usar Demonstração",
     stages: {
