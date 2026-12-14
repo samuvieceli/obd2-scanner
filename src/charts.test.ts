@@ -44,6 +44,16 @@ describe("time window in an open recording", () => {
 });
 
 describe("recording statistics", () => {
+  it("omits undefined reciprocals without dropping other readings", async () => {
+    const samples = session([0, -1, Infinity, Number.MIN_VALUE, 10, 11].map((calc_economy, t_ms) => ({
+      t_ms, values: { calc_economy, rpm: 800 },
+    })));
+    const stats = await recordingStatistics(samples, ["rpm", "calc_economy"], undefined, true, undefined, true);
+    expect(stats.get("rpm")?.count).toBe(6);
+    expect(stats.get("calc_economy")?.count).toBe(2);
+    expect(stats.get("calc_economy")?.mean).toBeCloseTo(9.54545);
+  });
+
   it("uses original finite readings and counts a boundary in just one window", async () => {
     const samples = session([
       { t_ms: 0, values: { rpm: 2 } },

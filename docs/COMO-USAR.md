@@ -295,6 +295,8 @@ Com o veículo conectado, use **Iniciar leitura** se ainda não houver coleta. S
 
 Com uma gravação aberta, a lista mostra os parâmetros que existem nela, mais os calculados a partir deles. O cabeçalho mostra a duração, a quantidade de quadros e o trecho visível, com os **marcadores na timeline** exibidos sobre o eixo de tempo. Arraste sobre um gráfico ou escolha uma **Janela de tempo** para ajustar todos juntos. Use **Trecho anterior**, **Próximo trecho** e **Ver gravação inteira** para navegar. As pausas longas e as ausências de leitura aparecem como espaços na curva na resolução do gráfico.
 
+Em **L/100 km**, a tabela de consumo converte cada leitura válida antes de calcular a média, os percentis e o desvio. A média das leituras pode diferir do consumo da viagem, calculado pelo combustível total e pela distância percorrida.
+
 Para **Exportar trecho**, abra a gravação do **Histórico** em **Gráficos** e selecione o intervalo. Você pode visualizar arquivos JSON externos, mas a exportação de trechos fica desativada.
 
 ## 7. Testes da central (Modo 06)

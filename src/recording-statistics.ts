@@ -158,6 +158,7 @@ export function reportStatistics(report: Pick<RecordingReport, "stats"> | null |
 /** Calculate from the original readings, with half-open windows except at the end. */
 export async function recordingStatistics(
   session: Session, keys: string[], range?: RecordingRange, includeEnd = true, current = () => true,
+  litersPer100km = false,
 ): Promise<Map<string, ReadingStatistics | null>> {
   const result = new Map<string, ReadingStatistics | null>();
   const context = validFuelSnapshot(session.fuel_snapshot) ? session.fuel_snapshot : undefined;
@@ -180,6 +181,10 @@ export async function recordingStatistics(
       if (value === undefined && derived) {
         if (key === "calc_fuel_flow" && derived.fuelTouched) value = derived.calc_fuel_flow;
         else if (key === "calc_economy" && derived.speedTouched) value = derived.calc_economy;
+      }
+      // Reciprocal units change both the ordering and the distribution of samples.
+      if (litersPer100km && key === "calc_economy") {
+        value = value !== undefined && value > 0 && Number.isFinite(value) ? 100 / value : undefined;
       }
       if (value !== undefined && Number.isFinite(value)) groups[k].push(value);
     });
