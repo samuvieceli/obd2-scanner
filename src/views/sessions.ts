@@ -42,11 +42,11 @@ export function mount(root: HTMLElement) {
     const r = await pick();
     if (r) replay(r.name, r.session);
   }), "primary");
-  const fileReportBtn = button(t("sessions.reportFile"), async () => {
+  const fileReportBtn = button(t("sessions.reportFile"), () => busy(fileReportBtn, async () => {
     const path = await pickRecording();
     if (!path) return;
-    await busy(fileReportBtn, () => openExternalRecordingReport(path, path.split(/[\\/]/).pop()));
-  }, "secondary");
+    await openExternalRecordingReport(path, path.split(/[\\/]/).pop());
+  }), "secondary");
 
   const renderStatus = () => {
     clear(statusBox);

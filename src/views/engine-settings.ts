@@ -19,7 +19,7 @@ export function focusEngineField(page: HTMLElement) {
 
 export function initEnginePrompt() {
   on("map-sample", () => {
-    if (!needsMapProbe() || document.querySelector('[aria-modal="true"]')) return;
+    if (!needsMapProbe() || document.querySelector('dialog[open], [aria-modal="true"]')) return;
     const p = profile();
     const connection = state.connectionId;
     const revision = state.linkRevision;

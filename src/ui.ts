@@ -66,14 +66,42 @@ const MAX_TOASTS = 4;
  * Where floating things (messages, tooltips) go: inside the newest open modal
  * window when there is one, because a modal <dialog> covers everything else.
  */
-export function floatingHost(): HTMLElement {
-  return [...document.querySelectorAll<HTMLDialogElement>("dialog[open]")].at(-1) ?? document.body;
+export function floatingHost(excluding?: Element | null): HTMLElement {
+  const dialogs = [...document.querySelectorAll<HTMLDialogElement>("dialog[open]")].filter((d) => d !== excluding);
+  return dialogs.at(-1) ?? document.body;
+}
+
+function attachToastBox(host: HTMLElement) {
+  if (!toastBox || toastBox.parentElement === host) return;
+  host.append(toastBox);
+  if (host !== document.body) {
+    watchToastHost();
+    if (host.tagName === "DIALOG") {
+      host.addEventListener("close", () => reanchorToasts(host), { once: true });
+    }
+  }
+}
+
+/** Moves active toasts out of a closing dialog so notices stay visible. */
+export function reanchorToasts(closing?: Element | null) {
+  if (!toastBox || (closing && !closing.contains(toastBox) && toastBox.isConnected)) return;
+  attachToastBox(floatingHost(closing));
+}
+
+let toastObserver: MutationObserver | null = null;
+function watchToastHost() {
+  if (toastObserver || typeof MutationObserver === "undefined" || typeof document === "undefined") return;
+  toastObserver = new MutationObserver(() => {
+    if (!toastBox || toastBox.childElementCount === 0) return;
+    const parentDialog = toastBox.parentElement?.closest("dialog");
+    if (!toastBox.isConnected || (parentDialog && !parentDialog.open)) reanchorToasts(parentDialog);
+  });
+  toastObserver.observe(document.body, { childList: true });
 }
 
 function toastHost(): HTMLElement {
   toastBox ??= h("div", { class: "toasts", role: "status", "aria-live": "polite" });
-  const host = floatingHost();
-  if (toastBox.parentElement !== host) host.append(toastBox);
+  attachToastBox(floatingHost());
   return toastBox;
 }
 
@@ -146,6 +174,7 @@ export function openModal(content: (Node | string | null)[], opts: ModalOptions 
   const close = () => {
     if (closed) return;
     closed = true;
+    reanchorToasts(dialog);
     if (dialog.open && typeof dialog.close === "function") dialog.close();
     dialog.remove();
     restoreFocus(opener);
@@ -410,6 +439,7 @@ export function confirmSheet(message: string, opts: ConfirmOptions = {}): Promis
     const finish = (ok: boolean) => {
       if (settled) return;
       settled = true;
+      reanchorToasts(dialog);
       try {
         dialog.close();
       } catch {

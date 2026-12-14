@@ -46,7 +46,7 @@
   --accent-strong: #155e75;
   --accent-text: #ffffff;
   --ok: #047857;
-  --warn: #b45309;
+  --warn: #a84c08;
   --danger: #b91c1c;
   --info: #2563eb;
   --term-bg: #0f1b2d;
@@ -100,7 +100,7 @@
   /* Soft light theme with warm paper tones, gentle on the eyes indoors. */
   --bg: #f6f1e7; --surface: #fffdf8; --surface-2: #efe8da; --border: #ddd2bd;
   --text: #2b2418; --muted: #6f6450; --accent: #9a3412; --accent-strong: #7c2d12; --accent-text: #ffffff;
-  --ok: #2f6816; --warn: #a16207; --danger: #b91c1c; --info: #1d4ed8; --grid: rgba(111, 100, 80, 0.18);
+  --ok: #2f6816; --warn: #8f5405; --danger: #b91c1c; --info: #1d4ed8; --grid: rgba(111, 100, 80, 0.18);
   --c1: #9a3412; --c2: #1d4ed8; --c3: #a16207; --c4: #2f6816; --c5: #9d174d; --c6: #0f766e;
   --hud: #7cffb2; --term-bg: #0f1b2d; --term-text: #cfe3ff; --shadow: 0 1px 2px rgba(43, 36, 24, 0.08), 0 6px 18px rgba(43, 36, 24, 0.06); color-scheme: light;
 }
@@ -117,7 +117,7 @@
     --accent-strong: #155e75;
     --accent-text: #ffffff;
     --ok: #047857;
-    --warn: #b45309;
+    --warn: #a84c08;
     --danger: #b91c1c;
     --info: #2563eb;
     --term-bg: #0f1b2d;
@@ -217,8 +217,8 @@ details.advanced, details.help { margin: 6px 0 14px; padding: 8px 12px; backgrou
 .btn-secondary:hover:not(:disabled) { border-color: var(--accent); }
 .btn-ghost { background: transparent; color: var(--text); border-color: var(--border); }
 .btn-ghost:hover:not(:disabled) { background: var(--surface-2); }
-.btn-danger { background: color-mix(in srgb, var(--danger) 18%, transparent); color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, transparent); }
-.btn-danger:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 28%, transparent); }
+.btn-danger { background: color-mix(in srgb, var(--danger) 18%, transparent); color: color-mix(in srgb, var(--danger) 55%, var(--text)); border-color: color-mix(in srgb, var(--danger) 40%, transparent); }
+.btn-danger:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 20%, transparent); color: color-mix(in srgb, var(--danger) 50%, var(--text)); }
 .btn-lg { padding: 12px 28px; font-size: 1.05rem; }
 .btn-sm { padding: 4px 10px; min-height: 30px; font-size: 0.85rem; }
 .btn.busy { cursor: progress; }
@@ -428,7 +428,7 @@ details.advanced, details.help { margin: 6px 0 14px; padding: 8px 12px; backgrou
 .gauge-readout .value { font-size: 1.6rem; }
 .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
 .seg button { border: 0; background: var(--surface); color: var(--muted); padding: 6px 12px; font: inherit; font-size: 0.85rem; cursor: pointer; }
-.seg button[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 18%, var(--surface)); color: var(--accent); font-weight: 600; }
+.seg button[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 18%, var(--surface)); color: color-mix(in srgb, var(--accent) 75%, var(--text)); font-weight: 600; }
 
 /* Mode 06 table */
 .table .warn-text { font-weight: 600; }

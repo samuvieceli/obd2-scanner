@@ -49,8 +49,13 @@ export function saveUnits(change: Partial<UnitPrefs>) {
  * read as "show it the way people there are used to". Each unit and the fuel
  * region can still be adjusted afterwards in Settings. Every screen is redrawn at once.
  */
-export function changeLanguage(lang: Lang) {
-  if (isDemo() || notSaving() || hasActiveTest() || state.recording.recording) return;
+/** Whether switching language is temporarily blocked (Demo, unsaved, test, recording). */
+export function languageLocked(): boolean {
+  return isDemo() || notSaving() || hasActiveTest() || state.recording.recording;
+}
+
+export function changeLanguage(lang: Lang): boolean {
+  if (languageLocked()) return false;
   const from = getLang();
   savePrefs({
     units: { ...UNIT_PRESETS[LANG_UNITS[lang]] },
@@ -59,6 +64,7 @@ export function changeLanguage(lang: Lang) {
   setFuelRegion(LANG_FUELS[lang]);
   setLang(lang);
   emit("units");
+  return true;
 }
 
 /** Linear conversion `shown = value × k + offset`. */

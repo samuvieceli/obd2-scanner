@@ -36,7 +36,7 @@ import {
 import { makerModels } from "../maker";
 import { prefs, profile, replacePrefs, savePrefs, STANDARD_PROFILE } from "../prefs";
 import { emit, isDemo, notSaving, on, state } from "../store";
-import { activeOpener, busy, button, clear, confirmSheet, errorText, h, infoTip, restoreFocus, section, toast } from "../ui";
+import { activeOpener, busy, button, clear, confirmSheet, errorText, h, infoTip, reanchorToasts, restoreFocus, section, toast } from "../ui";
 
 /** Connection profile in use on the current connection (null = not connected). */
 let current: OptimizationUpdate | null = null;
@@ -191,6 +191,7 @@ function openQuestion(carId: string, ready: LinkRecipe | null) {
   const cleanup = () => {
     if (cleaned) return;
     cleaned = true;
+    reanchorToasts(box);
     box.remove();
     restoreFocus(opener);
   };
@@ -283,6 +284,7 @@ export function openLinkTestChoice() {
     if (cleaned) return;
     cleaned = true;
     testing = false;
+    reanchorToasts(box);
     box.remove();
     restoreFocus(opener);
   };
@@ -351,6 +353,7 @@ export async function openLinkTest(mode: LinkTestMode = "basic") {
   const cleanup = () => {
     if (cleaned) return;
     cleaned = true;
+    reanchorToasts(box);
     box.remove();
     restoreFocus(opener);
   };
@@ -528,6 +531,7 @@ function openExport(r: LinkRecipe) {
   const cleanup = () => {
     if (cleaned) return;
     cleaned = true;
+    reanchorToasts(box);
     box.remove();
     restoreFocus(opener);
   };
@@ -568,20 +572,27 @@ function openExport(r: LinkRecipe) {
 function importFile() {
   if (notSaving() || state.deletingProfile) return toast(t("carSave.importBlocked"), "info");
   const input = h("input", { type: "file", accept: ".json,application/json", hidden: true });
+  const cleanup = () => input.remove();
+  input.addEventListener("cancel", cleanup, { once: true });
   input.addEventListener("change", async () => {
-    const file = input.files?.[0];
-    input.remove();
-    if (!file) return;
-    const parsed = file.size > LINK_FILE_MAX_BYTES ? ({ error: "size" } as const) : parseLinkFile(await file.text());
-    if ("error" in parsed) {
-      toast(t("linkOpt.file.refused", { reason: t(`linkOpt.file.error.${parsed.error}`) }), "error");
-      return;
+    try {
+      const file = input.files?.[0];
+      if (!file) return;
+      const parsed = file.size > LINK_FILE_MAX_BYTES ? ({ error: "size" } as const) : parseLinkFile(await file.text());
+      if ("error" in parsed) {
+        toast(t("linkOpt.file.refused", { reason: t(`linkOpt.file.error.${parsed.error}`) }), "error");
+        return;
+      }
+      if (notSaving() || state.deletingProfile) return toast(t("carSave.importBlocked"), "info");
+      savePrefs({ linkLibrary: withRecipe(prefs().linkLibrary, parsed.recipe) });
+      toast(t("linkOpt.file.imported", { name: parsed.recipe.name }), "ok");
+      emit("link");
+    } catch (e) {
+      toast(errorText(e), "error");
+    } finally {
+      cleanup();
     }
-    if (notSaving() || state.deletingProfile) return toast(t("carSave.importBlocked"), "info");
-    savePrefs({ linkLibrary: withRecipe(prefs().linkLibrary, parsed.recipe) });
-    toast(t("linkOpt.file.imported", { name: parsed.recipe.name }), "ok");
-    emit("link");
-  });
+  }, { once: true });
   document.body.append(input);
   input.click();
 }
