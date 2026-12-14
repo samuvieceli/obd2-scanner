@@ -1901,6 +1901,7 @@ const enUS: Messages = {
     linkHealthLatency: "Per-ECU P50 latency",
     historyCompareTitle: "Historical comparison for this vehicle",
     historyCompareNeedMore: "At least 3 compatible prior sessions (same profile and fuel context) are required before comparing baselines (currently {have}).",
+    historyCompareUnknownFuel: "The fuel context for this recording is unknown; historical comparison was omitted to avoid comparing different fuels.",
     historyCompareDesc: "Compared against {count} compatible prior sessions (same fuel context):",
     historyCompareParam: "Parameter",
     historyCompareCurrent: "Current session",

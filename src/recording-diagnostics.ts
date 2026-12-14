@@ -64,9 +64,10 @@ async function capture(moment: "start" | "end", id: string, connectionId: number
       emit("dtcs");
     }
   }
+  const latestReadiness = diagnosticRequest("readiness");
   snap.readiness = await attempt(api.readReadiness);
   if (!current()) return;
-  if (snap.readiness) state.readiness = snap.readiness;
+  if (snap.readiness && latestReadiness()) state.readiness = snap.readiness;
   const latestTests = diagnosticRequest("mode06");
   snap.mode06 = await attempt(() => api.readMode06(connectionId));
   if (!current()) return;

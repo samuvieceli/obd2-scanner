@@ -2,7 +2,7 @@
 // automatically while driving (see perf.ts for the detection rules).
 import { api, type PerformanceEvent } from "../api";
 import { fmtNum, getLang, t } from "../i18n";
-import { freshValue, hasLiveSource, invalidateLiveReadings, notSaving, on, readKeys, setTestActive, state } from "../store";
+import { emit, freshValue, hasLiveSource, invalidateLiveReadings, notSaving, on, readKeys, setTestActive, state } from "../store";
 import { MAX_PERF_RESULTS, PERF_TESTS, PerfDetector, chosenTest, loadPerfResults, savePerfResults, type PerfAbort, type PerfResult, type PerfTestId } from "../perf";
 import { button, clear, confirmSheet, errorText, h, leaveOnDisconnect, notConnected, toast } from "../ui";
 import { FIRST_PROFILE, profile, saveProfile } from "../prefs";
@@ -63,7 +63,11 @@ export function mount(root: HTMLElement) {
 
   const applyPolling = async (mode: "performance" | "precise") => {
     await setPolling(mode);
-    if (!disposed) state.polling = true;
+    if (!disposed && connected()) {
+      const changed = !state.polling;
+      state.polling = true;
+      if (changed) emit("connection");
+    }
   };
 
   const endAttempt = (reason?: PerfAbort) => {
@@ -356,8 +360,17 @@ export function mount(root: HTMLElement) {
     offs.forEach((f) => f());
     endAttempt(connected() ? "left" : "connection");
     if (live && connected()) {
-      void setPolling("normal", wasPolling).catch(() => undefined);
-      state.polling = wasPolling;
+      const targetPolling = wasPolling;
+      void setPolling("normal", targetPolling)
+        .then(() => {
+          if (connected()) {
+            state.polling = targetPolling;
+            emit("connection");
+          }
+        })
+        .catch(() => {
+          if (connected()) emit("connection");
+        });
     }
   };
 }

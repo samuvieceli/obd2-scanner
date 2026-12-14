@@ -1,6 +1,7 @@
 // Vehicle information (VIN, ECU, adapter) and readiness monitors.
 import { api, type EcuInfo } from "../api";
 import { recheckVehicle } from "./connection";
+import { diagnosticRequest } from "../reading-context";
 import { fmtNum, msgs, t } from "../i18n";
 import { isDemo, notSaving, on, state } from "../store";
 import { busy, button, clear, h, infoTip, notConnected, section } from "../ui";
@@ -155,28 +156,25 @@ export function mount(root: HTMLElement) {
     );
   };
 
+  let disposed = false;
   const ecuBtn = button(t("ecus.scan"), async () => {
-    const connectionId = state.connectionId;
-    const adapter = state.adapter;
+    const latest = diagnosticRequest("ecus");
     const list = await busy(ecuBtn, () => api.scanEcus());
-    if (list && state.connectionId === connectionId && state.adapter === adapter && state.connection === "connected") {
+    if (!disposed && list && latest()) {
       state.ecus = list;
       renderEcus();
     }
   }, "primary");
 
   const infoBtn = button(t("vehicle.readInfo"), async () => {
-    if (await busy(infoBtn, () => recheckVehicle(null, true))) renderInfo();
+    if (await busy(infoBtn, () => recheckVehicle(null, true)) && !disposed) renderInfo();
   }, "primary");
   const readyBtn = button(t("vehicle.readReadiness"), async () => {
-    const connectionId = state.connectionId;
-    const linkRevision = state.linkRevision;
-    const adapter = state.adapter;
+    const latest = diagnosticRequest("readiness");
     state.readiness = null;
     renderReady();
     const r = await busy(readyBtn, () => api.readReadiness());
-    if (r && state.connectionId === connectionId && state.linkRevision === linkRevision &&
-      state.adapter === adapter && state.connection === "connected") {
+    if (!disposed && r && latest()) {
       state.readiness = r;
       renderReady();
     }
@@ -197,7 +195,7 @@ export function mount(root: HTMLElement) {
   else if (state.playback) renderReady();
   const offProfile = on("profile", renderInfo);
   const offSave = on("car-save", renderInfo);
-  return () => { offProfile(); offSave(); };
+  return () => { disposed = true; offProfile(); offSave(); };
 }
 
 /** Identification records of a unit, with the VIN from mode 09 first when

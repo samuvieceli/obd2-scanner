@@ -16,8 +16,8 @@ export function readingContext() {
 
 export type ReadingContext = ReturnType<typeof readingContext>;
 
-type Diagnostic = "dtcs" | "freeze" | "mode06";
-const requests: Record<Diagnostic, number> = { dtcs: 0, freeze: 0, mode06: 0 };
+type Diagnostic = "dtcs" | "freeze" | "mode06" | "readiness" | "ecus";
+const requests: Record<Diagnostic, number> = { dtcs: 0, freeze: 0, mode06: 0, readiness: 0, ecus: 0 };
 
 /** Shared by all screens that publish a diagnostic result to the store. */
 export function diagnosticRequest(kind: Diagnostic) {
@@ -30,4 +30,5 @@ export function invalidateDiagnostics() {
   requests.dtcs++;
   requests.freeze++;
   requests.mode06++;
+  requests.readiness++;
 }
