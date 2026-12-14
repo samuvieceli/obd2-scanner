@@ -33,6 +33,8 @@ pub struct SessionEntry {
 pub struct DebugCapture {
     pub info: Value,
     pub events: Vec<Event>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    gaps: Vec<usize>,
 }
 
 impl DebugCapture {
@@ -42,7 +44,13 @@ impl DebugCapture {
         let mut events = Vec::new();
         // Freeze each file at its observed length. Never enumerate again between
         // learning and rendering, even if the live writer rotates the diary.
-        for path in checked_event_files(&dir)? {
+        let mut gaps = Vec::new();
+        let mut previous: u32 = 0;
+        for (number, path) in numbered_event_files(&dir)? {
+            if previous.checked_add(1) != Some(number) {
+                gaps.push(events.len());
+            }
+            previous = number;
             let file = File::open(path)?;
             let len = file.metadata()?.len();
             let mut input = std::io::Read::take(file, len);
@@ -53,7 +61,7 @@ impl DebugCapture {
                 return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into());
             }
         }
-        Ok(Self { info, events })
+        Ok(Self { info, events, gaps })
     }
 
     pub fn filtered(self, privacy: Privacy, name: &str, vin: Option<&str>) -> Self {
@@ -69,8 +77,11 @@ impl DebugCapture {
             }
         }
         redactor.value(&mut self.info);
-        for event in &mut self.events {
+        for (index, event) in self.events.iter_mut().enumerate() {
             if privacy == Privacy::Private {
+                if self.gaps.binary_search(&index).is_ok() {
+                    redactor.forget_request();
+                }
                 hide_label(event);
             }
             redactor.event(event);
@@ -172,6 +183,13 @@ pub fn event_files(dir: &Path) -> Vec<PathBuf> {
 }
 
 pub fn checked_event_files(dir: &Path) -> Result<Vec<PathBuf>> {
+    Ok(numbered_event_files(dir)?
+        .into_iter()
+        .map(|(_, path)| path)
+        .collect())
+}
+
+fn numbered_event_files(dir: &Path) -> Result<Vec<(u32, PathBuf)>> {
     let mut files = Vec::new();
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
@@ -186,7 +204,7 @@ pub fn checked_event_files(dir: &Path) -> Result<Vec<PathBuf>> {
         }
     }
     files.sort();
-    Ok(files.into_iter().map(|f| f.1).collect())
+    Ok(files)
 }
 
 /// The events of a session as written (no new filtering). A damaged or
@@ -641,6 +659,33 @@ pub(crate) mod tests {
                 .join("\n")
                 .contains("Compass")
         );
+    }
+
+    #[test]
+    fn rotation_preserves_contiguous_commands_but_not_across_a_missing_file() {
+        let (root, id) = sample("missing-part");
+        let dir = root.join(&id);
+        std::fs::write(
+            dir.join("eventos-001.jsonl"),
+            r#"{"ms":0,"cat":"elm","dir":"tx","text":"010C"}"#,
+        )
+        .unwrap();
+        let next = dir.join("eventos-002.jsonl");
+        std::fs::write(
+            &next,
+            r#"{"ms":1,"cat":"elm","dir":"rx","text":"41 0C 1A F8"}"#,
+        )
+        .unwrap();
+        assert_eq!(texts(&root, &id, Privacy::Private)[1], "41 0C 1A F8");
+        std::fs::remove_file(&next).unwrap();
+        std::fs::write(
+            dir.join("eventos-003.jsonl"),
+            r#"{"ms":3,"cat":"elm","dir":"rx","text":"2:39"}"#,
+        )
+        .unwrap();
+        assert_eq!(texts(&root, &id, Privacy::Private)[1], HIDDEN);
+        assert_eq!(texts(&root, &id, Privacy::Full)[1], "2:39");
+        delete_all(&root, None).unwrap();
     }
 
     #[test]

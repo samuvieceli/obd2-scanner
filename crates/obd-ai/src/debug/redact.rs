@@ -214,6 +214,10 @@ impl Redactor {
         }
     }
 
+    pub(super) fn forget_request(&mut self) {
+        self.last_tx.clear();
+    }
+
     /// Hides what may not leave, in place. Call for every event, in order.
     pub fn event(&mut self, e: &mut Event) {
         let tx = e.cat == Cat::Elm && e.dir == Some(Dir::Tx);
@@ -225,6 +229,10 @@ impl Redactor {
                 .collect::<String>()
                 .to_ascii_uppercase();
         }
+        // The adapter logs the entire multiline answer in one Rx. Do not let
+        // a dropped Tx pair the next answer with a command already consumed.
+        let reply_to = (e.cat == Cat::Elm && e.dir == Some(Dir::Rx))
+            .then(|| std::mem::take(&mut self.last_tx));
         if self.privacy == Privacy::Full {
             return;
         }
@@ -235,10 +243,10 @@ impl Redactor {
         {
             self.last_tx.clear();
         }
-        if e.cat == Cat::Elm && e.dir == Some(Dir::Rx) {
+        if let Some(command) = reply_to {
             // A rotated or bounded capture can start mid-reply. Without a
             // request we cannot tell VIN fragments from arbitrary serial bytes.
-            let orphan = self.last_tx.is_empty()
+            let orphan = command.is_empty()
                 && e.text.lines().any(|line| {
                     let line = line.trim().trim_end_matches('>');
                     !line.is_empty()
@@ -246,9 +254,13 @@ impl Redactor {
                             .bytes()
                             .all(|b| b.is_ascii_hexdigit() || b.is_ascii_whitespace() || b == b':')
                 });
-            if orphan || requests_did(&self.last_tx, b"F18C") {
+            let requested = is_secret_command(&command);
+            if orphan
+                || requests_did(&command, b"F18C")
+                || (!requested && identification_reply(&e.text))
+            {
                 e.text = HIDDEN.to_owned();
-            } else if is_secret_command(&self.last_tx) || self.spells_known_vin(&e.text) {
+            } else if requested || self.spells_known_vin(&e.text) {
                 e.text = mask_hex(&e.text);
             }
         }
@@ -342,6 +354,27 @@ fn is_secret_command(tx: &str) -> bool {
 fn requests_did(tx: &str, did: &[u8; 4]) -> bool {
     tx.strip_prefix("22")
         .is_some_and(|rest| rest.as_bytes().chunks_exact(4).any(|chunk| chunk == did))
+}
+
+// If both an old answer and the next request were lost, a stale command
+// can remain. Check the service at the payload start, not arbitrary PID data.
+fn identification_reply(text: &str) -> bool {
+    text.lines().any(|line| {
+        let bytes = hex_bytes_any_format(line.trim_end_matches('>'));
+        // The decoder already skips 11-bit identifiers.
+        let frame = match bytes.as_slice() {
+            [0x18, 0xda | 0xdb, _, _, rest @ ..] => rest,
+            other => other,
+        };
+        let payload = match frame {
+            [0x00..=0x0f, rest @ ..] | [0x10..=0x1f, _, rest @ ..] => rest,
+            other => other,
+        };
+        matches!(
+            payload,
+            [0x49, 0x02, ..] | [0x62, 0xf1, 0x90 | 0x8c, ..] | [0x5a, 0x90, ..]
+        )
+    })
 }
 
 /// Extracts hex bytes from spaced (`49 02 01 39`), frame-indexed compact
@@ -588,6 +621,40 @@ mod tests {
     }
 
     #[test]
+    fn identification_reply_after_a_lost_pair_is_not_a_pid_reading() {
+        let mut r = Redactor::new(Privacy::Private);
+        for raw in [
+            "62F18C61626364",
+            "7E8 10 14 49 02 01 39",
+            "18DAF110 06 62 F1 8C 61 62 63",
+        ] {
+            r.event(&mut elm(Dir::Tx, "010C"));
+            // The old response and the following identification request were lost.
+            let mut rx = elm(Dir::Rx, raw);
+            r.event(&mut rx);
+            assert_eq!(rx.text, HIDDEN);
+        }
+        r.event(&mut elm(Dir::Tx, "010C"));
+        let mut ordinary = elm(Dir::Rx, "41 0C 49 02");
+        r.event(&mut ordinary);
+        assert_eq!(ordinary.text, "41 0C 49 02");
+    }
+
+    #[test]
+    fn a_completed_exchange_does_not_authorize_the_next_reply() {
+        for raw in ["62F18C6162636465", "49 02 01 39", "2:3531"] {
+            let mut r = Redactor::new(Privacy::Private);
+            r.event(&mut elm(Dir::Tx, "010C"));
+            let mut rpm = elm(Dir::Rx, "41 0C 1A F8");
+            r.event(&mut rpm);
+            assert_eq!(rpm.text, "41 0C 1A F8");
+            let mut orphan = elm(Dir::Rx, raw);
+            r.event(&mut orphan);
+            assert_eq!(orphan.text, HIDDEN);
+        }
+    }
+
+    #[test]
     fn private_serial_numbers_can_be_arbitrary_bytes() {
         for command in ["22F18C", "22 F1 90 F1 8C"] {
             for reply in ["62F18C6162636465", "62 F1 8C 61 62 63 64 65", "2:ff0011"] {
@@ -597,6 +664,7 @@ mod tests {
                 r.event(&mut rx);
                 assert_eq!(rx.text, reply);
                 r.set_privacy(Privacy::Private);
+                r.event(&mut elm(Dir::Tx, command));
                 r.event(&mut rx);
                 assert_eq!(rx.text, HIDDEN);
             }
@@ -606,7 +674,6 @@ mod tests {
     #[test]
     fn masks_short_indexed_and_ambiguous_identification_fragments() {
         let mut r = Redactor::new(Privacy::Private);
-        r.event(&mut elm(Dir::Tx, "0902"));
         for (raw, fragment) in [
             ("39", "39"),
             ("2:39", "39"),
@@ -617,6 +684,7 @@ mod tests {
             ("7E82235", "35"),
             ("18DAF110 10 14 49 02 01 39", "39"),
         ] {
+            r.event(&mut elm(Dir::Tx, "0902"));
             let mut rx = elm(Dir::Rx, raw);
             r.event(&mut rx);
             assert!(!rx.text.contains(fragment), "{}", rx.text);
