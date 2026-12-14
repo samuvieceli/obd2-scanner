@@ -17,15 +17,16 @@
 │ storage (localStorage checked on read) · file-dialog · plot-size · profile-data     │
 └──────────────────────────────── invoke() / events ──────────────────────────────────┘
 ┌──────────────────────── Tauri app (src-tauri/, Rust) ───────────────────────────────┐
-│ lib.rs: commands · worker.rs: thread that owns the adapter, recovery, reconnection  │
+│ lib.rs: commands · connection.rs · recording.rs · diagnosis.rs · export.rs          │
+│ worker/ (mod, polling, link, faults): thread that owns the adapter and recovery     │
 │ recorder.rs: RAM recording · portable.rs: portable version, WebView2, keep awake    │
-│ files.rs: single-use grants · history.rs: unified session 30d/1GiB retention        │
+│ files.rs: single-use grants · history/ (mod, archive, commands): 30d/1GiB retention │
 │ postprocess.rs: background Passo 2 queue + shutdown · debug.rs · pdf.rs             │
 │ analysis_export.rs: Direct Markdown v3.0.1 export wrapper                           │
 └─────────────────────────────────────────────────────────────────────────────────────┘
 ┌──────────────────────── Privacy, Debug & MD v3 (crates/obd-ai, no network) ─────────┐
-│ privacy · markdown/: mod + metadata (v3.0.1 Direct/TSV)                             │
-│ debug/: mod · writer · read · redact · collector (256 KiB ring + SessionDebug)      │
+│ privacy · markdown/ (v3.0.1 Direct, encoding, metadata)                             │
+│ debug/ (mod, collector, writer, read, redact: 256 KiB ring + debug.jsonl)           │
 └─────────────────────────────────────────────────────────────────────────────────────┘
 ┌──────────────────────── Core (crates/obd-core, Rust, no interface) ─────────────────┐
 │ interpret · fuel · session (CSV O(1)/JSON v1–v3, slice) · report (single pass)      │
@@ -35,8 +36,9 @@
 │ response (text cleaning + CAN frames) · elm327 (clone-tolerant ELM327 protocol)     │
 │ transport/: mod · serial · ble · tcp · simulator · scripted                         │
 └─────────────────────────────────────────────────────────────────────────────────────┘
-┌──────────────────────── Speed test tool (crates/obd-teste-velocidade) ──────────────┐
-│ lib.rs · bateria.rs · sim.rs · main.rs (separate tool, uses obd-core)               │
+┌──────────────────────── Standalone tools (using obd-core) ──────────────────────────┐
+│ crates/obd-teste-velocidade: lib · bateria · hipoteses · sim · sim_onix · main      │
+│ crates/obd-descoberta-did: lib · csv · sim · main                                   │
 └─────────────────────────────────────────────────────────────────────────────────────┘
 ```
 

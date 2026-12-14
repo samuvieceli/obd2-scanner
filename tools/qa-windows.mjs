@@ -382,12 +382,30 @@ export async function runQa(options, check, command) {
 
   const app = spawn(appPath, [], {
     cwd: run,
-    stdio: "inherit",
+    stdio: ["ignore", "pipe", "pipe"],
     env: {
       ...process.env,
       WEBVIEW2_USER_DATA_FOLDER: data,
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: options.manual ? "" : "--remote-debugging-port=0",
     },
+  });
+  const processLog = [];
+  const pushLog = (stream, chunk) => {
+    const text = chunk.toString("utf8");
+    (stream === "stderr" ? process.stderr : process.stdout).write(text);
+    for (const line of text.split(/\r?\n/)) {
+      if (!line) continue;
+      processLog.push(`[${stream}] ${line}`);
+      if (processLog.length > 400) processLog.shift();
+    }
+  };
+  app.stdout?.on("data", (chunk) => pushLog("stdout", chunk));
+  app.stderr?.on("data", (chunk) => pushLog("stderr", chunk));
+  const processInfo = () => ({
+    pid: app.pid ?? null,
+    exitCode: app.exitCode,
+    signalCode: app.signalCode,
+    logTail: processLog.slice(-80),
   });
   const exited = once(app, "exit").catch(() => [null]);
   await once(app, "spawn");
@@ -405,12 +423,15 @@ export async function runQa(options, check, command) {
       browser = await chromium.connectOverCDP(await webViewEndpoint(data, app), { timeout: 10_000 });
       const context = browser.contexts()[0];
       page = context.pages()[0] ?? await context.waitForEvent("page", { timeout: 10_000 });
-      await check(page, run, data, options);
+      await check(page, run, data, options, processInfo);
     }
     passed = true;
   } catch (error) {
     const screenshot = join(run, "falha.png");
     if (page) await access(screenshot).catch(() => page.screenshot({ path: screenshot, timeout: 3000 }).catch(() => {}));
+    if (processLog.length) {
+      await writeFile(join(run, "processo.log"), processLog.join("\n") + "\n").catch(() => {});
+    }
     throw error;
   } finally {
     await browser?.close().catch(() => {});

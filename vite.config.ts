@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { defineConfig } from "vite";
+import { configDefaults, defineConfig } from "vitest/config";
 
 // https://v2.tauri.app/start/frontend/vite/
 const host = process.env.TAURI_DEV_HOST;
@@ -32,5 +32,8 @@ export default defineConfig(({ command }) => ({
     target: "es2022",
     minify: true, // Vite 8 default (Oxc minifier)
     sourcemap: false,
+  },
+  test: {
+    exclude: [...configDefaults.exclude, "target/**"],
   },
 }));
