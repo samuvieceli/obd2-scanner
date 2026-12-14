@@ -60,13 +60,8 @@ impl Export<'_> {
         }
     }
 
-    pub fn summary(&self) -> CmdResult<String> {
+    pub fn write(&self, out: &mut impl Write) -> CmdResult<()> {
         let anns = self.convert_annotations();
-        self.as_inner(&anns).summary().map_err(file_error)
-    }
-
-    pub fn write(&self, out: &mut impl Write, summary: &str) -> CmdResult<()> {
-        let anns = self.convert_annotations();
-        self.as_inner(&anns).write(out, summary).map_err(file_error)
+        self.as_inner(&anns).write_current(out).map_err(file_error)
     }
 }

@@ -400,10 +400,9 @@ pub(crate) fn write_excerpt(
             privacy,
             portuguese,
         };
-        let summary = export.summary()?;
         return files::write_atomic_with(path, |out| {
             export
-                .write(out, &summary)
+                .write(out)
                 .map_err(|e| std::io::Error::other(e.message))
         })
         .map_err(|e| CmdError::other("file", e));

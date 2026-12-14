@@ -107,6 +107,14 @@ pub fn sensitive_key(key: &str) -> bool {
         || (words.iter().any(|w| w == "identification") && words.iter().any(|w| w == "number"))
 }
 
+pub(crate) fn is_vin_key(key: &str) -> bool {
+    let words = key_words(key);
+    words
+        .iter()
+        .any(|s| matches!(s.as_str(), "vin" | "vins" | "chassis" | "chassi"))
+        || (words.iter().any(|s| s == "identification") && words.iter().any(|s| s == "number"))
+}
+
 /// Whether a key names a user/vehicle/plate label whose short values (2-3 chars)
 /// should be learned with delimited-context protection via [`Filter::add_name`].
 pub(crate) fn is_name_key(key: &str) -> bool {
@@ -204,9 +212,7 @@ impl Filter {
     }
 
     pub(crate) fn add_learned(&mut self, text: &str, as_name: bool) {
-        if folded(text).len() >= 17 {
-            self.add_vin(text);
-        } else if as_name {
+        if as_name {
             self.add_name(text);
         } else {
             self.add(text, true, false, MIN_VIN_PART);
@@ -260,7 +266,7 @@ impl Filter {
                     // A group under a sensitive key (`vinInfo`) is read
                     // field by field below: its make and year are not secret.
                     if sensitive_key(k) && !x.is_object() {
-                        self.learn_all(x, is_name_key(k));
+                        self.learn_all(x, k);
                     }
                     self.learn(x);
                 }
@@ -268,7 +274,7 @@ impl Filter {
                 if let (Some(Value::String(k)), Some(x)) = (map.get("key"), map.get("value"))
                     && sensitive_key(k)
                 {
-                    self.learn_all(x, is_name_key(k));
+                    self.learn_all(x, k);
                 }
             }
             Value::Array(items) => items.iter().for_each(|x| self.learn(x)),
@@ -277,11 +283,12 @@ impl Filter {
     }
 
     /// Every text under a sensitive key, also inside lists and numbers.
-    fn learn_all(&mut self, v: &Value, as_name: bool) {
+    fn learn_all(&mut self, v: &Value, key: &str) {
         match v {
-            Value::String(s) => self.add_learned(s, as_name),
+            Value::String(s) if is_vin_key(key) => self.add_vin(s),
+            Value::String(s) => self.add_learned(s, is_name_key(key)),
             Value::Number(n) => self.add(&n.to_string(), true, false, MIN_VIN_PART),
-            Value::Array(items) => items.iter().for_each(|x| self.learn_all(x, as_name)),
+            Value::Array(items) => items.iter().for_each(|x| self.learn_all(x, key)),
             Value::Object(_) => self.learn(v),
             _ => {}
         }

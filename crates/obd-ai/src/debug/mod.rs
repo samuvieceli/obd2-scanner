@@ -117,6 +117,7 @@ pub enum Dir {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Event {
     /// Date and time, UTC, with milliseconds.
+    #[serde(default)]
     pub t: String,
     /// Milliseconds since the session started (not changed by the clock).
     pub ms: u64,

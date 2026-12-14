@@ -29,7 +29,7 @@ use serde_json::Value;
 use super::{Cat, Dir, Event};
 use crate::privacy::{
     Filter, HIDDEN, Privacy, hide_ipv4, hide_mac_and_ble, hide_plates, hide_user_paths,
-    is_name_key, sensitive_key,
+    is_name_key, is_vin_key, sensitive_key,
 };
 
 /// Commands whose answer holds the VIN or a serial number (normalized:
@@ -62,6 +62,26 @@ impl Redactor {
             filter: Filter::new(privacy, std::iter::empty::<&str>()),
             last_tx: String::new(),
         }
+    }
+
+    pub(crate) fn for_export(privacy: Privacy, name: Option<&str>, vin: Option<&str>) -> Self {
+        let mut r = Self::new(privacy);
+        r.add_names(
+            ["USERNAME", "USER"]
+                .into_iter()
+                .filter_map(|k| std::env::var(k).ok()),
+        );
+        if let Some(name) = name {
+            r.add_name(name);
+        }
+        if let Some(vin) = vin {
+            r.add_vin(vin);
+        }
+        r
+    }
+
+    pub(crate) fn into_filter(self) -> Filter {
+        self.filter
     }
 
     pub fn privacy(&self) -> Privacy {
@@ -142,14 +162,14 @@ impl Redactor {
             Value::Object(map) => {
                 for (k, x) in map {
                     if sensitive_key(k) && !x.is_object() {
-                        self.learn_all(x, is_name_key(k));
+                        self.learn_all(x, k);
                     }
                     self.learn_from(x);
                 }
                 if let (Some(Value::String(k)), Some(x)) = (map.get("key"), map.get("value"))
                     && sensitive_key(k)
                 {
-                    self.learn_all(x, is_name_key(k));
+                    self.learn_all(x, k);
                 }
             }
             Value::Array(items) => items.iter().for_each(|x| self.learn_from(x)),
@@ -157,7 +177,7 @@ impl Redactor {
         }
     }
 
-    fn learn_all(&mut self, v: &Value, as_name: bool) {
+    fn learn_all(&mut self, v: &Value, key: &str) {
         match v {
             Value::String(s) => {
                 let alnum: String = s
@@ -165,12 +185,13 @@ impl Redactor {
                     .filter(char::is_ascii_alphanumeric)
                     .map(|c| c.to_ascii_uppercase())
                     .collect();
-                if alnum.len() >= 17 {
+                if is_vin_key(key) && alnum.len() >= 11 {
                     if !self.vins.contains(&alnum) {
                         self.vins.push(alnum);
                     }
                     self.filter.add_vin(s);
                 } else {
+                    let as_name = is_name_key(key);
                     let entry = (as_name, s.clone());
                     if !self.learned_secrets.contains(&entry) {
                         self.learned_secrets.push(entry);
@@ -186,7 +207,7 @@ impl Redactor {
                 }
                 self.filter.add_learned(&text, false);
             }
-            Value::Array(items) => items.iter().for_each(|x| self.learn_all(x, as_name)),
+            Value::Array(items) => items.iter().for_each(|x| self.learn_all(x, key)),
             Value::Object(_) => self.learn_from(v),
             _ => {}
         }
@@ -379,50 +400,39 @@ fn mask_compact_hex_token(tok: &str) -> String {
 fn mask_hex(text: &str) -> String {
     text.split('\n')
         .map(|line| {
-            let trimmed = line.trim();
-            if !trimmed.contains(' ') {
-                let hexish = trimmed.len() > 8
-                    && trimmed.bytes().all(|b| b.is_ascii_hexdigit() || b == b':');
-                return if hexish {
-                    HIDDEN.to_owned()
+            let line = line.trim();
+            let (prefix, body) = match line.split_once(':') {
+                Some((idx, rest)) if idx.len() == 1 && idx.as_bytes()[0].is_ascii_hexdigit() => {
+                    line.split_at(line.len() - rest.trim_start().len())
+                }
+                _ => ("", line),
+            };
+            let mut masked = String::from(prefix);
+            for (i, tok) in body.split_whitespace().enumerate() {
+                if i > 0 {
+                    masked.push(' ');
+                }
+                if !tok.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    if tok.contains(':') && tok.bytes().all(|b| b.is_ascii_hexdigit() || b == b':')
+                    {
+                        masked.push_str(HIDDEN);
+                    } else {
+                        masked.push_str(tok);
+                    }
+                } else if tok.len().is_multiple_of(2) {
+                    // Eight digits can be payload even at the start of a line.
+                    masked.push_str(&mask_compact_hex_token(tok));
+                } else if i == 0
+                    && tok.len() == 3
+                    && prefix.is_empty()
+                    && u16::from_str_radix(tok, 16).is_ok_and(|id| id <= 0x7ff)
+                {
+                    masked.push_str(tok);
                 } else {
-                    line.to_owned()
-                };
+                    masked.push_str(HIDDEN);
+                }
             }
-            let tokens: Vec<&str> = line.split(' ').collect();
-            let count = tokens.len();
-            tokens
-                .into_iter()
-                .enumerate()
-                .map(|(idx, tok)| {
-                    if idx == 0
-                        && count > 1
-                        && tok.len() == 8
-                        && tok.bytes().all(|b| b.is_ascii_hexdigit())
-                    {
-                        // Keep 29-bit CAN header intact.
-                        return tok.to_owned();
-                    }
-                    if tok.len() == 2 {
-                        let byte = u8::from_str_radix(tok, 16).ok();
-                        return match byte {
-                            Some(b) if vin_char(b) => MASKED_BYTE.to_owned(),
-                            _ => tok.to_owned(),
-                        };
-                    }
-                    if tok.len() >= 4
-                        && tok.len().is_multiple_of(2)
-                        && tok.bytes().all(|b| b.is_ascii_hexdigit())
-                    {
-                        return mask_compact_hex_token(tok);
-                    }
-                    if tok.len() > 8 && tok.bytes().all(|b| b.is_ascii_hexdigit() || b == b':') {
-                        return HIDDEN.to_owned();
-                    }
-                    tok.to_owned()
-                })
-                .collect::<Vec<_>>()
-                .join(" ")
+            masked
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -527,7 +537,10 @@ mod tests {
         r.set_privacy(Privacy::Private);
         let mut fields = serde_json::json!({"protocol":"CAN","duration":5,"pressure":1});
         r.value(&mut fields);
-        assert_eq!(fields, serde_json::json!({"protocol":"CAN","duration":5,"pressure":1}));
+        assert_eq!(
+            fields,
+            serde_json::json!({"protocol":"CAN","duration":5,"pressure":1})
+        );
         assert!(!r.text("Chevrolet Onix Protocol").contains("Onix"));
         assert!(!r.text(&VIN[9..]).contains(&VIN[9..]));
     }
@@ -536,9 +549,16 @@ mod tests {
     fn masks_short_indexed_and_ambiguous_identification_fragments() {
         let mut r = Redactor::new(Privacy::Private);
         r.event(&mut elm(Dir::Tx, "0902"));
-        for (raw, fragment) in [("39","39"), ("2:39","39"), ("2:3531","3531"),
-            ("49 02 01 39\r\n","39"), ("49\t02\t39","39"), ("3942575A 5A5A3337","3942575A"),
-            ("7E82235","35"), ("18DAF110 10 14 49 02 01 39","39")] {
+        for (raw, fragment) in [
+            ("39", "39"),
+            ("2:39", "39"),
+            ("2:3531", "3531"),
+            ("49 02 01 39\r\n", "39"),
+            ("49\t02\t39", "39"),
+            ("3942575A 5A5A3337", "3942575A"),
+            ("7E82235", "35"),
+            ("18DAF110 10 14 49 02 01 39", "39"),
+        ] {
             let mut rx = elm(Dir::Rx, raw);
             r.event(&mut rx);
             assert!(!rx.text.contains(fragment), "{}", rx.text);

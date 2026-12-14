@@ -19,7 +19,7 @@ use serde_json::Value;
 
 use crate::{
     Result,
-    debug::read,
+    debug::{Event, read, redact::Redactor},
     privacy::{Filter, Privacy, sensitive_key},
 };
 
@@ -219,6 +219,11 @@ struct PreparedExport<'a> {
     debug: Option<(String, Vec<(i64, Value)>)>,
 }
 
+struct Snapshot {
+    filter: Filter,
+    diary: Option<(Value, Vec<(i64, Event)>)>,
+}
+
 pub struct Export<'a> {
     pub vin: Option<&'a str>,
     pub profile_name: Option<&'a str>,
@@ -236,16 +241,36 @@ impl Export<'_> {
         if self.portuguese { pt } else { en }
     }
 
-    fn report_filter(&self) -> Filter {
-        let mut filter = Filter::new(self.privacy, self.profile_name).in_language(self.portuguese);
-        if let Some(vin) = self.vin {
-            filter.add_vin(vin);
+    fn snapshot(&self) -> Result<Snapshot> {
+        let mut r = Redactor::for_export(self.privacy, self.profile_name, self.vin);
+        if let Some(s) = self.session {
+            r.learn(&serde_json::json!({"vehicle": s.vehicle, "diagnostics": s.diagnostics, "events": s.events}));
         }
-        filter
+        let diary = if let Some((root, id)) = self.debug {
+            let capture = read::DebugCapture::read(root, id)?.redact(&mut r);
+            let rows = capture
+                .events
+                .into_iter()
+                .map(|e| (e.ms as i64, e))
+                .collect();
+            Some((capture.info, rows))
+        } else if let Some(path) = self.debug_jsonl {
+            Some(crate::debug::collector::filtered_jsonl(path, &mut r)?)
+        } else {
+            None
+        };
+        Ok(Snapshot {
+            filter: r.into_filter().in_language(self.portuguese),
+            diary,
+        })
     }
 
     pub fn summary(&self) -> Result<String> {
-        let mut filter = self.report_filter();
+        self.render_summary(&self.snapshot()?)
+    }
+
+    fn render_summary(&self, snapshot: &Snapshot) -> Result<String> {
+        let filter = &snapshot.filter;
         let computed;
         let report = match (self.session, self.report) {
             (_, Some(r)) => Some(r),
@@ -257,9 +282,6 @@ impl Export<'_> {
         };
         let mut structured = serde_json::json!({"md_schema_version": SCHEMA_VERSION});
         if let Some((session, report)) = self.session.zip(report) {
-            filter.learn(
-                &serde_json::json!({"vehicle": session.vehicle, "diagnostics": session.diagnostics}),
-            );
             structured = metadata::summary(session, report);
             filter.apply(&mut structured);
         }
@@ -342,8 +364,8 @@ impl Export<'_> {
                 );
             }
         }
-        if let Some((root, id)) = self.debug {
-            let report = read::summary_with(root, id, self.privacy, self.profile_name, self.vin)?;
+        if let (Some((_, id)), Some((info, rows))) = (self.debug, &snapshot.diary) {
+            let report = read::summarize(id, info.clone(), rows.iter().map(|(_, e)| e.clone()));
             let _ = writeln!(summary, "\n### {}\n", self.text("Depuração", "Debug diary"));
             for (heading, key) in [
                 (self.text("Eventos", "Events"), "events"),
@@ -374,8 +396,8 @@ impl Export<'_> {
 
     /// Pre-computes context, 5-minute blocks, and filtered debug rows once so
     /// multiple Markdown formats can be emitted in a single pass.
-    fn prepare(&self) -> Result<PreparedExport<'_>> {
-        let mut filter = self.report_filter();
+    fn prepare(&self, snapshot: Snapshot) -> Result<PreparedExport<'_>> {
+        let Snapshot { mut filter, diary } = snapshot;
         let (context_json, blocks) = if let Some(session) = self.session {
             let computed;
             let report = match self.report {
@@ -414,27 +436,7 @@ impl Export<'_> {
             (None, Vec::new())
         };
 
-        let debug = if let Some((root, id)) = self.debug {
-            let (mut info, events) =
-                read::filtered_with(root, id, self.privacy, self.profile_name, self.vin)?;
-            filter.learn(&info);
-            filter.apply(&mut info);
-            let info_json = fence_safe_json(&info)?;
-            let mut rows = Vec::new();
-            for e in events {
-                let mut json = serde_json::to_value(&e)?;
-                filter.apply(&mut json);
-                rows.push((e.ms as i64, json));
-            }
-            Some((info_json, rows))
-        } else if let Some(jsonl_path) = self.debug_jsonl {
-            let (mut info, raw_rows) = crate::debug::collector::read_filtered_jsonl(
-                jsonl_path,
-                self.privacy,
-                self.profile_name,
-                self.vin,
-            )?;
-            filter.learn(&info);
+        let debug = if let Some((mut info, raw_rows)) = diary {
             filter.apply(&mut info);
             let info_json = fence_safe_json(&info)?;
             let mut rows = Vec::with_capacity(raw_rows.len());
@@ -455,8 +457,15 @@ impl Export<'_> {
         })
     }
 
-    pub fn write(&self, out: &mut impl Write, summary: &str) -> Result<()> {
-        let prepared = self.prepare()?;
+    /// A caller-supplied summary may belong to an older policy or diary.
+    pub fn write(&self, out: &mut impl Write, _summary: &str) -> Result<()> {
+        self.write_current(out)
+    }
+
+    pub fn write_current(&self, out: &mut impl Write) -> Result<()> {
+        let snapshot = self.snapshot()?;
+        let summary = self.render_summary(&snapshot)?;
+        let prepared = self.prepare(snapshot)?;
         let title = self.text("COMPLETO", "COMPLETE");
         let notice = self.text(
             "Gravação completa em blocos de 5 min e TSV. Para trechos longos, comece pelo resumo.",
@@ -945,21 +954,45 @@ mod tests {
         use crate::debug::{Cat, writer::Recorder};
         let dir = std::env::temp_dir().join(format!("obd-ai-late-{}", uuid_simple()));
         let rec = Recorder::new();
-        let id = rec.start(&dir, Privacy::Full, serde_json::json!({"note":"PerfilAzul"})).unwrap();
+        let id = rec
+            .start(
+                &dir,
+                Privacy::Full,
+                serde_json::json!({"note":"PerfilAzul"}),
+            )
+            .unwrap();
         rec.record(Cat::Error, None, "PerfilAzul", None);
-        rec.record(Cat::Config, None, "settings", Some(serde_json::json!({"profile":"PerfilAzul"})));
+        rec.record(
+            Cat::Config,
+            None,
+            "settings",
+            Some(serde_json::json!({"profile":"PerfilAzul"})),
+        );
         rec.stop();
         let jsonl = dir.join("debug.jsonl");
-        std::fs::write(&jsonl, r#"{"cats":["error","config"],"note":"PerfilAzul"}
+        std::fs::write(
+            &jsonl,
+            r#"{"cats":["error","config"],"note":"PerfilAzul"}
 [-1,0,null,null,"PerfilAzul"]
 [1,1,null,null,"settings",{"profile":"PerfilAzul"}]
-"#).unwrap();
-        let session = Session { adapter: "Teste PerfilAzul".into(), ..Default::default() };
+"#,
+        )
+        .unwrap();
+        let session = Session {
+            adapter: "Teste PerfilAzul".into(),
+            ..Default::default()
+        };
         for local in [false, true] {
             let mut export = Export {
-                vin: None, profile_name: Some("OutroNome"), session: Some(&session), report: None,
-                annotations: &[], debug: local.then_some((dir.as_path(), id.as_str())),
-                debug_jsonl: (!local).then_some(jsonl.as_path()), privacy: Privacy::Full, portuguese: true,
+                vin: None,
+                profile_name: Some("OutroNome"),
+                session: Some(&session),
+                report: None,
+                annotations: &[],
+                debug: local.then_some((dir.as_path(), id.as_str())),
+                debug_jsonl: (!local).then_some(jsonl.as_path()),
+                privacy: Privacy::Full,
+                portuguese: true,
             };
             let full = export.summary().unwrap();
             let mut md = Vec::new();

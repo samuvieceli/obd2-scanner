@@ -500,10 +500,9 @@ pub(crate) async fn history_export(
                 privacy,
                 portuguese,
             };
-            let summary = export.summary()?;
             files::write_atomic_with(&path, |out| {
                 export
-                    .write(out, &summary)
+                    .write(out)
                     .map_err(|e| std::io::Error::other(e.message))
             })
             .map_err(io_error)?;

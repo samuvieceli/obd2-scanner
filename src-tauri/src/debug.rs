@@ -796,7 +796,9 @@ pub(crate) async fn debug_export(
         if state.is_demo() {
             return Err(CmdError::other("debug_folder", "cannot export from a demo"));
         }
-        DIARY.flush(Duration::from_secs(3));
+        if !DIARY.flush_for_export(&id, Duration::from_secs(3)) {
+            return Err(CmdError::other("debug_folder", "diary flush not confirmed"));
+        }
         let export_root = if read::session_dir(&root, &id).is_ok() {
             root
         } else {
@@ -814,10 +816,9 @@ pub(crate) async fn debug_export(
             privacy,
             portuguese,
         };
-        let summary = export.summary()?;
         crate::files::write_atomic_with(&dest, |out| {
             export
-                .write(out, &summary)
+                .write(out)
                 .map_err(|e| std::io::Error::other(e.message))
         })
         .map_err(|e| CmdError::other("debug_folder", e))?;
@@ -960,10 +961,7 @@ mod demo_tests {
             privacy: Privacy::Private,
             portuguese: true,
         };
-        let private_summary = private_export.summary().unwrap();
-        private_export
-            .write(&mut private_buf, &private_summary)
-            .unwrap();
+        private_export.write(&mut private_buf).unwrap();
         let private_md = String::from_utf8(private_buf).unwrap();
         assert!(!private_md.contains(vin));
         assert!(!private_md.contains(profile_name));
@@ -980,8 +978,7 @@ mod demo_tests {
             privacy: Privacy::Full,
             portuguese: true,
         };
-        let full_summary = full_export.summary().unwrap();
-        full_export.write(&mut full_buf, &full_summary).unwrap();
+        full_export.write(&mut full_buf).unwrap();
         let full_md = String::from_utf8(full_buf).unwrap();
         assert!(full_md.contains(vin));
         assert!(full_md.contains(profile_name));

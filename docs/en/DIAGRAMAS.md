@@ -722,11 +722,11 @@ Privacy is a global setting (`Private` by default, stored in `config.json`) conf
 
 ```mermaid
 flowchart LR
-    cfg["Settings → Privacy<br/>(Private by default / Full)"] --> redact["Redactor (privacy.rs / redact.rs)<br/>masks VIN, profile and paths in Private"]
+    cfg["Settings → Privacy<br/>(Private by default / Full)"] --> redact["Redactor (privacy.rs / redact.rs)<br/>reads the diary before filtering the summary and events<br/>masks VIN, profile and paths in Private"]
     sess["Session + RecordingReport"] --> gen["obd_ai::markdown (v3.0.1)"]
     gen --> redact
     redact --> direct["Direct (COMPLETO_DIRETO.md)<br/>Privacy applied + MixedRle and escaped TSV"]
-    direct --> regen{"Revision, privacy, language<br/>or format version changed?"}
+    direct --> regen{"Revision, privacy, filter, language<br/>or format version changed?"}
     regen -- yes --> gen
     regen -- no --> out(["History validates and reads or saves<br/>with the file protected"])
     out --> ask(["Ask an AI<br/>copies question + Markdown for review"])

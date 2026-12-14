@@ -722,11 +722,11 @@ A política de privacidade é global (`Privado` por padrão, em `config.json`) e
 
 ```mermaid
 flowchart LR
-    cfg["Configurações → Privacidade<br/>(Privado por padrão / Completo)"] --> redact["Redactor (privacy.rs / redact.rs)<br/>oculta VIN, perfil e caminhos em Privado"]
+    cfg["Configurações → Privacidade<br/>(Privado por padrão / Completo)"] --> redact["Redactor (privacy.rs / redact.rs)<br/>lê o diário antes de filtrar o resumo e os eventos<br/>oculta VIN, perfil e caminhos em Privado"]
     sess["Sessão + RecordingReport"] --> gen["obd_ai::markdown (v3.0.1)"]
     gen --> redact
     redact --> direct["Direct (COMPLETO_DIRETO.md)<br/>Privacidade aplicada + MixedRle e TSV escapado"]
-    direct --> regen{"Mudou revisão, privacidade,<br/>idioma ou versão do formato?"}
+    direct --> regen{"Mudou revisão, privacidade, filtro,<br/>idioma ou versão do formato?"}
     regen -- sim --> gen
     regen -- não --> out(["Histórico valida e lê ou salva<br/>com o arquivo protegido"])
     out --> ask(["Perguntar a uma IA<br/>copia pergunta + Markdown para conferir"])

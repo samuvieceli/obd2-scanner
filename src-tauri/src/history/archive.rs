@@ -375,7 +375,6 @@ fn write_derived_with_session(
         portuguese,
     };
     on_step(3);
-    let summary = export.summary()?;
     // The existing Markdown stops being eligible before the shared file changes.
     // A crash before publishing the new metadata leaves a pending recording.
     let meta_path = folder.join(META_FILE);
@@ -391,9 +390,7 @@ fn write_derived_with_session(
             write_json(&meta_path, &current)?;
         }
     }
-    let direct_bytes = write_md_file(&folder.join(DIRECT_MD_FILE), |out| {
-        export.write(out, &summary)
-    })?;
+    let direct_bytes = write_md_file(&folder.join(DIRECT_MD_FILE), |out| export.write(out))?;
     on_step(4);
 
     let baseline = SessionBaseline::from_session_report(session, report);
@@ -410,6 +407,7 @@ fn write_derived_with_session(
     current.privacy_rendered = Some(privacy);
     current.portuguese_rendered = Some(portuguese);
     current.markdown_schema_version = Some(SCHEMA_VERSION.to_owned());
+    current.redaction_revision = REDACTION_REVISION;
     current.session_bytes = session_bytes(&folder);
     current.markdown_sizes = Some(MarkdownSizes {
         direct: direct_bytes,
@@ -444,6 +442,7 @@ pub(super) fn write_md_file(
 
 fn analysis_is_current(meta: &HistoryEntry, privacy: Privacy, portuguese: bool) -> bool {
     meta.derived_ready
+        && meta.redaction_revision == REDACTION_REVISION
         && meta.derived_revision == meta.revision
         && meta.privacy_rendered == Some(privacy)
         && meta.portuguese_rendered == Some(portuguese)

@@ -285,6 +285,8 @@ pub(crate) struct HistoryEntry {
     pub portuguese_rendered: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub markdown_schema_version: Option<String>,
+    #[serde(default)]
+    pub(crate) redaction_revision: u32,
     pub session_bytes: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub markdown_sizes: Option<MarkdownSizes>,
@@ -315,6 +317,7 @@ impl Default for HistoryEntry {
             privacy_rendered: None,
             portuguese_rendered: None,
             markdown_schema_version: None,
+            redaction_revision: 0,
             session_bytes: 0,
             markdown_sizes: None,
             baseline: None,
@@ -432,6 +435,9 @@ fn write_json(path: &Path, data: &impl Serialize) -> CmdResult<()> {
     files::write_atomic_with(path, |out| Ok(serde_json::to_writer(out, data)?)).map_err(io_error)
 }
 
+// Independent of the public Markdown schema. Legacy metadata defaults to zero.
+const REDACTION_REVISION: u32 = 1;
+
 fn entry(root: &Path, id: &str) -> CmdResult<HistoryEntry> {
     let (kind, source) = parts(id)?;
     let folder = root.join(source);
@@ -440,6 +446,10 @@ fn entry(root: &Path, id: &str) -> CmdResult<HistoryEntry> {
         return Err(not_found());
     }
     if kind == Kind::Session {
+        if entry.redaction_revision != REDACTION_REVISION {
+            entry.derived_ready = false;
+            entry.markdown_sizes = None;
+        }
         let raw = folder.join(SESSION_FILE);
         files::verify_target(&raw, false)?;
         if entry.session_bytes == 0 {
@@ -692,9 +702,22 @@ mod tests {
         write_json(&meta_path, &legacy).unwrap();
         fs::write(&analysis_path, "PerfilAzul").unwrap();
         assert!(!entry(&root, &id).unwrap().derived_ready);
+        let debug_path = folder.join(DEBUG_JSONL_FILE);
+        let original = fs::read(&debug_path).unwrap();
+        fs::write(&debug_path, b"{}\n[0,").unwrap();
+        assert!(
+            with_fresh_analysis(&state, &id, false, |_, _| -> CmdResult<()> {
+                panic!("must not consume stale Markdown")
+            })
+            .is_err()
+        );
+        assert!(folder.join(SESSION_FILE).is_file());
+        assert!(!entry(&root, &id).unwrap().derived_ready);
+        fs::write(&debug_path, original).unwrap();
         with_fresh_analysis(&state, &id, false, |_, path| {
             files::copy_atomic(path, &destination).map_err(io_error)
-        }).unwrap();
+        })
+        .unwrap();
         assert_eq!(fs::read_to_string(&destination).unwrap(), private);
         for stale_version in [None, Some("3.0.0".to_owned())] {
             let mut old = entry(&root, &id).unwrap();

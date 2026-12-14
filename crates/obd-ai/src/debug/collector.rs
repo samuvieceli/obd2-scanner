@@ -367,11 +367,9 @@ pub fn read_session_debug_jsonl(path: &Path) -> Result<(Value, Vec<SessionDebugR
 
     let mut rows = Vec::new();
     for line in lines {
-        let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(line) else {
-            continue;
-        };
-        if arr.len() < 5 {
-            continue;
+        let arr: Vec<Value> = serde_json::from_str(line)?;
+        if arr.len() < 5 || !arr[4].is_string() {
+            return Err(std::io::Error::from(std::io::ErrorKind::InvalidData).into());
         }
         let t_ms = arr[0].as_i64().unwrap_or(0);
         let ci = arr[1].as_u64().unwrap_or(5) as usize;
@@ -422,18 +420,20 @@ pub fn read_filtered_jsonl(
     profile_name: Option<&str>,
     vin: Option<&str>,
 ) -> Result<(Value, Vec<(i64, crate::debug::Event)>)> {
+    let mut r = super::redact::Redactor::for_export(privacy, profile_name, vin);
+    filtered_jsonl(path, &mut r)
+}
+
+pub(crate) fn filtered_jsonl(
+    path: &Path,
+    redactor: &mut super::redact::Redactor,
+) -> Result<(Value, Vec<(i64, crate::debug::Event)>)> {
     let (mut header, rows) = read_session_debug_jsonl(path)?;
-    let mut redactor = super::redact::Redactor::new(privacy);
-    for var in ["USERNAME", "USER"] {
-        if let Ok(name) = std::env::var(var) {
-            redactor.add_name(&name);
+    let privacy = redactor.privacy();
+    if privacy == crate::Privacy::Private {
+        for data in rows.iter().filter_map(|row| row.data.as_ref()) {
+            redactor.learn(data);
         }
-    }
-    if let Some(name) = profile_name {
-        redactor.add_name(name);
-    }
-    if let Some(vin) = vin {
-        redactor.add_vin(vin);
     }
     redactor.learn(&header);
     redactor.value(&mut header);
