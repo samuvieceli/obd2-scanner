@@ -277,6 +277,10 @@ impl Worker {
         Arc::clone(&self.recording_gate)
     }
 
+    pub(crate) fn cancelled(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.cancelled)
+    }
+
     pub(crate) fn recording_suspended(&self) -> bool {
         self.recording_gate.lock().unwrap().suspended
     }

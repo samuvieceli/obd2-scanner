@@ -94,11 +94,12 @@ pub(crate) async fn start_recording(
     if let Some(lang) = lang.filter(|l| !l.trim().is_empty()) {
         *state.lang.0.lock().unwrap() = lang;
     }
-    let attempt = state.connection_attempt.lock().unwrap().clone();
     blocking(move || {
         let state = app.state::<AppState>();
         let _io = state.connection_io.lock().unwrap();
-        check_connection_attempt(&attempt)?;
+        if state.postprocess.is_closing() {
+            return Err(ObdError::NotConnected.into());
+        }
         let pending_id = {
             let recorder = state.recorder.lock().unwrap();
             recorder
@@ -116,14 +117,15 @@ pub(crate) async fn start_recording(
             state.enqueue_recording(id);
             let _ = app.emit("history", ());
         }
-        let suspended = {
+        let (suspended, worker_cancelled) = {
             let worker = state.worker.lock().unwrap();
-            worker
+            let worker = worker
                 .as_ref()
                 .filter(|worker| worker.connection_id == connection_id)
-                .ok_or(ObdError::NotConnected)?
-                .recording_suspended()
+                .ok_or(ObdError::NotConnected)?;
+            (worker.recording_suspended(), worker.cancelled())
         };
+        check_connection_attempt(&worker_cancelled)?;
         let mut vehicle = vehicle.unwrap_or_default().normalized();
         vehicle.demo |= suspended || vehicle.identified_profile_id().is_none();
         let mut template = session_template(&state);
@@ -134,7 +136,7 @@ pub(crate) async fn start_recording(
             ));
         }
         template.fuel_snapshot = fuel_snapshot;
-        start_recording_locked(&state, template, vehicle, attempt)
+        start_recording_locked(&state, template, vehicle, worker_cancelled)
     })
     .await
 }
@@ -398,6 +400,7 @@ mod tests {
 
     #[test]
     fn repeated_recording_start_keeps_id_clock_and_debug_events() {
+        let _serial = debug::DEMO_CAPTURE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let state = AppState::default();
         debug::set_demo_capture(false);
         let vehicle = history::HistoryVehicle {

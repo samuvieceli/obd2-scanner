@@ -233,7 +233,7 @@ pub(crate) async fn connect(
     request: ConnectRequest,
 ) -> CmdResult<ConnectResult> {
     request.config.validate()?;
-    let cancelled = state.begin_connection_change();
+    let cancelled = state.begin_connection_change_if_open()?;
     let opened = blocking(move || {
         let state = app.state::<AppState>();
         let _io = state.connection_io.lock().unwrap();
@@ -263,16 +263,10 @@ pub(crate) async fn connect(
         if elm.link_lost() {
             return Err(vehicle_error.unwrap_or_else(|| CmdError::from(ObdError::NotConnected)));
         }
-        let _current = state.connection_attempt.lock().unwrap();
         check_connection_attempt(&cancelled)?;
         elm.set_deadline(None);
         let adapter = elm.info.clone();
-        if !matches!(request.target, ConnectionTarget::Demo) {
-            debug::link(
-                "connected",
-                Some(serde_json::json!({ "adapter": adapter, "vehicle_error": vehicle_error })),
-            );
-        }
+        let is_demo = matches!(request.target, ConnectionTarget::Demo);
         let connection_id = request.connection_id;
         let reconnect_off = match &request.target {
             ConnectionTarget::Serial { port, .. } if request.auto_reconnect && serial.is_none() => {
@@ -283,18 +277,28 @@ pub(crate) async fn connect(
         let reopen = (request.auto_reconnect
             && (serial.is_some() || !matches!(request.target, ConnectionTarget::Serial { .. })))
         .then(|| reopener(request, &adapter, app.clone(), serial));
-        *state.adapter.lock().unwrap() = Some(adapter.clone());
-        let link_revision = state.link_revision.fetch_add(1, Ordering::Relaxed) + 1;
-        *state.worker.lock().unwrap() = Some(Worker::spawn(
-            elm,
-            vehicle_error.is_none(),
-            app.clone(),
-            state.recorder.clone(),
-            reopen,
-            cancelled,
-            connection_id,
-        ));
+        let worker_cancelled = Arc::new(AtomicBool::new(false));
+        let vehicle_ready = vehicle_error.is_none();
+        let worker_app = app.clone();
+        let worker_recorder = state.recorder.clone();
+        let link_revision = state.publish_connection(&cancelled, adapter.clone(), move || {
+            Worker::spawn(
+                elm,
+                vehicle_ready,
+                worker_app,
+                worker_recorder,
+                reopen,
+                worker_cancelled,
+                connection_id,
+            )
+        })?;
         demo_guard.commit();
+        if !is_demo {
+            debug::link(
+                "connected",
+                Some(serde_json::json!({ "adapter": adapter, "vehicle_error": vehicle_error })),
+            );
+        }
         Ok(ConnectResult {
             adapter,
             link_revision,
@@ -686,6 +690,7 @@ mod tests {
 
     #[test]
     fn b4_demo_capture_guard_clears_on_abort_and_keeps_on_commit() {
+        let _serial = debug::DEMO_CAPTURE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         debug::set_demo_capture(false);
 
         // Cancelled before publishing (either before open_adapter or during discovery): resets to false.

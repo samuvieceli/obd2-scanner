@@ -186,10 +186,67 @@ impl AppState {
 
     fn begin_connection_change(&self) -> Arc<AtomicBool> {
         let mut current = self.connection_attempt.lock().unwrap();
-        current.store(true, Ordering::Relaxed);
+        current.store(true, Ordering::Release);
         let next = Arc::new(AtomicBool::new(false));
         *current = next.clone();
         next
+    }
+
+    /// Starts a new connection attempt unless shutdown has already started.
+    /// Serialized with `begin_close_transition` / `begin_exit_cleanup` under
+    /// `connection_attempt` so no open can slip past closing.
+    pub(crate) fn begin_connection_change_if_open(&self) -> CmdResult<Arc<AtomicBool>> {
+        let mut current = self.connection_attempt.lock().unwrap();
+        if self.postprocess.is_closing() {
+            return Err(ObdError::NotConnected.into());
+        }
+        current.store(true, Ordering::Release);
+        let next = Arc::new(AtomicBool::new(false));
+        *current = next.clone();
+        Ok(next)
+    }
+
+    /// Publishes an opened adapter and worker inside a short critical section
+    /// guarded by `connection_attempt`, rejecting cancelled opens or shutdown.
+    pub(crate) fn publish_connection(
+        &self,
+        open_cancelled: &Arc<AtomicBool>,
+        adapter: AdapterInfo,
+        build_worker: impl FnOnce() -> Worker,
+    ) -> CmdResult<u64> {
+        let _current = self.connection_attempt.lock().unwrap();
+        if self.postprocess.is_closing() {
+            return Err(ObdError::NotConnected.into());
+        }
+        check_connection_attempt(open_cancelled)?;
+        let link_revision = self.link_revision.fetch_add(1, Ordering::Relaxed) + 1;
+        *self.adapter.lock().unwrap() = Some(adapter);
+        *self.worker.lock().unwrap() = Some(build_worker());
+        Ok(link_revision)
+    }
+
+    /// Non-blocking close entry for the UI thread: decides fast-exit vs
+    /// shutdown-saving and atomically cancels pending opens under
+    /// `connection_attempt` without waiting on `connection_io` or worker join.
+    pub(crate) fn begin_close_transition(&self) -> postprocess::CloseDecision {
+        let needs_save = {
+            let recorder = self.recorder.lock().unwrap();
+            recorder.is_recording() || recorder.pending_save.is_some() || self.postprocess.is_busy()
+        };
+        let current = self.connection_attempt.lock().unwrap();
+        let decision = self.postprocess.try_begin_close(needs_save);
+        if decision != postprocess::CloseDecision::AlreadyClosing {
+            current.store(true, Ordering::Release);
+        }
+        decision
+    }
+
+    /// Marks runtime exit under `connection_attempt` so late opens can never
+    /// publish a worker after `RunEvent::Exit` begins cleanup.
+    pub(crate) fn begin_exit_cleanup(&self) {
+        let current = self.connection_attempt.lock().unwrap();
+        self.postprocess.mark_exiting();
+        current.store(true, Ordering::Release);
     }
 
     fn close_connection(&self, app: &AppHandle) {
@@ -704,6 +761,7 @@ pub fn run() {
             // Closing: stop polling/adapter cleanly and flush the debug diary.
             if let tauri::RunEvent::Exit = event {
                 let state = app.state::<AppState>();
+                state.begin_exit_cleanup();
                 state.close_connection(app);
                 let _ = debug::stop(&state);
             }
