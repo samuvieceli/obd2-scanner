@@ -668,7 +668,8 @@ flowchart LR
     ask -- fixar --> pin["history_save()<br/>(protege da retenção)"]
     ask -- abrir relatório --> p2
     pick["Seletor de arquivo externo<br/>(.json só em RAM)"] --> validate["Validação no Rust"] --> pages["Leituras em lotes para a janela"]
-    p1 & pages --> charts["Ver nos gráficos / Reproduzir<br/>e exportar trecho .csv / .md"]
+    p1 & pages --> charts["Ver nos gráficos / Reproduzir"]
+    p1 --> excerpt["Exportar trecho visível em Gráficos<br/>só pelo Histórico (CSV, JSON, Markdown)"]
     charts --> stats["Estatísticas do trecho visível<br/>e da gravação inteira"]
     p2 & validate --> sum["report.rs (passagem única):<br/>resumo executivo, correlação,<br/>linha ±5 s, saúde e histórico O(N)"]
     sum --> html["Relatório<br/>(Salvar PDF / imprimir / HTML)"]

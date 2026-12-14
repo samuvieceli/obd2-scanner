@@ -845,35 +845,33 @@ export function mount(root: HTMLElement) {
     h("option", { value: "json" }, t("sessions.json")),
     h("option", { value: "md" }, t("sessions.mdDirect")),
   );
-  const canExportExcerpt = () => canExport() && duration > 0 && (!!archive || (state.recording.lastFrames > 0 && !state.recording.lastHistoryVehicle?.demo));
+  // Only the archive has a stable native source. An external JSON is unrelated to recorder.last.
+  const archiveId = archive?.id;
+  const canExportExcerpt = () => !disposed && !!archiveId && archive?.kind === "session"
+    && state.viewSession === viewing && viewing?.archive?.id === archiveId && viewing.session === recording
+    && !archive.vehicle.demo && canExport() && duration > 0;
   const exportExcerpt = async () => {
-    if (!viewing || !canExportExcerpt()) return;
+    if (!archive || !archiveId || !canExportExcerpt()) return;
     const format = excerptFormatSel.value as "csv" | "csv_br" | "json" | "md";
     const startMs = Math.max(0, Math.round(viewport.min * 1000));
     const endMs = Math.min(Math.round(duration * 1000), Math.round(viewport.max * 1000));
     if (endMs <= startMs) return;
-    const baseName = archive ? historyFileName(archive) : `obd2-trecho-${timestampForFile()}`;
     const ext = format === "json" ? "json" : format === "md" ? "md" : "csv";
-    const path = await pickExport(`${baseName}-${Math.round(viewport.min)}s-${Math.round(viewport.max)}s.${ext}`);
+    const path = await pickExport(`${historyFileName(archive)}-${Math.round(viewport.min)}s-${Math.round(viewport.max)}s.${ext}`);
     if (!path || !canExportExcerpt()) return;
-    try {
-      if (archive) {
-        await api.historyExportExcerpt(archive.id, format, path, startMs, endMs, true);
-      } else {
-        const error = await api.exportLastExcerpt(format, path, startMs, endMs, true);
-        if (error) {
-          toast(errorText(error), "error");
-          return;
-        }
-      }
-      toast(t("common.saved", { path }), "ok");
-    } catch (e) {
-      toast(errorText(e), "error");
-    }
+    await api.historyExportExcerpt(archiveId, format, path, startMs, endMs, true);
+    toast(t("common.saved", { path }), "ok");
   };
-  const exportExcerptBtn = button(t("charts.exportExcerpt"), () => busy(exportExcerptBtn, exportExcerpt), "secondary", {
-    title: t("charts.exportExcerptHelp"),
-  });
+  const exportExcerptBtn = button(t("charts.exportExcerpt"), async () => {
+    if (exportExcerptBtn.classList.contains("busy")) return;
+    await busy(exportExcerptBtn, exportExcerpt);
+    if (!disposed) syncExcerptControls();
+  }, "secondary", { title: t("charts.exportExcerptHelp") });
+  const syncExcerptControls = () => {
+    const disabled = !canExportExcerpt() || exportExcerptBtn.classList.contains("busy");
+    exportExcerptBtn.disabled = disabled || viewport.max <= viewport.min;
+    excerptFormatSel.disabled = disabled;
+  };
   const updateRangeControls = () => {
     const width = viewport.max - viewport.min;
     previousWindow.disabled = index === 0 && offset === 0;
@@ -881,8 +879,7 @@ export function mount(root: HTMLElement) {
     zoomIn.disabled = count >= maxCount;
     zoomOut.disabled = count === 1;
     resetWindow.disabled = count === 1 && !excerpt;
-    exportExcerptBtn.disabled = !canExportExcerpt() || viewport.max <= viewport.min;
-    excerptFormatSel.disabled = !canExportExcerpt();
+    syncExcerptControls();
     const digits = width < 1 && width > 0 ? 2 : width < 10 && width > 0 ? 1 : 0;
     visibleRange.textContent = t(excerpt ? "charts.excerptRange" : "charts.visibleRange", {
       index: index + 1, count,
@@ -937,8 +934,7 @@ export function mount(root: HTMLElement) {
     copyBtn.disabled = !data || !canExport();
     exportBtn.disabled = !data || !canExport();
     if (viewing) {
-      exportExcerptBtn.disabled = !canExportExcerpt() || viewport.max <= viewport.min;
-      excerptFormatSel.disabled = !canExportExcerpt();
+      syncExcerptControls();
     }
 
     const connected = state.connection === "connected";
@@ -1063,6 +1059,7 @@ export function mount(root: HTMLElement) {
   };
   window.addEventListener("themechange", onTheme);
   const offs = [
+    on("car-save", syncExcerptControls),
     on("frame", scheduleRefresh),
     on("seek", () => {
       pendingSeek = true;
