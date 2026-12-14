@@ -106,11 +106,12 @@ pub(crate) struct PendingSave {
 }
 
 impl Recorder {
-    pub fn start(&mut self, template: Session, mut vehicle: HistoryVehicle) {
-        // Already recording (double click, two windows): keep that recording
-        // instead of starting over.
+    /// Starts a new recording and returns `true`, or returns `false` without
+    /// altering the active recording when one is already in progress (double
+    /// click, duplicate command).
+    pub fn start(&mut self, template: Session, mut vehicle: HistoryVehicle) -> bool {
         if self.active.is_some() {
-            return;
+            return false;
         }
         let mut s = template;
         s.started_at_unix_ms = now_ms();
@@ -127,6 +128,7 @@ impl Recorder {
         self.full = false;
         self.link_stats = None;
         self.active = Some((Instant::now(), s));
+        true
     }
 
     pub fn is_recording(&self) -> bool {
