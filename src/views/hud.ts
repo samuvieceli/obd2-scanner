@@ -4,7 +4,7 @@
 import { activeAlerts } from "../alerts";
 import { pidText, t } from "../i18n";
 import { displayKeys, hasLiveSource, isDemo, on, shownValue, state } from "../store";
-import { warmBadge, busy, button, clear, fmtValue, h, notConnected, toast, unitOf } from "../ui";
+import { warmBadge, busy, button, clear, fmtValue, h, notConnected, preserveFocus, toast, unitOf } from "../ui";
 import { autoStartReading, markButton, readingLabel, startPolling } from "./dashboard";
 import { enterMini } from "./mini";
 import { readText, writeText } from "../storage";
@@ -85,7 +85,7 @@ export function mount(root: HTMLElement) {
 
   const applyMirror = () => screen.classList.toggle("mirror", mirror);
 
-  const renderChips = () => {
+  const renderChips = () => preserveFocus(chips, () => {
     clear(chips);
     const avail = available();
     if (!avail.length) {
@@ -100,6 +100,7 @@ export function mount(root: HTMLElement) {
           {
             type: "button",
             class: `chip ${on_ ? "on" : ""}`,
+            "data-focus-id": `hud-chip:${k}`,
             "aria-pressed": String(on_),
             title: pidText(k).name,
             onclick: () => {
@@ -117,7 +118,7 @@ export function mount(root: HTMLElement) {
         ),
       );
     }
-  };
+  });
 
   const renderScreen = () => {
     clear(screen);

@@ -240,11 +240,16 @@ export function mount(root: HTMLElement) {
 
   const renderList = async () => {
     const seq = ++renderSeq;
+    const activeEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const focusId = activeEl && mainBox.contains(activeEl) ? (activeEl.closest<HTMLElement>("[data-focus-id]")?.dataset.focusId ?? null) : null;
+    const scroller = mainBox.closest<HTMLElement>("#content");
+    const pageScroll = scroller ? scroller.scrollTop : 0;
     const mine = (await listJourneys()).filter((m) => m.profileId === profile().id && !m.active);
     if (seq !== renderSeq || !mainBox.isConnected) return;
     clear(mainBox);
     const canEdit = canImportVehicleData();
     const importBtn: HTMLButtonElement = button(t("journey.import"), () => importRecording(importBtn), "secondary", {
+      "data-focus-id": "journey-import",
       disabled: !canEdit,
       title: canEdit ? undefined : t("carSave.importBlocked"),
     });
@@ -258,6 +263,7 @@ export function mount(root: HTMLElement) {
               null,
               h("input", {
                 type: "checkbox",
+                "data-focus-id": `journey-pick:${m.id}`,
                 checked: picked.includes(m.id),
                 title: t("journey.compare.pick"),
                 "aria-label": `${t("journey.compare.pick")}: ${journeyTitle(m)}`,
@@ -294,7 +300,7 @@ export function mount(root: HTMLElement) {
                   await renderList();
                 },
                 deleting === m.id ? "danger" : "ghost",
-                { class: `btn btn-sm btn-${deleting === m.id ? "danger" : "ghost"}`, disabled: !canEdit, title: canEdit ? undefined : t("carSave.importBlocked") },
+                { "data-focus-id": `journey-del:${m.id}`, class: `btn btn-sm btn-${deleting === m.id ? "danger" : "ghost"}`, disabled: !canEdit, title: canEdit ? undefined : t("carSave.importBlocked") },
               ),
             ),
           ),
@@ -316,6 +322,12 @@ export function mount(root: HTMLElement) {
         h("div", { class: "option" }, importBtn, h("p", { class: "muted small" }, t("journey.importHelp"))),
       ),
     );
+    if (scroller) scroller.scrollTop = pageScroll;
+    if (focusId) {
+      const target = mainBox.querySelector<HTMLElement>(`[data-focus-id="${CSS.escape(focusId)}"]`)
+        ?? mainBox.querySelector<HTMLElement>('[data-focus-id="journey-import"]');
+      target?.focus({ preventScroll: true });
+    }
   };
 
   const renderAnalysis = (m: JourneyMeta, fullLog: JourneyLog, temporary = "") => {

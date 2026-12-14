@@ -32,20 +32,36 @@ export function mount(root: HTMLElement, want: { doc: string; anchor?: string } 
   page.append(h("div", { class: "docs-layout" }, side, body));
 
   let opened = false;
+  let sideLang = "";
+  const sideButtons = new Map<string, HTMLButtonElement>();
+  const syncSide = () => {
+    const lang = getLang();
+    if (sideLang !== lang) {
+      sideLang = lang;
+      sideButtons.clear();
+      clear(side);
+      for (const d of ["home", ...docsFor(lang).map((x) => x.id)]) {
+        const btn = h(
+          "button",
+          { type: "button", class: "docs-item", "data-doc-id": d, onclick: () => show(d) },
+          h("strong", null, t(`docs.list.${d}.title`)),
+          h("span", { class: "muted small" }, t(`docs.list.${d}.desc`)),
+        );
+        sideButtons.set(d, btn);
+        side.append(btn);
+      }
+    }
+    for (const [d, btn] of sideButtons) {
+      const active = d === current;
+      btn.className = `docs-item ${active ? "on" : ""}`;
+      if (active) btn.setAttribute("aria-current", "page");
+      else btn.removeAttribute("aria-current");
+    }
+  };
   const show = (id: string, anchor?: string) => {
     clearDocOffs();
     current = docById(id, getLang()) ? id : "home";
-    clear(side);
-    for (const d of ["home", ...docsFor(getLang()).map((x) => x.id)]) {
-      side.append(
-        h(
-          "button",
-          { type: "button", class: `docs-item ${d === current ? "on" : ""}`, "aria-current": d === current ? "page" : false, onclick: () => show(d) },
-          h("strong", null, t(`docs.list.${d}.title`)),
-          h("span", { class: "muted small" }, t(`docs.list.${d}.desc`)),
-        ),
-      );
-    }
+    syncSide();
     clear(body);
     const doc = docById(current, getLang());
     if (doc) renderDoc(body, doc, show, docOffs);

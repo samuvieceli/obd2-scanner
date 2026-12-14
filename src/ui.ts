@@ -47,6 +47,32 @@ export function clear(el: HTMLElement) {
   while (el.firstChild) el.removeChild(el.firstChild);
 }
 
+/**
+ * Keeps keyboard focus (by `[data-focus-id]`) and scroll offsets across an
+ * in-place DOM rebuild inside `container`.
+ */
+export function preserveFocus(container: HTMLElement, rebuild: () => void, fallbackId?: string) {
+  if (typeof document === "undefined" || typeof container.closest !== "function") {
+    rebuild();
+    return;
+  }
+  const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const hadFocus = Boolean(active && container.contains(active));
+  const focusId = hadFocus ? (active?.closest<HTMLElement>("[data-focus-id]")?.dataset.focusId ?? null) : null;
+  const scrollTop = container.scrollTop;
+  const scrollLeft = container.scrollLeft;
+  const scroller = container.closest<HTMLElement>("#content");
+  const pageScroll = scroller ? scroller.scrollTop : 0;
+  rebuild();
+  container.scrollTop = scrollTop;
+  container.scrollLeft = scrollLeft;
+  if (scroller) scroller.scrollTop = pageScroll;
+  if (!hadFocus) return;
+  const find = (id: string) => container.querySelector<HTMLElement>(`[data-focus-id="${CSS.escape(id)}"]`);
+  const target = (focusId ? find(focusId) : null) ?? (fallbackId ? find(fallbackId) : null);
+  target?.focus({ preventScroll: true });
+}
+
 export function errorText(e: unknown): string {
   if (e && typeof e === "object" && "code" in e) {
     const err = e as CmdError;

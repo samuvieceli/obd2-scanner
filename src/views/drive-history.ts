@@ -10,7 +10,7 @@ import { prefs, profile } from "../prefs";
 import { CURRENCY } from "../cost";
 import { canImportVehicleData } from "../recording-owner";
 import { on } from "../store";
-import { button, clear, confirmSheet, fmtValue, h, section, toast, unitOf } from "../ui";
+import { button, clear, confirmSheet, fmtValue, h, preserveFocus, section, toast, unitOf } from "../ui";
 import { consumption, displayUnit, toDisplay } from "../units";
 
 const LATEST = 10;
@@ -73,7 +73,7 @@ export function driveHistorySection(offs?: (() => void)[]): HTMLElement {
   /** Drive waiting for the second click on its delete button. */
   let deleting: number | null = null;
 
-  const render = () => {
+  const render = () => preserveFocus(body, () => {
     clear(body);
     const me = profile();
     const canEdit = canImportVehicleData();
@@ -154,7 +154,7 @@ export function driveHistorySection(offs?: (() => void)[]): HTMLElement {
                 render();
               },
               deleting === d.endedAt ? "danger" : "ghost",
-              { class: `btn btn-sm btn-${deleting === d.endedAt ? "danger" : "ghost"}`, disabled: !canEdit, title: !canEdit ? t("carSave.importBlocked") : undefined },
+              { "data-focus-id": `drive-del:${d.endedAt}`, class: `btn btn-sm btn-${deleting === d.endedAt ? "danger" : "ghost"}`, disabled: !canEdit, title: !canEdit ? t("carSave.importBlocked") : undefined },
             ),
           ),
         ),
@@ -163,7 +163,7 @@ export function driveHistorySection(offs?: (() => void)[]): HTMLElement {
         ? button(t(showAll ? "history.showLess" : "history.showAll", { n: latest.length }), () => {
             showAll = !showAll;
             render();
-          }, "secondary")
+          }, "secondary", { "data-focus-id": "drive-show-all" })
         : "",
       " ",
       button(
@@ -185,10 +185,10 @@ export function driveHistorySection(offs?: (() => void)[]): HTMLElement {
           render();
         },
         "ghost",
-        { disabled: !canEdit, title: !canEdit ? t("carSave.importBlocked") : undefined },
+        { "data-focus-id": "drive-clear", disabled: !canEdit, title: !canEdit ? t("carSave.importBlocked") : undefined },
       ),
     );
-  };
+  }, "drive-clear");
 
   render();
   offs?.push(on("trip", render), on("car-save", render), on("connection", render));

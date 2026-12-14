@@ -296,18 +296,19 @@ function renderDebugShortcut() {
 }
 
 let demoThemeBeforeQuick: Theme | null = null;
+const dayNightButtons = new Map<"contrast" | "night", { btn: HTMLButtonElement; text: HTMLSpanElement }>();
 
 function renderDayNight() {
-  clear(dayNightEl);
   dayNightEl.setAttribute("aria-label", t("daynight.label"));
   const current = getTheme();
   const pick = (target: Theme) => {
+    const active = getTheme();
     let next = target;
-    if (current === target) {
+    if (active === target) {
       next = isDemo() ? (demoThemeBeforeQuick ?? (readText("themeBeforeQuick") as Theme | null) ?? "dark") : ((readText("themeBeforeQuick") as Theme | null) ?? "dark");
-    } else if (current !== "contrast" && current !== "night") {
-      if (isDemo()) demoThemeBeforeQuick = current;
-      else writeText("themeBeforeQuick", current);
+    } else if (active !== "contrast" && active !== "night") {
+      if (isDemo()) demoThemeBeforeQuick = active;
+      else writeText("themeBeforeQuick", active);
     }
     applyTheme(next, !isDemo());
   };
@@ -315,14 +316,17 @@ function renderDayNight() {
     ["contrast", "☀"],
     ["night", "☾"],
   ] as const) {
-    dayNightEl.append(
-      h(
-        "button",
-        { type: "button", "aria-pressed": String(current === target), title: t(`daynight.${target}`), onclick: () => pick(target) },
-        h("span", { "aria-hidden": "true" }, icon),
-        h("span", { class: "daynight-text" }, t(`daynight.${target}Short`)),
-      ),
-    );
+    let entry = dayNightButtons.get(target);
+    if (!entry) {
+      const text = h("span", { class: "daynight-text" });
+      const btn = h("button", { type: "button", "data-daynight": target, onclick: () => pick(target) }, h("span", { "aria-hidden": "true" }, icon), text);
+      entry = { btn, text };
+      dayNightButtons.set(target, entry);
+    }
+    if (!dayNightEl.contains(entry.btn)) dayNightEl.append(entry.btn);
+    entry.btn.setAttribute("aria-pressed", String(current === target));
+    entry.btn.title = t(`daynight.${target}`);
+    entry.text.textContent = t(`daynight.${target}Short`);
   }
 }
 
