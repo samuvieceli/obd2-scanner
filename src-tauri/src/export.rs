@@ -112,18 +112,86 @@ struct SessionHeaderOut<'a> {
     events: &'a [obd_core::session::Event],
 }
 
-struct ValuesNums<'a>(&'a obd_core::session::Values);
+fn is_allowed_key(key: &str) -> bool {
+    !obd_ai::privacy::sensitive_key(key)
+}
 
-impl Serialize for ValuesNums<'_> {
-    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        s.collect_seq(self.0.iter().map(|(_, &v)| v))
+fn allowed_entries<'a>(
+    values: &'a obd_core::session::Values,
+) -> impl Iterator<Item = (usize, &'a str, f64)> + 'a {
+    values
+        .iter()
+        .enumerate()
+        .filter(|(_, (key, _))| is_allowed_key(key))
+        .map(|(raw_idx, (key, &val))| (raw_idx, key, val))
+}
+
+fn allowed_keys<'a>(values: &'a obd_core::session::Values) -> impl Iterator<Item = &'a str> + 'a {
+    allowed_entries(values).map(|(_, key, _)| key)
+}
+
+fn session_header_value(session: &Session) -> serde_json::Result<serde_json::Value> {
+    serde_json::to_value(SessionHeaderOut {
+        format_version: obd_core::session::FORMAT_VERSION,
+        app_version: &session.app_version,
+        started_at_unix_ms: session.started_at_unix_ms,
+        adapter: &session.adapter,
+        protocol: &session.protocol,
+        vehicle: &session.vehicle,
+        fuel_snapshot: session.fuel_snapshot.as_ref(),
+        marks: &session.marks,
+        diagnostics: &session.diagnostics,
+        events: &session.events,
+    })
+}
+
+fn build_export_filter_with_users<I, S>(
+    header: &serde_json::Value,
+    vehicle: &history::HistoryVehicle,
+    privacy: obd_ai::Privacy,
+    portuguese: bool,
+    os_users: I,
+) -> obd_ai::privacy::Filter
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let mut filter = obd_ai::privacy::Filter::new(privacy, std::iter::empty::<&str>())
+        .in_language(portuguese);
+    for user in os_users {
+        filter.add_name(user.as_ref());
     }
+    if let Some(profile) = vehicle.profile_name.as_deref() {
+        filter.add_name(profile);
+    }
+    if let Some(vin) = &vehicle.vin {
+        filter.add_vin(vin);
+    }
+    filter.learn(header);
+    filter
+}
+
+fn build_export_filter(
+    header: &serde_json::Value,
+    vehicle: &history::HistoryVehicle,
+    privacy: obd_ai::Privacy,
+    portuguese: bool,
+) -> obd_ai::privacy::Filter {
+    build_export_filter_with_users(
+        header,
+        vehicle,
+        privacy,
+        portuguese,
+        ["USERNAME", "USER"]
+            .into_iter()
+            .filter_map(|k| std::env::var(k).ok()),
+    )
 }
 
 struct CompactFrameStream<'a> {
     dt_ms: u64,
     schema_id: usize,
-    vals: &'a obd_core::session::Values,
+    vals: &'a [f64],
     missing_idx: &'a [usize],
     speed_age_ms: Option<u64>,
     ages_ms: &'a [u64],
@@ -150,7 +218,7 @@ impl Serialize for CompactFrameStream<'_> {
         let mut seq = s.serialize_seq(Some(len))?;
         seq.serialize_element(&self.dt_ms)?;
         seq.serialize_element(&self.schema_id)?;
-        seq.serialize_element(&ValuesNums(self.vals))?;
+        seq.serialize_element(self.vals)?;
         if len >= 4 {
             seq.serialize_element(self.missing_idx)?;
         }
@@ -184,6 +252,8 @@ impl Serialize for FramesV3Stream<'_> {
         let mut prev_t_ms: u64 = 0;
         let mut last_schema_id: Option<usize> = None;
         let mut key_buf: Vec<&str> = Vec::new();
+        let mut vals_buf: Vec<f64> = Vec::new();
+        let mut ages_buf: Vec<u64> = Vec::new();
         let mut missing_buf: Vec<usize> = Vec::new();
         let mut ecu_buf: Vec<(usize, f64)> = Vec::new();
 
@@ -193,13 +263,12 @@ impl Serialize for FramesV3Stream<'_> {
             prev_t_ms = f.t_ms;
 
             let schema_id = if let Some(id) = last_schema_id
-                && self.schemas[id].len() == f.values.len()
-                && self.schemas[id].iter().copied().eq(f.values.keys())
+                && self.schemas[id].iter().copied().eq(allowed_keys(&f.values))
             {
                 id
             } else {
                 key_buf.clear();
-                key_buf.extend(f.values.keys());
+                key_buf.extend(allowed_keys(&f.values));
                 let id = self.schema_by_keys[&key_buf];
                 last_schema_id = Some(id);
                 id
@@ -207,11 +276,23 @@ impl Serialize for FramesV3Stream<'_> {
 
             missing_buf.clear();
             for m in &f.missing {
-                missing_buf.push(self.missing_by_name[m.as_str()]);
+                let m_str = m.as_str();
+                if is_allowed_key(m_str)
+                    && let Some(&idx) = self.missing_by_name.get(m_str)
+                {
+                    missing_buf.push(idx);
+                }
             }
 
+            vals_buf.clear();
+            ages_buf.clear();
             ecu_buf.clear();
-            for (col_idx, key) in f.values.keys().enumerate() {
+            let has_ages = !f.sample_ages_ms.is_empty() && f.sample_ages_ms.len() == f.values.len();
+            for (col_idx, (raw_idx, key, val)) in allowed_entries(&f.values).enumerate() {
+                vals_buf.push(val);
+                if has_ages {
+                    ages_buf.push(f.sample_ages_ms[raw_idx]);
+                }
                 let now = f.sources.get(key).copied().unwrap_or(UNKNOWN_SOURCE);
                 let before = last_ecu.get(key).copied().unwrap_or(UNKNOWN_SOURCE);
                 if now != before {
@@ -223,10 +304,10 @@ impl Serialize for FramesV3Stream<'_> {
             seq.serialize_element(&CompactFrameStream {
                 dt_ms,
                 schema_id,
-                vals: &f.values,
+                vals: &vals_buf,
                 missing_idx: &missing_buf,
                 speed_age_ms: f.speed_age_ms,
-                ages_ms: &f.sample_ages_ms,
+                ages_ms: &ages_buf,
                 precise: f.precise,
                 ecu_changes: &ecu_buf,
             })?;
@@ -275,25 +356,20 @@ pub(crate) fn write_private_recording_json(
     if privacy == obd_ai::Privacy::Full {
         return serde_json::to_writer(out, &session.file());
     }
-    let mut header = serde_json::to_value(SessionHeaderOut {
-        format_version: obd_core::session::FORMAT_VERSION,
-        app_version: &session.app_version,
-        started_at_unix_ms: session.started_at_unix_ms,
-        adapter: &session.adapter,
-        protocol: &session.protocol,
-        vehicle: &session.vehicle,
-        fuel_snapshot: session.fuel_snapshot.as_ref(),
-        marks: &session.marks,
-        diagnostics: &session.diagnostics,
-        events: &session.events,
-    })?;
-    let mut filter = obd_ai::privacy::Filter::new(privacy, vehicle.profile_name.as_deref())
-        .in_language(portuguese);
-    if let Some(vin) = &vehicle.vin {
-        filter.add_vin(vin);
-    }
-    filter.learn(&header);
+    let mut header = session_header_value(session)?;
+    let filter = build_export_filter(&header, vehicle, privacy, portuguese);
     filter.apply(&mut header);
+
+    let filtered_pids: Vec<PidMeta> = session
+        .pids
+        .iter()
+        .filter(|p| is_allowed_key(&p.key))
+        .map(|p| {
+            let mut clean = p.clone();
+            clean.unit = filter.text(&p.unit);
+            clean
+        })
+        .collect();
 
     let mut schemas: Vec<Vec<&str>> = Vec::new();
     let mut schema_by_keys: std::collections::HashMap<Vec<&str>, usize> =
@@ -304,12 +380,10 @@ pub(crate) fn write_private_recording_json(
     let mut last_schema_id: Option<usize> = None;
 
     for f in &session.frames {
-        let same_as_last = last_schema_id.is_some_and(|id| {
-            let prev = &schemas[id];
-            prev.len() == f.values.len() && prev.iter().copied().eq(f.values.keys())
-        });
+        let same_as_last = last_schema_id
+            .is_some_and(|id| schemas[id].iter().copied().eq(allowed_keys(&f.values)));
         if !same_as_last {
-            let keys: Vec<&str> = f.values.keys().collect();
+            let keys: Vec<&str> = allowed_keys(&f.values).collect();
             let id = if let Some(&id) = schema_by_keys.get(&keys) {
                 id
             } else {
@@ -322,6 +396,9 @@ pub(crate) fn write_private_recording_json(
         }
         for m in &f.missing {
             let m_str = m.as_str();
+            if !is_allowed_key(m_str) {
+                continue;
+            }
             if !missing_by_name.contains_key(m_str) {
                 let id = missing_keys.len();
                 missing_keys.push(m_str);
@@ -334,7 +411,7 @@ pub(crate) fn write_private_recording_json(
     let header_map = header.as_object().unwrap_or(&empty);
     let stream = PrivateSessionOut {
         header: header_map,
-        pids: &session.pids,
+        pids: &filtered_pids,
         schemas: &schemas,
         missing_keys: &missing_keys,
         frames: FramesV3Stream {
@@ -359,6 +436,31 @@ pub(crate) fn recording_json(
     serde_json::from_slice(&buf)
 }
 
+fn write_csv_recording(
+    session: &Session,
+    style: CsvStyle,
+    path: &std::path::Path,
+    vehicle: &history::HistoryVehicle,
+    privacy: obd_ai::Privacy,
+    portuguese: bool,
+) -> CmdResult<()> {
+    if privacy == obd_ai::Privacy::Full {
+        return files::write_atomic_with(path, |out| session.write_csv(style, true, out))
+            .map_err(|e| CmdError::other("file", e));
+    }
+    let header = session_header_value(session).map_err(|e| CmdError::other("file", e))?;
+    let filter = build_export_filter(&header, vehicle, privacy, portuguese);
+    files::write_atomic_with(path, |out| {
+        session.write_csv_filtered(
+            style,
+            true,
+            |key, unit| is_allowed_key(key).then(|| filter.text(unit)),
+            out,
+        )
+    })
+    .map_err(|e| CmdError::other("file", e))
+}
+
 pub(crate) fn write_recording(
     session: &Session,
     format: &str,
@@ -368,14 +470,22 @@ pub(crate) fn write_recording(
     portuguese: bool,
 ) -> CmdResult<()> {
     match format {
-        "csv" => {
-            files::write_atomic_with(path, |out| session.write_csv(CsvStyle::Standard, true, out))
-                .map_err(|e| CmdError::other("file", e))
-        }
-        "csv_br" => {
-            files::write_atomic_with(path, |out| session.write_csv(CsvStyle::ExcelBr, true, out))
-                .map_err(|e| CmdError::other("file", e))
-        }
+        "csv" => write_csv_recording(
+            session,
+            CsvStyle::Standard,
+            path,
+            vehicle,
+            privacy,
+            portuguese,
+        ),
+        "csv_br" => write_csv_recording(
+            session,
+            CsvStyle::ExcelBr,
+            path,
+            vehicle,
+            privacy,
+            portuguese,
+        ),
         "json" if privacy == obd_ai::Privacy::Full => files::write_atomic_with(path, |out| {
             serde_json::to_writer(&mut *out, &session.file()).map_err(std::io::Error::other)
         })
@@ -685,7 +795,10 @@ mod tests {
             let mut reference = serde_json::to_value(session.file()).unwrap();
             let mut filter = obd_ai::privacy::Filter::new(
                 obd_ai::Privacy::Private,
-                vehicle.profile_name.as_deref(),
+                ["USERNAME", "USER"]
+                    .into_iter()
+                    .filter_map(|k| std::env::var(k).ok())
+                    .chain(vehicle.profile_name.iter().cloned()),
             )
             .in_language(portuguese);
             filter.add_vin(vin);
@@ -731,5 +844,603 @@ mod tests {
             assert_eq!(reopened.vehicle.vin, None);
             assert_eq!(reopened.pids.len(), 2);
         }
+    }
+
+    #[test]
+    fn private_json_filters_sensitive_columns_and_preserves_alignment_on_roundtrip() {
+        let vin = "9BGKS48U0NG123456";
+        let profile = "PerfilAzul";
+        let ecm = 2016.0_f64;
+        let tcm = 2017.0_f64;
+        let abs = 2018.0_f64;
+        let sync = 2000.0_f64;
+
+        let session = Session {
+            format_version: obd_core::session::FORMAT_VERSION,
+            app_version: "0.9.0-beta".into(),
+            started_at_unix_ms: 1_764_000_000_000,
+            adapter: format!("ELM327 ({profile})"),
+            protocol: "ISO 15765-4".into(),
+            vehicle: VehicleIdentity {
+                vin: Some(vin.into()),
+                calibration_id: Some("CAL12345".into()),
+                ecu_name: Some("ECM".into()),
+                ..Default::default()
+            },
+            pids: vec![
+                PidMeta {
+                    key: "coolant_temp".into(),
+                    pid: 0x05,
+                    unit: "°C".into(),
+                    min: -40.0,
+                    max: 215.0,
+                    category: obd_core::pid::PidCategory::Engine,
+                },
+                PidMeta {
+                    key: "latitude_deg".into(),
+                    pid: 0x00,
+                    unit: "deg".into(),
+                    min: -90.0,
+                    max: 90.0,
+                    category: obd_core::pid::PidCategory::Vehicle,
+                },
+                PidMeta {
+                    key: "mfr_ranger_sync_gps_altitude".into(),
+                    pid: 0x00,
+                    unit: "m".into(),
+                    min: 0.0,
+                    max: 65535.0,
+                    category: obd_core::pid::PidCategory::Engine,
+                },
+                PidMeta {
+                    key: "rpm".into(),
+                    pid: 0x0C,
+                    unit: "rpm".into(),
+                    min: 0.0,
+                    max: 8000.0,
+                    category: obd_core::pid::PidCategory::Engine,
+                },
+                PidMeta {
+                    key: "speed".into(),
+                    pid: 0x0D,
+                    unit: format!("km/h ({profile})"),
+                    min: 0.0,
+                    max: 255.0,
+                    category: obd_core::pid::PidCategory::Vehicle,
+                },
+            ],
+            frames: vec![
+                // Frame 0: sensitive key in the MIDDLE, ages + sources + mixed missing.
+                Frame {
+                    t_ms: 0,
+                    values: [
+                        ("coolant_temp", 82.0),
+                        ("latitude_deg", -23.5505),
+                        ("rpm", 900.0),
+                    ]
+                    .into(),
+                    missing: ["mfr_ranger_sync_gps_altitude".into(), "speed".into()].into(),
+                    speed_age_ms: Some(7),
+                    sample_ages_ms: [11, 22, 33].into(),
+                    precise: true,
+                    sources: [
+                        ("coolant_temp", ecm),
+                        ("latitude_deg", sync),
+                        ("rpm", tcm),
+                    ]
+                    .into(),
+                },
+                // Frame 1: repeats the same raw schema (tests repeated-schema fast path),
+                // changes ECU on rpm, only sensitive key in missing.
+                Frame {
+                    t_ms: 250,
+                    values: [
+                        ("coolant_temp", 83.5),
+                        ("latitude_deg", -23.5515),
+                        ("rpm", 1500.0),
+                    ]
+                    .into(),
+                    missing: ["latitude_deg".into()].into(),
+                    speed_age_ms: None,
+                    sample_ages_ms: [14, 25, 36].into(),
+                    precise: false,
+                    sources: [
+                        ("coolant_temp", ecm),
+                        ("latitude_deg", sync),
+                        ("rpm", abs),
+                    ]
+                    .into(),
+                },
+                // Frame 2: sensitive key FIRST, NO sample_ages_ms (must stay empty),
+                // coolant_temp loses its source while rpm keeps abs.
+                Frame {
+                    t_ms: 500,
+                    values: [
+                        ("aaa_vin_code", 1234.0),
+                        ("coolant_temp", 84.0),
+                        ("rpm", 1750.0),
+                    ]
+                    .into(),
+                    missing: Default::default(),
+                    speed_age_ms: None,
+                    sample_ages_ms: Default::default(),
+                    precise: false,
+                    sources: [("aaa_vin_code", sync), ("rpm", abs)].into(),
+                },
+                // Frame 3: schema changes, sensitive key LAST, ages + sources present.
+                Frame {
+                    t_ms: 750,
+                    values: [
+                        ("rpm", 2100.0),
+                        ("speed", 48.5),
+                        ("zzz_gps_track", 99.25),
+                    ]
+                    .into(),
+                    missing: Default::default(),
+                    speed_age_ms: Some(4),
+                    sample_ages_ms: [41, 42, 43].into(),
+                    precise: true,
+                    sources: [
+                        ("rpm", abs),
+                        ("speed", ecm),
+                        ("zzz_gps_track", sync),
+                    ]
+                    .into(),
+                },
+                // Frame 4: ONLY sensitive keys, with ages/sources/missing that must all disappear.
+                Frame {
+                    t_ms: 1000,
+                    values: [
+                        ("latitude_deg", -23.5599),
+                        ("mfr_ranger_sync_gps_altitude", 742.5),
+                    ]
+                    .into(),
+                    missing: ["gps_lon".into()].into(),
+                    speed_age_ms: None,
+                    sample_ages_ms: [51, 52].into(),
+                    precise: false,
+                    sources: [
+                        ("latitude_deg", sync),
+                        ("mfr_ranger_sync_gps_altitude", sync),
+                    ]
+                    .into(),
+                },
+                // Frame 5: allowed-only frame matching earlier filtered schema ["coolant_temp", "rpm"],
+                // without ages and without sources, with allowed missing key.
+                Frame {
+                    t_ms: 1250,
+                    values: [("coolant_temp", 85.0), ("rpm", 1200.0)].into(),
+                    missing: ["maf".into()].into(),
+                    speed_age_ms: None,
+                    sample_ages_ms: Default::default(),
+                    precise: false,
+                    sources: Default::default(),
+                },
+            ],
+            marks: vec![250, 1000],
+            events: vec![Event {
+                t_ms: 500,
+                kind: "manual".into(),
+                code: format!("evento {vin} {profile}"),
+                performance: None,
+            }],
+            ..Default::default()
+        };
+        let vehicle = history::HistoryVehicle {
+            vin: Some(vin.into()),
+            profile_name: Some(profile.into()),
+            ..Default::default()
+        };
+
+        for portuguese in [true, false] {
+            let mut buf = Vec::new();
+            write_private_recording_json(
+                &session,
+                &vehicle,
+                obd_ai::Privacy::Private,
+                portuguese,
+                &mut buf,
+            )
+            .unwrap();
+            let raw = String::from_utf8(buf).unwrap();
+
+            for forbidden in [
+                "latitude_deg",
+                "mfr_ranger_sync_gps_altitude",
+                "aaa_vin_code",
+                "zzz_gps_track",
+                "gps_lon",
+                "-23.5505",
+                "-23.5515",
+                "-23.5599",
+                "742.5",
+                "99.25",
+                vin,
+                "NG123456",
+                profile,
+            ] {
+                assert!(
+                    !raw.contains(forbidden),
+                    "private JSON leaked `{forbidden}`: {raw}"
+                );
+            }
+
+            let val: serde_json::Value = serde_json::from_str(&raw).unwrap();
+            let schemas = val["schemas"].as_array().unwrap();
+            // Frames 0, 1, 2, 5 share ["coolant_temp", "rpm"]; Frame 3 is ["rpm", "speed"]; Frame 4 is [].
+            assert_eq!(schemas.len(), 3, "unexpected schemas: {schemas:?}");
+            assert_eq!(
+                val["missing_keys"],
+                serde_json::json!(["speed", "maf"])
+            );
+
+            let reopened = Session::from_json(&raw).unwrap();
+            assert_eq!(reopened.frames.len(), 6);
+            assert_eq!(
+                reopened.frames.iter().map(|f| f.t_ms).collect::<Vec<_>>(),
+                vec![0, 250, 500, 750, 1000, 1250]
+            );
+            assert_eq!(
+                reopened.pids.iter().map(|p| p.key.as_str()).collect::<Vec<_>>(),
+                vec!["coolant_temp", "rpm", "speed"]
+            );
+            let marker = if portuguese {
+                obd_ai::privacy::HIDDEN
+            } else {
+                obd_ai::privacy::HIDDEN_EN
+            };
+            assert_eq!(reopened.pids[2].unit, format!("km/h ({marker})"));
+
+            // Frame 0
+            let f0 = &reopened.frames[0];
+            assert_eq!(f0.values.get("coolant_temp"), Some(&82.0));
+            assert_eq!(f0.values.get("rpm"), Some(&900.0));
+            assert_eq!(f0.values.len(), 2);
+            assert_eq!(f0.sample_ages_ms.as_ref(), &[11, 33]);
+            assert_eq!(f0.sources.get("coolant_temp"), Some(&ecm));
+            assert_eq!(f0.sources.get("rpm"), Some(&tcm));
+            assert_eq!(f0.sources.len(), 2);
+            assert_eq!(f0.missing.as_ref(), &["speed".to_string()]);
+            assert_eq!(f0.speed_age_ms, Some(7));
+            assert!(f0.precise);
+
+            // Frame 1
+            let f1 = &reopened.frames[1];
+            assert_eq!(f1.values.get("coolant_temp"), Some(&83.5));
+            assert_eq!(f1.values.get("rpm"), Some(&1500.0));
+            assert_eq!(f1.values.len(), 2);
+            assert_eq!(f1.sample_ages_ms.as_ref(), &[14, 36]);
+            assert_eq!(f1.sources.get("coolant_temp"), Some(&ecm));
+            assert_eq!(f1.sources.get("rpm"), Some(&abs));
+            assert!(f1.missing.is_empty());
+
+            // Frame 2: no ages invented; coolant_temp has no source; rpm keeps abs
+            let f2 = &reopened.frames[2];
+            assert_eq!(f2.values.get("coolant_temp"), Some(&84.0));
+            assert_eq!(f2.values.get("rpm"), Some(&1750.0));
+            assert!(f2.sample_ages_ms.is_empty());
+            assert_eq!(f2.sources.get("coolant_temp"), None);
+            assert_eq!(f2.sources.get("rpm"), Some(&abs));
+
+            // Frame 3: rpm + speed
+            let f3 = &reopened.frames[3];
+            assert_eq!(f3.values.get("rpm"), Some(&2100.0));
+            assert_eq!(f3.values.get("speed"), Some(&48.5));
+            assert_eq!(f3.values.len(), 2);
+            assert_eq!(f3.sample_ages_ms.as_ref(), &[41, 42]);
+            assert_eq!(f3.sources.get("rpm"), Some(&abs));
+            assert_eq!(f3.sources.get("speed"), Some(&ecm));
+            assert_eq!(f3.speed_age_ms, Some(4));
+            assert!(f3.precise);
+
+            // Frame 4: only removed keys -> empty values, ages, sources, missing
+            let f4 = &reopened.frames[4];
+            assert!(f4.values.is_empty());
+            assert!(f4.sample_ages_ms.is_empty());
+            assert!(f4.sources.is_empty());
+            assert!(f4.missing.is_empty());
+
+            // Frame 5: allowed-only, no ages, no sources
+            let f5 = &reopened.frames[5];
+            assert_eq!(f5.values.get("coolant_temp"), Some(&85.0));
+            assert_eq!(f5.values.get("rpm"), Some(&1200.0));
+            assert!(f5.sample_ages_ms.is_empty());
+            assert!(f5.sources.is_empty());
+            assert_eq!(f5.missing.as_ref(), &["maf".to_string()]);
+        }
+
+        // Full privacy export must keep everything intact.
+        let mut full_buf = Vec::new();
+        write_private_recording_json(
+            &session,
+            &vehicle,
+            obd_ai::Privacy::Full,
+            true,
+            &mut full_buf,
+        )
+        .unwrap();
+        let full_raw = String::from_utf8(full_buf).unwrap();
+        assert!(full_raw.contains("latitude_deg"));
+        assert!(full_raw.contains("mfr_ranger_sync_gps_altitude"));
+        assert!(full_raw.contains(vin));
+        assert!(full_raw.contains(profile));
+        let full_reopened = Session::from_json(&full_raw).unwrap();
+        assert_eq!(full_reopened.frames, session.frames);
+        assert_eq!(
+            full_reopened
+                .pids
+                .iter()
+                .map(|p| (p.key.as_str(), p.unit.as_str()))
+                .collect::<Vec<_>>(),
+            session
+                .pids
+                .iter()
+                .map(|p| (p.key.as_str(), p.unit.as_str()))
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn private_csv_and_excerpt_filter_sensitive_columns_in_both_styles() {
+        let dir = std::env::temp_dir().join(format!("obd2-m5-csv-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let profile = "PerfilAzul";
+        let vin = "9BGKS48U0NG123456";
+        let session = Session {
+            format_version: obd_core::session::FORMAT_VERSION,
+            started_at_unix_ms: 10_000,
+            adapter: "ELM327 (USB)".into(),
+            vehicle: VehicleIdentity {
+                vin: Some(vin.into()),
+                ..Default::default()
+            },
+            pids: vec![
+                PidMeta {
+                    key: "rpm".into(),
+                    pid: 0x0C,
+                    unit: "rpm".into(),
+                    min: 0.0,
+                    max: 8000.0,
+                    category: obd_core::pid::PidCategory::Engine,
+                },
+                PidMeta {
+                    key: "mfr_ranger_sync_gps_altitude".into(),
+                    pid: 0x00,
+                    unit: "m".into(),
+                    min: 0.0,
+                    max: 65535.0,
+                    category: obd_core::pid::PidCategory::Engine,
+                },
+                PidMeta {
+                    key: "coolant_temp".into(),
+                    pid: 0x05,
+                    unit: format!("°C ({profile})"),
+                    min: -40.0,
+                    max: 215.0,
+                    category: obd_core::pid::PidCategory::Engine,
+                },
+            ],
+            marks: vec![1_000],
+            frames: vec![
+                Frame {
+                    t_ms: 0,
+                    values: [
+                        ("coolant_temp", 82.5),
+                        ("latitude_deg", -23.55),
+                        ("mfr_ranger_sync_gps_altitude", 742.5),
+                        ("rpm", 900.0),
+                    ]
+                    .into(),
+                    ..Default::default()
+                },
+                Frame {
+                    t_ms: 1_000,
+                    values: [
+                        ("coolant_temp", 83.25),
+                        ("latitude_deg", -23.56),
+                        ("mfr_ranger_sync_gps_altitude", 743.25),
+                        ("rpm", 1500.0),
+                    ]
+                    .into(),
+                    ..Default::default()
+                },
+                Frame {
+                    t_ms: 2_000,
+                    values: [
+                        ("latitude_deg", -23.57),
+                        ("mfr_ranger_sync_gps_altitude", 744.0),
+                    ]
+                    .into(),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let vehicle = history::HistoryVehicle {
+            vin: Some(vin.into()),
+            profile_name: Some(profile.into()),
+            ..Default::default()
+        };
+
+        for (format, sep, expected_header, expected_row0) in [
+            (
+                "csv",
+                ",",
+                "time_s,rpm (rpm),coolant_temp (°C ([oculto])),mark",
+                "0,900,82.5,",
+            ),
+            (
+                "csv_br",
+                ";",
+                "time_s;rpm (rpm);coolant_temp (°C ([oculto]));mark",
+                "0;900;82,5;",
+            ),
+        ] {
+            // Full recording - Private
+            let priv_path = dir.join(format!("private-{format}.csv"));
+            write_recording(
+                &session,
+                format,
+                &priv_path,
+                &vehicle,
+                obd_ai::Privacy::Private,
+                true,
+            )
+            .unwrap();
+            let priv_csv = std::fs::read_to_string(&priv_path).unwrap();
+            let priv_body = priv_csv.strip_prefix('\u{FEFF}').unwrap();
+            for forbidden in [
+                "latitude_deg",
+                "mfr_ranger_sync_gps_altitude",
+                "-23.55",
+                "-23,55",
+                "742.5",
+                "742,5",
+                profile,
+            ] {
+                assert!(
+                    !priv_body.contains(forbidden),
+                    "private {format} leaked `{forbidden}`:\n{priv_body}"
+                );
+            }
+            let lines: Vec<&str> = priv_body.lines().collect();
+            assert_eq!(lines[0], expected_header);
+            assert_eq!(lines[1], expected_row0);
+            // Frame 2 had only sensitive keys -> empty allowed cells, time_s still emitted.
+            assert_eq!(lines[3], format!("2{sep}{sep}{sep}"));
+
+            // Excerpt - Private
+            let sliced = session.slice(1_000, 2_000, true);
+            let excerpt_path = dir.join(format!("excerpt-private-{format}.csv"));
+            write_excerpt(
+                &AppState::default(),
+                &sliced,
+                &vehicle,
+                format,
+                &excerpt_path,
+                obd_ai::Privacy::Private,
+                true,
+            )
+            .unwrap();
+            let exc_csv = std::fs::read_to_string(&excerpt_path).unwrap();
+            assert!(!exc_csv.contains("latitude_deg"));
+            assert!(!exc_csv.contains("mfr_ranger_sync_gps_altitude"));
+            assert!(!exc_csv.contains(profile));
+            assert!(exc_csv.contains("1500"));
+
+            // Full recording - Full privacy keeps all columns
+            let full_path = dir.join(format!("full-{format}.csv"));
+            write_recording(
+                &session,
+                format,
+                &full_path,
+                &vehicle,
+                obd_ai::Privacy::Full,
+                true,
+            )
+            .unwrap();
+            let full_csv = std::fs::read_to_string(&full_path).unwrap();
+            assert!(full_csv.contains("latitude_deg"));
+            assert!(full_csv.contains("mfr_ranger_sync_gps_altitude"));
+            assert!(full_csv.contains(profile));
+        }
+
+        // Write error must not corrupt an existing file or leave temp files behind.
+        let existing = dir.join("keep.json");
+        std::fs::write(&existing, "conteudo-original").unwrap();
+        let err = write_recording(
+            &session,
+            "formato_invalido",
+            &existing,
+            &vehicle,
+            obd_ai::Privacy::Private,
+            true,
+        )
+        .unwrap_err();
+        assert_eq!(err.code, "format");
+        assert_eq!(
+            std::fs::read_to_string(&existing).unwrap(),
+            "conteudo-original"
+        );
+        let dir_as_target = dir.join("subdir");
+        std::fs::create_dir(&dir_as_target).unwrap();
+        let io_err = write_recording(
+            &session,
+            "json",
+            &dir_as_target,
+            &vehicle,
+            obd_ai::Privacy::Private,
+            true,
+        )
+        .unwrap_err();
+        assert_eq!(io_err.code, "file");
+        let leftover_tmps: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(leftover_tmps.is_empty());
+
+        // Negative control: normal session (no sensitive columns) matches standard CSV identically.
+        let normal = Session {
+            format_version: obd_core::session::FORMAT_VERSION,
+            adapter: "ELM327 (USB)".into(),
+            pids: vec![PidMeta {
+                key: "rpm".into(),
+                pid: 0x0C,
+                unit: "rpm".into(),
+                min: 0.0,
+                max: 8000.0,
+                category: obd_core::pid::PidCategory::Engine,
+            }],
+            frames: vec![Frame {
+                t_ms: 0,
+                values: [("rpm", 850.5)].into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let empty_vehicle = history::HistoryVehicle::default();
+        for (format, style) in [("csv", CsvStyle::Standard), ("csv_br", CsvStyle::ExcelBr)] {
+            let p = dir.join(format!("normal-{format}.csv"));
+            write_recording(&normal, format, &p, &empty_vehicle, obd_ai::Privacy::Private, true)
+                .unwrap();
+            assert_eq!(
+                std::fs::read_to_string(&p).unwrap(),
+                format!("\u{FEFF}{}", normal.to_csv(style))
+            );
+        }
+
+        // Demo mode continues blocking recording and excerpt exports.
+        let demo_state = AppState::default();
+        *demo_state.adapter.lock().unwrap() = Some(AdapterInfo {
+            transport: "Demo".into(),
+            ..Default::default()
+        });
+        assert_eq!(
+            check_not_demo_export(&demo_state).unwrap_err().code,
+            "demo_artifact"
+        );
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn export_filter_hides_system_user_in_header_and_unit_metadata() {
+        let session = Session {
+            adapter: "ELM327 (UsuarioTeste99)".into(),
+            ..Default::default()
+        };
+        let mut header = session_header_value(&session).unwrap();
+        let filter = build_export_filter_with_users(
+            &header,
+            &history::HistoryVehicle::default(),
+            obd_ai::Privacy::Private,
+            true,
+            ["UsuarioTeste99"],
+        );
+        filter.apply(&mut header);
+        assert_eq!(header["adapter"], "ELM327 ([oculto])");
+        assert_eq!(filter.text("km/h UsuarioTeste99"), "km/h [oculto]");
     }
 }
