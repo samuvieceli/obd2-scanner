@@ -69,7 +69,47 @@ impl Default for PostprocessState {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CloseDecision {
+    AlreadyClosing,
+    FastExit,
+    StartShutdown,
+}
+
 impl PostprocessState {
+    pub(crate) fn try_begin_close(&self, needs_save: bool) -> CloseDecision {
+        let target = if needs_save { SAVING } else { EXITING };
+        if self
+            .close_state
+            .compare_exchange(OPEN, target, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return CloseDecision::AlreadyClosing;
+        }
+        if needs_save {
+            CloseDecision::StartShutdown
+        } else {
+            CloseDecision::FastExit
+        }
+    }
+
+    pub(crate) fn try_resolve_close(&self, action: &CloseAction) -> CmdResult<()> {
+        let (expected, next) = match action {
+            CloseAction::Exit => (RAW_SAVED, EXITING),
+            CloseAction::Retry => (SAVE_FAILED, SAVING),
+            CloseAction::KeepOpen => (SAVE_FAILED, OPEN),
+            CloseAction::Discard => (SAVE_FAILED, EXITING),
+        };
+        self.close_state
+            .compare_exchange(expected, next, Ordering::SeqCst, Ordering::SeqCst)
+            .map_err(|_| CmdError::other("history_io", "the close action is no longer available"))?;
+        Ok(())
+    }
+
+    pub(crate) fn mark_exiting(&self) {
+        self.close_state.store(EXITING, Ordering::SeqCst);
+    }
+
     pub fn is_busy(&self) -> bool {
         let queue = self.queue.lock().unwrap();
         !queue.is_empty() || self.active_id.lock().unwrap().is_some()
@@ -223,30 +263,18 @@ fn run_job(app: &AppHandle, state: &AppState, job: PendingJob) {
 #[tauri::command]
 pub(crate) fn request_close(app: AppHandle) {
     let state = app.state::<AppState>();
-    let recorder = state.recorder.lock().unwrap();
-    if state.postprocess.is_closing() {
-        return;
+    match state.begin_close_transition() {
+        CloseDecision::AlreadyClosing => {}
+        CloseDecision::FastExit => {
+            std::thread::spawn(move || {
+                let state = app.state::<AppState>();
+                state.close_connection(&app);
+                let _ = crate::debug::stop(&state);
+                app.exit(0);
+            });
+        }
+        CloseDecision::StartShutdown => start_shutdown(app),
     }
-    if !recorder.is_recording() && recorder.pending_save.is_none() && !state.postprocess.is_busy() {
-        state
-            .postprocess
-            .close_state
-            .store(EXITING, Ordering::SeqCst);
-        drop(recorder);
-        std::thread::spawn(move || {
-            let state = app.state::<AppState>();
-            state.close_connection(&app);
-            let _ = crate::debug::stop(&state);
-            app.exit(0);
-        });
-        return;
-    }
-    state
-        .postprocess
-        .close_state
-        .store(SAVING, Ordering::SeqCst);
-    drop(recorder);
-    start_shutdown(app);
 }
 
 fn start_shutdown(app: AppHandle) {
@@ -268,17 +296,13 @@ pub(crate) enum CloseAction {
 #[tauri::command]
 pub(crate) fn resolve_close(app: AppHandle, action: CloseAction) -> CmdResult<()> {
     let state = app.state::<AppState>();
-    let (expected, next) = match action {
-        CloseAction::Exit => (RAW_SAVED, EXITING),
-        CloseAction::Retry => (SAVE_FAILED, SAVING),
-        CloseAction::KeepOpen => (SAVE_FAILED, OPEN),
-        CloseAction::Discard => (SAVE_FAILED, EXITING),
-    };
-    state
-        .postprocess
-        .close_state
-        .compare_exchange(expected, next, Ordering::SeqCst, Ordering::SeqCst)
-        .map_err(|_| CmdError::other("history_io", "the close action is no longer available"))?;
+    {
+        let current = state.connection_attempt.lock().unwrap();
+        state.postprocess.try_resolve_close(&action)?;
+        if !matches!(action, CloseAction::KeepOpen) {
+            current.store(true, Ordering::Release);
+        }
+    }
     match action {
         CloseAction::Exit => {
             state.postprocess.force_exit.store(true, Ordering::SeqCst);
@@ -342,4 +366,162 @@ fn shutdown_coordinator(app: AppHandle) {
 
     let _ = crate::debug::stop(&state);
     app.exit(0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Barrier;
+
+    #[test]
+    fn f7_close_cancels_pending_open_before_and_after_discovery_and_blocks_late_publish() {
+        for stop_after_discovery in [false, true] {
+            let state = Arc::new(AppState::default());
+            let open_cancelled = state.begin_connection_change_if_open().unwrap();
+            let entered_io = Arc::new(Barrier::new(2));
+            let release_open = Arc::new(Barrier::new(2));
+
+            let s = Arc::clone(&state);
+            let c = Arc::clone(&open_cancelled);
+            let b_in = Arc::clone(&entered_io);
+            let b_out = Arc::clone(&release_open);
+            let opener = std::thread::spawn(move || {
+                let _io = s.connection_io.lock().unwrap();
+                b_in.wait();
+                // Simulate waiting on port/BLE open (before discovery) or find_vehicle (after discovery).
+                b_out.wait();
+                if !stop_after_discovery && crate::check_connection_attempt(&c).is_err() {
+                    return Err("cancelled_before_discovery");
+                }
+                // Even if discovery finished and tried to publish late, publish_connection MUST refuse.
+                s.publish_connection(
+                    &c,
+                    obd_core::elm327::AdapterInfo {
+                        transport: "Serial COM3".into(),
+                        ..Default::default()
+                    },
+                    || crate::Worker::test_stub(99, 1),
+                )
+                .map_err(|_| "blocked_at_publish")
+            });
+
+            entered_io.wait();
+            // Window close transition must return immediately without waiting on connection_io.
+            let t0 = Instant::now();
+            assert_eq!(state.begin_close_transition(), CloseDecision::FastExit);
+            assert!(t0.elapsed() < Duration::from_millis(50));
+            assert!(open_cancelled.load(Ordering::Acquire));
+            assert!(state.begin_connection_change_if_open().is_err());
+
+            release_open.wait();
+            assert!(opener.join().unwrap().is_err());
+            assert!(
+                state.worker.lock().unwrap().is_none(),
+                "no late worker may appear after close"
+            );
+        }
+
+        // RunEvent::Exit cleanup also blocks any late publication.
+        let state = AppState::default();
+        let open_cancelled = state.begin_connection_change_if_open().unwrap();
+        state.begin_exit_cleanup();
+        assert!(open_cancelled.load(Ordering::Acquire));
+        assert!(
+            state
+                .publish_connection(
+                    &open_cancelled,
+                    obd_core::elm327::AdapterInfo::default(),
+                    || crate::Worker::test_stub(100, 1),
+                )
+                .is_err()
+        );
+        assert!(state.worker.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn f7_save_failure_actions_keep_open_retry_discard_and_exit() {
+        let state = AppState::default();
+        let open_cancelled = state.begin_connection_change_if_open().unwrap();
+        let worker = crate::Worker::test_stub(42, 1);
+        let worker_cancelled = worker.cancelled();
+        state
+            .publish_connection(
+                &open_cancelled,
+                obd_core::elm327::AdapterInfo {
+                    transport: "Serial COM3".into(),
+                    ..Default::default()
+                },
+                || worker,
+            )
+            .unwrap();
+        state.recorder.lock().unwrap().start(
+            Session {
+                adapter: "ELM327 (USB)".into(),
+                ..Default::default()
+            },
+            history::HistoryVehicle {
+                profile_id: Some("car-f7".into()),
+                ..Default::default()
+            },
+        );
+
+        // 1. Close while recording -> SAVING. Active worker stays alive; new opens are blocked.
+        assert_eq!(state.begin_close_transition(), CloseDecision::StartShutdown);
+        assert_eq!(
+            state.begin_close_transition(),
+            CloseDecision::AlreadyClosing
+        );
+        assert!(!worker_cancelled.load(Ordering::Acquire));
+        assert!(state.begin_connection_change_if_open().is_err());
+
+        // 2. Save fails -> KeepOpen restores OPEN, preserves active worker, and allows new connections.
+        state
+            .postprocess
+            .close_state
+            .store(SAVE_FAILED, Ordering::SeqCst);
+        state
+            .postprocess
+            .try_resolve_close(&CloseAction::KeepOpen)
+            .unwrap();
+        assert!(!state.postprocess.is_closing());
+        assert!(!worker_cancelled.load(Ordering::Acquire));
+        let reopened = state.begin_connection_change_if_open().unwrap();
+        assert!(!reopened.load(Ordering::Acquire));
+
+        // 3. Close again -> SAVE_FAILED -> Retry -> RAW_SAVED -> Exit.
+        assert_eq!(state.begin_close_transition(), CloseDecision::StartShutdown);
+        assert!(reopened.load(Ordering::Acquire));
+        state
+            .postprocess
+            .close_state
+            .store(SAVE_FAILED, Ordering::SeqCst);
+        state
+            .postprocess
+            .try_resolve_close(&CloseAction::Retry)
+            .unwrap();
+        assert_eq!(state.postprocess.close_state.load(Ordering::SeqCst), SAVING);
+        state
+            .postprocess
+            .close_state
+            .store(RAW_SAVED, Ordering::SeqCst);
+        state
+            .postprocess
+            .try_resolve_close(&CloseAction::Exit)
+            .unwrap();
+        assert_eq!(state.postprocess.close_state.load(Ordering::SeqCst), EXITING);
+        assert!(state.begin_connection_change_if_open().is_err());
+
+        // 4. Discard from SAVE_FAILED transitions directly to EXITING and blocks new opens.
+        state
+            .postprocess
+            .close_state
+            .store(SAVE_FAILED, Ordering::SeqCst);
+        state
+            .postprocess
+            .try_resolve_close(&CloseAction::Discard)
+            .unwrap();
+        assert_eq!(state.postprocess.close_state.load(Ordering::SeqCst), EXITING);
+        assert!(state.begin_connection_change_if_open().is_err());
+        let _ = state.recorder.lock().unwrap().stop();
+    }
 }

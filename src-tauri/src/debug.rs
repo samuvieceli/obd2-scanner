@@ -239,6 +239,9 @@ pub(crate) fn set_demo_capture(demo: bool) {
 }
 
 #[cfg(test)]
+pub(crate) static DEMO_CAPTURE_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+#[cfg(test)]
 pub(crate) fn demo_capture_active() -> bool {
     DEMO_CAPTURE.load(Ordering::Acquire)
 }
