@@ -148,11 +148,36 @@ pub fn write_atomic_with(
     path: &Path,
     write: impl FnOnce(&mut std::io::BufWriter<std::fs::File>) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
+    write_checked(path, write, || Ok(()))
+}
+
+pub fn write_markdown(
+    state: &AppState,
+    privacy: obd_ai::Privacy,
+    path: &Path,
+    write: impl FnOnce(&mut std::io::BufWriter<std::fs::File>) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let check = || {
+        if state.privacy() != privacy || state.is_demo() {
+            return Err(std::io::Error::other("export settings changed"));
+        }
+        Ok(())
+    };
+    check()?;
+    write_checked(path, write, check)
+}
+
+fn write_checked(
+    path: &Path,
+    write: impl FnOnce(&mut std::io::BufWriter<std::fs::File>) -> std::io::Result<()>,
+    check: impl FnOnce() -> std::io::Result<()>,
+) -> std::io::Result<()> {
     replace_with(path, |temp| {
         let mut writer = std::io::BufWriter::new(std::fs::File::create(temp)?);
         write(&mut writer)?;
         std::io::Write::flush(&mut writer)?;
-        writer.get_ref().sync_all()
+        writer.get_ref().sync_all()?;
+        check()
     })
 }
 
@@ -445,6 +470,15 @@ mod tests {
         assert_eq!(std::fs::read(&file).unwrap(), b"copied");
         // A failure keeps the old file and removes the temporary one.
         assert!(copy_atomic(&dir.join("missing"), &file).is_err());
+        assert_eq!(std::fs::read(&file).unwrap(), b"copied");
+        let state = AppState::default();
+        *state.privacy.lock().unwrap() = obd_ai::Privacy::Full;
+        let result = write_markdown(&state, obd_ai::Privacy::Full, &file, |out| {
+            std::io::Write::write_all(out, b"private data")?;
+            *state.privacy.lock().unwrap() = obd_ai::Privacy::Private;
+            Ok(())
+        });
+        assert!(result.is_err());
         assert_eq!(std::fs::read(&file).unwrap(), b"copied");
         let names: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().collect();
         assert_eq!(names.len(), 2, "no temporary file left: {names:?}");

@@ -33,22 +33,43 @@ pub struct SessionEntry {
 pub struct DebugCapture {
     pub info: Value,
     pub events: Vec<Event>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    gaps: Vec<usize>,
 }
 
 impl DebugCapture {
     pub fn read(root: &Path, id: &str) -> Result<Self> {
-        Ok(Self {
-            info: info(root, id)?,
-            events: events(root, id).collect(),
-        })
+        let dir = session_dir(root, id)?;
+        let info = serde_json::from_reader(File::open(dir.join(INFO_FILE))?)?;
+        let mut events = Vec::new();
+        // Freeze each file at its observed length. Never enumerate again between
+        // learning and rendering, even if the live writer rotates the diary.
+        let mut gaps = Vec::new();
+        let mut previous: u32 = 0;
+        for (number, path) in numbered_event_files(&dir)? {
+            if previous.checked_add(1) != Some(number) {
+                gaps.push(events.len());
+            }
+            previous = number;
+            let file = File::open(path)?;
+            let len = file.metadata()?.len();
+            let mut input = std::io::Read::take(file, len);
+            for line in BufReader::new(&mut input).lines() {
+                events.push(serde_json::from_str(&line?)?);
+            }
+            if input.limit() != 0 {
+                return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into());
+            }
+        }
+        Ok(Self { info, events, gaps })
     }
 
-    pub fn filtered(mut self, privacy: Privacy, name: &str, vin: Option<&str>) -> Self {
-        let mut redactor = Redactor::new(privacy);
-        redactor.add_name(name);
-        if let Some(vin) = vin {
-            redactor.add_vin(vin);
-        }
+    pub fn filtered(self, privacy: Privacy, name: &str, vin: Option<&str>) -> Self {
+        self.redact(&mut Redactor::for_export(privacy, Some(name), vin))
+    }
+
+    pub(crate) fn redact(mut self, redactor: &mut Redactor) -> Self {
+        let privacy = redactor.privacy();
         redactor.learn(&self.info);
         if privacy == Privacy::Private {
             for data in self.events.iter().filter_map(|event| event.data.as_ref()) {
@@ -56,8 +77,11 @@ impl DebugCapture {
             }
         }
         redactor.value(&mut self.info);
-        for event in &mut self.events {
+        for (index, event) in self.events.iter_mut().enumerate() {
             if privacy == Privacy::Private {
+                if self.gaps.binary_search(&index).is_ok() {
+                    redactor.forget_request();
+                }
                 hide_label(event);
             }
             redactor.event(event);
@@ -155,23 +179,32 @@ pub fn session_dir(root: &Path, id: &str) -> Result<PathBuf> {
 
 /// Event files of a session, in order (`eventos-001.jsonl`, ...).
 pub fn event_files(dir: &Path) -> Vec<PathBuf> {
-    let mut files: Vec<(u32, PathBuf)> = std::fs::read_dir(dir)
-        .map(|it| {
-            it.filter_map(|e| {
-                let e = e.ok()?;
-                let name = e.file_name().into_string().ok()?;
-                let n = name
-                    .strip_prefix("eventos-")?
-                    .strip_suffix(".jsonl")?
-                    .parse()
-                    .ok()?;
-                Some((n, e.path()))
-            })
-            .collect()
-        })
-        .unwrap_or_default();
+    checked_event_files(dir).unwrap_or_default()
+}
+
+pub fn checked_event_files(dir: &Path) -> Result<Vec<PathBuf>> {
+    Ok(numbered_event_files(dir)?
+        .into_iter()
+        .map(|(_, path)| path)
+        .collect())
+}
+
+fn numbered_event_files(dir: &Path) -> Result<Vec<(u32, PathBuf)>> {
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        if let Some(n) = entry
+            .file_name()
+            .to_str()
+            .and_then(|s| s.strip_prefix("eventos-"))
+            .and_then(|s| s.strip_suffix(".jsonl"))
+            .and_then(|s| s.parse::<u32>().ok())
+        {
+            files.push((n, entry.path()));
+        }
+    }
     files.sort();
-    files.into_iter().map(|f| f.1).collect()
+    Ok(files)
 }
 
 /// The events of a session as written (no new filtering). A damaged or
@@ -208,29 +241,9 @@ pub fn filtered_with(
     profile_name: Option<&str>,
     vin: Option<&str>,
 ) -> Result<(Value, impl Iterator<Item = Event>)> {
-    let mut info = info(root, id)?;
-    let mut r = Redactor::new(privacy);
-    let mut names: Vec<String> = ["USERNAME", "USER"]
-        .iter()
-        .filter_map(|var| std::env::var(var).ok())
-        .collect();
-    if let Some(name) = profile_name {
-        names.push(name.to_owned());
-    }
-    r.add_names(names);
-    if let Some(vin) = vin {
-        r.add_vin(vin);
-    }
-    r.learn(&info);
-    r.value(&mut info);
-    let it = events(root, id).map(move |mut e| {
-        if privacy == Privacy::Private {
-            hide_label(&mut e);
-        }
-        r.event(&mut e);
-        e
-    });
-    Ok((info, it))
+    let mut r = Redactor::for_export(privacy, profile_name, vin);
+    let capture = DebugCapture::read(root, id)?.redact(&mut r);
+    Ok((capture.info, capture.events.into_iter()))
 }
 
 /// Answers of the adapter that tell what went wrong.
@@ -646,6 +659,33 @@ pub(crate) mod tests {
                 .join("\n")
                 .contains("Compass")
         );
+    }
+
+    #[test]
+    fn rotation_preserves_contiguous_commands_but_not_across_a_missing_file() {
+        let (root, id) = sample("missing-part");
+        let dir = root.join(&id);
+        std::fs::write(
+            dir.join("eventos-001.jsonl"),
+            r#"{"ms":0,"cat":"elm","dir":"tx","text":"010C"}"#,
+        )
+        .unwrap();
+        let next = dir.join("eventos-002.jsonl");
+        std::fs::write(
+            &next,
+            r#"{"ms":1,"cat":"elm","dir":"rx","text":"41 0C 1A F8"}"#,
+        )
+        .unwrap();
+        assert_eq!(texts(&root, &id, Privacy::Private)[1], "41 0C 1A F8");
+        std::fs::remove_file(&next).unwrap();
+        std::fs::write(
+            dir.join("eventos-003.jsonl"),
+            r#"{"ms":3,"cat":"elm","dir":"rx","text":"2:39"}"#,
+        )
+        .unwrap();
+        assert_eq!(texts(&root, &id, Privacy::Private)[1], HIDDEN);
+        assert_eq!(texts(&root, &id, Privacy::Full)[1], "2:39");
+        delete_all(&root, None).unwrap();
     }
 
     #[test]

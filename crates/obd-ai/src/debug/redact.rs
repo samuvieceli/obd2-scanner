@@ -9,7 +9,8 @@
 //!   (`49 02 01 39 42 57 ...`): in answers to the commands that read it
 //!   (`0902`, UDS `22F190`, KWP `1A90`) and the ECU serial number
 //!   (`22F18C`), and in any answer whose bytes spell a VIN already seen.
-//!   Only the bytes that could be letters or digits of a VIN become `**`,
+//!   A serial may contain arbitrary bytes, so its entire response is hidden.
+//!   For a VIN only the bytes that could be letters or digits become `**`,
 //!   so the shape of the answer (headers, frame numbers, length) stays for
 //!   whoever is debugging;
 //! - the Windows user name inside folder paths (`C:\Users\samue\...` →
@@ -29,7 +30,7 @@ use serde_json::Value;
 use super::{Cat, Dir, Event};
 use crate::privacy::{
     Filter, HIDDEN, Privacy, hide_ipv4, hide_mac_and_ble, hide_plates, hide_user_paths,
-    is_name_key, sensitive_key,
+    is_name_key, is_vin_key, sensitive_key,
 };
 
 /// Commands whose answer holds the VIN or a serial number (normalized:
@@ -62,6 +63,26 @@ impl Redactor {
             filter: Filter::new(privacy, std::iter::empty::<&str>()),
             last_tx: String::new(),
         }
+    }
+
+    pub(crate) fn for_export(privacy: Privacy, name: Option<&str>, vin: Option<&str>) -> Self {
+        let mut r = Self::new(privacy);
+        r.add_names(
+            ["USERNAME", "USER"]
+                .into_iter()
+                .filter_map(|k| std::env::var(k).ok()),
+        );
+        if let Some(name) = name {
+            r.add_name(name);
+        }
+        if let Some(vin) = vin {
+            r.add_vin(vin);
+        }
+        r
+    }
+
+    pub(crate) fn into_filter(self) -> Filter {
+        self.filter
     }
 
     pub fn privacy(&self) -> Privacy {
@@ -142,14 +163,14 @@ impl Redactor {
             Value::Object(map) => {
                 for (k, x) in map {
                     if sensitive_key(k) && !x.is_object() {
-                        self.learn_all(x, is_name_key(k));
+                        self.learn_all(x, k);
                     }
                     self.learn_from(x);
                 }
                 if let (Some(Value::String(k)), Some(x)) = (map.get("key"), map.get("value"))
                     && sensitive_key(k)
                 {
-                    self.learn_all(x, is_name_key(k));
+                    self.learn_all(x, k);
                 }
             }
             Value::Array(items) => items.iter().for_each(|x| self.learn_from(x)),
@@ -157,7 +178,7 @@ impl Redactor {
         }
     }
 
-    fn learn_all(&mut self, v: &Value, as_name: bool) {
+    fn learn_all(&mut self, v: &Value, key: &str) {
         match v {
             Value::String(s) => {
                 let alnum: String = s
@@ -165,12 +186,13 @@ impl Redactor {
                     .filter(char::is_ascii_alphanumeric)
                     .map(|c| c.to_ascii_uppercase())
                     .collect();
-                if alnum.len() >= 17 {
+                if is_vin_key(key) && alnum.len() >= 11 {
                     if !self.vins.contains(&alnum) {
                         self.vins.push(alnum);
                     }
                     self.filter.add_vin(s);
                 } else {
+                    let as_name = is_name_key(key);
                     let entry = (as_name, s.clone());
                     if !self.learned_secrets.contains(&entry) {
                         self.learned_secrets.push(entry);
@@ -186,10 +208,14 @@ impl Redactor {
                 }
                 self.filter.add_learned(&text, false);
             }
-            Value::Array(items) => items.iter().for_each(|x| self.learn_all(x, as_name)),
+            Value::Array(items) => items.iter().for_each(|x| self.learn_all(x, key)),
             Value::Object(_) => self.learn_from(v),
             _ => {}
         }
+    }
+
+    pub(super) fn forget_request(&mut self) {
+        self.last_tx.clear();
     }
 
     /// Hides what may not leave, in place. Call for every event, in order.
@@ -203,14 +229,42 @@ impl Redactor {
                 .collect::<String>()
                 .to_ascii_uppercase();
         }
+        // The adapter logs the entire multiline answer in one Rx. Do not let
+        // a dropped Tx pair the next answer with a command already consumed.
+        let reply_to = (e.cat == Cat::Elm && e.dir == Some(Dir::Rx))
+            .then(|| std::mem::take(&mut self.last_tx));
         if self.privacy == Privacy::Full {
             return;
         }
-        if e.cat == Cat::Elm
-            && e.dir == Some(Dir::Rx)
-            && (is_secret_command(&self.last_tx) || self.spells_known_vin(&e.text))
+        if e.cat == Cat::System
+            && e.data
+                .as_ref()
+                .is_some_and(|v| v.get("removed_files").is_some())
         {
-            e.text = mask_hex(&e.text);
+            self.last_tx.clear();
+        }
+        if let Some(command) = reply_to {
+            // A rotated or bounded capture can start mid-reply. Without a
+            // request we cannot tell VIN fragments from arbitrary serial bytes.
+            let orphan = command.is_empty()
+                && e.text.lines().any(|line| {
+                    let line = line.trim().trim_end_matches('>');
+                    !line.is_empty()
+                        && line
+                            .bytes()
+                            .all(|b| b.is_ascii_hexdigit() || b.is_ascii_whitespace() || b == b':')
+                });
+            let requested = is_secret_command(&command);
+            let response = identification_reply(&e.text);
+            if orphan
+                || requests_did(&command, b"F18C")
+                || matches!(response, Some(IdentityReply::Serial))
+                || (!requested && response.is_some())
+            {
+                e.text = HIDDEN.to_owned();
+            } else if requested || self.spells_known_vin(&e.text) {
+                e.text = mask_hex(&e.text);
+            }
         }
         if let Some(data) = e.data.as_mut() {
             if e.cat == Cat::System
@@ -296,17 +350,45 @@ fn is_secret_command(tx: &str) -> bool {
     if SECRET_COMMANDS.iter().any(|c| tx.starts_with(c)) {
         return true;
     }
-    if let Some(rest) = tx.strip_prefix("22") {
-        let mut i = 0;
-        while i + 4 <= rest.len() {
-            let did = &rest[i..i + 4];
-            if did == "F190" || did == "F18C" {
-                return true;
+    requests_did(tx, b"F190") || requests_did(tx, b"F18C")
+}
+
+fn requests_did(tx: &str, did: &[u8; 4]) -> bool {
+    tx.strip_prefix("22")
+        .is_some_and(|rest| rest.as_bytes().chunks_exact(4).any(|chunk| chunk == did))
+}
+
+enum IdentityReply {
+    Vin,
+    Serial,
+}
+
+// If both an old answer and the next request were lost, a stale command
+// can remain. Check the service at the payload start, not arbitrary PID data.
+fn identification_reply(text: &str) -> Option<IdentityReply> {
+    let mut response = None;
+    for line in text.lines() {
+        let bytes = hex_bytes_any_format(line.trim_end_matches('>'));
+        // The decoder already skips 11-bit identifiers.
+        let frame = match bytes.as_slice() {
+            [0x18, 0xda | 0xdb, _, _, rest @ ..] => rest,
+            other => other,
+        };
+        let payload = match frame {
+            [0x00..=0x0f, rest @ ..] | [0x10..=0x1f, _, rest @ ..] => rest,
+            other => other,
+        };
+        match payload {
+            // Serial data can include arbitrary bytes and takes priority even
+            // if another ECU in the same answer returned a VIN first.
+            [0x62, 0xf1, 0x8c, ..] => return Some(IdentityReply::Serial),
+            [0x49, 0x02, ..] | [0x62, 0xf1, 0x90, ..] | [0x5a, 0x90, ..] => {
+                response = Some(IdentityReply::Vin)
             }
-            i += 4;
+            _ => {}
         }
     }
-    false
+    response
 }
 
 /// Extracts hex bytes from spaced (`49 02 01 39`), frame-indexed compact
@@ -379,50 +461,39 @@ fn mask_compact_hex_token(tok: &str) -> String {
 fn mask_hex(text: &str) -> String {
     text.split('\n')
         .map(|line| {
-            let trimmed = line.trim();
-            if !trimmed.contains(' ') {
-                let hexish = trimmed.len() > 8
-                    && trimmed.bytes().all(|b| b.is_ascii_hexdigit() || b == b':');
-                return if hexish {
-                    HIDDEN.to_owned()
+            let line = line.trim().trim_end_matches('>').trim_end();
+            let (prefix, body) = match line.split_once(':') {
+                Some((idx, rest)) if idx.len() == 1 && idx.as_bytes()[0].is_ascii_hexdigit() => {
+                    line.split_at(line.len() - rest.trim_start().len())
+                }
+                _ => ("", line),
+            };
+            let mut masked = String::from(prefix);
+            for (i, tok) in body.split_whitespace().enumerate() {
+                if i > 0 {
+                    masked.push(' ');
+                }
+                if !tok.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    if tok.contains(':') && tok.bytes().all(|b| b.is_ascii_hexdigit() || b == b':')
+                    {
+                        masked.push_str(HIDDEN);
+                    } else {
+                        masked.push_str(tok);
+                    }
+                } else if tok.len().is_multiple_of(2) {
+                    // Eight digits can be payload even at the start of a line.
+                    masked.push_str(&mask_compact_hex_token(tok));
+                } else if i == 0
+                    && tok.len() == 3
+                    && prefix.is_empty()
+                    && u16::from_str_radix(tok, 16).is_ok_and(|id| id <= 0x7ff)
+                {
+                    masked.push_str(tok);
                 } else {
-                    line.to_owned()
-                };
+                    masked.push_str(HIDDEN);
+                }
             }
-            let tokens: Vec<&str> = line.split(' ').collect();
-            let count = tokens.len();
-            tokens
-                .into_iter()
-                .enumerate()
-                .map(|(idx, tok)| {
-                    if idx == 0
-                        && count > 1
-                        && tok.len() == 8
-                        && tok.bytes().all(|b| b.is_ascii_hexdigit())
-                    {
-                        // Keep 29-bit CAN header intact.
-                        return tok.to_owned();
-                    }
-                    if tok.len() == 2 {
-                        let byte = u8::from_str_radix(tok, 16).ok();
-                        return match byte {
-                            Some(b) if vin_char(b) => MASKED_BYTE.to_owned(),
-                            _ => tok.to_owned(),
-                        };
-                    }
-                    if tok.len() >= 4
-                        && tok.len().is_multiple_of(2)
-                        && tok.bytes().all(|b| b.is_ascii_hexdigit())
-                    {
-                        return mask_compact_hex_token(tok);
-                    }
-                    if tok.len() > 8 && tok.bytes().all(|b| b.is_ascii_hexdigit() || b == b':') {
-                        return HIDDEN.to_owned();
-                    }
-                    tok.to_owned()
-                })
-                .collect::<Vec<_>>()
-                .join(" ")
+            masked
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -516,6 +587,124 @@ mod tests {
         );
         let no_spaces = format!("7E8101449020139425A\n7E821{}", b[3..10].concat());
         vec![no_headers, headers, no_spaces]
+    }
+
+    #[test]
+    fn long_labels_do_not_hide_schema_keys_after_a_policy_change() {
+        let mut r = Redactor::new(Privacy::Full);
+        let data = serde_json::json!({"profile":"Chevrolet Onix Protocol",
+            "owner":"Chevrolet Onix Duration", "vin":VIN, "serial":"SerialNumberPressure"});
+        r.learn(&data);
+        r.set_privacy(Privacy::Private);
+        let mut fields = serde_json::json!({"protocol":"CAN","duration":5,"pressure":1});
+        r.value(&mut fields);
+        assert_eq!(
+            fields,
+            serde_json::json!({"protocol":"CAN","duration":5,"pressure":1})
+        );
+        assert!(!r.text("Chevrolet Onix Protocol").contains("Onix"));
+        assert!(!r.text(&VIN[9..]).contains(&VIN[9..]));
+    }
+
+    #[test]
+    fn lost_command_does_not_expose_orphan_fragments() {
+        let mut r = Redactor::new(Privacy::Private);
+        for raw in ["2:39", "62 F1 8C 61 62 63", "39>"] {
+            let mut reply = elm(Dir::Rx, raw);
+            r.event(&mut reply);
+            assert_ne!(reply.text, raw);
+        }
+        let mut no_data = elm(Dir::Rx, "NO DATA");
+        r.event(&mut no_data);
+        assert_eq!(no_data.text, "NO DATA");
+        r.event(&mut elm(Dir::Tx, "010C"));
+        let mut gap = Event {
+            cat: Cat::System,
+            dir: None,
+            data: Some(serde_json::json!({"removed_files":["eventos-002.jsonl"]})),
+            ..elm(Dir::Info, "older part removed")
+        };
+        r.event(&mut gap);
+        let mut reply = elm(Dir::Rx, "2:3531");
+        r.event(&mut reply);
+        assert!(!reply.text.contains("3531"));
+        r.event(&mut elm(Dir::Tx, "0902"));
+        let mut reply = elm(Dir::Rx, "49 02 01 39>");
+        r.event(&mut reply);
+        assert!(!reply.text.contains("39"));
+    }
+
+    #[test]
+    fn identification_reply_after_a_lost_pair_is_not_a_pid_reading() {
+        let mut r = Redactor::new(Privacy::Private);
+        for (command, raw) in [
+            ("010C", "62F18C61626364"),
+            ("0902", "62F18C61626364"),
+            ("22F190", "7E8 10 14 49 02 01 39\n7E9 06 62 F1 8C 61 62 63"),
+            ("010C", "7E8 10 14 49 02 01 39"),
+            ("010C", "18DAF110 06 62 F1 8C 61 62 63"),
+        ] {
+            r.event(&mut elm(Dir::Tx, command));
+            // The old response and the following identification request were lost.
+            let mut rx = elm(Dir::Rx, raw);
+            r.event(&mut rx);
+            assert_eq!(rx.text, HIDDEN);
+        }
+        r.event(&mut elm(Dir::Tx, "010C"));
+        let mut ordinary = elm(Dir::Rx, "41 0C 49 02");
+        r.event(&mut ordinary);
+        assert_eq!(ordinary.text, "41 0C 49 02");
+    }
+
+    #[test]
+    fn a_completed_exchange_does_not_authorize_the_next_reply() {
+        for raw in ["62F18C6162636465", "49 02 01 39", "2:3531"] {
+            let mut r = Redactor::new(Privacy::Private);
+            r.event(&mut elm(Dir::Tx, "010C"));
+            let mut rpm = elm(Dir::Rx, "41 0C 1A F8");
+            r.event(&mut rpm);
+            assert_eq!(rpm.text, "41 0C 1A F8");
+            let mut orphan = elm(Dir::Rx, raw);
+            r.event(&mut orphan);
+            assert_eq!(orphan.text, HIDDEN);
+        }
+    }
+
+    #[test]
+    fn private_serial_numbers_can_be_arbitrary_bytes() {
+        for command in ["22F18C", "22 F1 90 F1 8C"] {
+            for reply in ["62F18C6162636465", "62 F1 8C 61 62 63 64 65", "2:ff0011"] {
+                let mut r = Redactor::new(Privacy::Full);
+                r.event(&mut elm(Dir::Tx, command));
+                let mut rx = elm(Dir::Rx, reply);
+                r.event(&mut rx);
+                assert_eq!(rx.text, reply);
+                r.set_privacy(Privacy::Private);
+                r.event(&mut elm(Dir::Tx, command));
+                r.event(&mut rx);
+                assert_eq!(rx.text, HIDDEN);
+            }
+        }
+    }
+
+    #[test]
+    fn masks_short_indexed_and_ambiguous_identification_fragments() {
+        let mut r = Redactor::new(Privacy::Private);
+        for (raw, fragment) in [
+            ("39", "39"),
+            ("2:39", "39"),
+            ("2:3531", "3531"),
+            ("49 02 01 39\r\n", "39"),
+            ("49\t02\t39", "39"),
+            ("3942575A 5A5A3337", "3942575A"),
+            ("7E82235", "35"),
+            ("18DAF110 10 14 49 02 01 39", "39"),
+        ] {
+            r.event(&mut elm(Dir::Tx, "0902"));
+            let mut rx = elm(Dir::Rx, raw);
+            r.event(&mut rx);
+            assert!(!rx.text.contains(fragment), "{}", rx.text);
+        }
     }
 
     #[test]

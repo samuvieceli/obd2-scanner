@@ -60,13 +60,18 @@ impl Export<'_> {
         }
     }
 
-    pub fn summary(&self) -> CmdResult<String> {
-        let anns = self.convert_annotations();
-        self.as_inner(&anns).summary().map_err(file_error)
+    pub fn write(&self, out: &mut impl Write) -> CmdResult<()> {
+        self.write_captured(out, None)
     }
 
-    pub fn write(&self, out: &mut impl Write, summary: &str) -> CmdResult<()> {
+    pub fn write_captured(
+        &self,
+        out: &mut impl Write,
+        captured: Option<obd_ai::debug::read::DebugCapture>,
+    ) -> CmdResult<()> {
         let anns = self.convert_annotations();
-        self.as_inner(&anns).write(out, summary).map_err(file_error)
+        self.as_inner(&anns)
+            .write_captured(out, captured)
+            .map_err(file_error)
     }
 }

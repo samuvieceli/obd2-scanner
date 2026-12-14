@@ -71,7 +71,7 @@ enum Msg {
     Vin(String),
     Learn(Value),
     Privacy(Privacy),
-    Flush(mpsc::Sender<()>),
+    Flush(mpsc::Sender<bool>),
     Stop,
 }
 
@@ -393,6 +393,23 @@ impl Recorder {
         let _ = rx.recv_timeout(timeout);
     }
 
+    /// A busy or failed live diary must not produce a partial export.
+    pub fn flush_for_export(&self, id: &str, timeout: Duration) -> bool {
+        let (tx, rx) = mpsc::channel();
+        {
+            let Ok(guard) = self.running.try_lock() else {
+                return false;
+            };
+            let Some(r) = guard.as_ref().filter(|r| r.id == id) else {
+                return true;
+            };
+            if r.tx.try_send(Msg::Flush(tx)).is_err() {
+                return false;
+            }
+        }
+        rx.recv_timeout(timeout).unwrap_or(false)
+    }
+
     /// Ends the session: everything is written and the files closed.
     pub fn stop(&self) {
         let running = self
@@ -451,7 +468,7 @@ impl Writer {
                 Ok(Msg::Privacy(p)) => self.redactor.set_privacy(p),
                 Ok(Msg::Flush(ack)) => {
                     self.flush();
-                    let _ = ack.send(());
+                    let _ = ack.send(!self.failed());
                 }
                 Ok(Msg::Stop) | Err(RecvTimeoutError::Disconnected) => {
                     self.flush();
@@ -621,7 +638,11 @@ mod tests {
         std::thread::sleep(Duration::from_millis(20));
         rec.record(Cat::Elm, Some(Dir::Rx), "41 0C 1A F8", None);
         rec.record(Cat::Ui, None, "screen Carro do Samuel", None);
-        rec.flush(Duration::from_secs(5));
+        {
+            let _busy = rec.running.lock().unwrap();
+            assert!(!rec.flush_for_export(&id, Duration::ZERO));
+        }
+        assert!(rec.flush_for_export(&id, Duration::from_secs(5)));
         assert_eq!(rec.status().session.as_deref(), Some(id.as_str()));
         rec.stop();
         assert!(!rec.is_on());

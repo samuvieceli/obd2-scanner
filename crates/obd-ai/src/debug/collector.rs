@@ -335,50 +335,41 @@ pub fn read_session_debug_jsonl(path: &Path) -> Result<(Value, Vec<SessionDebugR
     let raw = std::fs::read_to_string(path)?;
     let mut lines = raw.lines().filter(|l| !l.trim().is_empty());
     let Some(first) = lines.next() else {
-        return Ok((json!({}), Vec::new()));
+        return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into());
     };
     let header: Value = serde_json::from_str(first)?;
-    let cats: Vec<String> = header["cats"]
-        .as_array()
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|v| v.as_str().map(str::to_owned))
-                .collect()
-        })
-        .unwrap_or_else(|| {
-            SESSION_DEBUG_CATS
-                .iter()
-                .map(|c| cat_name(c).to_owned())
-                .collect()
-        });
-    let dirs: Vec<String> = header["dirs"]
-        .as_array()
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|v| v.as_str().map(str::to_owned))
-                .collect()
-        })
-        .unwrap_or_else(|| {
-            SESSION_DEBUG_DIRS
-                .iter()
-                .map(|d| dir_name(d).to_owned())
-                .collect()
-        });
-
+    if !header.is_object() {
+        return Err(std::io::Error::from(std::io::ErrorKind::InvalidData).into());
+    }
+    // Never compact or renumber the dictionaries: a shifted index could
+    // bypass Elm response masking by reclassifying the event.
+    let cats: Vec<Cat> = match header.get("cats") {
+        Some(values) => serde_json::from_value(values.clone())?,
+        None => SESSION_DEBUG_CATS.to_vec(),
+    };
+    let dirs: Vec<Dir> = match header.get("dirs") {
+        Some(values) => serde_json::from_value(values.clone())?,
+        None => SESSION_DEBUG_DIRS.to_vec(),
+    };
+    let invalid = || std::io::Error::from(std::io::ErrorKind::InvalidData);
+    let index = |v: &Value| {
+        v.as_u64()
+            .and_then(|n| usize::try_from(n).ok())
+            .ok_or_else(invalid)
+    };
     let mut rows = Vec::new();
     for line in lines {
-        let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(line) else {
-            continue;
-        };
-        if arr.len() < 5 {
-            continue;
+        let arr: Vec<Value> = serde_json::from_str(line)?;
+        if arr.len() < 5 || !arr[4].is_string() {
+            return Err(invalid().into());
         }
-        let t_ms = arr[0].as_i64().unwrap_or(0);
-        let ci = arr[1].as_u64().unwrap_or(5) as usize;
-        let cat = cats.get(ci).cloned().unwrap_or_else(|| "system".into());
-        let dir = arr[2]
-            .as_u64()
-            .and_then(|di| dirs.get(di as usize).cloned());
+        let t_ms = arr[0].as_i64().ok_or_else(invalid)?;
+        let cat = cat_name(cats.get(index(&arr[1])?).ok_or_else(invalid)?).to_owned();
+        let dir = if arr[2].is_null() {
+            None
+        } else {
+            Some(dir_name(dirs.get(index(&arr[2])?).ok_or_else(invalid)?).to_owned())
+        };
         let dur_ms = arr[3].as_u64();
         let text = arr[4].as_str().unwrap_or("").to_owned();
         let data = arr.get(5).filter(|v| !v.is_null()).cloned();
@@ -422,18 +413,20 @@ pub fn read_filtered_jsonl(
     profile_name: Option<&str>,
     vin: Option<&str>,
 ) -> Result<(Value, Vec<(i64, crate::debug::Event)>)> {
+    let mut r = super::redact::Redactor::for_export(privacy, profile_name, vin);
+    filtered_jsonl(path, &mut r)
+}
+
+pub(crate) fn filtered_jsonl(
+    path: &Path,
+    redactor: &mut super::redact::Redactor,
+) -> Result<(Value, Vec<(i64, crate::debug::Event)>)> {
     let (mut header, rows) = read_session_debug_jsonl(path)?;
-    let mut redactor = super::redact::Redactor::new(privacy);
-    for var in ["USERNAME", "USER"] {
-        if let Ok(name) = std::env::var(var) {
-            redactor.add_name(&name);
+    let privacy = redactor.privacy();
+    if privacy == crate::Privacy::Private {
+        for data in rows.iter().filter_map(|row| row.data.as_ref()) {
+            redactor.learn(data);
         }
-    }
-    if let Some(name) = profile_name {
-        redactor.add_name(name);
-    }
-    if let Some(vin) = vin {
-        redactor.add_vin(vin);
     }
     redactor.learn(&header);
     redactor.value(&mut header);
@@ -569,6 +562,23 @@ mod tests {
         ));
         assert!(!is_elm_anomaly(Some(Dir::Tx), "7F 01 12"));
         assert!(is_elm_anomaly(Some(Dir::Rx), "?"));
+    }
+
+    #[test]
+    fn invalid_indices_cannot_turn_identification_replies_into_plain_text() {
+        let path = std::env::temp_dir().join(format!("obd-index-{}.jsonl", std::process::id()));
+        for data in [
+            r#"{"cats":[null,"elm"]}
+[0,1,1,null,"39"]"#,
+            r#"{"cats":["elm"]}
+[0,1,1,null,"39"]"#,
+            r#"{"dirs":["tx","rx"]}
+[0,0,7,null,"39"]"#,
+        ] {
+            std::fs::write(&path, data).unwrap();
+            assert!(read_filtered_jsonl(&path, crate::Privacy::Private, None, None).is_err());
+        }
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]
