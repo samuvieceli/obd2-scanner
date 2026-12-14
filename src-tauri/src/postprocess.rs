@@ -184,6 +184,16 @@ pub(crate) fn start(app: &AppHandle) {
         .expect("spawn postprocess worker");
 }
 
+struct ActiveJobGuard<'a>(&'a PostprocessState);
+
+impl Drop for ActiveJobGuard<'_> {
+    fn drop(&mut self) {
+        *self.0.active_id.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.0.step.store(0, Ordering::Relaxed);
+        self.0.cv.notify_all();
+    }
+}
+
 fn worker_loop(app: AppHandle) {
     let state = app.state::<AppState>();
     if let Ok(items) = history::incomplete_sessions(&state) {
@@ -204,10 +214,8 @@ fn worker_loop(app: AppHandle) {
                 q = state.postprocess.cv.wait(q).unwrap();
             }
         };
+        let _active_guard = ActiveJobGuard(&state.postprocess);
         run_job(&app, &state, job);
-        *state.postprocess.active_id.lock().unwrap() = None;
-        state.postprocess.step.store(0, Ordering::Relaxed);
-        state.postprocess.cv.notify_all();
     }
 }
 
@@ -523,5 +531,42 @@ mod tests {
         assert_eq!(state.postprocess.close_state.load(Ordering::SeqCst), EXITING);
         assert!(state.begin_connection_change_if_open().is_err());
         let _ = state.recorder.lock().unwrap().stop();
+    }
+
+    #[test]
+    fn m11_m12_active_job_guard_clears_on_unwind_and_restart_recovers_incomplete_session() {
+        let state = AppState::default();
+        let dir = std::env::temp_dir().join(format!("obd-m11-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let _ = state.history_dir.set(dir.clone());
+
+        // ActiveJobGuard clears active_id/step and wakes waiters on early return or unwind.
+        *state.postprocess.active_id.lock().unwrap() = Some("job-1".into());
+        state.postprocess.step.store(3, Ordering::Relaxed);
+        let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = ActiveJobGuard(&state.postprocess);
+            panic!("simulated job failure");
+        }));
+        assert!(unwound.is_err());
+        assert!(!state.postprocess.is_busy());
+        assert_eq!(state.postprocess.step.load(Ordering::Relaxed), 0);
+
+        // Simulated restart with raw session archived (Passo 1) but derived artifacts interrupted:
+        let vehicle = history::HistoryVehicle {
+            profile_id: Some("car-m12".into()),
+            profile_name: Some("Carro M12".into()),
+            ..Default::default()
+        };
+        let mut session = Session { adapter: "ELM327 (USB)".into(), ..Default::default() };
+        session.frames.push(obd_core::session::Frame { t_ms: 0, values: [("rpm", 900.0)].into(), ..Default::default() });
+        let capture = history::Capture { id: uuid::Uuid::new_v4().to_string(), vehicle, started_at_unix_ms: 1_764_000_000_000 };
+        {
+            let archive = state.history_io.lock().unwrap();
+            history::archive_session_raw_locked(&state, &archive, &capture, 1_764_000_010_000, 10_000, &session, None).unwrap();
+        }
+        // Fresh restart discovers the raw incomplete session without depending on catch_unwind.
+        let incomplete = history::incomplete_sessions(&state).unwrap();
+        assert_eq!(incomplete, vec![capture.id]);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

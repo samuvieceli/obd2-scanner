@@ -352,9 +352,11 @@ pub fn on() -> bool {
     DIARY.is_on()
 }
 
-/// The privacy switch changed in Settings.
-pub fn privacy_changed(p: Privacy) {
-    DIARY.set_privacy(p);
+/// The privacy switch changed in Settings. Returns `false` if switching an
+/// active diary to `Private` could not be confirmed in time (in which case
+/// new event admission is suspended automatically).
+pub fn privacy_changed(p: Privacy) -> bool {
+    DIARY.set_privacy_confirmed(p, Duration::from_secs(2))
 }
 
 /// Versions and system, for `sessao.json`.
@@ -421,13 +423,13 @@ pub fn install_panic_hook() {
         if DIARY.try_is_on() {
             let trace = std::backtrace::Backtrace::force_capture().to_string();
             let thread = std::thread::current().name().unwrap_or("?").to_owned();
-            DIARY.record(
+            DIARY.try_record(
                 Cat::Error,
                 None,
                 &format!("crash: {info}"),
                 Some(json!({ "thread": thread, "backtrace": trace })),
             );
-            DIARY.flush(Duration::from_secs(1));
+            let _ = DIARY.flush(Duration::from_secs(1));
         }
         previous(info);
     }));
