@@ -804,6 +804,43 @@ fn read_export_vehicle(export_root: &Path, id: &str) -> HistoryVehicle {
     HistoryVehicle::default()
 }
 
+pub(crate) fn export_debug_with_writer(
+    state: &AppState,
+    root: &Path,
+    id: &str,
+    wait_for_deadline: bool,
+    write_dest: impl FnOnce(&Path, &history::HistoryVehicle, read::DebugCapture) -> CmdResult<u64>,
+) -> CmdResult<u64> {
+    if state.is_demo() {
+        return Err(CmdError::other("debug_folder", "cannot export from a demo"));
+    }
+    // Stop moves the session out of Recorder before the writer joins.
+    // Keep the lifecycle stable until we own a copy, never during external I/O.
+    let lifecycle = if wait_for_deadline {
+        DEADLINE.lock().unwrap_or_else(|e| e.into_inner())
+    } else {
+        DEADLINE
+            .try_lock()
+            .map_err(|_| CmdError::other("debug_folder", "diary busy"))?
+    };
+    if !DIARY.flush_for_export(id, Duration::from_secs(3)) {
+        return Err(CmdError::other("debug_folder", "diary flush not confirmed"));
+    }
+    let (export_root, from_archive, _pin) = if read::session_dir(root, id).is_ok() {
+        (root.to_path_buf(), false, None)
+    } else {
+        let (group, pin) = history::debug_session_root_pinned(state, id)
+            .ok_or_else(|| io_error(obd_ai::Error::NotFound))?;
+        (group, true, Some(pin))
+    };
+    let vehicle = read_export_vehicle(&export_root, id);
+    let captured = read::DebugCapture::read(&export_root, id).map_err(io_error)?;
+    drop(lifecycle);
+    let n = write_dest(&export_root, &vehicle, captured)?;
+    history::mark_debug_saved(state, id, from_archive)?;
+    Ok(n)
+}
+
 /// Writes the chosen session as Markdown for inspection/AI; returns its size.
 #[tauri::command]
 pub(crate) async fn debug_export(
@@ -826,48 +863,29 @@ pub(crate) async fn debug_export(
     let portuguese = portuguese.unwrap_or(true);
     blocking(move || {
         let state = app.state::<AppState>();
-        if state.is_demo() {
-            return Err(CmdError::other("debug_folder", "cannot export from a demo"));
-        }
-        // Stop moves the session out of Recorder before the writer joins.
-        // Keep the lifecycle stable until we own a copy, never during external I/O.
-        let lifecycle = DEADLINE
-            .try_lock()
-            .map_err(|_| CmdError::other("debug_folder", "diary busy"))?;
-        if !DIARY.flush_for_export(&id, Duration::from_secs(3)) {
-            return Err(CmdError::other("debug_folder", "diary flush not confirmed"));
-        }
-        let export_root = if read::session_dir(&root, &id).is_ok() {
-            root
-        } else {
-            history::debug_session_root(&state, &id)
-                .ok_or_else(|| io_error(obd_ai::Error::NotFound))?
-        };
-        let vehicle = read_export_vehicle(&export_root, &id);
-        let captured = read::DebugCapture::read(&export_root, &id).map_err(io_error)?;
-        drop(lifecycle);
-        let export = crate::analysis_export::Export {
-            vehicle: &vehicle,
-            session: None,
-            report: None,
-            annotations: &[],
-            debug: Some((&export_root, &id)),
-            debug_jsonl: None,
-            privacy,
-            portuguese,
-        };
-        crate::files::write_markdown(&state, privacy, &dest, |out| {
-            export
-                .write_captured(out, Some(captured))
-                .map_err(|e| std::io::Error::other(e.message))
+        export_debug_with_writer(&state, &root, &id, false, |export_root, vehicle, captured| {
+            let export = crate::analysis_export::Export {
+                vehicle,
+                session: None,
+                report: None,
+                annotations: &[],
+                debug: Some((export_root, &id)),
+                debug_jsonl: None,
+                privacy,
+                portuguese,
+            };
+            crate::files::write_markdown(&state, privacy, &dest, |out| {
+                export
+                    .write_captured(out, Some(captured))
+                    .map_err(|e| std::io::Error::other(e.message))
+            })
+            .map_err(|e| CmdError::other("debug_folder", e))?;
+            let n = std::fs::metadata(&dest)
+                .map_err(|e| CmdError::other("debug_folder", e))?
+                .len();
+            saved("debug_export", &dest);
+            Ok(n)
         })
-        .map_err(|e| CmdError::other("debug_folder", e))?;
-        let n = std::fs::metadata(&dest)
-            .map_err(|e| CmdError::other("debug_folder", e))?
-            .len();
-        saved("debug_export", &dest);
-        let _ = history::mark_debug_saved(&state, &id);
-        Ok(n)
     })
     .await
 }

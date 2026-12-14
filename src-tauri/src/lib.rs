@@ -116,6 +116,7 @@ struct AppState {
     history_dir: OnceLock<std::path::PathBuf>,
     history_io: Mutex<()>,
     derived_io: Mutex<()>,
+    protected_sources: Arc<history::ProtectedSources>,
     adapter: Mutex<Option<AdapterInfo>>,
     identity: Mutex<VehicleIdentity>,
     /// Language of the UI, used when describing newly detected faults/freeze frames.
@@ -281,7 +282,8 @@ impl AppState {
                 .as_ref()
                 .filter(|(capture, _, _)| capture.id == recording_id)
                 .and_then(|_| recorder.last.clone());
-            self.postprocess.enqueue(recording_id, session);
+            self.postprocess
+                .enqueue(&self.protected_sources, recording_id, session);
         }
     }
 }

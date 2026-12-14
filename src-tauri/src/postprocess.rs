@@ -23,6 +23,7 @@ const EXITING: u8 = 4;
 struct PendingJob {
     id: String,
     session: Option<Arc<Session>>,
+    _pin: history::OwnedSourceGuard,
 }
 
 #[derive(Serialize, Clone)]
@@ -74,19 +75,39 @@ impl PostprocessState {
         !queue.is_empty() || self.active_id.lock().unwrap().is_some()
     }
 
-    pub fn active_id(&self) -> Option<String> {
-        self.active_id.lock().unwrap().clone()
-    }
-
-    pub fn enqueue(&self, id: String, session: Option<Arc<Session>>) {
+    pub fn enqueue(
+        &self,
+        pins: &Arc<history::ProtectedSources>,
+        id: String,
+        session: Option<Arc<Session>>,
+    ) {
+        let pin = pins.hold_owned(&id);
         let mut q = self.queue.lock().unwrap();
         if let Some(existing) = q.iter_mut().find(|j| j.id == id) {
             if session.is_some() {
                 existing.session = session;
             }
         } else {
-            q.push_back(PendingJob { id, session });
+            q.push_back(PendingJob {
+                id,
+                session,
+                _pin: pin,
+            });
         }
+        self.cv.notify_all();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pop_for_test(&self) -> Option<(String, history::OwnedSourceGuard)> {
+        let mut q = self.queue.lock().unwrap();
+        let job = q.pop_front()?;
+        *self.active_id.lock().unwrap() = Some(job.id.clone());
+        Some((job.id, job._pin))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn finish_for_test(&self) {
+        *self.active_id.lock().unwrap() = None;
         self.cv.notify_all();
     }
 
@@ -127,7 +148,9 @@ fn worker_loop(app: AppHandle) {
     let state = app.state::<AppState>();
     if let Ok(items) = history::incomplete_sessions(&state) {
         for id in items {
-            state.postprocess.enqueue(id, None);
+            state
+                .postprocess
+                .enqueue(&state.protected_sources, id, None);
         }
     }
     loop {
@@ -190,7 +213,9 @@ fn run_job(app: &AppHandle, state: &AppState, job: PendingJob) {
         },
     );
     if matches!(result, Ok(false)) {
-        state.postprocess.enqueue(job.id, None);
+        state
+            .postprocess
+            .enqueue(&state.protected_sources, job.id.clone(), None);
     }
 }
 
