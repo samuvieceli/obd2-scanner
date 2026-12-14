@@ -17,12 +17,13 @@
 //! If writing fails (disk full, folder removed) the diary stops quietly and
 //! says so in [`Recorder::status`]; the program goes on as if it were off.
 
+use std::collections::VecDeque;
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
-use std::sync::{Arc, Mutex};
+use std::sync::mpsc;
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -70,7 +71,7 @@ enum Msg {
     Names(Vec<String>),
     Vin(String),
     Learn(Value),
-    Privacy(Privacy),
+    Privacy(Privacy, Option<mpsc::Sender<bool>>),
     Flush(mpsc::Sender<bool>),
     Stop,
 }
@@ -79,10 +80,129 @@ enum Msg {
 struct Shared {
     failed: AtomicBool,
     dropped: AtomicU64,
+    /// Set when a transition to `Privacy::Private` could not be confirmed in
+    /// time: blocks new events until the writer applies the stricter policy.
+    privacy_suspended: AtomicBool,
+}
+
+struct QueueState {
+    queue: VecDeque<Msg>,
+    queued_events: usize,
+    event_limit: usize,
+    closed: bool,
+}
+
+/// Ordered FIFO shared between producers and the single writer thread.
+/// Regular events are bounded by `event_limit` (counted in `shared.dropped`);
+/// critical control messages (`Name`, `Vin`, `Learn`, `Privacy`, `Flush`, `Stop`)
+/// are admitted without waiting on event capacity while preserving strict order.
+struct Channel {
+    state: Mutex<QueueState>,
+    cv: Condvar,
+}
+
+fn lock_before<T>(m: &Mutex<T>, deadline: Instant) -> Option<std::sync::MutexGuard<'_, T>> {
+    loop {
+        match m.try_lock() {
+            Ok(g) => return Some(g),
+            Err(std::sync::TryLockError::Poisoned(e)) => return Some(e.into_inner()),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                if Instant::now() >= deadline {
+                    return None;
+                }
+                std::thread::yield_now();
+            }
+        }
+    }
+}
+
+impl Channel {
+    fn new(event_limit: usize) -> Self {
+        Self {
+            state: Mutex::new(QueueState {
+                queue: VecDeque::new(),
+                queued_events: 0,
+                event_limit,
+                closed: false,
+            }),
+            cv: Condvar::new(),
+        }
+    }
+
+    fn try_push_event(&self, event: Event, shared: &Shared, nonblocking: bool) {
+        let mut q = if nonblocking {
+            let Ok(g) = self.state.try_lock() else {
+                shared.dropped.fetch_add(1, Ordering::Relaxed);
+                return;
+            };
+            g
+        } else {
+            self.state.lock().unwrap_or_else(|e| e.into_inner())
+        };
+        if q.closed {
+            return;
+        }
+        if q.queued_events >= q.event_limit {
+            shared.dropped.fetch_add(1, Ordering::Relaxed);
+            return;
+        }
+        q.queued_events += 1;
+        q.queue.push_back(Msg::Event(event));
+        self.cv.notify_one();
+    }
+
+    fn push_control(&self, msg: Msg) -> bool {
+        let mut q = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if q.closed {
+            return false;
+        }
+        q.queue.push_back(msg);
+        self.cv.notify_one();
+        true
+    }
+
+    fn push_control_before(&self, msg: Msg, deadline: Instant) -> bool {
+        let Some(mut q) = lock_before(&self.state, deadline) else {
+            return false;
+        };
+        if q.closed {
+            return false;
+        }
+        q.queue.push_back(msg);
+        self.cv.notify_one();
+        true
+    }
+
+    fn close_with_end(&self, end_event: Event) {
+        let mut q = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if q.closed {
+            return;
+        }
+        q.closed = true;
+        q.queue.push_back(Msg::Event(end_event));
+        q.queue.push_back(Msg::Stop);
+        self.cv.notify_all();
+    }
+
+    fn recv_timeout(&self, timeout: Duration) -> Option<Msg> {
+        let mut q = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if q.queue.is_empty() {
+            let (guard, _) = self
+                .cv
+                .wait_timeout_while(q, timeout, |state| state.queue.is_empty())
+                .unwrap_or_else(|e| e.into_inner());
+            q = guard;
+        }
+        let msg = q.queue.pop_front()?;
+        if matches!(msg, Msg::Event(_)) {
+            q.queued_events = q.queued_events.saturating_sub(1);
+        }
+        Some(msg)
+    }
 }
 
 struct Running {
-    tx: SyncSender<Msg>,
+    channel: Arc<Channel>,
     handle: Option<JoinHandle<()>>,
     started: Instant,
     expires_at: Option<u64>,
@@ -93,6 +213,7 @@ struct Running {
 impl Running {
     fn accepts_events_at(&self, now: u64) -> bool {
         self.expires_at.is_none_or(|end| now < end)
+            && !self.shared.privacy_suspended.load(Ordering::Acquire)
     }
 }
 
@@ -264,7 +385,7 @@ impl Recorder {
         }
         prune_root(root, &id, limits.root);
 
-        let (tx, rx) = mpsc::sync_channel(QUEUE);
+        let channel = Arc::new(Channel::new(QUEUE));
         let shared = Arc::new(Shared::default());
         let file = open(&dir, 1)?;
         let mut w = Writer {
@@ -278,11 +399,12 @@ impl Recorder {
             last_tx_ms: None,
             shared: shared.clone(),
         };
+        let rx = Arc::clone(&channel);
         let handle = std::thread::Builder::new()
             .name("debug-diary".into())
             .spawn(move || w.run(&rx))?;
         *guard = Some(Running {
-            tx,
+            channel,
             handle: Some(handle),
             started: Instant::now(),
             expires_at,
@@ -312,12 +434,45 @@ impl Recorder {
 
     /// Notes one event. Costs almost nothing when the diary is off.
     pub fn record(&self, cat: Cat, dir: Option<Dir>, text: &str, data: Option<Value>) {
-        let Ok(g) = self.running.lock() else { return };
-        let Some(r) = g.as_ref() else { return };
+        self.record_inner(cat, dir, text, data, false);
+    }
+
+    /// Best-effort non-blocking event admission for panic hooks.
+    pub fn try_record(&self, cat: Cat, dir: Option<Dir>, text: &str, data: Option<Value>) {
+        self.record_inner(cat, dir, text, data, true);
+    }
+
+    fn record_inner(
+        &self,
+        cat: Cat,
+        dir: Option<Dir>,
+        text: &str,
+        data: Option<Value>,
+        nonblocking: bool,
+    ) {
         let now = now_ms();
-        if !r.accepts_events_at(now) {
-            return;
-        }
+        let (channel, shared, ms) = {
+            let guard = if nonblocking {
+                let Ok(g) = self.running.try_lock() else {
+                    return;
+                };
+                g
+            } else {
+                let Ok(g) = self.running.lock() else {
+                    return;
+                };
+                g
+            };
+            let Some(r) = guard.as_ref() else { return };
+            if !r.accepts_events_at(now) {
+                return;
+            }
+            (
+                Arc::clone(&r.channel),
+                Arc::clone(&r.shared),
+                r.started.elapsed().as_millis() as u64,
+            )
+        };
         let mut text = text.to_owned();
         if text.len() > MAX_TEXT {
             let mut cut = MAX_TEXT;
@@ -329,25 +484,30 @@ impl Recorder {
         }
         let e = Event {
             t: iso_ms(now),
-            ms: r.started.elapsed().as_millis() as u64,
+            ms,
             cat,
             dir,
             text,
             dur_ms: None,
             data,
         };
-        if let Err(TrySendError::Full(_)) = r.tx.try_send(Msg::Event(e)) {
-            r.shared.dropped.fetch_add(1, Ordering::Relaxed);
-        }
+        channel.try_push_event(e, &shared, nonblocking);
     }
 
-    fn send(&self, msg: Msg) {
-        if let Ok(g) = self.running.lock()
-            && let Some(r) = g.as_ref()
-            && (matches!(&msg, Msg::Flush(_)) || r.accepts_events_at(now_ms()))
-        {
-            let _ = r.tx.send(msg);
-        }
+    fn send_control(&self, msg: Msg) -> bool {
+        let channel = {
+            let Ok(g) = self.running.lock() else {
+                return false;
+            };
+            let Some(r) = g.as_ref() else {
+                return false;
+            };
+            if !matches!(&msg, Msg::Flush(_) | Msg::Privacy(..)) && !r.accepts_events_at(now_ms()) {
+                return false;
+            }
+            Arc::clone(&r.channel)
+        };
+        channel.push_control(msg)
     }
 
     /// Whether a session is being written (returns `false` without blocking if the lock is currently held).
@@ -359,57 +519,103 @@ impl Recorder {
 
     /// A name to hide (profile name, plate).
     pub fn add_name(&self, name: &str) {
-        self.send(Msg::Name(name.to_owned()));
+        self.send_control(Msg::Name(name.to_owned()));
     }
 
     /// Adds a batch of names to hide in one message.
     pub fn add_names(&self, names: Vec<String>) {
         if !names.is_empty() {
-            self.send(Msg::Names(names));
+            self.send_control(Msg::Names(names));
         }
     }
 
     /// A chassis number to hide, also spelled in hex.
     pub fn add_vin(&self, vin: &str) {
-        self.send(Msg::Vin(vin.to_owned()));
+        self.send_control(Msg::Vin(vin.to_owned()));
     }
 
     /// Learns private values of a settings snapshot (under `profile`...).
     pub fn learn(&self, v: Value) {
-        self.send(Msg::Learn(v));
+        self.send_control(Msg::Learn(v));
     }
 
     /// The privacy switch changed.
     pub fn set_privacy(&self, p: Privacy) {
-        self.send(Msg::Privacy(p));
+        self.send_control(Msg::Privacy(p, None));
     }
 
-    /// Waits (at most `timeout`) until everything noted so far is on disk.
-    /// Used before a crash ends the program and before an export.
-    pub fn flush(&self, timeout: Duration) {
+    /// Applies a privacy change and waits up to `timeout` for writer confirmation.
+    /// If switching to `Privacy::Private` cannot be confirmed in time, new event
+    /// admission is suspended so the diary never continues silently in `Full`.
+    pub fn set_privacy_confirmed(&self, p: Privacy, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        let (channel, shared) = {
+            let Ok(g) = self.running.lock() else {
+                return false;
+            };
+            let Some(r) = g.as_ref() else {
+                return true;
+            };
+            (Arc::clone(&r.channel), Arc::clone(&r.shared))
+        };
         let (tx, rx) = mpsc::channel();
-        self.send(Msg::Flush(tx));
-        let _ = rx.recv_timeout(timeout);
+        if !channel.push_control_before(Msg::Privacy(p, Some(tx)), deadline) {
+            if p == Privacy::Private {
+                shared.privacy_suspended.store(true, Ordering::Release);
+            }
+            return false;
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let confirmed = rx.recv_timeout(remaining).unwrap_or(false);
+        if !confirmed && p == Privacy::Private {
+            shared.privacy_suspended.store(true, Ordering::Release);
+        }
+        confirmed
+    }
+
+    fn acquire_channel_before(&self, id: Option<&str>, deadline: Instant) -> Option<Option<Arc<Channel>>> {
+        let g = lock_before(&self.running, deadline)?;
+        Some(g.as_ref().filter(|r| id.is_none_or(|want| r.id == want)).map(|r| Arc::clone(&r.channel)))
+    }
+
+    /// Waits (at most `timeout` total across acquisition, admission and writer
+    /// confirmation) until everything noted so far is flushed to disk without error.
+    pub fn flush(&self, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        let Some(maybe_channel) = self.acquire_channel_before(None, deadline) else {
+            return false;
+        };
+        let Some(channel) = maybe_channel else {
+            return true;
+        };
+        let (tx, rx) = mpsc::channel();
+        if !channel.push_control_before(Msg::Flush(tx), deadline) {
+            return false;
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        rx.recv_timeout(remaining).unwrap_or(false)
     }
 
     /// A busy or failed live diary must not produce a partial export.
+    /// `timeout` bounds lock acquisition, admission and disk flush confirmation.
     pub fn flush_for_export(&self, id: &str, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        let Some(maybe_channel) = self.acquire_channel_before(Some(id), deadline) else {
+            return false;
+        };
+        let Some(channel) = maybe_channel else {
+            return true;
+        };
         let (tx, rx) = mpsc::channel();
-        {
-            let Ok(guard) = self.running.try_lock() else {
-                return false;
-            };
-            let Some(r) = guard.as_ref().filter(|r| r.id == id) else {
-                return true;
-            };
-            if r.tx.try_send(Msg::Flush(tx)).is_err() {
-                return false;
-            }
+        if !channel.push_control_before(Msg::Flush(tx), deadline) {
+            return false;
         }
-        rx.recv_timeout(timeout).unwrap_or(false)
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        rx.recv_timeout(remaining).unwrap_or(false)
     }
 
-    /// Ends the session: everything is written and the files closed.
+    /// Ends the session: stops new admissions immediately, writes queued items
+    /// and closes the files.
     pub fn stop(&self) {
         let running = self
             .running
@@ -426,8 +632,7 @@ impl Recorder {
                 dur_ms: None,
                 data: None,
             };
-            let _ = r.tx.send(Msg::Event(e));
-            let _ = r.tx.send(Msg::Stop);
+            r.channel.close_with_end(e);
             if let Some(h) = r.handle.take() {
                 let _ = h.join();
             }
@@ -456,24 +661,32 @@ struct Writer {
 }
 
 impl Writer {
-    fn run(&mut self, rx: &Receiver<Msg>) {
+    fn run(&mut self, rx: &Channel) {
         loop {
             match rx.recv_timeout(FLUSH_EVERY) {
-                Ok(Msg::Event(e)) => self.write(e),
-                Ok(Msg::Name(n)) => self.redactor.add_name(&n),
-                Ok(Msg::Names(names)) => self.redactor.add_names(names),
-                Ok(Msg::Vin(v)) => self.redactor.add_vin(&v),
-                Ok(Msg::Learn(v)) => self.redactor.learn(&v),
-                Ok(Msg::Privacy(p)) => self.redactor.set_privacy(p),
-                Ok(Msg::Flush(ack)) => {
+                Some(Msg::Event(e)) => self.write(e),
+                Some(Msg::Name(n)) => self.redactor.add_name(&n),
+                Some(Msg::Names(names)) => self.redactor.add_names(names),
+                Some(Msg::Vin(v)) => self.redactor.add_vin(&v),
+                Some(Msg::Learn(v)) => self.redactor.learn(&v),
+                Some(Msg::Privacy(p, ack)) => {
+                    self.redactor.set_privacy(p);
+                    if p == Privacy::Private {
+                        self.shared.privacy_suspended.store(false, Ordering::Release);
+                    }
+                    if let Some(ack) = ack {
+                        let _ = ack.send(!self.failed());
+                    }
+                }
+                Some(Msg::Flush(ack)) => {
                     self.flush();
                     let _ = ack.send(!self.failed());
                 }
-                Ok(Msg::Stop) | Err(RecvTimeoutError::Disconnected) => {
+                Some(Msg::Stop) => {
                     self.flush();
                     return;
                 }
-                Err(RecvTimeoutError::Timeout) => self.flush(),
+                None => self.flush(),
             }
         }
     }
@@ -846,6 +1059,67 @@ mod tests {
         let info = std::fs::read_to_string(root.join(&id).join(INFO_FILE)).unwrap();
         assert!(!info.contains("SamuelVieceli"), "{info}");
         assert!(!info.contains("Onix"), "{info}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn f8_full_queue_orders_controls_bounds_flush_and_suspends_unconfirmed_privacy() {
+        let ev = |txt: &str| Event { t: String::new(), ms: 0, cat: Cat::Ui, dir: None, text: txt.into(), dur_ms: None, data: None };
+        let ch = Channel::new(2);
+        let shared = Shared::default();
+        ch.try_push_event(ev("e1"), &shared, false);
+        ch.try_push_event(ev("e2"), &shared, false);
+        ch.try_push_event(ev("e3-drop"), &shared, false);
+        assert_eq!(shared.dropped.load(Ordering::Relaxed), 1);
+
+        // Critical controls admit without blocking even on a full event queue, preserving FIFO order.
+        assert!(ch.push_control(Msg::Name("Segredo".into())));
+        assert!(ch.push_control(Msg::Privacy(Privacy::Private, None)));
+        ch.close_with_end(ev("end"));
+        // Closed channel rejects late admissions so nothing leaks into another session.
+        assert!(!ch.push_control(Msg::Name("Tardio".into())));
+        ch.try_push_event(ev("late"), &shared, false);
+
+        assert!(matches!(ch.recv_timeout(Duration::ZERO), Some(Msg::Event(e)) if e.text == "e1"));
+        assert!(matches!(ch.recv_timeout(Duration::ZERO), Some(Msg::Event(e)) if e.text == "e2"));
+        assert!(matches!(ch.recv_timeout(Duration::ZERO), Some(Msg::Name(n)) if n == "Segredo"));
+        assert!(matches!(ch.recv_timeout(Duration::ZERO), Some(Msg::Privacy(Privacy::Private, None))));
+        assert!(matches!(ch.recv_timeout(Duration::ZERO), Some(Msg::Event(e)) if e.text == "end"));
+        assert!(matches!(ch.recv_timeout(Duration::ZERO), Some(Msg::Stop)));
+        assert!(ch.recv_timeout(Duration::ZERO).is_none());
+
+        // Total flush deadline covers lock contention; unconfirmed Private suspends admission; failed write returns false.
+        let rec = Recorder::new();
+        let ch_paused = Arc::new(Channel::new(2));
+        let sh_paused = Arc::new(Shared::default());
+        *rec.running.lock().unwrap() = Some(Running {
+            channel: Arc::clone(&ch_paused),
+            handle: None,
+            started: Instant::now(),
+            expires_at: None,
+            id: "2026-12-14_12-00-00".into(),
+            shared: Arc::clone(&sh_paused),
+        });
+        assert!(!rec.set_privacy_confirmed(Privacy::Private, Duration::from_millis(20)));
+        assert!(sh_paused.privacy_suspended.load(Ordering::Acquire));
+        assert!(!rec.is_on());
+
+        // Contended lock: panic-hook try_record never blocks and flush respects total timeout.
+        let guard = rec.running.lock().unwrap();
+        let t0 = Instant::now();
+        rec.try_record(Cat::Error, None, "crash", None);
+        assert!(!rec.flush(Duration::from_millis(25)));
+        assert!(t0.elapsed() < Duration::from_millis(250));
+        drop(guard);
+
+        // Writer failure makes confirmed flush return false (distinguishing processed vs written).
+        let root = folder("f8-failed");
+        let rec2 = Recorder::new();
+        let id = rec2.start(&root, Privacy::Full, json!({})).unwrap();
+        assert!(rec2.set_privacy_confirmed(Privacy::Private, Duration::from_secs(2)));
+        rec2.running.lock().unwrap().as_ref().unwrap().shared.failed.store(true, Ordering::Relaxed);
+        assert!(!rec2.flush_for_export(&id, Duration::from_secs(1)));
+        rec2.stop();
         let _ = std::fs::remove_dir_all(root);
     }
 }

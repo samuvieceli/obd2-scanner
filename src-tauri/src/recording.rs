@@ -388,7 +388,12 @@ pub(crate) async fn set_privacy(
             cfg.save(&dir).map_err(|e| CmdError::other("file", e))?;
         }
         *state.privacy.lock().unwrap() = privacy;
-        debug::privacy_changed(privacy);
+        if !debug::privacy_changed(privacy) {
+            return Err(CmdError::other(
+                "debug_folder",
+                "privacy change could not be confirmed in active diary",
+            ));
+        }
         Ok(())
     })
     .await
