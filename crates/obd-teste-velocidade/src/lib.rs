@@ -222,6 +222,36 @@ pub fn classificar(raw: &str, enviado: &str, p: &Pedido) -> (Resultado, usize, V
     (resultado, respostas, valores)
 }
 
+/// Erros que indicam perda do enlace ou reinício do adaptador: não faz
+/// sentido continuar enviando comandos nesta rodada.
+pub fn erro_fatal_enlace(e: &ObdError) -> bool {
+    matches!(
+        e,
+        ObdError::Connection(_)
+            | ObdError::Io(_)
+            | ObdError::Port(..)
+            | ObdError::NotConnected
+            | ObdError::AdapterReset
+    )
+}
+
+/// Detecta reinício inesperado do adaptador (`LV RESET` ou banner de boot)
+/// numa resposta bruta quando o comando enviado não foi `ATZ`/`ATI`.
+pub fn resposta_indica_reinicio(cmd: &str, raw: &str) -> bool {
+    let sent = cmd.trim().to_ascii_uppercase();
+    if sent == "ATZ" || sent == "ATI" {
+        return false;
+    }
+    clean_lines(raw, cmd).iter().any(|line| {
+        let up = line.to_ascii_uppercase();
+        up.contains("LV RESET")
+            || up.starts_with("ELM327")
+            || up.starts_with("STN")
+            || up.starts_with("OBDLINK")
+            || up.starts_with("VLINKER")
+    })
+}
+
 /// Faz um pedido e mede o tempo (do envio até o `>` do adaptador).
 pub fn pedir(elm: &mut Elm327, p: &Pedido, digito: Option<u8>) -> Result<Amostra> {
     let cmd = match digito {
@@ -243,6 +273,12 @@ pub fn pedir(elm: &mut Elm327, p: &Pedido, digito: Option<u8>) -> Result<Amostra
     };
     match raw {
         Ok(raw) => {
+            if elm.link_lost() {
+                return Err(ObdError::NotConnected);
+            }
+            if resposta_indica_reinicio(&cmd, &raw) {
+                return Err(ObdError::AdapterReset);
+            }
             let (resultado, respostas, valores) = classificar(&raw, &cmd, p);
             let bruto = (resultado != Resultado::Ok && resultado != Resultado::SemDados)
                 .then(|| format!("{cmd}: {}", raw.replace(['\r', '\n'], " ").trim()));
@@ -254,11 +290,11 @@ pub fn pedir(elm: &mut Elm327, p: &Pedido, digito: Option<u8>) -> Result<Amostra
                 bruto,
             })
         }
+        Err(e) if erro_fatal_enlace(&e) || elm.link_lost() => Err(e),
         Err(ObdError::Timeout) => Ok(falha(
             Resultado::Timeout,
             format!("{cmd}: sem resposta em 2 s"),
         )),
-        Err(e @ (ObdError::NotConnected | ObdError::Io(_))) => Err(e),
         Err(e) => Ok(falha(Resultado::Erro, format!("{cmd}: {e}"))),
     }
 }
@@ -269,6 +305,12 @@ pub fn enviar_at(elm: &mut Elm327, cmd: &str) -> Result<bool> {
         return Err(ObdError::Refused("blocked_adapter_memory"));
     }
     let raw = elm.raw_command(cmd, Duration::from_millis(1_500))?;
+    if elm.link_lost() {
+        return Err(ObdError::NotConnected);
+    }
+    if resposta_indica_reinicio(cmd, &raw) {
+        return Err(ObdError::AdapterReset);
+    }
     let linhas = clean_lines(&raw, cmd);
     Ok(!linhas.iter().any(|l| l.trim() == "?"))
 }

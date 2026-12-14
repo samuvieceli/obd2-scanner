@@ -215,7 +215,7 @@ pub fn preparar(m: &mut Medida<'_>, var: &Variante) -> Result<bool> {
         .cloned()
         .collect::<Vec<Pedido>>()
     {
-        let _ = pedir(m.elm, &p, var.digito);
+        pedir(m.elm, &p, var.digito)?;
     }
     Ok(true)
 }
