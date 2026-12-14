@@ -27,6 +27,19 @@ impl Session {
         bom: bool,
         out: &mut impl std::io::Write,
     ) -> std::io::Result<()> {
+        self.write_csv_filtered(style, bom, |_, unit| Some(unit.to_owned()), out)
+    }
+
+    /// Streams wide CSV (`O(1)` column index lookup via `col_map`) into `out`,
+    /// keeping only columns for which `filter_col(key, unit)` returns
+    /// `Some(sanitized_unit)`.
+    pub fn write_csv_filtered(
+        &self,
+        style: CsvStyle,
+        bom: bool,
+        mut filter_col: impl FnMut(&str, &str) -> Option<String>,
+        out: &mut impl std::io::Write,
+    ) -> std::io::Result<()> {
         let (sep, dec) = match style {
             CsvStyle::Standard => (b',', '.'),
             CsvStyle::ExcelBr => (b';', ','),
@@ -67,7 +80,14 @@ impl Session {
             out.write_all(b"\"")
         }
         let mut num_buf = String::with_capacity(32);
-        let cols = self.columns();
+        let cols: Vec<(String, String)> = self
+            .columns()
+            .into_iter()
+            .filter_map(|(key, unit)| {
+                let clean_unit = filter_col(&key, &unit)?;
+                Some((key, clean_unit))
+            })
+            .collect();
         let col_index: HashMap<&str, usize> = cols
             .iter()
             .enumerate()

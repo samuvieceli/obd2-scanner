@@ -1152,6 +1152,84 @@ mod tests {
     }
 
     #[test]
+    fn write_csv_filtered_drops_columns_and_sanitizes_units() {
+        let s = Session {
+            pids: vec![
+                PidMeta {
+                    key: "rpm".into(),
+                    pid: 0x0C,
+                    unit: "rpm".into(),
+                    min: 0.0,
+                    max: 8000.0,
+                    category: crate::pid::PidCategory::Engine,
+                },
+                PidMeta {
+                    key: "gps_lat".into(),
+                    pid: 0x00,
+                    unit: "deg".into(),
+                    min: -90.0,
+                    max: 90.0,
+                    category: crate::pid::PidCategory::Vehicle,
+                },
+            ],
+            marks: vec![500],
+            frames: vec![
+                Frame {
+                    t_ms: 0,
+                    values: [("gps_lat", -23.5), ("rpm", 900.0)].into(),
+                    ..Frame::default()
+                },
+                Frame {
+                    t_ms: 500,
+                    values: [("gps_lat", -23.6)].into(),
+                    ..Frame::default()
+                },
+            ],
+            ..Session::default()
+        };
+
+        let mut std_buf = Vec::new();
+        s.write_csv_filtered(
+            CsvStyle::Standard,
+            false,
+            |key, unit| (key != "gps_lat").then(|| format!("{unit}_ok")),
+            &mut std_buf,
+        )
+        .unwrap();
+        assert_eq!(
+            String::from_utf8(std_buf).unwrap(),
+            "time_s,rpm (rpm_ok),mark\r\n0,900,\r\n0.5,,1\r\n"
+        );
+
+        let mut br_buf = Vec::new();
+        s.write_csv_filtered(
+            CsvStyle::ExcelBr,
+            false,
+            |_, _| None,
+            &mut br_buf,
+        )
+        .unwrap();
+        assert_eq!(
+            String::from_utf8(br_buf).unwrap(),
+            "time_s;mark\r\n0;\r\n0,5;1\r\n"
+        );
+
+        // Negative control: keeping all columns matches `to_csv` identically.
+        let mut all_buf = Vec::new();
+        s.write_csv_filtered(
+            CsvStyle::ExcelBr,
+            false,
+            |_, unit| Some(unit.to_owned()),
+            &mut all_buf,
+        )
+        .unwrap();
+        assert_eq!(
+            String::from_utf8(all_buf).unwrap(),
+            s.to_csv(CsvStyle::ExcelBr)
+        );
+    }
+
+    #[test]
     fn expand_sources_reuses_frame_value_keys_when_all_readings_have_senders() {
         let ecm = f64::from(0x7E8u32);
         let s = Session {
