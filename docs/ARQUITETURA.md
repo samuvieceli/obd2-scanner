@@ -11,21 +11,22 @@
 │ recording-diagnostics · recording-owner · recording-statistics · analysis-export    │
 │ readiness-summary · fuel-calculation · fuel-coverage · engine-settings · speedcheck │
 │ prefs · units · unit-presets · fuels · cost · maker (parâmetros do fabricante)      │
-│ linkbase · linkprofile · protocolmemory · debuglog · recording-diagnostics          │
+│ linkbase · linkprofile · protocolmemory · debuglog · recording-events               │
 │ presets · calc · warmup · search · share · gauge · theme · awake · docs · vin       │
 │ journey (viagem) · journey-live · journey-store (IndexedDB) · precheck              │
 │ storage (localStorage conferido) · file-dialog · plot-size · profile-data           │
 └──────────────────────────────── invoke() / eventos ─────────────────────────────────┘
 ┌──────────────────────── App Tauri (src-tauri/, Rust) ───────────────────────────────┐
-│ lib.rs: comandos · worker.rs: thread dona do adaptador, recuperação, reconexão      │
+│ lib.rs: comandos · connection.rs · recording.rs · diagnosis.rs · export.rs          │
+│ worker/ (mod, polling, link, faults): thread dona do adaptador e reconexão          │
 │ recorder.rs: gravação · portable.rs: versão portátil, aviso de WebView2, tela acesa │
-│ files.rs: abertura/salvamento por uso único · history.rs: histórico unificado       │
+│ files.rs: abertura/salvamento · history/ (mod, archive, commands): histórico        │
 │ postprocess.rs: fila em 2º plano (Passo 2) · debug.rs: depuração em RAM · pdf.rs    │
 │ analysis_export.rs: delega geração Markdown v3.0.1 para obd_ai::markdown            │
 └─────────────────────────────────────────────────────────────────────────────────────┘
 ┌──────────────────────── Camada de Análise e Depuração (crates/obd-ai, Rust) ────────┐
-│ markdown/ (v3.0.1: Direto, TSV) · log · redact (privacidade)                        │
-│ debug/: collector (ring buffer em RAM + perf 5s + debug.jsonl) · read · export      │
+│ privacy · markdown/ (v3.0.1: Direto, encoding, metadata)                            │
+│ debug/ (mod, collector, writer, read, redact: ring buffer + debug.jsonl)            │
 └─────────────────────────────────────────────────────────────────────────────────────┘
 ┌──────────────────────── Núcleo (crates/obd-core, Rust, sem interface) ──────────────┐
 │ interpret · fuel · session (CSV/JSON v1–v3, slice) · report · health (conexão)      │
@@ -35,8 +36,9 @@
 │ response (limpeza do texto + quadros CAN) · elm327 (ELM327 tolerante a clones)      │
 │ transport/: mod · serial · ble · tcp · simulator · scripted                         │
 └─────────────────────────────────────────────────────────────────────────────────────┘
-┌──────────────────────── Teste de velocidade (crates/obd-teste-velocidade) ──────────┐
-│ lib.rs · bateria.rs · sim.rs · main.rs (ferramenta separada, usa o obd-core)        │
+┌──────────────────────── Ferramentas separadas (usam obd-core) ──────────────────────┐
+│ crates/obd-teste-velocidade: lib · bateria · hipoteses · sim · sim_onix · main      │
+│ crates/obd-descoberta-did: lib · csv · sim · main                                   │
 └─────────────────────────────────────────────────────────────────────────────────────┘
 ```
 

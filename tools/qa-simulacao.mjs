@@ -22,8 +22,17 @@ async function acceptSafety(page) {
 }
 
 async function openNav(page, name) {
-  await page.getByRole("navigation").getByRole("link", { name, exact: true }).click();
-  await page.locator("#content > *").first().waitFor({ state: "attached" });
+  const link = page.getByRole("navigation").getByRole("link", { name, exact: true });
+  await link.click();
+  await link.evaluate((el) => el.getAttribute("href")).then(async (href) => {
+    if (href) {
+      await page.getByRole("navigation").locator(`a[href="${href}"][aria-current="page"]`).waitFor();
+      await page.waitForFunction((target) => {
+        const content = document.querySelector("#content");
+        return location.hash === target && Boolean(content && content.firstElementChild && (content.textContent ?? "").trim().length > 0);
+      }, href);
+    }
+  });
 }
 
 async function checkAlerts(page) {
@@ -56,7 +65,7 @@ async function checkAlerts(page) {
   console.log("Alertas confirmados: " + names.join(", ") + ".");
 }
 
-async function captureFailure(page, run, step, error, errors, state) {
+async function captureFailure(page, run, step, error, diagnostics, state, processInfo) {
   const ui = await page.evaluate(() => ({
     route: location.hash,
     status: [...document.querySelectorAll(".topbar .status > *")].map((el) => ({
@@ -67,27 +76,52 @@ async function captureFailure(page, run, step, error, errors, state) {
     })),
     dialogs: [...document.querySelectorAll("dialog[open]")].map((el) => el.innerText),
   })).catch((err) => ({ unavailable: err.message }));
+  const reportPath = join(run, "falha-simulacao.json");
+  const existing = await readFile(reportPath, "utf8").then((t) => JSON.parse(t), () => null);
+  const payload = {
+    firstError: existing?.firstError ?? { step, error: error.message },
+    step, error: error.message,
+    pageErrors: diagnostics.pageErrors,
+    consoleErrors: diagnostics.consoleErrors,
+    requestFailures: diagnostics.requestFailures,
+    windowClosedAt: diagnostics.windowClosedAt,
+    process: processInfo ? processInfo() : null,
+    ui,
+    simulator: {
+      scenario: state.scenario, engineOff: state.engineOff, commandsHandled: state.commandsHandled,
+      coolant: state.coolant, voltage: state.voltage, ltft: state.ltft, supportedPids: state.supportedPids,
+      storedDtcs: state.storedDtcs, pendingDtcs: state.pendingDtcs, permanentDtcs: state.permanentDtcs,
+    },
+  };
   const results = await Promise.allSettled([
     page.screenshot({ path: join(run, "falha.png"), timeout: 3000 }),
-    writeFile(join(run, "falha-simulacao.json"), JSON.stringify({
-      step, error: error.message, pageErrors: errors, ui,
-      simulator: {
-        scenario: state.scenario, engineOff: state.engineOff, commandsHandled: state.commandsHandled,
-        coolant: state.coolant, voltage: state.voltage, ltft: state.ltft, supportedPids: state.supportedPids,
-        storedDtcs: state.storedDtcs, pendingDtcs: state.pendingDtcs, permanentDtcs: state.permanentDtcs,
-      },
-    }, null, 2)),
+    writeFile(reportPath, JSON.stringify(payload, null, 2)),
   ]);
   for (const result of results) {
     if (result.status === "rejected") console.warn("Falha ao salvar evidência do ensaio: " + result.reason.message);
   }
 }
 
-async function simulate(page, run, data) {
+async function simulate(page, run, data, _options, processInfo) {
   page.setDefaultTimeout(15_000);
   await page.waitForURL((url) => ["http://tauri.localhost", "https://tauri.localhost"].includes(url.origin));
-  const errors = [];
-  page.on("pageerror", (error) => errors.push(error.message));
+  let step = "Aviso inicial e privacidade padrão";
+  const diagnostics = {
+    pageErrors: [],
+    consoleErrors: [],
+    requestFailures: [],
+    windowClosedAt: null,
+  };
+  page.on("pageerror", (error) => diagnostics.pageErrors.push(`[${step}] ${error.message}`));
+  page.on("console", (msg) => {
+    if (msg.type() === "error") diagnostics.consoleErrors.push(`[${step}] ${msg.text()}`);
+  });
+  page.on("requestfailed", (req) => {
+    diagnostics.requestFailures.push(`[${step}] ${req.url()} (${req.failure()?.errorText ?? "erro"})`);
+  });
+  page.on("close", () => {
+    diagnostics.windowClosedAt ??= { step, at: new Date().toISOString() };
+  });
 
   await acceptSafety(page);
 
@@ -101,7 +135,7 @@ async function simulate(page, run, data) {
   // 2. Connect via Wi-Fi to synthetic MAP-only vehicle with active alerts & DTCs.
   const state = createCarState("trouble_map_only");
   const sim = await startElmSimulator(state);
-  let step = "Conexão e criação do perfil";
+  step = "Conexão e criação do perfil";
   try {
     await openNav(page, "Conexão");
     await page.getByRole("radio", { name: /Wi-Fi/i }).click();
@@ -202,10 +236,12 @@ async function simulate(page, run, data) {
     assert.ok(!mdDireto.includes(state.vin), "O Markdown Privado expôs o VIN sintético.");
     assert.ok(!mdDireto.includes(profileName), "O Markdown Privado expôs o nome do perfil.");
 
-    assert.deepEqual(errors, [], "Erros de JavaScript na simulação.");
+    assert.deepEqual(diagnostics.pageErrors, [], "Erros de JavaScript na simulação.");
+    assert.deepEqual(diagnostics.consoleErrors, [], "Erros de console na simulação.");
+    assert.deepEqual(diagnostics.requestFailures, [], "Falhas de carregamento na simulação.");
     console.log("Simulação Wi-Fi completa aprovada (perfil customizado, alertas, limpeza de DTCs, queda TCP e Markdown v3.0.1).");
   } catch (error) {
-    await captureFailure(page, run, step, error, errors, state);
+    await captureFailure(page, run, step, error, diagnostics, state, processInfo);
     throw error;
   } finally {
     await sim.close();
