@@ -9,7 +9,8 @@
 //!   (`49 02 01 39 42 57 ...`): in answers to the commands that read it
 //!   (`0902`, UDS `22F190`, KWP `1A90`) and the ECU serial number
 //!   (`22F18C`), and in any answer whose bytes spell a VIN already seen.
-//!   Only the bytes that could be letters or digits of a VIN become `**`,
+//!   A serial may contain arbitrary bytes, so its entire response is hidden.
+//!   For a VIN only the bytes that could be letters or digits become `**`,
 //!   so the shape of the answer (headers, frame numbers, length) stays for
 //!   whoever is debugging;
 //! - the Windows user name inside folder paths (`C:\Users\samue\...` →
@@ -231,7 +232,11 @@ impl Redactor {
             && e.dir == Some(Dir::Rx)
             && (is_secret_command(&self.last_tx) || self.spells_known_vin(&e.text))
         {
-            e.text = mask_hex(&e.text);
+            e.text = if requests_did(&self.last_tx, b"F18C") {
+                HIDDEN.to_owned()
+            } else {
+                mask_hex(&e.text)
+            };
         }
         if let Some(data) = e.data.as_mut() {
             if e.cat == Cat::System
@@ -317,17 +322,12 @@ fn is_secret_command(tx: &str) -> bool {
     if SECRET_COMMANDS.iter().any(|c| tx.starts_with(c)) {
         return true;
     }
-    if let Some(rest) = tx.strip_prefix("22") {
-        let mut i = 0;
-        while i + 4 <= rest.len() {
-            let did = &rest[i..i + 4];
-            if did == "F190" || did == "F18C" {
-                return true;
-            }
-            i += 4;
-        }
-    }
-    false
+    requests_did(tx, b"F190") || requests_did(tx, b"F18C")
+}
+
+fn requests_did(tx: &str, did: &[u8; 4]) -> bool {
+    tx.strip_prefix("22")
+        .is_some_and(|rest| rest.as_bytes().chunks_exact(4).any(|chunk| chunk == did))
 }
 
 /// Extracts hex bytes from spaced (`49 02 01 39`), frame-indexed compact
@@ -543,6 +543,22 @@ mod tests {
         );
         assert!(!r.text("Chevrolet Onix Protocol").contains("Onix"));
         assert!(!r.text(&VIN[9..]).contains(&VIN[9..]));
+    }
+
+    #[test]
+    fn private_serial_numbers_can_be_arbitrary_bytes() {
+        for command in ["22F18C", "22 F1 90 F1 8C"] {
+            for reply in ["62F18C6162636465", "62 F1 8C 61 62 63 64 65", "2:ff0011"] {
+                let mut r = Redactor::new(Privacy::Full);
+                r.event(&mut elm(Dir::Tx, command));
+                let mut rx = elm(Dir::Rx, reply);
+                r.event(&mut rx);
+                assert_eq!(rx.text, reply);
+                r.set_privacy(Privacy::Private);
+                r.event(&mut rx);
+                assert_eq!(rx.text, HIDDEN);
+            }
+        }
     }
 
     #[test]

@@ -257,7 +257,7 @@ pub(crate) async fn history_read_analysis(
             return Err(not_found());
         }
         let portuguese = portuguese.unwrap_or_else(|| state.portuguese());
-        with_fresh_analysis(&state, &id, portuguese, |_, path| {
+        with_fresh_analysis(&state, &id, portuguese, |_, path, _| {
             fs::read_to_string(path).map_err(io_error)
         })
     })
@@ -281,11 +281,15 @@ pub(crate) async fn history_export_analysis(
         let portuguese = portuguese.unwrap_or_else(|| state.portuguese());
         // Read the validated analysis under the locks, then release them before
         // writing to potentially slow external storage (USB drive).
-        let (root, content) = with_fresh_analysis(&state, &id, portuguese, |root, path| {
-            let content = fs::read(path).map_err(io_error)?;
-            Ok((root.to_path_buf(), content))
-        })?;
-        files::write_atomic(&dest, &content).map_err(io_error)?;
+        let (root, content, privacy) =
+            with_fresh_analysis(&state, &id, portuguese, |root, path, privacy| {
+                let content = fs::read(path).map_err(io_error)?;
+                Ok((root.to_path_buf(), content, privacy))
+            })?;
+        files::write_markdown(&state, privacy, &dest, |out| {
+            std::io::Write::write_all(out, &content)
+        })
+        .map_err(io_error)?;
         crate::debug::saved("analysis_export", &dest);
         let _archive = state.history_io.lock().unwrap();
         keep_after_export(&root, &id)
@@ -500,7 +504,7 @@ pub(crate) async fn history_export(
                 privacy,
                 portuguese,
             };
-            files::write_atomic_with(&path, |out| {
+            files::write_markdown(&state, privacy, &path, |out| {
                 export
                     .write(out)
                     .map_err(|e| std::io::Error::other(e.message))
@@ -565,7 +569,15 @@ pub(crate) async fn history_export_excerpt(
             ));
         }
         let sliced = session.slice(start_ms, end_ms, preserve_clock);
-        crate::write_excerpt(&sliced, &item.vehicle, &format, &dest, privacy, portuguese)?;
+        crate::write_excerpt(
+            &state,
+            &sliced,
+            &item.vehicle,
+            &format,
+            &dest,
+            privacy,
+            portuguese,
+        )?;
         crate::debug::saved("recording_excerpt_export", &dest);
         let _archive = state.history_io.lock().unwrap();
         keep_after_export(&root, &id)

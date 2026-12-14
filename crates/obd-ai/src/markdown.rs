@@ -241,13 +241,17 @@ impl Export<'_> {
         if self.portuguese { pt } else { en }
     }
 
-    fn snapshot(&self) -> Result<Snapshot> {
+    fn snapshot(&self, captured: Option<read::DebugCapture>) -> Result<Snapshot> {
         let mut r = Redactor::for_export(self.privacy, self.profile_name, self.vin);
         if let Some(s) = self.session {
             r.learn(&serde_json::json!({"vehicle": s.vehicle, "diagnostics": s.diagnostics, "events": s.events}));
         }
         let diary = if let Some((root, id)) = self.debug {
-            let capture = read::DebugCapture::read(root, id)?.redact(&mut r);
+            let capture = match captured {
+                Some(capture) => capture,
+                None => read::DebugCapture::read(root, id)?,
+            }
+            .redact(&mut r);
             let rows = capture
                 .events
                 .into_iter()
@@ -266,7 +270,7 @@ impl Export<'_> {
     }
 
     pub fn summary(&self) -> Result<String> {
-        self.render_summary(&self.snapshot()?)
+        self.render_summary(&self.snapshot(None)?)
     }
 
     fn render_summary(&self, snapshot: &Snapshot) -> Result<String> {
@@ -463,7 +467,16 @@ impl Export<'_> {
     }
 
     pub fn write_current(&self, out: &mut impl Write) -> Result<()> {
-        let snapshot = self.snapshot()?;
+        self.write_captured(out, None)
+    }
+
+    /// The caller may freeze the diary under its lifecycle lock before opening the destination.
+    pub fn write_captured(
+        &self,
+        out: &mut impl Write,
+        captured: Option<read::DebugCapture>,
+    ) -> Result<()> {
+        let snapshot = self.snapshot(captured)?;
         let summary = self.render_summary(&snapshot)?;
         let prepared = self.prepare(snapshot)?;
         let title = self.text("COMPLETO", "COMPLETE");

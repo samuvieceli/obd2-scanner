@@ -335,9 +335,10 @@ pub fn read_session_debug_jsonl(path: &Path) -> Result<(Value, Vec<SessionDebugR
     let raw = std::fs::read_to_string(path)?;
     let mut lines = raw.lines().filter(|l| !l.trim().is_empty());
     let Some(first) = lines.next() else {
-        return Ok((json!({}), Vec::new()));
+        return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into());
     };
     let header: Value = serde_json::from_str(first)?;
+    if !header.is_object() { return Err(std::io::Error::from(std::io::ErrorKind::InvalidData).into()); }
     let cats: Vec<String> = header["cats"]
         .as_array()
         .map(|arr| {

@@ -959,6 +959,7 @@ mod tests {
         let rebased = session.slice(1_000, 2_000, false);
         let json_path = dir.join("excerpt.json");
         write_excerpt(
+            &AppState::default(),
             &rebased,
             &vehicle,
             "json",
@@ -978,6 +979,7 @@ mod tests {
         let preserved = session.slice(1_000, 2_000, true);
         let csv_path = dir.join("excerpt.csv");
         write_excerpt(
+            &AppState::default(),
             &preserved,
             &vehicle,
             "csv_br",
@@ -992,6 +994,7 @@ mod tests {
 
         let md_path = dir.join("excerpt.md");
         write_excerpt(
+            &AppState::default(),
             &rebased,
             &vehicle,
             "md",

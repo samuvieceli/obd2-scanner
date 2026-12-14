@@ -595,7 +595,7 @@ mod tests {
         assert!(root.join(&id).join(REPORT_FILE).is_file());
         assert!(root.join(&id).join(DIRECT_MD_FILE).is_file());
 
-        with_fresh_analysis(&state, &format!("session:{id}"), true, |_, path| {
+        with_fresh_analysis(&state, &format!("session:{id}"), true, |_, path, _| {
             assert!(path.is_file());
             Ok(())
         })
@@ -669,7 +669,7 @@ mod tests {
         }
 
         let read_copy = || {
-            with_fresh_analysis(&state, &id, false, |_, path| {
+            with_fresh_analysis(&state, &id, false, |_, path, _| {
                 assert!(state.derived_io.try_lock().is_err());
                 assert!(state.history_io.try_lock().is_err());
                 fs::read_to_string(path).map_err(io_error)
@@ -706,7 +706,7 @@ mod tests {
         let original = fs::read(&debug_path).unwrap();
         fs::write(&debug_path, b"{}\n[0,").unwrap();
         assert!(
-            with_fresh_analysis(&state, &id, false, |_, _| -> CmdResult<()> {
+            with_fresh_analysis(&state, &id, false, |_, _, _| -> CmdResult<()> {
                 panic!("must not consume stale Markdown")
             })
             .is_err()
@@ -714,7 +714,7 @@ mod tests {
         assert!(folder.join(SESSION_FILE).is_file());
         assert!(!entry(&root, &id).unwrap().derived_ready);
         fs::write(&debug_path, original).unwrap();
-        with_fresh_analysis(&state, &id, false, |_, path| {
+        with_fresh_analysis(&state, &id, false, |_, path, _| {
             files::copy_atomic(path, &destination).map_err(io_error)
         })
         .unwrap();
@@ -724,7 +724,7 @@ mod tests {
             old.markdown_schema_version = stale_version;
             write_json(&meta_path, &old).unwrap();
             fs::write(&analysis_path, "Markdown de uma versão anterior").unwrap();
-            with_fresh_analysis(&state, &id, false, |_, path| {
+            with_fresh_analysis(&state, &id, false, |_, path, _| {
                 files::copy_atomic(path, &destination).map_err(io_error)
             })
             .unwrap();
@@ -1082,7 +1082,7 @@ mod tests {
         let id = record(&state, now_ms() - 2_000, profile_without_vin());
         let sid = format!("session:{id}");
 
-        with_fresh_analysis(&state, &sid, true, |_, path| {
+        with_fresh_analysis(&state, &sid, true, |_, path, _| {
             // Privacy lock MUST be free so set_privacy / get_privacy never block on I/O.
             assert!(state.privacy.try_lock().is_ok());
             assert!(path.is_file());

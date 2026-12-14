@@ -455,7 +455,7 @@ pub(super) fn with_fresh_analysis<T>(
     state: &AppState,
     id: &str,
     portuguese: bool,
-    consume: impl FnOnce(&Path, &Path) -> CmdResult<T>,
+    consume: impl FnOnce(&Path, &Path, Privacy) -> CmdResult<T>,
 ) -> CmdResult<T> {
     let build = state.derived_io.lock().unwrap();
     let privacy = state.privacy();
@@ -488,8 +488,11 @@ pub(super) fn with_fresh_analysis<T>(
         return Err(io_error("recording changed during processing"));
     }
     files::verify_target(&path, false)?;
-    let result = consume(&root, &path);
+    let result = consume(&root, &path, privacy);
     drop(archive);
+    if state.privacy() != privacy {
+        return Err(io_error("privacy changed while reading"));
+    }
     result
 }
 
@@ -634,10 +637,9 @@ pub(crate) fn archive_debug(
     let root = root(state)?;
     let group = root.join(id);
     let dest = group.join(id);
+    let events = read::checked_event_files(&source_dir).map_err(io_error)?;
     fs::create_dir_all(&dest).map_err(io_error)?;
-    for file in
-        std::iter::once(source_dir.join(debug::INFO_FILE)).chain(read::event_files(&source_dir))
-    {
+    for file in std::iter::once(source_dir.join(debug::INFO_FILE)).chain(events) {
         files::verify_target(&file, false)?;
         let name = file.file_name().ok_or_else(not_found)?;
         let target = dest.join(name);

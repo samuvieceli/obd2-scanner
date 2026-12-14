@@ -74,7 +74,15 @@ pub(crate) async fn export_last_excerpt(
     let portuguese = state.portuguese();
     blocking(move || {
         let sliced = session.slice(start_ms, end_ms, preserve_clock);
-        write_excerpt(&sliced, &vehicle, &format, &path, privacy, portuguese)?;
+        write_excerpt(
+            &app.state::<AppState>(),
+            &sliced,
+            &vehicle,
+            &format,
+            &path,
+            privacy,
+            portuguese,
+        )?;
         debug::saved("recording_excerpt_export", &path);
         if let Some(id) = id {
             let _ = history::keep_exported_recording(&app.state::<AppState>(), &id);
@@ -382,6 +390,7 @@ pub(crate) fn write_recording(
 }
 
 pub(crate) fn write_excerpt(
+    state: &AppState,
     session: &Session,
     vehicle: &history::HistoryVehicle,
     format: &str,
@@ -400,7 +409,7 @@ pub(crate) fn write_excerpt(
             privacy,
             portuguese,
         };
-        return files::write_atomic_with(path, |out| {
+        return files::write_markdown(state, privacy, path, |out| {
             export
                 .write(out)
                 .map_err(|e| std::io::Error::other(e.message))

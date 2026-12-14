@@ -171,7 +171,7 @@ pub fn event_files(dir: &Path) -> Vec<PathBuf> {
     checked_event_files(dir).unwrap_or_default()
 }
 
-fn checked_event_files(dir: &Path) -> Result<Vec<PathBuf>> {
+pub fn checked_event_files(dir: &Path) -> Result<Vec<PathBuf>> {
     let mut files = Vec::new();
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
