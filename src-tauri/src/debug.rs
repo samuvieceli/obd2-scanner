@@ -228,7 +228,7 @@ static SESSION_DEBUG: Mutex<SessionDebugHub> = Mutex::new(SessionDebugHub::new()
 static DEMO_CAPTURE: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn set_demo_capture(demo: bool) {
-    DEMO_CAPTURE.store(demo, Ordering::Relaxed);
+    DEMO_CAPTURE.store(demo, Ordering::Release);
     if let Ok(mut hub) = SESSION_DEBUG.lock() {
         hub.demo = demo;
         if demo {
@@ -236,6 +236,11 @@ pub(crate) fn set_demo_capture(demo: bool) {
             hub.active = None;
         }
     }
+}
+
+#[cfg(test)]
+pub(crate) fn demo_capture_active() -> bool {
+    DEMO_CAPTURE.load(Ordering::Acquire)
 }
 
 pub(crate) fn begin_recording(id: &str, started_at_unix_ms: u64) {
@@ -682,15 +687,9 @@ pub(crate) async fn debug_set(
     blocking(move || {
         let state = app.state::<AppState>();
         let mut deadline = DEADLINE.lock().unwrap();
-        if state
-            .adapter
-            .lock()
-            .unwrap()
-            .as_ref()
-            .is_some_and(|a| a.transport.starts_with("Demo"))
-        {
+        if state.is_demo() {
             return Err(CmdError::other(
-                "debug_folder",
+                "demo_artifact",
                 "debug settings cannot change during a demo",
             ));
         }
@@ -824,7 +823,7 @@ pub(crate) fn export_debug_with_writer(
     write_dest: impl FnOnce(&Path, &history::HistoryVehicle, read::DebugCapture) -> CmdResult<u64>,
 ) -> CmdResult<u64> {
     if state.is_demo() {
-        return Err(CmdError::other("debug_folder", "cannot export from a demo"));
+        return Err(CmdError::other("demo_artifact", "cannot export from a demo"));
     }
     // Stop moves the session out of Recorder before the writer joins.
     // Keep the lifecycle stable until we own a copy, never during external I/O.
@@ -863,7 +862,7 @@ pub(crate) async fn debug_export(
     portuguese: Option<bool>,
 ) -> CmdResult<u64> {
     if state.is_demo() {
-        return Err(CmdError::other("debug_folder", "cannot export from a demo"));
+        return Err(CmdError::other("demo_artifact", "cannot export from a demo"));
     }
     let id = ids
         .into_iter()
@@ -1216,6 +1215,28 @@ mod demo_tests {
         assert!(history::has_debug_archive(&state, good_id).unwrap());
         assert!(!history::has_debug_archive(&state, bad_id).unwrap());
 
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn demo_debug_export_uses_demo_artifact_not_debug_folder() {
+        let dir = std::env::temp_dir().join(format!("obd-demo-code-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let state = AppState::default();
+        *state.adapter.lock().unwrap() = Some(obd_core::elm327::AdapterInfo {
+            transport: "Demo".into(),
+            ..Default::default()
+        });
+        let err = export_debug_with_writer(&state, &dir, "2026-12-01_12-00-00", true, |_, _, _| Ok(0))
+            .unwrap_err();
+        assert_eq!(err.code, "demo_artifact");
+
+        // Real mode missing session distinguishes debug_not_found from demo_artifact.
+        *state.adapter.lock().unwrap() = None;
+        let missing =
+            export_debug_with_writer(&state, &dir, "2026-12-01_12-00-00", true, |_, _, _| Ok(0))
+                .unwrap_err();
+        assert_eq!(missing.code, "debug_not_found");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

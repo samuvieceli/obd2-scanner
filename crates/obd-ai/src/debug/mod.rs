@@ -70,9 +70,10 @@ impl DebugConfig {
         write_atomic(&root.join(CONFIG_FILE), &serde_json::to_vec_pretty(self)?)
     }
 
-    /// When it turns itself off.
+    /// When it turns itself off (saturated against extreme timestamps).
     pub fn auto_off_at(&self) -> u64 {
-        self.since_unix_ms + AUTO_OFF_DAYS * DAY_MS
+        self.since_unix_ms
+            .saturating_add(AUTO_OFF_DAYS.saturating_mul(DAY_MS))
     }
 
     /// On, and not yet past [`AUTO_OFF_DAYS`].
@@ -209,5 +210,22 @@ mod tests {
         assert!(c.active(1000 + DAY_MS));
         assert!(!c.active(1000 + AUTO_OFF_DAYS * DAY_MS));
         assert!(!DebugConfig::default().active(0));
+
+        // B3: extreme timestamps saturate cleanly without overflow or wraparound.
+        let extreme = DebugConfig {
+            enabled: true,
+            since_unix_ms: u64::MAX - 1_000,
+        };
+        assert_eq!(extreme.auto_off_at(), u64::MAX);
+        assert!(extreme.active(u64::MAX - 1));
+        assert!(!extreme.active(u64::MAX));
+        assert_eq!(
+            DebugConfig {
+                enabled: true,
+                since_unix_ms: u64::MAX,
+            }
+            .auto_off_at(),
+            u64::MAX
+        );
     }
 }

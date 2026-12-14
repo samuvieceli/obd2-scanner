@@ -116,4 +116,24 @@ describe("translations", () => {
     }
     expect(missing).toEqual([]);
   });
+
+  it("provides distinct localized error messages for Demo, folder, missing and I/O codes across all 3 languages", () => {
+    const codes = [
+      "demo_artifact",
+      "debug_folder",
+      "debug_not_found",
+      "history_not_found",
+      "history_io",
+      "history_keep_failed",
+    ];
+    for (const [lang, texts] of [["pt-BR", pt], ["en-US", us], ["en-GB", gb]] as const) {
+      const seen = new Set<string>();
+      for (const code of codes) {
+        const msg = texts[`errors.${code}`];
+        expect(msg?.trim(), `${lang} errors.${code}`).toBeTruthy();
+        seen.add(msg);
+      }
+      expect(seen.size, `${lang} distinct error texts`).toBe(codes.length);
+    }
+  });
 });

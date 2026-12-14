@@ -279,17 +279,27 @@ pub(super) fn reveal_path(root: &Path, id: &str) -> CmdResult<String> {
     Ok(path.to_string_lossy().into_owned())
 }
 
+pub(super) fn reveal_history_path(state: &AppState, id: &str) -> CmdResult<String> {
+    check_not_demo_history(state)?;
+    let _archive = state.history_io.lock().unwrap();
+    reveal_path(&root(state)?, id)
+}
+
 #[tauri::command]
 pub(crate) async fn history_reveal_path(app: AppHandle, id: String) -> CmdResult<String> {
-    blocking(move || {
-        let state = app.state::<AppState>();
-        if state.is_demo() {
-            return Err(not_found());
-        }
-        let _archive = state.history_io.lock().unwrap();
-        reveal_path(&root(&state)?, &id)
+    blocking(move || reveal_history_path(&app.state::<AppState>(), &id)).await
+}
+
+pub(super) fn read_history_analysis(
+    state: &AppState,
+    id: &str,
+    portuguese: Option<bool>,
+) -> CmdResult<String> {
+    check_not_demo_history(state)?;
+    let portuguese = portuguese.unwrap_or_else(|| state.portuguese());
+    with_fresh_analysis(state, id, portuguese, |_, path, _| {
+        fs::read_to_string(path).map_err(io_error)
     })
-    .await
 }
 
 #[tauri::command]
@@ -298,17 +308,7 @@ pub(crate) async fn history_read_analysis(
     id: String,
     portuguese: Option<bool>,
 ) -> CmdResult<String> {
-    blocking(move || {
-        let state = app.state::<AppState>();
-        if state.is_demo() {
-            return Err(not_found());
-        }
-        let portuguese = portuguese.unwrap_or_else(|| state.portuguese());
-        with_fresh_analysis(&state, &id, portuguese, |_, path, _| {
-            fs::read_to_string(path).map_err(io_error)
-        })
-    })
-    .await
+    blocking(move || read_history_analysis(&app.state::<AppState>(), &id, portuguese)).await
 }
 
 pub(super) fn export_analysis_with_writer(
@@ -435,29 +435,28 @@ pub(super) fn add_annotation(
     Ok(item.annotations)
 }
 
+pub(super) fn add_history_annotation(
+    state: &AppState,
+    id: &str,
+    annotation: RecordingAnnotation,
+) -> CmdResult<Vec<RecordingAnnotation>> {
+    check_not_demo_history(state)?;
+    let _archive = state.history_io.lock().unwrap();
+    let anns = add_annotation(&root(state)?, id, annotation)?;
+    let (_, src) = parts(id)?;
+    state
+        .postprocess
+        .enqueue(&state.protected_sources, src.to_owned(), None);
+    Ok(anns)
+}
+
 #[tauri::command]
 pub(crate) async fn history_add_annotation(
     app: AppHandle,
     id: String,
     annotation: RecordingAnnotation,
 ) -> CmdResult<Vec<RecordingAnnotation>> {
-    blocking(move || {
-        let state = app.state::<AppState>();
-        if state.is_demo() {
-            return Err(not_found());
-        }
-        let anns = {
-            let _archive = state.history_io.lock().unwrap();
-            let anns = add_annotation(&root(&state)?, &id, annotation)?;
-            let (_, src) = parts(&id)?;
-            state
-                .postprocess
-                .enqueue(&state.protected_sources, src.to_owned(), None);
-            anns
-        };
-        Ok(anns)
-    })
-    .await
+    blocking(move || add_history_annotation(&app.state::<AppState>(), &id, annotation)).await
 }
 
 pub(super) fn load_history_recording_for_window(
@@ -476,27 +475,28 @@ pub(crate) async fn history_load_recording(
     blocking(move || load_history_recording_for_window(&app.state::<AppState>(), &id)).await
 }
 
+pub(super) fn retry_history_processing(state: &AppState, id: &str) -> CmdResult<()> {
+    check_not_demo_history(state)?;
+    let (kind, source) = parts(id)?;
+    if kind != Kind::Session {
+        return Err(not_found());
+    }
+    let _archive = state.history_io.lock().unwrap();
+    let root = root(state)?;
+    let mut item = entry(&root, id)?;
+    if item.derived_failure.take().is_some() {
+        write_json(&root.join(source).join(META_FILE), &item)?;
+    }
+    state.postprocess.clear_failure(id);
+    state
+        .postprocess
+        .enqueue(&state.protected_sources, source.to_owned(), None);
+    Ok(())
+}
+
 #[tauri::command]
 pub(crate) async fn history_retry_processing(app: AppHandle, id: String) -> CmdResult<()> {
-    blocking(move || {
-        let state = app.state::<AppState>();
-        let (kind, source) = parts(&id)?;
-        if state.is_demo() || kind != Kind::Session {
-            return Err(not_found());
-        }
-        let _archive = state.history_io.lock().unwrap();
-        let root = root(&state)?;
-        let mut item = entry(&root, &id)?;
-        if item.derived_failure.take().is_some() {
-            write_json(&root.join(source).join(META_FILE), &item)?;
-        }
-        state.postprocess.clear_failure(&id);
-        state
-            .postprocess
-            .enqueue(&state.protected_sources, source.to_owned(), None);
-        Ok(())
-    })
-    .await
+    blocking(move || retry_history_processing(&app.state::<AppState>(), &id)).await
 }
 
 pub(super) fn read_history_report(state: &AppState, id: &str) -> CmdResult<RecordingReport> {
