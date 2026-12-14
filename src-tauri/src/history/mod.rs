@@ -605,6 +605,8 @@ mod tests {
             assert!(owner.exists());
         };
         blocked();
+        fs::write(&owner, b"{}").unwrap();
+        blocked();
         write_json(&owner, &target).unwrap();
         let meta = b.join(META_FILE);
         let original = fs::read(&meta).unwrap();

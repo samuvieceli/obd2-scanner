@@ -158,6 +158,9 @@ fn profile_diaries(
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
             Err(error) => return Err(io_error(error)),
         };
+        if owner.identified_profile_id().is_none() || owner.demo {
+            return Err(io_error("invalid diary owner"));
+        }
         if !owner.belongs_to(vehicle) {
             continue;
         }

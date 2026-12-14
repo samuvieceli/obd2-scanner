@@ -669,18 +669,28 @@ pub(crate) fn archive_debug(
     }
     let meta = group.join(Kind::Debug.metadata());
     let published = meta.try_exists().map_err(io_error)?;
-    if published {
+    let start = |path: &Path| -> CmdResult<u64> {
+        read_json::<serde_json::Value>(path)?["started_at_unix_ms"]
+            .as_u64()
+            .ok_or_else(|| io_error("invalid diary start time"))
+    };
+    let started_at_unix_ms = if published {
         let existing = entry(&root, &format!("debug:{id}"))?;
         if !existing.vehicle.belongs_to(&vehicle) || existing.vehicle.vin != vehicle.vin {
             return Err(io_error("archived diary owner mismatch"));
         }
-        files::verify_target(&dest.join(debug::INFO_FILE), false)?;
+        let archived_start = start(&dest.join(debug::INFO_FILE))?;
+        if archived_start != existing.started_at_unix_ms {
+            return Err(io_error("archived diary date mismatch"));
+        }
+        archived_start
     } else {
-        files::verify_target(&info_path, false)?;
-    }
+        start(&info_path)?
+    };
 
     if !published && !dest.try_exists().map_err(io_error)? {
         fs::create_dir_all(&group).map_err(io_error)?;
+        files::verify_target(&meta, true)?;
         let stage = group.join(".copy");
         if stage.try_exists().map_err(io_error)? {
             // Reuse only proven prefixes of the intact source, never discard
@@ -724,10 +734,6 @@ pub(crate) fn archive_debug(
         if count != sources.len() {
             return Err(io_error("incomplete diary source"));
         }
-        let info = read::info(&source, id).map_err(io_error)?;
-        let started_at_unix_ms = info["started_at_unix_ms"]
-            .as_u64()
-            .unwrap_or(ended_at_unix_ms);
         let capture = Capture {
             id: id.to_owned(),
             vehicle: vehicle.normalized(),
@@ -866,11 +872,31 @@ pub(crate) fn remove_debug_archives(
 ) -> CmdResult<()> {
     let _archive = state.history_io.lock().unwrap();
     let root = root(state)?;
-    for item in list(&root)? {
-        let (kind, id) = item.parts()?;
-        if kind == Kind::Debug && only.is_none_or(|wanted| wanted == id) && Some(id) != keep {
-            remove_item(&root, &item)?;
+    if !root.try_exists().map_err(io_error)? {
+        return Ok(());
+    }
+    let source = state.debug_dir.lock().unwrap().clone();
+    let mut selected = Vec::new();
+    for group in fs::read_dir(&root).map_err(io_error)? {
+        let group = group.map_err(io_error)?;
+        let name = group.file_name();
+        let Some(id) = name.to_str().filter(|id| debug::valid_session(id)) else {
+            continue;
+        };
+        if only.is_some_and(|wanted| wanted != id) || Some(id) == keep {
+            continue;
         }
+        // A staged group or a duplicate may be the only copy with an owner.
+        // Never let delete-all erase its source while recovery is unresolved.
+        if let Some(root) = &source
+            && root.join(id).try_exists().map_err(io_error)?
+        {
+            return Err(io_error("diary recovery pending"));
+        }
+        selected.push(entry(&root, &format!("debug:{id}"))?);
+    }
+    for item in selected {
+        remove_item(&root, &item)?;
     }
     Ok(())
 }

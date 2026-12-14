@@ -130,6 +130,7 @@ fn debug_vehicle(
             &owner,
             &secret_refs,
             vehicle.vin.as_deref(),
+            state.history_dir.get().map(|path| path.as_path()),
         )
         .map_err(io_error)?;
     *capture = Some(vehicle);
@@ -506,8 +507,12 @@ pub(crate) fn recover_vehicle_captures(state: &AppState) -> CmdResult<()> {
     let active = DIARY.status().session;
     let mut failure = None;
     for entry in entries {
-        let Ok(entry) = entry else {
-            continue;
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                failure.get_or_insert_with(|| CmdError::other("debug_folder", error));
+                continue;
+            }
         };
         let name = entry.file_name();
         let Some(id) = name.to_str().filter(|id| debug::valid_session(id)) else {
@@ -517,21 +522,29 @@ pub(crate) fn recover_vehicle_captures(state: &AppState) -> CmdResult<()> {
             continue;
         }
         let path = entry.path().join(Recorder::OWNER_FILE);
-        if !path.try_exists().unwrap_or(false) {
-            continue;
-        }
-        if crate::files::verify_target(&path, false).is_err() {
-            continue;
-        }
-        let Ok(owner) = std::fs::read(&path) else {
-            continue;
+        let owner = || -> CmdResult<Option<HistoryVehicle>> {
+            if !path
+                .try_exists()
+                .map_err(|e| CmdError::other("debug_folder", e))?
+            {
+                return Ok(None);
+            }
+            crate::files::verify_target(&path, false)?;
+            let file =
+                std::fs::File::open(&path).map_err(|e| CmdError::other("debug_folder", e))?;
+            serde_json::from_reader(file)
+                .map(Some)
+                .map_err(|e| CmdError::other("debug_folder", e))
         };
-        let Ok(vehicle) = serde_json::from_slice::<HistoryVehicle>(&owner) else {
-            continue;
+        let vehicle = match owner() {
+            Ok(None) => continue,
+            Ok(Some(vehicle)) if vehicle.can_archive() => vehicle,
+            Ok(Some(_)) => continue,
+            Err(error) => {
+                failure.get_or_insert(error);
+                continue;
+            }
         };
-        if !vehicle.can_archive() {
-            continue;
-        }
         let end = read::info(&root, id).ok().map_or(0, |info| {
             let start = info["started_at_unix_ms"].as_u64().unwrap_or(0);
             start.saturating_add(read::events(&root, id).last().map_or(0, |event| event.ms))
@@ -1038,7 +1051,14 @@ mod demo_tests {
         };
         original();
         fs::create_dir_all(&stage).unwrap();
+        fs::write(pending.join(debug::INFO_FILE), b"{}").unwrap();
+        assert!(recover_vehicle_captures(&state).is_err());
+        assert!(!group.join("debug.json").exists());
+        original();
         fs::write(stage.join(event), b"other").unwrap();
+        assert!(delete_debug_sessions(&state, Some(id.into())).is_err());
+        assert!(delete_debug_sessions(&state, None).is_err());
+        assert!(pending.join(Recorder::OWNER_FILE).exists());
         assert!(recover_vehicle_captures(&state).is_err());
         assert_eq!(fs::read(stage.join(event)).unwrap(), b"other");
         assert_eq!(fs::read(pending.join(event)).unwrap(), b"abcdef");
@@ -1060,6 +1080,15 @@ mod demo_tests {
         fs::remove_file(group.join("debug.json")).unwrap();
         recover_vehicle_captures(&state).unwrap();
         let published = fs::read(group.join("debug.json")).unwrap();
+        original();
+        fs::write(
+            pending.join(Recorder::OWNER_FILE),
+            br#"{"profileId":"second"}"#,
+        )
+        .unwrap();
+        assert!(delete_debug_sessions(&state, Some(id.into())).is_err());
+        assert!(recover_vehicle_captures(&state).is_err());
+        assert!(pending.join(event).exists() && group.join(id).join(event).exists());
         original();
         fs::write(pending.join(event), b"changed").unwrap();
         assert!(recover_vehicle_captures(&state).is_err());
@@ -1118,7 +1147,7 @@ mod demo_tests {
         *state.debug_dir.lock().unwrap() = Some(debug_root.clone());
         let _ = state.history_dir.set(history_root.clone());
 
-        recover_vehicle_captures(&state).unwrap();
+        assert!(recover_vehicle_captures(&state).is_err());
         assert!(history::has_debug_archive(&state, good_id).unwrap());
         assert!(!history::has_debug_archive(&state, bad_id).unwrap());
 

@@ -153,6 +153,7 @@ impl Recorder {
             None,
             &[],
             None,
+            None,
         )
     }
 
@@ -173,6 +174,7 @@ impl Recorder {
             Some(owner),
             &[],
             None,
+            None,
         )
     }
 
@@ -188,6 +190,7 @@ impl Recorder {
         owner: &[u8],
         names: &[&str],
         vin: Option<&str>,
+        archive: Option<&Path>,
     ) -> Result<String> {
         self.start_session(
             root,
@@ -198,6 +201,7 @@ impl Recorder {
             Some(owner),
             names,
             vin,
+            archive,
         )
     }
 
@@ -208,7 +212,7 @@ impl Recorder {
         info: Value,
         limits: Limits,
     ) -> Result<String> {
-        self.start_session(root, privacy, info, limits, None, None, &[], None)
+        self.start_session(root, privacy, info, limits, None, None, &[], None, None)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -222,6 +226,7 @@ impl Recorder {
         owner: Option<&[u8]>,
         names: &[&str],
         vin: Option<&str>,
+        archive: Option<&Path>,
     ) -> Result<String> {
         let mut guard = self.running.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(r) = guard.as_mut() {
@@ -232,15 +237,9 @@ impl Recorder {
         }
         std::fs::create_dir_all(root)?;
         let now = now_ms();
-        let base = session_name(now);
-        let mut id = base.clone();
-        let mut n = 1;
-        while root.join(&id).exists() {
-            n += 1;
-            id = format!("{base}_{n}");
-        }
+        let id = available_id(root, archive, session_name(now))?;
         let dir = root.join(&id);
-        std::fs::create_dir_all(&dir)?;
+        std::fs::create_dir(&dir)?;
         let mut redactor = Redactor::new(privacy);
         redactor.add_names(names);
         if let Some(vin) = vin {
@@ -564,6 +563,21 @@ impl Writer {
     }
 }
 
+fn available_id(root: &Path, archive: Option<&Path>, base: String) -> std::io::Result<String> {
+    let mut id = base.clone();
+    let mut n = 1;
+    while root.join(&id).try_exists()?
+        || archive
+            .map(|p| p.join(&id).try_exists())
+            .transpose()?
+            .unwrap_or(false)
+    {
+        n += 1;
+        id = format!("{base}_{n}");
+    }
+    Ok(id)
+}
+
 /// Drops the oldest sessions (never `keep`) while the folder is over `max`.
 fn prune_root(root: &Path, keep: &str, max: u64) {
     let mut sessions = read::sessions_on_disk(root);
@@ -603,6 +617,19 @@ mod tests {
             dir.file_name().unwrap().to_str().unwrap(),
         )
         .collect()
+    }
+
+    #[test]
+    fn avoids_ids_already_published_in_the_same_second() {
+        let root = folder("collisions");
+        let archive = root.join("history");
+        let base = session_name(now_ms());
+        std::fs::create_dir_all(archive.join(&base)).unwrap();
+        std::fs::create_dir_all(root.join(format!("{base}_2"))).unwrap();
+        assert_eq!(
+            available_id(&root, Some(&archive), base.clone()).unwrap(),
+            format!("{base}_3")
+        );
     }
 
     #[test]
@@ -812,6 +839,7 @@ mod tests {
                 br#"{"profileId":"p1"}"#,
                 &["SamuelVieceli", "Onix"],
                 Some("9BWZZZ377VT004251"),
+                None,
             )
             .unwrap();
         rec.stop();
