@@ -77,9 +77,15 @@ pub struct Worker {
 }
 
 #[derive(Default)]
-struct RecordingGate {
-    revision: u64,
-    suspended: bool,
+pub(crate) struct RecordingGate {
+    pub(crate) revision: u64,
+    pub(crate) suspended: bool,
+}
+
+impl RecordingGate {
+    pub(crate) fn allows_recording(&self, expected_revision: Option<u64>) -> bool {
+        !self.suspended && expected_revision.is_none_or(|rev| self.revision == rev)
+    }
 }
 
 /// Event sent to the UI after every polling cycle.
@@ -267,6 +273,10 @@ impl Worker {
             .map_err(|_| ObdError::NotConnected)
     }
 
+    pub(crate) fn recording_gate(&self) -> Arc<Mutex<RecordingGate>> {
+        Arc::clone(&self.recording_gate)
+    }
+
     pub(crate) fn recording_suspended(&self) -> bool {
         self.recording_gate.lock().unwrap().suspended
     }
@@ -278,6 +288,22 @@ impl Worker {
         }
         gate.suspended = suspended;
         true
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_stub(connection_id: u64, revision: u64) -> Self {
+        let (tx, _rx) = mpsc::channel();
+        Self {
+            connection_id,
+            cancelled: Arc::new(AtomicBool::new(false)),
+            reconnecting: Arc::new(AtomicBool::new(false)),
+            recording_gate: Arc::new(Mutex::new(RecordingGate {
+                revision,
+                suspended: false,
+            })),
+            tx,
+            handle: None,
+        }
     }
 }
 

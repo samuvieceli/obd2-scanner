@@ -54,7 +54,7 @@ export function mount(root: HTMLElement) {
   const note = (event: PerformanceEvent, isPrecise = precise) => {
     if (!live || notSaving()) return;
     const recordingId = state.recording.recording ? state.recording.activeId : null;
-    void api.performanceEvent(connectionId, recordingId, chosen, isPrecise, event).catch(() => undefined);
+    void api.performanceEvent(connectionId, recordingId, chosen, isPrecise, event, state.linkRevision).catch(() => undefined);
   };
 
   const connected = () => state.connection === "connected" && state.connectionId === connectionId;
