@@ -82,6 +82,31 @@ pub(crate) fn make_logger(app: &AppHandle, record_wire: bool) -> obd_core::elm32
     })
 }
 
+/// Ties `debug::set_demo_capture(true)` to a single connection attempt so a
+/// cancelled or failed Demo open/discovery never leaves real sessions muted.
+struct DemoCaptureGuard {
+    active: bool,
+}
+
+impl DemoCaptureGuard {
+    fn enter(demo: bool) -> Self {
+        debug::set_demo_capture(demo);
+        Self { active: demo }
+    }
+
+    fn commit(mut self) {
+        self.active = false;
+    }
+}
+
+impl Drop for DemoCaptureGuard {
+    fn drop(&mut self) {
+        if self.active {
+            debug::set_demo_capture(false);
+        }
+    }
+}
+
 /// Opens the transport and configures the adapter (trying several baud rates
 /// on serial ports when `baud_rate` is 0).
 pub(crate) fn open_adapter(
@@ -98,8 +123,8 @@ pub(crate) fn open_adapter(
             .map(|left| left.min(max))
             .ok_or(ObdError::Timeout)
     };
-    debug::set_demo_capture(matches!(req.target, ConnectionTarget::Demo));
     if !matches!(req.target, ConnectionTarget::Demo) {
+        debug::set_demo_capture(false);
         debug::link(
             "opening adapter",
             Some(
@@ -216,6 +241,7 @@ pub(crate) async fn connect(
         state.close_connection(&app);
         check_connection_attempt(&cancelled)?;
         let deadline = Instant::now() + Duration::from_secs(120);
+        let demo_guard = DemoCaptureGuard::enter(matches!(request.target, ConnectionTarget::Demo));
         let serial = match &request.target {
             ConnectionTarget::Serial { port, .. } if request.auto_reconnect => {
                 SerialIdentity::of_port(port)
@@ -268,6 +294,7 @@ pub(crate) async fn connect(
             cancelled,
             connection_id,
         ));
+        demo_guard.commit();
         Ok(ConnectResult {
             adapter,
             link_revision,
@@ -655,5 +682,34 @@ mod tests {
         }));
         assert!(result.is_err());
         assert!(!running_panic.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn b4_demo_capture_guard_clears_on_abort_and_keeps_on_commit() {
+        debug::set_demo_capture(false);
+
+        // Cancelled before publishing (either before open_adapter or during discovery): resets to false.
+        {
+            let _guard = DemoCaptureGuard::enter(true);
+            assert!(debug::demo_capture_active());
+        }
+        assert!(!debug::demo_capture_active());
+
+        // Subsequent real attempt keeps demo capture off.
+        {
+            let guard = DemoCaptureGuard::enter(false);
+            assert!(!debug::demo_capture_active());
+            guard.commit();
+        }
+        assert!(!debug::demo_capture_active());
+
+        // Successful Demo commits and stays active until close_connection clears it.
+        {
+            let guard = DemoCaptureGuard::enter(true);
+            assert!(debug::demo_capture_active());
+            guard.commit();
+        }
+        assert!(debug::demo_capture_active());
+        debug::set_demo_capture(false);
     }
 }

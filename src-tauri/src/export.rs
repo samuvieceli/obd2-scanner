@@ -50,6 +50,58 @@ pub(crate) fn last_recording_for_export(
     Ok((id, session, vehicle, unsaved))
 }
 
+/// Maximum PNG screenshot/chart payload accepted over IPC (32 MiB).
+pub(crate) const MAX_SAVE_IMAGE_BYTES: usize = 32 * 1024 * 1024;
+/// Maximum HTML/CSV/JSON text payload accepted over IPC (64 MiB).
+pub(crate) const MAX_SAVE_TEXT_BYTES: usize = 64 * 1024 * 1024;
+
+pub(crate) fn validate_ipc_save_size(bytes: usize, max_bytes: usize) -> CmdResult<()> {
+    if bytes > max_bytes {
+        return Err(CmdError::other(
+            "file",
+            format!("{} MB (limit {} MB)", bytes / 1024 / 1024, max_bytes / 1024 / 1024),
+        ));
+    }
+    Ok(())
+}
+
+#[derive(Debug)]
+pub(crate) struct LastExcerptSource {
+    pub(crate) id: Option<String>,
+    pub(crate) session: Arc<Session>,
+    pub(crate) vehicle: history::HistoryVehicle,
+    pub(crate) extensions: &'static [&'static str],
+}
+
+pub(crate) fn resolve_last_excerpt_source(
+    state: &AppState,
+    start_ms: u64,
+    end_ms: u64,
+    format: &str,
+) -> CmdResult<LastExcerptSource> {
+    check_not_demo_export(state)?;
+    if start_ms > end_ms {
+        return Err(CmdError::other("format", "invalid excerpt range"));
+    }
+    let extensions = excerpt_extensions(format)?;
+    let (id, session, vehicle, unsaved) = last_recording_for_export(state, None)?;
+    if history::is_demo_session(&session) {
+        return Err(CmdError::other(
+            "demo_artifact",
+            "exports unavailable in demo mode",
+        ));
+    }
+    if unsaved {
+        return Err(CmdError::other("file", "this recording is memory-only"));
+    }
+    Ok(LastExcerptSource {
+        id,
+        session,
+        vehicle,
+        extensions,
+    })
+}
+
 #[tauri::command]
 pub(crate) async fn export_last_excerpt(
     app: AppHandle,
@@ -60,22 +112,24 @@ pub(crate) async fn export_last_excerpt(
     end_ms: u64,
     preserve_clock: bool,
 ) -> CmdResult<()> {
-    check_not_demo_export(&state)?;
-    if start_ms > end_ms {
-        return Err(CmdError::other("format", "invalid excerpt range"));
-    }
-    let extensions = excerpt_extensions(&format)?;
-    let (id, session, vehicle, unsaved) = last_recording_for_export(&state, None)?;
-    if unsaved || history::is_demo_session(&session) {
-        return Err(CmdError::other("file", "this recording is memory-only"));
-    }
+    let LastExcerptSource {
+        id,
+        session,
+        vehicle,
+        extensions,
+    } = resolve_last_excerpt_source(&state, start_ms, end_ms, &format)?;
     let path = files::write_grant(&state, &path, extensions)?;
     let privacy = state.privacy();
     let portuguese = state.portuguese();
+    let _pin = id
+        .as_deref()
+        .map(|source_id| state.protected_sources.hold_owned(source_id));
     blocking(move || {
+        let _pin = _pin;
+        let state = app.state::<AppState>();
         let sliced = session.slice(start_ms, end_ms, preserve_clock);
         write_excerpt(
-            &app.state::<AppState>(),
+            &state,
             &sliced,
             &vehicle,
             &format,
@@ -85,7 +139,7 @@ pub(crate) async fn export_last_excerpt(
         )?;
         debug::saved("recording_excerpt_export", &path);
         if let Some(id) = id {
-            let _ = history::keep_exported_recording(&app.state::<AppState>(), &id);
+            history::keep_exported_recording(&state, &id)?;
         }
         Ok(())
     })
@@ -657,6 +711,7 @@ pub(crate) async fn save_file(
     path: String,
     data: Vec<u8>,
 ) -> CmdResult<()> {
+    validate_ipc_save_size(data.len(), MAX_SAVE_IMAGE_BYTES)?;
     let path = prepare_save(&state, &path, &["png"])?;
     blocking(move || {
         files::write_atomic(&path, &data).map_err(|e| CmdError::other("file", e))?;
@@ -673,6 +728,7 @@ pub(crate) async fn save_text(
     path: String,
     text: String,
 ) -> CmdResult<()> {
+    validate_ipc_save_size(text.len(), MAX_SAVE_TEXT_BYTES)?;
     let path = prepare_save(&state, &path, &["html", "csv", "json"])?;
     blocking(move || {
         files::write_atomic(&path, text.as_bytes()).map_err(|e| CmdError::other("file", e))?;
@@ -1442,5 +1498,73 @@ mod tests {
         filter.apply(&mut header);
         assert_eq!(header["adapter"], "ELM327 ([oculto])");
         assert_eq!(filter.text("km/h UsuarioTeste99"), "km/h [oculto]");
+    }
+
+    #[test]
+    fn excerpt_and_ipc_save_distinguish_demo_unsaved_missing_and_size_limits() {
+        let state = AppState::default();
+        // No recording yet -> no_recording.
+        assert_eq!(
+            resolve_last_excerpt_source(&state, 0, 1000, "csv").unwrap_err().code,
+            "no_recording"
+        );
+
+        // Real car in memory-only ("unsaved") mode -> file (NOT demo_artifact).
+        {
+            let mut r = state.recorder.lock().unwrap();
+            r.start(
+                Session {
+                    adapter: "ELM327 (USB)".into(),
+                    ..Default::default()
+                },
+                history::HistoryVehicle {
+                    demo: true,
+                    ..Default::default()
+                },
+            );
+            r.push(Frame::default(), std::time::Instant::now());
+            let _ = r.stop();
+        }
+        assert_eq!(
+            resolve_last_excerpt_source(&state, 0, 1000, "csv").unwrap_err().code,
+            "file"
+        );
+
+        // Demo session (even after disconnecting demo adapter) -> demo_artifact.
+        {
+            let mut r = state.recorder.lock().unwrap();
+            r.start(
+                Session {
+                    adapter: "ELM327 (Demo)".into(),
+                    ..Default::default()
+                },
+                history::HistoryVehicle {
+                    demo: true,
+                    ..Default::default()
+                },
+            );
+            r.push(Frame::default(), std::time::Instant::now());
+            let _ = r.stop();
+        }
+        assert_eq!(
+            resolve_last_excerpt_source(&state, 0, 1000, "csv").unwrap_err().code,
+            "demo_artifact"
+        );
+
+        // B5 IPC size limits: legitimate sizes up to exact limit pass; over limit returns "file" (never demo_artifact).
+        assert!(validate_ipc_save_size(MAX_SAVE_IMAGE_BYTES, MAX_SAVE_IMAGE_BYTES).is_ok());
+        assert_eq!(
+            validate_ipc_save_size(MAX_SAVE_IMAGE_BYTES + 1, MAX_SAVE_IMAGE_BYTES)
+                .unwrap_err()
+                .code,
+            "file"
+        );
+        assert!(validate_ipc_save_size(MAX_SAVE_TEXT_BYTES, MAX_SAVE_TEXT_BYTES).is_ok());
+        assert_eq!(
+            validate_ipc_save_size(MAX_SAVE_TEXT_BYTES + 1, MAX_SAVE_TEXT_BYTES)
+                .unwrap_err()
+                .code,
+            "file"
+        );
     }
 }

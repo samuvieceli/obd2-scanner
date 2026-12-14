@@ -1338,6 +1338,33 @@ mod tests {
             "demo_artifact"
         );
         assert_eq!(
+            reveal_history_path(&app, &sid).unwrap_err().code,
+            "demo_artifact"
+        );
+        assert_eq!(
+            read_history_analysis(&app, &sid, Some(true))
+                .unwrap_err()
+                .code,
+            "demo_artifact"
+        );
+        assert_eq!(
+            add_history_annotation(
+                &app,
+                &sid,
+                RecordingAnnotation::Marker {
+                    time_ms: 0,
+                    name: "m".into(),
+                }
+            )
+            .unwrap_err()
+            .code,
+            "demo_artifact"
+        );
+        assert_eq!(
+            retry_history_processing(&app, &sid).unwrap_err().code,
+            "demo_artifact"
+        );
+        assert_eq!(
             remove_profile_data_inner(&app, &renamed).unwrap_err().code,
             "demo_artifact"
         );
@@ -1348,8 +1375,17 @@ mod tests {
         // Entry must remain intact on disk.
         assert!(entry(&root, &sid).is_ok());
 
-        // Real mode allows save/unsave/read_report/delete again.
+        // Real mode: missing item returns history_not_found (distinct from demo_artifact).
         *app.adapter.lock().unwrap() = None;
+        let missing_id = "session:00000000-0000-4000-8000-000000000000";
+        assert_eq!(
+            reveal_history_path(&app, missing_id).unwrap_err().code,
+            "history_not_found"
+        );
+        assert_eq!(
+            retry_history_processing(&app, missing_id).unwrap_err().code,
+            "history_not_found"
+        );
         assert!(save_history_item(&app, &sid).unwrap().saved);
         assert!(!unsave_history_item(&app, &sid).unwrap().saved);
         assert_eq!(read_history_report(&app, &sid).unwrap().frames, 1);
