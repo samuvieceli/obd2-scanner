@@ -587,10 +587,14 @@ impl Rodada {
     }
 }
 
+/// Limite de falhas recuperáveis consecutivas numa rodada antes de abortar.
+pub const MAX_FALHAS_SEGUIDAS: usize = 10;
+
 struct Medidor<'a> {
     elm: &'a mut Elm327,
     agora: Option<Endereco>,
     r: Rodada,
+    falhas_seguidas: usize,
     ms01: Vec<f64>,
     ms22: Vec<f64>,
     msat: Vec<f64>,
@@ -598,11 +602,18 @@ struct Medidor<'a> {
 }
 
 impl Medidor<'_> {
-    fn falha(&mut self, f: Falha, bruto: String) {
+    fn falha(&mut self, f: Falha, bruto: String) -> Result<()> {
         *self.r.falhas.entry(f).or_default() += 1;
         if self.r.exemplos.len() < 6 {
-            self.r.exemplos.push(bruto);
+            self.r.exemplos.push(bruto.clone());
         }
+        self.falhas_seguidas += 1;
+        if self.falhas_seguidas >= MAX_FALHAS_SEGUIDAS {
+            return Err(ObdError::Connection(format!(
+                "{MAX_FALHAS_SEGUIDAS} falhas consecutivas na rodada ({bruto})"
+            )));
+        }
+        Ok(())
     }
 
     fn enviar(
@@ -617,7 +628,9 @@ impl Medidor<'_> {
         let raw = self.elm.raw_command(cmd, timeout);
         let ms = t0.elapsed().as_secs_f64() * 1000.0;
         match raw {
-            Err(e @ (ObdError::NotConnected | ObdError::Io(_))) => Err(e),
+            Err(e) if crate::erro_fatal_enlace(&e) || self.elm.link_lost() => Err(e),
+            Ok(_) if self.elm.link_lost() => Err(ObdError::NotConnected),
+            Ok(ref t) if crate::resposta_indica_reinicio(cmd, t) => Err(ObdError::AdapterReset),
             r => Ok((ms, r)),
         }
     }
@@ -627,10 +640,18 @@ impl Medidor<'_> {
         self.r.comandos_at += 1;
         self.msat.push(ms);
         let ok = raw.is_ok_and(|t| clean_lines(&t, cmd).iter().any(|l| l.trim() == "OK"));
-        if !ok {
+        if ok {
+            self.falhas_seguidas = 0;
+        } else {
             self.r.at_falhos += 1;
             // Estado desconhecido: na próxima troca manda tudo de novo.
             self.agora = None;
+            self.falhas_seguidas += 1;
+            if self.falhas_seguidas >= MAX_FALHAS_SEGUIDAS {
+                return Err(ObdError::Connection(format!(
+                    "{MAX_FALHAS_SEGUIDAS} falhas consecutivas em comandos AT ({cmd})"
+                )));
+            }
         }
         Ok(())
     }
@@ -689,13 +710,20 @@ impl Medidor<'_> {
                     crate::Resultado::Erro => Some(Falha::Erro),
                 };
                 if let Some(f) = f {
-                    self.falha(f, format!("{cmd}: {}", t.replace(['\r', '\n'], " ").trim()));
+                    if f == Falha::SemDados {
+                        *self.r.falhas.entry(f).or_default() += 1;
+                        self.falhas_seguidas = 0;
+                    } else {
+                        self.falha(f, format!("{cmd}: {}", t.replace(['\r', '\n'], " ").trim()))?;
+                    }
+                } else {
+                    self.falhas_seguidas = 0;
                 }
             }
             Err(ObdError::Timeout) => {
-                self.falha(Falha::Timeout, format!("{cmd}: sem resposta em 2 s"))
+                self.falha(Falha::Timeout, format!("{cmd}: sem resposta em 2 s"))?;
             }
-            Err(e) => self.falha(Falha::Erro, format!("{cmd}: {e}")),
+            Err(e) => self.falha(Falha::Erro, format!("{cmd}: {e}"))?,
         }
         Ok(())
     }
@@ -719,13 +747,20 @@ impl Medidor<'_> {
                 }
                 self.guardar(lidos);
                 if let Some(f) = falha {
-                    self.falha(f, format!("{cmd}: {}", t.replace(['\r', '\n'], " ").trim()));
+                    if f == Falha::SemDados {
+                        *self.r.falhas.entry(f).or_default() += 1;
+                        self.falhas_seguidas = 0;
+                    } else {
+                        self.falha(f, format!("{cmd}: {}", t.replace(['\r', '\n'], " ").trim()))?;
+                    }
+                } else {
+                    self.falhas_seguidas = 0;
                 }
             }
             Err(ObdError::Timeout) => {
-                self.falha(Falha::Timeout, format!("{cmd}: sem resposta em 2 s"))
+                self.falha(Falha::Timeout, format!("{cmd}: sem resposta em 2 s"))?;
             }
-            Err(e) => self.falha(Falha::Erro, format!("{cmd}: {e}")),
+            Err(e) => self.falha(Falha::Erro, format!("{cmd}: {e}"))?,
         }
         Ok(())
     }
@@ -781,6 +816,7 @@ pub fn rodar(
             passada,
             ..Default::default()
         },
+        falhas_seguidas: 0,
         ms01: vec![],
         ms22: vec![],
         msat: vec![],
@@ -889,13 +925,15 @@ pub fn rodar(
         .map(|(k, v)| (k.clone(), crate::mediana(v)))
         .collect();
     // Volta ao geral para a próxima estratégia (e para a restauração final).
-    let _ = m
-        .elm
-        .raw_command("ATSHDB33F1", Duration::from_millis(1_500));
-    let _ = m.elm.raw_command("ATCRA", Duration::from_millis(1_500));
-    if !e.ajustes.is_empty() {
-        let _ = m.elm.raw_command("ATAT1", Duration::from_millis(1_500));
-        let _ = m.elm.raw_command("ATST32", Duration::from_millis(1_500));
+    if !m.elm.link_lost() {
+        let _ = m
+            .elm
+            .raw_command("ATSHDB33F1", Duration::from_millis(1_500));
+        let _ = m.elm.raw_command("ATCRA", Duration::from_millis(1_500));
+        if !e.ajustes.is_empty() {
+            let _ = m.elm.raw_command("ATAT1", Duration::from_millis(1_500));
+            let _ = m.elm.raw_command("ATST32", Duration::from_millis(1_500));
+        }
     }
     Ok(r)
 }
@@ -919,10 +957,11 @@ pub fn sondar(elm: &mut Elm327, dids: &[Did]) -> Result<Vec<Sondagem>> {
             return Err(ObdError::Refused("blocked_write"));
         }
         // Um tempo esgotado aqui só deixa a sondagem menos confiável.
-        if let Err(e @ (ObdError::NotConnected | ObdError::Io(_))) =
-            elm.raw_command(c, Duration::from_millis(1_500))
-        {
-            return Err(e);
+        match elm.raw_command(c, Duration::from_millis(1_500)) {
+            Err(e) if crate::erro_fatal_enlace(&e) || elm.link_lost() => return Err(e),
+            Ok(_) if elm.link_lost() => return Err(ObdError::NotConnected),
+            Ok(ref t) if crate::resposta_indica_reinicio(c, t) => return Err(ObdError::AdapterReset),
+            _ => {}
         }
     }
     for d in dids {
@@ -931,9 +970,15 @@ pub fn sondar(elm: &mut Elm327, dids: &[Did]) -> Result<Vec<Sondagem>> {
             continue;
         }
         let raw = match elm.raw_command(&cmd, Duration::from_millis(2_000)) {
+            Ok(_) if elm.link_lost() => return Err(ObdError::NotConnected),
+            Ok(t) if crate::resposta_indica_reinicio(&cmd, &t) => {
+                return Err(ObdError::AdapterReset);
+            }
             Ok(t) => t,
-            Err(e @ (ObdError::NotConnected | ObdError::Io(_))) => {
-                let _ = elm.raw_command("ATH0", Duration::from_millis(1_500));
+            Err(e) if crate::erro_fatal_enlace(&e) || elm.link_lost() => {
+                if !elm.link_lost() {
+                    let _ = elm.raw_command("ATH0", Duration::from_millis(1_500));
+                }
                 return Err(e);
             }
             Err(e) => e.to_string(),
@@ -966,7 +1011,9 @@ pub fn sondar(elm: &mut Elm327, dids: &[Did]) -> Result<Vec<Sondagem>> {
         });
     }
     match elm.raw_command("ATH0", Duration::from_millis(1_500)) {
-        Err(e @ (ObdError::NotConnected | ObdError::Io(_))) => Err(e),
+        Err(e) if crate::erro_fatal_enlace(&e) || elm.link_lost() => Err(e),
+        Ok(_) if elm.link_lost() => Err(ObdError::NotConnected),
+        Ok(ref t) if crate::resposta_indica_reinicio("ATH0", t) => Err(ObdError::AdapterReset),
         // Cada rodada começa com ATH0 de novo.
         _ => Ok(out),
     }
