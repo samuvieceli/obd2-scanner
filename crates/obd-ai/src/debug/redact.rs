@@ -228,15 +228,29 @@ impl Redactor {
         if self.privacy == Privacy::Full {
             return;
         }
-        if e.cat == Cat::Elm
-            && e.dir == Some(Dir::Rx)
-            && (is_secret_command(&self.last_tx) || self.spells_known_vin(&e.text))
+        if e.cat == Cat::System
+            && e.data
+                .as_ref()
+                .is_some_and(|v| v.get("removed_files").is_some())
         {
-            e.text = if requests_did(&self.last_tx, b"F18C") {
-                HIDDEN.to_owned()
-            } else {
-                mask_hex(&e.text)
-            };
+            self.last_tx.clear();
+        }
+        if e.cat == Cat::Elm && e.dir == Some(Dir::Rx) {
+            // A rotated or bounded capture can start mid-reply. Without a
+            // request we cannot tell VIN fragments from arbitrary serial bytes.
+            let orphan = self.last_tx.is_empty()
+                && e.text.lines().any(|line| {
+                    let line = line.trim().trim_end_matches('>');
+                    !line.is_empty()
+                        && line
+                            .bytes()
+                            .all(|b| b.is_ascii_hexdigit() || b.is_ascii_whitespace() || b == b':')
+                });
+            if orphan || requests_did(&self.last_tx, b"F18C") {
+                e.text = HIDDEN.to_owned();
+            } else if is_secret_command(&self.last_tx) || self.spells_known_vin(&e.text) {
+                e.text = mask_hex(&e.text);
+            }
         }
         if let Some(data) = e.data.as_mut() {
             if e.cat == Cat::System
@@ -400,7 +414,7 @@ fn mask_compact_hex_token(tok: &str) -> String {
 fn mask_hex(text: &str) -> String {
     text.split('\n')
         .map(|line| {
-            let line = line.trim();
+            let line = line.trim().trim_end_matches('>').trim_end();
             let (prefix, body) = match line.split_once(':') {
                 Some((idx, rest)) if idx.len() == 1 && idx.as_bytes()[0].is_ascii_hexdigit() => {
                     line.split_at(line.len() - rest.trim_start().len())
@@ -543,6 +557,34 @@ mod tests {
         );
         assert!(!r.text("Chevrolet Onix Protocol").contains("Onix"));
         assert!(!r.text(&VIN[9..]).contains(&VIN[9..]));
+    }
+
+    #[test]
+    fn lost_command_does_not_expose_orphan_fragments() {
+        let mut r = Redactor::new(Privacy::Private);
+        for raw in ["2:39", "62 F1 8C 61 62 63", "39>"] {
+            let mut reply = elm(Dir::Rx, raw);
+            r.event(&mut reply);
+            assert_ne!(reply.text, raw);
+        }
+        let mut no_data = elm(Dir::Rx, "NO DATA");
+        r.event(&mut no_data);
+        assert_eq!(no_data.text, "NO DATA");
+        r.event(&mut elm(Dir::Tx, "010C"));
+        let mut gap = Event {
+            cat: Cat::System,
+            dir: None,
+            data: Some(serde_json::json!({"removed_files":["eventos-002.jsonl"]})),
+            ..elm(Dir::Info, "older part removed")
+        };
+        r.event(&mut gap);
+        let mut reply = elm(Dir::Rx, "2:3531");
+        r.event(&mut reply);
+        assert!(!reply.text.contains("3531"));
+        r.event(&mut elm(Dir::Tx, "0902"));
+        let mut reply = elm(Dir::Rx, "49 02 01 39>");
+        r.event(&mut reply);
+        assert!(!reply.text.contains("39"));
     }
 
     #[test]
