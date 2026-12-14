@@ -1,11 +1,34 @@
 import { t } from "./i18n";
 import { prefs, profile, STANDARD_PROFILE, type Profile } from "./prefs";
-import { notSaving, state } from "./store";
+import { isDemo, notSaving, state } from "./store";
 import { confirmSheet, toast } from "./ui";
 import { normalizeVin } from "./vin";
 
 export function canImportVehicleData(): boolean {
   return !notSaving() && state.connection !== "connecting" && !state.deletingProfile;
+}
+
+/**
+ * Whether an existing real History item may be exported or copied (CSV, JSON,
+ * Markdown, debug diary, clipboard, report preview PDF/HTML).
+ * A real connection configured as "do not save" (`carSave === "off"`) only
+ * stops recording new session data and does not block exporting an earlier
+ * real History recording.
+ */
+export function canExportHistoryItem(demoItem = false): boolean {
+  if (isDemo() || demoItem || state.deletingProfile || state.connection === "connecting") return false;
+  if (state.connection === "connected" && state.carSave === "pending") return false;
+  return true;
+}
+
+export function historyExportBlockReason(demoItem = false): string | null {
+  if (canExportHistoryItem(demoItem)) return null;
+  return isDemo() || demoItem ? t("demoMode.note") : t("carSave.importBlocked");
+}
+
+export function historyMutateBlockReason(demoItem = false): string | null {
+  if (!demoItem && canImportVehicleData()) return null;
+  return isDemo() || demoItem ? t("demoMode.note") : t("carSave.importBlocked");
 }
 
 export interface RecordingIdentity {

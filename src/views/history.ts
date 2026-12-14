@@ -8,12 +8,12 @@ import {
 } from "../history";
 import { t } from "../i18n";
 import { STANDARD_PROFILE, profile } from "../prefs";
-import { emit, on, state } from "../store";
+import { emit, isDemo, on, state } from "../store";
 import { busy, button, clear, confirmSheet, errorText, h, section, toast } from "../ui";
 import { normalizeVin } from "../vin";
 import { replay, viewRecordingCharts } from "./sessions";
 import { analysisSizes, askAi, copyAnalysisText, displayedSize, saveAnalysisFile } from "../analysis-export";
-import { canImportVehicleData } from "../recording-owner";
+import { historyExportBlockReason, historyMutateBlockReason } from "../recording-owner";
 
 const kinds: HistoryKind[] = ["session", "debug"];
 
@@ -38,39 +38,77 @@ export function historySection(offs: (() => void)[]) {
   };
 
   const rowActions = (item: HistoryEntry) => {
-    const canMutate = canImportVehicleData();
-    const blockedAttrs = canMutate ? undefined : { disabled: true, title: t("carSave.importBlocked") };
+    const readBlockedReason = () => (isDemo() || item.vehicle.demo ? t("demoMode.note") : null);
+    const readReason = readBlockedReason();
+    const exportReason = historyExportBlockReason(item.vehicle.demo);
+    const mutateReason = historyMutateBlockReason(item.vehicle.demo);
+    const attrsFor = (reason: string | null) => (reason ? { disabled: true, title: reason } : undefined);
+    const readAttrs = attrsFor(readReason);
+    const exportAttrs = attrsFor(exportReason);
+    const mutateAttrs = attrsFor(mutateReason);
     const name = historyFileName(item);
     const exportFile = (format: "csv" | "csv_br" | "json" | "md") => async () => {
+      const blocked = historyExportBlockReason(item.vehicle.demo);
+      if (blocked) {
+        toast(blocked, "info");
+        return;
+      }
       const path = await pickExport(`${name}.${format === "csv_br" ? "csv" : format}`);
       if (!path) return;
+      const blockedAfter = historyExportBlockReason(item.vehicle.demo);
+      if (blockedAfter) {
+        toast(blockedAfter, "info");
+        return;
+      }
       await api.historyExport(item.id, format, path);
       emit("history");
       toast(t("common.saved", { path }), "ok");
     };
 
     const actions: HTMLElement[] = item.kind === "debug"
-      ? [run(t("debug.export"), exportFile("md"))]
+      ? [run(t("debug.export"), exportFile("md"), exportAttrs)]
       : [
-          run(t("archive.openReport"), async () => openHistoryReport(await api.historyReadReport(item.id), item, undefined, !canImportVehicleData())),
-          run(t("sessions.openCharts"), async () => viewRecordingCharts(name, await api.historyLoadRecording(item.id), item)),
-          run(t("sessions.replay"), async () => replay(name, await api.historyLoadRecording(item.id))),
-          run(t("sessions.csvBr"), exportFile("csv_br")),
-          run(t("sessions.csv"), exportFile("csv")),
-          run(t("sessions.json"), exportFile("json")),
-          run(t("analysis.askAi"), () => askAi(item)),
-          run(t("analysis.copyDirect"), () => copyAnalysisText(item)),
-          run(t("analysis.saveDirect"), () => saveAnalysisFile(item)),
+          run(t("archive.openReport"), async () => {
+            const blocked = readBlockedReason();
+            if (blocked) return toast(blocked, "info");
+            const report = await api.historyReadReport(item.id);
+            const blockedAfter = readBlockedReason();
+            if (blockedAfter) return toast(blockedAfter, "info");
+            await openHistoryReport(report, item, undefined, Boolean(historyExportBlockReason(item.vehicle.demo)));
+          }, readAttrs),
+          run(t("sessions.openCharts"), async () => {
+            const blocked = readBlockedReason();
+            if (blocked) return toast(blocked, "info");
+            const loaded = await api.historyLoadRecording(item.id);
+            const blockedAfter = readBlockedReason();
+            if (blockedAfter) return toast(blockedAfter, "info");
+            await viewRecordingCharts(name, loaded, item);
+          }, readAttrs),
+          run(t("sessions.replay"), async () => {
+            const blocked = readBlockedReason();
+            if (blocked) return toast(blocked, "info");
+            const loaded = await api.historyLoadRecording(item.id);
+            const blockedAfter = readBlockedReason();
+            if (blockedAfter) return toast(blockedAfter, "info");
+            replay(name, loaded);
+          }, readAttrs),
+          run(t("sessions.csvBr"), exportFile("csv_br"), exportAttrs),
+          run(t("sessions.csv"), exportFile("csv"), exportAttrs),
+          run(t("sessions.json"), exportFile("json"), exportAttrs),
+          run(t("analysis.askAi"), () => askAi(item), exportAttrs),
+          run(t("analysis.copyDirect"), () => copyAnalysisText(item), exportAttrs),
+          run(t("analysis.saveDirect"), () => saveAnalysisFile(item), exportAttrs),
         ];
     if (item.derivedFailure) {
       actions.unshift(run(t("archive.retryProcessing"), async () => {
-        if (!canImportVehicleData()) {
-          toast(t("carSave.importBlocked"), "info");
+        const blocked = historyMutateBlockReason(item.vehicle.demo);
+        if (blocked) {
+          toast(blocked, "info");
           return;
         }
         await api.historyRetryProcessing(item.id);
         emit("history");
-      }, blockedAttrs));
+      }, mutateAttrs));
     }
 
     return h(
@@ -78,28 +116,37 @@ export function historySection(offs: (() => void)[]) {
         { class: "row wrap" },
         ...actions,
         run(t("archive.openFolder"), async () => {
+          const blocked = readBlockedReason();
+          if (blocked) return toast(blocked, "info");
           try {
-            await revealItemInDir(await api.historyRevealPath(item.id));
+            const target = await api.historyRevealPath(item.id);
+            const blockedAfter = readBlockedReason();
+            if (blockedAfter) return toast(blockedAfter, "info");
+            await revealItemInDir(target);
           } catch (e) {
             toast(errorText(e), "error");
           }
-        }),
+        }, readAttrs),
         item.saved
           ? run(t("archive.unsave"), async () => {
-              if (!canImportVehicleData()) return toast(t("carSave.importBlocked"), "info");
+              const blocked = historyMutateBlockReason(item.vehicle.demo);
+              if (blocked) return toast(blocked, "info");
               await unpinHistoryItem(item.id);
-            }, blockedAttrs)
+            }, mutateAttrs)
           : run(t("archive.save"), async () => {
-              if (!canImportVehicleData()) return toast(t("carSave.importBlocked"), "info");
+              const blocked = historyMutateBlockReason(item.vehicle.demo);
+              if (blocked) return toast(blocked, "info");
               await keepHistoryItem(item.id);
-            }, blockedAttrs),
+            }, mutateAttrs),
         run(t("archive.delete"), async () => {
-          if (!canImportVehicleData()) return toast(t("carSave.importBlocked"), "info");
+          const blocked = historyMutateBlockReason(item.vehicle.demo);
+          if (blocked) return toast(blocked, "info");
           if (!await confirmSheet(t("archive.deleteQuestion"), { kind: "warning" })) return;
-          if (!canImportVehicleData()) return toast(t("carSave.importBlocked"), "info");
+          const blockedAfter = historyMutateBlockReason(item.vehicle.demo);
+          if (blockedAfter) return toast(blockedAfter, "info");
           await api.historyDelete(item.id);
           emit("history");
-        }, blockedAttrs),
+        }, mutateAttrs),
     );
   };
 

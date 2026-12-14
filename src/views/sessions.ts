@@ -10,7 +10,7 @@ import { savingDiagnostics } from "../recording-diagnostics";
 import { openExternalRecordingReport, type HistoryEntry } from "../history";
 import { toggleRecording } from "./dashboard";
 import { historySection } from "./history";
-import { canImportVehicleData } from "../recording-owner";
+import { canExportHistoryItem, canImportVehicleData, historyExportBlockReason, historyMutateBlockReason } from "../recording-owner";
 
 export function mount(root: HTMLElement) {
   const page = h("div", { class: "page" });
@@ -143,15 +143,17 @@ export function replay(name: string, session: Session) {
 /** Shows a report over the screen, with save as PDF, print and save (HTML);
  * `extra` adds a button of the caller (for a recording: ask an AI). */
 export function openReport(html: string, fileName?: string, keep?: () => Promise<void>, saved = false, previewOnly = false, extra?: () => HTMLElement) {
-  const readOnly = previewOnly || !canImportVehicleData();
+  const canExport = () => (keep ? canExportHistoryItem() : canImportVehicleData());
+  const exportBlockReason = () => (keep ? historyExportBlockReason() : historyMutateBlockReason()) ?? t("carSave.importBlocked");
+  const readOnly = previewOnly || !canExport();
   const frame = h("iframe", { class: "report-frame", title: t("sessions.reportTitle"), sandbox: "allow-same-origin allow-modals" });
   const close = () => modal.close();
   const onKey = (ev: KeyboardEvent) => {
     if (ev.key === "Escape") close();
   };
   const print = () => {
-    if (!canImportVehicleData()) {
-      toast(t("carSave.importBlocked"), "info");
+    if (!canExport()) {
+      toast(exportBlockReason(), "info");
       return;
     }
     frame.contentWindow?.focus();
@@ -159,15 +161,15 @@ export function openReport(html: string, fileName?: string, keep?: () => Promise
   };
   /** Asks where to save, writes the file and, for a saved report, archives it. */
   const saveAs = async (extension: "html" | "pdf", write: (path: string) => Promise<void>) => {
-    if (!canImportVehicleData()) {
-      toast(t("carSave.importBlocked"), "info");
+    if (!canExport()) {
+      toast(exportBlockReason(), "info");
       return;
     }
     const name = fileName && keep ? fileName : `${fileName ?? "obd2-relatorio"}-${timestampForFile()}`;
     const path = await pickExport(`${name}.${extension}`);
     if (!path) return;
-    if (!canImportVehicleData()) {
-      toast(t("carSave.importBlocked"), "info");
+    if (!canExport()) {
+      toast(exportBlockReason(), "info");
       return;
     }
     try {
@@ -175,7 +177,7 @@ export function openReport(html: string, fileName?: string, keep?: () => Promise
       toast(t("common.saved", { path }), "ok");
       lastSavedPath = path;
       folderBtn.hidden = false;
-      if (keep) {
+      if (keep && canImportVehicleData()) {
         await keep();
         keepBtn.disabled = true;
         keepBtn.textContent = t("archive.saved");
@@ -203,8 +205,9 @@ export function openReport(html: string, fileName?: string, keep?: () => Promise
     "data-debug-action": "save-report-pdf",
   });
   const keepBtn = button(t("archive.save"), async () => {
-    if (!canImportVehicleData()) {
-      toast(t("carSave.importBlocked"), "info");
+    const blocked = historyMutateBlockReason();
+    if (blocked) {
+      toast(blocked, "info");
       return;
     }
     if (keep && await busy(keepBtn, async () => { await keep(); return true; })) {
@@ -221,7 +224,7 @@ export function openReport(html: string, fileName?: string, keep?: () => Promise
       readOnly ? null : htmlBtn,
       readOnly || !extra ? null : extra(),
       folderBtn,
-      keep && !saved && !readOnly ? keepBtn : null,
+      keep && !saved && !readOnly && canImportVehicleData() ? keepBtn : null,
       button(t("common.close"), close, "ghost"),
     ),
     frame,

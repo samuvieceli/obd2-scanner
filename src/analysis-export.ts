@@ -2,7 +2,7 @@ import { api } from "./api";
 import { pickExport } from "./file-dialog";
 import { historyFileName, type HistoryEntry } from "./history";
 import { fmtNum, getLang, t } from "./i18n";
-import { canImportVehicleData } from "./recording-owner";
+import { historyExportBlockReason } from "./recording-owner";
 import { emit } from "./store";
 import { toast } from "./ui";
 
@@ -17,8 +17,17 @@ export function analysisSizes(item: HistoryEntry): string {
 }
 
 export async function copyAnalysisText(item: HistoryEntry) {
-  if (!canImportVehicleData()) return;
+  const blocked = historyExportBlockReason(item.vehicle.demo);
+  if (blocked) {
+    toast(blocked, "info");
+    return;
+  }
   const text = await api.historyReadAnalysis(item.id, getLang() === "pt-BR");
+  const blockedAfter = historyExportBlockReason(item.vehicle.demo);
+  if (blockedAfter) {
+    toast(blockedAfter, "info");
+    return;
+  }
   await navigator.clipboard.writeText(text);
   emit("history");
   toast(t("analysis.copied"), "ok");
@@ -29,17 +38,35 @@ export async function copyAnalysisText(item: HistoryEntry) {
  * The Markdown itself states which privacy policy was applied.
  */
 export async function askAi(item: HistoryEntry) {
-  if (!canImportVehicleData()) return;
+  const blocked = historyExportBlockReason(item.vehicle.demo);
+  if (blocked) {
+    toast(blocked, "info");
+    return;
+  }
   const text = await api.historyReadAnalysis(item.id, getLang() === "pt-BR");
+  const blockedAfter = historyExportBlockReason(item.vehicle.demo);
+  if (blockedAfter) {
+    toast(blockedAfter, "info");
+    return;
+  }
   await navigator.clipboard.writeText(`${t("analysis.aiQuestion")}\n\n${text}`);
   emit("history");
   toast(t("analysis.aiCopied"), "ok");
 }
 
 export async function saveAnalysisFile(item: HistoryEntry) {
-  if (!canImportVehicleData()) return;
+  const blocked = historyExportBlockReason(item.vehicle.demo);
+  if (blocked) {
+    toast(blocked, "info");
+    return;
+  }
   const path = await pickExport(`${historyFileName(item)}-COMPLETO.md`);
-  if (!path || !canImportVehicleData()) return;
+  if (!path) return;
+  const blockedAfter = historyExportBlockReason(item.vehicle.demo);
+  if (blockedAfter) {
+    toast(blockedAfter, "info");
+    return;
+  }
   await api.historyExportAnalysis(item.id, path, getLang() === "pt-BR");
   emit("history");
   toast(t("common.saved", { path }), "ok");
