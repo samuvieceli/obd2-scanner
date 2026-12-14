@@ -519,6 +519,33 @@ mod tests {
     }
 
     #[test]
+    fn long_labels_do_not_hide_schema_keys_after_a_policy_change() {
+        let mut r = Redactor::new(Privacy::Full);
+        let data = serde_json::json!({"profile":"Chevrolet Onix Protocol",
+            "owner":"Chevrolet Onix Duration", "vin":VIN, "serial":"SerialNumberPressure"});
+        r.learn(&data);
+        r.set_privacy(Privacy::Private);
+        let mut fields = serde_json::json!({"protocol":"CAN","duration":5,"pressure":1});
+        r.value(&mut fields);
+        assert_eq!(fields, serde_json::json!({"protocol":"CAN","duration":5,"pressure":1}));
+        assert!(!r.text("Chevrolet Onix Protocol").contains("Onix"));
+        assert!(!r.text(&VIN[9..]).contains(&VIN[9..]));
+    }
+
+    #[test]
+    fn masks_short_indexed_and_ambiguous_identification_fragments() {
+        let mut r = Redactor::new(Privacy::Private);
+        r.event(&mut elm(Dir::Tx, "0902"));
+        for (raw, fragment) in [("39","39"), ("2:39","39"), ("2:3531","3531"),
+            ("49 02 01 39\r\n","39"), ("49\t02\t39","39"), ("3942575A 5A5A3337","3942575A"),
+            ("7E82235","35"), ("18DAF110 10 14 49 02 01 39","39")] {
+            let mut rx = elm(Dir::Rx, raw);
+            r.event(&mut rx);
+            assert!(!rx.text.contains(fragment), "{}", rx.text);
+        }
+    }
+
+    #[test]
     fn vin_in_hex_is_hidden_but_the_shape_stays() {
         for answer in answers() {
             assert!(

@@ -686,6 +686,16 @@ mod tests {
         assert_eq!(summary["md_schema_version"], SCHEMA_VERSION);
 
         let destination = root.join("export.md");
+        // An old file may already have the current interchange schema.
+        let mut legacy = serde_json::to_value(entry(&root, &id).unwrap()).unwrap();
+        legacy.as_object_mut().unwrap().remove("redactionRevision");
+        write_json(&meta_path, &legacy).unwrap();
+        fs::write(&analysis_path, "PerfilAzul").unwrap();
+        assert!(!entry(&root, &id).unwrap().derived_ready);
+        with_fresh_analysis(&state, &id, false, |_, path| {
+            files::copy_atomic(path, &destination).map_err(io_error)
+        }).unwrap();
+        assert_eq!(fs::read_to_string(&destination).unwrap(), private);
         for stale_version in [None, Some("3.0.0".to_owned())] {
             let mut old = entry(&root, &id).unwrap();
             old.markdown_schema_version = stale_version;

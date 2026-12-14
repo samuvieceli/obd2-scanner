@@ -941,6 +941,40 @@ mod tests {
     }
 
     #[test]
+    fn private_export_learns_from_later_rows_before_writing_any_section() {
+        use crate::debug::{Cat, writer::Recorder};
+        let dir = std::env::temp_dir().join(format!("obd-ai-late-{}", uuid_simple()));
+        let rec = Recorder::new();
+        let id = rec.start(&dir, Privacy::Full, serde_json::json!({"note":"PerfilAzul"})).unwrap();
+        rec.record(Cat::Error, None, "PerfilAzul", None);
+        rec.record(Cat::Config, None, "settings", Some(serde_json::json!({"profile":"PerfilAzul"})));
+        rec.stop();
+        let jsonl = dir.join("debug.jsonl");
+        std::fs::write(&jsonl, r#"{"cats":["error","config"],"note":"PerfilAzul"}
+[-1,0,null,null,"PerfilAzul"]
+[1,1,null,null,"settings",{"profile":"PerfilAzul"}]
+"#).unwrap();
+        let session = Session { adapter: "Teste PerfilAzul".into(), ..Default::default() };
+        for local in [false, true] {
+            let mut export = Export {
+                vin: None, profile_name: Some("OutroNome"), session: Some(&session), report: None,
+                annotations: &[], debug: local.then_some((dir.as_path(), id.as_str())),
+                debug_jsonl: (!local).then_some(jsonl.as_path()), privacy: Privacy::Full, portuguese: true,
+            };
+            let full = export.summary().unwrap();
+            let mut md = Vec::new();
+            export.write(&mut md, &full).unwrap();
+            assert!(String::from_utf8(md).unwrap().contains("PerfilAzul"));
+            export.privacy = Privacy::Private;
+            assert!(!export.summary().unwrap().contains("PerfilAzul"));
+            let mut md = Vec::new();
+            export.write(&mut md, &full).unwrap();
+            assert!(!String::from_utf8(md).unwrap().contains("PerfilAzul"));
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn reexporting_full_diary_in_private_hides_profile_name_and_hex_vin() {
         let dir = std::env::temp_dir().join(format!("obd-ai-diary-priv-{}", uuid_simple()));
         let rec = crate::debug::writer::Recorder::new();
