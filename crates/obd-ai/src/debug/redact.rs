@@ -255,9 +255,11 @@ impl Redactor {
                             .all(|b| b.is_ascii_hexdigit() || b.is_ascii_whitespace() || b == b':')
                 });
             let requested = is_secret_command(&command);
+            let response = identification_reply(&e.text);
             if orphan
                 || requests_did(&command, b"F18C")
-                || (!requested && identification_reply(&e.text))
+                || matches!(response, Some(IdentityReply::Serial))
+                || (!requested && response.is_some())
             {
                 e.text = HIDDEN.to_owned();
             } else if requested || self.spells_known_vin(&e.text) {
@@ -356,10 +358,16 @@ fn requests_did(tx: &str, did: &[u8; 4]) -> bool {
         .is_some_and(|rest| rest.as_bytes().chunks_exact(4).any(|chunk| chunk == did))
 }
 
+enum IdentityReply {
+    Vin,
+    Serial,
+}
+
 // If both an old answer and the next request were lost, a stale command
 // can remain. Check the service at the payload start, not arbitrary PID data.
-fn identification_reply(text: &str) -> bool {
-    text.lines().any(|line| {
+fn identification_reply(text: &str) -> Option<IdentityReply> {
+    let mut response = None;
+    for line in text.lines() {
         let bytes = hex_bytes_any_format(line.trim_end_matches('>'));
         // The decoder already skips 11-bit identifiers.
         let frame = match bytes.as_slice() {
@@ -370,11 +378,17 @@ fn identification_reply(text: &str) -> bool {
             [0x00..=0x0f, rest @ ..] | [0x10..=0x1f, _, rest @ ..] => rest,
             other => other,
         };
-        matches!(
-            payload,
-            [0x49, 0x02, ..] | [0x62, 0xf1, 0x90 | 0x8c, ..] | [0x5a, 0x90, ..]
-        )
-    })
+        match payload {
+            // Serial data can include arbitrary bytes and takes priority even
+            // if another ECU in the same answer returned a VIN first.
+            [0x62, 0xf1, 0x8c, ..] => return Some(IdentityReply::Serial),
+            [0x49, 0x02, ..] | [0x62, 0xf1, 0x90, ..] | [0x5a, 0x90, ..] => {
+                response = Some(IdentityReply::Vin)
+            }
+            _ => {}
+        }
+    }
+    response
 }
 
 /// Extracts hex bytes from spaced (`49 02 01 39`), frame-indexed compact
@@ -623,12 +637,14 @@ mod tests {
     #[test]
     fn identification_reply_after_a_lost_pair_is_not_a_pid_reading() {
         let mut r = Redactor::new(Privacy::Private);
-        for raw in [
-            "62F18C61626364",
-            "7E8 10 14 49 02 01 39",
-            "18DAF110 06 62 F1 8C 61 62 63",
+        for (command, raw) in [
+            ("010C", "62F18C61626364"),
+            ("0902", "62F18C61626364"),
+            ("22F190", "7E8 10 14 49 02 01 39\n7E9 06 62 F1 8C 61 62 63"),
+            ("010C", "7E8 10 14 49 02 01 39"),
+            ("010C", "18DAF110 06 62 F1 8C 61 62 63"),
         ] {
-            r.event(&mut elm(Dir::Tx, "010C"));
+            r.event(&mut elm(Dir::Tx, command));
             // The old response and the following identification request were lost.
             let mut rx = elm(Dir::Rx, raw);
             r.event(&mut rx);
