@@ -2,8 +2,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Every call to the program answers "nothing" (the page has no Tauri here).
+const listPorts = vi.hoisted(() => vi.fn());
 vi.mock("./api", () => ({
-  api: new Proxy({}, { get: () => () => Promise.resolve(undefined) }),
+  api: new Proxy({}, { get: (_, key) => key === "listPorts" ? listPorts : () => Promise.resolve(undefined) }),
   isTauri: () => false,
 }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn(), revealItemInDir: vi.fn() }));
@@ -18,6 +19,67 @@ afterEach(() => {
 });
 
 describe("Connection screen on a real page", () => {
+  it("updates connection stages in place and hides identification on Demo or a vehicle error", async () => {
+    const { t } = await import("./i18n");
+    const { state, emit } = await import("./store");
+    const { mount, noteConnectStage, markDisconnected } = await import("./views/connection");
+    const root = document.getElementById("app")!;
+    state.connection = "connecting";
+    const unmount = mount(root);
+    try {
+      const stage = () => root.querySelector('[role=status] strong');
+      const first = stage();
+      expect(first?.textContent).toBe(t("connection.stages.adapter"));
+      noteConnectStage(state.connectionId);
+      expect(stage()).toBe(first);
+      expect(stage()?.textContent).toBe(t("connection.stages.vehicle"));
+      state.connection = "connected";
+      state.adapter = { transport: "serial", supported_pids: [], unsupported_at: [], likely_clone: false, version: "", protocol: "", protocol_number: "" };
+      state.identifyingVehicle = true;
+      emit("connection");
+      expect(stage()?.textContent).toBe(t("connection.stages.identify"));
+      const details = root.querySelector<HTMLDetailsElement>("details.help")!;
+      details.open = true;
+      state.identifyingVehicle = false;
+      emit("connection");
+      expect(stage()).toBeNull();
+      expect(details.isConnected && details.open).toBe(true);
+      state.identifyingVehicle = true;
+      state.vehicleError = { code: "file", message: "offline" };
+      emit("connection");
+      expect(stage()).toBeNull();
+      state.vehicleError = null;
+      state.adapter = { ...state.adapter, transport: "Demo" };
+      emit("connection");
+      expect(stage()).toBeNull();
+    } finally {
+      unmount();
+      markDisconnected();
+    }
+  });
+
+  it("ignores older serial port results and completions after unmount", async () => {
+    const { mount } = await import("./views/connection");
+    const { t } = await import("./i18n");
+    localStorage.setItem("connectionForm", JSON.stringify({ kind: "serial" }));
+    const root = document.getElementById("app")!;
+    const waiting: ((items: unknown[]) => void)[] = [];
+    listPorts.mockImplementation(() => new Promise(resolve => waiting.push(resolve)));
+    const unmount = mount(root);
+    const refresh = () => [...root.querySelectorAll("button")].find(b => b.textContent === t("common.refresh"))!.click();
+    refresh();
+    waiting[1]([{ name: "COM2", kind: "usb" }]);
+    await vi.waitFor(() => expect(root.textContent).toContain("COM2"));
+    waiting[0]([{ name: "COM1", kind: "usb" }]);
+    await Promise.resolve();
+    expect(root.textContent).not.toContain("COM1");
+    refresh();
+    unmount();
+    waiting[2]([{ name: "COM3", kind: "usb" }]);
+    await Promise.resolve();
+    expect(root.textContent).toContain("COM2");
+  });
+
   it("first steps lead straight to the three usual goals, connected or not", async () => {
     const { setLang } = await import("./i18n");
     setLang("pt-BR");

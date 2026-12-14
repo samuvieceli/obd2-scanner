@@ -141,7 +141,10 @@ export const IGNITION_HINT_AFTER_MS = 10_000;
 /** When the connection in progress reached the car search (the adapter answered). */
 let vehicleSearchSince: { connectionId: number; at: number } | null = null;
 /** Current user-facing connection stage and last connect error. */
-let connectStage: "adapter" | "vehicle" | "identify" | null = null;
+let connectStage: "adapter" | "vehicle" | null = null;
+let initialConnection: number | null = null;
+let initialRead = 0;
+export const awaitingIdentification = () => initialConnection === state.connectionId || state.identifyingVehicle;
 let lastConnectError: string | null = null;
 
 /** The backend says the adapter answered and the program now looks for the car. */
@@ -178,7 +181,13 @@ let nextIdentityCheck = 0;
 
 /** Suspend the window's data producers as soon as the worker loses contact. */
 export function suspendCarForLinkChange() {
-  if (isDemo() || state.identifyingVehicle) return;
+  if (isDemo()) return;
+  if (awaitingIdentification()) {
+    initialConnection = state.connectionId;
+    initialRead++;
+    state.identifyingVehicle = false;
+    return;
+  }
   const previousSave = identityCheck?.connectionId === state.connectionId ? identityCheck.previousSave : state.carSave;
   identityCheck?.cancel.abort();
   identityCheck = { id: ++nextIdentityCheck, connectionId: state.connectionId, previousSave, cancel: new AbortController() };
@@ -208,6 +217,7 @@ function confirmVehicle(question: string, recording: string | null) {
 export async function recheckVehicle(reconnectedAdapter: AdapterInfo | null, manual = false): Promise<VehicleInfo | undefined> {
   if (state.connection !== "connected" || (manual && state.identifyingVehicle)) return;
   if (reconnectedAdapter) state.adapter = reconnectedAdapter;
+  if (manual && awaitingIdentification() && !isDemo()) return identifyVehicleAfterConnect();
   const { connectionId, linkRevision, adapter } = state;
   if (isDemo()) {
     const info = await api.readVehicleInfo();
@@ -309,12 +319,32 @@ function keepProtocol() {
 }
 
 /** A new manual link must identify its car before an unfinished trip can resume. */
-export async function identifyVehicleAfterConnect() {
-  if (!state.identifyingVehicle || state.connection !== "connected" || state.vehicleError || state.link) return;
+export async function identifyVehicleAfterConnect(): Promise<VehicleInfo | undefined> {
+  if (!awaitingIdentification() || state.connection !== "connected" || state.vehicleError || state.link || isDemo()) return;
   const { connectionId, linkRevision, adapter } = state;
-  const current = () => state.identifyingVehicle && currentLink(connectionId, linkRevision) && state.adapter === adapter && !state.link;
-  const info = await api.readVehicleInfo().catch(() => undefined);
-  if (!current() || !info) return;
+  const read = ++initialRead;
+  initialConnection = connectionId;
+  state.identifyingVehicle = true;
+  emit("connection");
+  const current = () => read === initialRead && currentLink(connectionId, linkRevision) && state.adapter === adapter && !state.link;
+  try {
+    const info = await api.readVehicleInfo();
+    if (!current() || !info?.identity) return;
+    await acceptInitialVehicle(info, current, connectionId, linkRevision);
+    if (!current()) return;
+    initialConnection = null;
+    return info;
+  } catch (error) {
+    if (current()) toast(errorText(error), "error");
+  } finally {
+    if (current()) {
+      state.identifyingVehicle = false;
+      emit("connection");
+    }
+  }
+}
+
+async function acceptInitialVehicle(info: VehicleInfo, current: () => boolean, connectionId: number, linkRevision: number) {
   const trip = activeJourney;
   const vin = normalizeVin(info?.identity.vin);
   let sameTripCar = false;
@@ -339,10 +369,8 @@ export async function identifyVehicleAfterConnect() {
       }
     }
   }
-  if (info) {
-    state.vehicle = info;
-    void loadMaker();
-  }
+  state.vehicle = info;
+  void loadMaker();
   if (sameTripCar) {
     // No VIN, but the person said it is the car of the running trip.
     if (trip) setActiveProfile(trip.meta.profileId);
@@ -352,11 +380,11 @@ export async function identifyVehicleAfterConnect() {
   } else {
     reportVin(info?.identity.vin ?? null);
   }
-  state.identifyingVehicle = false;
-  emit("connection");
 }
 
 export function markDisconnected() {
+  initialConnection = null;
+  initialRead++;
   if (isDemo()) {
     resetLiveData();
     state.logs.length = 0;
@@ -390,7 +418,16 @@ export async function disconnectCurrent() {
   try {
     await api.disconnect();
   } catch (error) {
-    if (state.connectionId === attempt) state.connectionId = previous;
+    if (state.connectionId === attempt) {
+      state.connectionId = previous;
+      // A reply may have arrived while this connection was being cancelled.
+      if (state.identifyingVehicle) {
+        initialRead++;
+        initialConnection = previous;
+        state.identifyingVehicle = false;
+        emit("connection");
+      }
+    }
     throw error;
   }
   if (state.connectionId === attempt) markDisconnected();
@@ -401,6 +438,9 @@ export function mount(root: HTMLElement) {
   let ports: PortInfo[] = [];
   let bleDevices: BleDevice[] = [];
   let scanning = false;
+  let disposed = false;
+  let portRequest = 0;
+  let bleRequest = 0;
   let demoFirstStepsHidden: boolean | undefined;
   let showAllBle = false;
 
@@ -422,6 +462,20 @@ export function mount(root: HTMLElement) {
   };
   const hintTicker = window.setInterval(showIgnitionHint, 1000);
 
+  const protocolStage = h("strong");
+  const identification = h("div", { role: "status" });
+  const reading = h("strong", null, t("connection.stages.identify"));
+  const retryIdentity = h("div", { class: "alert alert-warning" },
+    h("span", null, t("connection.identityFailed")),
+    button(t("connection.retryVehicle"), () => void identifyVehicleAfterConnect(), "primary"),
+  );
+  const updateStage = () => {
+    protocolStage.textContent = t(`connection.stages.${connectStage ?? "adapter"}`);
+    const visible = state.connection === "connected" && !isDemo() && !state.link && !state.vehicleError && awaitingIdentification();
+    const child = visible ? (state.identifyingVehicle ? reading : retryIdentity) : null;
+    if (child !== identification.firstChild) identification.replaceChildren(...(child ? [child] : []));
+    identification.hidden = !visible;
+  };
   let vehicleErrorMsg: HTMLElement | null = null;
   let connectBtn: HTMLButtonElement | null = null;
   const mainBox = h("div");
@@ -438,6 +492,11 @@ export function mount(root: HTMLElement) {
     }
   };
   const selectKind = (k: Kind) => {
+    if (k !== form.kind) {
+      portRequest++;
+      bleRequest++;
+      scanning = false;
+    }
     form.kind = k;
     saveForm(form);
     syncKindButtons();
@@ -483,6 +542,7 @@ export function mount(root: HTMLElement) {
   );
 
   const renderFormArea = () => {
+    updateStage();
     clear(mainBox);
     vehicleErrorMsg = null;
     connectBtn = null;
@@ -571,27 +631,37 @@ export function mount(root: HTMLElement) {
     if (!form.port || !ports.some((p) => p.name === form.port)) form.port = ports[0]?.name ?? "";
   };
   const refreshPorts = async () => {
+    const request = ++portRequest;
+    const current = () => !disposed && request === portRequest && form.kind === "serial" && state.connection === "disconnected";
     try {
-      ports = await api.listPorts();
+      const result = await api.listPorts();
+      if (!current()) return;
+      ports = result;
     } catch (e) {
+      if (!current()) return;
       toast(errorText(e), "error");
       ports = [];
     }
-    if (form.kind === "serial") render();
+    renderFormArea();
   };
 
   const scanBle = async () => {
     if (scanning) return;
+    const request = ++bleRequest;
+    const current = () => !disposed && request === bleRequest && form.kind === "ble";
     scanning = true;
-    render();
+    renderFormArea();
     try {
-      bleDevices = await api.scanBle(5);
+      const devices = await api.scanBle(5);
+      if (!current()) return;
+      bleDevices = devices;
     } catch (e) {
+      if (!current()) return;
       toast(errorText(e), "error");
       bleDevices = [];
     }
     scanning = false;
-    if (form.kind === "ble") render();
+    if (state.connection === "disconnected") renderFormArea();
   };
 
   const numberField = (label: string, value: number, set: (v: number) => void, min = 100, max = 60000) =>
@@ -817,7 +887,6 @@ export function mount(root: HTMLElement) {
       }, "secondary");
       actions.append(cancel);
     }
-    const stageKey = connectStage ?? "adapter";
     const stageBox = state.connection === "connecting"
       ? h(
           "div",
@@ -826,7 +895,7 @@ export function mount(root: HTMLElement) {
           h(
             "div",
             { class: "grow" },
-            h("strong", null, t(`connection.stages.${stageKey}`)),
+            protocolStage,
             h("p", { class: "small muted" }, t("connection.stages.sequence")),
           ),
         )
@@ -889,7 +958,7 @@ export function mount(root: HTMLElement) {
     if (attempt !== state.connectionId) return;
     vehicleSearchSince = null;
     if (res) {
-      connectStage = isDemo() ? null : "identify";
+      connectStage = null;
       lastConnectError = null;
       reconnectOff = res.reconnectOff;
       setProblemPanel(null);
@@ -903,10 +972,8 @@ export function mount(root: HTMLElement) {
       state.vehicleError = res.vehicleError;
       toast(t("connection.connected", { transport: res.adapter.transport }), "ok");
       void applyLinkProfile();
-      state.identifyingVehicle = !isDemo();
-      if (state.identifyingVehicle) void identifyVehicleAfterConnect().finally(() => {
-        if (attempt === state.connectionId) connectStage = null;
-      });
+      initialConnection = isDemo() ? null : attempt;
+      if (!isDemo()) void identifyVehicleAfterConnect();
       else if (!res.vehicleError) void api.readVehicleInfo().then((info) => {
         if (!currentLink(attempt, res.linkRevision) || state.adapter !== res.adapter) return;
         state.vehicle = info;
@@ -924,6 +991,7 @@ export function mount(root: HTMLElement) {
     const a = state.adapter!;
     const card = section(
       t("connection.connected", { transport: a.transport }),
+      identification,
       quickCheckBox(),
       h(
         "details",
@@ -951,7 +1019,7 @@ export function mount(root: HTMLElement) {
     if (state.vehicleError) {
       const retry = button(t("connection.retryVehicle"), async () => {
         const { connectionId, linkRevision } = state;
-        const established = !isDemo() && !state.identifyingVehicle;
+        const established = !isDemo() && !awaitingIdentification();
         const info = await busy(retry, async () => {
           if (established) await setRecordingSuspended(connectionId, linkRevision, true);
           if (currentLink(connectionId, linkRevision)) return api.retryVehicle();
@@ -1127,6 +1195,7 @@ export function mount(root: HTMLElement) {
   let shown = shownFor();
   const onConnection = () => {
     if (shownFor() === shown) {
+      updateStage();
       if (vehicleErrorMsg) vehicleErrorMsg.textContent = t(state.polling ? "connection.vehicleWaiting" : "connection.vehicleNoResponse");
       return;
     }
@@ -1137,6 +1206,7 @@ export function mount(root: HTMLElement) {
   if (form.kind === "serial") refreshPorts();
   const offs = [on("connection", onConnection), on("log", scheduleLog)];
   return () => {
+    disposed = true;
     window.clearInterval(hintTicker);
     cancelAnimationFrame(logRaf);
     linkOff?.();
