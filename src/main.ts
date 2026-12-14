@@ -6,11 +6,11 @@ import { loadExportPrivacy } from "./privacy";
 
 import { api, events, isTauri } from "./api";
 import { getLang, LANGS, onLangChange, pidText, t, type Lang } from "./i18n";
-import { emit, hasActiveTest, invalidateLiveReadings, isDemo, on, pushFrame, pushLog, readKeys, state } from "./store";
-import { busy, button, clear, confirmSheet, fmtValue, h, installTooltips, toast, errorText, unitOf } from "./ui";
+import { emit, invalidateLiveReadings, isDemo, on, pushFrame, pushLog, readKeys, state } from "./store";
+import { busy, button, clear, confirmSheet, fmtValue, h, installTooltips, reanchorToasts, toast, errorText, unitOf } from "./ui";
 import { applyTheme, getTheme, type Theme } from "./theme";
 import { enterDemoProfile, leaveDemoProfile, prefs, setActiveProfile } from "./prefs";
-import { changeLanguage } from "./units";
+import { changeLanguage, languageLocked } from "./units";
 import { activeAlerts, getActiveAlerts, getAlertHistory, initAlerts } from "./alerts";
 import { initTrip } from "./trip";
 import { initEnginePrompt } from "./views/engine-settings";
@@ -213,6 +213,7 @@ function openAlertsSummary() {
   const fmtReading = (key: string, val: number) => `${fmtValue(key, val)} ${unitOf(key)}`.trim();
   const close = () => {
     off();
+    reanchorToasts(dialog);
     dialog.close();
     dialog.remove();
     focusStatus();
@@ -553,16 +554,18 @@ function layout() {
     },
     p.profiles.map((x) => h("option", { value: x.id, selected: x.id === p.activeProfile }, x.name)),
   );
-  const langDisabled = () => isDemo() || hasActiveTest() || state.recording.recording;
   const langSelect = h(
     "select",
     {
       id: "side-lang",
       class: "lang-select",
       "aria-label": t("settings.language"),
-      disabled: langDisabled(),
+      disabled: languageLocked(),
       title: t("settings.languageHelp"),
-      onchange: (e: Event) => changeLanguage((e.target as HTMLSelectElement).value as Lang),
+      onchange: (e: Event) => {
+        const sel = e.target as HTMLSelectElement;
+        if (!changeLanguage(sel.value as Lang)) sel.value = getLang();
+      },
     },
     LANGS.map((l) => h("option", { value: l.id, selected: l.id === getLang(), title: l.label }, l.short)),
   );
@@ -653,7 +656,7 @@ async function boot() {
     const picker = document.getElementById("side-profile") as HTMLSelectElement | null;
     if (picker) picker.disabled = state.connection !== "disconnected";
     const langSel = document.getElementById("side-lang") as HTMLSelectElement | null;
-    if (langSel) langSel.disabled = isDemo() || hasActiveTest() || state.recording.recording;
+    if (langSel) langSel.disabled = languageLocked();
     const nowConnected = state.connection === "connected";
     if (nowConnected !== lastConnected) {
       lastConnected = nowConnected;
@@ -667,10 +670,14 @@ async function boot() {
   });
   const syncLangSelect = () => {
     const langSel = document.getElementById("side-lang") as HTMLSelectElement | null;
-    if (langSel) langSel.disabled = isDemo() || hasActiveTest() || state.recording.recording;
+    if (langSel) {
+      langSel.disabled = languageLocked();
+      langSel.value = getLang();
+    }
   };
   on("recording", syncLangSelect);
   on("test-state", syncLangSelect);
+  on("car-save", syncLangSelect);
   await events.liveFrame((f) => {
     if (state.playback || state.connection !== "connected" || f.connection_id !== state.connectionId || state.recheckingVehicle || state.link) return;
     pushFrame(f);
@@ -765,6 +772,7 @@ async function boot() {
         resumeDebugEvents();
         resumeJourneyAfterClose();
         requestingClose = false;
+        reanchorToasts(closeDialog);
         closeDialog.close();
         const target = closeOpener;
         closeOpener = null;

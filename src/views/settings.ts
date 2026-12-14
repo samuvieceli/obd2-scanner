@@ -3,7 +3,7 @@ import { setExportPrivacy } from "../privacy";
 import { linkSettingsSection } from "./link-optimization";
 import { fmtNum, getLang, LANGS, t, type Lang } from "../i18n";
 import { openSafetyNotice } from "./safety";
-import { emit, hasActiveTest, isDemo, notSaving, on, state } from "../store";
+import { emit, isDemo, notSaving, on, state } from "../store";
 import { applyTheme, getTheme, THEME_SWATCH, THEMES, type Theme } from "../theme";
 import { baseUnitOf, busy, button, clear, confirmSheet, errorText, h, infoTip, section, toast, unitOf } from "../ui";
 import { debugSection } from "./debug-mode";
@@ -11,7 +11,7 @@ import { debugOn, setDebugOn } from "../debuglog";
 import { DEFAULT_ALERTS, STANDARD_PROFILE, newProfile, prefs, profile, replacePrefs, saveEngineSettings, savePrefs, saveProfile as updateProfile, setActiveProfile, setFuelRegion, type AlertRule, type FuelType, type Profile } from "../prefs";
 import { engineInputs, focusEngineField } from "./engine-settings";
 import { calibratedFills, resetCalibration } from "../trip";
-import { changeLanguage, displayUnit, fromDisplay, saveUnits, toDisplay, UNIT_CHOICES, UNIT_PRESETS, units, type UnitPrefs } from "../units";
+import { changeLanguage, displayUnit, fromDisplay, languageLocked, saveUnits, toDisplay, UNIT_CHOICES, UNIT_PRESETS, units, type UnitPrefs } from "../units";
 import { pidText } from "../i18n";
 import { CURRENCY } from "../cost";
 import { FUEL_REGIONS, FUELS, isFuelRegion, regionFuels } from "../fuels";
@@ -242,10 +242,11 @@ function profilesSection(offs: (() => void)[]): HTMLElement {
         h("input", {
           type: "text",
           value: p.name,
-          disabled: p.id === STANDARD_PROFILE,
+          disabled: p.id === STANDARD_PROFILE || !canImportVehicleData(),
           maxlength: 40,
           onchange: (e: Event) => {
-            const name = (e.target as HTMLInputElement).value.trim();
+            const input = e.target as HTMLInputElement;
+            const name = input.value.trim();
             if (name && canImportVehicleData() && profile().id === p.id && p.id !== STANDARD_PROFILE) {
               const current = prefs();
               try {
@@ -259,6 +260,8 @@ function profilesSection(offs: (() => void)[]): HTMLElement {
                 .catch((error) => toast(errorText(error), "error"));
               emit("profile");
               render();
+            } else {
+              input.value = p.name;
             }
           },
         }),
@@ -753,13 +756,17 @@ export function mount(root: HTMLElement) {
   const lang = h(
     "select",
     {
-      disabled: isDemo() || notSaving() || hasActiveTest() || state.recording.recording,
-      onchange: (e: Event) => changeLanguage((e.target as HTMLSelectElement).value as Lang),
+      disabled: languageLocked(),
+      onchange: (e: Event) => {
+        const sel = e.target as HTMLSelectElement;
+        if (!changeLanguage(sel.value as Lang)) sel.value = getLang();
+      },
     },
     LANGS.map((l) => h("option", { value: l.id, selected: l.id === getLang() }, l.label)),
   );
   const syncLang = () => {
-    lang.disabled = isDemo() || notSaving() || hasActiveTest() || state.recording.recording;
+    lang.disabled = languageLocked();
+    lang.value = getLang();
   };
   offs.push(on("connection", syncLang), on("car-save", syncLang), on("recording", syncLang), on("test-state", syncLang));
   const swatch = (id: Theme) =>

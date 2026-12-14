@@ -210,7 +210,7 @@ export function mount(root: HTMLElement) {
     if (!current()) return;
     const ok = await confirmSheet(t("dtc.clearConfirm"), { title: t("dtc.clearConfirmTitle"), kind: "warning", okLabel: t("dtc.clearCodes"), cancelLabel: t("common.cancel") }).catch(() => false);
     if (!ok || disposed || !current()) return;
-    const res = await busy(clearBtn, async () => {
+    await busy(clearBtn, async () => {
       try {
         await api.clearDtcs(connectionId, linkRevision);
       } catch (e) {
@@ -219,9 +219,7 @@ export function mount(root: HTMLElement) {
         if (demo && (e as { code?: string })?.code === "engine_running") throw new Error(`${errorText(e)} ${t("dtc.engineRunningDemo")}`);
         throw e;
       }
-      return true;
-    });
-    if (res && current()) {
+      if (!current()) return;
       invalidateDiagnostics();
       state.dtcs = null;
       state.freeze = null;
@@ -229,8 +227,7 @@ export function mount(root: HTMLElement) {
       // Clearing also resets the readiness monitors: the old list is stale.
       state.readiness = null;
       emit("dtcs");
-      // Read again to show whether the codes are really gone. Permanent
-      // codes stay by design: the ECU erases them after a few clean drives.
+      // Read again inside busy() to show whether the codes are really gone.
       const latest = diagnosticRequest("dtcs");
       const after = await api.readDtcs(getLang()).catch(() => null);
       if (!latest()) return;
@@ -239,10 +236,12 @@ export function mount(root: HTMLElement) {
       const back = after ? after.stored.length + after.pending.length : 0;
       const checked = after && after.storedAvailable !== false && after.pendingAvailable !== false;
       toast(back ? t("dtc.clearedSomeBack", { count: back }) : checked ? t("dtc.clearedConfirmed") : t("dtc.cleared"), back || !checked ? "info" : "ok");
-      renderLists();
-      renderFreeze();
-      renderMode06();
-    }
+      if (!disposed) {
+        renderLists();
+        renderFreeze();
+        renderMode06();
+      }
+    });
   }, "danger");
   const ffBtn = button(t("dtc.readFreezeFrame"), async () => {
     const latest = diagnosticRequest("freeze");
