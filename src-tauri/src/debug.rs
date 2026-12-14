@@ -38,6 +38,25 @@ static CAPTURE: Mutex<Option<HistoryVehicle>> = Mutex::new(None);
 static DEADLINE: Mutex<Option<u64>> = Mutex::new(None);
 static DEADLINE_CHANGED: Condvar = Condvar::new();
 
+/// Serialize profile deletion with start, stop, rename and crash recovery.
+/// Never carry the capture or writer mutex into history I/O.
+pub(crate) fn with_stable_diary<T>(
+    vehicle: &HistoryVehicle,
+    action: impl FnOnce(Option<&str>) -> CmdResult<T>,
+) -> CmdResult<T> {
+    let _lifecycle = DEADLINE.lock().unwrap();
+    if CAPTURE
+        .lock()
+        .unwrap()
+        .as_ref()
+        .is_some_and(|owner| owner.belongs_to(vehicle))
+    {
+        return Err(CmdError::other("debug_in_use", "profile diary active"));
+    }
+    let active = DIARY.status().session;
+    action(active.as_deref())
+}
+
 /// Closes the previous vehicle's diary before the link can take new readings.
 pub(crate) fn suspend_vehicle_capture(state: &AppState) {
     suspend_vehicle_capture_scoped(state, None);

@@ -575,6 +575,62 @@ mod tests {
     }
 
     #[test]
+    fn profile_preflight_preserves_recordings_until_all_owners_are_known() {
+        let app = state();
+        let root = root(&app).unwrap();
+        let target = profile_without_vin();
+        let other = HistoryVehicle {
+            profile_id: Some("other".into()),
+            ..Default::default()
+        };
+        let a = root.join(record(&app, now_ms(), target.clone()));
+        let b = root.join(record(&app, now_ms(), other));
+        let diaries = root.join("diaries");
+        *app.debug_dir.lock().unwrap() = Some(diaries.clone());
+        let owner = diaries
+            .join("2026-01-02_00-00-00")
+            .join(obd_ai::debug::writer::Recorder::OWNER_FILE);
+        fs::create_dir_all(owner.parent().unwrap()).unwrap();
+        fs::write(&owner, b"{").unwrap();
+        {
+            let mut r = app.recorder.lock().unwrap();
+            r.start(Session::default(), target.clone());
+            r.push(Frame::default(), std::time::Instant::now());
+            r.stop();
+        }
+        let blocked = || {
+            assert!(remove_profile_data_inner(&app, &target).is_err());
+            assert!(a.join(SESSION_FILE).exists() && b.join(SESSION_FILE).exists());
+            assert!(app.recorder.lock().unwrap().last.is_some());
+            assert!(owner.exists());
+        };
+        blocked();
+        write_json(&owner, &target).unwrap();
+        let meta = b.join(META_FILE);
+        let original = fs::read(&meta).unwrap();
+        fs::write(&meta, b"broken").unwrap();
+        blocked();
+        fs::write(&meta, original).unwrap();
+        app.recorder.lock().unwrap().pending_save = Some(crate::recorder::PendingSave {
+            debug: None,
+            error: None,
+        });
+        blocked();
+        app.recorder.lock().unwrap().pending_save = None;
+        app.recorder
+            .lock()
+            .unwrap()
+            .start(Session::default(), target.clone());
+        blocked();
+        app.recorder.lock().unwrap().stop();
+        remove_profile_data_inner(&app, &target).unwrap();
+        assert!(!a.exists() && !owner.exists());
+        assert!(b.join(SESSION_FILE).exists());
+        assert!(app.recorder.lock().unwrap().last.is_none());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn passo1_then_passo2_creates_unified_meta_report_and_markdown() {
         let state = state();
         let root = root(&state).unwrap();

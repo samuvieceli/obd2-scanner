@@ -62,6 +62,7 @@ export function isEmpty(d: ProfileData): boolean {
  */
 export async function deleteProfile(p: Profile, d: ProfileData, feedback?: {
   reconfirm: (latest: ProfileData) => Promise<boolean>;
+  nativeFailure?: (error: unknown) => void;
   partial: (removed: ProfileData, pending: number) => void;
 }): Promise<boolean> {
   if (p.id === STANDARD_PROFILE || prefs().profiles.length <= 1) return false;
@@ -76,11 +77,14 @@ export async function deleteProfile(p: Profile, d: ProfileData, feedback?: {
       d = latest;
       latest = await profileData(p);
     }
-    for (const id of d.history) {
-      await api.historyDelete(id);
-      done.history.push(id);
+    // The native command validates the entire inventory before deleting anything.
+    try {
+      await api.historyRemoveProfileData({ profileId: p.id, profileName: p.name, vin: p.vin, demo: false, timeZone: null });
+    } catch (error) {
+      feedback?.nativeFailure?.(error);
+      return false;
     }
-    await api.historyRemoveProfileData({ profileId: p.id, profileName: p.name, vin: p.vin, demo: false, timeZone: null });
+    done.history = [...d.history];
     if (!clearDrives(p.id)) return false;
     done.drives = d.drives;
     if (!savePerfResults(loadPerfResults().filter((r) => (r.profileId ?? FIRST_PROFILE) !== p.id))) return false;

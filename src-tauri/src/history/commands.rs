@@ -61,28 +61,63 @@ pub(super) fn remove_profile_data_inner(
     vehicle: &HistoryVehicle,
 ) -> CmdResult<()> {
     check_not_demo_history(state)?;
-    // Canonical lock order: derived_io -> history_io (prevents racing with postprocess-worker).
-    let _build = state.derived_io.lock().unwrap();
-    let _archive = state.history_io.lock().unwrap();
-    state
-        .recorder
-        .lock()
-        .unwrap()
-        .remove_profile_data(vehicle)?;
-    let root = root(state)?;
-    for item in list(&root)?
-        .into_iter()
-        .filter(|item| item.vehicle.belongs_to(vehicle))
-    {
-        remove_original_debug(state, &item)?;
-        remove_item(&root, &item)?;
+    if vehicle.identified_profile_id().is_none() || vehicle.demo {
+        return Err(io_error("missing vehicle profile"));
     }
-    let debug_root = state.debug_dir.lock().unwrap().clone();
-    if let Some(debug_root) = debug_root {
-        let active = crate::debug::DIARY.status().session;
-        remove_profile_diaries(&debug_root, vehicle, active.as_deref())?;
-    }
-    Ok(())
+    crate::debug::with_stable_diary(vehicle, |active| {
+        // Diary lifecycle -> derived -> history -> recorder. The recorder stays
+        // locked across deletion so a new capture cannot start after validation.
+        let _build = state.derived_io.lock().unwrap();
+        let _archive = state.history_io.lock().unwrap();
+        let root = root(state)?;
+        let mut targets = Vec::new();
+        if root.try_exists().map_err(io_error)? {
+            for folder in fs::read_dir(&root).map_err(io_error)? {
+                let folder = folder.map_err(io_error)?;
+                let name = folder.file_name();
+                let Some(id) = name.to_str() else { continue };
+                let kind = if valid_uuid(id) {
+                    Kind::Session
+                } else if debug::valid_session(id) {
+                    Kind::Debug
+                } else {
+                    continue;
+                };
+                let dir = folder.path();
+                let meta = dir.join(kind.metadata());
+                // A previous deletion may have removed the last file.
+                if !meta.try_exists().map_err(io_error)?
+                    && fs::read_dir(&dir).map_err(io_error)?.next().is_none()
+                {
+                    continue;
+                }
+                let item: HistoryEntry = read_json(&meta)?;
+                if item.id != format!("{}:{id}", kind.tag())
+                    || item.kind != kind
+                    || item.vehicle.demo
+                {
+                    return Err(io_error("invalid history owner"));
+                }
+                if item.vehicle.belongs_to(vehicle) {
+                    if active == Some(id) {
+                        return Err(CmdError::other("debug_in_use", "profile diary active"));
+                    }
+                    targets.push((dir, kind.metadata()));
+                }
+            }
+        }
+        let debug_root = state.debug_dir.lock().unwrap().clone();
+        if let Some(debug_root) = debug_root {
+            targets.extend(profile_diaries(&debug_root, vehicle, active)?);
+        }
+        let mut recorder = state.recorder.lock().unwrap();
+        recorder.check_profile_removal(vehicle)?;
+        for (dir, owner) in targets {
+            remove_owned_dir(&dir, owner)
+                .map_err(|e| CmdError::other("history_partial", e.message))?;
+        }
+        recorder.remove_profile_data(vehicle)
+    })
 }
 
 #[tauri::command]
@@ -97,14 +132,15 @@ pub(crate) async fn history_remove_profile_data(
     blocking(move || remove_profile_data_inner(&app.state::<AppState>(), &vehicle)).await
 }
 
-fn remove_profile_diaries(
+fn profile_diaries(
     root: &Path,
     vehicle: &HistoryVehicle,
     active: Option<&str>,
-) -> CmdResult<()> {
+) -> CmdResult<Vec<(PathBuf, &'static str)>> {
+    let mut targets = Vec::new();
     let entries = match fs::read_dir(root) {
         Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(targets),
         Err(error) => return Err(io_error(error)),
     };
     let owner_file = obd_ai::debug::writer::Recorder::OWNER_FILE;
@@ -127,26 +163,33 @@ fn remove_profile_diaries(
         }
         if active == Some(id) {
             return Err(CmdError::other(
-                "history_io",
+                "debug_in_use",
                 "the profile's diary is still active",
             ));
         }
-        // Retain ownership until after the capture files are gone. A partial
-        // deletion can then be retried without losing the profile association.
-        for child in fs::read_dir(&path).map_err(io_error)? {
-            let child = child.map_err(io_error)?;
-            if child.file_name() == owner_file {
-                continue;
-            }
-            if child.file_type().map_err(io_error)?.is_dir() {
-                fs::remove_dir_all(child.path()).map_err(io_error)?;
-            } else {
-                fs::remove_file(child.path()).map_err(io_error)?;
-            }
-        }
-        fs::remove_file(owner_path).map_err(io_error)?;
-        fs::remove_dir(&path).map_err(io_error)?;
+        targets.push((path, owner_file));
     }
+    Ok(targets)
+}
+
+fn remove_owned_dir(path: &Path, owner_file: &str) -> CmdResult<()> {
+    let owner_path = path.join(owner_file);
+    files::verify_target(&owner_path, false)?;
+    // Retain ownership until after the capture files are gone. A partial
+    // deletion can then be retried without losing the profile association.
+    for child in fs::read_dir(path).map_err(io_error)? {
+        let child = child.map_err(io_error)?;
+        if child.file_name() == owner_file {
+            continue;
+        }
+        if child.file_type().map_err(io_error)?.is_dir() {
+            fs::remove_dir_all(child.path()).map_err(io_error)?;
+        } else {
+            fs::remove_file(child.path()).map_err(io_error)?;
+        }
+    }
+    fs::remove_file(owner_path).map_err(io_error)?;
+    fs::remove_dir(path).map_err(io_error)?;
     Ok(())
 }
 
@@ -627,10 +670,21 @@ mod profile_deletion_tests {
             .open(&diary)
             .unwrap();
 
-        assert!(remove_profile_diaries(&root, &target, None).is_err());
+        let later = root.join("2026-01-04_00-00-00");
+        fs::create_dir(&later).unwrap();
+        write_json(&later.join(owner_file), &target).unwrap();
+        assert!(profile_diaries(&root, &target, Some("2026-01-04_00-00-00")).is_err());
+        assert!(user_dir.join(owner_file).exists() && later.join(owner_file).exists());
+        let remove = || -> CmdResult<()> {
+            for (dir, owner) in profile_diaries(&root, &target, None)? {
+                remove_owned_dir(&dir, owner)?;
+            }
+            Ok(())
+        };
+        assert!(remove().is_err());
         assert!(user_dir.join(owner_file).exists());
         drop(lock);
-        remove_profile_diaries(&root, &target, None).unwrap();
+        remove().unwrap();
         assert!(!user_dir.exists());
         assert!(other_dir.join(owner_file).exists());
         assert!(unowned_dir.exists());
