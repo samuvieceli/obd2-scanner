@@ -573,7 +573,15 @@ fn prune_root(root: &Path, keep: &str, max: u64) {
         if total <= max {
             break;
         }
-        if id != keep && std::fs::remove_dir_all(root.join(&id)).is_ok() {
+        // An owned source is still awaiting publication in History.
+        if id != keep
+            && root
+                .join(&id)
+                .join(Recorder::OWNER_FILE)
+                .try_exists()
+                .is_ok_and(|exists| !exists)
+            && std::fs::remove_dir_all(root.join(&id)).is_ok()
+        {
             total = total.saturating_sub(bytes);
         }
     }
@@ -606,6 +614,7 @@ mod tests {
             .start_owned_until(&root, Privacy::Private, json!({}), now_ms() + 60_000, owner)
             .unwrap();
         rec.stop();
+        prune_root(&root, "another-session", 0);
         assert_eq!(
             std::fs::read(root.join(&id).join(Recorder::OWNER_FILE)).unwrap(),
             owner

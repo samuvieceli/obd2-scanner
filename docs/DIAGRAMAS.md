@@ -735,6 +735,8 @@ flowchart LR
 
 ### Modo Desenvolvedor (coletor em RAM)
 
+O Histórico confere os arquivos copiados antes de publicar os metadados do diário. A origem mantém o proprietário até o fim da limpeza. Ao reiniciar, o programa compara os arquivos restantes com os arquivados e conserva as duas cópias se houver divergência. A exclusão de perfil verifica gravações, diários e salvamentos pendentes antes de remover o primeiro item.
+
 Desligado por padrão em **Configurações → Modo Desenvolvedor**. Quando ativo, o `PreConnectRing` (256 KiB / 512 eventos antes de conectar) e o `SessionDebugCollector` acumulam eventos de conexão, leitura ao vivo e resumos `perf` a cada 5 s **apenas na memória RAM**. Na tela do Modo Desenvolvedor é possível filtrar e salvar o diário manualmente (e, em sessão real, o pacote opcional acompanha o histórico se o usuário optar). Na Demonstração (P18) nada é capturado nem salvo.
 
 ```mermaid

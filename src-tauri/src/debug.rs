@@ -419,7 +419,9 @@ pub fn start_if_on(app: &AppHandle) {
     let Some(root) = state.debug_dir.lock().unwrap().clone() else {
         return;
     };
-    let _ = recover_vehicle_captures(&state);
+    if let Err(error) = recover_vehicle_captures(&state) {
+        *state.diary_recovery_error.lock().unwrap() = Some(error);
+    }
     {
         let mut deadline = DEADLINE.lock().unwrap();
         let cfg = DebugConfig::load(&root);
@@ -502,6 +504,7 @@ pub(crate) fn recover_vehicle_captures(state: &AppState) -> CmdResult<()> {
         Err(error) => return Err(CmdError::other("debug_folder", error)),
     };
     let active = DIARY.status().session;
+    let mut failure = None;
     for entry in entries {
         let Ok(entry) = entry else {
             continue;
@@ -512,11 +515,6 @@ pub(crate) fn recover_vehicle_captures(state: &AppState) -> CmdResult<()> {
         };
         if active.as_deref() == Some(id) {
             continue;
-        }
-        match history::has_debug_archive(state, id) {
-            Ok(true) => continue,
-            Ok(false) => {}
-            Err(_) => continue,
         }
         let path = entry.path().join(Recorder::OWNER_FILE);
         if !path.try_exists().unwrap_or(false) {
@@ -534,14 +532,15 @@ pub(crate) fn recover_vehicle_captures(state: &AppState) -> CmdResult<()> {
         if !vehicle.can_archive() {
             continue;
         }
-        let Ok(info) = read::info(&root, id) else {
-            continue;
-        };
-        let start = info["started_at_unix_ms"].as_u64().unwrap_or(0);
-        let end = start.saturating_add(read::events(&root, id).last().map_or(0, |event| event.ms));
-        let _ = history::archive_debug(state, id, vehicle, end);
+        let end = read::info(&root, id).ok().map_or(0, |info| {
+            let start = info["started_at_unix_ms"].as_u64().unwrap_or(0);
+            start.saturating_add(read::events(&root, id).last().map_or(0, |event| event.ms))
+        });
+        if let Err(error) = history::archive_debug(state, id, vehicle, end) {
+            failure.get_or_insert(error);
+        }
     }
-    Ok(())
+    failure.map_or(Ok(()), Err)
 }
 
 pub(crate) fn rename_active_vehicle(state: &AppState, profile: &HistoryVehicle) -> CmdResult<()> {
@@ -633,7 +632,9 @@ pub(crate) async fn debug_status(
     blocking(move || {
         let state = app.state::<AppState>();
         let mut deadline = DEADLINE.lock().unwrap();
-        let history_error = expire_if_due(&app, &root, &mut deadline, now_ms()).err();
+        let history_error = expire_if_due(&app, &root, &mut deadline, now_ms())
+            .err()
+            .or_else(|| state.diary_recovery_error.lock().unwrap().take());
         Ok(DebugStatus {
             history_error,
             ..status(&state, &root, privacy)
@@ -867,6 +868,7 @@ fn delete_debug_sessions(state: &AppState, id: Option<String>) -> CmdResult<Debu
     }
     let root = folder(state)?;
     let privacy = state.privacy();
+    let _lifecycle = DEADLINE.lock().unwrap();
     let current = DIARY.status().session;
     if id.is_some() && id == current {
         return Err(CmdError::other("debug_in_use", "session being written"));
@@ -1010,6 +1012,69 @@ mod demo_tests {
         assert!(full_md.contains(profile_name));
 
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn recovery_checks_staged_and_published_bytes_before_cleanup() {
+        use std::fs;
+        let dir = std::env::temp_dir().join(format!("obd-recover-{}", uuid::Uuid::new_v4()));
+        let source = dir.join("debug");
+        let archive = dir.join("history");
+        let state = AppState::default();
+        *state.debug_dir.lock().unwrap() = Some(source.clone());
+        state.history_dir.set(archive.clone()).unwrap();
+        let id = "2026-01-02_00-00-00";
+        let pending = source.join(id);
+        let group = archive.join(id);
+        let stage = group.join(".copy");
+        let event = "eventos-001.jsonl";
+        let owner = br#"{"profileId":"fixture"}"#;
+        let info = br#"{"started_at_unix_ms":100}"#;
+        let original = || {
+            fs::create_dir_all(&pending).unwrap();
+            fs::write(pending.join(Recorder::OWNER_FILE), owner).unwrap();
+            fs::write(pending.join(debug::INFO_FILE), info).unwrap();
+            fs::write(pending.join(event), b"abcdef").unwrap();
+        };
+        original();
+        fs::create_dir_all(&stage).unwrap();
+        fs::write(stage.join(event), b"other").unwrap();
+        assert!(recover_vehicle_captures(&state).is_err());
+        assert_eq!(fs::read(stage.join(event)).unwrap(), b"other");
+        assert_eq!(fs::read(pending.join(event)).unwrap(), b"abcdef");
+        // Interrupted copy, then a failed publication of the metadata.
+        fs::write(stage.join(event), b"abc").unwrap();
+        fs::create_dir(group.join("debug.json")).unwrap();
+        assert!(recover_vehicle_captures(&state).is_err());
+        assert_eq!(fs::read(pending.join(Recorder::OWNER_FILE)).unwrap(), owner);
+        fs::remove_dir(group.join("debug.json")).unwrap();
+        recover_vehicle_captures(&state).unwrap();
+        assert!(!pending.exists());
+        let meta = fs::read(group.join("debug.json")).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&meta).unwrap()["vehicle"]["profileId"],
+            "fixture"
+        );
+        // Simulate a restart between the directory rename and metadata write.
+        original();
+        fs::remove_file(group.join("debug.json")).unwrap();
+        recover_vehicle_captures(&state).unwrap();
+        let published = fs::read(group.join("debug.json")).unwrap();
+        original();
+        fs::write(pending.join(event), b"changed").unwrap();
+        assert!(recover_vehicle_captures(&state).is_err());
+        assert_eq!(fs::read(pending.join(event)).unwrap(), b"changed");
+        assert_eq!(fs::read(group.join(id).join(event)).unwrap(), b"abcdef");
+        original();
+        recover_vehicle_captures(&state).unwrap();
+        fs::create_dir(&pending).unwrap();
+        fs::write(pending.join(Recorder::OWNER_FILE), owner).unwrap();
+        recover_vehicle_captures(&state).unwrap();
+        recover_vehicle_captures(&state).unwrap();
+        assert!(!pending.exists());
+        assert_eq!(fs::read(group.join("debug.json")).unwrap(), published);
+        assert_eq!(history::debug_entries(&state).len(), 1);
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
