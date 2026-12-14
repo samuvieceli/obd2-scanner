@@ -5,9 +5,11 @@
 //! asynchronously in Passo 2. Retention keeps unpinned
 //! items for up to 30 days and 1 GiB total archive size.
 
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{BufReader, BufWriter};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use obd_ai::Privacy;
@@ -37,6 +39,62 @@ pub const DIRECT_MD_FILE: &str = "COMPLETO_DIRETO.md";
 
 pub const RETENTION_MAX_AGE_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 pub const RETENTION_MAX_BYTES: u64 = 1024 * 1024 * 1024;
+
+/// Reference-counted retention holds keyed by history source folder ID.
+///
+/// Strict leaf lock: never acquires another lock or performs I/O while held,
+/// so both `history_io` and `postprocess.queue` can consult or register holds
+/// without risk of circular lock acquisition.
+#[derive(Default)]
+pub(crate) struct ProtectedSources {
+    counts: Mutex<HashMap<String, usize>>,
+}
+
+pub(crate) struct OwnedSourceGuard {
+    pins: Arc<ProtectedSources>,
+    source_id: String,
+}
+
+impl ProtectedSources {
+    pub(crate) fn hold_owned(self: &Arc<Self>, source_id: &str) -> OwnedSourceGuard {
+        let mut counts = self.counts.lock().unwrap_or_else(|e| e.into_inner());
+        *counts.entry(source_id.to_owned()).or_insert(0) += 1;
+        OwnedSourceGuard {
+            pins: Arc::clone(self),
+            source_id: source_id.to_owned(),
+        }
+    }
+
+    pub(crate) fn snapshot(&self) -> HashSet<String> {
+        self.counts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .keys()
+            .cloned()
+            .collect()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_protected(&self, source_id: &str) -> bool {
+        self.counts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(source_id)
+    }
+}
+
+impl Drop for OwnedSourceGuard {
+    fn drop(&mut self) {
+        let mut counts = self.pins.counts.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(n) = counts.get_mut(&self.source_id) {
+            if *n <= 1 {
+                counts.remove(&self.source_id);
+            } else {
+                *n -= 1;
+            }
+        }
+    }
+}
 
 pub fn now_ms() -> u64 {
     SystemTime::now()
@@ -384,13 +442,21 @@ fn valid_uuid(id: &str) -> bool {
     uuid::Uuid::parse_str(id).is_ok_and(|uuid| uuid.to_string() == id)
 }
 
-/// Pins an item after it was exported. Deleted meanwhile (the lock was let
-/// go during the export) is not an error: the file was saved.
+/// Pins an item after it was exported. Explicit deletion meanwhile (while
+/// locks were released for external I/O) is not an error: the destination
+/// file was saved and the removed source must not be recreated. Real I/O or
+/// permission failures return `history_keep_failed` so callers distinguish a
+/// completed destination file from a failed preservation update.
 fn keep_after_export(root: &Path, id: &str) -> CmdResult<()> {
     match set_saved(root, id, true) {
+        Ok(_) => Ok(()),
         Err(e) if e.code == not_found().code => Ok(()),
-        other => other.map(|_| ()),
+        Err(e) => Err(keep_failed(e)),
     }
+}
+
+fn keep_failed(error: CmdError) -> CmdError {
+    CmdError::other("history_keep_failed", error.message)
 }
 
 fn not_found() -> CmdError {
@@ -412,6 +478,25 @@ fn root(state: &AppState) -> CmdResult<PathBuf> {
 fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> CmdResult<T> {
     files::verify_target(path, false)?;
     serde_json::from_reader(BufReader::new(File::open(path).map_err(io_error)?)).map_err(io_error)
+}
+
+fn check_existing_path(path: &Path) -> CmdResult<()> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(not_found()),
+        Err(e) => Err(io_error(e)),
+    }
+}
+
+fn read_entry_json<T: serde::de::DeserializeOwned>(path: &Path) -> CmdResult<T> {
+    check_existing_path(path)?;
+    files::verify_target(path, false)?;
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(not_found()),
+        Err(e) => return Err(io_error(e)),
+    };
+    serde_json::from_reader(BufReader::new(file)).map_err(io_error)
 }
 
 fn read_optional_json<T: serde::de::DeserializeOwned>(path: &Path) -> CmdResult<Option<T>> {
@@ -441,7 +526,9 @@ const REDACTION_REVISION: u32 = 1;
 fn entry(root: &Path, id: &str) -> CmdResult<HistoryEntry> {
     let (kind, source) = parts(id)?;
     let folder = root.join(source);
-    let mut entry: HistoryEntry = read_json(&folder.join(kind.metadata()))?;
+    check_existing_path(&folder)?;
+    let meta_path = folder.join(kind.metadata());
+    let mut entry: HistoryEntry = read_entry_json(&meta_path)?;
     if entry.id != id || entry.kind != kind || entry.vehicle.demo {
         return Err(not_found());
     }
@@ -451,6 +538,7 @@ fn entry(root: &Path, id: &str) -> CmdResult<HistoryEntry> {
             entry.markdown_sizes = None;
         }
         let raw = folder.join(SESSION_FILE);
+        check_existing_path(&raw)?;
         files::verify_target(&raw, false)?;
         if entry.session_bytes == 0 {
             entry.session_bytes = session_bytes(&folder);
@@ -1268,6 +1356,438 @@ mod tests {
         delete_history_item(&app, &sid).unwrap();
         assert!(entry(&root, &sid).is_err());
 
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    fn age_entry(root: &Path, id: &str, old_ms: u64) {
+        let (kind, source) = parts(id).unwrap();
+        let mut m = entry(root, id).unwrap();
+        m.archived_at_unix_ms = old_ms;
+        m.ended_at_unix_ms = old_ms;
+        write_json(&root.join(source).join(kind.metadata()), &m).unwrap();
+    }
+
+    fn seed_debug_diary(dir: &Path, id: &str, vehicle: &HistoryVehicle, started_ms: u64) {
+        let session_dir = dir.join(id);
+        fs::create_dir_all(&session_dir).unwrap();
+        write_json(
+            &session_dir.join(obd_ai::debug::writer::Recorder::OWNER_FILE),
+            vehicle,
+        )
+        .unwrap();
+        fs::write(
+            session_dir.join(debug::INFO_FILE),
+            serde_json::json!({
+                "session_id": id,
+                "started_at_unix_ms": started_ms,
+                "app_version": "0.9.0-beta"
+            })
+            .to_string(),
+        )
+        .unwrap();
+        fs::write(
+            session_dir.join("eventos-001.jsonl"),
+            "{\"t\":\"10:00:00.000\",\"ms\":0,\"cat\":\"config\",\"text\":\"f9-test\"}\n",
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn f9_rebuild_protected_across_barriers_against_age_and_quota_prune() {
+        use std::sync::{Arc, Barrier};
+        let app = Arc::new(state());
+        let root = root(&app).unwrap();
+        let old = now_ms() - RETENTION_MAX_AGE_MS - 10_000;
+        let target = record(&app, old, profile_without_vin());
+        let sibling_age = record(&app, old, profile_without_vin());
+        let sibling_quota = record(&app, now_ms() - 1_000, profile_without_vin());
+        age_entry(&root, &format!("session:{target}"), old);
+        age_entry(&root, &format!("session:{sibling_age}"), old);
+
+        // Two barrier pairs: Step 3 (between read and Markdown write) and Step 4 (after write, before meta/consume).
+        let step3_enter = Arc::new(Barrier::new(2));
+        let step3_done = Arc::new(Barrier::new(2));
+        let step4_enter = Arc::new(Barrier::new(2));
+        let step4_done = Arc::new(Barrier::new(2));
+
+        let (app_bg, root_bg) = (Arc::clone(&app), root.clone());
+        let (s3e, s3d) = (Arc::clone(&step3_enter), Arc::clone(&step3_done));
+        let (s4e, s4d) = (Arc::clone(&step4_enter), Arc::clone(&step4_done));
+        let pruner = std::thread::spawn(move || {
+            s3e.wait();
+            {
+                let _archive = app_bg.history_io.lock().unwrap();
+                prune(&app_bg, &root_bg).unwrap();
+            }
+            s3d.wait();
+
+            s4e.wait();
+            {
+                let _archive = app_bg.history_io.lock().unwrap();
+                // Force quota prune (max_bytes = 1): protected target must survive, sibling_quota must go.
+                prune_with_limits(&app_bg, &root_bg, None, RETENTION_MAX_AGE_MS, 1).unwrap();
+            }
+            s4d.wait();
+        });
+
+        let sid = format!("session:{target}");
+        let (md, _pin) = with_fresh_analysis_pinned_with_step(
+            &app,
+            &sid,
+            true,
+            |step| {
+                if step == 3 {
+                    step3_enter.wait();
+                    step3_done.wait();
+                } else if step == 4 {
+                    step4_enter.wait();
+                    step4_done.wait();
+                }
+            },
+            |_, path, _| {
+                assert!(app.protected_sources.is_protected(&target));
+                fs::read_to_string(path).map_err(io_error)
+            },
+        )
+        .unwrap();
+        pruner.join().unwrap();
+
+        assert!(md.contains("COMPLETO"));
+        assert!(entry(&root, &sid).is_ok());
+        assert!(entry(&root, &format!("session:{sibling_age}")).is_err());
+        assert!(entry(&root, &format!("session:{sibling_quota}")).is_err());
+        drop(_pin);
+        assert!(!app.protected_sources.is_protected(&target));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn f9_queue_transition_overlapping_clients_and_error_release() {
+        let app = state();
+        let root = root(&app).unwrap();
+        let old = now_ms() - RETENTION_MAX_AGE_MS - 10_000;
+        let target = record(&app, old, profile_without_vin());
+        let sibling = record(&app, old, profile_without_vin());
+        age_entry(&root, &format!("session:{target}"), old);
+        age_entry(&root, &format!("session:{sibling}"), old);
+
+        // 1. Item sitting in postprocess queue survives both age and quota pruning.
+        app.postprocess
+            .enqueue(&app.protected_sources, target.clone(), None);
+        assert!(app.protected_sources.is_protected(&target));
+        {
+            let _archive = app.history_io.lock().unwrap();
+            prune_with_limits(&app, &root, None, RETENTION_MAX_AGE_MS, 1).unwrap();
+        }
+        assert!(entry(&root, &format!("session:{target}")).is_ok());
+        assert!(entry(&root, &format!("session:{sibling}")).is_err());
+
+        // 2. Transition from queue to active execution preserves protection with zero gap.
+        let (popped, job_pin) = app.postprocess.pop_for_test().unwrap();
+        assert_eq!(popped, target);
+        assert!(app.protected_sources.is_protected(&target));
+
+        // 3. Overlapping clients: releasing the first client keeps protection until the second drops.
+        let client2 = app.protected_sources.hold_owned(&target);
+        drop(job_pin);
+        app.postprocess.finish_for_test();
+        assert!(app.protected_sources.is_protected(&target));
+        {
+            let _archive = app.history_io.lock().unwrap();
+            prune(&app, &root).unwrap();
+        }
+        assert!(entry(&root, &format!("session:{target}")).is_ok());
+        drop(client2);
+        assert!(!app.protected_sources.is_protected(&target));
+
+        // 4. Error/early return inside with_fresh_analysis releases protection automatically.
+        let sid = format!("session:{target}");
+        let err = with_fresh_analysis(&app, &sid, true, |_, _, _| -> CmdResult<()> {
+            Err(io_error("simulated consumer error"))
+        })
+        .unwrap_err();
+        assert_eq!(err.code, "history_io");
+        assert!(!app.protected_sources.is_protected(&target));
+
+        // Now unprotected, eligible item is pruned normally.
+        {
+            let _archive = app.history_io.lock().unwrap();
+            prune(&app, &root).unwrap();
+        }
+        assert!(entry(&root, &sid).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn f9_slow_external_exports_release_history_io_and_protect_until_keep() {
+        use std::sync::{Arc, Barrier};
+        let app = Arc::new(state());
+        let root = root(&app).unwrap();
+        let old = now_ms() - RETENTION_MAX_AGE_MS - 10_000;
+
+        // Test all three session export routes: analysis, full recording, excerpt.
+        for route in ["analysis", "recording", "excerpt"] {
+            let target = record(&app, old, profile_without_vin());
+            let sibling = record(&app, old, profile_without_vin());
+            age_entry(&root, &format!("session:{target}"), old);
+            age_entry(&root, &format!("session:{sibling}"), old);
+            let sid = format!("session:{target}");
+
+            let in_write = Arc::new(Barrier::new(2));
+            let done_prune = Arc::new(Barrier::new(2));
+            let (app_bg, root_bg) = (Arc::clone(&app), root.clone());
+            let (iw, dp) = (Arc::clone(&in_write), Arc::clone(&done_prune));
+            let pruner = std::thread::spawn(move || {
+                iw.wait();
+                // External write MUST NOT hold history_io.
+                let archive = app_bg
+                    .history_io
+                    .try_lock()
+                    .expect("external export must release history_io");
+                prune_with_limits(&app_bg, &root_bg, None, RETENTION_MAX_AGE_MS, 1).unwrap();
+                drop(archive);
+                dp.wait();
+            });
+
+            match route {
+                "analysis" => export_analysis_with_writer(&app, &sid, true, |_, content| {
+                    assert!(!content.is_empty());
+                    in_write.wait();
+                    done_prune.wait();
+                    Ok(())
+                })
+                .unwrap(),
+                "recording" => export_history_with_writer(
+                    &app,
+                    &sid,
+                    |session, _| {
+                        assert!(!session.frames.is_empty());
+                        in_write.wait();
+                        done_prune.wait();
+                        Ok(())
+                    },
+                    |_, _, _, _| unreachable!(),
+                )
+                .unwrap(),
+                "excerpt" => export_excerpt_with_writer(&app, &sid, 0, 1_500, true, |sliced, _| {
+                    assert!(!sliced.frames.is_empty());
+                    in_write.wait();
+                    done_prune.wait();
+                    Ok(())
+                })
+                .unwrap(),
+                _ => unreachable!(),
+            }
+            pruner.join().unwrap();
+
+            assert!(!app.protected_sources.is_protected(&target));
+            let saved_item = entry(&root, &sid).unwrap();
+            assert!(saved_item.saved, "route {route} must pin item");
+            assert!(entry(&root, &format!("session:{sibling}")).is_err());
+            // Survives subsequent pruning after pin is released because saved == true.
+            {
+                let _archive = app.history_io.lock().unwrap();
+                prune_with_limits(&app, &root, None, RETENTION_MAX_AGE_MS, 1).unwrap();
+            }
+            assert!(entry(&root, &sid).is_ok());
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn f9_explicit_delete_during_export_and_permission_error_distinguished() {
+        use std::sync::{Arc, Barrier};
+        let app = Arc::new(state());
+        let root = root(&app).unwrap();
+        let out_dir = std::env::temp_dir().join(format!("obd-f9-out-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&out_dir).unwrap();
+
+        // 1. Explicit deletion during slow external write: destination succeeds,
+        //    keep_after_export returns Ok(()) and NEVER recreates the deleted folder.
+        let id = record(&app, now_ms() - 2_000, profile_without_vin());
+        let sid = format!("session:{id}");
+        let dest = out_dir.join("deleted-during-export.json");
+        let in_write = Arc::new(Barrier::new(2));
+        let deleted = Arc::new(Barrier::new(2));
+        let (app_bg, sid_bg) = (Arc::clone(&app), sid.clone());
+        let (iw, del) = (Arc::clone(&in_write), Arc::clone(&deleted));
+        let deleter = std::thread::spawn(move || {
+            iw.wait();
+            delete_history_item(&app_bg, &sid_bg).unwrap();
+            del.wait();
+        });
+        export_history_with_writer(
+            &app,
+            &sid,
+            |session, _| {
+                in_write.wait();
+                deleted.wait();
+                fs::write(&dest, session.to_json()).map_err(io_error)
+            },
+            |_, _, _, _| unreachable!(),
+        )
+        .unwrap();
+        deleter.join().unwrap();
+        assert!(dest.is_file());
+        assert!(!root.join(&id).exists());
+
+        // 2. Permission/lock failure on meta.json during preservation:
+        //    destination file is preserved intact, while error code is `history_keep_failed`.
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let locked_id = record(&app, now_ms() - 2_000, profile_without_vin());
+            let locked_sid = format!("session:{locked_id}");
+            let locked_dest = out_dir.join("locked-meta.json");
+            let meta_path = root.join(&locked_id).join(META_FILE);
+            let mut lock_guard: Option<File> = None;
+
+            let err = export_history_with_writer(
+                &app,
+                &locked_sid,
+                |session, _| {
+                    fs::write(&locked_dest, session.to_json()).map_err(io_error)?;
+                    lock_guard = Some(
+                        fs::OpenOptions::new()
+                            .read(true)
+                            .share_mode(0)
+                            .open(&meta_path)
+                            .unwrap(),
+                    );
+                    Ok(())
+                },
+                |_, _, _, _| unreachable!(),
+            )
+            .unwrap_err();
+            assert_eq!(err.code, "history_keep_failed");
+            assert!(locked_dest.is_file());
+            drop(lock_guard);
+            // After restart/unlock, item remains intact and readable in History.
+            let after = entry(&root, &locked_sid).unwrap();
+            assert!(!after.saved);
+        }
+
+        fs::remove_dir_all(out_dir).unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn f9_active_vs_archived_debug_diary_export_and_marking_failure() {
+        use std::sync::{Arc, Barrier};
+        let app = Arc::new(state());
+        let root = root(&app).unwrap();
+        let debug_dir = std::env::temp_dir().join(format!("obd-f9-dbg-{}", uuid::Uuid::new_v4()));
+        let out_dir = std::env::temp_dir().join(format!("obd-f9-dbgout-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&debug_dir).unwrap();
+        fs::create_dir_all(&out_dir).unwrap();
+        *app.debug_dir.lock().unwrap() = Some(debug_dir.clone());
+        let vehicle = HistoryVehicle {
+            profile_id: Some("car-f9".into()),
+            profile_name: Some("Carro F9".into()),
+            ..Default::default()
+        };
+
+        // 1. Active diary without history entry exports cleanly and creates no history folder.
+        let active_id = "2026-12-14_10-00-00";
+        seed_debug_diary(&debug_dir, active_id, &vehicle, now_ms() - 5_000);
+        let active_dest = out_dir.join("active-diary.md");
+        let n = crate::debug::export_debug_with_writer(
+            &app,
+            &debug_dir,
+            active_id,
+            true,
+            |_, _, cap| {
+            assert_eq!(cap.events.len(), 1);
+            fs::write(&active_dest, "active-ok").map_err(io_error)?;
+            Ok(9)
+        })
+        .unwrap();
+        assert_eq!(n, 9);
+        assert!(active_dest.is_file());
+        assert!(!root.join(active_id).exists());
+
+        // 2. Archived diary via History export AND debug_export: releases history_io,
+        //    survives concurrent age+quota prune, and persists saved = true.
+        let old = now_ms() - RETENTION_MAX_AGE_MS - 10_000;
+        let archived_id = "2026-11-01_09-00-00";
+        seed_debug_diary(&debug_dir, archived_id, &vehicle, old);
+        archive_debug(&app, archived_id, vehicle.clone(), old + 1_000).unwrap();
+        let sibling_id = "2026-11-01_08-00-00";
+        seed_debug_diary(&debug_dir, sibling_id, &vehicle, old);
+        archive_debug(&app, sibling_id, vehicle.clone(), old + 1_000).unwrap();
+        age_entry(&root, &format!("debug:{archived_id}"), old);
+        age_entry(&root, &format!("debug:{sibling_id}"), old);
+
+        let in_write = Arc::new(Barrier::new(2));
+        let done_prune = Arc::new(Barrier::new(2));
+        let (app_bg, root_bg) = (Arc::clone(&app), root.clone());
+        let (iw, dp) = (Arc::clone(&in_write), Arc::clone(&done_prune));
+        let pruner = std::thread::spawn(move || {
+            iw.wait();
+            let archive = app_bg
+                .history_io
+                .try_lock()
+                .expect("history debug export must release history_io");
+            prune_with_limits(&app_bg, &root_bg, None, RETENTION_MAX_AGE_MS, 1).unwrap();
+            drop(archive);
+            dp.wait();
+        });
+        export_history_with_writer(
+            &app,
+            &format!("debug:{archived_id}"),
+            |_, _| unreachable!(),
+            |_, _, _, cap| {
+                assert_eq!(cap.events.len(), 1);
+                in_write.wait();
+                done_prune.wait();
+                Ok(())
+            },
+        )
+        .unwrap();
+        pruner.join().unwrap();
+        assert!(entry(&root, &format!("debug:{archived_id}")).unwrap().saved);
+        assert!(entry(&root, &format!("debug:{sibling_id}")).is_err());
+
+        // 3. Archived diary marking failure in debug_export reports `history_keep_failed`
+        //    while keeping destination intact and leaving history intact after restart.
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let locked_id = "2026-11-02_09-00-00";
+            seed_debug_diary(&debug_dir, locked_id, &vehicle, now_ms() - 3_000);
+            archive_debug(&app, locked_id, vehicle.clone(), now_ms() - 2_000).unwrap();
+            let dest = out_dir.join("archived-locked.md");
+            let meta_path = root.join(locked_id).join(Kind::Debug.metadata());
+            let mut lock_guard: Option<File> = None;
+
+            let err = crate::debug::export_debug_with_writer(
+                &app,
+                &debug_dir,
+                locked_id,
+                true,
+                |_, _, cap| {
+                    assert_eq!(cap.events.len(), 1);
+                    fs::write(&dest, "archived-ok").map_err(io_error)?;
+                    lock_guard = Some(
+                        fs::OpenOptions::new()
+                            .read(true)
+                            .share_mode(0)
+                            .open(&meta_path)
+                            .unwrap(),
+                    );
+                    Ok(11)
+                },
+            )
+            .unwrap_err();
+            assert_eq!(err.code, "history_keep_failed");
+            assert!(dest.is_file());
+            drop(lock_guard);
+            let reopened = entry(&root, &format!("debug:{locked_id}")).unwrap();
+            assert!(!reopened.saved);
+        }
+
+        fs::remove_dir_all(out_dir).unwrap();
+        fs::remove_dir_all(debug_dir).unwrap();
         fs::remove_dir_all(root).unwrap();
     }
 }

@@ -22,15 +22,16 @@ pub(super) fn rename_profile_and_enqueue(
             "cannot rename a profile during a demo",
         ));
     }
-    let renamed_ids = {
+    {
         let _archive = state.history_io.lock().unwrap();
         let ids = rename_profile(state, vehicle)?;
         state.recorder.lock().unwrap().rename_profile(vehicle);
-        ids
-    };
-    for id in renamed_ids {
-        if let Ok((Kind::Session, source)) = parts(&id) {
-            state.postprocess.enqueue(source.to_owned(), None);
+        for id in ids {
+            if let Ok((Kind::Session, source)) = parts(&id) {
+                state
+                    .postprocess
+                    .enqueue(&state.protected_sources, source.to_owned(), None);
+            }
         }
     }
     crate::debug::rename_active_vehicle(state, vehicle)?;
@@ -310,6 +311,26 @@ pub(crate) async fn history_read_analysis(
     .await
 }
 
+pub(super) fn export_analysis_with_writer(
+    state: &AppState,
+    id: &str,
+    portuguese: bool,
+    write_dest: impl FnOnce(Privacy, &[u8]) -> CmdResult<()>,
+) -> CmdResult<()> {
+    crate::check_not_demo_export(state)?;
+    // Read the validated analysis under the locks, then release them before
+    // writing to potentially slow external storage (USB drive) while `_pin`
+    // keeps retention pruning from removing the source before `keep_after_export`.
+    let ((root, content, privacy), _pin) =
+        with_fresh_analysis_pinned(state, id, portuguese, |root, path, privacy| {
+            let content = fs::read(path).map_err(io_error)?;
+            Ok((root.to_path_buf(), content, privacy))
+        })?;
+    write_dest(privacy, &content)?;
+    let _archive = state.history_io.lock().unwrap();
+    keep_after_export(&root, id)
+}
+
 #[tauri::command]
 pub(crate) async fn history_export_analysis(
     app: AppHandle,
@@ -323,22 +344,15 @@ pub(crate) async fn history_export_analysis(
     let dest = files::write_grant(&state, &path, &["md"])?;
     blocking(move || {
         let state = app.state::<AppState>();
-        crate::check_not_demo_export(&state)?;
         let portuguese = portuguese.unwrap_or_else(|| state.portuguese());
-        // Read the validated analysis under the locks, then release them before
-        // writing to potentially slow external storage (USB drive).
-        let (root, content, privacy) =
-            with_fresh_analysis(&state, &id, portuguese, |root, path, privacy| {
-                let content = fs::read(path).map_err(io_error)?;
-                Ok((root.to_path_buf(), content, privacy))
-            })?;
-        files::write_markdown(&state, privacy, &dest, |out| {
-            std::io::Write::write_all(out, &content)
+        export_analysis_with_writer(&state, &id, portuguese, |privacy, content| {
+            files::write_markdown(&state, privacy, &dest, |out| {
+                std::io::Write::write_all(out, content)
+            })
+            .map_err(io_error)?;
+            crate::debug::saved("analysis_export", &dest);
+            Ok(())
         })
-        .map_err(io_error)?;
-        crate::debug::saved("analysis_export", &dest);
-        let _archive = state.history_io.lock().unwrap();
-        keep_after_export(&root, &id)
     })
     .await
 }
@@ -432,14 +446,16 @@ pub(crate) async fn history_add_annotation(
         if state.is_demo() {
             return Err(not_found());
         }
-        let source = {
+        let anns = {
             let _archive = state.history_io.lock().unwrap();
             let anns = add_annotation(&root(&state)?, &id, annotation)?;
             let (_, src) = parts(&id)?;
-            (anns, src.to_owned())
+            state
+                .postprocess
+                .enqueue(&state.protected_sources, src.to_owned(), None);
+            anns
         };
-        state.postprocess.enqueue(source.1, None);
-        Ok(source.0)
+        Ok(anns)
     })
     .await
 }
@@ -475,7 +491,9 @@ pub(crate) async fn history_retry_processing(app: AppHandle, id: String) -> CmdR
             write_json(&root.join(source).join(META_FILE), &item)?;
         }
         state.postprocess.clear_failure(&id);
-        state.postprocess.enqueue(source.to_owned(), None);
+        state
+            .postprocess
+            .enqueue(&state.protected_sources, source.to_owned(), None);
         Ok(())
     })
     .await
@@ -512,6 +530,41 @@ pub(crate) async fn history_read_report(app: AppHandle, id: String) -> CmdResult
     blocking(move || read_history_report(&app.state::<AppState>(), &id)).await
 }
 
+pub(super) fn export_history_with_writer(
+    state: &AppState,
+    id: &str,
+    write_session: impl FnOnce(&Session, &HistoryVehicle) -> CmdResult<()>,
+    write_debug: impl FnOnce(&Path, &str, &HistoryVehicle, read::DebugCapture) -> CmdResult<()>,
+) -> CmdResult<()> {
+    crate::check_not_demo_export(state)?;
+    let (kind, _) = parts(id)?;
+    let root = root(state)?;
+    let (item, source_owned, _pin, session_data, debug_data) = {
+        let _archive = state.history_io.lock().unwrap();
+        let item = entry(&root, id)?;
+        let (_, source) = item.parts()?;
+        let source_owned = source.to_owned();
+        let pin = state.protected_sources.hold_owned(source);
+        if kind == Kind::Debug {
+            let debug_dir = root.join(source);
+            let captured = read::DebugCapture::read(&debug_dir, source).map_err(io_error)?;
+            (item, source_owned, pin, None, Some((debug_dir, captured)))
+        } else {
+            let session = load_from(&root, id)?;
+            (item, source_owned, pin, Some(session), None)
+        }
+    };
+    // External storage I/O runs without holding `history_io`, while `_pin`
+    // protects the source folder until `keep_after_export` marks it saved.
+    if let Some((debug_dir, captured)) = debug_data {
+        write_debug(&debug_dir, &source_owned, &item.vehicle, captured)?;
+    } else if let Some(session) = session_data {
+        write_session(&session, &item.vehicle)?;
+    }
+    let _archive = state.history_io.lock().unwrap();
+    keep_after_export(&root, id)
+}
+
 #[tauri::command]
 pub(crate) async fn history_export(
     app: AppHandle,
@@ -533,47 +586,73 @@ pub(crate) async fn history_export(
     let portuguese = state.portuguese();
     blocking(move || {
         let state = app.state::<AppState>();
-        crate::check_not_demo_export(&state)?;
-        let mut archive = Some(state.history_io.lock().unwrap());
-        let root = root(&state)?;
-        let item = entry(&root, &id)?;
-        let (_, source) = item.parts()?;
-        if kind == Kind::Debug {
-            let debug_dir = root.join(source);
-            let export = Export {
-                vehicle: &item.vehicle,
-                session: None,
-                report: None,
-                annotations: &[],
-                debug: Some((&debug_dir, source)),
-                debug_jsonl: None,
-                privacy,
-                portuguese,
-            };
-            files::write_markdown(&state, privacy, &path, |out| {
-                export
-                    .write(out)
-                    .map_err(|e| std::io::Error::other(e.message))
-            })
-            .map_err(io_error)?;
-        } else {
-            let session = load_from(&root, &id)?;
-            // Writing a big recording (or to a slow pen drive) must not hold
-            // up the other screens that use the history.
-            archive = None;
-            crate::write_recording(&session, &format, &path, &item.vehicle, privacy, portuguese)?;
-        }
-        crate::debug::saved(
-            match kind {
-                Kind::Debug => "debug_export",
-                _ => "recording_export",
+        export_history_with_writer(
+            &state,
+            &id,
+            |session, vehicle| {
+                crate::write_recording(session, &format, &path, vehicle, privacy, portuguese)?;
+                crate::debug::saved("recording_export", &path);
+                Ok(())
             },
-            &path,
-        );
-        let _archive = archive.unwrap_or_else(|| state.history_io.lock().unwrap());
-        keep_after_export(&root, &id)
+            |debug_dir, source, vehicle, captured| {
+                let export = Export {
+                    vehicle,
+                    session: None,
+                    report: None,
+                    annotations: &[],
+                    debug: Some((debug_dir, source)),
+                    debug_jsonl: None,
+                    privacy,
+                    portuguese,
+                };
+                files::write_markdown(&state, privacy, &path, |out| {
+                    export
+                        .write_captured(out, Some(captured))
+                        .map_err(|e| std::io::Error::other(e.message))
+                })
+                .map_err(io_error)?;
+                crate::debug::saved("debug_export", &path);
+                Ok(())
+            },
+        )
     })
     .await
+}
+
+pub(super) fn export_excerpt_with_writer(
+    state: &AppState,
+    id: &str,
+    start_ms: u64,
+    end_ms: u64,
+    preserve_clock: bool,
+    write_sliced: impl FnOnce(&Session, &HistoryVehicle) -> CmdResult<()>,
+) -> CmdResult<()> {
+    crate::check_not_demo_export(state)?;
+    let (kind, source) = parts(id)?;
+    if kind != Kind::Session {
+        return Err(not_found());
+    }
+    if start_ms > end_ms {
+        return Err(CmdError::other("format", "invalid excerpt range"));
+    }
+    let root = root(state)?;
+    let (item, session, _pin) = {
+        let _archive = state.history_io.lock().unwrap();
+        let item = entry(&root, id)?;
+        let session = load_from(&root, id)?;
+        let pin = state.protected_sources.hold_owned(source);
+        (item, session, pin)
+    };
+    if is_demo_session(&session) {
+        return Err(CmdError::other(
+            "demo_artifact",
+            "exports unavailable in demo mode",
+        ));
+    }
+    let sliced = session.slice(start_ms, end_ms, preserve_clock);
+    write_sliced(&sliced, &item.vehicle)?;
+    let _archive = state.history_io.lock().unwrap();
+    keep_after_export(&root, id)
 }
 
 #[tauri::command]
@@ -601,32 +680,18 @@ pub(crate) async fn history_export_excerpt(
     let portuguese = state.portuguese();
     blocking(move || {
         let state = app.state::<AppState>();
-        crate::check_not_demo_export(&state)?;
-        let root = root(&state)?;
-        let archive = state.history_io.lock().unwrap();
-        let item = entry(&root, &id)?;
-        let session = load_from(&root, &id)?;
-        // The file is written without holding up the other screens.
-        drop(archive);
-        if is_demo_session(&session) {
-            return Err(CmdError::other(
-                "demo_artifact",
-                "exports unavailable in demo mode",
-            ));
-        }
-        let sliced = session.slice(start_ms, end_ms, preserve_clock);
-        crate::write_excerpt(
+        export_excerpt_with_writer(
             &state,
-            &sliced,
-            &item.vehicle,
-            &format,
-            &dest,
-            privacy,
-            portuguese,
-        )?;
-        crate::debug::saved("recording_excerpt_export", &dest);
-        let _archive = state.history_io.lock().unwrap();
-        keep_after_export(&root, &id)
+            &id,
+            start_ms,
+            end_ms,
+            preserve_clock,
+            |sliced, vehicle| {
+                crate::write_excerpt(&state, sliced, vehicle, &format, &dest, privacy, portuguese)?;
+                crate::debug::saved("recording_excerpt_export", &dest);
+                Ok(())
+            },
+        )
     })
     .await
 }

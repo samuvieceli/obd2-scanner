@@ -13,13 +13,29 @@ pub(crate) fn prune_with_protected(
     root: &Path,
     protected_source_id: Option<&str>,
 ) -> CmdResult<()> {
+    prune_with_limits(
+        state,
+        root,
+        protected_source_id,
+        RETENTION_MAX_AGE_MS,
+        RETENTION_MAX_BYTES,
+    )
+}
+
+pub(super) fn prune_with_limits(
+    state: &AppState,
+    root: &Path,
+    protected_source_id: Option<&str>,
+    max_age_ms: u64,
+    max_bytes: u64,
+) -> CmdResult<()> {
     files::sweep_temp(root, 2);
     let active_rec = state
         .recorder
         .lock()
         .ok()
         .and_then(|r| r.active_id().map(str::to_owned));
-    let active_proc = state.postprocess.active_id();
+    let held_sources = state.protected_sources.snapshot();
 
     let mut items: Vec<(HistoryEntry, u64, bool)> = Vec::new();
     let mut total_bytes = 0u64;
@@ -32,11 +48,11 @@ pub(crate) fn prune_with_protected(
         let protected = item.saved
             || protected_source_id == Some(source)
             || active_rec.as_deref() == Some(source)
-            || active_proc.as_deref() == Some(source);
+            || held_sources.contains(source);
         items.push((item, bytes, protected));
     }
 
-    let cutoff = now_ms().saturating_sub(RETENTION_MAX_AGE_MS);
+    let cutoff = now_ms().saturating_sub(max_age_ms);
     let mut survivors = Vec::with_capacity(items.len());
     for (item, bytes, protected) in items {
         let ts = item.archived_at_unix_ms.max(item.ended_at_unix_ms);
@@ -51,14 +67,14 @@ pub(crate) fn prune_with_protected(
         survivors.push((item, bytes, protected));
     }
 
-    if total_bytes > RETENTION_MAX_BYTES {
+    if total_bytes > max_bytes {
         let mut removable: Vec<_> = survivors
             .into_iter()
             .filter(|(_, _, protected)| !*protected)
             .collect();
         removable.sort_by_key(|(item, _, _)| item.archived_at_unix_ms.max(item.ended_at_unix_ms));
         for (item, bytes, _) in removable {
-            if total_bytes <= RETENTION_MAX_BYTES {
+            if total_bytes <= max_bytes {
                 break;
             }
             if (item.kind != Kind::Debug || remove_original_debug(state, &item).is_ok())
@@ -245,9 +261,13 @@ fn build_derived_artifacts_locked(
 ) -> CmdResult<bool> {
     let root = root(state)?;
     let session_id = format!("session:{source_id}");
-    let meta = {
+    // Hold retention protection under `history_io` before releasing the lock for
+    // report/Markdown generation so concurrent age or quota pruning spares this folder.
+    let (meta, _pin) = {
         let _archive = state.history_io.lock().unwrap();
-        entry(&root, &session_id)?
+        let meta = entry(&root, &session_id)?;
+        let pin = state.protected_sources.hold_owned(source_id);
+        (meta, pin)
     };
     let mut failure = DerivedFailure::Report;
     let result = generate_derived(
@@ -457,6 +477,28 @@ pub(super) fn with_fresh_analysis<T>(
     portuguese: bool,
     consume: impl FnOnce(&Path, &Path, Privacy) -> CmdResult<T>,
 ) -> CmdResult<T> {
+    with_fresh_analysis_pinned(state, id, portuguese, consume).map(|(value, _pin)| value)
+}
+
+/// Like [`with_fresh_analysis`], returning the retention hold so external
+/// exports can keep the source protected after releasing `history_io` until
+/// `keep_after_export` runs.
+pub(super) fn with_fresh_analysis_pinned<T>(
+    state: &AppState,
+    id: &str,
+    portuguese: bool,
+    consume: impl FnOnce(&Path, &Path, Privacy) -> CmdResult<T>,
+) -> CmdResult<(T, OwnedSourceGuard)> {
+    with_fresh_analysis_pinned_with_step(state, id, portuguese, |_| {}, consume)
+}
+
+pub(super) fn with_fresh_analysis_pinned_with_step<T>(
+    state: &AppState,
+    id: &str,
+    portuguese: bool,
+    on_step: impl FnMut(u8),
+    consume: impl FnOnce(&Path, &Path, Privacy) -> CmdResult<T>,
+) -> CmdResult<(T, OwnedSourceGuard)> {
     let build = state.derived_io.lock().unwrap();
     let privacy = state.privacy();
     let root = root(state)?;
@@ -467,6 +509,7 @@ pub(super) fn with_fresh_analysis<T>(
     let path = root.join(source_id).join(DIRECT_MD_FILE);
     let mut archive = state.history_io.lock().unwrap();
     let mut meta = entry(&root, id)?;
+    let pin = state.protected_sources.hold_owned(source_id);
     if !analysis_is_current(&meta, privacy, portuguese) || !path.exists() {
         drop(archive);
         if !build_derived_artifacts_locked(
@@ -476,7 +519,7 @@ pub(super) fn with_fresh_analysis<T>(
             None,
             privacy,
             portuguese,
-            |_| {},
+            on_step,
         )? {
             return Err(io_error("recording changed during processing"));
         }
@@ -488,12 +531,12 @@ pub(super) fn with_fresh_analysis<T>(
         return Err(io_error("recording changed during processing"));
     }
     files::verify_target(&path, false)?;
-    let result = consume(&root, &path, privacy);
+    let result = consume(&root, &path, privacy)?;
     drop(archive);
     if state.privacy() != privacy {
         return Err(io_error("privacy changed while reading"));
     }
-    result
+    Ok((result, pin))
 }
 
 /// Store diagnostics received after recording closed, increment revision, and mark derived stale.
@@ -769,14 +812,22 @@ pub(crate) fn has_debug_archive(state: &AppState, id: &str) -> CmdResult<bool> {
         .map_err(io_error)
 }
 
-pub(crate) fn debug_session_root(state: &AppState, id: &str) -> Option<PathBuf> {
+pub(crate) fn debug_session_root_pinned(
+    state: &AppState,
+    id: &str,
+) -> Option<(PathBuf, OwnedSourceGuard)> {
     if !debug::valid_session(id) {
         return None;
     }
     let root = root(state).ok()?;
     let _archive = state.history_io.lock().unwrap();
     let group = root.join(id);
-    (group.join(Kind::Debug.metadata()).is_file() && group.join(id).is_dir()).then_some(group)
+    if group.join(Kind::Debug.metadata()).is_file() && group.join(id).is_dir() {
+        let pin = state.protected_sources.hold_owned(id);
+        Some((group, pin))
+    } else {
+        None
+    }
 }
 
 pub(crate) fn debug_entries(state: &AppState) -> Vec<read::SessionEntry> {
@@ -857,12 +908,9 @@ pub(crate) fn keep_exported_recording(state: &AppState, id: &str) -> CmdResult<(
         return Ok(());
     }
     let _archive = state.history_io.lock().unwrap();
-    let root = root(state)?;
+    let root = root(state).map_err(keep_failed)?;
     let sid = format!("session:{id}");
-    if entry(&root, &sid).is_ok() {
-        let _ = set_saved(&root, &sid, true)?;
-    }
-    Ok(())
+    keep_after_export(&root, &sid)
 }
 
 pub(crate) fn remove_debug_archives(
@@ -901,15 +949,16 @@ pub(crate) fn remove_debug_archives(
     Ok(())
 }
 
-pub(crate) fn mark_debug_saved(state: &AppState, id: &str) -> CmdResult<()> {
+pub(crate) fn mark_debug_saved(state: &AppState, id: &str, from_archive: bool) -> CmdResult<()> {
     if !debug::valid_session(id) {
         return Ok(());
     }
     let _archive = state.history_io.lock().unwrap();
-    let root = root(state)?;
-    let id = format!("debug:{id}");
-    if entry(&root, &id).is_ok() {
-        let _ = set_saved(&root, &id, true)?;
-    }
-    Ok(())
+    let root = match root(state) {
+        Ok(root) => root,
+        Err(_) if !from_archive => return Ok(()),
+        Err(err) => return Err(keep_failed(err)),
+    };
+    let hid = format!("debug:{id}");
+    keep_after_export(&root, &hid)
 }

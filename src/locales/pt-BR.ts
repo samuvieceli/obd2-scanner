@@ -2540,6 +2540,7 @@ const ptBR = {
   errors: {
     unexpected: "Algo deu errado nesta ação: {message}. Tente de novo. Se repetir, ligue o Modo depuração, repita e envie o diário.",
     history_partial: "A exclusão pode estar incompleta. Feche os arquivos em uso e tente novamente ({message}).",
+    history_keep_failed: "O arquivo foi salvo, mas não foi possível fixar o item no histórico ({message}).",
     history_io: "Não foi possível acessar o histórico local ({message}).",
     history_not_found: "Este item não está mais no histórico.",
     debug_folder: "Não foi possível usar a pasta de depuração: {message}",

@@ -213,13 +213,13 @@ impl FaultChecks {
         if !active {
             tauri::async_runtime::spawn_blocking(move || {
                 let state = app.state::<crate::AppState>();
-                let appended = {
-                    let archive = state.history_io.lock().unwrap();
-                    crate::history::append_diagnostics_locked(&state, &archive, &id, snap, true)
-                        .unwrap_or(false)
-                };
-                if appended {
-                    state.postprocess.enqueue(id, None);
+                let archive = state.history_io.lock().unwrap();
+                if crate::history::append_diagnostics_locked(&state, &archive, &id, snap, true)
+                    .unwrap_or(false)
+                {
+                    state
+                        .postprocess
+                        .enqueue(&state.protected_sources, id, None);
                 }
             });
         }
