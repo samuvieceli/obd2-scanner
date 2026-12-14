@@ -54,32 +54,102 @@ impl Drop for TempFileGuard {
     }
 }
 
-/// Injects [`PDF_CSP_META`] inside `<head>` (case-insensitive) when present,
-/// or prepends it at the top of the document otherwise.
+/// RAII guard that destroys the hidden PDF window on drop (including async
+/// cancellation) so no invisible WebView2 remains behind.
+#[cfg(windows)]
+struct WindowGuard(Option<tauri::WebviewWindow>);
+
+#[cfg(windows)]
+impl WindowGuard {
+    fn new(window: tauri::WebviewWindow) -> Self {
+        Self(Some(window))
+    }
+
+    fn window(&self) -> &tauri::WebviewWindow {
+        self.0.as_ref().expect("PDF window still open")
+    }
+
+    fn close(&mut self) {
+        if let Some(window) = self.0.take() {
+            let _ = window.destroy();
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for WindowGuard {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+/// Finds the byte offset immediately after the first real `<head...>` opening
+/// tag, skipping HTML comments (`<!-- ... -->`) and quoted attribute values so
+/// `<head>` inside a comment or `>` inside an attribute cannot mislead CSP
+/// injection.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn find_head_insert_pos(html: &str) -> Option<usize> {
+    let bytes = html.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] != b'<' {
+            i += 1;
+            continue;
+        }
+        if bytes[i..].starts_with(b"<!--") {
+            let end = html[i + 4..].find("-->")?;
+            i = i + 4 + end + 3;
+            continue;
+        }
+        if bytes.len() >= i + 5 && bytes[i..i + 5].eq_ignore_ascii_case(b"<head") {
+            let after = i + 5;
+            if matches!(
+                bytes.get(after).copied(),
+                Some(b'>' | b' ' | b'\t' | b'\r' | b'\n')
+            ) {
+                let mut j = after;
+                let mut quote: Option<u8> = None;
+                while j < bytes.len() {
+                    let b = bytes[j];
+                    match quote {
+                        Some(q) if b == q => quote = None,
+                        Some(_) => {}
+                        None if b == b'"' || b == b'\'' => quote = Some(b),
+                        None if b == b'>' => return Some(j + 1),
+                        None => {}
+                    }
+                    j += 1;
+                }
+                return None;
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Injects [`PDF_CSP_META`] inside the first real `<head>` (case-insensitive,
+/// ignoring HTML comments and quoted `>` in attributes) when present, or
+/// prepends it at the top of the document otherwise.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn inject_csp(html: &str) -> String {
-    let lower = html.to_ascii_lowercase();
-    let mut search = 0;
-    while let Some(rel) = lower[search..].find("<head") {
-        let pos = search + rel;
-        let after = pos + "<head".len();
-        let next = html.as_bytes().get(after).copied();
-        if matches!(next, Some(b'>' | b' ' | b'\t' | b'\r' | b'\n'))
-            && let Some(gt_rel) = html[after..].find('>')
-        {
-            let insert_at = after + gt_rel + 1;
-            let mut out = String::with_capacity(html.len() + PDF_CSP_META.len());
-            out.push_str(&html[..insert_at]);
-            out.push_str(PDF_CSP_META);
-            out.push_str(&html[insert_at..]);
-            return out;
-        }
-        search = after;
-    }
     let mut out = String::with_capacity(html.len() + PDF_CSP_META.len());
-    out.push_str(PDF_CSP_META);
-    out.push_str(html);
+    if let Some(insert_at) = find_head_insert_pos(html) {
+        out.push_str(&html[..insert_at]);
+        out.push_str(PDF_CSP_META);
+        out.push_str(&html[insert_at..]);
+    } else {
+        out.push_str(PDF_CSP_META);
+        out.push_str(html);
+    }
     out
+}
+
+/// Restricts the hidden PDF WebView2 to `about:blank` (before scripts are
+/// disabled) and the exact temporary report URL.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn is_allowed_pdf_navigation(url: &tauri::Url, allowed: &tauri::Url) -> bool {
+    url.as_str().eq_ignore_ascii_case("about:blank") || url == allowed
 }
 
 #[tauri::command]
@@ -98,13 +168,11 @@ pub async fn save_report_pdf(
     let (width, height) = if letter { LETTER } else { A4 };
     let pdf = render(&app, html, width, height).await?;
     blocking(move || {
+        let _pdf_guard = TempFileGuard::new(pdf.clone());
         if pdf.metadata().map_or(true, |m| m.len() < 8) {
-            let _ = std::fs::remove_file(&pdf);
             return Err(CmdError::other("file", "empty PDF"));
         }
-        let copied = files::copy_atomic(&pdf, &path);
-        let _ = std::fs::remove_file(&pdf);
-        copied.map_err(|e| CmdError::other("file", e))?;
+        files::copy_atomic(&pdf, &path).map_err(|e| CmdError::other("file", e))?;
         crate::debug::saved("pdf", &path);
         Ok(())
     })
@@ -118,22 +186,32 @@ fn work_dir_for(portable_dir: Option<&std::path::Path>) -> std::path::PathBuf {
     }
 }
 
-/// Where the intermediate files live; wiped on every use and at start.
-/// In portable mode, stays inside the portable data folder so no VIN traces
-/// are left in the host PC's `%TEMP%`.
+/// WebView2 user data directory for the secondary hidden PDF window.
+/// In portable mode, mirrors the main window (`lib.rs`) so WebView2 stays
+/// inside the portable folder instead of writing to `%LOCALAPPDATA%`.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn webview_data_dir_for(portable_dir: Option<&std::path::Path>) -> Option<std::path::PathBuf> {
+    portable_dir.map(std::path::Path::to_path_buf)
+}
+
+#[cfg(test)]
 fn work_dir() -> std::path::PathBuf {
     work_dir_for(crate::portable::data_dir().as_deref())
 }
 
-/// Removes what a crash left in the work folder (the report page holds the
-/// chassis number). Called once when the program starts, before any PDF.
-pub fn clean_leftovers() {
-    let dir = work_dir();
+fn clean_leftovers_for(portable_dir: Option<&std::path::Path>) {
+    let dir = work_dir_for(portable_dir);
     let _ = std::fs::remove_dir_all(&dir);
     let temp = work_dir_for(None);
     if temp != dir {
         let _ = std::fs::remove_dir_all(temp);
     }
+}
+
+/// Removes what a crash left in the work folder (the report page holds the
+/// chassis number). Called once when the program starts, before any PDF.
+pub fn clean_leftovers() {
+    clean_leftovers_for(crate::portable::data_dir().as_deref());
 }
 
 /// Prints `html` to a temporary PDF and returns its path.
@@ -161,7 +239,8 @@ async fn render(
     use tauri::webview::PageLoadEvent;
     use tauri::{WebviewUrl, WebviewWindowBuilder};
 
-    let dir = work_dir();
+    let portable_dir = crate::portable::data_dir();
+    let dir = work_dir_for(portable_dir.as_deref());
     let id = uuid::Uuid::new_v4().simple().to_string();
     let page = dir.join(format!("{id}.html"));
     let pdf = dir.join(format!("{id}.pdf"));
@@ -186,29 +265,31 @@ async fn render(
     let label = format!("pdf-{id}");
     let allowed_nav = url.clone();
     let allowed_load = url.clone();
-    let window = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(blank))
+    let mut builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(blank))
         .title("OBD2 Scanner PDF")
         .visible(false)
         .focused(false)
         .skip_taskbar(true)
         .inner_size(794.0, 1123.0)
         // Only about:blank (before scripts are disabled) and the report itself may load.
-        .on_navigation(move |u| u.as_str().eq_ignore_ascii_case("about:blank") || u == &allowed_nav)
+        .on_navigation(move |u| is_allowed_pdf_navigation(u, &allowed_nav))
         .on_page_load(move |_, payload| {
             if payload.event() == PageLoadEvent::Finished && payload.url() == &allowed_load {
                 let _ = loaded_tx.send(());
             }
-        })
-        .build()
-        .map_err(|e| CmdError::other("pdf", e))?;
+        });
+    if let Some(data_dir) = webview_data_dir_for(portable_dir.as_deref()) {
+        builder = builder.data_directory(data_dir);
+    }
+    let mut window = WindowGuard::new(builder.build().map_err(|e| CmdError::other("pdf", e))?);
 
-    let result = print_window(&window, &url, &pdf, width, height, loaded_rx).await;
-    let _ = window.destroy();
+    let result = print_window(window.window(), &url, &pdf, width, height, loaded_rx).await;
+    window.close();
 
     let page_to_remove = page.clone();
     let remove_pdf = result.is_err();
     let pdf_to_remove = pdf.clone();
-    let _ = blocking(move || {
+    let cleaned = blocking(move || {
         let _ = std::fs::remove_file(&page_to_remove);
         if remove_pdf {
             let _ = std::fs::remove_file(&pdf_to_remove);
@@ -216,8 +297,12 @@ async fn render(
         Ok(())
     })
     .await;
-    page_guard.disarm();
-    pdf_guard.disarm();
+    if cleaned.is_ok() {
+        page_guard.disarm();
+    }
+    if result.is_ok() || cleaned.is_ok() {
+        pdf_guard.disarm();
+    }
     result.map(|()| pdf)
 }
 
@@ -369,6 +454,75 @@ mod tests {
         let header_only = inject_csp("<header><h1>Report</h1></header>");
         assert!(header_only.starts_with(PDF_CSP_META));
         assert!(header_only.ends_with("<header><h1>Report</h1></header>"));
+
+        // Commented <head> must be skipped so CSP lands inside the real <head>.
+        let commented = inject_csp(
+            "<!doctype html><!-- <head><title>fake</title></head> --><html><head><meta charset=\"utf-8\"></head><body></body></html>",
+        );
+        assert!(
+            commented.contains(&format!(
+                "<!-- <head><title>fake</title></head> --><html><head>{PDF_CSP_META}<meta charset=\"utf-8\">"
+            )),
+            "CSP injected inside comment: {commented}"
+        );
+
+        // Quoted `>` inside <head> attributes must not split the opening tag.
+        let quoted_gt =
+            inject_csp("<html><head data-x=\"a>b\" data-y='c>d'><title>T</title></head></html>");
+        assert!(
+            quoted_gt.contains(&format!("<head data-x=\"a>b\" data-y='c>d'>{PDF_CSP_META}<title>")),
+            "CSP split quoted attribute: {quoted_gt}"
+        );
+
+        // Unclosed HTML comment containing <head> falls back to prepending CSP safely.
+        let unclosed = inject_csp("<!-- <head><title>never closed</head>");
+        assert!(unclosed.starts_with(PDF_CSP_META));
+
+        // Actual report HTML shape produced by src/views/report.ts.
+        let report_html = concat!(
+            "<!doctype html>\n",
+            "<html lang=\"pt-BR\"><head><meta charset=\"utf-8\"><title>Relatório</title>\n",
+            "<style>body{font-family:sans-serif}</style></head><body><h1>Relatório</h1></body></html>"
+        );
+        let injected = inject_csp(report_html);
+        assert!(injected.contains(&format!("<head>{PDF_CSP_META}<meta charset=\"utf-8\">")));
+        assert!(injected.contains("default-src 'none'"));
+        assert!(injected.contains("style-src 'unsafe-inline'"));
+        assert!(injected.contains("img-src data:"));
+    }
+
+    #[test]
+    fn portable_mode_routes_webview_data_dir_and_cleans_leftovers() {
+        let base = std::env::temp_dir().join(format!("obd2-pdf-port-{}", uuid::Uuid::new_v4()));
+        let portable = base.join("OBD2-Scanner-dados");
+        let work = work_dir_for(Some(&portable));
+        assert_eq!(work, portable.join("tmp-pdf"));
+        assert_eq!(webview_data_dir_for(Some(&portable)), Some(portable.clone()));
+        assert_eq!(webview_data_dir_for(None), None);
+
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::write(work.join("crash.html"), "<p>9BWZZZ377VT004251</p>").unwrap();
+        std::fs::write(work.join("crash.pdf"), "%PDF-1.4").unwrap();
+        clean_leftovers_for(Some(&portable));
+        assert!(!work.exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn pdf_navigation_allows_only_blank_and_report_file() {
+        let report = tauri::Url::parse("file:///C:/USB/OBD2-Scanner-dados/tmp-pdf/abc.html").unwrap();
+        let blank = tauri::Url::parse("about:blank").unwrap();
+        let blank_upper = tauri::Url::parse("ABOUT:BLANK").unwrap();
+        let other_file = tauri::Url::parse("file:///C:/Users/outro.html").unwrap();
+        let https = tauri::Url::parse("https://example.com/").unwrap();
+        let data = tauri::Url::parse("data:text/html,<script>alert(1)</script>").unwrap();
+
+        assert!(is_allowed_pdf_navigation(&blank, &report));
+        assert!(is_allowed_pdf_navigation(&blank_upper, &report));
+        assert!(is_allowed_pdf_navigation(&report, &report));
+        assert!(!is_allowed_pdf_navigation(&other_file, &report));
+        assert!(!is_allowed_pdf_navigation(&https, &report));
+        assert!(!is_allowed_pdf_navigation(&data, &report));
     }
 
     #[test]
