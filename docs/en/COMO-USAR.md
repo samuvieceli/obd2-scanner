@@ -295,6 +295,8 @@ With the vehicle connected, use **Start reading** if the program has yet to coll
 
 With a recording open, the list shows the parameters that exist in it, plus those calculated from them. The header shows its duration, frame count and the visible segment, with **timeline pins** shown along the time axis. Drag on a chart or choose a **Time window** to adjust them all together. Use **Previous segment**, **Next segment**, and **Show entire recording** to navigate. Long pauses and missing readings appear as gaps at the chart’s resolution.
 
+To **Export excerpt**, open the recording from **History** in **Charts** and select the time range. External JSON files can be viewed, but excerpt export is disabled.
+
 ## 7. Control unit tests (Mode 06)
 
 Under **Trouble codes → On-board test results**, click **Read tests**. Each line is a self-test of the control unit with the measured value and the accepted limits. A **failed** test usually points to the faulty component even before a trouble code appears. A **not completed** test (value and limits all zero) has yet to run. This can happen just after the codes are cleared or the battery is disconnected. The summary counts passes and failures among completed tests and shows pending tests in a separate count. Available on cars with a CAN network (most from 2008–2010 on).

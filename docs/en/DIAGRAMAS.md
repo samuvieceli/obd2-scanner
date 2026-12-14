@@ -668,7 +668,8 @@ flowchart LR
     ask -- pin --> pin["history_save()<br/>(spares from retention)"]
     ask -- open report --> p2
     pick["External file picker<br/>(.json stays in RAM)"] --> validate["Rust validates"] --> pages["Batched readings for the window"]
-    p1 & pages --> charts["View on charts / Replay<br/>and export slice .csv / .md"]
+    p1 & pages --> charts["View on charts / Replay"]
+    p1 --> excerpt["Export the range shown in Charts<br/>from History only (CSV, JSON, Markdown)"]
     charts --> stats["Statistics for visible window<br/>and full recording"]
     p2 & validate --> sum["report.rs (single pass):<br/>executive summary, correlation,<br/>±5 s timeline, link health and O(N) history"]
     sum --> html["Report<br/>(Save PDF / print / HTML)"]

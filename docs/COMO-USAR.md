@@ -295,6 +295,8 @@ Com o veículo conectado, use **Iniciar leitura** se ainda não houver coleta. S
 
 Com uma gravação aberta, a lista mostra os parâmetros que existem nela, mais os calculados a partir deles. O cabeçalho mostra a duração, a quantidade de quadros e o trecho visível, com os **marcadores na timeline** exibidos sobre o eixo de tempo. Arraste sobre um gráfico ou escolha uma **Janela de tempo** para ajustar todos juntos. Use **Trecho anterior**, **Próximo trecho** e **Ver gravação inteira** para navegar. As pausas longas e as ausências de leitura aparecem como espaços na curva na resolução do gráfico.
 
+Para **Exportar trecho**, abra a gravação do **Histórico** em **Gráficos** e selecione o intervalo. Você pode visualizar arquivos JSON externos, mas a exportação de trechos fica desativada.
+
 ## 7. Testes da central (Modo 06)
 
 Em **Códigos de falha → Testes da central**, clique em **Ler testes**. Cada linha é um autoteste da central com o valor medido e os limites aceitos. Um teste **reprovado** costuma indicar o componente com problema antes mesmo de aparecer um código de falha. Um teste **não concluído** (valor e limites zerados) ainda não rodou. Isso pode acontecer logo depois de apagar os códigos ou desligar a bateria. O resumo calcula as aprovações e reprovações entre os testes concluídos e mostra os pendentes em uma contagem separada. Disponível em carros com rede CAN (a maioria a partir de 2008–2010).
