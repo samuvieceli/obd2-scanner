@@ -138,10 +138,11 @@ export const RULES_FILES =
 /**
  * Arquivos que o dono precisa olhar antes do merge (T18): os de regras e mais
  * a lista de comandos proibidos ao carro (safety.rs), as proteções e permissões
- * do app, as bibliotecas de terceiros e o instalador.
+ * do app, as bibliotecas de terceiros, o instalador e o script de rascunho de
+ * publicação com escrita.
  */
 export const GUARDED_FILES = new RegExp(
-  `${RULES_FILES.source}|^(crates\\/obd-core\\/src\\/safety\\.rs$|src-tauri\\/(tauri\\.conf\\.json$|capabilities\\/)|(.+\\/)?Cargo\\.(toml|lock)$|package(-lock)?\\.json$|packaging\\/|tools\\/(package-windows|testar-instalador)\\.ps1$)`,
+  `${RULES_FILES.source}|^(crates\\/obd-core\\/src\\/safety\\.rs$|src-tauri\\/(tauri\\.conf\\.json$|capabilities\\/)|(.+\\/)?Cargo\\.(toml|lock)$|package(-lock)?\\.json$|packaging\\/|tools\\/(package-windows|testar-instalador)\\.ps1$|tools\\/atualizar-rascunho\\.mjs$)`,
 );
 
 // Regras que a IA precisa ler conforme a área mexida (T21). A mesma tabela está em AGENTS.md.
@@ -169,7 +170,7 @@ export function touchesGuarded(paths) {
 /** T18: PR que mexe em regras ou no CI só passa com o rótulo posto pelo dono. */
 export function ownerApproval(paths, labels) {
   if (!touchesGuarded(paths) || labels.includes(OWNER_LABEL)) return [];
-  return [`Este PR mexe em regras, instruções das IAs, .github/, verificador, comandos proibidos (safety.rs), permissões do app, bibliotecas ou instalador: espera o dono. Ele põe o rótulo "${OWNER_LABEL}" quando aprovar (T18)`];
+  return [`Este PR mexe em regras, instruções das IAs, .github/, verificador, comandos proibidos (safety.rs), permissões do app, bibliotecas, instalador ou publicação: espera o dono. Ele põe o rótulo "${OWNER_LABEL}" quando aprovar (T18)`];
 }
 
 /** T18: linhas da tabela de pendências que o PR põe como "aprovada". */
@@ -386,7 +387,7 @@ export function runAll(root) {
   problems.push(...ptPtTerms("README.md", r("README.md") ?? ""));
   for (const f of walk(join(root, "src/locales"), [".ts"])) if (f.endsWith("pt-BR.ts")) problems.push(...ptPtTerms("src/locales/pt-BR.ts", readFileSync(f, "utf8")));
   problems.push(...externalResources("index.html", r("index.html") ?? ""));
-  for (const f of ["src-tauri/tauri.conf.json", ".github/workflows/release.yml", ".github/workflows/ci.yml"]) problems.push(...msiTargets(f, r(f) ?? ""));
+  for (const f of ["src-tauri/tauri.conf.json", ".github/workflows/release.yml", ".github/workflows/versao-de-teste.yml", ".github/workflows/ci.yml"]) problems.push(...msiTargets(f, r(f) ?? ""));
   const agents = r("AGENTS.md") ?? "";
   problems.push(...agentsLength(agents));
   const ruleRefFiles = [
