@@ -750,7 +750,9 @@ export function mount(root: HTMLElement) {
     const lines = selected().map((k) => {
       const mm = (viewing ? null : extremeOf(state.minmax, k)) ?? null;
       const unit = unitOf(k);
-      return { text: mm ? `${pidText(k).name}: ${t("dashboard.min")} ${fmtNum(displayValue(k, mm[0]), decimalsFor(k))} · ${t("dashboard.max")} ${fmtNum(displayValue(k, mm[1]), decimalsFor(k))} ${unit}` : pidText(k).name };
+      // Converted first, then ordered: in L/100 km the lowest km/L is the highest figure.
+      const shown = mm ? [displayValue(k, mm[0]), displayValue(k, mm[1])].sort((a, b) => a - b) : null;
+      return { text: shown ? `${pidText(k).name}: ${t("dashboard.min")} ${fmtNum(shown[0], decimalsFor(k))} · ${t("dashboard.max")} ${fmtNum(shown[1], decimalsFor(k))} ${unit}` : pidText(k).name };
     });
     await copyCard(drawCard(t("charts.title"), lines, out, viewing?.session), "obd2-grafico");
   };

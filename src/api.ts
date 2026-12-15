@@ -483,6 +483,8 @@ export interface RecordingReport {
     p05?: number; p95?: number; std_dev?: number; median?: number;
     time_avg?: number | null; covered_s?: number; sources?: number[]; unknown_sources?: number;
     phases?: { running?: ReportRange; stopped_or_starting?: ReportRange; unknown?: ReportRange };
+    /** Only on calc_economy: the same figures in L/100 km, per reading (reports from 0.9.0-beta on; missing before). */
+    reciprocal?: Omit<RecordingReport["stats"][number], "reciprocal">;
   }[];
   coverage?: { from_s: number; to_s: number; keys: string[]; precise_frames: number; frames: number }[];
   findings: (Finding & { first_s: number; last_s: number; seconds: number; episodes?: number })[];

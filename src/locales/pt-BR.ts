@@ -1870,6 +1870,7 @@ const ptBR = {
     readAtEnd: "Lido ao final da gravação.",
     readAtElapsed: "Tempo na gravação {time}.",
     findings: "Indícios encontrados no trajeto",
+    l100Unavailable: "Estatísticas em L/100 km indisponíveis neste relatório, feito por uma versão anterior. Escolha km/L nas Configurações para ver os valores.",
     execSummary: "Resumo executivo",
     execTripLine: "Sessão com duração de {duration} e {frames} quadros válidos via {adapter}.",
     execCodesSome: "Foram observados {count} código(s) de falha nas consultas de diagnóstico.",

@@ -63,7 +63,20 @@ pub struct ParamStats {
     pub sources: Vec<u32>,
     pub unknown_sources: usize,
     pub phases: PhaseRanges,
+    /// Only on `calc_economy`: the same statistics in L/100 km, worked out
+    /// from each positive reading (100 / km/L) before aggregating. Economy is
+    /// not linear in L/100 km, so the km/L figures cannot be converted after
+    /// the fact (the range flips, the average and the deviation are wrong).
+    /// Missing in reports from earlier versions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reciprocal: Option<Box<ParamStats>>,
 }
+
+/// Unit of [`ParamStats::reciprocal`].
+pub const LITERS_PER_100KM: &str = "L/100 km";
+/// Private key of the L/100 km totals while the frames are read; never a
+/// parameter of its own in the report.
+const ECONOMY_L100: &str = "calc_economy\u{0}l100";
 
 pub struct SampleStats {
     pub min: f64,
@@ -226,7 +239,13 @@ impl RecordingReport {
                 .map(|p| p.unit.clone())
                 .unwrap_or_default(),
         };
-        let (raw_stats, coverage) = stats_and_coverage(s);
+        let (mut raw_stats, coverage) = stats_and_coverage(s);
+        let reciprocal = raw_stats
+            .iter()
+            .position(|(k, _)| *k == ECONOMY_L100)
+            .map(|i| raw_stats.remove(i).1)
+            .and_then(|v| param_stats("calc_economy", LITERS_PER_100KM.to_owned(), v))
+            .map(Box::new);
         let chart_bounds: std::collections::HashMap<&str, (u64, u64)> = raw_stats
             .iter()
             .filter_map(|(k, v)| {
@@ -238,35 +257,13 @@ impl RecordingReport {
             })
             .collect();
         let charts = charts_single_pass(s, &chart_bounds, &unit);
-        let stats = raw_stats
+        let mut stats: Vec<ParamStats> = raw_stats
             .into_iter()
-            .filter_map(|(key, mut v)| {
-                let observed_hz = v.observed_hz();
-                let numbers = summarize_samples(&mut v.values)?;
-                Some(ParamStats {
-                    unit: unit(key),
-                    key: key.to_string(),
-                    min: numbers.min,
-                    avg: numbers.mean,
-                    max: numbers.max,
-                    count: v.values.len(),
-                    missing_count: v.missing_count,
-                    first_frame_ms: v.first_ms,
-                    last_frame_ms: v.last_sample_ms,
-                    max_gap_ms: v.max_gap_ms,
-                    observed_hz,
-                    p05: numbers.p05,
-                    median: Some(numbers.median),
-                    p95: numbers.p95,
-                    std_dev: numbers.std_dev,
-                    time_avg: (v.covered_ms > 0).then(|| v.integral / v.covered_ms as f64),
-                    covered_s: v.covered_ms as f64 / 1000.0,
-                    sources: v.sources.into_iter().collect(),
-                    unknown_sources: v.unknown_sources,
-                    phases: v.phases,
-                })
-            })
+            .filter_map(|(key, v)| param_stats(key, unit(key), v))
             .collect();
+        if let Some(economy) = stats.iter_mut().find(|x| x.key == "calc_economy") {
+            economy.reciprocal = reciprocal;
+        }
         let (findings, mixture_evaluated) = trip_findings(s);
         Self {
             app_version: s.app_version.clone(),
@@ -286,6 +283,35 @@ impl RecordingReport {
             charts,
         }
     }
+}
+
+/// The report line of one parameter from its totals; None without readings.
+fn param_stats(key: &str, unit: String, mut v: Totals) -> Option<ParamStats> {
+    let observed_hz = v.observed_hz();
+    let numbers = summarize_samples(&mut v.values)?;
+    Some(ParamStats {
+        unit,
+        key: key.to_string(),
+        min: numbers.min,
+        avg: numbers.mean,
+        max: numbers.max,
+        count: v.values.len(),
+        missing_count: v.missing_count,
+        first_frame_ms: v.first_ms,
+        last_frame_ms: v.last_sample_ms,
+        max_gap_ms: v.max_gap_ms,
+        observed_hz,
+        p05: numbers.p05,
+        median: Some(numbers.median),
+        p95: numbers.p95,
+        std_dev: numbers.std_dev,
+        time_avg: (v.covered_ms > 0).then(|| v.integral / v.covered_ms as f64),
+        covered_s: v.covered_ms as f64 / 1000.0,
+        sources: v.sources.into_iter().collect(),
+        unknown_sources: v.unknown_sources,
+        phases: v.phases,
+        reciprocal: None,
+    })
 }
 
 #[derive(Default)]
@@ -439,10 +465,20 @@ fn stats_and_coverage(s: &Session) -> (Vec<(&str, Totals)>, Vec<Coverage>) {
         if derived.speed_touched {
             if let Some(eco) = derived.economy {
                 record_sample(&mut acc, "calc_economy", eco, f.t_ms, phase_rpm, None);
+                // Each reading converted on its own; standing still (0 km/L)
+                // has no L/100 km and ends the stretch, as a gap does.
+                let l100 = 100.0 / eco;
+                if eco > 0.0 && l100.is_finite() {
+                    record_sample(&mut acc, ECONOMY_L100, l100, f.t_ms, phase_rpm, None);
+                } else if let Some(e) = acc.get_mut(ECONOMY_L100) {
+                    e.last = None;
+                }
             } else if prev_eco_some {
-                let e = acc.entry("calc_economy").or_default();
-                e.missing_count += 1;
-                e.last = None;
+                for key in ["calc_economy", ECONOMY_L100] {
+                    let e = acc.entry(key).or_default();
+                    e.missing_count += 1;
+                    e.last = None;
+                }
             }
             prev_eco_some = derived.economy.is_some();
         }
@@ -710,6 +746,92 @@ mod tests {
             frames,
             ..Default::default()
         }
+    }
+
+    /// Economy samples of 10, 20 and 5 km/L at 0, 1 and 3 s (4 L/h at 40, 80
+    /// and 20 km/h): vector B of the 0c059e1 audit plan.
+    fn economy_session(times_and_speeds: &[(u64, f64)]) -> Session {
+        session(
+            times_and_speeds
+                .iter()
+                .map(|&(t_ms, speed)| Frame {
+                    t_ms,
+                    values: [("rpm", 1800.0), ("fuel_rate", 4.0), ("speed", speed)].into(),
+                    ..Frame::default()
+                })
+                .collect(),
+        )
+    }
+
+    fn economy(r: &RecordingReport) -> &ParamStats {
+        r.stats.iter().find(|x| x.key == "calc_economy").unwrap()
+    }
+
+    #[test]
+    fn economy_in_liters_per_100km_is_worked_out_per_reading() {
+        let r = RecordingReport::from_session(&economy_session(&[
+            (0, 40.0),
+            (1000, 80.0),
+            (3000, 20.0),
+        ]));
+        let km_l = economy(&r);
+        assert_eq!((km_l.min, km_l.max, km_l.count), (5.0, 20.0, 3));
+        let l100 = km_l.reciprocal.as_deref().expect("L/100 km statistics");
+        assert_eq!(l100.unit, LITERS_PER_100KM);
+        assert_eq!(l100.key, "calc_economy");
+        let close = |a: f64, b: f64| assert!((a - b).abs() < 1e-9, "{a} != {b}");
+        close(l100.min, 5.0);
+        close(l100.max, 20.0);
+        close(l100.avg, 35.0 / 3.0);
+        close(l100.median.unwrap(), 10.0);
+        close(l100.p05, 5.5);
+        close(l100.p95, 19.0);
+        close(l100.std_dev, 6.236_095_644_623_235);
+        close(l100.time_avg.unwrap(), 65.0 / 6.0);
+        close(l100.covered_s, 3.0);
+        assert_eq!(l100.count, 3);
+        assert!(l100.reciprocal.is_none());
+        // Never a parameter of its own.
+        assert_eq!(
+            r.stats.iter().filter(|x| x.key == "calc_economy").count(),
+            1
+        );
+        assert!(r.stats.iter().all(|x| !x.key.contains('\u{0}')));
+        assert!(r.charts.iter().all(|c| !c.key.contains('\u{0}')));
+    }
+
+    #[test]
+    fn economy_liters_per_100km_two_samples_and_gaps() {
+        // Vector A: 10 and 11 km/L one second apart.
+        let r = RecordingReport::from_session(&economy_session(&[(0, 40.0), (1000, 44.0)]));
+        let l100 = economy(&r).reciprocal.as_deref().unwrap();
+        let close = |a: f64, b: f64| assert!((a - b).abs() < 1e-6, "{a} != {b}");
+        close(l100.min, 100.0 / 11.0);
+        close(l100.max, 10.0);
+        close(l100.std_dev, 0.454_545);
+        close(l100.time_avg.unwrap(), 9.545_455);
+        // 2.5 s between readings still counts as covered time; 2.501 s does not.
+        let r = RecordingReport::from_session(&economy_session(&[(0, 40.0), (2500, 40.0)]));
+        close(economy(&r).reciprocal.as_deref().unwrap().covered_s, 2.5);
+        let r = RecordingReport::from_session(&economy_session(&[(0, 40.0), (2501, 40.0)]));
+        let l100 = economy(&r).reciprocal.as_deref().unwrap();
+        assert_eq!((l100.covered_s, l100.time_avg), (0.0, None));
+        // Standing still: no economy, so no L/100 km statistics.
+        let r = RecordingReport::from_session(&economy_session(&[(0, 0.0), (1000, 0.0)]));
+        assert!(r.stats.iter().all(|x| x.key != "calc_economy"));
+    }
+
+    #[test]
+    fn reports_from_earlier_versions_read_without_l100km() {
+        let r = RecordingReport::from_session(&economy_session(&[(0, 40.0), (1000, 44.0)]));
+        let mut json = serde_json::to_value(&r).unwrap();
+        for stat in json["stats"].as_array_mut().unwrap() {
+            stat.as_object_mut().unwrap().remove("reciprocal");
+        }
+        let old: RecordingReport = serde_json::from_value(json).unwrap();
+        assert!(economy(&old).reciprocal.is_none());
+        let rpm = old.stats.iter().find(|x| x.key == "rpm").unwrap();
+        assert!(!serde_json::to_string(rpm).unwrap().contains("reciprocal"));
     }
 
     #[test]

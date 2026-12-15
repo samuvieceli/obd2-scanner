@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { pidText, setLang, t } from "./i18n";
 import type { RecordingReport } from "./api";
 import { state } from "./store";
@@ -318,5 +318,37 @@ describe("diagnostic report from a recording", () => {
     const execEn = htmlEn.match(/<section class="exec-summary">(.+?)<\/section>/)?.[1] ?? "";
     expect(execEn).toContain("peak severity: warning");
     setLang("pt-BR");
+  });
+});
+
+describe("economy statistics in L/100 km", () => {
+  const kmL = { key: "calc_economy", unit: "km/L", min: 10, avg: 10.5, max: 11, std_dev: 0.5, p05: 10.05, p95: 10.95, median: 10.5, count: 2, time_avg: 10.5, covered_s: 1 };
+  const l100 = { ...kmL, unit: "L/100 km", min: 100 / 11, max: 10, avg: 105 / 11, std_dev: 5 / 11, p05: 9.136364, p95: 9.954545, median: 105 / 11, time_avg: 105 / 11 };
+  const render = (stat: object) => buildReportHtml(report({ stats: [stat] as never }), undefined, { privacy: "full" });
+  afterEach(() => saveUnits(UNIT_PRESETS.br));
+
+  it("uses the figures worked out per reading, in order, with the real deviation", () => {
+    setLang("pt-BR");
+    saveUnits({ ...UNIT_PRESETS.br, consumption: "L/100km" });
+    const html = render({ ...kmL, reciprocal: l100 });
+    expect(html).toContain("9,1 L/100 km – 10,0 L/100 km");
+    expect(html).toContain("σ · 0,5 L/100 km");
+    expect(html).not.toContain("10,0 L/100 km – 9,1 L/100 km");
+    expect(html).not.toContain("200,0");
+  });
+
+  it("says the figures are unavailable rather than converting old km/L statistics", () => {
+    setLang("pt-BR");
+    saveUnits({ ...UNIT_PRESETS.br, consumption: "L/100km" });
+    const html = render(kmL);
+    expect(html).toContain(t("report.l100Unavailable"));
+    expect(html).not.toContain("200,0");
+  });
+
+  it("keeps km/L unchanged", () => {
+    setLang("pt-BR");
+    saveUnits(UNIT_PRESETS.br);
+    const html = render({ ...kmL, reciprocal: l100 });
+    expect(html).toContain("10,0 km/L – 11,0 km/L");
   });
 });

@@ -527,7 +527,8 @@ fn write_json(path: &Path, data: &impl Serialize) -> CmdResult<()> {
 const REDACTION_REVISION: u32 = 1;
 /// Calculation revision for `RecordingReport`, baseline, and derived Markdown.
 /// Legacy metadata defaults to zero so pre-fix cached reports recalculate.
-pub(super) const REPORT_CALC_VERSION: u32 = 1;
+/// 2: economy statistics in L/100 km worked out per reading (`reciprocal`).
+pub(super) const REPORT_CALC_VERSION: u32 = 2;
 
 pub(super) fn report_is_current(meta: &HistoryEntry) -> bool {
     meta.report_calc_version == REPORT_CALC_VERSION

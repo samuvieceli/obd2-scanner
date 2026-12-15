@@ -1872,6 +1872,7 @@ const enUS: Messages = {
     readAtEnd: "Read at the end of the recording.",
     readAtElapsed: "Recording time {time}.",
     findings: "Findings along the trip",
+    l100Unavailable: "L/100 km statistics are not available in this report, made by an earlier version. Choose km/L in Settings to see the figures.",
     execSummary: "Executive summary",
     execTripLine: "Session lasting {duration} with {frames} valid frames via {adapter}.",
     execCodesSome: "{count} trouble code(s) were reported in diagnostic snapshots.",
