@@ -178,7 +178,8 @@ export async function recordingStatistics(
     if (index < start) continue;
     keys.forEach((key, k) => {
       let value: number | undefined = frame.values[key];
-      if (value === undefined && derived) {
+      // A value the frame says is missing is not worked out again (as in the report).
+      if (value === undefined && derived && !frame.missing?.includes(key)) {
         if (key === "calc_fuel_flow" && derived.fuelTouched) value = derived.calc_fuel_flow;
         else if (key === "calc_economy" && derived.speedTouched) value = derived.calc_economy;
       }
