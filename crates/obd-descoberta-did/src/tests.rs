@@ -113,3 +113,19 @@ fn valida_procedencia_antes_de_reutilizar_o_csv_e_restaura_o_adaptador() {
         }
     }
 }
+
+#[test]
+fn b2_dedup_remove_duplicatas_nao_adjacentes_preservando_ordem() {
+    let entrada = vec![
+        "P0300".into(),
+        "P0420".into(),
+        "P0300".into(),
+        "P0171".into(),
+        "P0420".into(),
+    ];
+    assert_eq!(
+        dedup_preservando_ordem(entrada),
+        vec!["P0300", "P0420", "P0171"]
+    );
+    assert!(dedup_preservando_ordem(Vec::new()).is_empty());
+}
