@@ -770,7 +770,12 @@ impl Elm327 {
     /// AT command that tolerates unsupported (`?`) answers. Returns `true` if accepted.
     fn at_optional(&mut self, cmd: &str) -> Result<bool> {
         let accepted = match self.command(cmd) {
-            Ok(lines) => !lines.iter().any(|l| l.trim() == "?"),
+            Ok(lines) => {
+                if lines.iter().any(|l| is_reset_banner(l)) {
+                    return Err(ObdError::AdapterReset);
+                }
+                !lines.iter().any(|l| l.trim() == "?")
+            }
             Err(ObdError::Timeout) => {
                 self.log(LogDirection::Info, &format!("{cmd}: no answer, ignoring"));
                 false

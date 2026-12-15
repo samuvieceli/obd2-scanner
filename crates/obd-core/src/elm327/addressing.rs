@@ -203,7 +203,11 @@ impl Elm327 {
 
     /// AT command the adapter must accept (`?` means it does not know it).
     pub(super) fn at_required(&mut self, cmd: &str) -> Result<()> {
-        if self.command(cmd)?.iter().any(|l| l.trim() == "?") {
+        let lines = self.command(cmd)?;
+        if lines.iter().any(|l| is_reset_banner(l)) {
+            return Err(ObdError::AdapterReset);
+        }
+        if lines.iter().any(|l| l.trim() == "?") {
             return Err(ObdError::UnknownCommand);
         }
         Ok(())
@@ -333,5 +337,91 @@ mod tests {
                 "{bad:?}"
             );
         }
+    }
+
+    #[test]
+    fn flow_control_setup_aborts_on_reset_banner_and_reconfigures_fully_next_request() {
+        use crate::transport::Transport;
+        use std::sync::Mutex;
+
+        struct RecordingTransport {
+            inner: ScriptedTransport,
+            sent: Arc<Mutex<Vec<String>>>,
+        }
+
+        impl Transport for RecordingTransport {
+            fn write_all(&mut self, data: &[u8]) -> Result<()> {
+                self.sent
+                    .lock()
+                    .unwrap()
+                    .push(String::from_utf8_lossy(data).trim().to_string());
+                self.inner.write_all(data)
+            }
+            fn read(&mut self, buf: &mut [u8], timeout: Duration) -> Result<usize> {
+                self.inner.read(buf, timeout)
+            }
+            fn describe(&self) -> String {
+                "recording".into()
+            }
+        }
+
+        let target = Addressing {
+            header: "6A8".into(),
+            receive: "688".into(),
+            flow_control: true,
+        };
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let t = ScriptedTransport::new()
+            // 1st attempt: adapter reboots during ATFCSH -> must abort before ATFCSD/ATFCSM/22D402.
+            .expect("ATSH6A8", "OK\r>")
+            .expect("ATCRA688", "OK\r>")
+            .expect("ATFCSH6A8", "STN2120 v5.6.5\r>")
+            // 2nd attempt: full reconfiguration from scratch, then read succeeds.
+            .expect("ATSH6A8", "OK\r>")
+            .expect("ATCRA688", "OK\r>")
+            .expect("ATFCSH6A8", "OK\r>")
+            .expect("ATFCSD300000", "OK\r>")
+            .expect("ATFCSM1", "OK\r>")
+            .expect("22D402", "62 D4 02 12 34\r>");
+
+        let mut elm = Elm327::new(
+            Box::new(RecordingTransport {
+                inner: t,
+                sent: sent.clone(),
+            }),
+            ElmConfig {
+                command_timeout_ms: 100,
+                ..Default::default()
+            },
+        );
+        elm.info.protocol_number = "6".into();
+
+        assert!(matches!(
+            elm.read_manufacturer(&target, 0x22, &[0xD4, 0x02]),
+            Err(ObdError::AdapterReset)
+        ));
+        assert_eq!(
+            sent.lock().unwrap().as_slice(),
+            ["ATSH6A8", "ATCRA688", "ATFCSH6A8"],
+            "reset during ATFCSH must stop before ATFCSD, ATFCSM and the read command"
+        );
+
+        let data = elm.read_manufacturer(&target, 0x22, &[0xD4, 0x02]).unwrap();
+        assert_eq!(data, vec![0x12, 0x34]);
+        assert_eq!(
+            sent.lock().unwrap().as_slice(),
+            [
+                "ATSH6A8",
+                "ATCRA688",
+                "ATFCSH6A8",
+                "ATSH6A8",
+                "ATCRA688",
+                "ATFCSH6A8",
+                "ATFCSD300000",
+                "ATFCSM1",
+                "22D402",
+            ],
+            "next request after reset must send the complete addressing and flow-control setup"
+        );
     }
 }
