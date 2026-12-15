@@ -105,10 +105,14 @@ impl Elm327 {
         {
             self.log(LogDirection::Info, "unit is still working, waiting");
             let deadline = self.command_deadline(wait)?;
-            if let Ok(raw) = self.read_reply(deadline, None) {
-                let more = clean_lines(&raw, "04");
-                check_errors(&more)?;
-                msgs.extend(assemble_messages(&more));
+            match self.read_reply(deadline, None) {
+                Ok(raw) => {
+                    let more = clean_lines(&raw, "04");
+                    check_errors(&more)?;
+                    msgs.extend(assemble_messages(&more));
+                }
+                Err(ObdError::Timeout) => {}
+                Err(err) => return Err(err),
             }
         }
         // Done only when a unit confirms (0x44); a refusal or anything else
@@ -437,5 +441,129 @@ impl Elm327 {
             }
         }
         Ok(values)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::transport::Transport;
+    use std::collections::VecDeque;
+    use std::sync::Mutex;
+
+    enum ReadStep {
+        Bytes(Vec<u8>),
+        Err(ObdError),
+    }
+
+    struct ClearTestTransport {
+        sent: Arc<Mutex<Vec<String>>>,
+        reads: VecDeque<ReadStep>,
+        current: Vec<u8>,
+    }
+
+    impl ClearTestTransport {
+        fn new(sent: Arc<Mutex<Vec<String>>>, steps: Vec<ReadStep>) -> Self {
+            Self {
+                sent,
+                reads: steps.into(),
+                current: Vec::new(),
+            }
+        }
+    }
+
+    impl Transport for ClearTestTransport {
+        fn write_all(&mut self, data: &[u8]) -> Result<()> {
+            self.sent
+                .lock()
+                .unwrap()
+                .push(String::from_utf8_lossy(data).trim().to_string());
+            Ok(())
+        }
+
+        fn read(&mut self, buf: &mut [u8], _timeout: Duration) -> Result<usize> {
+            if self.current.is_empty() {
+                match self.reads.pop_front() {
+                    Some(ReadStep::Bytes(b)) => self.current = b,
+                    Some(ReadStep::Err(e)) => return Err(e),
+                    None => return Err(ObdError::Timeout),
+                }
+            }
+            let n = buf.len().min(self.current.len());
+            buf[..n].copy_from_slice(&self.current[..n]);
+            self.current.drain(..n);
+            Ok(n)
+        }
+
+        fn describe(&self) -> String {
+            "clear-test".into()
+        }
+
+        fn clear_input(&mut self) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn clear_dtcs_propagates_fatal_errors_after_response_pending_without_retrying() {
+        let cfg = ElmConfig {
+            command_timeout_ms: 100,
+            ..Default::default()
+        };
+
+        // Case 1: Adapter reboot banner after 7F 04 78 -> AdapterReset, mode 04 sent once.
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let t = ClearTestTransport::new(
+            sent.clone(),
+            vec![
+                ReadStep::Bytes(b"41 0C 00 00\r>".to_vec()),
+                ReadStep::Bytes(b"41 0D 00\r>".to_vec()),
+                ReadStep::Bytes(b"7F 04 78\r>".to_vec()),
+                ReadStep::Bytes(b"STN2120 v5.6.5\r>".to_vec()),
+            ],
+        );
+        let mut elm = Elm327::new(Box::new(t), cfg.clone());
+        assert!(matches!(elm.clear_dtcs(), Err(ObdError::AdapterReset)));
+        assert_eq!(
+            sent.lock().unwrap().iter().filter(|c| *c == "04").count(),
+            1,
+            "mode 04 must never be retried automatically"
+        );
+
+        // Case 2: Transport drops after 7F 04 78 -> Connection error propagated, not masked as 0x78.
+        let sent2 = Arc::new(Mutex::new(Vec::new()));
+        let t2 = ClearTestTransport::new(
+            sent2.clone(),
+            vec![
+                ReadStep::Bytes(b"41 0C 00 00\r>".to_vec()),
+                ReadStep::Bytes(b"41 0D 00\r>".to_vec()),
+                ReadStep::Bytes(b"7F 04 78\r>".to_vec()),
+                ReadStep::Err(ObdError::Connection("disconnected".into())),
+            ],
+        );
+        let mut elm2 = Elm327::new(Box::new(t2), cfg.clone());
+        assert!(matches!(elm2.clear_dtcs(), Err(ObdError::Connection(_))));
+        assert_eq!(
+            sent2.lock().unwrap().iter().filter(|c| *c == "04").count(),
+            1
+        );
+
+        // Control: 7F 04 78 followed by 44 confirmation succeeds.
+        let sent3 = Arc::new(Mutex::new(Vec::new()));
+        let t3 = ClearTestTransport::new(
+            sent3.clone(),
+            vec![
+                ReadStep::Bytes(b"41 0C 00 00\r>".to_vec()),
+                ReadStep::Bytes(b"41 0D 00\r>".to_vec()),
+                ReadStep::Bytes(b"7F 04 78\r>".to_vec()),
+                ReadStep::Bytes(b"44\r>".to_vec()),
+            ],
+        );
+        let mut elm3 = Elm327::new(Box::new(t3), cfg);
+        assert!(elm3.clear_dtcs().is_ok());
+        assert_eq!(
+            sent3.lock().unwrap().iter().filter(|c| *c == "04").count(),
+            1
+        );
     }
 }

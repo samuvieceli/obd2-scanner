@@ -148,11 +148,10 @@ pub fn looks_like_clone(version: &str) -> bool {
     ["v1.5", "v2.1", "v2.2"].iter().any(|k| v.contains(k))
 }
 
-/// Start-up text of an ELM327 (or `LV RESET`): seen in the middle of a
-/// session it means the adapter rebooted, e.g. during engine cranking.
+/// Start-up text of an ELM327-compatible adapter (or `LV RESET`): seen in the
+/// middle of a session it means the adapter rebooted, e.g. during cranking.
 fn is_reset_banner(line: &str) -> bool {
-    let l = line.trim().to_ascii_uppercase();
-    l.starts_with("ELM327") || l.contains("LV RESET")
+    crate::response::is_reset_banner(line)
 }
 
 /// A remembered protocol worth trying: one digit 1-9 or A-C (an `A` for
@@ -705,9 +704,7 @@ impl Elm327 {
                 if cmd == "ATZ" && upper == "OK" {
                     return true;
                 }
-                ["ELM", "STN", "OBDLINK", "VLINK"]
-                    .iter()
-                    .any(|prefix| upper.starts_with(prefix))
+                crate::response::is_adapter_banner(line)
                     || (!self.info.version.is_empty()
                         && line.eq_ignore_ascii_case(&self.info.version))
             })
@@ -823,9 +820,43 @@ mod tests {
         );
         assert!(elm.matches_probe("ATZ", b"OK\r>"));
         assert!(elm.matches_probe("ATZ", b"ELM327 v1.5\r>"));
+        assert!(elm.matches_probe("ATZ", b"STN2120 v5.6.5\r>"));
+        assert!(elm.matches_probe("ATI", b"OBDLink MX+\r>"));
+        assert!(elm.matches_probe("ATI", b"vLinker FS\r>"));
         assert!(!elm.matches_probe("ATZ", b"41 0C 0F A0\r>"));
+        assert!(!elm.matches_probe("ATI", b"ELEMENT\r>"));
+        assert!(!elm.matches_probe("ATI", b"STONE\r>"));
+        assert!(!elm.matches_probe("ATI", b"VLINKED\r>"));
         // "OK" must not satisfy an ATI probe (would accept a stale OK from another AT command).
         assert!(!elm.matches_probe("ATI", b"OK\r>"));
+    }
+
+    #[test]
+    fn setup_and_restore_accept_stn_and_obdlink_banners_on_atz() {
+        use crate::transport::scripted::ScriptedTransport;
+
+        let cfg = ElmConfig {
+            command_timeout_ms: 100,
+            reset_timeout_ms: 500,
+            search_timeout_ms: 100,
+            ..Default::default()
+        };
+        let t = ScriptedTransport::new()
+            .expect("ATI", "STN2120 v5.6.5\r>")
+            .expect("ATZ", "STN2120 v5.6.5\r>")
+            .expect("ATE0", "OK\r>")
+            .expect("ATL0", "OK\r>")
+            .expect("ATS1", "OK\r>")
+            .expect("ATH0", "OK\r>")
+            .expect("ATAT1", "OK\r>")
+            .expect("ATI", "?\r>")
+            .expect("ATSP0", "OK\r>")
+            .expect("ATD", "OK\r>")
+            .expect("ATZ", "OBDLink MX+\r>");
+        let mut elm = Elm327::new(Box::new(t), cfg);
+        elm.setup_adapter().unwrap();
+        assert_eq!(elm.info.version, "STN2120 v5.6.5");
+        elm.restore_tool_defaults().unwrap();
     }
 
     #[test]

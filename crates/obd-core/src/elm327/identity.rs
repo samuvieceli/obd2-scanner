@@ -67,8 +67,14 @@ impl Elm327 {
 
     /// VIN, calibration ID and ECU name (mode 09). Missing items stay `None`.
     pub fn read_vehicle_identity(&mut self) -> VehicleIdentity {
+        self.try_read_vehicle_identity().unwrap_or_default()
+    }
+
+    /// Like [`Self::read_vehicle_identity`], propagating fatal link/reset errors
+    /// instead of returning an empty identity.
+    pub fn try_read_vehicle_identity(&mut self) -> Result<VehicleIdentity> {
         if self.link_lost {
-            return VehicleIdentity::default();
+            return Err(ObdError::NotConnected);
         }
         if self.info.is_can() && !self.live_headers_unsupported {
             match self.read_headed_identity() {
@@ -82,84 +88,77 @@ impl Elm327 {
                         {
                             self.engine_sender = identity.ecu_address;
                         }
-                        return identity;
+                        return Ok(identity);
                     }
-                    if self.link_lost || restored.as_ref().is_err_and(is_fatal_identity_error) {
-                        return VehicleIdentity::default();
+                    if let Err(err) = restored
+                        && (self.link_lost || is_fatal_identity_error(&err))
+                    {
+                        return Err(err);
+                    }
+                    if self.link_lost {
+                        return Err(ObdError::NotConnected);
                     }
                 }
-                Err(_) => {
+                Err(err) => {
                     if !self.link_lost {
                         let _ = self.restore_standard_headers();
                     }
-                    return VehicleIdentity::default();
+                    return Err(err);
                 }
             }
         }
         let can = self.info.is_can();
-        let mut aborted = self.link_lost;
-        let read_vin = |me: &mut Self, aborted: &mut bool| -> Option<String> {
-            if *aborted || me.link_lost {
-                return None;
+        let read_vin = |me: &mut Self| -> Result<Option<String>> {
+            if me.link_lost {
+                return Err(ObdError::NotConnected);
             }
             match me.request(0x09, &[0x02]) {
-                Ok(messages) => {
-                    if can {
-                        messages.iter().find_map(|message| {
-                            assemble_mode09_string(std::slice::from_ref(message), true)
-                                .filter(|vin| crate::vin::valid_vehicle_vin(vin))
-                        })
-                    } else {
-                        assemble_mode09_string(&messages, false)
+                Ok(messages) => Ok(if can {
+                    messages.iter().find_map(|message| {
+                        assemble_mode09_string(std::slice::from_ref(message), true)
                             .filter(|vin| crate::vin::valid_vehicle_vin(vin))
-                    }
-                }
-                Err(err) if is_fatal_identity_error(&err) || me.link_lost => {
-                    *aborted = true;
-                    None
-                }
-                Err(_) => None,
+                    })
+                } else {
+                    assemble_mode09_string(&messages, false)
+                        .filter(|vin| crate::vin::valid_vehicle_vin(vin))
+                }),
+                Err(err) if is_fatal_identity_error(&err) || me.link_lost => Err(err),
+                Err(_) => Ok(None),
             }
         };
-        let read = |me: &mut Self, aborted: &mut bool, pid: u8| -> Option<String> {
-            if *aborted || me.link_lost {
-                return None;
+        let read = |me: &mut Self, pid: u8| -> Result<Option<String>> {
+            if me.link_lost {
+                return Err(ObdError::NotConnected);
             }
             match me.request(0x09, &[pid]) {
-                Ok(m) => assemble_mode09_string(&m, can),
-                Err(err) if is_fatal_identity_error(&err) || me.link_lost => {
-                    *aborted = true;
-                    None
-                }
-                Err(_) => None,
+                Ok(m) => Ok(assemble_mode09_string(&m, can)),
+                Err(err) if is_fatal_identity_error(&err) || me.link_lost => Err(err),
+                Err(_) => Ok(None),
             }
         };
         // First data byte of a mode 01 answer (`41 PID A`).
-        let byte = |me: &mut Self, aborted: &mut bool, pid: u8| -> Option<u8> {
-            if *aborted || me.link_lost {
-                return None;
+        let byte = |me: &mut Self, pid: u8| -> Result<Option<u8>> {
+            if me.link_lost {
+                return Err(ObdError::NotConnected);
             }
             match me.request(0x01, &[pid]) {
-                Ok(msgs) => msgs.iter().find_map(|m| m.get(2).copied()),
-                Err(err) if is_fatal_identity_error(&err) || me.link_lost => {
-                    *aborted = true;
-                    None
-                }
-                Err(_) => None,
+                Ok(msgs) => Ok(msgs.iter().find_map(|m| m.get(2).copied())),
+                Err(err) if is_fatal_identity_error(&err) || me.link_lost => Err(err),
+                Err(_) => Ok(None),
             }
         };
         let probe_locations = self.info.pid_support(0x13, "oxygen_sensor_locations") != Some(false);
-        let vin = read_vin(self, &mut aborted);
-        let calibration_id = read(self, &mut aborted, 0x04);
-        let ecu_name = read(self, &mut aborted, 0x0A);
-        let obd_standard = byte(self, &mut aborted, 0x1C);
-        let fuel_type = byte(self, &mut aborted, 0x51);
+        let vin = read_vin(self)?;
+        let calibration_id = read(self, 0x04)?;
+        let ecu_name = read(self, 0x0A)?;
+        let obd_standard = byte(self, 0x1C)?;
+        let fuel_type = byte(self, 0x51)?;
         let oxygen_sensor_locations = if probe_locations {
-            byte(self, &mut aborted, 0x13).map(oxygen_sensor_locations)
+            byte(self, 0x13)?.map(oxygen_sensor_locations)
         } else {
             None
         };
-        VehicleIdentity {
+        Ok(VehicleIdentity {
             vin,
             calibration_id,
             ecu_name,
@@ -167,7 +166,7 @@ impl Elm327 {
             obd_standard,
             fuel_type,
             oxygen_sensor_locations,
-        }
+        })
     }
 
     pub(super) fn read_headed_identity(&mut self) -> Result<Option<VehicleIdentity>> {
@@ -230,31 +229,27 @@ impl Elm327 {
         };
         let calibration_id = assemble_mode09_string(&from_sender(calibrations), true);
         let ecu_name = assemble_mode09_string(&from_sender(names), true);
-        let mut aborted = false;
-        let mut byte = |pid| -> Option<u8> {
-            if aborted {
-                return None;
-            }
+        let mut byte = |pid| -> Result<Option<u8>> {
             match read(1, pid) {
-                Ok(msgs) => from_sender(msgs).first().and_then(|m| m.get(2).copied()),
-                Err(_) => {
-                    aborted = true;
-                    None
-                }
+                Ok(msgs) => Ok(from_sender(msgs).first().and_then(|m| m.get(2).copied())),
+                Err(err) => Err(err),
             }
+        };
+        let obd_standard = byte(0x1C)?;
+        let fuel_type = byte(0x51)?;
+        let oxygen_sensor_locations = if probe_locations {
+            byte(0x13)?.map(oxygen_sensor_locations)
+        } else {
+            None
         };
         Ok(Some(VehicleIdentity {
             vin,
             calibration_id,
             ecu_name,
             ecu_address: Some(sender),
-            obd_standard: byte(0x1C),
-            fuel_type: byte(0x51),
-            oxygen_sensor_locations: if probe_locations {
-                byte(0x13).map(oxygen_sensor_locations)
-            } else {
-                None
-            },
+            obd_standard,
+            fuel_type,
+            oxygen_sensor_locations,
         }))
     }
 }
@@ -345,5 +340,84 @@ mod tests {
         let id = elm.read_vehicle_identity();
         assert!(id.vin.is_none());
         assert_eq!(sent.lock().unwrap().as_slice(), ["0902"]);
+    }
+
+    #[test]
+    fn try_read_vehicle_identity_propagates_fatal_error_during_mode01_reads() {
+        // Headed CAN path: Mode 09 succeeds, then Mode 01 PID 0x1C hits an adapter reboot.
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let t = ScriptedTransport::new()
+            .expect("ATH1", "OK\r>")
+            .expect("090A", "7E8 06 49 0A 01 45 43 4D\r>")
+            .expect("0904", "NO DATA\r>")
+            .expect("0902", "NO DATA\r>")
+            .expect("011C", "STN2120 v5.6.5\r>")
+            .expect("ATH0", "OK\r>");
+        let mut elm = Elm327::new(
+            Box::new(RecordingTransport {
+                inner: t,
+                sent: sent.clone(),
+            }),
+            ElmConfig {
+                command_timeout_ms: 100,
+                ..Default::default()
+            },
+        );
+        elm.info.protocol_number = "6".into();
+        assert!(matches!(
+            elm.try_read_vehicle_identity(),
+            Err(ObdError::AdapterReset)
+        ));
+        let cmds = sent.lock().unwrap().clone();
+        assert_eq!(cmds, vec!["ATH1", "090A", "0904", "0902", "011C", "ATH0"]);
+
+        // Unheaded path: Mode 09 returns NO DATA, then Mode 01 PID 0x1C hits OBDLink reboot.
+        let sent2 = Arc::new(Mutex::new(Vec::new()));
+        let t2 = ScriptedTransport::new()
+            .expect("0902", "NO DATA\r>")
+            .expect("0904", "NO DATA\r>")
+            .expect("090A", "NO DATA\r>")
+            .expect("011C", "OBDLink MX+\r>");
+        let mut elm2 = Elm327::new(
+            Box::new(RecordingTransport {
+                inner: t2,
+                sent: sent2.clone(),
+            }),
+            ElmConfig {
+                command_timeout_ms: 100,
+                ..Default::default()
+            },
+        );
+        elm2.info.protocol_number = "3".into();
+        assert!(matches!(
+            elm2.try_read_vehicle_identity(),
+            Err(ObdError::AdapterReset)
+        ));
+        assert_eq!(
+            sent2.lock().unwrap().as_slice(),
+            ["0902", "0904", "090A", "011C"]
+        );
+
+        // Control: normal headed CAN read succeeds and returns decoded identity fields.
+        let t3 = ScriptedTransport::new()
+            .expect("ATH1", "OK\r>")
+            .expect("090A", "7E8 06 49 0A 01 45 43 4D\r>")
+            .expect("0904", "NO DATA\r>")
+            .expect("0902", "NO DATA\r>")
+            .expect("011C", "7E8 03 41 1C 06\r>")
+            .expect("0151", "7E8 03 41 51 11\r>")
+            .expect("ATH0", "OK\r>");
+        let mut elm3 = Elm327::new(
+            Box::new(t3),
+            ElmConfig {
+                command_timeout_ms: 100,
+                ..Default::default()
+            },
+        );
+        elm3.info.protocol_number = "6".into();
+        let ok = elm3.try_read_vehicle_identity().unwrap();
+        assert_eq!(ok.ecu_name.as_deref(), Some("ECM"));
+        assert_eq!(ok.obd_standard, Some(0x06));
+        assert_eq!(ok.fuel_type, Some(0x11));
     }
 }

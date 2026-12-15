@@ -770,4 +770,40 @@ mod tests {
         assert!(!parece_multiframe(&["NO DATA".into()]));
         assert!(!parece_multiframe(&["62 12 34 01".into()]));
     }
+
+    #[test]
+    fn rapido_trata_banner_de_reinicio_como_erro_e_reconfigura_endereco() {
+        use obd_core::elm327::ElmConfig;
+        use obd_core::transport::scripted::ScriptedTransport;
+
+        // 1) Primeiro DID ajusta o endereço da central no Perguntador.
+        // 2) Segundo DID em modo rápido recebe banner STN2120 (reinício do adaptador):
+        //    deve retornar Resultado::Erro e esquecer `self.pronto`.
+        // 3) Terceiro DID deve reenviar ATSH/ATCRA porque o endereço foi esquecido.
+        let t = ScriptedTransport::new()
+            .expect("ATSHDA11F1", "OK\r>")
+            .expect("ATCRA18DAF111", "OK\r>")
+            .expect("22005C", "62 00 5C 7B\r>")
+            .expect("2212341", "STN2120 v5.6.5\r>")
+            .expect("ATSHDA11F1", "OK\r>")
+            .expect("ATCRA18DAF111", "OK\r>")
+            .expect("221235", "62 12 35 AA\r>");
+        let mut elm = Elm327::new(Box::new(t), ElmConfig::default());
+        elm.info.protocol_number = "7".into();
+
+        let mut p = Perguntador::novo(true);
+        assert_eq!(
+            p.perguntar(&mut elm, Central::Motor, 0x005C),
+            Resultado::Responde(vec![0x7B])
+        );
+        assert!(matches!(
+            p.perguntar(&mut elm, Central::Motor, 0x1234),
+            Resultado::Erro(_)
+        ));
+        assert!(p.pronto.is_none(), "reinício deve limpar endereço em cache");
+        assert_eq!(
+            p.perguntar(&mut elm, Central::Motor, 0x1235),
+            Resultado::Responde(vec![0xAA])
+        );
+    }
 }
