@@ -389,6 +389,28 @@ fn record_sample<'a>(
     }
 }
 
+/// One economy reading in km/L, and the same reading in L/100 km, converted
+/// on its own. Standing still (0 km/L) has no L/100 km and ends that stretch,
+/// as a gap does.
+fn record_economy(
+    acc: &mut BTreeMap<&str, Totals>,
+    eco: f64,
+    t_ms: u64,
+    phase_rpm: Option<f64>,
+    sender: Option<f64>,
+) {
+    if !eco.is_finite() {
+        return;
+    }
+    record_sample(acc, "calc_economy", eco, t_ms, phase_rpm, sender);
+    let l100 = 100.0 / eco;
+    if eco > 0.0 && l100.is_finite() {
+        record_sample(acc, ECONOMY_L100, l100, t_ms, phase_rpm, sender);
+    } else if let Some(e) = acc.get_mut(ECONOMY_L100) {
+        e.last = None;
+    }
+}
+
 /// Totals per parameter (including derived fuel flow and economy) plus minute coverage in a single frame pass.
 fn stats_and_coverage(s: &Session) -> (Vec<(&str, Totals)>, Vec<Coverage>) {
     let mut acc: BTreeMap<&str, Totals> = BTreeMap::new();
@@ -437,6 +459,12 @@ fn stats_and_coverage(s: &Session) -> (Vec<(&str, Totals)>, Vec<Coverage>) {
             let e = acc.entry(key.as_str()).or_default();
             e.missing_count += 1;
             e.last = None;
+            // The L/100 km totals follow the economy they come from.
+            if key == "calc_economy" {
+                let e = acc.entry(ECONOMY_L100).or_default();
+                e.missing_count += 1;
+                e.last = None;
+            }
         }
         if f.missing.iter().any(|key| key == "rpm") {
             rpm = None;
@@ -448,11 +476,19 @@ fn stats_and_coverage(s: &Session) -> (Vec<(&str, Totals)>, Vec<Coverage>) {
             .filter(|(t, _)| f.t_ms.saturating_sub(*t) <= COVERAGE_MAX_GAP_MS)
             .map(|(_, value)| value);
         for (k, &v) in &f.values {
-            record_sample(&mut acc, k, v, f.t_ms, phase_rpm, f.sources.get(k).copied());
+            if k == "calc_economy" {
+                record_economy(&mut acc, v, f.t_ms, phase_rpm, f.sources.get(k).copied());
+            } else {
+                record_sample(&mut acc, k, v, f.t_ms, phase_rpm, f.sources.get(k).copied());
+            }
         }
+        // A value saved in the frame wins over the one worked out from fuel
+        // and speed, as in the Charts: one reading per frame, never two.
+        let saved_flow = f.values.get("calc_fuel_flow").is_some();
+        let saved_economy = f.values.get("calc_economy").is_some();
 
         let derived = fuel_tracker.push(f);
-        if derived.fuel_touched {
+        if derived.fuel_touched && !saved_flow {
             if let Some(lph) = derived.lph {
                 record_sample(&mut acc, "calc_fuel_flow", lph, f.t_ms, phase_rpm, None);
             } else if prev_lph_some {
@@ -462,17 +498,9 @@ fn stats_and_coverage(s: &Session) -> (Vec<(&str, Totals)>, Vec<Coverage>) {
             }
             prev_lph_some = derived.lph.is_some();
         }
-        if derived.speed_touched {
+        if derived.speed_touched && !saved_economy {
             if let Some(eco) = derived.economy {
-                record_sample(&mut acc, "calc_economy", eco, f.t_ms, phase_rpm, None);
-                // Each reading converted on its own; standing still (0 km/L)
-                // has no L/100 km and ends the stretch, as a gap does.
-                let l100 = 100.0 / eco;
-                if eco > 0.0 && l100.is_finite() {
-                    record_sample(&mut acc, ECONOMY_L100, l100, f.t_ms, phase_rpm, None);
-                } else if let Some(e) = acc.get_mut(ECONOMY_L100) {
-                    e.last = None;
-                }
+                record_economy(&mut acc, eco, f.t_ms, phase_rpm, None);
             } else if prev_eco_some {
                 for key in ["calc_economy", ECONOMY_L100] {
                     let e = acc.entry(key).or_default();
@@ -819,6 +847,75 @@ mod tests {
         // Standing still: no economy, so no L/100 km statistics.
         let r = RecordingReport::from_session(&economy_session(&[(0, 0.0), (1000, 0.0)]));
         assert!(r.stats.iter().all(|x| x.key != "calc_economy"));
+    }
+
+    #[test]
+    fn a_saved_economy_wins_over_the_derived_one_and_counts_once() {
+        // Saved 20 km/L next to 4 L/h at 40 km/h (10 km/L derived): the Charts show 20.
+        let s = session(vec![Frame {
+            t_ms: 0,
+            values: [
+                ("rpm", 1800.0),
+                ("fuel_rate", 4.0),
+                ("speed", 40.0),
+                ("calc_economy", 20.0),
+            ]
+            .into(),
+            ..Frame::default()
+        }]);
+        let r = RecordingReport::from_session(&s);
+        let km_l = economy(&r);
+        assert_eq!((km_l.count, km_l.min, km_l.max), (1, 20.0, 20.0));
+        let l100 = km_l.reciprocal.as_deref().unwrap();
+        assert_eq!((l100.count, l100.min, l100.max), (1, 5.0, 5.0));
+    }
+
+    #[test]
+    fn a_saved_economy_alone_also_has_l100km() {
+        let s = session(vec![
+            Frame {
+                t_ms: 0,
+                values: [("calc_economy", 20.0)].into(),
+                ..Frame::default()
+            },
+            Frame {
+                t_ms: 1000,
+                values: [("calc_economy", 10.0)].into(),
+                ..Frame::default()
+            },
+        ]);
+        let l100 = economy(&RecordingReport::from_session(&s))
+            .reciprocal
+            .as_deref()
+            .cloned()
+            .expect("L/100 km from saved economy");
+        assert_eq!((l100.min, l100.max, l100.count), (5.0, 10.0, 2));
+        assert_eq!(l100.covered_s, 1.0);
+    }
+
+    #[test]
+    fn a_missing_economy_ends_the_l100km_stretch_too() {
+        let s = session(vec![
+            Frame {
+                t_ms: 0,
+                values: [("calc_economy", 20.0)].into(),
+                ..Frame::default()
+            },
+            Frame {
+                t_ms: 500,
+                missing: ["calc_economy".into()].into(),
+                ..Frame::default()
+            },
+            Frame {
+                t_ms: 1000,
+                values: [("calc_economy", 10.0)].into(),
+                ..Frame::default()
+            },
+        ]);
+        let km_l = economy(&RecordingReport::from_session(&s)).clone();
+        let l100 = km_l.reciprocal.as_deref().unwrap();
+        assert_eq!((km_l.covered_s, l100.covered_s), (0.0, 0.0));
+        assert_eq!(l100.missing_count, 1);
     }
 
     #[test]
