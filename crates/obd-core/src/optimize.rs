@@ -157,9 +157,27 @@ pub(crate) fn complete_from(
     (all && senders.len() == 1).then(|| senders[0])
 }
 
+fn is_fatal_link_error(err: &ObdError, elm: &Elm327) -> bool {
+    elm.link_lost()
+        || matches!(
+            err,
+            ObdError::NotConnected
+                | ObdError::Connection(_)
+                | ObdError::Io(_)
+                | ObdError::Port(..)
+                | ObdError::AdapterReset
+        )
+}
+
+enum CheckError {
+    Incompat(&'static str),
+    Fatal(ObdError),
+}
+
 /// Checks `wanted` on this adapter and car and turns on what passed.
-/// Never fails: anything wrong leaves the standard behaviour, with a reason.
-pub fn apply(elm: &mut Elm327, wanted: LinkOptimization) -> OptimizationStatus {
+/// Recoverable incompatibilities leave standard behaviour with a reason; fatal
+/// link/transport/reset errors are propagated to the caller.
+pub fn apply(elm: &mut Elm327, wanted: LinkOptimization) -> Result<OptimizationStatus> {
     apply_checked(elm, wanted, &AtomicBool::new(false))
 }
 
@@ -167,7 +185,7 @@ fn apply_checked(
     elm: &mut Elm327,
     wanted: LinkOptimization,
     cancel: &AtomicBool,
-) -> OptimizationStatus {
+) -> Result<OptimizationStatus> {
     elm.set_optimization(LinkOptimization::STANDARD);
     elm.set_wanted_optimization(wanted);
     let status = |active, reason| OptimizationStatus {
@@ -177,6 +195,8 @@ fn apply_checked(
     };
     let result = if wanted.is_standard() {
         status(wanted, None)
+    } else if elm.link_lost() {
+        return Err(ObdError::NotConnected);
     } else if !elm.info.is_can() {
         status(LinkOptimization::STANDARD, Some(reason::NOT_CAN))
     } else if wanted.short_groups && !elm.config.multi_pid {
@@ -190,7 +210,12 @@ fn apply_checked(
         };
         match check {
             Ok(()) => status(wanted, None),
-            Err(why) => status(LinkOptimization::STANDARD, Some(why)),
+            Err(CheckError::Incompat(why)) => status(LinkOptimization::STANDARD, Some(why)),
+            Err(CheckError::Fatal(err)) => {
+                elm.set_optimization(LinkOptimization::STANDARD);
+                elm.set_wanted_optimization(wanted);
+                return Err(err);
+            }
         }
     };
     if elm.optimization() != result.active {
@@ -205,7 +230,7 @@ fn apply_checked(
         Some(why) => format!("connection profile: back to standard mode ({why})"),
     };
     elm.log_info(&text);
-    result
+    Ok(result)
 }
 
 pub(crate) fn count_read(pids: &[u8], got: &[(String, f64, Option<u32>)]) -> usize {
@@ -221,27 +246,29 @@ pub(crate) fn count_read(pids: &[u8], got: &[(String, f64, Option<u32>)]) -> usi
 fn check_short_groups(
     elm: &mut Elm327,
     cancel: &AtomicBool,
-) -> std::result::Result<(), &'static str> {
+) -> std::result::Result<(), CheckError> {
     let pids = check_pids(elm);
     let group = single_frame_groups(&pids)
         .into_iter()
         .find(|g| g.len() > 1)
-        .ok_or(reason::NO_PIDS)?;
+        .ok_or(CheckError::Incompat(reason::NO_PIDS))?;
     if cancel.load(Ordering::Relaxed) {
-        return Err(CANCELLED);
+        return Err(CheckError::Incompat(CANCELLED));
     }
-    let got = elm
-        .read_live_once(&group, false)
-        .map_err(|_| reason::CHECK_FAILED)?;
+    let got = match elm.read_live_once(&group, false) {
+        Ok(got) => got,
+        Err(err) if is_fatal_link_error(&err, elm) => return Err(CheckError::Fatal(err)),
+        Err(_) => return Err(CheckError::Incompat(reason::CHECK_FAILED)),
+    };
     if count_read(&group, &got) != group.len() {
-        return Err(reason::CHECK_FAILED);
+        return Err(CheckError::Incompat(reason::CHECK_FAILED));
     }
     Ok(())
 }
 
 /// Asks one single-frame group without and then with the digit; both must
 /// give every PID, from the same single unit.
-fn check_digit(elm: &mut Elm327, cancel: &AtomicBool) -> std::result::Result<(), &'static str> {
+fn check_digit(elm: &mut Elm327, cancel: &AtomicBool) -> std::result::Result<(), CheckError> {
     let pids = check_pids(elm);
     let group = if elm.config.multi_pid {
         single_frame_groups(&pids)
@@ -257,38 +284,41 @@ fn check_digit(elm: &mut Elm327, cancel: &AtomicBool) -> std::result::Result<(),
             .find(|pid| fits_single_frame(&[*pid]))
             .map(|pid| vec![pid])
     })
-    .ok_or(reason::NO_PIDS)?;
+    .ok_or(CheckError::Incompat(reason::NO_PIDS))?;
     let mut sender = None;
     for _ in 0..2 {
         if cancel.load(Ordering::Relaxed) {
-            return Err(CANCELLED);
+            return Err(CheckError::Incompat(CANCELLED));
         }
-        let got = elm
-            .read_live_once(&group, false)
-            .map_err(|_| reason::NO_PIDS)?;
+        let got = match elm.read_live_once(&group, false) {
+            Ok(got) => got,
+            Err(err) if is_fatal_link_error(&err, elm) => return Err(CheckError::Fatal(err)),
+            Err(_) => return Err(CheckError::Incompat(reason::NO_PIDS)),
+        };
         if elm.last_live_senders() > 1 {
-            return Err(reason::SEVERAL_UNITS);
+            return Err(CheckError::Incompat(reason::SEVERAL_UNITS));
         }
         match complete_from(&group, &got) {
-            None => return Err(reason::CHECK_FAILED),
-            Some(None) => return Err(reason::NO_HEADERS),
+            None => return Err(CheckError::Incompat(reason::CHECK_FAILED)),
+            Some(None) => return Err(CheckError::Incompat(reason::NO_HEADERS)),
             Some(Some(id)) if sender.is_some_and(|previous| previous != id) => {
-                return Err(reason::CHECK_FAILED);
+                return Err(CheckError::Incompat(reason::CHECK_FAILED));
             }
             Some(Some(id)) => sender = Some(id),
         }
     }
-    let sender = sender.ok_or(reason::NO_HEADERS)?;
+    let sender = sender.ok_or(CheckError::Incompat(reason::NO_HEADERS))?;
     for _ in 0..5 {
         if cancel.load(Ordering::Relaxed) {
-            return Err(CANCELLED);
+            return Err(CheckError::Incompat(CANCELLED));
         }
         match elm.read_live_once(&group, true) {
             Ok(got)
                 if elm.last_live_senders() == 1
                     && complete_from(&group, &got) == Some(Some(sender)) => {}
-            Err(ObdError::UnknownCommand) => return Err(reason::REFUSED),
-            _ => return Err(reason::CHECK_FAILED),
+            Err(ObdError::UnknownCommand) => return Err(CheckError::Incompat(reason::REFUSED)),
+            Err(err) if is_fatal_link_error(&err, elm) => return Err(CheckError::Fatal(err)),
+            _ => return Err(CheckError::Incompat(reason::CHECK_FAILED)),
         }
     }
     elm.mark_digit_checked(&group, sender);
@@ -458,10 +488,7 @@ fn measure(
                         tally.failures += 1;
                     }
                 }
-                Err(
-                    e @ (ObdError::NotConnected | ObdError::Connection(_) | ObdError::AdapterReset),
-                ) => return Err(e),
-                Err(e) if elm.link_lost() => return Err(e),
+                Err(e) if is_fatal_link_error(&e, elm) => return Err(e),
                 Err(_) => tally.failures += 1,
             }
             if elm.optimization() != mode {
@@ -519,22 +546,20 @@ pub fn run_link_test_with_schedule(
         LinkTestMode::Complete => measure_complete(elm, budget, cancel, schedule),
     };
     let _ = elm.take_optimization_event();
-    if elm.link_lost()
-        || matches!(
-            result,
-            Err(ObdError::NotConnected
-                | ObdError::Connection(_)
-                | ObdError::Io(_)
-                | ObdError::AdapterReset)
-        )
-    {
+    if elm.link_lost() || matches!(&result, Err(e) if is_fatal_link_error(e, elm)) {
         // The link is gone: only remember what was asked; the check runs
         // again when the program reconnects.
         elm.set_optimization(LinkOptimization::STANDARD);
         elm.set_wanted_optimization(before);
     } else {
-        apply(elm, active_before);
+        let restore = apply_checked(elm, active_before, &AtomicBool::new(false));
         elm.set_wanted_optimization(before);
+        if let Err(err) = restore {
+            elm.set_optimization(LinkOptimization::STANDARD);
+            if result.is_ok() {
+                return Err(err);
+            }
+        }
     }
     let report = result?;
     elm.log_info(&format!(
@@ -567,7 +592,7 @@ fn measure_both_ways(
     for step in 0..4 {
         check_cancel(cancel)?;
         if step % 2 == 0 {
-            apply(elm, LinkOptimization::STANDARD);
+            apply(elm, LinkOptimization::STANDARD)?;
             measure(
                 elm,
                 &pids,
@@ -579,7 +604,7 @@ fn measure_both_ways(
             )?;
             continue;
         }
-        let status = apply_checked(elm, LinkOptimization::OPTIMIZED, cancel);
+        let status = apply_checked(elm, LinkOptimization::OPTIMIZED, cancel)?;
         check_cancel(cancel)?;
         if let Some(why) = status.reason {
             reason = Some(why);
@@ -685,7 +710,7 @@ fn measure_complete(
             if reasons[i].is_some() {
                 continue;
             }
-            let status = apply_checked(elm, COMPLETE_RULES[i], cancel);
+            let status = apply_checked(elm, COMPLETE_RULES[i], cancel)?;
             check_cancel(cancel)?;
             if let Some(reason) = status.reason {
                 reasons[i] = Some(reason);
