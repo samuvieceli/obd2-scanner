@@ -12,7 +12,7 @@ import type { AutoEvent, DiagnosticSnapshot, DtcInfo, RecordedEvent, RecordingRe
 import type { HistoryBaseline } from "../history";
 import { makerInfoAdvice, needsMakerInfo } from "../dtcadvice";
 import { eventLabel } from "../recording-events";
-import { canAddress } from "../units";
+import { canAddress, units } from "../units";
 import { hideInHtml, privateTextFilter } from "../privacy";
 import { FUELS, isDieselFuel, migrateFuel } from "../fuels";
 import { PERF_TESTS } from "../perf";
@@ -529,12 +529,21 @@ export function buildReportHtml(r: RecordingReport, name?: string, opts?: Report
       ? `<p class="muted">${e(t("report.averageMethod"))}</p><table class="stats"><tr>${[
         "param", "ranges", "avg", "distribution", "readings", "covered", "source",
       ].map((key) => `<th>${e(t(`report.${key}`))}</th>`).join("")}</tr>${r.stats
-        .map((s) => {
-          const u = unitOf(s.key);
-          const status = s.key === "closed_loop_b1";
-          const cell = (x: number) => `${e(fmtValue(s.key, x))}${u ? ` ${e(u)}` : ""}`;
+        .map((raw) => {
+          const u = unitOf(raw.key);
+          const status = raw.key === "closed_loop_b1";
+          // Economy in L/100 km is not a linear change of km/L: use the
+          // statistics the engine worked out per reading, never convert the
+          // km/L figures (the range would flip and the deviation be wrong).
+          const l100 = raw.key === "calc_economy" && units().consumption === "L/100km";
+          if (l100 && !raw.reciprocal) {
+            return `<tr><th>${e(pidText(raw.key).name)}</th><td colspan="6">${e(t("report.l100Unavailable"))}</td></tr>`;
+          }
+          const s = l100 ? raw.reciprocal! : raw;
+          const plain = (x: number) => `${e(fmtNum(x, decimalsFor(raw.key)))}${u ? ` ${e(u)}` : ""}`;
+          const cell = (x: number) => l100 ? plain(x) : `${e(fmtValue(s.key, x))}${u ? ` ${e(u)}` : ""}`;
           const deltaCell = (x: number) => {
-            const scaled = Math.abs(displayValue(s.key, x) - displayValue(s.key, 0));
+            const scaled = l100 ? Math.abs(x) : Math.abs(displayValue(s.key, x) - displayValue(s.key, 0));
             return `${e(fmtNum(scaled, Math.max(1, decimalsFor(s.key))))}${u ? ` ${e(u)}` : ""}`;
           };
           const range = ({ min, max }: { min: number; max: number }) => min === max ? cell(min) : cell(min) + " – " + cell(max);
