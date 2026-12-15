@@ -75,6 +75,28 @@ describe("recording statistics", () => {
   });
 });
 
+describe("economy the frame says is missing", () => {
+  // Codex case on PR #343: 4 L/h, 1800 rpm, 20, 40 and 20 km/h a second apart,
+  // the middle frame saying calc_economy is missing. The report keeps 2 readings.
+  const frames = () => session([20, 40, 20].map((speed, i) => ({
+    t_ms: i * 1000,
+    values: { rpm: 1800, fuel_rate: 4, speed },
+    ...(i === 1 ? { missing: ["calc_economy"] } : {}),
+  })));
+
+  it("is not worked out again in the statistics", async () => {
+    const stats = await recordingStatistics(frames(), ["calc_economy"], undefined, true, undefined, true);
+    expect(stats.get("calc_economy")).toMatchObject({ count: 2, min: 20, max: 20 });
+  });
+
+  it("is a gap in the chart, and a saved value still wins over the worked-out one", async () => {
+    const series = await recordedSeries(frames(), ["calc_economy"], () => true);
+    expect(series.get("calc_economy")?.v).toEqual([5, null, 5]);
+    const saved = session([{ t_ms: 0, values: { rpm: 1800, fuel_rate: 4, speed: 40, calc_economy: 20 } }]);
+    expect((await recordedSeries(saved, ["calc_economy"], () => true)).get("calc_economy")?.v).toEqual([20]);
+  });
+});
+
 describe("recorded chart samples", () => {
   it("separates readings across a long pause even with no intervening frames", async () => {
     const series = await recordedSeries(session([

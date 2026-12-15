@@ -179,8 +179,13 @@ export async function recordedSeries(
         const key = keys[k];
         const calcKey = key === "calc_fuel_flow" || key === "calc_economy";
         const touched = !calcKey || (key === "calc_fuel_flow" ? !!derived?.fuelTouched : !!derived?.speedTouched);
-        if (calcKey && !touched) continue;
-        const v = f.values[key] ?? (key === "calc_fuel_flow" ? derived?.calc_fuel_flow : key === "calc_economy" ? derived?.calc_economy : undefined);
+        // A value saved in the frame wins; one the frame says is missing is
+        // not worked out again (as in the report).
+        const saved = f.values[key];
+        const saidMissing = !!f.missing?.includes(key);
+        if (calcKey && saved === undefined && !saidMissing && !touched) continue;
+        const v = saidMissing ? undefined
+          : saved ?? (key === "calc_fuel_flow" ? derived?.calc_fuel_flow : key === "calc_economy" ? derived?.calc_economy : undefined);
         const previous = lastRead[k];
         if (v === undefined || !Number.isFinite(v)) {
           if (previous !== undefined && time > previous && (calcKey || f.missing?.includes(key))) {
