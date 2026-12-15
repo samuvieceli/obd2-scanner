@@ -16,15 +16,15 @@
     "verificar": "node tools/verificar.mjs"
   },
   "dependencies": {
-    "@tauri-apps/api": "^2.12.0",
-    "@tauri-apps/plugin-dialog": "^2.8.0",
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-dialog": "^2.9.0",
     "@tauri-apps/plugin-opener": "^2.7.3",
     "marked": "^18.3.0",
     "mermaid": "^12.4.0",
     "uplot": "^1.6.32"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2.12.0",
+    "@tauri-apps/cli": "^2.13.1",
     "happy-dom": "^21.0.4",
     "playwright-core": "1.65.1",
     "typescript": "^7.0.2",
