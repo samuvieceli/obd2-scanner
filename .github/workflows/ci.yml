@@ -77,7 +77,7 @@ jobs:
             fi
             while IFS= read -r -d '' path; do
               case "$path" in
-                src/*|packaging/*) scan_screens=true ;;
+                src/*|packaging/*|index.html|vite.config.*|vitest.config.*|public/*|tools/varredura-telas.mjs) scan_screens=true ;;
               esac
               case "$path" in
                 AGENTS.md|README.md|CLAUDE.md|GEMINI.md|docs/*|.cursor/rules/*|.github/copilot-instructions.md|.github/ISSUE_TEMPLATE/*) ;;
@@ -85,7 +85,7 @@ jobs:
               esac
               # O núcleo e o acesso da IA já rodam no Linux; no Windows, só quando mudam (a main roda sempre).
               case "$path" in
-                crates/*|Cargo.toml|Cargo.lock|rust-toolchain*|.cargo/*) core_windows=true ;;
+                crates/*|Cargo.toml|Cargo.lock|rust-toolchain*|.cargo/*|.github/workflows/ci.yml) core_windows=true ;;
               esac
               case "$path" in
                 packaging/*|LICENSE|tools/package-windows.ps1|tools/testar-instalador.ps1|.github/workflows/ci.yml|.github/workflows/release.yml|Cargo.toml|Cargo.lock|package.json|package-lock.json|vite.config.*|src-tauri/*.json|src-tauri/Cargo.toml|src-tauri/build.rs|src-tauri/windows/*|src-tauri/icons/*)
@@ -140,13 +140,13 @@ jobs:
         if: needs.changes.outputs.docs_only != 'true'
       - run: cargo test -p obd-core --all-features
         if: needs.changes.outputs.docs_only != 'true'
-      # Corretor do Rust só no núcleo: qualquer aviso reprova (F-7). Versão fixa,
+      # Corretor do Rust em todos os pacotes Linux: qualquer aviso reprova (F-7). Versão fixa,
       # para um Rust novo não reprovar PRs de surpresa; suba a versão num PR próprio.
-      - name: Conferir o núcleo com o clippy
+      - name: Conferir os pacotes Rust com o clippy
         if: needs.changes.outputs.docs_only != 'true'
         run: |
           rustup toolchain install 1.100.0 --profile minimal --component clippy
-          cargo +1.100.0 clippy -p obd-core --all-features --all-targets -- -D warnings
+          cargo +1.100.0 clippy --workspace --exclude obd2-scanner --all-features --all-targets -- -D warnings
       # Markdown e privacidade (obd-ai)
       - run: cargo test -p obd-ai
         if: needs.changes.outputs.docs_only != 'true'
@@ -196,6 +196,10 @@ jobs:
       # Testes do app (gravação, caixa-preta, arquivos): precisam do WebView2,
       # que só o Windows tem pronto, e da pasta dist/ criada acima.
       - run: cargo test -p obd2-scanner --lib
+      - name: Conferir o app Windows com o clippy
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal --component clippy
+          cargo +1.100.0 clippy -p obd2-scanner --all-targets -- -D warnings
       # O runner hospedado (windows-latest) não tem sessão Windows interativa para abrir o WebView2 em Depuração,
       # então o passo segue informativo no CI e obrigatório localmente em sessão interativa.
       - name: Varrer telas em Demonstração (informativo)

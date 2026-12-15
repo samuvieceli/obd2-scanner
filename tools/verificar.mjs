@@ -21,16 +21,21 @@ export function consumerChecks(paths) {
 /** Quais verificações cada conjunto de arquivos pede (função pura, testada). */
 export function plan(paths, platform = process.platform) {
   const any = (re) => paths.some((p) => re.test(p));
+  const rustEnv = /^(Cargo\.(toml|lock)$|rust-toolchain(\.toml)?$|\.cargo\/|\.github\/workflows\/ci\.yml$)/;
   const steps = [["Regras do projeto", "node", ["tools/check-rules.mjs"]]];
-  if (any(/^(src\/|tools\/|docs\/|README\.md$|package(-lock)?\.json$|tsconfig\.json$|vite\.config\.|index\.html$|AGENTS\.md$|\.github\/pull_request_template\.md$)/)) {
+  if (any(/^(src\/|tools\/|docs\/|public\/|crates\/obd-core\/tests\/fixtures\/|README\.md$|package(-lock)?\.json$|tsconfig\.json$|vite\.config\.|vitest\.config\.|index\.html$|AGENTS\.md$|\.github\/pull_request_template\.md$)/)) {
     steps.push(["TypeScript", "npm", ["run", "typecheck"]], ["Testes da interface e documentos", "npm", ["test"]]);
   }
-  if (any(/^(crates\/obd-core\/|Cargo\.(toml|lock)$)/)) steps.push(["Núcleo Rust", "cargo", ["test", "-p", "obd-core", "--all-features"]]);
-  if (any(/^(crates\/(obd-core|obd-ai)\/|Cargo\.(toml|lock)$)/)) steps.push(["Acesso da IA", "cargo", ["test", "-p", "obd-ai"]]);
+  const needsUiBuild = any(/^(src\/|public\/|index\.html$|vite\.config\.|tsconfig\.json$|package(-lock)?\.json$)/);
+  if (needsUiBuild) {
+    steps.push(["Build da interface", "npm", ["run", "build"]]);
+  }
+  if (any(rustEnv) || any(/^crates\/obd-core\//)) steps.push(["Núcleo Rust", "cargo", ["test", "-p", "obd-core", "--all-features"]]);
+  if (any(rustEnv) || any(/^crates\/(obd-core|obd-ai)\//)) steps.push(["Acesso da IA", "cargo", ["test", "-p", "obd-ai"]]);
   const consumers = consumerChecks(paths);
   if (consumers.test_speed) steps.push(["Teste de velocidade", "cargo", ["test", "-p", "obd-teste-velocidade"]]);
   if (consumers.test_discovery) steps.push(["Descoberta de PIDs", "cargo", ["test", "-p", "obd-descoberta-did"]]);
-  if (platform === "win32" && any(/^(src-tauri\/|crates\/(obd-core|obd-ai)\/|Cargo\.(toml|lock)$)/)) {
+  if (platform === "win32" && (any(rustEnv) || any(/^(src-tauri\/|crates\/(obd-core|obd-ai)\/)/))) {
     steps.push(["App Windows", "cargo", ["test", "-p", "obd2-scanner", "--lib"]]);
   }
   return steps;
@@ -52,7 +57,8 @@ if (Boolean(process.argv[1]) && resolve(process.argv[1]) === fileURLToPath(impor
     console.log("Aviso: os testes do app (src-tauri) só rodam no Windows; o CI confere.");
   }
   const steps = plan(paths);
-  if (steps.some(([, cmd, args]) => cmd === "cargo" && args.includes("obd2-scanner"))) {
+  const alreadyBuildsUi = steps.some(([, cmd, args]) => cmd === "npm" && args[0] === "run" && args[1] === "build");
+  if (!alreadyBuildsUi && steps.some(([, cmd, args]) => cmd === "cargo" && args.includes("obd2-scanner"))) {
     console.log("\n▶ Gerar interface para os testes do app: npm run build");
     const build = spawnSync("npm", ["run", "build"], { stdio: "inherit", shell: process.platform === "win32" });
     if (build.status !== 0) { console.error("✗ Build da interface falhou."); process.exit(build.status ?? 1); }

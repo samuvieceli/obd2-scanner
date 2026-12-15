@@ -27,8 +27,23 @@ describe("npm run verificar", () => {
       ["App Windows", "cargo", ["test", "-p", "obd2-scanner", "--lib"]],
     ]);
   });
-  it("workflow principal e toolchain: as duas ferramentas são verificadas", () => {
-    expect(names([".github/workflows/ci.yml"])).toEqual(["Regras do projeto", "Teste de velocidade", "Descoberta de PIDs"]);
-    expect(names(["rust-toolchain.toml"])).toEqual(["Regras do projeto", "Teste de velocidade", "Descoberta de PIDs"]);
+  it("interface (src/) e configs de teste/build incluem typecheck, Vitest e build quando aplicável", () => {
+    expect(names(["src/main.ts"])).toEqual(["Regras do projeto", "TypeScript", "Testes da interface e documentos", "Build da interface"]);
+    expect(names(["vite.config.ts"])).toEqual(["Regras do projeto", "TypeScript", "Testes da interface e documentos", "Build da interface"]);
+    expect(names(["vitest.config.ts"])).toEqual(["Regras do projeto", "TypeScript", "Testes da interface e documentos"]);
+    expect(names(["crates/obd-core/tests/fixtures/fuel_and_limits_vectors.json"], "linux")).toEqual([
+      "Regras do projeto",
+      "TypeScript",
+      "Testes da interface e documentos",
+      "Núcleo Rust",
+      "Acesso da IA",
+      "Teste de velocidade",
+      "Descoberta de PIDs",
+    ]);
+  });
+  it("workflow principal e toolchain: todos os pacotes Rust são verificados", () => {
+    expect(names([".github/workflows/ci.yml"], "linux")).toEqual(["Regras do projeto", "Núcleo Rust", "Acesso da IA", "Teste de velocidade", "Descoberta de PIDs"]);
+    expect(names(["rust-toolchain.toml"], "linux")).toEqual(["Regras do projeto", "Núcleo Rust", "Acesso da IA", "Teste de velocidade", "Descoberta de PIDs"]);
+    expect(names(["rust-toolchain.toml"], "win32")).toEqual(["Regras do projeto", "Núcleo Rust", "Acesso da IA", "Teste de velocidade", "Descoberta de PIDs", "App Windows"]);
   });
 });
