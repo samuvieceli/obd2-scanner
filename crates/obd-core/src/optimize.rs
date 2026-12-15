@@ -193,10 +193,10 @@ fn apply_checked(
         active,
         reason,
     };
-    let result = if wanted.is_standard() {
-        status(wanted, None)
-    } else if elm.link_lost() {
+    let result = if elm.link_lost() {
         return Err(ObdError::NotConnected);
+    } else if wanted.is_standard() {
+        status(wanted, None)
     } else if !elm.info.is_can() {
         status(LinkOptimization::STANDARD, Some(reason::NOT_CAN))
     } else if wanted.short_groups && !elm.config.multi_pid {
@@ -539,6 +539,9 @@ pub fn run_link_test_with_schedule(
     schedule: &mut impl LinkTestSchedule,
 ) -> Result<LinkTestReport> {
     check_cancel(cancel)?;
+    if elm.link_lost() {
+        return Err(ObdError::NotConnected);
+    }
     let before = elm.wanted_optimization();
     let active_before = elm.optimization();
     let result = match mode {
@@ -556,7 +559,7 @@ pub fn run_link_test_with_schedule(
         elm.set_wanted_optimization(before);
         if let Err(err) = restore {
             elm.set_optimization(LinkOptimization::STANDARD);
-            if result.is_ok() {
+            if is_fatal_link_error(&err, elm) || result.is_ok() {
                 return Err(err);
             }
         }

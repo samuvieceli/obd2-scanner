@@ -629,3 +629,118 @@ fn f10_prechecks_and_link_test_propagate_fatal_errors_without_reconfiguring_dead
     assert!(matches!(err, ObdError::AdapterReset), "got {err:?}");
     assert_eq!(elm.optimization(), LinkOptimization::STANDARD);
 }
+
+#[test]
+fn f10_link_test_aborts_on_preexisting_lost_link_and_surfaces_fatal_restore_over_cancel() {
+    use obd_core::ObdError;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    // 1. Pre-existing lost link must fail immediately before any STANDARD write in Basic & Complete.
+    struct CountingTransport(Arc<AtomicUsize>);
+    impl Transport for CountingTransport {
+        fn write_all(&mut self, _: &[u8]) -> obd_core::Result<()> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Err(ObdError::Connection("should not write".into()))
+        }
+        fn read(&mut self, _: &mut [u8], _: Duration) -> obd_core::Result<usize> {
+            Err(ObdError::Connection("should not read".into()))
+        }
+        fn describe(&self) -> String {
+            "counting".into()
+        }
+    }
+    let writes = Arc::new(AtomicUsize::new(0));
+    let mut elm = Elm327::new(Box::new(CountingTransport(writes.clone())), fast_config());
+    elm.info.protocol_number = "6".into();
+    elm.info.supported_pids = vec![0x0C, 0x0D];
+    elm.close(); // marks link_lost = true
+    assert!(elm.link_lost());
+
+    for mode in [LinkTestMode::Basic, LinkTestMode::Complete] {
+        let err = optimize::run_link_test_mode(
+            &mut elm,
+            mode,
+            Duration::from_millis(20),
+            &AtomicBool::new(false),
+        )
+        .unwrap_err();
+        assert!(matches!(err, ObdError::NotConnected), "got {err:?}");
+    }
+    assert_eq!(
+        writes.load(Ordering::SeqCst),
+        0,
+        "must not write any command when link_lost is already set"
+    );
+
+    // 2. Cancelling a measurement with a previously active optimized profile while restore hits
+    //    AdapterReset must return AdapterReset (not Cancelled), keep wanted, and reset active to STANDARD.
+    struct CancelThenResetRestore {
+        cancel: Arc<AtomicBool>,
+        reads: usize,
+        reply: Vec<u8>,
+    }
+    impl Transport for CancelThenResetRestore {
+        fn write_all(&mut self, data: &[u8]) -> obd_core::Result<()> {
+            let cmd = std::str::from_utf8(data).unwrap_or("").trim();
+            self.reply = match cmd {
+                "ATH1" => b"OK\r>".to_vec(),
+                "010C0D" => {
+                    self.reads += 1;
+                    match self.reads {
+                        // 1st call: initial optimize::apply(SHORT_GROUPS) pre-check succeeds.
+                        1 => BOTH.as_bytes().to_vec(),
+                        // 2nd call: first measurement read in Basic cancels the link test.
+                        2 => {
+                            self.cancel.store(true, Ordering::SeqCst);
+                            BOTH.as_bytes().to_vec()
+                        }
+                        // 3rd call: restore apply_checked(SHORT_GROUPS) hits adapter reboot.
+                        _ => b"ELM327 v1.5\r>".to_vec(),
+                    }
+                }
+                _ => b"OK\r>".to_vec(),
+            };
+            Ok(())
+        }
+        fn read(&mut self, buf: &mut [u8], _: Duration) -> obd_core::Result<usize> {
+            let n = buf.len().min(self.reply.len());
+            buf[..n].copy_from_slice(&self.reply[..n]);
+            self.reply.drain(..n);
+            Ok(n)
+        }
+        fn describe(&self) -> String {
+            "cancel-then-reset".into()
+        }
+        fn clear_input(&mut self) -> obd_core::Result<()> {
+            Ok(())
+        }
+    }
+    let cancel = Arc::new(AtomicBool::new(false));
+    let mut elm = Elm327::new(
+        Box::new(CancelThenResetRestore {
+            cancel: cancel.clone(),
+            reads: 0,
+            reply: Vec::new(),
+        }),
+        fast_config(),
+    );
+    elm.info.protocol_number = "6".into();
+    elm.info.supported_pids = vec![0x0C, 0x0D];
+    let applied = optimize::apply(&mut elm, LinkOptimization::SHORT_GROUPS).unwrap();
+    assert_eq!(applied.active, LinkOptimization::SHORT_GROUPS);
+
+    let err = optimize::run_link_test_mode(
+        &mut elm,
+        LinkTestMode::Basic,
+        Duration::from_millis(50),
+        &cancel,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(err, ObdError::AdapterReset),
+        "fatal restore error must take precedence over cancellation, got {err:?}"
+    );
+    assert_eq!(elm.optimization(), LinkOptimization::STANDARD);
+    assert_eq!(elm.wanted_optimization(), LinkOptimization::SHORT_GROUPS);
+}
