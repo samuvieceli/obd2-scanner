@@ -720,7 +720,7 @@ function developerSection(offs: (() => void)[]): HTMLElement {
         void api.debugSet(false).then(() => {
           setDebugOn(false);
           emit("history");
-        }).catch(() => undefined);
+        }).catch((e) => toast(errorText(e), "error"));
       }
       render();
     },

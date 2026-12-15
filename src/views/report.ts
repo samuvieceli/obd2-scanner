@@ -636,3 +636,89 @@ export function seriesSvg(
     : "";
   return `<figure><figcaption>${e(title)}</figcaption><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${e(title)}" font-size="11" fill="#555">${grid}${shade}${markLines}${line}${points}<text x="${PAD.l}" y="${H - 4}">0:00</text><text x="${W - PAD.r}" y="${H - 4}" text-anchor="end">${e(clock(span))}</text></svg></figure>`;
 }
+
+/** Same series chart built directly with DOM/SVG nodes (never parses HTML). */
+export function seriesSvgNode(
+  title: string,
+  t_: number[],
+  vals: number[],
+  durationS: number,
+  marks: number[] = [],
+  dots = false,
+  shades: { from: number; to: number; kind: "cut" | "sel" }[] = [],
+): HTMLElement {
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  const el = (tag: string, attrs: Record<string, string>, text?: string) => {
+    const node = document.createElementNS(SVG_NS, tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+    if (text !== undefined) node.textContent = text;
+    return node;
+  };
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const v of vals) {
+    if (!Number.isFinite(v)) continue;
+    if (v < lo) lo = v;
+    if (v > hi) hi = v;
+  }
+  if (lo > hi) lo = hi = 0;
+  if (hi - lo < 1e-9) {
+    lo -= 1;
+    hi += 1;
+  }
+  const span = Math.max(durationS, t_[t_.length - 1] ?? 0, 1e-9);
+  const x = (s: number) => PAD.l + (s / span) * (W - PAD.l - PAD.r);
+  const y = (v: number) => PAD.t + (1 - (v - lo) / (hi - lo)) * (H - PAD.t - PAD.b);
+  const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": title, "font-size": "11", fill: "#555" });
+  const fmt = (v: number) => fmtNum(v, Math.abs(hi - lo) < 10 ? 1 : 0);
+  for (const v of [lo, (lo + hi) / 2, hi]) {
+    svg.append(
+      el("line", { x1: String(PAD.l), x2: String(W - PAD.r), y1: y(v).toFixed(1), y2: y(v).toFixed(1), stroke: "#e5e7eb" }),
+      el("text", { x: String(PAD.l - 6), y: (y(v) + 4).toFixed(1), "text-anchor": "end" }, fmt(v)),
+    );
+  }
+  for (const z of shades) {
+    const x1 = x(Math.max(0, z.from));
+    const x2 = x(Math.min(span, z.to));
+    const attrs: Record<string, string> = {
+      class: `shade-${z.kind}`, x: x1.toFixed(1), y: String(PAD.t),
+      width: Math.max(1, x2 - x1).toFixed(1), height: String(H - PAD.t - PAD.b),
+      fill: z.kind === "cut" ? "#9ca3af" : "#0e7490",
+      "fill-opacity": z.kind === "cut" ? "0.45" : "0.18",
+    };
+    if (z.kind !== "cut") attrs.stroke = "#0e7490";
+    svg.append(el("rect", attrs));
+  }
+  for (const m of marks) {
+    const xm = x(m / 1000).toFixed(1);
+    svg.append(el("line", { x1: xm, x2: xm, y1: String(PAD.t), y2: String(H - PAD.b), stroke: "#b45309", "stroke-dasharray": "3 3" }));
+  }
+  let currentSeg: string[] = [];
+  const flushSeg = () => {
+    if (!currentSeg.length) return;
+    svg.append(el("polyline", { points: currentSeg.join(" "), fill: "none", stroke: "#0e7490", "stroke-width": "1.5", "stroke-linejoin": "round" }));
+    currentSeg = [];
+  };
+  for (let i = 0; i < t_.length; i++) {
+    const v = vals[i];
+    if (Number.isFinite(v)) currentSeg.push(`${x(t_[i]).toFixed(1)},${y(v).toFixed(1)}`);
+    else flushSeg();
+  }
+  flushSeg();
+  if (dots) {
+    for (let i = 0; i < t_.length; i++) {
+      if (Number.isFinite(vals[i])) {
+        svg.append(el("circle", { cx: x(t_[i]).toFixed(1), cy: y(vals[i]).toFixed(1), r: "2.5", fill: "#0e7490" }));
+      }
+    }
+  }
+  svg.append(
+    el("text", { x: String(PAD.l), y: String(H - 4) }, "0:00"),
+    el("text", { x: String(W - PAD.r), y: String(H - 4), "text-anchor": "end" }, clock(span)),
+  );
+  const fig = document.createElement("figure");
+  const cap = document.createElement("figcaption");
+  cap.textContent = title;
+  fig.append(cap, svg);
+  return fig;
+}

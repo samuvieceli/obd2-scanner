@@ -12,7 +12,7 @@ import { exportPrivacy } from "../privacy";
 import { baseUnitOf, escapeHtml as e, displayValue, fmtValue, unitOf } from "../ui";
 import { consumption, displayUnit, toDisplay } from "../units";
 import { coverageNote, coverageText, distanceText, economyText, moneyText, volumeText } from "./drive-history";
-import { reportPage, seriesSvg } from "./report";
+import { reportPage, seriesSvg, seriesSvgNode } from "./report";
 
 export const durationText = (s: number) => {
   const m = Math.round(s / 60);
@@ -173,6 +173,11 @@ export function chartsHtml(log: JourneyLog): string {
   return charts(log)
     .map((c) => seriesSvg(c.title, c.t, c.v, span, [], c.dots))
     .join("");
+}
+
+export function chartNodes(log: JourneyLog): HTMLElement[] {
+  const span = log.rows[log.rows.length - 1]?.[0] ?? 0;
+  return charts(log).map((c) => seriesSvgNode(c.title, c.t, c.v, span, [], c.dots));
 }
 
 const rowsTable = (rows: Row[]) => `<table>${rows.map(([k, v]) => `<tr><th>${e(k)}</th><td>${e(v)}</td></tr>`).join("")}</table>`;
