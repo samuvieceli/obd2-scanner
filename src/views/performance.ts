@@ -1,6 +1,7 @@
 // Performance tests screen: 0–100, 100–0, 40–80 and 80–120 km/h, detected
 // automatically while driving (see perf.ts for the detection rules).
 import { api, type PerformanceEvent } from "../api";
+import { debugEvent } from "../debuglog";
 import { fmtNum, getLang, t } from "../i18n";
 import { emit, freshValue, hasLiveSource, invalidateLiveReadings, notSaving, on, readKeys, setTestActive, state } from "../store";
 import { MAX_PERF_RESULTS, PERF_TESTS, PerfDetector, chosenTest, loadPerfResults, savePerfResults, type PerfAbort, type PerfResult, type PerfTestId } from "../perf";
@@ -54,7 +55,11 @@ export function mount(root: HTMLElement) {
   const note = (event: PerformanceEvent, isPrecise = precise) => {
     if (!live || notSaving()) return;
     const recordingId = state.recording.recording ? state.recording.activeId : null;
-    void api.performanceEvent(connectionId, recordingId, chosen, isPrecise, event, state.linkRevision).catch(() => undefined);
+    void api.performanceEvent(connectionId, recordingId, chosen, isPrecise, event, state.linkRevision).catch((e) => {
+      const code = e && typeof e === "object" && "code" in e && typeof (e as { code?: unknown }).code === "string"
+        ? (e as { code: string }).code : "unknown";
+      debugEvent("error", "performance event failed", { code });
+    });
   };
 
   const connected = () => state.connection === "connected" && state.connectionId === connectionId;

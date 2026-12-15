@@ -41,7 +41,14 @@ let expired: string | null = null;
 let screen = "connection";
 let scopeGeneration = 0;
 let currentScope = "";
+let deliveryFailures = 0;
+let inErrorHook = false;
 const listeners = new Set<() => void>();
+
+/** Number of consecutive native diary write failures (non-recursive health signal). */
+export function debugDeliveryFailures(): number {
+  return deliveryFailures;
+}
 
 function debugScope() {
   if (state.connection !== "connected" || notSaving()) return null;
@@ -86,9 +93,10 @@ export function flushDebugEvents(): Promise<void> {
       const events = queue.splice(0, MAX_BATCH);
       await context;
       if (!on || !scope || !debugScope() || session !== activeSession || generation !== scopeGeneration) continue;
-      await invoke("debug_events", { events, ...scope }).catch(() => {
-        /* the diary is best effort */
-      });
+      await invoke("debug_events", { events, ...scope }).then(
+        () => { deliveryFailures = 0; },
+        () => { deliveryFailures++; /* best effort: never recurse via console.error */ },
+      );
     }
     await context;
   })().finally(() => { sending = undefined; });
@@ -152,9 +160,12 @@ export function sendContext() {
   const activeSession = session;
   const generation = scopeGeneration;
   context = context.then(() => on && debugScope() && session === activeSession && generation === scopeGeneration
-    ? invoke<void>("debug_context", { settings, secrets, ...scope })
+    ? invoke<void>("debug_context", { settings, secrets, ...scope }).then(
+        () => { deliveryFailures = 0; },
+        () => { deliveryFailures++; },
+      )
     : undefined,
-  ).catch(() => undefined);
+  );
 }
 
 type TextNode = { textContent: string | null; childNodes?: ArrayLike<TextNode> };
@@ -261,9 +272,16 @@ function hook() {
   });
   const original = console.error.bind(console);
   console.error = (...args: unknown[]) => {
-    debugEvent("error", `console.error: ${args.map((a) => (a instanceof Error ? a.message : String(a))).join(" ")}`, {
-      stack: args.find((a): a is Error => a instanceof Error)?.stack,
-    });
+    if (!inErrorHook) {
+      inErrorHook = true;
+      try {
+        debugEvent("error", `console.error: ${args.map((a) => (a instanceof Error ? a.message : String(a))).join(" ")}`, {
+          stack: args.find((a): a is Error => a instanceof Error)?.stack,
+        });
+      } finally {
+        inErrorHook = false;
+      }
+    }
     original(...args);
   };
 }
@@ -293,6 +311,7 @@ export function setDebugOn(value: boolean, sessionId: string | null = null) {
     if (timer) clearInterval(timer);
     timer = null;
     queue = [];
+    deliveryFailures = 0;
   }
   listeners.forEach((f) => f());
 }

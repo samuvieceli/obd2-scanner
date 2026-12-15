@@ -5,9 +5,15 @@
 // counters and catalyst test of this drive are only ready after it). Reads
 // only: nothing is written to the car.
 import { api, type DiagnosticSnapshot } from "./api";
+import { debugEvent } from "./debuglog";
 import { diagnosticRequest } from "./reading-context";
 import { getLang } from "./i18n";
 import { emit, state } from "./store";
+
+const errorCode = (e: unknown): string =>
+  e && typeof e === "object" && "code" in e && typeof (e as { code?: unknown }).code === "string"
+    ? (e as { code: string }).code
+    : "unknown";
 
 let pending: Promise<void> = Promise.resolve();
 let running = 0;
@@ -77,7 +83,9 @@ async function capture(moment: "start" | "end", id: string, connectionId: number
   }
   // Failed reads leave their part undefined: save only when something was read.
   if (Object.values(snap).some((v) => v !== undefined)) {
-    await attempt(() => api.addRecordingDiagnostics(id, { ...snap, moment }, linkRevision));
+    await api.addRecordingDiagnostics(id, { ...snap, moment }, linkRevision).catch((e) => {
+      debugEvent("error", "recording diagnostics save failed", { moment, code: errorCode(e) });
+    });
   }
 }
 
@@ -88,7 +96,9 @@ export function saveDiagnostics(moment: "start" | "end", id: string | null) {
   if (state.connection !== "connected") {
     if (moment === "end") {
       pending = pending.finally(() => {
-        void api.finishRecordingDiagnostics(id).catch(() => undefined);
+        void api.finishRecordingDiagnostics(id).catch((e) => {
+          debugEvent("error", "recording diagnostics finish failed", { code: errorCode(e) });
+        });
       });
     }
     return;
@@ -101,7 +111,9 @@ export function saveDiagnostics(moment: "start" | "end", id: string | null) {
     .finally(() => {
       running--;
       if (moment === "end") {
-        void api.finishRecordingDiagnostics(id).catch(() => undefined);
+        void api.finishRecordingDiagnostics(id).catch((e) => {
+          debugEvent("error", "recording diagnostics finish failed", { code: errorCode(e) });
+        });
       }
       emit("recording");
     });

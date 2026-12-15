@@ -24,7 +24,7 @@ import {
   buildJourneyCsv,
   buildJourneyReportHtml,
   cardLines,
-  chartsHtml,
+  chartNodes,
   drivingRows,
   durationText,
   engineRows,
@@ -37,7 +37,7 @@ import {
   type Row,
 } from "./journey-report";
 import { openReport } from "./sessions";
-import { clock, seriesSvg } from "./report";
+import { clock, seriesSvgNode } from "./report";
 import { consumption } from "../units";
 import { tripCost } from "../cost";
 
@@ -387,7 +387,7 @@ export function mount(root: HTMLElement) {
 
     const bands = bandRows(a);
     const head = ["", "time", "distance", "fuel", "economy"].map((c) => (c ? t(`journey.split.col.${c}`) : ""));
-    const charts = chartsHtml(log);
+    const charts = chartNodes(log);
     const cost = journeyCost(m, a);
     mainBox.append(
       h(
@@ -464,7 +464,7 @@ export function mount(root: HTMLElement) {
           )
         : "",
       h("div", { class: "two-col" }, section(t("journey.drivingTitle"), kv(drivingRows(a))), section(t("journey.engineTitle"), kv(engineRows(a)))),
-      charts ? section(t("journey.chartsTitle"), h("div", { class: "journey-charts", html: charts })) : "",
+      charts.length ? section(t("journey.chartsTitle"), h("div", { class: "journey-charts" }, charts)) : "",
       h("p", { class: "muted small" }, t("journey.reportNote")),
     );
   };
@@ -483,7 +483,7 @@ export function mount(root: HTMLElement) {
       const shades: { from: number; to: number; kind: "cut" | "sel" }[] = (m.cuts ?? []).map(([a, b]) => ({ from: a, to: b, kind: "cut" }));
       // Highlight only once a stretch is chosen (the whole trip is the default).
       if (from > 0 || to < end) shades.push({ from, to, kind: "sel" });
-      chart.innerHTML = seriesSvg(title, sp.t, speeds, end, [], false, shades);
+      chart.replaceChildren(seriesSvgNode(title, sp.t, speeds, end, [], false, shades));
       label.textContent = t("journey.trim.selection", { from: clock(from), to: clock(to), len: clock(to - from) });
     };
     const slider = (value: number, set: (v: number) => number, name: string) =>
