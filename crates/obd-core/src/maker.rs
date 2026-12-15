@@ -531,20 +531,22 @@ fn decode(s: &Signal, data: &[u8]) -> Option<f64> {
     if s.states.is_some() {
         return Some(raw as f64);
     }
-    let raw = if s.sign && s.len < 64 && raw & (1 << (s.len - 1)) != 0 {
-        raw as i64 - (1i64 << s.len)
+    let scaled_raw = if s.sign {
+        let shift = 64 - s.len;
+        (((raw << shift) as i64) >> shift) as f64
     } else {
-        raw as i64
+        raw as f64
     };
     // min/max are only the gauge range: a value outside it is shown as it
     // is (clamping made a garbage or real out-of-range reading look normal).
-    let v = raw as f64 * s.factor + s.add;
+    let v = scaled_raw * s.factor + s.add;
     if s.nullmin.is_some_and(|n| v <= n + f64::EPSILON)
         || s.nullmax.is_some_and(|n| v >= n - f64::EPSILON)
     {
         return None;
     }
-    Some((v * 1000.0).round() / 1000.0)
+    let rounded = (v * 1000.0).round() / 1000.0;
+    Some(if rounded.is_finite() { rounded } else { v })
 }
 
 /// `len` bits from bit `start` (bit 0 = most significant bit of byte 0).
@@ -954,5 +956,50 @@ mod tests {
         let m = meta("mfr_208_vss_6a8").unwrap();
         assert_eq!(m.unit, "km/h");
         assert!(meta("rpm").is_none());
+    }
+
+    #[test]
+    fn b1_sign_extension_and_unsigned_64bit_boundaries() {
+        let make_sig = |len: usize, sign: bool| Signal {
+            key: String::new(),
+            name: String::new(),
+            name_pt: String::new(),
+            description: None,
+            description_pt: None,
+            group: String::new(),
+            unit: String::new(),
+            bix: 0,
+            len,
+            sign,
+            blsb: false,
+            factor: 1.0,
+            add: 0.0,
+            min: 0.0,
+            max: 0.0,
+            nullmin: None,
+            nullmax: None,
+            states: None,
+            rate: None,
+            rate_s: None,
+        };
+        // 1-bit signed: 1 -> -1, 0 -> 0; 1-bit unsigned: 1 -> 1.
+        assert_eq!(decode(&make_sig(1, true), &[0x80]), Some(-1.0));
+        assert_eq!(decode(&make_sig(1, true), &[0x00]), Some(0.0));
+        assert_eq!(decode(&make_sig(1, false), &[0x80]), Some(1.0));
+
+        // 63-bit signed min (-2^62) and -1 without shift overflow.
+        let min_63 = (1u64 << 63).to_be_bytes(); // top bit of 63-bit field at bit 0 -> bit 63 of u64
+        assert_eq!(decode(&make_sig(63, true), &min_63), Some(-(1i64 << 62) as f64));
+        let neg_one_63 = [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFE];
+        assert_eq!(decode(&make_sig(63, true), &neg_one_63), Some(-1.0));
+
+        // 64-bit signed (-1, i64::MIN) vs 64-bit unsigned (u64::MAX must stay positive!).
+        assert_eq!(decode(&make_sig(64, true), &[0xFF; 8]), Some(-1.0));
+        assert_eq!(
+            decode(&make_sig(64, true), &i64::MIN.to_be_bytes()),
+            Some(i64::MIN as f64)
+        );
+        let unsigned_max = decode(&make_sig(64, false), &[0xFF; 8]).unwrap();
+        assert!(unsigned_max > 0.0 && (unsigned_max - u64::MAX as f64).abs() < 1e6);
     }
 }

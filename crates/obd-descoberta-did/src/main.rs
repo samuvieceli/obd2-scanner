@@ -305,13 +305,21 @@ fn ano_modelo(elm: &mut Elm327) -> Option<u16> {
     decode_vin(&vin, agora).model_year
 }
 
+fn dedup_preservando_ordem(codigos: Vec<String>) -> Vec<String> {
+    let mut vistos = std::collections::HashSet::new();
+    codigos
+        .into_iter()
+        .filter(|c| vistos.insert(c.clone()))
+        .collect()
+}
+
 /// Códigos guardados e pendentes (`None` se não deu para ler).
 fn codigos(elm: &mut Elm327) -> Option<Vec<String>> {
     let g = elm.read_stored_dtcs().ok()?;
     let p = elm.read_pending_dtcs().unwrap_or_default();
-    let mut v: Vec<String> = g.iter().chain(&p).map(|c| c.to_string()).collect();
-    v.dedup();
-    Some(v)
+    Some(dedup_preservando_ordem(
+        g.iter().chain(&p).map(|c| c.to_string()).collect(),
+    ))
 }
 
 fn texto_codigos(c: &Option<Vec<String>>) -> String {
