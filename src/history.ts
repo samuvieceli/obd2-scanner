@@ -232,7 +232,7 @@ export async function openHistoryReport(
   const canExportItem = item ? canExportHistoryItem(item.vehicle.demo) : false;
   const currentFuel = reportFuelContext(item);
   openReport(
-    buildReportHtml(report, name, { privacy, baselines, currentFuel }),
+    buildReportHtml(report, name, { privacy, baselines, currentFuel, privateNames: item ? [ownerProfile(item.vehicle)?.name] : [] }),
     item ? historyFileName(item) : undefined,
     keep,
     item?.saved,
