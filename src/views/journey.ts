@@ -144,9 +144,14 @@ export function mount(root: HTMLElement) {
           // Not on disk (storage full or blocked): show it from memory.
           toast(t("journey.storageFailed"), "error");
           ++renderSeq;
-          return renderAnalysis(ended.meta, ended.log, t("journey.storageFailed"));
+          renderAnalysis(ended.meta, ended.log, t("journey.storageFailed"));
+          return focusAnalysisTitle(renderSeq, owner);
         } else if (ended === null) toast(t("journey.tooShort"), "info");
-        void renderMain();
+        const shown = renderMain();
+        const seq = renderSeq;
+        await shown;
+        // Only after the user's own "end": take them to the result, not on automatic updates.
+        if (ended?.saved) focusAnalysisTitle(seq, owner);
       }, "danger", { class: "btn btn-danger btn-lg" });
       nowBox.append(
         h("p", { class: "rec-text" }, t("journey.running", { since })),
@@ -396,7 +401,7 @@ export function mount(root: HTMLElement) {
         h(
           "div",
           { class: "page-head" },
-          h("h2", null, t("journey.analysisTitle")),
+          h("h2", { tabindex: "-1", "data-focus-id": "journey-analysis-title" }, t("journey.analysisTitle")),
           button(t("journey.back"), () => ((openId = null), void renderMain()), "ghost"),
         ),
         temporary ? h("p", { class: "alert alert-warning", role: "status" }, temporary) : "",
@@ -649,6 +654,14 @@ export function mount(root: HTMLElement) {
   };
 
   let renderSeq = 0;
+  /** Moves focus (and the view) to the analysis title, unless something newer was drawn or the user moved on. */
+  function focusAnalysisTitle(seq: number, owner: string) {
+    if (seq !== renderSeq || !mainBox.isConnected || owner !== profile().id) return;
+    if (document.querySelector("dialog[open]")) return;
+    const current = document.activeElement;
+    if (current && current !== document.body && !mainBox.contains(current) && !nowBox.contains(current)) return;
+    mainBox.querySelector<HTMLElement>("[data-focus-id='journey-analysis-title']")?.focus();
+  }
   async function renderMain(meta?: JourneyMeta, log?: JourneyLog) {
     const seq = ++renderSeq;
     if (compareIds) {

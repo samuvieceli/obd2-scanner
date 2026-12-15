@@ -971,7 +971,8 @@ export function mount(root: HTMLElement) {
       state.adapter = res.adapter;
       state.linkRevision = res.linkRevision;
       state.vehicleError = res.vehicleError;
-      toast(t("connection.connected", { transport: res.adapter.transport }), "ok");
+      // The status pill already says "connected"; a real car also gets the profile notice, so one toast is enough there.
+      if (isDemo()) toast(t("connection.connected", { transport: res.adapter.transport }), "ok");
       void applyLinkProfile();
       initialConnection = isDemo() ? null : attempt;
       if (!isDemo()) void identifyVehicleAfterConnect();
