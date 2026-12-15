@@ -98,6 +98,7 @@ const LPG: FuelProps = { afr: 15.6, density: 530, lhv: 46.0 };
 
 /** Mixes `pct`% (by volume) of `b` into `a`, weighting the ratio by mass. */
 export function blend(a: FuelProps, b: FuelProps, pct: number): FuelProps {
+  if (!Number.isFinite(pct)) return a;
   const vb = Math.max(0, Math.min(1, pct / 100));
   const ma = a.density * (1 - vb);
   const mb = b.density * vb;
@@ -197,9 +198,48 @@ export function flexProps(ethanolPercent: number | undefined, region: FuelRegion
   return blend(FUELS.gasoline, ETHANOL_HYDRATED, ((ethanolPercent - ETHANOL_IN_GASOLINE) * 100) / (95 - ETHANOL_IN_GASOLINE));
 }
 
+/** Historical and blend aliases accepted by both Rust and TypeScript. */
+const FUEL_ALIASES: Record<string, FuelId> = {
+  gasoline_e27: "gasoline",
+  e32: "gasoline",
+  e25: "gasoline_premium",
+  b15: "diesel",
+  e0: "gasoline_pure",
+  e10_regular: "us_regular",
+  e10_mid: "us_midgrade",
+  e10_premium: "us_premium",
+  e10: "eu_e10",
+  e15: "us_e15",
+  e85: "us_e85",
+  diesel_b5: "us_diesel",
+  diesel_b20: "us_b20",
+  e5: "eu_e5",
+  diesel_b7: "eu_diesel",
+  hvo100: "eu_hvo",
+  lpg: "eu_lpg",
+};
+
+/** Resolves canonical fuel ids and legacy/blend aliases; returns null if unknown. */
+export function resolveFuelId(fuel: string): FuelType | null {
+  if (fuel === "auto") return "auto";
+  if ((FUEL_IDS as readonly string[]).includes(fuel)) return fuel as FuelId;
+  return FUEL_ALIASES[fuel] ?? null;
+}
+
+export function isValidFuel(fuel: unknown): boolean {
+  return typeof fuel === "string" && resolveFuelId(fuel) !== null;
+}
+
+/** Fuel properties of a fuel id (or alias), returning undefined for unknown names. */
+export function lookupFuelProps(fuel: string, ethanolPercent: number | undefined, region: FuelRegion): FuelProps | undefined {
+  const resolved = resolveFuelId(fuel);
+  if (resolved === null) return undefined;
+  return resolved === "auto" ? flexProps(ethanolPercent, region) : FUELS[resolved];
+}
+
 /** Fuel properties of a car's setting, in its region. */
 export function fuelProps(fuel: FuelType, ethanolPercent: number | undefined, region: FuelRegion): FuelProps {
-  return fuel === "auto" ? flexProps(ethanolPercent, region) : FUELS[fuel];
+  return lookupFuelProps(fuel, ethanolPercent, region) ?? flexProps(ethanolPercent, region);
 }
 
 /**
@@ -207,14 +247,14 @@ export function fuelProps(fuel: FuelType, ethanolPercent: number | undefined, re
  * needs (lambda 1.5 to 4), so fuel cannot be worked out from the air flow:
  * only the fuel rate the car reports (PID 5E) is usable.
  */
-export function isDieselFuel(fuel: FuelType): boolean {
-  return fuel !== "auto" && ["diesel", "biodiesel", "hvo"].includes(FUELS[fuel].slot);
+export function isDieselFuel(fuel: string): boolean {
+  const resolved = resolveFuelId(fuel);
+  return resolved !== null && resolved !== "auto" && ["diesel", "biodiesel", "hvo"].includes(FUELS[resolved].slot);
 }
 
 /** Saved profiles of older versions used other names. */
 export function migrateFuel(fuel: string | undefined): FuelType {
-  if (fuel === "gasoline_e27") return "gasoline";
-  return fuel === "auto" || (FUEL_IDS as readonly string[]).includes(fuel ?? "") ? (fuel as FuelType) : "auto";
+  return (fuel ? resolveFuelId(fuel) : null) ?? "auto";
 }
 
 export function isFuelRegion(v: unknown): v is FuelRegion {
