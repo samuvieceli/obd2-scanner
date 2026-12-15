@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { configDefaults } from "vitest/config";
 import viteConfig from "../vite.config.ts";
 import { THEMES } from "../src/theme.ts";
-import { attachPageMonitors, LANGUAGES, ROUTES, SIZES, waitForRouteReady } from "./varredura-telas.mjs";
+import { attachPageMonitors, LANGUAGES, ROUTES, SIZES, translationKey, waitForRouteReady } from "./varredura-telas.mjs";
 
 describe("configuração de testes e varredura de telas (4B2)", () => {
   it("exclui target/** no Vitest preservando exclusões padrão e configuração do Vite", () => {
@@ -56,5 +56,30 @@ describe("configuração de testes e varredura de telas (4B2)", () => {
     const [predicate, arg] = waitFn.mock.calls[0];
     expect(arg).toBe("docs");
     expect(typeof predicate).toBe("function");
+
+    // Confirma que a rota padrão "connection" aceita hash inicial vazio, mas outras rotas exigem hash exato.
+    const prevLocation = globalThis.location;
+    const prevDocument = globalThis.document;
+    try {
+      const fakeContent = { firstElementChild: {}, textContent: "ok", querySelectorAll: () => [] };
+      globalThis.document = { querySelector: () => fakeContent };
+      globalThis.location = { hash: "" };
+      expect(predicate("connection")).toBe(true);
+      expect(predicate("dashboard")).toBe(false);
+      globalThis.location = { hash: "#/dashboard" };
+      expect(predicate("dashboard")).toBe(true);
+      expect(predicate("connection")).toBe(false);
+    } finally {
+      globalThis.location = prevLocation;
+      globalThis.document = prevDocument;
+    }
+
+    // Nomes de arquivos nos diagramas não são chaves de tradução vazadas, mas chaves reais continuam sendo pegas.
+    const keyRe = new RegExp(translationKey);
+    expect(keyRe.test("connection.rs")).toBe(false);
+    expect(keyRe.test("report.json")).toBe(false);
+    expect(keyRe.test("journey.ts")).toBe(false);
+    expect(keyRe.test("connection.types.demo")).toBe(true);
+    expect(keyRe.test("docs.title")).toBe(true);
   });
 });

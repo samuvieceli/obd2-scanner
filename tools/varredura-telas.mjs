@@ -10,7 +10,9 @@ import { runQa } from "./qa-windows.mjs";
 export const LANGUAGES = ["pt-BR", "en-US", "en-GB"];
 export const SIZES = [[944, 620], [960, 620], [1280, 800]];
 export const ROUTES = Object.keys(ptBR.nav).filter((k) => k !== "label");
-const translationKey = "\\b(?:" + Object.keys(ptBR).join("|") + ")(?:\\.[a-zA-Z_][\\w-]*)+\\b";
+const FILE_EXT = "(?:rs|ts|js|mjs|json|md|css|html|ps1|yml|toml|exe|zip|csv|pdf|png|txt)";
+export const translationKey =
+  "\\b(?:" + Object.keys(ptBR).join("|") + ")(?!\\." + FILE_EXT + "\\b)(?:\\.[a-zA-Z_][\\w-]*)+\\b";
 
 export function formatContext(ctx) {
   return [ctx.lang, ctx.theme, ctx.size, ctx.route, ctx.step].filter(Boolean).join(" / ");
@@ -38,7 +40,10 @@ export async function waitForRouteReady(page, route) {
   await nav.locator('a[href="#/' + route + '"][aria-current="page"]').waitFor();
   await page.waitForFunction((target) => {
     const h = location.hash;
-    const hashOk = h === "#/" + target || h.startsWith("#/" + target + "/");
+    const hashOk =
+      h === "#/" + target
+      || h.startsWith("#/" + target + "/")
+      || (target === "connection" && (h === "" || h === "#"));
     const content = document.querySelector("#content");
     const hasContent = Boolean(content && content.firstElementChild && (content.textContent ?? "").trim().length > 0);
     if (!hashOk || !hasContent) return false;
