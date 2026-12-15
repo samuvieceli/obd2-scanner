@@ -483,12 +483,17 @@ fn stats_and_coverage(s: &Session) -> (Vec<(&str, Totals)>, Vec<Coverage>) {
             }
         }
         // A value saved in the frame wins over the one worked out from fuel
-        // and speed, as in the Charts: one reading per frame, never two.
-        let saved_flow = f.values.get("calc_fuel_flow").is_some();
-        let saved_economy = f.values.get("calc_economy").is_some();
+        // and speed (as in the Charts) and counts as that frame's reading.
+        // A value the frame says is missing was already counted above.
+        let saved = |key: &str| f.values.get(key).map(|v| v.is_finite());
+        let said_missing = |key: &str| f.missing.iter().any(|k| k == key);
 
         let derived = fuel_tracker.push(f);
-        if derived.fuel_touched && !saved_flow {
+        if let Some(finite) = saved("calc_fuel_flow") {
+            prev_lph_some = finite;
+        } else if said_missing("calc_fuel_flow") {
+            prev_lph_some = false;
+        } else if derived.fuel_touched {
             if let Some(lph) = derived.lph {
                 record_sample(&mut acc, "calc_fuel_flow", lph, f.t_ms, phase_rpm, None);
             } else if prev_lph_some {
@@ -498,7 +503,11 @@ fn stats_and_coverage(s: &Session) -> (Vec<(&str, Totals)>, Vec<Coverage>) {
             }
             prev_lph_some = derived.lph.is_some();
         }
-        if derived.speed_touched && !saved_economy {
+        if let Some(finite) = saved("calc_economy") {
+            prev_eco_some = finite;
+        } else if said_missing("calc_economy") {
+            prev_eco_some = false;
+        } else if derived.speed_touched {
             if let Some(eco) = derived.economy {
                 record_economy(&mut acc, eco, f.t_ms, phase_rpm, None);
             } else if prev_eco_some {
@@ -916,6 +925,79 @@ mod tests {
         let l100 = km_l.reciprocal.as_deref().unwrap();
         assert_eq!((km_l.covered_s, l100.covered_s), (0.0, 0.0));
         assert_eq!(l100.missing_count, 1);
+    }
+
+    fn fuel_frame(t_ms: u64, speed: Option<f64>, saved: Option<f64>, missing: &[&str]) -> Frame {
+        let mut values: Vec<(&str, f64)> = vec![("rpm", 1800.0), ("fuel_rate", 4.0)];
+        values.extend(speed.map(|v| ("speed", v)));
+        values.extend(saved.map(|v| ("calc_economy", v)));
+        Frame {
+            t_ms,
+            values: values.into_iter().collect(),
+            missing: missing.iter().map(|k| (*k).into()).collect(),
+            ..Frame::default()
+        }
+    }
+
+    #[test]
+    fn a_speed_gap_after_a_saved_economy_ends_the_stretch() {
+        // Codex case: 10 km/L saved at 0 s, speed missing at 0.5 s, 20 km/h at 1 and 2 s.
+        let report = |saved| {
+            RecordingReport::from_session(&session(vec![
+                fuel_frame(0, Some(40.0), saved, &[]),
+                fuel_frame(500, None, None, &["speed"]),
+                fuel_frame(1000, Some(20.0), None, &[]),
+                fuel_frame(2000, Some(20.0), None, &[]),
+            ]))
+        };
+        for saved in [Some(10.0), None] {
+            let r = report(saved);
+            let km_l = economy(&r);
+            let l100 = km_l.reciprocal.as_deref().unwrap();
+            assert_eq!((km_l.covered_s, l100.covered_s), (1.0, 1.0), "saved {saved:?}");
+            assert!((l100.time_avg.unwrap() - 20.0).abs() < 1e-9, "saved {saved:?}");
+            assert_eq!((km_l.missing_count, l100.missing_count), (1, 1), "saved {saved:?}");
+        }
+    }
+
+    #[test]
+    fn a_frame_missing_speed_and_economy_counts_one_missing_reading() {
+        // Codex case: derived economy, then speed and calc_economy both said missing.
+        let r = RecordingReport::from_session(&session(vec![
+            fuel_frame(0, Some(40.0), None, &[]),
+            fuel_frame(500, None, None, &["speed", "calc_economy"]),
+            fuel_frame(1000, Some(40.0), None, &[]),
+        ]));
+        let km_l = economy(&r);
+        let l100 = km_l.reciprocal.as_deref().unwrap();
+        assert_eq!((km_l.missing_count, l100.missing_count), (1, 1));
+        assert_eq!((km_l.covered_s, l100.covered_s), (0.0, 0.0));
+        assert_eq!((km_l.count, l100.count), (2, 2));
+    }
+
+    #[test]
+    fn a_saved_flow_counts_once_and_a_gap_after_it_ends_the_stretch() {
+        let flow = |t_ms, saved: Option<f64>, missing: &[&str]| {
+            let mut values: Vec<(&str, f64)> = vec![("rpm", 1800.0), ("speed", 40.0)];
+            if !missing.contains(&"fuel_rate") {
+                values.push(("fuel_rate", 4.0));
+            }
+            values.extend(saved.map(|v| ("calc_fuel_flow", v)));
+            Frame {
+                t_ms,
+                values: values.into_iter().collect(),
+                missing: missing.iter().map(|k| (*k).into()).collect(),
+                ..Frame::default()
+            }
+        };
+        let r = RecordingReport::from_session(&session(vec![
+            flow(0, Some(5.0), &[]),
+            flow(500, None, &["fuel_rate"]),
+            flow(1000, None, &[]),
+        ]));
+        let lph = r.stats.iter().find(|x| x.key == "calc_fuel_flow").unwrap();
+        assert_eq!((lph.count, lph.min, lph.max), (2, 4.0, 5.0));
+        assert_eq!(lph.covered_s, 0.0);
     }
 
     #[test]
