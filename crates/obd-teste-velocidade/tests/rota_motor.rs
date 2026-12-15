@@ -20,7 +20,7 @@ fn ligar(o: OpcoesOnix, perfil: bool) -> (Elm327, Enviados) {
     // O carro de verdade fala CAN 29/500 (protocolo 7).
     elm.info.protocol_number = "7".into();
     if perfil {
-        let st = optimize::apply(&mut elm, LinkOptimization::OPTIMIZED);
+        let st = optimize::apply(&mut elm, LinkOptimization::OPTIMIZED).unwrap();
         assert_eq!(st.active, LinkOptimization::OPTIMIZED, "{st:?}");
     }
     enviados.lock().unwrap().clear();

@@ -469,7 +469,7 @@ pub(crate) async fn set_link_optimization(
         if state.link_revision.load(Ordering::Relaxed) != link_revision {
             return Err(ObdError::NotConnected);
         }
-        let status = obd_core::optimize::apply(elm, wanted);
+        let status = obd_core::optimize::apply(elm, wanted)?;
         Ok(worker::optimization_update(
             &app,
             connection_id,

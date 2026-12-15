@@ -53,7 +53,7 @@ fn without_a_profile_requests_stay_as_they_were() {
 #[test]
 fn checked_profile_adds_the_digit_only_to_single_frame_groups() {
     let (mut elm, sent) = demo(SimulatorOptions::default());
-    let status = optimize::apply(&mut elm, LinkOptimization::OPTIMIZED);
+    let status = optimize::apply(&mut elm, LinkOptimization::OPTIMIZED).unwrap();
     assert_eq!(status.reason, None);
     assert_eq!(status.active, LinkOptimization::OPTIMIZED);
     taken(&sent);
@@ -106,7 +106,7 @@ fn adapter_that_refuses_the_digit_stays_standard() {
         },
     ] {
         let (mut elm, _) = demo(opts);
-        let status = optimize::apply(&mut elm, LinkOptimization::OPTIMIZED);
+        let status = optimize::apply(&mut elm, LinkOptimization::OPTIMIZED).unwrap();
         assert_eq!(status.active, LinkOptimization::STANDARD);
         assert!(status.reason.is_some());
         // Reading goes on as before.
@@ -129,7 +129,7 @@ fn two_units_answering_keep_the_standard_mode() {
         .expect("ATH1", "OK\r>")
         .expect("010C0D", "7E8 06 41 0C 0F A0 0D 32\r7E9 03 41 0D 32\r\r>");
     let mut elm = can_adapter(t);
-    let status = optimize::apply(&mut elm, LinkOptimization::OPTIMIZED);
+    let status = optimize::apply(&mut elm, LinkOptimization::OPTIMIZED).unwrap();
     assert_eq!(status.reason, Some(reason::SEVERAL_UNITS));
     assert_eq!(elm.optimization(), LinkOptimization::STANDARD);
 }
@@ -142,7 +142,7 @@ fn a_cut_check_answer_keeps_the_standard_mode() {
         .expect("010C0D", BOTH)
         .expect("010C0D1", "7E8 10 08 41 0C 0F A0 0D 32\r\r>");
     let mut elm = can_adapter(t);
-    let status = optimize::apply(&mut elm, LinkOptimization::OPTIMIZED);
+    let status = optimize::apply(&mut elm, LinkOptimization::OPTIMIZED).unwrap();
     assert_eq!(status.reason, Some(reason::CHECK_FAILED));
     assert_eq!(elm.optimization(), LinkOptimization::STANDARD);
 }
@@ -162,7 +162,7 @@ fn a_valid_plain_reply_from_two_units_turns_the_profile_off() {
             .expect("010C0D", "7E8 04 41 0C 0F A0\r7E9 03 41 0D 32\r\r>"),
     );
     assert_eq!(
-        optimize::apply(&mut elm, LinkOptimization::OPTIMIZED).active,
+        optimize::apply(&mut elm, LinkOptimization::OPTIMIZED).unwrap().active,
         LinkOptimization::OPTIMIZED
     );
     let got = elm.read_live_pids(&[0x0C, 0x0D]).unwrap();
@@ -187,7 +187,7 @@ fn response_count_can_be_validated_with_a_single_supported_pid() {
         elm.info.supported_pids = vec![0x0D];
         elm.config.multi_pid = multi_pid;
         assert_eq!(
-            optimize::apply(&mut elm, LinkOptimization::RESPONSE_COUNT).active,
+            optimize::apply(&mut elm, LinkOptimization::RESPONSE_COUNT).unwrap().active,
             LinkOptimization::RESPONSE_COUNT
         );
         assert_eq!(elm.read_live_pids(&[0x0D]).unwrap().len(), 1);
@@ -212,7 +212,7 @@ fn repeated_bad_digit_answers_turn_the_profile_off_while_reading() {
     }
     let mut elm = can_adapter(t);
     assert_eq!(
-        optimize::apply(&mut elm, LinkOptimization::OPTIMIZED).reason,
+        optimize::apply(&mut elm, LinkOptimization::OPTIMIZED).unwrap().reason,
         None
     );
     for round in 0..3 {
@@ -258,7 +258,7 @@ fn cancelled_link_test_stops_and_puts_the_asked_profile_back() {
     use std::sync::atomic::AtomicBool;
     let (mut elm, _) = demo(SimulatorOptions::default());
     // The person asked for the standard mode before the test.
-    optimize::apply(&mut elm, LinkOptimization::STANDARD);
+    optimize::apply(&mut elm, LinkOptimization::STANDARD).unwrap();
     let cancel = AtomicBool::new(true);
     let started = std::time::Instant::now();
     let err = optimize::run_link_test_cancellable(&mut elm, Duration::from_secs(40), &cancel)
@@ -275,7 +275,7 @@ fn cancelled_link_test_stops_and_puts_the_asked_profile_back() {
 #[test]
 fn link_test_that_loses_the_link_keeps_the_profile_asked_for() {
     let (mut elm, _) = demo(SimulatorOptions::default());
-    optimize::apply(&mut elm, LinkOptimization::STANDARD);
+    optimize::apply(&mut elm, LinkOptimization::STANDARD).unwrap();
     elm.close();
     let result = optimize::run_link_test(&mut elm, Duration::from_millis(200));
     assert!(result.is_err());
@@ -422,7 +422,7 @@ fn complete_rejects_a_refusing_clone_and_preserves_a_previous_profile_on_cancel(
         refuse_response_count: true,
         ..Default::default()
     });
-    optimize::apply(&mut elm, LinkOptimization::SHORT_GROUPS);
+    optimize::apply(&mut elm, LinkOptimization::SHORT_GROUPS).unwrap();
     let report = complete(&mut elm);
     assert!(
         report
@@ -472,7 +472,7 @@ fn short_groups_are_validated_and_turn_off_after_repeated_missing_answers() {
     }
     let mut elm = can_adapter(script);
     assert_eq!(
-        optimize::apply(&mut elm, LinkOptimization::SHORT_GROUPS).active,
+        optimize::apply(&mut elm, LinkOptimization::SHORT_GROUPS).unwrap().active,
         LinkOptimization::SHORT_GROUPS
     );
     for _ in 0..3 {
@@ -497,7 +497,7 @@ fn short_groups_stay_on_when_the_ignition_is_turned_off() {
     }
     let mut elm = can_adapter(script);
     assert_eq!(
-        optimize::apply(&mut elm, LinkOptimization::SHORT_GROUPS).active,
+        optimize::apply(&mut elm, LinkOptimization::SHORT_GROUPS).unwrap().active,
         LinkOptimization::SHORT_GROUPS
     );
     for _ in 0..8 {
@@ -523,11 +523,224 @@ fn partial_plain_reply_from_two_units_turns_the_profile_off() {
             .expect("010C0D", "7E8 04 41 0C 0F A0\r7E9 03 7F 01 12\r\r>"),
     );
     assert_eq!(
-        optimize::apply(&mut elm, LinkOptimization::OPTIMIZED).active,
+        optimize::apply(&mut elm, LinkOptimization::OPTIMIZED).unwrap().active,
         LinkOptimization::OPTIMIZED
     );
     let got = elm.read_live_pids(&[0x0C, 0x0D]).unwrap();
     assert_eq!(got.len(), 1);
     assert_eq!(elm.optimization(), LinkOptimization::STANDARD);
     assert_eq!(elm.take_optimization_event(), Some(reason::FALLBACK));
+}
+
+#[test]
+fn f10_prechecks_and_link_test_propagate_fatal_errors_without_reconfiguring_dead_link() {
+    use obd_core::error::ObdError;
+
+    // 1. Short-group pre-check propagates AdapterReset instead of returning CHECK_FAILED.
+    let mut elm = can_adapter(
+        ScriptedTransport::new()
+            .expect("ATH1", "OK\r>")
+            .expect("010C0D", "ELM327 v1.5\r>"),
+    );
+    let err = optimize::apply(&mut elm, LinkOptimization::SHORT_GROUPS).unwrap_err();
+    assert!(matches!(err, ObdError::AdapterReset), "got {err:?}");
+    assert_eq!(elm.optimization(), LinkOptimization::STANDARD);
+    assert_eq!(elm.wanted_optimization(), LinkOptimization::SHORT_GROUPS);
+
+    // 2. Digit pre-check propagates AdapterReset during plain check AND during digit check.
+    let mut elm = can_adapter(
+        ScriptedTransport::new()
+            .expect("ATH1", "OK\r>")
+            .expect("010C0D", "LV RESET\r>"),
+    );
+    let err = optimize::apply(&mut elm, LinkOptimization::OPTIMIZED).unwrap_err();
+    assert!(matches!(err, ObdError::AdapterReset), "got {err:?}");
+
+    let mut elm = can_adapter(
+        ScriptedTransport::new()
+            .expect("ATH1", "OK\r>")
+            .expect("010C0D", BOTH)
+            .expect("010C0D", BOTH)
+            .expect("010C0D1", "ELM327 v1.5\r>"),
+    );
+    let err = optimize::apply(&mut elm, LinkOptimization::OPTIMIZED).unwrap_err();
+    assert!(matches!(err, ObdError::AdapterReset), "got {err:?}");
+
+    // 3. Transport disconnect (Connection / NotConnected) propagates and never sends commands once link_lost.
+    struct DropAfterHeaders(bool);
+    impl Transport for DropAfterHeaders {
+        fn write_all(&mut self, data: &[u8]) -> obd_core::Result<()> {
+            if std::str::from_utf8(data).unwrap_or("").trim() == "ATH1" {
+                self.0 = true;
+                return Ok(());
+            }
+            Err(ObdError::Connection("dropped".into()))
+        }
+        fn read(&mut self, buf: &mut [u8], _: Duration) -> obd_core::Result<usize> {
+            if self.0 {
+                self.0 = false;
+                let msg = b"OK\r>";
+                buf[..msg.len()].copy_from_slice(msg);
+                return Ok(msg.len());
+            }
+            Err(ObdError::Connection("dropped".into()))
+        }
+        fn describe(&self) -> String {
+            "drop-after-headers".into()
+        }
+    }
+    let mut elm = Elm327::new(Box::new(DropAfterHeaders(false)), fast_config());
+    elm.info.protocol_number = "6".into();
+    elm.info.supported_pids = vec![0x0C, 0x0D];
+    let err = optimize::apply(&mut elm, LinkOptimization::SHORT_GROUPS).unwrap_err();
+    assert!(matches!(err, ObdError::Connection(_)), "got {err:?}");
+    assert!(elm.link_lost());
+    assert!(matches!(
+        optimize::apply(&mut elm, LinkOptimization::OPTIMIZED),
+        Err(ObdError::NotConnected)
+    ));
+
+    // 4. Basic and complete link tests abort on fatal pre-check error without reconfiguring dead link.
+    let mut elm = can_adapter(
+        ScriptedTransport::new()
+            .expect("ATH1", "OK\r>")
+            .expect("010C0D", BOTH)
+            .expect("010C0D", "ELM327 v1.5\r>"),
+    );
+    let err = optimize::run_link_test(&mut elm, Duration::from_millis(10)).unwrap_err();
+    assert!(
+        matches!(err, ObdError::AdapterReset | ObdError::Connection(_) | ObdError::NotConnected),
+        "got {err:?}"
+    );
+    assert_eq!(elm.optimization(), LinkOptimization::STANDARD);
+
+    let mut elm = can_adapter(
+        ScriptedTransport::new()
+            .expect("ATH1", "OK\r>")
+            .expect("010C0D", "LV RESET\r>"),
+    );
+    let err = optimize::run_link_test_mode(
+        &mut elm,
+        LinkTestMode::Complete,
+        Duration::from_millis(20),
+        &AtomicBool::new(false),
+    )
+    .unwrap_err();
+    assert!(matches!(err, ObdError::AdapterReset), "got {err:?}");
+    assert_eq!(elm.optimization(), LinkOptimization::STANDARD);
+}
+
+#[test]
+fn f10_link_test_aborts_on_preexisting_lost_link_and_surfaces_fatal_restore_over_cancel() {
+    use obd_core::ObdError;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    // 1. Pre-existing lost link must fail immediately before any STANDARD write in Basic & Complete.
+    struct CountingTransport(Arc<AtomicUsize>);
+    impl Transport for CountingTransport {
+        fn write_all(&mut self, _: &[u8]) -> obd_core::Result<()> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Err(ObdError::Connection("should not write".into()))
+        }
+        fn read(&mut self, _: &mut [u8], _: Duration) -> obd_core::Result<usize> {
+            Err(ObdError::Connection("should not read".into()))
+        }
+        fn describe(&self) -> String {
+            "counting".into()
+        }
+    }
+    let writes = Arc::new(AtomicUsize::new(0));
+    let mut elm = Elm327::new(Box::new(CountingTransport(writes.clone())), fast_config());
+    elm.info.protocol_number = "6".into();
+    elm.info.supported_pids = vec![0x0C, 0x0D];
+    elm.close(); // marks link_lost = true
+    assert!(elm.link_lost());
+
+    for mode in [LinkTestMode::Basic, LinkTestMode::Complete] {
+        let err = optimize::run_link_test_mode(
+            &mut elm,
+            mode,
+            Duration::from_millis(20),
+            &AtomicBool::new(false),
+        )
+        .unwrap_err();
+        assert!(matches!(err, ObdError::NotConnected), "got {err:?}");
+    }
+    assert_eq!(
+        writes.load(Ordering::SeqCst),
+        0,
+        "must not write any command when link_lost is already set"
+    );
+
+    // 2. Cancelling a measurement with a previously active optimized profile while restore hits
+    //    AdapterReset must return AdapterReset (not Cancelled), keep wanted, and reset active to STANDARD.
+    struct CancelThenResetRestore {
+        cancel: Arc<AtomicBool>,
+        reads: usize,
+        reply: Vec<u8>,
+    }
+    impl Transport for CancelThenResetRestore {
+        fn write_all(&mut self, data: &[u8]) -> obd_core::Result<()> {
+            let cmd = std::str::from_utf8(data).unwrap_or("").trim();
+            self.reply = match cmd {
+                "ATH1" => b"OK\r>".to_vec(),
+                "010C0D" => {
+                    self.reads += 1;
+                    match self.reads {
+                        // 1st call: initial optimize::apply(SHORT_GROUPS) pre-check succeeds.
+                        1 => BOTH.as_bytes().to_vec(),
+                        // 2nd call: first measurement read in Basic cancels the link test.
+                        2 => {
+                            self.cancel.store(true, Ordering::SeqCst);
+                            BOTH.as_bytes().to_vec()
+                        }
+                        // 3rd call: restore apply_checked(SHORT_GROUPS) hits adapter reboot.
+                        _ => b"ELM327 v1.5\r>".to_vec(),
+                    }
+                }
+                _ => b"OK\r>".to_vec(),
+            };
+            Ok(())
+        }
+        fn read(&mut self, buf: &mut [u8], _: Duration) -> obd_core::Result<usize> {
+            let n = buf.len().min(self.reply.len());
+            buf[..n].copy_from_slice(&self.reply[..n]);
+            self.reply.drain(..n);
+            Ok(n)
+        }
+        fn describe(&self) -> String {
+            "cancel-then-reset".into()
+        }
+        fn clear_input(&mut self) -> obd_core::Result<()> {
+            Ok(())
+        }
+    }
+    let cancel = Arc::new(AtomicBool::new(false));
+    let mut elm = Elm327::new(
+        Box::new(CancelThenResetRestore {
+            cancel: cancel.clone(),
+            reads: 0,
+            reply: Vec::new(),
+        }),
+        fast_config(),
+    );
+    elm.info.protocol_number = "6".into();
+    elm.info.supported_pids = vec![0x0C, 0x0D];
+    let applied = optimize::apply(&mut elm, LinkOptimization::SHORT_GROUPS).unwrap();
+    assert_eq!(applied.active, LinkOptimization::SHORT_GROUPS);
+
+    let err = optimize::run_link_test_mode(
+        &mut elm,
+        LinkTestMode::Basic,
+        Duration::from_millis(50),
+        &cancel,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(err, ObdError::AdapterReset),
+        "fatal restore error must take precedence over cancellation, got {err:?}"
+    );
+    assert_eq!(elm.optimization(), LinkOptimization::STANDARD);
+    assert_eq!(elm.wanted_optimization(), LinkOptimization::SHORT_GROUPS);
 }
