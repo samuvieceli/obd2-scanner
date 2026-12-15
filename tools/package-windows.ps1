@@ -1,4 +1,6 @@
 ﻿$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
 $repo = Split-Path -Parent $PSScriptRoot
 $release = Join-Path $repo 'target/release'
 $output = Join-Path $repo 'target/dist-release'
