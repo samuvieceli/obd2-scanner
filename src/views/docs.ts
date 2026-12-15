@@ -213,6 +213,9 @@ function fitDiagram(box: HTMLElement) {
   const svg = box.querySelector("svg");
   const width = svg?.viewBox.baseVal?.width ?? 0;
   if (!svg || !width) return;
+  // Mermaid writes an inline max-width (e.g. "1450px") that would override
+  // `.diagram svg { max-width: 100% }` and cause horizontal overflow before zoom.
+  svg.style.maxWidth = "";
   svg.style.width = `${width}px`;
   const wide = width > box.clientWidth;
   box.classList.toggle("zoomable", wide);
