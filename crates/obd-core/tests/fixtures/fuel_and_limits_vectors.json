@@ -1,0 +1,72 @@
+{
+  "tol": 1e-9,
+  "blend_cases": [
+    { "name": "zero_pct", "a": [10, 1000, 40], "b": [20, 1000, 20], "pct": 0, "expected": [10, 1000, 40] },
+    { "name": "half_pct", "a": [10, 1000, 40], "b": [20, 1000, 20], "pct": 50, "expected": [15, 1000, 30] },
+    { "name": "clamp_low", "a": [10, 1000, 40], "b": [20, 1000, 20], "pct": -25, "expected": [10, 1000, 40] },
+    { "name": "clamp_high", "a": [10, 1000, 40], "b": [20, 1000, 20], "pct": 150, "expected": [20, 1000, 20] },
+    { "name": "nan_pct_keeps_base", "a": [10, 1000, 40], "b": [20, 1000, 20], "pct": "NaN", "expected": [10, 1000, 40] },
+    { "name": "inf_pct_keeps_base", "a": [10, 1000, 40], "b": [20, 1000, 20], "pct": "Infinity", "expected": [10, 1000, 40] },
+    { "name": "neg_inf_pct_keeps_base", "a": [10, 1000, 40], "b": [20, 1000, 20], "pct": "-Infinity", "expected": [10, 1000, 40] }
+  ],
+  "fuel_cases": [
+    { "id": "gasoline", "region": "br", "ethanol": null, "valid": true, "diesel": false, "props": [12.804104969173212, 759.08, 37.8786214891711] },
+    { "id": "gasoline_e27", "region": "br", "ethanol": null, "valid": true, "diesel": false, "props": [12.804104969173212, 759.08, 37.8786214891711] },
+    { "id": "e32", "region": "br", "ethanol": null, "valid": true, "diesel": false, "props": [12.804104969173212, 759.08, 37.8786214891711] },
+    { "id": "e25", "region": "br", "ethanol": null, "valid": true, "diesel": false, "props": [13.212797619047619, 756.0, 39.068849206349206] },
+    { "id": "b15", "region": "br", "ethanol": null, "valid": true, "diesel": true, "props": [14.185414680648238, 839.2, 41.93489037178265] },
+    { "id": "e0", "region": "br", "ethanol": null, "valid": true, "diesel": false, "props": [14.7, 745.0, 43.4] },
+    { "id": "e10_regular", "region": "us", "ethanol": null, "valid": true, "diesel": false, "props": [14.09987990392314, 749.4, 41.65228182546037] },
+    { "id": "e10_mid", "region": "us", "ethanol": null, "valid": true, "diesel": false, "props": [14.09987990392314, 749.4, 41.65228182546037] },
+    { "id": "e10_premium", "region": "us", "ethanol": null, "valid": true, "diesel": false, "props": [14.09987990392314, 749.4, 41.65228182546037] },
+    { "id": "e10", "region": "eu", "ethanol": null, "valid": true, "diesel": false, "props": [14.09987990392314, 749.4, 41.65228182546037] },
+    { "id": "e15", "region": "us", "ethanol": null, "valid": true, "diesel": false, "props": [13.802454763171898, 751.6, 40.78609632783395] },
+    { "id": "e85", "region": "us", "ethanol": null, "valid": true, "diesel": false, "props": [10.364556555269923, 778.0, 30.77397172236504] },
+    { "id": "diesel_b5", "region": "us", "ethanol": null, "valid": true, "diesel": true, "props": [14.394534995206136, 834.4, 42.50997123681687] },
+    { "id": "diesel_b20", "region": "us", "ethanol": null, "valid": true, "diesel": true, "props": [14.081749049429659, 841.6, 41.64980988593155] },
+    { "id": "e5", "region": "eu", "ethanol": null, "valid": true, "diesel": false, "props": [14.399056477516057, 747.2, 42.52356798715203] },
+    { "id": "diesel_b7", "region": "eu", "ethanol": null, "valid": true, "diesel": true, "props": [14.352518674583413, 835.36, 42.394426355104386] },
+    { "id": "hvo100", "region": "eu", "ethanol": null, "valid": true, "diesel": true, "props": [15.0, 780.0, 44.0] },
+    { "id": "lpg", "region": "eu", "ethanol": null, "valid": true, "diesel": false, "props": [15.6, 530.0, 46.0] },
+    { "id": "auto", "region": "br", "ethanol": 60, "valid": true, "diesel": false, "props": [10.763435446710472, 781.2666666666667, 31.9166288363626] },
+    { "id": "auto", "region": "br", "ethanol": "NaN", "valid": true, "diesel": false, "props": [12.804104969173212, 759.08, 37.8786214891711] },
+    { "id": "auto", "region": "us", "ethanol": "NaN", "valid": true, "diesel": false, "props": [14.7, 745.0, 43.4] },
+    { "id": "kerosene", "region": "br", "ethanol": null, "valid": false, "diesel": false, "props": null }
+  ],
+  "reading_cases": [
+    { "name": "pid_zero", "v": { "fuel_rate": 0, "rpm": 1200, "maf": 12 }, "s": { "fuel": "e32", "region": "br", "disp": 1.6, "ve": 0.85, "turbo": null, "allowMap": true, "mafFactor": 1.0 }, "expected": { "method": "pid", "lph": 0 } },
+    { "name": "pid_max_plausible", "v": { "fuel_rate": 500, "rpm": 5000 }, "s": null, "expected": { "method": "pid", "lph": 500 } },
+    { "name": "pid_glitch_rejected", "v": { "fuel_rate": 500.01, "rpm": 2000 }, "s": null, "expected": null },
+    { "name": "engine_off_zero", "v": { "rpm": 0, "maf": 12 }, "s": { "fuel": "diesel_b7", "region": "eu", "disp": 2.0, "ve": 0.85, "turbo": true, "allowMap": true, "mafFactor": 1.0 }, "expected": { "method": null, "lph": 0 } },
+    { "name": "maf_e32_calibrated", "v": { "rpm": 2000, "maf": 12 }, "s": { "fuel": "e32", "region": "br", "disp": null, "ve": null, "turbo": null, "allowMap": false, "mafFactor": 1.1 }, "expected": { "method": "maf", "lph": 4.889220873022242 } },
+    { "name": "maf_e85", "v": { "rpm": 2000, "maf": 12 }, "s": { "fuel": "e85", "region": "us", "disp": null, "ve": null, "turbo": null, "allowMap": false, "mafFactor": 1.0 }, "expected": { "method": "maf", "lph": 5.357391991815096 } },
+    { "name": "maf_lpg", "v": { "rpm": 2000, "maf": 10 }, "s": { "fuel": "lpg", "region": "eu", "disp": null, "ve": null, "turbo": null, "allowMap": false, "mafFactor": 1.0 }, "expected": { "method": "maf", "lph": 4.354136429608128 } },
+    { "name": "maf_invalid_factor_zero", "v": { "rpm": 2000, "maf": 12 }, "s": { "fuel": "gasoline", "region": "br", "disp": 1.6, "ve": 0.85, "turbo": null, "allowMap": true, "mafFactor": 0 }, "expected": null },
+    { "name": "maf_invalid_factor_nan", "v": { "rpm": 2000, "maf": 12 }, "s": { "fuel": "gasoline", "region": "br", "disp": 1.6, "ve": 0.85, "turbo": null, "allowMap": true, "mafFactor": "NaN" }, "expected": null },
+    { "name": "diesel_alias_blocks_air", "v": { "rpm": 2000, "maf": 12 }, "s": { "fuel": "hvo100", "region": "eu", "disp": 2.0, "ve": 0.85, "turbo": true, "allowMap": true, "mafFactor": 1.0 }, "expected": null },
+    { "name": "unknown_fuel_blocks_air", "v": { "rpm": 2000, "maf": 12 }, "s": { "fuel": "kerosene", "region": "br", "disp": 1.6, "ve": 0.85, "turbo": null, "allowMap": true, "mafFactor": 1.0 }, "expected": null },
+    { "name": "map_e32_valid", "v": { "rpm": 2000, "intake_map": 80, "intake_temp": 20, "maf": "NaN" }, "s": { "fuel": "e32", "region": "br", "disp": 1.6, "ve": 0.85, "turbo": false, "allowMap": true, "mafFactor": 1.0 }, "expected": { "method": "map", "lph": 7.981709572577242 } },
+    { "name": "map_turbo_ve_16_allowed", "v": { "rpm": 2000, "intake_map": 80, "intake_temp": 20 }, "s": { "fuel": "gasoline", "region": "br", "disp": 1.6, "ve": 1.6, "turbo": true, "allowMap": true, "mafFactor": 1.0 }, "expected": { "method": "map", "lph": 15.024394489557162 } },
+    { "name": "map_aspirated_ve_16_rejected", "v": { "rpm": 2000, "intake_map": 80, "intake_temp": 20 }, "s": { "fuel": "gasoline", "region": "br", "disp": 1.6, "ve": 1.6, "turbo": false, "allowMap": true, "mafFactor": 1.0 }, "expected": null },
+    { "name": "map_disallowed", "v": { "rpm": 2000, "intake_map": 80, "intake_temp": 20 }, "s": { "fuel": "gasoline", "region": "br", "disp": 1.6, "ve": 0.85, "turbo": false, "allowMap": false, "mafFactor": 1.0 }, "expected": null },
+    { "name": "map_abs_zero_temp_rejected", "v": { "rpm": 2000, "intake_map": 80, "intake_temp": -273.15 }, "s": { "fuel": "gasoline", "region": "br", "disp": 1.6, "ve": 0.85, "turbo": false, "allowMap": true, "mafFactor": 1.0 }, "expected": null },
+    { "name": "dfco_rpm_1399_no_cut", "v": { "rpm": 1399, "maf": 12, "engine_load": 5 }, "s": { "fuel": "gasoline", "region": "br", "disp": null, "ve": null, "turbo": null, "allowMap": false, "mafFactor": 1.0 }, "expected": { "method": "maf", "lph": 4.444746248202038 } },
+    { "name": "dfco_rpm_1400_exact_no_cut", "v": { "rpm": 1400, "maf": 12, "engine_load": 5 }, "s": { "fuel": "gasoline", "region": "br", "disp": null, "ve": null, "turbo": null, "allowMap": false, "mafFactor": 1.0 }, "expected": { "method": "maf", "lph": 4.444746248202038 } },
+    { "name": "dfco_rpm_1401_cuts", "v": { "rpm": 1401, "maf": 12, "engine_load": 9.9 }, "s": { "fuel": "gasoline", "region": "br", "disp": null, "ve": null, "turbo": null, "allowMap": false, "mafFactor": 1.0 }, "expected": { "method": "maf", "lph": 0 } },
+    { "name": "dfco_load_10_exact_no_cut", "v": { "rpm": 1401, "maf": 12, "engine_load": 10.0 }, "s": { "fuel": "gasoline", "region": "br", "disp": null, "ve": null, "turbo": null, "allowMap": false, "mafFactor": 1.0 }, "expected": { "method": "maf", "lph": 4.444746248202038 } }
+  ],
+  "economy_cases": [
+    { "name": "speed_3_exact_hidden", "lph": 4.0, "speed": 3.0, "expected": null },
+    { "name": "speed_3_1_shown", "lph": 3.1, "speed": 3.1, "expected": 1.0 },
+    { "name": "lph_0_05_exact_hidden", "lph": 0.05, "speed": 5.0, "expected": null },
+    { "name": "kmpl_100_exact_shown", "lph": 1.0, "speed": 100.0, "expected": 100.0 },
+    { "name": "kmpl_above_100_hidden", "lph": 1.0, "speed": 100.01, "expected": null },
+    { "name": "nan_hidden", "lph": "NaN", "speed": 60.0, "expected": null }
+  ],
+  "rpm_boundaries": {
+    "trims_running_400": [[399, false], [400, true], [401, true]],
+    "battery_alert_500": [[499, false], [500, true], [501, true]],
+    "trims_dfco_1400": [[1399, false], [1400, true], [1401, true]],
+    "consumption_dfco_1400": [[1399, false], [1400, false], [1401, true]]
+  }
+}

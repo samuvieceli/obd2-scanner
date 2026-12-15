@@ -1,4 +1,4 @@
-import { FUEL_IDS, fuelProps, isDieselFuel, isFuelRegion, type FuelRegion, type FuelType } from "./fuels";
+import { isDieselFuel, isFuelRegion, isValidFuel, lookupFuelProps, type FuelRegion, type FuelType } from "./fuels";
 import { validDisplacement, validEfficiency } from "./engine-settings";
 
 export type FuelMethod = "pid" | "maf" | "map";
@@ -18,7 +18,7 @@ export interface FuelSnapshot {
 }
 
 export function validFuelSnapshot(s?: FuelSnapshot | null): s is FuelSnapshot {
-  return !!s && (s.fuel === "auto" || FUEL_IDS.includes(s.fuel)) && isFuelRegion(s.fuelRegion)
+  return !!s && isValidFuel(s.fuel) && isFuelRegion(s.fuelRegion)
     && (s.displacementL === null || validDisplacement(s.displacementL) !== null)
     && (s.volumetricEff === null || validEfficiency(s.volumetricEff, s.turbo ?? null) !== null)
     && (s.turbo == null || typeof s.turbo === "boolean")
@@ -66,7 +66,7 @@ export function mapReference(v: Record<string, number>, s: FuelSnapshot): number
 }
 
 function airFromMap(v: Record<string, number>, displacementL: number): number | undefined {
-  if (!validFlow(v.rpm) || !validFlow(v.intake_map) || v.intake_map === 0 || !Number.isFinite(v.intake_temp) || v.intake_temp <= -273.15) return undefined;
+  if (!validFlow(v.rpm) || v.rpm <= 0 || !validFlow(v.intake_map) || v.intake_map === 0 || !Number.isFinite(v.intake_temp) || v.intake_temp <= -273.15) return undefined;
   const density = (v.intake_map * 1000) / (287.05 * (v.intake_temp + 273.15)); // kg/m³
   const engineVolume = (v.rpm / 120) * (displacementL / 1000); // m³/s, four-stroke engine
   return density * engineVolume * 1000;
@@ -89,7 +89,7 @@ export const FUEL_CUT_RPM = 1400;
 export function fuelReading(v: Record<string, number>, s?: FuelSnapshot): FuelReading | undefined {
   if (validFlow(v.fuel_rate) && v.fuel_rate <= MAX_PLAUSIBLE_LPH) return { lph: v.fuel_rate, method: "pid" };
   if (v.rpm === 0) return { lph: 0, method: null };
-  if (!s || isDieselFuel(s.fuel)) return undefined;
+  if (!s || !isValidFuel(s.fuel) || !isFuelRegion(s.fuelRegion) || !Number.isFinite(s.mafFactor) || s.mafFactor <= 0 || isDieselFuel(s.fuel)) return undefined;
   // MAF 0 with the engine running is a glitch (one such reading in a real session), not zero air.
   const method = validFlow(v.maf) && v.maf > 0 ? "maf" : "map";
   if (method === "map" && s.allowMap === false) return undefined;
@@ -101,8 +101,9 @@ export function fuelReading(v: Record<string, number>, s?: FuelSnapshot): FuelRe
   // Only when the load is read (the parameter is then requested with the air data).
   if (validFlow(v.engine_load) && v.engine_load < FUEL_CUT_LOAD && validFlow(v.rpm) && v.rpm > FUEL_CUT_RPM) return { lph: 0, method, baseLph: 0 };
   const ethanol = v.ethanol_percent;
-  const { afr, density } = fuelProps(s.fuel, validFlow(ethanol) && ethanol <= 100 ? ethanol : undefined, s.fuelRegion);
-  const baseLph = ((air / afr) * 3600) / density;
+  const props = lookupFuelProps(s.fuel, validFlow(ethanol) && ethanol <= 100 ? ethanol : undefined, s.fuelRegion);
+  if (!props) return undefined;
+  const baseLph = ((air / props.afr) * 3600) / props.density;
   const lph = baseLph * correction;
   return validFlow(lph) && lph <= MAX_PLAUSIBLE_LPH ? { lph, method, baseLph } : undefined;
 }
