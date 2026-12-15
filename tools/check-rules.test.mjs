@@ -25,12 +25,14 @@ describe("verificador de regras", () => {
     expect(externalResources("i", '<link href="//fonts.x/a.css">')).toHaveLength(1);
     expect(externalResources("i", '<script type="module" src="/src/main.ts"></script><a href="https://a.b">x</a>')).toEqual([]);
   });
-  it("T20: acha .msi, aceita nsis", () => {
+  it("T20: acha .msi, aceita nsis e confere versao-de-teste.yml", () => {
     expect(msiTargets("c", '"targets": ["nsis", "msi"]')).toHaveLength(1);
     expect(msiTargets("c", '"targets": ["nsis"]')).toEqual([]);
     expect(msiTargets("w", "# no .msi for now")).toEqual([]);
     expect(msiTargets("c", '"targets": "all"')).toHaveLength(1);
     expect(msiTargets("src-tauri/tauri.conf.json", '{"bundle": {"active": true}}')).toHaveLength(1);
+    expect(msiTargets(".github/workflows/versao-de-teste.yml", "npm run tauri build -- --bundles msi")).toHaveLength(1);
+    expect(msiTargets(".github/workflows/versao-de-teste.yml", readFileSync(".github/workflows/versao-de-teste.yml", "utf8"))).toEqual([]);
   });
   it("T18: PR que mexe em regras só passa com o rótulo do dono, e PR comum não precisa dele", () => {
     for (const f of ["AGENTS.md", "docs/REGRAS-DO-PROJETO.md", "docs/en/DECISOES-RECENTES.md", ".github/workflows/ci.yml", "tools/check-rules.test.mjs", "tools/verificar.mjs", "docs/ia/claude.md"]) {
@@ -40,11 +42,13 @@ describe("verificador de regras", () => {
     }
     expect(ownerApproval(["src/App.tsx", "docs/COMO-USAR.md", "docs/PENDENCIAS-HISTORICO.md", "tools/qa-windows.mjs"], [])).toEqual([]);
   });
-  it("T18: também guarda a lista de comandos proibidos, as permissões do app, as bibliotecas e o instalador", () => {
-    for (const f of ["crates/obd-core/src/safety.rs", "src-tauri/tauri.conf.json", "src-tauri/capabilities/default.json", "Cargo.toml", "Cargo.lock", "crates/obd-core/Cargo.toml", "src-tauri/Cargo.toml", "package.json", "package-lock.json", "packaging/portable.txt", "tools/package-windows.ps1", "tools/testar-instalador.ps1"]) {
+  it("T18: também guarda a lista de comandos proibidos, as permissões do app, as bibliotecas, o instalador e a publicação", () => {
+    for (const f of ["crates/obd-core/src/safety.rs", "src-tauri/tauri.conf.json", "src-tauri/capabilities/default.json", "Cargo.toml", "Cargo.lock", "crates/obd-core/Cargo.toml", "src-tauri/Cargo.toml", "package.json", "package-lock.json", "packaging/portable.txt", "tools/package-windows.ps1", "tools/testar-instalador.ps1", "tools/atualizar-rascunho.mjs"]) {
       expect(touchesGuarded([f]), f).toBe(true);
+      expect(ownerApproval([f], []), f).toHaveLength(1);
+      expect(ownerApproval([f], ["aprovado-pelo-dono"]), f).toEqual([]);
     }
-    for (const f of ["crates/obd-core/src/safety_notes.rs", "crates/obd-core/src/live.rs", "src-tauri/src/main.rs", "src/package.ts", "docs/Cargo.md"]) {
+    for (const f of ["crates/obd-core/src/safety_notes.rs", "crates/obd-core/src/live.rs", "src-tauri/src/main.rs", "src/package.ts", "docs/Cargo.md", "tools/atualizar-rascunho.test.mjs", "tools/qa-windows.mjs"]) {
       expect(touchesGuarded([f]), f).toBe(false);
     }
   });
@@ -231,7 +235,29 @@ describe("verificador de regras", () => {
     expect(declaredRules("nada", paths)).toHaveLength(1);
     expect(declaredRules("nada", ["Cargo.lock"])).toEqual([]);
   });
-  it("o repositório de verdade passa", () => {
+  it("o repositório de verdade passa e runAll reprova .msi em versao-de-teste.yml", () => {
     expect(runAll(process.cwd())).toEqual([]);
+    const cwd = mkdtempSync(join(tmpdir(), "obd2-msi-workflow-"));
+    try {
+      mkdirSync(join(cwd, "docs/en"), { recursive: true });
+      mkdirSync(join(cwd, ".github/workflows"), { recursive: true });
+      mkdirSync(join(cwd, ".cursor/rules"), { recursive: true });
+      mkdirSync(join(cwd, "src-tauri"), { recursive: true });
+      mkdirSync(join(cwd, "crates/obd-core/src"), { recursive: true });
+      writeFileSync(join(cwd, "AGENTS.md"), "AGENTS.md docs/REGRAS-DO-PROJETO.md\n");
+      for (const p of ["CLAUDE.md", "GEMINI.md", ".github/copilot-instructions.md", ".cursor/rules/regras-do-projeto.mdc"]) {
+        writeFileSync(join(cwd, p), "AGENTS.md docs/REGRAS-DO-PROJETO.md\n");
+      }
+      const rules = "| P2 | `ATPP`, `ATCV`, `ATSD`, `ATBRD`, `ATBRT`, `AT@3` |\n## Quem confere cada regra\n| P2 | CI |\n";
+      writeFileSync(join(cwd, "docs/REGRAS-DO-PROJETO.md"), rules);
+      writeFileSync(join(cwd, "docs/en/REGRAS-DO-PROJETO.md"), rules.replace("Quem confere cada regra", "Who checks each rule"));
+      writeFileSync(join(cwd, "crates/obd-core/src/safety.rs"), "ATPP ATCV ATSD ATBRD ATBRT AT@3\n");
+      writeFileSync(join(cwd, "src-tauri/tauri.conf.json"), '{"bundle": {"targets": ["nsis"]}}');
+      writeFileSync(join(cwd, ".github/workflows/versao-de-teste.yml"), "run: npm run tauri build -- --bundles msi\n");
+      const problems = runAll(cwd);
+      expect(problems).toContain(".github/workflows/versao-de-teste.yml pede build .msi (T20)");
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
   });
 });
