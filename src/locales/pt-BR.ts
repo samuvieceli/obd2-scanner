@@ -145,6 +145,7 @@ const ptBR = {
     latest: "Últimas viagens",
     clear: "Apagar o histórico deste carro",
     clearConfirm: "Clique de novo para confirmar",
+    changeFailed: "O histórico de viagens não pôde ser lido ou salvo, então nada foi alterado. Tente de novo.",
     clearQuestion: "Apagar todo o histórico automático de viagens de \"{name}\"? Não dá para desfazer.",
     byFuel: "Médias por combustível",
     byMonth: "Totais por mês",

@@ -39,6 +39,37 @@ export function readList<T>(key: string, valid: (v: unknown) => v is T, store: R
   return list.filter(valid);
 }
 
+/**
+ * A saved list exactly as stored, for changing it: [] when nothing is saved,
+ * undefined when it cannot be trusted (storage blocked, damaged text, not a
+ * list). Unlike `readList`, a failure is never turned into an empty list, so a
+ * change cannot overwrite entries it failed to read.
+ */
+export function readRawList(key: string, store: Reader | undefined = local()): unknown[] | undefined {
+  try {
+    if (!store) return undefined;
+    const text = store.getItem(key);
+    if (text == null) return [];
+    const v: unknown = JSON.parse(text);
+    return Array.isArray(v) ? v : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Changes a saved list from a fresh, strict read. `change` gets the entries as
+ * stored (other entries keep every field) and returns the new list, or the
+ * same array to leave it unwritten. False, with nothing written, when the list
+ * could not be read or saved.
+ */
+export function updateList(key: string, change: (list: unknown[]) => unknown[], store: (Reader & Writer) | undefined = local()): boolean {
+  const list = readRawList(key, store);
+  if (!list) return false;
+  const next = change(list);
+  return next === list || writeJson(key, next, store);
+}
+
 /** Saves `value` as JSON. False when it could not be saved (storage full or blocked): it then lives for this session only. */
 export function writeJson(key: string, value: unknown, store: Writer | undefined = local()): boolean {
   try {

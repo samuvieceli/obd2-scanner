@@ -29,7 +29,8 @@
 // 3 s, or takes longer than `MAX_RUN_S`. Distance is integrated from speed (trapezoid rule).
 
 import { SpeedFilter } from "./speedcheck";
-import { isFiniteNumber, isRecord, readList, writeJson } from "./storage";
+import { FIRST_PROFILE } from "./prefs";
+import { isFiniteNumber, isRecord, readList, updateList, writeJson } from "./storage";
 
 export type PerfTestId = "0-100" | "100-0" | "40-80" | "80-120";
 
@@ -316,7 +317,8 @@ export class PerfDetector {
 // Saved results (all cars together, newest last)
 
 export const MAX_PERF_RESULTS = 300;
-const KEY = "perfResults";
+export const PERF_KEY = "perfResults";
+const KEY = PERF_KEY;
 
 function isResult(v: unknown): v is PerfResult {
   return isRecord(v) && typeof v.test === "string" && isFiniteNumber(v.timeS) && isFiniteNumber(v.at);
@@ -324,6 +326,23 @@ function isResult(v: unknown): v is PerfResult {
 
 export function loadPerfResults(store?: Pick<Storage, "getItem">): PerfResult[] {
   return readList(KEY, isResult, store);
+}
+
+/** Owner of a stored result as saved (results from before profiles belong to the first one). */
+export function perfOwner(v: Record<string, unknown>): unknown {
+  return v.profileId ?? FIRST_PROFILE;
+}
+
+/**
+ * Forgets one car's results from a fresh, strict read of the list: the other
+ * cars' entries stay exactly as saved and no retention limit is applied.
+ * False, with nothing written, when the list could not be read or saved.
+ */
+export function removePerfResultsOf(profileId: string): boolean {
+  return updateList(KEY, (list) => {
+    const kept = list.filter((v) => !(isRecord(v) && perfOwner(v) === profileId));
+    return kept.length === list.length ? list : kept;
+  });
 }
 
 /** Saves the list, keeping the newest MAX_PERF_RESULTS. False when storage is full or blocked. */
