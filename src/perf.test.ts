@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { DEFAULT_TEST, PERF_TESTS, PerfDetector, chosenTest, type PerfResult } from "./perf";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { DEFAULT_TEST, MAX_PERF_RESULTS, PERF_TESTS, PerfDetector, addPerfResults, chosenTest, loadPerfResults, savePerfResults, type PerfResult } from "./perf";
 
 /** Feeds a speed profile `v(t)` sampled at `hz` from `t0` to `t1` seconds. */
 function drive(d: PerfDetector, v: (t: number) => number, t0: number, t1: number, hz = 5): PerfResult[] {
@@ -166,5 +166,55 @@ describe("PerfDetector", () => {
     expect(d.status()[0].phase).toBe("waiting");
     d.push(0.6, 0);
     expect(d.status()[0].phase).toBe("ready");
+  });
+});
+
+describe("keeping the newest results of every car", () => {
+  const run = (profileId: string, at: number, extra: Record<string, unknown> = {}) =>
+    ({ profileId, at, test: "0-100", timeS: 9, distanceM: 120, avgG: 0.3, sampleHz: 10, ...extra }) as PerfResult;
+  const memory = (failRead = false) => {
+    const data = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => { if (failRead) throw new Error("blocked"); return data.get(k) ?? null; },
+      setItem: (k: string, v: string) => void data.set(k, v),
+    });
+    return data;
+  };
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("drops the oldest result of any car at 301, never the newest of another car", () => {
+    memory();
+    // Grouped by car, as older versions saved them: B's newest result is in the middle.
+    savePerfResults([...Array.from({ length: 299 }, (_, i) => run("a", i + 1)), run("b", 300)]);
+    expect(addPerfResults([run("a", 301)])).toBe(true);
+    const kept = loadPerfResults();
+    expect(kept).toHaveLength(MAX_PERF_RESULTS);
+    expect(kept.some((r) => r.at === 1)).toBe(false);
+    expect(kept.some((r) => r.profileId === "b" && r.at === 300)).toBe(true);
+    expect(kept.at(-1)).toEqual(run("a", 301));
+  });
+
+  it("keeps everything up to the limit, in the order the results finished, ties in their order", () => {
+    memory();
+    savePerfResults([run("b", 20), run("a", 10)]);
+    expect(addPerfResults([run("c", 20, { timeS: 7 }), run("a", 5)])).toBe(true);
+    expect(loadPerfResults().map((r) => `${r.profileId}${r.at}`)).toEqual(["a5", "a10", "b20", "c20"]);
+    savePerfResults(Array.from({ length: 299 }, (_, i) => run("a", i)));
+    addPerfResults([run("b", 1000)]);
+    expect(loadPerfResults()).toHaveLength(300);
+  });
+
+  it("keeps a result of a test this version does not know, with its fields", () => {
+    const data = memory();
+    data.set("perfResults", JSON.stringify([run("b", 1, { test: "0-200", extra: "x" })]));
+    expect(addPerfResults([run("a", 2)])).toBe(true);
+    expect(JSON.parse(data.get("perfResults")!)[0]).toEqual(run("b", 1, { test: "0-200", extra: "x" }));
+  });
+
+  it("writes nothing when the saved list cannot be read", () => {
+    const data = memory();
+    data.set("perfResults", "[{");
+    expect(addPerfResults([run("a", 2)])).toBe(false);
+    expect(data.get("perfResults")).toBe("[{");
   });
 });

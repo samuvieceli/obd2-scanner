@@ -34,7 +34,7 @@ describe("diagnostic report from a recording", () => {
   });
 
   it("an old recording says what was not saved, but still has stats and charts", () => {
-    const html = buildReportHtml(report(), "viagem.json");
+    const html = buildReportHtml(report(), "viagem.json", { privacy: "full" });
     expect(html).toContain("viagem.json");
     expect(html).toContain("ISO 15765-4");
     expect(html).toContain("<svg");
@@ -373,5 +373,52 @@ describe("trouble codes read only in part", () => {
     const out = html(snap("start", [], [P0301]), snap("end", [P0301, code("P0171")], []));
     expect(out).toContain(t("report.newCodesFound"));
     expect(out).toContain("P0171");
+  });
+});
+
+describe("private report", () => {
+  const VIN = "9BWAB45UXRT000123";
+  const SECOND = "9BGKS48U0MG123456";
+  const withIds = () => report({
+    vehicle: { vin: VIN, calibration_id: `CAL ${VIN}`, ecu_name: VIN },
+    diagnostics: [{ moment: "start", vehicle: { identity: { vin: VIN, ecu_name: `ECM ${SECOND.slice(-8)}`, calibration_id: "12345678" } } }, { moment: "end", ecus: [{ vin: SECOND }] }] as never,
+    events: [{ t_ms: 1000, kind: "note", text: "Carro do José Antônio" }] as never,
+  });
+
+  it("is the default and hides a VIN repeated in other fields, of every control unit", () => {
+    setLang("pt-BR");
+    const html = buildReportHtml(withIds(), "gravacao-jose.json");
+    expect(html).not.toContain(VIN);
+    expect(html).not.toContain(SECOND.slice(-8));
+    expect(html).not.toContain("gravacao-jose.json");
+    expect(html).toContain("[oculto]");
+    // Technical texts stay.
+    expect(html).toContain("ISO 15765-4");
+    expect(html).toContain("ELM327 v1.5");
+    expect(html).toContain("12345678");
+  });
+
+  it("hides the profile name with or without accents and any VIN-shaped text", () => {
+    setLang("en-US");
+    const r = report({ vehicle: { vin: null, calibration_id: "WVWZZZ1JZXW000001", ecu_name: "ECU of JOSE ANTONIO" } });
+    const html = buildReportHtml(r, undefined, { privacy: "private", privateNames: ["José Antônio", "Ka"] });
+    expect(html).not.toContain("WVWZZZ1JZXW000001");
+    expect(html).not.toMatch(/jos[eé] ant[oô]nio/i);
+    expect(html).toContain("[hidden]");
+    // Short names are not hidden in prose (as in the AI filter).
+    expect(html).toContain("ECU of [hidden]");
+  });
+
+  it("keeps everything in Full, only when chosen", () => {
+    setLang("pt-BR");
+    const html = buildReportHtml(withIds(), "gravacao-jose.json", { privacy: "full", privateNames: ["José Antônio"] });
+    expect(html).toContain(VIN);
+    expect(html).toContain("gravacao-jose.json");
+    expect(html).not.toContain("[oculto]");
+  });
+
+  it("never touches tags or attributes", () => {
+    const html = buildReportHtml(report(), undefined, { privacy: "private", privateNames: ["polyline"] });
+    expect(html).toContain("<polyline");
   });
 });

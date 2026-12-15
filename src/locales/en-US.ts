@@ -738,6 +738,7 @@ const enUS: Messages = {
     samples: "Readings",
     lowRate: "Few readings per second: the time may be less accurate.",
     clear: "Delete results",
+    saveFailed: "The performance results could not be read or saved. The time is shown now but may not be kept.",
     clearConfirm: "Delete all performance results of \"{name}\"? This cannot be undone.",
   },
   guided: {
