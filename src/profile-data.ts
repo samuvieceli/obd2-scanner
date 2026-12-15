@@ -5,13 +5,13 @@
 // (recordings, reports, debug diaries), found by profile id or VIN.
 import { active, pendingJourneys, profileJourneysRemoved } from "./journey-live";
 import { api } from "./api";
-import { clearDrives, drivesOf } from "./drives";
+import { DRIVES_KEY, clearDrives } from "./drives";
 import type { HistoryEntry } from "./history";
 import { deleteJourney, listJourneys } from "./journey-store";
-import { loadPerfResults, savePerfResults } from "./perf";
-import { FIRST_PROFILE, STANDARD_PROFILE, prefs, replacePrefs, type Profile } from "./prefs";
+import { PERF_KEY, perfOwner, removePerfResultsOf } from "./perf";
+import { STANDARD_PROFILE, prefs, replacePrefs, type Profile } from "./prefs";
 import { normalizeVin } from "./vin";
-import { readText, removeKey } from "./storage";
+import { isRecord, readRawList, readText, removeKey } from "./storage";
 
 export interface ProfileData {
   journeys: string[];
@@ -22,6 +22,19 @@ export interface ProfileData {
   meters: boolean;
   links: number;
   history: string[];
+  /**
+   * The car's own drive and performance entries as saved, compared before
+   * deleting so a list that changed with the same count still asks again.
+   * Internal: never shown.
+   */
+  owned?: string;
+}
+
+/** The entries of a saved list that `mine` picks, read strictly: throws when the list cannot be trusted. */
+function ownedEntries(key: string, mine: (v: Record<string, unknown>) => boolean): Record<string, unknown>[] {
+  const list = readRawList(key);
+  if (!list) throw new Error(`${key} unreadable`);
+  return list.filter((v): v is Record<string, unknown> => isRecord(v) && mine(v));
 }
 
 /** Prefer the saved profile id. Only VIN-only items use VIN as their owner. */
@@ -41,14 +54,18 @@ export async function profileData(p: Profile): Promise<ProfileData> {
     listJourneys({ strict: true }),
     api.historyList(true),
   ]);
+  // Read after the waits, with nothing in between, so the counts match the lists right now.
+  const drives = ownedEntries(DRIVES_KEY, (v) => v.profileId === p.id);
+  const perf = ownedEntries(PERF_KEY, (v) => perfOwner(v) === p.id);
   return {
     journeys: [...new Set([...pending, ...journeys.filter((j) => j.profileId === p.id).map((j) => j.id)])].sort(),
-    drives: drivesOf(p.id).length,
-    perf: loadPerfResults().filter((r) => (r.profileId ?? FIRST_PROFILE) === p.id).length,
+    drives: drives.length,
+    perf: perf.length,
     fills: p.fills.length,
     meters: readText(`trips:${p.id}`) !== null || readText(`fill:${p.id}`) !== null,
     links: prefs().linkProfiles.filter((l) => l.carProfile === p.id).length,
     history: history.filter((e: HistoryEntry) => mine(e.vehicle.profileId, e.vehicle.vin)).map((e) => e.id),
+    owned: JSON.stringify([drives, perf]),
   };
 }
 
@@ -85,9 +102,11 @@ export async function deleteProfile(p: Profile, d: ProfileData, feedback?: {
       return false;
     }
     done.history = [...d.history];
+    // Each list is read again strictly and only this car's entries leave it:
+    // a failed read writes nothing, and entries other cars added meanwhile stay.
     if (!clearDrives(p.id)) return false;
     done.drives = d.drives;
-    if (!savePerfResults(loadPerfResults().filter((r) => (r.profileId ?? FIRST_PROFILE) !== p.id))) return false;
+    if (!removePerfResultsOf(p.id)) return false;
     done.perf = d.perf;
     if (!removeKey(`trips:${p.id}`) || !removeKey(`fill:${p.id}`)) return false;
     done.meters = d.meters;

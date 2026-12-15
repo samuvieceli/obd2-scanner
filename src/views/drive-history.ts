@@ -149,7 +149,7 @@ export function driveHistorySection(offs?: (() => void)[]): HTMLElement {
                   render();
                   return;
                 }
-                removeDrive(me.id, d.endedAt);
+                if (!removeDrive(me.id, d.endedAt)) toast(t("history.changeFailed"), "error");
                 deleting = null;
                 render();
               },
@@ -180,7 +180,7 @@ export function driveHistorySection(offs?: (() => void)[]): HTMLElement {
             cancelLabel: t("common.cancel"),
           }).catch(() => false);
           if (!ok || !canImportVehicleData() || profile().id !== me.id) return;
-          clearDrives(me.id);
+          if (!clearDrives(me.id)) toast(t("history.changeFailed"), "error");
           deleting = null;
           render();
         },

@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { compareByFuel, driveCoverage, fuelGroup, monthlyTotals, storedDrive, usualKmPerL, type StoredDrive } from "./drives";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { addDrive, clearDrives, compareByFuel, removeDrive, driveCoverage, fuelGroup, monthlyTotals, storedDrive, usualKmPerL, type StoredDrive } from "./drives";
 
 function drive(fuel: StoredDrive["fuel"], km: number, l: number, extra: Partial<StoredDrive> = {}): StoredDrive {
   return {
@@ -135,5 +135,39 @@ describe("drive origin", () => {
     expect(storedDrive(summary, { profileId: "car-a", fuel: "auto" }, 90, "car-b", prices, "br").ethanolPercent).toBeUndefined();
     expect(storedDrive(summary, { profileId: "car-a", fuel: "auto" }, 90, "car-a", prices, "br").ethanolPercent).toBe(90);
     expect(storedDrive(summary, { profileId: "car-a", fuel: "auto", ethanolPercent: 30 }, 90, "car-b", prices, "br").ethanolPercent).toBe(30);
+  });
+});
+
+describe("saving the trip history", () => {
+  const drive = (profileId: string, endedAt: number) => ({ profileId, endedAt, runningS: 60, distanceKm: 1, fuelL: 0.1, alerts: [] }) as unknown as StoredDrive;
+  const stub = (text: string | null, failRead = false) => {
+    const data = new Map<string, string>();
+    if (text !== null) data.set("driveHistory", text);
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => { if (failRead) throw new Error("blocked"); return data.get(k) ?? null; },
+      setItem: (k: string, v: string) => void data.set(k, v),
+      removeItem: (k: string) => void data.delete(k),
+    });
+    return data;
+  };
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("does not replace a list it could not read when adding, removing or clearing", () => {
+    for (const failRead of [false, true]) {
+      const text = failRead ? JSON.stringify([drive("b", 1)]) : "[{";
+      const data = stub(text, failRead);
+      expect(addDrive(drive("a", 2))).toBe(false);
+      expect(removeDrive("b", 1)).toBe(false);
+      expect(clearDrives("b")).toBe(false);
+      expect(data.get("driveHistory")).toBe(text);
+    }
+  });
+
+  it("changes only the chosen car's entries", () => {
+    const data = stub(JSON.stringify([drive("a", 1), drive("b", 2)]));
+    expect(addDrive(drive("a", 3))).toBe(true);
+    expect(removeDrive("a", 1)).toBe(true);
+    expect(clearDrives("a")).toBe(true);
+    expect(JSON.parse(data.get("driveHistory")!)).toEqual([drive("b", 2)]);
   });
 });

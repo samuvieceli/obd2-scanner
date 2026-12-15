@@ -6,11 +6,12 @@
 import { fuelCoverage, type FuelCoverage } from "./fuel-coverage";
 import { tripCost, type Prices } from "./cost";
 import { FUELS, isFuelRegion, type FuelRegion, type FuelType } from "./fuels";
-import { isFiniteNumber, isRecord, readList, writeJson } from "./storage";
+import { isFiniteNumber, isRecord, readList, updateList, writeJson } from "./storage";
 import type { DriveSummary } from "./summary";
 
 export const MAX_DRIVES = 100;
-const KEY = "driveHistory";
+export const DRIVES_KEY = "driveHistory";
+const KEY = DRIVES_KEY;
 
 export interface StoredDrive extends DriveSummary {
   profileId: string;
@@ -145,8 +146,17 @@ export function saveDrives(list: StoredDrive[], store?: Pick<Storage, "setItem">
   return writeJson(KEY, list.slice(-MAX_DRIVES), store);
 }
 
-export function addDrive(d: StoredDrive) {
-  saveDrives([...loadDrives(), d]);
+/** Adds a drive. False when the saved list could not be read or saved: it is then left as it was. */
+export function addDrive(d: StoredDrive): boolean {
+  return updateList(KEY, (list) => [...list, d].slice(-MAX_DRIVES));
+}
+
+/** Removes the stored entries `drop` picks; the rest stay exactly as saved. */
+function dropDrives(drop: (d: Record<string, unknown>) => boolean): boolean {
+  return updateList(KEY, (list) => {
+    const kept = list.filter((v) => !(isRecord(v) && drop(v)));
+    return kept.length === list.length ? list : kept;
+  });
 }
 
 /** Drives of one car, oldest first. */
@@ -155,8 +165,8 @@ export function drivesOf(profileId: string): StoredDrive[] {
 }
 
 /** Forgets one drive of a car (identified by when it ended). */
-export function removeDrive(profileId: string, endedAt: number) {
-  saveDrives(loadDrives().filter((d) => d.profileId !== profileId || d.endedAt !== endedAt));
+export function removeDrive(profileId: string, endedAt: number): boolean {
+  return dropDrives((d) => d.profileId === profileId && d.endedAt === endedAt);
 }
 
 export interface MonthTotals {
@@ -217,6 +227,7 @@ export function usualKmPerL(drives: StoredDrive[], group: FuelGroup): number | u
 }
 
 /** Forgets one car's drives; the other cars keep theirs. */
-export function clearDrives(profileId: string) {
-  return saveDrives(loadDrives().filter((d) => d.profileId !== profileId));
+/** Forgets one car's drives; the other cars keep theirs. False when the list could not be read or saved. */
+export function clearDrives(profileId: string): boolean {
+  return dropDrives((d) => d.profileId === profileId);
 }

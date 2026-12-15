@@ -19,10 +19,16 @@ vi.mock("./api", () => ({ isTauri: () => false, api: mocked }));
 vi.mock("./journey-store", () => ({ listJourneys: async () => mocked.journeys, deleteJourney: mocked.deleteJourney }));
 
 const entry = (id: string, profileId: string | null, vin: string | null) => ({ id, vehicle: { profileId, vin } });
+let failRead = "";
+let data = new Map<string, string>();
 beforeEach(() => {
-  const data = new Map<string, string>();
+  data = new Map<string, string>();
+  failRead = "";
   vi.stubGlobal("localStorage", {
-    getItem: (k: string) => data.get(k) ?? null,
+    getItem: (k: string) => {
+      if (k === failRead) throw new Error("blocked");
+      return data.get(k) ?? null;
+    },
     setItem: (k: string, v: string) => void data.set(k, v),
     removeItem: (k: string) => void data.delete(k),
   });
@@ -103,4 +109,63 @@ it("reconfirms changed data and reports partial removal without touching the oth
   expect(feedback.partial).toHaveBeenCalledWith(expect.objectContaining({ journeys: ["j1"], perf: 1, meters: true }), 0);
   expect(mocked.deleteJourney).not.toHaveBeenCalledWith("j2", expect.anything());
   expect(prefs().profiles[0].id).toBe(p.id);
+});
+
+describe("other cars' lists stay safe when a read fails", () => {
+  const drive = (profileId: string, endedAt: number) => ({ profileId, endedAt, runningS: 300, distanceKm: 4, fuelL: 1, alerts: [], note: "kept field" });
+  beforeEach(() => {
+    data.set("driveHistory", JSON.stringify([drive("onix", 1), drive("other", 2)]));
+  });
+
+  for (const key of ["driveHistory", "perfResults"]) {
+    it(`deletes nothing when ${key} cannot be read before the native step`, async () => {
+      const onix = prefs().profiles[0];
+      const d = await profileData(onix);
+      failRead = key;
+      expect(await deleteProfile(onix, d)).toBe(false);
+      expect(mocked.historyRemoveProfileData).not.toHaveBeenCalled();
+      expect(mocked.deleteJourney).not.toHaveBeenCalled();
+      expect(prefs().profiles.map((p) => p.id)).toContain("onix");
+    });
+
+    it(`keeps the other car's entries when ${key} cannot be read after the native step, and can repeat`, async () => {
+      const onix = prefs().profiles[0];
+      const before = data.get(key);
+      mocked.historyRemoveProfileData.mockImplementationOnce(async () => { failRead = key; });
+      const partial = vi.fn();
+      expect(await deleteProfile(onix, await profileData(onix), { reconfirm: vi.fn(), partial })).toBe(false);
+      expect(partial).toHaveBeenCalled();
+      expect(data.get(key)).toBe(before);
+      expect(prefs().profiles.map((p) => p.id)).toContain("onix");
+      failRead = "";
+      expect(await deleteProfile(onix, await profileData(onix))).toBe(true);
+      const left = JSON.parse(data.get(key)!) as { profileId: string }[];
+      expect(left.map((x) => x.profileId)).toEqual(["other"]);
+    });
+  }
+
+  it("refuses to list the car when a list is damaged", async () => {
+    data.set("perfResults", "[{");
+    await expect(profileData(prefs().profiles[0])).rejects.toThrow();
+  });
+
+  it("asks again when the car's entries changed with the same count", async () => {
+    const onix = prefs().profiles[0];
+    const d = await profileData(onix);
+    savePerfResults([{ profileId: "onix", test: "0-100", timeS: 8, at: 5 }, { profileId: "other", test: "0-100", timeS: 10, at: 2 }] as never);
+    const reconfirm = vi.fn().mockResolvedValue(false);
+    expect(await deleteProfile(onix, d, { reconfirm, partial: vi.fn() })).toBe(false);
+    expect(reconfirm).toHaveBeenCalled();
+    expect(mocked.historyRemoveProfileData).not.toHaveBeenCalled();
+  });
+
+  it("keeps entries another car adds during the native step, with every field", async () => {
+    const onix = prefs().profiles[0];
+    mocked.historyRemoveProfileData.mockImplementationOnce(async () => {
+      const list = JSON.parse(data.get("driveHistory")!);
+      data.set("driveHistory", JSON.stringify([...list, drive("other", 3)]));
+    });
+    expect(await deleteProfile(onix, await profileData(onix))).toBe(true);
+    expect(JSON.parse(data.get("driveHistory")!)).toEqual([drive("other", 2), drive("other", 3)]);
+  });
 });

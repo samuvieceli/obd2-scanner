@@ -147,6 +147,7 @@ const enUS: Messages = {
     latest: "Latest drives",
     clear: "Delete this car's history",
     clearConfirm: "Click again to confirm",
+    changeFailed: "The drive history could not be read or saved, so nothing was changed. Try again.",
     clearQuestion: "Delete all automatic drive history for \"{name}\"? This cannot be undone.",
     byFuel: "Averages by fuel",
     byMonth: "Totals by month",
