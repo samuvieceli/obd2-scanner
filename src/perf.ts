@@ -345,6 +345,30 @@ export function removePerfResultsOf(profileId: string): boolean {
   });
 }
 
+/** A result this version can show: a known test and the numbers its table needs. */
+export function isShownResult(r: PerfResult): boolean {
+  return PERF_TESTS.some((d) => d.id === r.test) && [r.timeS, r.distanceM, r.avgG, r.sampleHz].every(isFiniteNumber);
+}
+
+/**
+ * Adds new results to the list of all cars, from a fresh, strict read. The
+ * list is put in the order the results finished (ties keep their order) and
+ * only then cut to the newest MAX_PERF_RESULTS, so the oldest result of any
+ * car goes first, never the newest one of another car. Entries this version
+ * does not know stay as saved and take part in the same rule. False, with
+ * nothing written, when the list could not be read or saved.
+ */
+export function addPerfResults(results: PerfResult[]): boolean {
+  if (!results.length) return true;
+  const at = (v: unknown) => (isRecord(v) && isFiniteNumber(v.at) ? v.at : -Infinity);
+  return updateList(KEY, (list) =>
+    [...list, ...results]
+      .map((v, i) => ({ v, i }))
+      .sort((a, b) => at(a.v) - at(b.v) || a.i - b.i)
+      .map(({ v }) => v)
+      .slice(-MAX_PERF_RESULTS));
+}
+
 /** Saves the list, keeping the newest MAX_PERF_RESULTS. False when storage is full or blocked. */
 export function savePerfResults(list: PerfResult[], store?: Pick<Storage, "setItem">): boolean {
   return writeJson(KEY, list.slice(-MAX_PERF_RESULTS), store);
