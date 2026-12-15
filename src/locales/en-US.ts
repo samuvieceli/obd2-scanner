@@ -1869,6 +1869,8 @@ const enUS: Messages = {
     codesEndUnavailable: "The trouble code check at the end is unavailable.",
     codesStartPartial: "The trouble code check at the start is incomplete.",
     codesEndPartial: "The trouble code check at the end is incomplete.",
+    codesPartialRead: "Incomplete read: some saved items could not be used, so other codes cannot be ruled out.",
+    codeNoDescription: "Description unavailable.",
     readAtStart: "Read at the start of the recording.",
     readAtEnd: "Read at the end of the recording.",
     readAtElapsed: "Recording time {time}.",
@@ -1878,6 +1880,7 @@ const enUS: Messages = {
     execTripLine: "Session lasting {duration} with {frames} valid frames via {adapter}.",
     execCodesSome: "{count} trouble code(s) were reported in diagnostic snapshots.",
     execCodesNone: "No trouble codes were reported in start/end diagnostic snapshots.",
+    execCodesUnknown: "Trouble codes cannot be ruled out: the start/end check is missing or incomplete.",
     execFindingsSome: "{count} operational finding(s) triggered during the trip (peak severity: {severity}); review evidence together before replacing parts.",
     execFindingsNone: "No anomalous operational findings were triggered by live rules.",
     severity: {

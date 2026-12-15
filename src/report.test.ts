@@ -353,6 +353,61 @@ describe("economy statistics in L/100 km", () => {
   });
 });
 
+describe("trouble codes read only in part", () => {
+  const P0301 = code("P0301");
+  const snap = (moment: "start" | "end", stored: unknown[] | undefined, pending: unknown[] | undefined = []) =>
+    ({ moment, dtcs: { stored, pending, permanent: [] } });
+  const html = (...diagnostics: unknown[]) => {
+    setLang("pt-BR");
+    return buildReportHtml(report({ diagnostics: diagnostics as never }), undefined, { privacy: "full" });
+  };
+
+  it("keeps the control case: two full empty reads say no codes and no new codes", () => {
+    const out = html(snap("start", []), snap("end", []));
+    expect(out).toContain(t("dtc.noCodes"));
+    expect(out).toContain(t("report.noNewCodes"));
+    expect(out).toContain(t("report.execCodesNone"));
+  });
+
+  it("never says no codes when a list holds only damaged items", () => {
+    const damaged = (moment: string) => ({ moment, dtcs: { stored: [null], pending: [{}], permanent: [7] } });
+    const out = html(damaged("start"), damaged("end"));
+    expect(out).not.toContain(t("dtc.noCodes"));
+    expect(out).not.toContain(t("report.execCodesNone"));
+    expect(out).not.toContain(t("report.noNewCodes"));
+    expect(out).toContain(t("report.codesPartialRead"));
+    expect(out).toContain(t("report.execCodesUnknown"));
+  });
+
+  it("shows a code without description and does not call it new when the start read lost an item", () => {
+    const out = html(snap("start", [null]), snap("end", [{ code: "P0301" }]));
+    expect(out).toContain("P0301");
+    expect(out).toContain(t("report.codeNoDescription"));
+    expect(out).not.toContain(t("report.newCodesFound"));
+    expect(out).not.toContain(t("report.noNewCodes"));
+    expect(out).toContain(t("report.codesStartPartial"));
+  });
+
+  it("shows the valid code of a mixed list and marks the read as partial", () => {
+    const out = html(snap("start", [P0301, { description: "sem código" }, 5]), snap("end", [P0301]));
+    expect(out).toContain("P0301");
+    expect(out).toContain(t("report.codesPartialRead"));
+    expect(out).toContain(t("report.codesStartPartial"));
+    expect(out).toContain(t("report.execCodesSome", { count: 1 }));
+  });
+
+  it("does not infer zero from a missing list or from no read at all", () => {
+    expect(html(snap("start", undefined), snap("end", []))).not.toContain(t("report.execCodesNone"));
+    expect(html()).toContain(t("report.execCodesUnknown"));
+  });
+
+  it("still compares when the car supports no permanent codes, and finds a pending code that became stored", () => {
+    const out = html(snap("start", [], [P0301]), snap("end", [P0301, code("P0171")], []));
+    expect(out).toContain(t("report.newCodesFound"));
+    expect(out).toContain("P0171");
+  });
+});
+
 describe("private report", () => {
   const VIN = "9BWAB45UXRT000123";
   const SECOND = "9BGKS48U0MG123456";
