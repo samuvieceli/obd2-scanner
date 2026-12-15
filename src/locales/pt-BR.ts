@@ -736,6 +736,7 @@ const ptBR = {
     samples: "Leituras",
     lowRate: "Poucas leituras por segundo: o tempo pode ter erro maior.",
     clear: "Apagar resultados",
+    saveFailed: "Os resultados de desempenho não puderam ser lidos ou salvos. O tempo aparece agora, mas pode não ficar guardado.",
     clearConfirm: "Apagar todos os resultados de desempenho de \"{name}\"? Não dá para desfazer.",
   },
   guided: {

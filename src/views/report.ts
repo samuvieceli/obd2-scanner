@@ -13,6 +13,7 @@ import type { HistoryBaseline } from "../history";
 import { makerInfoAdvice, needsMakerInfo } from "../dtcadvice";
 import { eventLabel } from "../recording-events";
 import { canAddress, units } from "../units";
+import { hideInHtml, privateTextFilter } from "../privacy";
 import { FUELS, isDieselFuel, migrateFuel } from "../fuels";
 import { PERF_TESTS } from "../perf";
 import { fmtDistance, testLabel } from "./performance";
@@ -69,7 +70,10 @@ function cleanSnapshot(s: DiagnosticSnapshot): DiagnosticSnapshot {
 }
 
 export interface ReportOptions {
+  /** Private (the default, also when unknown) hides the VINs, the file name and `privateNames` everywhere. */
   privacy?: "private" | "full";
+  /** Private names to hide in every text: the owner profile's name, a plate. */
+  privateNames?: (string | null | undefined)[];
   baselines?: HistoryBaseline[];
   currentFuel?: string | null;
 }
@@ -230,7 +234,8 @@ function historicalComparisonHtml(r: RecordingReport, opts?: ReportOptions): str
 
 export function buildReportHtml(r: RecordingReport, name?: string, opts?: ReportOptions): string {
   const lang = getLang();
-  const privacy = opts?.privacy ?? "full";
+  // Full only when chosen: an unknown choice stays on the safe side.
+  const privacy = opts?.privacy === "full" ? "full" : "private";
   const diag = (Array.isArray(r.diagnostics) ? r.diagnostics : []).filter((d) => d && typeof d === "object").map(cleanSnapshot);
   const first = diag[0] ?? {};
   const lastSnap = diag.at(-1);
@@ -537,7 +542,13 @@ export function buildReportHtml(r: RecordingReport, name?: string, opts?: Report
   const compareBlock = historicalComparisonHtml(r, opts);
   if (compareBlock) parts.push(compareBlock);
 
-  return reportPage(t("sessions.reportHeading"), r.app_version, parts.join("\n"));
+  const body = parts.join("\n");
+  // A VIN repeated in a free text (control unit name, calibration, event)
+  // or a profile name is hidden too, not only the VIN field itself.
+  const hide = privacy === "private"
+    ? privateTextFilter(r, opts?.privateNames ?? [], lang.startsWith("pt") ? "[oculto]" : "[hidden]")
+    : undefined;
+  return reportPage(t("sessions.reportHeading"), r.app_version, hide ? hideInHtml(body, hide) : body);
 }
 
 /** Styles of the printable reports (light, whatever the app theme). */
