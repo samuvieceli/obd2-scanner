@@ -262,6 +262,9 @@ impl Interpreter {
     /// A live read with no sample invalidates the current value, while
     /// retaining real observations for history-based diagnosis.
     pub fn mark_missing(&mut self, t: f64, keys: &[String]) {
+        if !t.is_finite() || t < 0.0 {
+            return;
+        }
         self.now = self.now.max(t);
         for key in keys {
             if self.history.contains_key(key) && !self.missing.contains(key) {
@@ -273,7 +276,7 @@ impl Interpreter {
     /// Adds a sample (`t` in seconds). A reading no car can give (see
     /// [`implausible`]) counts as missing, so no rule uses it.
     pub fn push(&mut self, key: &str, t: f64, value: f64) {
-        if !value.is_finite() {
+        if !t.is_finite() || t < 0.0 || !value.is_finite() {
             return;
         }
         self.now = self.now.max(t);
@@ -372,6 +375,32 @@ impl Interpreter {
         }
         gaps[..count].sort_by(f64::total_cmp);
         (gaps[count / 2] * 2.5).clamp(STALE_S, STALE_MAX_S)
+    }
+
+    /// Maximum time (seconds) before the latest observed samples go stale.
+    pub fn continuity_limit_s(&self) -> f64 {
+        self.history
+            .keys()
+            .map(|k| self.stale_limit(k))
+            .fold(STALE_S, f64::max)
+    }
+
+    /// True when at least one series that is still fresh at `self.now` expires
+    /// before `t` under its own cadence-based `stale_limit`.
+    pub fn has_expiring_series_at(&self, t: f64) -> bool {
+        if !t.is_finite() || t <= self.now {
+            return false;
+        }
+        self.history.iter().any(|(key, samples)| {
+            if self.missing.contains(key) {
+                return false;
+            }
+            let Some(&(last_t, _)) = samples.back() else {
+                return false;
+            };
+            let limit = self.stale_limit(key);
+            (self.now - last_t) <= limit && (t - last_t) > limit
+        })
     }
 
     /// Latest value, if fresh.
@@ -3004,5 +3033,26 @@ mod tests {
         assert!(i.catalyst_first.is_none());
         i.push("rpm", 92.0, 900.0);
         assert!(i.catalyst_first.is_none());
+    }
+
+    #[test]
+    fn b3_non_finite_and_negative_timestamps_are_ignored() {
+        let mut i = Interpreter::new();
+        for bad_t in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -5.0] {
+            i.mark_missing(bad_t, &["coolant_temp".into()]);
+            i.push("coolant_temp", bad_t, 120.0);
+            i.push("rpm", bad_t, 900.0);
+        }
+        assert_eq!(i.now, 0.0);
+        assert!(i.evaluate().is_empty());
+
+        // Subsequent valid samples still evaluate normally.
+        for s in 0..=8 {
+            i.push("rpm", s as f64, 900.0);
+            i.push("coolant_temp", s as f64, 118.0);
+            i.push("speed", s as f64, 0.0);
+        }
+        let found = i.evaluate();
+        assert!(found.iter().any(|f| f.id == "coolant_overheat"));
     }
 }

@@ -324,8 +324,7 @@ fn generate_derived(
         if entry(root, &meta.id)?.revision != meta.revision {
             return Ok(false);
         }
-        let report_fresh = meta.report_diagnostics_revision == Some(meta.diagnostics_revision)
-            && report_path.exists();
+        let report_fresh = report_is_current(meta) && report_path.exists();
         let cached_report = if report_fresh {
             read_optional_json::<RecordingReport>(&report_path)?
         } else {
@@ -424,6 +423,7 @@ fn write_derived_with_session(
     current.derived_failure = None;
     current.derived_revision = meta_snapshot.revision;
     current.report_diagnostics_revision = Some(meta_snapshot.diagnostics_revision);
+    current.report_calc_version = REPORT_CALC_VERSION;
     current.privacy_rendered = Some(privacy);
     current.portuguese_rendered = Some(portuguese);
     current.markdown_schema_version = Some(SCHEMA_VERSION.to_owned());
@@ -463,6 +463,7 @@ pub(super) fn write_md_file(
 fn analysis_is_current(meta: &HistoryEntry, privacy: Privacy, portuguese: bool) -> bool {
     meta.derived_ready
         && meta.redaction_revision == REDACTION_REVISION
+        && report_is_current(meta)
         && meta.derived_revision == meta.revision
         && meta.privacy_rendered == Some(privacy)
         && meta.portuguese_rendered == Some(portuguese)

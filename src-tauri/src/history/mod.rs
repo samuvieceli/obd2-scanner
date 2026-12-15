@@ -345,6 +345,8 @@ pub(crate) struct HistoryEntry {
     pub markdown_schema_version: Option<String>,
     #[serde(default)]
     pub(crate) redaction_revision: u32,
+    #[serde(default)]
+    pub(crate) report_calc_version: u32,
     pub session_bytes: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub markdown_sizes: Option<MarkdownSizes>,
@@ -376,6 +378,7 @@ impl Default for HistoryEntry {
             portuguese_rendered: None,
             markdown_schema_version: None,
             redaction_revision: 0,
+            report_calc_version: 0,
             session_bytes: 0,
             markdown_sizes: None,
             baseline: None,
@@ -522,6 +525,14 @@ fn write_json(path: &Path, data: &impl Serialize) -> CmdResult<()> {
 
 // Independent of the public Markdown schema. Legacy metadata defaults to zero.
 const REDACTION_REVISION: u32 = 1;
+/// Calculation revision for `RecordingReport`, baseline, and derived Markdown.
+/// Legacy metadata defaults to zero so pre-fix cached reports recalculate.
+pub(super) const REPORT_CALC_VERSION: u32 = 1;
+
+pub(super) fn report_is_current(meta: &HistoryEntry) -> bool {
+    meta.report_calc_version == REPORT_CALC_VERSION
+        && meta.report_diagnostics_revision == Some(meta.diagnostics_revision)
+}
 
 fn entry(root: &Path, id: &str) -> CmdResult<HistoryEntry> {
     let (kind, source) = parts(id)?;
@@ -533,7 +544,9 @@ fn entry(root: &Path, id: &str) -> CmdResult<HistoryEntry> {
         return Err(not_found());
     }
     if kind == Kind::Session {
-        if entry.redaction_revision != REDACTION_REVISION {
+        if entry.redaction_revision != REDACTION_REVISION
+            || entry.report_calc_version != REPORT_CALC_VERSION
+        {
             entry.derived_ready = false;
             entry.markdown_sizes = None;
         }
@@ -1824,6 +1837,97 @@ mod tests {
 
         fs::remove_dir_all(out_dir).unwrap();
         fs::remove_dir_all(debug_dir).unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn f10_stale_report_calc_version_recalculates_on_direct_read_analysis_and_restart() {
+        let app = state();
+        let root = root(&app).unwrap();
+        let start = now_ms() - 5_000;
+        let capture = Capture::new(profile_without_vin(), start);
+        let source_id = capture.id.clone();
+        let full_id = format!("session:{source_id}");
+        let mut session = Session {
+            started_at_unix_ms: start,
+            ..Default::default()
+        };
+        session.frames = (0..=60u64)
+            .map(|s| Frame {
+                t_ms: s * 1000,
+                values: [("rpm", 900.0), ("coolant_temp", 118.0), ("speed", 0.0)].into(),
+                ..Frame::default()
+            })
+            .collect();
+        session.frames.push(Frame {
+            t_ms: 180_000,
+            values: [("rpm", 900.0), ("coolant_temp", 118.0), ("speed", 0.0)].into(),
+            ..Frame::default()
+        });
+        archive_session_raw(&app, &capture, start + 180_000, 180_000, &session, None).unwrap();
+        let folder = root.join(&source_id);
+        build_derived_artifacts(&app, &source_id, Some(&session), Privacy::Private, true, |_| {})
+            .unwrap();
+
+        // Simulate a pre-fix cached report (old report_calc_version = 0, same diagnostics_revision)
+        // with an inflated 176 s duration in report.json.
+        let report_path = folder.join(REPORT_FILE);
+        let mut stale_report: RecordingReport = read_optional_json(&report_path).unwrap().unwrap();
+        let real_seconds = stale_report
+            .findings
+            .iter()
+            .find(|f| f.id == "coolant_overheat")
+            .unwrap()
+            .seconds;
+        assert!(
+            real_seconds < 70,
+            "expected real duration without 120s gap, got {real_seconds}"
+        );
+        stale_report
+            .findings
+            .iter_mut()
+            .find(|f| f.id == "coolant_overheat")
+            .unwrap()
+            .seconds = 176;
+        write_json(&report_path, &stale_report).unwrap();
+
+        let meta_path = folder.join(META_FILE);
+        let mut stale_meta: HistoryEntry = read_entry_json(&meta_path).unwrap();
+        stale_meta.report_calc_version = 0;
+        write_json(&meta_path, &stale_meta).unwrap();
+
+        // 1. Restart detection marks the stale entry as pending.
+        assert_eq!(incomplete_sessions(&app).unwrap(), vec![source_id.to_owned()]);
+
+        // 2. Direct report read ignores stale report.json and recalculates.
+        let direct = read_history_report(&app, &full_id).unwrap();
+        assert_eq!(
+            direct
+                .findings
+                .iter()
+                .find(|f| f.id == "coolant_overheat")
+                .unwrap()
+                .seconds,
+            real_seconds
+        );
+
+        // 3. Reading analysis before report recalculates report.json + Markdown + version.
+        with_fresh_analysis(&app, &full_id, true, |_, md, _| {
+            assert!(md.is_file());
+            Ok(())
+        })
+        .unwrap();
+        let refreshed_meta = entry(&root, &full_id).unwrap();
+        assert!(refreshed_meta.derived_ready);
+        assert_eq!(refreshed_meta.report_calc_version, REPORT_CALC_VERSION);
+        assert!(incomplete_sessions(&app).unwrap().is_empty());
+
+        // 4. Once at REPORT_CALC_VERSION, direct read reuses cached report.json.
+        let mut sentinel: RecordingReport = read_optional_json(&report_path).unwrap().unwrap();
+        sentinel.frames = 9999;
+        write_json(&report_path, &sentinel).unwrap();
+        assert_eq!(read_history_report(&app, &full_id).unwrap().frames, 9999);
+
         fs::remove_dir_all(root).unwrap();
     }
 }

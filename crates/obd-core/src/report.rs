@@ -556,6 +556,13 @@ fn charts_single_pass(
         .collect()
 }
 
+/// Rounds accumulated milliseconds to whole seconds (minimum 1 s) without
+/// `u64` addition overflow or `u32` truncation.
+fn rounded_seconds(total_ms: u64) -> u32 {
+    let rounded = (total_ms / 1000).saturating_add(u64::from(total_ms % 1000 >= 500));
+    u32::try_from(rounded.max(1)).unwrap_or(u32::MAX)
+}
+
 /// Replays the recording through the interpretation rules, checking them
 /// every second of recording time as live reading does, and keeps every
 /// finding seen along the way.
@@ -565,13 +572,18 @@ fn trip_findings(s: &Session) -> (Vec<TripFinding>, bool) {
     let mut active: BTreeSet<String> = BTreeSet::new();
     let mut elapsed_ms: BTreeMap<String, u64> = BTreeMap::new();
     let mut prev_eval_ms: Option<u64> = None;
+    let mut prev_frame_ms: Option<u64> = None;
     let mut next_eval = EVALUATE_EVERY_MS;
     let mut last_eval = None;
     let mut mixture_evaluated = false;
-    let mut collect = |interpreter: &mut Interpreter, t_ms: u64, seen: &mut Vec<TripFinding>| {
+    let mut collect = |interpreter: &mut Interpreter,
+                       t_ms: u64,
+                       seen: &mut Vec<TripFinding>,
+                       active: &mut BTreeSet<String>,
+                       prev_eval_ms: &mut Option<u64>| {
         let t_s = t_ms as f64 / 1000.0;
         let dt_ms = prev_eval_ms.map_or(EVALUATE_EVERY_MS, |prev| t_ms.saturating_sub(prev));
-        prev_eval_ms = Some(t_ms);
+        *prev_eval_ms = Some(t_ms);
         interpreter.mark_missing(t_s, &[]);
         let findings = interpreter.evaluate();
         mixture_evaluated |= findings
@@ -592,7 +604,7 @@ fn trip_findings(s: &Session) -> (Vec<TripFinding>, bool) {
                 .entry(f.id.clone())
                 .and_modify(|ms| *ms = ms.saturating_add(step_ms))
                 .or_insert(step_ms);
-            let total_s = ((*total_ms + 500) / 1000).max(1) as u32;
+            let total_s = rounded_seconds(*total_ms);
             now_active.insert(f.id.clone());
             match seen.iter_mut().find(|x| x.id == f.id) {
                 Some(x) => {
@@ -621,25 +633,62 @@ fn trip_findings(s: &Session) -> (Vec<TripFinding>, bool) {
                 }),
             }
         }
-        active = now_active;
+        *active = now_active;
     };
     for f in &s.frames {
-        if f.t_ms >= next_eval {
-            // A gap does not repeat the last evaluation for missing frames.
-            collect(&mut interpreter, next_eval, &mut seen);
-            last_eval = Some(next_eval);
+        let t = f.t_ms as f64 / 1000.0;
+        let is_full_gap = prev_frame_ms.is_some_and(|prev_ms| {
+            let gap_s = f.t_ms.saturating_sub(prev_ms) as f64 / 1000.0;
+            gap_s > interpreter.continuity_limit_s()
+        });
+        let has_expired = prev_frame_ms.is_some() && interpreter.has_expiring_series_at(t);
+        if is_full_gap || has_expired {
+            if let Some(prev_ms) = prev_frame_ms
+                && last_eval != Some(prev_ms)
+            {
+                collect(&mut interpreter, prev_ms, &mut seen, &mut active, &mut prev_eval_ms);
+            }
+            // Advance past the gap before pushing the new frame so every series
+            // that went stale under its own cadence drops hysteresis and the
+            // unobserved span is never summed into expired findings.
+            interpreter.mark_missing(t, &[]);
+            let still_active: BTreeSet<String> = if is_full_gap {
+                interpreter.evaluate();
+                BTreeSet::new()
+            } else {
+                interpreter
+                    .evaluate()
+                    .into_iter()
+                    .filter(|r| r.severity > Severity::Ok && interpreter.confirmed_now(&r.id))
+                    .map(|r| r.id)
+                    .collect()
+            };
+            active.retain(|id| still_active.contains(id));
+            if active.is_empty() {
+                prev_eval_ms = Some(f.t_ms);
+            }
+            last_eval = None;
+            next_eval = (f.t_ms / EVALUATE_EVERY_MS)
+                .saturating_add(1)
+                .saturating_mul(EVALUATE_EVERY_MS);
+        } else if f.t_ms >= next_eval {
+            let eval_ms = prev_frame_ms
+                .map_or(next_eval, |prev_ms| next_eval.max(prev_ms))
+                .min(f.t_ms);
+            collect(&mut interpreter, eval_ms, &mut seen, &mut active, &mut prev_eval_ms);
+            last_eval = Some(eval_ms);
             next_eval = (f.t_ms / EVALUATE_EVERY_MS)
                 .saturating_add(1)
                 .saturating_mul(EVALUATE_EVERY_MS);
         }
-        let t = f.t_ms as f64 / 1000.0;
         interpreter.mark_missing(t, &f.missing);
         for (k, v) in &f.values {
             interpreter.push(k, t, *v);
         }
+        prev_frame_ms = Some(f.t_ms);
     }
     if let Some(f) = s.frames.last().filter(|f| Some(f.t_ms) != last_eval) {
-        collect(&mut interpreter, f.t_ms, &mut seen);
+        collect(&mut interpreter, f.t_ms, &mut seen, &mut active, &mut prev_eval_ms);
     }
     // Stable sort: same severity keeps the order of first appearance.
     seen.sort_by_key(|f| std::cmp::Reverse(f.severity));
@@ -923,6 +972,176 @@ mod tests {
             hot.seconds >= 80,
             "expected real dt seconds, got {}",
             hot.seconds
+        );
+    }
+
+    #[test]
+    fn f10_gap_before_last_frame_does_not_add_pause_and_reconfirms_new_episode() {
+        let hot_frame = |t_ms: u64| Frame {
+            t_ms,
+            values: [("rpm", 900.0), ("coolant_temp", 118.0), ("speed", 0.0)].into(),
+            ..Frame::default()
+        };
+        let base_frames: Vec<Frame> = (0..=60u64).map(|s| hot_frame(s * 1000)).collect();
+        let (base_found, _) = trip_findings(&session(base_frames.clone()));
+        let base_hot = base_found
+            .iter()
+            .find(|f| f.id == "coolant_overheat")
+            .expect("base overheat");
+
+        // Adding a 120 s gap right before the last frame must NOT gain the pause.
+        let mut with_tail_gap = base_frames.clone();
+        with_tail_gap.push(hot_frame(180_000));
+        let (gap_found, _) = trip_findings(&session(with_tail_gap));
+        let gap_hot = gap_found
+            .iter()
+            .find(|f| f.id == "coolant_overheat")
+            .expect("gap overheat");
+        assert_eq!(gap_hot.episodes, 1);
+        assert_eq!(gap_hot.seconds, base_hot.seconds);
+
+        // Sustained overheating after a 120 s gap must reconfirm as episode 2 without adding 120 s.
+        let mut with_second_ep = base_frames.clone();
+        for s in 180..=210u64 {
+            with_second_ep.push(hot_frame(s * 1000));
+        }
+        let (ep2_found, _) = trip_findings(&session(with_second_ep));
+        let ep2_hot = ep2_found
+            .iter()
+            .find(|f| f.id == "coolant_overheat")
+            .expect("ep2 overheat");
+        assert_eq!(ep2_hot.episodes, 2);
+        assert!(
+            ep2_hot.seconds > base_hot.seconds && ep2_hot.seconds < base_hot.seconds + 35,
+            "unexpected duration with 120 s gap: base={} ep2={}",
+            base_hot.seconds,
+            ep2_hot.seconds
+        );
+
+        // Exact stale threshold on 1 Hz cadence: 5000 ms stays continuous, 5001 ms breaks continuity.
+        let mut at_limit = base_frames.clone();
+        at_limit.push(hot_frame(65_000));
+        let (limit_found, _) = trip_findings(&session(at_limit));
+        let limit_hot = limit_found.iter().find(|f| f.id == "coolant_overheat").unwrap();
+        assert_eq!(limit_hot.episodes, 1);
+        assert!(limit_hot.seconds >= base_hot.seconds + 4);
+
+        let mut past_limit = base_frames.clone();
+        past_limit.push(hot_frame(65_001));
+        let (past_found, _) = trip_findings(&session(past_limit));
+        let past_hot = past_found.iter().find(|f| f.id == "coolant_overheat").unwrap();
+        assert_eq!(past_hot.episodes, 1);
+        assert_eq!(past_hot.seconds, base_hot.seconds);
+
+        // Missing coolant_temp while rpm keeps arriving ends the episode instead of extending it.
+        let mut missing_key = base_frames;
+        for s in 61..=90u64 {
+            missing_key.push(Frame {
+                t_ms: s * 1000,
+                values: [("rpm", 900.0), ("speed", 0.0)].into(),
+                ..Frame::default()
+            });
+        }
+        let (miss_found, _) = trip_findings(&session(missing_key));
+        let miss_hot = miss_found.iter().find(|f| f.id == "coolant_overheat").unwrap();
+        assert_eq!(miss_hot.episodes, 1);
+        assert!(miss_hot.seconds <= base_hot.seconds + 6);
+    }
+
+    #[test]
+    fn b3_rounded_seconds_saturates_without_overflow() {
+        assert_eq!(rounded_seconds(0), 1);
+        assert_eq!(rounded_seconds(499), 1);
+        assert_eq!(rounded_seconds(1499), 1);
+        assert_eq!(rounded_seconds(1500), 2);
+        assert_eq!(rounded_seconds(u64::from(u32::MAX) * 1000), u32::MAX);
+        assert_eq!(rounded_seconds(u64::MAX), u32::MAX);
+    }
+
+    #[test]
+    fn f10_mixed_cadence_slow_sensor_does_not_extend_fast_overheat_across_8s_gap() {
+        // coolant_temp at 1 Hz (stale limit = 5 s), intake_temp at 6 s cadence (stale limit = 15 s).
+        let mut base_frames: Vec<Frame> = Vec::new();
+        for s in 0..=60u64 {
+            let values = if s % 6 == 0 {
+                [
+                    ("rpm", 900.0),
+                    ("coolant_temp", 118.0),
+                    ("speed", 0.0),
+                    ("intake_temp", 32.0),
+                ]
+                .into()
+            } else {
+                [("rpm", 900.0), ("coolant_temp", 118.0), ("speed", 0.0)].into()
+            };
+            base_frames.push(Frame {
+                t_ms: s * 1000,
+                values,
+                ..Frame::default()
+            });
+        }
+        let (base_found, _) = trip_findings(&session(base_frames.clone()));
+        let base_hot = base_found
+            .iter()
+            .find(|f| f.id == "coolant_overheat")
+            .expect("base overheat");
+
+        // 8 s gap (< 15 s slow sensor limit, > 5 s fast coolant limit) followed by 1 frame:
+        // overheat must drop hysteresis during the 8 s pause and NOT add the 8 s to duration.
+        let mut brief_return = base_frames.clone();
+        brief_return.push(Frame {
+            t_ms: 68_000,
+            values: [
+                ("rpm", 900.0),
+                ("coolant_temp", 118.0),
+                ("speed", 0.0),
+                ("intake_temp", 32.0),
+            ]
+            .into(),
+            ..Frame::default()
+        });
+        let (brief_found, _) = trip_findings(&session(brief_return));
+        let brief_hot = brief_found
+            .iter()
+            .find(|f| f.id == "coolant_overheat")
+            .expect("brief return overheat");
+        assert_eq!(brief_hot.episodes, 1);
+        assert_eq!(
+            brief_hot.seconds, base_hot.seconds,
+            "8 s pause must not be counted when coolant_temp expired"
+        );
+
+        // Sustained return after the 8 s gap must reconfirm as a new episode without counting the 8 s gap.
+        let mut sustained_return = base_frames;
+        for s in 68..=98u64 {
+            let values = if (s - 68) % 6 == 0 {
+                [
+                    ("rpm", 900.0),
+                    ("coolant_temp", 118.0),
+                    ("speed", 0.0),
+                    ("intake_temp", 32.0),
+                ]
+                .into()
+            } else {
+                [("rpm", 900.0), ("coolant_temp", 118.0), ("speed", 0.0)].into()
+            };
+            sustained_return.push(Frame {
+                t_ms: s * 1000,
+                values,
+                ..Frame::default()
+            });
+        }
+        let (ep2_found, _) = trip_findings(&session(sustained_return));
+        let ep2_hot = ep2_found
+            .iter()
+            .find(|f| f.id == "coolant_overheat")
+            .expect("reconfirmed overheat");
+        assert_eq!(ep2_hot.episodes, 2, "must reconfirm as episode 2 after 8 s gap");
+        assert!(
+            ep2_hot.seconds > base_hot.seconds && ep2_hot.seconds < base_hot.seconds + 31,
+            "8 s pause must not enter duration: base={} ep2={}",
+            base_hot.seconds,
+            ep2_hot.seconds
         );
     }
 }
