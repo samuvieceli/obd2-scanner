@@ -385,6 +385,24 @@ impl Interpreter {
             .fold(STALE_S, f64::max)
     }
 
+    /// True when at least one series that is still fresh at `self.now` expires
+    /// before `t` under its own cadence-based `stale_limit`.
+    pub fn has_expiring_series_at(&self, t: f64) -> bool {
+        if !t.is_finite() || t <= self.now {
+            return false;
+        }
+        self.history.iter().any(|(key, samples)| {
+            if self.missing.contains(key) {
+                return false;
+            }
+            let Some(&(last_t, _)) = samples.back() else {
+                return false;
+            };
+            let limit = self.stale_limit(key);
+            (self.now - last_t) <= limit && (t - last_t) > limit
+        })
+    }
+
     /// Latest value, if fresh.
     fn latest(&self, key: &str) -> Option<f64> {
         if self.missing.contains(key) {
