@@ -510,9 +510,7 @@ pub(super) fn read_history_report(state: &AppState, id: &str) -> CmdResult<Recor
     let cached: Option<RecordingReport> = {
         let _archive = state.history_io.lock().unwrap();
         let meta = entry(&root, id)?;
-        if meta.report_diagnostics_revision == Some(meta.diagnostics_revision)
-            && report_path.exists()
-        {
+        if report_is_current(&meta) && report_path.exists() {
             read_optional_json(&report_path)?
         } else {
             None
