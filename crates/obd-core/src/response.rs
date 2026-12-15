@@ -89,6 +89,12 @@ fn check_errors_inner(lines: &[String], allow_adapter_banner: bool) -> Result<()
         return Err(ObdError::NoData);
     }
     let all_text: Vec<String> = lines.iter().map(|l| l.to_ascii_uppercase()).collect();
+    if all_text
+        .iter()
+        .any(|l| l.contains("LV RESET") || (!allow_adapter_banner && is_adapter_banner(l)))
+    {
+        return Err(ObdError::AdapterReset);
+    }
     let has_data = all_text
         .iter()
         .any(|l| parse_hex_line(l).is_some() || is_frame_line(l));
@@ -101,9 +107,6 @@ fn check_errors_inner(lines: &[String], allow_adapter_banner: bool) -> Result<()
         let l = l.as_str();
         if l == "?" {
             return Err(ObdError::UnknownCommand);
-        }
-        if l.contains("LV RESET") || (!allow_adapter_banner && is_adapter_banner(l)) {
-            return Err(ObdError::AdapterReset);
         }
         // These mean the data on screen may be truncated or corrupt even
         // when some hex is present: report them so the request is retried.
@@ -629,6 +632,20 @@ mod tests {
         assert!(matches!(
             check_reset_errors(&lines(&["?"])),
             Err(ObdError::UnknownCommand)
+        ));
+
+        // Reset banner mixed after recoverable errors must still report AdapterReset.
+        assert!(matches!(
+            check_errors(&lines(&["NO DATA", "STN2120 v5.6.5"])),
+            Err(ObdError::AdapterReset)
+        ));
+        assert!(matches!(
+            check_errors(&lines(&["?", "OBDLink MX+"])),
+            Err(ObdError::AdapterReset)
+        ));
+        assert!(matches!(
+            check_errors(&lines(&["UNABLE TO CONNECT", "ELM327 v1.5"])),
+            Err(ObdError::AdapterReset)
         ));
     }
 }

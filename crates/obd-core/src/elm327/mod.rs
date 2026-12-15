@@ -589,7 +589,23 @@ impl Elm327 {
             cmd,
             write_before.map_or(deadline, |limit| deadline.min(limit)),
         )?;
-        self.read_reply(deadline, None)
+        let reply = self.read_reply(deadline, None)?;
+        let normalized: String = cmd
+            .bytes()
+            .filter(|&b| b != b' ')
+            .map(|b| b.to_ascii_uppercase() as char)
+            .collect();
+        if !matches!(normalized.as_str(), "ATI" | "ATZ")
+            && clean_lines(&reply, cmd)
+                .iter()
+                .any(|line| is_reset_banner(line))
+        {
+            // An unexpected adapter reboot drops temporary ATSH/ATCRA addressing.
+            // Clear the cached addressing so the next request reconfigures it.
+            self.addressing = None;
+            self.addressing_ready = true;
+        }
+        Ok(reply)
     }
 
     fn command_deadline(&self, timeout: Duration) -> Result<Instant> {

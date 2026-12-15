@@ -774,12 +774,37 @@ mod tests {
     #[test]
     fn rapido_trata_banner_de_reinicio_como_erro_e_reconfigura_endereco() {
         use obd_core::elm327::ElmConfig;
+        use obd_core::transport::Transport;
         use obd_core::transport::scripted::ScriptedTransport;
+        use std::sync::{Arc, Mutex};
 
-        // 1) Primeiro DID ajusta o endereço da central no Perguntador.
+        struct RecordingTransport {
+            inner: ScriptedTransport,
+            sent: Arc<Mutex<Vec<String>>>,
+        }
+
+        impl Transport for RecordingTransport {
+            fn write_all(&mut self, data: &[u8]) -> obd_core::Result<()> {
+                self.sent
+                    .lock()
+                    .unwrap()
+                    .push(String::from_utf8_lossy(data).trim().to_string());
+                self.inner.write_all(data)
+            }
+            fn read(&mut self, buf: &mut [u8], timeout: Duration) -> obd_core::Result<usize> {
+                self.inner.read(buf, timeout)
+            }
+            fn describe(&self) -> String {
+                "recording".into()
+            }
+        }
+
+        // 1) Primeiro DID ajusta o endereço da central no Perguntador e no núcleo.
         // 2) Segundo DID em modo rápido recebe banner STN2120 (reinício do adaptador):
-        //    deve retornar Resultado::Erro e esquecer `self.pronto`.
-        // 3) Terceiro DID deve reenviar ATSH/ATCRA porque o endereço foi esquecido.
+        //    deve retornar Resultado::Erro, esquecer `self.pronto` e invalidar o
+        //    endereçamento em cache no núcleo.
+        // 3) Terceiro DID deve efetivamente reenviar ATSH/ATCRA antes de 221235.
+        let sent = Arc::new(Mutex::new(Vec::new()));
         let t = ScriptedTransport::new()
             .expect("ATSHDA11F1", "OK\r>")
             .expect("ATCRA18DAF111", "OK\r>")
@@ -788,7 +813,13 @@ mod tests {
             .expect("ATSHDA11F1", "OK\r>")
             .expect("ATCRA18DAF111", "OK\r>")
             .expect("221235", "62 12 35 AA\r>");
-        let mut elm = Elm327::new(Box::new(t), ElmConfig::default());
+        let mut elm = Elm327::new(
+            Box::new(RecordingTransport {
+                inner: t,
+                sent: sent.clone(),
+            }),
+            ElmConfig::default(),
+        );
         elm.info.protocol_number = "7".into();
 
         let mut p = Perguntador::novo(true);
@@ -804,6 +835,19 @@ mod tests {
         assert_eq!(
             p.perguntar(&mut elm, Central::Motor, 0x1235),
             Resultado::Responde(vec![0xAA])
+        );
+        assert_eq!(
+            sent.lock().unwrap().as_slice(),
+            [
+                "ATSHDA11F1",
+                "ATCRA18DAF111",
+                "22005C",
+                "2212341",
+                "ATSHDA11F1",
+                "ATCRA18DAF111",
+                "221235",
+            ],
+            "após reinício, o núcleo deve reenviar ATSH e ATCRA antes do próximo DID"
         );
     }
 }
