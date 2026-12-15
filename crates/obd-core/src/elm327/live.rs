@@ -416,21 +416,39 @@ impl Elm327 {
     }
 
     /// Battery voltage measured by the adapter itself (`ATRV`).
+    ///
+    /// Parses a finite, non-negative numerical voltage (leaving vehicle-level
+    /// plausibility checks to callers) and distinguishes reset banners, missing
+    /// data and unsupported commands from malformed replies.
     pub fn battery_voltage(&mut self) -> Result<f64> {
         let lines = self.command("ATRV")?;
-        let text = lines.first().ok_or(ObdError::NoData)?;
+        if lines.iter().any(|l| is_reset_banner(l)) {
+            self.log(LogDirection::Info, "adapter restarted by itself");
+            return Err(ObdError::AdapterReset);
+        }
+        let text = lines
+            .iter()
+            .map(|l| l.trim())
+            .find(|l| !l.is_empty())
+            .ok_or(ObdError::NoData)?;
         // A clone without ATRV answers "?" (or NO DATA): not a damaged answer.
-        match text.trim() {
+        match text {
             "?" => return Err(ObdError::UnknownCommand),
             t if t.eq_ignore_ascii_case("NO DATA") => return Err(ObdError::NoData),
             _ => {}
         }
-        text.trim()
-            .trim_end_matches(['V', 'v'])
+        let raw = text
+            .strip_suffix(['V', 'v'])
+            .unwrap_or(text)
             .trim()
-            .replace(',', ".")
+            .replace(',', ".");
+        let volts = raw
             .parse::<f64>()
-            .map_err(|_| ObdError::Parse(format!("ATRV: {text}")))
+            .map_err(|_| ObdError::Parse(format!("ATRV: {text}")))?;
+        if !volts.is_finite() || volts.is_sign_negative() {
+            return Err(ObdError::Parse(format!("ATRV: {text}")));
+        }
+        Ok(volts)
     }
 }
 
@@ -493,5 +511,42 @@ mod tests {
                 ("speed".into(), 20.0, Some(0x7E8)),
             ]
         );
+    }
+
+    #[test]
+    fn battery_voltage_accepts_valid_numbers_and_rejects_non_finite_negative_and_banners() {
+        let t = ScriptedTransport::new()
+            .expect("ATRV", "12.5V\r>")
+            .expect("ATRV", "12,5V\r>")
+            .expect("ATRV", "0.0V\r>")
+            .expect("ATRV", "28.4 V\r>")
+            .expect("ATRV", "NaNV\r>")
+            .expect("ATRV", "inf\r>")
+            .expect("ATRV", "-infV\r>")
+            .expect("ATRV", "-12.5V\r>")
+            .expect("ATRV", "-0.0V\r>")
+            .expect("ATRV", "ELM327 v1.5\r>")
+            .expect("ATRV", "LV RESET\r>")
+            .expect("ATRV", "\r>")
+            .expect("ATRV", "NO DATA\r>")
+            .expect("ATRV", "?\r>")
+            .expect("ATRV", "12.5VV\r>");
+        let mut elm = Elm327::new(Box::new(t), ElmConfig::default());
+
+        assert_eq!(elm.battery_voltage().unwrap(), 12.5);
+        assert_eq!(elm.battery_voltage().unwrap(), 12.5);
+        assert_eq!(elm.battery_voltage().unwrap(), 0.0);
+        assert_eq!(elm.battery_voltage().unwrap(), 28.4);
+        assert!(matches!(elm.battery_voltage(), Err(ObdError::Parse(_))));
+        assert!(matches!(elm.battery_voltage(), Err(ObdError::Parse(_))));
+        assert!(matches!(elm.battery_voltage(), Err(ObdError::Parse(_))));
+        assert!(matches!(elm.battery_voltage(), Err(ObdError::Parse(_))));
+        assert!(matches!(elm.battery_voltage(), Err(ObdError::Parse(_))));
+        assert!(matches!(elm.battery_voltage(), Err(ObdError::AdapterReset)));
+        assert!(matches!(elm.battery_voltage(), Err(ObdError::AdapterReset)));
+        assert!(matches!(elm.battery_voltage(), Err(ObdError::NoData)));
+        assert!(matches!(elm.battery_voltage(), Err(ObdError::NoData)));
+        assert!(matches!(elm.battery_voltage(), Err(ObdError::UnknownCommand)));
+        assert!(matches!(elm.battery_voltage(), Err(ObdError::Parse(_))));
     }
 }
