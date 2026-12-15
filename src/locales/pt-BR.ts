@@ -1866,6 +1866,8 @@ const ptBR = {
     codesEndUnavailable: "A consulta de códigos do fim está indisponível.",
     codesStartPartial: "A consulta de códigos do início está incompleta.",
     codesEndPartial: "A consulta de códigos do fim está incompleta.",
+    codesPartialRead: "Leitura incompleta: parte dos itens salvos não pôde ser usada, então não dá para afirmar que não há outros códigos.",
+    codeNoDescription: "Descrição indisponível.",
     readAtStart: "Lido no início da gravação.",
     readAtEnd: "Lido ao final da gravação.",
     readAtElapsed: "Tempo na gravação {time}.",
@@ -1874,6 +1876,7 @@ const ptBR = {
     execTripLine: "Sessão com duração de {duration} e {frames} quadros válidos via {adapter}.",
     execCodesSome: "Foram observados {count} código(s) de falha nas consultas de diagnóstico.",
     execCodesNone: "Nenhum código de falha confirmado foi registrado nas consultas do início/fim.",
+    execCodesUnknown: "Não dá para afirmar se há códigos de falha: a consulta do início/fim faltou ou ficou incompleta.",
     execFindingsSome: "Durante o trajeto apareceram {count} indício(s) operacionais (severidade máxima: {severity}); avalie o contexto antes de substituir peças.",
     execFindingsNone: "Nenhum indício operacional anômalo foi disparado nas regras contínuas.",
     severity: {

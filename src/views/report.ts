@@ -41,6 +41,37 @@ function readWhen(snap: DiagnosticSnapshot, legacyMoment?: DiagnosticSnapshot["m
   return when ? "<p class=\"muted\">" + e(when) + "</p>" : "";
 }
 
+type CodeGroup = "stored" | "pending" | "permanent";
+type Codes = NonNullable<DiagnosticSnapshot["dtcs"]>;
+/** Code lists that had items the report could not use (a damaged or partly saved read). */
+const partialCodes = new WeakMap<Codes, Set<CodeGroup>>();
+
+/**
+ * A code as the report uses it, or null when the item has no code. A code
+ * without its description or system is kept: the code itself is the finding.
+ */
+function cleanCode(x: unknown): DtcInfo | null {
+  if (!x || typeof x !== "object" || Array.isArray(x)) return null;
+  const d = x as Partial<Record<keyof DtcInfo, unknown>>;
+  const code = typeof d.code === "string" ? d.code.trim() : "";
+  if (!code) return null;
+  return {
+    code,
+    description: typeof d.description === "string" && d.description.trim() ? d.description : t("report.codeNoDescription"),
+    system: typeof d.system === "string" ? d.system : "",
+    generic: d.generic === true,
+    known: d.known === true,
+    brand: typeof d.brand === "string" ? d.brand : null,
+    translated: d.translated === true,
+  };
+}
+
+/** Whether a group of codes was read in full: answered, and every item usable. */
+function complete(codes: Codes | undefined, group: CodeGroup): boolean {
+  if (!codes || partialCodes.get(codes)?.has(group)) return false;
+  return group === "stored" ? !!codes.storedAvailable : group === "pending" ? !!codes.pendingAvailable : !!codes.permanentSupported;
+}
+
 /**
  * The saved reads come from the file as they are: one from an older version
  * (no permanent codes) or an edited file may lack a list. Each part keeps
@@ -53,15 +84,27 @@ function cleanSnapshot(s: DiagnosticSnapshot): DiagnosticSnapshot {
   for (const k of ["vehicle", "dtcs", "freeze", "readiness"] as const) if (s[k] != null && !isObj(s[k])) delete out[k];
   if (out.vehicle && !isObj(out.vehicle.identity)) out.vehicle = { ...out.vehicle, identity: {} as NonNullable<DiagnosticSnapshot["vehicle"]>["identity"] };
   if (out.vehicle && out.vehicle.vinInfo != null && !isObj(out.vehicle.vinInfo)) out.vehicle = { ...out.vehicle, vinInfo: null };
-  if (out.dtcs) out.dtcs = {
-    ...out.dtcs,
-    storedAvailable: Array.isArray(out.dtcs.stored) && out.dtcs.storedAvailable !== false,
-    pendingAvailable: Array.isArray(out.dtcs.pending) && out.dtcs.pendingAvailable !== false,
-    permanentSupported: Array.isArray(out.dtcs.permanent) && out.dtcs.permanentSupported !== false,
-    stored: list(out.dtcs.stored),
-    pending: list(out.dtcs.pending),
-    permanent: list(out.dtcs.permanent),
-  };
+  if (out.dtcs) {
+    const raw = out.dtcs;
+    const partial = new Set<CodeGroup>();
+    const codes = (group: CodeGroup) => {
+      const items = raw[group] as unknown;
+      if (!Array.isArray(items)) return [];
+      const valid = items.map(cleanCode).filter((d): d is DtcInfo => d !== null);
+      if (valid.length !== items.length) partial.add(group);
+      return valid;
+    };
+    out.dtcs = {
+      ...raw,
+      storedAvailable: Array.isArray(raw.stored) && raw.storedAvailable !== false,
+      pendingAvailable: Array.isArray(raw.pending) && raw.pendingAvailable !== false,
+      permanentSupported: Array.isArray(raw.permanent) && raw.permanentSupported !== false,
+      stored: codes("stored"),
+      pending: codes("pending"),
+      permanent: codes("permanent"),
+    };
+    if (partial.size) partialCodes.set(out.dtcs, partial);
+  }
   if (out.freeze) out.freeze = { ...out.freeze, values: list(out.freeze.values) };
   if (out.readiness) out.readiness = { ...out.readiness, monitors: list(out.readiness.monitors) };
   if (s.mode06) out.mode06 = list(s.mode06).filter((x) => x && [x.value, x.min, x.max, x.mid].every((n) => typeof n === "number"));
@@ -106,10 +149,12 @@ function peakSeverity(findings: RecordingReport["findings"]): Severity {
 
 function executiveSummaryHtml(r: RecordingReport, startDtcs: DiagnosticSnapshot["dtcs"], endDtcs: DiagnosticSnapshot["dtcs"], linkStats: DiagnosticSnapshot["link_stats"]): string {
   const codeSet = new Set<string>();
-  for (const snap of [startDtcs, endDtcs]) {
-    if (!snap) continue;
+  const reads = [startDtcs, endDtcs].filter((x) => x !== undefined);
+  for (const snap of reads) {
     for (const c of [...snap.stored, ...snap.pending]) codeSet.add(c.code);
   }
+  // "No codes" only when there was a read and it came in full.
+  const fullRead = reads.length > 0 && reads.every((x) => complete(x, "stored") && complete(x, "pending"));
   const sentences: string[] = [
     t("report.execTripLine", {
       duration: clock(r.duration_s),
@@ -118,7 +163,7 @@ function executiveSummaryHtml(r: RecordingReport, startDtcs: DiagnosticSnapshot[
     }),
     codeSet.size > 0
       ? t("report.execCodesSome", { count: codeSet.size })
-      : t("report.execCodesNone"),
+      : fullRead ? t("report.execCodesNone") : t("report.execCodesUnknown"),
     r.findings.length > 0
       ? t("report.execFindingsSome", {
           count: r.findings.length,
@@ -284,13 +329,18 @@ export function buildReportHtml(r: RecordingReport, name?: string, opts?: Report
   // Trouble codes: as read at the start, plus any that showed up by the end.
   parts.push(`<h2>${e(t("dtc.title"))}</h2>`);
   const codeLists = (codes: NonNullable<DiagnosticSnapshot["dtcs"]>) => {
-    const list = (title: string, items: DtcInfo[], available?: boolean) => available === false
-      ? `<div class="dtc-group"><h3>${e(title)}</h3><p>${e(t("dtc.unavailable"))}</p></div>`
-      : `<div class="dtc-group"><h3>${e(title)} (${items.length})</h3>` +
-      (items.length ? dtcList(items) : `<p>${e(t("dtc.noCodes"))}</p>`) + "</div>";
-    return [list(t("dtc.stored"), codes.stored, codes.storedAvailable),
-      list(t("dtc.pending"), codes.pending, codes.pendingAvailable),
-      list(t("dtc.permanent"), codes.permanent, codes.permanentSupported)];
+    const partial = partialCodes.get(codes);
+    const list = (title: string, group: CodeGroup, available?: boolean) => {
+      const items = codes[group];
+      if (available === false) return `<div class="dtc-group"><h3>${e(title)}</h3><p>${e(t("dtc.unavailable"))}</p></div>`;
+      // A damaged read never says "no codes": it shows what it could use and says it is incomplete.
+      const note = partial?.has(group) ? `<p class="sev-warning">${e(t("report.codesPartialRead"))}</p>` : "";
+      return `<div class="dtc-group"><h3>${e(title)} (${items.length})</h3>` +
+        (items.length ? dtcList(items) : note ? "" : `<p>${e(t("dtc.noCodes"))}</p>`) + note + "</div>";
+    };
+    return [list(t("dtc.stored"), "stored", codes.storedAvailable),
+      list(t("dtc.pending"), "pending", codes.pendingAvailable),
+      list(t("dtc.permanent"), "permanent", codes.permanentSupported)];
   };
   if (startDtcs) parts.push(...codeLists(startDtcs));
   else if (!endDtcs) parts.push(notSaved);
@@ -318,11 +368,14 @@ export function buildReportHtml(r: RecordingReport, name?: string, opts?: Report
   if (makerCodes.length) parts.push(`<p class="sev-warning">${e(makerInfoAdvice(makerCodes, v?.vinInfo?.manufacturer))}</p>`);
   if (endDtcs || startDtcs) {
     parts.push(`<h3>${e(t("report.newCodes"))}</h3>`);
-    const comparePermanent = !!startDtcs?.permanentSupported && !!endDtcs?.permanentSupported;
-    const startIncomplete = !startDtcs?.storedAvailable || !startDtcs.pendingAvailable ||
-      (!!endDtcs?.permanentSupported && !startDtcs.permanentSupported);
-    const endIncomplete = !endDtcs?.storedAvailable || !endDtcs.pendingAvailable ||
-      (!!startDtcs?.permanentSupported && !endDtcs.permanentSupported);
+    // Permanent codes are compared only when both reads have them in full;
+    // a car that does not support them at all still compares the other groups.
+    const comparePermanent = complete(startDtcs, "permanent") && complete(endDtcs, "permanent");
+    const permanentMissing = (x: Codes | undefined) => !!x?.permanentSupported && !complete(x, "permanent");
+    const startIncomplete = !complete(startDtcs, "stored") || !complete(startDtcs, "pending") ||
+      permanentMissing(startDtcs) || (!!endDtcs?.permanentSupported && !startDtcs?.permanentSupported);
+    const endIncomplete = !complete(endDtcs, "stored") || !complete(endDtcs, "pending") ||
+      permanentMissing(endDtcs) || (!!startDtcs?.permanentSupported && !endDtcs?.permanentSupported);
     if (!startDtcs || !endDtcs || startIncomplete || endIncomplete) {
       if (startIncomplete) parts.push(`<p>${e(t(startDtcs ? "report.codesStartPartial" : "report.codesStartUnavailable"))}</p>`);
       if (endIncomplete) parts.push(`<p>${e(t(endDtcs ? "report.codesEndPartial" : "report.codesEndUnavailable"))}</p>`);
