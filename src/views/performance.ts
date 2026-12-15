@@ -4,7 +4,7 @@ import { api, type PerformanceEvent } from "../api";
 import { debugEvent } from "../debuglog";
 import { fmtNum, getLang, t } from "../i18n";
 import { emit, freshValue, hasLiveSource, invalidateLiveReadings, notSaving, on, readKeys, setTestActive, state } from "../store";
-import { MAX_PERF_RESULTS, PERF_TESTS, PerfDetector, chosenTest, loadPerfResults, savePerfResults, type PerfAbort, type PerfResult, type PerfTestId } from "../perf";
+import { PERF_TESTS, PerfDetector, addPerfResults, chosenTest, isShownResult, loadPerfResults, removePerfResultsOf, type PerfAbort, type PerfResult, type PerfTestId } from "../perf";
 import { button, clear, confirmSheet, errorText, h, leaveOnDisconnect, notConnected, toast } from "../ui";
 import { FIRST_PROFILE, profile, saveProfile } from "../prefs";
 import { displayUnit, toDisplay } from "../units";
@@ -37,10 +37,11 @@ export function mount(root: HTMLElement) {
     discarded = reason;
   });
   let detector = makeDetector();
-  // Every car keeps its own results; the others stay saved untouched.
-  const others = loadPerfResults().filter((r) => (r.profileId ?? FIRST_PROFILE) !== me.id);
-  let history = loadPerfResults().filter((r) => (r.profileId ?? FIRST_PROFILE) === me.id);
-  const store = () => savePerfResults([...others, ...history]);
+  // The list holds every car; this screen only shows this car's results.
+  // Saving adds to (or clears from) the stored list, never rewrites it from
+  // what was shown, so the other cars' results stay untouched.
+  const mineOnly = () => loadPerfResults().filter((r) => (r.profileId ?? FIRST_PROFILE) === me.id && isShownResult(r));
+  let history = mineOnly();
   const live = !state.playback;
   const wasPolling = state.polling;
   const connectionId = state.connectionId;
@@ -211,8 +212,8 @@ export function mount(root: HTMLElement) {
         }
         const ok = await confirmSheet(t("perf.clearConfirm", { name: me.name }), { kind: "warning", okLabel: t("perf.clear"), cancelLabel: t("common.cancel") }).catch(() => false);
         if (!ok || disposed || notSaving() || state.deletingProfile || profile().id !== me.id) return;
-        history = [];
-        store();
+        if (removePerfResultsOf(me.id)) history = [];
+        else toast(t("perf.saveFailed"), "error");
         renderHistory();
         renderCards();
       }, "ghost", { disabled: notSaving() || state.deletingProfile, title: notSaving() || state.deletingProfile ? t("carSave.importBlocked") : undefined }),
@@ -313,12 +314,14 @@ export function mount(root: HTMLElement) {
         toast(t("perf.done", { test: testLabel(def.from, def.to), time: fmtTime(r) }), "info");
       }
     } else if (done.length) {
-      history = [...history, ...done].slice(-MAX_PERF_RESULTS);
-      store();
+      const saved = addPerfResults(done);
+      // Shown either way; kept in the history only when it was saved.
+      history = saved ? mineOnly() : [...history, ...done];
       for (const r of done) {
         const def = PERF_TESTS.find((d) => d.id === r.test)!;
         toast(t("perf.done", { test: testLabel(def.from, def.to), time: fmtTime(r) }), "ok");
       }
+      if (!saved) toast(t("perf.saveFailed"), "error");
       renderHistory();
     }
     renderCards();
