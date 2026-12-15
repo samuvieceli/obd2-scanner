@@ -280,43 +280,98 @@ pub enum SerialIdentity {
     Bluetooth(String),
 }
 
-fn present_port_names() -> Option<Vec<String>> {
-    serialport::available_ports()
-        .ok()
-        .map(|ports| ports.into_iter().map(|p| p.port_name).collect())
+struct PresentPort {
+    name: String,
+    is_usb: bool,
+}
+
+fn present_ports() -> Option<Vec<PresentPort>> {
+    serialport::available_ports().ok().map(|ports| {
+        ports
+            .into_iter()
+            .map(|p| PresentPort {
+                name: p.port_name,
+                is_usb: matches!(p.port_type, serialport::SerialPortType::UsbPort(_)),
+            })
+            .collect()
+    })
+}
+
+fn is_present_non_usb(port: &str, present: &[PresentPort]) -> bool {
+    let mut matched = false;
+    for p in present
+        .iter()
+        .filter(|p| p.name.eq_ignore_ascii_case(port))
+    {
+        if p.is_usb {
+            return false;
+        }
+        matched = true;
+    }
+    matched
+}
+
+/// Returns the single Bluetooth address bound to outgoing `port`, or `None` if
+/// the COM port has no outgoing Bluetooth entry, an entry without an address,
+/// or conflicting addresses registered on the same COM name.
+fn unique_bluetooth_address_for_port(
+    port: &str,
+    bt_ports: &[super::bt_ports::BtPort],
+) -> Option<String> {
+    let mut found: Option<String> = None;
+    for entry in bt_ports
+        .iter()
+        .filter(|p| !p.incoming && p.port.eq_ignore_ascii_case(port))
+    {
+        let addr = entry.address.as_ref()?;
+        match &found {
+            None => found = Some(addr.clone()),
+            Some(prev) if prev.eq_ignore_ascii_case(addr) => {}
+            Some(_) => return None,
+        }
+    }
+    found
 }
 
 fn bluetooth_identity_of(
     port: &str,
     bt_ports: &[super::bt_ports::BtPort],
-    present: Option<&[String]>,
+    present: Option<&[PresentPort]>,
 ) -> Option<String> {
     let present = present?;
-    if !present.iter().any(|name| name.eq_ignore_ascii_case(port)) {
+    if !is_present_non_usb(port, present) {
         return None;
     }
-    let bt = bt_ports
+    let address = unique_bluetooth_address_for_port(port, bt_ports)?;
+    let matched = pick_bluetooth_port(&address, bt_ports, Some(present))?;
+    matched.eq_ignore_ascii_case(port).then_some(address)
+}
+
+fn resolve_serial_identity(
+    port: &str,
+    bluetooth: &[super::bt_ports::BtPort],
+    usb: &[(String, UsbIdentity)],
+    present: Option<&[PresentPort]>,
+) -> Option<SerialIdentity> {
+    let is_present_usb = present
+        .is_some_and(|list| list.iter().any(|p| p.name.eq_ignore_ascii_case(port) && p.is_usb));
+    if !is_present_usb && bluetooth.iter().any(|p| p.port.eq_ignore_ascii_case(port)) {
+        let address = bluetooth_identity_of(port, bluetooth, present)?;
+        return Some(SerialIdentity::Bluetooth(address));
+    }
+    let (_, id) = usb
         .iter()
-        .find(|p| !p.incoming && p.port.eq_ignore_ascii_case(port))?;
-    let address = bt.address.as_ref()?;
-    let matched = pick_bluetooth_port(address, bt_ports, Some(present))?;
-    matched.eq_ignore_ascii_case(port).then(|| address.clone())
+        .find(|(name, _)| name.eq_ignore_ascii_case(port))?;
+    pick_usb_port(id, usb)?;
+    Some(SerialIdentity::Usb(id.clone()))
 }
 
 impl SerialIdentity {
     pub fn of_port(port: &str) -> Option<Self> {
         let bluetooth = super::bt_ports::bluetooth_ports();
-        let present = present_port_names();
-        if bluetooth.iter().any(|p| p.port.eq_ignore_ascii_case(port)) {
-            let address = bluetooth_identity_of(port, &bluetooth, present.as_deref())?;
-            return Some(Self::Bluetooth(address));
-        }
+        let present = present_ports();
         let usb = usb_ports();
-        let (_, id) = usb
-            .iter()
-            .find(|(name, _)| name.eq_ignore_ascii_case(port))?;
-        pick_usb_port(id, &usb)?;
-        Some(Self::Usb(id.clone()))
+        resolve_serial_identity(port, &bluetooth, &usb, present.as_deref())
     }
 
     pub fn find_port(&self) -> Option<String> {
@@ -325,7 +380,7 @@ impl SerialIdentity {
             Self::Bluetooth(address) => pick_bluetooth_port(
                 address,
                 &super::bt_ports::bluetooth_ports(),
-                present_port_names().as_deref(),
+                present_ports().as_deref(),
             ),
         }
     }
@@ -334,21 +389,26 @@ impl SerialIdentity {
 fn pick_bluetooth_port(
     address: &str,
     ports: &[super::bt_ports::BtPort],
-    present: Option<&[String]>,
+    present: Option<&[PresentPort]>,
 ) -> Option<String> {
     let present = present?;
-    unique_port(
-        ports
-            .iter()
-            .filter(|p| {
-                !p.incoming
-                    && p.address
-                        .as_deref()
-                        .is_some_and(|a| a.eq_ignore_ascii_case(address))
-                    && present.iter().any(|name| name.eq_ignore_ascii_case(&p.port))
-            })
-            .map(|p| &p.port),
-    )
+    let mut matched: Option<String> = None;
+    for p in ports.iter().filter(|p| {
+        !p.incoming
+            && p.address
+                .as_deref()
+                .is_some_and(|a| a.eq_ignore_ascii_case(address))
+            && is_present_non_usb(&p.port, present)
+            && unique_bluetooth_address_for_port(&p.port, ports)
+                .is_some_and(|a| a.eq_ignore_ascii_case(address))
+    }) {
+        match &matched {
+            None => matched = Some(p.port.clone()),
+            Some(prev) if prev.eq_ignore_ascii_case(&p.port) => {}
+            Some(_) => return None,
+        }
+    }
+    matched
 }
 
 fn unique_port<'a>(mut matches: impl Iterator<Item = &'a String>) -> Option<String> {
@@ -445,7 +505,20 @@ mod tests {
         };
         let address = "001da568988b";
         let mut ports = vec![paired("COM5", "009988776655"), paired("COM9", address)];
-        let present = vec!["COM5".into(), "COM9".into(), "COM10".into()];
+        let present = vec![
+            PresentPort {
+                name: "COM5".into(),
+                is_usb: false,
+            },
+            PresentPort {
+                name: "COM9".into(),
+                is_usb: false,
+            },
+            PresentPort {
+                name: "COM10".into(),
+                is_usb: false,
+            },
+        ];
         assert_eq!(
             pick_bluetooth_port(address, &ports, Some(&present)).as_deref(),
             Some("COM9")
@@ -595,6 +668,14 @@ mod tests {
             address: addr.map(String::from),
             device: dev.map(String::from),
         };
+        let non_usb = |name: &str| PresentPort {
+            name: name.into(),
+            is_usb: false,
+        };
+        let usb_present = |name: &str| PresentPort {
+            name: name.into(),
+            is_usb: true,
+        };
         let addr_a = "001da568988b";
         let addr_b = "aabbccddeeff";
         let registry = vec![
@@ -603,7 +684,7 @@ mod tests {
             bt("COM8", true, Some(addr_a), Some("OBDII-In")),   // incoming: must never match
             bt("COM9", false, Some(addr_b), Some("Other")),     // different adapter
         ];
-        let present = vec!["COM7".into(), "COM8".into(), "COM9".into()];
+        let present = vec![non_usb("COM7"), non_usb("COM8"), non_usb("COM9")];
 
         // Ghost COM3 ignored; single present outgoing COM7 matches in both of_port and find_port.
         assert_eq!(
@@ -624,7 +705,7 @@ mod tests {
         );
 
         // Two present outgoing ports for the same address -> ambiguous -> None.
-        let both_present = vec!["COM3".into(), "COM7".into(), "COM9".into()];
+        let both_present = vec![non_usb("COM3"), non_usb("COM7"), non_usb("COM9")];
         assert_eq!(
             bluetooth_identity_of("COM7", &registry, Some(&both_present)),
             None
@@ -636,7 +717,45 @@ mod tests {
         assert_eq!(pick_bluetooth_port(addr_a, &registry, None), None);
 
         // Only another adapter present -> never reconnects to addr_b.
-        let only_b = vec!["COM9".into()];
+        let only_b = vec![non_usb("COM9")];
         assert_eq!(pick_bluetooth_port(addr_a, &registry, Some(&only_b)), None);
+
+        // Conflict COM -> Bluetooth address: two different Bluetooth addresses bound to same COM7
+        // must be rejected in both directions (of_port and find_port).
+        let conflict_registry = vec![
+            bt("COM7", false, Some(addr_a), Some("Adapter-A")),
+            bt("COM7", false, Some(addr_b), Some("Adapter-B")),
+        ];
+        let com7_bt = vec![non_usb("COM7")];
+        assert_eq!(
+            bluetooth_identity_of("COM7", &conflict_registry, Some(&com7_bt)),
+            None
+        );
+        assert_eq!(
+            pick_bluetooth_port(addr_a, &conflict_registry, Some(&com7_bt)),
+            None
+        );
+        assert_eq!(
+            pick_bluetooth_port(addr_b, &conflict_registry, Some(&com7_bt)),
+            None
+        );
+
+        // Stale Bluetooth registry entry whose COM7 is currently owned by a USB adapter:
+        // Bluetooth matching must refuse COM7, while resolve_serial_identity identifies the USB device.
+        let com7_usb = vec![usb_present("COM7")];
+        let usb_id = usb(0x0403, 0x6001, Some("FTDI1234"));
+        let usb_list = vec![("COM7".to_string(), usb_id.clone())];
+        assert_eq!(
+            bluetooth_identity_of("COM7", &registry, Some(&com7_usb)),
+            None
+        );
+        assert_eq!(
+            pick_bluetooth_port(addr_a, &registry, Some(&com7_usb)),
+            None
+        );
+        assert!(matches!(
+            resolve_serial_identity("COM7", &registry, &usb_list, Some(&com7_usb)),
+            Some(SerialIdentity::Usb(ref id)) if id == &usb_id
+        ));
     }
 }
