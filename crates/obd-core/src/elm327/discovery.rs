@@ -36,12 +36,12 @@ impl Elm327 {
         let reset = Duration::from_millis(self.config.reset_timeout_ms);
         let lines = clean_lines(&self.raw_unchecked("ATZ", reset)?, "ATZ");
         if !lines.is_empty() {
-            check_errors(&lines)?;
+            crate::response::check_reset_errors(&lines)?;
         }
         if (self.addressing.is_some() || self.restore_headers)
             && !lines
                 .iter()
-                .any(|line| is_reset_banner(line) || line.eq_ignore_ascii_case("OK"))
+                .any(|line| crate::response::is_adapter_banner(line) || line.eq_ignore_ascii_case("OK"))
         {
             return Err(ObdError::NoData);
         }
@@ -51,7 +51,7 @@ impl Elm327 {
         self.restore_headers = false;
         if let Some(v) = lines
             .iter()
-            .find(|l| l.to_ascii_uppercase().contains("ELM"))
+            .find(|l| crate::response::is_adapter_banner(l) || l.to_ascii_uppercase().contains("ELM"))
         {
             self.info.version = v.trim().to_string();
         }
@@ -261,10 +261,10 @@ impl Elm327 {
             &self.read_reply(deadline, (!synced).then_some("ATZ"))?,
             "ATZ",
         );
-        check_errors(&lines)?;
+        crate::response::check_reset_errors(&lines)?;
         if !lines
             .iter()
-            .any(|line| is_reset_banner(line) || line.eq_ignore_ascii_case("OK"))
+            .any(|line| crate::response::is_adapter_banner(line) || line.eq_ignore_ascii_case("OK"))
         {
             return Err(ObdError::NoData);
         }

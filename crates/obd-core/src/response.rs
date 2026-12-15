@@ -53,13 +53,48 @@ fn compact(s: &str) -> String {
         .to_ascii_uppercase()
 }
 
+/// Recognizes startup/identity banners of supported ELM327-compatible adapter
+/// families (ELM327, STN1xxx/STN2xxx, OBDLink, vLinker).
+pub fn is_adapter_banner(line: &str) -> bool {
+    let l = line.trim().to_ascii_uppercase();
+    l.starts_with("ELM327")
+        || l.starts_with("OBDLINK")
+        || l.starts_with("VLINKER")
+        || l.starts_with("V-LINK")
+        || l.strip_prefix("STN")
+            .is_some_and(|rest| rest.as_bytes().first().is_some_and(u8::is_ascii_digit))
+}
+
+/// True when a line indicates an unexpected adapter reboot (`LV RESET` or a
+/// startup banner appearing mid-session).
+pub fn is_reset_banner(line: &str) -> bool {
+    let l = line.trim().to_ascii_uppercase();
+    is_adapter_banner(&l) || l.contains("LV RESET")
+}
+
 /// Maps adapter status words to errors. Returns `Ok(())` when the lines look
 /// like data.
 pub fn check_errors(lines: &[String]) -> Result<()> {
+    check_errors_inner(lines, false)
+}
+
+/// Like [`check_errors`], for deliberate `ATZ` resets where an adapter startup
+/// banner (`ELM327`, `STN`, `OBDLink`, `vLinker`) is the expected confirmation.
+pub fn check_reset_errors(lines: &[String]) -> Result<()> {
+    check_errors_inner(lines, true)
+}
+
+fn check_errors_inner(lines: &[String], allow_adapter_banner: bool) -> Result<()> {
     if lines.is_empty() {
         return Err(ObdError::NoData);
     }
     let all_text: Vec<String> = lines.iter().map(|l| l.to_ascii_uppercase()).collect();
+    if all_text
+        .iter()
+        .any(|l| l.contains("LV RESET") || (!allow_adapter_banner && is_adapter_banner(l)))
+    {
+        return Err(ObdError::AdapterReset);
+    }
     let has_data = all_text
         .iter()
         .any(|l| parse_hex_line(l).is_some() || is_frame_line(l));
@@ -72,9 +107,6 @@ pub fn check_errors(lines: &[String]) -> Result<()> {
         let l = l.as_str();
         if l == "?" {
             return Err(ObdError::UnknownCommand);
-        }
-        if l.contains("LV RESET") {
-            return Err(ObdError::AdapterReset);
         }
         // These mean the data on screen may be truncated or corrupt even
         // when some hex is present: report them so the request is retried.
@@ -539,6 +571,81 @@ mod tests {
         assert!(matches!(
             check_errors(&lines(&["A: NO DATA"])),
             Err(ObdError::NoData)
+        ));
+    }
+
+    #[test]
+    fn adapter_banners_are_detected_precisely_and_trigger_reset_outside_atz() {
+        for banner in [
+            "ELM327 v1.5",
+            "elm327 v2.3",
+            "STN1110 v4.0.1",
+            "STN2120 v5.6.5",
+            "OBDLink MX+",
+            "vLinker FS",
+            "V-Link v2.1",
+        ] {
+            assert!(is_adapter_banner(banner), "{banner} should be a banner");
+            assert!(is_reset_banner(banner), "{banner} should be a reset banner");
+            assert!(
+                matches!(check_errors(&lines(&[banner])), Err(ObdError::AdapterReset)),
+                "unexpected {banner} must map to AdapterReset"
+            );
+            assert!(
+                matches!(
+                    check_errors(&lines(&["41 0C 0F A0", banner])),
+                    Err(ObdError::AdapterReset)
+                ),
+                "mixed data + {banner} must map to AdapterReset"
+            );
+            assert!(
+                check_reset_errors(&lines(&[banner])).is_ok(),
+                "deliberate ATZ banner {banner} must be accepted"
+            );
+        }
+
+        for non_banner in [
+            "41 0C 0F A0",
+            "OK",
+            "ELEMENT",
+            "STONE",
+            "STN",
+            "STN_INFO",
+            "VLINKED",
+            "OBDII v1.5",
+        ] {
+            assert!(
+                !is_adapter_banner(non_banner),
+                "{non_banner} must not match adapter banner"
+            );
+            assert!(
+                !is_reset_banner(non_banner),
+                "{non_banner} must not match reset banner"
+            );
+        }
+
+        // Deliberate ATZ must still reject LV RESET and '?'.
+        assert!(matches!(
+            check_reset_errors(&lines(&["LV RESET"])),
+            Err(ObdError::AdapterReset)
+        ));
+        assert!(matches!(
+            check_reset_errors(&lines(&["?"])),
+            Err(ObdError::UnknownCommand)
+        ));
+
+        // Reset banner mixed after recoverable errors must still report AdapterReset.
+        assert!(matches!(
+            check_errors(&lines(&["NO DATA", "STN2120 v5.6.5"])),
+            Err(ObdError::AdapterReset)
+        ));
+        assert!(matches!(
+            check_errors(&lines(&["?", "OBDLink MX+"])),
+            Err(ObdError::AdapterReset)
+        ));
+        assert!(matches!(
+            check_errors(&lines(&["UNABLE TO CONNECT", "ELM327 v1.5"])),
+            Err(ObdError::AdapterReset)
         ));
     }
 }

@@ -575,31 +575,47 @@ pub(crate) fn current_year() -> u16 {
     (1970 + secs / 31_556_952) as u16
 }
 
+fn refresh_vehicle_info_on_elm(
+    elm: &mut Elm327,
+    stored_identity: &Mutex<obd_core::elm327::VehicleIdentity>,
+    mut on_vin_changed: impl FnMut(),
+    mut on_real_vin: impl FnMut(&str),
+) -> obd_core::Result<(AdapterInfo, obd_core::elm327::VehicleIdentity, Option<f64>)> {
+    let identity = elm.try_read_vehicle_identity()?;
+    let is_demo = elm.info.transport.starts_with("Demo");
+    let previous = stored_identity.lock().unwrap().vin.clone();
+    if previous
+        .as_ref()
+        .zip(identity.vin.as_ref())
+        .is_some_and(|(old, new)| !old.eq_ignore_ascii_case(new))
+    {
+        on_vin_changed();
+    }
+    if let Some(v) = &identity.vin
+        && !is_demo
+    {
+        on_real_vin(v);
+    }
+    *stored_identity.lock().unwrap() = identity.clone();
+    Ok((elm.info.clone(), identity, elm.battery_voltage().ok()))
+}
+
 #[tauri::command]
 pub(crate) async fn read_vehicle_info(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> CmdResult<VehicleInfo> {
     let (adapter, identity, voltage) = on_worker(&state, move |elm| {
-        let identity = elm.read_vehicle_identity();
         let state = app.state::<AppState>();
-        let is_demo = elm.info.transport.starts_with("Demo");
-        let previous = state.identity.lock().unwrap().vin.clone();
-        if previous
-            .as_ref()
-            .zip(identity.vin.as_ref())
-            .is_some_and(|(old, new)| !old.eq_ignore_ascii_case(new))
-        {
-            debug::suspend_vehicle_capture(&state);
-            state.stop_active_recording(&app);
-        }
-        if let Some(v) = &identity.vin
-            && !is_demo
-        {
-            debug::DIARY.add_vin(v);
-        }
-        *state.identity.lock().unwrap() = identity.clone();
-        Ok((elm.info.clone(), identity, elm.battery_voltage().ok()))
+        refresh_vehicle_info_on_elm(
+            elm,
+            &state.identity,
+            || {
+                debug::suspend_vehicle_capture(&state);
+                state.stop_active_recording(&app);
+            },
+            |v| debug::DIARY.add_vin(v),
+        )
     })
     .await?;
     let vin_info = identity
@@ -716,5 +732,82 @@ mod tests {
         }
         assert!(debug::demo_capture_active());
         debug::set_demo_capture(false);
+    }
+
+    #[test]
+    fn m2_read_vehicle_info_propagates_reset_preserves_identity_and_skips_atrv() {
+        use obd_core::elm327::{ElmConfig, VehicleIdentity};
+        use obd_core::transport::Transport;
+        use obd_core::transport::scripted::ScriptedTransport;
+
+        struct RecordingTransport {
+            inner: ScriptedTransport,
+            sent: Arc<Mutex<Vec<String>>>,
+        }
+
+        impl Transport for RecordingTransport {
+            fn write_all(&mut self, data: &[u8]) -> obd_core::Result<()> {
+                self.sent
+                    .lock()
+                    .unwrap()
+                    .push(String::from_utf8_lossy(data).trim().to_string());
+                self.inner.write_all(data)
+            }
+            fn read(&mut self, buf: &mut [u8], timeout: Duration) -> obd_core::Result<usize> {
+                self.inner.read(buf, timeout)
+            }
+            fn describe(&self) -> String {
+                "recording".into()
+            }
+        }
+
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let t = ScriptedTransport::new()
+            .expect("ATH1", "OK\r>")
+            .expect("090A", "STN2120 v5.6.5\r>")
+            .expect("ATH0", "OK\r>")
+            .expect("ATRV", "12.6V\r>");
+        let mut elm = Elm327::new(
+            Box::new(RecordingTransport {
+                inner: t,
+                sent: sent.clone(),
+            }),
+            ElmConfig {
+                command_timeout_ms: 100,
+                ..Default::default()
+            },
+        );
+        elm.info.protocol_number = "6".into();
+
+        let previous = VehicleIdentity {
+            vin: Some("1HGCM82633A004352".into()),
+            ecu_name: Some("ECM".into()),
+            ..Default::default()
+        };
+        let stored = Mutex::new(previous.clone());
+        let mut vin_changed = false;
+        let mut recorded_vin = false;
+
+        let err = refresh_vehicle_info_on_elm(
+            &mut elm,
+            &stored,
+            || vin_changed = true,
+            |_| recorded_vin = true,
+        )
+        .unwrap_err();
+        assert!(matches!(err, ObdError::AdapterReset), "got {err:?}");
+        assert_eq!(
+            stored.lock().unwrap().vin,
+            previous.vin,
+            "previous identity must be preserved on fatal identity error"
+        );
+        assert_eq!(stored.lock().unwrap().ecu_name, previous.ecu_name);
+        assert!(!vin_changed);
+        assert!(!recorded_vin);
+        let cmds = sent.lock().unwrap().clone();
+        assert!(
+            !cmds.iter().any(|c| c.eq_ignore_ascii_case("ATRV")),
+            "ATRV must not run after fatal identity error; sent={cmds:?}"
+        );
     }
 }
