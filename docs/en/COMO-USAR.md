@@ -113,7 +113,7 @@ An active trip saves data every 30 seconds of sampling. Changing the Windows clo
 
 The **Trip** screen is for understanding how much a route cost and why, without having to build a dashboard or choose parameters.
 
-1. Connect to the car, open **Trip** and press **Start trip** when you set off. The program starts reading by itself what the analysis needs and keeps one line per second. You can use the other screens freely. If you switch vehicle profiles, recording pauses and resumes when you switch back to the original profile. The paused interval is left out of the analysis.
+1. Connect to the car, open **Trip** and press **Start trip** when you set off. The program starts reading by itself what the analysis needs, including the battery voltage (so the trip summary can always tell whether the alternator is charging), and keeps one line per second. You can use the other screens freely. If you switch vehicle profiles, recording pauses and resumes when you switch back to the original profile. The paused interval is left out of the analysis.
 2. When you arrive, press **End trip**. The analysis opens right away. When ended with the button, it appears in **Manually started or imported trips** if there are at least 60 samples (about one minute of data).
 3. Give it a name and a note, if you like (e.g. "Drive to the beach", "A/C on").
 

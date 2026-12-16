@@ -24,6 +24,11 @@ describe("trip analysis", () => {
     expect(journeyInputs(mapOnly)).toEqual(["speed", "rpm", "intake_map", "intake_temp"]);
   });
 
+  it("reads the battery during a trip, so the summary can judge the alternator", () => {
+    const has = (k: string) => ["speed", "rpm", "maf", "battery_voltage"].includes(k);
+    expect(journeyInputs(has)).toEqual(["speed", "rpm", "battery_voltage", "maf"]);
+  });
+
   it("adds up distance, fuel and economy, split by stopped, city and road", () => {
     // 10 min stopped, 30 min at 40 km/h (20 km), 30 min at 100 km/h (50 km).
     const a = analyze(log([...idle(600), ...cruise(1800, 40, 2.5), ...cruise(1800, 100, 5)]));
