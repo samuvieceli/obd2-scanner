@@ -4,7 +4,7 @@ import { api, type DtcInfo, type TestResult } from "../api";
 import { fmtNum, getLang, pidText, t } from "../i18n";
 import { emit, isDemo, on, state } from "../store";
 import { dtcPatterns } from "../dtcpatterns";
-import { compareMode06, mode06Result, summarizeMode06 } from "../mode06";
+import { compareMode06, mode06Margin, mode06Result, summarizeMode06 } from "../mode06";
 import { mode06Hints } from "../mode06hints";
 import { copyCard, drawCard, type Line } from "../share";
 import { findingLine, findingList } from "./findings";
@@ -274,6 +274,8 @@ export function mount(root: HTMLElement) {
       ));
     }
     if (notRun) m06Box.append(h("p", { class: "muted" }, t("mode06.summaryPending", { total: notRun })));
+    const near = list.filter((r) => mode06Margin(r)?.near).length;
+    if (near) m06Box.append(h("p", { class: "warn-text" }, t("mode06.nearSummary", { total: near })));
     const hints = mode06Hints(list);
     if (hints.length) m06Box.append(h("h4", null, t("mode06.hints")), findingList(hints));
     m06Box.append(
@@ -293,19 +295,33 @@ export function mount(root: HTMLElement) {
             null,
             [...list].sort(compareMode06).map((r) => {
               const result = mode06Result(r);
+              const margin = mode06Margin(r);
+              const pos = margin?.position === undefined ? null : Math.round(margin.position * 100);
               return h(
                 "tr",
                 { class: result === "failed" ? "row-fail" : "" },
                 h("td", null, monitorName(r)),
                 h("td", { title: r.scaled ? "" : t("mode06.rawNote") }, testName(r), r.scaled ? null : " *"),
                 h("td", { class: "num" }, fmtTest(r, r.value)),
-                h("td", { class: "num muted" }, `${fmtTest(r, r.min)} … ${fmtTest(r, r.max)}`),
+                h(
+                  "td",
+                  { class: "num muted" },
+                  `${fmtTest(r, r.min)} … ${fmtTest(r, r.max)}`,
+                  pos === null
+                    ? null
+                    : h(
+                      "span",
+                      { class: `m06-bar${margin?.near ? " near" : ""}`, role: "img", "aria-label": t("mode06.marginBar", { pos }), title: t("mode06.marginBar", { pos }) },
+                      h("span", { style: `left:${pos}%` }),
+                    ),
+                ),
                 h(
                   "td",
                   null,
                   result === "notRun"
                     ? h("span", { class: "badge", title: t("mode06.notRunHelp") }, t("mode06.notRun"))
                     : h("span", { class: `badge ${result === "passed" ? "badge-ok" : "badge-danger"}` }, t(`mode06.${result}`)),
+                  margin?.near ? h("span", { class: "badge badge-warn", title: t("mode06.nearLimitHelp") }, t("mode06.nearLimit")) : null,
                 ),
               );
             }),

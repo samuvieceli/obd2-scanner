@@ -165,6 +165,10 @@ export interface TestResult {
   passed: boolean;
   /** `false`: the ECU has not run this test yet (all zero); not a pass. */
   completed?: boolean;
+  /** The minimum is the lowest raw number: only the upper limit counts (absent in older recordings). */
+  min_open?: boolean;
+  /** The maximum is the highest raw number: only the lower limit counts (absent in older recordings). */
+  max_open?: boolean;
   group: string;
   index: number;
   test: string | null;

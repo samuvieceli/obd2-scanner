@@ -115,3 +115,15 @@ it("clears rendered results on a vehicle change without remounting the screen", 
   expect(root.querySelector(".row-fail")).toBeNull();
   dispose?.();
 });
+
+it("marks a passed test close to its limit and draws where each value sits", () => {
+  const close: TestResult = { ...passed, tid: 11, value: 9.5, completed: true, min_open: false, max_open: false };
+  const section = testsSection([passed, close]);
+  expect(section.textContent).toContain("1 teste aprovado está perto do limite.");
+  const badges = [...section.querySelectorAll("tbody .badge-warn")].map((badge) => badge.textContent);
+  expect(badges).toEqual([t("mode06.nearLimit")]);
+  const bars = [...section.querySelectorAll<HTMLElement>("tbody .m06-bar")];
+  expect(bars.map((bar) => (bar.firstElementChild as HTMLElement).style.left)).toEqual(["50%", "95%"]);
+  expect(bars[1].classList.contains("near")).toBe(true);
+  expect(bars[1].getAttribute("aria-label")).toBe(t("mode06.marginBar", { pos: 95 }));
+});
