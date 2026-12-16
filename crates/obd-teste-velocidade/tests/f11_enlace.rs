@@ -183,8 +183,8 @@ fn reinicio_do_adaptador_aborta_rodada_e_sondagem() {
 
         let (t, chamadas) = TransporteScript::com_fila(vec![], Resposta::Ok(banner));
         let mut elm = Elm327::new(Box::new(t), ElmConfig::default());
-        let err = hipoteses::sondar(&mut elm, &painel.dids)
-            .expect_err("banner deve encerrar sondagem");
+        let err =
+            hipoteses::sondar(&mut elm, &painel.dids).expect_err("banner deve encerrar sondagem");
         assert!(matches!(err, ObdError::AdapterReset), "{banner}: {err:?}");
         assert_eq!(chamadas.load(Ordering::Relaxed), 1);
     }
@@ -200,7 +200,11 @@ fn falhas_recuperaveis_consecutivas_encerram_mas_falha_transitoria_continua() {
 
     // 1. Sequência contínua de erros recuperáveis (CAN ERROR / Timeout): aborta ao atingir MAX_FALHAS_SEGUIDAS.
     let (t, chamadas) = TransporteScript::com_fila(
-        vec![Resposta::Ok("OK\r\n>"), Resposta::Ok("OK\r\n>"), Resposta::Ok("OK\r\n>")],
+        vec![
+            Resposta::Ok("OK\r\n>"),
+            Resposta::Ok("OK\r\n>"),
+            Resposta::Ok("OK\r\n>"),
+        ],
         Resposta::Ok("CAN ERROR\r\n>"),
     );
     let mut elm = Elm327::new(Box::new(t), ElmConfig::default());

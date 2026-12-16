@@ -147,6 +147,12 @@ jobs:
         run: |
           rustup toolchain install 1.100.0 --profile minimal --component clippy
           cargo +1.100.0 clippy --workspace --exclude obd2-scanner --all-features --all-targets -- -D warnings
+      # Formatação padrão do Rust em todo o código (I-5, 16/12/2026), com a mesma versão fixa.
+      - name: Conferir a formatação do Rust
+        if: needs.changes.outputs.docs_only != 'true'
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal --component rustfmt
+          cargo +1.100.0 fmt --all --check
       # Markdown e privacidade (obd-ai)
       - run: cargo test -p obd-ai
         if: needs.changes.outputs.docs_only != 'true'

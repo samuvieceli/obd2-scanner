@@ -39,9 +39,9 @@ impl Elm327 {
             crate::response::check_reset_errors(&lines)?;
         }
         if (self.addressing.is_some() || self.restore_headers)
-            && !lines
-                .iter()
-                .any(|line| crate::response::is_adapter_banner(line) || line.eq_ignore_ascii_case("OK"))
+            && !lines.iter().any(|line| {
+                crate::response::is_adapter_banner(line) || line.eq_ignore_ascii_case("OK")
+            })
         {
             return Err(ObdError::NoData);
         }
@@ -49,10 +49,9 @@ impl Elm327 {
         self.addressing = None;
         self.addressing_ready = true;
         self.restore_headers = false;
-        if let Some(v) = lines
-            .iter()
-            .find(|l| crate::response::is_adapter_banner(l) || l.to_ascii_uppercase().contains("ELM"))
-        {
+        if let Some(v) = lines.iter().find(|l| {
+            crate::response::is_adapter_banner(l) || l.to_ascii_uppercase().contains("ELM")
+        }) {
             self.info.version = v.trim().to_string();
         }
         // Echo off, linefeeds off, spaces on, headers off, adaptive timing.

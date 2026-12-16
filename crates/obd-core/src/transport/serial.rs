@@ -299,10 +299,7 @@ fn present_ports() -> Option<Vec<PresentPort>> {
 
 fn is_present_non_usb(port: &str, present: &[PresentPort]) -> bool {
     let mut matched = false;
-    for p in present
-        .iter()
-        .filter(|p| p.name.eq_ignore_ascii_case(port))
-    {
+    for p in present.iter().filter(|p| p.name.eq_ignore_ascii_case(port)) {
         if p.is_usb {
             return false;
         }
@@ -353,8 +350,10 @@ fn resolve_serial_identity(
     usb: &[(String, UsbIdentity)],
     present: Option<&[PresentPort]>,
 ) -> Option<SerialIdentity> {
-    let is_present_usb = present
-        .is_some_and(|list| list.iter().any(|p| p.name.eq_ignore_ascii_case(port) && p.is_usb));
+    let is_present_usb = present.is_some_and(|list| {
+        list.iter()
+            .any(|p| p.name.eq_ignore_ascii_case(port) && p.is_usb)
+    });
     if !is_present_usb && bluetooth.iter().any(|p| p.port.eq_ignore_ascii_case(port)) {
         let address = bluetooth_identity_of(port, bluetooth, present)?;
         return Some(SerialIdentity::Bluetooth(address));
@@ -679,10 +678,10 @@ mod tests {
         let addr_a = "001da568988b";
         let addr_b = "aabbccddeeff";
         let registry = vec![
-            bt("COM3", false, Some(addr_a), Some("OBDII")),     // ghost (not present)
+            bt("COM3", false, Some(addr_a), Some("OBDII")), // ghost (not present)
             bt("COM7", false, Some(addr_a), Some("OBDII-New")), // present outgoing (renamed)
-            bt("COM8", true, Some(addr_a), Some("OBDII-In")),   // incoming: must never match
-            bt("COM9", false, Some(addr_b), Some("Other")),     // different adapter
+            bt("COM8", true, Some(addr_a), Some("OBDII-In")), // incoming: must never match
+            bt("COM9", false, Some(addr_b), Some("Other")), // different adapter
         ];
         let present = vec![non_usb("COM7"), non_usb("COM8"), non_usb("COM9")];
 
@@ -710,7 +709,10 @@ mod tests {
             bluetooth_identity_of("COM7", &registry, Some(&both_present)),
             None
         );
-        assert_eq!(pick_bluetooth_port(addr_a, &registry, Some(&both_present)), None);
+        assert_eq!(
+            pick_bluetooth_port(addr_a, &registry, Some(&both_present)),
+            None
+        );
 
         // Enumeration unavailable -> None (never reconnects blindly).
         assert_eq!(bluetooth_identity_of("COM7", &registry, None), None);

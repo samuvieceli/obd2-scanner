@@ -54,7 +54,12 @@ fn shared_fuel_and_limit_vectors_match_core() {
         );
         let exp = props_from(&case["expected"]);
         assert_close(&format!("blend.{name}.afr"), got.afr, exp.afr, tol);
-        assert_close(&format!("blend.{name}.density"), got.density, exp.density, tol);
+        assert_close(
+            &format!("blend.{name}.density"),
+            got.density,
+            exp.density,
+            tol,
+        );
         assert_close(&format!("blend.{name}.lhv"), got.lhv, exp.lhv, tol);
     }
 
@@ -62,8 +67,16 @@ fn shared_fuel_and_limit_vectors_match_core() {
         let id = case["id"].as_str().unwrap();
         let region = case["region"].as_str().unwrap();
         let eth = parse_num(&case["ethanol"]);
-        assert_eq!(is_valid_fuel(id), case["valid"].as_bool().unwrap(), "valid {id}");
-        assert_eq!(is_diesel_fuel(id), case["diesel"].as_bool().unwrap(), "diesel {id}");
+        assert_eq!(
+            is_valid_fuel(id),
+            case["valid"].as_bool().unwrap(),
+            "valid {id}"
+        );
+        assert_eq!(
+            is_diesel_fuel(id),
+            case["diesel"].as_bool().unwrap(),
+            "diesel {id}"
+        );
         let got = fuel_props(id, eth, region);
         if case["props"].is_null() {
             assert!(got.is_none(), "expected None for {id}");

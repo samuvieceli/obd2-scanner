@@ -960,7 +960,9 @@ pub fn sondar(elm: &mut Elm327, dids: &[Did]) -> Result<Vec<Sondagem>> {
         match elm.raw_command(c, Duration::from_millis(1_500)) {
             Err(e) if crate::erro_fatal_enlace(&e) || elm.link_lost() => return Err(e),
             Ok(_) if elm.link_lost() => return Err(ObdError::NotConnected),
-            Ok(ref t) if crate::resposta_indica_reinicio(c, t) => return Err(ObdError::AdapterReset),
+            Ok(ref t) if crate::resposta_indica_reinicio(c, t) => {
+                return Err(ObdError::AdapterReset);
+            }
             _ => {}
         }
     }

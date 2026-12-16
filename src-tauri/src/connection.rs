@@ -424,7 +424,12 @@ pub(crate) fn performance_event_inner(
                 return false;
             }
             r.push_event(obd_core::session::Event {
-                kind: if precise { "performance_precise" } else { "performance" }.into(),
+                kind: if precise {
+                    "performance_precise"
+                } else {
+                    "performance"
+                }
+                .into(),
                 code: test.into(),
                 performance: Some(performance.clone()),
                 ..Default::default()
@@ -450,7 +455,15 @@ pub(crate) fn performance_event(
     precise: bool,
     performance: obd_core::session::PerformanceEvent,
 ) -> bool {
-    performance_event_inner(&state, connection_id, link_revision, recording_id.as_deref(), &test, precise, performance)
+    performance_event_inner(
+        &state,
+        connection_id,
+        link_revision,
+        recording_id.as_deref(),
+        &test,
+        precise,
+        performance,
+    )
 }
 
 /// Checks a connection profile (faster live readings) on this adapter and
@@ -706,7 +719,9 @@ mod tests {
 
     #[test]
     fn b4_demo_capture_guard_clears_on_abort_and_keeps_on_commit() {
-        let _serial = debug::DEMO_CAPTURE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _serial = debug::DEMO_CAPTURE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         debug::set_demo_capture(false);
 
         // Cancelled before publishing (either before open_adapter or during discovery): resets to false.

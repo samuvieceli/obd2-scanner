@@ -162,7 +162,9 @@ fn a_valid_plain_reply_from_two_units_turns_the_profile_off() {
             .expect("010C0D", "7E8 04 41 0C 0F A0\r7E9 03 41 0D 32\r\r>"),
     );
     assert_eq!(
-        optimize::apply(&mut elm, LinkOptimization::OPTIMIZED).unwrap().active,
+        optimize::apply(&mut elm, LinkOptimization::OPTIMIZED)
+            .unwrap()
+            .active,
         LinkOptimization::OPTIMIZED
     );
     let got = elm.read_live_pids(&[0x0C, 0x0D]).unwrap();
@@ -187,7 +189,9 @@ fn response_count_can_be_validated_with_a_single_supported_pid() {
         elm.info.supported_pids = vec![0x0D];
         elm.config.multi_pid = multi_pid;
         assert_eq!(
-            optimize::apply(&mut elm, LinkOptimization::RESPONSE_COUNT).unwrap().active,
+            optimize::apply(&mut elm, LinkOptimization::RESPONSE_COUNT)
+                .unwrap()
+                .active,
             LinkOptimization::RESPONSE_COUNT
         );
         assert_eq!(elm.read_live_pids(&[0x0D]).unwrap().len(), 1);
@@ -212,7 +216,9 @@ fn repeated_bad_digit_answers_turn_the_profile_off_while_reading() {
     }
     let mut elm = can_adapter(t);
     assert_eq!(
-        optimize::apply(&mut elm, LinkOptimization::OPTIMIZED).unwrap().reason,
+        optimize::apply(&mut elm, LinkOptimization::OPTIMIZED)
+            .unwrap()
+            .reason,
         None
     );
     for round in 0..3 {
@@ -472,7 +478,9 @@ fn short_groups_are_validated_and_turn_off_after_repeated_missing_answers() {
     }
     let mut elm = can_adapter(script);
     assert_eq!(
-        optimize::apply(&mut elm, LinkOptimization::SHORT_GROUPS).unwrap().active,
+        optimize::apply(&mut elm, LinkOptimization::SHORT_GROUPS)
+            .unwrap()
+            .active,
         LinkOptimization::SHORT_GROUPS
     );
     for _ in 0..3 {
@@ -497,7 +505,9 @@ fn short_groups_stay_on_when_the_ignition_is_turned_off() {
     }
     let mut elm = can_adapter(script);
     assert_eq!(
-        optimize::apply(&mut elm, LinkOptimization::SHORT_GROUPS).unwrap().active,
+        optimize::apply(&mut elm, LinkOptimization::SHORT_GROUPS)
+            .unwrap()
+            .active,
         LinkOptimization::SHORT_GROUPS
     );
     for _ in 0..8 {
@@ -523,7 +533,9 @@ fn partial_plain_reply_from_two_units_turns_the_profile_off() {
             .expect("010C0D", "7E8 04 41 0C 0F A0\r7E9 03 7F 01 12\r\r>"),
     );
     assert_eq!(
-        optimize::apply(&mut elm, LinkOptimization::OPTIMIZED).unwrap().active,
+        optimize::apply(&mut elm, LinkOptimization::OPTIMIZED)
+            .unwrap()
+            .active,
         LinkOptimization::OPTIMIZED
     );
     let got = elm.read_live_pids(&[0x0C, 0x0D]).unwrap();
@@ -609,7 +621,10 @@ fn f10_prechecks_and_link_test_propagate_fatal_errors_without_reconfiguring_dead
     );
     let err = optimize::run_link_test(&mut elm, Duration::from_millis(10)).unwrap_err();
     assert!(
-        matches!(err, ObdError::AdapterReset | ObdError::Connection(_) | ObdError::NotConnected),
+        matches!(
+            err,
+            ObdError::AdapterReset | ObdError::Connection(_) | ObdError::NotConnected
+        ),
         "got {err:?}"
     );
     assert_eq!(elm.optimization(), LinkOptimization::STANDARD);

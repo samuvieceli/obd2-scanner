@@ -1747,10 +1747,11 @@ mod tests {
             active_id,
             true,
             |_, _, cap| {
-            assert_eq!(cap.events.len(), 1);
-            fs::write(&active_dest, "active-ok").map_err(io_error)?;
-            Ok(9)
-        })
+                assert_eq!(cap.events.len(), 1);
+                fs::write(&active_dest, "active-ok").map_err(io_error)?;
+                Ok(9)
+            },
+        )
         .unwrap();
         assert_eq!(n, 9);
         assert!(active_dest.is_file());
@@ -1867,8 +1868,15 @@ mod tests {
         });
         archive_session_raw(&app, &capture, start + 180_000, 180_000, &session, None).unwrap();
         let folder = root.join(&source_id);
-        build_derived_artifacts(&app, &source_id, Some(&session), Privacy::Private, true, |_| {})
-            .unwrap();
+        build_derived_artifacts(
+            &app,
+            &source_id,
+            Some(&session),
+            Privacy::Private,
+            true,
+            |_| {},
+        )
+        .unwrap();
 
         // Simulate a pre-fix cached report (old report_calc_version = 0, same diagnostics_revision)
         // with an inflated 176 s duration in report.json.
@@ -1898,7 +1906,10 @@ mod tests {
         write_json(&meta_path, &stale_meta).unwrap();
 
         // 1. Restart detection marks the stale entry as pending.
-        assert_eq!(incomplete_sessions(&app).unwrap(), vec![source_id.to_owned()]);
+        assert_eq!(
+            incomplete_sessions(&app).unwrap(),
+            vec![source_id.to_owned()]
+        );
 
         // 2. Direct report read ignores stale report.json and recalculates.
         let direct = read_history_report(&app, &full_id).unwrap();

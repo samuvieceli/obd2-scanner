@@ -546,7 +546,10 @@ mod tests {
         assert!(matches!(elm.battery_voltage(), Err(ObdError::AdapterReset)));
         assert!(matches!(elm.battery_voltage(), Err(ObdError::NoData)));
         assert!(matches!(elm.battery_voltage(), Err(ObdError::NoData)));
-        assert!(matches!(elm.battery_voltage(), Err(ObdError::UnknownCommand)));
+        assert!(matches!(
+            elm.battery_voltage(),
+            Err(ObdError::UnknownCommand)
+        ));
         assert!(matches!(elm.battery_voltage(), Err(ObdError::Parse(_))));
     }
 }

@@ -989,7 +989,10 @@ mod tests {
 
         // 63-bit signed min (-2^62) and -1 without shift overflow.
         let min_63 = (1u64 << 63).to_be_bytes(); // top bit of 63-bit field at bit 0 -> bit 63 of u64
-        assert_eq!(decode(&make_sig(63, true), &min_63), Some(-(1i64 << 62) as f64));
+        assert_eq!(
+            decode(&make_sig(63, true), &min_63),
+            Some(-(1i64 << 62) as f64)
+        );
         let neg_one_63 = [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFE];
         assert_eq!(decode(&make_sig(63, true), &neg_one_63), Some(-1.0));
 

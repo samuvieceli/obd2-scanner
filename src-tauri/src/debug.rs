@@ -828,7 +828,10 @@ pub(crate) fn export_debug_with_writer(
     write_dest: impl FnOnce(&Path, &history::HistoryVehicle, read::DebugCapture) -> CmdResult<u64>,
 ) -> CmdResult<u64> {
     if state.is_demo() {
-        return Err(CmdError::other("demo_artifact", "cannot export from a demo"));
+        return Err(CmdError::other(
+            "demo_artifact",
+            "cannot export from a demo",
+        ));
     }
     // Stop moves the session out of Recorder before the writer joins.
     // Keep the lifecycle stable until we own a copy, never during external I/O.
@@ -867,7 +870,10 @@ pub(crate) async fn debug_export(
     portuguese: Option<bool>,
 ) -> CmdResult<u64> {
     if state.is_demo() {
-        return Err(CmdError::other("demo_artifact", "cannot export from a demo"));
+        return Err(CmdError::other(
+            "demo_artifact",
+            "cannot export from a demo",
+        ));
     }
     let id = ids
         .into_iter()
@@ -879,29 +885,35 @@ pub(crate) async fn debug_export(
     let portuguese = portuguese.unwrap_or(true);
     blocking(move || {
         let state = app.state::<AppState>();
-        export_debug_with_writer(&state, &root, &id, false, |export_root, vehicle, captured| {
-            let export = crate::analysis_export::Export {
-                vehicle,
-                session: None,
-                report: None,
-                annotations: &[],
-                debug: Some((export_root, &id)),
-                debug_jsonl: None,
-                privacy,
-                portuguese,
-            };
-            crate::files::write_markdown(&state, privacy, &dest, |out| {
-                export
-                    .write_captured(out, Some(captured))
-                    .map_err(|e| std::io::Error::other(e.message))
-            })
-            .map_err(|e| CmdError::other("debug_folder", e))?;
-            let n = std::fs::metadata(&dest)
-                .map_err(|e| CmdError::other("debug_folder", e))?
-                .len();
-            saved("debug_export", &dest);
-            Ok(n)
-        })
+        export_debug_with_writer(
+            &state,
+            &root,
+            &id,
+            false,
+            |export_root, vehicle, captured| {
+                let export = crate::analysis_export::Export {
+                    vehicle,
+                    session: None,
+                    report: None,
+                    annotations: &[],
+                    debug: Some((export_root, &id)),
+                    debug_jsonl: None,
+                    privacy,
+                    portuguese,
+                };
+                crate::files::write_markdown(&state, privacy, &dest, |out| {
+                    export
+                        .write_captured(out, Some(captured))
+                        .map_err(|e| std::io::Error::other(e.message))
+                })
+                .map_err(|e| CmdError::other("debug_folder", e))?;
+                let n = std::fs::metadata(&dest)
+                    .map_err(|e| CmdError::other("debug_folder", e))?
+                    .len();
+                saved("debug_export", &dest);
+                Ok(n)
+            },
+        )
     })
     .await
 }
@@ -964,7 +976,14 @@ mod demo_tests {
         let mut hub = SessionDebugHub::new();
         assert!(hub.begin_recording("rec-1", 10_000));
         if let Some((_, col)) = &mut hub.active {
-            col.push(CapturedEvent::new(now_ms(), Cat::Link, None, None, "ev-1", None));
+            col.push(CapturedEvent::new(
+                now_ms(),
+                Cat::Link,
+                None,
+                None,
+                "ev-1",
+                None,
+            ));
         }
         // Repeated start for the same ID must be a no-op preserving accumulated events and clock.
         assert!(!hub.begin_recording("rec-1", 20_000));
@@ -978,7 +997,14 @@ mod demo_tests {
         // Different ID gets an independent collector.
         assert!(hub.begin_recording("rec-2", 30_000));
         if let Some((_, col)) = &mut hub.active {
-            col.push(CapturedEvent::new(now_ms(), Cat::Link, None, None, "ev-2", None));
+            col.push(CapturedEvent::new(
+                now_ms(),
+                Cat::Link,
+                None,
+                None,
+                "ev-2",
+                None,
+            ));
         }
         let col2 = hub.finish_recording("rec-2").unwrap();
         let mut b2 = Vec::new();
@@ -1232,8 +1258,9 @@ mod demo_tests {
             transport: "Demo".into(),
             ..Default::default()
         });
-        let err = export_debug_with_writer(&state, &dir, "2026-12-01_12-00-00", true, |_, _, _| Ok(0))
-            .unwrap_err();
+        let err =
+            export_debug_with_writer(&state, &dir, "2026-12-01_12-00-00", true, |_, _, _| Ok(0))
+                .unwrap_err();
         assert_eq!(err.code, "demo_artifact");
 
         // Real mode missing session distinguishes debug_not_found from demo_artifact.

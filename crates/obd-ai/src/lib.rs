@@ -132,9 +132,8 @@ pub fn replace_file_with(
         let salt = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
         next_temp_path(path, salt)
     })?;
-    let result = fill(file).and_then(|()| {
-        rename_replacing_with_budget(&tmp, path, RENAME_RETRY_BUDGET, |_| {})
-    });
+    let result = fill(file)
+        .and_then(|()| rename_replacing_with_budget(&tmp, path, RENAME_RETRY_BUDGET, |_| {}));
     if result.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
@@ -272,7 +271,10 @@ mod tests {
         let mut retries = 0;
         let err = rename_replacing_with_budget(&tmp, &subdir, RENAME_RETRY_BUDGET, |r| retries = r)
             .unwrap_err();
-        assert_eq!(retries, 0, "permanent directory error must not retry: {err}");
+        assert_eq!(
+            retries, 0,
+            "permanent directory error must not retry: {err}"
+        );
         let _ = std::fs::remove_file(&tmp);
 
         // 2. Read-only destination on Windows -> permanent error, zero retries, original intact.
@@ -287,12 +289,8 @@ mod tests {
             let tmp_ro = dir.join("cand-ro.tmp");
             std::fs::write(&tmp_ro, b"overwrite").unwrap();
             let mut ro_retries = 0;
-            let res = rename_replacing_with_budget(
-                &tmp_ro,
-                &ro,
-                RENAME_RETRY_BUDGET,
-                |r| ro_retries = r,
-            );
+            let res =
+                rename_replacing_with_budget(&tmp_ro, &ro, RENAME_RETRY_BUDGET, |r| ro_retries = r);
             assert!(res.is_err());
             assert_eq!(ro_retries, 0, "read-only destination must not retry");
             assert_eq!(std::fs::read(&ro).unwrap(), b"original-ro");
@@ -356,16 +354,16 @@ mod tests {
         let tmp_fail = dir.join("v3.tmp");
         std::fs::write(&tmp_fail, b"v3").unwrap();
         let mut fail_retries = 0;
-        let err = rename_replacing_with_budget(
-            &tmp_fail,
-            &file,
-            Duration::from_millis(35),
-            |r| fail_retries = r,
-        )
+        let err = rename_replacing_with_budget(&tmp_fail, &file, Duration::from_millis(35), |r| {
+            fail_retries = r
+        })
         .unwrap_err();
         let _ = std::fs::remove_file(&tmp_fail);
         drop(permanent_guard);
-        assert!(fail_retries >= 1, "expected bounded retries before timeout: {err}");
+        assert!(
+            fail_retries >= 1,
+            "expected bounded retries before timeout: {err}"
+        );
         assert_eq!(std::fs::read(&file).unwrap(), b"v2");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
 
