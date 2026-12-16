@@ -1202,13 +1202,8 @@ mod tests {
         );
 
         let mut br_buf = Vec::new();
-        s.write_csv_filtered(
-            CsvStyle::ExcelBr,
-            false,
-            |_, _| None,
-            &mut br_buf,
-        )
-        .unwrap();
+        s.write_csv_filtered(CsvStyle::ExcelBr, false, |_, _| None, &mut br_buf)
+            .unwrap();
         assert_eq!(
             String::from_utf8(br_buf).unwrap(),
             "time_s;mark\r\n0;\r\n0,5;1\r\n"

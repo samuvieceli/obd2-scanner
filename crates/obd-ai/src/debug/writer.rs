@@ -573,9 +573,17 @@ impl Recorder {
         confirmed
     }
 
-    fn acquire_channel_before(&self, id: Option<&str>, deadline: Instant) -> Option<Option<Arc<Channel>>> {
+    fn acquire_channel_before(
+        &self,
+        id: Option<&str>,
+        deadline: Instant,
+    ) -> Option<Option<Arc<Channel>>> {
         let g = lock_before(&self.running, deadline)?;
-        Some(g.as_ref().filter(|r| id.is_none_or(|want| r.id == want)).map(|r| Arc::clone(&r.channel)))
+        Some(
+            g.as_ref()
+                .filter(|r| id.is_none_or(|want| r.id == want))
+                .map(|r| Arc::clone(&r.channel)),
+        )
     }
 
     /// Waits (at most `timeout` total across acquisition, admission and writer
@@ -672,7 +680,9 @@ impl Writer {
                 Some(Msg::Privacy(p, ack)) => {
                     self.redactor.set_privacy(p);
                     if p == Privacy::Private {
-                        self.shared.privacy_suspended.store(false, Ordering::Release);
+                        self.shared
+                            .privacy_suspended
+                            .store(false, Ordering::Release);
                     }
                     if let Some(ack) = ack {
                         let _ = ack.send(!self.failed());
@@ -1064,7 +1074,15 @@ mod tests {
 
     #[test]
     fn f8_full_queue_orders_controls_bounds_flush_and_suspends_unconfirmed_privacy() {
-        let ev = |txt: &str| Event { t: String::new(), ms: 0, cat: Cat::Ui, dir: None, text: txt.into(), dur_ms: None, data: None };
+        let ev = |txt: &str| Event {
+            t: String::new(),
+            ms: 0,
+            cat: Cat::Ui,
+            dir: None,
+            text: txt.into(),
+            dur_ms: None,
+            data: None,
+        };
         let ch = Channel::new(2);
         let shared = Shared::default();
         ch.try_push_event(ev("e1"), &shared, false);
@@ -1083,7 +1101,10 @@ mod tests {
         assert!(matches!(ch.recv_timeout(Duration::ZERO), Some(Msg::Event(e)) if e.text == "e1"));
         assert!(matches!(ch.recv_timeout(Duration::ZERO), Some(Msg::Event(e)) if e.text == "e2"));
         assert!(matches!(ch.recv_timeout(Duration::ZERO), Some(Msg::Name(n)) if n == "Segredo"));
-        assert!(matches!(ch.recv_timeout(Duration::ZERO), Some(Msg::Privacy(Privacy::Private, None))));
+        assert!(matches!(
+            ch.recv_timeout(Duration::ZERO),
+            Some(Msg::Privacy(Privacy::Private, None))
+        ));
         assert!(matches!(ch.recv_timeout(Duration::ZERO), Some(Msg::Event(e)) if e.text == "end"));
         assert!(matches!(ch.recv_timeout(Duration::ZERO), Some(Msg::Stop)));
         assert!(ch.recv_timeout(Duration::ZERO).is_none());
@@ -1117,7 +1138,14 @@ mod tests {
         let rec2 = Recorder::new();
         let id = rec2.start(&root, Privacy::Full, json!({})).unwrap();
         assert!(rec2.set_privacy_confirmed(Privacy::Private, Duration::from_secs(2)));
-        rec2.running.lock().unwrap().as_ref().unwrap().shared.failed.store(true, Ordering::Relaxed);
+        rec2.running
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .shared
+            .failed
+            .store(true, Ordering::Relaxed);
         assert!(!rec2.flush_for_export(&id, Duration::from_secs(1)));
         rec2.stop();
         let _ = std::fs::remove_dir_all(root);

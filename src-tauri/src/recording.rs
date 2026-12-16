@@ -202,34 +202,81 @@ pub(crate) async fn set_recording_suspended(
     .await
 }
 
-pub(crate) fn record_alert_event_inner(state: &AppState, key: &str, connection_id: Option<u64>, link_revision: Option<u64>, recording_id: Option<&str>) -> bool {
-    if state.is_demo() { return false; }
-    state.with_recording_gate(connection_id, link_revision, |r| {
-        if recording_id.is_some_and(|id| r.active_id() != Some(id)) || r.active_is_demo() { false } else { r.event("alert", key) }
-    }).unwrap_or(false)
+pub(crate) fn record_alert_event_inner(
+    state: &AppState,
+    key: &str,
+    connection_id: Option<u64>,
+    link_revision: Option<u64>,
+    recording_id: Option<&str>,
+) -> bool {
+    if state.is_demo() {
+        return false;
+    }
+    state
+        .with_recording_gate(connection_id, link_revision, |r| {
+            if recording_id.is_some_and(|id| r.active_id() != Some(id)) || r.active_is_demo() {
+                false
+            } else {
+                r.event("alert", key)
+            }
+        })
+        .unwrap_or(false)
 }
 
 /// Records an alert threshold event into the active recording (ignoring Demo).
 #[tauri::command]
-pub(crate) fn record_alert_event(state: State<'_, AppState>, key: String, connection_id: Option<u64>, link_revision: Option<u64>, recording_id: Option<String>) -> bool {
-    record_alert_event_inner(&state, &key, connection_id, link_revision, recording_id.as_deref())
+pub(crate) fn record_alert_event(
+    state: State<'_, AppState>,
+    key: String,
+    connection_id: Option<u64>,
+    link_revision: Option<u64>,
+    recording_id: Option<String>,
+) -> bool {
+    record_alert_event_inner(
+        &state,
+        &key,
+        connection_id,
+        link_revision,
+        recording_id.as_deref(),
+    )
 }
 
-pub(crate) fn add_mark_inner(state: &AppState, connection_id: Option<u64>, link_revision: Option<u64>, recording_id: Option<&str>) -> CmdResult<RecordingStatus> {
-    if state.is_demo() { return Err(CmdError::other("demo_artifact", "marks unavailable in demo mode")); }
+pub(crate) fn add_mark_inner(
+    state: &AppState,
+    connection_id: Option<u64>,
+    link_revision: Option<u64>,
+    recording_id: Option<&str>,
+) -> CmdResult<RecordingStatus> {
+    if state.is_demo() {
+        return Err(CmdError::other(
+            "demo_artifact",
+            "marks unavailable in demo mode",
+        ));
+    }
     state.with_recording_gate(connection_id, link_revision, |r| {
         if recording_id.is_some_and(|id| r.active_id() != Some(id)) || r.active_is_demo() {
             return Err(CmdError::other("not_recording", "no recording in progress"));
         }
-        r.mark().ok_or_else(|| CmdError::other("not_recording", "no recording in progress"))?;
+        r.mark()
+            .ok_or_else(|| CmdError::other("not_recording", "no recording in progress"))?;
         Ok(recording_status(r))
     })?
 }
 
 /// Marks this moment of the recording (the driver felt a problem).
 #[tauri::command]
-pub(crate) async fn add_mark(state: State<'_, AppState>, connection_id: Option<u64>, link_revision: Option<u64>, recording_id: Option<String>) -> CmdResult<RecordingStatus> {
-    add_mark_inner(&state, connection_id, link_revision, recording_id.as_deref())
+pub(crate) async fn add_mark(
+    state: State<'_, AppState>,
+    connection_id: Option<u64>,
+    link_revision: Option<u64>,
+    recording_id: Option<String>,
+) -> CmdResult<RecordingStatus> {
+    add_mark_inner(
+        &state,
+        connection_id,
+        link_revision,
+        recording_id.as_deref(),
+    )
 }
 
 #[tauri::command]
@@ -405,7 +452,9 @@ mod tests {
 
     #[test]
     fn repeated_recording_start_keeps_id_clock_and_debug_events() {
-        let _serial = debug::DEMO_CAPTURE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _serial = debug::DEMO_CAPTURE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let state = AppState::default();
         debug::set_demo_capture(false);
         let vehicle = history::HistoryVehicle {
@@ -464,16 +513,57 @@ mod tests {
         debug::set_demo_capture(false);
         state.link_revision.store(1, Ordering::Release);
         *state.worker.lock().unwrap() = Some(Worker::test_stub(10, 1));
-        let template = Session { adapter: "ELM327 (USB)".into(), ..Default::default() };
-        let car = |id: &str| history::HistoryVehicle { profile_id: Some(id.into()), profile_name: Some(id.into()), ..Default::default() };
-        let id_a = start_recording_locked(&state, template.clone(), car("car-a"), Arc::new(AtomicBool::new(false))).unwrap().active_id.unwrap();
-        let perf = obd_core::session::PerformanceEvent::Finished { time_ms: 9_800, distance_dm: 1_850, rate_deci_hz: 120 };
+        let template = Session {
+            adapter: "ELM327 (USB)".into(),
+            ..Default::default()
+        };
+        let car = |id: &str| history::HistoryVehicle {
+            profile_id: Some(id.into()),
+            profile_name: Some(id.into()),
+            ..Default::default()
+        };
+        let id_a = start_recording_locked(
+            &state,
+            template.clone(),
+            car("car-a"),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .unwrap()
+        .active_id
+        .unwrap();
+        let perf = obd_core::session::PerformanceEvent::Finished {
+            time_ms: 9_800,
+            distance_dm: 1_850,
+            rate_deci_hz: 120,
+        };
 
         // 1. Suspended before insertion: alert, mark and performance are rejected.
-        assert!(state.worker.lock().unwrap().as_ref().unwrap().set_recording_suspended(true, 1));
-        assert!(!record_alert_event_inner(&state, "coolant_temp", Some(10), Some(1), Some(&id_a)));
+        assert!(
+            state
+                .worker
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .set_recording_suspended(true, 1)
+        );
+        assert!(!record_alert_event_inner(
+            &state,
+            "coolant_temp",
+            Some(10),
+            Some(1),
+            Some(&id_a)
+        ));
         assert!(add_mark_inner(&state, Some(10), Some(1), Some(&id_a)).is_err());
-        assert!(!connection::performance_event_inner(&state, 10, Some(1), Some(&id_a), "0-100", true, perf.clone()));
+        assert!(!connection::performance_event_inner(
+            &state,
+            10,
+            Some(1),
+            Some(&id_a),
+            "0-100",
+            true,
+            perf.clone()
+        ));
         assert!(state.recorder.lock().unwrap().events().is_empty());
 
         // 2. Confirmed same car on revision 2: stale revision 1 rejected, current revision 2 accepted.
@@ -484,11 +574,39 @@ mod tests {
             g.revision = 2;
             g.suspended = false;
         }
-        assert!(!record_alert_event_inner(&state, "coolant_temp", Some(10), Some(1), Some(&id_a)));
-        assert!(!connection::performance_event_inner(&state, 10, Some(1), Some(&id_a), "0-100", true, perf.clone()));
-        assert!(record_alert_event_inner(&state, "coolant_temp", Some(10), Some(2), Some(&id_a)));
+        assert!(!record_alert_event_inner(
+            &state,
+            "coolant_temp",
+            Some(10),
+            Some(1),
+            Some(&id_a)
+        ));
+        assert!(!connection::performance_event_inner(
+            &state,
+            10,
+            Some(1),
+            Some(&id_a),
+            "0-100",
+            true,
+            perf.clone()
+        ));
+        assert!(record_alert_event_inner(
+            &state,
+            "coolant_temp",
+            Some(10),
+            Some(2),
+            Some(&id_a)
+        ));
         assert!(add_mark_inner(&state, Some(10), Some(2), Some(&id_a)).is_ok());
-        assert!(connection::performance_event_inner(&state, 10, Some(2), Some(&id_a), "0-100", true, perf.clone()));
+        assert!(connection::performance_event_inner(
+            &state,
+            10,
+            Some(2),
+            Some(&id_a),
+            "0-100",
+            true,
+            perf.clone()
+        ));
         assert_eq!(state.recorder.lock().unwrap().events().len(), 2);
         assert_eq!(state.recorder.lock().unwrap().mark_count(), 2);
 
@@ -496,12 +614,40 @@ mod tests {
         let _ = state.recorder.lock().unwrap().stop();
         state.link_revision.store(3, Ordering::Release);
         *state.worker.lock().unwrap() = Some(Worker::test_stub(11, 3));
-        let id_b = start_recording_locked(&state, template, car("car-b"), Arc::new(AtomicBool::new(false))).unwrap().active_id.unwrap();
+        let id_b = start_recording_locked(
+            &state,
+            template,
+            car("car-b"),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .unwrap()
+        .active_id
+        .unwrap();
         assert_ne!(id_a, id_b);
-        assert!(!record_alert_event_inner(&state, "rpm", Some(10), Some(2), Some(&id_a)));
-        assert!(!record_alert_event_inner(&state, "rpm", Some(11), Some(3), Some(&id_a)));
+        assert!(!record_alert_event_inner(
+            &state,
+            "rpm",
+            Some(10),
+            Some(2),
+            Some(&id_a)
+        ));
+        assert!(!record_alert_event_inner(
+            &state,
+            "rpm",
+            Some(11),
+            Some(3),
+            Some(&id_a)
+        ));
         assert!(add_mark_inner(&state, Some(11), Some(3), Some(&id_a)).is_err());
-        assert!(!connection::performance_event_inner(&state, 11, Some(3), Some(&id_a), "0-100", true, perf));
+        assert!(!connection::performance_event_inner(
+            &state,
+            11,
+            Some(3),
+            Some(&id_a),
+            "0-100",
+            true,
+            perf
+        ));
         assert!(state.recorder.lock().unwrap().events().is_empty());
         assert_eq!(state.recorder.lock().unwrap().mark_count(), 0);
         let _ = debug::finish_recording(&id_a);

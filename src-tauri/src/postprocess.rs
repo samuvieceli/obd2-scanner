@@ -102,7 +102,9 @@ impl PostprocessState {
         };
         self.close_state
             .compare_exchange(expected, next, Ordering::SeqCst, Ordering::SeqCst)
-            .map_err(|_| CmdError::other("history_io", "the close action is no longer available"))?;
+            .map_err(|_| {
+                CmdError::other("history_io", "the close action is no longer available")
+            })?;
         Ok(())
     }
 
@@ -516,7 +518,10 @@ mod tests {
             .postprocess
             .try_resolve_close(&CloseAction::Exit)
             .unwrap();
-        assert_eq!(state.postprocess.close_state.load(Ordering::SeqCst), EXITING);
+        assert_eq!(
+            state.postprocess.close_state.load(Ordering::SeqCst),
+            EXITING
+        );
         assert!(state.begin_connection_change_if_open().is_err());
 
         // 4. Discard from SAVE_FAILED transitions directly to EXITING and blocks new opens.
@@ -528,7 +533,10 @@ mod tests {
             .postprocess
             .try_resolve_close(&CloseAction::Discard)
             .unwrap();
-        assert_eq!(state.postprocess.close_state.load(Ordering::SeqCst), EXITING);
+        assert_eq!(
+            state.postprocess.close_state.load(Ordering::SeqCst),
+            EXITING
+        );
         assert!(state.begin_connection_change_if_open().is_err());
         let _ = state.recorder.lock().unwrap().stop();
     }
@@ -557,12 +565,32 @@ mod tests {
             profile_name: Some("Carro M12".into()),
             ..Default::default()
         };
-        let mut session = Session { adapter: "ELM327 (USB)".into(), ..Default::default() };
-        session.frames.push(obd_core::session::Frame { t_ms: 0, values: [("rpm", 900.0)].into(), ..Default::default() });
-        let capture = history::Capture { id: uuid::Uuid::new_v4().to_string(), vehicle, started_at_unix_ms: 1_764_000_000_000 };
+        let mut session = Session {
+            adapter: "ELM327 (USB)".into(),
+            ..Default::default()
+        };
+        session.frames.push(obd_core::session::Frame {
+            t_ms: 0,
+            values: [("rpm", 900.0)].into(),
+            ..Default::default()
+        });
+        let capture = history::Capture {
+            id: uuid::Uuid::new_v4().to_string(),
+            vehicle,
+            started_at_unix_ms: 1_764_000_000_000,
+        };
         {
             let archive = state.history_io.lock().unwrap();
-            history::archive_session_raw_locked(&state, &archive, &capture, 1_764_000_010_000, 10_000, &session, None).unwrap();
+            history::archive_session_raw_locked(
+                &state,
+                &archive,
+                &capture,
+                1_764_000_010_000,
+                10_000,
+                &session,
+                None,
+            )
+            .unwrap();
         }
         // Fresh restart discovers the raw incomplete session without depending on catch_unwind.
         let incomplete = history::incomplete_sessions(&state).unwrap();

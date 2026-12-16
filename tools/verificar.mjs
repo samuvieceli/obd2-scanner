@@ -38,6 +38,8 @@ export function plan(paths, platform = process.platform) {
   if (platform === "win32" && (any(rustEnv) || any(/^(src-tauri\/|crates\/(obd-core|obd-ai)\/)/))) {
     steps.push(["App Windows", "cargo", ["test", "-p", "obd2-scanner", "--lib"]]);
   }
+  // Same check as the CI: Rust code keeps the standard formatting (I-5, 16/12/2026).
+  if (any(/\.rs$/)) steps.push(["Formatação do Rust", "cargo", ["fmt", "--all", "--check"]]);
   return steps;
 }
 

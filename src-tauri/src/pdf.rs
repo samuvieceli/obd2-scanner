@@ -470,7 +470,9 @@ mod tests {
         let quoted_gt =
             inject_csp("<html><head data-x=\"a>b\" data-y='c>d'><title>T</title></head></html>");
         assert!(
-            quoted_gt.contains(&format!("<head data-x=\"a>b\" data-y='c>d'>{PDF_CSP_META}<title>")),
+            quoted_gt.contains(&format!(
+                "<head data-x=\"a>b\" data-y='c>d'>{PDF_CSP_META}<title>"
+            )),
             "CSP split quoted attribute: {quoted_gt}"
         );
 
@@ -497,7 +499,10 @@ mod tests {
         let portable = base.join("OBD2-Scanner-dados");
         let work = work_dir_for(Some(&portable));
         assert_eq!(work, portable.join("tmp-pdf"));
-        assert_eq!(webview_data_dir_for(Some(&portable)), Some(portable.clone()));
+        assert_eq!(
+            webview_data_dir_for(Some(&portable)),
+            Some(portable.clone())
+        );
         assert_eq!(webview_data_dir_for(None), None);
 
         std::fs::create_dir_all(&work).unwrap();
@@ -510,7 +515,8 @@ mod tests {
 
     #[test]
     fn pdf_navigation_allows_only_blank_and_report_file() {
-        let report = tauri::Url::parse("file:///C:/USB/OBD2-Scanner-dados/tmp-pdf/abc.html").unwrap();
+        let report =
+            tauri::Url::parse("file:///C:/USB/OBD2-Scanner-dados/tmp-pdf/abc.html").unwrap();
         let blank = tauri::Url::parse("about:blank").unwrap();
         let blank_upper = tauri::Url::parse("ABOUT:BLANK").unwrap();
         let other_file = tauri::Url::parse("file:///C:/Users/outro.html").unwrap();

@@ -719,7 +719,13 @@ fn trip_findings(s: &Session) -> (Vec<TripFinding>, bool) {
             if let Some(prev_ms) = prev_frame_ms
                 && last_eval != Some(prev_ms)
             {
-                collect(&mut interpreter, prev_ms, &mut seen, &mut active, &mut prev_eval_ms);
+                collect(
+                    &mut interpreter,
+                    prev_ms,
+                    &mut seen,
+                    &mut active,
+                    &mut prev_eval_ms,
+                );
             }
             // Advance past the gap before pushing the new frame so every series
             // that went stale under its own cadence drops hysteresis and the
@@ -748,7 +754,13 @@ fn trip_findings(s: &Session) -> (Vec<TripFinding>, bool) {
             let eval_ms = prev_frame_ms
                 .map_or(next_eval, |prev_ms| next_eval.max(prev_ms))
                 .min(f.t_ms);
-            collect(&mut interpreter, eval_ms, &mut seen, &mut active, &mut prev_eval_ms);
+            collect(
+                &mut interpreter,
+                eval_ms,
+                &mut seen,
+                &mut active,
+                &mut prev_eval_ms,
+            );
             last_eval = Some(eval_ms);
             next_eval = (f.t_ms / EVALUATE_EVERY_MS)
                 .saturating_add(1)
@@ -761,7 +773,13 @@ fn trip_findings(s: &Session) -> (Vec<TripFinding>, bool) {
         prev_frame_ms = Some(f.t_ms);
     }
     if let Some(f) = s.frames.last().filter(|f| Some(f.t_ms) != last_eval) {
-        collect(&mut interpreter, f.t_ms, &mut seen, &mut active, &mut prev_eval_ms);
+        collect(
+            &mut interpreter,
+            f.t_ms,
+            &mut seen,
+            &mut active,
+            &mut prev_eval_ms,
+        );
     }
     // Stable sort: same severity keeps the order of first appearance.
     seen.sort_by_key(|f| std::cmp::Reverse(f.severity));
@@ -954,9 +972,20 @@ mod tests {
             let r = report(saved);
             let km_l = economy(&r);
             let l100 = km_l.reciprocal.as_deref().unwrap();
-            assert_eq!((km_l.covered_s, l100.covered_s), (1.0, 1.0), "saved {saved:?}");
-            assert!((l100.time_avg.unwrap() - 20.0).abs() < 1e-9, "saved {saved:?}");
-            assert_eq!((km_l.missing_count, l100.missing_count), (1, 1), "saved {saved:?}");
+            assert_eq!(
+                (km_l.covered_s, l100.covered_s),
+                (1.0, 1.0),
+                "saved {saved:?}"
+            );
+            assert!(
+                (l100.time_avg.unwrap() - 20.0).abs() < 1e-9,
+                "saved {saved:?}"
+            );
+            assert_eq!(
+                (km_l.missing_count, l100.missing_count),
+                (1, 1),
+                "saved {saved:?}"
+            );
         }
     }
 
@@ -1323,14 +1352,20 @@ mod tests {
         let mut at_limit = base_frames.clone();
         at_limit.push(hot_frame(65_000));
         let (limit_found, _) = trip_findings(&session(at_limit));
-        let limit_hot = limit_found.iter().find(|f| f.id == "coolant_overheat").unwrap();
+        let limit_hot = limit_found
+            .iter()
+            .find(|f| f.id == "coolant_overheat")
+            .unwrap();
         assert_eq!(limit_hot.episodes, 1);
         assert!(limit_hot.seconds >= base_hot.seconds + 4);
 
         let mut past_limit = base_frames.clone();
         past_limit.push(hot_frame(65_001));
         let (past_found, _) = trip_findings(&session(past_limit));
-        let past_hot = past_found.iter().find(|f| f.id == "coolant_overheat").unwrap();
+        let past_hot = past_found
+            .iter()
+            .find(|f| f.id == "coolant_overheat")
+            .unwrap();
         assert_eq!(past_hot.episodes, 1);
         assert_eq!(past_hot.seconds, base_hot.seconds);
 
@@ -1344,7 +1379,10 @@ mod tests {
             });
         }
         let (miss_found, _) = trip_findings(&session(missing_key));
-        let miss_hot = miss_found.iter().find(|f| f.id == "coolant_overheat").unwrap();
+        let miss_hot = miss_found
+            .iter()
+            .find(|f| f.id == "coolant_overheat")
+            .unwrap();
         assert_eq!(miss_hot.episodes, 1);
         assert!(miss_hot.seconds <= base_hot.seconds + 6);
     }
@@ -1437,7 +1475,10 @@ mod tests {
             .iter()
             .find(|f| f.id == "coolant_overheat")
             .expect("reconfirmed overheat");
-        assert_eq!(ep2_hot.episodes, 2, "must reconfirm as episode 2 after 8 s gap");
+        assert_eq!(
+            ep2_hot.episodes, 2,
+            "must reconfirm as episode 2 after 8 s gap"
+        );
         assert!(
             ep2_hot.seconds > base_hot.seconds && ep2_hot.seconds < base_hot.seconds + 31,
             "8 s pause must not enter duration: base={} ep2={}",

@@ -514,13 +514,7 @@ pub(super) fn with_fresh_analysis_pinned_with_step<T>(
     if !analysis_is_current(&meta, privacy, portuguese) || !path.exists() {
         drop(archive);
         if !build_derived_artifacts_locked(
-            state,
-            &build,
-            source_id,
-            None,
-            privacy,
-            portuguese,
-            on_step,
+            state, &build, source_id, None, privacy, portuguese, on_step,
         )? {
             return Err(io_error("recording changed during processing"));
         }

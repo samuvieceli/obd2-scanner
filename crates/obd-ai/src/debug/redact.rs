@@ -354,8 +354,13 @@ fn is_secret_command(tx: &str) -> bool {
 }
 
 fn requests_did(tx: &str, did: &[u8; 4]) -> bool {
-    tx.strip_prefix("22")
-        .is_some_and(|rest| rest.as_bytes().as_chunks::<4>().0.iter().any(|chunk| chunk == did))
+    tx.strip_prefix("22").is_some_and(|rest| {
+        rest.as_bytes()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|chunk| chunk == did)
+    })
 }
 
 enum IdentityReply {

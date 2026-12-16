@@ -59,7 +59,11 @@ pub(crate) fn validate_ipc_save_size(bytes: usize, max_bytes: usize) -> CmdResul
     if bytes > max_bytes {
         return Err(CmdError::other(
             "file",
-            format!("{} MB (limit {} MB)", bytes / 1024 / 1024, max_bytes / 1024 / 1024),
+            format!(
+                "{} MB (limit {} MB)",
+                bytes / 1024 / 1024,
+                max_bytes / 1024 / 1024
+            ),
         ));
     }
     Ok(())
@@ -129,13 +133,7 @@ pub(crate) async fn export_last_excerpt(
         let state = app.state::<AppState>();
         let sliced = session.slice(start_ms, end_ms, preserve_clock);
         write_excerpt(
-            &state,
-            &sliced,
-            &vehicle,
-            &format,
-            &path,
-            privacy,
-            portuguese,
+            &state, &sliced, &vehicle, &format, &path, privacy, portuguese,
         )?;
         debug::saved("recording_excerpt_export", &path);
         if let Some(id) = id {
@@ -210,8 +208,8 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
 {
-    let mut filter = obd_ai::privacy::Filter::new(privacy, std::iter::empty::<&str>())
-        .in_language(portuguese);
+    let mut filter =
+        obd_ai::privacy::Filter::new(privacy, std::iter::empty::<&str>()).in_language(portuguese);
     for user in os_users {
         filter.add_name(user.as_ref());
     }
@@ -979,12 +977,7 @@ mod tests {
                     speed_age_ms: Some(7),
                     sample_ages_ms: [11, 22, 33].into(),
                     precise: true,
-                    sources: [
-                        ("coolant_temp", ecm),
-                        ("latitude_deg", sync),
-                        ("rpm", tcm),
-                    ]
-                    .into(),
+                    sources: [("coolant_temp", ecm), ("latitude_deg", sync), ("rpm", tcm)].into(),
                 },
                 // Frame 1: repeats the same raw schema (tests repeated-schema fast path),
                 // changes ECU on rpm, only sensitive key in missing.
@@ -1000,12 +993,7 @@ mod tests {
                     speed_age_ms: None,
                     sample_ages_ms: [14, 25, 36].into(),
                     precise: false,
-                    sources: [
-                        ("coolant_temp", ecm),
-                        ("latitude_deg", sync),
-                        ("rpm", abs),
-                    ]
-                    .into(),
+                    sources: [("coolant_temp", ecm), ("latitude_deg", sync), ("rpm", abs)].into(),
                 },
                 // Frame 2: sensitive key FIRST, NO sample_ages_ms (must stay empty),
                 // coolant_temp loses its source while rpm keeps abs.
@@ -1026,22 +1014,12 @@ mod tests {
                 // Frame 3: schema changes, sensitive key LAST, ages + sources present.
                 Frame {
                     t_ms: 750,
-                    values: [
-                        ("rpm", 2100.0),
-                        ("speed", 48.5),
-                        ("zzz_gps_track", 99.25),
-                    ]
-                    .into(),
+                    values: [("rpm", 2100.0), ("speed", 48.5), ("zzz_gps_track", 99.25)].into(),
                     missing: Default::default(),
                     speed_age_ms: Some(4),
                     sample_ages_ms: [41, 42, 43].into(),
                     precise: true,
-                    sources: [
-                        ("rpm", abs),
-                        ("speed", ecm),
-                        ("zzz_gps_track", sync),
-                    ]
-                    .into(),
+                    sources: [("rpm", abs), ("speed", ecm), ("zzz_gps_track", sync)].into(),
                 },
                 // Frame 4: ONLY sensitive keys, with ages/sources/missing that must all disappear.
                 Frame {
@@ -1125,10 +1103,7 @@ mod tests {
             let schemas = val["schemas"].as_array().unwrap();
             // Frames 0, 1, 2, 5 share ["coolant_temp", "rpm"]; Frame 3 is ["rpm", "speed"]; Frame 4 is [].
             assert_eq!(schemas.len(), 3, "unexpected schemas: {schemas:?}");
-            assert_eq!(
-                val["missing_keys"],
-                serde_json::json!(["speed", "maf"])
-            );
+            assert_eq!(val["missing_keys"], serde_json::json!(["speed", "maf"]));
 
             let reopened = Session::from_json(&raw).unwrap();
             assert_eq!(reopened.frames.len(), 6);
@@ -1137,7 +1112,11 @@ mod tests {
                 vec![0, 250, 500, 750, 1000, 1250]
             );
             assert_eq!(
-                reopened.pids.iter().map(|p| p.key.as_str()).collect::<Vec<_>>(),
+                reopened
+                    .pids
+                    .iter()
+                    .map(|p| p.key.as_str())
+                    .collect::<Vec<_>>(),
                 vec!["coolant_temp", "rpm", "speed"]
             );
             let marker = if portuguese {
@@ -1459,8 +1438,15 @@ mod tests {
         let empty_vehicle = history::HistoryVehicle::default();
         for (format, style) in [("csv", CsvStyle::Standard), ("csv_br", CsvStyle::ExcelBr)] {
             let p = dir.join(format!("normal-{format}.csv"));
-            write_recording(&normal, format, &p, &empty_vehicle, obd_ai::Privacy::Private, true)
-                .unwrap();
+            write_recording(
+                &normal,
+                format,
+                &p,
+                &empty_vehicle,
+                obd_ai::Privacy::Private,
+                true,
+            )
+            .unwrap();
             assert_eq!(
                 std::fs::read_to_string(&p).unwrap(),
                 format!("\u{FEFF}{}", normal.to_csv(style))
@@ -1505,7 +1491,9 @@ mod tests {
         let state = AppState::default();
         // No recording yet -> no_recording.
         assert_eq!(
-            resolve_last_excerpt_source(&state, 0, 1000, "csv").unwrap_err().code,
+            resolve_last_excerpt_source(&state, 0, 1000, "csv")
+                .unwrap_err()
+                .code,
             "no_recording"
         );
 
@@ -1526,7 +1514,9 @@ mod tests {
             let _ = r.stop();
         }
         assert_eq!(
-            resolve_last_excerpt_source(&state, 0, 1000, "csv").unwrap_err().code,
+            resolve_last_excerpt_source(&state, 0, 1000, "csv")
+                .unwrap_err()
+                .code,
             "file"
         );
 
@@ -1547,7 +1537,9 @@ mod tests {
             let _ = r.stop();
         }
         assert_eq!(
-            resolve_last_excerpt_source(&state, 0, 1000, "csv").unwrap_err().code,
+            resolve_last_excerpt_source(&state, 0, 1000, "csv")
+                .unwrap_err()
+                .code,
             "demo_artifact"
         );
 
