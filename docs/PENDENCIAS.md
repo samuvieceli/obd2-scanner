@@ -19,12 +19,10 @@ O estado atual do projeto (versão beta, próximo teste no carro, ações do don
 | 02/12/2026 | Conexão | Encerrar a conexão Bluetooth LE quando a abertura expirar? | Testar com adaptador real antes de decidir. | aberta |
 | 02/12/2026 | Viagem e pré-compra | A etapa de partida do teste da bateria deve aguardar o botão "Pular"? | Sim, deixar a pessoa escolher quando pular. | aberta |
 | 02/12/2026 | Viagem e pré-compra | O tempo com motor desligado deve contar na viagem A/B? | Contar no tempo total e diferenciar de tempo com motor ligado. | aberta |
-| 02/12/2026 | Dados | Confirmar a fórmula do PID 0x54 na norma J1979? | Conferir na norma antes de mudar a fórmula. | aberta |
 | 02/12/2026 | Dados | Quando mostrar "velocidade ausente" em híbrido ou em regeneração do DPF? | Conferir exemplos reais antes de decidir quando alertar. | aberta |
 | 02/12/2026 | Dados | Filtrar valores inválidos como RPM 16383 e 0 V? | Ignorar leituras comprovadamente inválidas e sinalizar quando faltarem dados. | aberta |
 | 02/12/2026 | Dados | Alertar sobre superaquecimento com o motor desligado e sem RPM? | Decidir depois de testar com dados de temperatura válidos. | aberta |
 | 02/12/2026 | Dados | Incluir `fuel_low` e `mixture_unverified` na tabela do manual? | Sim, com explicação em linguagem simples. | aberta |
-| 02/12/2026 | Interface | Confirmar que o aviso da primeira abertura começa no topo com foco no título? | Conferir no Windows a correção do PR #159. | aberta |
 | 03/12/2026 | Conexão | Fazer o simulador imitar duas centrais respondendo e o atraso que o dígito de resposta causa, para testar a volta ao modo padrão sem carro? | Sim: muda só testes e demonstração. | aberta |
 | 03/12/2026 | Diagnóstico | Manter na tela o último resultado da mistura durante acelerada forte e freio-motor, como o manual e o código prometem, ou corrigir o manual? | Manter na tela (por até 1 minuto, como a marcha lenta e o catalisador); hoje o aviso some e volta a cada ultrapassagem. | aberta |
 | 03/12/2026 | Diagnóstico | Ajustar regras para start-stop (carência do alternador), partida no frio (abaixo de 10 °C), troca de combustível no flex, regeneração do DPF e corte de combustível no teste de sondas? | Conferir com gravações reais antes de mudar limites. | aberta |
@@ -35,9 +33,7 @@ O estado atual do projeto (versão beta, próximo teste no carro, ações do don
 | 03/12/2026 | Interface | Dar aos gráficos uma descrição em texto para leitor de tela (nome, último, mínimo, máximo)? | Sim, é pequeno e não muda a tela. | aberta |
 | 05/12/2026 | Ampliação de funcionalidades | Ponte direta dos indícios (`findings`) para Painel Focado, Teste Guiado ou Gráfico correspondente? | Sim: reduz fricção de navegação levando o usuário direto ao instrumento de confirmação. | aberta |
 | 05/12/2026 | Ampliação de funcionalidades | Painel longitudinal "Saúde ao longo do tempo" por veículo (tensão mínima na partida, deriva de LTFT, aquecimento e picos)? | Sim: reutiliza históricos já salvos (`drives`, pré-compra e relatórios) para detectar desgaste gradual. | aberta |
-| 05/12/2026 | Ampliação de funcionalidades | Checagem rápida pós-conexão em 1 clique na tela Conexão (códigos, luz de injeção, prontidão e bateria em ~2 s)? | Sim: reutiliza a etapa leve da pré-compra com semáforo em linguagem simples. | aberta |
-| 05/12/2026 | Ampliação de funcionalidades | Suporte a parâmetros de fabricante (`mfr_*`) e calculados (`calc_*`) nas regras de alertas/caixa-preta + histórico de alertas da sessão? | Sim: aproveita canais já lidos e evita perder alertas após o aviso sumir da tela. | aberta |
-| 05/12/2026 | Ampliação de funcionalidades | Botão "Copiar pergunta pronta para IA" (respeitando modo Privado) e barras visuais de margem no Modo 06? | Sim: facilita uso do MCP e destaca testes aprovados próximos do limite. | aberta |
+| 05/12/2026 | Ampliação de funcionalidades | Suporte a parâmetros de fabricante (`mfr_*`) e calculados (`calc_*`) nas regras de alertas + histórico de alertas da sessão? (a caixa-preta citada antes foi removida no PR #221) | Sim: aproveita canais já lidos e evita perder alertas após o aviso sumir da tela. | aberta |
 | 07/12/2026 | Plataformas | Implementar e empacotar versão do aplicativo para Windows ARM (ARM64)? | Sim: aproveitar o código atual de Windows via build no CI e testar em hardware ARM (ou publicar inicialmente como experimental sem teste físico). | aberta |
 | 07/12/2026 | Plataformas | Implementar e empacotar versão do aplicativo para Linux (adaptando PDF, tela ligada, permissões USB/Bluetooth e pacote)? | Sim, como etapa separada após o Windows x64, começando com testes em máquina virtual e validação com testadores no carro antes de declarar suporte estável. | aberta |
 

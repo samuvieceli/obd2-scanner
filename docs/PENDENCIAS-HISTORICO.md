@@ -23,6 +23,10 @@ Decisões já resolvidas (`feita` ou `recusada`) e achados de menor potencial da
 | 03/12/2026 | Salvamento | Limpar no início do programa o relatório temporário do PDF (contém o chassi) que sobra após uma queda? | Sim: hoje ele só é apagado no próximo PDF. | feita |
 | 02/12/2026 | CI | Aprovar o teste de instalação silenciosa no Windows? | Acompanhar o resultado como informativo. | feita |
 | 02/12/2026 | Salvamento | Incluir desempenho, pré-compra e histórico de trajetos na cópia de segurança? | Incluir os três e testar a restauração. | recusada (sem objeto: a cópia de segurança saiu no PR #221 (Revisão Geral, 08/12)) |
+| 02/12/2026 | Dados | Confirmar a fórmula do PID 0x54 na norma J1979? | Confere com a tabela pública (Wikipedia, "OBD-II PIDs": com sinal, em Pa); norma paga não consultada (revisão completa 15/12/2026). | feita |
+| 02/12/2026 | Interface | Confirmar que o aviso da primeira abertura começa no topo com foco no título? | Não é decisão: virou item do Roteiro 1 de TESTAR-NO-WINDOWS.md (revisão completa 15/12/2026). | feita |
+| 05/12/2026 | Ampliação de funcionalidades | Checagem rápida pós-conexão em 1 clique na tela Conexão (códigos, luz de injeção, prontidão e bateria em ~2 s)? | Feita no PR #253: a checagem roda sozinha ao conectar, na tela Conexão. | feita |
+| 05/12/2026 | Ampliação de funcionalidades | Botão "Copiar pergunta pronta para IA" (respeitando modo Privado) e barras visuais de margem no Modo 06? | Pergunta pronta: PR #251 ("Perguntar a uma IA", respeita o modo Privado). Barras de margem: PR #350. | feita |
 
 ## Achados de menor potencial da auditoria
 
