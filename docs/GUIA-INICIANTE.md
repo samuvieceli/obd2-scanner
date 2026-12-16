@@ -54,7 +54,7 @@ Instale, nesta ordem, aceitando as opções padrão:
 2. **Visual Studio Code**: https://code.visualstudio.com
 3. **Node.js 26 (LTS)**: https://nodejs.org
 4. **Ferramentas de Build do Visual Studio**: https://visualstudio.microsoft.com/visual-cpp-build-tools/ . No instalador, marque **"Desenvolvimento para desktop com C++"**. (É grande, cerca de 6 GB.)
-5. **Rust**: https://rustup.rs . Baixe e rode o `rustup-init.exe`, e aperte Enter para a opção padrão.
+5. **Rust**: https://rustup.rs . Baixe e rode o `rustup-init.exe`, e aperte Enter para a opção padrão. Depois, num terminal novo, rode `rustup component add rustfmt`: é o formatador que o `npm run verificar` e o GitHub usam para conferir o código Rust.
 
 Depois, **reinicie o computador**. O WebView2, que o programa usa para desenhar a janela, já vem no Windows 10 e 11 atualizados.
 
@@ -209,6 +209,7 @@ Se a IA mudar o PR depois do rótulo, confira de novo antes do merge. PRs do nú
 | Problema | Solução |
 | --- | --- |
 | `npm` ou `cargo` "não é reconhecido" | Reinicie o computador depois de instalar Node.js e Rust. Feche e reabra o VS Code. |
+| `cargo fmt` diz que o `rustfmt` não está instalado | Rode `rustup component add rustfmt` e repita o `npm run verificar`. |
 | Erro com `link.exe` ou `MSVC` ao compilar | Faltam as Ferramentas de Build do Visual Studio com "Desenvolvimento para desktop com C++" (passo 3.4). |
 | O **Sync** fala em **conflito** | Você e o agente de IA mudaram a mesma linha. Não force nada: peça ajuda no chat, informando o arquivo. |
 | Fiz uma bagunça e quero voltar | Antes do commit: **Descartar Alterações** (seção 6). Depois do commit: peça ajuda no chat; nada se perde, porque o histórico guarda tudo. |

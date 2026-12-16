@@ -54,7 +54,7 @@ Install, in this order, accepting the default options:
 2. **Visual Studio Code**: https://code.visualstudio.com
 3. **Node.js 26 (LTS)**: https://nodejs.org
 4. **Visual Studio Build Tools**: https://visualstudio.microsoft.com/visual-cpp-build-tools/ . In the installer, tick **"Desktop development with C++"**. (It is big, about 6 GB.)
-5. **Rust**: https://rustup.rs . Download and run `rustup-init.exe`, and press Enter for the default option.
+5. **Rust**: https://rustup.rs . Download and run `rustup-init.exe`, and press Enter for the default option. Then, in a new terminal, run `rustup component add rustfmt`: it is the formatter that `npm run verificar` and GitHub use to check the Rust code.
 
 Then **restart the computer**. WebView2, which the program uses to draw its window, already comes with up-to-date Windows 10 and 11.
 
@@ -209,6 +209,7 @@ If the AI changes the PR after the label, check it again before merging. Core PR
 | Problem | Solution |
 | --- | --- |
 | `npm` or `cargo` "is not recognized" | Restart the computer after installing Node.js and Rust. Close and reopen VS Code. |
+| `cargo fmt` says `rustfmt` is not installed | Run `rustup component add rustfmt` and run `npm run verificar` again. |
 | Error with `link.exe` or `MSVC` when compiling | The Visual Studio Build Tools with "Desktop development with C++" are missing (step 3.4). |
 | **Sync** mentions a **conflict** | You and the AI agent changed the same line. Don't force anything: ask for help in the chat, telling the file. |
 | I made a mess and want to go back | Before the commit: **Discard Changes** (section 6). After the commit: ask for help in the chat; nothing is lost, because the history keeps everything. |
