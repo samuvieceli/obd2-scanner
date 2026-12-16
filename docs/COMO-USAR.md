@@ -113,7 +113,7 @@ A viagem em andamento salva os dados a cada 30 segundos de coleta. Ajustar o rel
 
 A tela **Viagem** serve para entender quanto um trajeto custou e por quê, sem precisar montar painel nem escolher parâmetros.
 
-1. Conecte no carro, abra **Viagem** e aperte **Iniciar viagem** ao sair. O programa passa a ler sozinho o que a análise precisa e guarda uma linha por segundo. Pode usar as outras telas à vontade. Se trocar o perfil do carro, a coleta pausa e continua quando você voltar ao perfil original. O intervalo pausado fica fora da análise.
+1. Conecte no carro, abra **Viagem** e aperte **Iniciar viagem** ao sair. O programa passa a ler sozinho o que a análise precisa, inclusive a tensão da bateria (assim o resumo da viagem sempre consegue dizer se o alternador está carregando), e guarda uma linha por segundo. Pode usar as outras telas à vontade. Se trocar o perfil do carro, a coleta pausa e continua quando você voltar ao perfil original. O intervalo pausado fica fora da análise.
 2. Ao chegar, aperte **Encerrar viagem**. A análise abre na hora. Ao concluir no botão, ela entra em **Viagens iniciadas manualmente ou importadas** se houver pelo menos 60 amostras (cerca de um minuto de dados).
 3. Dê um nome e uma anotação, se quiser (ex.: "Ida para a praia", "ar-condicionado ligado").
 

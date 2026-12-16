@@ -14,7 +14,9 @@ import { COMPLETE_SHARE, fuelCoverage, fuelCoverageShare } from "./fuel-coverage
 import { fuelInputs, fuelInterval, recordingValues, validFlow } from "./fuel-calculation";
 
 /** Car values a trip keeps, besides what the fuel calculation needs. */
-export const JOURNEY_KEYS = ["speed", "rpm", "engine_load", "throttle", "coolant_temp", "stft_b1", "ltft_b1", "closed_loop_b1", "ethanol_percent"];
+// The battery (adapter's ATRV) lets every trip's summary judge the alternator
+// even when the battery is not on the dashboard (owner, 16/12/2026).
+export const JOURNEY_KEYS = ["speed", "rpm", "engine_load", "throttle", "coolant_temp", "stft_b1", "ltft_b1", "closed_loop_b1", "ethanol_percent", "battery_voltage"];
 
 /** Everything the adapter must read during a trip, among what the car has. */
 export function journeyInputs(has: (key: string) => boolean, estimates = true, measureEthanol = true): string[] {

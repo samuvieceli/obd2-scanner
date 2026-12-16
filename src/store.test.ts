@@ -235,6 +235,6 @@ describe("selected dashboard parameters", () => {
 
     state.journeyActive = true;
     state.journeyFuel = { profileId: profile().id, fuel: "auto" };
-    expect(readKeys()).toEqual(["speed", "coolant_temp", "ethanol_percent", "maf"]);
+    expect(readKeys()).toEqual(["speed", "coolant_temp", "ethanol_percent", "battery_voltage", "maf"]);
   });
 });
