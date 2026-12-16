@@ -734,3 +734,10 @@ dialog.modal.report-overlay::backdrop { background: rgb(0 0 0 / 0.55); }
 
 a.pill { text-decoration: none; color: inherit; }
 .link-file-preview { max-height: 220px; overflow: auto; white-space: pre-wrap; background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; padding: 8px; }
+
+/* Mode 06: where the value sits between the accepted limits (a dot on a line). */
+.m06-bar { display: block; position: relative; height: 6px; margin-top: 4px; min-width: 60px; border-radius: 3px; background: var(--border); }
+.m06-bar > span { position: absolute; top: -2px; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%; background: var(--ok); }
+.m06-bar.near > span { background: var(--warn); }
+.row-fail .m06-bar > span { background: var(--danger); }
+.badge + .badge { margin-left: 4px; }

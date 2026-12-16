@@ -37,6 +37,12 @@ pub struct TestResult {
     /// cleared or the battery was disconnected (SAE J1979). "0 within 0..0"
     /// is then not a pass.
     pub completed: bool,
+    /// `true` when the minimum is the lowest raw number (0, or -32768 when
+    /// signed): no real lower limit, only the upper one counts.
+    pub min_open: bool,
+    /// `true` when the maximum is the highest raw number (65535, or 32767
+    /// when signed): no real upper limit, only the lower one counts.
+    pub max_open: bool,
     /// Monitor group and index for naming, see [`mid_group`].
     pub group: &'static str,
     pub index: u8,
@@ -127,6 +133,11 @@ pub fn decode_records(payload: &[u8]) -> Vec<TestResult> {
             let (max, _, _) = convert(r[2], word(7));
             let (group, index) = mid_group(r[0]);
             let blank = word(3) == 0 && word(5) == 0 && word(7) == 0;
+            let (lowest, highest) = if r[2] >= 0x80 {
+                (0x8000, 0x7FFF)
+            } else {
+                (0x0000, 0xFFFF)
+            };
             TestResult {
                 group,
                 index,
@@ -141,6 +152,8 @@ pub fn decode_records(payload: &[u8]) -> Vec<TestResult> {
                 scaled,
                 passed: value >= min && value <= max,
                 completed: !blank || group.starts_with("misfire"),
+                min_open: word(5) == lowest,
+                max_open: word(7) == highest,
             }
         })
         .collect()
@@ -251,5 +264,25 @@ mod tests {
         let r = decode_records(&rec);
         assert!(!r[0].completed);
         assert!(r[1].completed);
+    }
+
+    #[test]
+    fn open_limits_are_the_raw_extremes() {
+        // Upper limit only: misfire count 0..10 (minimum is raw 0).
+        let r = &decode_records(&encode_record(0xA2, 0x0B, 0x24, 3, 0, 10))[0];
+        assert!(r.min_open && !r.max_open);
+        // Lower limit only: catalyst ratio with maximum at raw 0xFFFF.
+        let r = &decode_records(&encode_record(0x21, 0x80, 0x01, 40, 20, 0xFFFF))[0];
+        assert!(!r.min_open && r.max_open);
+        // Two real limits, unsigned and signed (raw -32768 / 32767 are the open ends).
+        let r = &decode_records(&encode_record(0x01, 0x01, 0x0A, 3690, 2459, 4918))[0];
+        assert!(!r.min_open && !r.max_open);
+        let r = &decode_records(&encode_record(0x01, 0x02, 0x81, 5, (-10i16) as u16, 10))[0];
+        assert!(!r.min_open && !r.max_open);
+        let r = &decode_records(&encode_record(0x01, 0x03, 0x81, 5, 0x8000, 0x7FFF))[0];
+        assert!(r.min_open && r.max_open);
+        // Signed 0 is a real limit, not the lowest number.
+        let r = &decode_records(&encode_record(0x01, 0x04, 0x81, 5, 0, 10))[0];
+        assert!(!r.min_open);
     }
 }
