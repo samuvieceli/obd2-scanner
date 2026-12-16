@@ -19,12 +19,10 @@ The project's current status (beta version, next car test, owner actions) lives 
 | 2026-12-02 | Connection | Close the Bluetooth LE connection when opening times out? | Test with a real adapter before deciding. | open |
 | 2026-12-02 | Trips and pre-purchase | Should the battery test's start step wait for the Skip button? | Yes, let the person choose when to skip. | open |
 | 2026-12-02 | Trips and pre-purchase | Should time with the engine off count toward trip A/B? | Count it in the total and distinguish it from engine-on time. | open |
-| 2026-12-02 | Data | Confirm the formula for PID 0x54 in J1979? | Check the standard before changing the formula. | open |
 | 2026-12-02 | Data | When should the “speed unavailable” warning appear in a hybrid or during DPF regeneration? | Check real examples before deciding when to warn. | open |
 | 2026-12-02 | Data | Filter invalid values such as 16383 RPM and 0 V? | Ignore readings confirmed invalid and indicate when data is missing. | open |
 | 2026-12-02 | Data | Warn about overheating with the engine off and no RPM reading? | Decide after testing with valid temperature data. | open |
 | 2026-12-02 | Data | Add `fuel_low` and `mixture_unverified` to the manual's table? | Yes, with a plain-language explanation. | open |
-| 2026-12-02 | Interface | Confirm that the first-run safety notice opens at the top with focus on the title? | Verify the fix from PR #159 on Windows. | open |
 | 2026-12-03 | Connection | Make the simulator imitate two control units answering and the delay the response digit causes, to test the return to standard mode without a car? | Yes: it only changes tests and the demo. | open |
 | 2026-12-03 | Diagnosis | Keep the last mixture result on screen during hard acceleration and engine braking, as the manual and code comments promise, or fix the manual? | Keep it (for up to 1 minute, like idle and catalyst); today the notice disappears and comes back at every overtake. | open |
 | 2026-12-03 | Diagnosis | Adjust rules for start-stop (alternator grace period), cold starts (below 10 °C), fuel change on flex cars, DPF regeneration and fuel cut in the O2 sensor test? | Check against real recordings before changing limits. | open |
@@ -35,9 +33,7 @@ The project's current status (beta version, next car test, owner actions) lives 
 | 2026-12-03 | Interface | Give charts a text description for screen readers (name, last, minimum, maximum)? | Yes, it is small and does not change the screen. | open |
 | 2026-12-05 | Feature expansion | Direct link from hints (`findings`) to the matching Focused Dashboard, Guided Test, or Chart? | Yes: reduces navigation friction by taking the user straight to the confirmation tool. | open |
 | 2026-12-05 | Feature expansion | Longitudinal "Health over time" panel per vehicle (minimum cranking voltage, LTFT drift, warm-up, and peaks)? | Yes: reuses already saved history (`drives`, pre-purchase checks, and reports) to detect gradual wear. | open |
-| 2026-12-05 | Feature expansion | One-click quick post-connection check on the Connection screen (codes, check-engine light, readiness, and battery in ~2 s)? | Yes: reuses the lightweight pre-purchase step with a plain-language traffic light. | open |
-| 2026-12-05 | Feature expansion | Support for manufacturer (`mfr_*`) and calculated (`calc_*`) parameters in alert/black-box rules plus a session alert history? | Yes: leverages channels already being read and avoids losing alerts after the notice leaves the screen. | open |
-| 2026-12-05 | Feature expansion | "Copy ready prompt for AI" button (respecting Private mode) and visual margin bars in Mode 06? | Yes: makes MCP use easier and highlights passed tests close to the limit. | open |
+| 2026-12-05 | Feature expansion | Support for manufacturer (`mfr_*`) and calculated (`calc_*`) parameters in alert rules plus a session alert history? (the black box mentioned before was removed in PR #221) | Yes: leverages channels already being read and avoids losing alerts after the notice leaves the screen. | open |
 | 2026-12-07 | Platforms | Implement and package a Windows ARM (ARM64) version of the app? | Yes: leverage the current Windows codebase via CI builds and test on ARM hardware (or release initially as experimental without physical hardware testing). | open |
 | 2026-12-07 | Platforms | Implement and package a Linux version (adapting PDF export, keep-screen-on, USB/Bluetooth permissions, and packaging)? | Yes, as a separate step after Windows x64, starting with virtual-machine testing and volunteer car validation before declaring stable support. | open |
 

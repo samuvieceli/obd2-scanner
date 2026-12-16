@@ -23,6 +23,10 @@ Decisions already settled (`done` or `declined`) and lower-impact audit findings
 | 2026-12-03 | Saving | Clear at startup the temporary PDF report (it holds the VIN) left behind after a crash? | Yes: today it is only removed at the next PDF. | done |
 | 2026-12-02 | CI | Approve the silent installation test on Windows? | Track the result as an informational check. | done |
 | 2026-12-02 | Saving | Include performance, pre-purchase results, and trip history in backups? | Include all three and test restoration. | declined (moot: backups were removed in PR #221 (General Review, 2026-12-08)) |
+| 2026-12-02 | Data | Confirm the formula for PID 0x54 in J1979? | Matches the public table (Wikipedia, "OBD-II PIDs": signed, in Pa); paid standard not checked (full review 2026-12-15). | done |
+| 2026-12-02 | Interface | Confirm that the first-run safety notice opens at the top with focus on the title? | Not a decision: became an item in Route 1 of TESTAR-NO-WINDOWS.md (full review 2026-12-15). | done |
+| 2026-12-05 | Feature expansion | One-click quick post-connection check on the Connection screen (codes, check-engine light, readiness, and battery in ~2 s)? | Done in PR #253: the check runs by itself on connecting, on the Connection screen. | done |
+| 2026-12-05 | Feature expansion | "Copy ready prompt for AI" button (respecting Private mode) and visual margin bars in Mode 06? | Ready prompt: PR #251 ("Ask an AI", respects Private mode). Margin bars: PR #350. | done |
 
 ## Lower-impact audit findings
 
