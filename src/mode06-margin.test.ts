@@ -27,6 +27,24 @@ describe("Mode 06 margin", () => {
     expect(mode06Margin({ ...catalyst, value: 21 })).toEqual({ position: undefined, near: true });
   });
 
+  it("handles the cases from the second AI review (signed open floor, limit of zero, exactly 10%)", () => {
+    // Signed: open minimum -32768, upper limit 100. A value of 0 is far from 100.
+    const signedUpper = { ...base, uas_id: 0x81, value: 0, min: -32768, max: 100, min_open: true };
+    expect(mode06Margin(signedUpper)).toEqual({ position: 0, near: false });
+    expect(mode06Margin({ ...signedUpper, value: 95 })?.near).toBe(true);
+    expect(mode06Margin({ ...signedUpper, value: -5 })).toEqual({ position: undefined, near: false });
+    // Real minimum 0 with an open maximum: a pass exactly on the limit is near.
+    const zeroFloor = { ...base, uas_id: 0x81, value: 0, min: 0, max: 32767, max_open: true };
+    expect(mode06Margin(zeroFloor)?.near).toBe(true);
+    expect(mode06Margin({ ...zeroFloor, value: 1 })?.near).toBe(false);
+    // Range 10..110: exactly 10% from either end is not near; just inside is.
+    const band = { ...base, value: 100, min: 10, max: 110 };
+    expect(mode06Margin(band)?.near).toBe(false);
+    expect(mode06Margin({ ...band, value: 20 })?.near).toBe(false);
+    expect(mode06Margin({ ...band, value: 100.5 })?.near).toBe(true);
+    expect(mode06Margin({ ...band, value: 19.5 })?.near).toBe(true);
+  });
+
   it("never flags a failed, unfinished, limitless or older test", () => {
     expect(mode06Margin({ ...base, value: 610, passed: false })).toEqual({ position: 1, near: false });
     expect(mode06Margin({ ...base, completed: false })).toBeNull();
