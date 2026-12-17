@@ -1563,3 +1563,42 @@ fn read_live_pids_preserves_negative_response_with_headers() {
         Err(ObdError::NegativeResponse(0x12))
     ));
 }
+
+#[test]
+fn ambiguous_stop_proof_never_transmits_clear() {
+    for (rpm, speed) in [
+        ("41 0C 00 00 41 0C 10 00", "41 0D 00"),
+        ("41 0C 00 00", "410D00410D32"),
+        ("41 0C 00 00\0", "41 0D 00"),
+        ("410C0000", "41 0D 00\r?garbled"),
+        ("410C0000\r41 0C 00 00 FF", "410D00"),
+    ] {
+        let t = ScriptedTransport::new()
+            .expect("010C", &format!("{rpm}\r>"))
+            .expect("010D", &format!("{speed}\r>"))
+            .expect("04", "44\r>");
+        let mut elm = Elm327::new(Box::new(t), fast_config());
+        let sent = Arc::new(Mutex::new(vec![]));
+        let log = sent.clone();
+        elm.set_logger(Box::new(move |d, s| {
+            if matches!(d, LogDirection::Tx) {
+                log.lock().unwrap().push(s.to_owned())
+            }
+        }));
+        assert!(elm.clear_dtcs().is_err(), "{rpm:?} {speed:?}");
+        assert!(!sent.lock().unwrap().iter().any(|c| c == "04"));
+    }
+}
+
+#[test]
+fn changing_connection_revokes_confirmation_after_reads() {
+    let t = ScriptedTransport::new()
+        .expect("010C", "410C0000\r>")
+        .expect("010D", "410D00\r>")
+        .expect("04", "44\r>");
+    let mut elm = Elm327::new(Box::new(t), fast_config());
+    assert!(matches!(
+        elm.clear_dtcs_if(|| false),
+        Err(ObdError::NotConnected)
+    ));
+}

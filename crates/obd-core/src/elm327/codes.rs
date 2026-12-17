@@ -80,6 +80,11 @@ impl Elm327 {
     /// car standing still: refused with [`ObdError::Refused`]`("engine_running")`
     /// otherwise, or when the car does not say (see [`Self::engine_running`]).
     pub fn clear_dtcs(&mut self) -> Result<()> {
+        self.clear_dtcs_if(|| true)
+    }
+
+    /// Check the caller's connection token again after the two blocking reads.
+    pub fn clear_dtcs_if(&mut self, current: impl FnOnce() -> bool) -> Result<()> {
         // Bound both checks together, without shortening the wait for the clear itself.
         let deadline = self.command_deadline(Duration::from_secs(2))?;
         let previous = self.deadline.replace(deadline);
@@ -92,6 +97,9 @@ impl Elm327 {
             Err(error) => return Err(error),
         }
         self.remaining(deadline)?;
+        if !current() {
+            return Err(ObdError::NotConnected);
+        }
         // Some units take seconds to erase: a short wait would report a
         // failure for a clear that did happen (and invite a second one).
         let wait = Duration::from_millis(self.config.command_timeout_ms.max(CLEAR_TIMEOUT_MS));
@@ -186,10 +194,20 @@ impl Elm327 {
         let missing_pid = messages.iter().any(|message| message == &[0x41]);
         let msgs = filter_responses(messages, 0x01, &[pid])?;
         let mut best: Option<PidValue> = None;
-        let malformed_reply = lines.iter().any(|line| {
-            let hex: String = line.chars().filter(|c| !c.is_whitespace()).collect();
-            hex.starts_with("41") && crate::response::parse_hex_line(line).is_none()
-        });
+        // Automatic formatting and headers off: one exact reply per line.
+        // A permissive decoder may use a prefix for display, never as proof of a stop.
+        let required = if pid == 0x0c { 4 } else { 3 };
+        let malformed_reply = raw
+            .split(['\r', '\n'])
+            .any(|line| line.trim_start_matches('\0').contains('\0'))
+            || !raw.is_ascii()
+            || lines.iter().any(|line| {
+                if line.eq_ignore_ascii_case("NO DATA") {
+                    return false;
+                }
+                !crate::response::parse_hex_line(line)
+                    .is_some_and(|bytes| bytes.len() == required && bytes.starts_with(&[0x41, pid]))
+            });
         let mut decode_error =
             (missing_pid || malformed_reply).then_some(ObdError::Refused("engine_unknown"));
         for m in &msgs {
