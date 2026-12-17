@@ -247,8 +247,8 @@ function milDistance(d: CheckData): CheckItem {
 
 const codesOf = (list: { code: string }[]) => [...new Set(list.map((c) => c.code))];
 
-/** Codes read with the engine off, or the later read when that one failed. */
-const firstCodes = (d: CheckData) => d.dtcs ?? d.dtcsAfter;
+/** Preserve positives from either stage. Novelty requires a separate baseline. */
+const observedCodes = (d: CheckData) => d.dtcs && d.dtcsAfter ? mergeDtcReports(d.dtcs, d.dtcsAfter) : d.dtcs ?? d.dtcsAfter;
 function promotedCodes(d: CheckData): string[] {
   if (!d.dtcs || !d.dtcsAfter || d.dtcs.storedAvailable === false) return [];
   const pending = new Set(codesOf(d.dtcs.pending));
@@ -257,7 +257,7 @@ function promotedCodes(d: CheckData): string[] {
 }
 
 function permanent(d: CheckData): CheckItem {
-  const dtcs = firstCodes(d);
+  const dtcs = observedCodes(d);
   if (!dtcs) return item("permanent", "history", "unknown", {}, "notRead");
   // "None" from a car that does not report them is "not checked", not "ok".
   if (dtcs.permanentSupported === false && !dtcs.permanent.length) return item("permanent", "history", "unknown", {}, dtcs.quality?.[2] === "unsupported" || !dtcs.quality ? "notSupported" : "notRead");
@@ -273,7 +273,7 @@ function permanent(d: CheckData): CheckItem {
 }
 
 function storedCodes(d: CheckData): CheckItem {
-  const dtcs = firstCodes(d);
+  const dtcs = observedCodes(d);
   if (!dtcs) {
     // The list could not be read, but the light or the count still tell something.
     if ((d.readiness?.dtc_count ?? 0) > 0) return item("stored", "codes", "warn", { n: d.readiness!.dtc_count }, "countOnly");
@@ -281,10 +281,8 @@ function storedCodes(d: CheckData): CheckItem {
     return item("stored", "codes", "unknown", {}, "notRead");
   }
   const promoted = promotedCodes(d);
-  const stored = [...codesOf(dtcs.stored), ...promoted];
+  const stored = codesOf(dtcs.stored);
   if (promoted.length) return item("stored", "codes", "bad", { n: promoted.length }, "promoted", stored);
-  if (!stored.length && d.dtcsAfter?.stored.length && dtcs.storedAvailable === false)
-    return item("stored", "codes", "bad", { n: d.dtcsAfter.stored.length }, "bad", codesOf(d.dtcsAfter.stored));
   if (stored.length) return item("stored", "codes", "bad", { n: stored.length }, "bad", stored);
   // Light on without a generic code: usually a carmaker's own code.
   if (d.readiness?.mil_on) return item("stored", "codes", "warn", {}, "milOnly");
@@ -295,7 +293,7 @@ function storedCodes(d: CheckData): CheckItem {
 }
 
 function pendingCodes(d: CheckData): CheckItem {
-  const dtcs = firstCodes(d);
+  const dtcs = observedCodes(d);
   if (!dtcs || (dtcs.pendingAvailable === false && !dtcs.pending.length)) return item("pending", "codes", "unknown", {}, "notRead");
   const pending = codesOf(dtcs.pending);
   return pending.length ? item("pending", "codes", "warn", { n: pending.length }, "warn", pending) : item("pending", "codes", "ok");

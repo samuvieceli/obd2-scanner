@@ -408,6 +408,8 @@ export function mount(root: HTMLElement) {
     const log = applyCuts(fullLog, m.cuts);
     const a = analysisOf(m, log);
     let edits: Promise<void> = Promise.resolve();
+    let goingBack = false;
+    const enqueue = (work: () => Promise<void>) => edits = queueJourneyEdit(work) ?? edits;
     const ownerAllowed = () => profile().id === m.profileId && canImportVehicleData();
     const saveMeta = async (key: "name" | "note", ev: Event) => {
       const input = ev.target as HTMLInputElement | HTMLTextAreaElement;
@@ -416,7 +418,7 @@ export function mount(root: HTMLElement) {
         return toast(t("carSave.importBlocked"), "info");
       }
       const value = input.value;
-      edits = queueJourneyEdit(async () => {
+      await enqueue(async () => {
         const draft = { ...m, [key]: value };
         const saved = ownerAllowed() && await saveJourney(draft, undefined, ownerAllowed).catch(() => false);
         if (!ownerAllowed()) return;
@@ -425,8 +427,7 @@ export function mount(root: HTMLElement) {
           if (input.value === value) input.value = m[key];
           toast(t("journey.editFailed"), "error");
         }
-      }) ?? edits;
-      await edits;
+      });
     };
     const canEdit = canImportVehicleData();
     const nameIn = h("input", {
@@ -484,6 +485,7 @@ export function mount(root: HTMLElement) {
           { class: "page-head" },
           h("h2", { tabindex: "-1", "data-focus-id": "journey-analysis-title" }, t("journey.analysisTitle")),
           button(t("journey.back"), async () => {
+            goingBack = true;
             await edits;
             if (current()) { openId = null; await renderMain(); }
           }, "ghost"),
@@ -500,7 +502,7 @@ export function mount(root: HTMLElement) {
           imageBtn,
         ),
       ),
-      temporary ? "" : trimSection(m, fullLog),
+      temporary ? "" : trimSection(m, fullLog, enqueue, () => goingBack),
       h(
         "div",
         { class: "two-col" },
@@ -559,7 +561,7 @@ export function mount(root: HTMLElement) {
   };
 
   /** "Cortar a viagem": keep only a stretch, or take a part out (a stop at the pump). */
-  const trimSection = (m: JourneyMeta, fullLog: JourneyLog): HTMLElement => {
+  const trimSection = (m: JourneyMeta, fullLog: JourneyLog, enqueue: (work: () => Promise<void>) => Promise<void>, leaving: () => boolean): HTMLElement => {
     const end = fullLog.rows[fullLog.rows.length - 1]?.[0] ?? 0;
     let from = 0;
     let to = end;
@@ -593,13 +595,15 @@ export function mount(root: HTMLElement) {
       if (!allowed()) return;
       const l = applyCuts(fullLog, cuts);
       if (l.rows.length < 30) return toast(t("journey.trim.tooShort"), "info");
-      await queueJourneyEdit(async () => {
+      await enqueue(async () => {
         if (!allowed()) return;
         const draft = { ...m, cuts };
         setJourneyTotals(draft, l);
         const saved = await saveJourney(draft, undefined, allowed).catch(() => false);
         if (!allowed()) return;
         if (!saved) return toast(t("journey.editFailed"), "error");
+        Object.assign(m, draft);
+        if (leaving()) return;
         ++renderSeq;
         renderAnalysis(draft, fullLog);
       });

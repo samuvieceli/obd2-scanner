@@ -1653,3 +1653,120 @@ fn later_reset_is_not_partial_support() {
         assert_eq!(elm.vehicle_contacts(), 0);
     }
 }
+
+#[test]
+fn incomplete_second_unit_or_invalid_count_is_not_empty_success() {
+    use obd_core::elm327::DtcQuality;
+    for reply in [
+        "43 00\r00A\r0: 43 04 03 01 03 02\r>",
+        "43 01 00 00\r>",
+        "43 00\r1: 00 00\r>",
+        "43 00\rGARBLED\r>",
+    ] {
+        let t = ScriptedTransport::new().expect("03", reply);
+        let mut elm = Elm327::new(Box::new(t), fast_config());
+        elm.info.protocol_number = "6".into();
+        assert_eq!(
+            elm.read_dtc_service(3).unwrap().quality,
+            DtcQuality::Partial,
+            "{reply:?}"
+        );
+    }
+}
+
+#[test]
+fn cancellation_during_logging_blocks_the_actual_clear_write() {
+    use obd_core::transport::Transport;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    struct Spy(ScriptedTransport);
+    impl Transport for Spy {
+        fn write_all(&mut self, data: &[u8]) -> obd_core::Result<()> {
+            assert_ne!(data, b"04\r");
+            self.0.write_all(data)
+        }
+        fn read(
+            &mut self,
+            buf: &mut [u8],
+            timeout: std::time::Duration,
+        ) -> obd_core::Result<usize> {
+            self.0.read(buf, timeout)
+        }
+        fn describe(&self) -> String {
+            "test".into()
+        }
+    }
+    for cancel in [false, true] {
+        let t = ScriptedTransport::new()
+            .expect("010C", "410C0000\r>")
+            .expect("010D", "410D00\r>");
+        let mut elm = Elm327::new(Box::new(Spy(t)), fast_config());
+        let flag = Arc::new(AtomicBool::new(false));
+        if cancel {
+            elm.set_cancellation(flag.clone());
+        }
+        let changed = flag.clone();
+        elm.set_logger(Box::new(move |dir, cmd| {
+            if dir == LogDirection::Tx && cmd == "04" {
+                changed.store(true, Ordering::Release);
+            }
+        }));
+        assert!(matches!(
+            elm.clear_dtcs_if(|| cancel || !flag.load(Ordering::Acquire)),
+            Err(ObdError::NotConnected)
+        ));
+    }
+}
+
+#[test]
+fn only_unambiguous_pairs_prove_a_stop() {
+    let mut stops = 0;
+    let mut count = 0;
+    for (i, rpm) in [
+        "41 0C 00 00",
+        "410C0000",
+        "41 0C 00 00\r41 0C 00 00",
+        "41 0C 00 01",
+        "41 0C 01 00\r41 0C 00 00",
+        "41 0C 00 00\r41 0C 01 00",
+        "NO DATA",
+        "7F 01 11",
+        "41 0C 00",
+        "LV RESET",
+        "41 0C 00 00\rBUS ERROR",
+        "41 0C 00 00\r7F 01 11",
+    ]
+    .iter()
+    .enumerate()
+    {
+        for (j, speed) in [
+            "41 0D 00",
+            "410D00",
+            "41 0D 00\r41 0D 00",
+            "41 0D 01",
+            "41 0D 32\r41 0D 00",
+            "41 0D 00\r41 0D 32",
+            "NO DATA",
+            "7F 01 11",
+            "41 0D",
+            "ELM327 v1.5",
+            "41 0D 00\rBUS ERROR",
+            "41 0D 00\r7F 01 11",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let t = ScriptedTransport::new()
+                .expect("010C", &format!("{rpm}\r>"))
+                .expect("010D", &format!("{speed}\r>"));
+            let mut e = Elm327::new(Box::new(t), ElmConfig::default());
+            let result = e.engine_running();
+            let stopped = matches!(result, Ok(false));
+            if stopped {
+                stops += 1;
+            }
+            count += 1;
+            assert_eq!(stopped, i < 3 && j < 3, "{i},{j}: {result:?}");
+        }
+    }
+    assert_eq!((count, stops), (144, 9));
+}

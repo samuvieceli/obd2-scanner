@@ -371,6 +371,7 @@ it("restores a derived peak and rebuilds prior alerts after a rule edit", async 
     await go(20);
     await go(10);
     expect(state.minmax.running.calc_fuel_flow).toEqual([3,12]);
+    expect(state.history.get("calc_fuel_flow")?.v).toEqual([3,12,3,3,3,3,3,3,3,3,3]);
     await go(20);
     prefs.saveProfile({alerts:original.map(r=>r.key==="coolant_temp"?{...r,above:115}:r)});
     await go(10);

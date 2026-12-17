@@ -75,7 +75,13 @@ pub(crate) async fn clear_dtcs(
             return Err(ObdError::Refused("engine_unknown"));
         }
         elm.clear_dtcs_if(|| {
-            state.link_revision.load(Ordering::Relaxed) == link_revision
+            state
+                .worker
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|worker| worker.connection_id == connection_id)
+                && state.link_revision.load(Ordering::Relaxed) == link_revision
                 && !state.terminal_changed_setup.load(Ordering::Relaxed)
         })
     })

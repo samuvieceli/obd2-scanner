@@ -28,15 +28,14 @@ impl Elm327 {
         }
         self.standard_addressing()?;
         let mut codes = Vec::new();
-        let messages = match self.reply_messages(&format!("{mode:02X}")) {
-            Ok(messages) => messages,
-            Err(ObdError::NoData) => vec![],
-            Err(ObdError::UnknownCommand) if mode != 3 => vec![],
+        let (messages, mut incomplete) = match self.checked_reply_messages(&format!("{mode:02X}")) {
+            Ok(answer) => answer,
+            Err(ObdError::NoData) => (vec![], false),
+            Err(ObdError::UnknownCommand) if mode != 3 => (vec![], false),
             Err(e) => return Err(e),
         };
         let can = self.info.is_can();
-        let (mut valid, mut incomplete, mut unsupported, mut refused) =
-            (false, false, false, false);
+        let (mut valid, mut unsupported, mut refused) = (false, false, false);
         for m in messages {
             if m.starts_with(&[0x7f, mode]) {
                 refused = true;
@@ -61,7 +60,11 @@ impl Elm327 {
                 continue;
             }
             valid = true;
-            for d in decode_dtc_response(data, can) {
+            let decoded = decode_dtc_response(data, can);
+            if can && decoded.len() != usize::from(data[0]) {
+                incomplete = true;
+            }
+            for d in decoded {
                 if !codes.contains(&d) {
                     codes.push(d)
                 }
@@ -143,13 +146,13 @@ impl Elm327 {
             Err(error) => return Err(error),
         }
         self.remaining(deadline)?;
-        if !current() {
-            return Err(ObdError::NotConnected);
-        }
         // Some units take seconds to erase: a short wait would report a
         // failure for a clear that did happen (and invite a second one).
         let wait = Duration::from_millis(self.config.command_timeout_ms.max(CLEAR_TIMEOUT_MS));
-        let lines = clean_lines(&self.raw_command_before("04", wait, Some(deadline))?, "04");
+        let lines = clean_lines(
+            &self.raw_command_before("04", wait, Some(deadline), current)?,
+            "04",
+        );
         check_errors(&lines)?;
         let mut msgs = assemble_messages(&lines);
         // "Response pending" (7F 04 78): the unit is still erasing and will

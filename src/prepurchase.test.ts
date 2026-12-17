@@ -142,7 +142,7 @@ describe("pre-purchase check", () => {
 
   it("stored, pending and new codes", () => {
     const d = { ...healthy(), dtcs: report(["P0301"], ["P0171"]), dtcsAfter: report(["P0301", "P0300"], ["P0171"]) };
-    expect(light(d, "stored")).toMatchObject({ light: "bad", codes: ["P0301"] });
+    expect(light(d, "stored")).toMatchObject({ light: "bad", codes: ["P0301", "P0300"] });
     expect(light(d, "pending").light).toBe("warn");
     expect(light(d, "new_codes")).toMatchObject({ light: "bad", codes: ["P0300"] });
     expect(light({ ...healthy(), dtcsAfter: report([], ["P0300"]) }, "new_codes").light).toBe("warn");
@@ -376,6 +376,11 @@ describe("evidence per service, unit and bank", () => {
         expect(read({mode06},"catalyst")).toMatchObject({light:"warn",text:"catalyst_test_failed",values:{bank}});
       }
     }
+  });
+  it("shows later confirmed codes when the initial pending read failed", () => {
+    const d = { dtcs: { ...report(), pendingAvailable: false }, dtcsAfter: report(["P0301"]) };
+    expect(read(d, "stored")).toMatchObject({ light: "bad", codes: ["P0301"] });
+    expect(read(d, "new_codes").light).toBe("unknown");
   });
   it("preserves incomplete services and positive codes across both reads", () => {
     const partial: DtcReport = { ...report(["P0300"]), storedAvailable: false, quality: ["partial", "complete", "complete"] };

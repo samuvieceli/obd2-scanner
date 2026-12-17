@@ -8,6 +8,7 @@ import { sampleAges, sampleRpm } from "./playback-frame";
 import { playbackFaults } from "./playback-faults";
 
 const TICK_MS = 50;
+const DERIVED = ["calc_fuel_flow", "calc_economy"] as const;
 const FINDINGS_WINDOW_MS = 120_000;
 const CHECKPOINT_INTERVAL_MS = 10_000;
 const FRAMES_PER_TICK = 256;
@@ -46,6 +47,8 @@ export interface Playback {
   faultIndex: number | null;
   nextFault: number;
   checkpoints: PlaybackCheckpoint[];
+  /** One pair per visited frame, shared across checkpoints. NaN represents a gap. */
+  derived: Float64Array[];
   nextCheckpoint: number;
   rebuild?: boolean;
   findingsStatus: "pending" | "ready" | "unavailable";
@@ -101,6 +104,11 @@ function emitUpTo(p: Playback, ms: number, rate: number, maxFrames = FRAMES_PER_
       missing: f.missing ?? [],
       precise: f.precise, deferred: [], rate_hz: rate,
     });
+    const idx = p.idx - 1;
+    const block = p.derived[Math.floor(idx / FRAMES_PER_TICK)] ??= new Float64Array(FRAMES_PER_TICK * DERIVED.length);
+    const offset = idx % FRAMES_PER_TICK * DERIVED.length;
+    block[offset] = state.latest.calc_fuel_flow ?? NaN;
+    block[offset + 1] = state.latest.calc_economy ?? NaN;
   }
   return p.idx >= frames.length || frames[p.idx].t_ms > ms;
 }
@@ -233,6 +241,27 @@ function restoreCheckpoint(p: Playback, cp: PlaybackCheckpoint, rate: number) {
       }
     }
     prevPrecise = f.precise === true;
+    const block = p.derived[Math.floor(i / FRAMES_PER_TICK)];
+    const offset = i % FRAMES_PER_TICK * DERIVED.length;
+    for (let j = 0; j < DERIVED.length; j++) {
+      const key = DERIVED[j];
+      const value = block[offset + j];
+      if (!Number.isFinite(value)) {
+        missing.add(key);
+        continue;
+      }
+      let series = state.history.get(key);
+      if (!series) {
+        series = { t: [], v: [] };
+        state.history.set(key, series);
+      }
+      series.t.push(t);
+      series.v.push(value);
+      if (i === cp.idx - 1) {
+        state.latest[key] = value;
+        state.sampleTimes[key] = t;
+      }
+    }
     for (const key of missing) {
       const s = state.history.get(key);
       if (s && s.v.at(-1) !== null) {
@@ -344,6 +373,7 @@ export function startPlayback(name: string, session: Session) {
     faultIndex: null,
     nextFault: 0,
     checkpoints: buildCheckpoints(session),
+    derived: [],
     nextCheckpoint: 1,
     findingsStatus: "pending",
   };

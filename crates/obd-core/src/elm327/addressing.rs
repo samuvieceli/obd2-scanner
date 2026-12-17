@@ -70,6 +70,11 @@ impl Elm327 {
     }
 
     pub(super) fn reply_messages(&mut self, cmd: &str) -> Result<Vec<Vec<u8>>> {
+        self.checked_reply_messages(cmd)
+            .map(|(messages, _)| messages)
+    }
+
+    pub(super) fn checked_reply_messages(&mut self, cmd: &str) -> Result<(Vec<Vec<u8>>, bool)> {
         self.restore_standard_headers()?;
         let lines = self.command_with_retry(cmd)?;
         if self.info.is_can() && has_interleaved_frames(&lines) {
@@ -81,9 +86,14 @@ impl Elm327 {
             self.restore_headers = true;
             let headed = self.command_with_retry(cmd);
             self.restore_standard_headers()?;
-            Ok(assemble_can_with_headers(&headed?))
+            let mut incomplete = false;
+            let messages = crate::response::checked_can_with_senders(&headed?, &mut incomplete);
+            Ok((
+                messages.into_iter().map(|(_, data)| data).collect(),
+                incomplete,
+            ))
         } else {
-            Ok(assemble_messages(&lines))
+            Ok(crate::response::checked_messages(&lines))
         }
     }
 

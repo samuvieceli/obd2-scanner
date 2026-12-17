@@ -302,6 +302,10 @@ impl Filter {
         match v {
             Value::Object(map) => {
                 let old = std::mem::take(map);
+                let ble = old
+                    .get("kind")
+                    .and_then(Value::as_str)
+                    .is_some_and(|v| v.eq_ignore_ascii_case("ble"));
                 let id_pair = matches!(old.get("key"), Some(Value::String(k)) if sensitive_key(k));
                 let mut out = Map::new();
                 for (k, mut x) in old {
@@ -312,7 +316,10 @@ impl Filter {
                     if (sensitive_key(&k) && !vin_info) || (id_pair && k != "key") {
                         continue;
                     }
-                    if k == "adapter"
+                    if ble && matches!(k.as_str(), "name" | "id") {
+                        continue;
+                    }
+                    if matches!(k.as_str(), "adapter" | "transport")
                         && let Some(label) = x.as_str()
                     {
                         x = Value::String(self.adapter(label));
@@ -904,6 +911,18 @@ mod tests {
             assert_eq!(info["code"], "P0171");
             assert_eq!(info["protocol"], "ISO-9141");
         }
+    }
+
+    #[test]
+    fn nested_ble_identity_does_not_leave_the_private_diary() {
+        let mut event = serde_json::json!({"target":{"kind":"ble","name":"Orchid Den","id":"Garden Blue"},"adapter":{"transport":"BLE Orchid Den","protocol":"CAN"}});
+        let original = event.clone();
+        Filter::new(Privacy::Full, Vec::<String>::new()).apply(&mut event);
+        assert_eq!(event, original);
+        Filter::new(Privacy::Private, Vec::<String>::new()).apply(&mut event);
+        assert_eq!(event["target"], serde_json::json!({"kind":"ble"}));
+        assert_eq!(event["adapter"]["transport"], "ELM327 (BLE)");
+        assert_eq!(event["adapter"]["protocol"], "CAN");
     }
 
     #[test]

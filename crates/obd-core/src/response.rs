@@ -219,6 +219,12 @@ impl CanMessage {
 /// Turns cleaned lines into complete messages, joining CAN multi-frame answers.
 /// Numbered sequences require the length line to detect a missing final frame.
 pub fn assemble_messages(lines: &[String]) -> Vec<Vec<u8>> {
+    checked_messages(lines).0
+}
+
+/// Preserve evidence of lost fragments alongside the other units' usable data.
+pub(crate) fn checked_messages(lines: &[String]) -> (Vec<Vec<u8>>, bool) {
+    let mut incomplete = false;
     let mut messages = Vec::new();
     let mut multi: Option<CanMessage> = None;
 
@@ -227,6 +233,7 @@ pub fn assemble_messages(lines: &[String]) -> Vec<Vec<u8>> {
         if compacted.len() == 3
             && let Ok(len) = usize::from_str_radix(&compacted, 16)
         {
+            incomplete |= multi.is_some();
             multi = Some(CanMessage::new(len, Vec::new(), 0));
         } else if let Some((index, rest)) = split_frame_index(line) {
             if let Some(message) = &mut multi {
@@ -238,13 +245,17 @@ pub fn assemble_messages(lines: &[String]) -> Vec<Vec<u8>> {
                 if message.complete() {
                     messages.extend(multi.take().and_then(CanMessage::finish));
                 }
+            } else {
+                incomplete = true;
             }
         } else if let Some(bytes) = parse_hex_line(line) {
-            multi = None;
+            incomplete |= multi.take().is_some();
             messages.push(bytes);
+        } else {
+            incomplete = true;
         }
     }
-    messages
+    (messages, incomplete || multi.is_some())
 }
 
 /// With headers off, two units sending long answers at the same time (for
@@ -287,6 +298,14 @@ pub fn assemble_can_with_headers(lines: &[String]) -> Vec<Vec<u8>> {
 }
 
 pub fn assemble_can_with_senders(lines: &[String]) -> Vec<(u32, Vec<u8>)> {
+    let mut incomplete = false;
+    checked_can_with_senders(lines, &mut incomplete)
+}
+
+pub(crate) fn checked_can_with_senders(
+    lines: &[String],
+    incomplete: &mut bool,
+) -> Vec<(u32, Vec<u8>)> {
     let mut by_unit: Vec<(u32, CanMessage)> = Vec::new();
     for line in lines {
         let line = compact(line);
@@ -294,18 +313,22 @@ pub fn assemble_can_with_senders(lines: &[String]) -> Vec<(u32, Vec<u8>)> {
         // line odd-length; a 29-bit identifier uses eight digits.
         let header_len = if line.len().is_multiple_of(2) { 8 } else { 3 };
         let Some((unit, payload)) = line.split_at_checked(header_len) else {
+            *incomplete = true;
             continue;
         };
         let Ok(id) = u32::from_str_radix(unit, 16) else {
+            *incomplete = true;
             continue;
         };
         if id > if header_len == 3 { 0x7FF } else { 0x1FFFFFFF } {
+            *incomplete = true;
             continue;
         }
         let Some(data) = parse_hex_line(payload) else {
+            *incomplete = true;
             continue;
         };
-        let Some(&pci) = data.first() else { continue };
+        let pci = data[0];
         let previous = by_unit.iter_mut().rev().find(|(sender, _)| *sender == id);
         match pci >> 4 {
             0 | 1 => {
@@ -318,10 +341,14 @@ pub fn assemble_can_with_senders(lines: &[String]) -> Vec<(u32, Vec<u8>)> {
                     let length = (pci & 0x0F) as usize;
                     if let Some(bytes) = data.get(1..1 + length) {
                         by_unit.push((id, CanMessage::new(length, bytes.to_vec(), 0)));
+                    } else {
+                        *incomplete = true;
                     }
                 } else if let Some(&low) = data.get(1) {
                     let length = (((pci & 0x0F) as usize) << 8) | usize::from(low);
                     by_unit.push((id, CanMessage::new(length, data[2..].to_vec(), 1)));
+                } else {
+                    *incomplete = true;
                 }
             }
             2 => {
@@ -329,11 +356,14 @@ pub fn assemble_can_with_senders(lines: &[String]) -> Vec<(u32, Vec<u8>)> {
                     && !message.complete()
                 {
                     message.append(pci & 0x0F, &data[1..]);
+                } else {
+                    *incomplete = true;
                 }
             }
-            _ => {}
+            _ => *incomplete = true,
         }
     }
+    *incomplete |= by_unit.iter().any(|(_, message)| !message.complete());
     by_unit
         .into_iter()
         .filter_map(|(sender, m)| Some((sender, m.finish()?)))

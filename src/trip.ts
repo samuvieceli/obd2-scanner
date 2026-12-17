@@ -411,7 +411,6 @@ export function initTrip(): () => void {
         Object.assign(trip, saved);
         Object.assign(speedFilter, filter);
         lastT = at;
-        if (at !== null) pushCalculated(at, { calc_fuel_flow: saved.lph, calc_economy: saved.kmpl });
         emit("trip");
       };
     }),

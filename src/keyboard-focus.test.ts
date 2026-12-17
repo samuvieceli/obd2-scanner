@@ -10,6 +10,8 @@ const mocks = vi.hoisted(() => ({
   setLive: vi.fn(),
   listJourneys: vi.fn(),
   deleteJourney: vi.fn(),
+  historyList: vi.fn(),
+  setPrivacy: vi.fn(),
   debugStatus: vi.fn(),
   debugDelete: vi.fn(),
   dataInfo: vi.fn(),
@@ -19,6 +21,9 @@ vi.mock("./api", () => ({
   isTauri: () => false,
   api: {
     setLive: mocks.setLive,
+    historyList: mocks.historyList,
+    setPrivacy: mocks.setPrivacy,
+    getPrivacy: async () => ({ persisted: "full", effective: "full", pending: false, diaryConfirmed: true }),
     debugStatus: mocks.debugStatus,
     debugDelete: mocks.debugDelete,
     dataInfo: mocks.dataInfo,
@@ -242,6 +247,26 @@ describe("foco de teclado e rolagem nos fluxos de interface (2B2)", () => {
     list.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     expect((document.activeElement as HTMLElement)?.dataset.focusId).toBe("chart-toggle");
     unmount?.();
+  });
+
+  it("blocks direct diary export while private mode is unconfirmed", async () => {
+    const { changeExportPrivacy, setExportPrivacy } = await import("./privacy");
+    const offs: (() => void)[] = [];
+    const sec = debugSection(offs);
+    withContent().append(sec);
+    try {
+      await flush();
+      mocks.setPrivacy.mockRejectedValueOnce(new Error("ipc"));
+      await expect(changeExportPrivacy("private")).rejects.toThrow("ipc");
+      const btn = [...sec.querySelectorAll("button")].find(b => b.textContent === t("debug.export"))!;
+      expect(btn.disabled).toBe(false);
+      btn.click();
+      await flush();
+      expect(mocks.historyList).not.toHaveBeenCalled();
+    } finally {
+      setExportPrivacy("private");
+      offs.forEach(f => f());
+    }
   });
 
   it("Modo desenvolvedor mantém foco no checkbox de sessão ao alternar seleção", async () => {

@@ -136,7 +136,7 @@ describe("Demo theme in-memory tracking", () => {
 
 describe("Terminal cleanup across cars and showAll copy", () => {
   it("clears output on disconnect/car switch and copies displayed logs when showAll is checked", async () => {
-    const { emit, pushLog, state } = await import("./store");
+    const { emit, pushLog, resetLiveData, state } = await import("./store");
     const { setLang, t } = await import("./i18n");
     const { mount } = await import("./views/terminal");
     setLang("pt-BR");
@@ -176,6 +176,12 @@ describe("Terminal cleanup across cars and showAll copy", () => {
     copyBtn.click();
     expect(write).toHaveBeenLastCalledWith(expect.stringContaining("LIVE_TRAFFIC_LINE"));
 
+    resetLiveData();
+    expect(state.logs).toHaveLength(0);
+    showAllCheck.checked = false;
+    showAllCheck.dispatchEvent(new Event("change"));
+    copyBtn.click();
+    expect(write).toHaveBeenLastCalledWith("");
     unmount();
 
     // Switching to another real car clears previous car's output (no VIN leak!)

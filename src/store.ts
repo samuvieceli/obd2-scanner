@@ -578,6 +578,7 @@ export function hasActiveTest(): boolean {
 
 export function resetLiveData() {
   state.vehicleEpoch++;
+  syncTraffic();
   resetDisplayedReadings();
   state.answeredLiveKeys.clear();
   deferredFuelKeys.clear();
