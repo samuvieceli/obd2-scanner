@@ -3,8 +3,7 @@
 // a position slider. Everything runs in the UI; the adapter is not used.
 import { api, type AutoEvent, type Session } from "./api";
 import { emit, pushFrame, resetDisplayedReadings, state } from "./store";
-import { addExtreme, copyExtremes, emptyExtremes, type Extremes } from "./extremes";
-import { sampleAges, sampleRpm } from "./playback-frame";
+import { copyExtremes, emptyExtremes, type Extremes } from "./extremes";
 import { playbackFaults } from "./playback-faults";
 
 const TICK_MS = 50;
@@ -27,7 +26,6 @@ export interface PlaybackCheckpoint {
   lastSpeedT: number | undefined;
   speedReadT: number | undefined;
   preciseFrame: boolean;
-  sampleCount: number;
   restore?: (() => void)[];
 }
 
@@ -92,9 +90,7 @@ function emitUpTo(p: Playback, ms: number, rate: number, maxFrames = FRAMES_PER_
     if (cp?.idx === p.idx) {
       const stride = Math.ceil(p.checkpoints.length / MAX_CONSUMER_CHECKPOINTS);
       if (!p.rebuild && p.nextCheckpoint % stride === 0 && !cp.restore) {
-        cp.restore = Array.from(consumers, (capture) => capture());
-        // Derived peaks are available only after replay, not in the raw frame index.
-        cp.minmax = copyExtremes(state.minmax);
+        captureCheckpoint(cp);
       }
       p.nextCheckpoint++;
     }
@@ -113,82 +109,44 @@ function emitUpTo(p: Playback, ms: number, rate: number, maxFrames = FRAMES_PER_
   return p.idx >= frames.length || frames[p.idx].t_ms > ms;
 }
 
-/** Build lightweight state checkpoints every CHECKPOINT_INTERVAL_MS for fast backward seeks. */
+/** Index time only. The normal frame pipeline owns all actual measurements. */
 function buildCheckpoints(session: Session): PlaybackCheckpoint[] {
-  const frames = session.frames;
-  const latest: Record<string, number> = {};
-  const latestSources: Record<string, number> = {};
-  const lastValid: Record<string, { t: number; v: number; readAt: number }> = {};
-  const missingSet = new Set<string>();
-  const minmax = emptyExtremes();
-  let lastFrameT: number | undefined;
-  let lastSpeedT: number | undefined;
-  let speedReadT: number | undefined;
-  let preciseFrame = false;
-  let sampleCount = 0;
-
-  const snapshot = (idx: number, tMs: number): PlaybackCheckpoint => ({
-    idx,
-    tMs,
-    latest: { ...latest },
-    latestSources: { ...latestSources },
-    lastValid: { ...lastValid },
-    missing: [...missingSet],
-    minmax: copyExtremes(minmax),
-    lastFrameT,
-    lastSpeedT,
-    speedReadT,
-    preciseFrame,
-    sampleCount,
-  });
-
   const out: PlaybackCheckpoint[] = [];
   let nextMs = 0;
-  for (let i = 0; i < frames.length; i++) {
-    const f = frames[i];
-    if (f.t_ms >= nextMs) {
-      out.push(snapshot(i, nextMs));
-      nextMs = (Math.floor(f.t_ms / CHECKPOINT_INTERVAL_MS) + 1) * CHECKPOINT_INTERVAL_MS;
-    }
-    const t = f.t_ms / 1000;
-    if (lastFrameT !== undefined && t - lastFrameT > 10) {
-      for (const key of Object.keys(latest)) {
-        delete latest[key];
-        delete latestSources[key];
-        missingSet.add(key);
-      }
-    }
-    const ages = sampleAges(f);
-    lastFrameT = t;
-    lastSpeedT = f.values.speed === undefined ? undefined : Math.max(0, f.t_ms - (ages.speed ?? 0)) / 1000;
-    if (lastSpeedT !== undefined) speedReadT = lastSpeedT;
-    const wasPrecise = preciseFrame;
-    preciseFrame = f.precise === true;
-    const missing = new Set(f.missing);
-    if (f.precise && !wasPrecise) {
-      for (const key of Object.keys(latest)) if (key !== "speed") missing.add(key);
-    }
-    for (const key of missing) {
-      delete latest[key];
-      delete latestSources[key];
-      if (lastValid[key]) missingSet.add(key);
-    }
-    const previousRpm = latest.rpm;
-    for (const [key, value] of Object.entries(f.values)) {
-      const source = f.sources?.[key];
-      if (source === undefined) delete latestSources[key];
-      else latestSources[key] = source;
-      if (typeof value === "number" && Number.isFinite(value)) {
-        latest[key] = value;
-        lastValid[key] = { t, v: value, readAt: (f.t_ms - (ages[key] ?? 0)) / 1000 };
-        missingSet.delete(key);
-        addExtreme(minmax, key, value, sampleRpm(f, ages, key, previousRpm));
-        sampleCount++;
-      }
-    }
+  const index = (idx: number) => out.push({
+    idx, tMs: nextMs, latest: {}, latestSources: {}, lastValid: {}, missing: [],
+    minmax: emptyExtremes(), lastFrameT: undefined, lastSpeedT: undefined,
+    speedReadT: undefined, preciseFrame: false,
+  });
+  for (let i = 0; i < session.frames.length; i++) {
+    const t = session.frames[i].t_ms;
+    if (t < nextMs) continue;
+    index(i);
+    nextMs = (Math.floor(t / CHECKPOINT_INTERVAL_MS) + 1) * CHECKPOINT_INTERVAL_MS;
   }
-  if (!out.length) out.push(snapshot(0, 0));
+  if (!out.length) index(0);
   return out;
+}
+
+function captureCheckpoint(cp: PlaybackCheckpoint) {
+  cp.latest = { ...state.latest };
+  cp.latestSources = { ...state.latestSources };
+  cp.minmax = copyExtremes(state.minmax);
+  cp.lastFrameT = state.lastFrameT;
+  cp.lastSpeedT = state.lastSpeedT;
+  cp.speedReadT = state.speedReadT;
+  cp.preciseFrame = state.preciseFrame;
+  cp.lastValid = {};
+  cp.missing = [];
+  for (const [key, series] of state.history) {
+    const missing = series.v.at(-1) === null;
+    const i = series.v.length - (missing ? 2 : 1);
+    const value = series.v[i];
+    if (value == null) continue;
+    if (missing) cp.missing.push(key);
+    cp.lastValid[key] = { t: series.t[i], v: value, readAt: state.sampleTimes[key] ?? series.t[i] };
+  }
+  cp.restore = Array.from(consumers, (capture) => capture());
 }
 
 function findCheckpoint(p: Playback, targetMs: number): number {
@@ -257,10 +215,6 @@ function restoreCheckpoint(p: Playback, cp: PlaybackCheckpoint, rate: number) {
       }
       series.t.push(t);
       series.v.push(value);
-      if (i === cp.idx - 1) {
-        state.latest[key] = value;
-        state.sampleTimes[key] = t;
-      }
     }
     for (const key of missing) {
       const s = state.history.get(key);

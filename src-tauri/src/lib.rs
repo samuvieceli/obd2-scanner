@@ -521,7 +521,10 @@ async fn list_ports() -> CmdResult<Vec<PortInfo>> {
     blocking(|| {
         let ports = obd_core::transport::serial::list_ports();
         if debug::on() {
-            debug::link("ports found", serde_json::to_value(&ports).ok());
+            debug::link(
+                "ports found",
+                Some(serde_json::json!({"count": ports.len()})),
+            );
         }
         Ok(ports)
     })
@@ -538,7 +541,7 @@ async fn scan_ble(seconds: Option<u64>) -> CmdResult<Vec<obd_core::transport::bl
             match &found {
                 Ok(list) => debug::link(
                     "Bluetooth LE devices found",
-                    serde_json::to_value(list).ok(),
+                    Some(serde_json::json!({"count": list.len()})),
                 ),
                 Err(e) => debug::error(&format!("Bluetooth LE scan failed: {e}"), None),
             }

@@ -267,6 +267,20 @@ impl Redactor {
             }
         }
         if let Some(data) = e.data.as_mut() {
+            // A scan lists nearby devices, including unrelated phones and
+            // paired serial ports. Never export their free-form descriptions.
+            if e.cat == Cat::Link
+                && matches!(
+                    e.text.as_str(),
+                    "ports found" | "Bluetooth LE devices found"
+                )
+            {
+                let count = data
+                    .as_array()
+                    .map(Vec::len)
+                    .or_else(|| data.get("count")?.as_u64().map(|n| n as usize));
+                *data = serde_json::json!({ "count": count });
+            }
             if e.cat == Cat::System
                 && e.text == "file saved"
                 && let Some(fields) = data.as_object_mut()
@@ -538,6 +552,27 @@ mod tests {
             text: text.into(),
             dur_ms: None,
             data: None,
+        }
+    }
+
+    #[test]
+    fn private_scan_keeps_only_the_count_even_on_reexport() {
+        for text in ["ports found", "Bluetooth LE devices found"] {
+            let mut event = Event {
+                cat: Cat::Link,
+                dir: None,
+                text: text.into(),
+                data: Some(
+                    json!([{"name":"Neighbor","id":"Nearby","rssi":-60},{"description":"Other device"}]),
+                ),
+                ..elm(Dir::Info, "")
+            };
+            Redactor::new(Privacy::Full).event(&mut event);
+            assert_eq!(event.data.as_ref().unwrap()[0]["name"], "Neighbor");
+            for _ in 0..2 {
+                Redactor::new(Privacy::Private).event(&mut event);
+                assert_eq!(event.data, Some(json!({"count":2})));
+            }
         }
     }
 

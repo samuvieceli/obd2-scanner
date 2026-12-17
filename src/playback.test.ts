@@ -159,12 +159,13 @@ describe("fault playback", () => {
     // Start playback and advance to end, then backward-seek across checkpoints
     startPlayback("checkpointed", longSession);
     expect(player().checkpoints.map((c) => c.tMs)).toEqual([0, 10_000, 20_000, 30_000]);
-    expect(player().checkpoints[1].missing).toContain("coolant_temp");
-    expect(player().checkpoints[1].sampleCount).toBeGreaterThan(0);
+    expect(player().checkpoints[1].restore).toBeUndefined();
 
     seek(37_000);
     vi.advanceTimersByTime(10);
     expect(player().posMs).toBe(37_000);
+    expect(player().checkpoints[1].missing).toContain("coolant_temp");
+    expect(player().checkpoints[1].restore).toBeDefined();
 
     let seekingDuringFrame = false;
     const offFrame = on("frame", () => {
