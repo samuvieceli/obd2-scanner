@@ -5,7 +5,8 @@ import type uPlot from "uplot";
 import { responsivePlot } from "../plot-size";
 import { api, type MonitorState } from "../api";
 import { fmtNum, pidText, t } from "../i18n";
-import { emit, freshValue, hasLiveSource, isSupported, on, readKeys, setTestActive, state } from "../store";
+import { checkpointState, isSeeking } from "../playback";
+import { emit, freshValue, recentValue, hasLiveSource, isSupported, on, readKeys, setTestActive, state } from "../store";
 import { BatteryTest, overall, type BatteryResult, type Grade, type Reading } from "../battery";
 import { LOAD_BINS, MIN_SECONDS, RPM_BINS, TrimMap, gradeTrim, type Pattern } from "../trims";
 import { O2Test, RPM_RANGE, WARM_C, WINDOW_S, type O2Result, type Verdict } from "../o2test";
@@ -646,6 +647,10 @@ export function initTrimCollector() {
   on("connection", check);
   on("playback", check);
   on("seek", () => (trimMap = new TrimMap()));
+  checkpointState(() => {
+    const saved = structuredClone(trimMap);
+    return () => { trimMap = Object.assign(new TrimMap(), structuredClone(saved)); };
+  });
   on("frame", () => {
     check();
     trimMap.push({
@@ -653,9 +658,9 @@ export function initTrimCollector() {
       load: fresh("engine_load"),
       stft: fresh("stft_b1"),
       ltft: fresh("ltft_b1"),
-      closedLoop: fresh("closed_loop_b1"),
-      coolant: state.latest.coolant_temp,
-      t: performance.now() / 1000,
+      closedLoop: recentValue("closed_loop_b1"),
+      coolant: recentValue("coolant_temp"),
+      t: state.lastFrameT,
     });
   });
 }
@@ -750,8 +755,20 @@ function trimsPanel(box: HTMLElement): () => void {
   render();
   if (live) void polling.set(TRIM_KEYS.filter((k) => k === "rpm" || isSupported(k)));
   let last = 0;
+  let pending = false;
   const offs = [
+    on("seek", () => { pending = true; }),
+    on("playback", () => {
+      if (!isSeeking() && (pending || !state.playback?.playing)) {
+        pending = false;
+        render();
+      }
+    }),
     on("frame", () => {
+      if (isSeeking()) {
+        pending = true;
+        return;
+      }
       // Redraw at most twice a second: the map changes slowly.
       const now = Date.now();
       if (now - last < 500) return;

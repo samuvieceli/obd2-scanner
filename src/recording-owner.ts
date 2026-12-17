@@ -1,3 +1,4 @@
+import { privacyPending, privacySaving } from "./privacy";
 import { t } from "./i18n";
 import { prefs, profile, STANDARD_PROFILE, type Profile } from "./prefs";
 import { isDemo, notSaving, state } from "./store";
@@ -16,6 +17,7 @@ export function canImportVehicleData(): boolean {
  * real History recording.
  */
 export function canExportHistoryItem(demoItem = false): boolean {
+  if (privacyPending() || privacySaving()) return false;
   if (isDemo() || demoItem || state.deletingProfile || state.connection === "connecting") return false;
   if (state.connection === "connected" && state.carSave === "pending") return false;
   return true;
@@ -23,6 +25,7 @@ export function canExportHistoryItem(demoItem = false): boolean {
 
 export function historyExportBlockReason(demoItem = false): string | null {
   if (canExportHistoryItem(demoItem)) return null;
+  if (privacyPending() || privacySaving()) return t("ai.privacyPending");
   return isDemo() || demoItem ? t("demoMode.note") : t("carSave.importBlocked");
 }
 

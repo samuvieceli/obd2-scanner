@@ -51,26 +51,24 @@ const ENGINE_OFF_RPM = 300;
  * moves again) or the key left on (dropped after `ENGINE_OFF_GRACE_S`).
  */
 export class EngineOffGate {
-  private heldS = 0;
-  private heldFuelS = 0;
+  private held = new WeakMap<TripMeter, { timeS: number; fuelTimeS: number }>();
 
-  /** Seconds to add now to the counted time and to the time with fuel data. */
-  step(dt: number, fuelTimeS: number, rpm?: number, speed?: number): { timeS: number; fuelTimeS: number } {
-    const off = rpm !== undefined && rpm < ENGINE_OFF_RPM && !(speed !== undefined && speed > 0);
-    if (off) {
-      this.heldS += dt;
-      this.heldFuelS += fuelTimeS;
+  step(meter: TripMeter, dt: number, fuelTimeS: number, rpm?: number, speed?: number) {
+    const held = this.held.get(meter) ?? { timeS: 0, fuelTimeS: 0 };
+    if (rpm !== undefined && rpm < ENGINE_OFF_RPM && !(speed !== undefined && speed > 0)) {
+      held.timeS += dt;
+      held.fuelTimeS += fuelTimeS;
+      this.held.set(meter, held);
       return { timeS: 0, fuelTimeS: 0 };
     }
-    const keep = this.heldS <= ENGINE_OFF_GRACE_S;
-    const out = { timeS: dt + (keep ? this.heldS : 0), fuelTimeS: fuelTimeS + (keep ? this.heldFuelS : 0) };
-    this.reset();
-    return out;
+    this.reset(meter);
+    if (held.timeS > ENGINE_OFF_GRACE_S) return { timeS: dt, fuelTimeS };
+    return { timeS: dt + held.timeS, fuelTimeS: fuelTimeS + held.fuelTimeS };
   }
 
-  reset() {
-    this.heldS = 0;
-    this.heldFuelS = 0;
+  reset(meter?: TripMeter) {
+    if (meter) this.held.delete(meter);
+    else this.held = new WeakMap();
   }
 }
 
@@ -82,10 +80,13 @@ export class EngineOffGate {
 export function advance(meters: TripMeters, dt: number, speed?: number, lph?: number, rpm?: number, gate?: EngineOffGate) {
   if (!(dt > 0 && dt <= MAX_STEP_S)) return;
   const step = fuelInterval(dt, speed, lph);
-  const time = gate ? gate.step(dt, step.fuelTimeS, rpm, speed) : { timeS: dt, fuelTimeS: step.fuelTimeS };
   for (const id of TRIP_IDS) {
     const m = meters[id];
-    if (!m.running) continue;
+    if (!m.running) {
+      gate?.reset(m);
+      continue;
+    }
+    const time = gate?.step(m, dt, step.fuelTimeS, rpm, speed) ?? { timeS: dt, fuelTimeS: step.fuelTimeS };
     advanceTotals(m, time.timeS, step, time.fuelTimeS);
   }
 }

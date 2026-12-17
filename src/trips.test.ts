@@ -127,3 +127,17 @@ describe("Trip A and Trip B", () => {
     expect(m.a.timeS).toBe(103);
   });
 });
+
+it.each(["reset", "pause"])("keeps deferred stop time per meter after %s", (action) => {
+  for (const seconds of [90, 181]) {
+    const m = fresh();
+    const gate = new EngineOffGate();
+    if (action === "pause") m.a.running = false;
+    for (let i = 0; i < seconds; i++) advance(m, 1, 0, 0, 0, gate);
+    if (action === "reset") resetMeter(m, "a");
+    m.a.running = true;
+    advance(m, 1, 5, 2, 900, gate);
+    expect([m.a.timeS, m.a.fuelTimeS]).toEqual([1, 1]);
+    expect([m.b.timeS, m.b.fuelTimeS]).toEqual(seconds === 90 ? [91, 91] : [1, 1]);
+  }
+});

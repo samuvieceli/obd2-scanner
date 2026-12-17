@@ -1,3 +1,4 @@
+import { sampleAges } from "./playback-frame";
 import { isDieselFuel, isFuelRegion, isValidFuel, lookupFuelProps, type FuelRegion, type FuelType } from "./fuels";
 import { validDisplacement, validEfficiency } from "./engine-settings";
 
@@ -115,6 +116,14 @@ export function instantEconomy(lph: number | undefined, speed: number | undefine
   return kmpl <= 100 ? kmpl : undefined;
 }
 
+export const MOVING_KMH = 3;
+
+/** Only distance covered in the same intervals as the moving time. */
+export function movingAverage(movingKm: number, movingS: number, maximum?: number) {
+  if (movingS <= 10) return undefined;
+  return Math.min(maximum ?? Infinity, movingKm * 3600 / movingS);
+}
+
 /** Distance and fuel can be measured independently. Economy uses paired readings. */
 export function fuelInterval(dt: number, speed?: number, lph?: number) {
   const distanceKm = validFlow(speed) ? (speed * dt) / 3600 : 0;
@@ -127,13 +136,19 @@ export function fuelInterval(dt: number, speed?: number, lph?: number) {
 export function recordingValues() {
   const seen = new Map<string, { t: number; value: number }>();
   let previous = -Infinity;
-  return (frame: { t_ms: number; values: Record<string, number>; missing?: string[] }): Record<string, number> => {
+  let precise = false;
+  return (frame: { t_ms: number; values: Record<string, number>; precise?: boolean; missing?: string[] }): Record<string, number> => {
     const t = frame.t_ms / 1000;
     if (t < previous || t - previous > 10) seen.clear();
     previous = t;
+    if (frame.precise && !precise) {
+      for (const key of seen.keys()) if (key !== "speed") seen.delete(key);
+    }
+    precise = frame.precise === true;
     for (const key of frame.missing ?? []) seen.delete(key);
+    const ages = sampleAges(frame);
     for (const [key, value] of Object.entries(frame.values)) {
-      if (Number.isFinite(value)) seen.set(key, { t, value });
+      if (Number.isFinite(value)) seen.set(key, { t: (frame.t_ms - (ages[key] ?? 0)) / 1000, value });
       else seen.delete(key);
     }
     const out: Record<string, number> = {};

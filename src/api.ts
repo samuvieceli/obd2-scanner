@@ -140,7 +140,8 @@ export interface DtcReport {
   stored: DtcInfo[];
   pending: DtcInfo[];
   permanent: DtcInfo[];
-  /** False when the car does not answer mode 0A (missing in old recordings). */
+  /** Mode 03, 07, 0A, in service order. */
+  quality?: ("complete" | "partial" | "unsupported" | "unavailable")[];
   permanentSupported?: boolean;
   storedAvailable?: boolean;
   pendingAvailable?: boolean;
@@ -285,6 +286,7 @@ export interface LiveFrame {
   t_ms: number;
   values: Record<string, number>;
   speed_age_ms?: number | null;
+  sample_ages_ms?: number[];
   sources?: Record<string, number>;
   precise?: boolean;
   missing: string[];
@@ -386,7 +388,16 @@ export interface Finding {
   codes?: string[];
 }
 
+export interface PrivacyStatus {
+  effective: "private" | "full";
+  persisted: "private" | "full" | null;
+  diaryConfirmed: boolean;
+  pending: boolean;
+}
+
 export interface LogEvent {
+  connectionId: number;
+  linkRevision: number;
   dir: "tx" | "rx" | "info";
   text: string;
 }
@@ -404,6 +415,7 @@ export interface Session {
     values: Record<string, number>;
     missing?: string[];
     speed_age_ms?: number;
+    sample_ages_ms?: number[];
     precise?: boolean;
     sources?: Record<string, number>;
   }[];
@@ -579,8 +591,8 @@ export const api = {
   recordingReport: (path?: string, recordingId?: string) =>
     invoke<RecordingReport>("recording_report", { path: path ?? null, recordingId: recordingId ?? null }),
   recordingStatus: () => invoke<RecordingStatus>("get_recording_status"),
-  getPrivacy: () => invoke<"private" | "full">("get_privacy"),
-  setPrivacy: (privacy: "private" | "full") => invoke<void>("set_privacy", { privacy }),
+  getPrivacy: () => invoke<PrivacyStatus>("get_privacy"),
+  setPrivacy: (privacy: "private" | "full") => invoke<PrivacyStatus>("set_privacy", { privacy }),
   recordingFileIdentity: (path: string) => invoke<{ adapter: string; vin: string | null }>("recording_file_identity", { path }),
   exportLastExcerpt: (
     format: "csv" | "csv_br" | "json" | "md",

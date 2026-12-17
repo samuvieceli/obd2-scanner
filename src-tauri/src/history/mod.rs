@@ -524,7 +524,7 @@ fn write_json(path: &Path, data: &impl Serialize) -> CmdResult<()> {
 }
 
 // Independent of the public Markdown schema. Legacy metadata defaults to zero.
-const REDACTION_REVISION: u32 = 1;
+const REDACTION_REVISION: u32 = 2;
 /// Calculation revision for `RecordingReport`, baseline, and derived Markdown.
 /// Legacy metadata defaults to zero so pre-fix cached reports recalculate.
 /// 2: economy statistics in L/100 km worked out per reading (`reciprocal`).

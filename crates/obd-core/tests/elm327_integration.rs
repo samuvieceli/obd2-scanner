@@ -1602,3 +1602,54 @@ fn changing_connection_revokes_confirmation_after_reads() {
         Err(ObdError::NotConnected)
     ));
 }
+
+#[test]
+fn monitor_and_code_quality_are_independent_of_reply_order() {
+    use obd_core::elm327::DtcQuality;
+    for reverse in [false, true] {
+        let pair = |a: &str, b: &str| {
+            if reverse {
+                format!("{b}\r{a}\r>")
+            } else {
+                format!("{a}\r{b}\r>")
+            }
+        };
+        let t = ScriptedTransport::new()
+            .expect("0101", &pair("41 01 00 07 05 05", "41 01 00 07 05 00"));
+        let mut elm = Elm327::new(Box::new(t), fast_config());
+        let r = elm.read_readiness().unwrap();
+        assert_eq!(
+            r.monitors
+                .iter()
+                .filter(|m| m.state == MonitorState::Incomplete)
+                .count(),
+            2
+        );
+        assert_eq!(r.units.len(), 2);
+        for mode in [3, 7, 10] {
+            let p = mode + 0x40;
+            for payload in ["00", "01 03 01"] {
+                let reply = pair(&format!("{p:02X} {payload}"), &format!("{p:02X} 01 03"));
+                let t = ScriptedTransport::new().expect(&format!("{mode:02X}"), &reply);
+                let mut elm = Elm327::new(Box::new(t), fast_config());
+                elm.info.protocol_number = "6".into();
+                let result = elm.read_dtc_service(mode).unwrap();
+                assert_eq!(result.quality, DtcQuality::Partial);
+                assert_eq!(result.codes.len(), usize::from(payload != "00"));
+            }
+        }
+    }
+}
+#[test]
+fn later_reset_is_not_partial_support() {
+    for banner in ["LV RESET", "ELM327 v1.5"] {
+        let t = ScriptedTransport::new()
+            .expect("0100", "41 00 00 08 00 01\r>")
+            .expect("ATDPN", "A6\r>")
+            .expect("ATDP", "CAN\r>")
+            .expect("0120", &format!("{banner}\r>"));
+        let mut elm = Elm327::new(Box::new(t), fast_config());
+        assert!(matches!(elm.connect_vehicle(), Err(ObdError::AdapterReset)));
+        assert_eq!(elm.vehicle_contacts(), 0);
+    }
+}

@@ -1,3 +1,4 @@
+import { sampleAges } from "./playback-frame";
 import type { AutoEvent, Session } from "./api";
 
 export function playbackFaults(session: Session): AutoEvent[] {
@@ -21,9 +22,10 @@ export function faultSamples(session: Session, event: AutoEvent) {
   const keys = session.frameKeys;
   for (let i = left - 1; i >= 0; i--) {
     const frame = frames[i];
+    const ages = sampleAges(frame);
     for (const [key, value] of Object.entries(frame.values)) {
       if (!samples.has(key) && Number.isFinite(value)) {
-        samples.set(key, { key, value, ageMs: event.t_ms - frame.t_ms });
+        samples.set(key, { key, value, ageMs: event.t_ms - frame.t_ms + (ages[key] ?? 0) });
       }
     }
     if (keys && samples.size >= keys.length) break;

@@ -13,7 +13,7 @@ import type { HistoryBaseline } from "../history";
 import { makerInfoAdvice, needsMakerInfo } from "../dtcadvice";
 import { eventLabel } from "../recording-events";
 import { canAddress, units } from "../units";
-import { hideInHtml, privateTextFilter } from "../privacy";
+import { hideInHtml, privateAdapter, privateTextFilter } from "../privacy";
 import { FUELS, isDieselFuel, migrateFuel } from "../fuels";
 import { PERF_TESTS } from "../perf";
 import { fmtDistance, testLabel } from "./performance";
@@ -88,6 +88,9 @@ function cleanSnapshot(s: DiagnosticSnapshot): DiagnosticSnapshot {
   if (out.dtcs) {
     const raw = out.dtcs;
     const partial = new Set<CodeGroup>();
+    (["stored","pending","permanent"] as const).forEach((group,i) => {
+      if (raw.quality?.[i] === "partial") partial.add(group);
+    });
     const codes = (group: CodeGroup) => {
       const items = raw[group] as unknown;
       if (!Array.isArray(items)) return [];
@@ -281,6 +284,7 @@ export function buildReportHtml(r: RecordingReport, name?: string, opts?: Report
   const lang = getLang();
   // Full only when chosen: an unknown choice stays on the safe side.
   const privacy = opts?.privacy === "full" ? "full" : "private";
+  if (privacy === "private") r = { ...r, adapter: privateAdapter(r.adapter) };
   const diag = (Array.isArray(r.diagnostics) ? r.diagnostics : []).filter((d) => d && typeof d === "object").map(cleanSnapshot);
   const first = diag[0] ?? {};
   const lastSnap = diag.at(-1);
@@ -337,7 +341,7 @@ export function buildReportHtml(r: RecordingReport, name?: string, opts?: Report
     const partial = partialCodes.get(codes);
     const list = (title: string, group: CodeGroup, available?: boolean) => {
       const items = codes[group];
-      if (available === false) return `<div class="dtc-group"><h3>${e(title)}</h3><p>${e(t("dtc.unavailable"))}</p></div>`;
+      if (available === false && !partial?.has(group)) return `<div class="dtc-group"><h3>${e(title)}</h3><p>${e(t("dtc.unavailable"))}</p></div>`;
       // A damaged read never says "no codes": it shows what it could use and says it is incomplete.
       const note = partial?.has(group) ? `<p class="sev-warning">${e(t("report.codesPartialRead"))}</p>` : "";
       return `<div class="dtc-group"><h3>${e(title)} (${items.length})</h3>` +

@@ -139,7 +139,7 @@ impl Channel {
         } else {
             self.state.lock().unwrap_or_else(|e| e.into_inner())
         };
-        if q.closed {
+        if q.closed || shared.privacy_suspended.load(Ordering::Acquire) {
             return;
         }
         if q.queued_events >= q.event_limit {
@@ -544,33 +544,42 @@ impl Recorder {
         self.send_control(Msg::Privacy(p, None));
     }
 
-    /// Applies a privacy change and waits up to `timeout` for writer confirmation.
-    /// If switching to `Privacy::Private` cannot be confirmed in time, new event
-    /// admission is suspended so the diary never continues silently in `Full`.
+    /// A late writer acknowledgement must never reopen admission.
     pub fn set_privacy_confirmed(&self, p: Privacy, timeout: Duration) -> bool {
+        self.confirm_privacy_then(p, timeout, || true)
+    }
+
+    /// The caller serializes changes and diary lifecycle. Admit new events
+    /// only after the writer and the persisted preference both agree.
+    pub fn confirm_privacy_then(
+        &self,
+        p: Privacy,
+        timeout: Duration,
+        commit: impl FnOnce() -> bool,
+    ) -> bool {
         let deadline = Instant::now() + timeout;
         let (channel, shared) = {
             let Ok(g) = self.running.lock() else {
                 return false;
             };
             let Some(r) = g.as_ref() else {
-                return true;
+                drop(g);
+                return commit();
             };
+            r.shared.privacy_suspended.store(true, Ordering::Release);
             (Arc::clone(&r.channel), Arc::clone(&r.shared))
         };
         let (tx, rx) = mpsc::channel();
-        if !channel.push_control_before(Msg::Privacy(p, Some(tx)), deadline) {
-            if p == Privacy::Private {
-                shared.privacy_suspended.store(true, Ordering::Release);
-            }
+        if !channel.push_control_before(Msg::Privacy(p, Some(tx)), deadline)
+            || !rx
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .unwrap_or(false)
+            || !commit()
+        {
             return false;
         }
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        let confirmed = rx.recv_timeout(remaining).unwrap_or(false);
-        if !confirmed && p == Privacy::Private {
-            shared.privacy_suspended.store(true, Ordering::Release);
-        }
-        confirmed
+        shared.privacy_suspended.store(false, Ordering::Release);
+        true
     }
 
     fn acquire_channel_before(
@@ -679,11 +688,6 @@ impl Writer {
                 Some(Msg::Learn(v)) => self.redactor.learn(&v),
                 Some(Msg::Privacy(p, ack)) => {
                     self.redactor.set_privacy(p);
-                    if p == Privacy::Private {
-                        self.shared
-                            .privacy_suspended
-                            .store(false, Ordering::Release);
-                    }
                     if let Some(ack) = ack {
                         let _ = ack.send(!self.failed());
                     }
@@ -1121,6 +1125,14 @@ mod tests {
             id: "2026-12-14_12-00-00".into(),
             shared: Arc::clone(&sh_paused),
         });
+        assert!(!rec.set_privacy_confirmed(Privacy::Full, Duration::from_millis(20)));
+        assert!(!rec.is_on());
+        if let Some(Msg::Privacy(_, Some(late))) = ch_paused.recv_timeout(Duration::ZERO) {
+            assert!(late.send(true).is_err());
+        } else {
+            panic!("expected delayed confirmation");
+        }
+        assert!(!rec.is_on());
         assert!(!rec.set_privacy_confirmed(Privacy::Private, Duration::from_millis(20)));
         assert!(sh_paused.privacy_suspended.load(Ordering::Acquire));
         assert!(!rec.is_on());

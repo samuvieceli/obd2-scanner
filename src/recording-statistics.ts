@@ -81,6 +81,7 @@ export class SessionDerivedTracker {
   private speedFilter = new SpeedFilter();
   private speedReadT: number | undefined;
   private previousT = -Infinity;
+  private precise = false;
 
   constructor(private context?: FuelSnapshot) {}
 
@@ -92,7 +93,8 @@ export class SessionDerivedTracker {
     }
     this.previousT = t;
 
-    let fuelTouched = false;
+    let fuelTouched = frame.precise === true && !this.precise;
+    this.precise = frame.precise === true;
     let speedTouched = false;
     for (const key of frame.missing ?? []) {
       if (key === "speed") {

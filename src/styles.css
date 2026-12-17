@@ -67,7 +67,7 @@
 :root[data-theme="night"] {
   /* Red on black: keeps night vision while driving. */
   --bg: #000000; --surface: #0d0505; --surface-2: #1a0808; --border: #3a1010;
-  --text: #ff6b5e; --muted: #d1635a; --accent: #ff3b30; --accent-strong: #e0281e; --accent-text: #000000;
+  --text: #ff6b5e; --muted: #d1635a; --accent: #ff3b30; --accent-strong: #e53026; --accent-text: #000000;
   --ok: #ff8a65; --warn: #ffb74d; --danger: #ff1744; --info: #ff7961; --grid: rgba(255, 59, 48, 0.15);
   --c1: #ff3b30; --c2: #ff8a65; --c3: #ffb74d; --c4: #e57373; --c5: #ff4081; --c6: #ffab91;
   --hud: #ff3b30; --hud-label: #d1635a; --term-bg: #000000; --term-text: #ff6b5e; --pp-light-bg: #1a0808; --shadow: none; color-scheme: dark;

@@ -117,21 +117,22 @@ export function mount(root: HTMLElement) {
   const renderLists = () => {
     clear(lists);
     const r = state.dtcs;
-    const col = (title: string, desc: string, items: DtcInfo[] | undefined) =>
+    const col = (title: string, desc: string, items: DtcInfo[] | undefined, partial: boolean) =>
       h(
         "section",
         { class: "card" },
         h("h2", null, title, " ", infoTip(desc), items ? h("span", { class: "count" }, String(items.length)) : null),
+        partial ? h("p", { class: "warn-text" }, t("report.codesPartialRead")) : null,
         !items
           ? h("p", { class: "muted" }, t(r ? "dtc.unavailable" : "dtc.notRead"))
           : items.length
             ? h("ul", { class: "dtc-list" }, items.map(dtcItem))
-            : h("p", { class: "ok-text" }, t("dtc.noCodes")),
+            : partial ? null : h("p", { class: "ok-text" }, t("dtc.noCodes")),
       );
     lists.append(
-      col(t("dtc.stored"), t("dtc.storedDesc"), r?.storedAvailable === false ? undefined : r?.stored),
-      col(t("dtc.pending"), t("dtc.pendingDesc"), r?.pendingAvailable === false ? undefined : r?.pending),
-      col(t("dtc.permanent"), t("dtc.permanentDesc"), r?.permanentSupported === false ? undefined : r?.permanent),
+      col(t("dtc.stored"), t("dtc.storedDesc"), r?.storedAvailable === false && r.quality?.[0] !== "partial" ? undefined : r?.stored, r?.quality?.[0] === "partial"),
+      col(t("dtc.pending"), t("dtc.pendingDesc"), r?.pendingAvailable === false && r.quality?.[1] !== "partial" ? undefined : r?.pending, r?.quality?.[1] === "partial"),
+      col(t("dtc.permanent"), t("dtc.permanentDesc"), r?.permanentSupported === false && r.quality?.[2] !== "partial" ? undefined : r?.permanent, r?.quality?.[2] === "partial"),
     );
     clear(patternsBox);
     const patterns = dtcPatterns(r);
@@ -172,13 +173,13 @@ export function mount(root: HTMLElement) {
         return;
       }
       const lines: Line[] = [];
-      const block = (title: string, items: DtcInfo[], available?: boolean) => {
-        lines.push({ text: `${title}: ${available === false ? t("dtc.unavailable") : items.length}`, bold: true, gap: true });
+      const block = (title: string, items: DtcInfo[], available?: boolean, partial = false) => {
+        lines.push({ text: `${title}: ${partial ? t("report.codesPartialRead") : available === false ? t("dtc.unavailable") : items.length}`, bold: true, gap: true });
         for (const d of items) lines.push({ tag: d.code, text: d.description });
       };
-      block(t("dtc.stored"), r.stored, r.storedAvailable);
-      block(t("dtc.pending"), r.pending, r.pendingAvailable);
-      if (r.permanent.length) block(t("dtc.permanent"), r.permanent);
+      block(t("dtc.stored"), r.stored, r.storedAvailable, r.quality?.[0] === "partial");
+      block(t("dtc.pending"), r.pending, r.pendingAvailable, r.quality?.[1] === "partial");
+      if (r.permanent.length || r.quality?.[2] === "partial") block(t("dtc.permanent"), r.permanent, r.permanentSupported, r.quality?.[2] === "partial");
       const patterns = dtcPatterns(r);
       if (patterns.length) {
         lines.push({ text: t("findings.dtcPatterns"), bold: true, gap: true });

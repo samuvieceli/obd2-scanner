@@ -126,3 +126,12 @@ Rodar: `cargo test -p obd-core --all-features` (núcleo; um `cargo test` sem `-p
 - **Uma unidade:** caso em `conversion()` (`units.ts`), opção em `UNIT_CHOICES` e nome em `units.names`.
 - **Um idioma:** copie `src/locales/en-US.ts`, traduza, registre em `LANGS` (`src/i18n.ts`) e diga quais unidades ele usa em `LANG_UNITS` (`src/unit-presets.ts`). Traduza também os documentos (`docs/<código>/`) e inclua-os em `src/docs.ts`. O inglês (Europa) (`en-GB.ts`) é gerado a partir do `en-US.ts` pela função `british()`; textos com palavras diferentes vão em `OVERRIDES` no mesmo arquivo.
 - **Valores com unidade nos textos:** escreva em métrico (`60 °C`, `{km} km`, `~101 kPa`). `convertUnitsIn()` (`units.ts`) converte na hora de mostrar. Textos que precisam ficar métricos (nomes das unidades, nome dos testes de desempenho) estão em `KEEP_UNITS` (`i18n.ts`).
+
+## Como revisar um fluxo de ponta a ponta
+
+1. Identifique a origem, o proprietário, o instante, a unidade, a validade e os consumidores de cada dado. Inclua o descarte.
+2. Defina onde se decide o resultado. Diferencie ausência, leitura parcial, contradição, expiração e falha.
+3. Reproduza o defeito com dados sintéticos. Cubra o caminho normal, o limite e a recuperação. Compare tela, arquivo e reabertura.
+4. Simule cancelamento, resposta tardia, troca de perfil, falta de espaço e fechamento. Confira a autorização novamente ao concluir a operação.
+5. Compare tempo, memória e taxa de amostragem sob a mesma carga. Verifique se o histórico de reprodução permanece limitado.
+6. Repita os testes com sequências diferentes, registre o risco residual e peça revisão independente da revisão exata. Mantenha os testes que detectaram as falhas.

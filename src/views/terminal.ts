@@ -1,7 +1,7 @@
 // AT terminal: send raw commands to the adapter.
 import { api } from "../api";
 import { t } from "../i18n";
-import { emit, isDemo, on, state } from "../store";
+import { clearTraffic, emit, isDemo, on, state } from "../store";
 import { button, errorText, h, notConnected, toast } from "../ui";
 
 const history: string[] = [];
@@ -38,7 +38,7 @@ on("connection", () => {
   pending = null;
   demoOutput = demo;
   output.length = 0;
-  if (demoChanged) history.length = 0;
+  history.length = 0;
   emit("terminal");
 });
 
@@ -153,8 +153,11 @@ export function mount(root: HTMLElement) {
         );
       }, "ghost", { disabled: isDemo() }),
       button(t("terminal.clear"), () => {
-        output.length = 0;
-        render();
+        pending = null;
+        output.length = history.length = histPos = 0;
+        said.textContent = "";
+        clearTraffic();
+        emit("terminal");
       }, "ghost"),
     ),
     h(
@@ -171,7 +174,13 @@ export function mount(root: HTMLElement) {
     ),
   );
   if (state.polling) page.append(h("p", { class: "muted small" }, t("terminal.pauseNote")));
+  let shownLink = linkKey();
   const refresh = () => {
+    if (shownLink !== linkKey() || state.connection === "disconnected") {
+      shownLink = linkKey();
+      histPos = 0;
+      input.value = said.textContent = "";
+    }
     updateSend();
     render();
   };

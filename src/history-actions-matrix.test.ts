@@ -89,7 +89,7 @@ beforeEach(() => {
   mocks.historyReadReport.mockResolvedValue({});
   mocks.historyLoadRecording.mockResolvedValue({ frames: [{ t: 0, values: {} }] });
   mocks.historyRevealPath.mockResolvedValue("C:\\Historico\\item");
-  mocks.getPrivacy.mockResolvedValue("private");
+  mocks.getPrivacy.mockResolvedValue({ effective: "private", persisted: "private", pending: false, diaryConfirmed: true });
   mocks.confirmSheet.mockResolvedValue(true);
   Object.defineProperty(globalThis.navigator, "clipboard", { value: { writeText: mocks.writeText.mockResolvedValue(undefined) }, configurable: true });
 });
@@ -208,4 +208,34 @@ describe("history actions matrix across the 5 connection/privacy states", () => 
     expect(mocks.saveText).not.toHaveBeenCalled();
     expect(mocks.toast).toHaveBeenCalledWith(t("demoMode.note"), "info");
   });
+});
+
+it("forgets only a confirmed deletion, including an outstanding read", async () => {
+  const { el, cleanup } = await mountHistory();
+  try {
+    const buttons = buttonsByLabel(el);
+    const open = buttons.get(t("sessions.openCharts"))![0];
+    const remove = buttons.get(t("archive.delete"))![0];
+    open.click();
+    await flush();
+    expect(state.viewSession?.archive?.id).toBe(sessionEntry.id);
+    mocks.historyDelete.mockRejectedValueOnce(new Error("failed"));
+    remove.click();
+    await flush();
+    expect(state.viewSession?.archive?.id).toBe(sessionEntry.id);
+    let finish!: () => void;
+    mocks.historyLoadRecording.mockReturnValueOnce(new Promise(resolve => {
+      finish = () => resolve({ frames: [{ t_ms: 0, values: {} }] });
+    }));
+    open.click();
+    remove.click();
+    await flush();
+    expect(state.viewSession).toBeNull();
+    finish();
+    await flush();
+    expect(state.viewSession).toBeNull();
+  } finally {
+    state.viewSession = null;
+    cleanup();
+  }
 });

@@ -19,8 +19,9 @@ vi.mock("./journey-store", () => ({
 }));
 vi.mock("./journey-live", () => ({
   get active() { return running; },
+  recovery: { pending: [] }, finalSavePending: () => false,
   activeTotals: () => null, canReadTrip: () => true, endJourney: (...a: unknown[]) => endJourney(...a),
-  noteFuelMethod: () => {}, setJourneyTotals: () => {}, startJourney: () => {}, tripProfileMatches: () => true,
+  noteFuelMethod: () => {}, setJourneyTotals: () => {}, startJourney: () => {}, tripProfileMatches: () => profile().id === meta.profileId,
 }));
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -65,4 +66,15 @@ it("does not take focus if the profile changed while the trip was ending", async
   await settle();
   await settle();
   expect(document.activeElement?.getAttribute("data-focus-id")).not.toBe("journey-analysis-title");
+});
+
+it("hides live totals and finishing actions in another profile", async () => {
+  profile().id = "B";
+  emit("profile");
+  expect(endButton()).toBeUndefined();
+  expect(document.body.textContent).toContain(t("journey.profilePaused"));
+  expect(document.querySelector(".journey-main textarea")).toBeNull();
+  profile().id = "A";
+  emit("profile");
+  expect(endButton()).toBeDefined();
 });

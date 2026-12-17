@@ -7,6 +7,7 @@ import {
   evaluate,
   loadChecks,
   mergeFindings,
+  mergeDtcReports,
   missingKeyItems,
   normalizeVin,
   overall,
@@ -349,5 +350,61 @@ describe("saved checks", () => {
     expect(light({ ...healthy(), mode06: [pending, failed] }, "catalyst")).toMatchObject({
       light: "warn", text: "catalyst_test_failed",
     });
+  });
+});
+
+describe("evidence per service, unit and bank", () => {
+  const read = (d: CheckData,id: string) => evaluate(d).find(i=>i.id===id)!;
+  it("distinguishes promotion from a previously unseen code",()=>{
+    const d={dtcs:report([],["P0301"]),dtcsAfter:report(["P0301"])};
+    expect(read(d,"stored")).toMatchObject({light:"bad",text:"promoted",codes:["P0301"]});
+    expect(read(d,"new_codes").text).toBe("promoted");
+    expect(read({...d,dtcs:{...d.dtcs,storedAvailable:false}},"new_codes").light).toBe("unknown");
+    expect(read({dtcs:{...report([],[],["P0420"]),storedAvailable:false}},"permanent").text).toBe("unverified");
+  });
+  it("never compares placeholder VINs or certifies unsupported monitors",()=>{
+    const unit={address:"7E8",role:"engine",vin:"0".repeat(17)};
+    expect(read({units:[unit,{...unit,address:"7E9"}]},"unit_vins").light).toBe("unknown");
+    expect(read({units:[unit,{...unit,address:"7E9",vin:VIN}]},"unit_vins").light).toBe("unknown");
+    expect(read({readiness:{...ready(),monitors:[]}},"readiness").light).toBe("unknown");
+  });
+  it("ranks failed catalyst monitors ahead of marginal results in every order",()=>{
+    for(const bank of [2,3,4]){
+      const test=(index:number,value:number)=>({mid:32+index,tid:128,unit:"",group:"catalyst",index,value,min:0,max:100,passed:value<=100,completed:true,scaled:true} as TestResult);
+      const list=[test(1,95),test(bank,110)];
+      for(const mode06 of [list,[...list].reverse()]){
+        expect(read({mode06},"catalyst")).toMatchObject({light:"warn",text:"catalyst_test_failed",values:{bank}});
+      }
+    }
+  });
+  it("preserves incomplete services and positive codes across both reads", () => {
+    const partial: DtcReport = { ...report(["P0300"]), storedAvailable: false, quality: ["partial", "complete", "complete"] };
+    for (const merged of [mergeDtcReports(report(), partial), mergeDtcReports(partial, report())]) {
+      expect(merged.storedAvailable).toBe(false);
+      expect(merged.quality?.[0]).toBe("partial");
+      expect(merged.stored.map(d => d.code)).toEqual(["P0300"]);
+    }
+  });
+  it("rejects bursts and discontinuous trim samples", () => {
+    for (const step of [0.1, 4]) {
+      const c = new IdleCollector();
+      for (let i = 0; i < 20; i++) c.push(step * i, { rpm: 800, closedLoop: 1, stft1: 20, ltft1: 5 });
+      expect(read({ idle: c.result(step * 20) }, "trims").light).toBe("unknown");
+    }
+  });
+  it("requires each trim bank to qualify independently",()=>{
+    for(const n of [0,1,19,20]){
+      const c=new IdleCollector();
+      for(let t=0;t<20;t++)c.push(t,{rpm:800,closedLoop:1,stft1:0,ltft1:0,stft2:t<n?20:undefined,ltft2:5});
+      const result=read({idle:c.result(20)},"trims");
+      expect(result.light).toBe(n===20?"bad":n===0?"ok":"unknown");
+    }
+  });
+  it("does not replace the collection after a failed read",()=>{
+    let writes=0;
+    const store={getItem:()=>{throw Error("read")},setItem:()=>{writes++}};
+    expect(saveCheck({id:"C",at:1,name:"",light:"ok",items:[]},store)).toBe(false);
+    expect(deleteCheck("A",store)).toBe(false);
+    expect(writes).toBe(0);
   });
 });

@@ -852,3 +852,24 @@ flowchart LR
     end
     draft --> pub(["Você clica em<br/>Publish release"])
 ```
+
+## 10. Origem da leitura e recuperação
+
+Cada serviço de códigos informa se a resposta foi completa, parcial, indisponível ou sem suporte. Só respostas completas atualizam a referência do monitor de falhas. A passagem de pendente para confirmado conta como mudança. Acender a luz por si só não identifica a causa.
+
+```mermaid
+flowchart TD
+    link["Conexão atual"] --> frame["Quadro com idade por leitura e lacunas"]
+    frame --> obd["Diagnóstico por serviço e central"]
+    frame --> save["Gravação e eventos"]
+    save --> seek["Reprodução pelo tempo registrado"]
+    seek --> cp["Restaurar ponto e avançar sem repetir avisos"]
+    cp --> panels["Gráficos, alertas, mapa e resumo"]
+    link --> owner{"Perfil da viagem confere?"}
+    owner -- sim --> tx["Conferir revisão e retenção na transação"]
+    owner -- não --> pause["Pausar até voltar ao perfil"]
+    tx --> result["Salva, cópia para recuperação ou falha"]
+    save --> guard["Conferir privacidade antes de concluir a exportação"]
+```
+
+Trocar a conexão invalida o tráfego anterior. Excluir a gravação invalida os consumidores vinculados a ela. O diário e a configuração persistida precisam confirmar o modo completo antes de liberar os dados.

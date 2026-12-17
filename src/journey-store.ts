@@ -18,7 +18,13 @@ export interface JourneyMeta {
   /** Wall-clock corrections, independent of elapsed time and sampling. */
   clockChanges?: { atS: number; offsetMs: number }[];
   endedAt?: number;
-  /** Fuel chosen in the car's settings when the trip started. */
+  /** Optimistic concurrency token, advanced only on commit. */
+  revision?: number;
+  /** A finished live trip outside retention, kept until explicit removal. */
+  recovery?: boolean;
+  selectedFuel?: FuelType;
+  fuelOrigin?: "vehicle" | "profile" | "recording";
+  /** Effective fuel used by the calculation. */
   fuel: FuelType;
   fuelRegion?: FuelRegion;
   fuelSnapshot?: FuelSnapshot;
@@ -55,38 +61,30 @@ export const JOURNEY_RETENTION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 export const JOURNEY_RETENTION_MAX_COUNT = 30;
 
 type LogHeader = { id: string; log: JourneyLog } | { id: string; keys: string[] };
-type Batch = { id: string; from: number; rows: JourneyLog["rows"]; breaks: number[] };
+type Batch = { id: string; from: number; rows: JourneyLog["rows"]; fuelSources?: JourneyLog["fuelSources"]; breaks: number[] };
 const batchesOf = (id: string) => IDBKeyRange.bound([id, 0], [id, Number.MAX_SAFE_INTEGER]);
 
 export function expiredJourneyIds(entries: JourneyMeta[], nowMs = Date.now()): string[] {
   const cutoff = nowMs - JOURNEY_RETENTION_MAX_AGE_MS;
   const inactive = entries
-    .filter((m) => !m.active)
+    .filter((m) => !m.active && !m.recovery)
     .sort((a, b) => (b.endedAt ?? b.startedAt) - (a.endedAt ?? a.startedAt));
   return inactive
     .filter((m, idx) => idx >= JOURNEY_RETENTION_MAX_COUNT || (m.endedAt ?? m.startedAt) < cutoff)
     .map((m) => m.id);
 }
 
-function pruneInactiveInTx(tx: IDBTransaction, onDrop?: (ids: string[]) => void) {
-  const nowMs = Date.now();
-  const metaStore = tx.objectStore(META);
-  const req = metaStore.getAll?.();
-  if (!req) return;
-  req.onsuccess = () => {
-    const entries = Array.isArray(req.result) ? (req.result as JourneyMeta[]) : [];
-    const dropIds = expiredJourneyIds(entries, nowMs);
-    onDrop?.(dropIds);
-    if (!dropIds.length) return;
-    const logStore = tx.objectStore(LOGS);
-    const batchStore = tx.objectStore(BATCHES);
-    for (const id of dropIds) {
-      metaStore.delete(id);
-      logStore.delete(id);
-      batchStore.delete(batchesOf(id));
-    }
-  };
+function removeInTx(tx: IDBTransaction, id: string) {
+  tx.objectStore(META).delete(id);
+  tx.objectStore(LOGS).delete(id);
+  tx.objectStore(BATCHES).delete(batchesOf(id));
 }
+
+function sameVersion(current: JourneyMeta | undefined, expected: JourneyMeta): boolean {
+  return current?.profileId === expected.profileId && (current.revision ?? 0) === (expected.revision ?? 0);
+}
+
+export type JourneyWrite = "saved" | "expired" | "failed" | "conflict";
 
 let dbPromise: Promise<IDBDatabase> | null = null;
 
@@ -147,17 +145,23 @@ export async function listJourneys({ strict = false } = {}): Promise<JourneyMeta
   }
 }
 
-export async function loadLog(id: string, { strict = false } = {}): Promise<JourneyLog | null> {
+export async function loadLog(id: string, { strict = false, expected }: { strict?: boolean; expected?: JourneyMeta } = {}): Promise<JourneyLog | null> {
   try {
-    return (await run<JourneyLog | null>([LOGS, BATCHES], "readonly", (tx) => {
+    return (await run<JourneyLog | null>([META, LOGS, BATCHES], "readonly", (tx) => {
+      const owner = expected && tx.objectStore(META).get(id);
       const request = tx.objectStore(LOGS).get(id);
       const batches = tx.objectStore(BATCHES).getAll(batchesOf(id));
       return () => {
+        if (expected && !sameVersion(owner?.result, expected)) return null;
         const rec = request.result as LogHeader | undefined;
         if (!rec) return null;
         if ("log" in rec) return rec.log;
         const log: JourneyLog = { keys: rec.keys, rows: [], breaks: [] };
         for (const batch of batches.result as Batch[]) {
+          if (batch.fuelSources) {
+            const sources = log.fuelSources ??= [];
+            batch.fuelSources.forEach((method,i) => { sources[batch.from+i] = method; });
+          }
           for (const row of batch.rows) log.rows.push(row);
           for (const index of batch.breaks) log.breaks!.push(index);
         }
@@ -190,78 +194,88 @@ export async function restoreMissingLog(id: string, profileId: string, log: Jour
   }
 }
 
-/** Saves the list entry and, when given, the rows. Returns false when storage failed. */
-export async function saveJourney(meta: JourneyMeta, log?: JourneyLog, options: { insertOnly?: boolean } = {}): Promise<boolean> {
-  return await storeJourney(meta, log, options) === "saved";
+/** A metadata edit can never insert or replace a different trip. */
+export async function saveJourney(meta: JourneyMeta, log?: JourneyLog, allowed?: () => boolean): Promise<boolean> {
+  return await storeJourney(meta, log, { insertOnly: !!log, allowed }) === "saved";
 }
 
-export async function storeJourney(meta: JourneyMeta, log?: JourneyLog, { insertOnly = false } = {}): Promise<"saved" | "expired" | "failed"> {
-  let expired = false;
+export function storeJourney(meta: JourneyMeta, log?: JourneyLog, { insertOnly = false, allowed }: { insertOnly?: boolean; allowed?: () => boolean } = {}) {
+  return writeJourney(meta, log, { insertOnly, allowed });
+}
+
+export function saveJourneyBatch(meta: JourneyMeta, log: JourneyLog, from: number, until: number): Promise<JourneyWrite> {
+  const batch = { id: meta.id, from, rows: log.rows.slice(from, until), fuelSources: log.fuelSources?.slice(from, until), breaks: log.breaks?.filter(i => i >= from && i < until) ?? [] };
+  return writeJourney(meta, log, { batch });
+}
+
+/** Reads, validates and updates all three stores under one exclusive transaction. */
+async function writeJourney(meta: JourneyMeta, log: JourneyLog | undefined,
+  { batch, insertOnly, allowed }: { batch?: Batch; insertOnly?: boolean; allowed?: () => boolean }): Promise<JourneyWrite> {
+  const { id } = meta;
+  const next = { ...meta, revision: (meta.revision ?? 0) + 1 };
   try {
-    await run([META, LOGS, BATCHES], "readwrite", (tx) => {
+    const result = await run<JourneyWrite>([META, LOGS, BATCHES], "readwrite", tx => {
       const entries = tx.objectStore(META);
-      if (insertOnly) entries.add(meta);
-      else entries.put(meta);
-      if (log) {
-        tx.objectStore(LOGS).put({ id: meta.id, log });
-        tx.objectStore(BATCHES).delete(batchesOf(meta.id));
-      }
-      if (!meta.active) pruneInactiveInTx(tx, ids => { expired = ids.includes(meta.id); });
+      const logs = tx.objectStore(LOGS);
+      const parts = tx.objectStore(BATCHES);
+      const inventory = entries.getAll();
+      const previous = logs.get(id);
+      let outcome: JourneyWrite = "conflict";
+      previous.onsuccess = () => {
+        const all = inventory.result as JourneyMeta[];
+        const saved = all.find(m => m.id === id);
+        const header = previous.result as LogHeader | undefined;
+        if (allowed && !allowed()) return;
+        if (saved) {
+          if (insertOnly || !sameVersion(saved, meta) || !header || !!saved.active !== !!batch) return;
+        } else if (!log || header || meta.revision || (batch && batch.from !== 0)) return;
+        if (meta.active && (!batch || (!saved && all.some(m => m.active)))) return;
+
+        outcome = "saved";
+        if (!meta.active) {
+          const dropped = expiredJourneyIds([...all.filter(m => m.id !== id), next]);
+          if (dropped.includes(id)) {
+            outcome = "expired";
+            // Imports still have their source. A live trip has no other copy.
+            if (!batch) return;
+            next.recovery = true;
+          }
+          for (const old of dropped) if (old !== id) removeInTx(tx, old);
+        }
+        try {
+          entries.put(next);
+          if (log && batch) {
+            if (batch.from === 0) parts.delete(batchesOf(id));
+            else if (header && "log" in header) {
+              parts.put({ id, from: 0, rows: header.log.rows, fuelSources: header.log.fuelSources, breaks: header.log.breaks ?? [] });
+            }
+            if (batch.rows.length) parts.add(batch);
+            logs.put({ id, keys: log.keys });
+          } else if (log) {
+            logs.add({ id, log });
+          }
+        } catch {
+          tx.abort();
+        }
+      };
+      return () => outcome;
     });
-    return expired ? "expired" : "saved";
+    if (result === "saved" || (result === "expired" && next.recovery)) meta.revision = next.revision;
+    return result ?? "failed";
   } catch {
     return "failed";
   }
 }
 
-/** Save only new samples, alongside the metadata, in the same transaction. */
-export async function saveJourneyBatch(meta: JourneyMeta, log: JourneyLog, from: number, until: number): Promise<boolean> {
-  const id = meta.id;
-  const batch = { id, from, rows: log.rows.slice(from, until), breaks: log.breaks?.filter((i) => i >= from && i < until) ?? [] };
-  try {
-    await run([META, LOGS, BATCHES], "readwrite", (tx) => {
-      const logs = tx.objectStore(LOGS);
-      const parts = tx.objectStore(BATCHES);
-      const owner = tx.objectStore(META).get(id);
-      const previous = logs.get(id);
-      previous.onsuccess = () => {
-        const header = previous.result as LogHeader | undefined;
-        const saved = owner.result as JourneyMeta | undefined;
-        if ((saved && (saved.profileId !== meta.profileId || !saved.active))
-          || (from > 0 && (!saved || !header))) {
-          tx.abort();
-          return;
-        }
-        if (from === 0) parts.delete(batchesOf(id));
-        else if (header && "log" in header) {
-          // Convert an active trip from version 1 the first time it appends.
-          parts.put({ id, from: 0, rows: header.log.rows, breaks: header.log.breaks ?? [] });
-        }
-        if (batch.rows.length) parts.put(batch);
-        logs.put({ id, keys: log.keys });
-        tx.objectStore(META).put(meta);
-        if (!meta.active) pruneInactiveInTx(tx);
-      };
-    });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-export async function deleteJourney(id: string, profileId?: string): Promise<boolean> {
+export async function deleteJourney(id: string, profileId?: string, expected?: JourneyMeta, allowed?: () => boolean): Promise<boolean> {
   try {
     await run([META, LOGS, BATCHES], "readwrite", (tx) => {
       const entries = tx.objectStore(META);
-      const remove = () => {
-        entries.delete(id);
-        tx.objectStore(LOGS).delete(id);
-        tx.objectStore(BATCHES).delete(batchesOf(id));
-      };
+      const remove = () => removeInTx(tx, id);
       if (profileId === undefined) return remove();
       const owner = entries.get(id);
       owner.onsuccess = () => {
-        if (owner.result && owner.result.profileId !== profileId) tx.abort();
+        if ((allowed && !allowed()) || (expected && !sameVersion(owner.result, expected)) || (owner.result && owner.result.profileId !== profileId)) tx.abort();
         else remove();
       };
     });

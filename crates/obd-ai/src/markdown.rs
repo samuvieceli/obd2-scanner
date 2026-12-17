@@ -313,7 +313,7 @@ impl Export<'_> {
                 summary,
                 "\n### {}\n\n{} · {} · {}: {} · {}: {:.2} s",
                 self.text("Gravação e relatório", "Recording and report"),
-                cell(&filter.text(&report.adapter)),
+                cell(&filter.adapter(&report.adapter)),
                 cell(&filter.text(&report.protocol)),
                 self.text("Quadros", "Frames"),
                 report.frames,

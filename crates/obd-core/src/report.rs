@@ -766,10 +766,7 @@ fn trip_findings(s: &Session) -> (Vec<TripFinding>, bool) {
                 .saturating_add(1)
                 .saturating_mul(EVALUATE_EVERY_MS);
         }
-        interpreter.mark_missing(t, &f.missing);
-        for (k, v) in &f.values {
-            interpreter.push(k, t, *v);
-        }
+        interpreter.push_frame(f);
         prev_frame_ms = Some(f.t_ms);
     }
     if let Some(f) = s.frames.last().filter(|f| Some(f.t_ms) != last_eval) {

@@ -35,7 +35,7 @@ export const MIN_SAMPLES = 10;
  * canister purge opening would be enough for a false pattern.
  */
 export const MIN_SECONDS = 20;
-/** A longer gap between samples (paused reading) counts as this much. */
+/** Do not count time across pauses or changes of cell. */
 const MAX_GAP_S = 1;
 const WARM_C = 70;
 /**
@@ -91,9 +91,12 @@ export class TrimMap {
   private settle = 0;
   private lastT?: number;
   private timed = false;
+  private lastCell?: Cell;
 
   push(s: TrimSample) {
-    const dt = s.t !== undefined && this.lastT !== undefined ? Math.min(Math.max(s.t - this.lastT, 0), MAX_GAP_S) : 0;
+    const dt = s.t !== undefined && this.lastT !== undefined ? s.t - this.lastT : 0;
+    const previous = this.lastCell;
+    this.lastCell = undefined;
     if (s.t !== undefined) {
       this.lastT = s.t;
       this.timed = true;
@@ -101,7 +104,7 @@ export class TrimMap {
     if (s.rpm === undefined || s.load === undefined || s.stft === undefined || s.ltft === undefined) return;
     if (s.rpm < 400) return; // engine off
     if (s.closedLoop !== undefined) this.knowsLoop = true;
-    const closed = s.closedLoop !== undefined ? s.closedLoop >= 1 : s.coolant === undefined || s.coolant >= WARM_C;
+    const closed = s.closedLoop !== undefined ? s.closedLoop >= 1 : s.coolant !== undefined && s.coolant >= WARM_C;
     const fuelCut = s.rpm >= DFCO_RPM && s.load < DFCO_LOAD;
     if (!closed || fuelCut) {
       this.settle = SETTLE_SAMPLES;
@@ -116,7 +119,8 @@ export class TrimMap {
     const c = this.cells[bin(s.load, LOAD_BINS)][bin(s.rpm, RPM_BINS)];
     c.n++;
     c.sum += s.stft + s.ltft;
-    c.secs += dt;
+    if (previous === c && dt > 0 && dt <= MAX_GAP_S) c.secs += dt;
+    this.lastCell = c;
     this.used++;
   }
 

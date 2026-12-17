@@ -203,15 +203,17 @@ const LTFT_SETTLE_S: f64 = 5.0;
 
 /// The long-term trim closest to zero over the last [`LTFT_SETTLE_S`]: the
 /// smallest value when the total is lean, the largest when it is rich, so a
-/// verdict needs the whole period past the limit. When the period crosses
-/// the "no correction" point, the latest value stands.
-fn settled_ltft(stft: f64, lw: &Stats, latest: f64) -> f64 {
+/// verdict needs the whole period past the limit. A window crossing zero cannot
+/// establish sustained correction in either direction.
+fn settled_ltft(stft: f64, lw: &Stats) -> Option<f64> {
     if stft + lw.min > 0.0 {
-        lw.min
+        Some(lw.min)
     } else if stft + lw.max < 0.0 {
-        lw.max
+        Some(lw.max)
+    } else if stft + lw.max <= 10.0 && stft + lw.min >= -10.0 {
+        Some(lw.mean)
     } else {
-        latest
+        None
     }
 }
 
@@ -270,6 +272,25 @@ impl Interpreter {
             if self.history.contains_key(key) && !self.missing.contains(key) {
                 self.missing.insert(key.clone());
             }
+        }
+    }
+
+    /// Apply a whole cycle in acquisition order. On equal timestamps RPM
+    /// comes first: a simultaneous voltage cannot prove a pre-start dip.
+    pub fn push_frame(&mut self, frame: &crate::session::Frame) {
+        let t = frame.t_ms as f64 / 1000.;
+        self.mark_missing(t, &frame.missing);
+        let mut samples: Vec<_> = (&frame.values)
+            .into_iter()
+            .enumerate()
+            .map(|(i, (k, &v))| (frame.sample_time_s(i, k), k, v))
+            .collect();
+        samples.sort_unstable_by(|a, b| {
+            a.0.total_cmp(&b.0)
+                .then_with(|| (a.1 != "rpm", a.1).cmp(&(b.1 != "rpm", b.1)))
+        });
+        for (at, key, value) in samples {
+            self.push(key, at.max(0.), value);
         }
     }
 
@@ -899,10 +920,21 @@ impl Interpreter {
 
     /// Total correction of a bank: short-term trim averaged over 10 s plus
     /// the long-term trim (`None` without 8 s of short-term samples).
-    fn bank_total(&self, bank: &BankKeys) -> Option<f64> {
+    fn settled_bank(&self, bank: &BankKeys) -> Option<(f64, f64)> {
         let s = self.window(bank.stft, 10.0)?;
-        let l = self.latest(bank.ltft)?;
-        (s.dt >= 8.0).then_some(s.mean + l)
+        let lw = self.window(bank.ltft, LTFT_SETTLE_S)?;
+        if s.dt < 8.0
+            || lw.dt < LTFT_SETTLE_S - 1.0
+            || !self.sustained(bank.stft, 8.0, |_| true)
+            || !self.sustained(bank.ltft, LTFT_SETTLE_S, |_| true)
+        {
+            return None;
+        }
+        Some((s.mean, settled_ltft(s.mean, &lw)?))
+    }
+
+    fn bank_total(&self, bank: &BankKeys) -> Option<f64> {
+        self.settled_bank(bank).map(|(s, l)| s + l)
     }
 
     /// Remembers the correction at warm idle and while cruising.
@@ -935,19 +967,11 @@ impl Interpreter {
         let steady = self.steady_mixture();
         let totals = [self.bank_total(&BANKS[0]), self.bank_total(&BANKS[1])];
         for (i, bank) in BANKS.iter().enumerate() {
-            let (Some(s), Some(lw), Some(latest)) = (
-                self.window(bank.stft, 10.0),
-                self.window(bank.ltft, LTFT_SETTLE_S),
-                self.latest(bank.ltft),
-            ) else {
+            let Some((s, l)) = self.settled_bank(bank) else {
                 continue;
             };
-            if s.dt < 8.0 || lw.dt < LTFT_SETTLE_S - 1.0 {
-                continue;
-            }
-            let l = settled_ltft(s.mean, &lw, latest);
-            let total = s.mean + l;
-            let vals = [("stft", s.mean), ("ltft", l), ("total", total)];
+            let total = s + l;
+            let vals = [("stft", s), ("ltft", l), ("total", total)];
             if !steady {
                 if self.mixture_conditions()
                     && self.latest("closed_loop_b1").is_none()
@@ -1777,6 +1801,25 @@ mod tests {
     }
 
     #[test]
+    fn zero_crossing_does_not_bypass_settling() {
+        for (start, jump, id) in [
+            (0., 25., "mixture_very_lean_b1"),
+            (-1., 25., "mixture_very_lean_b1"),
+            (0., -25., "mixture_very_rich_b1"),
+            (1., -25., "mixture_very_rich_b1"),
+        ] {
+            let mut i = Interpreter::new();
+            let base = with(&WARM_IDLE, &[("stft_b1", 0.), ("ltft_b1", start)]);
+            feed(&mut i, 0, 12, &base);
+            let high = with(&base, &[("ltft_b1", jump)]);
+            let transition = feed(&mut i, 12, 1, &high);
+            assert!(!has(&transition, id));
+            assert!(!has(&transition, "mixture_ok"));
+            assert!(has(&feed(&mut i, 13, 7, &high), id));
+        }
+    }
+
+    #[test]
     fn one_second_ltft_jump_is_not_a_rich_mixture() {
         // Onix 2022 (08/12/2026): LTFT -6.25 % drops to -18.75 % for about
         // one second when the load cell changes.
@@ -1930,6 +1973,27 @@ mod tests {
         // Without RPM we cannot tell whether the engine runs: no verdict.
         let mut i = Interpreter::new();
         assert!(feed(&mut i, 0, 8, &[("battery_voltage", 11.8)]).is_empty());
+    }
+
+    #[test]
+    fn cranking_dip_requires_a_reading_before_the_start() {
+        use crate::session::Frame;
+        for (ages, expected) in [([0, 0], false), ([0, 100], false), ([100, 0], true)] {
+            let mut i = Interpreter::new();
+            for (t, rpm, v) in [(0, 0., 12.5), (1000, 900., 9.1), (2000, 900., 14.1)] {
+                i.push_frame(&Frame {
+                    t_ms: t,
+                    values: [("rpm", rpm), ("battery_voltage", v)].into(),
+                    sample_ages_ms: if t == 1000 {
+                        ages.into()
+                    } else {
+                        Box::default()
+                    },
+                    ..Frame::default()
+                });
+            }
+            assert_eq!(has(&i.evaluate(), "cranking_voltage_low"), expected);
+        }
     }
 
     #[test]

@@ -131,6 +131,8 @@ struct AppState {
     data_dir: Mutex<Option<std::path::PathBuf>>,
     /// Global privacy preference persisted in `<data_dir>/config.json`.
     privacy: Mutex<obd_ai::Privacy>,
+    privacy_pending: Mutex<Option<PrivacyStatus>>,
+    privacy_revision: AtomicU64,
     /// Folder of the debug mode diary (see debug.rs); `None` = no data folder.
     debug_dir: Mutex<Option<std::path::PathBuf>>,
     diary_recovery_error: Mutex<Option<CmdError>>,
@@ -891,6 +893,10 @@ mod tests {
 
         let json_path = dir.join("out.json");
         write_recording(
+            &AppState {
+                privacy: std::sync::Mutex::new(obd_ai::Privacy::Full),
+                ..Default::default()
+            },
             &session,
             "json",
             &json_path,
@@ -906,6 +912,7 @@ mod tests {
 
         let csv_path = dir.join("out.csv");
         write_recording(
+            &AppState::default(),
             &session,
             "csv",
             &csv_path,
@@ -921,6 +928,7 @@ mod tests {
 
         let csv_br_path = dir.join("out-br.csv");
         write_recording(
+            &AppState::default(),
             &session,
             "csv_br",
             &csv_br_path,

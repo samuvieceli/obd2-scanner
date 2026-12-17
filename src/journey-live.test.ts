@@ -26,7 +26,7 @@ beforeEach(() => {
   vi.stubGlobal("window", { addEventListener: vi.fn() });
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: vi.fn(), removeItem: vi.fn() });
   io.setLive.mockResolvedValue(undefined);
-  io.saveJourney.mockResolvedValue(true);
+  io.saveJourney.mockResolvedValue("saved");
   io.deleteJourney.mockResolvedValue(true);
   io.listJourneys.mockResolvedValue([]);
 });
@@ -57,6 +57,79 @@ async function setup() {
 }
 
 describe("live trips", () => {
+  it("refuses to finish another profile's trip even through a stale button", async () => {
+    const { store, journey, prefs, original, other } = await setup();
+    await journey.startJourney();
+    for (let i = 1; i <= 65; i++) {
+      vi.advanceTimersByTime(1000);
+      store.pushFrame({ t_ms: i * 1000, values: { rpm: 800 }, missing: [], deferred: [], rate_hz: 1 });
+    }
+    prefs.setActiveProfile(other.id);
+    await journey.endJourney();
+    expect(journey.active?.log.rows).toHaveLength(65);
+    expect(journey.activeTotals()).toBeNull();
+    prefs.setActiveProfile(original.id);
+    expect(await journey.endJourney()).toMatchObject({ saved: true, meta: { profileId: original.id } });
+  });
+
+  it("blocks a second start after a failed inventory read and allows recovery", async () => {
+    io.listJourneys.mockRejectedValueOnce(new Error("disk"));
+    const { journey } = await setup();
+    await journey.startJourney();
+    expect(journey.active).toBeNull();
+    await journey.recoverJourneys();
+    await journey.startJourney();
+    expect(journey.active).not.toBeNull();
+  });
+
+  it("does not hide an active trip when its log cannot be read", async () => {
+    io.listJourneys.mockResolvedValue([{ id: "open", profileId: "default", startedAt: 1000, active: true }]);
+    io.loadLog.mockResolvedValue(null);
+    const { journey } = await setup();
+    await journey.startJourney();
+    expect(journey.active).toBeNull();
+    expect(io.saveJourney).not.toHaveBeenCalled();
+    expect(io.deleteJourney).not.toHaveBeenCalled();
+    expect(journey.recovery.readFailed).toBe(true);
+    io.loadLog.mockResolvedValue({ keys: [], rows: [] });
+    await journey.recoverJourneys();
+    expect(journey.active?.meta.id).toBe("open");
+    expect(journey.active?.log.rows).toHaveLength(0);
+  });
+
+  it("uses detected diesel for costs while preserving the driver's setting", async () => {
+    const { store, journey, prefs } = await setup();
+    prefs.saveProfile({ fuel: "auto" });
+    prefs.savePrefs({ fuelRegion: "br", fuelPrices: { gasoline: 6, ethanol: 4, diesel: 8 } });
+    store.state.vehicle = { identity: { fuel_type: 4 } } as typeof store.state.vehicle;
+    await journey.startJourney();
+    const m = journey.active!.meta;
+    expect(m).toMatchObject({ fuel: "diesel", selectedFuel: "auto", fuelOrigin: "vehicle" });
+    const { journeyCost } = await import("./views/journey-report");
+    const cost = journeyCost(m, { fuelL: 10, fuelReadS: 120, fuelDueS: 120 } as import("./journey").JourneyAnalysis);
+    expect(cost?.cost).toBe(80);
+    expect(cost?.asEthanol).toBeUndefined();
+  });
+
+  it("recomputes the blend on trim and undo", async () => {
+    const { journey, prefs } = await setup();
+    prefs.saveProfile({ fuel: "auto" });
+    prefs.savePrefs({ fuelRegion: "br", fuelPrices: { gasoline: 6, ethanol: 4 } });
+    await journey.startJourney();
+    const m = journey.active!.meta;
+    const { journeyCost } = await import("./views/journey-report");
+    const { analyze, applyCuts } = await import("./journey");
+    const full: JourneyLog = { fuelSources: Array.from({length: 122}, (_, i) => i < 61 ? "maf" : "pid"), keys: ["ethanol_percent", "rpm"], rows: Array.from({ length: 122 }, (_, i) => [i, 60, i < 61 ? 32 : 95, 1500]) };
+    journey.setJourneyTotals(m, full);
+    const cut = applyCuts(full, [[0, 60]]);
+    journey.setJourneyTotals(m, cut);
+    expect(m.methods).toEqual(["pid"]);
+    expect(journeyCost(m, analyze(cut))?.cost).toBeCloseTo(4);
+    journey.setJourneyTotals(m, full);
+    expect(m.ethanolPercent).toBe(63.5);
+    expect(m.methods).toEqual(["maf", "pid"]);
+  });
+
   it.each([59, 60])("uses recorded samples when deciding whether to keep a completed trip (%i)", async (count) => {
     const { store, journey } = await setup();
     await journey.startJourney();
@@ -83,11 +156,11 @@ describe("live trips", () => {
     const savedRows: JourneyLog["rows"] = [];
     let abort = true;
     io.saveJourney.mockImplementation(async (meta: JourneyMeta, log: JourneyLog, from: number, until: number) => {
-      if (abort) return false;
+      if (abort) return "failed";
       expect(from).toBe(savedRows.length);
       savedMeta = meta;
       savedRows.push(...log.rows.slice(from, until));
-      return true;
+      return "saved";
     });
     const frame = () => {
       vi.advanceTimersByTime(31_000);
@@ -127,22 +200,22 @@ describe("live trips", () => {
   it("waits for the in-flight checkpoint and retries a failed close with all remaining rows", async () => {
     const { store, journey } = await setup();
     await journey.startJourney();
-    let finishCheckpoint!: (saved: boolean) => void;
-    io.saveJourney.mockReturnValueOnce(new Promise<boolean>((resolve) => { finishCheckpoint = resolve; }));
+    let finishCheckpoint!: (saved: string) => void;
+    io.saveJourney.mockReturnValueOnce(new Promise<string>((resolve) => { finishCheckpoint = resolve; }));
     const frame = (ms: number) => {
       vi.advanceTimersByTime(ms);
       store.pushFrame({ t_ms: Date.now(), values: { rpm: 800, speed: 36 }, missing: [], deferred: [], rate_hz: 1 });
     };
     frame(31_000);
     frame(1_000);
-    io.saveJourney.mockResolvedValueOnce(false);
+    io.saveJourney.mockResolvedValueOnce("failed");
     const closing = journey.saveJourneyBeforeClose();
     frame(1_000);
     await Promise.resolve();
     expect(io.saveJourney).toHaveBeenCalledTimes(2);
     expect(journey.active?.log.rows).toHaveLength(2);
 
-    finishCheckpoint(true);
+    finishCheckpoint("saved");
     await expect(closing).resolves.toBe(false);
     expect(io.saveJourney).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), 1, 2);
     expect(journey.active?.saveFailed).toBe(true);
@@ -159,7 +232,7 @@ describe("live trips", () => {
     const { store, journey } = await setup();
     await journey.startJourney();
     store.pushFrame({ t_ms: Date.now(), values: { rpm: 800 }, missing: [], deferred: [], rate_hz: 1 });
-    io.saveJourney.mockResolvedValueOnce(false).mockResolvedValueOnce(false);
+    io.saveJourney.mockResolvedValueOnce("failed").mockResolvedValueOnce("failed");
 
     const ending = journey.endJourney(true);
     const closing = journey.saveJourneyBeforeClose();
@@ -267,7 +340,7 @@ describe("live trips", () => {
 
   it("can discard a short trip that was kept only in memory", async () => {
     const { journey } = await setup();
-    io.saveJourney.mockResolvedValue(false);
+    io.saveJourney.mockResolvedValue("failed");
     await journey.startJourney();
 
     await expect(journey.endJourney()).resolves.toBeNull();
@@ -301,7 +374,7 @@ it("drops a failed final batch only after its profile has been removed", async (
     store.pushFrame({ t_ms: i * 1000, values: { rpm: 1800 }, missing: [], deferred: [], rate_hz: 1 });
   }
   await journey.active!.checkpoint;
-  io.saveJourney.mockResolvedValueOnce(false);
+  io.saveJourney.mockResolvedValueOnce("failed");
   const trip = (await journey.endJourney())!;
   expect(trip.saved).toBe(false);
   store.state.connection = "disconnected";
@@ -358,7 +431,7 @@ it("retains the whole pending trip if profile deletion fails after removing its 
     store.pushFrame({ t_ms: i * 1000, values: { rpm: 800 }, missing: [], deferred: [], rate_hz: 1 });
   }
   await journey.active!.checkpoint;
-  io.saveJourney.mockResolvedValueOnce(false);
+  io.saveJourney.mockResolvedValueOnce("failed");
   const trip = (await journey.endJourney())!;
   store.state.deletingProfile = true;
   expect(await journey.saveJourneyBeforeClose()).toBe(false);
@@ -366,4 +439,52 @@ it("retains the whole pending trip if profile deletion fails after removing its 
   store.state.deletingProfile = false;
   expect(await journey.saveJourneyBeforeClose()).toBe(true);
   expect(io.saveJourney).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), 0, 65);
+});
+
+it("recovers multiple interrupted trips only for their owners", async () => {
+  const a = { id: "a", profileId: "default", startedAt: 1000, active: true };
+  const b = { ...a, id: "b", profileId: "car-b" };
+  io.listJourneys.mockResolvedValue([a, b]);
+  io.loadLog.mockResolvedValue({ keys: [], rows: [[1, 0]] });
+  const { journey, prefs, other } = await setup();
+  expect(journey.recovery.pending).toHaveLength(2);
+  await journey.recoverJourneys("b");
+  expect(io.loadLog).not.toHaveBeenCalled();
+  const store = await import("./store");
+  store.state.polling = true;
+  io.setLive.mockClear();
+  await journey.recoverJourneys("a");
+  expect(io.setLive).toHaveBeenCalledTimes(1);
+  expect(journey.active?.meta.id).toBe("a");
+  await journey.endJourney(true);
+  await journey.startJourney();
+  expect(journey.active).toBeNull();
+  prefs.setActiveProfile(other.id);
+  io.listJourneys.mockResolvedValue([b]);
+  await journey.recoverJourneys("b");
+  expect(journey.active?.meta.id).toBe("b");
+});
+
+it("keeps stale trips pending until finalization commits", async () => {
+  io.listJourneys.mockResolvedValue([{ id: "stale", profileId: "default", startedAt: -50_000_000, active: true }]);
+  io.loadLog.mockResolvedValue({ keys: [], rows: [[1, 0]] });
+  io.saveJourney.mockResolvedValueOnce("failed");
+  const { journey } = await setup();
+  await journey.startJourney();
+  expect(journey.active).toBeNull();
+  expect(journey.recovery.readFailed).toBe(true);
+  expect(io.deleteJourney).not.toHaveBeenCalled();
+  await journey.recoverJourneys();
+  expect(journey.recovery.pending).toHaveLength(0);
+  await journey.startJourney();
+  expect(journey.active).not.toBeNull();
+});
+
+it("does not report a recovery copy as a normal save or retry it on close", async () => {
+  const { journey } = await setup();
+  await journey.startJourney();
+  io.saveJourney.mockResolvedValueOnce("expired");
+  expect(await journey.endJourney(true)).toMatchObject({ saved: false, expired: true, meta: { recovery: true } });
+  expect(await journey.saveJourneyBeforeClose()).toBe(true);
+  expect(io.saveJourney).toHaveBeenCalledTimes(2);
 });

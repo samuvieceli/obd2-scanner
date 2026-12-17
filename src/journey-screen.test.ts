@@ -85,5 +85,23 @@ it("warns when a note could not be saved", async () => {
   note.value = "test";
   note.dispatchEvent(new Event("change"));
   await settle();
-  expect(document.querySelector(".toast-error")?.textContent).toBe(t("journey.storageFailed"));
+  expect(document.querySelector(".toast-error")?.textContent).toBe(t("journey.editFailed"));
+  expect(note.value).toBe("");
+  const title = document.querySelector<HTMLInputElement>(".journey-main input[type=text]")!;
+  title.value = "updated";
+  title.dispatchEvent(new Event("change"));
+  await settle();
+  expect(vi.mocked(saveJourney).mock.calls.at(-1)?.[0]).toMatchObject({ note: "", name: "updated" });
+});
+
+it("keeps the last confirmed selection after a failed trim", async () => {
+  await openTrip();
+  vi.mocked(saveJourney).mockResolvedValue(false);
+  const input = document.querySelector<HTMLInputElement>(".journey-trim input")!;
+  input.value = "20";
+  input.dispatchEvent(new Event("input"));
+  Array.from(document.querySelectorAll("button")).find((b) => b.textContent === t("journey.trim.keep"))!.click();
+  await settle();
+  expect(saveJourney).toHaveBeenCalledOnce();
+  expect(document.querySelector(".journey-main")?.textContent).not.toContain(t("journey.trim.active", { n: 1 }));
 });

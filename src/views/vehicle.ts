@@ -201,5 +201,5 @@ export function mount(root: HTMLElement) {
 /** Identification records of a unit, with the VIN from mode 09 first when
  * the unit did not also give it through UDS. */
 function ecuIds(e: EcuInfo): EcuInfo["ids"] {
-  return e.vin && !e.ids.some((i) => i.key === "vin") ? [{ key: "vin", value: e.vin }, ...e.ids] : e.ids;
+  return e.vin && !e.ids.some((i) => i.key === "vin" && i.value === e.vin) ? [{ key: "vin", value: e.vin }, ...e.ids] : e.ids;
 }

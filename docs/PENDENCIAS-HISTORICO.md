@@ -4,6 +4,7 @@ Decisões já resolvidas (`feita` ou `recusada`) e achados de menor potencial da
 
 | Data | Tema | Decisão pedida | Recomendação | Status |
 | --- | --- | --- | --- | --- |
+| 03/12/2026 | Interface | Tema Noite e contraste nos controles | Texto secundário conferido nos três fundos. Cor do botão sob o ponteiro ajustada e testes de contraste e foco ampliados. | feita |
 | 02/12/2026 | Alertas | Ler sempre, em ritmo lento, os parâmetros com alerta ligado (temperatura do motor, bateria) mesmo quando saem do painel? | Sim: na sessão real de 02/12 a temperatura e a bateria ficaram sem leitura e os alertas delas não tinham como avisar. | recusada |
 | 02/12/2026 | Salvamento | Gravar sempre velocidade e temperatura do motor, mesmo fora do painel, como a caixa-preta faz? | Sim: a gravação real de 02/12 (17 min) ficou sem distância porque a velocidade estava fora do painel. | recusada |
 | 02/12/2026 | Salvamento | Guardar a central de origem de cada leitura só quando ela muda? | Sim: a gravação real de 02/12 ficaria 55% menor (6,4 MB para 2,9 MB), sem perder informação. | feita |

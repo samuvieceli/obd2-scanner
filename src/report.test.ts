@@ -441,6 +441,18 @@ describe("private report", () => {
     expect(html).toContain("ECU of [hidden]");
   });
 
+  it.each(["pt-BR", "en-US", "en-GB"] as const)("limits adapter metadata in %s, including the summary", lang => {
+    setLang(lang);
+    const r = report({ adapter: "ELM327 (BLE ABC1D23 DeviceZZ)", protocol: "ISO-9141",
+      vehicle: { vin: VIN, ecu_name: "P0171 XYZ-1234 C:\\Users\\SyntheticUser\\test", calibration_id: null } });
+    const html = buildReportHtml(r);
+    expect(html).not.toMatch(/DeviceZZ|ABC1D23|XYZ-1234|SyntheticUser/);
+    expect(html).toContain("BLE");
+    expect(html).toContain("ISO-9141");
+    expect(html).toContain("P0171");
+    expect(buildReportHtml(r, undefined, { privacy: "full" })).toContain(r.adapter);
+  });
+
   it("keeps everything in Full, only when chosen", () => {
     setLang("pt-BR");
     const html = buildReportHtml(withIds(), "gravacao-jose.json", { privacy: "full", privateNames: ["José Antônio"] });

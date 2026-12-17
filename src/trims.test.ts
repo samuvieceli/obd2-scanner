@@ -84,3 +84,14 @@ describe("fuel trim map", () => {
     expect(ok.pattern()).toBe("ok");
   });
 });
+
+it("needs recent evidence of closed loop or warmth and continuous cell coverage", () => {
+  for (const coolant of [undefined, 50, 85]) {
+    const map = new TrimMap();
+    for (let t = 0; t <= 21; t++) map.push({ rpm: 800, load: 20, stft: 20, ltft: 5, t, coolant });
+    expect(map.mean(0, 0)).toBe(coolant === 85 ? 25 : undefined);
+  }
+  const map = new TrimMap();
+  for (let t = 0; t <= 60; t += 2) map.push({ rpm: 800, load: 20, stft: 20, ltft: 5, t, closedLoop: 1 });
+  expect(map.mean(0, 0)).toBeUndefined();
+});

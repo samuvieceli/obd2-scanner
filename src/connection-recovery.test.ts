@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as journeyStore from "./journey-store";
 import { api, type AdapterInfo, type VehicleInfo } from "./api";
 import { drivesOf } from "./drives";
 import { newProfile, profile, savePrefs } from "./prefs";
@@ -281,6 +282,7 @@ describe("a car without VIN after a reconnection", () => {
     const { carProfile } = setup(same);
     state.identifyingVehicle = false;
     vi.spyOn(api, "setLive").mockResolvedValue(undefined);
+    vi.spyOn(journeyStore, "saveJourneyBatch").mockResolvedValue("saved");
     await startJourney();
     const trip = active;
     expect(trip?.meta.vehicleVin).toBe(vin);

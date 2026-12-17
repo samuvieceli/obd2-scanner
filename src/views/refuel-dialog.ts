@@ -42,7 +42,7 @@ export function openRefuelDialog() {
   const short = f.distanceKm + 1e-9 < MIN_KM || (f.method === "maf" && calcL !== null && calcL < MIN_CALC_L);
   const unit = displayUnit("L");
   const input = h("input", { type: "text", inputmode: "decimal", placeholder: fmtNum(0, 1), "aria-label": t("refuel.pumpLitres", { unit }) }) as HTMLInputElement;
-  const confirm = async () => {
+  const submit = async () => {
     // Typed in the chosen unit (litres or gallons), kept in litres.
     const v = fromDisplay("L", Number(input.value.trim().replace(",", ".")));
     if (!Number.isFinite(v) || v < 0.5 || v > 200) {
@@ -60,6 +60,7 @@ export function openRefuelDialog() {
     }
     if (r) toast(resultText(r, current === null), r.used ? "ok" : "info");
   };
+  const confirm = () => submit().catch(() => toast(t("engine.saveFailed"), "error"));
   input.addEventListener("keydown", (e) => {
     if (e.key === "Enter") confirm();
   });

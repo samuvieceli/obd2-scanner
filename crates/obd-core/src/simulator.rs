@@ -320,6 +320,7 @@ impl Simulator {
             mil_on: !self.stored.is_empty(),
             dtc_count: self.stored.len() as u8,
             compression_ignition: false,
+            units: vec![],
             monitors: vec![
                 m("misfire", MonitorState::Complete),
                 m("fuel_system", MonitorState::Complete),

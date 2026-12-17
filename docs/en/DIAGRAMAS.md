@@ -852,3 +852,24 @@ flowchart LR
     end
     draft --> pub(["You click<br/>Publish release"])
 ```
+
+## 10. Reading origin and recovery
+
+Each code service reports a complete, partial, unavailable or unsupported response. Only complete responses update the fault monitor baseline. A pending code becoming confirmed counts as a change. The warning light alone cannot identify a cause.
+
+```mermaid
+flowchart TD
+    link["Current connection"] --> frame["Frame with sample ages and gaps"]
+    frame --> obd["Diagnostics by service and ECU"]
+    frame --> save["Recording and events"]
+    save --> seek["Playback using recorded time"]
+    seek --> cp["Restore checkpoint and advance without repeating alerts"]
+    cp --> panels["Charts, alerts, map and summary"]
+    link --> owner{"Trip profile matches?"}
+    owner -- yes --> tx["Check revision and retention in one transaction"]
+    owner -- no --> pause["Pause until the owner returns"]
+    tx --> result["Saved, recovery copy or failure"]
+    save --> guard["Check privacy before completing export"]
+```
+
+Changing connections invalidates previous traffic. Deleting a recording invalidates its linked consumers. Both the diary and saved settings must confirm full mode before releasing data.

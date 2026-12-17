@@ -103,21 +103,24 @@ export function drawCard(title: string, lines: Line[], picture?: HTMLCanvasEleme
 }
 
 /** Puts the card on the clipboard; saves it as PNG when that is not possible. */
-export async function copyCard(card: HTMLCanvasElement, fileName: string) {
+export async function copyCard(card: HTMLCanvasElement, fileName: string, allowed = () => true) {
   const blob = await new Promise<Blob | null>((r) => card.toBlob(r, "image/png"));
-  if (!blob) return;
+  if (!blob || !allowed()) return;
   try {
     await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
-    toast(t("share.copied"), "ok");
+    if (allowed()) toast(t("share.copied"), "ok");
     return;
   } catch {
     /* fall back to a file */
   }
+  if (!allowed()) return;
   const path = await pickExport(`${fileName}-${timestampForFile()}.png`);
-  if (!path) return;
+  if (!path || !allowed()) return;
   try {
-    await api.saveFile(path, Array.from(new Uint8Array(await blob.arrayBuffer())));
-    toast(t("share.saved", { path }), "ok");
+    const bytes = await blob.arrayBuffer();
+    if (!allowed()) return;
+    await api.saveFile(path, Array.from(new Uint8Array(bytes)));
+    if (allowed()) toast(t("share.saved", { path }), "ok");
   } catch (e) {
     toast(errorText(e), "error");
   }

@@ -344,6 +344,12 @@ async function smoke(page, run, data, options) {
 
 export async function runQa(options, check, command) {
   if (process.platform !== "win32") throw new Error("O teste da janela Tauri precisa do Windows com WebView2.");
+  const rust = spawnSync("rustc", ["-vV"], { cwd: repo, encoding: "utf8", windowsHide: true });
+  const host = rust.stdout?.match(/^host: (.+)$/m)?.[1];
+  console.log("Rust", rust.stdout?.split(/\r?\n/)[0] ?? "indisponível", host ?? "");
+  if (!options.reuse && !host?.endsWith("-msvc")) {
+    console.warn("Confira o Rust com rustup show. Para usar MSVC só nesta sessão do PowerShell, defina $env:RUSTUP_TOOLCHAIN='stable-x86_64-pc-windows-msvc' com a cadeia instalada.");
+  }
   if (!options.reuse) {
     const npm = process.env.npm_execpath;
     if (!npm) throw new Error("Execute a compilação com npm run " + command + ".");
@@ -380,6 +386,8 @@ export async function runQa(options, check, command) {
   await copyFile(join(dirname(binary), "WebView2Loader.dll"), join(run, "WebView2Loader.dll")).catch(() => {});
   await copyFile(join(repo, "packaging", "portable.txt"), join(run, "portable.txt"));
 
+  const started = Date.now();
+  const versionName = JSON.parse(await readFile(join(repo, "package.json"), "utf8")).version;
   const app = spawn(appPath, [], {
     cwd: run,
     stdio: ["ignore", "pipe", "pipe"],
@@ -401,7 +409,12 @@ export async function runQa(options, check, command) {
   };
   app.stdout?.on("data", (chunk) => pushLog("stdout", chunk));
   app.stderr?.on("data", (chunk) => pushLog("stderr", chunk));
+  let step = "inicialização";
+  let interruption;
+  let failure;
   const processInfo = () => ({
+    command, revision, digest, version: versionName, step, interruption, failure,
+    started: new Date(started).toISOString(), timestamp: new Date().toISOString(),
     pid: app.pid ?? null,
     exitCode: app.exitCode,
     signalCode: app.signalCode,
@@ -423,10 +436,17 @@ export async function runQa(options, check, command) {
       browser = await chromium.connectOverCDP(await webViewEndpoint(data, app), { timeout: 10_000 });
       const context = browser.contexts()[0];
       page = context.pages()[0] ?? await context.waitForEvent("page", { timeout: 10_000 });
-      await check(page, run, data, options, processInfo);
+      page.once("crash", () => { interruption ??= "WebView2 crash"; });
+      page.once("close", () => { interruption ??= "WebView2 close"; });
+      browser.once("disconnected", () => { interruption ??= "CDP disconnected"; });
+      step = "janela aberta";
+      console.log("Janela disponível em", Date.now() - started, "ms");
+      await check(page, run, data, options, processInfo, (value) => { step = value; });
     }
     passed = true;
   } catch (error) {
+    failure = String(error);
+    interruption ??= app.exitCode == null ? "test failure" : "process exit";
     const screenshot = join(run, "falha.png");
     if (page) await access(screenshot).catch(() => page.screenshot({ path: screenshot, timeout: 3000 }).catch(() => {}));
     if (processLog.length) {
@@ -434,10 +454,16 @@ export async function runQa(options, check, command) {
     }
     throw error;
   } finally {
+    const beforeCleanup = processInfo();
     await browser?.close().catch(() => {});
     if (app.exitCode === null && app.signalCode === null) app.kill();
     await exited;
     process.removeListener("SIGINT", stop);
+    if (!passed) {
+      await writeFile(join(run, "falha.json"), JSON.stringify({
+        ...beforeCleanup, finalExitCode: app.exitCode, finalSignal: app.signalCode,
+      }, null, 2)).catch(error => console.warn("Falha ao salvar evidências", error));
+    }
     if (passed && !options.screenshot) {
       const resolved = await realpath(run);
       if (dirname(resolved) === root && basename(resolved).startsWith("ensaio-")) {

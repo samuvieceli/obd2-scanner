@@ -8,8 +8,8 @@ import { drivesOf, fuelGroup, usualKmPerL } from "../drives";
 import { fmtNum, getLang, pidText, t } from "../i18n";
 import { fuelReading, validFuelSnapshot } from "../fuel-calculation";
 import { isDieselFuel } from "../fuels";
-import { advantage, analyze, applyCuts, averageOf, compare, keepOnly, logFromFrames, seriesOf, winner, type CompareRow, type Cut, type JourneyAnalysis, type JourneyLog } from "../journey";
-import { active, activeTotals, canReadTrip, endJourney, noteFuelMethod, setJourneyTotals, startJourney, tripProfileMatches } from "../journey-live";
+import { advantage, analyze, applyCuts, compare, keepOnly, logFromFrames, seriesOf, winner, type CompareRow, type Cut, type JourneyAnalysis, type JourneyLog } from "../journey";
+import { active, activeTotals, canReadTrip, endJourney, finalSavePending, pendingFinalJourney, queueJourneyEdit, recovery, recoverJourneys, retryFinalJourney, setJourneyTotals, startJourney, tripProfileMatches } from "../journey-live";
 import { deleteJourney, listJourneys, loadLog, saveJourney, storeJourney, type JourneyMeta } from "../journey-store";
 import { prefs, profile } from "../prefs";
 import { canImportVehicleData, importOwner as resolveImportOwner } from "../recording-owner";
@@ -86,6 +86,9 @@ export function mount(root: HTMLElement) {
   const offs: (() => void)[] = [];
   const page = h("div", { class: "page journey" });
   root.append(page);
+  let renderSeq = 0;
+  const currentView = (seq: number, owner: string) => seq === renderSeq && page.isConnected && profile().id === owner;
+  const settings = () => h("a", { class: "btn btn-secondary", href: "#/settings" }, t("nav.settings"));
   const nowBox = h("div");
   const mainBox = h("div", { class: "journey-main" });
   page.append(
@@ -126,20 +129,28 @@ export function mount(root: HTMLElement) {
     liveEl = null;
     const connected = state.connection === "connected";
     if (active) {
+      if (!tripProfileMatches()) {
+        nowBox.append(h("p", { class: "alert alert-warning", role: "status" }, t("journey.profilePaused")), settings());
+        return;
+      }
+      const currentTrip = active;
       const since = new Date(active.meta.startedAt).toLocaleString(getLang(), { dateStyle: "short", timeStyle: "short" });
       liveEl = h("div");
       const endBtn = button(t("journey.end"), async () => {
         if (!canImportVehicleData()) return toast(t("carSave.importBlocked"), "info");
-        const owner = profile().id;
+        if (active !== currentTrip || !tripProfileMatches()) return;
+        const owner = currentTrip.meta.profileId;
         const ended = await busy(endBtn, () => endJourney());
-        if (!mainBox.isConnected || owner !== profile().id) return;
+        if (!mainBox.isConnected || owner !== profile().id || (ended && ended.meta.profileId !== owner)) return;
         renderNow();
         if (ended) {
           compareIds = null;
-          openId = ended.saved ? ended.meta.id : null;
+          openId = ended.saved || ended.expired ? ended.meta.id : null;
         }
         if (ended?.saved) {
           toast(t("journey.saved"), "ok");
+        } else if (ended?.expired) {
+          toast(t("journey.recovered"), "info");
         } else if (ended) {
           // Not on disk (storage full or blocked): show it from memory.
           toast(t("journey.storageFailed"), "error");
@@ -155,9 +166,7 @@ export function mount(root: HTMLElement) {
       }, "danger", { class: "btn btn-danger btn-lg" });
       nowBox.append(
         h("p", { class: "rec-text" }, t("journey.running", { since })),
-        !tripProfileMatches()
-          ? h("p", { class: "alert alert-warning", role: "status" }, t("journey.profilePaused"))
-          : !canReadTrip()
+        !canReadTrip()
             ? h("div", { class: "alert alert-warning" }, t("journey.waiting"), h("a", { class: "btn btn-secondary btn-sm", href: "#/connection" }, t("common.goToConnection")))
             : !state.polling ? h("p", { class: "muted" }, t("journey.paused")) : "",
         liveEl,
@@ -165,6 +174,41 @@ export function mount(root: HTMLElement) {
         h("p", { class: "muted small" }, t("journey.runningHelp")),
       );
       renderLive();
+      return;
+    }
+    if (recovery.loading || recovery.readFailed || recovery.pending.length || finalSavePending()) {
+      nowBox.append(h("p", { class: "alert alert-warning", role: "status" },
+        t(recovery.readFailed ? "journey.readFailed" : "journey.pending")));
+      const recover = async (id?: string) => {
+        await recoverJourneys(id);
+        renderNow();
+        await renderMain();
+      };
+      if (finalSavePending()) {
+        const trip = pendingFinalJourney();
+        if (trip) {
+          nowBox.append(button(t("analysis.retrySave"), async () => {
+            if (trip !== pendingFinalJourney() || !canImportVehicleData()) return;
+            await retryFinalJourney();
+            renderNow();
+            await renderMain();
+          }, "primary"), button(t("journey.analysisTitle"), () => {
+            if (trip !== pendingFinalJourney()) return;
+            ++renderSeq;
+            renderAnalysis(trip.meta, trip.log, t("journey.storageFailed"));
+          }, "secondary"));
+        }
+      } else {
+        for (const m of recovery.pending) {
+          const owner = prefs().profiles.find(p => p.id === m.profileId);
+          const label = t("journey.recover", { name: owner?.name ?? m.profileId });
+          const mine = m.profileId === profile().id;
+          nowBox.append(button(mine ? label + " · " + journeyTitle(m, false) : label, () => recover(m.id),
+            "secondary", { disabled: !mine || recovery.loading || !canImportVehicleData() }));
+        }
+        nowBox.append(button(t("journey.retry"), () => recover(), "secondary", { disabled: recovery.loading }));
+      }
+      nowBox.append(settings());
       return;
     }
     const startBtn = button(t("journey.start"), async () => {
@@ -195,13 +239,15 @@ export function mount(root: HTMLElement) {
   const importRecording = async (btn: HTMLButtonElement) => {
     if (!canImportVehicleData()) return toast(t("carSave.importBlocked"), "info");
     const seq = renderSeq;
+    const owner = profile().id;
+    const allowed = () => currentView(seq, owner) && canImportVehicleData();
     const path = await pickRecording();
-    if (!path || Array.isArray(path)) return;
+    if (!path || Array.isArray(path) || !allowed()) return;
     await busy(btn, async () => {
       const session = await api.loadSession(path);
-      if (seq !== renderSeq || !mainBox.isConnected) return;
+      if (!allowed()) return;
       const p = await importOwner(session);
-      if (!p) return;
+      if (!p || !allowed()) return;
       const s = validFuelSnapshot(session.fuel_snapshot) ? session.fuel_snapshot : undefined;
       const startedAt = session.started_at_unix_ms || Date.now();
       const meta: JourneyMeta = {
@@ -211,6 +257,7 @@ export function mount(root: HTMLElement) {
         note: "",
         startedAt,
         fuel: s?.fuel ?? "auto",
+        fuelOrigin: "recording",
         fuelRegion: s?.fuelRegion,
         fuelSnapshot: s,
         source: "recording",
@@ -219,21 +266,26 @@ export function mount(root: HTMLElement) {
         distanceKm: 0,
         runningS: 0,
       };
+      const fuelSources: NonNullable<JourneyLog["fuelSources"]> = [];
       const log = logFromFrames(session.frames, (v) => {
         const fuel = fuelReading(v, s);
-        noteFuelMethod(meta, fuel?.method);
+        fuelSources.push(fuel?.method ?? null);
         return fuel?.lph;
       });
+      log.fuelSources = fuelSources;
       if (log.rows.length < 30) {
         toast(t("journey.importEmpty"), "info");
         return;
       }
       meta.endedAt = startedAt + (log.rows.at(-1)?.[0] ?? 0) * 1000;
-      meta.ethanolPercent = averageOf(log, "ethanol_percent");
       setJourneyTotals(meta, log);
       if (!canImportVehicleData() || !prefs().profiles.some((owner) => owner.id === p.id && owner.vin === p.vin)) return;
-      const result = await storeJourney(meta, log, { insertOnly: true });
-      if (seq !== renderSeq || !mainBox.isConnected) return;
+      const result = await storeJourney(meta, log, { insertOnly: true, allowed });
+      if (!allowed()) return;
+      if (owner !== p.id) {
+        if (result !== "saved") toast(t(result === "expired" ? "journey.temporary" : "journey.storageFailed"), "error");
+        return;
+      }
       if (result !== "saved") {
         openId = null;
         return renderAnalysis(meta, log, result === "expired" ? t("journey.temporary") : t("journey.storageFailed"));
@@ -249,8 +301,15 @@ export function mount(root: HTMLElement) {
     const focusId = activeEl && mainBox.contains(activeEl) ? (activeEl.closest<HTMLElement>("[data-focus-id]")?.dataset.focusId ?? null) : null;
     const scroller = mainBox.closest<HTMLElement>("#content");
     const pageScroll = scroller ? scroller.scrollTop : 0;
-    const mine = (await listJourneys()).filter((m) => m.profileId === profile().id && !m.active);
-    if (seq !== renderSeq || !mainBox.isConnected) return;
+    const owner = profile().id;
+    const listEntries = await listJourneys({ strict: true }).catch(() => null);
+    if (!currentView(seq, owner)) return;
+    if (!listEntries) {
+      mainBox.replaceChildren(h("p", { class: "alert alert-warning" }, t("journey.readFailed")),
+        button(t("journey.retry"), () => renderList(), "secondary"));
+      return;
+    }
+    const mine = listEntries.filter(m => m.profileId === owner && !m.active);
     clear(mainBox);
     const canEdit = canImportVehicleData();
     const importBtn: HTMLButtonElement = button(t("journey.import"), () => importRecording(importBtn), "secondary", {
@@ -287,6 +346,7 @@ export function mount(root: HTMLElement) {
                   { class: "muted" },
                   ` · ${distanceText(m.distanceKm)} · ${durationText(m.runningS)}`,
                   (m.fuelKm ?? 0) >= 1 && (m.economyFuelL ?? 0) >= 0.05 ? ` · ${economyText(m.fuelKm! / m.economyFuelL!)}` : "",
+                  m.recovery ? " · " + t("journey.recovered") : "",
                   m.source === "recording" ? ` · ${t("journey.recordingTag")}` : "",
                 ),
               ),
@@ -298,7 +358,10 @@ export function mount(root: HTMLElement) {
                     deleting = m.id;
                     return renderList();
                   }
-                  const removed = await busy(event.currentTarget as HTMLButtonElement, () => deleteJourney(m.id));
+                  const allowed = () => currentView(seq, m.profileId) && canImportVehicleData();
+                  if (!allowed()) return;
+                  const removed = await busy(event.currentTarget as HTMLButtonElement, () => deleteJourney(m.id, m.profileId, m, allowed));
+                  if (!allowed()) return;
                   if (removed === false) return toast(t("errors.journey_delete_failed"), "error");
                   if (!removed) return;
                   if (deleting === m.id) deleting = null;
@@ -336,22 +399,40 @@ export function mount(root: HTMLElement) {
   };
 
   const renderAnalysis = (m: JourneyMeta, fullLog: JourneyLog, temporary = "") => {
+    const seq = renderSeq;
+    const current = () => currentView(seq, m.profileId);
+    const allowed = () => current() && canImportVehicleData();
+    if (!current()) return;
+    if (m.recovery) temporary = t("journey.recovered");
     clear(mainBox);
     const log = applyCuts(fullLog, m.cuts);
     const a = analysisOf(m, log);
+    let edits: Promise<void> = Promise.resolve();
+    const ownerAllowed = () => profile().id === m.profileId && canImportVehicleData();
     const saveMeta = async (key: "name" | "note", ev: Event) => {
       const input = ev.target as HTMLInputElement | HTMLTextAreaElement;
-      if (temporary || !canImportVehicleData()) {
+      if (temporary || !allowed()) {
         input.value = m[key];
         return toast(t("carSave.importBlocked"), "info");
       }
-      m[key] = input.value;
-      if (!(await saveJourney(m))) toast(t("journey.storageFailed"), "error");
+      const value = input.value;
+      edits = queueJourneyEdit(async () => {
+        const draft = { ...m, [key]: value };
+        const saved = ownerAllowed() && await saveJourney(draft, undefined, ownerAllowed).catch(() => false);
+        if (!ownerAllowed()) return;
+        if (saved) Object.assign(m, draft);
+        else {
+          if (input.value === value) input.value = m[key];
+          toast(t("journey.editFailed"), "error");
+        }
+      }) ?? edits;
+      await edits;
     };
     const canEdit = canImportVehicleData();
     const nameIn = h("input", {
       type: "text",
       value: m.name,
+      "data-journey-edit": "name",
       disabled: !!temporary || !canEdit,
       placeholder: t("journey.namePlaceholder"),
       "aria-label": t("journey.name"),
@@ -359,6 +440,7 @@ export function mount(root: HTMLElement) {
     });
     const noteIn = h("textarea", {
       rows: 2,
+      "data-journey-edit": "note",
       disabled: !!temporary || !canEdit,
       placeholder: t("journey.notePlaceholder"),
       "aria-label": t("journey.note"),
@@ -367,19 +449,18 @@ export function mount(root: HTMLElement) {
     noteIn.value = m.note;
     const when = `${new Date(m.startedAt).toLocaleString(getLang(), { dateStyle: "long", timeStyle: "short" })}${m.endedAt ? ` – ${new Date(m.endedAt).toLocaleTimeString(getLang(), { hour: "2-digit", minute: "2-digit" })}` : ""}`;
 
-    const report = () => openReport(buildJourneyReportHtml(m, a, log, state.appVersion), "obd2-viagem", undefined, false, !canImportVehicleData());
+    const report = () => openReport(buildJourneyReportHtml(m, a, log, state.appVersion), "obd2-viagem", undefined, false, !canImportVehicleData(), undefined, current);
     const csv = async () => {
-      if (!canImportVehicleData()) return toast(t("carSave.importBlocked"), "info");
+      if (!allowed()) return toast(t("carSave.importBlocked"), "info");
       const path = await pickExport(`obd2-viagem-${timestampForFile()}.csv`);
-      if (!path) return;
-      if (!canImportVehicleData()) return toast(t("carSave.importBlocked"), "info");
+      if (!path || !allowed()) return;
       await api.saveText(path, buildJourneyCsv(m, log));
-      toast(t("common.saved", { path }), "ok");
+      if (allowed()) toast(t("common.saved", { path }), "ok");
     };
     const image = async () => {
-      if (!canImportVehicleData()) return toast(t("carSave.importBlocked"), "info");
+      if (!allowed()) return toast(t("carSave.importBlocked"), "info");
       const c = cardLines(m, a);
-      await copyCard(drawCard(c.title, c.lines, undefined, { started_at_unix_ms: m.startedAt }), "obd2-viagem");
+      await copyCard(drawCard(c.title, c.lines, undefined, { started_at_unix_ms: m.startedAt }), "obd2-viagem", allowed);
     };
     const csvBtn: HTMLButtonElement = button(t("journey.csv.button"), () => {
       if (!canImportVehicleData()) return toast(t("carSave.importBlocked"), "info");
@@ -402,7 +483,10 @@ export function mount(root: HTMLElement) {
           "div",
           { class: "page-head" },
           h("h2", { tabindex: "-1", "data-focus-id": "journey-analysis-title" }, t("journey.analysisTitle")),
-          button(t("journey.back"), () => ((openId = null), void renderMain()), "ghost"),
+          button(t("journey.back"), async () => {
+            await edits;
+            if (current()) { openId = null; await renderMain(); }
+          }, "ghost"),
         ),
         temporary ? h("p", { class: "alert alert-warning", role: "status" }, temporary) : "",
         h("p", { class: "muted" }, when),
@@ -504,18 +588,21 @@ export function mount(root: HTMLElement) {
     const toIn = slider(end, (v) => (to = Math.max(v, from + 10)), t("journey.trim.to"));
     const apply = async (cuts: Cut[] | undefined) => {
       if (!canImportVehicleData()) return toast(t("carSave.importBlocked"), "info");
-      const seq = ++renderSeq;
-      const before = m.cuts;
-      m.cuts = cuts;
+      const seq = renderSeq;
+      const allowed = () => currentView(seq, m.profileId) && canImportVehicleData();
+      if (!allowed()) return;
       const l = applyCuts(fullLog, cuts);
-      if (l.rows.length < 30) {
-        m.cuts = before;
-        toast(t("journey.trim.tooShort"), "info");
-        return;
-      }
-      setJourneyTotals(m, l);
-      if (!(await saveJourney(m))) toast(t("journey.storageFailed"), "error");
-      if (seq === renderSeq && mainBox.isConnected) renderAnalysis(m, fullLog);
+      if (l.rows.length < 30) return toast(t("journey.trim.tooShort"), "info");
+      await queueJourneyEdit(async () => {
+        if (!allowed()) return;
+        const draft = { ...m, cuts };
+        setJourneyTotals(draft, l);
+        const saved = await saveJourney(draft, undefined, allowed).catch(() => false);
+        if (!allowed()) return;
+        if (!saved) return toast(t("journey.editFailed"), "error");
+        ++renderSeq;
+        renderAnalysis(draft, fullLog);
+      });
     };
     draw();
     return h(
@@ -653,7 +740,6 @@ export function mount(root: HTMLElement) {
     );
   };
 
-  let renderSeq = 0;
   /** Moves focus (and the view) to the analysis title, unless something newer was drawn or the user moved on. */
   function focusAnalysisTitle(seq: number, owner: string) {
     if (seq !== renderSeq || !mainBox.isConnected || owner !== profile().id) return;
@@ -664,24 +750,37 @@ export function mount(root: HTMLElement) {
   }
   async function renderMain(meta?: JourneyMeta, log?: JourneyLog) {
     const seq = ++renderSeq;
-    if (compareIds) {
-      const all = await listJourneys();
-      if (seq !== renderSeq || !mainBox.isConnected) return;
-      const [ma, mb] = compareIds.map((id) => all.find((x) => x.id === id));
-      const [la, lb] = await Promise.all([ma && loadLog(ma.id), mb && loadLog(mb.id)]);
-      if (seq !== renderSeq || !mainBox.isConnected) return;
-      if (ma && mb && la && lb) return renderCompare(ma, la, mb, lb);
-      compareIds = null;
+    const owner = profile().id;
+    const current = () => currentView(seq, owner);
+    const read = (m: JourneyMeta) => loadLog(m.id, { strict: true, expected: m });
+    try {
+      if (compareIds || openId && (!meta || !log)) {
+        const all = (await listJourneys({ strict: true })).filter(m => m.profileId === owner && !m.active);
+        if (!current()) return;
+        if (compareIds) {
+          const [ma, mb] = compareIds.map(id => all.find(m => m.id === id));
+          if (ma && mb) {
+            const [la, lb] = await Promise.all([read(ma), read(mb)]);
+            if (!current()) return;
+            if (la && lb) return renderCompare(ma, la, mb, lb);
+          }
+          compareIds = null;
+        }
+        if (openId) {
+          const m = all.find(m => m.id === openId);
+          const l = m && await read(m);
+          if (!current()) return;
+          if (m && l) return renderAnalysis(m, l);
+          openId = null;
+        }
+        toast(t("journey.readFailed"), "error");
+      }
+    } catch {
+      if (!current()) return;
+      resetSelection();
+      toast(t("journey.readFailed"), "error");
     }
-    if (openId && (!meta || !log)) {
-      const m = (await listJourneys()).find((x) => x.id === openId);
-      if (seq !== renderSeq || !mainBox.isConnected) return;
-      const l = m && (await loadLog(m.id));
-      if (seq !== renderSeq || !mainBox.isConnected) return;
-      if (m && l) return renderAnalysis(m, l);
-      openId = null;
-    }
-    if (seq !== renderSeq || !mainBox.isConnected) return;
+    if (!current()) return;
     if (meta && log) return renderAnalysis(meta, log);
     return renderList();
   }
@@ -699,7 +798,7 @@ export function mount(root: HTMLElement) {
     }),
     on("quick-check", () => renderNow()),
     on("journey", () => {
-      if (!active !== !liveEl) return renderNow();
+      if (!active || !liveEl) return renderNow();
       const now = Date.now();
       if (now - lastLive >= 2000) {
         lastLive = now;
@@ -709,9 +808,10 @@ export function mount(root: HTMLElement) {
     on("profile", () => {
       resetSelection();
       deleting = null;
+      clear(mainBox);
       renderNow();
       void renderMain();
     }),
   );
-  return () => offs.forEach((f) => f());
+  return () => { ++renderSeq; offs.forEach((f) => f()); };
 }

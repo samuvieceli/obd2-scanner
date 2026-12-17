@@ -696,16 +696,17 @@ export function mount(root: HTMLElement) {
     const receiving = hasLiveReadings();
     const map = trip.source === "map" || (trip.source === null && p.fuelMethod === "map" && !dieselVehicle());
     const needDisplacement = !playback && receiving && map && p.displacementL === null && !notSaving();
-    const noPrice = tripCost(1, p.fuel, state.latest.ethanol_percent, prefs().fuelPrices, prefs().fuelRegion).cost === undefined;
+    const effectiveFuel = captureFuelSnapshot().fuel;
+    const noPrice = tripCost(1, effectiveFuel, state.latest.ethanol_percent, prefs().fuelPrices, prefs().fuelRegion).cost === undefined;
     // Most Brazilian flex cars do not report the ethanol share (PID 52): in
     // "auto" the program would silently assume gasoline and show too low a
     // consumption with ethanol in the tank. Ask instead, with one click.
-    const flexBlind = p.fuel === "auto" && !playback && !notSaving() && (trip.source === "maf" || trip.source === "map") && state.latest.ethanol_percent === undefined;
+    const flexBlind = effectiveFuel === "auto" && !playback && !notSaving() && (trip.source === "maf" || trip.source === "map") && state.latest.ethanol_percent === undefined;
     const m = playback ? undefined : meters();
     const cal = playback ? null : calibrationMethod();
     const f = playback ? null : fillTracker();
     const filling = f && f.method === cal ? f : null;
-    const key = `${cal}|${filling?.since ?? ""}|${cal ? calibratedFills(cal) : 0}|${playback}|${lastDrive?.endedAt ?? ""}|${noPrice}|${flexBlind}|${needDisplacement}|${notSaving()}|${getLang()}|${m?.a.running}|${m?.b.running}|${p.id}|${p.fuel}`;
+    const key = `${cal}|${filling?.since ?? ""}|${cal ? calibratedFills(cal) : 0}|${playback}|${lastDrive?.endedAt ?? ""}|${noPrice}|${flexBlind}|${needDisplacement}|${notSaving()}|${getLang()}|${m?.a.running}|${m?.b.running}|${p.id}|${effectiveFuel}`;
     if (key === actionsFor) return;
     actionsFor = key;
     clear(tripActions);
@@ -773,7 +774,9 @@ export function mount(root: HTMLElement) {
           { class: "row" },
           button(t("refuel.full"), async () => {
             const ok = await confirmSheet(t("refuel.fullConfirm"), { title: t("refuel.full"), kind: "info", okLabel: t("refuel.full"), cancelLabel: t("common.cancel") }).catch(() => false);
-            if (ok) startFillTracker();
+            if (ok) {
+              try { startFillTracker(); } catch { toast(t("engine.saveFailed"), "error"); }
+            }
           }, "secondary"),
         ),
       );
@@ -784,7 +787,9 @@ export function mount(root: HTMLElement) {
           "div",
           { class: "row" },
           button(t("refuel.done"), openRefuelDialog, "secondary"),
-          button(t("refuel.stop"), cancelFill, "ghost"),
+          button(t("refuel.stop"), () => {
+            try { cancelFill(); } catch { toast(t("engine.saveFailed"), "error"); }
+          }, "ghost"),
         ),
       );
     }
@@ -885,7 +890,7 @@ export function mount(root: HTMLElement) {
       const map = trip.source === "map" || (trip.source === null && p.fuelMethod === "map" && !dieselVehicle());
       if (receiving && map && (p.displacementL === null || p.volumetricEff === null)) instant = t("engine.unavailable");
       const m = meters();
-      const cost = (fuelL: number) => tripCost(fuelL, p.fuel, state.latest.ethanol_percent, prefs().fuelPrices, prefs().fuelRegion).cost;
+      const cost = (fuelL: number) => tripCost(fuelL, captureFuelSnapshot().fuel, state.latest.ethanol_percent, prefs().fuelPrices, prefs().fuelRegion).cost;
       const method = trip.source ?? (!dieselVehicle() && p.fuelMethod ? p.fuelMethod : p.fuelMethod === "pid" ? "pid" : null);
       const sourceText = isDemo() ? t("engine.demo") : method === "map"
         ? t(calibratedFills("map") ? p.turbo ? "engine.calibratedTurbo" : "engine.calibratedMap" : p.turbo ? "engine.estimatedTurbo" : "engine.estimated")
@@ -959,7 +964,11 @@ export function mount(root: HTMLElement) {
 
   const renderFindings = () => {
     clear(findingsBox);
-    findingsBox.append(findingList(state.findings));
+    const status = state.playback?.findingsStatus;
+    if (status === "pending" || status === "unavailable") {
+      const message = status === "pending" ? t("playback.findingsPending") : t("playback.findingsUnavailable");
+      findingsBox.append(h("p", { role: "status", class: "muted" }, message));
+    } else findingsBox.append(findingList(state.findings));
   };
 
   const side = h(

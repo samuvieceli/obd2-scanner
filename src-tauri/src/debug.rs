@@ -65,6 +65,7 @@ pub(crate) fn suspend_vehicle_capture(state: &AppState) {
 pub(crate) fn suspend_vehicle_capture_scoped(state: &AppState, revision: Option<u64>) {
     let _deadline = DEADLINE.lock().unwrap();
     if revision.is_none_or(|revision| state.link_revision.load(Ordering::Relaxed) == revision) {
+        cancel_attempt();
         let _ = stop_session(state, now_ms());
     }
 }
@@ -151,6 +152,7 @@ pub(crate) async fn debug_history_vehicle(
         if !current_link(&state, connection_id, link_revision) {
             return Ok(());
         }
+        authorize_attempt(connection_id, link_revision, &vehicle);
         debug_vehicle(&app, &state, *deadline, vehicle)
     })
     .await
@@ -186,6 +188,9 @@ pub(crate) fn live_poll_guard() -> LivePollGuard {
 
 struct SessionDebugHub {
     demo: bool,
+    scope: Option<(u64, u64)>,
+    owner: Option<String>,
+    recording_owner: Option<String>,
     ring: PreConnectRing,
     active: Option<(String, SessionDebugCollector)>,
 }
@@ -194,9 +199,48 @@ impl SessionDebugHub {
     const fn new() -> Self {
         Self {
             demo: false,
+            scope: None,
+            owner: None,
+            recording_owner: None,
             ring: PreConnectRing::new(),
             active: None,
         }
+    }
+
+    fn suspend(&mut self) {
+        self.ring.clear();
+        self.scope = None;
+        self.owner = None;
+    }
+
+    fn open(&mut self, connection_id: u64, revision: u64) {
+        self.suspend();
+        self.scope = Some((connection_id, revision));
+    }
+
+    fn authorize(&mut self, scope: (u64, u64), owner: Option<&str>) {
+        if self.demo
+            || owner.is_none()
+            || self.scope != Some(scope)
+            || self.owner.as_deref().is_some_and(|old| Some(old) != owner)
+        {
+            self.suspend();
+        }
+        if !self.demo && owner.is_some() {
+            self.scope = Some(scope);
+            self.owner = owner.map(str::to_owned);
+        }
+    }
+
+    fn accepts(&self, (id, revision): (u64, u64)) -> bool {
+        // Before publishing the worker, discovery runs one revision earlier.
+        !self.demo
+            && self.scope.is_some_and(|(expected, rev)| {
+                id == expected
+                    && (revision == rev
+                        || (self.owner.is_none() && revision.checked_add(1) == Some(rev)))
+            })
+            && (self.active.is_none() || self.recording_owner == self.owner)
     }
 
     fn begin_recording(&mut self, id: &str, started_at_unix_ms: u64) -> bool {
@@ -206,6 +250,7 @@ impl SessionDebugHub {
         if self.active.as_ref().is_some_and(|(cur, _)| cur == id) {
             return false;
         }
+        self.recording_owner.clone_from(&self.owner);
         let col = SessionDebugCollector::start(started_at_unix_ms, &mut self.ring);
         self.active = Some((id.to_owned(), col));
         true
@@ -217,6 +262,7 @@ impl SessionDebugHub {
             return None;
         }
         if self.active.as_ref().is_some_and(|(cur, _)| cur == id) {
+            self.recording_owner = None;
             let (_, col) = self.active.take().unwrap();
             return Some(Arc::new(col));
         }
@@ -227,12 +273,32 @@ impl SessionDebugHub {
 static SESSION_DEBUG: Mutex<SessionDebugHub> = Mutex::new(SessionDebugHub::new());
 static DEMO_CAPTURE: AtomicBool = AtomicBool::new(false);
 
+pub(crate) fn open_attempt(connection_id: u64, revision: u64) {
+    SESSION_DEBUG.lock().unwrap().open(connection_id, revision);
+}
+
+pub(crate) fn cancel_attempt() {
+    SESSION_DEBUG.lock().unwrap().suspend();
+}
+
+pub(crate) fn authorize_attempt(connection_id: u64, revision: u64, vehicle: &HistoryVehicle) {
+    let owner = if vehicle.demo {
+        None
+    } else {
+        vehicle.identified_profile_id()
+    };
+    SESSION_DEBUG
+        .lock()
+        .unwrap()
+        .authorize((connection_id, revision), owner);
+}
+
 pub(crate) fn set_demo_capture(demo: bool) {
     DEMO_CAPTURE.store(demo, Ordering::Release);
     if let Ok(mut hub) = SESSION_DEBUG.lock() {
         hub.demo = demo;
         if demo {
-            hub.ring.clear();
+            hub.suspend();
             hub.active = None;
         }
     }
@@ -246,9 +312,14 @@ pub(crate) fn demo_capture_active() -> bool {
     DEMO_CAPTURE.load(Ordering::Acquire)
 }
 
-pub(crate) fn begin_recording(id: &str, started_at_unix_ms: u64) {
+pub(crate) fn begin_recording(id: &str, started_at_unix_ms: u64, owner: Option<&str>) {
     if let Ok(mut hub) = SESSION_DEBUG.lock() {
-        hub.begin_recording(id, started_at_unix_ms);
+        if owner.is_none() || hub.owner.as_deref() != owner {
+            hub.ring.clear();
+        }
+        if hub.begin_recording(id, started_at_unix_ms) {
+            hub.recording_owner = owner.map(str::to_owned);
+        }
     }
 }
 
@@ -265,6 +336,7 @@ pub(crate) fn collector_active() -> bool {
 }
 
 fn record_ram(
+    scope: Option<(u64, u64)>,
     cat: Cat,
     dir: Option<Dir>,
     text: &str,
@@ -274,8 +346,14 @@ fn record_ram(
     let Ok(mut hub) = SESSION_DEBUG.lock() else {
         return;
     };
-    if hub.demo {
+    let Some(origin) = scope.or(hub.scope) else {
         return;
+    };
+    if !hub.accepts(origin) {
+        return;
+    }
+    if hub.owner.is_some() {
+        DIARY.record(cat, dir, text, data.clone());
     }
     let live = IN_LIVE_POLL.load(Ordering::Relaxed);
     if let Some((_, col)) = hub.active.as_mut() {
@@ -291,7 +369,7 @@ fn record_ram(
 }
 
 /// A line of the conversation with the adapter.
-pub fn elm(dir: LogDirection, text: &str) {
+pub fn elm(connection_id: u64, revision: u64, dir: LogDirection, text: &str) {
     if DEMO_CAPTURE.load(Ordering::Relaxed) {
         return;
     }
@@ -300,9 +378,15 @@ pub fn elm(dir: LogDirection, text: &str) {
         LogDirection::Rx => Dir::Rx,
         LogDirection::Info => Dir::Info,
     };
-    DIARY.record(Cat::Elm, Some(dir), text, None);
     let anomaly = is_elm_anomaly(Some(dir), text);
-    record_ram(Cat::Elm, Some(dir), text, None, anomaly);
+    record_ram(
+        Some((connection_id, revision)),
+        Cat::Elm,
+        Some(dir),
+        text,
+        None,
+        anomaly,
+    );
 }
 
 /// Opening the adapter, state of the link.
@@ -310,8 +394,7 @@ pub fn link(text: &str, data: Option<Value>) {
     if DEMO_CAPTURE.load(Ordering::Relaxed) {
         return;
     }
-    DIARY.record(Cat::Link, None, text, data.clone());
-    record_ram(Cat::Link, None, text, data, true);
+    record_ram(None, Cat::Link, None, text, data, true);
 }
 
 /// An error worth looking at.
@@ -319,8 +402,7 @@ pub fn error(text: &str, data: Option<Value>) {
     if DEMO_CAPTURE.load(Ordering::Relaxed) {
         return;
     }
-    DIARY.record(Cat::Error, None, text, data.clone());
-    record_ram(Cat::Error, None, text, data, true);
+    record_ram(None, Cat::Error, None, text, data, true);
 }
 
 /// A file the program wrote. The diary keeps the type and hides the path in
@@ -342,8 +424,7 @@ pub fn perf(text: &str, data: Value) {
     if DEMO_CAPTURE.load(Ordering::Relaxed) {
         return;
     }
-    DIARY.record(Cat::Perf, None, text, Some(data.clone()));
-    record_ram(Cat::Perf, None, text, Some(data), true);
+    record_ram(None, Cat::Perf, None, text, Some(data), true);
 }
 
 /// Whether the diary is being written (to skip building costly details).
@@ -352,11 +433,10 @@ pub fn on() -> bool {
     DIARY.is_on()
 }
 
-/// The privacy switch changed in Settings. Returns `false` if switching an
-/// active diary to `Private` could not be confirmed in time (in which case
-/// new event admission is suspended automatically).
-pub fn privacy_changed(p: Privacy) -> bool {
-    DIARY.set_privacy_confirmed(p, Duration::from_secs(2))
+/// Settings, diary start and stop must see one consistent policy.
+pub(crate) fn with_diary_lifecycle<T>(change: impl FnOnce() -> T) -> T {
+    let _deadline = DEADLINE.lock().unwrap();
+    change()
 }
 
 /// Versions and system, for `sessao.json`.
@@ -901,7 +981,7 @@ pub(crate) async fn debug_export(
                     privacy,
                     portuguese,
                 };
-                crate::files::write_markdown(&state, privacy, &dest, |out| {
+                crate::files::write_export(&state, privacy, &dest, |out| {
                     export
                         .write_captured(out, Some(captured))
                         .map_err(|e| std::io::Error::other(e.message))
@@ -969,6 +1049,50 @@ mod demo_tests {
         link("demo link", None);
         error("demo error", None);
         perf("demo perf", serde_json::json!({}));
+    }
+
+    #[test]
+    fn a_refused_or_approved_connection_cannot_feed_the_next_recording() {
+        for approved in [false, true] {
+            let mut hub = SessionDebugHub::new();
+            hub.open(1, 1);
+            hub.ring.push(CapturedEvent::new(
+                100,
+                Cat::Elm,
+                Some(Dir::Rx),
+                None,
+                "old-41 42",
+                None,
+            ));
+            hub.authorize((1, 1), approved.then_some("car-a"));
+            hub.suspend();
+            hub.open(2, 2);
+            assert!(!hub.accepts((1, 1)));
+            hub.ring.push(CapturedEvent::new(
+                101,
+                Cat::Elm,
+                Some(Dir::Rx),
+                None,
+                "new-43 44",
+                None,
+            ));
+            hub.authorize((2, 2), Some("car-b"));
+            assert!(hub.begin_recording("rec-b", 102));
+            assert!(hub.accepts((2, 2)));
+            hub.suspend();
+            assert!(!hub.accepts((2, 2)));
+            hub.authorize((2, 3), Some("car-b"));
+            assert!(!hub.accepts((2, 2)));
+            assert!(hub.accepts((2, 3)));
+            let mut out = Vec::new();
+            hub.finish_recording("rec-b")
+                .unwrap()
+                .write_jsonl(&mut out)
+                .unwrap();
+            let out = String::from_utf8(out).unwrap();
+            assert!(!out.contains("old-41 42"));
+            assert!(out.contains("new-43 44"));
+        }
     }
 
     #[test]

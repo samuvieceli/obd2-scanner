@@ -270,15 +270,8 @@ fn rodar_conectado(
     let _ = elm.standard_addressing();
     let depois = codigos(&mut elm);
     println!("Códigos de falha depois: {}", texto_codigos(&depois));
-    if let (Some(a), Some(d)) = (&antes, &depois) {
-        let novos: Vec<&String> = d.iter().filter(|c| !a.contains(c)).collect();
-        if novos.is_empty() {
-            println!("Nenhum código novo: a central não registrou nada durante o teste.");
-        } else {
-            println!(
-                "ATENÇÃO: códigos novos {novos:?}. Não apague nada: mande este texto e os arquivos para análise."
-            );
-        }
+    for ((a, d), service) in antes.iter().zip(&depois).zip(["03", "07"]) {
+        println!("Serviço {service} — {}", comparar(a.as_ref(), d.as_ref()));
     }
     finalizar(elm, resultado)
 }
@@ -313,20 +306,51 @@ fn dedup_preservando_ordem(codigos: Vec<String>) -> Vec<String> {
         .collect()
 }
 
-/// Códigos guardados e pendentes (`None` se não deu para ler).
-fn codigos(elm: &mut Elm327) -> Option<Vec<String>> {
-    let g = elm.read_stored_dtcs().ok()?;
-    let p = elm.read_pending_dtcs().unwrap_or_default();
-    Some(dedup_preservando_ordem(
-        g.iter().chain(&p).map(|c| c.to_string()).collect(),
-    ))
+type Leitura = obd_core::elm327::DtcRead;
+fn codigos(elm: &mut Elm327) -> [Option<Leitura>; 2] {
+    [3, 7].map(|mode| elm.read_dtc_service(mode).ok())
 }
-
-fn texto_codigos(c: &Option<Vec<String>>) -> String {
-    match c {
-        None => "não deu para ler".into(),
-        Some(v) if v.is_empty() => "nenhum".into(),
-        Some(v) => v.join(", "),
+fn texto_codigos(c: &[Option<Leitura>; 2]) -> String {
+    c.iter()
+        .zip(["03", "07"])
+        .map(|(r, s)| {
+            let text = match r {
+                Some(r) if !r.codes.is_empty() => format!(
+                    "{}{}",
+                    dedup_preservando_ordem(r.codes.iter().map(ToString::to_string).collect())
+                        .join(", "),
+                    if r.complete() {
+                        ""
+                    } else {
+                        " (leitura parcial)"
+                    }
+                ),
+                Some(r) if r.complete() => "nenhum".into(),
+                _ => "leitura inconclusiva".into(),
+            };
+            format!("{s} — {text}")
+        })
+        .collect::<Vec<_>>()
+        .join(" / ")
+}
+fn comparar(a: Option<&Leitura>, d: Option<&Leitura>) -> String {
+    let (Some(a), Some(d)) = (a.filter(|r| r.complete()), d.filter(|r| r.complete())) else {
+        return "Sem duas leituras completas. Não é possível determinar se há códigos novos."
+            .into();
+    };
+    let novos: Vec<_> = d
+        .codes
+        .iter()
+        .filter(|c| !a.codes.contains(c))
+        .map(ToString::to_string)
+        .collect();
+    if novos.is_empty() {
+        "Nenhum código novo neste serviço.".into()
+    } else {
+        format!(
+            "Novos neste serviço — {}. Não apague os códigos.",
+            novos.join(", ")
+        )
     }
 }
 

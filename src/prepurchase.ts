@@ -33,7 +33,7 @@ export { normalizeVin } from "./vin";
 import { gradeCharge, gradeCrank, gradeRest } from "./battery";
 import { COOLANT } from "./limits";
 import { mode06Hints } from "./mode06hints";
-import { isFiniteNumber, isRecord, readList, writeJson } from "./storage";
+import { isFiniteNumber, isRecord, readList, updateList, writeJson } from "./storage";
 
 export type Light = "ok" | "warn" | "bad" | "unknown";
 
@@ -58,6 +58,7 @@ export interface UnitVin {
   address: string;
   role: string;
   vin: string | null;
+  alternateVin?: string | null;
 }
 
 export interface CheckData {
@@ -99,6 +100,8 @@ export interface IdleData {
   trimB2?: number;
   /** Closed-loop samples behind the trim means. */
   trimSamples: number;
+  bankSamples?: [number, number];
+  bankSeconds?: [number, number];
   maxCoolant?: number;
   /** Strongest live findings seen during the idle. */
   findings: Finding[];
@@ -136,9 +139,14 @@ export function mergeDtcReports(a: DtcReport, b: DtcReport): DtcReport {
     stored: join(a.stored, b.stored),
     pending: join(a.pending, b.pending),
     permanent: join(a.permanent, b.permanent),
-    permanentSupported: a.permanentSupported !== false || b.permanentSupported !== false,
-    storedAvailable: a.storedAvailable !== false || b.storedAvailable !== false,
-    pendingAvailable: a.pendingAvailable !== false || b.pendingAvailable !== false,
+    permanentSupported: a.permanentSupported !== false && b.permanentSupported !== false,
+    storedAvailable: a.storedAvailable !== false && b.storedAvailable !== false,
+    pendingAvailable: a.pendingAvailable !== false && b.pendingAvailable !== false,
+    quality: [0, 1, 2].map(i => {
+      const status = (r: DtcReport) => r.quality?.[i] ??
+        ([r.storedAvailable, r.pendingAvailable, r.permanentSupported][i] === false ? "unavailable" : "complete");
+      return status(a) === status(b) ? status(a) : "partial";
+    }),
   };
 }
 
@@ -164,10 +172,13 @@ function vinMatch(d: CheckData): CheckItem {
 
 function unitVins(d: CheckData): CheckItem {
   if (!d.units) return item("unit_vins", "identity", "unknown", {}, "notScanned");
-  const withVin = d.units.filter((u) => u.vin);
+  const withVin = d.units.map(u => ({...u, vin: normalizeVin(u.vin) ?? normalizeVin(u.alternateVin)})).filter(u => u.vin);
+  const conflicts = withVin.filter(u => normalizeVin(u.alternateVin) && normalizeVin(u.alternateVin) !== u.vin);
+  if (conflicts.length) return item("unit_vins", "identity", "warn", { n: conflicts.length }, "conflict",
+    conflicts.map(u => u.address + ": " + u.vin + " / " + u.alternateVin));
   if (withVin.length < 2) return item("unit_vins", "identity", "unknown", { units: d.units.length }, "few");
   // Compared the same way as typed VINs (case, spaces): only a different VIN counts.
-  const norm = (v: string | null) => (v ? (normalizeVin(v) ?? v.trim().toUpperCase()) : v);
+  const norm = normalizeVin;
   const reference = (d.ecuVin ? normalizeVin(d.ecuVin) : undefined) ?? norm((withVin.find((u) => u.role === "engine") ?? withVin[0]).vin);
   const odd = withVin.filter((u) => norm(u.vin) !== reference);
   return odd.length
@@ -213,6 +224,7 @@ function readiness(d: CheckData): CheckItem {
   const r = d.readiness;
   if (!r) return item("readiness", "history", "unknown", {}, "notRead");
   const supported = r.monitors.filter((m) => m.state !== "not_supported");
+  if (!supported.length) return item("readiness", "history", "unknown", {}, "notRead");
   const incomplete = supported.filter((m) => m.state === "incomplete").map((m) => m.key);
   const values = { n: incomplete.length, total: supported.length };
   if (!incomplete.length) return item("readiness", "history", "ok", values);
@@ -237,15 +249,21 @@ const codesOf = (list: { code: string }[]) => [...new Set(list.map((c) => c.code
 
 /** Codes read with the engine off, or the later read when that one failed. */
 const firstCodes = (d: CheckData) => d.dtcs ?? d.dtcsAfter;
+function promotedCodes(d: CheckData): string[] {
+  if (!d.dtcs || !d.dtcsAfter || d.dtcs.storedAvailable === false) return [];
+  const pending = new Set(codesOf(d.dtcs.pending));
+  const stored = new Set(codesOf(d.dtcs.stored));
+  return codesOf(d.dtcsAfter.stored).filter(c => pending.has(c) && !stored.has(c));
+}
 
 function permanent(d: CheckData): CheckItem {
   const dtcs = firstCodes(d);
   if (!dtcs) return item("permanent", "history", "unknown", {}, "notRead");
   // "None" from a car that does not report them is "not checked", not "ok".
-  if (dtcs.permanentSupported === false) return item("permanent", "history", "unknown", {}, "notSupported");
+  if (dtcs.permanentSupported === false && !dtcs.permanent.length) return item("permanent", "history", "unknown", {}, dtcs.quality?.[2] === "unsupported" || !dtcs.quality ? "notSupported" : "notRead");
   const perm = codesOf(dtcs.permanent);
   if (!perm.length) return item("permanent", "history", "ok");
-  if (dtcs.storedAvailable === false) return item("permanent", "history", "warn", { n: perm.length }, "warn", perm);
+  if (dtcs.storedAvailable === false) return item("permanent", "history", "warn", { n: perm.length }, "unverified", perm);
   const stored = new Set(codesOf(dtcs.stored));
   // Permanent codes not among the stored ones: erased but not repaired.
   const erased = perm.filter((c) => !stored.has(c));
@@ -262,7 +280,11 @@ function storedCodes(d: CheckData): CheckItem {
     if (d.readiness?.mil_on) return item("stored", "codes", "warn", {}, "milOnly");
     return item("stored", "codes", "unknown", {}, "notRead");
   }
-  const stored = codesOf(dtcs.stored);
+  const promoted = promotedCodes(d);
+  const stored = [...codesOf(dtcs.stored), ...promoted];
+  if (promoted.length) return item("stored", "codes", "bad", { n: promoted.length }, "promoted", stored);
+  if (!stored.length && d.dtcsAfter?.stored.length && dtcs.storedAvailable === false)
+    return item("stored", "codes", "bad", { n: d.dtcsAfter.stored.length }, "bad", codesOf(d.dtcsAfter.stored));
   if (stored.length) return item("stored", "codes", "bad", { n: stored.length }, "bad", stored);
   // Light on without a generic code: usually a carmaker's own code.
   if (d.readiness?.mil_on) return item("stored", "codes", "warn", {}, "milOnly");
@@ -274,17 +296,21 @@ function storedCodes(d: CheckData): CheckItem {
 
 function pendingCodes(d: CheckData): CheckItem {
   const dtcs = firstCodes(d);
-  if (!dtcs || dtcs.pendingAvailable === false) return item("pending", "codes", "unknown", {}, "notRead");
+  if (!dtcs || (dtcs.pendingAvailable === false && !dtcs.pending.length)) return item("pending", "codes", "unknown", {}, "notRead");
   const pending = codesOf(dtcs.pending);
   return pending.length ? item("pending", "codes", "warn", { n: pending.length }, "warn", pending) : item("pending", "codes", "ok");
 }
 
 function newCodes(d: CheckData): CheckItem {
   if (!d.dtcs || !d.dtcsAfter) return item("new_codes", "codes", "unknown", {}, "notRead");
+  if (d.dtcs.storedAvailable === false || d.dtcs.pendingAvailable === false)
+    return item("new_codes", "codes", "unknown", {}, "notRead");
   const before = new Set([...d.dtcs.stored, ...d.dtcs.pending, ...d.dtcs.permanent].map((c) => c.code));
   const stored = codesOf(d.dtcsAfter.stored).filter((c) => !before.has(c));
   const other = codesOf([...d.dtcsAfter.pending, ...d.dtcsAfter.permanent]).filter((c) => !before.has(c) && !stored.includes(c));
   if (stored.length) return item("new_codes", "codes", "bad", { n: stored.length + other.length }, "bad", [...stored, ...other]);
+  const promoted = promotedCodes(d);
+  if (promoted.length) return item("new_codes", "codes", "bad", { n: promoted.length }, "promoted", [...promoted, ...other]);
   if (other.length) return item("new_codes", "codes", "warn", { n: other.length }, "warn", other);
   if (d.dtcsAfter.storedAvailable === false || d.dtcsAfter.pendingAvailable === false) return item("new_codes", "codes", "unknown", {}, "notRead");
   return item("new_codes", "codes", "ok");
@@ -329,12 +355,15 @@ function coldStart(d: CheckData): CheckItem {
 function trims(d: CheckData): CheckItem {
   const idle = d.idle;
   if (!idle) return item("trims", "engine", "unknown", {}, "notRead");
-  const banks = [idle.trimB1, idle.trimB2].filter((v): v is number => v !== undefined);
+  const counts = idle.bankSamples ?? [idle.trimSamples, idle.trimSamples];
+  const qualified = counts.map((n, i) => n >= TRIM_MIN_SAMPLES && (idle.bankSeconds?.[i] ?? idle.seconds) >= 8);
+  const banks = [idle.trimB1, idle.trimB2].filter((v, i): v is number => v !== undefined && qualified[i]);
   if (!banks.length || idle.trimSamples < TRIM_MIN_SAMPLES) return item("trims", "engine", "unknown", {}, "notWarm");
   // The bank furthest from zero decides.
   const worst = banks.reduce((a, b) => (Math.abs(b) > Math.abs(a) ? b : a));
   const values = { pct: Math.round(worst * 10) / 10 };
   const size = Math.abs(worst);
+  if (size <= TRIM_WARN && counts.some((n, i) => n > 0 && !qualified[i])) return item("trims", "engine", "unknown", {}, "notWarm");
   if (size <= TRIM_WARN) return item("trims", "engine", "ok", values);
   const side = worst > 0 ? "lean" : "rich";
   return item("trims", "engine", size > TRIM_BAD ? "bad" : "warn", values, side);
@@ -344,18 +373,23 @@ function trims(d: CheckData): CheckItem {
 function mode06Item(d: CheckData, id: "misfire" | "catalyst" | "o2", groups: string[], prefix: string): CheckItem {
   // Results the program cannot scale (unknown unit) cannot pass either.
   const list = d.mode06 ?? [];
-  const mine = list.filter((r) => groups.includes(r.group) && r.scaled);
+  const relevant = list.filter(r => groups.includes(r.group));
+  const mine = relevant.filter(r => r.scaled);
   if (!mine.length) return item(id, "engine", "unknown", {}, "notSupported");
   // After the codes are cleared the ECU zeroes its tests until it runs them
   // again: a car "prepared" for the sale must not come out green here.
-  const { notRun } = summarizeMode06(mine);
+  const { notRun, failed } = summarizeMode06(mine);
   if (notRun === mine.length) return item(id, "engine", "unknown", {}, "notCompleted");
   const hints = mode06Hints(list).filter((f) => f.id.startsWith(prefix));
-  const light: Light = hints.some((f) => f.severity === "warning" || f.severity === "critical") ? "warn" : "ok";
+  hints.sort((a,b) => Number(b.severity === "warning" || b.severity === "critical") - Number(a.severity === "warning" || a.severity === "critical"));
+  const light: Light = failed || hints.some((f) => f.severity === "warning" || f.severity === "critical") ? "warn" : "ok";
+  if (relevant.length > mine.length && light === "ok") return item(id, "engine", "unknown", {}, "notSupported");
+  if (failed && !hints.length) return item(id, "engine", "warn", { n: failed }, "failed");
   if (notRun && light === "ok") return item(id, "engine", "unknown", { n: notRun }, "partiallyCompleted");
   if (!hints.length) return item(id, "engine", "ok");
   const first = hints[0];
-  return item(id, "engine", light, { ...first.values }, first.id.replace(/_b[12]$/, ""), hints.map((f) => f.id));
+  const bank = /_b([1-4])$/.exec(first.id);
+  return item(id, "engine", light, { ...first.values, ...(bank ? {bank: Number(bank[1])} : {}) }, first.id.replace(/_b[1-4]$/, ""), hints.map((f) => f.id));
 }
 
 export const severityLight = (s: Severity): Light => (s === "critical" ? "bad" : s === "warning" ? "warn" : "ok");
@@ -456,23 +490,37 @@ export function mergeFindings(into: Finding[], more: Finding[]): Finding[] {
 
 export class IdleCollector {
   private start: number | undefined;
-  private b1: number[] = [];
-  private b2: number[] = [];
+  private banks = [0, 1].map(() => ({ first: 0, last: -Infinity, sum: 0, n: 0 }));
+
+  private add(i: number, t: number, short?: number, long?: number) {
+    if (short === undefined || long === undefined || !Number.isFinite(short + long)) return;
+    const b = this.banks[i];
+    if (t <= b.last) return;
+    if (t - b.last > 3) {
+      b.sum = b.n = 0;
+      b.first = t;
+    }
+    b.last = t;
+    b.sum += short + long;
+    b.n++;
+  }
   maxCoolant: number | undefined;
   findings: Finding[] = [];
 
   /** One live frame (t in seconds). `closedLoop` undefined = car does not say. */
   push(t: number, v: { rpm?: number; speed?: number; coolant?: number; stft1?: number; ltft1?: number; stft2?: number; ltft2?: number; closedLoop?: number }) {
-    if (v.rpm === undefined || v.rpm < 400) return;
+    if (!Number.isFinite(t)) return;
+    const running = v.rpm !== undefined && v.rpm >= 400;
+    const warm = v.closedLoop === undefined ? v.coolant !== undefined && v.coolant >= 70 : v.closedLoop >= 0.5;
+    if (!running || !warm || (v.speed !== undefined && v.speed > 3)) {
+      for (const b of this.banks) b.last = -Infinity;
+    }
+    if (!running) return;
     this.start ??= t;
     if (v.coolant !== undefined) this.maxCoolant = Math.max(this.maxCoolant ?? -Infinity, v.coolant);
-    // The mixture is judged at idle: not while the car is moving.
-    if (v.speed !== undefined && v.speed > 3) return;
-    // Open loop (cold engine) ignores the oxygen sensor: trims mean nothing.
-    if (v.closedLoop !== undefined && v.closedLoop < 0.5) return;
-    if (v.closedLoop === undefined && (v.coolant === undefined || v.coolant < 70)) return;
-    if (v.stft1 !== undefined && v.ltft1 !== undefined) this.b1.push(v.stft1 + v.ltft1);
-    if (v.stft2 !== undefined && v.ltft2 !== undefined) this.b2.push(v.stft2 + v.ltft2);
+    if (!warm || (v.speed !== undefined && v.speed > 3)) return;
+    this.add(0, t, v.stft1, v.ltft1);
+    this.add(1, t, v.stft2, v.ltft2);
   }
 
   addFindings(list: Finding[]) {
@@ -489,12 +537,14 @@ export class IdleCollector {
   }
 
   result(t: number | undefined): IdleData {
-    const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : undefined);
+    const [a, b] = this.banks;
     return {
       seconds: Math.round(this.elapsed(t)),
-      trimB1: mean(this.b1),
-      trimB2: mean(this.b2),
-      trimSamples: Math.max(this.b1.length, this.b2.length),
+      trimB1: a.n ? a.sum / a.n : undefined,
+      trimB2: b.n ? b.sum / b.n : undefined,
+      bankSamples: [a.n, b.n],
+      bankSeconds: [Math.max(0, a.last - a.first), Math.max(0, b.last - b.first)],
+      trimSamples: Math.max(a.n, b.n),
       maxCoolant: this.maxCoolant,
       findings: this.findings,
     };
@@ -537,11 +587,11 @@ export function writeChecks(list: SavedCheck[], store?: Pick<Storage, "setItem">
 
 /** Adds or replaces (same id) a check; the newest MAX_CHECKS are kept. */
 export function saveCheck(c: SavedCheck, store?: Pick<Storage, "getItem" | "setItem">) {
-  return writeChecks([...loadChecks(store).filter((x) => x.id !== c.id), c], store);
+  return updateList(KEY, rows => [...rows.filter(x => !isCheck(x) || x.id !== c.id), c].slice(-MAX_CHECKS), store);
 }
 
 export function deleteCheck(id: string, store?: Pick<Storage, "getItem" | "setItem">) {
-  writeChecks(loadChecks(store).filter((x) => x.id !== id), store);
+  return updateList(KEY, rows => rows.filter(x => !isCheck(x) || x.id !== id), store);
 }
 
 /** Rows of the side-by-side comparison: each item id with its light per check. */

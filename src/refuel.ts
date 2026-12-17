@@ -51,6 +51,7 @@ export function detectMethod(has: (key: string) => boolean): FuelMethod | null {
 
 /** Litres added up since "Tanque cheio". */
 export interface FillTracker {
+  cycle?: string;
   /** When the tank was filled (ms since 1970). */
   since: number;
   /** The calculation being calibrated. */
@@ -182,7 +183,7 @@ export function closeFill(
 
 const key = (profileId: string) => `fill:${profileId}`;
 
-function valid(x: unknown): x is FillTracker {
+export function validFill(x: unknown): x is FillTracker {
   const f = x as FillTracker;
   return (
     !!f &&
@@ -200,7 +201,7 @@ function valid(x: unknown): x is FillTracker {
 export function loadFill(profileId: string, store: Pick<Storage, "getItem"> = localStorage): FillTracker | null {
   try {
     const raw: unknown = JSON.parse(store.getItem(key(profileId)) ?? "null");
-    return valid(raw) ? raw : null;
+    return validFill(raw) ? raw : null;
   } catch {
     return null;
   }

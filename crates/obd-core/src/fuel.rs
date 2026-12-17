@@ -363,6 +363,7 @@ fn is_fuel_input_key(key: &str) -> bool {
 pub struct SessionFuelTracker<'a> {
     seen: HashMap<&'a str, (f64, f64)>,
     previous: f64,
+    precise: bool,
     speed_filter: SpeedFilter,
     speed_read_t: Option<f64>,
     snapshot: Option<&'a FuelSnapshot>,
@@ -373,6 +374,7 @@ impl<'a> SessionFuelTracker<'a> {
         Self {
             seen: HashMap::new(),
             previous: f64::NEG_INFINITY,
+            precise: false,
             speed_filter: SpeedFilter::default(),
             speed_read_t: None,
             snapshot,
@@ -388,7 +390,12 @@ impl<'a> SessionFuelTracker<'a> {
         }
         self.previous = t;
 
-        let mut fuel_touched = false;
+        let entering_precise = frame.precise && !self.precise;
+        self.precise = frame.precise;
+        if entering_precise {
+            self.seen.retain(|&k, _| k == "speed");
+        }
+        let mut fuel_touched = entering_precise;
         let mut speed_touched = false;
 
         for key in &frame.missing {
@@ -402,7 +409,7 @@ impl<'a> SessionFuelTracker<'a> {
                 fuel_touched = true;
             }
         }
-        for (key, &value) in &frame.values {
+        for (i, (key, &value)) in (&frame.values).into_iter().enumerate() {
             if key == "speed" {
                 speed_touched = true;
             }
@@ -410,10 +417,10 @@ impl<'a> SessionFuelTracker<'a> {
                 fuel_touched = true;
             }
             if value.is_finite() {
-                self.seen.insert(key, (t, value));
+                let at = frame.sample_time_s(i, key);
+                self.seen.insert(key, (at, value));
                 if key == "speed" {
-                    let age_s = frame.speed_age_ms.unwrap_or(0) as f64 / 1000.0;
-                    self.speed_read_t = Some((t - age_s).max(0.0));
+                    self.speed_read_t = Some(at.max(0.));
                 }
             } else {
                 self.seen.remove(key);
@@ -658,6 +665,30 @@ mod tests {
             let props = fuel_props(fuel, None, "br");
             assert!(props.is_some(), "missing fuel {fuel}");
         }
+    }
+
+    #[test]
+    fn precise_frames_and_expired_replies_cannot_supply_fuel() {
+        let mut tracker = SessionFuelTracker::new(None);
+        let first = Frame {
+            values: [("fuel_rate", 12.)].into(),
+            ..Frame::default()
+        };
+        let precise = Frame {
+            t_ms: 1000,
+            precise: true,
+            values: [("speed", 50.)].into(),
+            ..Frame::default()
+        };
+        let stale = Frame {
+            t_ms: 5000,
+            values: [("fuel_rate", 12.)].into(),
+            sample_ages_ms: [3100].into(),
+            ..Frame::default()
+        };
+        assert_eq!(tracker.push(&first).lph, Some(12.));
+        assert_eq!(tracker.push(&precise).lph, None);
+        assert_eq!(tracker.push(&stale).lph, None);
     }
 
     #[test]

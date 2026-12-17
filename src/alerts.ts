@@ -5,7 +5,7 @@ import { pidText, t } from "./i18n";
 import { emit, notSaving, on, recentValues, state } from "./store";
 import { prefs, profile } from "./prefs";
 import { fmtValue, toast, unitOf } from "./ui";
-import { isSeeking } from "./playback";
+import { checkpointState, isSeeking, playbackTimeMs } from "./playback";
 import { debugEvent } from "./debuglog";
 
 export const ALERT_COOLDOWN_MS = 10 * 60_000;
@@ -60,20 +60,33 @@ export function getAlertHistory(): AlertHistoryEntry[] {
 function closeOpenAlertHistory(key: string, ruleChanged = false) {
   for (let i = alertHistory.length - 1; i >= 0; i--) {
     if (alertHistory[i].key === key && alertHistory[i].clearedAt === null) {
-      alertHistory[i].clearedAt = Date.now();
+      alertHistory[i].clearedAt = playbackTimeMs();
       if (ruleChanged) alertHistory[i].ruleChanged = true;
       break;
     }
   }
 }
-/** Consecutive readings outside the limits, per key: one odd reading is not an alert. */
-const outCount = new Map<string, number>();
-/** Time of the last reading counted, per key: slow parameters stay in several frames. */
-const countedAt = new Map<string, number | undefined>();
-/** Readings in a row that must be outside the limits. */
+/** One uninterrupted run on one side of a rule. */
+let runs = new Map<string, { limit: number; since: number; count: number }>();
+let countedAt = new Map<string, number | undefined>();
 const CONFIRM = 2;
-/** Time of the first reading of the current run outside the limits, per key (s). */
-const outSince = new Map<string, number>();
+
+// The return point must be representable in the sensor's original units.
+// For other sensors use the precision of values decoded by the scanner.
+function returnPoint(key: string, below: number, above: number) {
+  const step = /^(coolant_temp|intake_temp|oil_temp|ambient_temp|speed|intake_map|baro_pressure)(_|$)/.test(key) ? 1
+    : key === "rpm" ? 0.25 : key === "battery_voltage" ? 0.1
+    : /^(sec_)?[sl]tft_b/.test(key) ? 100 / 128
+    : ["engine_load", "throttle", "fuel_level", "ethanol_percent", "hybrid_battery_life"].includes(key) ? 100 / 255
+    : key === "fuel_rate" ? 0.05 : key === "maf" ? 0.01 : 0.001;
+  return Math.round(Math.round((above + below) / (2 * step)) * step * 1000) / 1000;
+}
+
+export function validAlertRange(key: string, below: number | null, above: number | null) {
+  if (below === null || above === null) return true;
+  const point = returnPoint(key, below, above);
+  return below < point && point < above;
+}
 /**
  * Long-term fuel trims only matter when they stay off: some engines (GM) report
  * the learned value of the current load cell, which jumps for a second or two
@@ -106,9 +119,8 @@ function noteAlert(text: string, data: { key: string; value: number; limit?: num
 }
 
 function clearAlertsState() {
-  outCount.clear();
+  runs.clear();
   countedAt.clear();
-  outSince.clear();
   if (!activeAlerts.size && !activeDetails.size) return;
   for (const key of activeAlerts) closeOpenAlertHistory(key);
   activeDetails.clear();
@@ -117,6 +129,9 @@ function clearAlertsState() {
   emit("alerts");
 }
 
+// Align confirmation with rate.rs. A cached reading is counted only once.
+const counters = new Set(["odometer", "distance_mil", "distance_since_clear", "warmups_since_clear", "time_with_mil", "time_since_clear", "hybrid_battery_life", "torque_reference", "def_level", "def_concentration"]);
+const alertAge = (key: string) => key === "ethanol_percent" ? 12 : counters.has(key) ? 65 : 3;
 function check() {
   const p = prefs();
   if (!p.alertsEnabled) {
@@ -124,54 +139,58 @@ function check() {
     return;
   }
   let changed = false;
-  const now = recentValues();
+  const now = recentValues(alertAge);
   for (const rule of profile().alerts) {
     if (!rule.enabled) continue;
-    const v = now[rule.key];
-    if (v === undefined) {
-      // No longer read: its alert cannot be confirmed any more.
-      if (activeAlerts.delete(rule.key)) {
-        activeDetails.delete(rule.key);
-        closeOpenAlertHistory(rule.key);
+    const { key, below, above } = rule;
+    const v = now[key];
+    const readAt = state.sampleTimes[key];
+    const previous = countedAt.get(key);
+    const gap = previous !== undefined && readAt !== undefined && (readAt - previous > alertAge(key) || readAt < previous);
+    const cranking = key === "battery_voltage" && below !== null && v < below && now.rpm < 500;
+    if (v === undefined || cranking || gap) {
+      if (activeAlerts.delete(key)) {
+        activeDetails.delete(key);
+        closeOpenAlertHistory(key);
         changed = true;
       }
-      outCount.delete(rule.key);
-      countedAt.delete(rule.key);
-      outSince.delete(rule.key);
-      continue;
+      runs.delete(key);
+      countedAt.delete(key);
+      if (v === undefined || cranking) continue;
     }
-    // Battery below the limit is normal while cranking: ignore when the
-    // engine is off or the starter is turning.
-    // A low-battery alert from before does not stay on, nor count, with the engine off.
-    if (rule.key === "battery_voltage" && rule.below !== null && v < rule.below && now.rpm !== undefined && now.rpm < 500) {
-      if (activeAlerts.delete(rule.key)) {
-        activeDetails.delete(rule.key);
-        closeOpenAlertHistory(rule.key);
-        changed = true;
+    if (readAt === undefined || countedAt.get(key) === readAt) continue;
+    countedAt.set(key, readAt);
+    const limit = above !== null && v > above ? above : below !== null && v < below ? below : null;
+    const active = activeDetails.get(key);
+    if (active) {
+      // A narrow band still has at least one reachable recovery value.
+      const mid = above !== null && below !== null ? returnPoint(key, below, above) : undefined;
+      const margin = Math.max(Math.abs(active.limit) * 0.02, 0.1);
+      const recovered = active.limit === above
+        ? v <= Math.max(above - margin, mid ?? -Infinity)
+        : v >= Math.min(active.limit + margin, mid ?? Infinity);
+      if (!recovered) {
+        active.value = v;
+        continue;
       }
-      outCount.delete(rule.key);
-      outSince.delete(rule.key);
+      activeAlerts.delete(key);
+      activeDetails.delete(key);
+      closeOpenAlertHistory(key);
+      noteAlert("alert cleared", { key, value: v, below, above });
+      changed = true;
+    }
+    if (limit === null) {
+      runs.delete(key);
       continue;
     }
-    const out = (rule.above !== null && v > rule.above) || (rule.below !== null && v < rule.below);
-    // Hysteresis: leave each limit 2% back inside its own safe bound (or 0.1 minimum).
-    const aboveMargin = rule.above !== null ? Math.max(Math.abs(rule.above) * 0.02, 0.1) : 0;
-    const belowMargin = rule.below !== null ? Math.max(Math.abs(rule.below) * 0.02, 0.1) : 0;
-    const back =
-      (rule.above === null || v < rule.above - aboveMargin) && (rule.below === null || v > rule.below + belowMargin);
-    // Count a new reading only once, not every frame it is still recent in.
-    const readAt = state.history.get(rule.key)?.t.at(-1);
-    const fresh = !countedAt.has(rule.key) || countedAt.get(rule.key) !== readAt;
-    countedAt.set(rule.key, readAt);
-    const seen = out ? (outCount.get(rule.key) ?? 0) + (fresh ? 1 : 0) : 0;
-    outCount.set(rule.key, seen);
-    if (!out) outSince.delete(rule.key);
-    else if (fresh && !outSince.has(rule.key) && readAt !== undefined) outSince.set(rule.key, readAt);
-    const since = outSince.get(rule.key);
-    const sustained = !SUSTAIN_S[rule.key] || (since !== undefined && readAt !== undefined && readAt - since >= SUSTAIN_S[rule.key]);
-    if (out && seen >= CONFIRM && sustained && !activeAlerts.has(rule.key)) {
-      const limit = rule.above !== null && v > rule.above ? rule.above : rule.below!;
-      const nowMs = Date.now();
+    let run = runs.get(key);
+    if (!run || run.limit !== limit) {
+      run = { limit, count: 0, since: readAt };
+      runs.set(key, run);
+    }
+    if (++run.count >= CONFIRM && readAt - run.since >= (SUSTAIN_S[key] ?? 0)) {
+      runs.delete(key);
+      const nowMs = playbackTimeMs(readAt);
       activeAlerts.add(rule.key);
       activeDetails.set(rule.key, { key: rule.key, value: v, limit, triggeredAt: nowMs });
       alertHistory.push({ key: rule.key, value: v, limit, triggeredAt: nowMs, clearedAt: null });
@@ -186,16 +205,6 @@ function check() {
       const audio = p.alertSound ? beep() : "disabled";
       noteAlert("alert triggered", { key: rule.key, value: v, limit, audio });
       recordAlert(rule.key);
-    } else if (activeAlerts.has(rule.key)) {
-      const existing = activeDetails.get(rule.key);
-      if (existing) existing.value = v;
-      if (back) {
-        activeAlerts.delete(rule.key);
-        activeDetails.delete(rule.key);
-        closeOpenAlertHistory(rule.key);
-        noteAlert("alert cleared", { key: rule.key, value: v, below: rule.below, above: rule.above });
-        changed = true;
-      }
     }
   }
   if (changed) emit("alerts");
@@ -207,21 +216,26 @@ export function initAlerts(): () => void {
       .map(({ key, above, below }) => [key, JSON.stringify([above, below])] as const),
   );
   let previous = enabledRules();
+  const invalidatePlayback = () => {
+    if (!state.playback?.checkpoints) return;
+    for (const cp of state.playback.checkpoints) cp.restore = undefined;
+    state.playback.rebuild = true;
+  };
   const reconcileRules = () => {
     const next = enabledRules();
     let changed = false;
     for (const key of new Set([...previous.keys(), ...next.keys()])) {
       if (previous.get(key) === next.get(key)) continue;
-      outCount.delete(key);
-      outSince.delete(key);
+      runs.delete(key);
       // A slow sensor may still be present in the next frame.
-      countedAt.set(key, state.history.get(key)?.t.at(-1));
+      countedAt.set(key, state.sampleTimes[key]);
       if (activeAlerts.delete(key)) {
         activeDetails.delete(key);
         closeOpenAlertHistory(key, true);
         changed = true;
       }
     }
+    if (next.size !== previous.size || [...next].some(([k,v]) => previous.get(k) !== v)) invalidatePlayback();
     previous = next;
     if (changed) emit("alerts");
   };
@@ -229,18 +243,35 @@ export function initAlerts(): () => void {
     previous = enabledRules();
     alertHistory.length = 0;
     clearAlertsState();
+    emit("alerts");
   };
-  let replaying = !!state.playback;
+  let replaying = state.playback;
   const offs = [
     on("frame", check),
     on("alert-rules", reconcileRules),
-    on("profile", resetSessionHistory),
+    on("profile", () => { invalidatePlayback(); resetSessionHistory(); }),
     on("car-save", resetSessionHistory),
-    on("seek", clearAlertsState),
+    on("seek", resetSessionHistory),
+    checkpointState(() => {
+      const saved = structuredClone({ runs, countedAt, activeDetails, alertHistory });
+      const rules = previous;
+      return () => {
+        if (rules.size !== previous.size || [...rules].some(([k, v]) => previous.get(k) !== v)) return;
+        const snapshot = structuredClone(saved);
+        runs = snapshot.runs;
+        countedAt = snapshot.countedAt;
+        for (const [key, detail] of snapshot.activeDetails) {
+          activeAlerts.add(key);
+          activeDetails.set(key, detail);
+        }
+        alertHistory.push(...snapshot.alertHistory);
+        emit("alerts");
+      };
+    }),
     on("playback", () => {
-      if (!!state.playback !== replaying) {
-        replaying = !!state.playback;
-        clearAlertsState();
+      if (state.playback !== replaying) {
+        replaying = state.playback;
+        resetSessionHistory();
       }
     }),
     on("connection", () => {

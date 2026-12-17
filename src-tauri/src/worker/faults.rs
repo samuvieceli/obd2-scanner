@@ -111,13 +111,17 @@ impl FaultChecks {
         if (read_lists || now >= self.next_pending) && self.pending_refused < CHECK_GIVE_UP {
             self.next_pending = now + PENDING_EVERY;
             match Self::ask(link, rx, ctx, &mut self.pending_refused, |e| {
-                e.read_pending_dtcs_checked()?.ok_or(ObdError::NoData)
+                e.read_dtc_service(7)
             }) {
                 Err(()) => return Flow::Stop,
                 Ok(Some(list)) => {
-                    let detected_codes = codes(&list);
-                    read_lists |= self.watch.pending_changed(&detected_codes);
-                    pending_codes = Some(detected_codes);
+                    if list.complete() {
+                        let detected_codes = codes(&list.codes);
+                        read_lists |= self.watch.pending_changed(&detected_codes);
+                        pending_codes = Some(detected_codes);
+                    } else {
+                        self.next_pending = now + PENDING_SLOW;
+                    }
                     pending = Some(list);
                 }
                 Ok(None) => self.next_pending = now + PENDING_SLOW,
@@ -129,9 +133,7 @@ impl FaultChecks {
             return Flow::Go;
         }
         let stored = if read_lists {
-            match Self::ask(link, rx, ctx, &mut 0, |e| {
-                e.read_stored_dtcs_checked()?.ok_or(ObdError::NoData)
-            }) {
+            match Self::ask(link, rx, ctx, &mut 0, |e| e.read_dtc_service(3)) {
                 Err(()) => return Flow::Stop,
                 Ok(list) => list,
             }
@@ -147,7 +149,10 @@ impl FaultChecks {
         {
             return Flow::Go;
         }
-        let stored_codes = stored.as_deref().map(codes);
+        let stored_codes = stored
+            .as_ref()
+            .filter(|r| r.complete())
+            .map(|r| codes(&r.codes));
         let faults = self
             .watch
             .update_codes(stored_codes.as_deref(), pending_codes.as_deref());
@@ -176,14 +181,14 @@ impl FaultChecks {
         let brand = crate::brand_of(state.identity.lock().unwrap().vin.as_deref());
         let mut ignored_refused = 0;
         let Ok(permanent) = Self::ask(link, rx, ctx, &mut ignored_refused, |elm| {
-            elm.read_permanent_dtcs_checked()
+            elm.read_dtc_service(10)
         }) else {
             return Flow::Stop;
         };
         if link.generation != generation {
             return Flow::Go;
         }
-        let permanent = permanent.flatten();
+
         let confirmed = faults
             .iter()
             .any(|f| f.kind != "dtc_pending" && !f.code.is_empty());
@@ -209,9 +214,9 @@ impl FaultChecks {
         let mut snap = Snapshot {
             t_ms,
             dtcs: serde_json::to_value(crate::describe_codes(
-                stored.as_deref(),
-                pending.as_deref(),
-                permanent.as_deref(),
+                stored.as_ref(),
+                pending.as_ref(),
+                permanent.as_ref(),
                 &lang,
                 brand,
             ))

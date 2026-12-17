@@ -28,6 +28,7 @@ use crate::{ObdError, Result};
 
 mod addressing;
 mod codes;
+pub use codes::{DtcQuality, DtcRead};
 mod discovery;
 mod identity;
 mod live;

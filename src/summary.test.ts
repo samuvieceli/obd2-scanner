@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { analyze } from "./journey";
 import { fuelCoverage } from "./fuel-coverage";
 import { Drive, MIN_DRIVE_S, STOP_HOLD_S, VoltageAverage } from "./summary";
 
@@ -59,7 +60,7 @@ describe("post-trip summary", () => {
     expect(a.push(0, 14)).toBeUndefined();
     expect(a.push(5, 14)).toBeUndefined();
     expect(a.push(10, 12)).toBeCloseTo(13.333, 2);
-    expect(a.push(20, 12)).toBeCloseTo(12, 5);
+    expect(a.push(20, 12)).toBeUndefined();
     expect(a.push(21, undefined)).toBeUndefined();
   });
 
@@ -154,4 +155,30 @@ describe("fuel reading coverage of a drive", () => {
     const s = finish(d);
     expect(fuelCoverage(s.fuelTimeS, s.runningS)).toBe("none");
   });
+});
+
+it("uses only moving distance for the moving average in both summaries", () => {
+  const d = new Drive();
+  const rows = [];
+  for (let i = 0; i <= 660; i++) {
+    const speed = i <= 600 ? 3 : 30;
+    rows.push([i, 2, speed, 900]);
+    d.push(i ? 1 : 0, { rpm: 900, speed }, 2);
+  }
+  for (const s of [analyze({ keys: ["speed", "rpm"], rows }), d.finish("disconnected")!]) {
+    expect(s.distanceKm).toBeCloseTo(1);
+    expect(s.avgMovingKmh).toBeCloseTo(30);
+    expect(s.avgMovingKmh).toBeLessThanOrEqual(s.maxSpeed!);
+  }
+});
+
+it("does not bridge isolated battery readings, gaps or engine stops", () => {
+  for (const stop of [35, -1]) {
+    const d = new Drive();
+    for (let i = 1; i <= 140; i++) {
+      const samples = stop < 0 ? [30, 90] : [30, 34, 36, 40];
+      d.push(1, { rpm: i === stop ? 0 : 900, ...(samples.includes(i) ? { battery_voltage: 11 } : {}) });
+    }
+    expect(d.finish("disconnected")?.minBatteryRunning).toBeUndefined();
+  }
 });
