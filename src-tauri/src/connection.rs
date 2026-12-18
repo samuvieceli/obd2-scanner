@@ -254,7 +254,7 @@ pub(crate) async fn connect(
 ) -> CmdResult<ConnectResult> {
     request.config.validate()?;
     let cancelled = state.begin_connection_change_if_open()?;
-    let opened = blocking(move || {
+    blocking(move || {
         let state = app.state::<AppState>();
         let _io = state.connection_io.lock().unwrap();
         check_connection_attempt(&cancelled)?;
@@ -340,8 +340,7 @@ pub(crate) async fn connect(
             reconnect_off,
         })
     })
-    .await;
-    opened
+    .await
 }
 
 /// Opens the same adapter again for automatic reconnection. A serial port
