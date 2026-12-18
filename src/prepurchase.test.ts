@@ -359,6 +359,9 @@ describe("evidence per service, unit and bank", () => {
     const d={dtcs:report([],["P0301"]),dtcsAfter:report(["P0301"])};
     expect(read(d,"stored")).toMatchObject({light:"bad",text:"promoted",codes:["P0301"]});
     expect(read(d,"new_codes").text).toBe("promoted");
+    const older={dtcs:report(["P0420"],["P0301"]),dtcsAfter:report(["P0420","P0301"])};
+    expect(read(older,"stored")).toMatchObject({light:"bad",text:"bad",values:{n:2},codes:["P0420","P0301"]});
+    expect(read(older,"new_codes")).toMatchObject({text:"promoted",codes:["P0301"]});
     expect(read({...d,dtcs:{...d.dtcs,storedAvailable:false}},"new_codes").light).toBe("unknown");
     expect(read({dtcs:{...report([],[],["P0420"]),storedAvailable:false}},"permanent").text).toBe("unverified");
   });

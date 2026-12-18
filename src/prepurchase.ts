@@ -282,7 +282,8 @@ function storedCodes(d: CheckData): CheckItem {
   }
   const promoted = promotedCodes(d);
   const stored = codesOf(dtcs.stored);
-  if (promoted.length) return item("stored", "codes", "bad", { n: promoted.length }, "promoted", stored);
+  // "Promoted" only when it explains every listed code; older confirmed codes keep the plain text.
+  if (promoted.length && promoted.length === stored.length) return item("stored", "codes", "bad", { n: promoted.length }, "promoted", stored);
   if (stored.length) return item("stored", "codes", "bad", { n: stored.length }, "bad", stored);
   // Light on without a generic code: usually a carmaker's own code.
   if (d.readiness?.mil_on) return item("stored", "codes", "warn", {}, "milOnly");
