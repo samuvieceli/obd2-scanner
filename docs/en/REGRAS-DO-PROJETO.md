@@ -121,6 +121,7 @@ The 10 rules that matter most. The rest of the file explains each rule in detail
 | T22 | **CI checks the mechanical rules.** The `tools/check-rules.mjs` checker covers document copies, Portugal-only terms, installer configuration, external resources in `index.html`, references to rules, adapter-writing commands in the interface and files that point to `AGENTS.md`. Every PR includes all items from `.github/pull_request_template.md`, with reading checked and the remaining items ticked as applicable, plus the `Regras lidas:` line with the rules for the area changed (T21). The checker compares rule identifiers in both languages, coverage of the table below and whether the commands cited in P2 are mentioned in `safety.rs`. The reviewer checks that both language versions mean the same thing. | A rule the computer checks does not depend on the AI's memory. |
 | T23 | **Waits and silence.** A long command freezes the AI's turn and leaves the owner without an answer. So: answer before waiting; do not wait on CI (turn on auto-merge or subscribe to the PR and end the turn); run long commands in the background; more than **5 minutes** without talking to the owner while the thread is working is a failure (owner's decision, 2026-12-01). Details in `AGENTS.md`. | Avoids stalled threads and unanswered questions. |
 | T24 | **AI model and effort.** Start on the cheapest step that works and move up one step only when stuck. Opus 5.5 high, GPT-6.2 Sol high and more expensive models only with the owner's approval; never `xhigh`, `max` or `ultra`. Each AI's ladder is in `docs/ia/` (`claude.md`, `codex.md`, `gemini.md`, `copilot.md`), and each AI reads only its own (owner's decision, 2026-12-01). | Spend only what is needed and keep the owner in control of cost. |
+| T25 | **Disk on the owner's PC.** On the owner's PC (SSD), AIs keep one clone of the project, at most 3 working copies, drafts only in `%TEMP%`, one `.zip` per hand-off (only the latest 2), delete build leftovers (`target`, `node_modules`) from their copies when done, and never delete unpushed work without a backup in `Documents\ARQUIVO-PROJETOS`. Details in `docs/ia/armazenamento.md` (owner's decision, 2026-12-18). | Leftover copies and builds had filled about 300 GB of the SSD. |
 
 ---
 
@@ -151,6 +152,7 @@ Not every rule is watched by a robot. This table says what is really guaranteed 
 | T22 | **CI** (template items present and reading checked, using the checker from `main`) and **Review** (applicable items and evidence) |
 | T23 | **Review** (the coordinator chases stalled threads) and **Owner** |
 | T24 | **Owner** (approval of the expensive step) and **Review** |
+| T25 | **Review** and **Owner** |
 
 ---
 

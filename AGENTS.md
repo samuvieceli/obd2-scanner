@@ -1,6 +1,6 @@
 # Instruções para Agentes de IA (`AGENTS.md`)
 
-**Este arquivo é a fonte única para agentes de IA** (T21). `CLAUDE.md`, `GEMINI.md`, `.github/copilot-instructions.md` e `.cursor/rules/` apenas apontam para cá. As regras completas estão em [docs/REGRAS-DO-PROJETO.md](docs/REGRAS-DO-PROJETO.md) (**P1–P19** e **T1–T24**). Veja também [docs/DECISOES-RECENTES.md](docs/DECISOES-RECENTES.md) (decisões do dono que valem agora). Responda ao dono em português do Brasil, em linguagem simples.
+**Este arquivo é a fonte única para agentes de IA** (T21). `CLAUDE.md`, `GEMINI.md`, `.github/copilot-instructions.md` e `.cursor/rules/` apenas apontam para cá. As regras completas estão em [docs/REGRAS-DO-PROJETO.md](docs/REGRAS-DO-PROJETO.md) (**P1–P19** e **T1–T25**). Veja também [docs/DECISOES-RECENTES.md](docs/DECISOES-RECENTES.md) (decisões do dono que valem agora). Responda ao dono em português do Brasil, em linguagem simples.
 
 ## O que ler (leitura sob demanda, T21)
 
@@ -68,6 +68,10 @@ A IA não recebe aviso de que os créditos estão acabando: o limite de uso (jan
 ## Modelo e esforço (T24)
 
 Comece pelo modelo mais barato que serve e suba um degrau só se travar (falhou 2 vezes no mesmo ponto, mais de ~8 arquivos ou ~300 linhas, duas áreas, causa desconhecida). Modelo ou esforço mais caro só com aprovação do dono; nunca `xhigh`, `max` ou `ultra`. A escada de cada IA fica em um arquivo próprio; leia só o da sua: [Claude Code](docs/ia/claude.md), [Codex](docs/ia/codex.md), [Gemini](docs/ia/gemini.md), [Copilot](docs/ia/copilot.md).
+
+## Disco do PC do dono (T25)
+
+No PC do dono (SSD), siga [docs/ia/armazenamento.md](docs/ia/armazenamento.md): um clone, no máximo 3 cópias de trabalho, rascunhos só em `%TEMP%`, um `.zip` por entrega (só as 2 últimas), apagar `target`/`node_modules` das cópias ao terminar e nada de apagar sem cópia de segurança. Leia antes de criar cópias, pacotes ou pastas temporárias.
 
 ## Comandos e mapa do código
 
