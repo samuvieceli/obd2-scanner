@@ -121,6 +121,7 @@ As 10 regras que mais importam. O resto do arquivo explica cada regra com detalh
 | T22 | **O CI confere as regras mecânicas.** O verificador `tools/check-rules.mjs` confere cópias de documentos, termos de Portugal, configuração do instalador, recursos externos no `index.html`, referências a regras, comandos de gravação do adaptador na interface e arquivos que apontam para `AGENTS.md`. Todo PR traz todos os itens do modelo `.github/pull_request_template.md`, com a leitura marcada e os demais itens marcados conforme se aplicam, e a linha `Regras lidas:` com as regras da área mexida (T21). O verificador confere os identificadores das regras nos dois idiomas, a cobertura da tabela abaixo e se os comandos citados em P2 são mencionados em `safety.rs`. O revisor confere se os textos têm o mesmo sentido nos dois idiomas. | Regra que o computador confere não depende da memória da IA. |
 | T23 | **Esperas e silêncio.** Um comando longo trava o turno da IA e deixa o dono sem resposta. Por isso: responder antes de esperar; não ficar esperando o CI (ligar o merge automático ou assinar o PR e encerrar); comandos longos em segundo plano; mais de **5 minutos** sem falar com o dono, com a thread trabalhando, é falha (decisão do dono, 01/12/2026). Detalhes em `AGENTS.md`. | Evita threads paradas e perguntas sem resposta. |
 | T24 | **Modelo e esforço das IAs.** Começar no degrau mais barato que serve e subir um degrau só se travar. Opus 5.5 alto, GPT-6.2 Sol alto e modelos mais caros só com aprovação do dono; nunca `xhigh`, `max` ou `ultra`. A escada de cada IA fica em `docs/ia/` (`claude.md`, `codex.md`, `gemini.md`, `copilot.md`), e cada IA lê só a sua (decisão do dono, 01/12/2026). | Gastar só o necessário e manter o dono no controle do custo. |
+| T25 | **Disco do PC do dono.** No PC do dono (SSD), as IAs mantêm um clone do projeto, no máximo 3 cópias de trabalho, rascunhos só em `%TEMP%`, um `.zip` por entrega (só as 2 últimas), apagam as sobras de compilação (`target`, `node_modules`) das suas cópias ao terminar e nunca apagam trabalho não enviado sem cópia de segurança em `Documents\ARQUIVO-PROJETOS`. Detalhes em `docs/ia/armazenamento.md` (decisão do dono, 18/12/2026). | Cópias e compilações esquecidas tinham ocupado cerca de 300 GB do SSD. |
 
 ---
 
@@ -151,6 +152,7 @@ Nem toda regra é vigiada por um robô. Esta tabela diz o que está realmente ga
 | T22 | **CI** (itens do modelo presentes e leitura marcada, com o verificador da `main`) e **Revisão** (itens aplicáveis e evidências) |
 | T23 | **Revisão** (o coordenador cobra threads paradas) e **Dono** |
 | T24 | **Dono** (aprovação do degrau caro) e **Revisão** |
+| T25 | **Revisão** e **Dono** |
 
 ---
 
