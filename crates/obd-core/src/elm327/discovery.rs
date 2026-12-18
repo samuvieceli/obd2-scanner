@@ -139,9 +139,15 @@ impl Elm327 {
         }
 
         if let Ok(lines) = self.command("ATDPN") {
+            if lines.iter().any(|line| is_reset_banner(line)) {
+                return Err(ObdError::AdapterReset);
+            }
             self.info.protocol_number = lines.first().cloned().unwrap_or_default();
         }
         if let Ok(lines) = self.command("ATDP") {
+            if lines.iter().any(|line| is_reset_banner(line)) {
+                return Err(ObdError::AdapterReset);
+            }
             // A "?" means the clone does not know ATDP: say nothing instead.
             self.info.protocol = lines
                 .first()
@@ -167,7 +173,9 @@ impl Elm327 {
                         supported.extend(decode_supported(base, &m[2..]));
                     }
                 }
-                Err(error) if self.link_lost() => return Err(error),
+                Err(error) if self.link_lost() || matches!(error, ObdError::AdapterReset) => {
+                    return Err(error);
+                }
                 _ => {
                     unconfirmed_pid_from = Some(base + 1);
                     break;
@@ -190,7 +198,9 @@ impl Elm327 {
                     .into_iter()
                     .filter(|message| message.len() >= 2 + def.bytes)
                     .collect::<Vec<_>>(),
-                Err(error) if self.link_lost() => return Err(error),
+                Err(error) if self.link_lost() || matches!(error, ObdError::AdapterReset) => {
+                    return Err(error);
+                }
                 Err(_) => Vec::new(),
             };
             for field in crate::pid::defs_for(pid) {
@@ -237,7 +247,9 @@ impl Elm327 {
                 Ok(raw) if raw.contains('>') || raw.to_ascii_uppercase().contains("ELM") => {
                     return Ok(());
                 }
-                Err(error) if self.link_lost() => return Err(error),
+                Err(error) if self.link_lost() || matches!(error, ObdError::AdapterReset) => {
+                    return Err(error);
+                }
                 _ => {}
             }
         }

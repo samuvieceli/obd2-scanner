@@ -12,7 +12,8 @@ import { api, type DebugSession, type DebugStatus } from "../api";
 import { debugOn, flushDebugEvents, onDebugChange, pauseDebugEvents, resumeDebugEvents, setDebugOn } from "../debuglog";
 import { currentHistoryVehicle, historyFileName } from "../history";
 import { emit } from "../store";
-import { canImportVehicleData } from "../recording-owner";
+import { privacyRevision } from "../privacy";
+import { canImportVehicleData, historyExportBlockReason } from "../recording-owner";
 import { fmtNum, getLang, t } from "../i18n";
 import { busy, button, clear, confirmSheet, errorText, h, infoTip, preserveFocus, section, timestampForFile, toast } from "../ui";
 
@@ -20,13 +21,21 @@ const when = (ms: number) => new Date(ms).toLocaleString(getLang(), { dateStyle:
 const megabytes = (bytes: number) => fmtNum(bytes / (1024 * 1024), bytes < 10 * 1024 * 1024 ? 1 : 0);
 
 async function saveMd(ids: string[]) {
-  if (!canImportVehicleData()) return toast(t("carSave.importBlocked"), "info");
+  const revision = privacyRevision();
+  const allowed = () => {
+    const reason = historyExportBlockReason() ?? (!canImportVehicleData() ? t("carSave.importBlocked") : null);
+    if (reason) toast(reason, "info");
+    return !reason && revision === privacyRevision();
+  };
+  if (!allowed()) return;
   const item = ids.length === 1
     ? (await api.historyList().catch(() => [])).find((entry) => entry.id === `debug:${ids[0]}`)
     : undefined;
+  if (!allowed()) return;
   const path = await pickExport(`${item ? historyFileName(item) : `depuracao-obd2-${timestampForFile()}`}.md`);
-  if (!path || !canImportVehicleData()) return;
+  if (!path || !allowed()) return;
   await flushDebugEvents();
+  if (!allowed()) return;
   const bytes = await api.debugExport(ids, path, getLang() === "pt-BR");
   emit("history");
   toast(t("common.saved", { path }), "ok");

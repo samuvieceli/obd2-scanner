@@ -5,6 +5,7 @@ import { api, type Session } from "../api";
 import { getLang, t } from "../i18n";
 import { emit, isDemo, notSaving, on, state } from "../store";
 import { busy, button, clear, errorText, h, openModal, section, timestampForFile, toast } from "../ui";
+import { trackPlayback } from "../history-lifetime";
 import { startPlayback, stopPlayback } from "../playback";
 import { savingDiagnostics } from "../recording-diagnostics";
 import { openExternalRecordingReport, type HistoryEntry } from "../history";
@@ -130,20 +131,22 @@ export function viewRecordingCharts(name: string, session: Session, archive?: Hi
 }
 
 /** Replays a recording independently of the live acquisition. */
-export function replay(name: string, session: Session) {
+export function replay(name: string, session: Session, archive?: HistoryEntry) {
   if (!session.frames.length) {
     toast(t("sessions.replayEmpty"), "info");
     return;
   }
   state.viewSession = null;
+  if (archive) trackPlayback(session, archive.id);
   startPlayback(name, session);
   location.hash = "#/dashboard";
 }
 
 /** Shows a report over the screen, with save as PDF, print and save (HTML);
  * `extra` adds a button of the caller (for a recording: ask an AI). */
-export function openReport(html: string, fileName?: string, keep?: () => Promise<void>, saved = false, previewOnly = false, extra?: () => HTMLElement) {
-  const canExport = () => (keep ? canExportHistoryItem() : canImportVehicleData());
+export function openReport(html: string, fileName?: string, keep?: () => Promise<void>, saved = false, previewOnly = false, extra?: () => HTMLElement, allowed?: () => boolean) {
+  if (allowed && !allowed()) return;
+  const canExport = () => (!allowed || allowed()) && (keep ? canExportHistoryItem() : canImportVehicleData());
   const exportBlockReason = () => (keep ? historyExportBlockReason() : historyMutateBlockReason()) ?? t("carSave.importBlocked");
   const readOnly = previewOnly || !canExport();
   const frame = h("iframe", { class: "report-frame", title: t("sessions.reportTitle"), sandbox: "allow-same-origin allow-modals" });
@@ -174,6 +177,7 @@ export function openReport(html: string, fileName?: string, keep?: () => Promise
     }
     try {
       await write(path);
+      if (!canExport()) return;
       toast(t("common.saved", { path }), "ok");
       lastSavedPath = path;
       folderBtn.hidden = false;
@@ -215,6 +219,8 @@ export function openReport(html: string, fileName?: string, keep?: () => Promise
       keepBtn.textContent = t("archive.saved");
     }
   }, "secondary");
+  const guard = () => { if (allowed && !allowed()) close(); };
+  const offs = allowed ? [on("history", guard), on("profile", guard), on("car-save", guard)] : [];
   const modal = openModal([
     h(
       "div",
@@ -228,7 +234,7 @@ export function openReport(html: string, fileName?: string, keep?: () => Promise
       button(t("common.close"), close, "ghost"),
     ),
     frame,
-  ], { label: t("sessions.reportTitle"), className: "report-overlay" });
+  ], { label: t("sessions.reportTitle"), className: "report-overlay", onClose: () => offs.forEach(off => off()) });
   // Esc pressed inside the report itself also closes it.
   frame.addEventListener("load", () => frame.contentDocument?.addEventListener("keydown", onKey));
   frame.srcdoc = html;

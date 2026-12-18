@@ -266,3 +266,42 @@ it("invalidates only changed rules and requires two fresh measurements", async (
   saveProfile({ alerts: [] });
   expect(alerts.activeAlerts.size).toBe(0);
 });
+
+it("leaves a measurable return point for narrow rules", async () => {
+  const { send, alerts } = await setup();
+  const { saveProfile } = await import("./prefs");
+  saveProfile({ alerts: [{ key: "coolant_temp", enabled: true, below: 90, above: 92 }] });
+  for (const coolant_temp of [93, 93, 91, 91, 91, 93, 93]) send({ coolant_temp });
+  expect(alerts.getAlertHistory()).toHaveLength(2);
+  expect(alerts.validAlertRange("coolant_temp", 90, 91)).toBe(false);
+  expect(alerts.validAlertRange("coolant_temp", 90, 92)).toBe(true);
+  expect(alerts.validAlertRange("coolant_temp", null, 91)).toBe(true);
+});
+
+it("requires a new sustained run after a sign change or a long gap", async () => {
+  const { send, alerts } = await setup();
+  for (let i = 0; i < 6; i++) send({ ltft_b1: 24 });
+  expect(alerts.getActiveAlerts()[0]?.limit).toBe(15);
+  send({ ltft_b1: -24 });
+  expect(alerts.getActiveAlerts()).toEqual([]);
+  send({ ltft_b1: -24 }, 8000);
+  expect(alerts.getActiveAlerts()).toEqual([]);
+  for (let i = 0; i < 5; i++) send({ ltft_b1: -24 });
+  expect(alerts.getActiveAlerts()[0]).toMatchObject({ limit: -15, value: -24 });
+  expect(alerts.getAlertHistory()).toHaveLength(2);
+});
+
+it("counts distinct ethanol readings at the normal five-second cadence", async () => {
+  const { send, alerts } = await setup();
+  const { saveProfile } = await import("./prefs");
+  saveProfile({ alerts: [{key:"ethanol_percent",above:60,below:null,enabled:true}] });
+  send({ethanol_percent:80});
+  for (let i=0;i<4;i++) send({rpm:900});
+  expect(alerts.getActiveAlerts()).toHaveLength(0);
+  send({ethanol_percent:81});
+  expect(alerts.getActiveAlerts()).toHaveLength(1);
+  send({ethanol_percent:82}, 20000);
+  expect(alerts.getActiveAlerts()).toHaveLength(0);
+  expect(alerts.validAlertRange("fuel_level",49.9,50.1)).toBe(false);
+  expect(alerts.validAlertRange("baro_pressure",90,91)).toBe(false);
+});

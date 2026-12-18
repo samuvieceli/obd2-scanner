@@ -50,7 +50,7 @@ beforeEach(() => {
   state.carSave = "pending";
   state.adapter = null;
   state.vehicle = null;
-  mocked.getPrivacy.mockResolvedValue("private");
+  mocked.getPrivacy.mockResolvedValue({ effective: "private", persisted: "private", pending: false, diaryConfirmed: true });
   mocked.historyList.mockResolvedValue([]);
   mocked.historyReadReport.mockResolvedValue({});
   mocked.recordingFileIdentity.mockResolvedValue({ adapter: "ELM327", vin: vehicle.vin });
@@ -114,7 +114,7 @@ describe("local history", () => {
     await openExternalRecordingReport("C:\\temp\\gravacao.json", "gravacao.json");
     expect(mocked.recordingFileIdentity).toHaveBeenCalledWith("C:\\temp\\gravacao.json");
     expect(mocked.recordingReport).toHaveBeenCalledWith("C:\\temp\\gravacao.json");
-    expect(mocked.openReport).toHaveBeenCalledWith(expect.any(String), undefined, undefined, undefined, true, undefined);
+    expect(mocked.openReport).toHaveBeenCalledWith(expect.any(String), undefined, undefined, undefined, true, undefined, expect.any(Function));
   });
 
   it("refuses external demo JSON files when opening a report", async () => {
@@ -140,7 +140,7 @@ describe("local history", () => {
     state.carSave = "saving";
     await openSavedSessionReport(status.lastId!);
     expect(mocked.historyReadReport).toHaveBeenCalledWith(`session:${status.lastId}`);
-    expect(mocked.openReport).toHaveBeenCalledWith(expect.any(String), expect.stringMatching(/^OBD2_Sessão_/), expect.any(Function), false, false, expect.any(Function));
+    expect(mocked.openReport).toHaveBeenCalledWith(expect.any(String), expect.stringMatching(/^OBD2_Sessão_/), expect.any(Function), false, false, expect.any(Function), expect.any(Function));
   });
 
   it("never writes the demo profile or settings to window storage", () => {

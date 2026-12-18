@@ -15,6 +15,7 @@ import { cssVar } from "../theme";
 import { busy, button, clear, decimalsFor, displayValue, errorText, h, pidMatches, pidPickerText, pidTip, preserveFocus, timestampForFile, toast, unitOf } from "../ui";
 import { fmtNum } from "../i18n";
 import { canExportHistoryItem, canImportVehicleData, recordingIsDemo } from "../recording-owner";
+import { privacyRevision } from "../privacy";
 import { historyFileName, type RecordingAnnotation } from "../history";
 import { copyCard, drawCard } from "../share";
 import { jumpToFault, recordingDurationMs, recordingKeys, seek } from "../playback";
@@ -51,7 +52,7 @@ let viewMode: ChartViewMode = "stacked";
 /** Choice for a recording (opened or replayed); live data uses state.chartKeys. */
 let recChosen: string[] | null = null;
 let recPreset: ChartPresetId | null = null;
-let recSession: Session | undefined;
+let recSession: WeakRef<Session> | undefined;
 
 export function mount(root: HTMLElement) {
   const page = h("div", { class: "page" });
@@ -64,8 +65,8 @@ export function mount(root: HTMLElement) {
   let excerpt: RecordingRange | undefined;
   let markerTime: number | undefined;
   const recording = viewing?.session ?? state.playback?.session;
-  if (recording !== recSession) {
-    recSession = recording;
+  if (recording !== recSession?.deref()) {
+    recSession = recording ? new WeakRef(recording) : undefined;
     recChosen = null;
     recPreset = null;
   }
@@ -722,7 +723,8 @@ export function mount(root: HTMLElement) {
     return stackCharts(canvases);
   };
 
-  const canExport = () => !isDemo() && (!recording || !recordingIsDemo(recording));
+  const current = () => !disposed && (viewing ? state.viewSession === viewing : state.playback?.session === recording);
+  const canExport = () => current() && !isDemo() && (!recording || !recordingIsDemo(recording));
 
   const exportPng = async () => {
     if (!canExport()) return;
@@ -730,9 +732,9 @@ export function mount(root: HTMLElement) {
     const out = composeCharts();
     if (!out) return;
     const blob = await new Promise<Blob | null>((r) => out.toBlob(r, "image/png"));
-    if (!blob || state.connectionId !== connectionId) return;
+    if (!blob || !canExport() || state.connectionId !== connectionId) return;
     const path = await pickExport(`obd2-grafico-${timestampForFile()}.png`);
-    if (!path || isDemo() || state.connectionId !== connectionId) return;
+    if (!path || !canExport() || state.connectionId !== connectionId) return;
     try {
       const bytes = Array.from(new Uint8Array(await blob.arrayBuffer()));
       if (!canExport() || state.connectionId !== connectionId) return;
@@ -754,7 +756,7 @@ export function mount(root: HTMLElement) {
       const shown = mm ? [displayValue(k, mm[0]), displayValue(k, mm[1])].sort((a, b) => a - b) : null;
       return { text: shown ? `${pidText(k).name}: ${t("dashboard.min")} ${fmtNum(shown[0], decimalsFor(k))} · ${t("dashboard.max")} ${fmtNum(shown[1], decimalsFor(k))} ${unit}` : pidText(k).name };
     });
-    await copyCard(drawCard(t("charts.title"), lines, out, viewing?.session), "obd2-grafico");
+    await copyCard(drawCard(t("charts.title"), lines, out, viewing?.session), "obd2-grafico", canExport);
   };
 
   const windowSel = h(
@@ -820,7 +822,9 @@ export function mount(root: HTMLElement) {
     savingAnnotation = true;
     refreshAnnotations();
     try {
-      annotations = await api.historyAddAnnotation(archive.id, annotation);
+      const result = await api.historyAddAnnotation(archive.id, annotation);
+      if (!current()) return;
+      annotations = result;
       savedMarks = annotations.filter((item) => item.kind === "marker");
       archive.annotations = annotations;
       archive.saved = true;
@@ -873,8 +877,9 @@ export function mount(root: HTMLElement) {
     const endMs = Math.min(Math.round(duration * 1000), Math.round(viewport.max * 1000));
     if (endMs <= startMs) return;
     const ext = format === "json" ? "json" : format === "md" ? "md" : "csv";
+    const revision = privacyRevision();
     const path = await pickExport(`${historyFileName(archive)}-${Math.round(viewport.min)}s-${Math.round(viewport.max)}s.${ext}`);
-    if (!path || !canExportExcerpt()) return;
+    if (!path || !canExportExcerpt() || revision !== privacyRevision()) return;
     await api.historyExportExcerpt(archiveId, format, path, startMs, endMs, true);
     toast(t("common.saved", { path }), "ok");
   };
@@ -1075,6 +1080,12 @@ export function mount(root: HTMLElement) {
   };
   window.addEventListener("themechange", onTheme);
   const offs = [
+    on("history", () => {
+      if (recording && !current()) {
+        clear(page);
+        window.dispatchEvent(new HashChangeEvent("hashchange"));
+      }
+    }),
     on("car-save", syncExcerptControls),
     on("frame", scheduleRefresh),
     on("seek", () => {

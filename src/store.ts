@@ -1,6 +1,7 @@
 // Application state shared by all screens, with a tiny publish/subscribe.
 import { calcInputs, isCalc } from "./calc";
 import { FUEL_INPUTS, fuelInputs, mapOnly, valueMaxAge } from "./fuel-calculation";
+import { sampleAges, sampleRpm } from "./playback-frame";
 import { addExtreme, emptyExtremes } from "./extremes";
 import { isDieselFuel, type FuelType } from "./fuels";
 import { journeyInputs } from "./journey";
@@ -107,6 +108,7 @@ export const state = {
   rateHz: 0,
   samplesPerSecond: 0,
   latest: {} as Record<string, number>,
+  sampleTimes: {} as Record<string, number>,
   latestSources: {} as Record<string, number>,
   lastSpeedT: undefined as number | undefined,
   /** When the latest speed was really read, in seconds. Kept while frames of other sensors arrive. */
@@ -378,11 +380,12 @@ export function pushCalculated(t: number, values: Record<string, number | undefi
   }
 }
 
-function addPoint(k: string, t: number, v: number) {
+function addPoint(k: string, t: number, v: number, rpm = state.latest.rpm, readAt = t) {
   // A damaged recording may hold null or NaN: skipped, like a missing value.
   if (typeof v !== "number" || !Number.isFinite(v)) return;
   state.latest[k] = v;
-  addExtreme(state.minmax, k, v, k === "rpm" ? v : state.latest.rpm);
+  state.sampleTimes[k] = readAt;
+  addExtreme(state.minmax, k, v, rpm);
   let s = state.history.get(k);
   if (!s) {
     s = { t: [], v: [] };
@@ -393,6 +396,7 @@ function addPoint(k: string, t: number, v: number) {
 
 function addGap(key: string, t: number) {
   delete state.latest[key];
+  delete state.sampleTimes[key];
   delete state.latestSources[key];
   const s = state.history.get(key);
   if (s && s.v.at(-1) !== null) appendPoint(s, t, null);
@@ -419,11 +423,16 @@ export function pushFrame(f: LiveFrame) {
   if (previous !== undefined && t - previous > 10) {
     for (const key of Object.keys(state.latest)) addGap(key, previous + 0.0001);
   }
+  const ages = sampleAges(f);
   state.lastFrameT = t;
-  state.lastSpeedT = f.values.speed === undefined ? undefined : Math.max(0, f.t_ms - (f.speed_age_ms ?? 0)) / 1000;
+  state.lastSpeedT = f.values.speed === undefined ? undefined : Math.max(0, f.t_ms - (ages.speed ?? 0)) / 1000;
   if (state.lastSpeedT !== undefined) state.speedReadT = state.lastSpeedT;
+  if (f.precise && !state.preciseFrame) {
+    for (const key of Object.keys(state.latest)) if (key !== "speed") addGap(key, t);
+  }
   state.preciseFrame = f.precise === true;
   for (const key of f.missing) addGap(key, t);
+  const previousRpm = state.latest.rpm;
   let supportChanged = false;
   const adapter = state.adapter;
   const hasUnknownPids = adapter?.unconfirmed_pid_from != null || !!adapter?.unconfirmed_pid_keys?.length;
@@ -445,7 +454,7 @@ export function pushFrame(f: LiveFrame) {
     const source = f.sources?.[key];
     if (source === undefined) delete state.latestSources[key];
     else state.latestSources[key] = source;
-    addPoint(key, t, value);
+    addPoint(key, t, value, sampleRpm(f, ages, key, previousRpm), (f.t_ms - (ages[key] ?? 0)) / 1000);
   }
   state.rateHz = f.rate_hz;
   state.samplesPerSecond = f.samples_per_s ?? 0;
@@ -478,9 +487,16 @@ export function recentValues(maxAgeS: number | ((key: string) => number) = 3, af
     const n = s.t.length;
     const value = s.v[n - 1];
     const age = typeof maxAgeS === "function" ? maxAgeS(k) : maxAgeS;
-    if (n && value != null && s.t[n - 1] >= now - age && s.t[n - 1] > afterT) out[k] = value;
+    const at = state.sampleTimes[k] ?? s.t[n - 1];
+    if (n && value != null && at >= now - age && at > afterT) out[k] = value;
   }
   return out;
+}
+
+export function recentValue(key: string, maxAgeS = 3): number | undefined {
+  const at = state.sampleTimes[key];
+  if (at === undefined || state.lastFrameT === undefined || state.lastFrameT - at > maxAgeS) return;
+  return state.latest[key];
 }
 
 export const recentFuelValues = (afterT = -Infinity) => recentValues(valueMaxAge, afterT);
@@ -502,7 +518,30 @@ export function freshValue(key: string): number | undefined {
   return s.v[s.v.length - 1] ?? undefined;
 }
 
+let trafficConnection = state.connectionId;
+let trafficRevision = state.linkRevision;
+let trafficEpoch = state.vehicleEpoch;
+
+export function clearTraffic() {
+  state.logs.length = 0;
+  emit("log");
+}
+
+function syncTraffic() {
+  if (trafficConnection === state.connectionId && trafficRevision === state.linkRevision &&
+      trafficEpoch === state.vehicleEpoch && state.connection !== "disconnected") return;
+  trafficConnection = state.connectionId;
+  trafficRevision = state.linkRevision;
+  trafficEpoch = state.vehicleEpoch;
+  clearTraffic();
+}
+on("connection", syncTraffic);
+on("link", syncTraffic);
+
 export function pushLog(e: LogEvent) {
+  if (e.connectionId !== state.connectionId || state.connection === "disconnected" ||
+      (state.connection !== "connecting" && e.linkRevision !== state.linkRevision)) return;
+  syncTraffic();
   state.logs.push({ t: Date.now(), dir: e.dir, text: e.text });
   if (state.logs.length > MAX_LOG + 256) state.logs.splice(0, state.logs.length - MAX_LOG);
   emit("log");
@@ -513,6 +552,7 @@ export function resetDisplayedReadings() {
   state.samplesPerSecond = 0;
   state.lastDeferred = [];
   state.latest = {};
+  state.sampleTimes = {};
   state.lastFrameT = undefined;
   state.lastSpeedT = undefined;
   state.speedReadT = undefined;
@@ -538,6 +578,7 @@ export function hasActiveTest(): boolean {
 
 export function resetLiveData() {
   state.vehicleEpoch++;
+  syncTraffic();
   resetDisplayedReadings();
   state.answeredLiveKeys.clear();
   deferredFuelKeys.clear();

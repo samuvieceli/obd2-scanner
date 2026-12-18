@@ -96,7 +96,10 @@ impl FaultWatch {
                 for code in list {
                     let known = self.stored.as_ref().is_some_and(|old| old.contains(code))
                         || self.pending.as_ref().is_some_and(|old| old.contains(code));
-                    if !known && self.reported.insert(code.clone()) {
+                    let promoted = kind == "dtc_stored"
+                        && self.pending.as_ref().is_some_and(|p| p.contains(code))
+                        && self.stored.as_ref().is_some_and(|p| !p.contains(code));
+                    if promoted || (!known && self.reported.insert(code.clone())) {
                         faults.push(Fault {
                             kind,
                             code: code.clone(),
@@ -107,15 +110,11 @@ impl FaultWatch {
         }
         if stored.is_some() {
             self.stored_sync_pending = false;
-            if std::mem::take(&mut self.mil_turned_on)
-                && !faults.iter().any(|f| f.kind == "dtc_stored")
-            {
+            if std::mem::take(&mut self.mil_turned_on) {
+                // A transition of the lamp does not identify its cause.
                 faults.push(Fault {
                     kind: "mil",
-                    code: stored
-                        .and_then(|list| list.first())
-                        .cloned()
-                        .unwrap_or_default(),
+                    code: String::new(),
                 });
             }
         }
@@ -178,15 +177,21 @@ mod tests {
         // It goes away and comes back: not reported again.
         w.codes(&[], &[]);
         assert!(w.codes(&[], &s(&["P0301"])).is_empty());
-        // Confirmed later, with the light: the light is the news.
+        // Confirmation and lamp transition are separate observations.
         assert!(w.status(true, 1));
         let f = w.codes(&s(&["P0301"]), &[]);
         assert_eq!(
             f,
-            vec![Fault {
-                kind: "mil",
-                code: "P0301".into()
-            }]
+            vec![
+                Fault {
+                    kind: "dtc_stored",
+                    code: "P0301".into()
+                },
+                Fault {
+                    kind: "mil",
+                    code: String::new()
+                }
+            ]
         );
         // A different stored code is.
         let f = w.codes(&s(&["P0301", "P0302"]), &[]);
@@ -233,11 +238,41 @@ mod tests {
         let faults = w.update_codes(Some(&s(&["P0301"])), None);
         assert_eq!(
             faults,
-            vec![Fault {
-                kind: "dtc_stored",
-                code: "P0301".into(),
-            }]
+            vec![
+                Fault {
+                    kind: "dtc_stored",
+                    code: "P0301".into(),
+                },
+                Fault {
+                    kind: "mil",
+                    code: String::new()
+                }
+            ]
         );
         assert!(!w.status(true, 1));
+    }
+}
+
+#[test]
+fn lamp_never_borrows_a_code_from_the_first_reply() {
+    for pair in [["P0420", "P0301"], ["P0301", "P0420"]] {
+        let mut watch = FaultWatch::new();
+        watch.status(false, 1);
+        watch.codes(&["P0420".into()], &["P0301".into()]);
+        watch.status(true, 2);
+        let events = watch.codes(&pair.map(String::from), &[]);
+        assert_eq!(
+            events,
+            vec![
+                Fault {
+                    kind: "dtc_stored",
+                    code: "P0301".into()
+                },
+                Fault {
+                    kind: "mil",
+                    code: String::new()
+                }
+            ]
+        );
     }
 }

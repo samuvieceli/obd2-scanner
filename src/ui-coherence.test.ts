@@ -77,7 +77,7 @@ beforeEach(() => {
   mocks.linkProfiles.mockResolvedValue([]);
   mocks.linkTestHistory.mockResolvedValue([]);
   mocks.debugStatus.mockResolvedValue({ active: false, files: 0, bytes: 0, auto_off_at: null, dir: "" });
-  mocks.getPrivacy.mockResolvedValue("private");
+  mocks.getPrivacy.mockResolvedValue({ effective: "private", persisted: "private", pending: false, diaryConfirmed: true });
   mocks.setPrivacy.mockResolvedValue(undefined);
 });
 

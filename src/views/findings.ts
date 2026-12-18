@@ -11,7 +11,7 @@ import { escapeHtml, h } from "../ui";
 
 /** Texts shared by a finding and its causes: `mixture_lean_b1` -> bank 1. */
 function split(f: Finding): { id: string; params: Record<string, string | number> } {
-  const m = /^(.*)_b([12])$/.exec(f.id);
+  const m = /^(.*)_b([1-4])$/.exec(f.id);
   const params: Record<string, string | number> = { ...f.values };
   if (m) params.bank = m[2];
   if (f.codes) params.codes = f.codes.join(", ");

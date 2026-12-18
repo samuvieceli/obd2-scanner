@@ -7,7 +7,7 @@ import { api } from "./api";
 import { analyze, averageOf, engineRunning, fuelDue, journeyFuel, journeyInputs, MAX_STEP_S, SAMPLE_EVERY_S, type JourneyLog } from "./journey";
 import { fuelInterval, fuelReading, type FuelMethod, type FuelSnapshot } from "./fuel-calculation";
 import { isDieselFuel } from "./fuels";
-import { deleteJourney, listJourneys, loadLog, saveJourney, saveJourneyBatch, type JourneyMeta } from "./journey-store";
+import { deleteJourney, listJourneys, loadLog, saveJourneyBatch, type JourneyMeta, type JourneyWrite } from "./journey-store";
 import { profile } from "./prefs";
 import { speedSpikes, SpeedFilter } from "./speedcheck";
 import { captureFuelSnapshot } from "./trip";
@@ -26,6 +26,7 @@ interface ActiveJourney {
   persisted: boolean;
   savedRows: number;
   saveFailed: boolean;
+  lastWrite?: JourneyWrite;
   summary: JourneyTotals;
   checkpoint?: Promise<void>;
 }
@@ -38,10 +39,11 @@ let sampleAfter = -Infinity;
 let breakBeforeSample = false;
 /** Same check as the final analysis (`speedSpikes`), applied sample by sample while recording. */
 const speedFilter = new SpeedFilter();
+export const recovery = { loading: false, readFailed: false, pending: [] as JourneyMeta[] };
 let starting = false;
 let discarding = false;
 let closing = false;
-type EndedJourney = { meta: JourneyMeta; log: JourneyLog; saved: boolean };
+type EndedJourney = { meta: JourneyMeta; log: JourneyLog; saved: boolean; expired: boolean };
 let ending: Promise<EndedJourney | null> | undefined;
 const pendingFinalSaves = new Set<ActiveJourney>();
 
@@ -62,8 +64,12 @@ export function profileJourneysRemoved(profileId: string, removed: Set<string>, 
     recoverable++;
     if (complete) pendingFinalSaves.delete(trip);
     // On a partial failure the profile remains. Retry from RAM in full.
-    else if (removed.has(trip.meta.id)) trip.savedRows = 0;
+    else if (removed.has(trip.meta.id)) {
+      trip.savedRows = 0;
+      delete trip.meta.revision;
+    }
   }
+  recovery.pending = recovery.pending.filter(m => !removed.has(m.id));
   return recoverable;
 }
 
@@ -141,8 +147,14 @@ function persist(trip: ActiveJourney): Promise<boolean> {
   const meta = { ...trip.meta };
   const until = trip.log.rows.length;
   const write = (trip.checkpoint ?? Promise.resolve()).then(async () => {
-    const saved = await saveJourneyBatch(meta, trip.log, trip.savedRows, until).catch(() => false);
+    // A previous checkpoint may have advanced the revision while this batch waited.
+    meta.revision = trip.meta.revision;
+    const result = await saveJourneyBatch(meta, trip.log, trip.savedRows, until).catch(() => "failed" as const);
+    trip.lastWrite = result;
+    const saved = result === "saved" || result === "expired";
     if (saved) {
+      trip.meta.revision = meta.revision;
+      if (result === "expired") trip.meta.recovery = true;
       trip.savedRows = until;
       trip.persisted = true;
     }
@@ -168,12 +180,19 @@ async function persistFinished(trip: ActiveJourney): Promise<boolean> {
   return saved;
 }
 
+let editing = Promise.resolve();
+export function queueJourneyEdit(change: () => Promise<void>) {
+  if (closing) return;
+  editing = editing.then(change);
+  return editing;
+}
+
 /** Stop adding samples and confirm every pending row before the window can exit. */
 export async function saveJourneyBeforeClose(): Promise<boolean> {
   if (state.deletingProfile) return false;
   closing = true;
   // A finish already in progress may delete a short trip or write its final batch.
-  await ending?.catch(() => null);
+  await Promise.all([editing, ending?.catch(() => null)]);
   if (active && !(await persist(active))) return false;
   for (const trip of pendingFinalSaves) {
     if (!(await persistFinished(trip))) return false;
@@ -197,7 +216,8 @@ export function tripProfileMatches(): boolean {
 }
 
 export async function startJourney(): Promise<void> {
-  if (active || starting || ending || closing || !canReadTrip()) return;
+  if (active || starting || ending || closing || !canReadTrip()
+    || recovery.loading || recovery.readFailed || recovery.pending.length || pendingFinalSaves.size) return;
   const p = profile();
   const fuelSnapshot = captureFuelSnapshot();
   const connectionId = state.connectionId;
@@ -225,7 +245,9 @@ export async function startJourney(): Promise<void> {
       name: "",
       note: "",
       startedAt: now,
-      fuel: p.fuel,
+      selectedFuel: p.fuel,
+      fuelOrigin: p.fuel === fuelSnapshot.fuel ? "profile" : "vehicle",
+      fuel: fuelSnapshot.fuel,
       fuelRegion: fuelSnapshot.fuelRegion,
       fuelSnapshot,
       source: "live",
@@ -242,18 +264,32 @@ export async function startJourney(): Promise<void> {
     saveFailed: false,
     summary: new JourneyTotals(),
   };
+  const trip = active;
+  starting = true;
+  try {
+    await checkpoint();
+    if (trip.lastWrite === "conflict") {
+      active = null;
+      recovery.readFailed = true;
+      emit("journey");
+      return;
+    }
+  } finally {
+    starting = false;
+  }
   state.journeyActive = true;
-  state.journeyFuel = { profileId: p.id, fuel: p.fuel };
+  state.journeyFuel = { profileId: p.id, fuel: fuelSnapshot.fuel };
   setProblemPanel(null);
-  state.polling = true;
-  state.readingPaused = false;
+  if (canReadTrip() && sameLink() && tripProfileMatches()) {
+    state.polling = true;
+    state.readingPaused = false;
+  }
   lastSampleMs = -Infinity;
   sampleAfter = state.lastFrameT ?? -Infinity;
   breakBeforeSample = false;
   speedFilter.reset();
   emit("journey");
   emit("connection");
-  await checkpoint();
 }
 
 /**
@@ -262,7 +298,7 @@ export async function startJourney(): Promise<void> {
  * too short to keep (it is then deleted).
  */
 export async function endJourney(keepShort = false): Promise<EndedJourney | null> {
-  if (!active || ending) return null;
+  if (!active || starting || ending || !tripProfileMatches()) return null;
   ending = finishJourney(active, keepShort).finally(() => { ending = undefined; });
   return ending;
 }
@@ -274,7 +310,8 @@ async function finishJourney(trip: ActiveJourney, keepShort: boolean): Promise<E
     discarding = true;
     try {
       await trip.checkpoint;
-      if (trip.persisted && !(await deleteJourney(meta.id))) {
+      if (!tripProfileMatches()) return null;
+      if (trip.persisted && !(await deleteJourney(meta.id, meta.profileId, meta, tripProfileMatches))) {
         throw { code: "journey_delete_failed", message: "Trip could not be deleted" };
       }
     } finally {
@@ -287,7 +324,6 @@ async function finishJourney(trip: ActiveJourney, keepShort: boolean): Promise<E
   meta.active = false;
   delete meta.vehicleVin;
   meta.endedAt = Date.now();
-  meta.ethanolPercent = averageOf(log, "ethanol_percent");
   setJourneyTotals(meta, log);
   emit("journey");
   if (trip.saveFailed) emit("journey-storage");
@@ -296,21 +332,30 @@ async function finishJourney(trip: ActiveJourney, keepShort: boolean): Promise<E
   if (tooShort) return null;
   pendingFinalSaves.add(trip);
   const saved = await persistFinished(trip);
-  return { meta, log, saved };
+  emit("journey");
+  const expired = trip.lastWrite === "expired";
+  return { meta, log, saved: saved && !expired, expired };
 }
 
 /** Live totals of the trip in progress. */
 export function activeTotals() {
-  return active?.summary.snapshot() ?? null;
+  return active && tripProfileMatches() ? active.summary.snapshot() : null;
 }
 
 export function setJourneyTotals(meta: JourneyMeta, log: JourneyLog) {
   const { distanceKm, fuelKm, economyFuelL, fuelL, fuelReadS, fuelDueS, runningS } = analyze(log);
+  meta.ethanolPercent = averageOf(log, "ethanol_percent");
+  if (log.fuelSources) {
+    meta.methods = [];
+    meta.method = null;
+    meta.calibrated = false;
+    for (const method of log.fuelSources) noteFuelMethod(meta, method);
+  }
   Object.assign(meta, { distanceKm, fuelKm, economyFuelL, fuelL, fuelReadS, fuelDueS, runningS });
 }
 
 function onFrame() {
-  if (!active || discarding || closing || !state.polling || !canReadTrip() || !tripProfileMatches()) return;
+  if (!active || starting || discarding || closing || !state.polling || !canReadTrip() || !tripProfileMatches()) return;
   // Monotonic clock for the pacing: a system clock set back would stop sampling.
   const tick = performance.now();
   if (tick - lastSampleMs < SAMPLE_EVERY_S * 1000 * 0.95) return;
@@ -346,6 +391,7 @@ function onFrame() {
     (meta.clockChanges ??= []).push({ atS: elapsed, offsetMs: offset });
   }
   const row = [elapsed, fuel?.lph ?? null, ...log.keys.map((k) => v[k] ?? null)];
+  (log.fuelSources ??= [])[log.rows.length] = fuel?.method ?? null;
   log.rows.push(row);
   active.summary.add(row, log.keys, newSegment);
   if (tick - lastSaveMs >= SAVE_EVERY_MS) void checkpoint();
@@ -357,8 +403,8 @@ function pauseSampling(after = state.lastFrameT ?? -Infinity) {
   breakBeforeSample = !!active?.log.rows.length;
 }
 
-function resumeIfNeeded() {
-  if (!active || closing || !tripProfileMatches() || !canReadTrip() || state.polling || state.readingPaused) return;
+function resumeIfNeeded(refreshKeys = false) {
+  if (!active || closing || !tripProfileMatches() || !canReadTrip() || (state.polling && !refreshKeys) || state.readingPaused) return;
   const trip = active;
   const connectionId = state.connectionId;
   const linkRevision = state.linkRevision;
@@ -369,32 +415,66 @@ function resumeIfNeeded() {
   }).catch(() => undefined);
 }
 
-export async function initJourney() {
-  // A trip left running when the program closed goes on.
-  const open = (await listJourneys()).find((m) => m.active);
-  if (open && !active && !starting) {
-    const log = await loadLog(open.id);
-    if (!active && !starting && log) {
-      const lastT = log.rows.at(-1)?.[0] ?? 0;
-      const lastMs = open.startedAt + lastT * 1000 + (open.clockChanges?.at(-1)?.offsetMs ?? 0);
-      if (Date.now() - lastMs > STALE_MS) {
-        // A trip left open for days ends at its last recorded sample.
-        setJourneyTotals(open, log);
-        delete open.vehicleVin;
-        Object.assign(open, { active: false, endedAt: lastMs, ethanolPercent: averageOf(log, "ethanol_percent") });
-        if (log.rows.length < MIN_SAMPLES) await deleteJourney(open.id);
-        else await saveJourney(open);
-      } else {
-        lastSaveMs = performance.now();
-        elapsedOrigin = lastSaveMs - Math.max(0, lastT * 1000) - Math.max(0, Date.now() - lastMs);
-        active = { meta: open, log, persisted: true, savedRows: log.rows.length, saveFailed: false, summary: summarize(log) };
-        state.journeyActive = true;
-        state.journeyFuel = { profileId: open.profileId, fuel: open.fuel };
-        pauseSampling();
-        emit("journey");
-      }
+/** Do not let an unreadable inventory masquerade as an empty one. */
+export async function recoverJourneys(selectedId?: string) {
+  if (recovery.loading || active || starting || closing || ending || state.deletingProfile) return;
+  recovery.loading = true;
+  recovery.readFailed = false;
+  const owner = profile().id;
+  try {
+    recovery.pending = (await listJourneys({ strict: true })).filter(m => m.active);
+    const open = selectedId ? recovery.pending.find(m => m.id === selectedId)
+      : recovery.pending.length === 1 ? recovery.pending[0] : undefined;
+    const current = () => !closing && !state.deletingProfile && owner === profile().id;
+    if (!open || open.profileId !== owner || !current()) return;
+    const log = await loadLog(open.id, { strict: true, expected: open });
+    if (!current()) return;
+    if (!log) throw new Error("Missing trip log");
+    const lastT = log.rows.at(-1)?.[0] ?? 0;
+    const lastMs = open.startedAt + lastT * 1000 + (open.clockChanges?.at(-1)?.offsetMs ?? 0);
+    if (log.rows.length && Date.now() - lastMs > STALE_MS) {
+      // Close at the last sample. Even short interrupted trips remain recoverable.
+      const closed = { ...open, active: false, endedAt: lastMs };
+      delete closed.vehicleVin;
+      setJourneyTotals(closed, log);
+      const result = await saveJourneyBatch(closed, log, log.rows.length, log.rows.length);
+      if (result !== "saved" && result !== "expired") throw new Error("Could not close trip");
+    } else {
+      lastSaveMs = performance.now();
+      lastSampleMs = -Infinity;
+      elapsedOrigin = lastSaveMs - Math.max(0, lastT * 1000) - Math.max(0, Date.now() - lastMs);
+      active = { meta: open, log, persisted: true, savedRows: log.rows.length, saveFailed: false, summary: summarize(log) };
+      state.journeyActive = true;
+      state.journeyFuel = { profileId: open.profileId, fuel: open.fuel };
+      pauseSampling();
+      resumeIfNeeded(true);
     }
+    recovery.pending = recovery.pending.filter(m => m.id !== open.id);
+  } catch {
+    recovery.readFailed = true;
+  } finally {
+    recovery.loading = false;
+    emit("journey");
   }
+}
+
+export function pendingFinalJourney() {
+  return [...pendingFinalSaves].find(trip => trip.meta.profileId === profile().id);
+}
+
+export function finalSavePending() {
+  return pendingFinalSaves.size > 0;
+}
+
+export async function retryFinalJourney() {
+  const trip = pendingFinalJourney();
+  if (!trip || closing || ending || state.deletingProfile) return;
+  await persistFinished(trip);
+  emit("journey");
+}
+
+export async function initJourney() {
+  await recoverJourneys();
   on("frame", onFrame);
   on("connection", () => {
     if (!active) return;

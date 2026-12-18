@@ -93,6 +93,11 @@ it("calibrates a blank EV, keeps the old snapshot, and discards a missed connect
   expect(car.trip.lph).toBeUndefined();
   const fill = car.fillTracker()!;
   expect(fill.distanceKm).toBeGreaterThan(50);
+  const write = vi.spyOn(localStorage, "setItem").mockImplementationOnce(() => { throw new Error("full"); });
+  expect(() => car.finishFill(fill.baseL * 0.8)).toThrow();
+  expect(car.fillTracker()).toBe(fill);
+  expect(car.captureFuelSnapshot().volumetricEff).toBeNull();
+  write.mockRestore();
   expect(car.finishFill(fill.baseL * 0.8)?.used).toBe(true);
   expect(car.captureFuelSnapshot()).toMatchObject({ volumetricEff: 0.8, mapCalibrated: true });
   expect(before.volumetricEff).toBeNull();
@@ -108,4 +113,27 @@ it("calibrates a blank EV, keeps the old snapshot, and discards a missed connect
   car.saveEngineSettings({ volumetricEff: 0.8 });
   expect(car.calibratedFills("map")).toBe(0);
   expect(car.captureFuelSnapshot()).toMatchObject({ volumetricEff: 0.8, mapCalibrated: false });
+});
+
+it("does not apply the same pump adjustment twice after checkpoint failure", async () => {
+  const car = await setup();
+  car.savePrefs({ tripComputer: true });
+  car.frame(map);
+  car.saveEngineSettings({ displacementL: 2 });
+  car.startFillTracker();
+  for (let i = 0; i < 3060; i++) car.frame(map);
+  const old = car.fillTracker()!;
+  const key = "fill:" + car.profile().id;
+  localStorage.setItem(key, JSON.stringify(old));
+  const write = vi.spyOn(localStorage, "setItem").mockImplementation((k, v) => {
+    if (k === key) throw Error("full");
+    car.data.set(k, v);
+  });
+  expect(car.finishFill(old.baseL * 0.8)?.used).toBe(true);
+  write.mockRestore();
+  vi.resetModules();
+  const reloaded = await import("./trip");
+  expect(reloaded.fillTracker()?.cycle).not.toBe(old.cycle);
+  expect(reloaded.fillTracker()?.baseL).toBe(0);
+  expect(reloaded.calibratedFills("map")).toBe(1);
 });

@@ -1,5 +1,6 @@
 // Settings: language, theme, vehicle profiles, units, connection, alerts, about.
-import { setExportPrivacy } from "../privacy";
+import { validAlertRange } from "../alerts";
+import { changeExportPrivacy, exportPrivacy, loadExportPrivacy, onPrivacyChange, privacyPending, privacySaving } from "../privacy";
 import { linkSettingsSection } from "./link-optimization";
 import { fmtNum, getLang, LANGS, t, type Lang } from "../i18n";
 import { openSafetyNotice } from "./safety";
@@ -63,6 +64,10 @@ function engineFields(p: Profile): HTMLElement[] {
   const m = p.fuelMethod;
   const demo = isDemo();
   const canEdit = () => !notSaving() && !state.deletingProfile && profile().id === p.id;
+  const reset = (method: "map" | "maf") => {
+    try { resetCalibration(method); }
+    catch { toast(t("engine.saveFailed"), "error"); }
+  };
   const fields = engineInputs(p, { disabled: !canEdit() });
   fields.displacement.id = "engine-displacement";
   const mapFills = calibratedFills("map");
@@ -71,8 +76,13 @@ function engineFields(p: Profile): HTMLElement[] {
     h("form", { onsubmit: (event: Event) => {
       event.preventDefault();
       if (canEdit()) {
-        saveEngineSettings(fields.read(), p.id);
-        toast(t("engine.saved"), "ok");
+        try {
+          saveEngineSettings(fields.read(), p.id);
+          toast(t("engine.saved"), "ok");
+        } catch {
+          fields.reset();
+          toast(t("engine.saveFailed"), "error");
+        }
       }
     } },
       fields.node,
@@ -82,7 +92,7 @@ function engineFields(p: Profile): HTMLElement[] {
         demo ? null : button(t("engine.restore"), async () => {
           if (!canEdit()) return;
           const ok = await confirmSheet(t("engine.restoreConfirm"), { kind: "warning", okLabel: t("engine.restore"), cancelLabel: t("common.cancel") }).catch(() => false);
-          if (ok && canEdit()) resetCalibration("map");
+          if (ok && canEdit()) reset("map");
         }, "ghost", { type: "button", disabled: !canEdit() }),
       ),
     ),
@@ -102,7 +112,7 @@ function engineFields(p: Profile): HTMLElement[] {
             toast(t("carSave.importBlocked"), "info");
             return;
           }
-          resetCalibration(m);
+          reset(m);
         }, "ghost", { disabled: !canEdit() }),
       ),
     );
@@ -407,27 +417,22 @@ function unitsSection(offs: (() => void)[]): HTMLElement {
 }
 
 /** Global export privacy preference (persisted in backend config.json). */
-function privacySection(): HTMLElement {
+function privacySection(offs: (() => void)[]): HTMLElement {
   const body = h("div");
-  let current: "private" | "full" = "private";
-  let saving = false;
+  let confirming = false;
 
   const choose = async (next: "private" | "full") => {
-    if (saving || next === current) return;
-    if (next === "full" && !(await confirmSheet(t("ai.fullConfirm"), { title: t("ai.privacyTitle"), kind: "warning", okLabel: t("ai.fullAccept"), cancelLabel: t("common.cancel") }))) {
-      render();
-      return;
-    }
-    saving = true;
+    if (confirming || privacySaving() || (!privacyPending() && next === exportPrivacy())) return;
+    confirming = true;
     render();
     try {
-      await api.setPrivacy(next);
-      current = next;
-      setExportPrivacy(next);
+      if (next === "full" && !(await confirmSheet(t("ai.fullConfirm"), { title: t("ai.privacyTitle"), kind: "warning", okLabel: t("ai.fullAccept"), cancelLabel: t("common.cancel") }))) return;
+      await changeExportPrivacy(next);
+      if (privacyPending()) toast(t("ai.privacyPending"), "error");
     } catch (e) {
       toast(errorText(e), "error");
     } finally {
-      saving = false;
+      confirming = false;
       render();
     }
   };
@@ -439,8 +444,8 @@ function privacySection(): HTMLElement {
       h("input", {
         type: "radio",
         name: "app-privacy",
-        checked: current === value,
-        disabled: saving,
+        checked: exportPrivacy() === value,
+        disabled: confirming || privacySaving() || privacyPending(),
         onchange: () => void choose(value),
       }),
       h("span", null, label),
@@ -453,14 +458,15 @@ function privacySection(): HTMLElement {
       radio("private", t("ai.privacyPrivate"), t("ai.privacyPrivateHelp")),
       radio("full", t("ai.privacyFull"), t("ai.privacyFullHelp")),
     );
+    if (privacyPending()) body.append(
+      h("p", { class: "alert", role: "alert" }, t("ai.privacyPending")),
+      button(t("ai.privacyPrivate"), () => void choose("private"), "secondary", { disabled: confirming || privacySaving() }),
+    );
   };
 
+  offs.push(onPrivacyChange(render));
   render();
-  void api.getPrivacy().then((p) => {
-    current = p;
-    setExportPrivacy(p);
-    render();
-  }).catch(() => undefined);
+  void loadExportPrivacy();
 
   return section(t("ai.privacyTitle"), body);
 }
@@ -591,7 +597,7 @@ function alertsSection(offs: (() => void)[]): HTMLElement {
           const nextVal = raw === "" ? null : fromDisplay(base, n);
           const nextBelow = which === "below" ? nextVal : cur?.below ?? null;
           const nextAbove = which === "above" ? nextVal : cur?.above ?? null;
-          if (nextBelow !== null && nextAbove !== null && nextBelow >= nextAbove) {
+          if (!validAlertRange(rules[i].key, nextBelow, nextAbove)) {
             input.value = formatStored(cur?.[which] ?? null);
             toast(t("settings.alertRangeInvalid"), "error");
             return;
@@ -839,7 +845,7 @@ export function mount(root: HTMLElement) {
     linkSettingsSection(offs),
     pricesSection(offs),
     alertsSection(offs),
-    ...(isDemo() ? [] : [privacySection(), developerSection(offs)]),
+    ...(isDemo() ? [] : [privacySection(offs), developerSection(offs)]),
     section(
       t("settings.about"),
       buildIdentity(),

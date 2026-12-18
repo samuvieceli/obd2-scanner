@@ -897,6 +897,9 @@ async function boot() {
     if (requestingClose || closeDialog.open || state.deletingProfile) return;
     requestingClose = true;
     try {
+      // Commit the focused field before closing the edit queue.
+      const field = document.activeElement;
+      if (field instanceof HTMLElement && field.hasAttribute("data-journey-edit")) field.blur();
       while (!(await saveJourneyBeforeClose())) {
         resumeJourneyAfterClose();
         const retry = await confirmSheet(t("journey.closingFailed"), {

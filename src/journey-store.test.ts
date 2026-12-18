@@ -38,16 +38,30 @@ it("reports an aborted deletion and retries both stores in one transaction", asy
   expect(deleteBatches.mock.calls).toEqual([["trip range"], ["trip range"]]);
 });
 
-it("rolls back the list entry if queuing the log fails synchronously", async () => {
+// Enter the callback of the last IndexedDB read with a fixed inventory.
+async function transactionFor(entries: object[], cloneFailure = false) {
   vi.resetModules();
-  const abort = vi.fn();
   const put = vi.fn();
-  const transaction = () => ({
-    abort,
-    objectStore: (name: string) => name === "journeys" ? { put } : {
-      put: () => { throw new DOMException("cannot clone", "DataCloneError"); },
-    },
-  });
+  const add = vi.fn(() => { if (cloneFailure) throw new DOMException("cannot clone", "DataCloneError"); });
+  const remove = vi.fn();
+  const abort = vi.fn();
+  const transaction = () => {
+    const previous = { result: entries.length ? { keys: [] } : undefined, onsuccess: () => {} };
+    const tx = {
+      abort,
+      objectStore: (name: string) => name === "journeys"
+        ? { getAll: () => ({ result: entries }), put, delete: remove }
+        : { get: () => previous, add, put, delete: remove },
+      oncomplete: () => {}, onabort: () => {},
+    };
+    queueMicrotask(() => {
+      previous.onsuccess();
+      if (abort.mock.calls.length) tx.onabort();
+      else tx.oncomplete();
+    });
+    return tx;
+  };
+  vi.stubGlobal("IDBKeyRange", { bound: () => "range" });
   vi.stubGlobal("indexedDB", {
     open: () => {
       const request = { result: { transaction }, onsuccess: () => {} };
@@ -55,15 +69,45 @@ it("rolls back the list entry if queuing the log fails synchronously", async () 
       return request;
     },
   });
-  const { saveJourney } = await import("./journey-store");
-  const meta = {
-    id: "trip", profileId: "car", name: "", note: "", startedAt: 1, fuel: "auto", source: "live",
-    method: null, calibrated: false, distanceKm: 0, runningS: 0,
-  } as const;
-  expect(await saveJourney(meta, { keys: [], rows: [] })).toBe(false);
-  expect(put).toHaveBeenCalledWith(meta);
+  return { ...await import("./journey-store"), put, add, abort, remove };
+}
+
+const base = {
+  id: "trip", profileId: "car", name: "", note: "", startedAt: Date.now(), fuel: "auto", source: "live",
+  method: null, calibrated: false, distanceKm: 0, runningS: 0,
+} as const;
+
+it("rolls back the list entry if queuing the log fails synchronously", async () => {
+  const { saveJourney, put, abort } = await transactionFor([], true);
+  expect(await saveJourney(base, { keys: [], rows: [] })).toBe(false);
+  expect(put).toHaveBeenCalledWith({ ...base, revision: 1 });
   expect(abort).toHaveBeenCalledOnce();
 });
+
+it("refuses a second active trip and stale or foreign metadata", async () => {
+  const open = { ...base, active: true, revision: 2 };
+  const { saveJourneyBatch, saveJourney, put } = await transactionFor([open, { ...base, id: "closed", revision: 3 }]);
+  const log = { keys: [], rows: [] };
+  expect(await saveJourneyBatch({ ...base, id: "other", active: true }, log, 0, 0)).toBe("conflict");
+  expect(await saveJourneyBatch({ ...open, profileId: "other" }, log, 0, 0)).toBe("conflict");
+  expect(await saveJourney({ ...base, id: "closed", revision: 2 })).toBe(false);
+  expect(await saveJourney({ ...base, id: "closed", revision: 3, profileId: "other" })).toBe(false);
+  expect(await saveJourney({ ...base, id: "closed", revision: 3 }, undefined, () => false)).toBe(false);
+  expect(put).not.toHaveBeenCalled();
+});
+
+it.each([[29, 1, "saved"], [30, 1, "expired"], [31, 1, "expired"], [30, 0, "expired"], [30, -1, "saved"]] as const)(
+  "returns the retention outcome for %i entries at offset %i without losing the final batch", async (count, delta, outcome) => {
+    const endedAt = Date.now();
+    const entries = Array.from({ length: count }, (_, i) => ({ ...base, id: String(i), endedAt: endedAt + delta * (i + 1) }));
+    const { saveJourneyBatch, put, add, remove } = await transactionFor([...entries, { ...base, active: true }]);
+    const log = { keys: [], rows: Array.from({ length: 65 }, (_, i) => [i, 1]) };
+    expect(await saveJourneyBatch({ ...base, endedAt }, log, 32, 65)).toBe(outcome);
+    expect(add).toHaveBeenCalledWith(expect.objectContaining({ rows: log.rows.slice(32) }));
+    expect(remove).not.toHaveBeenCalledWith(base.id);
+    expect(!!put.mock.calls[0][0].recovery).toBe(outcome === "expired");
+  },
+);
 
 it("checks ownership again in the transaction before repairing missing samples", async () => {
   vi.resetModules();

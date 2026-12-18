@@ -302,6 +302,10 @@ impl Filter {
         match v {
             Value::Object(map) => {
                 let old = std::mem::take(map);
+                let ble = old
+                    .get("kind")
+                    .and_then(Value::as_str)
+                    .is_some_and(|v| v.eq_ignore_ascii_case("ble"));
                 let id_pair = matches!(old.get("key"), Some(Value::String(k)) if sensitive_key(k));
                 let mut out = Map::new();
                 for (k, mut x) in old {
@@ -312,7 +316,16 @@ impl Filter {
                     if (sensitive_key(&k) && !vin_info) || (id_pair && k != "key") {
                         continue;
                     }
-                    self.apply(&mut x);
+                    if ble && matches!(k.as_str(), "name" | "id") {
+                        continue;
+                    }
+                    if matches!(k.as_str(), "adapter" | "transport")
+                        && let Some(label) = x.as_str()
+                    {
+                        x = Value::String(self.adapter(label));
+                    } else {
+                        self.apply(&mut x);
+                    }
                     // Keys are names from the program (parameters, fields):
                     // only a VIN is looked for in them, never a name, so a
                     // recording called "Load" cannot rename `engine_load`.
@@ -324,6 +337,23 @@ impl Filter {
             Value::String(s) => *s = self.text(s),
             _ => {}
         }
+    }
+
+    /// Adapter names are user-controlled. Only expose a known transport.
+    pub fn adapter(&self, label: &str) -> String {
+        if self.privacy == Privacy::Full {
+            return label.to_owned();
+        }
+        let category = label
+            .split_once('(')
+            .map_or(label, |(_, s)| s)
+            .split([' ', ')'])
+            .next()
+            .unwrap_or_default();
+        ["BLE", "USB", "TCP", "Serial", "Wi-Fi", "Bluetooth"]
+            .into_iter()
+            .find(|name| category.eq_ignore_ascii_case(name))
+            .map_or_else(|| "ELM327".to_owned(), |name| format!("ELM327 ({name})"))
     }
 
     /// `s` with the secrets and anything shaped like a VIN replaced.
@@ -866,6 +896,33 @@ mod tests {
         ] {
             assert_eq!(f.text(keep), keep);
         }
+    }
+
+    #[test]
+    fn adapter_label_is_never_free_text_in_private_mode() {
+        for (privacy, expected) in [
+            (Privacy::Private, "ELM327 (BLE)"),
+            (Privacy::Full, "ELM327 (BLE ABC1D23 Orange)"),
+        ] {
+            let f = Filter::new(privacy, Vec::<String>::new());
+            let mut info = serde_json::json!({"adapter":"ELM327 (BLE ABC1D23 Orange)", "code":"P0171", "protocol":"ISO-9141"});
+            f.apply(&mut info);
+            assert_eq!(info["adapter"], expected);
+            assert_eq!(info["code"], "P0171");
+            assert_eq!(info["protocol"], "ISO-9141");
+        }
+    }
+
+    #[test]
+    fn nested_ble_identity_does_not_leave_the_private_diary() {
+        let mut event = serde_json::json!({"target":{"kind":"ble","name":"Orchid Den","id":"Garden Blue"},"adapter":{"transport":"BLE Orchid Den","protocol":"CAN"}});
+        let original = event.clone();
+        Filter::new(Privacy::Full, Vec::<String>::new()).apply(&mut event);
+        assert_eq!(event, original);
+        Filter::new(Privacy::Private, Vec::<String>::new()).apply(&mut event);
+        assert_eq!(event["target"], serde_json::json!({"kind":"ble"}));
+        assert_eq!(event["adapter"]["transport"], "ELM327 (BLE)");
+        assert_eq!(event["adapter"]["protocol"], "CAN");
     }
 
     #[test]

@@ -385,10 +385,7 @@ async function acceptInitialVehicle(info: VehicleInfo, current: () => boolean, c
 export function markDisconnected() {
   initialConnection = null;
   initialRead++;
-  if (isDemo()) {
-    resetLiveData();
-    state.logs.length = 0;
-  }
+  if (isDemo()) resetLiveData();
   protocolPlace = null;
   vehicleSearchSince = null;
   connectStage = null;

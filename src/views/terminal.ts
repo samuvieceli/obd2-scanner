@@ -1,7 +1,7 @@
 // AT terminal: send raw commands to the adapter.
 import { api } from "../api";
 import { t } from "../i18n";
-import { emit, isDemo, on, state } from "../store";
+import { clearTraffic, emit, isDemo, on, state } from "../store";
 import { button, errorText, h, notConnected, toast } from "../ui";
 
 const history: string[] = [];
@@ -29,7 +29,7 @@ function linkKey() {
 let pending: { link: string } | null = null;
 let lastLink = linkKey();
 let demoOutput = isDemo();
-on("connection", () => {
+function syncTerminal() {
   const demo = isDemo();
   const demoChanged = demoOutput !== demo;
   const connectionChanged = state.connection === "disconnected" || linkKey() !== lastLink;
@@ -38,9 +38,12 @@ on("connection", () => {
   pending = null;
   demoOutput = demo;
   output.length = 0;
-  if (demoChanged) history.length = 0;
+  history.length = 0;
   emit("terminal");
-});
+}
+on("connection", syncTerminal);
+on("link", syncTerminal);
+on("dtcs", syncTerminal);
 
 export function mount(root: HTMLElement) {
   const page = h("div", { class: "page" });
@@ -153,8 +156,11 @@ export function mount(root: HTMLElement) {
         );
       }, "ghost", { disabled: isDemo() }),
       button(t("terminal.clear"), () => {
-        output.length = 0;
-        render();
+        pending = null;
+        output.length = history.length = histPos = 0;
+        said.textContent = "";
+        clearTraffic();
+        emit("terminal");
       }, "ghost"),
     ),
     h(
@@ -171,7 +177,13 @@ export function mount(root: HTMLElement) {
     ),
   );
   if (state.polling) page.append(h("p", { class: "muted small" }, t("terminal.pauseNote")));
+  let shownLink = linkKey();
   const refresh = () => {
+    if (shownLink !== linkKey() || state.connection === "disconnected") {
+      shownLink = linkKey();
+      histPos = 0;
+      input.value = said.textContent = "";
+    }
     updateSend();
     render();
   };

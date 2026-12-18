@@ -12,7 +12,7 @@ const apiMock = {
   historyDelete: vi.fn().mockResolvedValue(undefined),
   makerModels: vi.fn().mockResolvedValue([]),
   makerParams: vi.fn().mockResolvedValue([]),
-  getPrivacy: vi.fn().mockResolvedValue("private"),
+  getPrivacy: vi.fn().mockResolvedValue({ effective: "private", persisted: "private", pending: false, diaryConfirmed: true }),
 };
 
 vi.mock("./api", () => ({
@@ -136,7 +136,7 @@ describe("Demo theme in-memory tracking", () => {
 
 describe("Terminal cleanup across cars and showAll copy", () => {
   it("clears output on disconnect/car switch and copies displayed logs when showAll is checked", async () => {
-    const { emit, pushLog, state } = await import("./store");
+    const { emit, pushLog, resetLiveData, state } = await import("./store");
     const { setLang, t } = await import("./i18n");
     const { mount } = await import("./views/terminal");
     setLang("pt-BR");
@@ -168,13 +168,20 @@ describe("Terminal cleanup across cars and showAll copy", () => {
     expect(write).toHaveBeenLastCalledWith(expect.stringContaining("9BWAB45UXRT000123"));
 
     // Enable showAll: copy copies state.logs instead of terminal output
-    pushLog({ dir: "rx", text: "LIVE_TRAFFIC_LINE" });
+    const first = { connectionId: state.connectionId, linkRevision: state.linkRevision, dir: "rx" as const, text: "LIVE_TRAFFIC_LINE" };
+    pushLog(first);
     const showAllCheck = root.querySelector<HTMLInputElement>("input[type='checkbox']")!;
     showAllCheck.checked = true;
     showAllCheck.dispatchEvent(new Event("change"));
     copyBtn.click();
     expect(write).toHaveBeenLastCalledWith(expect.stringContaining("LIVE_TRAFFIC_LINE"));
 
+    resetLiveData();
+    expect(state.logs).toHaveLength(0);
+    showAllCheck.checked = false;
+    showAllCheck.dispatchEvent(new Event("change"));
+    copyBtn.click();
+    expect(write).toHaveBeenLastCalledWith("");
     unmount();
 
     // Switching to another real car clears previous car's output (no VIN leak!)
@@ -184,6 +191,21 @@ describe("Terminal cleanup across cars and showAll copy", () => {
     root.innerHTML = "";
     const unmount2 = mount(root)!;
     expect(root.querySelector("pre.terminal")?.textContent).not.toContain("9BWAB45UXRT000123");
+    const traffic = root.querySelector<HTMLInputElement>("input[type=checkbox]")!;
+    traffic.checked = true;
+    traffic.dispatchEvent(new Event("change"));
+    pushLog(first);
+    pushLog({ ...first, connectionId: 2, text: "B" });
+    const click = (key: string) => [...root.querySelectorAll("button")].find(b => b.textContent === t(key))!.click();
+    click("terminal.copy");
+    expect(write).toHaveBeenLastCalledWith("B");
+    click("terminal.clear");
+    click("terminal.copy");
+    expect(write).toHaveBeenLastCalledWith("");
+    expect(state.logs).toHaveLength(0);
+    pushLog({ ...first, connectionId: 2, text: "B2" });
+    click("terminal.copy");
+    expect(write).toHaveBeenLastCalledWith("B2");
     unmount2();
   });
 });
@@ -415,10 +437,11 @@ describe("Maker protection, docSections cache, lazy en-GB, and log trimming", ()
 
   it("amortizes state.logs trimming and omits redundant values field on playback checkpoints", async () => {
     const { pushLog, state } = await import("./store");
+    state.connection = "connected";
     state.logs.length = 0;
-    for (let i = 0; i < 1600; i++) pushLog({ dir: "rx", text: `line ${i}` });
+    for (let i = 0; i < 1600; i++) pushLog({ connectionId: state.connectionId, linkRevision: state.linkRevision, dir: "rx", text: `line ${i}` });
     expect(state.logs.length).toBe(1600);
-    for (let i = 0; i < 200; i++) pushLog({ dir: "rx", text: `extra ${i}` });
+    for (let i = 0; i < 200; i++) pushLog({ connectionId: state.connectionId, linkRevision: state.linkRevision, dir: "rx", text: `extra ${i}` });
     expect(state.logs.length).toBeLessThanOrEqual(1550);
 
     const { startPlayback, stopPlayback } = await import("./playback");

@@ -18,8 +18,8 @@ use crate::optimize::{self, LinkOptimization};
 use crate::pid::{PIDS, PidValue, decode_supported};
 use crate::readiness::{MonitorState, Readiness, decode_readiness};
 use crate::response::{
-    assemble_can_with_headers, assemble_can_with_senders, assemble_messages, check_errors,
-    clean_lines, filter_responses, has_interleaved_frames,
+    assemble_can_with_senders, assemble_messages, check_errors, clean_lines, filter_responses,
+    has_interleaved_frames,
 };
 use crate::safety::CheckedCommand;
 use crate::transport::Transport;
@@ -28,6 +28,7 @@ use crate::{ObdError, Result};
 
 mod addressing;
 mod codes;
+pub use codes::{DtcQuality, DtcRead};
 mod discovery;
 mod identity;
 mod live;
@@ -551,7 +552,7 @@ impl Elm327 {
     /// Sends a command of the core itself, without the filter: only the
     /// core's own setup and requests may use it (never text from outside).
     pub(crate) fn raw_unchecked(&mut self, cmd: &str, timeout: Duration) -> Result<String> {
-        self.raw_command_before(cmd, timeout, None)
+        self.raw_command_before(cmd, timeout, None, || true)
     }
 
     fn raw_command_before(
@@ -559,6 +560,7 @@ impl Elm327 {
         cmd: &str,
         timeout: Duration,
         write_before: Option<Instant>,
+        current: impl FnOnce() -> bool,
     ) -> Result<String> {
         if cmd.trim().is_empty() || !cmd.bytes().all(|b| (b' '..=b'~').contains(&b)) {
             return Err(ObdError::Refused("blocked_unknown"));
@@ -585,9 +587,10 @@ impl Elm327 {
         let deadline = self.command_deadline(timeout)?;
         let r = self.transport.clear_input();
         self.io(r)?;
-        self.write_command(
+        self.write_if_current(
             cmd,
             write_before.map_or(deadline, |limit| deadline.min(limit)),
+            current,
         )?;
         let reply = self.read_reply(deadline, None)?;
         let normalized: String = cmd
@@ -616,8 +619,24 @@ impl Elm327 {
     }
 
     fn write_command(&mut self, cmd: &str, deadline: Instant) -> Result<()> {
-        let remaining = self.remaining(deadline)?;
+        self.write_if_current(cmd, deadline, || true)
+    }
+
+    fn write_if_current(
+        &mut self,
+        cmd: &str,
+        deadline: Instant,
+        current: impl FnOnce() -> bool,
+    ) -> Result<()> {
+        self.remaining(deadline)?;
+        let bytes = format!("{cmd}\r");
         self.log(LogDirection::Tx, cmd);
+        // Logging and checking ownership may block. Recheck cancellation and
+        // the age of the proof at the actual transport boundary.
+        if !current() {
+            return Err(ObdError::NotConnected);
+        }
+        let remaining = self.remaining(deadline)?;
         self.needs_sync = true;
         self.reply_tail.clear();
         self.last_was_identity = cmd
@@ -627,7 +646,7 @@ impl Elm327 {
             .eq(*b"ATI");
         let r = self
             .transport
-            .write_all_with_timeout(format!("{cmd}\r").as_bytes(), remaining);
+            .write_all_with_timeout(bytes.as_bytes(), remaining);
         self.io(r)
     }
 

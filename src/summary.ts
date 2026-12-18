@@ -7,13 +7,13 @@
 // `finish()` returns the summary if the drive was long enough to matter.
 
 import { SpeedFilter } from "./speedcheck";
-import { fuelInterval } from "./fuel-calculation";
+import { fuelInterval, movingAverage, MOVING_KMH } from "./fuel-calculation";
 import { CHARGE_SETTLE_S } from "./limits";
 
 /** Engine counts as running above this RPM. */
 export const RUNNING_RPM = 400;
 /** Moving above this speed (km/h); below it the car is stopped. */
-export const MOVING_KMH = 3;
+export { MOVING_KMH };
 /**
  * Seconds the engine must stay below RUNNING_RPM to count as stopped. Long
  * enough that start-stop and hybrid cars, which shut the engine at every
@@ -68,6 +68,9 @@ export class VoltageAverage {
   /** Adds a reading at time `t` (s); the average once 10 s are covered, else undefined. */
   push(t: number, volts: number | undefined): number | undefined {
     if (volts === undefined || !Number.isFinite(volts)) return undefined;
+    const last = this.samples.at(-1)?.[0];
+    if (last === t) return undefined;
+    if (last !== undefined && (t < last || t - last > VoltageAverage.WINDOW_S / 2)) this.reset();
     this.samples.push([t, volts]);
     while (this.samples.length > 1 && t - this.samples[1][0] >= VoltageAverage.WINDOW_S) this.samples.shift();
     if (t - this.samples[0][0] < VoltageAverage.WINDOW_S) return undefined;
@@ -78,6 +81,7 @@ export class VoltageAverage {
 export class Drive {
   private s = Drive.empty();
   private stoppedFor = 0;
+  private movingKm = 0;
   /** Counted seconds since the start (for the speed check). */
   private t = 0;
   private speed = new SpeedFilter();
@@ -105,10 +109,26 @@ export class Drive {
 
   reset() {
     this.s = Drive.empty();
+    this.movingKm = 0;
+    this.t = 0;
     this.voltage.reset();
     this.speed.reset();
     this.stoppedFor = 0;
     this.started = false;
+  }
+
+  /** Freeze mutable accumulators without sharing the arrays with a later seek. */
+  checkpoint() {
+    const saved = structuredClone(this);
+    return () => {
+      Object.assign(this, structuredClone(saved));
+      this.voltage = Object.assign(new VoltageAverage(), this.voltage);
+      this.speed = Object.assign(new SpeedFilter(), this.speed);
+    };
+  }
+
+  resetVoltage() {
+    this.voltage.reset();
   }
 
   /** An alert fired for `key` (counted once per drive). */
@@ -122,10 +142,11 @@ export class Drive {
    * the time the speed was really read (a cached one is not judged twice). Returns the
    * summary when this frame shows the engine has stopped.
    */
-  push(dt: number, v: Record<string, number>, lph?: number, now = Date.now(), speedReadAt?: number): DriveSummary | undefined {
+  push(dt: number, v: Record<string, number>, lph?: number, now = Date.now(), speedReadAt?: number, voltageReadAt?: number): DriveSummary | undefined {
     const rpm = v.rpm;
     const running = rpm !== undefined && rpm >= RUNNING_RPM;
     const step = dt > 0 && dt <= MAX_STEP_S ? dt : 0;
+    if (!running || dt > MAX_STEP_S || dt < 0) this.resetVoltage();
     this.t += step;
     const speed = this.speed.push(this.t, v.speed, speedReadAt);
     const moving = speed !== undefined && speed > MOVING_KMH;
@@ -143,6 +164,7 @@ export class Drive {
     else if (running && speed !== undefined) s.idleS += step;
     const measured = fuelInterval(step, speed, running ? lph : rpm === 0 ? 0 : undefined);
     s.distanceKm += measured.distanceKm;
+    if (moving) this.movingKm += measured.distanceKm;
     s.fuelKm += measured.fuelKm;
     s.economyFuelL += measured.economyFuelL;
     if (measured.fuelL !== undefined) {
@@ -153,7 +175,7 @@ export class Drive {
     s.maxRpm = max(s.maxRpm, rpm);
     s.maxCoolant = max(s.maxCoolant, v.coolant_temp);
     // Skip the first seconds: the alternator refills what the starter used.
-    if (running && s.runningS > CHARGE_SETTLE_S) s.minBatteryRunning = min(s.minBatteryRunning, this.voltage.push(this.t, v.battery_voltage));
+    if (running && s.runningS > CHARGE_SETTLE_S) s.minBatteryRunning = min(s.minBatteryRunning, this.voltage.push(voltageReadAt ?? this.t, v.battery_voltage));
     else this.voltage.reset();
     return undefined;
   }
@@ -168,7 +190,7 @@ export class Drive {
             alerts: [...s.alerts],
             endedAt: now,
             reason,
-            avgMovingKmh: s.movingS > 10 ? (s.distanceKm / s.movingS) * 3600 : undefined,
+            avgMovingKmh: movingAverage(this.movingKm, s.movingS, s.maxSpeed),
           }
         : undefined;
     this.reset();

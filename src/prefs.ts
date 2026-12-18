@@ -15,7 +15,7 @@ import { normalizeVin } from "./vin";
 import { isStringArray, readText, writeJson } from "./storage";
 
 import { equivalentFuel, isFuelRegion, migrateFuel, type FuelRegion, type FuelType } from "./fuels";
-import { validFuelMix, type FillResult, type FuelMethod, type FuelMix } from "./refuel";
+import { validFill, type FillTracker, validFuelMix, type FillResult, type FuelMethod, type FuelMix } from "./refuel";
 import { validLinkChoices, validProfiles, validRecipes, type LinkProfile, type LinkRecipe, type SavedLinkChoice } from "./linkprofile";
 import { validProtocolMemory, type ProtocolMemory } from "./protocolmemory";
 import { validDisplacement, validEfficiency, type EngineSettings } from "./engine-settings";
@@ -54,6 +54,8 @@ export interface Profile extends EngineSettings {
   enginePromptSeen?: true;
   /** Fuel at the end of the last completed MAP cycle. */
   mapLastFuel?: FuelMix;
+  /** Committed atomically with the correction. Checkpoints belong to this cycle only. */
+  tankStart?: FillTracker | null;
   /** Correction of the MAF-based consumption (1 = none), see refuel.ts. */
   mafFactor: number;
   /** Past pump calibrations, newest last. */
@@ -205,6 +207,7 @@ export function parsePrefs(raw: unknown): Prefs {
       turbo,
       fuelMethod: merged.fuelMethod === "pid" || merged.fuelMethod === "maf" || merged.fuelMethod === "map" ? merged.fuelMethod : null,
       enginePromptSeen: merged.enginePromptSeen === true ? true : undefined,
+      tankStart: merged.tankStart === null || validFill(merged.tankStart) ? merged.tankStart : undefined,
       mapLastFuel: validFuelMix(merged.mapLastFuel) ? merged.mapLastFuel : undefined,
       makerModel: isText(merged.makerModel) ? merged.makerModel : null,
       fingerprint: isText(merged.fingerprint) && merged.fingerprint.length <= 2000 ? merged.fingerprint : undefined,
@@ -360,12 +363,20 @@ export function saveProfile(change: Partial<Profile>, id = profile().id) {
   savePrefs({ profiles: prefs().profiles.map((p) => (p.id === id ? { ...p, ...change } : p)) });
 }
 
+/** User-confirmed changes must reach disk before any observer sees them. */
+export function saveProfileStrict(change: Partial<Profile>, id = profile().id) {
+  const current = prefs();
+  if (!current.profiles.some(p => p.id === id)) throw new Error("Missing profile");
+  replacePrefs({ ...current, profiles: current.profiles.map(p => p.id === id ? { ...p, ...change } : p) });
+  emit("alert-rules");
+}
+
 export function saveEngineSettings(change: Partial<EngineSettings>, id = profile().id) {
   const p = prefs().profiles.find((entry) => entry.id === id);
-  if (!p) return;
+  if (!p) throw new Error("Missing profile");
   const next = { ...p, ...change };
   const volumetricEff = validEfficiency(next.volumetricEff, next.turbo);
-  saveProfile({
+  saveProfileStrict({
     ...change,
     displacementL: validDisplacement(next.displacementL),
     volumetricEff,

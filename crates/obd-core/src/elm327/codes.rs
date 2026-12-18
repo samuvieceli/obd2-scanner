@@ -2,45 +2,94 @@
 
 use super::*;
 
+/// Quality belongs to one service. A valid code remains useful in a partial reply.
+#[derive(Debug, Copy, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DtcQuality {
+    Complete,
+    Partial,
+    Unavailable,
+    Unsupported,
+}
+#[derive(Debug, Clone)]
+pub struct DtcRead {
+    pub codes: Vec<Dtc>,
+    pub quality: DtcQuality,
+}
+impl DtcRead {
+    pub fn complete(&self) -> bool {
+        self.quality == DtcQuality::Complete
+    }
+}
 impl Elm327 {
-    pub(super) fn read_dtc_mode(&mut self, mode: u8) -> Result<Vec<Dtc>> {
-        Ok(self.read_dtc_mode_answered(mode)?.unwrap_or_default())
+    pub fn read_dtc_service(&mut self, mode: u8) -> Result<DtcRead> {
+        if !matches!(mode, 0x03 | 0x07 | 0x0A) {
+            return Err(ObdError::Refused("dtc_mode"));
+        }
+        self.standard_addressing()?;
+        let mut codes = Vec::new();
+        let (messages, mut incomplete) = match self.checked_reply_messages(&format!("{mode:02X}")) {
+            Ok(answer) => answer,
+            Err(ObdError::NoData) => (vec![], false),
+            Err(ObdError::UnknownCommand) if mode != 3 => (vec![], false),
+            Err(e) => return Err(e),
+        };
+        let can = self.info.is_can();
+        let (mut valid, mut unsupported, mut refused) = (false, false, false);
+        for m in messages {
+            if m.starts_with(&[0x7f, mode]) {
+                refused = true;
+                unsupported |= matches!(m.get(2), Some(0x11 | 0x12));
+                continue;
+            }
+            if m.first() != Some(&(0x40 + mode)) {
+                incomplete = true;
+                continue;
+            }
+            let data = &m[1..];
+            let full = if can {
+                data.first().is_some_and(|&n| {
+                    let end = 1 + usize::from(n) * 2;
+                    end <= data.len() && data[end..].iter().all(|&b| b == 0)
+                })
+            } else {
+                data.len() >= 2 && data.len().is_multiple_of(2)
+            };
+            if !full {
+                incomplete = true;
+                continue;
+            }
+            valid = true;
+            let decoded = decode_dtc_response(data, can);
+            if can && decoded.len() != usize::from(data[0]) {
+                incomplete = true;
+            }
+            for d in decoded {
+                if !codes.contains(&d) {
+                    codes.push(d)
+                }
+            }
+        }
+        let quality = if incomplete || (valid && refused) {
+            DtcQuality::Partial
+        } else if valid {
+            DtcQuality::Complete
+        } else if unsupported {
+            DtcQuality::Unsupported
+        } else {
+            DtcQuality::Unavailable
+        };
+        Ok(DtcRead { codes, quality })
     }
 
-    /// The codes of one mode, or `None` when no unit answered (NO DATA).
-    pub(super) fn read_dtc_mode_answered(&mut self, mode: u8) -> Result<Option<Vec<Dtc>>> {
-        match self.request(mode, &[]) {
-            Ok(msgs) => {
-                let can = self.info.is_can();
-                let mut out = Vec::new();
-                let mut answered = false;
-                for m in msgs {
-                    let data = &m[1..];
-                    if can
-                        && data
-                            .first()
-                            .is_none_or(|&count| 1 + usize::from(count) * 2 > data.len())
-                        || !can && data.len() < 2
-                    {
-                        continue;
-                    }
-                    answered = true;
-                    for d in decode_dtc_response(data, can) {
-                        if !out.contains(&d) {
-                            out.push(d);
-                        }
-                    }
-                }
-                Ok(answered.then_some(out))
-            }
-            Err(ObdError::NoData) => Ok(None),
-            Err(e) => Err(e),
-        }
+    fn read_dtc_mode_answered(&mut self, mode: u8) -> Result<Option<Vec<Dtc>>> {
+        let read = self.read_dtc_service(mode)?;
+        Ok(read.complete().then_some(read.codes))
     }
 
     /// Stored (confirmed) trouble codes, mode 03.
     pub fn read_stored_dtcs(&mut self) -> Result<Vec<Dtc>> {
-        self.read_dtc_mode(0x03)
+        Ok(self.read_dtc_service(0x03)?.codes)
     }
 
     pub fn read_stored_dtcs_checked(&mut self) -> Result<Option<Vec<Dtc>>> {
@@ -50,7 +99,7 @@ impl Elm327 {
     /// Pending trouble codes, mode 07. A unit that refuses the service has
     /// none to show: that must not hide the stored codes read with it.
     pub fn read_pending_dtcs(&mut self) -> Result<Vec<Dtc>> {
-        Ok(self.read_pending_dtcs_checked()?.unwrap_or_default())
+        Ok(self.read_dtc_service(0x07)?.codes)
     }
 
     pub fn read_pending_dtcs_checked(&mut self) -> Result<Option<Vec<Dtc>>> {
@@ -62,7 +111,7 @@ impl Elm327 {
 
     /// Permanent trouble codes, mode 0A (not every car supports it).
     pub fn read_permanent_dtcs(&mut self) -> Result<Vec<Dtc>> {
-        Ok(self.read_permanent_dtcs_checked()?.unwrap_or_default())
+        Ok(self.read_dtc_service(0x0A)?.codes)
     }
 
     /// Like [`Self::read_permanent_dtcs`], but `None` when the car does not
@@ -80,6 +129,11 @@ impl Elm327 {
     /// car standing still: refused with [`ObdError::Refused`]`("engine_running")`
     /// otherwise, or when the car does not say (see [`Self::engine_running`]).
     pub fn clear_dtcs(&mut self) -> Result<()> {
+        self.clear_dtcs_if(|| true)
+    }
+
+    /// Check the caller's connection token again after the two blocking reads.
+    pub fn clear_dtcs_if(&mut self, current: impl FnOnce() -> bool) -> Result<()> {
         // Bound both checks together, without shortening the wait for the clear itself.
         let deadline = self.command_deadline(Duration::from_secs(2))?;
         let previous = self.deadline.replace(deadline);
@@ -95,7 +149,10 @@ impl Elm327 {
         // Some units take seconds to erase: a short wait would report a
         // failure for a clear that did happen (and invite a second one).
         let wait = Duration::from_millis(self.config.command_timeout_ms.max(CLEAR_TIMEOUT_MS));
-        let lines = clean_lines(&self.raw_command_before("04", wait, Some(deadline))?, "04");
+        let lines = clean_lines(
+            &self.raw_command_before("04", wait, Some(deadline), current)?,
+            "04",
+        );
         check_errors(&lines)?;
         let mut msgs = assemble_messages(&lines);
         // "Response pending" (7F 04 78): the unit is still erasing and will
@@ -186,10 +243,20 @@ impl Elm327 {
         let missing_pid = messages.iter().any(|message| message == &[0x41]);
         let msgs = filter_responses(messages, 0x01, &[pid])?;
         let mut best: Option<PidValue> = None;
-        let malformed_reply = lines.iter().any(|line| {
-            let hex: String = line.chars().filter(|c| !c.is_whitespace()).collect();
-            hex.starts_with("41") && crate::response::parse_hex_line(line).is_none()
-        });
+        // Automatic formatting and headers off: one exact reply per line.
+        // A permissive decoder may use a prefix for display, never as proof of a stop.
+        let required = if pid == 0x0c { 4 } else { 3 };
+        let malformed_reply = raw
+            .split(['\r', '\n'])
+            .any(|line| line.trim_start_matches('\0').contains('\0'))
+            || !raw.is_ascii()
+            || lines.iter().any(|line| {
+                if line.eq_ignore_ascii_case("NO DATA") {
+                    return false;
+                }
+                !crate::response::parse_hex_line(line)
+                    .is_some_and(|bytes| bytes.len() == required && bytes.starts_with(&[0x41, pid]))
+            });
         let mut decode_error =
             (missing_pid || malformed_reply).then_some(ObdError::Refused("engine_unknown"));
         for m in &msgs {
@@ -215,25 +282,36 @@ impl Elm327 {
     }
 
     /// Monitor status since DTCs cleared (mode 01 PID 01). With several
-    /// units answering, the monitors come from the one that supports the
-    /// most (the engine unit); the light is on when any unit says so, and
-    /// the code count adds up every unit's own count.
+    /// units answering, each monitor keeps the least complete supported state.
     pub fn read_readiness(&mut self) -> Result<Readiness> {
         let msgs = self.request(0x01, &[0x01])?;
         let all: Vec<Readiness> = msgs
             .iter()
             .filter_map(|m| decode_readiness(&m[2..]).ok())
             .collect();
-        let supported = |r: &Readiness| {
-            r.monitors
-                .iter()
-                .filter(|m| m.state != MonitorState::NotSupported)
-                .count()
-        };
-        let Some(best) = all.iter().max_by_key(|r| supported(r)) else {
+        let Some(first) = all.first() else {
             return decode_readiness(&msgs[0][2..]);
         };
-        let mut out = best.clone();
+        let mut out = first.clone();
+        out.compression_ignition = all.iter().any(|r| r.compression_ignition);
+        let rank = |s: MonitorState| match s {
+            MonitorState::NotSupported => 0,
+            MonitorState::Complete => 1,
+            MonitorState::Incomplete => 2,
+        };
+        for r in all.iter().skip(1) {
+            for m in &r.monitors {
+                match out.monitors.iter_mut().find(|v| v.key == m.key) {
+                    Some(v) if rank(m.state) > rank(v.state) => v.state = m.state,
+                    Some(_) => {}
+                    None => out.monitors.push(m.clone()),
+                }
+            }
+        }
+        if all.len() > 1 {
+            out.monitors.sort_by(|a, b| a.key.cmp(&b.key));
+            out.units = all.iter().map(|r| r.monitors.clone()).collect();
+        }
         out.mil_on = all.iter().any(|r| r.mil_on);
         out.dtc_count = all
             .iter()

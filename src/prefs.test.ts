@@ -174,3 +174,24 @@ it("duplicates a layout with a free title and restores a deleted one at its old 
     vi.resetModules();
   }
 });
+
+it("keeps confirmed engine and calibration values after a failed write and restart", async () => {
+  let saved: string | null = null;
+  const write = vi.fn((_k: string, v: string) => { saved = v; });
+  vi.stubGlobal("localStorage", { getItem: () => saved, setItem: write });
+  try {
+    vi.resetModules();
+    const { profile, saveEngineSettings } = await import("./prefs");
+    const { resetCalibration } = await import("./trip");
+    saveEngineSettings({ displacementL: 1.6, volumetricEff: 0.9 });
+    write.mockImplementation(() => { throw new Error("full"); });
+    expect(() => saveEngineSettings({ displacementL: 2 })).toThrow();
+    expect(() => resetCalibration("map")).toThrow();
+    expect(profile()).toMatchObject({ displacementL: 1.6, volumetricEff: 0.9 });
+    vi.resetModules();
+    expect((await import("./prefs")).profile()).toMatchObject({ displacementL: 1.6, volumetricEff: 0.9 });
+  } finally {
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  }
+});

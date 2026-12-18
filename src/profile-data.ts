@@ -6,6 +6,7 @@
 import { active, pendingJourneys, profileJourneysRemoved } from "./journey-live";
 import { api } from "./api";
 import { DRIVES_KEY, clearDrives } from "./drives";
+import { historyRemoved } from "./history-lifetime";
 import type { HistoryEntry } from "./history";
 import { deleteJourney, listJourneys } from "./journey-store";
 import { PERF_KEY, perfOwner, removePerfResultsOf } from "./perf";
@@ -98,10 +99,20 @@ export async function deleteProfile(p: Profile, d: ProfileData, feedback?: {
     try {
       await api.historyRemoveProfileData({ profileId: p.id, profileName: p.name, vin: p.vin, demo: false, timeZone: null });
     } catch (error) {
+      // A directory may already have been removed when a later one fails.
+      if (isRecord(error) && error.code === "history_partial") {
+        const remaining = await api.historyList(true).catch(() => null);
+        if (remaining) {
+          const ids = new Set(remaining.map(item => item.id));
+          done.history = d.history.filter(id => !ids.has(id));
+          historyRemoved(done.history);
+        }
+      }
       feedback?.nativeFailure?.(error);
       return false;
     }
     done.history = [...d.history];
+    historyRemoved(done.history);
     // Each list is read again strictly and only this car's entries leave it:
     // a failed read writes nothing, and entries other cars added meanwhile stay.
     if (!clearDrives(p.id)) return false;

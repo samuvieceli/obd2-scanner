@@ -1,10 +1,12 @@
 //! Commands for diagnosis: trouble codes, freeze frame, readiness, Mode 06 and parameter reads.
 
 use crate::*;
+use obd_core::elm327::{DtcQuality, DtcRead};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct DtcReport {
+    quality: [DtcQuality; 3],
     stored: Vec<DtcInfo>,
     pending: Vec<DtcInfo>,
     permanent: Vec<DtcInfo>,
@@ -17,9 +19,9 @@ pub(crate) struct DtcReport {
 
 /// The code lists described in the user's language.
 pub(crate) fn describe_codes(
-    stored: Option<&[obd_core::dtc::Dtc]>,
-    pending: Option<&[obd_core::dtc::Dtc]>,
-    permanent: Option<&[obd_core::dtc::Dtc]>,
+    stored: Option<&DtcRead>,
+    pending: Option<&DtcRead>,
+    permanent: Option<&DtcRead>,
     lang: &str,
     brand: Option<&'static str>,
 ) -> DtcReport {
@@ -29,12 +31,14 @@ pub(crate) fn describe_codes(
             .collect::<Vec<_>>()
     };
     DtcReport {
-        stored: d(stored.unwrap_or_default()),
-        pending: d(pending.unwrap_or_default()),
-        permanent: d(permanent.unwrap_or_default()),
-        permanent_supported: permanent.is_some(),
-        stored_available: stored.is_some(),
-        pending_available: pending.is_some(),
+        quality: [stored, pending, permanent]
+            .map(|r| r.map_or(DtcQuality::Unavailable, |v| v.quality)),
+        stored: stored.map(|r| d(&r.codes)).unwrap_or_default(),
+        pending: pending.map(|r| d(&r.codes)).unwrap_or_default(),
+        permanent: permanent.map(|r| d(&r.codes)).unwrap_or_default(),
+        permanent_supported: permanent.is_some_and(DtcRead::complete),
+        stored_available: stored.is_some_and(DtcRead::complete),
+        pending_available: pending.is_some_and(DtcRead::complete),
     }
 }
 
@@ -45,9 +49,9 @@ pub(crate) async fn read_dtcs(state: State<'_, AppState>, lang: String) -> CmdRe
         let vin = ensure_vin(elm, known_vin);
         let brand = brand_of(vin.as_deref());
         Ok(describe_codes(
-            elm.read_stored_dtcs_checked()?.as_deref(),
-            elm.read_pending_dtcs_checked()?.as_deref(),
-            elm.read_permanent_dtcs_checked()?.as_deref(),
+            Some(&elm.read_dtc_service(3)?),
+            Some(&elm.read_dtc_service(7)?),
+            Some(&elm.read_dtc_service(10)?),
             &lang,
             brand,
         ))
@@ -70,7 +74,16 @@ pub(crate) async fn clear_dtcs(
         if state.terminal_changed_setup.load(Ordering::Relaxed) {
             return Err(ObdError::Refused("engine_unknown"));
         }
-        elm.clear_dtcs()
+        elm.clear_dtcs_if(|| {
+            state
+                .worker
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|worker| worker.connection_id == connection_id)
+                && state.link_revision.load(Ordering::Relaxed) == link_revision
+                && !state.terminal_changed_setup.load(Ordering::Relaxed)
+        })
     })
     .await
 }

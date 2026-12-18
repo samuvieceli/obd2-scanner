@@ -95,6 +95,7 @@ pub struct LiveFrame {
     pub t_ms: u64,
     pub values: HashMap<String, f64>,
     pub speed_age_ms: Option<u64>,
+    pub sample_ages_ms: Box<[u64]>,
     pub precise: bool,
     pub sources: HashMap<String, u32>,
     /// Selected parameters without a valid sample in this cycle.
@@ -685,11 +686,24 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
         let t_ms = captured_at.duration_since(start).as_millis() as u64;
         let reply_age = |&at| captured_at.duration_since(at).as_millis() as u64;
         let speed_age_ms = received_at.get("speed").map(reply_age);
-        let t_s = t_ms as f64 / 1000.0;
-        interpreter.mark_missing(t_s, &missing);
-        for (k, v) in &values {
-            interpreter.push(k, t_s, *v);
-        }
+        let frame_values: Values = values.iter().map(|(key, &v)| (key.as_str(), v)).collect();
+        let sample_ages_ms = frame_values
+            .keys()
+            .map(|key| reply_age(&received_at[key]))
+            .collect();
+        let frame = Frame {
+            t_ms,
+            values: frame_values,
+            sources: sources
+                .iter()
+                .map(|(key, sender)| (key.clone(), f64::from(*sender)))
+                .collect(),
+            speed_age_ms,
+            sample_ages_ms,
+            precise: ctx.mode == PollingMode::Precise,
+            missing: missing.clone().into_boxed_slice(),
+        };
+        interpreter.push_frame(&frame);
         let rate_hz = 1.0 / last_cycle.elapsed().as_secs_f64().max(0.001);
         let samples_per_s = rate.record(now, values.len());
         last_cycle = Instant::now();
@@ -700,7 +714,7 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
             } else {
                 None
             };
-        let watching = if values.is_empty() {
+        let watching = if !recordable_cycle(&frame) {
             if let Some(stats) = link_stats
                 && let Ok(mut rec) = recorder.lock()
                 && !link.recording_gate.lock().unwrap().suspended
@@ -709,31 +723,15 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
             }
             false
         } else {
-            let frame_values: Values = values.iter().map(|(key, &v)| (key.as_str(), v)).collect();
-            let sample_ages_ms = frame_values
-                .keys()
-                .map(|key| reply_age(&received_at[key]))
-                .collect();
-            let frame = Frame {
-                t_ms,
-                values: frame_values,
-                sources: sources
-                    .iter()
-                    .map(|(key, sender)| (key.clone(), f64::from(*sender)))
-                    .collect(),
-                speed_age_ms,
-                sample_ages_ms,
-                precise: ctx.mode == PollingMode::Precise,
-                missing: missing.clone().into_boxed_slice(),
-            };
-            feed_recording(
+            let watching = feed_recording(
                 recorder,
                 &link.recording_gate,
                 &frame,
                 captured_at,
                 link_stats,
                 link.elm.info.transport.starts_with("Demo"),
-            )
+            );
+            watching && !values.is_empty()
         };
         let collect_perf = !link.elm.info.transport.starts_with("Demo")
             && (crate::debug::on() || crate::debug::collector_active());
@@ -790,6 +788,7 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
                     values,
                     sources,
                     speed_age_ms,
+                    sample_ages_ms: frame.sample_ages_ms,
                     precise: ctx.mode == PollingMode::Precise,
                     missing,
                     deferred,
@@ -828,6 +827,10 @@ fn note_link(s: &LinkStatus) {
     if crate::debug::on() {
         crate::debug::link(&format!("link {}", s.state), serde_json::to_value(s).ok());
     }
+}
+
+fn recordable_cycle(frame: &Frame) -> bool {
+    !frame.values.is_empty() || !frame.missing.is_empty()
 }
 
 fn feed_recording(
@@ -936,6 +939,26 @@ mod tests {
             }
         }
         panic!("three suspicious Bus/Parse outcomes must trigger recovery");
+    }
+
+    #[test]
+    fn a_failed_poll_survives_recording_but_a_pause_does_not() {
+        assert!(!recordable_cycle(&Frame::default()));
+        let recorder = Mutex::new(Recorder::default());
+        recorder.lock().unwrap().start(
+            obd_core::session::Session::default(),
+            crate::history::HistoryVehicle::default(),
+        );
+        let gate = Mutex::new(RecordingGate::default());
+        let frame = Frame {
+            missing: ["rpm".into()].into(),
+            ..Default::default()
+        };
+        assert!(recordable_cycle(&frame));
+        feed_recording(&recorder, &gate, &frame, Instant::now(), None, false);
+        let mut r = recorder.lock().unwrap();
+        let saved = r.stop().unwrap();
+        assert_eq!(saved.frames[0].missing, frame.missing);
     }
 
     #[test]

@@ -10,7 +10,7 @@ import { copyCard, drawCard, type Line } from "../share";
 import { emit, hasLiveReadings, notSaving, on, recentValues, state } from "../store";
 import { Drive, type DriveSummary } from "../summary";
 import { captureFuelSnapshot, replayFuelSnapshot, trip } from "../trip";
-import { isSeeking } from "../playback";
+import { checkpointState, isSeeking, playbackTimeMs } from "../playback";
 import { button, fmtValue, h, openModal, unitOf, type Modal } from "../ui";
 import { consumption, displayUnit, toDisplay } from "../units";
 import { coverageNote, coverageText } from "./drive-history";
@@ -166,7 +166,7 @@ export function initDriveSummary(): () => void {
       for (const k of activeAlerts) drive.noteAlert(k);
       const now = recentValues();
       const wasStarted = drive.started;
-      const result = drive.push(dt, now, trip.lph, Date.now(), state.speedReadT);
+      const result = drive.push(dt, now, trip.lph, playbackTimeMs(), state.speedReadT, state.sampleTimes.battery_voltage);
       if (!wasStarted && drive.started) {
         const p = profile();
         // A drive that starts before the car's profile is settled (or of a car
@@ -177,10 +177,23 @@ export function initDriveSummary(): () => void {
       if (result) finished(result);
     }),
     on("connection", () => {
-      if (!state.playback && !hasLiveReadings()) lastT = null;
+      if (!state.playback && !hasLiveReadings()) {
+        lastT = null;
+        drive.resetVoltage();
+      }
       if (state.connection !== "connected" && !state.playback) {
         finished(drive.finish("disconnected"));
       }
+    }),
+    checkpointState(() => {
+      const restore = drive.checkpoint();
+      const savedOrigin = origin;
+      const at = lastT;
+      return () => {
+        restore();
+        origin = savedOrigin;
+        lastT = at;
+      };
     }),
     on("seek", () => {
       drive.reset();

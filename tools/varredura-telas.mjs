@@ -99,10 +99,11 @@ async function inspect(page) {
   return problems;
 }
 
-async function scan(page) {
+async function scan(page, _run, _data, _options, _processInfo, setStep) {
   page.setDefaultTimeout(15_000);
   await page.waitForURL((url) => ["http://tauri.localhost", "https://tauri.localhost"].includes(url.origin));
   const ctx = { lang: "pt-BR", theme: "system", size: "inicial", route: "safety", step: "aviso inicial" };
+  setStep(formatContext(ctx));
   const errors = attachPageMonitors(page, () => ctx);
   const safety = page.locator('dialog[aria-labelledby="safety-title"]');
   await safety.getByRole("combobox").selectOption("pt-BR");
@@ -113,15 +114,19 @@ async function scan(page) {
   const open = async (route, step = "navegação") => {
     ctx.route = route;
     ctx.step = step;
+    setStep(formatContext(ctx));
+    const started = performance.now();
     const link = nav.locator('a[href="#/' + route + '"]');
     if (await link.getAttribute("aria-current") !== "page") await link.click();
     await waitForRouteReady(page, route);
+    if (route === "docs") console.log("Documentação", formatContext(ctx), Math.round(performance.now() - started), "ms");
   };
 
   const findings = new Map();
   for (const lang of LANGUAGES) {
     ctx.lang = lang;
     ctx.step = "trocar idioma";
+    setStep(formatContext(ctx));
     const locale = lang === "pt-BR" ? ptBR : enUS;
     await page.locator(".sidebar-foot select.lang-select").filter({
       has: page.locator('option[value="en-GB"]'),

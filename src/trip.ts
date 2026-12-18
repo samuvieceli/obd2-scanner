@@ -1,9 +1,10 @@
 // Connects the trip computer and pump calibration to the live readings.
 import { api } from "./api";
+import { checkpointState } from "./playback";
 import { isCalc } from "./calc";
-import { fuelInterval, fuelReading, instantEconomy, hasMapSample, mapOnly, mapReference, recordingValues, validFuelSnapshot, type FuelMethod, type FuelSnapshot } from "./fuel-calculation";
+import { fuelInterval, fuelReading, instantEconomy, hasMapSample, mapOnly, mapReference, validFuelSnapshot, type FuelMethod, type FuelSnapshot } from "./fuel-calculation";
 import { emit, hasLiveReadings, isDemo, needsMapProbe, notSaving, on, pushCalculated, readKeys, recentFuelValues, state, supportStatus } from "./store";
-import { prefs, profile, saveEngineSettings, savePrefs, saveProfile, type Profile } from "./prefs";
+import { prefs, profile, saveEngineSettings, savePrefs, saveProfile, saveProfileStrict, type Profile } from "./prefs";
 import { isDieselFuel, regionFuels } from "./fuels";
 import { advanceFill, closeFill, HISTORY, loadFill, observeFill, observeMapFill, sameFuelMix, saveFill, startFill, type FillResult, type FillTracker, type FuelMix } from "./refuel";
 import { advance, advanceTotals, EngineOffGate, loadMeters, MAX_STEP_S, resetMeter, saveMeters, type TripId, type TripMeters } from "./trips";
@@ -128,7 +129,10 @@ export function fillTracker(): FillTracker | null {
   const id = profile().id;
   if (fillFor !== id) {
     if (fillFor && prefs().profiles.some((p) => p.id === fillFor)) saveFill(fillFor, fill);
-    fill = loadFill(id);
+    const checkpoint = loadFill(id);
+    const seed = profile().tankStart;
+    fill = seed === undefined || (seed && seed.cycle === checkpoint?.cycle)
+      ? checkpoint : seed ? structuredClone(seed) : null;
     if (fill?.method === "map") fill.longGap = true;
     fillFor = id;
   }
@@ -150,13 +154,16 @@ export function startFillTracker() {
   const method = calibrationMethod();
   if (!method || method === "map" && !hasLiveReadings()) return;
   fillTracker();
-  setFill(newTank(method));
+  const start = newTank(method);
+  saveProfileStrict({ tankStart: structuredClone(start) });
+  setFill(start);
   persist();
   emit("trip");
 }
 
 export function cancelFill() {
   fillTracker();
+  if (!notSaving()) saveProfileStrict({ tankStart: null });
   setFill(null);
   persist();
   emit("trip");
@@ -173,6 +180,7 @@ function fuelMix(v = recentFuelValues()): FuelMix {
 
 function newTank(method: "maf" | "map"): FillTracker {
   const f = startFill(method);
+  f.cycle = crypto.randomUUID();
   if (method === "map") {
     f.displacementL = profile().displacementL ?? undefined;
     f.mix = fuelMix();
@@ -213,9 +221,10 @@ export function finishFill(pumpL: number, expected = fillTracker(), outlier?: "a
     if (f.method === "map") change.volumetricEff = Math.round(next * 1000) / 1000;
     else change.mafFactor = Math.round(next * 1000) / 1000;
   }
-  saveProfile(change);
-  // The tank is full again: the next comparison starts here.
-  setFill(newTank(f.method));
+  // If checkpoint storage fails, the profile still identifies the new tank.
+  const start = newTank(f.method);
+  saveProfileStrict({ ...change, tankStart: structuredClone(start) });
+  setFill(start);
   persist();
   emit("profile");
   return result;
@@ -234,7 +243,7 @@ export function resetCalibration(method: "maf" | "map") {
     return;
   }
   const p = profile();
-  saveProfile({ mafFactor: 1, fills: p.fills.filter((r) => r.method !== method) });
+  saveProfileStrict({ mafFactor: 1, fills: p.fills.filter((r) => r.method !== method) });
   emit("profile");
 }
 
@@ -258,7 +267,9 @@ function persist() {
 }
 
 export function setTripRunning(id: TripId, running: boolean) {
-  meters()[id].running = running;
+  const m = meters()[id];
+  if (!running) engineOff.reset(m);
+  m.running = running;
   persist();
   emit("trip");
 }
@@ -281,36 +292,6 @@ function clearInstantReadings() {
 export function resetTrip() {
   Object.assign(trip, emptyTrip());
   clearInstantReadings();
-  emit("trip");
-}
-
-function recomputeReplayTrip(session: NonNullable<typeof state.playback>["session"], upToIdx: number) {
-  Object.assign(trip, emptyTrip());
-  clearInstantReadings();
-  const limit = Math.min(upToIdx, session.frames.length);
-  if (limit > 0) {
-    const context = validFuelSnapshot(session.fuel_snapshot) ? session.fuel_snapshot : undefined;
-    const valuesAt = recordingValues();
-    let speedReadT: number | undefined;
-    for (let i = 0; i < limit; i++) {
-      const f = session.frames[i];
-      const t = f.t_ms / 1000;
-      const dt = lastT === null ? 0 : t - lastT;
-      lastT = t;
-      if (f.values.speed !== undefined && Number.isFinite(f.values.speed)) speedReadT = t;
-      else if (f.missing?.includes("speed")) speedReadT = undefined;
-      const v = valuesAt(f);
-      const reading = fuelReading(v, context);
-      const lph = reading?.lph;
-      trip.lph = lph;
-      trip.source = reading?.method ?? null;
-      const speed = speedFilter.push(t, v.speed, speedReadT);
-      trip.kmpl = instantEconomy(lph, speed);
-      if (dt > 0 && dt <= MAX_STEP_S) {
-        advanceTotals(trip, dt, fuelInterval(dt, speed, lph));
-      }
-    }
-  }
   emit("trip");
 }
 
@@ -421,10 +402,17 @@ export function initTrip(): () => void {
       }
       emit("trip");
     }),
-    // Jumping in a replay re-sends the frames from the checkpoint: keep earlier trip totals.
-    on("seek", () => {
-      if (state.playback) recomputeReplayTrip(state.playback.session, state.playback.idx);
-      else resetTrip();
+    on("seek", resetTrip),
+    checkpointState(() => {
+      const saved = { ...trip };
+      const filter = structuredClone(speedFilter);
+      const at = lastT;
+      return () => {
+        Object.assign(trip, saved);
+        Object.assign(speedFilter, filter);
+        lastT = at;
+        emit("trip");
+      };
     }),
     // A new recording replay starts a new trip. Going back to live data must
     // not count the time of the replay into Trip A/B either.

@@ -102,7 +102,7 @@ function misfireHints(list: TestResult[]): Finding[] {
 
 function catalystHints(list: TestResult[], misfires: boolean): Finding[] {
   const out: Finding[] = [];
-  for (const bank of [1, 2]) {
+  for (const bank of [1, 2, 3, 4]) {
     const tests = list.filter((r) => r.group === "catalyst" && r.index === bank && r.scaled);
     if (tests.some((r) => !r.passed)) {
       const causes = ["catalyst_worn", "misfire", "rich_mixture", "exhaust_leak_rear", "rear_o2"];

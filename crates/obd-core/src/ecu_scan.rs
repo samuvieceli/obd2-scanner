@@ -226,6 +226,14 @@ fn scan_inner(elm: &mut Elm327) -> Result<Vec<EcuInfo>> {
             match elm.request_as_set(0x22, &[(did >> 8) as u8, *did as u8]) {
                 Ok(msgs) => {
                     if let Some(value) = msgs.first().and_then(|m| did_text(&m[3..])) {
+                        let value = if *key == "vin" {
+                            let Some(vin) = crate::vin::normalize_vehicle_vin(&value) else {
+                                continue;
+                            };
+                            vin
+                        } else {
+                            value
+                        };
                         ecu.ids.push(EcuId { key, value });
                     }
                 }
@@ -423,7 +431,7 @@ mod tests {
             .expect("ATCRA7E8", "OK\r>")
             .expect("090A", "NO DATA\r>")
             .expect("0902", &format!("49 02 01 {zeros}\r>"))
-            .expect("22F190", "NO DATA\r>")
+            .expect("22F190", &format!("62 F1 90 {zeros}\r>"))
             .expect("ATSH7DF", "OK\r>")
             .expect("ATCRA", "OK\r>");
         let mut elm = Elm327::new(Box::new(t), cfg);
@@ -431,5 +439,6 @@ mod tests {
         let ecus = scan_ecus(&mut elm).unwrap();
         assert_eq!(ecus.len(), 1);
         assert_eq!(ecus[0].vin, None);
+        assert!(!ecus[0].ids.iter().any(|i| i.key == "vin"));
     }
 }

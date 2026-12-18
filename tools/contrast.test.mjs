@@ -72,6 +72,11 @@ describe("sRGB contrast across all themes (WCAG AA >= 4.5:1)", () => {
       }
       expect(ratio(c["accent-text"], c.accent), `${name} primary button`).toBeGreaterThanOrEqual(4.5);
 
+      expect(ratio(c["accent-text"], c["accent-strong"]), name + " primary hover").toBeGreaterThanOrEqual(4.5);
+      for (const bg of ["bg", "surface", "surface-2"]) {
+        expect(ratio(c.accent, c[bg]), name + " focus ring").toBeGreaterThanOrEqual(3);
+      }
+
       // .seg button[aria-pressed="true"] and .chip.on: 75% accent + 25% text on 18% accent + 82% surface
       const segBg = mixSrgb(c.accent, 18, c.surface);
       const segFg = mixSrgb(c.accent, 75, c.text);

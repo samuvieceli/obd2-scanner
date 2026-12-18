@@ -11,7 +11,7 @@
 import { COOLANT } from "./limits";
 import { SpeedFilter, speedSpikes } from "./speedcheck";
 import { COMPLETE_SHARE, fuelCoverage, fuelCoverageShare } from "./fuel-coverage";
-import { fuelInputs, fuelInterval, recordingValues, validFlow } from "./fuel-calculation";
+import { fuelInputs, fuelInterval, movingAverage, MOVING_KMH, recordingValues, validFlow } from "./fuel-calculation";
 
 /** Car values a trip keeps, besides what the fuel calculation needs. */
 // The battery (adapter's ATRV) lets every trip's summary judge the alternator
@@ -32,6 +32,7 @@ export interface JourneyLog {
   rows: (number | null)[][];
   /** Row indices that start a new segment after an explicit pause. */
   breaks?: number[];
+  fuelSources?: (import("./fuel-calculation").FuelMethod | null)[];
 }
 
 /** Seconds between samples kept while recording a trip. */
@@ -45,7 +46,7 @@ export const MAX_STEP_S = 10;
 /** Engine counts as running from this RPM (same as the post-trip summary). */
 export const RUNNING_RPM = 400;
 /** At or below this speed the car is stopped. */
-export const STOPPED_KMH = 3;
+export const STOPPED_KMH = MOVING_KMH;
 /** Up to this speed counts as city driving; above it, road. */
 export const CITY_MAX_KMH = 60;
 /** Width of the speed bands of the economy chart. */
@@ -372,7 +373,7 @@ export function analyze(log: JourneyLog, opts: AnalyzeOptions = {}): JourneyAnal
     .filter((b) => b.kmPerL !== undefined && b.distanceKm >= Math.max(1, a.distanceKm * 0.05))
     .reduce<SpeedBand | undefined>((best, b) => (!best || b.kmPerL! > best.kmPerL! ? b : best), undefined);
   if (a.fuelKm >= 1 && a.economyFuelL >= 0.05) a.kmPerL = a.fuelKm / a.economyFuelL;
-  if (a.movingS > 10) a.avgMovingKmh = (a.distanceKm / a.movingS) * 3600;
+  if (a.movingS > 10) a.avgMovingKmh = movingAverage(a.city.distanceKm + a.road.distanceKm, a.movingS, a.maxSpeed);
   if (rpmKnownS > 60) a.highRpmShare = highS / rpmKnownS;
   if (coastKnownS > 60) a.coastShare = coastS / coastKnownS;
   if (a.trimSamples >= 30) {
@@ -549,7 +550,7 @@ export function averageOf(log: JourneyLog, key: string): number | undefined {
 
 /** Turns recording frames into a trip log (fuel flow from `flow`). */
 export function logFromFrames(
-  frames: { t_ms: number; speed_age_ms?: number | null; values: Record<string, number>; missing?: string[] }[],
+  frames: { t_ms: number; precise?: boolean; speed_age_ms?: number | null; values: Record<string, number>; missing?: string[] }[],
   flow: (v: Record<string, number>) => number | undefined,
 ): JourneyLog {
   const present = new Set<string>();
@@ -601,6 +602,7 @@ export function applyCuts(log: JourneyLog, cuts: Cut[] | undefined): JourneyLog 
     }
     if (pendingBreak && remaining.rows.length) (remaining.breaks ??= []).push(remaining.rows.length);
     pendingBreak = false;
+    if (log.fuelSources) (remaining.fuelSources ??= []).push(log.fuelSources[i] ?? null);
     remaining.rows.push(row);
   });
   return remaining;

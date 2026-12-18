@@ -5,7 +5,8 @@ import { normalizeVin } from "./vin";
 import { diagnosticsSaved } from "./recording-diagnostics";
 import { emit, isDemo, notSaving, state } from "./store";
 import { canExportHistoryItem, canImportVehicleData, recordingIsDemo } from "./recording-owner";
-import { exportPrivacy, setExportPrivacy } from "./privacy";
+import { exportPrivacy, loadExportPrivacy, privacyRevision } from "./privacy";
+import { historyReadGuard } from "./history-lifetime";
 import { askAi } from "./analysis-export";
 import { activeOpener, busy, button, errorText, h, restoreFocus, toast } from "./ui";
 import { buildReportHtml } from "./views/report";
@@ -207,18 +208,20 @@ export async function openHistoryReport(
   previewOnly = false,
 ) {
   if (isDemo() || item?.vehicle.demo) return;
+  const current = historyReadGuard(item?.id);
+  const revision = privacyRevision();
+  const allowed = () => current() && privacyRevision() === revision && !isDemo();
   const keep = item ? () => keepHistoryItem(item.id) : undefined;
   let privacy: "private" | "full" = "private";
   let baselines: HistoryBaseline[] = [];
   if (!isDemo()) {
     try {
-      const [priv, list] = await Promise.all([
-        api.getPrivacy().catch(() => "private" as const),
+      const [, list] = await Promise.all([
+        loadExportPrivacy(),
         item ? api.historyList().catch(() => []) : Promise.resolve([]),
       ]);
       if (isDemo()) return;
-      privacy = priv;
-      setExportPrivacy(priv);
+      privacy = exportPrivacy();
       if (item) {
         const key = historyVehicleKey(item.vehicle);
         baselines = list
@@ -229,6 +232,7 @@ export async function openHistoryReport(
       /* fallback defaults */
     }
   }
+  if (!allowed()) return;
   const canExportItem = item ? canExportHistoryItem(item.vehicle.demo) : false;
   const currentFuel = reportFuelContext(item);
   openReport(
@@ -238,6 +242,7 @@ export async function openHistoryReport(
     item?.saved,
     previewOnly || (item ? !canExportItem : false),
     item && canExportItem ? () => askAiButton(item) : undefined,
+    allowed,
   );
 }
 
@@ -255,14 +260,15 @@ export async function openExternalRecordingReport(path: string, name?: string) {
 
 export async function openSavedSessionReport(recordingId: string) {
   if (isDemo()) return;
-  await diagnosticsSaved();
-  if (isDemo()) return;
   const entryId = `session:${recordingId}`;
+  const current = historyReadGuard(entryId);
+  await diagnosticsSaved();
+  if (!current() || isDemo()) return;
   const [report, items] = await Promise.all([
     api.historyReadReport(entryId),
     api.historyList().catch(() => [] as HistoryEntry[]),
   ]);
-  if (isDemo()) return;
+  if (!current() || isDemo()) return;
   const item = items.find((entry) => entry.id === entryId) ?? null;
   const previewOnly = !item || !canExportHistoryItem(item.vehicle.demo);
   if (previewOnly) toast(t("carSave.reportPreview"), "info");

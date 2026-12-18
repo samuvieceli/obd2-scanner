@@ -1,6 +1,6 @@
 import { maxEfficiency, parseDecimal, validDisplacement, validEfficiency, type EngineSettings } from "../engine-settings";
 import { fmtNum, t } from "../i18n";
-import { h, infoTip, openModal, button } from "../ui";
+import { h, infoTip, openModal, button, toast } from "../ui";
 import { profile, saveEngineSettings, saveProfile } from "../prefs";
 import { emit, needsMapProbe, on, state } from "../store";
 import { dieselVehicle } from "../trip";
@@ -29,8 +29,13 @@ export function initEnginePrompt() {
     const close = () => modal.close();
     const form = h("form", { class: "card sheet", onsubmit: (event: Event) => {
       event.preventDefault();
-      close();
-      if (current()) saveEngineSettings(fields.read(), p.id);
+      if (!current()) return close();
+      try {
+        saveEngineSettings(fields.read(), p.id);
+        close();
+      } catch {
+        toast(t("engine.saveFailed"), "error");
+      }
     } },
       h("h2", null, t("journey.engine.promptTitle")),
       h("p", null, t(dieselVehicle() ? "journey.engine.promptDiesel" : "journey.engine.promptHelp")),
@@ -89,6 +94,13 @@ export function engineInputs(current: EngineSettings, { disabled = false, hideTu
   );
   return {
     node, displacement,
+    reset() {
+      displacement.value = String(current.displacementL ?? "");
+      efficiency.value = initialEfficiency;
+      efficiencyEdited = false;
+      turbo.value = String(current.turbo);
+      updateHint();
+    },
     read(): Partial<EngineSettings> {
       const nextTurbo = selectedTurbo();
       return {

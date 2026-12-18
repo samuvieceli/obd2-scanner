@@ -151,13 +151,14 @@ fn start_recording_locked(
     if state.postprocess.is_closing() || r.pending_save.is_some() {
         return Err(CmdError::other("history_io", "recording is being saved"));
     }
+    let owner = vehicle.identified_profile_id().map(str::to_owned);
     let started = r.start(template, vehicle);
     if let Some(id) = r.active_id().map(str::to_owned) {
         if started
             && !r.active_is_demo()
             && let Some(started_ms) = r.started_at()
         {
-            debug::begin_recording(&id, started_ms);
+            debug::begin_recording(&id, started_ms, owner.as_deref());
         }
         let mut scopes = state.recording_scope.lock().unwrap();
         if !scopes.iter().any(|(known, _)| *known == id) {
@@ -415,33 +416,81 @@ pub(crate) async fn get_recording_status(state: State<'_, AppState>) -> CmdResul
     Ok(recording_status(&state.recorder.lock().unwrap()))
 }
 
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PrivacyStatus {
+    effective: obd_ai::Privacy,
+    persisted: Option<obd_ai::Privacy>,
+    diary_confirmed: bool,
+    pending: bool,
+}
+
 #[tauri::command]
-pub(crate) fn get_privacy(state: State<'_, AppState>) -> obd_ai::Privacy {
-    state.privacy()
+pub(crate) fn get_privacy(state: State<'_, AppState>) -> PrivacyStatus {
+    let pending = state.privacy_pending.lock().unwrap();
+    let effective = state.privacy();
+    pending.unwrap_or(PrivacyStatus {
+        effective,
+        persisted: Some(effective),
+        diary_confirmed: true,
+        pending: false,
+    })
+}
+
+fn change_privacy(
+    state: &AppState,
+    requested: obd_ai::Privacy,
+    diary: &obd_ai::debug::writer::Recorder,
+) -> PrivacyStatus {
+    use obd_ai::Privacy::Private;
+    let mut pending = state.privacy_pending.lock().unwrap();
+    // Pending changes are reconciled in Private before Full can be chosen again.
+    if let Some(previous) = *pending
+        && requested != Private
+    {
+        return previous;
+    }
+    *state.privacy.lock().unwrap() = Private;
+    state.privacy_revision.fetch_add(1, Ordering::AcqRel);
+    let dir = state.data_dir.lock().unwrap().clone();
+    let save = |privacy| {
+        dir.as_ref()
+            .is_some_and(|dir| AppConfig { privacy }.save(dir).is_ok())
+    };
+    let mut diary_confirmed = false;
+    let confirmed = diary.confirm_privacy_then(requested, Duration::from_secs(2), || {
+        diary_confirmed = true;
+        save(requested)
+    });
+    let effective = if confirmed { requested } else { Private };
+    let persisted = if confirmed || save(Private) {
+        Some(effective)
+    } else {
+        dir.and_then(|dir| std::fs::read(dir.join(CONFIG_FILE)).ok())
+            .and_then(|bytes| serde_json::from_slice::<AppConfig>(&bytes).ok())
+            .map(|cfg| cfg.privacy)
+    };
+    let status = PrivacyStatus {
+        effective,
+        persisted,
+        diary_confirmed,
+        pending: !confirmed,
+    };
+    *state.privacy.lock().unwrap() = effective;
+    *pending = (!confirmed).then_some(status);
+    status
 }
 
 #[tauri::command]
 pub(crate) async fn set_privacy(
     app: AppHandle,
-    state: State<'_, AppState>,
     privacy: obd_ai::Privacy,
-) -> CmdResult<()> {
-    let dir = state.data_dir.lock().unwrap().clone();
+) -> CmdResult<PrivacyStatus> {
     blocking(move || {
         let state = app.state::<AppState>();
-        if let Some(dir) = dir {
-            let mut cfg = AppConfig::load(&dir);
-            cfg.privacy = privacy;
-            cfg.save(&dir).map_err(|e| CmdError::other("file", e))?;
-        }
-        *state.privacy.lock().unwrap() = privacy;
-        if !debug::privacy_changed(privacy) {
-            return Err(CmdError::other(
-                "debug_folder",
-                "privacy change could not be confirmed in active diary",
-            ));
-        }
-        Ok(())
+        Ok(debug::with_diary_lifecycle(|| {
+            change_privacy(&state, privacy, &debug::DIARY)
+        }))
     })
     .await
 }
@@ -449,6 +498,29 @@ pub(crate) async fn set_privacy(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn privacy_fails_closed_and_retries_without_restoring_full() {
+        use obd_ai::Privacy::{Full, Private};
+        let state = AppState::default();
+        let diary = obd_ai::debug::writer::Recorder::new();
+        let dir = std::env::temp_dir().join(format!("obd-privacy-{}", uuid::Uuid::new_v4()));
+        *state.data_dir.lock().unwrap() = Some(dir.clone());
+        assert_eq!(change_privacy(&state, Full, &diary).effective, Full);
+        assert_eq!(AppConfig::load(&dir).privacy, Full);
+        *state.data_dir.lock().unwrap() = Some(dir.join(CONFIG_FILE));
+        let failed = change_privacy(&state, Private, &diary);
+        assert_eq!(failed.effective, Private);
+        assert_eq!(failed.persisted, None);
+        assert_eq!(change_privacy(&state, Full, &diary).effective, Private);
+        *state.data_dir.lock().unwrap() = Some(dir.clone());
+        assert_eq!(
+            change_privacy(&state, Private, &diary).persisted,
+            Some(Private)
+        );
+        assert_eq!(AppConfig::load(&dir).privacy, Private);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn repeated_recording_start_keeps_id_clock_and_debug_events() {
@@ -462,6 +534,7 @@ mod tests {
             profile_name: Some("Carro M7".into()),
             ..Default::default()
         };
+        debug::authorize_attempt(7, 1, &vehicle);
         let t1 = Session {
             adapter: "ELM327 (USB)".into(),
             ..Default::default()
@@ -480,7 +553,7 @@ mod tests {
                 .unwrap();
         assert_eq!(status_repeat.active_id.as_deref(), Some(id1.as_str()));
         assert_eq!(status_repeat.started_at_unix_ms, Some(started1));
-        debug::begin_recording(&id1, started1 + 5_000);
+        debug::begin_recording(&id1, started1 + 5_000, Some("car-m7"));
         debug::link("m7-second-event", None);
 
         let col1 = debug::finish_recording(&id1).expect("collector must exist");
@@ -505,10 +578,14 @@ mod tests {
         assert!(!jsonl2.contains("m7-first-event"));
         assert!(!jsonl2.contains("m7-second-event"));
         assert!(jsonl2.contains("m7-next-session-event"));
+        debug::cancel_attempt();
     }
 
     #[test]
     fn m8_alert_mark_and_performance_respect_suspension_revision_and_car_switch() {
+        let _serial = debug::DEMO_CAPTURE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let state = AppState::default();
         debug::set_demo_capture(false);
         state.link_revision.store(1, Ordering::Release);

@@ -61,20 +61,33 @@ pub(crate) fn reconnect_off_reason(port: &str) -> &'static str {
 }
 
 #[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct LogEvent {
+    connection_id: u64,
+    link_revision: u64,
     dir: LogDirection,
     text: String,
 }
 
-pub(crate) fn make_logger(app: &AppHandle, record_wire: bool) -> obd_core::elm327::Logger {
+pub(crate) fn make_logger(
+    app: &AppHandle,
+    connection_id: u64,
+    record_wire: bool,
+) -> obd_core::elm327::Logger {
     let app = app.clone();
     Box::new(move |dir, text| {
+        let link_revision = app
+            .state::<AppState>()
+            .link_revision
+            .load(Ordering::Acquire);
         if record_wire {
-            debug::elm(dir, text);
+            debug::elm(connection_id, link_revision, dir, text);
         }
         let _ = app.emit(
             "elm-log",
             LogEvent {
+                connection_id,
+                link_revision,
                 dir,
                 text: text.to_string(),
             },
@@ -91,7 +104,7 @@ struct DemoCaptureGuard {
 impl DemoCaptureGuard {
     fn enter(demo: bool) -> Self {
         debug::set_demo_capture(demo);
-        Self { active: demo }
+        Self { active: true }
     }
 
     fn commit(mut self) {
@@ -102,6 +115,7 @@ impl DemoCaptureGuard {
 impl Drop for DemoCaptureGuard {
     fn drop(&mut self) {
         if self.active {
+            debug::cancel_attempt();
             debug::set_demo_capture(false);
         }
     }
@@ -136,6 +150,7 @@ pub(crate) fn open_adapter(
         let mut elm = Elm327::new(t, req.config.clone());
         elm.set_logger(make_logger(
             app,
+            req.connection_id,
             !matches!(req.target, ConnectionTarget::Demo),
         ));
         elm.set_deadline(Some(deadline));
@@ -173,6 +188,11 @@ pub(crate) fn open_adapter(
                 let _ = app.emit(
                     "elm-log",
                     LogEvent {
+                        connection_id: req.connection_id,
+                        link_revision: app
+                            .state::<AppState>()
+                            .link_revision
+                            .load(Ordering::Acquire),
                         dir: LogDirection::Info,
                         text: format!("{port} @ {rate}"),
                     },
@@ -234,7 +254,7 @@ pub(crate) async fn connect(
 ) -> CmdResult<ConnectResult> {
     request.config.validate()?;
     let cancelled = state.begin_connection_change_if_open()?;
-    let opened = blocking(move || {
+    blocking(move || {
         let state = app.state::<AppState>();
         let _io = state.connection_io.lock().unwrap();
         check_connection_attempt(&cancelled)?;
@@ -242,6 +262,12 @@ pub(crate) async fn connect(
         check_connection_attempt(&cancelled)?;
         let deadline = Instant::now() + Duration::from_secs(120);
         let demo_guard = DemoCaptureGuard::enter(matches!(request.target, ConnectionTarget::Demo));
+        if !matches!(request.target, ConnectionTarget::Demo) {
+            debug::open_attempt(
+                request.connection_id,
+                state.link_revision.load(Ordering::Acquire) + 1,
+            );
+        }
         let serial = match &request.target {
             ConnectionTarget::Serial { port, .. } if request.auto_reconnect => {
                 SerialIdentity::of_port(port)
@@ -259,7 +285,15 @@ pub(crate) async fn connect(
         // Quick search: a silent car is almost always the ignition still
         // off. The worker then retries on its own for a while, and "Try
         // again" (ignition on) also tries each protocol one by one.
-        let vehicle_error = elm.find_vehicle().err().map(CmdError::from);
+        let vehicle_error = match elm.find_vehicle() {
+            Err(ObdError::AdapterReset) => {
+                check_connection_attempt(&cancelled)?;
+                elm.reset_adapter().map_err(CmdError::from)?;
+                elm.find_vehicle().err()
+            }
+            other => other.err(),
+        }
+        .map(CmdError::from);
         if elm.link_lost() {
             return Err(vehicle_error.unwrap_or_else(|| CmdError::from(ObdError::NotConnected)));
         }
@@ -306,13 +340,7 @@ pub(crate) async fn connect(
             reconnect_off,
         })
     })
-    .await;
-    if let Err(e) = &opened
-        && e.code != "not_connected"
-    {
-        debug::error("connection failed", serde_json::to_value(e).ok());
-    }
-    opened
+    .await
 }
 
 /// Opens the same adapter again for automatic reconnection. A serial port

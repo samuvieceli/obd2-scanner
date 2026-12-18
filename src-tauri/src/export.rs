@@ -489,6 +489,7 @@ pub(crate) fn recording_json(
 }
 
 fn write_csv_recording(
+    state: &AppState,
     session: &Session,
     style: CsvStyle,
     path: &std::path::Path,
@@ -497,12 +498,14 @@ fn write_csv_recording(
     portuguese: bool,
 ) -> CmdResult<()> {
     if privacy == obd_ai::Privacy::Full {
-        return files::write_atomic_with(path, |out| session.write_csv(style, true, out))
-            .map_err(|e| CmdError::other("file", e));
+        return files::write_export(state, privacy, path, |out| {
+            session.write_csv(style, true, out)
+        })
+        .map_err(|e| CmdError::other("file", e));
     }
     let header = session_header_value(session).map_err(|e| CmdError::other("file", e))?;
     let filter = build_export_filter(&header, vehicle, privacy, portuguese);
-    files::write_atomic_with(path, |out| {
+    files::write_export(state, privacy, path, |out| {
         session.write_csv_filtered(
             style,
             true,
@@ -514,6 +517,7 @@ fn write_csv_recording(
 }
 
 pub(crate) fn write_recording(
+    state: &AppState,
     session: &Session,
     format: &str,
     path: &std::path::Path,
@@ -523,6 +527,7 @@ pub(crate) fn write_recording(
 ) -> CmdResult<()> {
     match format {
         "csv" => write_csv_recording(
+            state,
             session,
             CsvStyle::Standard,
             path,
@@ -531,6 +536,7 @@ pub(crate) fn write_recording(
             portuguese,
         ),
         "csv_br" => write_csv_recording(
+            state,
             session,
             CsvStyle::ExcelBr,
             path,
@@ -538,11 +544,13 @@ pub(crate) fn write_recording(
             privacy,
             portuguese,
         ),
-        "json" if privacy == obd_ai::Privacy::Full => files::write_atomic_with(path, |out| {
-            serde_json::to_writer(&mut *out, &session.file()).map_err(std::io::Error::other)
-        })
-        .map_err(|e| CmdError::other("file", e)),
-        "json" => files::write_atomic_with(path, |out| {
+        "json" if privacy == obd_ai::Privacy::Full => {
+            files::write_export(state, privacy, path, |out| {
+                serde_json::to_writer(&mut *out, &session.file()).map_err(std::io::Error::other)
+            })
+            .map_err(|e| CmdError::other("file", e))
+        }
+        "json" => files::write_export(state, privacy, path, |out| {
             write_private_recording_json(session, vehicle, privacy, portuguese, &mut *out)
                 .map_err(std::io::Error::other)
         })
@@ -571,14 +579,14 @@ pub(crate) fn write_excerpt(
             privacy,
             portuguese,
         };
-        return files::write_markdown(state, privacy, path, |out| {
+        return files::write_export(state, privacy, path, |out| {
             export
                 .write(out)
                 .map_err(|e| std::io::Error::other(e.message))
         })
         .map_err(|e| CmdError::other("file", e));
     }
-    write_recording(session, format, path, vehicle, privacy, portuguese)
+    write_recording(state, session, format, path, vehicle, privacy, portuguese)
 }
 
 /// Biggest recording file opened (about 20 h of a busy recording): a bigger
@@ -682,11 +690,7 @@ pub(crate) async fn interpret_frames(
     blocking(move || {
         let mut interpreter = obd_core::interpret::Interpreter::new();
         for f in &frames {
-            let t = f.t_ms as f64 / 1000.0;
-            interpreter.mark_missing(t, &f.missing);
-            for (k, v) in &f.values {
-                interpreter.push(k, t, *v);
-            }
+            interpreter.push_frame(f);
         }
         Ok(interpreter.evaluate())
     })
@@ -1314,6 +1318,7 @@ mod tests {
             // Full recording - Private
             let priv_path = dir.join(format!("private-{format}.csv"));
             write_recording(
+                &AppState::default(),
                 &session,
                 format,
                 &priv_path,
@@ -1366,6 +1371,10 @@ mod tests {
             // Full recording - Full privacy keeps all columns
             let full_path = dir.join(format!("full-{format}.csv"));
             write_recording(
+                &AppState {
+                    privacy: std::sync::Mutex::new(obd_ai::Privacy::Full),
+                    ..Default::default()
+                },
                 &session,
                 format,
                 &full_path,
@@ -1384,6 +1393,7 @@ mod tests {
         let existing = dir.join("keep.json");
         std::fs::write(&existing, "conteudo-original").unwrap();
         let err = write_recording(
+            &AppState::default(),
             &session,
             "formato_invalido",
             &existing,
@@ -1400,6 +1410,7 @@ mod tests {
         let dir_as_target = dir.join("subdir");
         std::fs::create_dir(&dir_as_target).unwrap();
         let io_err = write_recording(
+            &AppState::default(),
             &session,
             "json",
             &dir_as_target,
@@ -1439,6 +1450,7 @@ mod tests {
         for (format, style) in [("csv", CsvStyle::Standard), ("csv_br", CsvStyle::ExcelBr)] {
             let p = dir.join(format!("normal-{format}.csv"));
             write_recording(
+                &AppState::default(),
                 &normal,
                 format,
                 &p,
@@ -1482,7 +1494,7 @@ mod tests {
             ["UsuarioTeste99"],
         );
         filter.apply(&mut header);
-        assert_eq!(header["adapter"], "ELM327 ([oculto])");
+        assert_eq!(header["adapter"], "ELM327");
         assert_eq!(filter.text("km/h UsuarioTeste99"), "km/h [oculto]");
     }
 

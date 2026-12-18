@@ -129,3 +129,20 @@ fn b2_dedup_remove_duplicatas_nao_adjacentes_preservando_ordem() {
     );
     assert!(dedup_preservando_ordem(Vec::new()).is_empty());
 }
+
+#[test]
+fn silencio_nao_e_uma_lista_vazia() {
+    use obd_core::elm327::DtcQuality;
+    let vazio = Leitura {
+        codes: vec![],
+        quality: DtcQuality::Complete,
+    };
+    let ausente = Leitura {
+        codes: vec![],
+        quality: DtcQuality::Unavailable,
+    };
+    assert!(comparar(Some(&vazio), Some(&vazio)).starts_with("Nenhum"));
+    for (a, d) in [(&vazio, &ausente), (&ausente, &vazio), (&ausente, &ausente)] {
+        assert!(comparar(Some(a), Some(d)).starts_with("Sem duas"));
+    }
+}

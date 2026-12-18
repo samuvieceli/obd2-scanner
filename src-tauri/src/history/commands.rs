@@ -346,7 +346,7 @@ pub(crate) async fn history_export_analysis(
         let state = app.state::<AppState>();
         let portuguese = portuguese.unwrap_or_else(|| state.portuguese());
         export_analysis_with_writer(&state, &id, portuguese, |privacy, content| {
-            files::write_markdown(&state, privacy, &dest, |out| {
+            files::write_export(&state, privacy, &dest, |out| {
                 std::io::Write::write_all(out, content)
             })
             .map_err(io_error)?;
@@ -366,6 +366,16 @@ pub(super) fn delete_history_item(state: &AppState, id: &str) -> CmdResult<()> {
     let item = entry(&root, id)?;
     remove_original_debug(state, &item)?;
     remove_item(&root, &item)?;
+    let mut recorder = state.recorder.lock().unwrap();
+    if recorder.pending_save.is_none()
+        && recorder
+            .last_capture
+            .as_ref()
+            .is_some_and(|(capture, _, _)| id.strip_prefix("session:") == Some(capture.id.as_str()))
+    {
+        recorder.last = None;
+        recorder.last_capture = None;
+    }
     state.postprocess.clear_failure(id);
     Ok(())
 }
@@ -588,7 +598,9 @@ pub(crate) async fn history_export(
             &state,
             &id,
             |session, vehicle| {
-                crate::write_recording(session, &format, &path, vehicle, privacy, portuguese)?;
+                crate::write_recording(
+                    &state, session, &format, &path, vehicle, privacy, portuguese,
+                )?;
                 crate::debug::saved("recording_export", &path);
                 Ok(())
             },
@@ -603,7 +615,7 @@ pub(crate) async fn history_export(
                     privacy,
                     portuguese,
                 };
-                files::write_markdown(&state, privacy, &path, |out| {
+                files::write_export(&state, privacy, &path, |out| {
                     export
                         .write_captured(out, Some(captured))
                         .map_err(|e| std::io::Error::other(e.message))

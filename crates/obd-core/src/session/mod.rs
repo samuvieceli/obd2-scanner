@@ -44,6 +44,18 @@ pub struct Frame {
 }
 
 impl Frame {
+    /// Time of the individual reply. Older or incomplete age vectors cannot
+    /// be aligned reliably, so only the independently timed speed is used.
+    pub fn sample_time_s(&self, index: usize, key: &str) -> f64 {
+        let age = if self.values.len() == self.sample_ages_ms.len() {
+            self.sample_ages_ms.get(index).copied().unwrap_or_default()
+        } else if key == "speed" {
+            self.speed_age_ms.unwrap_or_default()
+        } else {
+            0
+        };
+        (self.t_ms as f64 - age as f64) / 1000.
+    }
     /// Readings counted against [`MAX_SESSION_VALUES`] when a file is opened.
     pub fn sample_count(&self) -> usize {
         self.values.len() + self.missing.len() + self.sources.len()

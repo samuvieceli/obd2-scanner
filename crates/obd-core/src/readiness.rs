@@ -29,6 +29,9 @@ pub struct Readiness {
     /// `true` = diesel (compression ignition), `false` = gasoline/ethanol (spark).
     pub compression_ignition: bool,
     pub monitors: Vec<Monitor>,
+    /// Per-response evidence, without guessing sender identities when headers are off.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub units: Vec<Vec<Monitor>>,
 }
 
 fn state(available: bool, incomplete: bool) -> MonitorState {
@@ -98,6 +101,7 @@ pub fn decode_readiness(d: &[u8]) -> Result<Readiness> {
         dtc_count: a & 0x7F,
         compression_ignition: compression,
         monitors,
+        units: vec![],
     })
 }
 

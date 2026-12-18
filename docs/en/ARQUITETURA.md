@@ -130,3 +130,12 @@ Running: `cargo test -p obd-core --all-features` (core; a `cargo test` without `
 - **A unit:** a case in `conversion()` (`units.ts`), an option in `UNIT_CHOICES` and a name in `units.names`.
 - **A language:** copy `src/locales/en-US.ts`, translate it, register it in `LANGS` (`src/i18n.ts`) and say which units it uses in `LANG_UNITS` (`src/unit-presets.ts`); translate the documents too (`docs/<code>/`) and add them to `src/docs.ts`. English (Europe) (`en-GB.ts`) is generated from `en-US.ts` by the `british()` function; texts with different words go in `OVERRIDES` in the same file.
 - **Values with units in texts:** write them in metric (`60 °C`, `{km} km`, `~101 kPa`). `convertUnitsIn()` (`units.ts`) converts when displaying. Texts that must stay metric (unit names, names of the performance tests) are in `KEEP_UNITS` (`i18n.ts`).
+
+## Reviewing a workflow end to end
+
+1. Identify each value's source, owner, time, unit, validity, consumers and disposal.
+2. Locate the decision in one place. Distinguish missing, partial, contradictory, expired and failed readings.
+3. Reproduce the defect with synthetic data. Cover normal operation, the boundary and recovery. Compare the screen, the file and the reopened result.
+4. Simulate cancellation, late responses, profile changes, a full disk and shutdown. Recheck authorization when completing the operation.
+5. Compare latency, memory and sampling rate under the same load. Check that playback history stays bounded.
+6. Repeat with different sequences, record residual risk and request an independent review of the exact commit. Keep the regression tests.

@@ -1,4 +1,6 @@
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import { privacyRevision } from "../privacy";
+import { historyReadGuard, historyRemoved } from "../history-lifetime";
 import { api } from "../api";
 import { pickExport } from "../file-dialog";
 import {
@@ -38,6 +40,7 @@ export function historySection(offs: (() => void)[]) {
   };
 
   const rowActions = (item: HistoryEntry) => {
+    const current = historyReadGuard(item.id);
     const readBlockedReason = () => (isDemo() || item.vehicle.demo ? t("demoMode.note") : null);
     const readReason = readBlockedReason();
     const exportReason = historyExportBlockReason(item.vehicle.demo);
@@ -53,8 +56,9 @@ export function historySection(offs: (() => void)[]) {
         toast(blocked, "info");
         return;
       }
-      const path = await pickExport(`${name}.${format === "csv_br" ? "csv" : format}`);
-      if (!path) return;
+      const revision = privacyRevision();
+      const path = await pickExport(`${historyFileName(item)}.${format === "csv_br" ? "csv" : format}`);
+      if (!path || !current() || revision !== privacyRevision()) return;
       const blockedAfter = historyExportBlockReason(item.vehicle.demo);
       if (blockedAfter) {
         toast(blockedAfter, "info");
@@ -72,6 +76,7 @@ export function historySection(offs: (() => void)[]) {
             const blocked = readBlockedReason();
             if (blocked) return toast(blocked, "info");
             const report = await api.historyReadReport(item.id);
+            if (!current()) return;
             const blockedAfter = readBlockedReason();
             if (blockedAfter) return toast(blockedAfter, "info");
             await openHistoryReport(report, item, undefined, Boolean(historyExportBlockReason(item.vehicle.demo)));
@@ -80,6 +85,7 @@ export function historySection(offs: (() => void)[]) {
             const blocked = readBlockedReason();
             if (blocked) return toast(blocked, "info");
             const loaded = await api.historyLoadRecording(item.id);
+            if (!current()) return;
             const blockedAfter = readBlockedReason();
             if (blockedAfter) return toast(blockedAfter, "info");
             await viewRecordingCharts(name, loaded, item);
@@ -88,9 +94,10 @@ export function historySection(offs: (() => void)[]) {
             const blocked = readBlockedReason();
             if (blocked) return toast(blocked, "info");
             const loaded = await api.historyLoadRecording(item.id);
+            if (!current()) return;
             const blockedAfter = readBlockedReason();
             if (blockedAfter) return toast(blockedAfter, "info");
-            replay(name, loaded);
+            replay(name, loaded, item);
           }, readAttrs),
           run(t("sessions.csvBr"), exportFile("csv_br"), exportAttrs),
           run(t("sessions.csv"), exportFile("csv"), exportAttrs),
@@ -120,6 +127,7 @@ export function historySection(offs: (() => void)[]) {
           if (blocked) return toast(blocked, "info");
           try {
             const target = await api.historyRevealPath(item.id);
+            if (!current()) return;
             const blockedAfter = readBlockedReason();
             if (blockedAfter) return toast(blockedAfter, "info");
             await revealItemInDir(target);
@@ -145,7 +153,7 @@ export function historySection(offs: (() => void)[]) {
           const blockedAfter = historyMutateBlockReason(item.vehicle.demo);
           if (blockedAfter) return toast(blockedAfter, "info");
           await api.historyDelete(item.id);
-          emit("history");
+          historyRemoved([item.id]);
         }, mutateAttrs),
     );
   };

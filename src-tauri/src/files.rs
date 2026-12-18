@@ -150,20 +150,32 @@ pub fn write_atomic_with(
     write_checked(path, write, || Ok(()))
 }
 
-pub fn write_markdown(
+/// Stream without holding the policy lock. Hold it only from the final
+/// validation through the atomic rename, including Windows sharing retries.
+pub fn write_export(
     state: &AppState,
     privacy: obd_ai::Privacy,
     path: &Path,
     write: impl FnOnce(&mut std::io::BufWriter<std::fs::File>) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
-    let check = || {
-        if state.privacy() != privacy || state.is_demo() {
-            return Err(std::io::Error::other("export settings changed"));
+    use std::sync::atomic::Ordering;
+    let revision = state.privacy_revision.load(Ordering::Acquire);
+    let changed = || std::io::Error::other("export settings changed");
+    if state.privacy() != privacy || state.is_demo() {
+        return Err(changed());
+    }
+    let mut publication = None;
+    write_checked(path, write, || {
+        let policy = state.privacy.lock().unwrap();
+        if *policy != privacy
+            || revision != state.privacy_revision.load(Ordering::Acquire)
+            || state.is_demo()
+        {
+            return Err(changed());
         }
+        publication = Some(policy);
         Ok(())
-    };
-    check()?;
-    write_checked(path, write, check)
+    })
 }
 
 fn write_checked(
@@ -462,12 +474,26 @@ mod tests {
         assert_eq!(std::fs::read(&file).unwrap(), b"copied");
         let state = AppState::default();
         *state.privacy.lock().unwrap() = obd_ai::Privacy::Full;
-        let result = write_markdown(&state, obd_ai::Privacy::Full, &file, |out| {
+        let result = write_export(&state, obd_ai::Privacy::Full, &file, |out| {
             std::io::Write::write_all(out, b"private data")?;
             *state.privacy.lock().unwrap() = obd_ai::Privacy::Private;
             Ok(())
         });
         assert!(result.is_err());
+        for ext in ["csv", "json", "md"] {
+            let dest = dir.join(format!("interrompido.{ext}"));
+            std::fs::write(&dest, b"previous").unwrap();
+            let result = write_export(&state, obd_ai::Privacy::Private, &dest, |out| {
+                std::io::Write::write_all(out, b"partial")?;
+                state
+                    .privacy_revision
+                    .fetch_add(2, std::sync::atomic::Ordering::AcqRel);
+                Ok(())
+            });
+            assert!(result.is_err());
+            assert_eq!(std::fs::read(&dest).unwrap(), b"previous");
+            std::fs::remove_file(dest).unwrap();
+        }
         assert_eq!(std::fs::read(&file).unwrap(), b"copied");
         let names: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().collect();
         assert_eq!(names.len(), 2, "no temporary file left: {names:?}");
@@ -588,6 +614,7 @@ mod tests {
             state.file_grants.lock().unwrap().add(path.clone(), true);
             let target = write_grant(&state, text, &[extension]).unwrap();
             crate::write_recording(
+                &AppState::default(),
                 &session,
                 format,
                 &target,

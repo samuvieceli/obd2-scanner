@@ -201,7 +201,7 @@ flowchart TB
     chk -- "grava, testa peças ou reinicia<br/>central (2E, 31, 27, 11, 08...)" --> no3["Recusado"]
     chk -- "cabeçalho fora de diagnóstico, adaptador enviando sozinho<br/>(ATSH 2A0, ATFCSH, ATRTR, ATCP...) ou dois AT colados" --> no6["Recusado"]
     btn["Botão Apagar códigos"] --> confirm["Confirmação"] --> eng{"Pergunta ao carro agora:<br/>giro e velocidade, cada resposta termina em >"}
-    eng -- "giro e velocidade zero no prazo" --> clear["Envia 04"] --> reread["Lê os códigos de novo<br/>e mostra se sumiram"]
+    eng -- "giro e velocidade zero no prazo<br/>uma resposta exata por linha" --> clear["Envia 04"] --> reread["Lê os códigos de novo<br/>e mostra se sumiram"]
     eng -- "motor girando<br/>ou carro andando" --> no4["Recusado: desligue o motor"]
     eng -- "leitura ausente ou incompleta" --> no5["Recusado: confirme a ignição ligada"]
     send -- "AT que muda a configuração<br/>(ATZ, ATH1, ATSH...)" --> mark["Anota: configuração mudou"]
@@ -852,3 +852,24 @@ flowchart LR
     end
     draft --> pub(["Você clica em<br/>Publish release"])
 ```
+
+## 10. Origem da leitura e recuperação
+
+Cada serviço de códigos informa se a resposta foi completa, parcial, indisponível ou sem suporte. Só respostas completas atualizam a referência do monitor de falhas. A passagem de pendente para confirmado conta como mudança. Acender a luz por si só não identifica a causa.
+
+```mermaid
+flowchart TD
+    link["Conexão atual"] --> frame["Quadro com idade por leitura e lacunas"]
+    frame --> obd["Diagnóstico por serviço e central"]
+    frame --> save["Gravação e eventos"]
+    save --> seek["Reprodução pelo tempo registrado"]
+    seek --> cp["Restaurar ponto e avançar sem repetir avisos"]
+    cp --> panels["Gráficos, alertas, mapa e resumo"]
+    link --> owner{"Perfil da viagem confere?"}
+    owner -- sim --> tx["Conferir revisão e retenção na transação"]
+    owner -- não --> pause["Pausar até voltar ao perfil"]
+    tx --> result["Salva, cópia para recuperação ou falha"]
+    save --> guard["Conferir privacidade antes de concluir a exportação"]
+```
+
+Trocar a conexão invalida o tráfego anterior. Excluir a gravação invalida os consumidores vinculados a ela. O diário e a configuração persistida precisam confirmar o modo completo antes de liberar os dados.

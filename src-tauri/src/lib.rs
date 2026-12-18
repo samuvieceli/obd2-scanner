@@ -131,6 +131,8 @@ struct AppState {
     data_dir: Mutex<Option<std::path::PathBuf>>,
     /// Global privacy preference persisted in `<data_dir>/config.json`.
     privacy: Mutex<obd_ai::Privacy>,
+    privacy_pending: Mutex<Option<PrivacyStatus>>,
+    privacy_revision: AtomicU64,
     /// Folder of the debug mode diary (see debug.rs); `None` = no data folder.
     debug_dir: Mutex<Option<std::path::PathBuf>>,
     diary_recovery_error: Mutex<Option<CmdError>>,
@@ -519,7 +521,10 @@ async fn list_ports() -> CmdResult<Vec<PortInfo>> {
     blocking(|| {
         let ports = obd_core::transport::serial::list_ports();
         if debug::on() {
-            debug::link("ports found", serde_json::to_value(&ports).ok());
+            debug::link(
+                "ports found",
+                Some(serde_json::json!({"count": ports.len()})),
+            );
         }
         Ok(ports)
     })
@@ -536,7 +541,7 @@ async fn scan_ble(seconds: Option<u64>) -> CmdResult<Vec<obd_core::transport::bl
             match &found {
                 Ok(list) => debug::link(
                     "Bluetooth LE devices found",
-                    serde_json::to_value(list).ok(),
+                    Some(serde_json::json!({"count": list.len()})),
                 ),
                 Err(e) => debug::error(&format!("Bluetooth LE scan failed: {e}"), None),
             }
@@ -891,6 +896,10 @@ mod tests {
 
         let json_path = dir.join("out.json");
         write_recording(
+            &AppState {
+                privacy: std::sync::Mutex::new(obd_ai::Privacy::Full),
+                ..Default::default()
+            },
             &session,
             "json",
             &json_path,
@@ -906,6 +915,7 @@ mod tests {
 
         let csv_path = dir.join("out.csv");
         write_recording(
+            &AppState::default(),
             &session,
             "csv",
             &csv_path,
@@ -921,6 +931,7 @@ mod tests {
 
         let csv_br_path = dir.join("out-br.csv");
         write_recording(
+            &AppState::default(),
             &session,
             "csv_br",
             &csv_br_path,

@@ -14,7 +14,7 @@
 import { diagnosticRequest } from "../reading-context";
 import { api, type DtcInfo, type FreezeFrame } from "../api";
 import { fmtNum, getLang, pidText, t } from "../i18n";
-import { freshValue, isDemo, isSupported, notSaving, on, setTestActive, state } from "../store";
+import { freshValue, recentValue, isDemo, isSupported, notSaving, on, setTestActive, state } from "../store";
 import { addProfileForVin, prefs, profile, STANDARD_PROFILE } from "../prefs";
 import { canImportVehicleData } from "../recording-owner";
 import { BatteryTest } from "../battery";
@@ -368,7 +368,7 @@ function historyCard(draw: () => void): HTMLElement {
                   if (!canImportVehicleData()) return toast(t("carSave.importBlocked"), "info");
                   if (!(await confirmAsk(t("prepurchase.history.deleteConfirm", { name: c.name || fmtDate(c.at) })))) return;
                   if (!canImportVehicleData()) return toast(t("carSave.importBlocked"), "info");
-                  deleteCheck(c.id);
+                  if (!deleteCheck(c.id)) return toast(t("prepurchase.writeFailed"), "error");
                   draw();
                 }, "ghost", { "data-focus-id": `pp-del:${c.id}`, disabled: !canImportVehicleData(), title: canImportVehicleData() ? undefined : t("carSave.importBlocked") }),
               ),
@@ -618,7 +618,7 @@ function offStep(box: HTMLElement, r: Run, go: Go) {
       d.restV = vehicle.batteryVoltage ?? undefined;
     }
     const latestCodes = diagnosticRequest("dtcs");
-    const dtcs = await attempt("dtcs", () => api.readDtcs(lang), (v) => t("prepurchase.off.codesFound", { n: v.stored.length + v.pending.length + v.permanent.length }));
+    const dtcs = await attempt("dtcs", () => api.readDtcs(lang), (v) => v.storedAvailable === false || v.pendingAvailable === false ? t("report.codesPartialRead") : t("prepurchase.off.codesFound", { n: v.stored.length + v.pending.length + v.permanent.length }));
     if (!current()) return;
     if (dtcs) {
       if (latestCodes()) state.dtcs = dtcs;
@@ -644,7 +644,7 @@ function offStep(box: HTMLElement, r: Run, go: Go) {
     if (!current()) return;
     if (units) {
       state.ecus = units;
-      d.units = units.map((u) => ({ address: u.address, role: u.role, vin: u.vin ?? u.ids.find((i) => i.key === "vin")?.value ?? null }));
+      d.units = units.map((u) => ({ address: u.address, role: u.role, vin: u.vin, alternateVin: u.ids.find((i) => i.key === "vin")?.value }));
     }
     showResult();
   };
@@ -855,12 +855,12 @@ function idleStep(box: HTMLElement, r: Run, go: Go): () => void {
       idle.push(tS, {
         rpm,
         speed: freshValue("speed"),
-        coolant: freshValue("coolant_temp") ?? state.latest.coolant_temp,
+        coolant: recentValue("coolant_temp"),
         stft1: freshValue("stft_b1"),
         ltft1: freshValue("ltft_b1"),
         stft2: freshValue("stft_b2"),
         ltft2: freshValue("ltft_b2"),
-        closedLoop: freshValue("closed_loop_b1"),
+        closedLoop: recentValue("closed_loop_b1"),
       });
       if (idle.elapsed(tS) >= IDLE_S) void finish();
     }
@@ -1065,6 +1065,7 @@ function resultStep(box: HTMLElement, r: Run, draw: () => void) {
   // The virtual car's result is shown but never enters the history.
   const canSave = !demo && !r.origin?.unsaved && !!saved.vin && canImportVehicleData();
   const stored = canSave && saveCheck(saved);
+  if (canSave && !stored) toast(t("prepurchase.writeFailed"), "error");
   r.done.add("result");
   box.append(
     h("p", { class: "muted small" }, t(demo ? "demoMode.prepurchase" : stored ? "prepurchase.result.saved" : "prepurchase.result.previewOnly")),
