@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { approvedPendingRows, changedPaths, declaredRules, pendingApproval, secondReview, handoffCard, HANDOFF_FIELDS, ownerApproval, touchesGuarded, requiredRules, rulesForReading, p2CommandsInCode, pullRequestChecklist, ruleIdsMatch, whoChecksCovers, agentsLength, elmWriteInUi, externalResources, missingEnglishCopies, msiTargets, pointerFiles, ptPtTerms, runAll, unknownRuleCodes } from "./check-rules.mjs";
+import { approvedPendingRows, changedLineCount, changedPaths, declaredRules, pendingApproval, secondReview, handoffCard, HANDOFF_FIELDS, ownerApproval, touchesGuarded, requiredRules, rulesForReading, p2CommandsInCode, pullRequestChecklist, ruleIdsMatch, whoChecksCovers, agentsLength, elmWriteInUi, externalResources, missingEnglishCopies, msiTargets, pointerFiles, ptPtTerms, runAll, unknownRuleCodes } from "./check-rules.mjs";
 
 describe("verificador de regras", () => {
   it("T19: acha documento sem cópia em inglês, órfão em docs/en/ e aceita docs/en/README.md", () => {
@@ -223,6 +223,28 @@ describe("verificador de regras", () => {
       git("checkout", "feat");
       expect(changedPaths(cwd, "main")).toEqual(["src/docs.ts"]);
       expect(changedPaths(cwd, "main", null)).toEqual(["src/docs.ts"]);
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+  it("T18: contagem de linhas ignora Cargo.lock e package-lock.json, na raiz e em subpastas", () => {
+    const cwd = mkdtempSync(join(tmpdir(), "obd2-linhas-"));
+    const git = (...args) => execFileSync("git", args, { cwd, stdio: "pipe" });
+    const many = (n) => Array.from({ length: n }, (_, i) => `linha ${i}`).join("\n") + "\n";
+    try {
+      git("init", "-b", "main");
+      writeFileSync(join(cwd, "README.md"), "base\n");
+      git("add", ".");
+      git("-c", "user.name=T", "-c", "user.email=t@t", "commit", "-m", "base");
+      git("checkout", "-b", "feat");
+      mkdirSync(join(cwd, "sub"));
+      writeFileSync(join(cwd, "Cargo.lock"), many(400));
+      writeFileSync(join(cwd, "package-lock.json"), many(400));
+      writeFileSync(join(cwd, "sub/Cargo.lock"), many(400));
+      writeFileSync(join(cwd, "package.json"), many(3));
+      git("add", ".");
+      git("-c", "user.name=T", "-c", "user.email=t@t", "commit", "-m", "feat");
+      expect(changedLineCount(cwd, "main")).toBe(3);
     } finally {
       rmSync(cwd, { recursive: true, force: true });
     }
