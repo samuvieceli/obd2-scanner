@@ -26,7 +26,7 @@ jobs:
     timeout-minutes: 5
     steps:
       # A política vem da base confiável. O código do PR nunca é executado.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: node tools/aprovacao-pr.mjs
