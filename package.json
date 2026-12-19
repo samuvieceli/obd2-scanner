@@ -19,16 +19,16 @@
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-dialog": "^2.9.0",
     "@tauri-apps/plugin-opener": "^2.7.3",
-    "marked": "^18.3.0",
+    "marked": "^18.4.2",
     "mermaid": "^13.0.0",
     "uplot": "^1.6.32"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.13.1",
     "happy-dom": "^21.0.4",
-    "playwright-core": "1.65.1",
-    "typescript": "^7.0.2",
-    "vite": "^8.4.0",
+    "playwright-core": "1.66.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4",
     "vitest": "^5.1.2"
   },
   "engines": {

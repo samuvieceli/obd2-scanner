@@ -206,7 +206,7 @@ export function secondReview(body, paths, changedLines) {
 
 /** Linhas mudadas pelo PR (somadas; sem arquivos binários nem as listas travadas de versões, que mudam sozinhas). */
 export function changedLineCount(root, base) {
-  const out = execFileSync("git", ["diff", "--numstat", ...prRange(root, base), "--", ".", ":(exclude)**/Cargo.lock", ":(exclude)**/package-lock.json"], { cwd: root, encoding: "utf8" });
+  const out = execFileSync("git", ["diff", "--numstat", ...prRange(root, base), "--", ".", ":(exclude,glob)**/Cargo.lock", ":(exclude,glob)**/package-lock.json"], { cwd: root, encoding: "utf8" });
   return out.split("\n").reduce((sum, row) => {
     const [added, removed] = row.split("\t");
     return sum + (Number(added) || 0) + (Number(removed) || 0);
