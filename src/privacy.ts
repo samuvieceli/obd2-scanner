@@ -33,6 +33,7 @@ export function setExportPrivacy(privacy: "private" | "full") {
   ++revision;
   current = privacy;
   pending = false;
+  notify();
 }
 
 function applyStatus(status: PrivacyStatus) {
@@ -95,8 +96,43 @@ const VIN_WORDS = new Set(["vin", "vins", "chassis", "chassi"]);
 const MIN_VIN_PART = 6;
 /** Shortest name hidden anywhere as a whole word (as in privacy.rs). */
 const MIN_NAME_LEN = 4;
+/** Shortest name hidden in strictly delimited contexts (as in privacy.rs). */
+const MIN_SHORT_NAME_LEN = 2;
 /** Shaped like a VIN: 17 letters and digits without I, O and Q, with at least one digit and one letter. */
-const VIN_SHAPE = /\b(?=[A-HJ-NPR-Z0-9]*\d)(?=[A-HJ-NPR-Z0-9]*[A-HJ-NPR-Z])[A-HJ-NPR-Z0-9]{17}\b/gi;
+const VIN_SHAPE = /(?<![A-Za-z0-9])(?=[A-HJ-NPR-Z0-9]*\d)(?=[A-HJ-NPR-Z0-9]*[A-HJ-NPR-Z])[A-HJ-NPR-Z0-9]{17}(?![A-Za-z0-9])/gi;
+const TECHNICAL_PREFIXES = new Set([
+  "ISO", "SAE", "KWP", "OBD", "CAN", "ECU", "ECM", "TCM", "ABS", "BCM", "PID", "DID", "DTC",
+  "ELM", "STN", "USB", "COM", "BLE", "TCP", "UDP", "MAC", "ERR", "RFC", "UTC", "CSV", "PDF",
+  "API", "APP", "LOG", "SIM", "WIN", "OSX",
+]);
+const KNOWN_GATT_UUIDS = new Set([
+  "E7810A71-73AE-499D-8C15-FAA9AEF0C3F2",
+  "BEF8D6C9-9C21-4C9E-B632-BD58C1009F9F",
+  "6E400001-B5A3-F393-E0A9-E50E24DCCA9E",
+  "49535343-FE7D-4AE5-8FA9-9FAFD205E455",
+  "0000FE59-0000-1000-8000-00805F9B34FB",
+  "00001530-1212-EFDE-1523-785FEABCD123",
+  "F000FFC0-0451-4000-B000-000000000000",
+  "0000FEF5-0000-1000-8000-00805F9B34FB",
+  "1D14D6EE-FD63-4FA1-BFA4-8F47B42119F0",
+  "00060000-F8CE-11E4-ABF4-0002A5D5C51B",
+  "8D53DC1D-1DB7-4CD3-868B-8A527460AA84",
+  "8EC90001-F315-4F60-9FB8-838830DAEA50",
+  "DA2E7828-FBCE-4E01-AE9E-261174997C48",
+]);
+const sameCase = (s: string) => s === s.toUpperCase() || s === s.toLowerCase();
+const isStandardBtUuid = (u: string) =>
+  /^[0-9a-f]{8}-0000-1000-8000-00805f9b34fb$/i.test(u) || KNOWN_GATT_UUIDS.has(u.toUpperCase());
+const isValidIpv4 = (ip: string) => ip.split(".").every((part) => {
+  const n = Number(part);
+  return /^\d{1,3}$/.test(part) && n >= 0 && n <= 255;
+});
+const USER_PATH_RE = /(?<prefix>[A-Z]:(?:\\{1,2}|\/)(?:Users|Documents and Settings)(?:\\{1,2}|\/)|(?<![A-Za-z0-9._-])\/(?:home|Users)\/)(?:(?<spaced>[^\\/"'\r\n,;]+)(?=[\\/])|(?<plain>[^\\/\s"'.,;)\r\n]+))/gi;
+const PLATE_RE = /(?<![A-Za-z0-9])([A-Za-z]{3})(-?\d[A-Za-z0-9]\d{2})(?![A-Za-z0-9])/g;
+const MAC_UUID_RE = /(?<![A-Za-z0-9])(?:(?:[a-f\d]{2}[:-]){5}[a-f\d]{2}|dev_(?:[a-f\d]{2}_){5}[a-f\d]{2}|[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12})(?![A-Za-z0-9])/gi;
+const BLE_HEX_RE = /(?<![A-Za-z0-9])(BLE )([a-f\d]{12})(?![A-Za-z0-9])/gi;
+const BTHENUM_HEX_RE = /(BTHENUM(?:\\{1,2}[^\s\\]+){1,3}&)([a-f\d]{12})(?=[_\\\s]|$)/gi;
+const IPV4_RE = /(?<![A-Za-z0-9.])((?:\d{1,3}\.){3}\d{1,3})(?![A-Za-z0-9.])/g;
 
 function keyWords(key: string): string[] {
   return key.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
@@ -134,32 +170,61 @@ const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;")
  */
 export function privateTextFilter(source: unknown, names: (string | null | undefined)[], marker: string): (s: string) => string {
   const pieces = new Set<string>();
+  const spacedVins: RegExp[] = [];
   for (const vin of vinsIn(source)) {
     const clean = vin.replace(/[^A-Za-z0-9]/g, "");
     if (clean.length >= MIN_VIN_PART) pieces.add(escapeRe(clean));
-    if (clean.length >= 17) pieces.add(escapeRe(clean.slice(-8)));
+    if (clean.length >= 17) {
+      pieces.add(escapeRe(clean.slice(-8)));
+      spacedVins.push(new RegExp(clean.split("").map(escapeRe).join("[\\s-]*"), "gi"));
+    }
   }
   const words = new Set<string>();
+  const shortWords = new Set<string>();
   for (const name of names) {
     const clean = name?.normalize("NFC").trim() ?? "";
-    if (clean.replace(/[^\p{L}\p{N}]/gu, "").length < MIN_NAME_LEN) continue;
+    const alnumLen = clean.replace(/[^\p{L}\p{N}]/gu, "").length;
+    if (alnumLen < MIN_SHORT_NAME_LEN) continue;
+    const target = alnumLen >= MIN_NAME_LEN ? words : shortWords;
     for (const form of [clean, fold(clean)]) {
-      words.add(escapeRe(form));
-      words.add(escapeRe(escapeHtml(form)));
+      const flex = escapeRe(form).replace(/\s+/g, "\\s+");
+      target.add(flex);
+      target.add(escapeRe(escapeHtml(form)).replace(/\s+/g, "\\s+"));
     }
   }
   const byLength = (set: Set<string>) => [...set].sort((a, b) => b.length - a.length).join("|");
   const anywhere = pieces.size ? new RegExp(byLength(pieces), "gi") : null;
   const whole = words.size ? new RegExp(`(?<![\\p{L}\\p{N}])(?:${byLength(words)})(?![\\p{L}\\p{N}])`, "giu") : null;
+  const shortDelimited = shortWords.size
+    ? new RegExp(`(?:^|(?<=[\\\\/_,;:()\\[\\]"'=\\s]))(?:${byLength(shortWords)})(?:$|(?=[\\\\/_,;:()\\[\\]"'\\s]))`, "giu")
+    : null;
   return (s: string) => {
     let out = s.normalize("NFC");
     if (whole) out = out.replace(whole, marker);
+    if (shortDelimited && /^[\p{L}\p{N} ._\\/:=-]+$/u.test(out.trim())) {
+      // Only apply short 2-3 char names in standalone/path-like values, never ordinary prose.
+      if (out.trim().split(/\s+/).length <= 1 || /[\\/_]/.test(out)) {
+        out = out.replace(shortDelimited, marker);
+      }
+    }
     if (anywhere) out = out.replace(anywhere, marker);
-    return out.replace(VIN_SHAPE, marker)
-      .replace(/\b(?!ISO[- ]?\d{4}\b)[A-Z]{3}[- ]?\d[A-Z0-9]\d{2}\b/gi, marker)
-      .replace(/(?:[A-Z]:[\\/](?:Users|Documents and Settings)[\\/]|\/(?:home|Users)\/)[^\\/\s]+/gi, marker)
-      .replace(/\b(?:[a-f\d]{2}[:-]){5}[a-f\d]{2}\b|\b[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}\b/gi, marker)
-      .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, marker);
+    for (const re of spacedVins) out = out.replace(re, marker);
+    return out
+      .replace(VIN_SHAPE, marker)
+      .replace(PLATE_RE, (full, pfx: string, rest: string) => {
+        const letters = pfx + (/[A-Za-z]/.test(rest[1] ?? "") ? rest[1] : "");
+        if (!sameCase(letters) || TECHNICAL_PREFIXES.has(pfx.toUpperCase())) return full;
+        return marker;
+      })
+      .replace(USER_PATH_RE, (full, prefix: string, spaced?: string, plain?: string) => {
+        const name = spaced ?? plain ?? "";
+        if (!name || (/Users/i.test(prefix) && /^public$/i.test(name))) return full;
+        return prefix + marker;
+      })
+      .replace(BLE_HEX_RE, (_, pfx: string, hex: string) => pfx + hex.slice(0, 6) + "xxxxxx")
+      .replace(BTHENUM_HEX_RE, (_, pfx: string, hex: string) => pfx + hex.slice(0, 6) + "xxxxxx")
+      .replace(MAC_UUID_RE, (match) => (match.length === 36 && isStandardBtUuid(match) ? match : marker))
+      .replace(IPV4_RE, (ip) => (isValidIpv4(ip) ? marker : ip));
   };
 }
 
