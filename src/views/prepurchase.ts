@@ -72,6 +72,8 @@ interface Run {
   done: Set<Step>;
   origin?: { connectionId: number; linkRevision: number; demo: boolean; unsaved: boolean; vin?: string | null; profileId?: string };
   driveId?: string;
+  vehicleChanged?: boolean;
+  result?: { check: SavedCheck; stored: boolean };
 }
 
 /** The check in progress survives leaving the screen (not closing the app). */
@@ -85,7 +87,7 @@ const vehicleReady = () =>
   state.connection === "connected" && !state.link && !state.vehicleError && !state.identifyingVehicle && !state.playback;
 
 const matchesOrigin = (r: Run) =>
-  vehicleReady() && r.origin?.connectionId === state.connectionId && r.origin.linkRevision === state.linkRevision;
+  !r.vehicleChanged && vehicleReady() && r.origin?.connectionId === state.connectionId && r.origin.linkRevision === state.linkRevision;
 
 const sameVehicle = (r: Run): boolean => {
   if (!r.origin || state.connection !== "connected" || state.connectionId !== r.origin.connectionId) return false;
@@ -489,7 +491,7 @@ function stepView(page: HTMLElement, r: Run, draw: () => void): (() => void) | v
     case "info":
       return infoStep(box, r, go);
     case "off":
-      return offStep(box, r, go);
+      return offStep(box, r, go, draw);
     case "idle":
       return idleStep(box, r, go);
     case "drive":
@@ -573,11 +575,11 @@ async function demoCommand(cmd: "ATSIMOFF" | "ATSIMON" | "ATSIMIDLE" | "ATSIMDRI
   }
 }
 
-function offStep(box: HTMLElement, r: Run, go: Go) {
+function offStep(box: HTMLElement, r: Run, go: Go, draw: () => void) {
   const lang = getLang();
   const progress = h("ul", { class: "pp-reads" });
   const resultEl = h("div");
-  const current = () => box.isConnected && matchesOrigin(r);
+  const current = () => box.isConnected && matchesOrigin(r) && sameVehicle(r);
   const line = (key: string) => {
     const li = h("li", { class: "pending" }, t(`prepurchase.off.reads.${key}`));
     progress.append(li);
@@ -607,16 +609,24 @@ function offStep(box: HTMLElement, r: Run, go: Go) {
     const extra = ["rpm", "coolant_temp"];
     const counters = await attempt("counters", () => api.readPids([...COUNTERS, ...extra]), (v) => t("prepurchase.off.countersFound", { n: Object.keys(v).filter((k) => !extra.includes(k)).length }));
     if (!current()) return;
-    d.counters = counters ? Object.fromEntries(Object.entries(counters).filter(([k]) => !extra.includes(k))) : d.counters;
-    if (counters?.coolant_temp !== undefined) d.startCoolant = counters.coolant_temp;
-    d.engineWasRunning = (counters?.rpm ?? 0) > 300;
     const vehicle = await attempt("vehicle", api.readVehicleInfo, (v) => v.identity.vin ?? t("prepurchase.off.noVin"));
     if (!current()) return;
     if (vehicle) {
-      state.vehicle = vehicle;
-      d.ecuVin = vehicle.identity.vin;
+      const vin = normalizeVin(vehicle.identity.vin);
+      const expected = r.origin?.vin ?? normalizeVin(state.vehicle?.identity.vin);
+      if (expected && vin && expected !== vin) {
+        r.vehicleChanged = true;
+        draw();
+        return;
+      }
+      if (r.origin && vin) r.origin.vin = vin;
+      if (vin || !expected) state.vehicle = vehicle;
+      d.ecuVin = vin ?? d.ecuVin;
       d.restV = vehicle.batteryVoltage ?? undefined;
     }
+    d.counters = counters ? Object.fromEntries(Object.entries(counters).filter(([k]) => !extra.includes(k))) : d.counters;
+    if (counters?.coolant_temp !== undefined) d.startCoolant = counters.coolant_temp;
+    d.engineWasRunning = (counters?.rpm ?? 0) > 300;
     const latestCodes = diagnosticRequest("dtcs");
     const dtcs = await attempt("dtcs", () => api.readDtcs(lang), (v) => v.storedAvailable === false || v.pendingAvailable === false ? t("report.codesPartialRead") : t("prepurchase.off.codesFound", { n: v.stored.length + v.pending.length + v.permanent.length }));
     if (!current()) return;
@@ -634,16 +644,18 @@ function offStep(box: HTMLElement, r: Run, go: Go) {
         if (latestFreeze()) state.freeze = freeze;
       }
     }
+    const latestReadiness = diagnosticRequest("readiness");
     const readiness = await attempt("readiness", api.readReadiness);
     if (!current()) return;
     if (readiness) {
-      state.readiness = readiness;
+      if (latestReadiness()) state.readiness = readiness;
       d.readiness = readiness;
     }
+    const latestUnits = diagnosticRequest("ecus");
     const units = await attempt("units", api.scanEcus, (v) => t("prepurchase.off.unitsFound", { n: v.length }));
     if (!current()) return;
     if (units) {
-      state.ecus = units;
+      if (latestUnits()) state.ecus = units;
       d.units = units.map((u) => ({ address: u.address, role: u.role, vin: u.vin, alternateVin: u.ids.find((i) => i.key === "vin")?.value }));
     }
     showResult();
@@ -990,7 +1002,7 @@ function driveStep(box: HTMLElement, r: Run, go: Go): () => void {
     if (!current()) return;
     const rep = await api.recordingReport(undefined, id);
     if (!current()) return;
-    const end = rep.diagnostics.length > 1 ? rep.diagnostics[rep.diagnostics.length - 1] : undefined;
+    const end = [...rep.diagnostics].reverse().find((snap) => snap.moment === "end");
     const coolant = rep.stats.find((s) => s.key === "coolant_temp");
     r.data.drive = {
       seconds: Math.round(rep.duration_s),
@@ -1039,12 +1051,12 @@ function engineCard(check: SavedCheck, demo = false) {
   return facts.length ? h("dl", { class: "kv" }, facts.flatMap(([label, value]) => [h("dt", null, label), h("dd", null, value)])) : null;
 }
 
-function resultStep(box: HTMLElement, r: Run, draw: () => void) {
+function finishCheck(r: Run) {
   const items = evaluate(r.data);
   const demo = isDemo() || r.origin?.demo === true;
-  const vin = normalizeVin(r.data.ecuVin ?? r.data.docVin);
+  const vin = normalizeVin(r.data.ecuVin) ?? normalizeVin(r.data.docVin);
   const car = demo ? (profile().id === STANDARD_PROFILE ? profile() : undefined)
-    : r.origin?.unsaved || !vin ? undefined : prefs().profiles.find((p) => p.vin === vin);
+    : r.origin?.unsaved || !vin ? undefined : prefs().profiles.find((p) => normalizeVin(p.vin) === vin);
   const engine = car && {
     displacementL: car.displacementL,
     volumetricEff: car.volumetricEff,
@@ -1055,7 +1067,7 @@ function resultStep(box: HTMLElement, r: Run, draw: () => void) {
     id: r.id,
     at: Date.now(),
     name: r.name,
-    vin: r.data.docVin ?? r.data.ecuVin ?? undefined,
+    vin: normalizeVin(r.data.docVin) ?? vin ?? undefined,
     dashKm: r.data.dashKm,
     light: overall(items),
     items,
@@ -1066,6 +1078,14 @@ function resultStep(box: HTMLElement, r: Run, draw: () => void) {
   const canSave = !demo && !r.origin?.unsaved && !!saved.vin && canImportVehicleData();
   const stored = canSave && saveCheck(saved);
   if (canSave && !stored) toast(t("prepurchase.writeFailed"), "error");
+  return { check: saved, stored };
+}
+
+function resultStep(box: HTMLElement, r: Run, draw: () => void) {
+  // Remounts must not rewrite history, even after the user deleted the check.
+  const { check: saved, stored } = r.result ??= finishCheck(r);
+  const { items } = saved;
+  const demo = isDemo() || r.origin?.demo === true;
   r.done.add("result");
   box.append(
     h("p", { class: "muted small" }, t(demo ? "demoMode.prepurchase" : stored ? "prepurchase.result.saved" : "prepurchase.result.previewOnly")),

@@ -286,6 +286,7 @@ export function mount(root: HTMLElement) {
       refreshPicker();
       try {
         await checkMakerSupport(probe.signal, (done, total) => {
+          if (makerProbe !== probe || probe.signal.aborted) return;
           checkProgress = { done, total };
           const status = picker.querySelector("[data-maker-check]");
           if (status) status.textContent = t("dashboard.pickerCheckProgress", checkProgress);
@@ -293,9 +294,11 @@ export function mount(root: HTMLElement) {
       } catch (error) {
         if (!probe.signal.aborted && vehicleParametersReady()) toast(errorText(error), "error");
       } finally {
-        makerProbe = null;
-        checkProgress = null;
-        refreshPicker();
+        if (makerProbe === probe) {
+          makerProbe = null;
+          checkProgress = null;
+          refreshPicker();
+        }
       }
     };
     const renderList = () => preserveFocus(list, () => {
@@ -1068,6 +1071,7 @@ export function mount(root: HTMLElement) {
   return () => {
     window.removeEventListener("keydown", closePickerOnEscape);
     makerProbe?.abort();
+    makerProbe = null;
     offs.forEach((f) => f());
     cancelAnimationFrame(raf);
   };

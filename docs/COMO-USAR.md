@@ -53,7 +53,7 @@ Instale o driver do chip do cabo (geralmente FTDI, CH340 ou CP2102), conecte e e
 
 ## 4. Adaptador Wi-Fi
 
-Conecte o computador à rede Wi-Fi do adaptador (ex.: `WiFi_OBDII`). Use o IP `192.168.0.10` e a porta `35000` (padrão da maioria). Alguns usam `192.168.4.1` porta `35000`.
+Conecte o computador à rede Wi-Fi do adaptador (ex.: `WiFi_OBDII`). Use o IP `192.168.0.10` e a porta `35000` (padrão da maioria). Alguns usam `192.168.4.1` porta `35000`. Preencha o endereço do adaptador para habilitar **Conectar**.
 
 ## 5. Head-up display (HUD)
 

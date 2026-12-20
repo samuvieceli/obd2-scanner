@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api, type AdapterInfo, type VehicleInfo } from "./api";
 import { t } from "./i18n";
-import { loadChecks } from "./prepurchase";
+import { deleteCheck, loadChecks } from "./prepurchase";
 import { setExportPrivacy } from "./privacy";
 import { emit, state } from "./store";
 import { mount } from "./views/prepurchase";
@@ -132,6 +132,39 @@ it("keeps the demo result out of history when it reopens without the demo adapte
   expect(loadChecks()).toEqual([]);
   await click(reopened, "prepurchase.result.backStart");
   closeReopened();
+});
+
+it("blocks further steps if the VIN changes on the same link", async () => {
+  state.vehicle = vehicle;
+  vi.mocked(api.readVehicleInfo).mockResolvedValueOnce({ ...vehicle, identity: { ...vehicle.identity, vin: "9BWAB45UXRT000456" } });
+  const root = new Element("", true);
+  const close = mount(root as unknown as HTMLElement);
+  await click(root, "prepurchase.start");
+  await click(root, "prepurchase.next");
+  await click(root, "prepurchase.off.read");
+  expect(state.vehicle).toBe(vehicle);
+  expect(api.readDtcs).not.toHaveBeenCalled();
+  expect(find(root, t("prepurchase.next"))).toBeUndefined();
+  await click(root, "prepurchase.toResult");
+  await click(root, "prepurchase.result.backStart");
+  close();
+});
+
+it("does not recreate a deleted check when the result screen reopens", async () => {
+  state.carSave = "saving";
+  const root = new Element("", true);
+  const close = mount(root as unknown as HTMLElement);
+  for (const key of ["prepurchase.start", "prepurchase.next", "prepurchase.off.read", "prepurchase.next", "prepurchase.skipStep", "prepurchase.drive.skip"] as const) {
+    await click(root, key);
+  }
+  close();
+  expect(deleteCheck(loadChecks()[0].id)).toBe(true);
+  const reopened = new Element("", true);
+  const stop = mount(reopened as unknown as HTMLElement);
+  expect(loadChecks()).toEqual([]);
+  await click(reopened, "prepurchase.result.backStart");
+  stop();
+  state.carSave = "pending";
 });
 
 it("stops a pending pre-purchase read when it loses its vehicle link", async () => {

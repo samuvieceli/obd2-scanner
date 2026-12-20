@@ -643,9 +643,9 @@ export function mount(root: HTMLElement) {
   };
 
   const scanBle = async () => {
-    if (scanning) return;
+    if (scanning || state.connection !== "disconnected") return;
     const request = ++bleRequest;
-    const current = () => !disposed && request === bleRequest && form.kind === "ble";
+    const current = () => !disposed && request === bleRequest && form.kind === "ble" && state.connection === "disconnected";
     scanning = true;
     renderFormArea();
     try {
@@ -657,8 +657,10 @@ export function mount(root: HTMLElement) {
       toast(errorText(e), "error");
       bleDevices = [];
     } finally {
-      scanning = false;
-      if (!disposed && state.connection === "disconnected") renderFormArea();
+      if (request === bleRequest) {
+        scanning = false;
+        if (current()) renderFormArea();
+      }
     }
   };
 
@@ -806,6 +808,11 @@ export function mount(root: HTMLElement) {
             h("input", {
               type: "text",
               value: form.host,
+              required: true,
+              oninput: (e: Event) => {
+                form.host = (e.target as HTMLInputElement).value.trim();
+                if (connectBtn) connectBtn.disabled = !form.host || state.connection === "connecting";
+              },
               onchange: (e: Event) => {
                 form.host = (e.target as HTMLInputElement).value.trim();
                 saveForm(form);
@@ -876,7 +883,7 @@ export function mount(root: HTMLElement) {
 
     connectBtn = button(t("common.connect"), doConnect, "primary", { class: "btn btn-primary btn-lg" });
     connectBtn.disabled =
-      (form.kind === "serial" && !form.port) || (form.kind === "ble" && (!form.bleId || scanning)) || state.connection === "connecting";
+      (form.kind === "tcp" && !form.host.trim()) || (form.kind === "serial" && !form.port) || (form.kind === "ble" && (!form.bleId || scanning)) || state.connection === "connecting";
     const actions = h("div", { class: "actions" }, connectBtn);
     if (state.connection === "connecting") {
       connectBtn.textContent = t("status.connecting");
@@ -930,7 +937,11 @@ export function mount(root: HTMLElement) {
     }
     let target: ConnectionTarget;
     if (form.kind === "serial") target = { kind: "serial", port: form.port, baud_rate: form.baud };
-    else if (form.kind === "tcp") target = { kind: "tcp", host: form.host, port: form.tcpPort };
+    else if (form.kind === "tcp") {
+      const host = form.host.trim();
+      if (!host) return;
+      target = { kind: "tcp", host, port: form.tcpPort };
+    }
     else if (form.kind === "ble") target = { kind: "ble", id: form.bleId, name: form.bleName };
     else target = { kind: "demo" };
     const attempt = ++state.connectionId;

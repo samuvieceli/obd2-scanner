@@ -2,9 +2,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Every call to the program answers "nothing" (the page has no Tauri here).
+const scanBle = vi.hoisted(() => vi.fn());
 const listPorts = vi.hoisted(() => vi.fn());
 vi.mock("./api", () => ({
-  api: new Proxy({}, { get: (_, key) => key === "listPorts" ? listPorts : () => Promise.resolve(undefined) }),
+  api: new Proxy({}, { get: (_, key) => key === "listPorts" ? listPorts : key === "scanBle" ? scanBle : () => Promise.resolve(undefined) }),
   isTauri: () => false,
 }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn(), revealItemInDir: vi.fn() }));
@@ -55,6 +56,40 @@ describe("Connection screen on a real page", () => {
     } finally {
       unmount();
       markDisconnected();
+    }
+  });
+
+  it("requires a nonblank TCP host and keeps the newest BLE scan busy", async () => {
+    const { mount } = await import("./views/connection");
+    const { t } = await import("./i18n");
+    localStorage.setItem("connectionForm", JSON.stringify({ kind: "tcp", host: " " }));
+    const root = document.getElementById("app")!;
+    const waiting: ((items: unknown[]) => void)[] = [];
+    scanBle.mockImplementation(() => new Promise(resolve => waiting.push(resolve)));
+    const stop = mount(root);
+    try {
+      const host = root.querySelector<HTMLInputElement>('input[type=text]')!;
+      const connect = [...root.querySelectorAll("button")].find(b => b.textContent === t("common.connect"))!;
+      expect(connect.disabled).toBe(true);
+      host.value = "192.168.0.10";
+      host.dispatchEvent(new Event("input"));
+      expect(connect.disabled).toBe(false);
+      host.value = "   ";
+      host.dispatchEvent(new Event("input"));
+      expect(connect.disabled).toBe(true);
+      const kinds = root.querySelectorAll<HTMLButtonElement>(".type-card");
+      kinds[3].click();
+      kinds[2].click();
+      kinds[3].click();
+      expect(waiting).toHaveLength(2);
+      waiting[0]([{ id: "old", name: "Old device", likely_obd: true }]);
+      await Promise.resolve();
+      expect(root.textContent).not.toContain("Old device");
+      expect(root.textContent).toContain(t("connection.bleScanning"));
+      waiting[1]([{ id: "new", name: "New device", likely_obd: true }]);
+      await vi.waitFor(() => expect(root.textContent).toContain("New device"));
+    } finally {
+      stop();
     }
   });
 

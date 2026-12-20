@@ -483,7 +483,7 @@ export function linkChoiceField(): HTMLElement {
 }
 
 /** Whether a ready-made profile can be put to use now (a real car is connected). */
-const canUseNow = () => state.connection === "connected" && !!state.adapter && !notSaving();
+const canUseNow = () => state.connection === "connected" && !!state.adapter && !notSaving() && !state.deletingProfile;
 
 /** "Use on this car": asks first when it was measured with another adapter or car. */
 async function useFromList(r: LinkRecipe, confirmFit = false) {
@@ -586,7 +586,7 @@ function importFile() {
         return;
       }
       if (notSaving() || state.deletingProfile) return toast(t("carSave.importBlocked"), "info");
-      savePrefs({ linkLibrary: withRecipe(prefs().linkLibrary, parsed.recipe) });
+      replacePrefs({ ...prefs(), linkLibrary: withRecipe(prefs().linkLibrary, parsed.recipe) });
       toast(t("linkOpt.file.imported", { name: parsed.recipe.name }), "ok");
       emit("link");
     } catch (e) {
@@ -605,6 +605,24 @@ let showUntested = false;
 /** Settings → Optimized connection. */
 export function linkSettingsSection(offs: (() => void)[]): HTMLElement {
   const box = h("div");
+  const blocked = () => notSaving() || state.deletingProfile;
+  const remove = async (id: string, question: string, imported: boolean) => {
+    const owner = profile().id;
+    if (blocked() || !(await confirmSheet(question, { kind: "warning" }).catch(() => false))) return;
+    if (!box.isConnected || blocked() || profile().id !== owner) return;
+    const p = prefs();
+    try {
+      replacePrefs(imported
+        ? { ...p, linkLibrary: p.linkLibrary.filter((y) => y.id !== id) }
+        : { ...p, linkProfiles: p.linkProfiles.filter((y) => y.id !== id),
+          linkChoices: p.linkChoices.filter((entry) => entry.choice !== id) });
+    } catch {
+      toast(t("linkOpt.saveFailed"), "error");
+      return;
+    }
+    emit("link");
+    if (!imported) void applyLinkProfile();
+  };
   const render = () => {
     clear(box);
     const list = prefs().linkProfiles;
@@ -634,14 +652,8 @@ export function linkSettingsSection(offs: (() => void)[]): HTMLElement {
             })),
             x.scenarios?.length ? h("details", null, h("summary", null, t("linkOpt.testResultTitle")), h("ul", null, scenarioLines(x.scenarios))) : null,
             x.trust === "you" ? button(t("linkOpt.file.export"), () => openExport(x), "ghost", { title: t("linkOpt.file.exportHelp") }) : null,
-            button(t("linkOpt.remove"), async () => {
-              if (!(await confirmSheet(t("linkOpt.removeConfirm", { name: x.name }), { kind: "warning" }))) return;
-              const p = prefs();
-              savePrefs({ linkProfiles: p.linkProfiles.filter((y) => y.id !== x.id),
-                linkChoices: p.linkChoices.filter((entry) => entry.choice !== x.id) });
-              emit("link");
-              void applyLinkProfile();
-            }, "ghost"),
+            button(t("linkOpt.remove"), () => remove(x.id, t("linkOpt.removeConfirm", { name: x.name }), false),
+              "ghost", { disabled: blocked() }),
           )))
         : h("p", { class: "muted small" }, t("linkOpt.noProfiles")),
       h("h3", null, t("linkOpt.ready.listTitle"), " ", infoTip(t("linkOpt.ready.listHelp"))),
@@ -659,11 +671,8 @@ export function linkSettingsSection(offs: (() => void)[]): HTMLElement {
         })),
         button(t("linkOpt.ready.useHere"), () => void useFromList(x), "ghost", { disabled: !canUseNow(), title: canUseNow() ? "" : t("linkOpt.testNeedsConnection") }),
         imported.has(x.id)
-          ? button(t("linkOpt.remove"), async () => {
-              if (!(await confirmSheet(t("linkOpt.ready.removeConfirm", { name: x.name }), { kind: "warning" }))) return;
-              savePrefs({ linkLibrary: prefs().linkLibrary.filter((y) => y.id !== x.id) });
-              emit("link");
-            }, "ghost")
+          ? button(t("linkOpt.remove"), () => remove(x.id, t("linkOpt.ready.removeConfirm", { name: x.name }), true),
+              "ghost", { disabled: blocked() })
           : null,
       ))),
       ...(untested
@@ -680,7 +689,7 @@ export function linkSettingsSection(offs: (() => void)[]): HTMLElement {
     );
   };
   render();
-  offs.push(on("link", render), on("connection", render));
+  offs.push(on("link", render), on("connection", render), on("profile", render), on("car-save", render));
   return section(t("linkOpt.title"), box);
 }
 
