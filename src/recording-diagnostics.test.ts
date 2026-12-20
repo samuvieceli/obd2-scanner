@@ -34,6 +34,38 @@ afterEach(() => {
 });
 
 describe("recording diagnostics", () => {
+  it.each(["connected", "disconnected"] as const)("waits for native finalization while %s", async (connection) => {
+    state.connection = connection;
+    vi.spyOn(api, "readDtcs").mockResolvedValue(dtcs);
+    vi.spyOn(api, "readReadiness").mockResolvedValue(readiness);
+    vi.spyOn(api, "readMode06").mockResolvedValue([]);
+    vi.spyOn(api, "addRecordingDiagnostics").mockResolvedValue(true);
+    let release!: () => void;
+    const finish = vi.spyOn(api, "finishRecordingDiagnostics").mockImplementation(() => new Promise<void>((resolve) => { release = resolve; }));
+    saveDiagnostics("end", "rec");
+    let done = false;
+    const waiting = diagnosticsSaved().then(() => { done = true; });
+    await vi.waitFor(() => expect(finish).toHaveBeenCalled());
+    expect(done).toBe(false);
+    expect(savingDiagnostics()).toBe(true);
+    release();
+    await waiting;
+    expect(savingDiagnostics()).toBe(false);
+  });
+
+  it("runs the next capture after an unexpected capture or finish failure", async () => {
+    vi.spyOn(api, "readDtcs").mockResolvedValue(dtcs);
+    vi.spyOn(api, "readReadiness").mockResolvedValue(readiness);
+    vi.spyOn(api, "readMode06").mockResolvedValue([]);
+    const add = vi.spyOn(api, "addRecordingDiagnostics").mockImplementationOnce(() => { throw Error("sync error"); }).mockResolvedValue(true);
+    const finish = vi.spyOn(api, "finishRecordingDiagnostics").mockRejectedValueOnce(Error("ipc")).mockResolvedValue(undefined);
+    saveDiagnostics("end", "first");
+    saveDiagnostics("end", "next");
+    await diagnosticsSaved();
+    expect(add).toHaveBeenCalledTimes(2);
+    expect(finish.mock.calls).toEqual([["first"], ["next"]]);
+  });
+
   it("ignores start when disconnected, but still notifies end diagnostics finalization", async () => {
     const spy = vi.spyOn(api, "addRecordingDiagnostics").mockResolvedValue(true);
     const finishSpy = vi.spyOn(api, "finishRecordingDiagnostics").mockResolvedValue(undefined);

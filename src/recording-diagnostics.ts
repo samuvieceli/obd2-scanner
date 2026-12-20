@@ -93,28 +93,24 @@ async function capture(moment: "start" | "end", id: string, connectionId: number
 export function saveDiagnostics(moment: "start" | "end", id: string | null) {
   const { connectionId, linkRevision, vehicleEpoch } = state;
   if (!id || state.playback) return;
-  if (state.connection !== "connected") {
-    if (moment === "end") {
-      pending = pending.finally(() => {
-        void api.finishRecordingDiagnostics(id).catch((e) => {
-          debugEvent("error", "recording diagnostics finish failed", { code: errorCode(e) });
-        });
-      });
-    }
-    return;
-  }
-  // One after the other: the start reads finish before the end ones.
+  const connected = state.connection === "connected";
+  if (!connected && moment === "start") return;
+
+  // Serialize the whole operation, including the native finish after disconnect.
   running++;
+  pending = pending.then(async () => {
+    try {
+      if (connected) await capture(moment, id, connectionId, linkRevision, vehicleEpoch);
+    } catch (e) {
+      debugEvent("error", "recording diagnostics capture failed", { moment, code: errorCode(e) });
+    } finally {
+      if (moment === "end") await api.finishRecordingDiagnostics(id);
+    }
+  }).catch((e) => {
+    debugEvent("error", "recording diagnostics finish failed", { code: errorCode(e) });
+  }).finally(() => {
+    running--;
+    emit("recording");
+  });
   emit("recording");
-  pending = pending
-    .then(() => capture(moment, id, connectionId, linkRevision, vehicleEpoch))
-    .finally(() => {
-      running--;
-      if (moment === "end") {
-        void api.finishRecordingDiagnostics(id).catch((e) => {
-          debugEvent("error", "recording diagnostics finish failed", { code: errorCode(e) });
-        });
-      }
-      emit("recording");
-    });
 }

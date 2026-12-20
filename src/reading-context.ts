@@ -31,4 +31,5 @@ export function invalidateDiagnostics() {
   requests.freeze++;
   requests.mode06++;
   requests.readiness++;
+  requests.ecus++;
 }

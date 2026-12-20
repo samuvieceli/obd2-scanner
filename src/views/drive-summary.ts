@@ -141,10 +141,10 @@ function finished(s: DriveSummary | undefined) {
   const from = origin;
   origin = null;
   if (!s) return;
-  const unsaved = !from || from.demo || notSaving();
+  const unsaved = !from || from.demo || notSaving() || !prefs().profiles.some((p) => p.id === from.profileId);
   const p = profile();
   // Real drives go to the trip history and can be re-opened/shared; demo/unsaved/replays do not.
-  if (from && !from.demo && !notSaving() && !state.playback) {
+  if (!unsaved && !state.playback) {
     lastDrive = storedDrive(s, from, state.latest.ethanol_percent, p.id, prefs().fuelPrices, from.region ?? prefs().fuelRegion);
     addDrive(lastDrive);
     s = lastDrive;
