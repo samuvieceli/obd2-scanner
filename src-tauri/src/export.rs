@@ -618,41 +618,13 @@ pub(crate) async fn recording_file_identity(
 }
 
 fn read_recording_identity(path: &std::path::Path) -> CmdResult<RecordingFileIdentity> {
-    use serde::de::{MapAccess, Visitor};
     use std::io::Read;
 
-    struct Header(RecordingFileIdentity);
-    struct HeaderVisitor;
-
-    impl<'de> Visitor<'de> for HeaderVisitor {
-        type Value = Header;
-
-        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-            f.write_str("a recording JSON object")
-        }
-
-        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-            let mut adapter: Option<String> = None;
-            let mut vehicle: Option<VehicleIdentity> = None;
-            while let Some(key) = map.next_key::<String>()? {
-                match key.as_str() {
-                    "adapter" => adapter = Some(map.next_value()?),
-                    "vehicle" => vehicle = Some(map.next_value()?),
-                    _ => {
-                        let _ = map.next_value::<serde::de::IgnoredAny>()?;
-                    }
-                }
-                if adapter.is_some() && vehicle.is_some() {
-                    // Stop before scanning up to 500 MB of `frames` once identity is read.
-                    break;
-                }
-            }
-            let adapter = adapter.ok_or_else(|| serde::de::Error::missing_field("adapter"))?;
-            Ok(Header(RecordingFileIdentity {
-                adapter,
-                vin: vehicle.and_then(|v| v.vin),
-            }))
-        }
+    #[derive(Deserialize)]
+    struct Header {
+        adapter: String,
+        #[serde(default)]
+        vehicle: VehicleIdentity,
     }
 
     let text = path
@@ -660,7 +632,7 @@ fn read_recording_identity(path: &std::path::Path) -> CmdResult<RecordingFileIde
         .ok_or_else(|| CmdError::other("file_type", "unreadable file name"))?;
     let path = files::local_file(text, &["json"])?;
     files::verify_target(&path, false)?;
-    let file = std::fs::File::open(path).map_err(|e| CmdError::other("file", e))?;
+    let file = std::fs::File::open(&path).map_err(|e| CmdError::other("file", e))?;
     let metadata = file.metadata().map_err(|e| CmdError::other("file", e))?;
     if !metadata.is_file() {
         return Err(CmdError::other(
@@ -675,14 +647,136 @@ fn read_recording_identity(path: &std::path::Path) -> CmdResult<RecordingFileIde
             format!("{} MB (limit 500 MB)", size / 1024 / 1024),
         ));
     }
-    let mut reader = std::io::BufReader::new(file.take(MAX_RECORDING_BYTES + 1));
-    let mut de = serde_json::Deserializer::from_reader(&mut reader);
-    let header = serde::de::Deserializer::deserialize_map(&mut de, HeaderVisitor)
-        .map_err(|e| CmdError::other("file_damaged", e))?;
-    if reader.get_ref().limit() == 0 {
-        return Err(CmdError::other("file", "recording exceeds 500 MB"));
+    // Fast path: read the first 64 KiB (where SessionFile writes adapter & vehicle).
+    // Falls back to full `read_recording_json` if fields are reordered or larger.
+    let mut prefix = Vec::with_capacity(64 * 1024);
+    file.take(64 * 1024)
+        .read_to_end(&mut prefix)
+        .map_err(|e| CmdError::other("file", e))?;
+    if let Some(identity) = parse_header_prefix(&prefix) {
+        return Ok(identity);
     }
-    Ok(header.0)
+    let header: Header = read_recording_json(&path)?;
+    Ok(RecordingFileIdentity {
+        adapter: header.adapter,
+        vin: header.vehicle.vin,
+    })
+}
+
+fn parse_header_prefix(bytes: &[u8]) -> Option<RecordingFileIdentity> {
+    let mut i = skip_ws(bytes, 0);
+    if bytes.get(i) != Some(&b'{') {
+        return None;
+    }
+    i += 1;
+    let mut adapter: Option<String> = None;
+    let mut vehicle: Option<VehicleIdentity> = None;
+    loop {
+        i = skip_ws(bytes, i);
+        match bytes.get(i)? {
+            b'}' => break,
+            b',' => {
+                i += 1;
+                continue;
+            }
+            b'"' => {}
+            _ => return None,
+        }
+        let key_end = find_json_string_end(bytes, i)?;
+        let key = serde_json::from_slice::<String>(&bytes[i..=key_end]).ok()?;
+        i = skip_ws(bytes, key_end + 1);
+        if bytes.get(i) != Some(&b':') {
+            return None;
+        }
+        i = skip_ws(bytes, i + 1);
+        let val_end = find_json_value_end(bytes, i)?;
+        let val_slice = &bytes[i..val_end];
+        match key.as_str() {
+            "adapter" => adapter = Some(serde_json::from_slice(val_slice).ok()?),
+            "vehicle" => vehicle = Some(serde_json::from_slice(val_slice).ok()?),
+            _ => {}
+        }
+        if let (Some(adapter), Some(vehicle)) = (&adapter, &vehicle) {
+            return Some(RecordingFileIdentity {
+                adapter: adapter.clone(),
+                vin: vehicle.vin.clone(),
+            });
+        }
+        i = val_end;
+    }
+    adapter.map(|adapter| RecordingFileIdentity {
+        adapter,
+        vin: vehicle.and_then(|v| v.vin),
+    })
+}
+
+fn skip_ws(bytes: &[u8], mut i: usize) -> usize {
+    while i < bytes.len() && matches!(bytes[i], b' ' | b'\t' | b'\r' | b'\n') {
+        i += 1;
+    }
+    i
+}
+
+fn find_json_string_end(bytes: &[u8], start: usize) -> Option<usize> {
+    let mut i = start + 1;
+    let mut escaped = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if escaped {
+            escaped = false;
+        } else if b == b'\\' {
+            escaped = true;
+        } else if b == b'"' {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+fn find_json_value_end(bytes: &[u8], start: usize) -> Option<usize> {
+    let first = *bytes.get(start)?;
+    if first == b'"' {
+        return find_json_string_end(bytes, start).map(|e| e + 1);
+    }
+    if first == b'{' || first == b'[' {
+        let mut i = start;
+        let mut depth = 0usize;
+        let mut in_str = false;
+        let mut escaped = false;
+        while i < bytes.len() {
+            let b = bytes[i];
+            if in_str {
+                if escaped {
+                    escaped = false;
+                } else if b == b'\\' {
+                    escaped = true;
+                } else if b == b'"' {
+                    in_str = false;
+                }
+            } else {
+                match b {
+                    b'"' => in_str = true,
+                    b'{' | b'[' => depth += 1,
+                    b'}' | b']' => {
+                        depth = depth.checked_sub(1)?;
+                        if depth == 0 {
+                            return Some(i + 1);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            i += 1;
+        }
+        return None;
+    }
+    let mut i = start;
+    while i < bytes.len() && !matches!(bytes[i], b',' | b'}' | b']' | b' ' | b'\t' | b'\r' | b'\n')
+    {
+        i += 1;
+    }
+    (i > start).then_some(i)
 }
 
 #[derive(Debug, Serialize)]

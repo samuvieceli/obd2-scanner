@@ -1560,7 +1560,7 @@ mod demo_tests {
     #[test]
     fn last_event_ms_reads_last_valid_line_from_latest_event_file() {
         let dir = std::env::temp_dir().join(format!("obd2-last-ms-{}", uuid::Uuid::new_v4()));
-        let id = "11111111-1111-4111-8111-111111111111";
+        let id = "2026-12-20_12-00-00";
         let sdir = dir.join(id);
         std::fs::create_dir_all(&sdir).unwrap();
         std::fs::write(
