@@ -28,7 +28,7 @@ export function explain(reply: string): string | null {
 function linkKey() {
   return JSON.stringify([state.connectionId, state.linkRevision, state.vehicleEpoch]);
 }
-let pending: { link: string } | null = null;
+let pending: { link: string; cleared: boolean } | null = null;
 let lastLink = linkKey();
 let demoOutput = isDemo();
 function syncTerminal() {
@@ -104,10 +104,10 @@ export function mount(root: HTMLElement) {
   const send = async (cmd: string) => {
     cmd = cmd.trim();
     if (!cmd || isBusy() || state.connection !== "connected") return;
-    const request = { link: linkKey() };
+    const request = { link: linkKey(), cleared: false };
     pending = request;
     sentOn = request.link;
-    const current = () => pending === request && state.connection === "connected" && request.link === linkKey();
+    const current = () => pending === request && !request.cleared && state.connection === "connected" && request.link === linkKey();
     history.push(cmd);
     histPos = history.length;
     output.push({ kind: "tx", text: cmd });
@@ -186,7 +186,7 @@ export function mount(root: HTMLElement) {
         );
       }, "ghost", { disabled: isDemo() }),
       button(t("terminal.clear"), () => {
-        pending = null;
+        if (pending) pending.cleared = true;
         output.length = history.length = histPos = 0;
         said.textContent = "";
         clearTraffic();

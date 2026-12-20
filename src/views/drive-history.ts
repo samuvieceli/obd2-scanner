@@ -69,6 +69,9 @@ function table(head: string[], rows: (string | Node)[][]): HTMLElement {
 
 export function driveHistorySection(offs?: (() => void)[]): HTMLElement {
   const body = h("div");
+  const notice = h("p", { class: "muted small" }, t("history.computerOff"));
+  const card = section("", h("p", { class: "muted" }, t("history.intro")), notice, body);
+  const title = card.querySelector("h2")!;
   let showAll = false;
   /** Drive waiting for the second click on its delete button. */
   let deleting: number | null = null;
@@ -76,6 +79,8 @@ export function driveHistorySection(offs?: (() => void)[]): HTMLElement {
   const render = () => preserveFocus(body, () => {
     clear(body);
     const me = profile();
+    title.textContent = t("history.title", { car: me.name });
+    notice.hidden = prefs().tripComputer;
     const canEdit = canImportVehicleData();
     const drives = drivesOf(me.id);
     if (!drives.length) {
@@ -191,9 +196,11 @@ export function driveHistorySection(offs?: (() => void)[]): HTMLElement {
   }, "drive-clear");
 
   render();
-  offs?.push(on("trip", render), on("car-save", render), on("connection", render));
-  return section(t("history.title", { car: profile().name }),
-    h("p", { class: "muted" }, t("history.intro")),
-    !prefs().tripComputer ? h("p", { class: "muted small" }, t("history.computerOff")) : "",
-    body);
+  offs?.push(on("trip", render), on("car-save", render), on("connection", render),
+    on("units", render), on("prefs", render), on("profile", () => {
+      deleting = null;
+      showAll = false;
+      render();
+    }));
+  return card;
 }
