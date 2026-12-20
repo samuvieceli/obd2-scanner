@@ -2,7 +2,7 @@
 // facts, ready to paste (Ctrl+V) in WhatsApp, Telegram or an e-mail. Always
 // light background with dark text, whatever the app theme, so it reads well
 // in any chat. If the clipboard refuses an image, the card is saved as PNG.
-import { exportPolicy } from "./privacy";
+import { exportPolicy, privacyPending, privacyRevision, privacySaving } from "./privacy";
 import { pickExport } from "./file-dialog";
 import { api, type Session } from "./api";
 import { getLang, t } from "./i18n";
@@ -104,7 +104,10 @@ export function drawCard(title: string, lines: Line[], picture?: HTMLCanvasEleme
 }
 
 /** Puts the card on the clipboard; saves it as PNG when that is not possible. */
-export async function copyCard(card: HTMLCanvasElement, fileName: string, allowed = () => true) {
+export async function copyCard(card: HTMLCanvasElement, fileName: string, current = () => true) {
+  const revision = privacyRevision();
+  const allowed = () => current() && !privacyPending() && !privacySaving() && privacyRevision() === revision;
+  if (!allowed()) return;
   const policy = exportPolicy();
   const blob = await new Promise<Blob | null>((r) => card.toBlob(r, "image/png"));
   if (!blob || !allowed()) return;

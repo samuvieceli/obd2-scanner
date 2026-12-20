@@ -1,4 +1,5 @@
 // Trouble codes: read / clear DTCs, freeze frame and code lookup.
+import { canExportHistoryItem } from "../recording-owner";
 import { diagnosticRequest, invalidateDiagnostics, readingContext } from "../reading-context";
 import { api, type DtcInfo, type TestResult } from "../api";
 import { fmtNum, getLang, pidText, t } from "../i18n";
@@ -191,7 +192,9 @@ export function mount(root: HTMLElement) {
         for (const v of f.values.slice(0, 8)) lines.push({ text: `${pidText(v.key).name}: ${fmtValue(v.key, v.value)} ${unitOf(v.key)}` });
       }
       lines.push({ text: t("share.dtcNote"), muted: true, gap: true });
-      await copyCard(drawCard(t("dtc.title"), lines), "obd2-codigos");
+      const { current } = readingContext();
+      const allowed = () => !disposed && current() && canExportHistoryItem() && state.dtcs === r && state.freeze === f;
+      if (allowed()) await copyCard(drawCard(t("dtc.title"), lines), "obd2-codigos", allowed);
     });
   }, "ghost", { title: t("share.help"), disabled: isDemo() });
 

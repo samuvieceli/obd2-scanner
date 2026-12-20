@@ -498,7 +498,7 @@ On the **Vehicle & readiness** screen, readiness is read when the screen opens a
 
 The terminal waits for one reply at a time. You can type your next command while waiting. Submit it once the buttons are available.
 
-For advanced users: the **AT terminal** screen sends commands straight to the adapter (e.g. `ATRV` for the voltage, `010C` for the engine speed) and shows the raw answer. **Quick commands** has the most useful ones. Pause live reading to see only your commands. Commands that would write to the car or to the adapter's memory are refused with an explanation. If a command changes the adapter's setup (e.g. `ATZ`, `ATH1`, `ATSH`), live reading waits, and when you leave the screen the program sets the adapter up again; if it cannot (car off), it warns you, and **Try again** on the Connection screen does it again.
+For advanced users: the **AT terminal** screen sends commands straight to the adapter (e.g. `ATRV` for the voltage, `010C` for the engine speed) and shows the raw answer. **Quick commands** has the most useful ones. In Private mode, **Copy conversation** hides recognized identifiers and VIN replies. Review the text before sharing it. Pause live reading to see only your commands. Commands that would write to the car or to the adapter's memory are refused with an explanation. If a command changes the adapter's setup (e.g. `ATZ`, `ATH1`, `ATSH`), live reading waits, and when you leave the screen the program sets the adapter up again; if it cannot (car off), it warns you, and **Try again** on the Connection screen does it again.
 
 ## 13h. Glossary
 

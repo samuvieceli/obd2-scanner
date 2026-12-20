@@ -11,6 +11,11 @@ describe("pre-purchase report", () => {
   it("shows the light, the items and escapes what the user typed", () => {
     const items = evaluate({ dtcs: { stored: [], pending: [], permanent: [{ code: "P0420", description: "Catalisador", system: "", generic: true, known: true, brand: null, translated: true }] } });
     const check: SavedCheck = { id: "1", at: 0, name: "<b>Gol</b>", light: overall(items), items, dtcText: { P0420: "Catalisador" } };
+    check.dtcText = { P0420: "Catalisador <b>Gol</b> 9BWAB45UXRT000123" };
+    const safe = buildPrepurchaseHtml(check);
+    expect(safe).toContain("P0420 — Catalisador");
+    expect(safe).not.toContain("Gol");
+    expect(safe).not.toContain("9BWAB45UXRT000123");
     setExportPrivacy("full");
     const html = buildPrepurchaseHtml(check, "1.0.0");
     expect(html).toContain("&lt;b&gt;Gol&lt;/b&gt;");

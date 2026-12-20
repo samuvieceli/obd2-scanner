@@ -194,6 +194,7 @@ The program only reads the car. The AT terminal is the only place where a free c
 
 ```mermaid
 flowchart TB
+    terminalCopy["Copy conversation"] --> privacyCopy["Hide identifiers in Private mode"] --> clipboard["Clipboard"]
     typed["Command typed<br/>in the AT terminal"] --> chk{"safety.rs"}
     chk -- "plain AT (ATI, ATRV, ATSP...)<br/>or reading (01, 02, 03, 06, 09, 22...)" --> send["Goes to the adapter"]
     chk -- "writes to the adapter or opens a loophole<br/>(ATPP, ATSD, ATCV, ATBRD, AT@3, ATWM, ATLP, ATCAF0)" --> no1["Refused"]

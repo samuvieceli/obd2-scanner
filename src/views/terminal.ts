@@ -1,6 +1,8 @@
 // AT terminal: send raw commands to the adapter.
 import { api } from "../api";
-import { t } from "../i18n";
+import { getLang, t } from "../i18n";
+import { profile } from "../prefs";
+import { exportPrivacy, privateTextFilter, privacyPending, privacySaving } from "../privacy";
 import { clearTraffic, emit, isDemo, on, state } from "../store";
 import { button, errorText, h, notConnected, toast } from "../ui";
 
@@ -62,10 +64,38 @@ export function mount(root: HTMLElement) {
   const screen = h("pre", { class: "terminal" });
   const said = h("div", { class: "sr-only", "aria-live": "polite" });
   const lineText = (o: (typeof output)[number]) => (o.kind === "tx" ? "> " : o.kind === "err" ? "! " : o.kind === "note" ? "  ↳ " : "") + o.text;
+  const logText = (l: (typeof state.logs)[number]) => (l.dir === "tx" ? "> " : l.dir === "rx" ? "" : "# ") + l.text;
   const displayedText = () =>
     showAll
-      ? state.logs.slice(-400).map((l) => (l.dir === "tx" ? "> " : l.dir === "rx" ? "" : "# ") + l.text).join("\n")
+      ? state.logs.slice(-400).map(logText).join("\n")
       : output.map(lineText).join("\n");
+  const clipboardText = () => {
+    if (exportPrivacy() === "full" && !privacyPending() && !privacySaving()) return displayedText();
+    const car = profile();
+    const marker = getLang() === "pt-BR" ? "[oculto]" : "[hidden]";
+    const hide = privateTextFilter([car, state.vehicle], [car.name], marker);
+    // A VIN can span several hexadecimal frames. Hide the entire reply
+    // through the next command, including when the traffic log starts mid-reply.
+    let sensitive = false;
+    let sawCommand = false;
+    const filter = (kind: string, text: string, line: string) => {
+      if (kind === "tx") {
+        sawCommand = true;
+        sensitive = /^(?:0902|22F190)/i.test(text.replace(/\s/g, ""));
+      } else if (kind === "rx") {
+        const compact = text.replace(/\s/g, "");
+        // Allow frame indexes and CAN headers. A truncated log can start
+        // with a continuation frame whose command is no longer available.
+        if (/^(?:[0-9a-f]:)?(?:[0-9a-f]{3}|[0-9a-f]{8})?(?:10..|0.)?(?:4902|62f190)/i.test(compact)
+          || (!sawCommand && /^(?:[1-9]:|(?:[0-9a-f]{3}|[0-9a-f]{8})2[12])[0-9a-f]{4}/i.test(compact))) sensitive = true;
+        if (sensitive) return marker;
+      }
+      return hide(line);
+    };
+    return showAll
+      ? state.logs.slice(-400).map((l) => filter(l.dir, l.text, logText(l))).join("\n")
+      : output.map((o) => filter(o.kind, o.text, lineText(o))).join("\n");
+  };
   const render = () => {
     screen.textContent = displayedText();
     screen.scrollTop = screen.scrollHeight;
@@ -150,7 +180,7 @@ export function mount(root: HTMLElement) {
       sendBtn,
       button(t("terminal.copy"), () => {
         if (isDemo()) return;
-        navigator.clipboard.writeText(displayedText()).then(
+        navigator.clipboard.writeText(clipboardText()).then(
           () => toast(t("terminal.copied"), "ok"),
           () => toast(t("terminal.copyFailed"), "error"),
         );

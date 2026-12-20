@@ -20,6 +20,9 @@ vi.mock("@tauri-apps/plugin-opener", () => ({ revealItemInDir: mocks.revealItemI
 vi.mock("./ui", async (orig) => ({ ...(await orig<typeof import("./ui")>()), confirmSheet: mocks.confirmSheet, toast: mocks.toast }));
 vi.mock("./views/report", () => ({ buildReportHtml: () => "<html><body>Relatório de teste</body></html>" }));
 
+import { copyCard } from "./share";
+import { openReport } from "./views/sessions";
+import { setExportPrivacy } from "./privacy";
 import { openHistoryReport } from "./history";
 import { historySection } from "./views/history";
 
@@ -150,6 +153,33 @@ describe("history actions matrix across the 5 connection/privacy states", () => 
     await flush();
     expect(mocks.saveText).toHaveBeenCalledWith("C:\\Exports\\relatorio.html", expect.any(String), { expectedPrivacy: "private", privacyRevision: 7 });
     expect(mocks.historySave).not.toHaveBeenCalled();
+  });
+
+  it("discards a PNG if privacy changes while the canvas encodes", async () => {
+    const card = document.createElement("canvas");
+    card.toBlob = (callback) => {
+      setExportPrivacy("private");
+      callback(new Blob(["sample"]));
+    };
+    await copyCard(card, "test");
+    expect(mocks.pickExport).not.toHaveBeenCalled();
+  });
+
+  it.each(["reportHtml", "reportPdf"] as const)("blocks stale %s after a privacy round trip", async (key) => {
+    setMode("off");
+    setExportPrivacy("full");
+    openReport("<html>full</html>", "sample", async () => {});
+    mocks.pickExport.mockImplementationOnce(async () => {
+      setExportPrivacy("private");
+      setExportPrivacy("full");
+      return "report";
+    });
+    buttonsByLabel(document.querySelector("dialog")!).get(t(`sessions.${key}`))![0].click();
+    await flush();
+    expect(mocks.pickExport).toHaveBeenCalled();
+    expect(mocks.saveText).not.toHaveBeenCalled();
+    expect(mocks.saveReportPdf).not.toHaveBeenCalled();
+    setExportPrivacy("private");
   });
 
   it("opens report in preview-only mode when carSave=pending and blocks opening completely in Demo", async () => {
