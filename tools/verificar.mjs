@@ -60,14 +60,18 @@ if (Boolean(process.argv[1]) && resolve(process.argv[1]) === fileURLToPath(impor
   }
   const steps = plan(paths);
   const alreadyBuildsUi = steps.some(([, cmd, args]) => cmd === "npm" && args[0] === "run" && args[1] === "build");
+  const run = (cmd, args) =>
+    process.platform === "win32" && cmd === "npm"
+      ? spawnSync([cmd, ...args].join(" "), { stdio: "inherit", shell: true })
+      : spawnSync(cmd, args, { stdio: "inherit" });
   if (!alreadyBuildsUi && steps.some(([, cmd, args]) => cmd === "cargo" && args.includes("obd2-scanner"))) {
     console.log("\n▶ Gerar interface para os testes do app: npm run build");
-    const build = spawnSync("npm", ["run", "build"], { stdio: "inherit", shell: process.platform === "win32" });
+    const build = run("npm", ["run", "build"]);
     if (build.status !== 0) { console.error("✗ Build da interface falhou."); process.exit(build.status ?? 1); }
   }
   for (const [name, cmd, args] of steps) {
     console.log(`\n▶ ${name}: ${cmd} ${args.join(" ")}`);
-    const r = spawnSync(cmd, args, { stdio: "inherit", shell: process.platform === "win32" });
+    const r = run(cmd, args);
     if (r.status !== 0) { console.error(`✗ ${name} falhou.`); process.exit(r.status ?? 1); }
   }
   console.log("\n✓ Verificações locais aprovadas.");

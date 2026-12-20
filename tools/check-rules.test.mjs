@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { approvedPendingRows, changedLineCount, changedPaths, declaredRules, pendingApproval, secondReview, handoffCard, HANDOFF_FIELDS, ownerApproval, touchesGuarded, requiredRules, rulesForReading, p2CommandsInCode, pullRequestChecklist, ruleIdsMatch, whoChecksCovers, agentsLength, elmWriteInUi, externalResources, missingEnglishCopies, msiTargets, pointerFiles, ptPtTerms, runAll, unknownRuleCodes } from "./check-rules.mjs";
+import { approvedPendingRows, changedLineCount, changedPaths, declaredRules, GUARDED_FILES, pendingApproval, secondReview, handoffCard, HANDOFF_FIELDS, ownerApproval, touchesGuarded, requiredRules, rulesForReading, p2CommandsInCode, pullRequestChecklist, ruleIdsMatch, whoChecksCovers, agentsLength, elmWriteInUi, externalResources, missingEnglishCopies, msiTargets, pointerFiles, ptPtTerms, runAll, unknownRuleCodes } from "./check-rules.mjs";
 
 describe("verificador de regras", () => {
   it("T19: acha documento sem cópia em inglês, órfão em docs/en/ e aceita docs/en/README.md", () => {
@@ -96,22 +96,38 @@ describe("verificador de regras", () => {
   });
   it("P2: comando de gravação do adaptador na interface", () => {
     expect(elmWriteInUi("a.ts", 'send("ATPP 01 SV 00")')).toHaveLength(1);
+    expect(elmWriteInUi("a.ts", 'send("ATPP0CSV23")')).toHaveLength(1);
+    expect(elmWriteInUi("a.ts", 'send("AT PP 0C SV 23")')).toHaveLength(1);
+    expect(elmWriteInUi("a.ts", 'send("ATSD01")')).toHaveLength(1);
+    expect(elmWriteInUi("a.ts", 'send("ATPPS")')).toEqual([]);
     expect(elmWriteInUi("a.ts", 'send("ATZ")')).toEqual([]);
     expect(elmWriteInUi("a.ts", 'const refused = ["ATPP"]; // recusados')).toEqual([]);
+    // Comentário inline com "refused" não libera o comando na mesma linha.
+    expect(elmWriteInUi("a.ts", 'send("ATPP 01 SV 00"); // refused')).toHaveLength(1);
     // A palavra "recusado" em outra linha não libera o arquivo inteiro.
     expect(elmWriteInUi("a.ts", '// comandos recusados ficam no Rust\nsend("ATBRT 20")')).toHaveLength(1);
     expect(elmWriteInUi("a.ts", 'send("AT@3 abc")')).toHaveLength(1);
+  });
+  it("P9: recursos externos ignoram comentários e data-src", () => {
+    expect(externalResources("index.html", '<!-- <img src="https://example.com/a.png"> -->')).toEqual([]);
+    expect(externalResources("index.html", '<div data-src="https://example.com/a.png"></div>')).toEqual([]);
+    expect(externalResources("index.html", '<img src="https://example.com/a.png">')).toHaveLength(1);
   });
   it("identificadores de regras iguais em pt e en", () => {
     expect(ruleIdsMatch("| P1 | a |\n| T2 | b |", "| P1 | a |\n| T2 | b |")).toEqual([]);
     expect(ruleIdsMatch("| P1 | a |\n| T2 | b |", "| P1 | a |")).toHaveLength(1);
   });
   it("tabela quem confere", () => {
-    const base = "| P1 | a |\n| T2 | b |\n## Quem confere cada regra\n| P1, T2 | CI |";
+    const base = "| P1 | a |\n| T2 | b |\n## Quem confere cada regra\n| P1, T2 | CI |\n## Regras em discussão\nT99";
     expect(whoChecksCovers(base)).toEqual([]);
     expect(whoChecksCovers(base.replace("P1, T2", "P1"))).toHaveLength(1);
     expect(whoChecksCovers(base.replace("P1, T2", "P1, T2, T9"))).toHaveLength(1);
     expect(whoChecksCovers("| P1 | a |")).toHaveLength(1);
+  });
+  it("GUARDED_FILES cobre build, P9 e auditoria automática", () => {
+    for (const f of ["vite.config.ts", "index.html", "src-tauri/build.rs", "src-tauri/windows/hooks.nsh", "tools/auditoria-bibliotecas.mjs"]) {
+      expect(GUARDED_FILES.test(f)).toBe(true);
+    }
   });
   it("P2 bate com o código", () => {
     const row = "| P2 | recusados (`ATPP`, `ATCV`, `ATSD`, `ATBRD`, `ATBRT`, `AT@3`) |";
