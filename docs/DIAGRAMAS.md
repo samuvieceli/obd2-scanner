@@ -498,6 +498,8 @@ stateDiagram-v2
     Conectado --> Lendo: abrir Painel ao vivo ou HUD
     Conectado --> Lendo: Iniciar leitura nos Gráficos
     Conectado --> Lendo: Gravar, Mini janela,<br/>teste guiado ou de desempenho
+    Lendo --> Lendo: atualizar sensores sem alterar<br/>o modo nem o prazo do teste
+    Lendo --> Lendo: encerrar teste e voltar ao modo normal<br/>se já estava lendo
     Lendo --> Lendo: trocar de tela<br/>(gráficos e trips seguem)
     Lendo --> Pausado: botão "Pausar leitura"
     Pausado --> Pausado: abrir Painel ou HUD<br/>(não religa sozinho)

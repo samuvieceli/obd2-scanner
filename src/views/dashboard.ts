@@ -38,7 +38,7 @@ const CATEGORY_ORDER: Category[] = ["engine", "fuel", "air", "temperature", "emi
 
 export async function startPolling(on_: boolean) {
   const attempt = state.connectionId;
-  await api.setLive(readKeys(), on_);
+  await api.setLive(readKeys(), on_, undefined, attempt);
   // The link may have been closed or replaced while the adapter answered: the
   // answer then belongs to a connection that no longer exists.
   if (attempt !== state.connectionId || state.connection !== "connected") return;
@@ -239,7 +239,7 @@ export function mount(root: HTMLElement) {
     setDashboardPanel(keys, selected, savedTitle, preset);
     if (state.connection !== "connected") return;
     try {
-      await api.setLive(readKeys(), state.polling);
+      await api.setLive(readKeys(), state.polling, undefined, state.connectionId);
     } catch (e) {
       toast(errorText(e), "error");
     }
@@ -479,7 +479,7 @@ export function mount(root: HTMLElement) {
           if (keysChanged && updated) {
             setLiveKeys(updated.keys);
             if (state.connection === "connected" && !state.problemPanel && !state.playback) {
-              void api.setLive(readKeys(), state.polling).catch((error) => toast(errorText(error), "error"));
+              void api.setLive(readKeys(), state.polling, undefined, state.connectionId).catch((error) => toast(errorText(error), "error"));
             }
           }
         }
@@ -538,7 +538,7 @@ export function mount(root: HTMLElement) {
     setProblemPanel(id);
     renderProblem();
     try {
-      await api.setLive(readKeys(), state.polling);
+      await api.setLive(readKeys(), state.polling, undefined, connectionId);
       if (!id && state.connectionId === connectionId) problemOpen = false;
     } catch (e) {
       if (state.connectionId === connectionId) {

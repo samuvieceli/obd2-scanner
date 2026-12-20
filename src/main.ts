@@ -729,7 +729,7 @@ async function boot() {
       state.vehicleError = null;
       if (connection.awaitingIdentification()) void connection.identifyVehicleAfterConnect();
       if ((!hadSupportList || state.problemPanel) && state.polling) {
-        void api.setLive(readKeys(), true).catch((error) => toast(errorText(error), "error"));
+        void api.setLive(readKeys(), true, undefined, state.connectionId).catch((error) => toast(errorText(error), "error"));
       }
       toast(t(`link.${s.state}`), "ok");
     } else if (s.state === "vehicle_silent") {

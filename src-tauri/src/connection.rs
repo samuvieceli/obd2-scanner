@@ -429,7 +429,7 @@ pub(crate) fn set_live(
         .as_ref()
         .filter(|w| connection_id.is_none_or(|id| w.connection_id == id))
         .ok_or(ObdError::NotConnected)?;
-    w.set_live(keys, polling, mode.unwrap_or_default())?;
+    w.set_live(keys, polling, mode)?;
     Ok(())
 }
 

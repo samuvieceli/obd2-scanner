@@ -207,7 +207,7 @@ export function mount(root: HTMLElement) {
   const choose = (keys: string[] | null, preset: ChartPresetId | null = null) => {
     if (live()) {
       setChartKeys(keys, preset);
-      if (state.connection === "connected") api.setLive(readKeys(), state.polling).catch((e) => toast(errorText(e), "error"));
+      if (state.connection === "connected") api.setLive(readKeys(), state.polling, undefined, state.connectionId).catch((e) => toast(errorText(e), "error"));
     } else {
       recChosen = keys;
       recPreset = preset;
