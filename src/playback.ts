@@ -112,7 +112,7 @@ function emitUpTo(p: Playback, ms: number, rate: number, maxFrames = FRAMES_PER_
 /** Index time only. The normal frame pipeline owns all actual measurements. */
 function buildCheckpoints(session: Session): PlaybackCheckpoint[] {
   const out: PlaybackCheckpoint[] = [];
-  let nextMs = 0;
+  let nextMs = Math.min(0, session.frames[0]?.t_ms ?? 0);
   const index = (idx: number) => out.push({
     idx, tMs: nextMs, latest: {}, latestSources: {}, lastValid: {}, missing: [],
     minmax: emptyExtremes(), lastFrameT: undefined, lastSpeedT: undefined,
@@ -232,10 +232,12 @@ function restoreCheckpoint(p: Playback, cp: PlaybackCheckpoint, rate: number) {
       }
       s.t.push(t);
       s.v.push(value);
-      if (s.t.length > 6000) {
-        s.t.splice(0, s.t.length - 6000);
-        s.v.splice(0, s.v.length - 6000);
-      }
+    }
+  }
+  for (const s of state.history.values()) {
+    if (s.t.length > 6000) {
+      s.t.splice(0, s.t.length - 6000);
+      s.v.splice(0, s.v.length - 6000);
     }
   }
   const missingSet = new Set(cp.missing);
@@ -406,7 +408,7 @@ export function setSpeed(speed: number) {
 /** Jumps to a position: restores nearest checkpoint on backward seek and replays delta frames. */
 export function seek(ms: number, replaying = false, faultIndex?: number) {
   const p = state.playback;
-  if (!p) return;
+  if (!p || !Number.isFinite(ms)) return;
   cancelAnimationFrame(seekFrame);
   seekFrame = 0;
   invalidateFindings(p);

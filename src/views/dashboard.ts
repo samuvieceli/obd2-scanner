@@ -742,9 +742,10 @@ export function mount(root: HTMLElement) {
     }
     if (m) {
       const confirmReset = (id: TripId) => async () => {
+        const owner = profile().id;
         const name = t(`trip.meter.${id}`);
         const ok = await confirmSheet(t("trip.resetConfirm", { name }), { kind: "warning", okLabel: t("trip.resetMeter"), cancelLabel: t("common.cancel") }).catch(() => false);
-        if (ok) resetTripMeter(id);
+        if (ok && !notSaving() && !state.deletingProfile && owner === profile().id) resetTripMeter(id);
       };
       for (const id of TRIP_IDS) {
         const running = m[id].running;
@@ -776,8 +777,9 @@ export function mount(root: HTMLElement) {
           "div",
           { class: "row" },
           button(t("refuel.full"), async () => {
+            const owner = profile().id;
             const ok = await confirmSheet(t("refuel.fullConfirm"), { title: t("refuel.full"), kind: "info", okLabel: t("refuel.full"), cancelLabel: t("common.cancel") }).catch(() => false);
-            if (ok) {
+            if (ok && !notSaving() && !state.deletingProfile && owner === profile().id) {
               try { startFillTracker(); } catch { toast(t("engine.saveFailed"), "error"); }
             }
           }, "secondary"),
@@ -1033,6 +1035,13 @@ export function mount(root: HTMLElement) {
   const offs = [
     on("frame", redraw),
     on("trip", redraw),
+    on("units", () => {
+      actionsFor = "";
+      renderCards();
+      renderTrip();
+      renderFindings();
+      refreshPicker();
+    }),
     on("findings", renderFindings),
     on("alerts", updateValues),
     on("live-keys", renderTrip),

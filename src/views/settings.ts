@@ -172,8 +172,13 @@ function profilesSection(offs: (() => void)[]): HTMLElement {
         locked ? null : button(t("profiles.add"), () => {
           if (state.deletingProfile || state.connection !== "disconnected") return;
           const created = newProfile(t("profiles.newName", { n: all.length + 1 }));
-          savePrefs({ profiles: [...all, created] });
-          setActiveProfile(created.id);
+          try {
+            replacePrefs({ ...prefs(), profiles: [...all, created], activeProfile: created.id });
+            emit("profile");
+          } catch {
+            toast(t("engine.saveFailed"), "error");
+            return;
+          }
           render();
         }, "secondary"),
         all.length > 1 && !locked
@@ -338,7 +343,11 @@ function profilesSection(offs: (() => void)[]): HTMLElement {
   // Only connecting or disconnecting changes the lock: no re-render (and lost
   // typing) on the other connection news.
   let wasLocked = state.connection !== "disconnected";
-  offs.push(on("profile", render), on("fuel-source", render), on("car-save", render), on("connection", () => {
+  offs.push(on("profile", () => {
+    removeArmed = false;
+    window.clearTimeout(removeTimer);
+    render();
+  }), on("fuel-source", render), on("car-save", render), on("connection", () => {
     const now = state.connection !== "disconnected";
     if (now !== wasLocked) render();
     wasLocked = now;
@@ -617,7 +626,7 @@ function alertsSection(offs: (() => void)[]): HTMLElement {
           const n = Number(raw);
           const cur = profile().alerts[i];
           // Ignore what is not a number instead of saving it as a limit.
-          if (raw !== "" && !Number.isFinite(n)) {
+          if (input.validity?.badInput || (raw !== "" && !Number.isFinite(n))) {
             input.value = formatStored(cur?.[which] ?? null);
             return;
           }

@@ -335,10 +335,10 @@ export function mount(root: HTMLElement) {
       h("p", { class: "muted small" }, t("mode06.note")),
     );
   };
-  const isCan = (() => {
+  const isCan = () => {
     const n = (state.adapter?.protocol_number ?? "").replace(/^A/, "");
     return ["6", "7", "8", "9"].includes(n);
-  })();
+  };
   const m06Btn = button(t("mode06.read"), async () => {
     const latest = diagnosticRequest("mode06");
     const current = () => !disposed && latest();
@@ -350,7 +350,8 @@ export function mount(root: HTMLElement) {
       renderMode06();
     }
   }, "secondary");
-  m06Btn.disabled = !isCan;
+  const updateCan = () => { m06Btn.disabled = !isCan() || state.connection !== "connected"; };
+  updateCan();
 
   page.append(
     h("div", { class: "toolbar" }, readBtn, clearBtn, shareBtn),
@@ -360,7 +361,7 @@ export function mount(root: HTMLElement) {
     section(
       t("mode06.title"),
       h("p", { class: "muted small" }, t("mode06.desc")),
-      isCan ? null : h("p", { class: "muted small" }, t("mode06.onlyCan")),
+      isCan() ? null : h("p", { class: "muted small" }, t("mode06.onlyCan")),
       m06Btn,
       m06Box,
     ),
@@ -370,12 +371,13 @@ export function mount(root: HTMLElement) {
   renderFreeze();
   renderMode06();
   // Codes read before a language change come back described in the new language.
-  const off = on("dtcs", () => {
+  const refresh = () => {
     renderLists();
     renderFreeze();
     renderMode06();
-  });
-  return () => { disposed = true; off(); };
+  };
+  const offs = [on("dtcs", refresh), on("units", refresh), on("connection", updateCan)];
+  return () => { disposed = true; offs.forEach(off => off()); };
 }
 
 /** Describes the codes already on screen again in the current language. */

@@ -129,9 +129,10 @@ export function loadMaker(): Promise<void> {
 
 export async function chooseMakerModel(id: string | null) {
   if (notSaving() || state.deletingProfile) return;
+  const owner = profile().id;
   saveProfile({ makerModel: id });
   await loadMaker();
-  if ((profile().makerModel ?? null) !== id) return;
+  if (notSaving() || state.deletingProfile || profile().id !== owner || (profile().makerModel ?? null) !== id) return;
   // Parameters of the previous model are not read any more.
   const keys = state.liveKeys.filter((k) => !isMakerKey(k) || state.maker.has(k));
   if (keys.length === state.liveKeys.length) return;

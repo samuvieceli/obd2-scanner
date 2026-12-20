@@ -185,10 +185,14 @@ export function openReport(html: string, fileName?: string, keep?: () => Promise
       toast(t("common.saved", { path }), "ok");
       lastSavedPath = path;
       folderBtn.hidden = false;
-      if (keep && canImportVehicleData()) {
-        await keep();
-        keepBtn.disabled = true;
-        keepBtn.textContent = t("archive.saved");
+      if (keep && canImportVehicleData() && !historyMutateBlockReason()) {
+        try {
+          await keep();
+          keepBtn.disabled = true;
+          keepBtn.textContent = t("archive.saved");
+        } catch (error) {
+          toast(errorText(error), "error");
+        }
       }
     } catch (e) {
       if (typeof e === "object" && e && "code" in e && e.code === "pdf_unsupported") {
