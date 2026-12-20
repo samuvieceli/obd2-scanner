@@ -140,8 +140,7 @@ struct AppState {
     /// setup (headers, protocol, reset...): set it up again on leaving.
     terminal_changed_setup: AtomicBool,
     /// Set by the person to stop "Test my connection" (see optimize.rs).
-    link_test_cancel: AtomicBool,
-    link_test_running: AtomicBool,
+    link_test_cancel: Mutex<Option<Arc<AtomicBool>>>,
     /// Root app data directory (`config.json` lives here); `None` in headless tests.
     data_dir: Mutex<Option<std::path::PathBuf>>,
     /// Global privacy preference persisted in `<data_dir>/config.json`.

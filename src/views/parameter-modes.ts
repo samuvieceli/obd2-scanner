@@ -21,9 +21,9 @@ function table(rows: HTMLElement[]) {
   return h("div", { class: "table-scroll" }, h("table", { class: "table" }, h("tbody", null, rows)));
 }
 
-async function readMode(mode: Exclude<ParameterMode, "live">, connectionId: number) {
+async function readMode(mode: Exclude<ParameterMode, "live">, connectionId: number, linkRevision: number) {
   if (mode === "freeze") {
-    const result = await api.readFreezeParameters(getLang(), connectionId);
+    const result = await api.readFreezeParameters(getLang(), connectionId, linkRevision);
     if (!result.dtc) return h("p", { class: "muted" }, t("dtc.freezeFrameNone"));
     const rows = result.values.map(({ key, value }) => h("tr", null,
       h("th", { scope: "row" }, pidText(key).name, " ", pidTip(key)),
@@ -33,7 +33,7 @@ async function readMode(mode: Exclude<ParameterMode, "live">, connectionId: numb
       rows.length ? table(rows) : h("p", { class: "muted" }, t("dashboard.pickerNoData")));
   }
   if (mode === "tests") {
-    const tests = await api.readMode06(connectionId);
+    const tests = await api.readMode06(connectionId, linkRevision);
     if (!tests.length) return h("p", { class: "muted" }, t("mode06.none"));
     return table(tests.map((test) => h("tr", null,
       h("th", { scope: "row" }, monitorName(test), " · ", testName(test)),
@@ -41,7 +41,7 @@ async function readMode(mode: Exclude<ParameterMode, "live">, connectionId: numb
       h("td", null, t(`mode06.${mode06Result(test)}`)),
     )));
   }
-  const items = await api.readVehicleParameters(connectionId);
+  const items = await api.readVehicleParameters(connectionId, linkRevision);
   if (!items.length) return h("p", { class: "muted" }, t("dashboard.pickerNoData"));
   return table(items.map(([id, value]) => h("tr", null,
     h("th", { scope: "row" }, `09 ${twoDigits(id)}`, identityLabels[id] ? ` · ${t(identityLabels[id])}` : ""),
@@ -55,7 +55,7 @@ export function diagnosticParameterMode(mode: Exclude<ParameterMode, "live">): H
   const read = button(t("common.read"), async () => {
     const context = readingContext();
     if (!context.current()) return;
-    const view = await busy(read, () => readMode(mode, context.connectionId));
+    const view = await busy(read, () => readMode(mode, context.connectionId, context.linkRevision));
     if (view && results.isConnected && context.current()) {
       results.replaceChildren(view);
     }

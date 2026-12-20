@@ -240,16 +240,16 @@ pub(crate) fn record_alert_event_inner(
 pub(crate) fn record_alert_event(
     state: State<'_, AppState>,
     key: String,
-    connection_id: Option<u64>,
-    link_revision: Option<u64>,
-    recording_id: Option<String>,
+    connection_id: u64,
+    link_revision: u64,
+    recording_id: String,
 ) -> bool {
     record_alert_event_inner(
         &state,
         &key,
-        connection_id,
-        link_revision,
-        recording_id.as_deref(),
+        Some(connection_id),
+        Some(link_revision),
+        Some(&recording_id),
     )
 }
 
@@ -279,15 +279,15 @@ pub(crate) fn add_mark_inner(
 #[tauri::command]
 pub(crate) async fn add_mark(
     state: State<'_, AppState>,
-    connection_id: Option<u64>,
-    link_revision: Option<u64>,
-    recording_id: Option<String>,
+    connection_id: u64,
+    link_revision: u64,
+    recording_id: String,
 ) -> CmdResult<RecordingStatus> {
     add_mark_inner(
         &state,
-        connection_id,
-        link_revision,
-        recording_id.as_deref(),
+        Some(connection_id),
+        Some(link_revision),
+        Some(&recording_id),
     )
 }
 

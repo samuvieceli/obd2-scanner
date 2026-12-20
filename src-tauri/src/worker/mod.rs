@@ -53,7 +53,7 @@ type Job = Box<dyn FnOnce(&mut Elm327) + Send>;
 
 enum Msg {
     Run { job: Job, interrupts_live: bool },
-    SetLive(Vec<String>, bool, Option<PollingMode>),
+    SetLive(Vec<String>, bool, Option<PollingMode>, u64),
     Stop,
 }
 
@@ -277,9 +277,10 @@ impl Worker {
         keys: Vec<String>,
         on: bool,
         mode: Option<PollingMode>,
+        revision: u64,
     ) -> Result<(), ObdError> {
         self.tx
-            .send(Msg::SetLive(keys, on, mode))
+            .send(Msg::SetLive(keys, on, mode, revision))
             .map_err(|_| ObdError::NotConnected)
     }
 
@@ -362,7 +363,16 @@ fn apply(msg: Msg, link: &mut Link, rx: &Receiver<Msg>, ctx: &mut Ctx) -> bool {
                 link.vehicle_back(ctx, wait.recovered_state, 0);
             }
         }
-        Msg::SetLive(keys, on, mode) => {
+        Msg::SetLive(keys, on, mode, revision) => {
+            if link
+                .app
+                .state::<crate::AppState>()
+                .link_revision
+                .load(Ordering::Acquire)
+                != revision
+            {
+                return true;
+            }
             let prev_revision = ctx.live_revision;
             if !on {
                 link.elm.finish_live_reading();
@@ -1090,16 +1100,16 @@ mod tests {
             handle: None,
         };
         worker
-            .set_live(vec!["speed".into()], true, Some(PollingMode::Normal))
+            .set_live(vec!["speed".into()], true, Some(PollingMode::Normal), 7)
             .unwrap();
         assert!(
-            matches!(rx.try_recv(), Ok(Msg::SetLive(keys, true, Some(PollingMode::Normal))) if keys == ["speed"])
+            matches!(rx.try_recv(), Ok(Msg::SetLive(keys, true, Some(PollingMode::Normal), 7)) if keys == ["speed"])
         );
-        worker.set_live(vec!["rpm".into()], true, None).unwrap();
-        assert!(matches!(rx.try_recv(), Ok(Msg::SetLive(keys, true, None)) if keys == ["rpm"]));
+        worker.set_live(vec!["rpm".into()], true, None, 7).unwrap();
+        assert!(matches!(rx.try_recv(), Ok(Msg::SetLive(keys, true, None, 7)) if keys == ["rpm"]));
         drop(rx);
         assert!(matches!(
-            worker.set_live(vec![], false, Some(PollingMode::Normal)),
+            worker.set_live(vec![], false, Some(PollingMode::Normal), 7),
             Err(ObdError::NotConnected)
         ));
     }

@@ -564,7 +564,17 @@ impl Link {
                 match rx.recv_timeout(left) {
                     Ok(Msg::Stop) | Err(RecvTimeoutError::Disconnected) => return Flow::Stop,
                     Ok(Msg::Run { .. }) => {}
-                    Ok(Msg::SetLive(keys, on, mode)) => ctx.configure(keys, on, mode),
+                    Ok(Msg::SetLive(keys, on, mode, revision)) => {
+                        if self
+                            .app
+                            .state::<crate::AppState>()
+                            .link_revision
+                            .load(Ordering::Acquire)
+                            == revision
+                        {
+                            ctx.configure(keys, on, mode);
+                        }
+                    }
                     Err(RecvTimeoutError::Timeout) => break,
                 }
             }

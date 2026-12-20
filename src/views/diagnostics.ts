@@ -343,8 +343,8 @@ export function mount(root: HTMLElement) {
     const latest = diagnosticRequest("mode06");
     const current = () => !disposed && latest();
     if (!current()) return;
-    const connectionId = state.connectionId;
-    const r = await busy(m06Btn, () => api.readMode06(connectionId));
+    const { connectionId, linkRevision } = state;
+    const r = await busy(m06Btn, () => api.readMode06(connectionId, linkRevision));
     if (r && current()) {
       state.mode06 = r;
       renderMode06();
