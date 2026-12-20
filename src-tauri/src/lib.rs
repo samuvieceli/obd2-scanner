@@ -121,6 +121,8 @@ struct AppState {
     worker: Mutex<Option<Worker>>,
     connection_attempt: Mutex<Arc<AtomicBool>>,
     connection_io: Mutex<()>,
+    tearing_down: Mutex<bool>,
+    teardown_done: std::sync::Condvar,
     link_revision: Arc<AtomicU64>,
     optimization_update: AtomicU64,
     file_grants: Mutex<files::FileGrants>,
@@ -240,7 +242,7 @@ impl AppState {
             return Err(ObdError::NotConnected.into());
         }
         check_connection_attempt(open_cancelled)?;
-        let link_revision = self.link_revision.fetch_add(1, Ordering::Relaxed) + 1;
+        let link_revision = self.link_revision.fetch_add(1, Ordering::AcqRel) + 1;
         *lock_or_err(&self.adapter, "adapter")? = Some(adapter);
         *lock_or_err(&self.worker, "worker")? = Some(build_worker());
         Ok(link_revision)
@@ -272,7 +274,27 @@ impl AppState {
     }
 
     fn close_connection(&self, app: &AppHandle) {
-        let old = lock_for_teardown(&self.worker).take();
+        let mut closing = lock_for_teardown(&self.tearing_down);
+        if *closing {
+            // A concurrent exit must not wait indefinitely on the UI thread.
+            drop(self.teardown_done.wait_timeout_while(
+                closing,
+                std::time::Duration::from_secs(3),
+                |busy| *busy,
+            ));
+            return;
+        }
+        *closing = true;
+        drop(closing);
+        let old = {
+            let mut slot = lock_for_teardown(&self.worker);
+            let old = slot.take();
+            if let Some(worker) = &old {
+                lock_for_teardown(&worker.recording_gate()).suspended = true;
+                self.link_revision.fetch_add(1, Ordering::AcqRel);
+            }
+            old
+        };
         debug::suspend_vehicle_capture(self);
         drop(old);
         self.stop_active_recording(app);
@@ -280,6 +302,8 @@ impl AppState {
         *lock_for_teardown(&self.identity) = VehicleIdentity::default();
         self.terminal_changed_setup.store(false, Ordering::Relaxed);
         debug::set_demo_capture(false);
+        *lock_for_teardown(&self.tearing_down) = false;
+        self.teardown_done.notify_all();
     }
 
     fn is_demo(&self) -> bool {

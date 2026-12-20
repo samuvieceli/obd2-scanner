@@ -482,6 +482,22 @@ fn io_error(error: impl ToString) -> CmdError {
     CmdError::other("history_io", error)
 }
 
+/// Only the failed save explicitly discarded by the user may lose its metadata.
+pub(crate) fn discard_incomplete(state: &AppState, id: &str) -> CmdResult<()> {
+    if !valid_uuid(id) {
+        return Ok(());
+    }
+    let _io = lock_or_err(&state.history_io, "history_io")?;
+    let folder = root(state)?.join(id);
+    let meta = folder.join(META_FILE);
+    if path_exists_no_follow(&meta)? && !path_exists_no_follow(&folder.join(SESSION_FILE))? {
+        files::verify_target(&meta, false)?;
+        fs::remove_file(meta).map_err(io_error)?;
+        let _ = fs::remove_dir(folder);
+    }
+    Ok(())
+}
+
 fn root(state: &AppState) -> CmdResult<PathBuf> {
     state
         .history_dir

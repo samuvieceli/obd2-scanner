@@ -253,7 +253,7 @@ impl Link {
                 .app
                 .state::<crate::AppState>()
                 .link_revision
-                .load(Ordering::Relaxed),
+                .load(Ordering::Acquire),
             state,
             attempt: 0,
             next_in_s: 0,
@@ -269,7 +269,7 @@ impl Link {
             .app
             .state::<crate::AppState>()
             .link_revision
-            .load(Ordering::Relaxed);
+            .load(Ordering::Acquire);
         report_optimization(&self.app, self.connection_id, revision, &self.elm, &status);
     }
 
@@ -317,7 +317,7 @@ impl Link {
         self.app
             .state::<crate::AppState>()
             .link_revision
-            .fetch_add(1, Ordering::Relaxed);
+            .fetch_add(1, Ordering::AcqRel);
         self.suspend_capture();
         self.clear_optimization();
         self.generation += 1;
@@ -444,7 +444,7 @@ impl Link {
         self.app
             .state::<crate::AppState>()
             .link_revision
-            .fetch_add(1, Ordering::Relaxed);
+            .fetch_add(1, Ordering::AcqRel);
         self.suspend_capture();
         self.clear_optimization();
         self.generation += 1;
@@ -535,7 +535,7 @@ impl Link {
         self.app
             .state::<crate::AppState>()
             .link_revision
-            .fetch_add(1, Ordering::Relaxed);
+            .fetch_add(1, Ordering::AcqRel);
         self.suspend_capture();
         self.clear_optimization();
         let deadline = Instant::now() + health::RECONNECT_GIVE_UP;
