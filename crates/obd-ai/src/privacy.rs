@@ -897,23 +897,24 @@ pub(crate) fn hide_ipv6(s: &str, marker: &str) -> String {
             continue;
         }
         let parsed = |v: &str| v.len() >= 3 && v.parse::<std::net::Ipv6Addr>().is_ok();
-        let mut addr = candidate;
-        if !parsed(addr) {
-            if let Some((host, port)) = addr.rsplit_once(':')
-                && port.parse::<u16>().is_ok()
-                && parsed(host)
-            {
-                addr = host;
-            } else if parsed(addr.trim_matches(':')) {
-                addr = addr.trim_matches(':');
-            } else if let Some((_, suffix)) = addr.split_once(':')
-                && parsed(suffix)
-            {
-                addr = suffix;
-            } else {
-                continue;
-            }
-        }
+        let suffix = candidate.split_once(':').map(|(_, s)| s);
+        let Some(addr) = [Some(candidate), suffix]
+            .into_iter()
+            .flatten()
+            .find_map(|v| {
+                if parsed(v) {
+                    return Some(v);
+                }
+                let without_separator = v.trim_end_matches(':');
+                if parsed(without_separator) {
+                    return Some(without_separator);
+                }
+                let (host, port) = without_separator.rsplit_once(':')?;
+                (port.parse::<u16>().is_ok() && parsed(host)).then_some(host)
+            })
+        else {
+            continue;
+        };
         let begin = start + raw.find(addr).unwrap();
         let mut end = begin + addr.len();
         if b.get(end) == Some(&b'%') {
@@ -1382,6 +1383,8 @@ mod tests {
             f.text("OBDII MCP2515 ISO 9141 Dec 2026 P0301 U0100"),
             "OBDII MCP2515 ISO 9141 Dec 2026 P0301 U0100"
         );
+        assert_eq!(f.text("tcp:2001:db8::1:35000"), "tcp:[oculto]:35000");
+        assert_eq!(f.text("host:fe80::1:"), "host:[oculto]:");
         assert_eq!(f.text("fe80::1:35000"), "[oculto]:35000");
         assert_eq!(f.text("https://user:pass@site"), "https://[oculto]@site");
         assert_eq!(f.text("/home/Maria Silva/docs"), "/home/[oculto]/docs");
