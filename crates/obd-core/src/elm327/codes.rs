@@ -155,21 +155,25 @@ impl Elm327 {
         );
         check_errors(&lines)?;
         let mut msgs = assemble_messages(&lines);
-        // "Response pending" (7F 04 78): the unit is still erasing and will
-        // answer by itself. Wait once more for the real answer.
-        if msgs.iter().any(|m| m.starts_with(&[0x7F, 0x04, 0x78]))
-            && !msgs.iter().any(|m| m.first() == Some(&0x44))
-        {
-            self.log(LogDirection::Info, "unit is still working, waiting");
-            let deadline = self.command_deadline(wait)?;
-            match self.read_reply(deadline, None) {
-                Ok(raw) => {
-                    let more = clean_lines(&raw, "04");
-                    check_errors(&more)?;
-                    msgs.extend(assemble_messages(&more));
-                }
-                Err(ObdError::Timeout) => {}
-                Err(err) => return Err(err),
+        // A pending response is followed by the ECU's own reply. Never resend 04.
+        let pending = |batch: &[Vec<u8>]| {
+            batch.iter().any(|m| m.starts_with(&[0x7F, 0x04, 0x78]))
+                && !batch.iter().any(|m| m.first() == Some(&0x44))
+        };
+        if pending(&msgs) {
+            let wait_deadline = self.command_deadline(wait)?;
+            let mut remaining = 32;
+            while remaining > 0 && pending(&msgs) {
+                remaining -= 1;
+                self.log(LogDirection::Info, "unit is still working, waiting");
+                let raw = match self.read_reply(wait_deadline, None) {
+                    Ok(raw) => raw,
+                    Err(ObdError::Timeout) => break,
+                    Err(err) => return Err(err),
+                };
+                let more = clean_lines(&raw, "04");
+                check_errors(&more)?;
+                msgs = assemble_messages(&more);
             }
         }
         // Done only when a unit confirms (0x44); a refusal or anything else
@@ -583,6 +587,35 @@ mod tests {
     }
 
     #[test]
+    fn clear_bounds_pending_replies_and_stops_on_refusal_or_cancellation() {
+        for (count, last, expected) in [
+            (50, ReadStep::Bytes(b"44\r>".to_vec()), 0x78),
+            (2, ReadStep::Bytes(b"7F 04 22\r>".to_vec()), 0x22),
+            (2, ReadStep::Err(ObdError::NotConnected), 0),
+        ] {
+            let sent = Arc::new(Mutex::new(Vec::new()));
+            let mut steps = vec![
+                ReadStep::Bytes(b"41 0C 00 00\r>".to_vec()),
+                ReadStep::Bytes(b"41 0D 00\r>".to_vec()),
+            ];
+            steps.extend((0..count).map(|_| ReadStep::Bytes(b"7F 04 78\r>".to_vec())));
+            steps.push(last);
+            steps.push(ReadStep::Bytes(b"44\r>".to_vec()));
+            let transport = ClearTestTransport::new(sent.clone(), steps);
+            let mut elm = Elm327::new(Box::new(transport), ElmConfig::default());
+            match elm.clear_dtcs().unwrap_err() {
+                ObdError::NotConnected => assert_eq!(expected, 0),
+                ObdError::NegativeResponse(nrc) => assert_eq!(nrc, expected),
+                other => panic!("{other:?}"),
+            }
+            assert_eq!(
+                sent.lock().unwrap().iter().filter(|c| *c == "04").count(),
+                1
+            );
+        }
+    }
+
+    #[test]
     fn clear_dtcs_propagates_fatal_errors_after_response_pending_without_retrying() {
         let cfg = ElmConfig {
             command_timeout_ms: 100,
@@ -616,6 +649,7 @@ mod tests {
                 ReadStep::Bytes(b"41 0C 00 00\r>".to_vec()),
                 ReadStep::Bytes(b"41 0D 00\r>".to_vec()),
                 ReadStep::Bytes(b"7F 04 78\r>".to_vec()),
+                ReadStep::Bytes(b"7F 04 78\r>".to_vec()),
                 ReadStep::Err(ObdError::Connection("disconnected".into())),
             ],
         );
@@ -633,6 +667,7 @@ mod tests {
             vec![
                 ReadStep::Bytes(b"41 0C 00 00\r>".to_vec()),
                 ReadStep::Bytes(b"41 0D 00\r>".to_vec()),
+                ReadStep::Bytes(b"7F 04 78\r>".to_vec()),
                 ReadStep::Bytes(b"7F 04 78\r>".to_vec()),
                 ReadStep::Bytes(b"44\r>".to_vec()),
             ],
