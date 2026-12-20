@@ -629,6 +629,7 @@ flowchart LR
         files[("Files you save")]
     end
     prefs["Preferences, profiles,<br/>alerts, units, theme, language"] --> ls
+    carChange["Switch cars"] --> resetRun["End run and load the selected test"] --> perfres
     perfres["Performance results<br/>(per profile)"] --> ls
     fillsum["Trip A/B and sum since the<br/>full tank (per profile)"] --> ls
     drv["Trip history<br/>and the chosen performance test"] --> ls

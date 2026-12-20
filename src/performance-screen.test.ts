@@ -5,7 +5,8 @@ import { api } from "./api";
 import { setLang } from "./i18n";
 import { loadPerfResults, savePerfResults, type PerfResult } from "./perf";
 import { newProfile, savePrefs } from "./prefs";
-import { pushFrame, state } from "./store";
+import { saveUnits } from "./units";
+import { emit, hasActiveTest, pushFrame, state } from "./store";
 import { mount } from "./views/performance";
 
 const run = (profileId: string, at: number, test = "0-100") => ({ profileId, at, test, timeS: 8, distanceM: 100, sampleHz: 10, avgG: 0.3 }) as PerfResult;
@@ -41,6 +42,34 @@ it("a new result of one car drops the oldest stored result, not the newest of an
   expect(after.some((r) => r.profileId === "b")).toBe(true);
   expect(after.some((r) => r.at === 1)).toBe(false);
   expect(after.at(-1)?.profileId).toBe("a");
+});
+
+it("keeps a run on rename, switches history and test on car change, and updates units", () => {
+  const a = newProfile("Car A", "a");
+  const b = newProfile("Car B", "b");
+  b.perfTest = "40-80";
+  savePrefs({ profiles: [a, b] });
+  savePerfResults([run("a", 1), run("b", 2, "40-80")]);
+  stop = mount(document.body);
+  for (let t_ms = 0; t_ms <= 5000; t_ms += 200) {
+    pushFrame({ t_ms, values: { speed: Math.max(0, (t_ms - 3100) / 100) }, deferred: [], missing: [], rate_hz: 5 } as never);
+  }
+  expect(hasActiveTest()).toBe(true);
+  savePrefs({ profiles: [{ ...a, name: "Renamed" }, b] });
+  emit("profile");
+  expect(document.body.textContent).toContain("Renamed");
+  expect(hasActiveTest()).toBe(true);
+  savePrefs({ activeProfile: "b" });
+  emit("profile");
+  expect(hasActiveTest()).toBe(false);
+  expect(document.body.textContent).toContain("Car B");
+  expect(document.querySelector("tbody")?.textContent).toContain("40–80");
+  expect(document.querySelectorAll<HTMLInputElement>("[name=perf-test]")[2].checked).toBe(true);
+  saveUnits({ speed: "mph" });
+  expect(document.querySelector(".perf-live .unit")?.textContent).toContain("mph");
+  expect(document.querySelector(".perf-card h2")?.textContent).toContain("mph");
+  expect(document.querySelector("tbody")?.textContent).toContain("mph");
+  saveUnits({ speed: "km/h" });
 });
 
 it("opens with a result of an unknown test and keeps it stored", () => {
