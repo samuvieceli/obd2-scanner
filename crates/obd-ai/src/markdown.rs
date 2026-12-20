@@ -245,13 +245,13 @@ impl Export<'_> {
     fn snapshot(&self, captured: Option<read::DebugCapture>) -> Result<Snapshot> {
         let mut r = Redactor::for_export(self.privacy, self.profile_name, self.vin);
         r.add_names(self.extra_names.iter().copied());
-        if let Some(s) = self.session {
-            r.learn(&serde_json::json!({"vehicle": s.vehicle, "diagnostics": s.diagnostics, "events": s.events}));
-        }
         if let Some(report) = self.report {
             r.learn(
                 &serde_json::json!({"vehicle":report.vehicle,"diagnostics":report.diagnostics}),
             );
+        }
+        if let Some(s) = self.session {
+            r.learn(&serde_json::json!({"vehicle": s.vehicle, "diagnostics": s.diagnostics, "events": s.events}));
         }
         let diary = if let Some((root, id)) = self.debug {
             let capture = match captured {
