@@ -23,7 +23,11 @@ pub struct Frame {
     pub t_ms: u64,
     pub values: Values,
     /// Parameters queried in this cycle that did not supply a value.
-    #[serde(default, skip_serializing_if = "<[String]>::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "<[String]>::is_empty",
+        deserialize_with = "deserialize_missing_list"
+    )]
     pub missing: Box<[String]>,
     /// Time between the speed request's answer and the end of this cycle.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -64,6 +68,11 @@ impl Frame {
 
 fn is_false(value: &bool) -> bool {
     !*value
+}
+
+fn deserialize_missing_list<'de, D: Deserializer<'de>>(d: D) -> Result<Box<[String]>, D::Error> {
+    format::deserialize_bounded_seq(d, MAX_SESSION_KEYS, "too many missing keys in one frame")
+        .map(Vec::into_boxed_slice)
 }
 
 fn deserialize_sample_ages<'de, D: Deserializer<'de>>(d: D) -> Result<Box<[u64]>, D::Error> {
