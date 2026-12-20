@@ -1,3 +1,4 @@
+import { normalizeVin } from "./vin";
 // Diagnostic reads saved with each recording, so its report can be made
 // later from the file alone: vehicle data, trouble codes with the freeze
 // frame, readiness and Mode 06 at the start, and the codes, readiness and
@@ -49,9 +50,10 @@ async function capture(moment: "start" | "end", id: string, connectionId: number
     snap.vehicle = await attempt(api.readVehicleInfo);
     if (!current()) return;
     if (snap.vehicle) {
-      const vin = state.vehicle?.identity.vin;
-      if (vin && snap.vehicle.identity.vin && vin !== snap.vehicle.identity.vin) return;
-      if (!vin || snap.vehicle.identity.vin) state.vehicle = snap.vehicle;
+      const vin = normalizeVin(state.vehicle?.identity.vin);
+      const incoming = normalizeVin(snap.vehicle.identity.vin);
+      if (vin && incoming && vin !== incoming) return;
+      if (!vin || incoming) state.vehicle = snap.vehicle;
     }
   }
   const latestCodes = diagnosticRequest("dtcs");

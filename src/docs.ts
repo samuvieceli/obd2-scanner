@@ -193,9 +193,12 @@ export type LinkTarget =
 
 /** Where a link inside the document `from` (a repository path) leads. */
 export function resolveLink(href: string, from: string, lang: Lang): LinkTarget {
-  if (/^[a-z][a-z0-9+.-]*:/i.test(href)) return { kind: "external", url: href };
+  if (/^[a-z][a-z0-9+.-]*:/i.test(href)) {
+    return /^(?:https?|mailto):/i.test(href) ? { kind: "external", url: href } : { kind: "anchor", id: "" };
+  }
   const [path, hash] = splitHash(href);
-  const anchor = hash ? decodeURIComponent(hash) : undefined;
+  let anchor = hash;
+  try { if (hash) anchor = decodeURIComponent(hash); } catch { /* Keep the literal anchor. */ }
   if (!path) return { kind: "anchor", id: anchor ?? "" };
   const target = joinPath(from, path);
   const doc = docsFor(lang).find((d) => d.file === target);

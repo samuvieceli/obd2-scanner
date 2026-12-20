@@ -123,7 +123,7 @@ function judge(pre: Trace, post: Trace | undefined, wide: boolean): Pick<O2Resul
     catalyst = { grade: "warn", id: "post_flat" };
   } else if (post.amp < 0.25) {
     catalyst = post.mean < 0.2 ? { grade: "warn", id: "post_low" } : { grade: "ok", id: "cat_ok" };
-  } else if (wide ? post.crossPer10s >= 3 && post.amp >= 0.4 : post.crossPer10s >= 0.6 * pre.crossPer10s && post.amp >= 0.4) {
+  } else if (wide ? post.crossPer10s >= 3 && post.amp >= 0.4 : pre.crossPer10s > 0 && post.crossPer10s >= 0.6 * pre.crossPer10s && post.amp >= 0.4) {
     catalyst = { grade: "bad", id: "cat_weak" };
   } else {
     catalyst = { grade: "warn", id: "cat_unclear" };

@@ -398,7 +398,7 @@ export function decimalsFor(key: string): number {
 
 /** Formats a value in the unit shown on screen (without the unit). */
 export function fmtValue(key: string, v: number | undefined): string {
-  if (v === undefined || Number.isNaN(v)) return "—";
+  if (v === undefined || !Number.isFinite(v)) return "—";
   const named = stateLabel(key, v);
   if (named !== null) return named;
   return fmtNum(displayValue(key, v), decimalsFor(key));

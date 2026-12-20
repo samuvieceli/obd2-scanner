@@ -94,6 +94,7 @@ export class TrimMap {
   private lastCell?: Cell;
 
   push(s: TrimSample) {
+    if ([s.t, s.rpm, s.load, s.stft, s.ltft].some(v => v !== undefined && !Number.isFinite(v))) return;
     const dt = s.t !== undefined && this.lastT !== undefined ? s.t - this.lastT : 0;
     const previous = this.lastCell;
     this.lastCell = undefined;

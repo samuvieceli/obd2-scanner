@@ -158,6 +158,7 @@ export async function loadLog(id: string, { strict = false, expected }: { strict
         if ("log" in rec) return rec.log;
         const log: JourneyLog = { keys: rec.keys, rows: [], breaks: [] };
         for (const batch of batches.result as Batch[]) {
+          if (batch.from !== log.rows.length) return null;
           if (batch.fuelSources) {
             const sources = log.fuelSources ??= [];
             batch.fuelSources.forEach((method,i) => { sources[batch.from+i] = method; });

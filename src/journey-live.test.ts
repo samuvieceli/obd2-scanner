@@ -124,6 +124,18 @@ describe("live trips", () => {
     if (!changed) expect(io.setLive).toHaveBeenLastCalledWith(store.readKeys(), false, undefined, store.state.connectionId);
   });
 
+  it("aborts when the link changes during the first write", async () => {
+    const { store, journey } = await setup();
+    io.saveJourney.mockImplementationOnce(async () => {
+      store.state.linkRevision++;
+      return "saved";
+    });
+    await expect(journey.startJourney()).rejects.toMatchObject({ code: "journey_start_changed" });
+    expect(journey.active).toBeNull();
+    expect(store.state.journeyActive).toBe(false);
+    expect(io.setLive).toHaveBeenCalledTimes(1);
+  });
+
   it("ignores out-of-range ethanol readings when rebuilding totals", async () => {
     const { journey, prefs } = await setup();
     prefs.saveProfile({ fuel: "auto" });

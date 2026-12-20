@@ -189,8 +189,8 @@ function unitVins(d: CheckData): CheckItem {
 function odometer(d: CheckData): CheckItem {
   const odo = d.counters?.odometer;
   // 0 is what a unit that does not keep the odometer answers.
-  if (odo === undefined || odo <= 0) return item("odometer", "identity", "unknown", {}, "notSupported");
-  if (d.dashKm === undefined) return item("odometer", "identity", "unknown", { odo: Math.round(odo) }, "noDash");
+  if (odo === undefined || !Number.isFinite(odo) || odo <= 0) return item("odometer", "identity", "unknown", {}, "notSupported");
+  if (d.dashKm === undefined || !Number.isFinite(d.dashKm)) return item("odometer", "identity", "unknown", { odo: Math.round(odo) }, "noDash");
   const diff = Math.abs(odo - d.dashKm);
   const allowed = Math.max(ODO_TOLERANCE_KM, d.dashKm * ODO_TOLERANCE_SHARE);
   const values = { odo: Math.round(odo), dash: Math.round(d.dashKm), diff: Math.round(diff) };
@@ -319,7 +319,7 @@ const fromGrade = (g: "ok" | "warn" | "bad"): Light => g;
 const volts = (v: number) => Math.round(v * 100) / 100;
 
 function batteryRest(d: CheckData): CheckItem {
-  if (d.restV === undefined) return item("battery_rest", "electrical", "unknown", {}, "notRead");
+  if (d.restV === undefined || !Number.isFinite(d.restV)) return item("battery_rest", "electrical", "unknown", {}, "notRead");
   if (d.engineWasRunning) return item("battery_rest", "electrical", "unknown", { v: volts(d.restV) }, "engineRunning");
   // Read with the ignition on (step 2 needs it): lower limits.
   const r = gradeRest(d.restV, true);
@@ -328,7 +328,7 @@ function batteryRest(d: CheckData): CheckItem {
 
 function crank(d: CheckData): CheckItem {
   if (d.crank === undefined) return item("crank", "electrical", "unknown", {}, "notRead");
-  if (d.crank === null) return item("crank", "electrical", "unknown", {}, "missed");
+  if (d.crank === null || !Number.isFinite(d.crank.volts) || !Number.isFinite(d.crank.samples)) return item("crank", "electrical", "unknown", {}, "missed");
   const r = gradeCrank(d.crank.volts, d.crank.samples);
   // Two or three readings during the start may miss the real lowest point:
   // a good-looking value proves little, a bad one still counts.
@@ -337,7 +337,7 @@ function crank(d: CheckData): CheckItem {
 }
 
 function charging(d: CheckData): CheckItem {
-  if (d.idleV === undefined) return item("charging", "electrical", "unknown", {}, "notRead");
+  if (d.idleV === undefined || !Number.isFinite(d.idleV)) return item("charging", "electrical", "unknown", {}, "notRead");
   // Smart charging (12.6–13.2 V) is green with a note, as on every screen (limits.ts).
   const r = gradeCharge(d.idleV);
   return item("charging", "electrical", fromGrade(r.grade), { v: volts(d.idleV) }, r.note ?? r.grade);
@@ -516,7 +516,7 @@ export class IdleCollector {
     }
     if (!running) return;
     this.start ??= t;
-    if (v.coolant !== undefined) this.maxCoolant = Math.max(this.maxCoolant ?? -Infinity, v.coolant);
+    if (v.coolant !== undefined && Number.isFinite(v.coolant)) this.maxCoolant = Math.max(this.maxCoolant ?? -Infinity, v.coolant);
     if (!warm || (v.speed !== undefined && v.speed > 3)) return;
     this.add(0, t, v.stft1, v.ltft1);
     this.add(1, t, v.stft2, v.ltft2);
@@ -528,7 +528,7 @@ export class IdleCollector {
 
   /** Seconds of running engine seen so far. */
   elapsed(t: number | undefined): number {
-    return this.start === undefined || t === undefined ? 0 : t - this.start;
+    return this.start === undefined || t === undefined || !Number.isFinite(t) ? 0 : Math.max(0, t - this.start);
   }
 
   get running(): boolean {
