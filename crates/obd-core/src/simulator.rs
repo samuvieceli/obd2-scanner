@@ -198,7 +198,7 @@ const SUPPORTED: &[u8] = &[
 
 impl Simulator {
     pub fn new(mut opts: SimulatorOptions) -> Self {
-        if opts.time_scale <= 0.0 {
+        if !opts.time_scale.is_finite() || opts.time_scale <= 0.0 {
             opts.time_scale = 1.0;
         }
         Self {
@@ -482,6 +482,9 @@ impl Simulator {
             .to_ascii_uppercase();
         if cmd.is_empty() {
             return vec![];
+        }
+        if !cmd.is_ascii() {
+            return vec!["?".into()];
         }
         if let Some(at) = cmd.strip_prefix("AT") {
             return self.handle_at(at);

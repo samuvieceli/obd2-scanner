@@ -87,7 +87,7 @@ impl FaultWatch {
         stored: Option<&[String]>,
         pending: Option<&[String]>,
     ) -> Vec<Fault> {
-        let mut faults = Vec::new();
+        let mut faults: Vec<Fault> = Vec::new();
         for (list, previous, kind) in [
             (stored, self.stored.as_ref(), "dtc_stored"),
             (pending, self.pending.as_ref(), "dtc_pending"),
@@ -99,7 +99,9 @@ impl FaultWatch {
                     let promoted = kind == "dtc_stored"
                         && self.pending.as_ref().is_some_and(|p| p.contains(code))
                         && self.stored.as_ref().is_some_and(|p| !p.contains(code));
-                    if promoted || (!known && self.reported.insert(code.clone())) {
+                    if (promoted && !faults.iter().any(|f| f.code == *code))
+                        || (!known && self.reported.insert(code.clone()))
+                    {
                         faults.push(Fault {
                             kind,
                             code: code.clone(),

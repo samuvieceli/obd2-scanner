@@ -278,7 +278,7 @@ impl BleTransport {
                     Ok::<_, ObdError>((peripheral, w, n, stream))
                 };
                 let mut opening = std::pin::pin!(opening);
-                let deadline = Instant::now() + timeout;
+                let deadline = Instant::now().checked_add(timeout).ok_or(ObdError::Timeout)?;
                 loop {
                     if cancelled.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed))
                     {
