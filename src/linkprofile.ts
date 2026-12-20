@@ -363,7 +363,7 @@ export function parseLinkFile(text: string, now = Date.now()): { recipe: LinkRec
   const clean: LinkFit = { adapterName: cleanText(f.adapterName), adapterVersion: cleanText(f.adapterVersion), protocol: f.protocol, make: cleanText(f.make), model: cleanText(f.model) };
   return {
     recipe: {
-      id: `i${now.toString(36)}`,
+      id: typeof crypto !== "undefined" && typeof crypto.randomUUID === "function" ? `i-${crypto.randomUUID()}` : `i${now.toString(36)}`,
       name: cleanText(v.name) || fitName(clean),
       fit: clean,
       rule: { shortGroups: rule.shortGroups as boolean, responseCount: rule.responseCount as boolean },

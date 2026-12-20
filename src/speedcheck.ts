@@ -33,7 +33,7 @@ export class SpeedFilter {
 
   /** `t` in seconds. Returns the speed to use, or undefined to skip this sample. */
   push(t: number, v: number | undefined, readAt?: number): number | undefined {
-    if (v === undefined || !Number.isFinite(v)) return undefined;
+    if (v === undefined || !Number.isFinite(v) || v < 0) return undefined;
     if (readAt !== undefined && this.seen && this.seen.readAt === readAt && this.seen.v === v) return this.seen.result;
     const result = this.judge(t, v);
     this.seen = readAt === undefined ? null : { readAt, v, result };

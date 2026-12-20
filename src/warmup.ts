@@ -15,7 +15,7 @@ export type WarmState = "cold" | "warming" | "ready" | "hot";
 export const COLD_BELOW_C = 60;
 export const READY_FROM_C = 80;
 export const OIL_READY_FROM_C = 70;
-export const HOT_FROM_C = 110;
+export const HOT_FROM_C = 108;
 
 /** Warm-up state, or undefined without a coolant reading. */
 export function warmState(coolant: number | undefined, oil?: number, hotFromC = HOT_FROM_C): WarmState | undefined {

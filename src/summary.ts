@@ -53,8 +53,8 @@ export interface DriveSummary {
   reason: "engine_off" | "disconnected";
 }
 
-const max = (a: number | undefined, b: number | undefined) => (b === undefined ? a : a === undefined ? b : Math.max(a, b));
-const min = (a: number | undefined, b: number | undefined) => (b === undefined ? a : a === undefined ? b : Math.min(a, b));
+const max = (a: number | undefined, b: number | undefined) => (b === undefined || !Number.isFinite(b) ? a : a === undefined || !Number.isFinite(a) ? b : Math.max(a, b));
+const min = (a: number | undefined, b: number | undefined) => (b === undefined || !Number.isFinite(b) ? a : a === undefined || !Number.isFinite(a) ? b : Math.min(a, b));
 
 /** Battery voltage averaged over the last 10 s of the timeline. */
 export class VoltageAverage {

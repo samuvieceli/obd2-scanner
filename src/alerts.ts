@@ -246,6 +246,7 @@ export function initAlerts(): () => void {
     emit("alerts");
   };
   let replaying = state.playback;
+  let lastRecordingId: string | null = state.recording.recording ? state.recording.activeId : null;
   const offs = [
     on("frame", check),
     on("alert-rules", reconcileRules),
@@ -272,6 +273,13 @@ export function initAlerts(): () => void {
       if (state.playback !== replaying) {
         replaying = state.playback;
         resetSessionHistory();
+      }
+    }),
+    on("recording", () => {
+      const nextId = state.recording.recording ? state.recording.activeId : null;
+      if (nextId !== lastRecordingId) {
+        if (nextId) lastAlert.clear();
+        lastRecordingId = nextId;
       }
     }),
     on("connection", () => {

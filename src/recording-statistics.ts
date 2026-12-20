@@ -34,23 +34,24 @@ export interface ReadingStatistics {
 }
 
 function summarize(values: number[]): ReadingStatistics | null {
-  if (!values.length) return null;
-  values.sort((a, b) => a - b);
+  const finite = values.filter((v) => Number.isFinite(v));
+  if (!finite.length) return null;
+  finite.sort((a, b) => a - b);
   let mean = 0;
   let squares = 0;
-  values.forEach((value, index) => {
+  finite.forEach((value, index) => {
     const delta = value - mean;
     mean += delta / (index + 1);
     squares += delta * (value - mean);
   });
   const percentile = (p: number) => {
-    const position = p * (values.length - 1);
+    const position = p * (finite.length - 1);
     const lower = Math.floor(position);
-    return values[lower] + (values[Math.ceil(position)] - values[lower]) * (position - lower);
+    return finite[lower] + (finite[Math.ceil(position)] - finite[lower]) * (position - lower);
   };
   return {
-    count: values.length, min: values[0], max: values[values.length - 1], mean,
-    median: percentile(0.5), deviation: Math.sqrt(Math.max(0, squares / values.length)),
+    count: finite.length, min: finite[0], max: finite[finite.length - 1], mean,
+    median: percentile(0.5), deviation: Math.sqrt(Math.max(0, squares / finite.length)),
     p5: percentile(0.05), p95: percentile(0.95),
   };
 }
