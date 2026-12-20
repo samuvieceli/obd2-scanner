@@ -24,17 +24,38 @@ impl TcpTransport {
         let addresses = if let Ok(ip) = host.parse::<IpAddr>() {
             vec![SocketAddr::new(ip, port)]
         } else {
+            use std::sync::atomic::{AtomicUsize, Ordering};
+            const MAX_DNS_LOOKUPS: usize = 4;
+            static ACTIVE_DNS: AtomicUsize = AtomicUsize::new(0);
+            struct DnsSlot;
+            impl Drop for DnsSlot {
+                fn drop(&mut self) {
+                    ACTIVE_DNS.fetch_sub(1, Ordering::AcqRel);
+                }
+            }
+            if ACTIVE_DNS
+                .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+                    (n < MAX_DNS_LOOKUPS).then_some(n + 1)
+                })
+                .is_err()
+            {
+                return Err(unreachable(&"too many DNS lookups already in progress"));
+            }
             let (tx, rx) = mpsc::sync_channel(1);
             let host = host.to_owned();
             std::thread::Builder::new()
                 .name("obd-dns".into())
                 .spawn(move || {
+                    let _slot = DnsSlot;
                     let result = (host.as_str(), port)
                         .to_socket_addrs()
                         .map(Iterator::collect::<Vec<_>>);
                     let _ = tx.send(result);
                 })
-                .map_err(|e| unreachable(&e))?;
+                .map_err(|e| {
+                    ACTIVE_DNS.fetch_sub(1, Ordering::AcqRel);
+                    unreachable(&e)
+                })?;
             rx.recv_timeout(timeout)
                 .map_err(|e| unreachable(&e))?
                 .map_err(|e| unreachable(&e))?
@@ -113,8 +134,10 @@ impl Transport for TcpTransport {
                 }
             }
         }
-        self.stream.set_nonblocking(false)?;
-        result
+        let nb = self.stream.set_nonblocking(false);
+        result?;
+        nb?;
+        Ok(())
     }
 
     fn describe(&self) -> String {

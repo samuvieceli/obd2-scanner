@@ -607,10 +607,15 @@ impl Elm327 {
                 .iter()
                 .any(|line| is_reset_banner(line))
         {
-            // An unexpected adapter reboot drops temporary ATSH/ATCRA addressing.
-            // Clear the cached addressing so the next request reconfigures it.
+            // An unexpected adapter reboot drops temporary ATSH/ATCRA addressing,
+            // headers and active optimization (while preserving `wanted_optimization`
+            // so callers can reapply it after recovery).
             self.addressing = None;
             self.addressing_ready = true;
+            self.restore_headers = false;
+            self.live_route = None;
+            self.clear_route_state();
+            self.drop_optimization_to_standard();
         }
         Ok(reply)
     }

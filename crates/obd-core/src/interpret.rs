@@ -307,7 +307,6 @@ impl Interpreter {
             }
             return;
         }
-        self.missing.remove(key);
         let h = if let Some(series) = self.history.get_mut(key) {
             series
         } else {
@@ -316,6 +315,7 @@ impl Interpreter {
         if h.back().is_some_and(|(prev_t, _)| t < *prev_t) {
             return;
         }
+        self.missing.remove(key);
         h.push_back((t, value));
         while h.front().is_some_and(|(ts, _)| t - ts > WINDOW_S) {
             h.pop_front();
@@ -1185,7 +1185,10 @@ impl Interpreter {
             .iter()
             .any(|k| self.latest(k).is_some());
         if spark && let Some(map) = self.window("intake_map", 15.0) {
-            let baro = self.latest("baro_pressure").unwrap_or(101.0);
+            let baro = self
+                .latest("baro_pressure")
+                .filter(|&b| (50.0..=120.0).contains(&b))
+                .unwrap_or(101.0);
             if self.hyst(
                 "idle_vacuum_low",
                 map.dt >= 12.0 && self.sustained("intake_map", 15.0, |m| m > 0.7 * baro),
@@ -1419,7 +1422,7 @@ impl Interpreter {
         // have happened in the last 100 s.
         let unverified_lean = out.iter().any(|f| {
             f.id.starts_with("mixture_unverified_")
-                && f.values.get("total").is_some_and(|t| *t > 10.0)
+                && f.values.get("total").is_some_and(|t| *t > 8.0)
         });
         if hot
             && !self.fuel_cut(100.0)
@@ -3118,5 +3121,36 @@ mod tests {
         }
         let found = i.evaluate();
         assert!(found.iter().any(|f| f.id == "coolant_overheat"));
+    }
+
+    #[test]
+    fn out_of_order_sample_does_not_clear_missing_flag() {
+        let mut i = Interpreter::new();
+        i.push("battery_voltage", 9.0, 14.0);
+        i.mark_missing(10.0, &["battery_voltage".into()]);
+        assert_eq!(i.latest("battery_voltage"), None);
+
+        // Late sample older than 9.0 must be dropped without clearing `missing`.
+        i.push("battery_voltage", 8.5, 13.9);
+        assert_eq!(i.latest("battery_voltage"), None);
+
+        // Fresh in-order sample clears `missing` and becomes visible.
+        i.push("battery_voltage", 11.0, 14.1);
+        assert_eq!(i.latest("battery_voltage"), Some(14.1));
+    }
+
+    #[test]
+    fn implausible_baro_does_not_trigger_idle_vacuum_low() {
+        let mut i = Interpreter::new();
+        for s in 0..=20 {
+            let t = s as f64;
+            i.push("rpm", t, 800.0);
+            i.push("speed", t, 0.0);
+            i.push("coolant_temp", t, 90.0);
+            i.push("stft_b1", t, 0.0);
+            i.push("intake_map", t, 30.0);
+            i.push("baro_pressure", t, 0.0);
+        }
+        assert!(!i.evaluate().iter().any(|f| f.id == "idle_vacuum_low"));
     }
 }

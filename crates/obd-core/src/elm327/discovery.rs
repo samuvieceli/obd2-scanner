@@ -138,22 +138,36 @@ impl Elm327 {
             supported.extend(decode_supported(0x00, &m[2..]));
         }
 
-        if let Ok(lines) = self.command("ATDPN") {
-            if lines.iter().any(|line| is_reset_banner(line)) {
-                return Err(ObdError::AdapterReset);
+        match self.command("ATDPN") {
+            Ok(lines) => {
+                if lines.iter().any(|line| is_reset_banner(line)) {
+                    return Err(ObdError::AdapterReset);
+                }
+                self.info.protocol_number = lines.first().cloned().unwrap_or_default();
             }
-            self.info.protocol_number = lines.first().cloned().unwrap_or_default();
+            Err(error @ (ObdError::AdapterReset | ObdError::NotConnected)) => {
+                return Err(error);
+            }
+            Err(error) if self.link_lost() => return Err(error),
+            Err(_) => {}
         }
-        if let Ok(lines) = self.command("ATDP") {
-            if lines.iter().any(|line| is_reset_banner(line)) {
-                return Err(ObdError::AdapterReset);
+        match self.command("ATDP") {
+            Ok(lines) => {
+                if lines.iter().any(|line| is_reset_banner(line)) {
+                    return Err(ObdError::AdapterReset);
+                }
+                // A "?" means the clone does not know ATDP: say nothing instead.
+                self.info.protocol = lines
+                    .first()
+                    .filter(|l| l.as_str() != "?")
+                    .cloned()
+                    .unwrap_or_default();
             }
-            // A "?" means the clone does not know ATDP: say nothing instead.
-            self.info.protocol = lines
-                .first()
-                .filter(|l| l.as_str() != "?")
-                .cloned()
-                .unwrap_or_default();
+            Err(error @ (ObdError::AdapterReset | ObdError::NotConnected)) => {
+                return Err(error);
+            }
+            Err(error) if self.link_lost() => return Err(error),
+            Err(_) => {}
         }
         // Some clones answer "?" or a description to ATDPN: work the number
         // out from the ATDP text, or CAN cars would be treated as older ones.
@@ -356,7 +370,7 @@ impl Elm327 {
                 self.info.remembered_protocol = Some(true);
                 return Ok(Some(first));
             }
-            Err(error) if self.link_lost() || matches!(error, ObdError::AdapterReset) => {
+            Err(error) if self.link_lost() || !Self::worth_retrying(&error) => {
                 return Err(error);
             }
             _ => {}
@@ -399,8 +413,7 @@ impl Elm327 {
             }
             match self.first_contact(per_try) {
                 Ok(f) => return Ok(f),
-                Err(e @ ObdError::AdapterReset) => return Err(e),
-                Err(e) if self.link_lost() => return Err(e),
+                Err(e) if self.link_lost() || !Self::worth_retrying(&e) => return Err(e),
                 Err(e) => last = e,
             }
         }
