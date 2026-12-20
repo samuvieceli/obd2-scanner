@@ -53,7 +53,7 @@ Install the driver of the cable's chip (usually FTDI, CH340 or CP2102), plug it 
 
 ## 4. Wi-Fi adapter
 
-Connect the computer to the adapter's Wi-Fi network (e.g. `WiFi_OBDII`). Use the IP `192.168.0.10` and port `35000` (the default for most). Some use `192.168.4.1` port `35000`.
+Connect the computer to the adapter's Wi-Fi network (e.g. `WiFi_OBDII`). Use the IP `192.168.0.10` and port `35000` (the default for most). Some use `192.168.4.1` port `35000`. Enter the adapter address to enable **Connect**.
 
 ## 5. Head-up display (HUD)
 

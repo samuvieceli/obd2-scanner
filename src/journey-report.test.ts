@@ -4,7 +4,7 @@ import { setLang, t } from "./i18n";
 import { analyze, type JourneyLog } from "./journey";
 import type { JourneyMeta } from "./journey-store";
 import { addDrive, clearDrives } from "./drives";
-import { profile } from "./prefs";
+import { newProfile, prefs, profile, savePrefs } from "./prefs";
 import { setExportPrivacy } from "./privacy";
 import { emit, state } from "./store";
 import { saveUnits } from "./units";
@@ -112,6 +112,15 @@ it("uses confirmSheet to clear automatic drives, blocks mutation when notSaving,
   const el = driveHistorySection(offs);
   document.body.append(el);
   try {
+    const before = prefs();
+    const other = newProfile("Other car", "other");
+    savePrefs({ profiles: [...before.profiles, other], activeProfile: other.id });
+    emit("profile");
+    expect(el.querySelector("h2")?.textContent).toContain(other.name);
+    expect(el.textContent).toContain(t("history.empty"));
+    savePrefs(before);
+    emit("profile");
+    expect(el.querySelector("h2")?.textContent).toContain(p.name);
     const clearBtn = [...el.querySelectorAll("button")].find((b) => b.textContent === t("history.clear"))!;
     expect(clearBtn.disabled).toBe(false);
     // Cancel in confirmSheet keeps the drive

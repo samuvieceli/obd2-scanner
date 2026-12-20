@@ -72,6 +72,7 @@ interface Run {
   done: Set<Step>;
   origin?: { connectionId: number; linkRevision: number; demo: boolean; unsaved: boolean; vin?: string | null; profileId?: string };
   driveId?: string;
+  vehicleChanged?: boolean;
   result?: { check: SavedCheck; stored: boolean };
 }
 
@@ -86,7 +87,7 @@ const vehicleReady = () =>
   state.connection === "connected" && !state.link && !state.vehicleError && !state.identifyingVehicle && !state.playback;
 
 const matchesOrigin = (r: Run) =>
-  vehicleReady() && r.origin?.connectionId === state.connectionId && r.origin.linkRevision === state.linkRevision;
+  !r.vehicleChanged && vehicleReady() && r.origin?.connectionId === state.connectionId && r.origin.linkRevision === state.linkRevision;
 
 const sameVehicle = (r: Run): boolean => {
   if (!r.origin || state.connection !== "connected" || state.connectionId !== r.origin.connectionId) return false;
@@ -490,7 +491,7 @@ function stepView(page: HTMLElement, r: Run, draw: () => void): (() => void) | v
     case "info":
       return infoStep(box, r, go);
     case "off":
-      return offStep(box, r, go);
+      return offStep(box, r, go, draw);
     case "idle":
       return idleStep(box, r, go);
     case "drive":
@@ -574,7 +575,7 @@ async function demoCommand(cmd: "ATSIMOFF" | "ATSIMON" | "ATSIMIDLE" | "ATSIMDRI
   }
 }
 
-function offStep(box: HTMLElement, r: Run, go: Go) {
+function offStep(box: HTMLElement, r: Run, go: Go, draw: () => void) {
   const lang = getLang();
   const progress = h("ul", { class: "pp-reads" });
   const resultEl = h("div");
@@ -614,7 +615,8 @@ function offStep(box: HTMLElement, r: Run, go: Go) {
       const vin = normalizeVin(vehicle.identity.vin);
       const expected = r.origin?.vin ?? normalizeVin(state.vehicle?.identity.vin);
       if (expected && vin && expected !== vin) {
-        resultEl.append(h("p", { class: "alert alert-warning", role: "status" }, t("prepurchase.vehicleChanged")));
+        r.vehicleChanged = true;
+        draw();
         return;
       }
       if (r.origin && vin) r.origin.vin = vin;

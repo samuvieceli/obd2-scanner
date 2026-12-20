@@ -2,6 +2,7 @@
 import { expect, it, vi } from "vitest";
 import { api } from "./api";
 import { state, emit } from "./store";
+import { t } from "./i18n";
 import { mount } from "./views/terminal";
 
 function reply() {
@@ -27,6 +28,7 @@ it("serializes shortcuts and Enter across navigation and rejects late replies", 
       input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
     };
     submit("ATI");
+    [...root.querySelectorAll("button")].find(b => b.textContent === t("terminal.clear"))!.click();
     submit("ATRV");
     root.querySelector("button")!.click();
     expect(send).toHaveBeenCalledTimes(1);
