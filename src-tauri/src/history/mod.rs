@@ -1872,7 +1872,17 @@ mod tests {
         let old = now_ms() - RETENTION_MAX_AGE_MS - 10_000;
         let archived_id = "2026-11-01_09-00-00";
         seed_debug_diary(&debug_dir, archived_id, &vehicle, old);
-        archive_debug(&app, archived_id, vehicle.clone(), old + 1_000).unwrap();
+        crate::debug::with_diary_lifecycle(|| {
+            archive_debug(&app, archived_id, vehicle.clone(), old + 1_000).unwrap();
+            let item = entry(&root, &format!("debug:{archived_id}")).unwrap();
+            fs::create_dir(debug_dir.join(archived_id)).unwrap();
+            assert_eq!(
+                remove_original_debug(&app, &item, false).unwrap_err().code,
+                "debug_in_use"
+            );
+            fs::remove_dir(debug_dir.join(archived_id)).unwrap();
+            remove_original_debug(&app, &item, true).unwrap();
+        });
         let sibling_id = "2026-11-01_08-00-00";
         seed_debug_diary(&debug_dir, sibling_id, &vehicle, old);
         archive_debug(&app, sibling_id, vehicle.clone(), old + 1_000).unwrap();

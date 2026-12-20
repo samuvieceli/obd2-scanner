@@ -195,7 +195,7 @@ impl Worker {
         reopen: Option<Reopen>,
         cancelled: Arc<AtomicBool>,
         connection_id: u64,
-    ) -> Self {
+    ) -> std::io::Result<Self> {
         let (tx, rx) = mpsc::channel::<Msg>();
         let stop = cancelled.clone();
         let reconnecting = Arc::new(AtomicBool::new(false));
@@ -244,16 +244,15 @@ impl Worker {
                     rec.set_link_stats(Some(id), link.stats.snapshot(Instant::now()));
                 }
                 link.elm.finish_live_reading();
-            })
-            .expect("spawn worker thread");
-        Self {
+            })?;
+        Ok(Self {
             connection_id,
             cancelled,
             reconnecting,
             recording_gate,
             tx,
             handle: Some(handle),
-        }
+        })
     }
 
     /// Queues `f` to run on the worker thread (between live-data reads).

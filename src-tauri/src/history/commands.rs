@@ -363,7 +363,7 @@ pub(super) fn delete_history_item(state: &AppState, id: &str) -> CmdResult<()> {
     let _archive = lock_or_err(&state.history_io, "history_io")?;
     let root = root(state)?;
     let item = entry(&root, id)?;
-    remove_original_debug(state, &item)?;
+    remove_original_debug(state, &item, false)?;
     remove_item(&root, &item)?;
     let mut recorder = lock_or_err(&state.recorder, "recorder")?;
     if recorder.pending_save.is_none()

@@ -36,6 +36,12 @@ static CAPTURE: Mutex<Option<HistoryVehicle>> = Mutex::new(None);
 // Serialize configuration and the lifetime of the writer. The monitor waits
 // for either the current deadline or a change to the setting.
 static DEADLINE: Mutex<Option<u64>> = Mutex::new(None);
+pub(crate) fn try_diary_lifecycle() -> CmdResult<std::sync::MutexGuard<'static, Option<u64>>> {
+    DEADLINE
+        .try_lock()
+        .map_err(|_| CmdError::other("debug_in_use", "diary busy"))
+}
+
 static DEADLINE_CHANGED: Condvar = Condvar::new();
 
 /// Serialize profile deletion with start, stop, rename and crash recovery.
@@ -62,7 +68,7 @@ pub(crate) fn suspend_vehicle_capture(state: &AppState) {
 
 pub(crate) fn suspend_vehicle_capture_scoped(state: &AppState, revision: Option<u64>) {
     let _deadline = crate::lock_for_teardown(&DEADLINE);
-    if revision.is_none_or(|revision| state.link_revision.load(Ordering::Relaxed) == revision) {
+    if revision.is_none_or(|revision| state.link_revision.load(Ordering::Acquire) == revision) {
         cancel_attempt();
         let _ = stop_session(state, now_ms());
     }
@@ -173,7 +179,7 @@ fn current_link(state: &AppState, connection_id: u64, link_revision: u64) -> boo
     let Ok(worker) = state.worker.lock() else {
         return false;
     };
-    state.link_revision.load(Ordering::Relaxed) == link_revision
+    state.link_revision.load(Ordering::Acquire) == link_revision
         && worker
             .as_ref()
             .is_some_and(|worker| worker.connection_id == connection_id)
