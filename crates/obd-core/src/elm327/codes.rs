@@ -133,7 +133,7 @@ impl Elm327 {
     }
 
     /// Check the caller's connection token again after the two blocking reads.
-    pub fn clear_dtcs_if(&mut self, current: impl FnOnce() -> bool) -> Result<()> {
+    pub fn clear_dtcs_if(&mut self, current: impl FnMut() -> bool) -> Result<()> {
         // Bound both checks together, without shortening the wait for the clear itself.
         let deadline = self.command_deadline(Duration::from_secs(2))?;
         let previous = self.deadline.replace(deadline);

@@ -238,8 +238,10 @@ fn scan_inner(elm: &mut Elm327) -> Result<Vec<EcuInfo>> {
                     }
                 }
                 Err(ObdError::NegativeResponse(_)) => {}
-                // No answer at all: this unit does not speak UDS.
-                Err(ObdError::Timeout | ObdError::NoData) if ecu.ids.is_empty() => break,
+                // No answer at all: stop scanning UDS, except on a lone NO DATA
+                // for F190 (some ECUs omit VIN while still answering other DIDs).
+                Err(ObdError::Timeout) if ecu.ids.is_empty() => break,
+                Err(ObdError::NoData) if ecu.ids.is_empty() && *did != 0xF190 => break,
                 Err(e) if is_fatal_scan_error(&e) => return Err(e),
                 Err(_) => {}
             }
@@ -440,5 +442,64 @@ mod tests {
         assert_eq!(ecus.len(), 1);
         assert_eq!(ecus[0].vin, None);
         assert!(!ecus[0].ids.iter().any(|i| i.key == "vin"));
+    }
+
+    #[test]
+    fn did_scan_continues_past_missing_f190_but_stops_when_second_did_has_no_data() {
+        use crate::elm327::ElmConfig;
+        use crate::transport::scripted::ScriptedTransport;
+
+        let cfg = ElmConfig {
+            command_timeout_ms: 300,
+            reset_timeout_ms: 500,
+            search_timeout_ms: 500,
+            ..Default::default()
+        };
+
+        // F190 returns NO DATA, but F187 returns part number: scan continues.
+        let t = ScriptedTransport::new()
+            .expect("ATH1", "OK\r>")
+            .expect("0100", "7E8 06 41 00 BE 1F A8 13\r>")
+            .expect("ATH0", "OK\r>")
+            .expect("ATSH7E0", "OK\r>")
+            .expect("ATCRA7E8", "OK\r>")
+            .expect("090A", "NO DATA\r>")
+            .expect("0902", "NO DATA\r>")
+            .expect("22F190", "NO DATA\r>")
+            .expect("22F187", "62 F1 87 30 33 43 39\r>")
+            .expect("22F18A", "NO DATA\r>")
+            .expect("22F191", "NO DATA\r>")
+            .expect("22F188", "NO DATA\r>")
+            .expect("22F195", "NO DATA\r>")
+            .expect("22F18C", "NO DATA\r>")
+            .expect("22F197", "NO DATA\r>")
+            .expect("ATSH7DF", "OK\r>")
+            .expect("ATCRA", "OK\r>");
+        let mut elm = Elm327::new(Box::new(t), cfg.clone());
+        elm.info.protocol_number = "6".into();
+        let ecus = scan_ecus(&mut elm).unwrap();
+        assert_eq!(ecus.len(), 1);
+        assert_eq!(ecus[0].ids.len(), 1);
+        assert_eq!(ecus[0].ids[0].key, "part_number");
+        assert_eq!(ecus[0].ids[0].value, "03C9");
+
+        // Negative case: both F190 and F187 return NO DATA -> break immediately (no 22F18A).
+        let t = ScriptedTransport::new()
+            .expect("ATH1", "OK\r>")
+            .expect("0100", "7E8 06 41 00 BE 1F A8 13\r>")
+            .expect("ATH0", "OK\r>")
+            .expect("ATSH7E0", "OK\r>")
+            .expect("ATCRA7E8", "OK\r>")
+            .expect("090A", "NO DATA\r>")
+            .expect("0902", "NO DATA\r>")
+            .expect("22F190", "NO DATA\r>")
+            .expect("22F187", "NO DATA\r>")
+            .expect("ATSH7DF", "OK\r>")
+            .expect("ATCRA", "OK\r>");
+        let mut elm = Elm327::new(Box::new(t), cfg);
+        elm.info.protocol_number = "6".into();
+        let ecus = scan_ecus(&mut elm).unwrap();
+        assert_eq!(ecus.len(), 1);
+        assert!(ecus[0].ids.is_empty());
     }
 }
