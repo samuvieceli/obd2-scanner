@@ -68,6 +68,21 @@ impl CmdError {
     }
 }
 
+/// Locks a mutex holding critical state, returning a structured error if a prior panic poisoned it.
+pub(crate) fn lock_or_err<'a, T>(
+    mutex: &'a Mutex<T>,
+    name: &str,
+) -> CmdResult<std::sync::MutexGuard<'a, T>> {
+    mutex
+        .lock()
+        .map_err(|_| CmdError::other("state", format!("internal state poisoned: {name}")))
+}
+
+/// Locks a mutex only during shutdown/teardown or Drop, where returning an error is impossible.
+pub(crate) fn lock_for_teardown<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 type CmdResult<T> = Result<T, CmdError>;
 
 const CONFIG_FILE: &str = "config.json";
@@ -142,11 +157,15 @@ struct AppState {
 
 impl AppState {
     pub(crate) fn privacy(&self) -> obd_ai::Privacy {
-        *self.privacy.lock().unwrap()
+        // Fail closed to Private if the privacy mutex was poisoned.
+        self.privacy
+            .lock()
+            .map(|g| *g)
+            .unwrap_or(obd_ai::Privacy::Private)
     }
 
     pub(crate) fn portuguese(&self) -> bool {
-        self.lang.0.lock().unwrap().starts_with("pt")
+        lock_for_teardown(&self.lang.0).starts_with("pt")
     }
 
     /// Clones the active worker's recording gate and immediately releases
@@ -158,7 +177,7 @@ impl AppState {
     ) -> Option<Arc<Mutex<worker::RecordingGate>>> {
         self.worker
             .lock()
-            .unwrap()
+            .ok()?
             .as_ref()
             .filter(|w| expected_connection_id.is_none_or(|id| w.connection_id == id))
             .map(Worker::recording_gate)
@@ -176,8 +195,8 @@ impl AppState {
         let gate = self
             .active_recording_gate(connection_id)
             .ok_or(ObdError::NotConnected)?;
-        let mut recorder = self.recorder.lock().unwrap();
-        let g = gate.lock().unwrap();
+        let mut recorder = self.recorder.lock().map_err(|_| ObdError::NotConnected)?;
+        let g = gate.lock().map_err(|_| ObdError::NotConnected)?;
         if !g.allows_recording(link_revision)
             || link_revision.is_some_and(|rev| self.link_revision.load(Ordering::Acquire) != rev)
         {
@@ -187,7 +206,7 @@ impl AppState {
     }
 
     fn begin_connection_change(&self) -> Arc<AtomicBool> {
-        let mut current = self.connection_attempt.lock().unwrap();
+        let mut current = lock_for_teardown(&self.connection_attempt);
         current.store(true, Ordering::Release);
         let next = Arc::new(AtomicBool::new(false));
         *current = next.clone();
@@ -198,7 +217,7 @@ impl AppState {
     /// Serialized with `begin_close_transition` / `begin_exit_cleanup` under
     /// `connection_attempt` so no open can slip past closing.
     pub(crate) fn begin_connection_change_if_open(&self) -> CmdResult<Arc<AtomicBool>> {
-        let mut current = self.connection_attempt.lock().unwrap();
+        let mut current = lock_or_err(&self.connection_attempt, "connection_attempt")?;
         if self.postprocess.is_closing() {
             return Err(ObdError::NotConnected.into());
         }
@@ -216,14 +235,14 @@ impl AppState {
         adapter: AdapterInfo,
         build_worker: impl FnOnce() -> Worker,
     ) -> CmdResult<u64> {
-        let _current = self.connection_attempt.lock().unwrap();
+        let _current = lock_or_err(&self.connection_attempt, "connection_attempt")?;
         if self.postprocess.is_closing() {
             return Err(ObdError::NotConnected.into());
         }
         check_connection_attempt(open_cancelled)?;
         let link_revision = self.link_revision.fetch_add(1, Ordering::Relaxed) + 1;
-        *self.adapter.lock().unwrap() = Some(adapter);
-        *self.worker.lock().unwrap() = Some(build_worker());
+        *lock_or_err(&self.adapter, "adapter")? = Some(adapter);
+        *lock_or_err(&self.worker, "worker")? = Some(build_worker());
         Ok(link_revision)
     }
 
@@ -232,10 +251,10 @@ impl AppState {
     /// `connection_attempt` without waiting on `connection_io` or worker join.
     pub(crate) fn begin_close_transition(&self) -> postprocess::CloseDecision {
         let needs_save = {
-            let recorder = self.recorder.lock().unwrap();
+            let recorder = lock_for_teardown(&self.recorder);
             recorder.is_recording() || recorder.pending_save.is_some() || self.postprocess.is_busy()
         };
-        let current = self.connection_attempt.lock().unwrap();
+        let current = lock_for_teardown(&self.connection_attempt);
         let decision = self.postprocess.try_begin_close(needs_save);
         if decision != postprocess::CloseDecision::AlreadyClosing {
             current.store(true, Ordering::Release);
@@ -246,26 +265,28 @@ impl AppState {
     /// Marks runtime exit under `connection_attempt` so late opens can never
     /// publish a worker after `RunEvent::Exit` begins cleanup.
     pub(crate) fn begin_exit_cleanup(&self) {
-        let current = self.connection_attempt.lock().unwrap();
+        let current = lock_for_teardown(&self.connection_attempt);
         self.postprocess.mark_exiting();
         current.store(true, Ordering::Release);
     }
 
     fn close_connection(&self, app: &AppHandle) {
-        let old = self.worker.lock().unwrap().take();
+        let old = lock_for_teardown(&self.worker).take();
         debug::suspend_vehicle_capture(self);
         drop(old);
         self.stop_active_recording(app);
-        *self.adapter.lock().unwrap() = None;
-        *self.identity.lock().unwrap() = VehicleIdentity::default();
+        *lock_for_teardown(&self.adapter) = None;
+        *lock_for_teardown(&self.identity) = VehicleIdentity::default();
         self.terminal_changed_setup.store(false, Ordering::Relaxed);
         debug::set_demo_capture(false);
     }
 
     fn is_demo(&self) -> bool {
-        self.adapter
-            .lock()
-            .unwrap()
+        // Fail closed as demo if the adapter mutex was poisoned (blocks exports/writes).
+        let Ok(guard) = self.adapter.lock() else {
+            return true;
+        };
+        guard
             .as_ref()
             .is_some_and(|adapter| adapter.transport.starts_with("Demo"))
     }
@@ -284,9 +305,9 @@ impl AppState {
     ) -> Option<(RecordingStatus, Option<String>)> {
         // Order the initial archive and any late diagnostics, but release the
         // live recorder before streaming large sessions to disk.
-        let archive = self.history_io.lock().unwrap();
+        let archive = self.history_io.lock().ok()?;
         let (status, finished, debug_col) = {
-            let mut recorder = self.recorder.lock().unwrap();
+            let mut recorder = self.recorder.lock().ok()?;
             let (id, debug_col) = if let Some(id) = recorder.active_id().map(str::to_owned) {
                 if expected.is_some_and(|expected| expected != id) {
                     return None;
@@ -336,7 +357,7 @@ impl AppState {
                 &session,
                 debug_col.as_deref(),
             );
-            let mut recorder = self.recorder.lock().unwrap();
+            let mut recorder = self.recorder.lock().ok()?;
             match result {
                 Ok(()) => {
                     recorder.pending_save = None;
@@ -358,7 +379,9 @@ impl AppState {
     fn stop_active_recording(&self, app: &AppHandle) {
         // A changed link can point to a different vehicle. Only a voluntary
         // stop can accept outstanding diagnostic reads on the same link.
-        self.recording_scope.lock().unwrap().clear();
+        if let Ok(mut scope) = self.recording_scope.lock() {
+            scope.clear();
+        }
         if let Some((status, archived_id)) = self.finish_recording_outcome(None) {
             if status.history_error.is_none()
                 && let Some(id) = archived_id
@@ -370,9 +393,13 @@ impl AppState {
     }
 
     fn enqueue_recording(&self, recording_id: String) {
-        let _archive = self.history_io.lock().unwrap();
+        let Ok(_archive) = self.history_io.lock() else {
+            return;
+        };
         if history::has_raw_recording(self, &recording_id) {
-            let recorder = self.recorder.lock().unwrap();
+            let Ok(recorder) = self.recorder.lock() else {
+                return;
+            };
             let session = recorder
                 .last_capture
                 .as_ref()
@@ -438,7 +465,7 @@ where
     let deadline = Instant::now() + Duration::from_secs(90);
     let phase = Arc::new(AtomicU8::new(QUEUED));
     let rx = {
-        let guard = state.worker.lock().unwrap();
+        let guard = lock_or_err(&state.worker, "worker")?;
         let w = guard
             .as_ref()
             .filter(|worker| connection_id.is_none_or(|id| worker.connection_id == id))
@@ -590,7 +617,7 @@ fn data_info() -> DataInfo {
 
 #[tauri::command]
 fn describe_dtc(state: State<'_, AppState>, code: String, lang: String) -> DtcInfo {
-    let vin = state.identity.lock().unwrap().vin.clone();
+    let vin = state.identity.lock().ok().and_then(|id| id.vin.clone());
     describe_for(&code, &lang, brand_of(vin.as_deref()))
 }
 
@@ -663,12 +690,12 @@ pub fn run() {
             if let Some(dir) = data_dir {
                 let state = app.state::<AppState>();
                 let cfg = AppConfig::load(&dir);
-                *state.privacy.lock().unwrap() = cfg.privacy;
-                *state.data_dir.lock().unwrap() = Some(dir.clone());
+                *lock_for_teardown(&state.privacy) = cfg.privacy;
+                *lock_for_teardown(&state.data_dir) = Some(dir.clone());
                 let debug_dir = dir.join(obd_ai::debug::DIR);
                 // Temporary files a crash left in the debug folder (history has its own sweep).
                 files::sweep_temp(&debug_dir, 2);
-                *state.debug_dir.lock().unwrap() = Some(debug_dir);
+                *lock_for_teardown(&state.debug_dir) = Some(debug_dir);
                 let _ = state.history_dir.set(dir.join(history::DIR));
             }
             debug::start_if_on(app.handle());
@@ -1325,5 +1352,44 @@ mod tests {
         assert_eq!(archived2, None);
 
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn poison<T: Send + 'static>(mutex: Arc<Mutex<T>>) {
+        let _ = std::thread::spawn(move || {
+            let _guard = mutex.lock().unwrap();
+            panic!("intentional poison for test");
+        })
+        .join();
+    }
+
+    #[test]
+    fn lock_or_err_returns_state_error_when_poisoned() {
+        let m = Arc::new(Mutex::new(42u32));
+        assert_eq!(*lock_or_err(&m, "counter").unwrap(), 42);
+        poison(m.clone());
+        let err = lock_or_err(&m, "counter").unwrap_err();
+        assert_eq!(err.code, "state");
+        assert!(err.message.contains("counter"));
+    }
+
+    #[test]
+    fn poisoned_app_state_fails_closed_for_privacy_demo_and_worker() {
+        fn poison_in_place<T>(m: &Mutex<T>) {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let _g = m.lock().unwrap();
+                panic!("intentional poison for test");
+            }));
+        }
+        let state = AppState::default();
+        *state.privacy.lock().unwrap() = obd_ai::Privacy::Full;
+        poison_in_place(&state.privacy);
+        poison_in_place(&state.adapter);
+        poison_in_place(&state.worker);
+        poison_in_place(&state.connection_attempt);
+
+        assert_eq!(state.privacy(), obd_ai::Privacy::Private);
+        assert!(state.is_demo());
+        assert!(state.active_recording_gate(None).is_none());
+        assert!(state.begin_connection_change_if_open().is_err());
     }
 }
