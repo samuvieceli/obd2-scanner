@@ -16,6 +16,7 @@ export interface HistoryVehicle {
   vin: string | null;
   profileId: string | null;
   profileName: string | null;
+  previousProfileNames?: string[];
   timeZone: string | null;
   demo: boolean;
 }
@@ -236,7 +237,12 @@ export async function openHistoryReport(
   const canExportItem = item ? canExportHistoryItem(item.vehicle.demo) : false;
   const currentFuel = reportFuelContext(item);
   openReport(
-    buildReportHtml(report, name, { privacy, baselines, currentFuel, privateNames: item ? [item.vehicle.profileName, ownerProfile(item.vehicle)?.name] : [] }),
+    buildReportHtml(report, name, {
+      privacy, baselines, currentFuel,
+      privateNames: item
+        ? [item.vehicle.profileName, ...(item.vehicle.previousProfileNames ?? []), ownerProfile(item.vehicle)?.name]
+        : [],
+    }),
     item ? historyFileName(item) : undefined,
     keep,
     item?.saved,

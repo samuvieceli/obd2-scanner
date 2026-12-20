@@ -129,7 +129,7 @@ describe("local history", () => {
     const entry: HistoryEntry = {
       id: `session:${status.lastId}`,
       kind: "session",
-      vehicle: { ...vehicle, profileId: FIRST_PROFILE, profileName: "Nome antigo" },
+      vehicle: { ...vehicle, profileId: FIRST_PROFILE, profileName: "Nome antigo", previousProfileNames: ["Inicial", "Segundo"] },
       startedAtUnixMs: start,
       endedAtUnixMs: start + 4000,
       durationMs: 4000,
@@ -141,7 +141,7 @@ describe("local history", () => {
     state.carSave = "saving";
     await openSavedSessionReport(status.lastId!);
     expect(mocked.buildReportHtml).toHaveBeenCalledWith({}, undefined, expect.objectContaining({
-      privateNames: ["Nome antigo", "Meu carro"],
+      privateNames: ["Nome antigo", "Inicial", "Segundo", "Meu carro"],
     }));
     expect(mocked.historyReadReport).toHaveBeenCalledWith(`session:${status.lastId}`);
     expect(mocked.openReport).toHaveBeenCalledWith(expect.any(String), expect.stringMatching(/^OBD2_Sessão_/), expect.any(Function), false, false, expect.any(Function), expect.any(Function));
