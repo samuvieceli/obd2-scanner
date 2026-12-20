@@ -246,13 +246,29 @@ impl FaultChecks {
                     return;
                 }
                 let archive = state.history_io.lock().unwrap();
-                if valid()
-                    && crate::history::append_diagnostics_locked(&state, &archive, &id, snap, true)
-                        .unwrap_or(false)
-                {
-                    state
-                        .postprocess
-                        .enqueue(&state.protected_sources, id, None);
+                if valid() {
+                    match crate::history::append_diagnostics_locked(
+                        &state, &archive, &id, snap, true,
+                    ) {
+                        Ok(true) => {
+                            state
+                                .postprocess
+                                .enqueue(&state.protected_sources, id, None);
+                        }
+                        Ok(false) => {}
+                        Err(err) => {
+                            if crate::debug::on() {
+                                crate::debug::link(
+                                    "failed to attach diagnostics to archived recording",
+                                    Some(serde_json::json!({ "id": id, "error": err })),
+                                );
+                            }
+                            eprintln!(
+                                "history: failed to attach diagnostics to {id}: {}",
+                                err.message
+                            );
+                        }
+                    }
                 }
             });
         }
