@@ -494,7 +494,7 @@ fn root(state: &AppState) -> CmdResult<PathBuf> {
 const MAX_METADATA_JSON_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_OPTIONAL_JSON_BYTES: u64 = 32 * 1024 * 1024;
 
-fn path_exists_no_follow(path: &Path) -> CmdResult<bool> {
+pub(super) fn path_exists_no_follow(path: &Path) -> CmdResult<bool> {
     match fs::symlink_metadata(path) {
         Ok(_) => Ok(true),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
@@ -577,7 +577,7 @@ fn read_limited_file_json<T: serde::de::DeserializeOwned>(
     serde_json::from_reader(BufReader::new(file.take(max_bytes)))
 }
 
-fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> CmdResult<T> {
+pub(super) fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> CmdResult<T> {
     files::verify_target(path, false)?;
     let file = File::open(path).map_err(io_error)?;
     read_limited_file_json(file, MAX_METADATA_JSON_BYTES).map_err(io_error)
