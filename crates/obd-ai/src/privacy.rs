@@ -306,6 +306,10 @@ impl Filter {
                     .get("kind")
                     .and_then(Value::as_str)
                     .is_some_and(|v| v.eq_ignore_ascii_case("ble"));
+                let tcp = old
+                    .get("kind")
+                    .and_then(Value::as_str)
+                    .is_some_and(|v| v.eq_ignore_ascii_case("tcp"));
                 let id_pair = matches!(old.get("key"), Some(Value::String(k)) if sensitive_key(k));
                 let mut out = Map::new();
                 for (k, mut x) in old {
@@ -317,6 +321,9 @@ impl Filter {
                         continue;
                     }
                     if ble && matches!(k.as_str(), "name" | "id") {
+                        continue;
+                    }
+                    if tcp && k == "host" {
                         continue;
                     }
                     if matches!(k.as_str(), "adapter" | "transport")
@@ -401,6 +408,7 @@ impl Filter {
         let out = hide_user_paths(&out, self.marker);
         let out = hide_mac_and_ble(&out, self.marker);
         let out = hide_ipv4(&out, self.marker);
+        let out = hide_ipv6(&out, self.marker);
         hide_plates(&out, self.marker)
     }
 }
@@ -519,20 +527,17 @@ pub(crate) fn hide_user_paths(s: &str, replacement: &str) -> String {
     let mut from = 0;
 
     while from < bytes.len() {
-        let next_users = lower[from..].find("users").map(|p| (from + p, true));
-        let next_home = lower[from..].find("home").map(|p| (from + p, false));
-        let Some((at, is_users)) = (match (next_users, next_home) {
-            (Some(a), Some(b)) => Some(if a.0 <= b.0 { a } else { b }),
-            (Some(a), None) => Some(a),
-            (None, Some(b)) => Some(b),
-            (None, None) => None,
-        }) else {
+        let next_users = lower[from..].find("users").map(|p| (from + p, 5, true));
+        let next_docs = lower[from..]
+            .find("documents and settings")
+            .map(|p| (from + p, 22, true));
+        let next_home = lower[from..].find("home").map(|p| (from + p, 4, false));
+        let Some((at, word_len, is_users)) = [next_users, next_docs, next_home]
+            .into_iter()
+            .flatten()
+            .min_by_key(|x| x.0)
+        else {
             break;
-        };
-        let word_len = if is_users {
-            "users".len()
-        } else {
-            "home".len()
         };
         let after = at + word_len;
         from = after;
@@ -559,9 +564,15 @@ pub(crate) fn hide_user_paths(s: &str, replacement: &str) -> String {
             name_start += 1;
         }
         let name_end = if is_users {
-            s[name_start..]
-                .find(['\\', '/', '"', '\'', '\n', '\r', ',', ';'])
-                .map_or(s.len(), |i| name_start + i)
+            let hard = s[name_start..].find(['\\', '/', '"', '\'', '\n', '\r', ',', ';']);
+            let has_slash_end = hard.is_some_and(|i| matches!(bytes[name_start + i], b'\\' | b'/'));
+            if has_slash_end {
+                name_start + hard.unwrap()
+            } else {
+                s[name_start..]
+                    .find(['\\', '/', '"', '\'', '\n', '\r', ',', ';', ' ', '\t', ')'])
+                    .map_or(s.len(), |i| name_start + i)
+            }
         } else {
             s[name_start..]
                 .find(['\\', '/', '"', '\'', '\n', '\r', ',', ';', ' ', '\t', ')'])
@@ -663,6 +674,62 @@ fn is_uuid_36(b: &[u8]) -> bool {
             .all(|(i, c)| matches!(i, 8 | 13 | 18 | 23) || c.is_ascii_hexdigit())
 }
 
+/// Known standard/app BLE GATT service and characteristic UUIDs kept visible for debugging.
+const KNOWN_GATT_UUIDS: &[&str] = &[
+    "E7810A71-73AE-499D-8C15-FAA9AEF0C3F2",
+    "BEF8D6C9-9C21-4C9E-B632-BD58C1009F9F",
+    "6E400001-B5A3-F393-E0A9-E50E24DCCA9E",
+    "49535343-FE7D-4AE5-8FA9-9FAFD205E455",
+    "0000FE59-0000-1000-8000-00805F9B34FB",
+    "00001530-1212-EFDE-1523-785FEABCD123",
+    "F000FFC0-0451-4000-B000-000000000000",
+    "0000FEF5-0000-1000-8000-00805F9B34FB",
+    "1D14D6EE-FD63-4FA1-BFA4-8F47B42119F0",
+    "00060000-F8CE-11E4-ABF4-0002A5D5C51B",
+    "8D53DC1D-1DB7-4CD3-868B-8A527460AA84",
+    "8EC90001-F315-4F60-9FB8-838830DAEA50",
+    "DA2E7828-FBCE-4E01-AE9E-261174997C48",
+];
+
+fn is_standard_bt_uuid(uuid: &str) -> bool {
+    uuid.len() == 36
+        && uuid[8..].eq_ignore_ascii_case("-0000-1000-8000-00805F9B34FB")
+        && uuid[..8].bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn hide_standalone_uuids(s: &str, marker: &str) -> String {
+    let b = s.as_bytes();
+    if b.len() < 36 {
+        return s.to_owned();
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0;
+    let mut last = 0;
+    while i + 36 <= b.len() {
+        let prev_ok = i == 0 || !b[i - 1].is_ascii_alphanumeric();
+        let next_ok = b.get(i + 36).is_none_or(|c| !c.is_ascii_alphanumeric());
+        if prev_ok && next_ok && is_uuid_36(&b[i..i + 36]) {
+            let candidate = &s[i..i + 36];
+            if !is_standard_bt_uuid(candidate)
+                && !KNOWN_GATT_UUIDS
+                    .iter()
+                    .any(|u| u.eq_ignore_ascii_case(candidate))
+            {
+                out.push_str(&s[last..i]);
+                out.push_str(marker);
+                i += 36;
+                last = i;
+                continue;
+            }
+            i += 36;
+            continue;
+        }
+        i += 1;
+    }
+    out.push_str(&s[last..]);
+    out
+}
+
 fn hide_ble_identifiers(s: &str, marker: &str) -> String {
     let lower = s.to_ascii_lowercase();
     let bytes = s.as_bytes();
@@ -691,6 +758,46 @@ fn hide_ble_identifiers(s: &str, marker: &str) -> String {
             out.push_str(marker);
             last = id_end;
             from = id_end;
+        }
+    }
+    out.push_str(&s[last..]);
+    hide_standalone_uuids(&out, marker)
+}
+
+/// Replaces literal IPv6 addresses validated via `std::net::Ipv6Addr`.
+pub(crate) fn hide_ipv6(s: &str, marker: &str) -> String {
+    if !s.contains("::") && s.bytes().filter(|&c| c == b':').count() < 2 {
+        return s.to_owned();
+    }
+    let b = s.as_bytes();
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0;
+    let mut last = 0;
+    while i < b.len() {
+        let is_v6_char = |c: u8| c.is_ascii_hexdigit() || c == b':' || c == b'.';
+        if !is_v6_char(b[i]) {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < b.len() && is_v6_char(b[i]) {
+            i += 1;
+        }
+        let raw = &s[start..i];
+        let trimmed = raw.trim_end_matches('.');
+        let end = start + trimmed.len();
+        let prev_ok = start == 0 || !b[start - 1].is_ascii_alphanumeric();
+        let next_ok = b.get(end).is_none_or(|c| !c.is_ascii_alphanumeric());
+        if prev_ok
+            && next_ok
+            && trimmed.len() >= 3
+            && trimmed.bytes().filter(|&c| c == b':').count() >= 2
+            && !trimmed.starts_with(":::")
+            && trimmed.parse::<std::net::Ipv6Addr>().is_ok()
+        {
+            out.push_str(&s[last..start]);
+            out.push_str(marker);
+            last = end;
         }
     }
     out.push_str(&s[last..]);
@@ -799,11 +906,14 @@ pub(crate) fn hide_plates(s: &str, marker: &str) -> String {
                 && b.get(i + 7).is_none_or(|c| !c.is_ascii_alphanumeric())
                 && same_ascii_case(&[b[i], b[i + 1], b[i + 2], b[i + 4]])
             {
-                out.push_str(&s[last..i]);
-                out.push_str(marker);
-                i += 7;
-                last = i;
-                continue;
+                let prefix = s[i..i + 3].to_ascii_uppercase();
+                if !TECHNICAL_PREFIXES.contains(&prefix.as_str()) {
+                    out.push_str(&s[last..i]);
+                    out.push_str(marker);
+                    i += 7;
+                    last = i;
+                    continue;
+                }
             }
         }
         i += 1;
@@ -1113,5 +1223,52 @@ mod tests {
         // Ordinary prose containing the 3-char name without delimiters is preserved.
         assert_eq!(v["prose"], "O gol foi bonito e canal aberto");
         assert_eq!(v["pid"], "warm_up");
+    }
+
+    #[test]
+    fn hides_spaced_user_paths_without_swallowing_prose_and_masks_tcp_ipv6_and_uuids() {
+        let f = Filter::new(Privacy::Private, Vec::<String>::new());
+        assert_eq!(
+            f.text(r"C:\Users\John Doe\file.json"),
+            r"C:\Users\[oculto]\file.json"
+        );
+        assert_eq!(
+            f.text(r"C:\Users\samue arquivo salvo"),
+            r"C:\Users\[oculto] arquivo salvo"
+        );
+        assert_eq!(
+            f.text(r"C:\Documents and Settings\Maria Silva\x"),
+            r"C:\Documents and Settings\[oculto]\x"
+        );
+
+        let mut tcp = json!({ "kind": "tcp", "host": "localhost", "port": 35000 });
+        f.apply(&mut tcp);
+        assert!(tcp.get("host").is_none());
+        assert_eq!(tcp["port"], 35000);
+
+        let mut tcp2 = json!({ "kind": "tcp", "host": "obd-casa.local", "port": 35000 });
+        f.apply(&mut tcp2);
+        assert!(tcp2.get("host").is_none());
+
+        assert_eq!(f.text("connect fe80::1 ok"), "connect [oculto] ok");
+        assert_eq!(f.text("addr 2001:db8::1"), "addr [oculto]");
+        assert_eq!(
+            f.text("hora 12:34:56 e foo::bar"),
+            "hora 12:34:56 e foo::bar"
+        );
+
+        // Standalone non-GATT UUID is hidden; known GATT UUID is preserved.
+        assert_eq!(
+            f.text("id 550E8400-E29B-41D4-A716-446655440000"),
+            "id [oculto]"
+        );
+        assert_eq!(
+            f.text("svc E7810A71-73AE-499D-8C15-FAA9AEF0C3F2"),
+            "svc E7810A71-73AE-499D-8C15-FAA9AEF0C3F2"
+        );
+
+        // Mercosul plate vs technical prefix.
+        assert_eq!(f.text("placa BRA2E19 ok"), "placa [oculto] ok");
+        assert_eq!(f.text("ECU1A23 PID0A01"), "ECU1A23 PID0A01");
     }
 }
