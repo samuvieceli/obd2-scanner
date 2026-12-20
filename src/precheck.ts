@@ -49,7 +49,7 @@ export function evaluate(x: CheckInput): CheckItem[] {
 
   const running = x.rpm !== undefined && Number.isFinite(x.rpm) && x.rpm >= ENGINE_RUNNING_RPM;
   const engineUnknown = x.rpm !== 0 && !running;
-  const v = x.voltage;
+  const v = x.voltage !== undefined && Number.isFinite(x.voltage) ? x.voltage : undefined;
   if (engineUnknown) {
     items.push(v === undefined
       ? { id: "battery", status: "unknown", params: {}, variant: "engineUnknownNoReading" }
@@ -67,7 +67,7 @@ export function evaluate(x: CheckInput): CheckItem[] {
     items.push({ id: "battery", status: gradeRest(v, true).grade, params: { v } });
   }
 
-  const temp = x.coolant;
+  const temp = x.coolant !== undefined && Number.isFinite(x.coolant) ? x.coolant : undefined;
   if (temp === undefined) items.push({ id: "coolant", status: "unknown", params: {} });
   else if (engineUnknown) items.push({ id: "coolant", status: "unknown", params: { c: Math.round(temp) }, variant: "engineUnknown" });
   // With the engine off the coolant climbs by itself for a while (heat soak): never a problem.

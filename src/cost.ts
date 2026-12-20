@@ -29,6 +29,7 @@ export interface CostResult {
  * (`inEthanol` %). Brazil: E32 and hydrated ethanol (~95% on the sensor).
  */
 export function ethanolShare(ethanolPct: number, inGasoline = 32, inEthanol = 95): number {
+  if (!Number.isFinite(ethanolPct) || !Number.isFinite(inGasoline) || !Number.isFinite(inEthanol) || inEthanol <= inGasoline) return 0;
   return Math.max(0, Math.min(1, (ethanolPct - inGasoline) / (inEthanol - inGasoline)));
 }
 
@@ -37,7 +38,7 @@ export const CURRENCY: Record<FuelRegion, string> = { br: "R$", us: "$", eu: "â‚
 
 function price(p: Prices, id: FuelId): number | undefined {
   const v = p[FUELS[id].priceAs ?? id];
-  return v && v > 0 ? v : undefined;
+  return typeof v === "number" && Number.isFinite(v) && v > 0 ? v : undefined;
 }
 
 export function tripCost(fuelL: number, fuel: FuelType, ethanolPct: number | undefined, prices: Prices, region: FuelRegion = "br"): CostResult {
@@ -45,19 +46,21 @@ export function tripCost(fuelL: number, fuel: FuelType, ethanolPct: number | und
   const gas = FUELS[pair.gasoline];
   const eth = FUELS[pair.ethanol];
   const breakEven = energyPerL(eth) / energyPerL(gas);
+  if (!Number.isFinite(fuelL) || fuelL < 0) return { breakEven };
+  const validEth = ethanolPct !== undefined && Number.isFinite(ethanolPct) ? ethanolPct : undefined;
   const g = price(prices, pair.gasoline);
   const e = price(prices, pair.ethanol);
   let unit: number | undefined;
   if (fuel === "auto") {
-    const x = ethanolPct === undefined ? 0 : ethanolShare(ethanolPct, gas.ethanolPct, eth.ethanolPct);
+    const x = validEth === undefined ? 0 : ethanolShare(validEth, gas.ethanolPct, eth.ethanolPct);
     unit = x === 0 ? g : x === 1 ? e : g !== undefined && e !== undefined ? x * e + (1 - x) * g : undefined;
-  } else {
+  } else if (Object.hasOwn(FUELS, fuel)) {
     unit = price(prices, fuel);
   }
   const out: CostResult = { breakEven, cost: unit !== undefined ? fuelL * unit : undefined };
   // Only gasoline and ethanol fuels compare: not diesel, HVO or LPG.
-  if (fuel === "auto" || FUELS[fuel].ethanolPct !== undefined) {
-    const energy = fuelL * energyPerL(fuelProps(fuel, ethanolPct, region));
+  if (fuel === "auto" || (Object.hasOwn(FUELS, fuel) && FUELS[fuel].ethanolPct !== undefined)) {
+    const energy = fuelL * energyPerL(fuelProps(fuel, validEth, region));
     if (g !== undefined) out.asGasoline = (energy / energyPerL(gas)) * g;
     if (e !== undefined) out.asEthanol = (energy / energyPerL(eth)) * e;
   }

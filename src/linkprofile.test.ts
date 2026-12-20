@@ -206,7 +206,9 @@ describe("connection profile files", () => {
   it("reads a file back as someone else's measurement", () => {
     const now = Date.UTC(2026, 11, 2);
     const r = parseLinkFile(text(file()), now);
-    expect("recipe" in r && r.recipe).toMatchObject({ trust: "other", id: `i${now.toString(36)}`, rule: recipe().rule, fit: recipe().fit, standardRate: 85.3 });
+    expect("recipe" in r && r.recipe).toMatchObject({ trust: "other", id: expect.stringMatching(/^i-[0-9a-f-]{36}$/i), rule: recipe().rule, fit: recipe().fit, standardRate: 85.3 });
+    const r2 = parseLinkFile(text(file()), now);
+    expect("recipe" in r && "recipe" in r2 && r.recipe.id !== r2.recipe.id).toBe(true);
     // A file cannot call itself "tested by us".
     expect(parseLinkFile(text({ ...file(), trust: "project" }), now)).toEqual({ error: "fields" });
   });

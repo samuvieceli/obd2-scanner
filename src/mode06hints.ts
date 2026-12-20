@@ -21,15 +21,14 @@
 // test moves "misfire" to the top of the catalyst's causes, because misfires
 // damage the catalyst and must be fixed first.
 import type { Finding, TestResult } from "./api";
-import { mode06Result } from "./mode06";
+import { mode06Margin, mode06Result, NEAR_LIMIT } from "./mode06";
+export { NEAR_LIMIT };
 
 /** Misfire counts that start to matter (average of 10 cycles / last cycle). */
 export const MISFIRE_AVG = 5;
 export const MISFIRE_RECENT = 10;
 /** A cylinder stands out when it counts this many times the others' mean. */
 export const STANDOUT = 3;
-/** "Near the limit": within this share of the allowed range. */
-export const NEAR_LIMIT = 0.1;
 
 interface Counts {
   avg?: number;
@@ -112,7 +111,11 @@ function catalystHints(list: TestResult[], misfires: boolean): Finding[] {
         values: {},
         ...(misfires ? { causes: ["misfire", ...causes.filter((c) => c !== "misfire")], clues: ["misfire_damage"] } : { causes }),
       });
-    } else if (tests.some((r) => r.min === 0 && r.max > 0 && (r.max - r.value) / r.max < NEAR_LIMIT)) {
+    } else if (tests.some((r) =>
+      r.min_open !== undefined && r.max_open !== undefined
+        ? mode06Margin(r)?.near === true
+        : r.min === 0 && r.max > 0 && (r.max - r.value) / r.max < NEAR_LIMIT,
+    )) {
       out.push({ id: `catalyst_near_limit_b${bank}`, severity: "info", values: {} });
     }
   }

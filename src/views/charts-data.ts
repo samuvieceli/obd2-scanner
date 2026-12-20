@@ -229,6 +229,7 @@ export function fitRecordingWindow(min: number, max: number, duration: number) {
 }
 
 export function recordingWindow(duration: number, count: number, index: number, offset = 0) {
+  if (!(count > 0) || !Number.isFinite(count)) return { min: 0, max: duration };
   const width = duration / count;
   const start = index + offset / 10;
   return { min: start * width, max: start + 1 === count ? duration : (start + 1) * width };
