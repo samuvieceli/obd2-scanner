@@ -1195,6 +1195,7 @@ mod tests {
             profile_name: Some("Meu Onix".into()),
             time_zone: Some("America/Sao_Paulo".into()),
             demo: false,
+            ..Default::default()
         };
         let id = {
             let mut recorder = state.recorder.lock().unwrap();
