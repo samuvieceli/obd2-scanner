@@ -2,6 +2,37 @@ import { afterEach, expect, it, vi } from "vitest";
 
 afterEach(() => vi.unstubAllGlobals());
 
+it("refuses a gap or overlap between batches instead of shifting breaks and fuel sources", async () => {
+  vi.resetModules();
+  const batches = [
+    { from: 0, rows: [[0, 1]], breaks: [], fuelSources: ["maf"] },
+    { from: 1, rows: [[2, 3]], breaks: [1], fuelSources: ["pid"] },
+  ];
+  const transaction = () => {
+    const tx = {
+      objectStore: () => ({ get: () => ({ result: { keys: [] } }), getAll: () => ({ result: batches }) }),
+      oncomplete: () => {},
+    };
+    queueMicrotask(() => tx.oncomplete());
+    return tx;
+  };
+  vi.stubGlobal("IDBKeyRange", { bound: () => "trip range" });
+  vi.stubGlobal("indexedDB", {
+    open: () => {
+      const request = { result: { transaction }, onsuccess: () => {} };
+      queueMicrotask(() => request.onsuccess());
+      return request;
+    },
+  });
+  const { loadLog } = await import("./journey-store");
+  const read = () => loadLog("trip", { strict: true });
+  await expect(read()).resolves.toEqual({ keys: [], rows: [[0, 1], [2, 3]], breaks: [1], fuelSources: ["maf", "pid"] });
+  for (const offset of [2, 0]) {
+    batches[1].from = offset;
+    await expect(read()).resolves.toBeNull();
+  }
+});
+
 it("reports an aborted deletion and retries both stores in one transaction", async () => {
   vi.resetModules();
   const deleteEntry = vi.fn();
