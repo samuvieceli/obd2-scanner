@@ -29,6 +29,24 @@ pub(super) fn prune_with_limits(
     max_age_ms: u64,
     max_bytes: u64,
 ) -> CmdResult<()> {
+    prune_locked(
+        state,
+        root,
+        protected_source_id,
+        max_age_ms,
+        max_bytes,
+        false,
+    )
+}
+
+fn prune_locked(
+    state: &AppState,
+    root: &Path,
+    protected_source_id: Option<&str>,
+    max_age_ms: u64,
+    max_bytes: u64,
+    lifecycle_held: bool,
+) -> CmdResult<()> {
     files::sweep_temp(root, 2);
     sweep_orphan_partial_dirs(root, 2);
     let active_rec = state
@@ -59,7 +77,8 @@ pub(super) fn prune_with_limits(
         let ts = item.archived_at_unix_ms.max(item.ended_at_unix_ms);
         if !protected
             && ts < cutoff
-            && (item.kind != Kind::Debug || remove_original_debug(state, &item).is_ok())
+            && (item.kind != Kind::Debug
+                || remove_original_debug(state, &item, lifecycle_held).is_ok())
             && remove_item(root, &item).is_ok()
         {
             total_bytes = total_bytes.saturating_sub(bytes);
@@ -78,7 +97,8 @@ pub(super) fn prune_with_limits(
             if total_bytes <= max_bytes {
                 break;
             }
-            if (item.kind != Kind::Debug || remove_original_debug(state, &item).is_ok())
+            if (item.kind != Kind::Debug
+                || remove_original_debug(state, &item, lifecycle_held).is_ok())
                 && remove_item(root, &item).is_ok()
             {
                 total_bytes = total_bytes.saturating_sub(bytes);
@@ -806,7 +826,15 @@ pub(crate) fn archive_debug(
     }
     fs::remove_file(owner_file).map_err(io_error)?;
     fs::remove_dir(&source_dir).map_err(io_error)?;
-    prune_with_protected(state, &root, Some(id))
+    // Both stop_session and crash recovery hold DEADLINE before history_io.
+    prune_locked(
+        state,
+        &root,
+        Some(id),
+        RETENTION_MAX_AGE_MS,
+        RETENTION_MAX_BYTES,
+        true,
+    )
 }
 
 pub(crate) fn has_debug_archive(state: &AppState, id: &str) -> CmdResult<bool> {
@@ -889,17 +917,29 @@ pub(super) fn remove_item(root: &Path, item: &HistoryEntry) -> CmdResult<()> {
     fs::remove_dir_all(root.join(id)).map_err(io_error)
 }
 
-pub(super) fn remove_original_debug(state: &AppState, item: &HistoryEntry) -> CmdResult<()> {
+pub(super) fn remove_original_debug(
+    state: &AppState,
+    item: &HistoryEntry,
+    lifecycle_held: bool,
+) -> CmdResult<()> {
     let (kind, id) = item.parts()?;
     if kind != Kind::Debug {
         return Ok(());
     }
-    if crate::debug::DIARY.status().session.as_deref() == Some(id) {
-        return Err(CmdError::other("debug_in_use", "session being written"));
-    }
-    if let Some(root) = lock_or_err(&state.debug_dir, "debug_dir")?.as_ref() {
+    let root = lock_or_err(&state.debug_dir, "debug_dir")?.clone();
+    if let Some(root) = root.as_ref() {
         let dir = root.join(id);
         if dir.try_exists().map_err(io_error)? {
+            // Only deletion of an existing original needs the writer lock.
+            // Never block in the reverse order history_io -> DEADLINE.
+            let _guard = if lifecycle_held {
+                None
+            } else {
+                Some(crate::debug::try_diary_lifecycle()?)
+            };
+            if crate::debug::DIARY.status().session.as_deref() == Some(id) {
+                return Err(CmdError::other("debug_in_use", "session being written"));
+            }
             if dir
                 .join(obd_ai::debug::writer::Recorder::OWNER_FILE)
                 .try_exists()

@@ -235,7 +235,7 @@ impl AppState {
         &self,
         open_cancelled: &Arc<AtomicBool>,
         adapter: AdapterInfo,
-        build_worker: impl FnOnce() -> Worker,
+        build_worker: impl FnOnce() -> std::io::Result<Worker>,
     ) -> CmdResult<u64> {
         let _current = lock_or_err(&self.connection_attempt, "connection_attempt")?;
         if self.postprocess.is_closing() {
@@ -243,8 +243,10 @@ impl AppState {
         }
         check_connection_attempt(open_cancelled)?;
         let link_revision = self.link_revision.fetch_add(1, Ordering::AcqRel) + 1;
+        let worker = build_worker().map_err(|e| CmdError::other("connection", e))?;
+        let mut worker_slot = lock_or_err(&self.worker, "worker")?;
         *lock_or_err(&self.adapter, "adapter")? = Some(adapter);
-        *lock_or_err(&self.worker, "worker")? = Some(build_worker());
+        *worker_slot = Some(worker);
         Ok(link_revision)
     }
 
@@ -744,7 +746,7 @@ pub fn run() {
                 let _ = state.history_dir.set(dir.join(history::DIR));
             }
             debug::start_if_on(app.handle());
-            postprocess::start(app.handle());
+            postprocess::start(app.handle())?;
             let mut window = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?;
             if let Some(dir) = portable_data {
                 window = window.data_directory(dir);
