@@ -18,6 +18,12 @@ pub const MAX_PRECONNECT_EVENTS: usize = 512;
 pub const MAX_PRECONNECT_BYTES: usize = 256 * 1024;
 pub const MAX_SESSION_EVENTS: usize = 24_000;
 pub const MAX_SESSION_BYTES: usize = 4 * 1024 * 1024;
+const MAX_DEBUG_JSONL_BYTES: u64 = 16 * 1024 * 1024;
+
+fn rel_ms(event_unix_ms: u64, started_at_unix_ms: u64) -> i64 {
+    let delta = i128::from(event_unix_ms) - i128::from(started_at_unix_ms);
+    delta.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64
+}
 
 pub const SESSION_DEBUG_CATS: [Cat; 7] = [
     Cat::Elm,
@@ -213,7 +219,7 @@ impl PreConnectRing {
         let mut out = Vec::with_capacity(self.events.len());
         let bytes = self.total_bytes;
         while let Some(ev) = self.events.pop_front() {
-            let rel_ms = ev.unix_ms as i64 - started_at_unix_ms as i64;
+            let rel_ms = rel_ms(ev.unix_ms, started_at_unix_ms);
             out.push((rel_ms, ev));
         }
         self.total_bytes = 0;
@@ -253,12 +259,12 @@ impl SessionDebugCollector {
 
     pub fn push(&mut self, ev: CapturedEvent) {
         if self.entries.len() >= MAX_SESSION_EVENTS
-            || self.total_bytes + ev.approx_bytes > MAX_SESSION_BYTES
+            || self.total_bytes.saturating_add(ev.approx_bytes) > MAX_SESSION_BYTES
         {
             self.dropped = self.dropped.saturating_add(1);
             return;
         }
-        let rel_ms = ev.unix_ms as i64 - self.started_at_unix_ms as i64;
+        let rel_ms = rel_ms(ev.unix_ms, self.started_at_unix_ms);
         self.total_bytes = self.total_bytes.saturating_add(ev.approx_bytes);
         self.entries.push((rel_ms, ev));
     }
@@ -332,7 +338,15 @@ pub struct SessionDebugRow {
 
 /// Reads positional `debug.jsonl` written by [`SessionDebugCollector::write_jsonl`].
 pub fn read_session_debug_jsonl(path: &Path) -> Result<(Value, Vec<SessionDebugRow>)> {
-    let raw = std::fs::read_to_string(path)?;
+    let file = std::fs::File::open(path)?;
+    if file.metadata()?.len() > MAX_DEBUG_JSONL_BYTES {
+        return Err(std::io::Error::from(std::io::ErrorKind::InvalidData).into());
+    }
+    let mut raw = String::new();
+    std::io::Read::read_to_string(
+        &mut std::io::Read::take(file, MAX_DEBUG_JSONL_BYTES),
+        &mut raw,
+    )?;
     let mut lines = raw.lines().filter(|l| !l.trim().is_empty());
     let Some(first) = lines.next() else {
         return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into());
@@ -633,6 +647,34 @@ mod tests {
         assert_eq!(full_events[0].1.text, "click button: Meu Carro Particular");
         assert!(full_events[1].1.data.is_some());
 
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn collector_handles_extreme_timestamps_byte_overflow_and_oversized_jsonl() {
+        assert_eq!(rel_ms(u64::MAX, 0), i64::MAX);
+        assert_eq!(rel_ms(0, u64::MAX), i64::MIN);
+
+        let mut ring = PreConnectRing::new();
+        let mut col = SessionDebugCollector::start(1_000, &mut ring);
+        col.total_bytes = MAX_SESSION_BYTES - 10;
+        col.push(CapturedEvent {
+            unix_ms: 1_500,
+            cat: Cat::Error,
+            dir: None,
+            dur_ms: None,
+            text: "overflow".into(),
+            data: None,
+            approx_bytes: usize::MAX,
+        });
+        assert_eq!(col.dropped, 1);
+        assert!(col.entries.is_empty());
+
+        let path = std::env::temp_dir().join(format!("obd-ai-huge-{}.jsonl", std::process::id()));
+        let f = std::fs::File::create(&path).unwrap();
+        f.set_len(MAX_DEBUG_JSONL_BYTES + 1).unwrap();
+        drop(f);
+        assert!(read_session_debug_jsonl(&path).is_err());
         let _ = std::fs::remove_file(&path);
     }
 }

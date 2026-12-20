@@ -88,7 +88,8 @@ impl<'de> Deserialize<'de> for IndexItem {
                 let u = n
                     .as_u64()
                     .ok_or_else(|| serde::de::Error::custom("expected u64 index"))?;
-                Ok(Self::Single(u as usize))
+                let idx = usize::try_from(u).map_err(serde::de::Error::custom)?;
+                Ok(Self::Single(idx))
             }
             Value::Array(arr) if arr.len() == 2 => {
                 let a = arr[0]
@@ -97,7 +98,12 @@ impl<'de> Deserialize<'de> for IndexItem {
                 let b = arr[1]
                     .as_u64()
                     .ok_or_else(|| serde::de::Error::custom("expected range end"))?;
-                Ok(Self::Range(a as usize, b as usize))
+                let a = usize::try_from(a).map_err(serde::de::Error::custom)?;
+                let b = usize::try_from(b).map_err(serde::de::Error::custom)?;
+                if a > b {
+                    return Err(serde::de::Error::custom("inverted index range"));
+                }
+                Ok(Self::Range(a, b))
             }
             _ => Err(serde::de::Error::custom("expected index scalar or [a,b]")),
         }
@@ -134,7 +140,8 @@ pub fn expand_indices(items: &[IndexItem]) -> Vec<usize> {
     for item in items {
         match *item {
             IndexItem::Single(i) => out.push(i),
-            IndexItem::Range(a, b) => out.extend(a..=b),
+            IndexItem::Range(a, b) if a <= b => out.extend(a..=b),
+            IndexItem::Range(_, _) => {}
         }
     }
     out

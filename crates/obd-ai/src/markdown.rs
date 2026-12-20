@@ -61,7 +61,7 @@ struct ColumnBuilder<'a> {
 
 fn prepare_block<'a>(
     idx: usize,
-    frames: &'a [Frame],
+    frames: &[&'a Frame],
     privacy: Privacy,
     ecu_state: &mut BTreeMap<&'a str, Option<u32>>,
 ) -> PreparedBlock<'a> {
@@ -77,7 +77,7 @@ fn prepare_block<'a>(
 
     for (index, frame) in frames.iter().enumerate() {
         let dt = frame.t_ms.saturating_sub(prev_ms);
-        prev_ms = frame.t_ms;
+        prev_ms = prev_ms.max(frame.t_ms);
         dts.push(dt);
         let frame_missing: Vec<&'a str> = frame
             .missing
@@ -370,7 +370,8 @@ impl Export<'_> {
                 );
             }
         }
-        if let (Some((_, id)), Some((info, rows))) = (self.debug, &snapshot.diary) {
+        if let Some((info, rows)) = &snapshot.diary {
+            let id = self.debug.map_or("debug.jsonl", |(_, id)| id);
             let report = read::summarize(id, info.clone(), rows.iter().map(|(_, e)| e.clone()));
             let _ = writeln!(summary, "\n### {}\n", self.text("Depuração", "Debug diary"));
             for (heading, key) in [
@@ -431,8 +432,11 @@ impl Export<'_> {
             filter.apply(&mut context);
             let context_json = fence_safe_json(&context)?;
             let mut ecu_state = BTreeMap::new();
-            let blocks = session
-                .frames
+            let mut ordered: Vec<&Frame> = session.frames.iter().collect();
+            if !ordered.windows(2).all(|w| w[0].t_ms <= w[1].t_ms) {
+                ordered.sort_by_key(|f| f.t_ms);
+            }
+            let blocks = ordered
                 .chunk_by(|a, b| a.t_ms / BLOCK_MS == b.t_ms / BLOCK_MS)
                 .enumerate()
                 .map(|(idx, frames)| prepare_block(idx, frames, self.privacy, &mut ecu_state))
@@ -1181,6 +1185,89 @@ mod tests {
         let full_md = String::from_utf8(full_md).unwrap();
         assert!(full_md.contains("ApelidoAntigo"));
         assert!(full_md.contains("NomeAtual"));
+    }
+
+    #[test]
+    fn non_monotonic_frames_sort_into_monotonic_blocks_and_jsonl_summary_renders() {
+        let session = Session {
+            frames: vec![
+                Frame {
+                    t_ms: 300_500,
+                    values: [("rpm", 2000.0)].into(),
+                    ..Default::default()
+                },
+                Frame {
+                    t_ms: 1_000,
+                    values: [("rpm", 800.0)].into(),
+                    ..Default::default()
+                },
+                Frame {
+                    t_ms: 300_100,
+                    values: [("rpm", 1800.0)].into(),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let dir = std::env::temp_dir().join(format!("obd-ai-b6-{}", uuid_simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let jsonl = dir.join("debug.jsonl");
+        std::fs::write(
+            &jsonl,
+            concat!(
+                "{\"v\":1,\"started_at_unix_ms\":1000,\"dropped\":0}\n",
+                "[0,2,2,null,\"erro de leitura teste\",null]\n"
+            ),
+        )
+        .unwrap();
+        let export = Export {
+            vin: None,
+            profile_name: None,
+            extra_names: &[],
+            session: Some(&session),
+            report: None,
+            annotations: &[],
+            debug: None,
+            debug_jsonl: Some(&jsonl),
+            privacy: Privacy::Full,
+            portuguese: true,
+        };
+        let summary = export.summary().unwrap();
+        assert!(summary.contains("### Depuração"));
+        assert!(summary.contains("erro de leitura teste"));
+
+        let mut md = Vec::new();
+        export.write(&mut md, &summary).unwrap();
+        let md = String::from_utf8(md).unwrap();
+        // Expect 2 distinct blocks (0 ms and 300000 ms) and sorted timestamps.
+        let blocks: Vec<u64> = extract_fences(&md)
+            .into_iter()
+            .filter(|(lang, _)| *lang == "jsonl")
+            .flat_map(|(_, body)| body.lines())
+            .filter(|l| !l.is_empty())
+            .map(|l| {
+                serde_json::from_str::<Value>(l).unwrap()["start_ms"]
+                    .as_u64()
+                    .unwrap()
+            })
+            .collect();
+        assert_eq!(blocks, vec![0, 300_000]);
+        let decoded_ts: Vec<u64> = decode_direct_frames(&md)
+            .into_iter()
+            .map(|f| f.t_ms)
+            .collect();
+        assert_eq!(decoded_ts, vec![1_000, 300_100, 300_500]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn inverted_index_range_is_rejected_and_expand_skips_inverted() {
+        assert!(serde_json::from_str::<encoding::IndexItem>("[5,2]").is_err());
+        assert_eq!(
+            serde_json::from_str::<encoding::IndexItem>("[2,5]").unwrap(),
+            encoding::IndexItem::Range(2, 5)
+        );
+        assert!(encoding::expand_indices(&[encoding::IndexItem::Range(5, 2)]).is_empty());
     }
 
     fn uuid_simple() -> String {
