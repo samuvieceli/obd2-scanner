@@ -652,7 +652,7 @@ fn last_event_ms(root: &Path, id: &str) -> u64 {
             Some((n, entry.path()))
         })
         .collect();
-    files.sort_by(|a, b| b.0.cmp(&a.0));
+    files.sort_by_key(|a| std::cmp::Reverse(a.0));
 
     const CHUNK: u64 = 64 * 1024;
     const MAX_LINE_BYTES: usize = 1024 * 1024;
