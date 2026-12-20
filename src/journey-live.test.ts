@@ -57,6 +57,31 @@ async function setup() {
 }
 
 describe("live trips", () => {
+  it.each(["close", "profile"])("aborts the first checkpoint on %s without saving it twice", async (change) => {
+    const { store, journey, prefs, other } = await setup();
+    store.state.polling = false;
+    let finish!: () => void;
+    const writing = new Promise<void>(resolve => {
+      io.saveJourney.mockImplementationOnce(() => new Promise(done => {
+        finish = () => done("saved");
+        resolve();
+      }));
+    });
+    const starting = journey.startJourney();
+    await writing;
+    if (change === "profile") prefs.setActiveProfile(other.id);
+    const closing = change === "close" ? journey.saveJourneyBeforeClose() : undefined;
+    finish();
+    await expect(starting).rejects.toMatchObject({ code: "journey_start_changed" });
+    if (closing) await expect(closing).resolves.toBe(true);
+    expect(io.saveJourney).toHaveBeenCalledTimes(1);
+    expect(io.deleteJourney).toHaveBeenCalledTimes(1);
+    expect(journey.active).toBeNull();
+    expect(store.state.journeyActive).toBe(false);
+    expect(store.state.polling).toBe(false);
+    expect(io.setLive).toHaveBeenCalledTimes(2);
+  });
+
   it("refuses to finish another profile's trip even through a stale button", async () => {
     const { store, journey, prefs, original, other } = await setup();
     await journey.startJourney();

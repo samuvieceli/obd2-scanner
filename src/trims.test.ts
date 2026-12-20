@@ -6,6 +6,17 @@ function fill(m: TrimMap, rpm: number, load: number, total: number, n = 20, extr
 }
 
 describe("fuel trim map", () => {
+  it.each(["t", "rpm", "load", "stft", "ltft"])("drops a non-finite %s without poisoning timing or mean", (field) => {
+    const map = new TrimMap();
+    const valid = { rpm: 800, load: 20, stft: 4, ltft: 3, closedLoop: 1 };
+    for (let t = 0; t <= 20; t++) {
+      map.push({ ...valid, t });
+      map.push({ ...valid, t: t + 0.5, [field]: NaN });
+    }
+    expect(map.used).toBe(21);
+    expect(map.mean(0, 0)).toBe(7);
+  });
+
   it("bins values", () => {
     expect(bin(800, [1300, 2500])).toBe(0);
     expect(bin(1300, [1300, 2500])).toBe(1);
