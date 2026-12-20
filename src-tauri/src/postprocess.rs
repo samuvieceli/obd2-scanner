@@ -190,6 +190,8 @@ struct ActiveJobGuard<'a>(&'a PostprocessState);
 
 impl Drop for ActiveJobGuard<'_> {
     fn drop(&mut self) {
+        // Hold queue while clearing active_id so waiters cannot miss the wakeup.
+        let _queue = self.0.queue.lock().unwrap_or_else(|e| e.into_inner());
         *self.0.active_id.lock().unwrap_or_else(|e| e.into_inner()) = None;
         self.0.step.store(0, Ordering::Relaxed);
         self.0.cv.notify_all();
