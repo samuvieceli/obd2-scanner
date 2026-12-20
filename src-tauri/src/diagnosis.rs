@@ -43,9 +43,14 @@ pub(crate) fn describe_codes(
 }
 
 #[tauri::command]
-pub(crate) async fn read_dtcs(state: State<'_, AppState>, lang: String) -> CmdResult<DtcReport> {
+pub(crate) async fn read_dtcs(
+    connection_id: u64,
+    link_revision: u64,
+    state: State<'_, AppState>,
+    lang: String,
+) -> CmdResult<DtcReport> {
     let known_vin = state.identity.lock().unwrap().vin.clone();
-    on_worker(&state, move |elm| {
+    on_current_link(&state, connection_id, link_revision, move |elm| {
         let vin = ensure_vin(elm, known_vin);
         let brand = brand_of(vin.as_deref());
         Ok(describe_codes(
@@ -131,11 +136,13 @@ pub(crate) fn freeze_frame(
 
 #[tauri::command]
 pub(crate) async fn read_freeze_frame(
+    connection_id: u64,
+    link_revision: u64,
     state: State<'_, AppState>,
     lang: String,
 ) -> CmdResult<FreezeFrame> {
     let known_vin = state.identity.lock().unwrap().vin.clone();
-    on_worker(&state, move |elm| {
+    on_current_link(&state, connection_id, link_revision, move |elm| {
         let brand = brand_of(ensure_vin(elm, known_vin).as_deref());
         freeze_frame(elm, &lang, brand)
     })
@@ -172,8 +179,15 @@ pub(crate) async fn read_freeze_parameters(
 }
 
 #[tauri::command]
-pub(crate) async fn read_readiness(state: State<'_, AppState>) -> CmdResult<Readiness> {
-    on_worker(&state, |elm| elm.read_readiness()).await
+pub(crate) async fn read_readiness(
+    connection_id: u64,
+    link_revision: u64,
+    state: State<'_, AppState>,
+) -> CmdResult<Readiness> {
+    on_current_link(&state, connection_id, link_revision, |elm| {
+        elm.read_readiness()
+    })
+    .await
 }
 
 /// Reads the given parameters once (mode 01), outside the live reading:
@@ -181,10 +195,12 @@ pub(crate) async fn read_readiness(state: State<'_, AppState>) -> CmdResult<Read
 /// Parameters the car does not support, or does not answer, are left out.
 #[tauri::command]
 pub(crate) async fn read_pids(
+    connection_id: u64,
+    link_revision: u64,
     state: State<'_, AppState>,
     keys: Vec<String>,
 ) -> CmdResult<std::collections::BTreeMap<String, f64>> {
-    on_worker(&state, move |elm| {
+    on_current_link(&state, connection_id, link_revision, move |elm| {
         let mut pids: Vec<u8> = keys
             .iter()
             .filter_map(|k| pid::find_by_key(k))

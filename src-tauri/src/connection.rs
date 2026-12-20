@@ -382,10 +382,12 @@ pub(crate) fn reopener(
 /// Tries to reach the vehicle again (e.g. after turning the ignition on).
 #[tauri::command]
 pub(crate) async fn retry_vehicle(
+    connection_id: u64,
+    link_revision: u64,
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> CmdResult<AdapterInfo> {
-    on_worker(&state, move |elm| {
+    on_current_link(&state, connection_id, link_revision, move |elm| {
         let state = app.state::<AppState>();
         // The setup may still need restoring when the previous attempt was
         // made with the ignition off.
@@ -585,18 +587,34 @@ pub(crate) fn cancel_link_test(state: State<'_, AppState>) {
 /// Tries AT commands of each ELM327 version to find the adapter's real level.
 #[tauri::command]
 pub(crate) async fn test_adapter(
+    connection_id: u64,
+    link_revision: u64,
     state: State<'_, AppState>,
 ) -> CmdResult<obd_core::adapter_test::AdapterReport> {
-    let report = on_worker(&state, obd_core::adapter_test::test_adapter).await?;
+    let report = on_current_link(
+        &state,
+        connection_id,
+        link_revision,
+        obd_core::adapter_test::test_adapter,
+    )
+    .await?;
     Ok(report)
 }
 
 /// Lists the control units that answer OBD requests, with their identity.
 #[tauri::command]
 pub(crate) async fn scan_ecus(
+    connection_id: u64,
+    link_revision: u64,
     state: State<'_, AppState>,
 ) -> CmdResult<Vec<obd_core::ecu_scan::EcuInfo>> {
-    on_worker(&state, obd_core::ecu_scan::scan_ecus).await
+    on_current_link(
+        &state,
+        connection_id,
+        link_revision,
+        obd_core::ecu_scan::scan_ecus,
+    )
+    .await
 }
 
 #[derive(Serialize)]
@@ -643,22 +661,25 @@ fn refresh_vehicle_info_on_elm(
 
 #[tauri::command]
 pub(crate) async fn read_vehicle_info(
+    connection_id: u64,
+    link_revision: u64,
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> CmdResult<VehicleInfo> {
-    let (adapter, identity, voltage) = on_worker(&state, move |elm| {
-        let state = app.state::<AppState>();
-        refresh_vehicle_info_on_elm(
-            elm,
-            &state.identity,
-            || {
-                debug::suspend_vehicle_capture(&state);
-                state.stop_active_recording(&app);
-            },
-            |v| debug::DIARY.add_vin(v),
-        )
-    })
-    .await?;
+    let (adapter, identity, voltage) =
+        on_current_link(&state, connection_id, link_revision, move |elm| {
+            let state = app.state::<AppState>();
+            refresh_vehicle_info_on_elm(
+                elm,
+                &state.identity,
+                || {
+                    debug::suspend_vehicle_capture(&state);
+                    state.stop_active_recording(&app);
+                },
+                |v| debug::DIARY.add_vin(v),
+            )
+        })
+        .await?;
     let vin_info = identity
         .vin
         .as_deref()
@@ -674,6 +695,8 @@ pub(crate) async fn read_vehicle_info(
 /// AT terminal: sends any text and returns the raw answer.
 #[tauri::command]
 pub(crate) async fn send_raw(
+    connection_id: u64,
+    link_revision: u64,
     app: AppHandle,
     state: State<'_, AppState>,
     command: String,
@@ -690,7 +713,7 @@ pub(crate) async fn send_raw(
     .map_err(|b| CmdError::other(b.code(), command.trim()))?;
     let changes_setup = obd_core::safety::changes_adapter_setup(&command);
     let t = Duration::from_millis(timeout_ms.unwrap_or(5_000).clamp(100, 60_000));
-    on_worker(&state, move |elm| {
+    on_current_link(&state, connection_id, link_revision, move |elm| {
         let app_state = app.state::<AppState>();
         let terminal = &app_state.terminal_changed_setup;
         if !terminal.load(Ordering::Relaxed) {
@@ -715,8 +738,13 @@ pub(crate) async fn send_raw(
 /// adapter's setup, set it up again the way the program expects (same
 /// protocol, no slow search). Returns whether anything was done.
 #[tauri::command]
-pub(crate) async fn restore_adapter(app: AppHandle, state: State<'_, AppState>) -> CmdResult<bool> {
-    on_worker(&state, move |elm| {
+pub(crate) async fn restore_adapter(
+    connection_id: u64,
+    link_revision: u64,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> CmdResult<bool> {
+    on_current_link(&state, connection_id, link_revision, move |elm| {
         let state = app.state::<AppState>();
         if !state.terminal_changed_setup.load(Ordering::Relaxed) {
             return Ok(false);

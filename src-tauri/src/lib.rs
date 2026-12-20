@@ -121,7 +121,7 @@ struct AppState {
     worker: Mutex<Option<Worker>>,
     connection_attempt: Mutex<Arc<AtomicBool>>,
     connection_io: Mutex<()>,
-    link_revision: AtomicU64,
+    link_revision: Arc<AtomicU64>,
     optimization_update: AtomicU64,
     file_grants: Mutex<files::FileGrants>,
     session_load_io: Mutex<()>,
@@ -429,13 +429,34 @@ pub(crate) async fn blocking<T: Send + 'static>(
         .map_err(|e| CmdError::other("internal", e))?
 }
 
-/// Runs `f` on the connection worker.
-async fn on_worker<T, F>(state: &State<'_, AppState>, f: F) -> CmdResult<T>
+/// Check the connection when selecting the worker, and the physical link
+/// when the job actually runs. A reconnect can reuse the same worker.
+async fn on_current_link<T, F>(
+    state: &State<'_, AppState>,
+    connection_id: u64,
+    link_revision: u64,
+    f: F,
+) -> CmdResult<T>
 where
     T: Send + 'static,
     F: FnOnce(&mut Elm327) -> Result<T, ObdError> + Send + 'static,
 {
-    on_worker_for(state, None, f).await
+    let revision = Arc::clone(&state.link_revision);
+    on_worker_for(state, Some(connection_id), move |elm| {
+        with_link_revision(&revision, link_revision, || f(elm))
+    })
+    .await
+}
+
+fn with_link_revision<T>(
+    revision: &AtomicU64,
+    expected: u64,
+    run: impl FnOnce() -> Result<T, ObdError>,
+) -> Result<T, ObdError> {
+    if revision.load(Ordering::Acquire) != expected {
+        return Err(ObdError::NotConnected);
+    }
+    run()
 }
 
 async fn on_worker_for<T, F>(
@@ -1361,6 +1382,18 @@ mod tests {
             panic!("intentional poison for test");
         })
         .join();
+    }
+
+    #[test]
+    fn queued_command_checks_revision_before_touching_the_adapter() {
+        let state = AppState::default();
+        let queued = Arc::clone(&state.link_revision);
+        assert_eq!(with_link_revision(&queued, 0, || Ok(42)).unwrap(), 42);
+        state.link_revision.fetch_add(1, Ordering::AcqRel);
+        assert!(matches!(
+            with_link_revision::<()>(&queued, 0, || panic!("stale command executed")),
+            Err(ObdError::NotConnected)
+        ));
     }
 
     #[test]
