@@ -1363,7 +1363,7 @@ mod demo_tests {
         .unwrap();
 
         // No vehicle-owner.json present (archived layout): must recover vehicle from debug.json.
-        let loaded = read_export_vehicle(&group, session_id);
+        let loaded = read_export_vehicle(&group, session_id).unwrap();
         assert_eq!(loaded.profile_name.as_deref(), Some(profile_name));
         assert_eq!(loaded.vin.as_deref(), Some(vin));
 
