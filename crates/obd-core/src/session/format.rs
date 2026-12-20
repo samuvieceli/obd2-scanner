@@ -176,6 +176,119 @@ pub(super) struct CompactFrameRaw {
     ecu_changes: Vec<(usize, f64)>,
 }
 
+struct BoundedVec<T>(Vec<T>);
+
+fn deserialize_bounded_seq<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    d: D,
+    max: usize,
+    msg: &'static str,
+) -> Result<Vec<T>, D::Error> {
+    struct SeqVisitor<T> {
+        max: usize,
+        msg: &'static str,
+        _marker: std::marker::PhantomData<T>,
+    }
+    impl<'de, T: Deserialize<'de>> Visitor<'de> for SeqVisitor<T> {
+        type Value = Vec<T>;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(f, "a sequence with at most {} entries", self.max)
+        }
+        fn visit_seq<S: SeqAccess<'de>>(self, mut seq: S) -> Result<Self::Value, S::Error> {
+            let mut out = Vec::new();
+            while let Some(item) = seq.next_element::<T>()? {
+                if out.len() >= self.max {
+                    return Err(S::Error::custom(self.msg));
+                }
+                out.push(item);
+            }
+            Ok(out)
+        }
+    }
+    d.deserialize_seq(SeqVisitor {
+        max,
+        msg,
+        _marker: std::marker::PhantomData,
+    })
+}
+
+struct BoundedSeqSeed<T> {
+    max: usize,
+    msg: &'static str,
+    _marker: std::marker::PhantomData<T>,
+}
+
+impl<T> BoundedSeqSeed<T> {
+    fn new(max: usize, msg: &'static str) -> Self {
+        Self {
+            max,
+            msg,
+            _marker: std::marker::PhantomData,
+        }
+    }
+}
+
+impl<'de, T: Deserialize<'de>> serde::de::DeserializeSeed<'de> for BoundedSeqSeed<T> {
+    type Value = BoundedVec<T>;
+    fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<Self::Value, D::Error> {
+        deserialize_bounded_seq(d, self.max, self.msg).map(BoundedVec)
+    }
+}
+
+const MAX_IMPORTED_MARKS: usize = 10_000;
+const MAX_IMPORTED_EVENTS: usize = 10_000;
+const MAX_IMPORTED_DIAGNOSTICS: usize = 2_000;
+
+fn deserialize_pids<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<PidMeta>, D::Error> {
+    deserialize_bounded_seq(
+        d,
+        MAX_SESSION_KEYS,
+        "too many parameter definitions in recording",
+    )
+}
+
+fn deserialize_schemas<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Vec<String>>, D::Error> {
+    struct SchemaVisitor;
+    impl<'de> Visitor<'de> for SchemaVisitor {
+        type Value = Vec<Vec<String>>;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a bounded list of parameter schemas")
+        }
+        fn visit_seq<S: SeqAccess<'de>>(self, mut seq: S) -> Result<Self::Value, S::Error> {
+            let mut out = Vec::new();
+            while let Some(BoundedVec(schema)) = seq.next_element_seed(
+                BoundedSeqSeed::<String>::new(MAX_FRAME_VALUES, "too many parameters in one frame"),
+            )? {
+                if out.len() >= MAX_SHARED_KEY_SETS {
+                    return Err(S::Error::custom("too many schemas in recording"));
+                }
+                out.push(schema);
+            }
+            Ok(out)
+        }
+    }
+    d.deserialize_seq(SchemaVisitor)
+}
+
+fn deserialize_missing_keys<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    deserialize_bounded_seq(d, MAX_SESSION_KEYS, "too many missing keys in recording")
+}
+
+fn deserialize_marks<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<u64>, D::Error> {
+    deserialize_bounded_seq(d, MAX_IMPORTED_MARKS, "too many marks in recording")
+}
+
+fn deserialize_diagnostics<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Snapshot>, D::Error> {
+    deserialize_bounded_seq(
+        d,
+        MAX_IMPORTED_DIAGNOSTICS,
+        "too many diagnostic snapshots in recording",
+    )
+}
+
+fn deserialize_events<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Event>, D::Error> {
+    deserialize_bounded_seq(d, MAX_IMPORTED_EVENTS, "too many events in recording")
+}
+
 pub(super) enum FrameWire {
     Object(Frame),
     Compact(CompactFrameRaw),
@@ -200,26 +313,35 @@ impl<'de> Deserialize<'de> for FrameWire {
                 let schema_id = seq
                     .next_element::<usize>()?
                     .ok_or_else(|| S::Error::invalid_length(1, &self))?;
-                let vals = seq
-                    .next_element::<Vec<Option<f64>>>()?
+                let BoundedVec(vals) = seq
+                    .next_element_seed(BoundedSeqSeed::<Option<f64>>::new(
+                        MAX_FRAME_VALUES,
+                        "too many parameters in one frame",
+                    ))?
                     .ok_or_else(|| S::Error::invalid_length(2, &self))?;
-                if vals.len() > MAX_FRAME_VALUES {
-                    return Err(S::Error::custom("too many parameters in one frame"));
-                }
-                let missing_idx = seq.next_element::<Vec<usize>>()?.unwrap_or_default();
-                if missing_idx.len() > MAX_SESSION_KEYS {
-                    return Err(S::Error::custom("too many missing keys in one frame"));
-                }
+                let missing_idx = seq
+                    .next_element_seed(BoundedSeqSeed::<usize>::new(
+                        MAX_SESSION_KEYS,
+                        "too many missing keys in one frame",
+                    ))?
+                    .map(|BoundedVec(v)| v)
+                    .unwrap_or_default();
                 let speed_age_ms = seq.next_element::<Option<u64>>()?.flatten();
-                let ages_ms = seq.next_element::<Vec<u64>>()?.unwrap_or_default();
-                if ages_ms.len() > MAX_FRAME_VALUES {
-                    return Err(S::Error::custom("too many reply ages in one frame"));
-                }
+                let ages_ms = seq
+                    .next_element_seed(BoundedSeqSeed::<u64>::new(
+                        MAX_FRAME_VALUES,
+                        "too many reply ages in one frame",
+                    ))?
+                    .map(|BoundedVec(v)| v)
+                    .unwrap_or_default();
                 let precise = seq.next_element::<bool>()?.unwrap_or(false);
-                let ecu_changes = seq.next_element::<Vec<(usize, f64)>>()?.unwrap_or_default();
-                if ecu_changes.len() > MAX_FRAME_VALUES {
-                    return Err(S::Error::custom("too many source entries in one frame"));
-                }
+                let ecu_changes = seq
+                    .next_element_seed(BoundedSeqSeed::<(usize, f64)>::new(
+                        MAX_FRAME_VALUES,
+                        "too many source entries in one frame",
+                    ))?
+                    .map(|BoundedVec(v)| v)
+                    .unwrap_or_default();
                 while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
                 Ok(FrameWire::Compact(CompactFrameRaw {
                     dt_ms,
@@ -354,20 +476,21 @@ pub(super) struct SessionRaw {
     adapter: String,
     protocol: String,
     vehicle: VehicleIdentity,
+    #[serde(deserialize_with = "deserialize_pids")]
     pids: Vec<PidMeta>,
     #[serde(default)]
     fuel_snapshot: Option<FuelSnapshot>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_schemas")]
     schemas: Vec<Vec<String>>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_missing_keys")]
     missing_keys: Vec<String>,
     #[serde(deserialize_with = "deserialize_raw_frames")]
     frames: RawFrames,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_marks")]
     marks: Vec<u64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_diagnostics")]
     diagnostics: Vec<Snapshot>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_events")]
     events: Vec<Event>,
 }
 
@@ -600,5 +723,78 @@ impl Session {
 
     pub fn from_json(text: &str) -> Result<Self, serde_json::Error> {
         serde_json::from_str(text)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn base_json(extra: &str) -> String {
+        format!(
+            r#"{{
+                "format_version": 3,
+                "app_version": "0.9.1-beta",
+                "started_at_unix_ms": 0,
+                "adapter": "ELM327",
+                "protocol": "CAN",
+                "vehicle": {{}},
+                "pids": [],
+                {extra}
+            }}"#
+        )
+    }
+
+    #[test]
+    fn compact_frame_rejects_oversized_inner_arrays_during_streaming() {
+        let vals = vec!["null"; MAX_FRAME_VALUES + 1].join(",");
+        let err = Session::from_json(&base_json(&format!(
+            r#""schemas":[["rpm"]],"frames":[[0,0,[{vals}]]]"#
+        )))
+        .unwrap_err();
+        assert!(err.to_string().contains("too many parameters"), "{err}");
+
+        let ages = vec!["0"; MAX_FRAME_VALUES + 1].join(",");
+        let err = Session::from_json(&base_json(&format!(
+            r#""schemas":[["rpm"]],"frames":[[0,0,[1],[],null,[{ages}]]]"#
+        )))
+        .unwrap_err();
+        assert!(err.to_string().contains("too many reply ages"), "{err}");
+
+        let missing = vec!["0"; MAX_SESSION_KEYS + 1].join(",");
+        let err = Session::from_json(&base_json(&format!(
+            r#""schemas":[["rpm"]],"frames":[[0,0,[1],[{missing}]]]"#
+        )))
+        .unwrap_err();
+        assert!(err.to_string().contains("too many missing keys"), "{err}");
+
+        let ecu = vec!["[0,1]"; MAX_FRAME_VALUES + 1].join(",");
+        let err = Session::from_json(&base_json(&format!(
+            r#""schemas":[["rpm"]],"frames":[[0,0,[1],[],null,[],false,[{ecu}]]]"#
+        )))
+        .unwrap_err();
+        assert!(err.to_string().contains("too many source entries"), "{err}");
+    }
+
+    #[test]
+    fn session_raw_rejects_oversized_top_level_arrays_and_keeps_reordered_v3_working() {
+        let schemas = vec![r#"["rpm"]"#; MAX_SHARED_KEY_SETS + 1].join(",");
+        let err = Session::from_json(&base_json(&format!(r#""schemas":[{schemas}],"frames":[]"#)))
+            .unwrap_err();
+        assert!(err.to_string().contains("too many schemas"), "{err}");
+
+        let marks = vec!["0"; MAX_IMPORTED_MARKS + 1].join(",");
+        let err = Session::from_json(&base_json(&format!(r#""marks":[{marks}],"frames":[]"#)))
+            .unwrap_err();
+        assert!(err.to_string().contains("too many marks"), "{err}");
+
+        // Valid v3 with schemas and missing_keys appearing AFTER frames must still load.
+        let s = Session::from_json(&base_json(
+            r#""frames":[[0,0,[800.0],[0]]],"missing_keys":["speed"],"schemas":[["rpm"]]"#,
+        ))
+        .expect("reordered v3 must still load");
+        assert_eq!(s.frames.len(), 1);
+        assert_eq!(s.frames[0].values.get("rpm"), Some(&800.0));
+        assert!(s.frames[0].missing.iter().any(|k| k == "speed"));
     }
 }
