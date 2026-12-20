@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
 
 use crate::analysis_export::Export;
-use crate::{AppState, CmdError, CmdResult, blocking, files};
+use crate::{AppState, CmdError, CmdResult, blocking, files, lock_or_err};
 
 mod archive;
 mod commands;

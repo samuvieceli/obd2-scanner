@@ -308,7 +308,9 @@ impl Link {
     /// New adapter details for later commands (reports, recordings).
     pub(super) fn publish_adapter(&self) {
         let state = self.app.state::<crate::AppState>();
-        *state.adapter.lock().unwrap() = Some(self.elm.info.clone());
+        if let Ok(mut adapter) = state.adapter.lock() {
+            *adapter = Some(self.elm.info.clone());
+        }
     }
 
     pub(super) fn wait_for_vehicle(&mut self, error: ObdError, wait: VehicleWait) {
@@ -382,7 +384,10 @@ impl Link {
         if self.elm.info.transport.starts_with("Demo") {
             return false;
         }
-        let previous_vin = state.identity.lock().unwrap().vin.clone();
+        let Ok(previous_vin) = state.identity.lock().map(|id| id.vin.clone()) else {
+            self.suspend_capture();
+            return true;
+        };
         let current_vin = self.elm.read_vin();
         let vehicle = vehicle_after_reconnect(previous_vin.as_deref(), current_vin.as_deref());
         if vehicle == VehicleAfterReconnect::Same {
@@ -392,7 +397,9 @@ impl Link {
         if vehicle == VehicleAfterReconnect::Other {
             state.stop_active_recording(&self.app);
         }
-        reconcile_identity_after_reconnect(&mut state.identity.lock().unwrap(), current_vin);
+        if let Ok(mut identity) = state.identity.lock() {
+            reconcile_identity_after_reconnect(&mut identity, current_vin);
+        }
         true
     }
 
@@ -402,7 +409,7 @@ impl Link {
         }
         let state = self.app.state::<crate::AppState>();
         let revision = state.link_revision.load(Ordering::Acquire);
-        *self.recording_gate.lock().unwrap() = RecordingGate {
+        *crate::lock_for_teardown(&self.recording_gate) = RecordingGate {
             revision,
             suspended: true,
         };

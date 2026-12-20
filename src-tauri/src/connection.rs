@@ -256,7 +256,7 @@ pub(crate) async fn connect(
     let cancelled = state.begin_connection_change_if_open()?;
     blocking(move || {
         let state = app.state::<AppState>();
-        let _io = state.connection_io.lock().unwrap();
+        let _io = lock_or_err(&state.connection_io, "connection_io")?;
         check_connection_attempt(&cancelled)?;
         state.close_connection(&app);
         check_connection_attempt(&cancelled)?;
@@ -396,7 +396,11 @@ pub(crate) async fn retry_vehicle(
             state.terminal_changed_setup.store(false, Ordering::Relaxed);
         }
         let info = elm.connect_vehicle()?.clone();
-        *state.adapter.lock().unwrap() = Some(info.clone());
+        *state
+            .adapter
+            .lock()
+            .map_err(|_| ObdError::Connection("internal state poisoned: adapter".into()))? =
+            Some(info.clone());
         Ok(info)
     })
     .await
@@ -407,7 +411,7 @@ pub(crate) async fn disconnect(app: AppHandle, state: State<'_, AppState>) -> Cm
     let cancelled = state.begin_connection_change();
     blocking(move || {
         let state = app.state::<AppState>();
-        let _io = state.connection_io.lock().unwrap();
+        let _io = lock_or_err(&state.connection_io, "connection_io")?;
         if !cancelled.load(Ordering::Relaxed) {
             state.close_connection(&app);
         }
@@ -424,7 +428,7 @@ pub(crate) fn set_live(
     mode: Option<worker::PollingMode>,
     connection_id: Option<u64>,
 ) -> CmdResult<()> {
-    let guard = state.worker.lock().unwrap();
+    let guard = lock_or_err(&state.worker, "worker")?;
     let w = guard
         .as_ref()
         .filter(|w| connection_id.is_none_or(|id| w.connection_id == id))
@@ -642,7 +646,11 @@ fn refresh_vehicle_info_on_elm(
 ) -> obd_core::Result<(AdapterInfo, obd_core::elm327::VehicleIdentity, Option<f64>)> {
     let identity = elm.try_read_vehicle_identity()?;
     let is_demo = elm.info.transport.starts_with("Demo");
-    let previous = stored_identity.lock().unwrap().vin.clone();
+    let previous = stored_identity
+        .lock()
+        .map_err(|_| ObdError::Connection("internal state poisoned: identity".into()))?
+        .vin
+        .clone();
     if previous
         .as_ref()
         .zip(identity.vin.as_ref())
@@ -655,7 +663,10 @@ fn refresh_vehicle_info_on_elm(
     {
         on_real_vin(v);
     }
-    *stored_identity.lock().unwrap() = identity.clone();
+    *stored_identity
+        .lock()
+        .map_err(|_| ObdError::Connection("internal state poisoned: identity".into()))? =
+        identity.clone();
     Ok((elm.info.clone(), identity, elm.battery_voltage().ok()))
 }
 

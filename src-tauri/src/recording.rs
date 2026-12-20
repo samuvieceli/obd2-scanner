@@ -68,13 +68,24 @@ pub(crate) fn recording_status(r: &Recorder) -> RecordingStatus {
 
 /// A new recording of the connected adapter and car (no frames yet).
 pub(crate) fn session_template(state: &AppState) -> Session {
-    let adapter = state.adapter.lock().unwrap().clone().unwrap_or_default();
+    let adapter = state
+        .adapter
+        .lock()
+        .ok()
+        .and_then(|g| g.clone())
+        .unwrap_or_default();
+    let vehicle = state
+        .identity
+        .lock()
+        .ok()
+        .map(|g| g.clone())
+        .unwrap_or_default();
     Session {
         format_version: obd_core::session::FORMAT_VERSION,
         app_version: env!("CARGO_PKG_VERSION").into(),
         adapter: format!("{} ({})", adapter.version, adapter.transport),
         protocol: adapter.protocol,
-        vehicle: state.identity.lock().unwrap().clone(),
+        vehicle,
         pids: pid::catalog(),
         ..Default::default()
     }
@@ -92,16 +103,16 @@ pub(crate) async fn start_recording(
     lang: Option<String>,
 ) -> CmdResult<RecordingStatus> {
     if let Some(lang) = lang.filter(|l| !l.trim().is_empty()) {
-        *state.lang.0.lock().unwrap() = lang;
+        *lock_or_err(&state.lang.0, "lang")? = lang;
     }
     blocking(move || {
         let state = app.state::<AppState>();
-        let _io = state.connection_io.lock().unwrap();
+        let _io = lock_or_err(&state.connection_io, "connection_io")?;
         if state.postprocess.is_closing() {
             return Err(ObdError::NotConnected.into());
         }
         let pending_id = {
-            let recorder = state.recorder.lock().unwrap();
+            let recorder = lock_or_err(&state.recorder, "recorder")?;
             recorder
                 .pending_save
                 .as_ref()
@@ -118,7 +129,7 @@ pub(crate) async fn start_recording(
             let _ = app.emit("history", ());
         }
         let (suspended, worker_cancelled) = {
-            let worker = state.worker.lock().unwrap();
+            let worker = lock_or_err(&state.worker, "worker")?;
             let worker = worker
                 .as_ref()
                 .filter(|worker| worker.connection_id == connection_id)
@@ -147,7 +158,7 @@ fn start_recording_locked(
     vehicle: history::HistoryVehicle,
     attempt: Arc<AtomicBool>,
 ) -> CmdResult<RecordingStatus> {
-    let mut r = state.recorder.lock().unwrap();
+    let mut r = lock_or_err(&state.recorder, "recorder")?;
     if state.postprocess.is_closing() || r.pending_save.is_some() {
         return Err(CmdError::other("history_io", "recording is being saved"));
     }
@@ -160,7 +171,7 @@ fn start_recording_locked(
         {
             debug::begin_recording(&id, started_ms, owner.as_deref());
         }
-        let mut scopes = state.recording_scope.lock().unwrap();
+        let mut scopes = lock_or_err(&state.recording_scope, "recording_scope")?;
         if !scopes.iter().any(|(known, _)| *known == id) {
             scopes.retain(|(_, attempt)| !attempt.load(Ordering::Relaxed));
             if scopes.len() >= 32 {
@@ -183,7 +194,7 @@ pub(crate) async fn set_recording_suspended(
     blocking(move || {
         let state = app.state::<AppState>();
         {
-            let worker = state.worker.lock().unwrap();
+            let worker = lock_or_err(&state.worker, "worker")?;
             let worker = worker
                 .as_ref()
                 .filter(|worker| worker.connection_id == connection_id)
@@ -287,9 +298,11 @@ pub(crate) async fn stop_recording(
 ) -> CmdResult<RecordingStatus> {
     blocking(move || {
         let state = app.state::<AppState>();
-        Ok(state
-            .finish_recording(recording_id.as_deref())
-            .unwrap_or_else(|| recording_status(&state.recorder.lock().unwrap())))
+        let status = match state.finish_recording(recording_id.as_deref()) {
+            Some(status) => status,
+            None => recording_status(&*lock_or_err(&state.recorder, "recorder")?),
+        };
+        Ok(status)
     })
     .await
 }
@@ -307,25 +320,26 @@ pub(crate) async fn add_recording_diagnostics(
         let state = app.state::<AppState>();
         let gate = state.active_recording_gate(None);
         if state.link_revision.load(Ordering::Acquire) != link_revision
-            || gate
-                .as_ref()
-                .is_some_and(|g| !g.lock().unwrap().allows_recording(Some(link_revision)))
-            || !state
-                .recording_scope
-                .lock()
-                .unwrap()
+            || gate.as_ref().is_some_and(|g| {
+                g.lock()
+                    .ok()
+                    .is_none_or(|guard| !guard.allows_recording(Some(link_revision)))
+            })
+            || !lock_or_err(&state.recording_scope, "recording_scope")?
                 .iter()
                 .any(|(known, attempt)| *known == id && !attempt.load(Ordering::Relaxed))
         {
             return Ok(false);
         }
-        let archive = state.history_io.lock().unwrap();
+        let archive = lock_or_err(&state.history_io, "history_io")?;
         let (attached, is_active, demo) = {
-            let mut r = state.recorder.lock().unwrap();
+            let mut r = lock_or_err(&state.recorder, "recorder")?;
             if state.link_revision.load(Ordering::Acquire) != link_revision
-                || gate
-                    .as_ref()
-                    .is_some_and(|g| !g.lock().unwrap().allows_recording(Some(link_revision)))
+                || gate.as_ref().is_some_and(|g| {
+                    g.lock()
+                        .ok()
+                        .is_none_or(|guard| !guard.allows_recording(Some(link_revision)))
+                })
             {
                 return Ok(false);
             }
@@ -396,7 +410,7 @@ pub(crate) async fn recording_report(
 
 /// The last recording (shared, not copied).
 pub(crate) fn last_recording(state: &AppState, expected: Option<&str>) -> CmdResult<Arc<Session>> {
-    let recorder = state.recorder.lock().unwrap();
+    let recorder = lock_or_err(&state.recorder, "recorder")?;
     if expected.is_some_and(|id| {
         recorder
             .last_capture
@@ -413,7 +427,10 @@ pub(crate) fn last_recording(state: &AppState, expected: Option<&str>) -> CmdRes
 
 #[tauri::command]
 pub(crate) async fn get_recording_status(state: State<'_, AppState>) -> CmdResult<RecordingStatus> {
-    Ok(recording_status(&state.recorder.lock().unwrap()))
+    Ok(recording_status(&*lock_or_err(
+        &state.recorder,
+        "recorder",
+    )?))
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -428,7 +445,15 @@ pub(crate) struct PrivacyStatus {
 
 #[tauri::command]
 pub(crate) fn get_privacy(state: State<'_, AppState>) -> PrivacyStatus {
-    let pending = state.privacy_pending.lock().unwrap();
+    let Ok(pending) = state.privacy_pending.lock() else {
+        return PrivacyStatus {
+            privacy_revision: state.privacy_revision.load(Ordering::Acquire),
+            effective: obd_ai::Privacy::Private,
+            persisted: None,
+            diary_confirmed: false,
+            pending: true,
+        };
+    };
     let effective = state.privacy();
     pending.unwrap_or(PrivacyStatus {
         privacy_revision: state.privacy_revision.load(Ordering::Acquire),
@@ -445,16 +470,29 @@ fn change_privacy(
     diary: &obd_ai::debug::writer::Recorder,
 ) -> PrivacyStatus {
     use obd_ai::Privacy::Private;
-    let mut pending = state.privacy_pending.lock().unwrap();
+    let Ok(mut pending) = state.privacy_pending.lock() else {
+        return PrivacyStatus {
+            privacy_revision: state.privacy_revision.load(Ordering::Acquire),
+            effective: Private,
+            persisted: None,
+            diary_confirmed: false,
+            pending: true,
+        };
+    };
     // Pending changes are reconciled in Private before Full can be chosen again.
     if let Some(previous) = *pending
         && requested != Private
     {
         return previous;
     }
-    *state.privacy.lock().unwrap() = Private;
+    let privacy_locked = if let Ok(mut p) = state.privacy.lock() {
+        *p = Private;
+        true
+    } else {
+        false
+    };
     state.privacy_revision.fetch_add(1, Ordering::AcqRel);
-    let dir = state.data_dir.lock().unwrap().clone();
+    let dir = state.data_dir.lock().ok().and_then(|g| g.clone());
     let save = |privacy| {
         dir.as_ref()
             .is_some_and(|dir| AppConfig { privacy }.save(dir).is_ok())
@@ -491,15 +529,24 @@ fn change_privacy(
     if requested == obd_ai::Privacy::Full && diary_confirmed && !confirmed && !rolled_back {
         diary_confirmed = false;
     }
+    let (effective, is_pending) = if privacy_locked {
+        if let Ok(mut p) = state.privacy.lock() {
+            *p = effective;
+            (effective, !confirmed)
+        } else {
+            (Private, true)
+        }
+    } else {
+        (Private, true)
+    };
     let status = PrivacyStatus {
         privacy_revision: state.privacy_revision.load(Ordering::Acquire),
         effective,
         persisted,
         diary_confirmed,
-        pending: !confirmed,
+        pending: is_pending,
     };
-    *state.privacy.lock().unwrap() = effective;
-    *pending = (!confirmed).then_some(status);
+    *pending = is_pending.then_some(status);
     status
 }
 
@@ -752,5 +799,19 @@ mod tests {
         let _ = debug::finish_recording(&id_a);
         let _ = debug::finish_recording(&id_b);
         let _ = state.recorder.lock().unwrap().stop();
+    }
+
+    #[test]
+    fn poisoned_privacy_mutexes_fail_closed_to_private_pending() {
+        let state = AppState::default();
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = state.privacy_pending.lock().unwrap();
+            panic!("poison privacy_pending");
+        }));
+        let diary = obd_ai::debug::writer::Recorder::new();
+        let status = change_privacy(&state, obd_ai::Privacy::Full, &diary);
+        assert_eq!(status.effective, obd_ai::Privacy::Private);
+        assert!(status.pending);
+        assert!(!status.diary_confirmed);
     }
 }

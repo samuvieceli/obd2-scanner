@@ -235,7 +235,11 @@ impl Worker {
                 run_loop(&mut link, &rx, &recorder);
                 if let Some(id) = link.stats.recording_id.as_deref()
                     && let Ok(mut rec) = recorder.lock()
-                    && !link.recording_gate.lock().unwrap().suspended
+                    && link
+                        .recording_gate
+                        .lock()
+                        .ok()
+                        .is_some_and(|g| !g.suspended)
                 {
                     rec.set_link_stats(Some(id), link.stats.snapshot(Instant::now()));
                 }
@@ -288,11 +292,13 @@ impl Worker {
     }
 
     pub(crate) fn recording_suspended(&self) -> bool {
-        self.recording_gate.lock().unwrap().suspended
+        self.recording_gate.lock().ok().is_none_or(|g| g.suspended)
     }
 
     pub(crate) fn set_recording_suspended(&self, suspended: bool, revision: u64) -> bool {
-        let mut gate = self.recording_gate.lock().unwrap();
+        let Ok(mut gate) = self.recording_gate.lock() else {
+            return false;
+        };
         if gate.revision != revision {
             return false;
         }
@@ -730,7 +736,11 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
         let watching = if !recordable_cycle(&frame) {
             if let Some(stats) = link_stats
                 && let Ok(mut rec) = recorder.lock()
-                && !link.recording_gate.lock().unwrap().suspended
+                && link
+                    .recording_gate
+                    .lock()
+                    .ok()
+                    .is_some_and(|g| !g.suspended)
             {
                 rec.set_link_stats(link.stats.recording_id.as_deref(), stats);
             }
@@ -859,7 +869,7 @@ fn feed_recording(
     let Ok(mut recorder) = recorder.lock() else {
         return false;
     };
-    if gate.lock().unwrap().suspended {
+    if gate.lock().ok().is_none_or(|g| g.suspended) {
         return false;
     }
     if recorder.active_id() != expected_recording_id {

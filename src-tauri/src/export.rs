@@ -26,7 +26,7 @@ pub(crate) fn last_recording_for_export(
     state: &AppState,
     recording_id: Option<&str>,
 ) -> CmdResult<(Option<String>, Arc<Session>, history::HistoryVehicle, bool)> {
-    let r = state.recorder.lock().unwrap();
+    let r = lock_or_err(&state.recorder, "recorder")?;
     let id = r
         .last_capture
         .as_ref()
