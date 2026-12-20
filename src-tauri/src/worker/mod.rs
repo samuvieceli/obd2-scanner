@@ -53,7 +53,7 @@ type Job = Box<dyn FnOnce(&mut Elm327) + Send>;
 
 enum Msg {
     Run { job: Job, interrupts_live: bool },
-    SetLive(Vec<String>, bool, PollingMode),
+    SetLive(Vec<String>, bool, Option<PollingMode>),
     Stop,
 }
 
@@ -268,7 +268,12 @@ impl Worker {
             .map_err(|_| ObdError::NotConnected)
     }
 
-    pub fn set_live(&self, keys: Vec<String>, on: bool, mode: PollingMode) -> Result<(), ObdError> {
+    pub fn set_live(
+        &self,
+        keys: Vec<String>,
+        on: bool,
+        mode: Option<PollingMode>,
+    ) -> Result<(), ObdError> {
         self.tx
             .send(Msg::SetLive(keys, on, mode))
             .map_err(|_| ObdError::NotConnected)
@@ -1075,16 +1080,46 @@ mod tests {
             handle: None,
         };
         worker
-            .set_live(vec!["speed".into()], true, PollingMode::Normal)
+            .set_live(vec!["speed".into()], true, Some(PollingMode::Normal))
             .unwrap();
         assert!(
-            matches!(rx.try_recv(), Ok(Msg::SetLive(keys, true, PollingMode::Normal)) if keys == ["speed"])
+            matches!(rx.try_recv(), Ok(Msg::SetLive(keys, true, Some(PollingMode::Normal))) if keys == ["speed"])
         );
+        worker.set_live(vec!["rpm".into()], true, None).unwrap();
+        assert!(matches!(rx.try_recv(), Ok(Msg::SetLive(keys, true, None)) if keys == ["rpm"]));
         drop(rx);
         assert!(matches!(
-            worker.set_live(vec![], false, PollingMode::Normal),
+            worker.set_live(vec![], false, Some(PollingMode::Normal)),
             Err(ObdError::NotConnected)
         ));
+    }
+
+    #[test]
+    fn background_updates_keep_test_inputs_and_precision_deadline() {
+        let mut ctx = Ctx::new(Instant::now());
+        ctx.configure(vec!["rpm".into()], true, Some(PollingMode::Guided));
+        ctx.configure(vec!["coolant_temp".into()], true, None);
+        assert_eq!(ctx.mode, PollingMode::Guided);
+        assert_eq!(ctx.live, ["rpm"]);
+
+        ctx.configure(vec!["speed".into()], true, Some(PollingMode::Precise));
+        let deadline = ctx.precise_until.unwrap();
+        ctx.configure(vec!["rpm".into()], true, None);
+        assert_eq!(ctx.mode, PollingMode::Precise);
+        assert_eq!(ctx.live, ["speed", "rpm"]);
+        assert_eq!(ctx.precise_until, Some(deadline));
+        ctx.expire_precision(deadline);
+        ctx.configure(vec!["speed".into(), "coolant_temp".into()], true, None);
+        assert_eq!(ctx.mode, PollingMode::Performance);
+        assert_eq!(ctx.live, ["speed", "coolant_temp"]);
+
+        ctx.configure(vec!["rpm".into()], false, Some(PollingMode::Normal));
+        assert_eq!(ctx.mode, PollingMode::Normal);
+        assert!(!ctx.polling);
+        assert_eq!(ctx.live, ["rpm"]);
+        ctx.configure(vec!["coolant_temp".into()], true, None);
+        assert_eq!(ctx.live, ["coolant_temp"]);
+        assert!(ctx.polling);
     }
 
     #[test]
@@ -1167,7 +1202,7 @@ mod tests {
         ]
         .map(str::to_owned)
         .to_vec();
-        ctx.configure(keys.clone(), true, PollingMode::Normal);
+        ctx.configure(keys.clone(), true, Some(PollingMode::Normal));
         let full = polling_groups(&mut ctx, &keys, true, now);
         assert_eq!(full.len(), 2);
         assert!(should_split_group(
@@ -1445,7 +1480,7 @@ mod tests {
         ]
         .map(str::to_owned)
         .to_vec();
-        ctx.configure(keys.clone(), true, PollingMode::Normal);
+        ctx.configure(keys.clone(), true, Some(PollingMode::Normal));
         for group in polling_groups(&mut ctx, &keys, true, now) {
             ctx.schedule_next(&group, now);
         }
@@ -1457,7 +1492,7 @@ mod tests {
         assert_eq!(due[1].keys, [BATTERY_VOLTAGE_KEY]);
 
         let guided = vec![BATTERY_VOLTAGE_KEY.to_owned(), "rpm".to_owned()];
-        ctx.configure(guided.clone(), true, PollingMode::Guided);
+        ctx.configure(guided.clone(), true, Some(PollingMode::Guided));
         for group in polling_groups(&mut ctx, &guided, true, now) {
             ctx.schedule_next(&group, now);
         }
@@ -1469,13 +1504,13 @@ mod tests {
         let now = Instant::now();
         let short = ["rpm", "speed", "coolant_temp", BATTERY_VOLTAGE_KEY].map(str::to_owned);
         let mut ctx = Ctx::new(now);
-        ctx.configure(short.to_vec(), true, PollingMode::Normal);
+        ctx.configure(short.to_vec(), true, Some(PollingMode::Normal));
         for group in polling_groups(&mut ctx, &short, true, now) {
             ctx.schedule_next(&group, now);
         }
         let mut wide = short.to_vec();
         wide.push("engine_load".into());
-        ctx.configure(wide.clone(), true, PollingMode::Normal);
+        ctx.configure(wide.clone(), true, Some(PollingMode::Normal));
         let next = polling_groups(&mut ctx, &wide, true, now + Duration::from_millis(100));
         assert_eq!(next.len(), 1);
         assert_eq!(next[0].keys, ["rpm", "speed", "engine_load"]);
@@ -1486,7 +1521,7 @@ mod tests {
         let now = Instant::now();
         let keys = ["coolant_temp_1", "coolant_temp_2"].map(str::to_owned);
         let mut ctx = Ctx::new(now);
-        ctx.configure(keys.to_vec(), true, PollingMode::Normal);
+        ctx.configure(keys.to_vec(), true, Some(PollingMode::Normal));
         ctx.next_sample
             .insert(keys[0].clone(), now + Duration::from_secs(1));
         let groups = polling_groups(&mut ctx, &keys, true, now);
@@ -1506,7 +1541,7 @@ mod tests {
         let now = Instant::now();
         let keys = ["oil_temp", "mfr_onix_oil_temp"].map(str::to_owned);
         let mut ctx = Ctx::new(now);
-        ctx.configure(keys.to_vec(), true, PollingMode::Normal);
+        ctx.configure(keys.to_vec(), true, Some(PollingMode::Normal));
         let groups = polling_groups(&mut ctx, &keys, true, now);
         assert_eq!(groups.len(), 2);
         for group in &groups {
@@ -1526,7 +1561,7 @@ mod tests {
         let keys = ["speed", "maf", "ethanol_percent"]
             .map(str::to_owned)
             .to_vec();
-        ctx.configure(keys.clone(), true, PollingMode::Normal);
+        ctx.configure(keys.clone(), true, Some(PollingMode::Normal));
         for group in polling_groups(&mut ctx, &keys, true, now) {
             ctx.schedule_next(&group, now);
         }
@@ -1574,7 +1609,7 @@ mod tests {
             let mut now = start;
             let end = start + Duration::from_secs(2);
             let mut ctx = Ctx::new(start);
-            ctx.configure(keys.clone(), true, PollingMode::Normal);
+            ctx.configure(keys.clone(), true, Some(PollingMode::Normal));
             let mut counts = HashMap::<String, usize>::new();
             while now < end {
                 let groups = polling_groups(&mut ctx, &keys, true, now);

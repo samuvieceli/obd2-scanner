@@ -124,7 +124,7 @@ export function focusPolling() {
       if (restored) return;
       restored = true;
       if (!sameConnection()) return;
-      api.setLive(readKeys(), wasPolling, undefined, connectionId).catch(() => undefined);
+      api.setLive(readKeys(), wasPolling, "normal", connectionId).catch(() => undefined);
       state.polling = wasPolling;
       emit("connection");
     },

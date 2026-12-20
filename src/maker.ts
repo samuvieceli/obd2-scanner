@@ -101,7 +101,7 @@ export function loadMaker(): Promise<void> {
     state.maker = new Map();
     emit("maker");
     if (hadParams && state.polling && state.connection === "connected") {
-      void api.setLive(readKeys(), true).catch(() => undefined);
+      void api.setLive(readKeys(), true, undefined, state.connectionId).catch(() => undefined);
     }
   }
   const task = Promise.resolve().then(async () => {
@@ -112,7 +112,7 @@ export function loadMaker(): Promise<void> {
       loadedFor = wanted;
       state.maker = new Map(params.map((p) => [p.key, p]));
       if (params.length && state.polling && state.connection === "connected") {
-        await api.setLive(readKeys(), true).catch(() => undefined);
+        await api.setLive(readKeys(), true, undefined, state.connectionId).catch(() => undefined);
       }
     } catch (e) {
       console.error(e);
@@ -136,7 +136,7 @@ export async function chooseMakerModel(id: string | null) {
   const keys = state.liveKeys.filter((k) => !isMakerKey(k) || state.maker.has(k));
   if (keys.length === state.liveKeys.length) return;
   setLiveKeys(keys);
-  if (state.connection === "connected") await api.setLive(readKeys(), state.polling).catch(() => undefined);
+  if (state.connection === "connected") await api.setLive(readKeys(), state.polling, undefined, state.connectionId).catch(() => undefined);
 }
 
 export function setMakerExperimental(on_: boolean) {

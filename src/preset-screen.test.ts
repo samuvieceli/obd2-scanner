@@ -5,6 +5,7 @@ import { t } from "./i18n";
 import { saveNamedPanel } from "./prefs";
 import { emit, setChartKeys, setDashboardPanel, state } from "./store";
 import { openModal } from "./ui";
+import { focusPolling } from "./views/guided";
 import { mount as mountCharts } from "./views/charts";
 import { mount as mountDashboard } from "./views/dashboard";
 
@@ -48,6 +49,32 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it("exits guided mode explicitly and restores the previous polling state", async () => {
+  const previous = state.polling;
+  const polling = focusPolling();
+  await polling.set(["rpm"]);
+  expect(api.setLive).toHaveBeenLastCalledWith(["rpm"], true, "guided", state.connectionId);
+  polling.restore();
+  expect(api.setLive).toHaveBeenLastCalledWith(expect.any(Array), previous, "normal", state.connectionId);
+  expect(state.polling).toBe(previous);
+});
+
+it("does not restore a guided test on a replacement connection", async () => {
+  const previous = state.polling;
+  const connectionId = state.connectionId;
+  try {
+    const polling = focusPolling();
+    await polling.set(["rpm"]);
+    state.connectionId++;
+    polling.restore();
+    expect(api.setLive).toHaveBeenCalledOnce();
+    expect(api.setLive).toHaveBeenCalledWith(["rpm"], true, "guided", connectionId);
+  } finally {
+    state.connectionId = connectionId;
+    state.polling = previous;
+  }
+});
+
 it("opens a saved panel with only unconfirmed manufacturer readings and requests its cards", () => {
   const keys = ["mfr_onix_boost", "mfr_onix_intake_pressure_desired", "mfr_onix_injection_time"];
   state.maker = new Map(keys.map((key, index) => [key, {
@@ -63,7 +90,7 @@ it("opens a saved panel with only unconfirmed manufacturer readings and requests
 
   expect(document.querySelector(".saved-panel")?.getAttribute("aria-pressed")).toBe("true");
   expect(document.querySelectorAll(".value-card")).toHaveLength(keys.length);
-  expect(api.setLive).toHaveBeenLastCalledWith(keys, state.polling);
+  expect(api.setLive).toHaveBeenLastCalledWith(keys, state.polling, undefined, state.connectionId);
 });
 
 function mount(mountView: typeof mountDashboard) {

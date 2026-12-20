@@ -498,6 +498,8 @@ stateDiagram-v2
     Connected --> Reading: open Live dashboard or HUD
     Connected --> Reading: Start reading in Charts
     Connected --> Reading: Record, Mini window,<br/>guided or performance test
+    Reading --> Reading: refresh sensors without changing<br/>the test mode or deadline
+    Reading --> Reading: end test and resume normal mode<br/>if reading was already on
     Reading --> Reading: change screen<br/>(charts and trips carry on)
     Reading --> Paused: "Pause reading" button
     Paused --> Paused: open Dashboard or HUD<br/>(does not turn back on by itself)

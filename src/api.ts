@@ -546,7 +546,8 @@ export const api = {
     invoke<ConnectResult>("connect", { request: { target, config, demoQuirky, autoReconnect, connectionId } }),
   retryVehicle: () => invoke<AdapterInfo>("retry_vehicle", currentLink()),
   disconnect: () => invoke<void>("disconnect"),
-  setLive: (keys: string[], polling: boolean, mode?: "normal" | "guided" | "performance" | "precise", connectionId?: number) =>
+  /** An omitted mode keeps the current test running. Leaving a test requires "normal". */
+  setLive: (keys: string[], polling: boolean, mode: "normal" | "guided" | "performance" | "precise" | undefined, connectionId: number) =>
     invoke<void>("set_live", { keys, polling, mode, connectionId }),
   performanceEvent: (
     connectionId: number,

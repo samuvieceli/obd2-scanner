@@ -87,10 +87,21 @@ impl Ctx {
         self.polling = on;
     }
 
-    pub(super) fn configure(&mut self, keys: Vec<String>, on: bool, mode: PollingMode) {
-        self.set_live(keys);
+    pub(super) fn configure(&mut self, mut keys: Vec<String>, on: bool, mode: Option<PollingMode>) {
+        // A background refresh must not replace the guided test's selection
+        // or drop speed from a performance test. Exiting sends Normal explicitly.
         self.set_polling(on);
-        self.set_mode(mode, Instant::now());
+        match mode {
+            Some(mode) => self.set_mode(mode, Instant::now()),
+            None if self.mode == PollingMode::Guided => return,
+            None if matches!(self.mode, PollingMode::Performance | PollingMode::Precise)
+                && !keys.iter().any(|key| key == "speed") =>
+            {
+                keys.insert(0, "speed".into());
+            }
+            None => {}
+        }
+        self.set_live(keys);
     }
 
     pub(super) fn set_mode(&mut self, mode: PollingMode, now: Instant) {

@@ -301,7 +301,7 @@ export async function setTripComputer(enabled: boolean) {
   if (!state.playback) clearInstantReadings();
   savePrefs({ tripComputer: enabled });
   try {
-    if (state.connection === "connected" && !state.playback) await api.setLive(readKeys(), state.polling);
+    if (state.connection === "connected" && !state.playback) await api.setLive(readKeys(), state.polling, undefined, state.connectionId);
     if (!enabled && fill?.method === "map") fill.longGap = true;
   } catch (error) {
     savePrefs({ tripComputer: previous });
@@ -371,7 +371,7 @@ function onFrame() {
 export function initTrip(): () => void {
   const updateFuelPolling = () => {
     if (hasLiveReadings() && !state.playback && !state.problemPanel && !state.extraKeys.length) {
-      void api.setLive(readKeys(), true).catch(() => undefined);
+      void api.setLive(readKeys(), true, undefined, state.connectionId).catch(() => undefined);
     }
   };
   let plannedProfile = { id: profile().id, fuel: profile().fuel };
