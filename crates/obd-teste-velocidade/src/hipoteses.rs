@@ -950,6 +950,23 @@ pub struct Sondagem {
 
 /// Pergunta cada DID pelo endereço geral com `ATH1`, para saber quem
 /// responde, e desliga os cabeçalhos no fim.
+fn parse_sondagem_line(line: &str) -> Option<(String, bool)> {
+    let c: String = line
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect::<String>()
+        .to_ascii_uppercase();
+    if c.len() < 12 || !c.starts_with("18DAF1") {
+        return None;
+    }
+    let quem = c
+        .get(6..8)
+        .filter(|s| s.bytes().all(|b| b.is_ascii_hexdigit()))?;
+    // Byte de controle (1 ou 2 bytes) e depois o serviço.
+    let positiva = c.get(10..12) == Some("62") || c.get(12..14) == Some("62");
+    Some((quem.to_string(), positiva))
+}
+
 pub fn sondar(elm: &mut Elm327, dids: &[Did]) -> Result<Vec<Sondagem>> {
     let mut out = Vec::new();
     for c in ["ATSHDB33F1", "ATCRA", "ATH1"] {
@@ -989,18 +1006,11 @@ pub fn sondar(elm: &mut Elm327, dids: &[Did]) -> Result<Vec<Sondagem>> {
         let mut centrais = Vec::new();
         let mut positiva = false;
         for l in &linhas {
-            let c: String = l
-                .chars()
-                .filter(|c| !c.is_whitespace())
-                .collect::<String>()
-                .to_ascii_uppercase();
-            if c.len() >= 12 && c.starts_with("18DAF1") {
-                let quem = c[6..8].to_string();
+            if let Some((quem, pos)) = parse_sondagem_line(l) {
                 if !centrais.contains(&quem) {
                     centrais.push(quem);
                 }
-                // Byte de controle (1 ou 2 bytes) e depois o serviço.
-                if c.get(10..12) == Some("62") || c.get(12..14) == Some("62") {
+                if pos {
                     positiva = true;
                 }
             }
@@ -1570,6 +1580,20 @@ mod testes {
                 && !e.digito_22
                 && !e.agrupar_22
                 && !e.le_menos()
+        );
+    }
+
+    #[test]
+    fn sondagem_ignora_utf8_multibyte_e_nao_hex_sem_panic() {
+        assert_eq!(parse_sondagem_line("18DAF1é0620000"), None);
+        assert_eq!(parse_sondagem_line("18DAF1ZZ0462F190"), None);
+        assert_eq!(
+            parse_sondagem_line("18DA F111 04 62 F1 90"),
+            Some(("11".into(), true))
+        );
+        assert_eq!(
+            parse_sondagem_line("18DAF111037F2231"),
+            Some(("11".into(), false))
         );
     }
 }

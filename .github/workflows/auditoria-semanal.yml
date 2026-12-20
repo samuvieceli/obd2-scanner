@@ -54,8 +54,8 @@ jobs:
           cat aviso.md >> "$GITHUB_STEP_SUMMARY"
           title="Bibliotecas com alerta de segurança"
           mark=$(head -n 1 aviso.md)
-          same=$(gh api --method GET "repos/$GITHUB_REPOSITORY/issues" -f state=open -f per_page=100 \
-            | jq --arg t "$title" --arg m "$mark" '[.[] | select(.pull_request == null and .title == $t and (((.body // "") | split("\n")[0] | rtrimstr("\r")) == $m))] | length')
+          same=$(gh api --paginate --slurp --method GET "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" \
+            | jq --arg t "$title" --arg m "$mark" '[.[][] | select(.pull_request == null and .title == $t and (((.body // "") | split("\n")[0] | rtrimstr("\r")) == $m))] | length')
           if [[ "$same" -gt 0 ]]; then
             echo "O mesmo conjunto de alertas já tem aviso aberto." >> "$GITHUB_STEP_SUMMARY"
             exit 0
