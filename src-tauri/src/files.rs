@@ -227,6 +227,7 @@ fn write_checked(
 }
 
 /// Same as [`write_atomic`] for a file that already exists elsewhere (copied).
+#[cfg(test)]
 pub fn copy_atomic(from: &Path, path: &Path) -> std::io::Result<()> {
     let mut source = std::fs::File::open(from)?;
     replace_with(path, |mut file| {
