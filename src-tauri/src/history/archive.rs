@@ -336,7 +336,7 @@ fn generate_derived(
 ) -> CmdResult<bool> {
     let folder = root.join(source_id);
     let report_path = folder.join(REPORT_FILE);
-    let (session, cached_report) = {
+    let (session, cached_report, late) = {
         let _archive = lock_or_err(&state.history_io, "history_io")?;
         if entry(root, &meta.id)?.revision != meta.revision {
             return Ok(false);
@@ -347,20 +347,30 @@ fn generate_derived(
         } else {
             None
         };
-        let path = folder.join("diagnostics.json");
-        let session = match in_mem_session {
-            Some(session) if !path.exists() => Cow::Borrowed(session),
+        // Keep frames borrowed even when diagnostics arrived after recording.
+        let (session, late) = match in_mem_session {
             Some(session) => {
-                let mut overlay = session.clone();
-                overlay_diagnostics(&mut overlay, &path, meta)?;
-                Cow::Owned(overlay)
+                let late = if cached_report.is_none() {
+                    read_optional_json::<Vec<Snapshot>>(&folder.join("diagnostics.json"))?
+                } else {
+                    None
+                };
+                (Cow::Borrowed(session), late)
             }
-            None => Cow::Owned(load_from(root, &meta.id)?),
+            None => (Cow::Owned(load_from(root, &meta.id)?), None),
         };
-        (session, cached_report)
+        (session, cached_report, late)
     };
     let report_cached = cached_report.is_some();
-    let report = cached_report.unwrap_or_else(|| RecordingReport::from_session(&session));
+    let mut report = cached_report.unwrap_or_else(|| RecordingReport::from_session(&session));
+    if let Some(snapshots) = late {
+        for snap in snapshots {
+            crate::recorder::merge_diagnostic_snapshot(&mut report.diagnostics, snap);
+        }
+    }
+    if meta.vehicle.vin.is_some() {
+        report.vehicle.vin.clone_from(&meta.vehicle.vin);
+    }
     write_derived_with_session(
         state,
         root,

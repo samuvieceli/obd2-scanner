@@ -208,7 +208,7 @@ pub(super) fn summary(session: &Session, report: &RecordingReport) -> Value {
             "integration_max_gap_ms": COVERAGE_MAX_GAP_MS,
             "channels": channel_stats(session, report),
         },
-        "diagnostic_snapshots": session.diagnostics.iter().map(compact_diagnostics).collect::<Vec<_>>(),
+        "diagnostic_snapshots": report.diagnostics.iter().map(compact_diagnostics).collect::<Vec<_>>(),
     })
 }
 
@@ -272,10 +272,10 @@ pub(super) fn channel_catalog<'a>(
         .collect()
 }
 
-pub(super) fn pid_support_snapshots(session: &Session) -> Vec<Value> {
+pub(super) fn pid_support_snapshots(report: &RecordingReport) -> Vec<Value> {
     type SupportSignature = (Vec<String>, Vec<String>, Value, Value, Value);
     let mut first_signature: Option<SupportSignature> = None;
-    session
+    report
         .diagnostics
         .iter()
         .filter_map(|snapshot| {
@@ -325,8 +325,8 @@ pub(super) fn pid_support_snapshots(session: &Session) -> Vec<Value> {
         .collect()
 }
 
-pub(super) fn diagnostics_for_context(session: &Session) -> Value {
-    let mut value = serde_json::to_value(&session.diagnostics).unwrap_or(Value::Array(Vec::new()));
+pub(super) fn diagnostics_for_context(report: &RecordingReport) -> Value {
+    let mut value = serde_json::to_value(&report.diagnostics).unwrap_or(Value::Array(Vec::new()));
     let Some(arr) = value.as_array_mut() else {
         return value;
     };

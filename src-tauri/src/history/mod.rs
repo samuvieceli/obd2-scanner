@@ -1296,6 +1296,7 @@ mod tests {
         };
         crate::recorder::merge_diagnostic_snapshot(&mut mem_session.diagnostics, end_snap.clone());
         end_snap.t_ms = 4_000;
+        end_snap.dtcs = Some(serde_json::json!({"stored":["P0420"]}));
         assert!(append_diagnostics(&state, &id, end_snap, true).unwrap());
 
         build_derived_artifacts(
@@ -1308,6 +1309,7 @@ mod tests {
         )
         .unwrap();
         let direct_md = fs::read_to_string(root.join(&id).join(DIRECT_MD_FILE)).unwrap();
+        assert!(direct_md.contains("P0420"));
         assert_eq!(direct_md.matches(r#""moment":"end""#).count(), 2); // once in summary diagnostic_snapshots, once in context diagnostics
 
         let loaded = load_from(&root, &format!("session:{id}")).unwrap();

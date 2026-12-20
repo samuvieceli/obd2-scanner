@@ -248,6 +248,11 @@ impl Export<'_> {
         if let Some(s) = self.session {
             r.learn(&serde_json::json!({"vehicle": s.vehicle, "diagnostics": s.diagnostics, "events": s.events}));
         }
+        if let Some(report) = self.report {
+            r.learn(
+                &serde_json::json!({"vehicle":report.vehicle,"diagnostics":report.diagnostics}),
+            );
+        }
         let diary = if let Some((root, id)) = self.debug {
             let capture = match captured {
                 Some(capture) => capture,
@@ -420,11 +425,11 @@ impl Export<'_> {
                 "app_version": session.app_version,
                 "adapter": session.adapter,
                 "protocol": session.protocol,
-                "vehicle": session.vehicle,
+                "vehicle": report.vehicle,
                 "fuel_snapshot": session.fuel_snapshot,
                 "channel_catalog": metadata::channel_catalog(session, Some(report)),
-                "pid_support_snapshots": metadata::pid_support_snapshots(session),
-                "diagnostics": metadata::diagnostics_for_context(session),
+                "pid_support_snapshots": metadata::pid_support_snapshots(report),
+                "diagnostics": metadata::diagnostics_for_context(report),
                 "events": session.events,
                 "marks": session.marks,
             });
