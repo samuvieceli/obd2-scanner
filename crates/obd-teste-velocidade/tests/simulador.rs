@@ -101,7 +101,7 @@ fn bateria_completa(cenario: Cenario) -> Bateria {
     let info = elm.info.clone();
     let mut m = medida(&mut elm);
     let dur = Duration::from_millis(500);
-    let piso = bateria::medir_piso(m.elm, 10);
+    let piso = bateria::medir_piso(m.elm, 10).unwrap();
     let respostas = bateria::medir_respostas(&mut m, 3).unwrap();
     let experimentos = bateria::experimentos()
         .iter()

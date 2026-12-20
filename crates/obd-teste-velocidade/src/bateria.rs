@@ -233,18 +233,21 @@ pub fn tensao(elm: &mut Elm327) -> String {
 }
 
 /// Tempo de um comando que não vai ao carro: o mínimo do rádio e da porta.
-pub fn medir_piso(elm: &mut Elm327, n: usize) -> PisoLink {
+pub fn medir_piso(elm: &mut Elm327, n: usize) -> Result<PisoLink> {
     let mut ms = Vec::new();
     let mut falhas = 0;
     for _ in 0..n {
         let t0 = Instant::now();
-        match elm.raw_command("ATRV", Duration::from_millis(1_500)) {
+        match elm.battery_voltage() {
+            Err(e) if elm.link_lost() || matches!(e, obd_core::ObdError::AdapterReset) => {
+                return Err(e);
+            }
             Ok(_) => ms.push(t0.elapsed().as_secs_f64() * 1000.0),
             Err(_) => falhas += 1,
         }
     }
     let e = estatisticas(&ms);
-    PisoLink {
+    Ok(PisoLink {
         comando: "ATRV".into(),
         pedidos: n,
         falhas,
@@ -253,7 +256,7 @@ pub fn medir_piso(elm: &mut Elm327, n: usize) -> PisoLink {
         min_ms: e.min_ms,
         max_ms: e.max_ms,
         leitura: tensao(elm),
-    }
+    })
 }
 
 /// Quantas respostas cada pedido recebe (mostra quais têm mais de uma central).
@@ -336,7 +339,12 @@ pub fn rodar_estabilidade(
     var: &Variante,
     progresso: &mut dyn FnMut(&str),
 ) -> Result<Estabilidade> {
-    preparar(m, var)?;
+    if !minutos.is_finite() || minutos <= 0.0 {
+        return Err(obd_core::ObdError::Connection("duração inválida".into()));
+    }
+    if !preparar(m, var)? {
+        return Err(obd_core::ObdError::UnknownCommand);
+    }
     let fatias_n = (minutos.ceil() as usize).max(1);
     let dur = Duration::from_secs_f64((minutos * 60.0 / fatias_n as f64).max(0.2));
     let mut fatias = Vec::new();
@@ -359,8 +367,8 @@ pub fn rodar_estabilidade(
         .filter(|&&x| x > 150.0)
         .count();
     let mut pausa = 0.0f64;
+    let mut ant: Option<f64> = None;
     for r in &fatias {
-        let mut ant: Option<f64> = None;
         for x in r.registros.iter().filter(|x| x.resultado == Resultado::Ok) {
             if let Some(a) = ant {
                 pausa = pausa.max((x.t_s - a) * 1000.0);
@@ -590,8 +598,14 @@ pub fn csv(b: &Bateria) -> String {
     for r in rodadas {
         for x in &r.registros {
             s.push_str(&format!(
-                "{},{},{:.3},{},{:?},{:.2},{}\n",
-                r.nome, r.descricao, x.t_s, x.cmd, x.resultado, x.ms, x.respostas
+                "{},\"{}\",{:.3},{},{:?},{:.2},{}\n",
+                r.nome,
+                r.descricao.replace('"', "\"\""),
+                x.t_s,
+                x.cmd,
+                x.resultado,
+                x.ms,
+                x.respostas
             ));
         }
     }

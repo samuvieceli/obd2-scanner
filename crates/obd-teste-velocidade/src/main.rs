@@ -309,13 +309,37 @@ fn gravar(
     let carimbo = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    let _ = std::fs::create_dir_all(&o.saida);
-    let base = o.saida.join(format!("{prefixo}-{carimbo}"));
+    use std::io::Write;
     let erro = |e: std::io::Error| format!("não consegui gravar o relatório: {e}");
-    std::fs::write(base.with_extension("txt"), txt).map_err(erro)?;
-    std::fs::write(base.with_extension("json"), json).map_err(erro)?;
+    std::fs::create_dir_all(&o.saida).map_err(erro)?;
+    let mut i = 0;
+    let (base, mut text_file) = loop {
+        let suffix = if i == 0 {
+            String::new()
+        } else {
+            format!("-{i}")
+        };
+        let base = o.saida.join(format!("{prefixo}-{carimbo}{suffix}"));
+        i += 1;
+        if base.with_extension("json").try_exists().map_err(erro)?
+            || base.with_extension("csv").try_exists().map_err(erro)?
+        {
+            continue;
+        }
+        match std::fs::File::create_new(base.with_extension("txt")) {
+            Ok(file) => break (base, file),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(erro(e)),
+        }
+    };
+    text_file.write_all(txt.as_bytes()).map_err(erro)?;
+    std::fs::File::create_new(base.with_extension("json"))
+        .and_then(|mut f| f.write_all(json.as_bytes()))
+        .map_err(erro)?;
     if let Some(c) = csv {
-        std::fs::write(base.with_extension("csv"), c).map_err(erro)?;
+        std::fs::File::create_new(base.with_extension("csv"))
+            .and_then(|mut f| f.write_all(c.as_bytes()))
+            .map_err(erro)?;
         println!(
             "Relatório gravado em {0}.txt, .json e .csv (todos os pedidos)",
             base.display()
@@ -595,7 +619,7 @@ fn rodar_bateria(
     let e = |x: obd_core::ObdError| x.to_string();
     let mut p = |l: &str| println!("{l}");
     println!("Medindo o tempo mínimo do rádio...");
-    let piso = bateria::medir_piso(medida.elm, 60);
+    let piso = bateria::medir_piso(medida.elm, 60).map_err(e)?;
     println!("Verificando quantas centrais respondem a cada pedido...");
     let respostas = bateria::medir_respostas(medida, 8).map_err(e)?;
     let mut experimentos = Vec::new();

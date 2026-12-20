@@ -454,6 +454,7 @@ pub fn comando_permitido(cmd: &str) -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Falha {
+    Aguardando,
     SemDados,
     /// O adaptador respondeu `?`.
     RecusaAdaptador,
@@ -470,6 +471,7 @@ impl Falha {
         match self {
             Falha::SemDados => "sem dados",
             Falha::RecusaAdaptador => "adaptador recusou (?)",
+            Falha::Aguardando => "central pediu mais tempo (78)",
             Falha::RecusaCentral => "central recusou (7F)",
             Falha::Timeout => "sem resposta em 2 s",
             Falha::Cortada => "resposta cortada",
@@ -522,6 +524,8 @@ pub fn classificar_22(
         None
     } else if !melhor.is_empty() || !positivas.is_empty() {
         Some(Falha::Cortada)
+    } else if mensagens.iter().any(|m| m.starts_with(&[0x7f, 0x22, 0x78])) {
+        Some(Falha::Aguardando)
     } else if mensagens
         .iter()
         .any(|m| m.first() == Some(&0x7F) && m.get(1) == Some(&0x22))
@@ -606,6 +610,10 @@ impl Medidor<'_> {
         *self.r.falhas.entry(f).or_default() += 1;
         if self.r.exemplos.len() < 6 {
             self.r.exemplos.push(bruto.clone());
+        }
+        if f == Falha::Aguardando {
+            self.falhas_seguidas = 0;
+            return Ok(());
         }
         self.falhas_seguidas += 1;
         if self.falhas_seguidas >= MAX_FALHAS_SEGUIDAS {
@@ -963,7 +971,16 @@ fn parse_sondagem_line(line: &str) -> Option<(String, bool)> {
         .get(6..8)
         .filter(|s| s.bytes().all(|b| b.is_ascii_hexdigit()))?;
     // Byte de controle (1 ou 2 bytes) e depois o serviço.
-    let positiva = c.get(10..12) == Some("62") || c.get(12..14) == Some("62");
+    let pci = c
+        .get(8..10)?
+        .bytes()
+        .all(|b| b.is_ascii_hexdigit())
+        .then_some(c.as_bytes()[8])?;
+    let positiva = match pci {
+        b'0' => c.get(10..12) == Some("62"),
+        b'1' => c.get(12..14) == Some("62"),
+        _ => return None,
+    };
     Some((quem.to_string(), positiva))
 }
 
@@ -1585,6 +1602,11 @@ mod testes {
 
     #[test]
     fn sondagem_ignora_utf8_multibyte_e_nao_hex_sem_panic() {
+        assert_eq!(parse_sondagem_line("18DAF1112162AB"), None);
+        assert_eq!(
+            classificar_22("7F 22 78\r>", "221234", &[(0x1234, 1)]).2,
+            Some(Falha::Aguardando)
+        );
         assert_eq!(parse_sondagem_line("18DAF1é0620000"), None);
         assert_eq!(parse_sondagem_line("18DAF1ZZ0462F190"), None);
         assert_eq!(
