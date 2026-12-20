@@ -236,13 +236,20 @@ pub fn tensao(elm: &mut Elm327) -> String {
 pub fn medir_piso(elm: &mut Elm327, n: usize) -> Result<PisoLink> {
     let mut ms = Vec::new();
     let mut falhas = 0;
+    let mut leitura = "sem resposta".to_owned();
     for _ in 0..n {
+        if elm.link_lost() {
+            return Err(obd_core::ObdError::NotConnected);
+        }
         let t0 = Instant::now();
         match elm.battery_voltage() {
             Err(e) if elm.link_lost() || matches!(e, obd_core::ObdError::AdapterReset) => {
                 return Err(e);
             }
-            Ok(_) => ms.push(t0.elapsed().as_secs_f64() * 1000.0),
+            Ok(v) => {
+                ms.push(t0.elapsed().as_secs_f64() * 1000.0);
+                leitura = format!("{v:.1}V");
+            }
             Err(_) => falhas += 1,
         }
     }
@@ -255,7 +262,7 @@ pub fn medir_piso(elm: &mut Elm327, n: usize) -> Result<PisoLink> {
         p95_ms: e.p95_ms,
         min_ms: e.min_ms,
         max_ms: e.max_ms,
-        leitura: tensao(elm),
+        leitura,
     })
 }
 
@@ -348,16 +355,15 @@ pub fn rodar_estabilidade(
     let fatias_n = (minutos.ceil() as usize).max(1);
     let dur = Duration::from_secs_f64((minutos * 60.0 / fatias_n as f64).max(0.2));
     let mut fatias = Vec::new();
+    let inicio = Instant::now();
     for i in 1..=fatias_n {
         progresso(&format!("Estabilidade: minuto {i} de {fatias_n}..."));
-        fatias.push(rodar(
-            m,
-            &format!("E{i}"),
-            "estabilidade",
-            var,
-            dur,
-            progresso,
-        )?);
+        let offset = inicio.elapsed().as_secs_f64();
+        let mut fatia = rodar(m, &format!("E{i}"), "estabilidade", var, dur, progresso)?;
+        for x in &mut fatia.registros {
+            x.t_s += offset;
+        }
+        fatias.push(fatia);
     }
     let pedidos: usize = fatias.iter().map(|r| r.pedidos).sum();
     let falhas: usize = fatias.iter().map(|r| r.falhas()).sum();

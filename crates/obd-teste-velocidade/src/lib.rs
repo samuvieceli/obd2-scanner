@@ -117,6 +117,10 @@ pub fn pedido_permitido(cmd: &str) -> bool {
 #[test]
 fn pedido_invalido_nao_panica() {
     assert!(!pedido_permitido("010é"));
+    assert_eq!(
+        classificar("7F 01 12\r>", "010C", &Pedido::novo(1, vec![(12, 2)])).0,
+        Resultado::Recusado
+    );
 }
 /// Comandos AT permitidos para variar a configuração durante a bateria.
 /// São ajustes temporários (o `ATZ` desfaz); nada é gravado no adaptador.
