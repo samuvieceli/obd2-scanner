@@ -747,6 +747,7 @@ flowchart LR
     ui["Screens, commands and alerts"] --> ring
     ring --> filter["Global privacy filter<br/>(private / full)"]
     filter --> view["Developer Mode window<br/>(debuglog.ts / filtered reader)"]
+    sessionChoice["Choose one recorded session"] --> mdSession["Export one Markdown file"]
     view -- "Save manually" --> disk[("historico/&lt;uuid&gt;/ (Kind::Debug)<br/>or .md / .jsonl file")]
 ```
 

@@ -20,7 +20,7 @@ import { busy, button, clear, confirmSheet, errorText, h, infoTip, preserveFocus
 const when = (ms: number) => new Date(ms).toLocaleString(getLang(), { dateStyle: "short", timeStyle: "short" });
 const megabytes = (bytes: number) => fmtNum(bytes / (1024 * 1024), bytes < 10 * 1024 * 1024 ? 1 : 0);
 
-async function saveMd(ids: string[]) {
+async function saveMd(id: string) {
   const revision = privacyRevision();
   const allowed = () => {
     const reason = historyExportBlockReason() ?? (!canImportVehicleData() ? t("carSave.importBlocked") : null);
@@ -28,15 +28,13 @@ async function saveMd(ids: string[]) {
     return !reason && revision === privacyRevision();
   };
   if (!allowed()) return;
-  const item = ids.length === 1
-    ? (await api.historyList().catch(() => [])).find((entry) => entry.id === `debug:${ids[0]}`)
-    : undefined;
+  const item = (await api.historyList().catch(() => [])).find((entry) => entry.id === `debug:${id}`);
   if (!allowed()) return;
   const path = await pickExport(`${item ? historyFileName(item) : `depuracao-obd2-${timestampForFile()}`}.md`);
   if (!path || !allowed()) return;
   await flushDebugEvents();
   if (!allowed()) return;
-  const bytes = await api.debugExport(ids, path, getLang() === "pt-BR");
+  const bytes = await api.debugExport([id], path, getLang() === "pt-BR");
   emit("history");
   toast(t("common.saved", { path }), "ok");
   void bytes;
@@ -73,7 +71,7 @@ async function changeDebugMode(on: boolean) {
     okLabel: t("debug.export"),
     cancelLabel: t("debug.notNow"),
   })) {
-    await saveMd([current]);
+    await saveMd(current);
   }
 }
 
@@ -97,8 +95,7 @@ export function toggleDebugMode(on = !debugOn()): Promise<void> {
 export function debugSection(offs: (() => void)[]): HTMLElement {
   const body = h("div", { class: "debug-mode" });
   let st: DebugStatus | null = null;
-  /** Sessions chosen for the export (the newest by default). */
-  let chosen = new Set<string>();
+  let chosen: string | undefined;
 
   let applySeq = 0;
   let toggleSeq = 0;
@@ -112,8 +109,7 @@ export function debugSection(offs: (() => void)[]): HTMLElement {
       if (st.autoTurnedOff) toast(t("debug.autoTurnedOff"), "info");
       if (st.historyError) toast(errorText(st.historyError), "error");
       emit("history");
-      chosen = new Set([...chosen].filter((id) => st!.sessions.some((s) => s.id === id)));
-      if (!chosen.size && st.sessions.length) chosen.add(st.sessions[0].id);
+      if (!st.sessions.some((s) => s.id === chosen)) chosen = st.sessions[0]?.id;
     } catch (e) {
       if (seq !== applySeq || !body.isConnected) return;
       toast(errorText(e), "error");
@@ -129,8 +125,8 @@ export function debugSection(offs: (() => void)[]): HTMLElement {
   }
 
   async function exportMd(btn: HTMLButtonElement) {
-    if (!st || !chosen.size) return;
-    await busy(btn, () => saveMd([...chosen]));
+    const id = chosen;
+    if (st && id) await busy(btn, () => saveMd(id));
   }
 
   function sessionRow(s: DebugSession, current: boolean): HTMLElement {
@@ -141,14 +137,11 @@ export function debugSection(offs: (() => void)[]): HTMLElement {
         "label",
         { class: "check grow" },
         h("input", {
-          type: "checkbox",
+          type: "radio",
+          name: "debug-session",
           "data-focus-id": `debug-session:${s.id}`,
-          checked: chosen.has(s.id),
-          onchange: (e: Event) => {
-            if ((e.target as HTMLInputElement).checked) chosen.add(s.id);
-            else chosen.delete(s.id);
-            render();
-          },
+          checked: chosen === s.id,
+          onchange: () => { chosen = s.id; },
         }),
         h(
           "span",
@@ -213,7 +206,7 @@ export function debugSection(offs: (() => void)[]): HTMLElement {
     );
 
     const exportBtn = button(t("debug.export"), () => void exportMd(exportBtn), "primary");
-    exportBtn.disabled = !chosen.size;
+    exportBtn.disabled = !chosen;
     const sep = s.folder.includes("\\") ? "\\" : "/";
     const folderTarget = s.sessions.length ? `${s.folder.replace(/[\\/]+$/, "")}${sep}${s.sessions[0].id}` : s.folder;
     const folderBtn = button(t("debug.openFolder"), () =>

@@ -269,16 +269,17 @@ describe("foco de teclado e rolagem nos fluxos de interface (2B2)", () => {
     }
   });
 
-  it("Modo desenvolvedor mantém foco no checkbox de sessão ao alternar seleção", async () => {
+  it("Modo desenvolvedor seleciona só uma sessão e mantém o foco", async () => {
     const content = withContent();
     const offs: (() => void)[] = [];
     const sec = debugSection(offs);
     content.append(sec);
     await flush();
     const cb = sec.querySelector<HTMLInputElement>('[data-focus-id="debug-session:s-old"]')!;
+    expect(cb.type).toBe("radio");
     cb.focus();
-    cb.checked = true;
-    cb.dispatchEvent(new Event("change"));
+    cb.click();
+    expect([...sec.querySelectorAll('input[name="debug-session"]:checked')]).toEqual([cb]);
     expect((document.activeElement as HTMLElement)?.dataset.focusId).toBe("debug-session:s-old");
     offs.forEach((f) => f());
   });

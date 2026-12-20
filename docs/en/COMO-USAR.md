@@ -481,7 +481,7 @@ Under **Settings → Developer Mode**, you can turn on diagnostic collection to 
 
 1. Enable **Developer Mode** in Settings to reveal the **Debug** button in the top bar.
 2. Before and during a connection, events are kept **strictly in RAM** (a 256 KiB / 512-event pre-connect ring buffer plus a per-session collector with 5 s aggregated link metrics).
-3. Open the **Developer Mode** window to filter live logs or click **Save to history** / **Export** (`.md` or `.jsonl`). In Demo mode, nothing is captured or written.
+3. Open the **Developer Mode** window to filter live logs or click **Save to history** / **Export** (`.md` or `.jsonl`). In Demo mode, nothing is captured or written. In Settings, select one recorded session per Markdown export.
 
 What is captured: adapter commands and anomalous replies, port/Bluetooth failures, reconnections, 5 s latency/drop statistics, and UI errors.
 
