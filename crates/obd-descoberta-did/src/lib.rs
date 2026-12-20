@@ -209,8 +209,16 @@ pub fn procurar_centrais(
             Resultado::Responde(_) => "responde".to_string(),
             Resultado::NaoExiste => "recusou_31".to_string(),
             Resultado::Condicao(c) => format!("condicao_{c:02X}"),
-            Resultado::Silencio | Resultado::Erro(_) => continue,
+            Resultado::Silencio | Resultado::Erro(_) => {
+                if elm.link_lost() {
+                    break;
+                }
+                continue;
+            }
         };
+        if elm.link_lost() {
+            break;
+        }
         achadas.push((u, tipo));
     }
     achadas
@@ -620,15 +628,26 @@ pub fn resumo(linhas: &[Linha]) -> String {
         }
         let conta = |f: fn(&Resultado) -> bool| da.iter().filter(|l| f(&l.resultado)).count();
         let responde = conta(|r| matches!(r, Resultado::Responde(_)));
-        let condicao = conta(|r| matches!(r, Resultado::Condicao(_)));
-        let silencio = conta(|r| !r.definitivo());
-        let _ = writeln!(
-            t,
-            "Central do {} ({}): {} perguntas, {responde} responderam, {condicao} existem mas não responderam agora, {silencio} sem resposta.",
-            central.nome(),
-            central.sigla(),
-            da.len()
-        );
+        let condicao = conta(|r| matches!(r, Resultado::Condicao(c) if *c != 0x78));
+        let pendente = conta(|r| matches!(r, Resultado::Condicao(0x78)));
+        let silencio = conta(|r| matches!(r, Resultado::Silencio | Resultado::Erro(_)));
+        if pendente > 0 {
+            let _ = writeln!(
+                t,
+                "Central do {} ({}): {} perguntas, {responde} responderam, {condicao} existem mas não responderam agora, {pendente} pendentes (0x78), {silencio} sem resposta.",
+                central.nome(),
+                central.sigla(),
+                da.len()
+            );
+        } else {
+            let _ = writeln!(
+                t,
+                "Central do {} ({}): {} perguntas, {responde} responderam, {condicao} existem mas não responderam agora, {silencio} sem resposta.",
+                central.nome(),
+                central.sigla(),
+                da.len()
+            );
+        }
         for l in &da {
             if let Resultado::Responde(b) = &l.resultado {
                 let nome = nome_obdb(central, l.did)
@@ -849,5 +868,62 @@ mod tests {
             ],
             "após reinício, o núcleo deve reenviar ATSH e ATCRA antes do próximo DID"
         );
+    }
+
+    #[test]
+    fn resumo_separa_resposta_pendente_78() {
+        let linhas = vec![
+            Linha {
+                central: Central::Motor,
+                did: 0x0001,
+                resultado: Resultado::Responde(vec![0x01]),
+            },
+            Linha {
+                central: Central::Motor,
+                did: 0x0002,
+                resultado: Resultado::Condicao(0x22),
+            },
+            Linha {
+                central: Central::Motor,
+                did: 0x0003,
+                resultado: Resultado::Condicao(0x78),
+            },
+            Linha {
+                central: Central::Motor,
+                did: 0x0004,
+                resultado: Resultado::Silencio,
+            },
+        ];
+        let texto = resumo(&linhas);
+        assert!(
+            texto.contains("1 responderam, 1 existem mas não responderam agora, 1 pendentes (0x78), 1 sem resposta."),
+            "resumo inesperado: {texto}"
+        );
+    }
+
+    #[test]
+    fn procurar_centrais_para_quando_link_lost() {
+        use obd_core::elm327::ElmConfig;
+        use obd_core::transport::Transport;
+        struct PerdeConexao;
+        impl Transport for PerdeConexao {
+            fn write_all(&mut self, _: &[u8]) -> obd_core::Result<()> {
+                Err(ObdError::Connection("cabo desligado".into()))
+            }
+            fn read(&mut self, _: &mut [u8], _: std::time::Duration) -> obd_core::Result<usize> {
+                Err(ObdError::Connection("cabo desligado".into()))
+            }
+            fn describe(&self) -> String {
+                "perde-conexao".into()
+            }
+        }
+        let mut elm = Elm327::new(Box::new(PerdeConexao), ElmConfig::default());
+        elm.info.protocol_number = "7".into();
+        let parar = AtomicBool::new(false);
+        let mut chamadas = 0usize;
+        let achadas = procurar_centrais(&mut elm, &parar, |_| chamadas += 1);
+        assert!(achadas.is_empty());
+        assert_eq!(chamadas, 1, "deve parar logo após perder a conexão");
+        assert!(elm.link_lost());
     }
 }
