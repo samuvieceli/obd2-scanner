@@ -53,13 +53,17 @@ impl Elm327 {
     /// Restore the temporary display format before releasing the adapter,
     /// even though shutdown cancelled pending OBD requests.
     pub fn finish_live_reading(&mut self) {
-        if !(self.restore_headers || self.addressing.is_some()) || self.link_lost {
+        if !(self.restore_headers || self.addressing.is_some() || !self.addressing_ready)
+            || self.link_lost
+        {
             return;
         }
         let cancellation = self.cancelled.take();
-        let deadline = self
-            .deadline
-            .replace(Instant::now() + Duration::from_millis(250));
+        let deadline = self.deadline.replace(
+            Instant::now()
+                .checked_add(Duration::from_millis(250))
+                .unwrap_or_else(Instant::now),
+        );
         // Header format first, then the address of a manufacturer request
         // (header, receive filter, flow control). Best effort within the
         // short deadline: a failure leaves the state marked for the next
@@ -192,18 +196,22 @@ impl Elm327 {
         self.restore_standard_headers()?;
         // Forgotten only once every command went through: a failed restore
         // is tried again before the next request.
-        let Some(previous) = self.addressing.clone() else {
+        if self.addressing.is_none() && self.addressing_ready {
             return Ok(());
-        };
+        }
+        let extended = self.addressing.as_ref().map_or_else(
+            || matches!(self.info.known_protocol(), Some("7" | "9")),
+            |previous| previous.header.len() >= 6,
+        );
+        let flow_control = self
+            .addressing
+            .as_ref()
+            .is_none_or(|previous| previous.flow_control);
         self.addressing_ready = false;
-        let header = if previous.header.len() >= 6 {
-            "DB33F1"
-        } else {
-            "7DF"
-        };
+        let header = if extended { "DB33F1" } else { "7DF" };
         self.at_confirmed(&format!("ATSH{header}"))?;
         self.at_confirmed("ATCRA")?;
-        if previous.flow_control {
+        if flow_control {
             self.at_confirmed("ATFCSM0")?;
         }
         self.addressing = None;

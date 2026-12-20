@@ -44,6 +44,7 @@ impl Elm327 {
     pub fn set_live_route(&mut self, route: Option<Addressing>) {
         let route = route.filter(|r| {
             !self.route_refused
+                && !r.receive.is_empty()
                 && super::addressing::validate_addressing(r).is_ok()
                 && self.route_fits(r)
         });

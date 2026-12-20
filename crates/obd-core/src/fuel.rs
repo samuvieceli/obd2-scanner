@@ -99,6 +99,9 @@ pub fn blend(a: FuelProps, b: FuelProps, pct: f64) -> FuelProps {
     let vb = (pct / 100.0).clamp(0.0, 1.0);
     let ma = a.density * (1.0 - vb);
     let mb = b.density * vb;
+    if !(ma + mb).is_finite() || ma + mb <= 0.0 {
+        return a;
+    }
     FuelProps {
         afr: (a.afr * ma + b.afr * mb) / (ma + mb),
         density: ma + mb,
@@ -429,8 +432,14 @@ impl<'a> SessionFuelTracker<'a> {
                 }
             }
         }
-        self.seen
-            .retain(|key, (sample_t, _)| t - *sample_t <= value_max_age(key));
+        self.seen.retain(|key, (sample_t, _)| {
+            let keep = t - *sample_t <= value_max_age(key);
+            if !keep {
+                speed_touched |= *key == "speed";
+                fuel_touched |= is_fuel_input_key(key);
+            }
+            keep
+        });
         if !self.seen.contains_key("speed") {
             self.speed_read_t = None;
         }
@@ -667,6 +676,21 @@ mod tests {
         }
     }
 
+    #[test]
+    fn expiration_is_a_fuel_gap() {
+        let mut tracker = SessionFuelTracker::new(None);
+        let frame = Frame {
+            values: [("fuel_rate", 12.)].into(),
+            ..Default::default()
+        };
+        tracker.push(&frame);
+        let gap = tracker.push(&Frame {
+            t_ms: 5000,
+            ..Default::default()
+        });
+        assert!(gap.fuel_touched);
+        assert!(gap.lph.is_none());
+    }
     #[test]
     fn precise_frames_and_expired_replies_cannot_supply_fuel() {
         let mut tracker = SessionFuelTracker::new(None);

@@ -46,9 +46,7 @@ impl Elm327 {
             return Err(ObdError::NoData);
         }
         // A reset also clears any manufacturer addressing.
-        self.addressing = None;
-        self.addressing_ready = true;
-        self.restore_headers = false;
+        self.after_reset();
         if let Some(v) = lines.iter().find(|l| {
             crate::response::is_adapter_banner(l) || l.to_ascii_uppercase().contains("ELM")
         }) {
@@ -138,12 +136,14 @@ impl Elm327 {
             supported.extend(decode_supported(0x00, &m[2..]));
         }
 
+        let mut protocol_number = String::new();
+        let mut protocol = String::new();
         match self.command("ATDPN") {
             Ok(lines) => {
                 if lines.iter().any(|line| is_reset_banner(line)) {
                     return Err(ObdError::AdapterReset);
                 }
-                self.info.protocol_number = lines.first().cloned().unwrap_or_default();
+                protocol_number = lines.first().cloned().unwrap_or_default();
             }
             Err(error @ (ObdError::AdapterReset | ObdError::NotConnected)) => {
                 return Err(error);
@@ -157,7 +157,7 @@ impl Elm327 {
                     return Err(ObdError::AdapterReset);
                 }
                 // A "?" means the clone does not know ATDP: say nothing instead.
-                self.info.protocol = lines
+                protocol = lines
                     .first()
                     .filter(|l| l.as_str() != "?")
                     .cloned()
@@ -171,8 +171,8 @@ impl Elm327 {
         }
         // Some clones answer "?" or a description to ATDPN: work the number
         // out from the ATDP text, or CAN cars would be treated as older ones.
-        if !is_protocol_number(&self.info.protocol_number) {
-            self.info.protocol_number = protocol_from_description(&self.info.protocol)
+        if !is_protocol_number(&protocol_number) {
+            protocol_number = protocol_from_description(&protocol)
                 .map(str::to_string)
                 .unwrap_or_default();
         }
@@ -187,7 +187,10 @@ impl Elm327 {
                         supported.extend(decode_supported(base, &m[2..]));
                     }
                 }
-                Err(error) if self.link_lost() || matches!(error, ObdError::AdapterReset) => {
+                Err(error)
+                    if self.link_lost()
+                        || matches!(error, ObdError::AdapterReset | ObdError::NotConnected) =>
+                {
                     return Err(error);
                 }
                 _ => {
@@ -212,7 +215,10 @@ impl Elm327 {
                     .into_iter()
                     .filter(|message| message.len() >= 2 + def.bytes)
                     .collect::<Vec<_>>(),
-                Err(error) if self.link_lost() || matches!(error, ObdError::AdapterReset) => {
+                Err(error)
+                    if self.link_lost()
+                        || matches!(error, ObdError::AdapterReset | ObdError::NotConnected) =>
+                {
                     return Err(error);
                 }
                 Err(_) => Vec::new(),
@@ -233,6 +239,15 @@ impl Elm327 {
         if let Some(limit) = self.deadline {
             self.remaining(limit)?;
         }
+        if self
+            .cancelled
+            .as_ref()
+            .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed))
+        {
+            return Err(ObdError::NotConnected);
+        }
+        self.info.protocol = protocol;
+        self.info.protocol_number = protocol_number;
         self.info.unsupported_pid_keys = unsupported_pid_keys;
         self.info.unconfirmed_pid_from = unconfirmed_pid_from;
         self.info.unconfirmed_pid_keys = unconfirmed_pid_keys;
@@ -261,7 +276,10 @@ impl Elm327 {
                 Ok(raw) if raw.contains('>') || raw.to_ascii_uppercase().contains("ELM") => {
                     return Ok(());
                 }
-                Err(error) if self.link_lost() || matches!(error, ObdError::AdapterReset) => {
+                Err(error)
+                    if self.link_lost()
+                        || matches!(error, ObdError::AdapterReset | ObdError::NotConnected) =>
+                {
                     return Err(error);
                 }
                 _ => {}
@@ -293,9 +311,7 @@ impl Elm327 {
         {
             return Err(ObdError::NoData);
         }
-        self.addressing = None;
-        self.addressing_ready = true;
-        self.restore_headers = false;
+        self.after_reset();
         defaults
     }
 
