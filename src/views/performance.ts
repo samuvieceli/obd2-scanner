@@ -29,7 +29,8 @@ export function mount(root: HTMLElement) {
     return;
   }
 
-  const me = profile();
+  let me = profile();
+  let profileRevision = 0;
   // One test at a time: the one the driver picked (kept per car).
   let chosen = chosenTest(me.perfTest);
   let discarded: PerfAbort | undefined;
@@ -99,7 +100,9 @@ export function mount(root: HTMLElement) {
   };
 
   const speedEl = h("span", { class: "perf-speed" }, "—");
-  const speedUnit = displayUnit("km/h");
+  const speedUnit = h("span", { class: "unit" });
+  const subtitle = h("p", { class: "muted small" }, t("profiles.resultsOf", { name: me.name }));
+  let displayedSpeed: number | undefined;
   const liveStatusEl = h("p", { class: "perf-status", "aria-live": "polite" });
   const rateEl = h("p", { class: "muted small" });
   const outcome = h("p", { class: "muted small", "aria-live": "polite" });
@@ -210,9 +213,10 @@ export function mount(root: HTMLElement) {
           toast(t("carSave.importBlocked"), "info");
           return;
         }
+        const owner = me.id;
         const ok = await confirmSheet(t("perf.clearConfirm", { name: me.name }), { kind: "warning", okLabel: t("perf.clear"), cancelLabel: t("common.cancel") }).catch(() => false);
-        if (!ok || disposed || notSaving() || state.deletingProfile || profile().id !== me.id) return;
-        if (removePerfResultsOf(me.id)) history = [];
+        if (!ok || disposed || notSaving() || state.deletingProfile || profile().id !== owner) return;
+        if (removePerfResultsOf(owner)) history = [];
         else toast(t("perf.saveFailed"), "error");
         renderHistory();
         renderCards();
@@ -228,11 +232,16 @@ export function mount(root: HTMLElement) {
       return;
     }
     if (running) endAttempt("changed");
+    const revision = profileRevision;
     switching = true;
     updatePrecision();
     try {
       await applyPolling("precise");
       if (disposed) return;
+      if (revision !== profileRevision) {
+        if (connected()) await applyPolling("performance");
+        return;
+      }
       invalidateLiveReadings();
       detector.reset();
       speedTimes = [];
@@ -262,9 +271,9 @@ export function mount(root: HTMLElement) {
   page.append(
     h("h1", null, t("perf.title")),
     h("p", { class: "lead" }, t("perf.intro")),
-    h("p", { class: "muted small" }, t("profiles.resultsOf", { name: me.name })),
+    subtitle,
     h("div", { class: "alert alert-warning" }, h("p", null, t("perf.safety"))),
-    h("div", { class: "perf-live card" }, h("div", null, speedEl, h("span", { class: "unit" }, ` ${speedUnit}`)),
+    h("div", { class: "perf-live card" }, h("div", null, speedEl, speedUnit),
       h("div", null, ...(live ? [precision, precisionNote] : []), liveStatusEl, rateEl, outcome)),
     grid,
     h("section", { class: "card" }, h("h2", null, t("perf.history")), historyBox),
@@ -277,6 +286,7 @@ export function mount(root: HTMLElement) {
     const tS = state.lastSpeedT;
     if (v === undefined || tS === undefined || switching || (live && precise !== state.preciseFrame)) return;
     lastSpeedAt = performance.now();
+    displayedSpeed = v;
     speedEl.textContent = fmtNum(toDisplay("km/h", v), 0);
     if (speedTimes.length && tS <= speedTimes[speedTimes.length - 1]) speedTimes = [];
     speedTimes.push(tS);
@@ -327,8 +337,17 @@ export function mount(root: HTMLElement) {
     renderCards();
   };
 
-  renderCards();
-  renderHistory();
+  const refresh = () => {
+    speedUnit.textContent = " " + displayUnit("km/h");
+    speedEl.textContent = displayedSpeed === undefined ? "—" : fmtNum(toDisplay("km/h", displayedSpeed), 0);
+    PERF_TESTS.forEach((def, i) => {
+      choices[i].checked = def.id === chosen;
+      cards.get(def.id)!.el.querySelector("h2")!.textContent = testLabel(def.from, def.to);
+    });
+    renderCards();
+    renderHistory();
+  };
+  refresh();
   updatePrecision();
   if (live) {
     void applyPolling("performance").catch((error) => toast(errorText(error), "error"));
@@ -345,6 +364,25 @@ export function mount(root: HTMLElement) {
   }, 250);
   const offs = [
     on("frame", onFrame),
+    on("units", refresh),
+    on("profile", () => {
+      const next = profile();
+      subtitle.textContent = t("profiles.resultsOf", { name: next.name });
+      if (next.id === me.id) {
+        me = next;
+        return;
+      }
+      ++profileRevision;
+      endAttempt("changed");
+      me = next;
+      chosen = chosenTest(me.perfTest);
+      detector = makeDetector();
+      history = mineOnly();
+      speedTimes = [];
+      displayedSpeed = undefined;
+      rateEl.textContent = outcome.textContent = "";
+      refresh();
+    }),
     on("car-save", () => {
       endAttempt();
       renderHistory();

@@ -178,7 +178,7 @@ Open **Performance tests** and drive: the program recognizes each test by itself
 
 Why the rolling test needs a steady speed first: in a real passing maneuver the car is "rolling" in a long gear with the engine at low RPM. If the measurement counted when the speed merely passes 40 or 80 km/h in the middle of an acceleration that started earlier, the gearbox would already be in a shorter gear, the engine at high RPM and, on turbo engines, the boost pressure already full, and the time would come out unrealistically short. That is why a single acceleration from 35 to 120 km/h only counts for the 40–80.
 
-One test at a time: tick **Do this test** on the card of the test you will do (0–100 is chosen at the start). Only that one is active; the others are grayed out and measure nothing. Changing test discards a measurement in progress. The choice is saved per car (profile).
+One test at a time: tick **Do this test** on the card of the test you will do (0–100 is chosen at the start). Only that one is active; the others are grayed out and measure nothing. Changing test discards a measurement in progress. The choice is saved per car (profile). Changing cars ends the current run and loads the other car’s test and results. Renaming the same car keeps the run going.
 
 The program shows why it discards a run, for example if speed reverses, stops making progress for three seconds or readings are lost. It estimates the speed crossings between samples and shows the actual speed sample rate. With only a few readings, treat the time as approximate.
 

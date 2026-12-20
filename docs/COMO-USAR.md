@@ -178,7 +178,7 @@ Abra **Testes de desempenho** e dirija: o programa reconhece sozinho cada teste 
 
 Por que a retomada exige velocidade constante antes: numa ultrapassagem de verdade o carro está "embalado" numa marcha longa e o motor em giro baixo. Se a medição valesse quando a velocidade só passa por 40 ou 80 km/h no meio de uma acelerada que já vinha de antes, o câmbio já estaria numa marcha mais curta, o motor em giro alto e, nos motores turbo, a pressão do turbo já cheia, e o tempo sairia irrealmente curto. Por isso uma mesma acelerada de 35 a 120 km/h conta só o 40–80.
 
-Um teste por vez: marque **Fazer esta prova** no cartão da prova que vai fazer (0–100 vem escolhido de início). Só ela fica ativa; as outras ficam apagadas e não medem nada. Trocar de prova descarta uma medição em andamento. A escolha fica salva por carro (perfil).
+Um teste por vez: marque **Fazer esta prova** no cartão da prova que vai fazer (0–100 vem escolhido de início). Só ela fica ativa; as outras ficam apagadas e não medem nada. Trocar de prova descarta uma medição em andamento. A escolha fica salva por carro (perfil). Trocar de carro interrompe a prova e carrega a escolha e os resultados do outro carro. Renomear o mesmo carro mantém a prova em andamento.
 
 O programa mostra o motivo do descarte, por exemplo se a velocidade muda no sentido contrário, deixa de avançar por três segundos ou faltam leituras. Ele estima o cruzamento das velocidades entre duas amostras e mostra a frequência real de leitura da velocidade. Com poucas leituras, o tempo é aproximado.
 
