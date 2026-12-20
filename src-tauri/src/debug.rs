@@ -122,11 +122,12 @@ fn debug_vehicle(
         secrets.push(name.clone());
     }
     let secret_refs: Vec<&str> = secrets.iter().map(String::as_str).collect();
+    let privacy = state.privacy();
     DIARY
         .start_owned_until_with_secrets(
             &root,
-            state.privacy(),
-            session_info(app),
+            privacy,
+            session_info(app, privacy),
             end,
             &owner,
             &secret_refs,
@@ -440,17 +441,34 @@ pub(crate) fn with_diary_lifecycle<T>(change: impl FnOnce() -> T) -> T {
 }
 
 /// Versions and system, for `sessao.json`.
-fn session_info(app: &AppHandle) -> Value {
+/// In Private mode, local paths (`data_folder`, `program`) are omitted so
+/// custom or portable folders outside `\Users\`/`/home/` never leak.
+fn session_info(app: &AppHandle, privacy: obd_ai::Privacy) -> Value {
     let portable = app.state::<PortableData>().0.clone();
+    let is_private = privacy == obd_ai::Privacy::Private;
+    let data_folder = (!is_private)
+        .then(|| {
+            portable
+                .or_else(|| app.path().app_local_data_dir().ok())
+                .map(|p| p.display().to_string())
+        })
+        .flatten();
+    let program = (!is_private)
+        .then(|| {
+            std::env::current_exe()
+                .ok()
+                .map(|p| p.display().to_string())
+        })
+        .flatten();
     json!({
         "app_version": env!("CARGO_PKG_VERSION"),
         "os": std::env::consts::OS,
         "arch": std::env::consts::ARCH,
         "windows": windows_version(),
         "webview2": tauri::webview_version().ok(),
-        "portable": portable.is_some(),
-        "data_folder": portable.or_else(|| app.path().app_local_data_dir().ok()).map(|p| p.display().to_string()),
-        "program": std::env::current_exe().ok().map(|p| p.display().to_string()),
+        "portable": app.state::<PortableData>().0.is_some(),
+        "data_folder": data_folder,
+        "program": program,
     })
 }
 
@@ -871,7 +889,28 @@ pub(crate) async fn debug_context(
         if !current_link(&state, connection_id, link_revision) || !on() {
             return Ok(());
         }
-        let secrets: Vec<String> = secrets.into_iter().take(100).collect();
+        const MAX_SECRET_BYTES: usize = 256;
+        const MAX_SETTINGS_BYTES: usize = 16 * 1024;
+        let secrets: Vec<String> = secrets
+            .into_iter()
+            .take(100)
+            .map(|mut s| {
+                if s.len() > MAX_SECRET_BYTES {
+                    let mut cut = MAX_SECRET_BYTES;
+                    while !s.is_char_boundary(cut) {
+                        cut -= 1;
+                    }
+                    s.truncate(cut);
+                }
+                s
+            })
+            .collect();
+        let settings = if serde_json::to_vec(&settings).map_or(0, |b| b.len()) > MAX_SETTINGS_BYTES
+        {
+            json!({ "truncated": true })
+        } else {
+            settings
+        };
         DIARY.add_names(secrets);
         DIARY.learn(settings.clone());
         DIARY.record(Cat::Config, None, "settings", Some(settings));
