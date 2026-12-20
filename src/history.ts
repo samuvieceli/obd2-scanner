@@ -149,6 +149,7 @@ function filenamePart(value: string): string {
 }
 
 export function historyDuration(duration: number): string {
+  if (!Number.isFinite(duration) || duration < 0) return "—";
   const seconds = Math.floor(duration / 1000);
   const h = Math.floor(seconds / 3600);
   const m = Math.floor(seconds / 60) % 60;

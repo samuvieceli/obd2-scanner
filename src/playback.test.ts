@@ -88,6 +88,7 @@ describe("fault playback", () => {
   it("supports skipping and seeking backward while leaving legacy marks unpaused", () => {
     startPlayback("fault", recording);
     seek(150);
+    seek(NaN);
     vi.advanceTimersByTime(1);
     expect(player()).toMatchObject({ playing: true, posMs: 150, faultIndex: null });
     jumpToFault(0);

@@ -140,13 +140,12 @@ export const FIRST_PROFILE = "default";
 /** Fallback without a vehicle association. Older first profiles can own a VIN. */
 export const STANDARD_PROFILE = "standard";
 
-export function newProfile(name: string, id = `p${Date.now().toString(36)}`): Profile {
+export function newProfile(name: string, id = `p${globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36)}`): Profile {
   return { id, name, vin: null, fuel: "auto", displacementL: null, volumetricEff: null, turbo: null, fuelMethod: null, mafFactor: 1, fills: [], alerts: structuredClone(DEFAULT_ALERTS) };
 }
 
 
-/** Preferences saved by versions without profiles kept the car data at the top level. */
-type Stored = Partial<Prefs> & Partial<Omit<Profile, "id" | "name" | "vin">> & { linkChoice?: unknown };
+type Stored = Partial<Prefs> & { fuel?: unknown; linkChoice?: unknown };
 
 function load(): Prefs {
   try {
@@ -228,9 +227,9 @@ export function parsePrefs(raw: unknown): Prefs {
   const linkChoices = validLinkChoices(stored.linkChoices, linkProfiles, stored.linkChoice)
     .filter((entry) => profiles.some((p) => p.id === entry.carProfile));
   return {
-    alertsEnabled: stored.alertsEnabled ?? true,
-    alertSound: stored.alertSound ?? true,
-    autoReconnect: stored.autoReconnect ?? true,
+    alertsEnabled: typeof stored.alertsEnabled === "boolean" ? stored.alertsEnabled : true,
+    alertSound: typeof stored.alertSound === "boolean" ? stored.alertSound : true,
+    autoReconnect: typeof stored.autoReconnect === "boolean" ? stored.autoReconnect : true,
     tripComputer: stored.tripComputer === true,
     // First run: the units usual for the language the program opened in.
     units: validUnits(stored.units, UNIT_PRESETS[LANG_UNITS[getLang()]]),
@@ -425,7 +424,7 @@ export function setActiveProfile(id: string) {
  */
 export function enterDemoProfile() {
   if (demoPrefs) return;
-  const current = prefs();
+  const current = structuredClone(prefs());
   demoPrefs = {
     ...current,
     profiles: [...current.profiles, {
