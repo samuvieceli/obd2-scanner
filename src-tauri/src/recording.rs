@@ -419,6 +419,7 @@ pub(crate) async fn get_recording_status(state: State<'_, AppState>) -> CmdResul
 #[derive(Debug, Clone, Copy, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PrivacyStatus {
+    privacy_revision: u64,
     effective: obd_ai::Privacy,
     persisted: Option<obd_ai::Privacy>,
     diary_confirmed: bool,
@@ -430,6 +431,7 @@ pub(crate) fn get_privacy(state: State<'_, AppState>) -> PrivacyStatus {
     let pending = state.privacy_pending.lock().unwrap();
     let effective = state.privacy();
     pending.unwrap_or(PrivacyStatus {
+        privacy_revision: state.privacy_revision.load(Ordering::Acquire),
         effective,
         persisted: Some(effective),
         diary_confirmed: true,
@@ -490,6 +492,7 @@ fn change_privacy(
         diary_confirmed = false;
     }
     let status = PrivacyStatus {
+        privacy_revision: state.privacy_revision.load(Ordering::Acquire),
         effective,
         persisted,
         diary_confirmed,

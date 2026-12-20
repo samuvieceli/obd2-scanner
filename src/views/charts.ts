@@ -15,7 +15,7 @@ import { cssVar } from "../theme";
 import { busy, button, clear, decimalsFor, displayValue, errorText, h, pidMatches, pidPickerText, pidTip, preserveFocus, timestampForFile, toast, unitOf } from "../ui";
 import { fmtNum } from "../i18n";
 import { canExportHistoryItem, canImportVehicleData, recordingIsDemo } from "../recording-owner";
-import { privacyRevision } from "../privacy";
+import { exportPolicy, privacyRevision } from "../privacy";
 import { historyFileName, type RecordingAnnotation } from "../history";
 import { copyCard, drawCard } from "../share";
 import { jumpToFault, recordingDurationMs, recordingKeys, seek } from "../playback";
@@ -727,6 +727,7 @@ export function mount(root: HTMLElement) {
   const canExport = () => current() && !isDemo() && (!recording || !recordingIsDemo(recording));
 
   const exportPng = async () => {
+    const policy = exportPolicy();
     if (!canExport()) return;
     const connectionId = state.connectionId;
     const out = composeCharts();
@@ -738,7 +739,7 @@ export function mount(root: HTMLElement) {
     try {
       const bytes = Array.from(new Uint8Array(await blob.arrayBuffer()));
       if (!canExport() || state.connectionId !== connectionId) return;
-      await api.saveFile(path, bytes);
+      await api.saveFile(path, bytes, policy);
       toast(t("common.saved", { path }), "ok");
     } catch (e) {
       toast(errorText(e), "error");

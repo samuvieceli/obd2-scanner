@@ -709,6 +709,8 @@ pub(crate) fn prepare_save(
 /// Saves bytes produced by the UI (PNG charts and images of the screens).
 #[tauri::command]
 pub(crate) async fn save_file(
+    app: AppHandle,
+    policy: files::ExportPolicy,
     state: State<'_, AppState>,
     path: String,
     data: Vec<u8>,
@@ -716,7 +718,11 @@ pub(crate) async fn save_file(
     validate_ipc_save_size(data.len(), MAX_SAVE_IMAGE_BYTES)?;
     let path = prepare_save(&state, &path, &["png"])?;
     blocking(move || {
-        files::write_atomic(&path, &data).map_err(|e| CmdError::other("file", e))?;
+        policy
+            .write(&app.state::<AppState>(), &path, |out| {
+                std::io::Write::write_all(out, &data)
+            })
+            .map_err(|e| CmdError::other("file", e))?;
         debug::saved("image", &path);
         Ok(())
     })
@@ -726,6 +732,8 @@ pub(crate) async fn save_file(
 /// Saves text produced by the UI (HTML report, trip CSV).
 #[tauri::command]
 pub(crate) async fn save_text(
+    app: AppHandle,
+    policy: files::ExportPolicy,
     state: State<'_, AppState>,
     path: String,
     text: String,
@@ -733,7 +741,11 @@ pub(crate) async fn save_text(
     validate_ipc_save_size(text.len(), MAX_SAVE_TEXT_BYTES)?;
     let path = prepare_save(&state, &path, &["html", "csv", "json"])?;
     blocking(move || {
-        files::write_atomic(&path, text.as_bytes()).map_err(|e| CmdError::other("file", e))?;
+        policy
+            .write(&app.state::<AppState>(), &path, |out| {
+                std::io::Write::write_all(out, text.as_bytes())
+            })
+            .map_err(|e| CmdError::other("file", e))?;
         debug::saved("text", &path);
         Ok(())
     })

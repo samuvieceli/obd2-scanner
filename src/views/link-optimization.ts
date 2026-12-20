@@ -5,6 +5,7 @@
 // crates/obd-core/src/optimize.rs (only reads, nothing is written to the car
 // or the adapter). Without a profile nothing is sent: the program reads as
 // it always did.
+import { exportPolicy } from "../privacy";
 import { api, events, type LinkTestMode, type LinkTestReport, type LinkTestScenario, type OptimizationReason, type OptimizationUpdate } from "../api";
 import { pickExport } from "../file-dialog";
 import { getLang, t } from "../i18n";
@@ -544,10 +545,11 @@ function openExport(r: LinkRecipe) {
     cleanup();
   };
   const save: HTMLButtonElement = button(t("linkOpt.file.save"), () => busy(save, async () => {
+    const policy = exportPolicy();
     const data = toLinkFile(r, fit);
     const path = await pickExport(linkFileName(data.fit));
     if (!path) return;
-    await api.saveText(path, `${JSON.stringify(data, null, 2)}\n`);
+    await api.saveText(path, `${JSON.stringify(data, null, 2)}\n`, policy);
     toast(t("common.saved", { path }), "ok");
     done();
   }), "primary");

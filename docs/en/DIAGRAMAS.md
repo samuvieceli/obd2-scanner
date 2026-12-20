@@ -686,10 +686,10 @@ flowchart LR
     btn(["Save PDF button"]) --> pick["File picker<br/>(.pdf, allows only this destination)"]
     pick --> cmd["save_report_pdf<br/>pdf.rs"]
     page["Report page<br/>(same as on screen)"] --> cmd
-    cmd --> tmp[("Temporary file")]
+    cmd --> tmp[("Temporary file in the app data folder")]
     tmp --> hidden["Hidden window<br/>no permissions, no scripts"]
     hidden -- "PrintToPdf<br/>A4 or Letter" --> wv2["WebView2"]
-    wv2 --> out[("PDF at the chosen destination")]
+    wv2 -- "Privacy setting unchanged" --> out[("PDF at the chosen destination")]
     cmd -. "at the end, or on error" .-> clean["Deletes the temporary file<br/>and closes the window"]
     cmd -. "outside Windows" .-> print["Falls back to Print"]
 ```

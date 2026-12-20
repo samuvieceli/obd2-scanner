@@ -158,24 +158,58 @@ pub fn write_export(
     path: &Path,
     write: impl FnOnce(&mut std::io::BufWriter<std::fs::File>) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
-    use std::sync::atomic::Ordering;
-    let revision = state.privacy_revision.load(Ordering::Acquire);
-    let changed = || std::io::Error::other("export settings changed");
-    if state.privacy() != privacy || state.is_demo() {
-        return Err(changed());
+    ExportPolicy {
+        expected_privacy: privacy,
+        privacy_revision: state
+            .privacy_revision
+            .load(std::sync::atomic::Ordering::Acquire),
     }
-    let mut publication = None;
-    write_checked(path, write, || {
-        let policy = state.privacy.lock().unwrap();
-        if *policy != privacy
-            || revision != state.privacy_revision.load(Ordering::Acquire)
+    .write(state, path, write)
+}
+
+/// Snapshot from when the UI prepared the bytes, before any picker or rendering.
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ExportPolicy {
+    expected_privacy: obd_ai::Privacy,
+    privacy_revision: u64,
+}
+
+impl ExportPolicy {
+    fn lock(self, state: &AppState) -> std::io::Result<std::sync::MutexGuard<'_, obd_ai::Privacy>> {
+        let changed = || std::io::Error::other("export settings changed");
+        let pending = state.privacy_pending.lock().map_err(|_| changed())?;
+        let policy = state.privacy.lock().map_err(|_| changed())?;
+        if pending.is_some()
+            || *policy != self.expected_privacy
+            || self.privacy_revision
+                != state
+                    .privacy_revision
+                    .load(std::sync::atomic::Ordering::Acquire)
             || state.is_demo()
         {
             return Err(changed());
         }
-        publication = Some(policy);
-        Ok(())
-    })
+        Ok(policy)
+    }
+
+    pub(crate) fn validate(self, state: &AppState) -> std::io::Result<()> {
+        self.lock(state).map(drop)
+    }
+
+    pub(crate) fn write(
+        self,
+        state: &AppState,
+        path: &Path,
+        write: impl FnOnce(&mut std::io::BufWriter<std::fs::File>) -> std::io::Result<()>,
+    ) -> std::io::Result<()> {
+        self.validate(state)?;
+        let mut publication = None;
+        write_checked(path, write, || {
+            publication = Some(self.lock(state)?);
+            Ok(())
+        })
+    }
 }
 
 fn write_checked(
@@ -193,6 +227,7 @@ fn write_checked(
 }
 
 /// Same as [`write_atomic`] for a file that already exists elsewhere (copied).
+#[cfg(test)]
 pub fn copy_atomic(from: &Path, path: &Path) -> std::io::Result<()> {
     let mut source = std::fs::File::open(from)?;
     replace_with(path, |mut file| {
@@ -485,7 +520,17 @@ mod tests {
             Ok(())
         });
         assert!(result.is_err());
-        for ext in ["csv", "json", "md"] {
+        let policy = ExportPolicy {
+            expected_privacy: obd_ai::Privacy::Private,
+            privacy_revision: 0,
+        };
+        let bytes = b"\x89PNG\x00\xff";
+        policy
+            .write(&state, &file, |out| std::io::Write::write_all(out, bytes))
+            .unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), bytes);
+        write_atomic(&file, b"copied").unwrap();
+        for ext in ["csv", "json", "md", "pdf", "png", "html"] {
             let dest = dir.join(format!("interrompido.{ext}"));
             std::fs::write(&dest, b"previous").unwrap();
             let result = write_export(&state, obd_ai::Privacy::Private, &dest, |out| {
@@ -496,6 +541,12 @@ mod tests {
                 Ok(())
             });
             assert!(result.is_err());
+            // Even a return to the same mode while the picker was open invalidates the UI bytes.
+            assert!(
+                policy
+                    .write(&state, &dest, |_| panic!("stale export"))
+                    .is_err()
+            );
             assert_eq!(std::fs::read(&dest).unwrap(), b"previous");
             std::fs::remove_file(dest).unwrap();
         }
