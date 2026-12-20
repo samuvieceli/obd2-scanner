@@ -39,8 +39,19 @@ pub struct DebugCapture {
 
 impl DebugCapture {
     pub fn read(root: &Path, id: &str) -> Result<Self> {
+        const MAX_INFO_FILE_BYTES: u64 = 1024 * 1024;
         let dir = session_dir(root, id)?;
-        let info = serde_json::from_reader(File::open(dir.join(INFO_FILE))?)?;
+        let info_path = dir.join(INFO_FILE);
+        let info_meta = std::fs::symlink_metadata(&info_path)?;
+        if !info_meta.is_file() || info_meta.file_type().is_symlink() {
+            return Err(std::io::Error::from(std::io::ErrorKind::InvalidData).into());
+        }
+        let info_file = File::open(&info_path)?;
+        let info_len = info_file.metadata()?.len();
+        if info_len > MAX_INFO_FILE_BYTES {
+            return Err(std::io::Error::from(std::io::ErrorKind::InvalidData).into());
+        }
+        let info = serde_json::from_reader(std::io::Read::take(info_file, MAX_INFO_FILE_BYTES))?;
         let mut events = Vec::new();
         // Freeze each file at its observed length. Never enumerate again between
         // learning and rendering, even if the live writer rotates the diary.
@@ -170,7 +181,9 @@ pub fn list(root: &Path) -> Vec<SessionEntry> {
 /// The folder of session `id`, refusing names that are not sessions.
 pub fn session_dir(root: &Path, id: &str) -> Result<PathBuf> {
     let dir = root.join(id);
-    if valid_session(id) && dir.is_dir() {
+    if valid_session(id)
+        && std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink())
+    {
         Ok(dir)
     } else {
         Err(Error::NotFound)
@@ -193,6 +206,9 @@ fn numbered_event_files(dir: &Path) -> Result<Vec<(u32, PathBuf)>> {
     let mut files = Vec::new();
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
+        if !entry.file_type()?.is_file() {
+            continue;
+        }
         if let Some(n) = entry
             .file_name()
             .to_str()
@@ -698,5 +714,24 @@ pub(crate) mod tests {
         assert_eq!(list(&root).len(), 1);
         delete(&root, &id).unwrap();
         assert!(list(&root).is_empty());
+    }
+
+    #[test]
+    fn numbered_event_files_ignores_directories_and_rejects_huge_info() {
+        let (root, id) = sample("read_guards");
+        let dir = session_dir(&root, &id).unwrap();
+        // A directory disguised as eventos-999.jsonl must be ignored.
+        std::fs::create_dir_all(dir.join("eventos-999.jsonl")).unwrap();
+        let files = checked_event_files(&dir).unwrap();
+        assert!(files.iter().all(|p| !p.ends_with("eventos-999.jsonl")));
+
+        // Oversized sessao.json must fail instead of reading unbounded bytes.
+        let info_path = dir.join(INFO_FILE);
+        let f = File::create(&info_path).unwrap();
+        f.set_len(1024 * 1024 + 1).unwrap();
+        drop(f);
+        assert!(DebugCapture::read(&root, &id).is_err());
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
