@@ -1,9 +1,16 @@
 // Typed bridge to the Rust backend (src-tauri/src/lib.rs and its command files).
 import { invoke as tauriInvoke, type InvokeArgs } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { state } from "./store";
 import { debugEvent } from "./debuglog";
 import { british } from "./locales/en-GB";
 import type { HistoryEntry, HistoryVehicle, RecordingAnnotation } from "./history";
+
+// Capture both identifiers synchronously at the IPC boundary, including
+// when a screen passes an API method as a callback.
+function currentLink() {
+  return { connectionId: state.connectionId, linkRevision: state.linkRevision };
+}
 
 /** Calls Rust; a failed command is also noted in the debug diary (when on). */
 function invoke<T>(cmd: string, args?: InvokeArgs): Promise<T> {
@@ -537,7 +544,7 @@ export const api = {
   describeDtc: (code: string, lang: string) => invoke<DtcInfo>("describe_dtc", { code, lang }).then(gbDtc(gb(lang))),
   connect: (target: ConnectionTarget, config: ElmConfig, demoQuirky: boolean, autoReconnect: boolean, connectionId: number) =>
     invoke<ConnectResult>("connect", { request: { target, config, demoQuirky, autoReconnect, connectionId } }),
-  retryVehicle: () => invoke<AdapterInfo>("retry_vehicle"),
+  retryVehicle: () => invoke<AdapterInfo>("retry_vehicle", currentLink()),
   disconnect: () => invoke<void>("disconnect"),
   setLive: (keys: string[], polling: boolean, mode?: "normal" | "guided" | "performance" | "precise", connectionId?: number) =>
     invoke<void>("set_live", { keys, polling, mode, connectionId }),
@@ -551,14 +558,14 @@ export const api = {
   ) =>
     invoke<boolean>("performance_event", { connectionId, linkRevision, recordingId, test, precise, performance }),
   readDtcs: (lang: string) =>
-    invoke<DtcReport>("read_dtcs", { lang }).then((r) => {
+    invoke<DtcReport>("read_dtcs", { ...currentLink(), lang }).then((r) => {
       const fix = gbDtc(gb(lang));
       return { ...r, stored: r.stored.map(fix), pending: r.pending.map(fix), permanent: r.permanent.map(fix) };
     }),
   clearDtcs: (connectionId: number, linkRevision: number) => invoke<void>("clear_dtcs", { connectionId, linkRevision }),
   readFreezeFrame: (lang: string) =>
-    invoke<FreezeFrame>("read_freeze_frame", { lang }).then((f) => ({ ...f, dtc: f.dtc && gbDtc(gb(lang))(f.dtc) })),
-  readReadiness: () => invoke<Readiness>("read_readiness"),
+    invoke<FreezeFrame>("read_freeze_frame", { ...currentLink(), lang }).then((f) => ({ ...f, dtc: f.dtc && gbDtc(gb(lang))(f.dtc) })),
+  readReadiness: () => invoke<Readiness>("read_readiness", currentLink()),
   readFreezeParameters: (lang: string, connectionId: number) =>
     invoke<FreezeFrame>("read_freeze_parameters", { lang, connectionId }),
   readMode06: (connectionId?: number) => invoke<TestResult[]>("read_mode06", { connectionId }),
@@ -566,18 +573,18 @@ export const api = {
   checkMakerParameters: (connectionId: number, keys: string[]) =>
     invoke<string[]>("check_maker_parameters", { connectionId, keys }),
   /** Reads these parameters once; those the car lacks are left out. */
-  readPids: (keys: string[]) => invoke<Record<string, number>>("read_pids", { keys }),
-  testAdapter: () => invoke<AdapterReport>("test_adapter"),
+  readPids: (keys: string[]) => invoke<Record<string, number>>("read_pids", { ...currentLink(), keys }),
+  testAdapter: () => invoke<AdapterReport>("test_adapter", currentLink()),
   setLinkOptimization: (connectionId: number, linkRevision: number, wanted: LinkOptimization) =>
     invoke<OptimizationUpdate>("set_link_optimization", { connectionId, linkRevision, wanted }),
   testLinkSpeed: (connectionId: number, linkRevision: number, mode: LinkTestMode) =>
     invoke<LinkTestReport>("test_link_speed", { connectionId, linkRevision, mode }),
   cancelLinkTest: () => invoke<void>("cancel_link_test"),
-  scanEcus: () => invoke<EcuInfo[]>("scan_ecus"),
-  readVehicleInfo: () => invoke<VehicleInfo>("read_vehicle_info"),
-  sendRaw: (command: string, timeoutMs?: number) => invoke<string>("send_raw", { command, timeoutMs }),
+  scanEcus: () => invoke<EcuInfo[]>("scan_ecus", currentLink()),
+  readVehicleInfo: () => invoke<VehicleInfo>("read_vehicle_info", currentLink()),
+  sendRaw: (command: string, timeoutMs?: number) => invoke<string>("send_raw", { ...currentLink(), command, timeoutMs }),
   /** Sets the adapter up again if the AT terminal changed it; true when it did. */
-  restoreAdapter: () => invoke<boolean>("restore_adapter"),
+  restoreAdapter: () => invoke<boolean>("restore_adapter", currentLink()),
   startRecording: (
     connectionId: number,
     vehicle: HistoryVehicle,

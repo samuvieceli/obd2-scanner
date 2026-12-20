@@ -48,7 +48,7 @@ flowchart TB
     logic <--> store
     views -- "requests (invoke)" --> cmds
     worker -- "events: live data,<br/>connection state" --> store
-    cmds --> worker
+    cmds -- "Adapter requests check connection and link revision" --> worker
     worker --> rec
     worker --> elm
     worker --> health
