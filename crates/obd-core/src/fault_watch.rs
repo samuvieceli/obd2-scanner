@@ -50,7 +50,7 @@ impl FaultWatch {
     /// a previous change is still waiting for stored codes.
     pub fn status(&mut self, mil_on: bool, dtc_count: u8) -> bool {
         let changed = self.mil != Some(mil_on) || self.count != Some(dtc_count);
-        if self.mil == Some(false) && mil_on {
+        if !self.needs_baseline() && self.mil == Some(false) && mil_on {
             self.mil_turned_on = true;
         }
         if changed {
@@ -146,6 +146,19 @@ mod tests {
         assert!(watch.update_codes(Some(&old), Some(&[])).is_empty());
         assert!(watch.update_codes(None, Some(&old)).is_empty());
         assert_eq!(watch.update_codes(Some(&new), None)[0].code, "P0301");
+    }
+
+    #[test]
+    fn light_before_the_first_valid_list_is_part_of_the_baseline() {
+        let mut w = FaultWatch::new();
+        w.status(false, 0);
+        w.update_codes(None, Some(&[]));
+        w.status(true, 1);
+        assert!(w.codes(&s(&["P0420"]), &[]).is_empty());
+        w.status(false, 0);
+        w.codes(&[], &[]);
+        w.status(true, 0);
+        assert_eq!(w.codes(&[], &[])[0].kind, "mil");
     }
 
     #[test]

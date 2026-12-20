@@ -63,12 +63,12 @@ pub fn normalize_vehicle_vin(vin: &str) -> Option<String> {
 /// Computes the check digit (position 9) of a 17-char VIN.
 pub fn check_digit(vin: &str) -> Option<char> {
     const WEIGHTS: [u32; 17] = [8, 7, 6, 5, 4, 3, 2, 10, 0, 9, 8, 7, 6, 5, 4, 3, 2];
-    if vin.len() != 17 {
+    if vin.chars().count() != 17 {
         return None;
     }
     let mut sum = 0;
     for (c, w) in vin.chars().zip(WEIGHTS) {
-        sum += transliterate(c)? * w;
+        sum += transliterate(c.to_ascii_uppercase())? * w;
     }
     let r = sum % 11;
     Some(if r == 10 {
@@ -477,6 +477,9 @@ mod tests {
     #[test]
     fn check_digit_of_known_vin() {
         // Example VIN widely used in documentation.
+        assert_eq!(check_digit("1m8gdm9axkp042788"), Some('X'));
+        assert_eq!(check_digit("1M8GDM9AXKP04278"), None);
+        assert_eq!(check_digit("1M8GDM9AXKP04278é"), None);
         assert_eq!(check_digit("1M8GDM9AXKP042788"), Some('X'));
         assert_eq!(check_digit("1HGCM82633A004352"), Some('3'));
     }

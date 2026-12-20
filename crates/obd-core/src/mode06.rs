@@ -133,6 +133,7 @@ pub fn decode_records(payload: &[u8]) -> Vec<TestResult> {
             let (max, _, _) = convert(r[2], word(7));
             let (group, index) = mid_group(r[0]);
             let blank = word(3) == 0 && word(5) == 0 && word(7) == 0;
+            let completed = !blank || group.starts_with("misfire");
             let (lowest, highest) = if r[2] >= 0x80 {
                 (0x8000, 0x7FFF)
             } else {
@@ -150,8 +151,8 @@ pub fn decode_records(payload: &[u8]) -> Vec<TestResult> {
                 max,
                 unit,
                 scaled,
-                passed: value >= min && value <= max,
-                completed: !blank || group.starts_with("misfire"),
+                passed: completed && value >= min && value <= max,
+                completed,
                 min_open: word(5) == lowest,
                 max_open: word(7) == highest,
             }
@@ -263,7 +264,8 @@ mod tests {
         rec.extend([0xA2, 0x0B, 0x24, 0, 0, 0, 0, 0, 0]);
         let r = decode_records(&rec);
         assert!(!r[0].completed);
-        assert!(r[1].completed);
+        assert!(!r[0].passed);
+        assert!(r[1].completed && r[1].passed);
     }
 
     #[test]

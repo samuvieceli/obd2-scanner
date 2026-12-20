@@ -307,7 +307,7 @@ flowchart LR
         guided["Guided tests<br/>battery, sensors,<br/>trim map"]
         prepurchase["Pre-purchase check<br/>5-step assistant<br/>views/prepurchase.ts"]
         charts["Charts"]
-        diagnostics["Trouble codes<br/>+ Mode 06"]
+        diagnostics["Trouble codes<br/>+ Mode 06: only completed<br/>tests can pass"]
         vehicle["Vehicle & readiness<br/>control units and oxygen sensor locations (PID 13)"]
         terminal["AT terminal"]
         sessions["Recordings & reports"]

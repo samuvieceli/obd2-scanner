@@ -93,7 +93,22 @@ pub fn claimed_version(text: &str) -> Option<String> {
         .then_some(v)
 }
 
+fn unexpected_reset(command: &str, lines: &[String]) -> bool {
+    lines.iter().any(|line| {
+        crate::response::is_reset_banner(line)
+            && !(command == "ATI"
+                && crate::response::is_adapter_banner(line)
+                && !line.to_ascii_uppercase().contains("LV RESET"))
+    })
+}
+
 fn rank(v: &str) -> usize {
+    let v = v
+        .rsplit_once('.')
+        .filter(|(base, patch)| {
+            base.contains('.') && !patch.is_empty() && patch.bytes().all(|b| b.is_ascii_digit())
+        })
+        .map_or(v, |(base, _)| base);
     VERSIONS.iter().position(|x| *x == v).unwrap_or_else(|| {
         // Unknown text such as "1.5" or "2.2": same level as the
         // closest lower known version.
@@ -137,6 +152,10 @@ pub fn test_adapter(elm: &mut Elm327) -> Result<AdapterReport> {
         let result = match elm.raw_unchecked(command, std::time::Duration::from_millis(1_500)) {
             Ok(raw) => {
                 let lines = clean_lines(&raw, command);
+                if unexpected_reset(command, &lines) {
+                    let _ = elm.reconfigure();
+                    return Err(crate::ObdError::AdapterReset);
+                }
                 // Silence, "?" or an error line all mean the command was not
                 // really understood.
                 let rejected = lines.iter().all(|l| l.trim().is_empty())
@@ -197,6 +216,17 @@ mod tests {
                 },
             })
             .collect()
+    }
+
+    #[test]
+    fn only_identity_accepts_a_version_banner() {
+        let banner = ["ELM327 v2.1.7".to_owned()];
+        assert!(!unexpected_reset("ATI", &banner));
+        assert!(unexpected_reset("ATDP", &banner));
+        assert!(unexpected_reset("ATI", &["LV RESET".into()]));
+        assert!(!unexpected_reset("ATH0", &["OK".into()]));
+        assert_eq!(rank("2.1.7"), rank("2.1"));
+        assert!(rank("2.1.7") > rank("2.0"));
     }
 
     #[test]
