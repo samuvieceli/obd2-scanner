@@ -713,6 +713,8 @@ impl Medidor<'_> {
                     crate::Resultado::Ok => None,
                     crate::Resultado::SemDados => Some(Falha::SemDados),
                     crate::Resultado::Recusado => Some(Falha::RecusaAdaptador),
+                    crate::Resultado::RecusaCentral => Some(Falha::RecusaCentral),
+                    crate::Resultado::Aguardando => Some(Falha::Aguardando),
                     crate::Resultado::Timeout => Some(Falha::Timeout),
                     crate::Resultado::Cortada => Some(Falha::Cortada),
                     crate::Resultado::Erro => Some(Falha::Erro),

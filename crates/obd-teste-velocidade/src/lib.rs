@@ -119,7 +119,11 @@ fn pedido_invalido_nao_panica() {
     assert!(!pedido_permitido("010é"));
     assert_eq!(
         classificar("7F 01 12\r>", "010C", &Pedido::novo(1, vec![(12, 2)])).0,
-        Resultado::Recusado
+        Resultado::RecusaCentral
+    );
+    assert_eq!(
+        classificar("7F 01 78\r>", "010C", &Pedido::novo(1, vec![(12, 2)])).0,
+        Resultado::Aguardando
     );
 }
 /// Comandos AT permitidos para variar a configuração durante a bateria.
@@ -144,6 +148,8 @@ pub enum Resultado {
     SemDados,
     /// O adaptador respondeu `?` (não entende o comando).
     Recusado,
+    RecusaCentral,
+    Aguardando,
     Timeout,
     /// Resposta com menos bytes que o esperado.
     Cortada,
@@ -211,9 +217,15 @@ pub fn classificar(raw: &str, enviado: &str, p: &Pedido) -> (Resultado, usize, V
     let resultado = if respostas == 0
         && mensagens
             .iter()
+            .any(|m| m.starts_with(&[0x7F, p.modo, 0x78]))
+    {
+        Resultado::Aguardando
+    } else if respostas == 0
+        && mensagens
+            .iter()
             .any(|m| m.starts_with(&[0x7f, p.modo]) && m.len() >= 3)
     {
-        Resultado::Recusado
+        Resultado::RecusaCentral
     } else if respostas == 0 && sem_dados {
         Resultado::SemDados
     } else if respostas == 0 && linhas.iter().any(|l| !compacta(l).is_empty()) {
@@ -511,7 +523,8 @@ pub fn rodar(
         match a.resultado {
             Resultado::Ok => ok += 1,
             Resultado::SemDados => sem_dados += 1,
-            Resultado::Recusado => recusados += 1,
+            Resultado::Recusado | Resultado::RecusaCentral => recusados += 1,
+            Resultado::Aguardando => sem_dados += 1,
             Resultado::Timeout => timeouts += 1,
             Resultado::Cortada => cortadas += 1,
             Resultado::Erro => erros += 1,
@@ -538,7 +551,10 @@ pub fn rodar(
         {
             exemplos.push(b.chars().take(80).collect());
         }
-        apos_falha = !matches!(a.resultado, Resultado::Ok | Resultado::SemDados);
+        apos_falha = !matches!(
+            a.resultado,
+            Resultado::Ok | Resultado::SemDados | Resultado::Aguardando
+        );
         seguidas = if apos_falha { seguidas + 1 } else { 0 };
         if seguidas >= 10 {
             interrompida = true;

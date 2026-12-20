@@ -646,9 +646,20 @@ fn rodar_bateria(
     let respostas = bateria::medir_respostas(medida, 8)
         .map_err(|err| parcial(o, medida.elm, err, || serde_json::json!({"piso":piso})))?;
     let mut experimentos = Vec::new();
+    let salvar = |elm: &Elm327, err, etapas: &Vec<_>| {
+        parcial(
+            o,
+            elm,
+            err,
+            || serde_json::json!({"piso":piso,"respostas":respostas,"experimentos":etapas}),
+        )
+    };
     for ex in bateria::experimentos() {
         println!("\n== {} ==", ex.titulo);
-        experimentos.push(bateria::rodar_experimento(medida, &ex, dur, &mut p).map_err(|err|parcial(o,medida.elm,err,||serde_json::json!({"piso":piso,"respostas":respostas,"experimentos":experimentos})))?);
+        experimentos.push(
+            bateria::rodar_experimento(medida, &ex, dur, &mut p)
+                .map_err(|err| salvar(medida.elm, err, &experimentos))?,
+        );
     }
     let estabilidade = if o.estabilidade > 0.0 {
         println!("\n== Estabilidade ({} min) ==", o.estabilidade);
@@ -656,7 +667,10 @@ fn rodar_bateria(
             digito: Some(1),
             ..Default::default()
         };
-        Some(bateria::rodar_estabilidade(medida, o.estabilidade, &var, &mut p).map_err(|err|parcial(o,medida.elm,err,||serde_json::json!({"piso":piso,"respostas":respostas,"experimentos":experimentos})))?)
+        Some(
+            bateria::rodar_estabilidade(medida, o.estabilidade, &var, &mut p)
+                .map_err(|err| salvar(medida.elm, err, &experimentos))?,
+        )
     } else {
         None
     };

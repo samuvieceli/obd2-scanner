@@ -783,6 +783,28 @@ mod tests {
         assert!(Linha::de_texto("DA11;+001;responde;01").is_none());
     }
     #[test]
+    fn resposta_pendente_ressincroniza_antes_de_repetir() {
+        use obd_core::transport::scripted::ScriptedTransport;
+        let t = ScriptedTransport::new()
+            .expect("ATSHDA11F1", "OK\r>")
+            .expect("ATCRA18DAF111", "OK\r>")
+            .expect("22005C", "62 00 5C 7B\r>")
+            .expect("2212341", "7F 22 78\r>")
+            .expect("ATRV", "12.4V\r>")
+            .expect("221234", "62 12 34 AA\r>");
+        let mut elm = Elm327::new(Box::new(t), Default::default());
+        elm.info.protocol_number = "7".into();
+        let mut p = Perguntador::novo(true);
+        assert_eq!(
+            p.perguntar(&mut elm, Central::Motor, 0x005C),
+            Resultado::Responde(vec![0x7B])
+        );
+        assert_eq!(
+            p.perguntar(&mut elm, Central::Motor, 0x1234),
+            Resultado::Responde(vec![0xAA])
+        );
+    }
+    #[test]
     fn rapido_refaz_sem_digito_quando_multiframe_e_cortado_mas_mantem_silencio() {
         use obd_core::elm327::ElmConfig;
         use obd_core::transport::scripted::ScriptedTransport;
