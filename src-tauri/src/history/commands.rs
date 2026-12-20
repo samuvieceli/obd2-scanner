@@ -23,9 +23,9 @@ pub(super) fn rename_profile_and_enqueue(
         ));
     }
     {
-        let _archive = state.history_io.lock().unwrap();
+        let _archive = lock_or_err(&state.history_io, "history_io")?;
         let ids = rename_profile(state, vehicle)?;
-        state.recorder.lock().unwrap().rename_profile(vehicle);
+        lock_or_err(&state.recorder, "recorder")?.rename_profile(vehicle);
         for id in ids {
             if let Ok((Kind::Session, source)) = parts(&id) {
                 state
@@ -68,8 +68,8 @@ pub(super) fn remove_profile_data_inner(
     crate::debug::with_stable_diary(vehicle, |active| {
         // Diary lifecycle -> derived -> history -> recorder. The recorder stays
         // locked across deletion so a new capture cannot start after validation.
-        let _build = state.derived_io.lock().unwrap();
-        let _archive = state.history_io.lock().unwrap();
+        let _build = lock_or_err(&state.derived_io, "derived_io")?;
+        let _archive = lock_or_err(&state.history_io, "history_io")?;
         let root = root(state)?;
         let mut targets = Vec::new();
         if root.try_exists().map_err(io_error)? {
@@ -106,11 +106,11 @@ pub(super) fn remove_profile_data_inner(
                 }
             }
         }
-        let debug_root = state.debug_dir.lock().unwrap().clone();
+        let debug_root = lock_or_err(&state.debug_dir, "debug_dir")?.clone();
         if let Some(debug_root) = debug_root {
             targets.extend(profile_diaries(&debug_root, vehicle, active)?);
         }
-        let mut recorder = state.recorder.lock().unwrap();
+        let mut recorder = lock_or_err(&state.recorder, "recorder")?;
         recorder.check_profile_removal(vehicle)?;
         for (dir, owner) in targets {
             remove_owned_dir(&dir, owner)
@@ -207,7 +207,7 @@ pub(crate) async fn history_list(
         if state.is_demo() {
             return Ok(Vec::new());
         }
-        let _archive = state.history_io.lock().unwrap();
+        let _archive = lock_or_err(&state.history_io, "history_io")?;
         let root = root(&state)?;
         visible_entries(&state, &root, strict)
     })
@@ -261,7 +261,7 @@ pub(crate) async fn history_overview(app: AppHandle) -> CmdResult<HistoryOvervie
                 quota: quota_for(Path::new(""), &[]),
             });
         }
-        let _archive = state.history_io.lock().unwrap();
+        let _archive = lock_or_err(&state.history_io, "history_io")?;
         let root = root(&state)?;
         let items = visible_entries(&state, &root, false)?;
         let quota = quota_for(&root, &items);
@@ -280,7 +280,7 @@ pub(super) fn reveal_path(root: &Path, id: &str) -> CmdResult<String> {
 
 pub(super) fn reveal_history_path(state: &AppState, id: &str) -> CmdResult<String> {
     check_not_demo_history(state)?;
-    let _archive = state.history_io.lock().unwrap();
+    let _archive = lock_or_err(&state.history_io, "history_io")?;
     reveal_path(&root(state)?, id)
 }
 
@@ -326,7 +326,7 @@ pub(super) fn export_analysis_with_writer(
             Ok((root.to_path_buf(), content, privacy))
         })?;
     write_dest(privacy, &content)?;
-    let _archive = state.history_io.lock().unwrap();
+    let _archive = lock_or_err(&state.history_io, "history_io")?;
     keep_after_export(&root, id)
 }
 
@@ -359,13 +359,13 @@ pub(crate) async fn history_export_analysis(
 pub(super) fn delete_history_item(state: &AppState, id: &str) -> CmdResult<()> {
     check_not_demo_history(state)?;
     // Canonical lock order: derived_io -> history_io (prevents racing with postprocess-worker).
-    let _build = state.derived_io.lock().unwrap();
-    let _archive = state.history_io.lock().unwrap();
+    let _build = lock_or_err(&state.derived_io, "derived_io")?;
+    let _archive = lock_or_err(&state.history_io, "history_io")?;
     let root = root(state)?;
     let item = entry(&root, id)?;
     remove_original_debug(state, &item)?;
     remove_item(&root, &item)?;
-    let mut recorder = state.recorder.lock().unwrap();
+    let mut recorder = lock_or_err(&state.recorder, "recorder")?;
     if recorder.pending_save.is_none()
         && recorder
             .last_capture
@@ -386,7 +386,7 @@ pub(crate) async fn history_delete(app: AppHandle, id: String) -> CmdResult<()> 
 
 pub(super) fn save_history_item(state: &AppState, id: &str) -> CmdResult<HistoryEntry> {
     check_not_demo_history(state)?;
-    let _archive = state.history_io.lock().unwrap();
+    let _archive = lock_or_err(&state.history_io, "history_io")?;
     set_saved(&root(state)?, id, true)
 }
 
@@ -397,7 +397,7 @@ pub(crate) async fn history_save(app: AppHandle, id: String) -> CmdResult<Histor
 
 pub(super) fn unsave_history_item(state: &AppState, id: &str) -> CmdResult<HistoryEntry> {
     check_not_demo_history(state)?;
-    let _archive = state.history_io.lock().unwrap();
+    let _archive = lock_or_err(&state.history_io, "history_io")?;
     let root = root(state)?;
     // Returns the unpinned entry metadata even if `prune()` immediately removes
     // it under the 30-day / 1 GiB retention policy.
@@ -450,7 +450,7 @@ pub(super) fn add_history_annotation(
     annotation: RecordingAnnotation,
 ) -> CmdResult<Vec<RecordingAnnotation>> {
     check_not_demo_history(state)?;
-    let _archive = state.history_io.lock().unwrap();
+    let _archive = lock_or_err(&state.history_io, "history_io")?;
     let anns = add_annotation(&root(state)?, id, annotation)?;
     let (_, src) = parts(id)?;
     state
@@ -490,7 +490,7 @@ pub(super) fn retry_history_processing(state: &AppState, id: &str) -> CmdResult<
     if kind != Kind::Session {
         return Err(not_found());
     }
-    let _archive = state.history_io.lock().unwrap();
+    let _archive = lock_or_err(&state.history_io, "history_io")?;
     let root = root(state)?;
     let mut item = entry(&root, id)?;
     if item.derived_failure.take().is_some() {
@@ -517,7 +517,7 @@ pub(super) fn read_history_report(state: &AppState, id: &str) -> CmdResult<Recor
     }
     let report_path = root.join(source).join(REPORT_FILE);
     let cached: Option<RecordingReport> = {
-        let _archive = state.history_io.lock().unwrap();
+        let _archive = lock_or_err(&state.history_io, "history_io")?;
         let meta = entry(&root, id)?;
         if report_is_current(&meta) && report_path.exists() {
             read_optional_json(&report_path)?
@@ -547,7 +547,7 @@ pub(super) fn export_history_with_writer(
     let (kind, _) = parts(id)?;
     let root = root(state)?;
     let (item, source_owned, _pin, session_data, debug_data) = {
-        let _archive = state.history_io.lock().unwrap();
+        let _archive = lock_or_err(&state.history_io, "history_io")?;
         let item = entry(&root, id)?;
         let (_, source) = item.parts()?;
         let source_owned = source.to_owned();
@@ -568,7 +568,7 @@ pub(super) fn export_history_with_writer(
     } else if let Some(session) = session_data {
         write_session(&session, &item.vehicle)?;
     }
-    let _archive = state.history_io.lock().unwrap();
+    let _archive = lock_or_err(&state.history_io, "history_io")?;
     keep_after_export(&root, id)
 }
 
@@ -646,7 +646,7 @@ pub(super) fn export_excerpt_with_writer(
     }
     let root = root(state)?;
     let (item, session, _pin) = {
-        let _archive = state.history_io.lock().unwrap();
+        let _archive = lock_or_err(&state.history_io, "history_io")?;
         let item = entry(&root, id)?;
         let session = load_from(&root, id)?;
         let pin = state.protected_sources.hold_owned(source);
@@ -660,7 +660,7 @@ pub(super) fn export_excerpt_with_writer(
     }
     let sliced = session.slice(start_ms, end_ms, preserve_clock);
     write_sliced(&sliced, &item.vehicle)?;
-    let _archive = state.history_io.lock().unwrap();
+    let _archive = lock_or_err(&state.history_io, "history_io")?;
     keep_after_export(&root, id)
 }
 

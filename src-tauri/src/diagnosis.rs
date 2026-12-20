@@ -49,7 +49,7 @@ pub(crate) async fn read_dtcs(
     state: State<'_, AppState>,
     lang: String,
 ) -> CmdResult<DtcReport> {
-    let known_vin = state.identity.lock().unwrap().vin.clone();
+    let known_vin = lock_or_err(&state.identity, "identity")?.vin.clone();
     on_current_link(&state, connection_id, link_revision, move |elm| {
         let vin = ensure_vin(elm, known_vin);
         let brand = brand_of(vin.as_deref());
@@ -80,13 +80,11 @@ pub(crate) async fn clear_dtcs(
             return Err(ObdError::Refused("engine_unknown"));
         }
         elm.clear_dtcs_if(|| {
-            state
-                .worker
-                .lock()
-                .unwrap()
-                .as_ref()
-                .is_some_and(|worker| worker.connection_id == connection_id)
-                && state.link_revision.load(Ordering::Relaxed) == link_revision
+            state.worker.lock().ok().is_some_and(|guard| {
+                guard
+                    .as_ref()
+                    .is_some_and(|worker| worker.connection_id == connection_id)
+            }) && state.link_revision.load(Ordering::Relaxed) == link_revision
                 && !state.terminal_changed_setup.load(Ordering::Relaxed)
         })
     })
@@ -141,7 +139,7 @@ pub(crate) async fn read_freeze_frame(
     state: State<'_, AppState>,
     lang: String,
 ) -> CmdResult<FreezeFrame> {
-    let known_vin = state.identity.lock().unwrap().vin.clone();
+    let known_vin = lock_or_err(&state.identity, "identity")?.vin.clone();
     on_current_link(&state, connection_id, link_revision, move |elm| {
         let brand = brand_of(ensure_vin(elm, known_vin).as_deref());
         freeze_frame(elm, &lang, brand)
@@ -157,7 +155,7 @@ pub(crate) async fn read_freeze_parameters(
     lang: String,
     connection_id: u64,
 ) -> CmdResult<FreezeFrame> {
-    let known_vin = state.identity.lock().unwrap().vin.clone();
+    let known_vin = lock_or_err(&state.identity, "identity")?.vin.clone();
     on_worker_for(&state, Some(connection_id), move |elm| {
         let brand = brand_of(known_vin.as_deref());
         let dtc = match elm.read_freeze_frame_dtc() {

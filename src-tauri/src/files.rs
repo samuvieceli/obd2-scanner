@@ -9,7 +9,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
-use crate::{AppState, CmdError, CmdResult, blocking};
+use crate::{AppState, CmdError, CmdResult, blocking, lock_or_err};
 
 const GRANT_TTL: Duration = Duration::from_secs(120);
 const OUTPUT_TYPES: &[&str] = &["csv", "json", "html", "md", "pdf", "png"];
@@ -275,7 +275,7 @@ pub fn sweep_temp(dir: &Path, depth: u8) {
 
 pub fn read_grant(state: &AppState, path: &str) -> CmdResult<PathBuf> {
     let p = local_file(path, &["json"])?;
-    let granted = state.file_grants.lock().unwrap().consume(&p, false);
+    let granted = lock_or_err(&state.file_grants, "file_grants")?.consume(&p, false);
     check_recording_grant(p, granted)
 }
 
@@ -283,7 +283,7 @@ pub fn read_grant(state: &AppState, path: &str) -> CmdResult<PathBuf> {
 /// action still consumes the original grant and validates the file again.
 pub fn inspect_recording_grant(state: &AppState, path: &str) -> CmdResult<PathBuf> {
     let p = local_file(path, &["json"])?;
-    let granted = state.file_grants.lock().unwrap().contains(&p, false);
+    let granted = lock_or_err(&state.file_grants, "file_grants")?.contains(&p, false);
     check_recording_grant(p, granted)
 }
 
@@ -297,7 +297,7 @@ fn check_recording_grant(p: PathBuf, granted: bool) -> CmdResult<PathBuf> {
 
 pub fn write_grant(state: &AppState, path: &str, extensions: &[&str]) -> CmdResult<PathBuf> {
     let p = local_file(path, extensions)?;
-    if state.file_grants.lock().unwrap().consume(&p, true) {
+    if lock_or_err(&state.file_grants, "file_grants")?.consume(&p, true) {
         verify_target(&p, true)?;
         Ok(p)
     } else {
@@ -369,11 +369,7 @@ fn grant_selection(
         .to_str()
         .ok_or_else(|| CmdError::other("file_type", "unreadable file name"))?;
     let p = local_file(path, extensions)?;
-    app.state::<AppState>()
-        .file_grants
-        .lock()
-        .unwrap()
-        .add(p, write);
+    lock_or_err(&app.state::<AppState>().file_grants, "file_grants")?.add(p, write);
     Ok(Some(path.into()))
 }
 
@@ -412,9 +408,9 @@ pub(crate) fn load_for_window(
     state: &AppState,
     load: impl FnOnce() -> CmdResult<Session>,
 ) -> CmdResult<SessionLoad> {
-    let _load = state.session_load_io.lock().unwrap();
+    let _load = lock_or_err(&state.session_load_io, "session_load_io")?;
     {
-        let mut transfers = state.transfers.lock().unwrap();
+        let mut transfers = lock_or_err(&state.transfers, "transfers")?;
         transfers
             .pending
             .retain(|_, (at, _)| at.elapsed() < GRANT_TTL);
@@ -436,7 +432,7 @@ pub(crate) fn load_for_window(
     let id = if frames.is_empty() {
         None
     } else {
-        let mut transfers = state.transfers.lock().unwrap();
+        let mut transfers = lock_or_err(&state.transfers, "transfers")?;
         transfers.next += 1;
         let id = transfers.next;
         transfers
@@ -454,7 +450,7 @@ pub(crate) fn load_for_window(
 
 #[tauri::command]
 pub fn session_page(state: State<'_, AppState>, id: u64) -> CmdResult<Vec<Frame>> {
-    let mut transfers = state.transfers.lock().unwrap();
+    let mut transfers = lock_or_err(&state.transfers, "transfers")?;
     transfers
         .pending
         .retain(|_, (at, _)| at.elapsed() < GRANT_TTL);
@@ -478,7 +474,9 @@ pub fn session_page(state: State<'_, AppState>, id: u64) -> CmdResult<Vec<Frame>
 
 #[tauri::command]
 pub fn cancel_session_load(state: State<'_, AppState>, id: u64) {
-    state.transfers.lock().unwrap().pending.remove(&id);
+    if let Ok(mut transfers) = state.transfers.lock() {
+        transfers.pending.remove(&id);
+    }
 }
 
 #[cfg(test)]

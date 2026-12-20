@@ -79,13 +79,19 @@ impl FaultChecks {
         let now = Instant::now();
         let generation = link.generation;
         let expected_revision = {
-            let gate = link.recording_gate.lock().unwrap();
+            let Ok(gate) = link.recording_gate.lock() else {
+                return Flow::Go;
+            };
             if gate.suspended {
                 return Flow::Go;
             }
             gate.revision
         };
-        let Some(expected_id) = recorder.lock().unwrap().active_id().map(str::to_owned) else {
+        let Some(expected_id) = recorder
+            .lock()
+            .ok()
+            .and_then(|r| r.active_id().map(str::to_owned))
+        else {
             return Flow::Go;
         };
         let mut read_lists = false;
@@ -141,11 +147,11 @@ impl FaultChecks {
             None
         };
         if link.generation != generation
-            || !link
+            || link
                 .recording_gate
                 .lock()
-                .unwrap()
-                .allows_recording(Some(expected_revision))
+                .ok()
+                .is_none_or(|gate| !gate.allows_recording(Some(expected_revision)))
         {
             return Flow::Go;
         }
@@ -165,7 +171,13 @@ impl FaultChecks {
         let detected = Instant::now();
         let app = link.app.clone();
         let state = app.state::<crate::AppState>();
-        let lang = state.lang.0.lock().unwrap().clone();
+        let lang = state
+            .lang
+            .0
+            .lock()
+            .ok()
+            .map(|g| g.clone())
+            .unwrap_or_default();
         let Some((id, t_ms, status)) = record_detected_faults(
             recorder,
             &link.recording_gate,
@@ -178,7 +190,11 @@ impl FaultChecks {
         };
         let _ = app.emit("recording-status", status);
 
-        let brand = crate::brand_of(state.identity.lock().unwrap().vin.as_deref());
+        let brand = state
+            .identity
+            .lock()
+            .ok()
+            .and_then(|id| crate::brand_of(id.vin.as_deref()));
         let mut ignored_refused = 0;
         let Ok(permanent) = Self::ask(link, rx, ctx, &mut ignored_refused, |elm| {
             elm.read_dtc_service(10)
@@ -238,14 +254,16 @@ impl FaultChecks {
                 let state = app.state::<crate::AppState>();
                 let valid = || {
                     gate.lock()
-                        .unwrap()
-                        .allows_recording(Some(expected_revision))
+                        .ok()
+                        .is_some_and(|g| g.allows_recording(Some(expected_revision)))
                         && state.link_revision.load(Ordering::Acquire) == expected_revision
                 };
                 if !valid() {
                     return;
                 }
-                let archive = state.history_io.lock().unwrap();
+                let Ok(archive) = state.history_io.lock() else {
+                    return;
+                };
                 if valid() {
                     match crate::history::append_diagnostics_locked(
                         &state, &archive, &id, snap, true,
@@ -292,8 +310,12 @@ pub(super) fn record_detected_faults(
     detected: Instant,
     faults: &[obd_core::fault_watch::Fault],
 ) -> Option<(String, u64, crate::RecordingStatus)> {
-    let mut r = recorder.lock().unwrap();
-    let gate = gate.lock().unwrap();
+    let Ok(mut r) = recorder.lock() else {
+        return None;
+    };
+    let Ok(gate) = gate.lock() else {
+        return None;
+    };
     if !gate.allows_recording(Some(expected_revision))
         || r.active_id() != Some(expected_id)
         || r.active_is_demo()
@@ -316,8 +338,12 @@ pub(super) fn attach_fault_snapshot(
     t_ms: u64,
     snap: &mut Snapshot,
 ) -> FaultAttach {
-    let mut r = recorder.lock().unwrap();
-    let gate = gate.lock().unwrap();
+    let Ok(mut r) = recorder.lock() else {
+        return FaultAttach::Rejected;
+    };
+    let Ok(gate) = gate.lock() else {
+        return FaultAttach::Rejected;
+    };
     let last_demo = r
         .last_capture
         .as_ref()

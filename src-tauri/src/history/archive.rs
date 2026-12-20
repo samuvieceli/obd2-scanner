@@ -98,7 +98,7 @@ pub(crate) fn archive_session_raw(
     session: &Session,
     debug_col: Option<&SessionDebugCollector>,
 ) -> CmdResult<()> {
-    let archive = state.history_io.lock().unwrap();
+    let archive = lock_or_err(&state.history_io, "history_io")?;
     archive_session_raw_locked(
         state,
         &archive,
@@ -237,7 +237,7 @@ pub(crate) fn has_raw_recording(state: &AppState, source: &str) -> bool {
 /// Lists sessions in `historico/` whose Passo 2 artifacts are not up to date yet.
 pub(crate) fn incomplete_sessions(state: &AppState) -> CmdResult<Vec<String>> {
     let root = root(state)?;
-    let _archive = state.history_io.lock().unwrap();
+    let _archive = lock_or_err(&state.history_io, "history_io")?;
     recover_legacy_raw(&root);
     Ok(list(&root)?
         .into_iter()
@@ -255,7 +255,7 @@ pub(crate) fn build_derived_artifacts(
     portuguese: bool,
     on_step: impl FnMut(u8),
 ) -> CmdResult<bool> {
-    let build = state.derived_io.lock().unwrap();
+    let build = lock_or_err(&state.derived_io, "derived_io")?;
     build_derived_artifacts_locked(
         state,
         &build,
@@ -281,7 +281,7 @@ fn build_derived_artifacts_locked(
     // Hold retention protection under `history_io` before releasing the lock for
     // report/Markdown generation so concurrent age or quota pruning spares this folder.
     let (meta, _pin) = {
-        let _archive = state.history_io.lock().unwrap();
+        let _archive = lock_or_err(&state.history_io, "history_io")?;
         let meta = entry(&root, &session_id)?;
         let pin = state.protected_sources.hold_owned(source_id);
         (meta, pin)
@@ -305,7 +305,7 @@ fn build_derived_artifacts_locked(
         },
     );
     if result.is_err() {
-        let _archive = state.history_io.lock().unwrap();
+        let _archive = lock_or_err(&state.history_io, "history_io")?;
         if let Ok(mut current) = entry(&root, &session_id)
             && current.revision == meta.revision
         {
@@ -337,7 +337,7 @@ fn generate_derived(
     let folder = root.join(source_id);
     let report_path = folder.join(REPORT_FILE);
     let (session, cached_report) = {
-        let _archive = state.history_io.lock().unwrap();
+        let _archive = lock_or_err(&state.history_io, "history_io")?;
         if entry(root, &meta.id)?.revision != meta.revision {
             return Ok(false);
         }
@@ -415,7 +415,7 @@ fn write_derived_with_session(
     // A crash before publishing the new metadata leaves a pending recording.
     let meta_path = folder.join(META_FILE);
     {
-        let _archive = state.history_io.lock().unwrap();
+        let _archive = lock_or_err(&state.history_io, "history_io")?;
         let mut current = entry(root, &meta_snapshot.id)?;
         if current.revision != meta_snapshot.revision {
             return Ok(false);
@@ -431,7 +431,7 @@ fn write_derived_with_session(
 
     let baseline = SessionBaseline::from_session_report(session, report);
     let event_summary = EventSummary::from_session(session, Some(report));
-    let _archive = state.history_io.lock().unwrap();
+    let _archive = lock_or_err(&state.history_io, "history_io")?;
     let mut current = entry(root, &meta_snapshot.id)?;
     if current.revision != meta_snapshot.revision {
         return Ok(false);
@@ -517,7 +517,7 @@ pub(super) fn with_fresh_analysis_pinned_with_step<T>(
     on_step: impl FnMut(u8),
     consume: impl FnOnce(&Path, &Path, Privacy) -> CmdResult<T>,
 ) -> CmdResult<(T, OwnedSourceGuard)> {
-    let build = state.derived_io.lock().unwrap();
+    let build = lock_or_err(&state.derived_io, "derived_io")?;
     let privacy = state.privacy();
     let root = root(state)?;
     let (kind, source_id) = parts(id)?;
@@ -525,7 +525,7 @@ pub(super) fn with_fresh_analysis_pinned_with_step<T>(
         return Err(not_found());
     }
     let path = root.join(source_id).join(DIRECT_MD_FILE);
-    let mut archive = state.history_io.lock().unwrap();
+    let mut archive = lock_or_err(&state.history_io, "history_io")?;
     let mut meta = entry(&root, id)?;
     let pin = state.protected_sources.hold_owned(source_id);
     if !analysis_is_current(&meta, privacy, portuguese) || !path.exists() {
@@ -535,10 +535,10 @@ pub(super) fn with_fresh_analysis_pinned_with_step<T>(
         )? {
             return Err(io_error("recording changed during processing"));
         }
-        archive = state.history_io.lock().unwrap();
+        archive = lock_or_err(&state.history_io, "history_io")?;
         meta = entry(&root, id)?;
     }
-    let active_privacy = *state.privacy.lock().unwrap_or_else(|e| e.into_inner());
+    let active_privacy = state.privacy();
     if active_privacy != privacy || !analysis_is_current(&meta, privacy, portuguese) {
         return Err(io_error("recording changed during processing"));
     }
@@ -559,7 +559,7 @@ pub(crate) fn append_diagnostics(
     snap: Snapshot,
     attached: bool,
 ) -> CmdResult<bool> {
-    let archive = state.history_io.lock().unwrap();
+    let archive = lock_or_err(&state.history_io, "history_io")?;
     append_diagnostics_locked(state, &archive, id, snap, attached)
 }
 
@@ -629,7 +629,7 @@ pub(crate) fn rename_profile(state: &AppState, profile: &HistoryVehicle) -> CmdR
 }
 
 pub(crate) fn load_recording(state: &AppState, id: &str) -> CmdResult<Session> {
-    let _archive = state.history_io.lock().unwrap();
+    let _archive = lock_or_err(&state.history_io, "history_io")?;
     load_from(&root(state)?, id)
 }
 
@@ -687,14 +687,11 @@ pub(crate) fn archive_debug(
     if !vehicle.can_archive() || !debug::valid_session(id) {
         return Ok(());
     }
-    let source = state
-        .debug_dir
-        .lock()
-        .unwrap()
+    let source = lock_or_err(&state.debug_dir, "debug_dir")?
         .clone()
         .ok_or_else(|| io_error("no debug folder"))?;
     let source_dir = read::session_dir(&source, id).map_err(io_error)?;
-    let _archive = state.history_io.lock().unwrap();
+    let _archive = lock_or_err(&state.history_io, "history_io")?;
     let root = root(state)?;
     let group = root.join(id);
     let dest = group.join(id);
@@ -817,7 +814,7 @@ pub(crate) fn has_debug_archive(state: &AppState, id: &str) -> CmdResult<bool> {
         return Ok(false);
     }
     let root = root(state)?;
-    let _archive = state.history_io.lock().unwrap();
+    let _archive = lock_or_err(&state.history_io, "history_io")?;
     root.join(id)
         .join(Kind::Debug.metadata())
         .try_exists()
@@ -832,7 +829,7 @@ pub(crate) fn debug_session_root_pinned(
         return None;
     }
     let root = root(state).ok()?;
-    let _archive = state.history_io.lock().unwrap();
+    let _archive = lock_or_err(&state.history_io, "history_io").ok()?;
     let group = root.join(id);
     if group.join(Kind::Debug.metadata()).is_file() && group.join(id).is_dir() {
         let pin = state.protected_sources.hold_owned(id);
@@ -846,7 +843,9 @@ pub(crate) fn debug_entries(state: &AppState) -> Vec<read::SessionEntry> {
     let Ok(root) = root(state) else {
         return Vec::new();
     };
-    let _archive = state.history_io.lock().unwrap();
+    let Ok(_archive) = state.history_io.lock() else {
+        return Vec::new();
+    };
     let Ok(entries) = list(&root) else {
         return Vec::new();
     };
@@ -898,7 +897,7 @@ pub(super) fn remove_original_debug(state: &AppState, item: &HistoryEntry) -> Cm
     if crate::debug::DIARY.status().session.as_deref() == Some(id) {
         return Err(CmdError::other("debug_in_use", "session being written"));
     }
-    if let Some(root) = state.debug_dir.lock().unwrap().as_ref() {
+    if let Some(root) = lock_or_err(&state.debug_dir, "debug_dir")?.as_ref() {
         let dir = root.join(id);
         if dir.try_exists().map_err(io_error)? {
             if dir
@@ -919,7 +918,7 @@ pub(crate) fn keep_exported_recording(state: &AppState, id: &str) -> CmdResult<(
     if !valid_uuid(id) {
         return Ok(());
     }
-    let _archive = state.history_io.lock().unwrap();
+    let _archive = lock_or_err(&state.history_io, "history_io")?;
     let root = root(state).map_err(keep_failed)?;
     let sid = format!("session:{id}");
     keep_after_export(&root, &sid)
@@ -930,12 +929,12 @@ pub(crate) fn remove_debug_archives(
     only: Option<&str>,
     keep: Option<&str>,
 ) -> CmdResult<()> {
-    let _archive = state.history_io.lock().unwrap();
+    let _archive = lock_or_err(&state.history_io, "history_io")?;
     let root = root(state)?;
     if !root.try_exists().map_err(io_error)? {
         return Ok(());
     }
-    let source = state.debug_dir.lock().unwrap().clone();
+    let source = lock_or_err(&state.debug_dir, "debug_dir")?.clone();
     let mut selected = Vec::new();
     for group in fs::read_dir(&root).map_err(io_error)? {
         let group = group.map_err(io_error)?;
@@ -965,7 +964,7 @@ pub(crate) fn mark_debug_saved(state: &AppState, id: &str, from_archive: bool) -
     if !debug::valid_session(id) {
         return Ok(());
     }
-    let _archive = state.history_io.lock().unwrap();
+    let _archive = lock_or_err(&state.history_io, "history_io")?;
     let root = match root(state) {
         Ok(root) => root,
         Err(_) if !from_archive => return Ok(()),

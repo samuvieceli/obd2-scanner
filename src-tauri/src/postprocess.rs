@@ -10,7 +10,7 @@ use obd_core::session::Session;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::{AppState, CmdError, CmdResult, history};
+use crate::{AppState, CmdError, CmdResult, history, lock_for_teardown, lock_or_err};
 use history::DerivedFailure;
 
 const SHUTDOWN_WATCHDOG: Duration = Duration::from_secs(30);
@@ -113,8 +113,10 @@ impl PostprocessState {
     }
 
     pub fn is_busy(&self) -> bool {
-        let queue = self.queue.lock().unwrap();
-        !queue.is_empty() || self.active_id.lock().unwrap().is_some()
+        let Ok(queue) = self.queue.lock() else {
+            return true;
+        };
+        !queue.is_empty() || self.active_id.lock().ok().is_none_or(|id| id.is_some())
     }
 
     pub fn enqueue(
@@ -124,7 +126,9 @@ impl PostprocessState {
         session: Option<Arc<Session>>,
     ) {
         let pin = pins.hold_owned(&id);
-        let mut q = self.queue.lock().unwrap();
+        let Ok(mut q) = self.queue.lock() else {
+            return;
+        };
         if let Some(existing) = q.iter_mut().find(|j| j.id == id) {
             if session.is_some() {
                 existing.session = session;
@@ -141,7 +145,9 @@ impl PostprocessState {
 
     #[cfg(test)]
     pub(crate) fn pop_for_test(&self) -> Option<(String, history::OwnedSourceGuard)> {
-        let mut q = self.queue.lock().unwrap();
+        let Ok(mut q) = self.queue.lock() else {
+            return None;
+        };
         let job = q.pop_front()?;
         *self.active_id.lock().unwrap() = Some(job.id.clone());
         Some((job.id, job._pin))
@@ -158,18 +164,20 @@ impl PostprocessState {
     }
 
     pub fn remember_failure(&self, id: &str, revision: u64, failure: DerivedFailure) {
-        self.failures
-            .lock()
-            .unwrap()
-            .insert(id.to_owned(), (revision, failure));
+        if let Ok(mut failures) = self.failures.lock() {
+            failures.insert(id.to_owned(), (revision, failure));
+        }
     }
 
     pub fn clear_failure(&self, id: &str) {
-        self.failures.lock().unwrap().remove(id);
+        if let Ok(mut failures) = self.failures.lock() {
+            failures.remove(id);
+        }
     }
 
     pub fn show_failure(&self, entry: &mut history::HistoryEntry) {
-        if let Some(&(revision, failure)) = self.failures.lock().unwrap().get(&entry.id)
+        if let Ok(failures) = self.failures.lock()
+            && let Some(&(revision, failure)) = failures.get(&entry.id)
             && entry.revision == revision
         {
             entry.derived_ready = false;
@@ -209,13 +217,21 @@ fn worker_loop(app: AppHandle) {
     }
     loop {
         let job = {
-            let mut q = state.postprocess.queue.lock().unwrap();
+            let Ok(mut q) = state.postprocess.queue.lock() else {
+                return;
+            };
             loop {
                 if let Some(job) = q.pop_front() {
-                    *state.postprocess.active_id.lock().unwrap() = Some(job.id.clone());
+                    let Ok(mut active) = state.postprocess.active_id.lock() else {
+                        return;
+                    };
+                    *active = Some(job.id.clone());
                     break job;
                 }
-                q = state.postprocess.cv.wait(q).unwrap();
+                q = match state.postprocess.cv.wait(q) {
+                    Ok(guard) => guard,
+                    Err(_) => return,
+                };
             }
         };
         let _active_guard = ActiveJobGuard(&state.postprocess);
@@ -309,7 +325,7 @@ pub(crate) enum CloseAction {
 pub(crate) fn resolve_close(app: AppHandle, action: CloseAction) -> CmdResult<()> {
     let state = app.state::<AppState>();
     {
-        let current = state.connection_attempt.lock().unwrap();
+        let current = lock_or_err(&state.connection_attempt, "connection_attempt")?;
         state.postprocess.try_resolve_close(&action)?;
         if !matches!(action, CloseAction::KeepOpen) {
             current.store(true, Ordering::Release);
@@ -325,7 +341,9 @@ pub(crate) fn resolve_close(app: AppHandle, action: CloseAction) -> CmdResult<()
         CloseAction::Discard => {
             std::thread::spawn(move || {
                 let state = app.state::<AppState>();
-                state.recorder.lock().unwrap().pending_save = None;
+                if let Ok(mut recorder) = state.recorder.lock() {
+                    recorder.pending_save = None;
+                }
                 state.close_connection(&app);
                 let _ = crate::debug::stop(&state);
                 app.exit(0);
@@ -338,7 +356,7 @@ pub(crate) fn resolve_close(app: AppHandle, action: CloseAction) -> CmdResult<()
 fn shutdown_coordinator(app: AppHandle) {
     let state = app.state::<AppState>();
     close_progress(&app, 1, false, None);
-    state.recording_scope.lock().unwrap().clear();
+    lock_for_teardown(&state.recording_scope).clear();
     if let Some((status, archived_id)) = state.finish_recording_outcome(None) {
         let _ = app.emit("recording-status", &status);
         if let Some(error) = status.history_error {
@@ -364,15 +382,19 @@ fn shutdown_coordinator(app: AppHandle) {
     close_progress(&app, step, true, None);
 
     let deadline = Instant::now() + SHUTDOWN_WATCHDOG;
-    let mut q = state.postprocess.queue.lock().unwrap();
+    let mut q = lock_for_teardown(&state.postprocess.queue);
     while !state.postprocess.force_exit.load(Ordering::SeqCst)
-        && (!q.is_empty() || state.postprocess.active_id.lock().unwrap().is_some())
+        && (!q.is_empty() || lock_for_teardown(&state.postprocess.active_id).is_some())
     {
         let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
             break;
         };
         let wait = remaining.min(Duration::from_millis(250));
-        (q, _) = state.postprocess.cv.wait_timeout(q, wait).unwrap();
+        (q, _) = state
+            .postprocess
+            .cv
+            .wait_timeout(q, wait)
+            .unwrap_or_else(|e| e.into_inner());
     }
     drop(q);
 
