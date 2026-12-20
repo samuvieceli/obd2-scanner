@@ -809,7 +809,8 @@ function idleStep(box: HTMLElement, r: Run, go: Go): () => void {
     const lang = getLang();
     try {
       const latestTests = diagnosticRequest("mode06");
-      const mode06 = await api.readMode06(r.origin?.connectionId);
+      if (!r.origin || !current()) return;
+      const mode06 = await api.readMode06(r.origin.connectionId, r.origin.linkRevision);
       if (!current()) return;
       d.mode06 = mode06;
       if (latestTests()) state.mode06 = mode06;

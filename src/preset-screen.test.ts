@@ -53,9 +53,9 @@ it("exits guided mode explicitly and restores the previous polling state", async
   const previous = state.polling;
   const polling = focusPolling();
   await polling.set(["rpm"]);
-  expect(api.setLive).toHaveBeenLastCalledWith(["rpm"], true, "guided", state.connectionId);
+  expect(api.setLive).toHaveBeenLastCalledWith(["rpm"], true, "guided", state.connectionId, state.linkRevision);
   polling.restore();
-  expect(api.setLive).toHaveBeenLastCalledWith(expect.any(Array), previous, "normal", state.connectionId);
+  expect(api.setLive).toHaveBeenLastCalledWith(expect.any(Array), previous, "normal", state.connectionId, state.linkRevision);
   expect(state.polling).toBe(previous);
 });
 
@@ -68,7 +68,7 @@ it("does not restore a guided test on a replacement connection", async () => {
     state.connectionId++;
     polling.restore();
     expect(api.setLive).toHaveBeenCalledOnce();
-    expect(api.setLive).toHaveBeenCalledWith(["rpm"], true, "guided", connectionId);
+    expect(api.setLive).toHaveBeenCalledWith(["rpm"], true, "guided", connectionId, state.linkRevision);
   } finally {
     state.connectionId = connectionId;
     state.polling = previous;

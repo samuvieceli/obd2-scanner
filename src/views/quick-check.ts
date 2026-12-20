@@ -80,7 +80,7 @@ const CHECK_WAIT_MS = 4000;
  * coolant temperature. With the reading on, the three values join it for a
  * few seconds; with it stopped, each is read once (reading stays stopped).
  */
-async function runCheck({ connectionId, current }: ReadingContext): Promise<CheckItem[] | null> {
+async function runCheck({ connectionId, linkRevision, current }: ReadingContext): Promise<CheckItem[] | null> {
   if (!state.polling) {
     const values = await readOnce(current);
     return current() ? finish(values, current) : null;
@@ -93,7 +93,7 @@ async function runCheck({ connectionId, current }: ReadingContext): Promise<Chec
   let values: Record<string, number> = {};
   try {
     const since = state.lastFrameT ?? -Infinity;
-    await api.setLive(readKeys(), true, undefined, connectionId);
+    await api.setLive(readKeys(), true, undefined, connectionId, linkRevision);
     const until = performance.now() + CHECK_WAIT_MS;
     while (current() && state.polling) {
       // An unrelated frame cannot refresh cached readings.
@@ -104,7 +104,7 @@ async function runCheck({ connectionId, current }: ReadingContext): Promise<Chec
   } finally {
     if (state.extraKeys === requested) {
       state.extraKeys = previous;
-      if (current()) await api.setLive(readKeys(), state.polling, undefined, connectionId).catch(() => undefined);
+      if (current()) await api.setLive(readKeys(), state.polling, undefined, connectionId, linkRevision).catch(() => undefined);
     }
   }
   return current() && state.polling ? finish(values, current) : null;

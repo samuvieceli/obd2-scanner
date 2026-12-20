@@ -77,7 +77,7 @@ async function capture(moment: "start" | "end", id: string, connectionId: number
   if (!current()) return;
   if (snap.readiness && latestReadiness()) state.readiness = snap.readiness;
   const latestTests = diagnosticRequest("mode06");
-  snap.mode06 = await attempt(() => api.readMode06(connectionId));
+  snap.mode06 = await attempt(() => api.readMode06(connectionId, linkRevision));
   if (!current()) return;
   if (snap.mode06 && latestTests()) {
     state.mode06 = snap.mode06;

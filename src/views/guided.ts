@@ -99,8 +99,8 @@ const fresh = freshValue;
 /** Polls only `keys` while a test runs; gives the dashboard its keys back after. */
 export function focusPolling() {
   const wasPolling = state.polling;
-  const connectionId = state.connectionId;
-  const sameConnection = () => state.connection === "connected" && state.connectionId === connectionId;
+  const { connectionId, linkRevision } = state;
+  const sameConnection = () => state.connection === "connected" && state.connectionId === connectionId && state.linkRevision === linkRevision;
   let current = "";
   let restored = false;
   return {
@@ -111,7 +111,7 @@ export function focusPolling() {
       if (!current && state.recording.recording) toast(t("guided.recordingNote"));
       current = id;
       try {
-        await api.setLive(keys, true, "guided", connectionId);
+        await api.setLive(keys, true, "guided", connectionId, linkRevision);
         if (!restored && sameConnection()) {
           state.polling = true;
           emit("connection");
@@ -124,7 +124,7 @@ export function focusPolling() {
       if (restored) return;
       restored = true;
       if (!sameConnection()) return;
-      api.setLive(readKeys(), wasPolling, "normal", connectionId).catch(() => undefined);
+      api.setLive(readKeys(), wasPolling, "normal", connectionId, linkRevision).catch(() => undefined);
       state.polling = wasPolling;
       emit("connection");
     },
