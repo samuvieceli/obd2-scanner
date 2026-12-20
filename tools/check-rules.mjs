@@ -39,11 +39,30 @@ export function ptPtTerms(name, text) {
   return out;
 }
 
+/** Remove comentários HTML sem deixar marcadores parciais (CodeQL). */
+function stripHtmlComments(html) {
+  let out = "";
+  let i = 0;
+  while (i < html.length) {
+    const start = html.indexOf("<!--", i);
+    if (start < 0) {
+      out += html.slice(i);
+      break;
+    }
+    out += html.slice(i, start);
+    const end = html.indexOf("-->", start + 4);
+    if (end < 0) break;
+    i = end + 3;
+  }
+  return out;
+}
+
 /** P9: o HTML principal não pode carregar nada da internet. */
 export function externalResources(name, html) {
   const out = [];
-  const re = /<(?:script|link|img|iframe)\b[^>]*?(?:src|href)\s*=\s*["']?(https?:)?\/\/[^"'\s>]+/gi;
-  for (const m of html.matchAll(re)) out.push(`${name} carrega recurso externo: ${m[0].slice(0, 80)} (P9)`);
+  const clean = stripHtmlComments(html);
+  const re = /<(?:script|link|img|iframe|source|video|audio|object|embed)\b[^>]*?(?<=\s)(?:src|href|srcset|poster|action|formaction)\s*=\s*["']?(?:https?:)?\/\/[^"'\s>]+/gi;
+  for (const m of clean.matchAll(re)) out.push(`${name} carrega recurso externo: ${m[0].slice(0, 80)} (P9)`);
   return out;
 }
 
@@ -94,9 +113,19 @@ export function pointerFiles(read) {
 /** P2: comandos de gravação do adaptador só podem aparecer em arquivos de Rust ou de documentação. */
 export function elmWriteInUi(name, text) {
   const out = [];
-  // A exceção vale só para a linha que fala da recusa, não para o arquivo inteiro.
-  const lines = text.split("\n").filter((l) => !/refus|recus|blocked|forbidden|deny/i.test(l));
-  for (const c of ELM_WRITE_COMMANDS) if (lines.some((l) => new RegExp(`["'\`]${c.replace("@", "\\@")}(?![A-Z0-9])`, "i").test(l))) out.push(`${name} envia ${c}, que grava no adaptador (P2)`);
+  // A exceção vale só para comentários dedicados ou declarações explícitas de lista de recusados.
+  const lines = text.split("\n").filter((l) => {
+    if (/^\s*\/\//.test(l)) return false;
+    if (/^\s*(?:export\s+)?(?:const|let|var)\s+\w*(?:refus|recus|block|forbid|deny)\w*\s*=/i.test(l)) return false;
+    return true;
+  });
+  for (const c of ELM_WRITE_COMMANDS) {
+    const body = c.replace(/^AT/, "").replace("@", "\\@");
+    // ATPPS (leitura da tabela de parâmetros) é permitido em safety.rs.
+    const suffix = c === "ATPP" ? "(?!S(?![A-Z0-9]))" : "";
+    const re = new RegExp(`["'\`]AT\\s*${body}${suffix}`, "i");
+    if (lines.some((l) => re.test(l))) out.push(`${name} envia ${c}, que grava no adaptador (P2)`);
+  }
   return out;
 }
 
@@ -115,7 +144,9 @@ export function whoChecksCovers(rulesText) {
   const defined = ruleIds(rulesText);
   const i = rulesText.search(/^## (Quem confere cada regra|Who checks each rule)/m);
   if (i < 0) return ["REGRAS-DO-PROJETO.md não tem a tabela \"Quem confere cada regra\" (T22)"];
-  const table = rulesText.slice(i);
+  const rest = rulesText.slice(i);
+  const nextHeading = rest.slice(3).search(/^## /m);
+  const table = nextHeading >= 0 ? rest.slice(0, nextHeading + 3) : rest;
   const cited = new Set([...table.matchAll(/\b([PT]\d{1,2})\b/g)].map((m) => m[1]));
   const out = defined.filter((r) => !cited.has(r)).map((r) => `${r} não está na tabela "Quem confere cada regra"`);
   for (const r of cited) if (!defined.includes(r)) out.push(`a tabela "Quem confere" cita ${r}, que não existe`);
@@ -142,7 +173,7 @@ export const RULES_FILES =
  * publicação com escrita.
  */
 export const GUARDED_FILES = new RegExp(
-  `${RULES_FILES.source}|^(crates\\/obd-core\\/src\\/safety\\.rs$|src-tauri\\/(tauri\\.conf\\.json$|capabilities\\/)|(.+\\/)?Cargo\\.(toml|lock)$|package(-lock)?\\.json$|packaging\\/|tools\\/(package-windows|testar-instalador)\\.ps1$|tools\\/atualizar-rascunho\\.mjs$)`,
+  `${RULES_FILES.source}|^(crates\\/obd-core\\/src\\/safety\\.rs$|src-tauri\\/(tauri\\.conf\\.json$|capabilities\\/|build\\.rs$|windows\\/)|(.+\\/)?Cargo\\.(toml|lock)$|package(-lock)?\\.json$|vite\\.config\\.[\\w.]+$|index\\.html$|packaging\\/|tools\\/(package-windows|testar-instalador)\\.ps1$|tools\\/(atualizar-rascunho|auditoria-bibliotecas)\\.mjs$)`,
 );
 
 // Regras que a IA precisa ler conforme a área mexida (T21). A mesma tabela está em AGENTS.md.
@@ -385,9 +416,12 @@ export function runAll(root) {
   const rules = r("docs/REGRAS-DO-PROJETO.md") ?? "";
   for (const f of mds("docs")) problems.push(...ptPtTerms(`docs/${f}`, r(`docs/${f}`)));
   problems.push(...ptPtTerms("README.md", r("README.md") ?? ""));
-  for (const f of walk(join(root, "src/locales"), [".ts"])) if (f.endsWith("pt-BR.ts")) problems.push(...ptPtTerms("src/locales/pt-BR.ts", readFileSync(f, "utf8")));
+  for (const f of walk(join(root, "src/locales"), [".ts"])) if (f.endsWith("pt-BR.ts")) problems.push(...ptPtTerms(relative(root, f).replace(/\\/g, "/"), readFileSync(f, "utf8")));
   problems.push(...externalResources("index.html", r("index.html") ?? ""));
-  for (const f of ["src-tauri/tauri.conf.json", ".github/workflows/release.yml", ".github/workflows/versao-de-teste.yml", ".github/workflows/ci.yml"]) problems.push(...msiTargets(f, r(f) ?? ""));
+  const workflowFiles = existsSync(join(root, ".github/workflows"))
+    ? readdirSync(join(root, ".github/workflows")).filter((f) => /\.ya?ml$/.test(f)).map((f) => `.github/workflows/${f}`)
+    : [];
+  for (const f of ["src-tauri/tauri.conf.json", "package.json", "tools/package-windows.ps1", ...workflowFiles]) problems.push(...msiTargets(f, r(f) ?? ""));
   const agents = r("AGENTS.md") ?? "";
   problems.push(...agentsLength(agents));
   const ruleRefFiles = [
@@ -465,6 +499,10 @@ if (isMain && process.argv[2] === "--corpo") {
   process.exit(0);
 } else if (isMain && process.argv[2] === "--toca-regras") {
   // `node tools/check-rules.mjs --toca-regras <base>`: imprime true/false (usado pelo CI para o aviso).
+  if (!process.argv[3]) {
+    console.error("Uso: node tools/check-rules.mjs --toca-regras <base>");
+    process.exit(2);
+  }
   console.log(touchesGuarded(changedPaths(process.cwd(), process.argv[3])) ? "true" : "false");
   process.exit(0);
 } else if (isMain) {
