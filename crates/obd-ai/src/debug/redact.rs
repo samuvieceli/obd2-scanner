@@ -29,8 +29,7 @@ use serde_json::Value;
 
 use super::{Cat, Dir, Event};
 use crate::privacy::{
-    Filter, HIDDEN, Privacy, hide_ipv4, hide_mac_and_ble, hide_plates, hide_user_paths,
-    is_name_key, is_vin_key, sensitive_key,
+    Filter, HIDDEN, Privacy, hide_user_paths, is_name_key, is_vin_key, sensitive_key,
 };
 
 /// Commands whose answer holds the VIN or a serial number (normalized:
@@ -186,8 +185,8 @@ impl Redactor {
                     .filter(char::is_ascii_alphanumeric)
                     .map(|c| c.to_ascii_uppercase())
                     .collect();
-                if is_vin_key(key) && alnum.len() >= 11 {
-                    if !self.vins.contains(&alnum) {
+                if is_vin_key(key) && alnum.len() >= 6 {
+                    if alnum.len() >= 11 && !self.vins.contains(&alnum) {
                         self.vins.push(alnum);
                     }
                     self.filter.add_vin(s);
@@ -291,7 +290,6 @@ impl Redactor {
             self.learn_from(data);
             self.hide_users_in_value(data);
             self.filter.apply(data);
-            self.strings(data);
         }
         e.text = self.text(&e.text);
     }
@@ -304,8 +302,7 @@ impl Redactor {
         // Apply `[usuário]` before `Filter::text` (which preserves already-masked
         // `[...]` user segments while redacting secrets, VINs, IPs, BLE/MAC, plates).
         let with_user = hide_user(s);
-        let filtered = self.filter.text(&with_user);
-        hide_plates(&hide_ipv4(&hide_mac(&filtered), HIDDEN), HIDDEN)
+        self.filter.text(&with_user)
     }
 
     /// Any JSON value (session details), keys and texts.
@@ -316,7 +313,6 @@ impl Redactor {
         self.learn_from(v);
         self.hide_users_in_value(v);
         self.filter.apply(v);
-        self.strings(v);
     }
 
     fn hide_users_in_value(&self, v: &mut Value) {
@@ -324,17 +320,6 @@ impl Redactor {
             Value::String(s) => *s = hide_user(s),
             Value::Array(items) => items.iter_mut().for_each(|x| self.hide_users_in_value(x)),
             Value::Object(map) => map.values_mut().for_each(|x| self.hide_users_in_value(x)),
-            _ => {}
-        }
-    }
-
-    fn strings(&self, v: &mut Value) {
-        match v {
-            Value::String(s) => {
-                *s = hide_plates(&hide_ipv4(&hide_mac(&hide_user(s)), HIDDEN), HIDDEN);
-            }
-            Value::Array(items) => items.iter_mut().for_each(|x| self.strings(x)),
-            Value::Object(map) => map.values_mut().for_each(|x| self.strings(x)),
             _ => {}
         }
     }
@@ -522,11 +507,6 @@ fn mask_hex(text: &str) -> String {
 /// with the user name replaced by [`USER`].
 fn hide_user(s: &str) -> String {
     hide_user_paths(s, USER)
-}
-
-/// Bluetooth addresses (separated, `BTHENUM` 12-hex, and `BLE ` identifiers).
-fn hide_mac(s: &str) -> String {
-    hide_mac_and_ble(s, HIDDEN)
 }
 
 #[cfg(test)]
