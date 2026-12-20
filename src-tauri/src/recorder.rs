@@ -192,12 +192,13 @@ impl Recorder {
         let (start, s) = self.active.as_mut()?;
         let t_ms = detected.checked_duration_since(*start)?.as_millis() as u64;
         event.t_ms = t_ms;
-        if s.events.len() < MAX_SESSION_EVENTS {
-            if event.performance.is_none() && s.marks.len() < MAX_SESSION_MARKS {
-                s.marks.push(t_ms);
-            }
-            s.events.push(event);
+        if s.events.len() >= MAX_SESSION_EVENTS {
+            return None;
         }
+        if event.performance.is_none() && s.marks.len() < MAX_SESSION_MARKS {
+            s.marks.push(t_ms);
+        }
+        s.events.push(event);
         Some((capture.id.clone(), t_ms))
     }
 
@@ -586,8 +587,8 @@ mod tests {
         for _ in 0..(MAX_SESSION_MARKS + 25) {
             r.mark().unwrap();
         }
-        for _ in 0..(MAX_SESSION_EVENTS + 25) {
-            assert!(r.event("alert", "coolant_temp"));
+        for i in 0..(MAX_SESSION_EVENTS + 25) {
+            assert_eq!(r.event("alert", "coolant_temp"), i < MAX_SESSION_EVENTS);
         }
         for i in 0..(MAX_SESSION_DIAGNOSTICS + 25) {
             let mut snap = Snapshot {
@@ -614,7 +615,7 @@ mod tests {
             .1
             .events
             .resize(MAX_SESSION_EVENTS, Event::default());
-        assert!(r.event("alert", "coolant_temp"));
+        assert!(!r.event("alert", "coolant_temp"));
         let saved = r.stop().unwrap();
         assert_eq!(saved.events.len(), MAX_SESSION_EVENTS);
         assert!(saved.marks.is_empty());

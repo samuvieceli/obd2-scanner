@@ -341,8 +341,12 @@ pub(crate) fn resolve_close(app: AppHandle, action: CloseAction) -> CmdResult<()
         CloseAction::Discard => {
             std::thread::spawn(move || {
                 let state = app.state::<AppState>();
-                if let Ok(mut recorder) = state.recorder.lock() {
-                    recorder.pending_save = None;
+                let discarded = state.recorder.lock().ok().and_then(|mut recorder| {
+                    recorder.pending_save.take()?;
+                    Some(recorder.last_capture.as_ref()?.0.id.clone())
+                });
+                if let Some(id) = discarded {
+                    let _ = crate::history::discard_incomplete(&state, &id);
                 }
                 state.close_connection(&app);
                 let _ = crate::debug::stop(&state);

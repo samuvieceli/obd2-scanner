@@ -676,7 +676,16 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
             );
         }
         for key in refused {
-            if ctx.record_missing(&link.elm.info, &key, !values.is_empty(), now) {
+            if ctx.record_missing(
+                &link.elm.info,
+                &key,
+                if key == BATTERY_VOLTAGE_KEY {
+                    !values.is_empty()
+                } else {
+                    vehicle_answered
+                },
+                now,
+            ) {
                 deferred.push(key);
             }
         }
