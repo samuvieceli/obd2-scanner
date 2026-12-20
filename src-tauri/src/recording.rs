@@ -463,13 +463,32 @@ fn change_privacy(
         save(requested)
     });
     let effective = if confirmed { requested } else { Private };
-    let persisted = if confirmed || save(Private) {
+    let mut rolled_back = false;
+    let persisted = if confirmed {
         Some(effective)
+    } else if requested == obd_ai::Privacy::Full && diary_confirmed {
+        // Reconcile the diary writer back to Private when persisting Full failed.
+        let ok = diary.confirm_privacy_then(Private, Duration::from_secs(2), || {
+            rolled_back = true;
+            save(Private)
+        });
+        if ok {
+            Some(Private)
+        } else {
+            dir.and_then(|dir| std::fs::read(dir.join(CONFIG_FILE)).ok())
+                .and_then(|bytes| serde_json::from_slice::<AppConfig>(&bytes).ok())
+                .map(|cfg| cfg.privacy)
+        }
+    } else if save(Private) {
+        Some(Private)
     } else {
         dir.and_then(|dir| std::fs::read(dir.join(CONFIG_FILE)).ok())
             .and_then(|bytes| serde_json::from_slice::<AppConfig>(&bytes).ok())
             .map(|cfg| cfg.privacy)
     };
+    if requested == obd_ai::Privacy::Full && diary_confirmed && !confirmed && !rolled_back {
+        diary_confirmed = false;
+    }
     let status = PrivacyStatus {
         effective,
         persisted,

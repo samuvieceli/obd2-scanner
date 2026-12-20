@@ -41,6 +41,19 @@ const QUEUE: usize = 20_000;
 const FLUSH_EVERY: Duration = Duration::from_secs(1);
 /// Longest text kept in one event.
 const MAX_TEXT: usize = 8 * 1024;
+/// Longest serialized JSON payload kept in one event's `data` field.
+const MAX_DATA_BYTES: usize = 32 * 1024;
+/// Maximum total estimated bytes held in the in-memory event queue.
+const MAX_QUEUE_BYTES: usize = 32 * 1024 * 1024;
+
+fn cap_event_data(data: Value) -> Value {
+    let bytes = serde_json::to_vec(&data).map_or(0, |b| b.len());
+    if bytes > MAX_DATA_BYTES {
+        serde_json::json!({ "truncated": true, "bytes": bytes })
+    } else {
+        data
+    }
+}
 
 /// Sizes of the diary.
 #[derive(Debug, Clone, Copy)]
@@ -86,9 +99,11 @@ struct Shared {
 }
 
 struct QueueState {
-    queue: VecDeque<Msg>,
+    queue: VecDeque<(Msg, usize)>,
     queued_events: usize,
+    queued_bytes: usize,
     event_limit: usize,
+    byte_limit: usize,
     closed: bool,
 }
 
@@ -118,18 +133,38 @@ fn lock_before<T>(m: &Mutex<T>, deadline: Instant) -> Option<std::sync::MutexGua
 
 impl Channel {
     fn new(event_limit: usize) -> Self {
+        Self::with_byte_limit(event_limit, MAX_QUEUE_BYTES)
+    }
+
+    fn with_byte_limit(event_limit: usize, byte_limit: usize) -> Self {
         Self {
             state: Mutex::new(QueueState {
                 queue: VecDeque::new(),
                 queued_events: 0,
+                queued_bytes: 0,
                 event_limit,
+                byte_limit,
                 closed: false,
             }),
             cv: Condvar::new(),
         }
     }
 
+    fn estimate_event_bytes(event: &Event) -> usize {
+        let data_len = event
+            .data
+            .as_ref()
+            .and_then(|v| serde_json::to_vec(v).ok())
+            .map_or(0, |b| b.len());
+        event
+            .text
+            .len()
+            .saturating_add(data_len)
+            .saturating_add(128)
+    }
+
     fn try_push_event(&self, event: Event, shared: &Shared, nonblocking: bool) {
+        let est = Self::estimate_event_bytes(&event);
         let mut q = if nonblocking {
             let Ok(g) = self.state.try_lock() else {
                 shared.dropped.fetch_add(1, Ordering::Relaxed);
@@ -139,15 +174,20 @@ impl Channel {
         } else {
             self.state.lock().unwrap_or_else(|e| e.into_inner())
         };
-        if q.closed || shared.privacy_suspended.load(Ordering::Acquire) {
+        if q.closed {
             return;
         }
-        if q.queued_events >= q.event_limit {
+        if shared.privacy_suspended.load(Ordering::Acquire) {
+            shared.dropped.fetch_add(1, Ordering::Relaxed);
+            return;
+        }
+        if q.queued_events >= q.event_limit || q.queued_bytes.saturating_add(est) > q.byte_limit {
             shared.dropped.fetch_add(1, Ordering::Relaxed);
             return;
         }
         q.queued_events += 1;
-        q.queue.push_back(Msg::Event(event));
+        q.queued_bytes = q.queued_bytes.saturating_add(est);
+        q.queue.push_back((Msg::Event(event), est));
         self.cv.notify_one();
     }
 
@@ -156,7 +196,7 @@ impl Channel {
         if q.closed {
             return false;
         }
-        q.queue.push_back(msg);
+        q.queue.push_back((msg, 0));
         self.cv.notify_one();
         true
     }
@@ -168,7 +208,7 @@ impl Channel {
         if q.closed {
             return false;
         }
-        q.queue.push_back(msg);
+        q.queue.push_back((msg, 0));
         self.cv.notify_one();
         true
     }
@@ -179,8 +219,8 @@ impl Channel {
             return;
         }
         q.closed = true;
-        q.queue.push_back(Msg::Event(end_event));
-        q.queue.push_back(Msg::Stop);
+        q.queue.push_back((Msg::Event(end_event), 0));
+        q.queue.push_back((Msg::Stop, 0));
         self.cv.notify_all();
     }
 
@@ -193,9 +233,10 @@ impl Channel {
                 .unwrap_or_else(|e| e.into_inner());
             q = guard;
         }
-        let msg = q.queue.pop_front()?;
+        let (msg, est) = q.queue.pop_front()?;
         if matches!(msg, Msg::Event(_)) {
             q.queued_events = q.queued_events.saturating_sub(1);
+            q.queued_bytes = q.queued_bytes.saturating_sub(est);
         }
         Some(msg)
     }
@@ -482,6 +523,7 @@ impl Recorder {
             text.truncate(cut);
             text.push_str(" …[cortado]");
         }
+        let data = data.map(cap_event_data);
         let e = Event {
             t: iso_ms(now),
             ms,
@@ -737,7 +779,27 @@ impl Writer {
             return;
         };
         line.push(b'\n');
-        let len = line.len() as u64;
+        let mut len = line.len() as u64;
+        if len > self.limits.file {
+            e.data = Some(serde_json::json!({ "truncated": true, "bytes": len }));
+            if e.text.len() > 256 {
+                let mut cut = 256;
+                while !e.text.is_char_boundary(cut) {
+                    cut -= 1;
+                }
+                e.text.truncate(cut);
+                e.text.push_str(" …[cortado]");
+            }
+            let Ok(mut shrunk) = serde_json::to_vec(&e) else {
+                return;
+            };
+            shrunk.push(b'\n');
+            len = shrunk.len() as u64;
+            if len > self.limits.file {
+                return;
+            }
+            line = shrunk;
+        }
         let current = self.files.last().map_or(0, |f| f.1);
         if current > 0 && current + len > self.limits.file && self.rotate().is_err() {
             self.fail();
@@ -1161,5 +1223,50 @@ mod tests {
         assert!(!rec2.flush_for_export(&id, Duration::from_secs(1)));
         rec2.stop();
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn event_data_cap_queue_bytes_and_suspended_dropped_are_enforced() {
+        let huge = json!({ "blob": "x".repeat(MAX_DATA_BYTES + 1024) });
+        let capped = cap_event_data(huge);
+        assert_eq!(capped["truncated"], true);
+
+        let small = json!({ "ok": true });
+        assert_eq!(cap_event_data(small.clone()), small);
+
+        let ch = Channel::with_byte_limit(100, 300);
+        let shared = Shared {
+            failed: AtomicBool::new(false),
+            dropped: AtomicU64::new(0),
+            privacy_suspended: AtomicBool::new(false),
+        };
+        let make_ev = |text: &str| Event {
+            t: "2026-12-20T00:00:00.000Z".into(),
+            ms: 0,
+            cat: Cat::Ui,
+            dir: None,
+            text: text.into(),
+            dur_ms: None,
+            data: None,
+        };
+        // First event (~138 B) fits; second (~138 B) fits; third exceeds 300 B -> dropped.
+        ch.try_push_event(make_ev("1234567890"), &shared, false);
+        ch.try_push_event(make_ev("1234567890"), &shared, false);
+        ch.try_push_event(make_ev("1234567890"), &shared, false);
+        assert_eq!(shared.dropped.load(Ordering::Relaxed), 1);
+
+        // Draining frees queued_bytes so a new event is accepted again.
+        assert!(ch.recv_timeout(Duration::from_millis(50)).is_some());
+        shared.privacy_suspended.store(true, Ordering::Release);
+        ch.try_push_event(make_ev("1234567890"), &shared, false);
+        assert_eq!(shared.dropped.load(Ordering::Relaxed), 2);
+        shared.privacy_suspended.store(false, Ordering::Release);
+        ch.try_push_event(make_ev("1234567890"), &shared, false);
+        assert_eq!(shared.dropped.load(Ordering::Relaxed), 2);
+
+        // Dropping when closed does NOT increment dropped.
+        ch.close_with_end(make_ev("end"));
+        ch.try_push_event(make_ev("after-close"), &shared, false);
+        assert_eq!(shared.dropped.load(Ordering::Relaxed), 2);
     }
 }
