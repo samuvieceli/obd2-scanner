@@ -505,7 +505,7 @@ mod tests {
         assert!(r.is_full());
         assert_eq!(r.frame_count(), 3);
         let saved = r.stop().unwrap().clone();
-        let back = Session::from_json(&saved.to_json()).unwrap();
+        let back = Session::from_json(&saved.try_to_json().unwrap()).unwrap();
         assert_eq!(back.frames.len(), 3);
         assert!(!r.is_full());
     }

@@ -1159,11 +1159,25 @@ mod tests {
             time_ms: 200,
             name: " Retomada ".into(),
         };
-        assert_eq!(add_annotation(&root, &id, marker).unwrap().len(), 1);
+        assert_eq!(add_annotation(&root, &id, marker.clone()).unwrap().len(), 1);
         let item = entry(&root, &id).unwrap();
         assert!(item.saved);
         assert_eq!(item.revision, 2);
         assert!(!item.derived_ready);
+        let mut capped = item;
+        capped.annotations.resize(commands::MAX_ANNOTATIONS, marker);
+        write_json(&root.join(&source).join(META_FILE), &capped).unwrap();
+        assert!(
+            add_annotation(
+                &root,
+                &id,
+                RecordingAnnotation::Marker {
+                    time_ms: 100,
+                    name: "extra".into()
+                }
+            )
+            .is_err()
+        );
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -1764,7 +1778,7 @@ mod tests {
             |session, _| {
                 in_write.wait();
                 deleted.wait();
-                fs::write(&dest, session.to_json()).map_err(io_error)
+                fs::write(&dest, session.try_to_json().unwrap()).map_err(io_error)
             },
             |_, _, _, _| unreachable!(),
         )
@@ -1788,7 +1802,7 @@ mod tests {
                 &app,
                 &locked_sid,
                 |session, _| {
-                    fs::write(&locked_dest, session.to_json()).map_err(io_error)?;
+                    fs::write(&locked_dest, session.try_to_json().unwrap()).map_err(io_error)?;
                     lock_guard = Some(
                         fs::OpenOptions::new()
                             .read(true)

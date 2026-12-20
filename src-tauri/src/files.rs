@@ -152,6 +152,7 @@ pub fn write_atomic_with(
 
 /// Stream without holding the policy lock. Hold it only from the final
 /// validation through the atomic rename, including Windows sharing retries.
+#[cfg(test)]
 pub fn write_export(
     state: &AppState,
     privacy: obd_ai::Privacy,
@@ -171,11 +172,27 @@ pub fn write_export(
 #[derive(Clone, Copy, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ExportPolicy {
-    expected_privacy: obd_ai::Privacy,
+    pub(crate) expected_privacy: obd_ai::Privacy,
     privacy_revision: u64,
 }
 
 impl ExportPolicy {
+    pub(crate) fn capture(state: &AppState) -> CmdResult<Self> {
+        let privacy = crate::lock_or_err(&state.privacy, "privacy")?;
+        Ok(Self {
+            expected_privacy: *privacy,
+            privacy_revision: state
+                .privacy_revision
+                .load(std::sync::atomic::Ordering::Acquire),
+        })
+    }
+    #[cfg(test)]
+    pub(crate) fn initial(expected_privacy: obd_ai::Privacy) -> Self {
+        Self {
+            expected_privacy,
+            privacy_revision: 0,
+        }
+    }
     fn lock(self, state: &AppState) -> std::io::Result<std::sync::MutexGuard<'_, obd_ai::Privacy>> {
         let changed = || std::io::Error::other("export settings changed");
         let pending = state.privacy_pending.lock().map_err(|_| changed())?;
@@ -463,7 +480,7 @@ pub fn session_page(state: State<'_, AppState>, id: u64) -> CmdResult<Vec<Frame>
     let mut page = Vec::new();
     while page.len() < 2048 && samples < 8192 {
         let Some(frame) = frames.next() else { break };
-        samples += frame.values.len();
+        samples += frame.sample_count().max(1);
         page.push(frame);
     }
     if frames.len() == 0 {
@@ -528,6 +545,12 @@ mod tests {
             .unwrap();
         assert_eq!(std::fs::read(&file).unwrap(), bytes);
         write_atomic(&file, b"copied").unwrap();
+        let prepared = ExportPolicy::capture(&state).unwrap();
+        state
+            .privacy_revision
+            .fetch_add(2, std::sync::atomic::Ordering::AcqRel);
+        assert!(prepared.write(&state, &file, |_| Ok(())).is_err());
+        assert_eq!(std::fs::read(&file).unwrap(), b"copied");
         for ext in ["csv", "json", "md", "pdf", "png", "html"] {
             let dest = dir.join(format!("interrompido.{ext}"));
             std::fs::write(&dest, b"previous").unwrap();
@@ -673,7 +696,7 @@ mod tests {
                 format,
                 &target,
                 &Default::default(),
-                obd_ai::Privacy::Private,
+                crate::files::ExportPolicy::initial(obd_ai::Privacy::Private),
                 true,
             )
             .unwrap();

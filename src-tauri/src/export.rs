@@ -79,6 +79,7 @@ pub(crate) struct LastExcerptSource {
 
 pub(crate) fn resolve_last_excerpt_source(
     state: &AppState,
+    recording_id: &str,
     start_ms: u64,
     end_ms: u64,
     format: &str,
@@ -88,7 +89,7 @@ pub(crate) fn resolve_last_excerpt_source(
         return Err(CmdError::other("format", "invalid excerpt range"));
     }
     let extensions = excerpt_extensions(format)?;
-    let (id, session, vehicle, unsaved) = last_recording_for_export(state, None)?;
+    let (id, session, vehicle, unsaved) = last_recording_for_export(state, Some(recording_id))?;
     if history::is_demo_session(&session) {
         return Err(CmdError::other(
             "demo_artifact",
@@ -115,15 +116,17 @@ pub(crate) async fn export_last_excerpt(
     start_ms: u64,
     end_ms: u64,
     preserve_clock: bool,
+    recording_id: String,
 ) -> CmdResult<()> {
+    let policy = files::ExportPolicy::capture(&state)?;
     let LastExcerptSource {
         id,
         session,
         vehicle,
         extensions,
-    } = resolve_last_excerpt_source(&state, start_ms, end_ms, &format)?;
+    } = resolve_last_excerpt_source(&state, &recording_id, start_ms, end_ms, &format)?;
     let path = files::write_grant(&state, &path, extensions)?;
-    let privacy = state.privacy();
+
     let portuguese = state.portuguese();
     let _pin = id
         .as_deref()
@@ -133,7 +136,7 @@ pub(crate) async fn export_last_excerpt(
         let state = app.state::<AppState>();
         let sliced = session.slice(start_ms, end_ms, preserve_clock);
         write_excerpt(
-            &state, &sliced, &vehicle, &format, &path, privacy, portuguese,
+            &state, &sliced, &vehicle, &format, &path, policy, portuguese,
         )?;
         debug::saved("recording_excerpt_export", &path);
         if let Some(id) = id {
@@ -497,26 +500,27 @@ fn write_csv_recording(
     style: CsvStyle,
     path: &std::path::Path,
     vehicle: &history::HistoryVehicle,
-    privacy: obd_ai::Privacy,
+    policy: files::ExportPolicy,
     portuguese: bool,
 ) -> CmdResult<()> {
+    let privacy = policy.expected_privacy;
     if privacy == obd_ai::Privacy::Full {
-        return files::write_export(state, privacy, path, |out| {
-            session.write_csv(style, true, out)
-        })
-        .map_err(|e| CmdError::other("file", e));
+        return policy
+            .write(state, path, |out| session.write_csv(style, true, out))
+            .map_err(|e| CmdError::other("file", e));
     }
     let header = session_header_value(session).map_err(|e| CmdError::other("file", e))?;
     let filter = build_export_filter(&header, vehicle, privacy, portuguese);
-    files::write_export(state, privacy, path, |out| {
-        session.write_csv_filtered(
-            style,
-            true,
-            |key, unit| is_allowed_key(key).then(|| filter.text(unit)),
-            out,
-        )
-    })
-    .map_err(|e| CmdError::other("file", e))
+    policy
+        .write(state, path, |out| {
+            session.write_csv_filtered(
+                style,
+                true,
+                |key, unit| is_allowed_key(key).then(|| filter.text(unit)),
+                out,
+            )
+        })
+        .map_err(|e| CmdError::other("file", e))
 }
 
 pub(crate) fn write_recording(
@@ -525,9 +529,10 @@ pub(crate) fn write_recording(
     format: &str,
     path: &std::path::Path,
     vehicle: &history::HistoryVehicle,
-    privacy: obd_ai::Privacy,
+    policy: files::ExportPolicy,
     portuguese: bool,
 ) -> CmdResult<()> {
+    let privacy = policy.expected_privacy;
     match format {
         "csv" => write_csv_recording(
             state,
@@ -535,7 +540,7 @@ pub(crate) fn write_recording(
             CsvStyle::Standard,
             path,
             vehicle,
-            privacy,
+            policy,
             portuguese,
         ),
         "csv_br" => write_csv_recording(
@@ -544,20 +549,20 @@ pub(crate) fn write_recording(
             CsvStyle::ExcelBr,
             path,
             vehicle,
-            privacy,
+            policy,
             portuguese,
         ),
-        "json" if privacy == obd_ai::Privacy::Full => {
-            files::write_export(state, privacy, path, |out| {
+        "json" if privacy == obd_ai::Privacy::Full => policy
+            .write(state, path, |out| {
                 serde_json::to_writer(&mut *out, &session.file()).map_err(std::io::Error::other)
             })
-            .map_err(|e| CmdError::other("file", e))
-        }
-        "json" => files::write_export(state, privacy, path, |out| {
-            write_private_recording_json(session, vehicle, privacy, portuguese, &mut *out)
-                .map_err(std::io::Error::other)
-        })
-        .map_err(|e| CmdError::other("file", e)),
+            .map_err(|e| CmdError::other("file", e)),
+        "json" => policy
+            .write(state, path, |out| {
+                write_private_recording_json(session, vehicle, privacy, portuguese, &mut *out)
+                    .map_err(std::io::Error::other)
+            })
+            .map_err(|e| CmdError::other("file", e)),
         other => Err(CmdError::other("format", format!("unknown format {other}"))),
     }
 }
@@ -568,9 +573,10 @@ pub(crate) fn write_excerpt(
     vehicle: &history::HistoryVehicle,
     format: &str,
     path: &std::path::Path,
-    privacy: obd_ai::Privacy,
+    policy: files::ExportPolicy,
     portuguese: bool,
 ) -> CmdResult<()> {
+    let privacy = policy.expected_privacy;
     if format == "md" {
         let export = analysis_export::Export {
             vehicle,
@@ -582,14 +588,15 @@ pub(crate) fn write_excerpt(
             privacy,
             portuguese,
         };
-        return files::write_export(state, privacy, path, |out| {
-            export
-                .write(out)
-                .map_err(|e| std::io::Error::other(e.message))
-        })
-        .map_err(|e| CmdError::other("file", e));
+        return policy
+            .write(state, path, |out| {
+                export
+                    .write(out)
+                    .map_err(|e| std::io::Error::other(e.message))
+            })
+            .map_err(|e| CmdError::other("file", e));
     }
-    write_recording(state, session, format, path, vehicle, privacy, portuguese)
+    write_recording(state, session, format, path, vehicle, policy, portuguese)
 }
 
 /// Biggest recording file opened (about 20 h of a busy recording): a bigger
@@ -1493,7 +1500,7 @@ mod tests {
                 format,
                 &priv_path,
                 &vehicle,
-                obd_ai::Privacy::Private,
+                crate::files::ExportPolicy::initial(obd_ai::Privacy::Private),
                 true,
             )
             .unwrap();
@@ -1529,7 +1536,7 @@ mod tests {
                 &vehicle,
                 format,
                 &excerpt_path,
-                obd_ai::Privacy::Private,
+                crate::files::ExportPolicy::initial(obd_ai::Privacy::Private),
                 true,
             )
             .unwrap();
@@ -1551,7 +1558,7 @@ mod tests {
                 format,
                 &full_path,
                 &vehicle,
-                obd_ai::Privacy::Full,
+                crate::files::ExportPolicy::initial(obd_ai::Privacy::Full),
                 true,
             )
             .unwrap();
@@ -1571,7 +1578,7 @@ mod tests {
             "formato_invalido",
             &existing,
             &vehicle,
-            obd_ai::Privacy::Private,
+            crate::files::ExportPolicy::initial(obd_ai::Privacy::Private),
             true,
         )
         .unwrap_err();
@@ -1588,7 +1595,7 @@ mod tests {
             "json",
             &dir_as_target,
             &vehicle,
-            obd_ai::Privacy::Private,
+            crate::files::ExportPolicy::initial(obd_ai::Privacy::Private),
             true,
         )
         .unwrap_err();
@@ -1628,7 +1635,7 @@ mod tests {
                 format,
                 &p,
                 &empty_vehicle,
-                obd_ai::Privacy::Private,
+                crate::files::ExportPolicy::initial(obd_ai::Privacy::Private),
                 true,
             )
             .unwrap();
@@ -1676,7 +1683,7 @@ mod tests {
         let state = AppState::default();
         // No recording yet -> no_recording.
         assert_eq!(
-            resolve_last_excerpt_source(&state, 0, 1000, "csv")
+            resolve_last_excerpt_source(&state, "old", 0, 1000, "csv")
                 .unwrap_err()
                 .code,
             "no_recording"
@@ -1698,8 +1705,19 @@ mod tests {
             r.push(Frame::default(), std::time::Instant::now());
             let _ = r.stop();
         }
+        assert!(resolve_last_excerpt_source(&state, "old", 0, 1000, "csv").is_err());
+        let id = state
+            .recorder
+            .lock()
+            .unwrap()
+            .last_capture
+            .as_ref()
+            .unwrap()
+            .0
+            .id
+            .clone();
         assert_eq!(
-            resolve_last_excerpt_source(&state, 0, 1000, "csv")
+            resolve_last_excerpt_source(&state, &id, 0, 1000, "csv")
                 .unwrap_err()
                 .code,
             "file"
@@ -1721,8 +1739,19 @@ mod tests {
             r.push(Frame::default(), std::time::Instant::now());
             let _ = r.stop();
         }
+        assert!(resolve_last_excerpt_source(&state, "old", 0, 1000, "csv").is_err());
+        let id = state
+            .recorder
+            .lock()
+            .unwrap()
+            .last_capture
+            .as_ref()
+            .unwrap()
+            .0
+            .id
+            .clone();
         assert_eq!(
-            resolve_last_excerpt_source(&state, 0, 1000, "csv")
+            resolve_last_excerpt_source(&state, &id, 0, 1000, "csv")
                 .unwrap_err()
                 .code,
             "demo_artifact"
