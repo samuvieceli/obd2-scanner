@@ -5,7 +5,7 @@ import { responsivePlot } from "../plot-size";
 import { pickExport } from "../file-dialog";
 import { api, type Session } from "../api";
 import { pidText, t, getLang } from "../i18n";
-import { confirmedParameterKeys, dashboardAllowsUnconfirmed, displayKeys, emit, isDemo, isLiveAvailable, isMakerKey, isSupported, on, readKeys, setChartKeys, state, vehicleParametersReady, historyTrimmed, type Series } from "../store";
+import { confirmedParameterKeys, dashboardAllowsUnconfirmed, displayKeys, emit, isLiveAvailable, isMakerKey, isSupported, on, readKeys, setChartKeys, state, vehicleParametersReady, historyTrimmed, type Series } from "../store";
 import { CALC_KEYS, calcInputs, isCalc } from "../calc";
 import { isDieselFuel } from "../fuels";
 import { units } from "../units";
@@ -15,7 +15,7 @@ import { cssVar } from "../theme";
 import { busy, button, clear, decimalsFor, displayValue, errorText, h, pidMatches, pidPickerText, pidTip, preserveFocus, timestampForFile, toast, unitOf } from "../ui";
 import { fmtNum } from "../i18n";
 import { canExportHistoryItem, canImportVehicleData, recordingIsDemo } from "../recording-owner";
-import { exportPolicy, privacyRevision } from "../privacy";
+import { exportPolicy, onPrivacyChange, privacyRevision } from "../privacy";
 import { historyFileName, type RecordingAnnotation } from "../history";
 import { copyCard, drawCard } from "../share";
 import { jumpToFault, recordingDurationMs, recordingKeys, seek } from "../playback";
@@ -724,21 +724,27 @@ export function mount(root: HTMLElement) {
   };
 
   const current = () => !disposed && (viewing ? state.viewSession === viewing : state.playback?.session === recording);
-  const canExport = () => current() && !isDemo() && (!recording || !recordingIsDemo(recording));
+  const canExport = () => current() && canExportHistoryItem(archive?.vehicle.demo)
+    && (!recording || !recordingIsDemo(recording));
+  const imageGuard = () => {
+    const revision = privacyRevision();
+    const connectionId = state.connectionId;
+    return () => canExport() && state.connectionId === connectionId && privacyRevision() === revision;
+  };
 
   const exportPng = async () => {
     const policy = exportPolicy();
     if (!canExport()) return;
-    const connectionId = state.connectionId;
+    const allowed = imageGuard();
     const out = composeCharts();
     if (!out) return;
     const blob = await new Promise<Blob | null>((r) => out.toBlob(r, "image/png"));
-    if (!blob || !canExport() || state.connectionId !== connectionId) return;
+    if (!blob || !allowed()) return;
     const path = await pickExport(`obd2-grafico-${timestampForFile()}.png`);
-    if (!path || !canExport() || state.connectionId !== connectionId) return;
+    if (!path || !allowed()) return;
     try {
       const bytes = Array.from(new Uint8Array(await blob.arrayBuffer()));
-      if (!canExport() || state.connectionId !== connectionId) return;
+      if (!allowed()) return;
       await api.saveFile(path, bytes, policy);
       toast(t("common.saved", { path }), "ok");
     } catch (e) {
@@ -757,7 +763,7 @@ export function mount(root: HTMLElement) {
       const shown = mm ? [displayValue(k, mm[0]), displayValue(k, mm[1])].sort((a, b) => a - b) : null;
       return { text: shown ? `${pidText(k).name}: ${t("dashboard.min")} ${fmtNum(shown[0], decimalsFor(k))} · ${t("dashboard.max")} ${fmtNum(shown[1], decimalsFor(k))} ${unit}` : pidText(k).name };
     });
-    await copyCard(drawCard(t("charts.title"), lines, out, viewing?.session), "obd2-grafico", canExport);
+    await copyCard(drawCard(t("charts.title"), lines, out, viewing?.session), "obd2-grafico", imageGuard());
   };
 
   const windowSel = h(
@@ -870,7 +876,7 @@ export function mount(root: HTMLElement) {
   const archiveId = archive?.id;
   const canExportExcerpt = () => !disposed && !!archiveId && archive?.kind === "session"
     && state.viewSession === viewing && viewing?.archive?.id === archiveId && viewing.session === recording
-    && canExportHistoryItem(archive.vehicle.demo) && canExport() && duration > 0;
+    && canExport() && duration > 0;
   const exportExcerpt = async () => {
     if (!archive || !archiveId || !canExportExcerpt()) return;
     const format = excerptFormatSel.value as "csv" | "csv_br" | "json" | "md";
@@ -1087,7 +1093,8 @@ export function mount(root: HTMLElement) {
         window.dispatchEvent(new HashChangeEvent("hashchange"));
       }
     }),
-    on("car-save", syncExcerptControls),
+    onPrivacyChange(syncControls),
+    on("car-save", syncControls),
     on("frame", scheduleRefresh),
     on("seek", () => {
       pendingSeek = true;

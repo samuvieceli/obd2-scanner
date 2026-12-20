@@ -14,6 +14,7 @@ const mocked = vi.hoisted(() => ({
   recordingFileIdentity: vi.fn(),
   recordingReport: vi.fn(),
   getPrivacy: vi.fn(),
+  buildReportHtml: vi.fn(() => "<html></html>"),
   openReport: vi.fn(),
 }));
 
@@ -27,7 +28,7 @@ vi.mock("./api", () => ({ isTauri: () => false, api: {
   getPrivacy: mocked.getPrivacy,
 } }));
 vi.mock("./recording-diagnostics", () => ({ diagnosticsSaved: async () => undefined }));
-vi.mock("./views/report", () => ({ buildReportHtml: () => "<html></html>" }));
+vi.mock("./views/report", () => ({ buildReportHtml: mocked.buildReportHtml }));
 vi.mock("./views/sessions", () => ({ openReport: mocked.openReport }));
 
 const start = Date.parse("2026-11-30T16:00:00Z");
@@ -128,7 +129,7 @@ describe("local history", () => {
     const entry: HistoryEntry = {
       id: `session:${status.lastId}`,
       kind: "session",
-      vehicle,
+      vehicle: { ...vehicle, profileId: FIRST_PROFILE, profileName: "Nome antigo" },
       startedAtUnixMs: start,
       endedAtUnixMs: start + 4000,
       durationMs: 4000,
@@ -139,6 +140,9 @@ describe("local history", () => {
     state.connection = "connected";
     state.carSave = "saving";
     await openSavedSessionReport(status.lastId!);
+    expect(mocked.buildReportHtml).toHaveBeenCalledWith({}, undefined, expect.objectContaining({
+      privateNames: ["Nome antigo", "Meu carro"],
+    }));
     expect(mocked.historyReadReport).toHaveBeenCalledWith(`session:${status.lastId}`);
     expect(mocked.openReport).toHaveBeenCalledWith(expect.any(String), expect.stringMatching(/^OBD2_Sessão_/), expect.any(Function), false, false, expect.any(Function), expect.any(Function));
   });

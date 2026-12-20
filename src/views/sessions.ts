@@ -1,5 +1,5 @@
 // Recording, unified history, and opening external JSON recordings.
-import { exportPolicy } from "../privacy";
+import { exportPolicy, privacyRevision } from "../privacy";
 import { pickExport, pickRecording } from "../file-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { api, type Session } from "../api";
@@ -148,7 +148,9 @@ export function replay(name: string, session: Session, archive?: HistoryEntry) {
 export function openReport(html: string, fileName?: string, keep?: () => Promise<void>, saved = false, previewOnly = false, extra?: () => HTMLElement, allowed?: () => boolean) {
   if (allowed && !allowed()) return;
   const policy = exportPolicy();
-  const canExport = () => (!allowed || allowed()) && (keep ? canExportHistoryItem() : canImportVehicleData());
+  const revision = privacyRevision();
+  const canExport = () => revision === privacyRevision() && canExportHistoryItem()
+    && (!allowed || allowed()) && (!!keep || canImportVehicleData());
   const exportBlockReason = () => (keep ? historyExportBlockReason() : historyMutateBlockReason()) ?? t("carSave.importBlocked");
   const readOnly = previewOnly || !canExport();
   const frame = h("iframe", { class: "report-frame", title: t("sessions.reportTitle"), sandbox: "allow-same-origin allow-modals" });

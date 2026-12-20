@@ -162,10 +162,16 @@ describe("Terminal cleanup across cars and showAll copy", () => {
     sendBtn.click();
     await vi.waitFor(() => expect(root.querySelector("pre.terminal")?.textContent).toContain("9BWAB45UXRT000123"));
 
-    // Copy without showAll copies terminal output
+    const { setExportPrivacy } = await import("./privacy");
+    setExportPrivacy("private");
     const copyBtn = [...root.querySelectorAll("button")].find((b) => b.textContent === t("terminal.copy"))!;
     copyBtn.click();
+    expect(write).toHaveBeenLastCalledWith(expect.stringContaining("[oculto]"));
+    expect(write.mock.calls.at(-1)?.[0]).not.toContain("9BWAB45UXRT000123");
+    setExportPrivacy("full");
+    copyBtn.click();
     expect(write).toHaveBeenLastCalledWith(expect.stringContaining("9BWAB45UXRT000123"));
+    setExportPrivacy("private");
 
     // Enable showAll: copy copies state.logs instead of terminal output
     const first = { connectionId: state.connectionId, linkRevision: state.linkRevision, dir: "rx" as const, text: "LIVE_TRAFFIC_LINE" };
@@ -175,6 +181,15 @@ describe("Terminal cleanup across cars and showAll copy", () => {
     showAllCheck.dispatchEvent(new Event("change"));
     copyBtn.click();
     expect(write).toHaveBeenLastCalledWith(expect.stringContaining("LIVE_TRAFFIC_LINE"));
+
+    pushLog({ ...first, dir: "tx", text: "09 02" });
+    pushLog({ ...first, text: "7E8 10 14 49 02 01 39 42 57" });
+    pushLog({ ...first, text: "7E8 21 41 42 34 35 55 58 52" });
+    pushLog({ ...first, dir: "tx", text: "010C" });
+    pushLog({ ...first, text: "41 0C 1A F8" });
+    copyBtn.click();
+    expect(write.mock.calls.at(-1)?.[0]).not.toContain("7E8");
+    expect(write.mock.calls.at(-1)?.[0]).toContain("41 0C 1A F8");
 
     resetLiveData();
     expect(state.logs).toHaveLength(0);

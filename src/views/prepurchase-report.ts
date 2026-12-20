@@ -1,7 +1,7 @@
 // Pre-purchase check report: a standalone HTML page (printed to PDF from the
 // report window) with the car's light, every item and what to do next.
 import { getLang, t } from "../i18n";
-import { exportPrivacy } from "../privacy";
+import { exportPrivacy, privateTextFilter } from "../privacy";
 import { escapeHtml as e } from "../ui";
 import { SECTIONS, missingKeyItems, summaryKey, type CheckItem, type Light, type SavedCheck } from "../prepurchase";
 import { findingLine } from "./findings";
@@ -14,11 +14,11 @@ export function itemText(i: CheckItem): string {
 }
 
 /** The codes, monitors or findings behind an item, as readable lines. */
-export function itemDetails(i: CheckItem, dtcText: Record<string, string> = {}): string[] {
-  if (i.findings?.length) return i.findings.map(findingLine);
+export function itemDetails(i: CheckItem, dtcText: Record<string, string> = {}, filter = (s: string) => s): string[] {
+  if (i.findings?.length) return i.findings.map(findingLine).map(filter);
   if (!i.codes?.length) return [];
   if (i.id === "readiness") return i.codes.map((k) => t(`monitors.${k}.name`));
-  if (["permanent", "stored", "pending", "new_codes"].includes(i.id)) return i.codes.map((c) => (dtcText[c] ? `${c} — ${dtcText[c]}` : c));
+  if (["permanent", "stored", "pending", "new_codes"].includes(i.id)) return i.codes.map((c) => (dtcText[c] ? `${c} — ${filter(dtcText[c])}` : c));
   if (["misfire", "catalyst", "o2"].includes(i.id)) return [];
   return i.codes;
 }
@@ -28,6 +28,8 @@ const COLOR: Record<Light, string> = { ok: "#15803d", warn: "#b45309", bad: "#b9
 export function buildPrepurchaseHtml(c: SavedCheck, appVersion = ""): string {
   const lang = getLang();
   const includeIdentifiers = exportPrivacy() === "full";
+  const filter = includeIdentifiers ? (s: string) => s
+    : privateTextFilter(c, [c.name], lang.startsWith("pt") ? "[oculto]" : "[hidden]");
   const parts: string[] = [];
   const rows: [string, string][] = [];
   if (includeIdentifiers && c.name) rows.push([t("prepurchase.info.name"), c.name]);
@@ -55,7 +57,7 @@ export function buildPrepurchaseHtml(c: SavedCheck, appVersion = ""): string {
       const text = !includeIdentifiers && i.id === "vin_match" && (i.text === "ok" || i.text === "bad")
         ? t(`prepurchase.items.vin_match.${i.text}Private`)
         : itemText(i);
-      const details = !includeIdentifiers && i.id === "unit_vins" ? [] : itemDetails(i, c.dtcText ?? {});
+      const details = !includeIdentifiers && i.id === "unit_vins" ? [] : itemDetails(i, c.dtcText ?? {}, filter);
       parts.push(
         `<tr><td class="light"><span style="color:${COLOR[i.light]}">●</span> ${e(t(`prepurchase.light.${i.light}`))}</td><th>${e(t(`prepurchase.items.${i.id}.title`))}</th><td>${e(text)}${
           details.length ? `<ul>${details.map((d) => `<li>${e(d)}</li>`).join("")}</ul>` : ""
