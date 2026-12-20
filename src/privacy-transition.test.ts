@@ -59,6 +59,10 @@ describe("privacy changes", () => {
     expect(hide("192.168.0.10 999.1.2.3 v1.2.3.4")).toBe("[oculto] 999.1.2.3 v1.2.3.4");
     expect(hide("9BW ZZZ 377-VT-004251")).toBe("[oculto]");
     expect(hide("D:\\Dados\\relatorio_gol_2026.pdf")).toBe("D:\\Dados\\relatorio_[oculto]_2026.pdf");
+    expect(hide("O gol foi bonito /gol.json")).toBe("O gol foi bonito /[oculto].json");
+    expect(hide("C:\\Users\\John.Doe.")).toBe("C:\\Users\\[oculto].");
+    expect(hide("::1 fe80::abcd%eth0 010.1.2.3")).toBe("[oculto] [oculto] 010.1.2.3");
+    expect(privateTextFilter({ owner: "Joao" }, [], "*")("João Joa\u0303o Joaozinho")).toBe("* * Joaozinho");
     expect(hide("O gol foi bonito")).toBe("O gol foi bonito");
   });
 });

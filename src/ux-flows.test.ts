@@ -182,6 +182,9 @@ describe("Terminal cleanup across cars and showAll copy", () => {
     copyBtn.click();
     expect(write).toHaveBeenLastCalledWith(expect.stringContaining("LIVE_TRAFFIC_LINE"));
 
+    pushLog({ ...first, text: "SEARCHING...\n7E8 10 14 49 02 01 39 42 57" });
+    copyBtn.click();
+    expect(write.mock.calls.at(-1)?.[0]).not.toContain("7E8");
     pushLog({ ...first, dir: "tx", text: "09 02" });
     pushLog({ ...first, text: "7E8 10 14 49 02 01 39 42 57" });
     pushLog({ ...first, text: "7E8 21 41 42 34 35 55 58 52" });

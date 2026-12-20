@@ -16,6 +16,7 @@ let revision = 0;
 // Rust owns the publication revision. The UI counter also tracks local invalidations.
 let backendRevision = 0;
 export const exportPolicy = () => ({ expectedPrivacy: current, privacyRevision: backendRevision });
+let changeUnknown = false;
 let pending = false;
 let saving = false;
 const observers = new Set<() => void>();
@@ -35,11 +36,13 @@ function notify() {
 export function setExportPrivacy(privacy: "private" | "full") {
   ++revision;
   current = privacy;
+  changeUnknown = false;
   pending = false;
   notify();
 }
 
 function applyStatus(status: PrivacyStatus) {
+  changeUnknown = false;
   backendRevision = status.privacyRevision;
   pending = status.pending || !status.diaryConfirmed || status.persisted !== status.effective;
   current = !pending && status.effective === "full" ? "full" : "private";
@@ -51,7 +54,7 @@ export async function loadExportPrivacy() {
   const read = revision;
   try {
     const status = await api.getPrivacy();
-    if (read === revision && !(pending && status.effective === "full")) applyStatus(status);
+    if (read === revision && !(changeUnknown && status.effective === "full")) applyStatus(status);
   } catch {
     if (read === revision) {
       current = "private";
@@ -74,7 +77,7 @@ export async function changeExportPrivacy(next: "private" | "full") {
     // Unknown completion: never promote a failed request to Full on a late read.
     const actual = await api.getPrivacy().catch(() => null);
     if (actual?.effective === "private") applyStatus(actual);
-    else pending = true;
+    else changeUnknown = pending = true;
     throw error;
   } finally {
     saving = false;
@@ -129,13 +132,25 @@ const isStandardBtUuid = (u: string) =>
   /^[0-9a-f]{8}-0000-1000-8000-00805f9b34fb$/i.test(u) || KNOWN_GATT_UUIDS.has(u.toUpperCase());
 const isValidIpv4 = (ip: string) => ip.split(".").every((part) => {
   const n = Number(part);
-  return /^\d{1,3}$/.test(part) && n >= 0 && n <= 255;
+  return /^(?:0|[1-9]\d{0,2})$/.test(part) && n >= 0 && n <= 255;
 });
-const USER_PATH_RE = /(?<prefix>[A-Z]:(?:\\{1,2}|\/)(?:Users|Documents and Settings)(?:\\{1,2}|\/)|(?<![A-Za-z0-9._-])\/(?:home|Users)\/)(?:(?<spaced>[^\\/"'\r\n,;]+)(?=[\\/])|(?<plain>[^\\/\s"'.,;)\r\n]+))/gi;
-const PLATE_RE = /(?<![A-Za-z0-9])([A-Za-z]{3})(-?\d[A-Za-z0-9]\d{2})(?![A-Za-z0-9])/g;
+const USER_PATH_RE = /(?<prefix>[A-Z]:(?:\\{1,2}|\/)(?:Users|Documents and Settings)(?:\\{1,2}|\/)|(?<![A-Za-z0-9._-])\/(?:home|Users)\/)(?:(?<spaced>[^\\/"'\r\n,;]+)(?=[\\/])|(?<plain>(?:[^\\/\s"'.,;)\r\n]|\.(?=\w))+))/gi;
+const PLATE_RE = /(?<![A-Za-z0-9])([A-Za-z]{3})(-?\d{4}|\d[A-Za-z]\d{2})(?![A-Za-z0-9])/g;
 const MAC_UUID_RE = /(?<![A-Za-z0-9])(?:(?:[a-f\d]{2}[:-]){5}[a-f\d]{2}|dev_(?:[a-f\d]{2}_){5}[a-f\d]{2}|[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12})(?![A-Za-z0-9])/gi;
 const BLE_HEX_RE = /(?<![A-Za-z0-9])(BLE )([a-f\d]{12})(?![A-Za-z0-9])/gi;
-const BTHENUM_HEX_RE = /(BTHENUM(?:\\{1,2}[^\s\\]+){1,3}&)([a-f\d]{12})(?=[_\\\s]|$)/gi;
+const BTHENUM_HEX_RE = /(?<![a-f\d-])(?!0{12})[a-f\d]{12}(?![a-f\d-])/gi;
+
+function hideIpv6(text: string, marker: string): string {
+  return text.replace(/(?<![\da-f:])[\da-f]*:[\da-f:.]*:[\da-f:.]*(?:%[\w-]+)?/gi, (match) => {
+    const ip = match.replace(/\.+$/, "");
+    try {
+      new URL("http://[" + ip.split("%")[0] + "]/");
+      return marker + match.slice(ip.length);
+    } catch {
+      return match;
+    }
+  });
+}
 const IPV4_RE = /(?<![A-Za-z0-9.])((?:\d{1,3}\.){3}\d{1,3})(?![A-Za-z0-9.])/g;
 
 function keyWords(key: string): string[] {
@@ -149,15 +164,24 @@ function isVinKey(key: string): boolean {
 
 /** Every text kept under a VIN field anywhere in `v` (each control unit can report its own). */
 export function vinsIn(v: unknown, out = new Set<string>(), underVin = false): Set<string> {
+  return textsUnder(v, isVinKey, out, underVin);
+}
+
+const sensitive = new Set("serial plant plate placa profile owner proprietario nome latitude longitude lat lon lng location geolocation coordinates coordinate gps route track".split(" "));
+function sensitiveNamesIn(source: unknown) {
+  return textsUnder(source, key => keyWords(key).some(word => sensitive.has(word)));
+}
+
+function textsUnder(v: unknown, matches: (key: string) => boolean, out = new Set<string>(), underVin = false): Set<string> {
   if (typeof v === "string") {
     if (underVin && v.trim()) out.add(v.trim());
   } else if (Array.isArray(v)) {
-    for (const x of v) vinsIn(x, out, underVin);
+    for (const x of v) textsUnder(x, matches, out, underVin);
   } else if (v && typeof v === "object") {
     const map = v as Record<string, unknown>;
     // {"key": "vin", "value": "9BW..."} (identity lists).
-    if (typeof map.key === "string" && isVinKey(map.key)) vinsIn(map.value, out, true);
-    for (const [k, x] of Object.entries(map)) vinsIn(x, out, underVin || isVinKey(k));
+    if (typeof map.key === "string" && matches(map.key)) textsUnder(map.value, matches, out, true);
+    for (const [k, x] of Object.entries(map)) textsUnder(x, matches, out, underVin || matches(k));
   }
   return out;
 }
@@ -185,35 +209,33 @@ export function privateTextFilter(source: unknown, names: (string | null | undef
   }
   const words = new Set<string>();
   const shortWords = new Set<string>();
-  for (const name of names) {
+  for (const name of [...names, ...sensitiveNamesIn(source)]) {
     const clean = name?.normalize("NFC").trim() ?? "";
     const alnumLen = clean.replace(/[^\p{L}\p{N}]/gu, "").length;
     if (alnumLen < MIN_SHORT_NAME_LEN) continue;
     const target = alnumLen >= MIN_NAME_LEN ? words : shortWords;
-    for (const form of [clean, fold(clean)]) {
-      const flex = escapeRe(form).replace(/\s+/g, "\\s+");
-      target.add(flex);
-      target.add(escapeRe(escapeHtml(form)).replace(/\s+/g, "\\s+"));
+    for (const form of [fold(clean), escapeHtml(fold(clean))]) {
+      target.add(escapeRe(form).replace(/\p{L}/gu, "$&\\p{M}*").replace(/\s+/g, "\\s+"));
     }
   }
   const byLength = (set: Set<string>) => [...set].sort((a, b) => b.length - a.length).join("|");
   const anywhere = pieces.size ? new RegExp(byLength(pieces), "gi") : null;
-  const whole = words.size ? new RegExp(`(?<![\\p{L}\\p{N}])(?:${byLength(words)})(?![\\p{L}\\p{N}])`, "giu") : null;
-  const shortDelimited = shortWords.size
-    ? new RegExp(`(?:^|(?<=[\\\\/_,;:()\\[\\]"'=\\s]))(?:${byLength(shortWords)})(?:$|(?=[\\\\/_,;:()\\[\\]"'\\s]))`, "giu")
-    : null;
+  const whole = words.size ? new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])(?:${byLength(words)})(?![\\p{L}\\p{M}\\p{N}])`, "giu") : null;
+  const shortDelimited = shortWords.size ? new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])(?:${byLength(shortWords)})(?![\\p{L}\\p{M}\\p{N}])`, "giu") : null;
   return (s: string) => {
-    let out = s.normalize("NFC");
+    let out = s.normalize("NFD");
     if (whole) out = out.replace(whole, marker);
-    if (shortDelimited && /^[\p{L}\p{N} ._\\/:=-]+$/u.test(out.trim())) {
-      // Only apply short 2-3 char names in standalone/path-like values, never ordinary prose.
-      if (out.trim().split(/\s+/).length <= 1 || /[\\/_]/.test(out)) {
-        out = out.replace(shortDelimited, marker);
-      }
-    }
+    if (shortDelimited) out = out.replace(shortDelimited, (word, start, text) => {
+      const end = start + word.length;
+      const delimiter = /[_\\/:=-]/;
+      return text.trim() === word || delimiter.test(text[start - 1] ?? "") || delimiter.test(text[end] ?? "")
+        || /^\.[a-z0-9]/i.test(text.slice(end, end + 2)) ? marker : word;
+    });
+    out = out.normalize("NFC");
+    if (/BTHENUM/i.test(out)) out = out.replace(BTHENUM_HEX_RE, hex => hex.slice(0, 6) + "xxxxxx");
     if (anywhere) out = out.replace(anywhere, marker);
     for (const re of spacedVins) out = out.replace(re, marker);
-    return out
+    return hideIpv6(out, marker)
       .replace(VIN_SHAPE, marker)
       .replace(PLATE_RE, (full, pfx: string, rest: string) => {
         const letters = pfx + (/[A-Za-z]/.test(rest[1] ?? "") ? rest[1] : "");
@@ -226,7 +248,6 @@ export function privateTextFilter(source: unknown, names: (string | null | undef
         return prefix + marker;
       })
       .replace(BLE_HEX_RE, (_, pfx: string, hex: string) => pfx + hex.slice(0, 6) + "xxxxxx")
-      .replace(BTHENUM_HEX_RE, (_, pfx: string, hex: string) => pfx + hex.slice(0, 6) + "xxxxxx")
       .replace(MAC_UUID_RE, (match) => (match.length === 36 && isStandardBtUuid(match) ? match : marker))
       .replace(IPV4_RE, (ip) => (isValidIpv4(ip) ? marker : ip));
   };
