@@ -46,10 +46,15 @@ impl Export<'_> {
             .collect()
     }
 
-    fn as_inner<'a>(&'a self, annotations: &'a [Annotation<'a>]) -> InnerExport<'a> {
+    fn as_inner<'a>(
+        &'a self,
+        annotations: &'a [Annotation<'a>],
+        extra_names: &'a [&'a str],
+    ) -> InnerExport<'a> {
         InnerExport {
             vin: self.vehicle.vin.as_deref(),
             profile_name: self.vehicle.profile_name.as_deref(),
+            extra_names,
             session: self.session,
             report: self.report,
             annotations,
@@ -70,7 +75,13 @@ impl Export<'_> {
         captured: Option<obd_ai::debug::read::DebugCapture>,
     ) -> CmdResult<()> {
         let anns = self.convert_annotations();
-        self.as_inner(&anns)
+        let extra_names: Vec<&str> = self
+            .vehicle
+            .previous_profile_names
+            .iter()
+            .map(String::as_str)
+            .collect();
+        self.as_inner(&anns, &extra_names)
             .write_captured(out, captured)
             .map_err(file_error)
     }
