@@ -35,5 +35,6 @@ O estado atual do projeto (versão beta, próximo teste no carro, ações do don
 | 05/12/2026 | Ampliação de funcionalidades | Suporte a parâmetros de fabricante (`mfr_*`) e calculados (`calc_*`) nas regras de alertas + histórico de alertas da sessão? (a caixa-preta citada antes foi removida no PR #221) | Sim: aproveita canais já lidos e evita perder alertas após o aviso sumir da tela. | aberta |
 | 07/12/2026 | Plataformas | Implementar e empacotar versão do aplicativo para Windows ARM (ARM64)? | Sim: aproveitar o código atual de Windows via build no CI e testar em hardware ARM (ou publicar inicialmente como experimental sem teste físico). | aberta |
 | 07/12/2026 | Plataformas | Implementar e empacotar versão do aplicativo para Linux (adaptando PDF, tela ligada, permissões USB/Bluetooth e pacote)? | Sim, como etapa separada após o Windows x64, começando com testes em máquina virtual e validação com testadores no carro antes de declarar suporte estável. | aberta |
+| 20/12/2026 | Terminal | Bloquear também AT CFC0, AT IIA, AT IB e AT BI? | Manter o comportamento atual até confirmar quais comandos são necessários no diagnóstico manual e testar a compatibilidade em simulador. | aberta |
 
 Linhas com status `feita` ou `recusada` e os achados de menor potencial das auditorias ficam em `docs/PENDENCIAS-HISTORICO.md`. Ao resolver uma linha, mova-a para lá.
