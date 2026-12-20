@@ -287,8 +287,7 @@ mod tests {
         let sent = Arc::new(Mutex::new(Vec::new()));
         let t = ScriptedTransport::new()
             .expect("ATH1", "OK\r>")
-            .expect("090A", "LV RESET\r>")
-            .expect("ATH0", "OK\r>");
+            .expect("090A", "LV RESET\r>");
         let mut elm = Elm327::new(
             Box::new(RecordingTransport {
                 inner: t,
@@ -304,7 +303,7 @@ mod tests {
         let id = elm.read_vehicle_identity();
         assert!(id.vin.is_none());
         let cmds = sent.lock().unwrap().clone();
-        assert_eq!(cmds, vec!["ATH1", "090A", "ATH0"]);
+        assert_eq!(cmds, vec!["ATH1", "090A"]);
 
         // Already link_lost: must send zero commands.
         let sent2 = Arc::new(Mutex::new(Vec::new()));
@@ -351,8 +350,7 @@ mod tests {
             .expect("090A", "7E8 06 49 0A 01 45 43 4D\r>")
             .expect("0904", "NO DATA\r>")
             .expect("0902", "NO DATA\r>")
-            .expect("011C", "STN2120 v5.6.5\r>")
-            .expect("ATH0", "OK\r>");
+            .expect("011C", "STN2120 v5.6.5\r>");
         let mut elm = Elm327::new(
             Box::new(RecordingTransport {
                 inner: t,
@@ -369,7 +367,7 @@ mod tests {
             Err(ObdError::AdapterReset)
         ));
         let cmds = sent.lock().unwrap().clone();
-        assert_eq!(cmds, vec!["ATH1", "090A", "0904", "0902", "011C", "ATH0"]);
+        assert_eq!(cmds, vec!["ATH1", "090A", "0904", "0902", "011C"]);
 
         // Unheaded path: Mode 09 returns NO DATA, then Mode 01 PID 0x1C hits OBDLink reboot.
         let sent2 = Arc::new(Mutex::new(Vec::new()));

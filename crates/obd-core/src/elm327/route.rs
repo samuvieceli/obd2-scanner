@@ -70,7 +70,7 @@ impl Elm327 {
 
     /// Group checks and digit approvals depend on who can answer, which the
     /// route changes: they start over.
-    fn clear_route_state(&mut self) {
+    pub(super) fn clear_route_state(&mut self) {
         self.route_checked.clear();
         self.maker_digit_checked.clear();
         self.digit_checked.clear();
@@ -257,6 +257,7 @@ impl Elm327 {
         let messages = if headed.is_empty() {
             assemble_messages(&lines)
         } else {
+            // Fail closed if `to.receive` is empty/invalid: never mix replies from another ECU.
             let receive = u32::from_str_radix(&to.receive, 16).ok();
             headed
                 .into_iter()

@@ -212,10 +212,11 @@ impl Elm327 {
     }
 
     /// AT command the adapter must accept (`?` means it does not know it).
+    /// Note: does not require an explicit `"OK"` line (some clones omit it).
     pub(super) fn at_required(&mut self, cmd: &str) -> Result<()> {
         let lines = self.command(cmd)?;
-        if lines.iter().any(|l| is_reset_banner(l)) {
-            return Err(ObdError::AdapterReset);
+        if !lines.is_empty() {
+            check_errors(&lines)?;
         }
         if lines.iter().any(|l| l.trim() == "?") {
             return Err(ObdError::UnknownCommand);
