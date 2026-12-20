@@ -614,23 +614,78 @@ pub(crate) async fn recording_file_identity(
     path: String,
 ) -> CmdResult<RecordingFileIdentity> {
     let path = files::inspect_recording_grant(&state, &path)?;
-    blocking(move || {
-        #[derive(Deserialize)]
-        struct Header {
-            adapter: String,
-            #[serde(default)]
-            vehicle: VehicleIdentity,
-        }
-        let header: Header = read_recording_json(&path)?;
-        Ok(RecordingFileIdentity {
-            adapter: header.adapter,
-            vin: header.vehicle.vin,
-        })
-    })
-    .await
+    blocking(move || read_recording_identity(&path)).await
 }
 
-#[derive(Serialize)]
+fn read_recording_identity(path: &std::path::Path) -> CmdResult<RecordingFileIdentity> {
+    use serde::de::{MapAccess, Visitor};
+    use std::io::Read;
+
+    struct Header(RecordingFileIdentity);
+    struct HeaderVisitor;
+
+    impl<'de> Visitor<'de> for HeaderVisitor {
+        type Value = Header;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("a recording JSON object")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            let mut adapter: Option<String> = None;
+            let mut vehicle: Option<VehicleIdentity> = None;
+            while let Some(key) = map.next_key::<String>()? {
+                match key.as_str() {
+                    "adapter" => adapter = Some(map.next_value()?),
+                    "vehicle" => vehicle = Some(map.next_value()?),
+                    _ => {
+                        let _ = map.next_value::<serde::de::IgnoredAny>()?;
+                    }
+                }
+                if adapter.is_some() && vehicle.is_some() {
+                    // Stop before scanning up to 500 MB of `frames` once identity is read.
+                    break;
+                }
+            }
+            let adapter = adapter.ok_or_else(|| serde::de::Error::missing_field("adapter"))?;
+            Ok(Header(RecordingFileIdentity {
+                adapter,
+                vin: vehicle.and_then(|v| v.vin),
+            }))
+        }
+    }
+
+    let text = path
+        .to_str()
+        .ok_or_else(|| CmdError::other("file_type", "unreadable file name"))?;
+    let path = files::local_file(text, &["json"])?;
+    files::verify_target(&path, false)?;
+    let file = std::fs::File::open(path).map_err(|e| CmdError::other("file", e))?;
+    let metadata = file.metadata().map_err(|e| CmdError::other("file", e))?;
+    if !metadata.is_file() {
+        return Err(CmdError::other(
+            "file_type",
+            "recording must be a regular file",
+        ));
+    }
+    let size = metadata.len();
+    if size > MAX_RECORDING_BYTES {
+        return Err(CmdError::other(
+            "file",
+            format!("{} MB (limit 500 MB)", size / 1024 / 1024),
+        ));
+    }
+    let mut reader = std::io::BufReader::new(file.take(MAX_RECORDING_BYTES + 1));
+    let mut de = serde_json::Deserializer::from_reader(&mut reader);
+    let header = serde::de::Deserializer::deserialize_map(&mut de, HeaderVisitor)
+        .map_err(|e| CmdError::other("file_damaged", e))?;
+    if reader.get_ref().limit() == 0 {
+        return Err(CmdError::other("file", "recording exceeds 500 MB"));
+    }
+    Ok(header.0)
+}
+
+#[derive(Debug, Serialize)]
 pub(crate) struct RecordingFileIdentity {
     adapter: String,
     vin: Option<String>,
@@ -1582,5 +1637,29 @@ mod tests {
                 .code,
             "file"
         );
+    }
+
+    #[test]
+    fn read_recording_identity_reads_header_without_scanning_frames_and_rejects_bad_header() {
+        let dir = std::env::temp_dir().join(format!("obd2-id-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let good = dir.join("good.json");
+        std::fs::write(
+            &good,
+            r#"{"adapter":"ELM327","vehicle":{"vin":"9BWZZZ377VT004251"},"frames":[not_even_parsed"#,
+        )
+        .unwrap();
+        let identity = read_recording_identity(&good).unwrap();
+        assert_eq!(identity.adapter, "ELM327");
+        assert_eq!(identity.vin.as_deref(), Some("9BWZZZ377VT004251"));
+
+        let missing = dir.join("missing.json");
+        std::fs::write(&missing, r#"{"vehicle":{"vin":"9BWZZZ377VT004251"}}"#).unwrap();
+        assert_eq!(
+            read_recording_identity(&missing).unwrap_err().code,
+            "file_damaged"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

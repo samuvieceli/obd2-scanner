@@ -623,6 +623,105 @@ fn stop_session(state: &AppState, ended_at: u64) -> CmdResult<()> {
 
 /// After an interrupted process, index diaries by the owner written before
 /// their first event. Older unowned sessions are outside per-vehicle data.
+fn last_event_ms(root: &Path, id: &str) -> u64 {
+    use std::io::{Read, Seek, SeekFrom};
+
+    #[derive(Deserialize)]
+    struct EventMs {
+        ms: u64,
+    }
+
+    let Ok(dir) = read::session_dir(root, id) else {
+        return 0;
+    };
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return 0;
+    };
+    let mut files: Vec<(u32, std::path::PathBuf)> = entries
+        .flatten()
+        .filter_map(|entry| {
+            if !entry.file_type().ok()?.is_file() {
+                return None;
+            }
+            let n = entry
+                .file_name()
+                .to_str()
+                .and_then(|s| s.strip_prefix("eventos-"))
+                .and_then(|s| s.strip_suffix(".jsonl"))
+                .and_then(|s| s.parse::<u32>().ok())?;
+            Some((n, entry.path()))
+        })
+        .collect();
+    files.sort_by(|a, b| b.0.cmp(&a.0));
+
+    const CHUNK: u64 = 64 * 1024;
+    const MAX_LINE_BYTES: usize = 1024 * 1024;
+    for (_, path) in files {
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !meta.is_file() || meta.file_type().is_symlink() {
+            continue;
+        }
+        let Ok(mut file) = std::fs::File::open(&path) else {
+            continue;
+        };
+        let Ok(mut pos) = file.metadata().map(|m| m.len()) else {
+            continue;
+        };
+        let mut tail = Vec::new();
+        while pos > 0 {
+            let start = pos.saturating_sub(CHUNK);
+            let to_read = (pos - start) as usize;
+            if file.seek(SeekFrom::Start(start)).is_err() {
+                break;
+            }
+            let mut buf = vec![0u8; to_read];
+            if file.read_exact(&mut buf).is_err() {
+                break;
+            }
+            pos = start;
+            let mut combined = buf;
+            combined.extend_from_slice(&tail);
+            // Skip the potentially truncated first line unless we are at BOF.
+            let scan_from = if pos > 0 {
+                match combined.iter().position(|&b| b == b'\n') {
+                    Some(i) => {
+                        tail = combined[..i].to_vec();
+                        if tail.len() > MAX_LINE_BYTES {
+                            tail.clear();
+                        }
+                        i + 1
+                    }
+                    None => {
+                        if combined.len() <= MAX_LINE_BYTES {
+                            tail = combined;
+                        } else {
+                            tail.clear();
+                        }
+                        continue;
+                    }
+                }
+            } else {
+                tail.clear();
+                0
+            };
+            if let Ok(text) = std::str::from_utf8(&combined[scan_from..]) {
+                for line in text.lines().rev() {
+                    let line = line.trim();
+                    if line.is_empty() {
+                        continue;
+                    }
+                    if let Ok(ev) = serde_json::from_str::<EventMs>(line) {
+                        return ev.ms;
+                    }
+                }
+            }
+        }
+    }
+    0
+}
+
 pub(crate) fn recover_vehicle_captures(state: &AppState) -> CmdResult<()> {
     let _deadline = DEADLINE.lock().unwrap();
     let root = folder(state)?;
@@ -674,7 +773,7 @@ pub(crate) fn recover_vehicle_captures(state: &AppState) -> CmdResult<()> {
         };
         let end = read::info(&root, id).ok().map_or(0, |info| {
             let start = info["started_at_unix_ms"].as_u64().unwrap_or(0);
-            start.saturating_add(read::events(&root, id).last().map_or(0, |event| event.ms))
+            start.saturating_add(last_event_ms(&root, id))
         });
         if let Err(error) = history::archive_debug(state, id, vehicle, end) {
             failure.get_or_insert(error);
@@ -1456,5 +1555,26 @@ mod demo_tests {
                 .unwrap_err();
         assert_eq!(missing.code, "debug_not_found");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn last_event_ms_reads_last_valid_line_from_latest_event_file() {
+        let dir = std::env::temp_dir().join(format!("obd2-last-ms-{}", uuid::Uuid::new_v4()));
+        let id = "11111111-1111-4111-8111-111111111111";
+        let sdir = dir.join(id);
+        std::fs::create_dir_all(&sdir).unwrap();
+        std::fs::write(
+            sdir.join("eventos-001.jsonl"),
+            "{\"ms\":10}\n{\"ms\":999}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            sdir.join("eventos-002.jsonl"),
+            "{\"ms\":120}\n{\"ms\":250}\n{broken-tail\n",
+        )
+        .unwrap();
+        assert_eq!(last_event_ms(&dir, id), 250);
+        assert_eq!(last_event_ms(&dir, "missing"), 0);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
