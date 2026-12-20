@@ -242,6 +242,7 @@ impl Elm327 {
         self.last_live_senders = senders.len();
         let mut negative = None;
         let mut has_positive = false;
+        let mut decode_error = None;
         let mut out = Vec::new();
         let mut seen = Vec::new();
         for (sender, message) in messages {
@@ -252,18 +253,22 @@ impl Elm327 {
             if message.first() == Some(&0x41) {
                 has_positive = true;
             }
-            if let Some(readings) = Self::decode_live_group(&message, pids, &mut seen)? {
-                out.extend(
+            match Self::decode_live_group(&message, pids, &mut seen) {
+                Ok(Some(readings)) => out.extend(
                     readings
                         .into_iter()
                         .map(|(key, value)| (key, value, Some(sender))),
-                );
+                ),
+                Ok(None) => {}
+                Err(err) => {
+                    decode_error.get_or_insert(err);
+                }
             }
         }
         if out.is_empty() {
             Err(match negative {
                 Some(code) if !has_positive => ObdError::NegativeResponse(code),
-                _ => ObdError::NoData,
+                _ => decode_error.unwrap_or(ObdError::NoData),
             })
         } else {
             Ok(out)
@@ -315,6 +320,7 @@ impl Elm327 {
         }
         let mut negative = None;
         let mut has_positive = false;
+        let mut decode_error = None;
         let mut out = Vec::new();
         let mut seen = Vec::new();
         for message in self.reply_messages(&cmd)? {
@@ -325,14 +331,18 @@ impl Elm327 {
             if message.first() == Some(&0x41) {
                 has_positive = true;
             }
-            if let Some(readings) = Self::decode_live_group(&message, pids, &mut seen)? {
-                out.extend(readings);
+            match Self::decode_live_group(&message, pids, &mut seen) {
+                Ok(Some(readings)) => out.extend(readings),
+                Ok(None) => {}
+                Err(err) => {
+                    decode_error.get_or_insert(err);
+                }
             }
         }
         if out.is_empty() {
             return Err(match negative {
                 Some(code) if !has_positive => ObdError::NegativeResponse(code),
-                _ => ObdError::NoData,
+                _ => decode_error.unwrap_or(ObdError::NoData),
             });
         }
         Ok(out)

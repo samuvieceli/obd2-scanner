@@ -546,11 +546,27 @@ impl Elm327 {
 
     /// Sends a command that already passed the read-only filter.
     /// Demo-only commands (`ATSIM...`) are refused on any non-Demo transport.
+    /// Any manual command that may alter adapter setup invalidates cached
+    /// addressing, header, route and optimization state even if it fails.
     pub fn send_checked(&mut self, cmd: &CheckedCommand, timeout: Duration) -> Result<String> {
         if cmd.is_demo_only() && !self.info.transport.starts_with("Demo") {
             return Err(ObdError::Refused(crate::safety::Blocked::Unknown.code()));
         }
-        self.raw_unchecked(cmd.as_str(), timeout)
+        let changes_setup = crate::safety::changes_adapter_setup(cmd.as_str());
+        let reply = self.raw_unchecked(cmd.as_str(), timeout);
+        if changes_setup {
+            self.invalidate_setup_cache();
+        }
+        reply
+    }
+
+    fn invalidate_setup_cache(&mut self) {
+        self.addressing = None;
+        self.addressing_ready = false;
+        self.restore_headers = false;
+        self.live_route = None;
+        self.clear_route_state();
+        self.drop_optimization_to_standard();
     }
 
     /// Sends a command of the core itself, without the filter: only the
@@ -564,7 +580,7 @@ impl Elm327 {
         cmd: &str,
         timeout: Duration,
         write_before: Option<Instant>,
-        current: impl FnOnce() -> bool,
+        current: impl FnMut() -> bool,
     ) -> Result<String> {
         if cmd.trim().is_empty() || !cmd.bytes().all(|b| (b' '..=b'~').contains(&b)) {
             return Err(ObdError::Refused("blocked_unknown"));
@@ -638,9 +654,12 @@ impl Elm327 {
         &mut self,
         cmd: &str,
         deadline: Instant,
-        current: impl FnOnce() -> bool,
+        mut current: impl FnMut() -> bool,
     ) -> Result<()> {
         self.remaining(deadline)?;
+        if !current() {
+            return Err(ObdError::NotConnected);
+        }
         let bytes = format!("{cmd}\r");
         self.log(LogDirection::Tx, cmd);
         // Logging and checking ownership may block. Recheck cancellation and
@@ -957,6 +976,79 @@ mod tests {
         assert!(
             started.elapsed() < Duration::from_secs(1),
             "ATZ returning OK must not hit the 5 s reset timeout"
+        );
+    }
+
+    #[test]
+    fn send_checked_invalidates_setup_cache_only_for_setup_commands() {
+        use crate::transport::scripted::ScriptedTransport;
+
+        let t = ScriptedTransport::new()
+            .expect("ATRV", "12.5V\r>")
+            .expect("ATH1", "OK\r>")
+            .expect("010C", "41 0C 0F A0\r>");
+        let mut elm = Elm327::new(Box::new(t), ElmConfig::default());
+        elm.addressing = Some(Addressing {
+            header: "7E0".into(),
+            receive: "7E8".into(),
+            flow_control: false,
+        });
+        elm.addressing_ready = true;
+        elm.restore_headers = true;
+        elm.live_route = Some(Addressing {
+            header: "7E0".into(),
+            receive: "7E8".into(),
+            flow_control: false,
+        });
+        elm.set_wanted_optimization(LinkOptimization::OPTIMIZED);
+        elm.set_optimization(LinkOptimization::OPTIMIZED);
+        elm.mark_digit_checked(&[0x0C], 0x7E8);
+
+        // Read-only manual command keeps cached setup intact.
+        let _ = elm.raw_command("ATRV", Duration::from_millis(100)).unwrap();
+        assert!(elm.live_route.is_some());
+        assert_eq!(elm.optimization(), LinkOptimization::OPTIMIZED);
+        assert!(!elm.digit_checked.is_empty());
+
+        // Setup-changing manual command clears cached adapter state while keeping wanted profile.
+        let _ = elm.raw_command("ATH1", Duration::from_millis(100)).unwrap();
+        assert!(elm.addressing.is_none());
+        assert!(!elm.addressing_ready);
+        assert!(!elm.restore_headers);
+        assert!(elm.live_route.is_none());
+        assert!(elm.digit_checked.is_empty());
+        assert_eq!(elm.optimization(), LinkOptimization::STANDARD);
+        assert_eq!(elm.wanted_optimization(), LinkOptimization::OPTIMIZED);
+
+        // Internal core command does not trigger manual setup invalidation.
+        elm.set_optimization(LinkOptimization::SHORT_GROUPS);
+        let _ = elm
+            .raw_unchecked("010C", Duration::from_millis(100))
+            .unwrap();
+        assert_eq!(elm.optimization(), LinkOptimization::SHORT_GROUPS);
+    }
+
+    #[test]
+    fn write_if_current_skips_tx_log_when_already_stale() {
+        use crate::transport::scripted::ScriptedTransport;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let t = ScriptedTransport::new();
+        let mut elm = Elm327::new(Box::new(t), ElmConfig::default());
+        let tx_logged = Arc::new(AtomicBool::new(false));
+        let flag = tx_logged.clone();
+        elm.set_logger(Box::new(move |dir, _| {
+            if dir == LogDirection::Tx {
+                flag.store(true, Ordering::SeqCst);
+            }
+        }));
+        let err = elm
+            .write_if_current("04", Instant::now() + Duration::from_secs(1), || false)
+            .unwrap_err();
+        assert!(matches!(err, ObdError::NotConnected));
+        assert!(
+            !tx_logged.load(Ordering::SeqCst),
+            "stale command must not log Tx"
         );
     }
 }
