@@ -355,7 +355,7 @@ flowchart LR
         search["search.ts + views/search.ts<br/>Ctrl+F / Ctrl+K search"]
         mini["views/mini.ts<br/>mini window on top of the others"]
         safety["safety.ts<br/>safety notice version<br/>and whether it was accepted"]
-        recdiag["recording-diagnostics.ts<br/>reads codes, readiness and<br/>Mode 06 when recording"]
+        recdiag["recording-diagnostics.ts<br/>reads codes, readiness and<br/>Mode 06 and waits for finalization"]
         reportview["views/report.ts<br/>builds the HTML report"]
         i18n["i18n.ts + locales/<br/>texts pt-BR, en-US and en-GB<br/>(English Europe)"]
         upresets["unit-presets.ts<br/>units of each language"]

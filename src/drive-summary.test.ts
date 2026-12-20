@@ -115,7 +115,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function driveTwoMinutes(transport: string, carSave: typeof state.carSave) {
+function driveTwoMinutes(transport: string, carSave: typeof state.carSave, beforeEnd?: () => void) {
   state.connection = "connected";
   state.connectionId += 1;
   state.carSave = carSave;
@@ -124,6 +124,7 @@ function driveTwoMinutes(transport: string, carSave: typeof state.carSave) {
   for (let t = 0; t <= 126; t++) {
     pushFrame({ t_ms: t * 1000, values: { rpm: 1800, speed: 30 }, missing: [], deferred: [], rate_hz: 1 });
   }
+  beforeEnd?.();
   markDisconnected();
 }
 
@@ -139,6 +140,15 @@ describe("drive-summary privacy and sharing", () => {
   it("never keeps lastDrive or renders share.copy for an unsaved car", () => {
     driveTwoMinutes("Serial COM3", "off");
     expect(lastDrive).toBeNull();
+    expect(findText(body, t("share.copy"))).toBe(false);
+  });
+
+  it("does not recreate a drive for a deleted profile", () => {
+    const previous = lastDrive;
+    driveTwoMinutes("Serial COM3", "saving", () => {
+      savePrefs({ profiles: [newProfile("Other", "other")], activeProfile: "other" });
+    });
+    expect(lastDrive).toBe(previous);
     expect(findText(body, t("share.copy"))).toBe(false);
   });
 

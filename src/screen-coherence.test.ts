@@ -171,7 +171,10 @@ describe("M15: readiness and ECU responses ignore out-of-order, cleared, reconne
     expect(second()).toBe(true);
 
     // Clearing DTCs calls invalidateDiagnostics(), which must also invalidate readiness.
+    const ecus = diagnosticRequest("ecus");
+    expect(ecus()).toBe(true);
     invalidateDiagnostics();
+    expect(ecus()).toBe(false);
     expect(second()).toBe(false);
 
     // Reconnection bumps linkRevision and invalidates a fresh readiness request.

@@ -545,12 +545,17 @@ function o2Panel(box: HTMLElement): () => void {
     demoShown = true;
     let rev = false;
     const b: HTMLButtonElement = button(t("o2test.demo.rev"), async () => {
+      if (disposed || state.connectionId !== connectionId || b.disabled) return;
+      b.disabled = true;
       try {
+        await api.sendRaw(rev ? "ATSIMDRIVE" : "ATSIMREV", 1000);
+        if (disposed || state.connectionId !== connectionId) return;
         rev = !rev;
-        await api.sendRaw(rev ? "ATSIMREV" : "ATSIMDRIVE", 1000);
         b.textContent = t(rev ? "o2test.demo.drive" : "o2test.demo.rev");
       } catch (e) {
-        toast(errorText(e), "error");
+        if (!disposed && state.connectionId === connectionId) toast(errorText(e), "error");
+      } finally {
+        if (!disposed) b.disabled = false;
       }
     }, "ghost");
     demoEl.append(b);
@@ -635,17 +640,20 @@ function o2Panel(box: HTMLElement): () => void {
 const TRIM_KEYS = ["rpm", "engine_load", "stft_b1", "ltft_b1", "closed_loop_b1", "coolant_temp"];
 let trimMap = new TrimMap();
 let trimSource: unknown = null;
+let trimEpoch = state.vehicleEpoch;
 
 export function initTrimCollector() {
   // A new connection or another recording starts a new map.
   const sourceNow = () => state.playback ?? (state.connection === "connected" ? state.adapter : null);
   const check = () => {
     const src = sourceNow();
-    if (src && src !== trimSource) trimMap = new TrimMap();
+    if ((src && src !== trimSource) || trimEpoch !== state.vehicleEpoch) trimMap = new TrimMap();
+    trimEpoch = state.vehicleEpoch;
     trimSource = src;
   };
   on("connection", check);
   on("playback", check);
+  on("dtcs", check);
   on("seek", () => (trimMap = new TrimMap()));
   checkpointState(() => {
     const saved = structuredClone(trimMap);

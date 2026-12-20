@@ -267,8 +267,13 @@ function hook() {
     debugEvent("error", `screen error: ${e.message}`, { source: e.filename, line: e.lineno, column: e.colno, stack: e.error?.stack }),
   );
   window.addEventListener("unhandledrejection", (e) => {
-    const r = e.reason as { message?: string; stack?: string; code?: string } | undefined;
-    debugEvent("error", `unhandled promise: ${r?.message ?? r?.code ?? String(e.reason)}`, { reason: e.reason, stack: r?.stack });
+    try {
+      const r = e.reason as { message?: string; stack?: string; code?: string } | undefined;
+      debugEvent("error", `unhandled promise: ${r?.message ?? r?.code ?? String(e.reason)}`, { reason: e.reason, stack: r?.stack });
+    } catch {
+      // A thrown object may itself throw on property access or conversion.
+      debugEvent("error", "unhandled promise: unreadable reason");
+    }
   });
   const original = console.error.bind(console);
   console.error = (...args: unknown[]) => {
@@ -278,6 +283,8 @@ function hook() {
         debugEvent("error", `console.error: ${args.map((a) => (a instanceof Error ? a.message : String(a))).join(" ")}`, {
           stack: args.find((a): a is Error => a instanceof Error)?.stack,
         });
+      } catch {
+        debugEvent("error", "console.error: unreadable arguments");
       } finally {
         inErrorHook = false;
       }
