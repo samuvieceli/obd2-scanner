@@ -1,4 +1,5 @@
 // Recording, unified history, and opening external JSON recordings.
+import { exportPolicy } from "../privacy";
 import { pickExport, pickRecording } from "../file-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { api, type Session } from "../api";
@@ -146,6 +147,7 @@ export function replay(name: string, session: Session, archive?: HistoryEntry) {
  * `extra` adds a button of the caller (for a recording: ask an AI). */
 export function openReport(html: string, fileName?: string, keep?: () => Promise<void>, saved = false, previewOnly = false, extra?: () => HTMLElement, allowed?: () => boolean) {
   if (allowed && !allowed()) return;
+  const policy = exportPolicy();
   const canExport = () => (!allowed || allowed()) && (keep ? canExportHistoryItem() : canImportVehicleData());
   const exportBlockReason = () => (keep ? historyExportBlockReason() : historyMutateBlockReason()) ?? t("carSave.importBlocked");
   const readOnly = previewOnly || !canExport();
@@ -202,9 +204,9 @@ export function openReport(html: string, fileName?: string, keep?: () => Promise
     revealItemInDir(lastSavedPath).catch((e) => toast(errorText(e), "error"));
   }, "secondary");
   folderBtn.hidden = true;
-  const saveHtml = () => saveAs("html", (path) => api.saveText(path, html));
+  const saveHtml = () => saveAs("html", (path) => api.saveText(path, html, policy));
   const htmlBtn: HTMLButtonElement = button(t("sessions.reportHtml"), () => busy(htmlBtn, saveHtml), "secondary", { "data-debug-action": "save-report-html" });
-  const pdfBtn = button(t("sessions.reportPdf"), () => busy(pdfBtn, () => saveAs("pdf", (path) => api.saveReportPdf(path, html, getLang() === "en-US"))), "primary", {
+  const pdfBtn = button(t("sessions.reportPdf"), () => busy(pdfBtn, () => saveAs("pdf", (path) => api.saveReportPdf(path, html, getLang() === "en-US", policy))), "primary", {
     title: t("sessions.reportPdfDesc"),
     "data-debug-action": "save-report-pdf",
   });

@@ -3,7 +3,7 @@ import { api } from "./api";
 import { changeExportPrivacy, exportPrivacy, loadExportPrivacy, onPrivacyChange, privacyPending, privateTextFilter, setExportPrivacy } from "./privacy";
 
 vi.mock("./api", () => ({ api: { getPrivacy: vi.fn(), setPrivacy: vi.fn() } }));
-const full = { effective: "full", persisted: "full", pending: false, diaryConfirmed: true } as const;
+const full = { privacyRevision: 1, effective: "full", persisted: "full", pending: false, diaryConfirmed: true } as const;
 const safe = { ...full, effective: "private", persisted: "private" } as const;
 
 describe("privacy changes", () => {

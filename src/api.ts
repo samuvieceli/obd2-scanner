@@ -388,7 +388,13 @@ export interface Finding {
   codes?: string[];
 }
 
+export interface ExportPolicy {
+  expectedPrivacy: "private" | "full";
+  privacyRevision: number;
+}
+
 export interface PrivacyStatus {
+  privacyRevision: number;
   effective: "private" | "full";
   persisted: "private" | "full" | null;
   diaryConfirmed: boolean;
@@ -636,11 +642,11 @@ export const api = {
   pickExport: (name: string) => invoke<string | null>("pick_export", { name }),
   loadSession: (path: string) => receiveSession(invoke<SessionLoad>("load_session", { path })),
   interpretFrames: (frames: Session["frames"]) => invoke<Finding[]>("interpret_frames", { frames }),
-  saveFile: (path: string, data: number[]) => invoke<void>("save_file", { path, data }),
-  saveText: (path: string, text: string) => invoke<void>("save_text", { path, text }),
+  saveFile: (path: string, data: number[], policy: ExportPolicy) => invoke<void>("save_file", { path, data, policy }),
+  saveText: (path: string, text: string, policy: ExportPolicy) => invoke<void>("save_text", { path, text, policy }),
   /** Saves a report page as a PDF file, with the same layout as on screen. */
-  saveReportPdf: (path: string, html: string, letter: boolean) =>
-    invoke<void>("save_report_pdf", { path, html, letter }),
+  saveReportPdf: (path: string, html: string, letter: boolean, policy: ExportPolicy) =>
+    invoke<void>("save_report_pdf", { path, html, letter, policy }),
   debugStatus: () => invoke<DebugStatus>("debug_status"),
   debugSet: (enabled: boolean, vehicle?: HistoryVehicle) => invoke<DebugStatus>("debug_set", { enabled, vehicle }),
   debugHistoryVehicle: (vehicle: HistoryVehicle, connectionId: number, linkRevision: number) =>

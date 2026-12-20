@@ -89,7 +89,7 @@ beforeEach(() => {
   mocks.historyReadReport.mockResolvedValue({});
   mocks.historyLoadRecording.mockResolvedValue({ frames: [{ t: 0, values: {} }] });
   mocks.historyRevealPath.mockResolvedValue("C:\\Historico\\item");
-  mocks.getPrivacy.mockResolvedValue({ effective: "private", persisted: "private", pending: false, diaryConfirmed: true });
+  mocks.getPrivacy.mockResolvedValue({ privacyRevision: 7, effective: "private", persisted: "private", pending: false, diaryConfirmed: true });
   mocks.confirmSheet.mockResolvedValue(true);
   Object.defineProperty(globalThis.navigator, "clipboard", { value: { writeText: mocks.writeText.mockResolvedValue(undefined) }, configurable: true });
 });
@@ -148,7 +148,7 @@ describe("history actions matrix across the 5 connection/privacy states", () => 
 
     btns.get(t("sessions.reportHtml"))![0].click();
     await flush();
-    expect(mocks.saveText).toHaveBeenCalledWith("C:\\Exports\\relatorio.html", expect.any(String));
+    expect(mocks.saveText).toHaveBeenCalledWith("C:\\Exports\\relatorio.html", expect.any(String), { expectedPrivacy: "private", privacyRevision: 7 });
     expect(mocks.historySave).not.toHaveBeenCalled();
   });
 

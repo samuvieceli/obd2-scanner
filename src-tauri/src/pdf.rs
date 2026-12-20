@@ -9,7 +9,7 @@
 //! when the PDF is done, or when it fails, and what a crash left behind is
 //! removed when the program starts again.
 
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 
 use crate::{AppState, CmdError, CmdResult, blocking, files};
 
@@ -101,29 +101,52 @@ fn find_head_insert_pos(html: &str) -> Option<usize> {
             i = i + 4 + end + 3;
             continue;
         }
-        if bytes.len() >= i + 5 && bytes[i..i + 5].eq_ignore_ascii_case(b"<head") {
-            let after = i + 5;
-            if matches!(
-                bytes.get(after).copied(),
-                Some(b'>' | b' ' | b'\t' | b'\r' | b'\n')
-            ) {
-                let mut j = after;
-                let mut quote: Option<u8> = None;
-                while j < bytes.len() {
-                    let b = bytes[j];
-                    match quote {
-                        Some(q) if b == q => quote = None,
-                        Some(_) => {}
-                        None if b == b'"' || b == b'\'' => quote = Some(b),
-                        None if b == b'>' => return Some(j + 1),
-                        None => {}
-                    }
-                    j += 1;
+        let start = i + 1;
+        if !bytes.get(start)?.is_ascii_alphabetic() {
+            i += 1;
+            continue;
+        }
+        let boundary = |b: &u8| b.is_ascii_whitespace() || matches!(b, b'>' | b'/');
+        let end = start + bytes[start..].iter().position(boundary)?;
+        let name = &bytes[start..end];
+        i = tag_end(bytes, end)?;
+        if name.eq_ignore_ascii_case(b"head") {
+            return Some(i);
+        }
+        // A literal tag in raw text or RCDATA is not a place to insert a policy.
+        if [
+            "title", "style", "script", "textarea", "xmp", "noembed", "noscript", "iframe",
+        ]
+        .iter()
+        .any(|s| name.eq_ignore_ascii_case(s.as_bytes()))
+        {
+            loop {
+                let close = i + html[i..].find("</")? + 2;
+                let after = close + name.len();
+                if bytes.get(close..after)?.eq_ignore_ascii_case(name)
+                    && boundary(bytes.get(after)?)
+                {
+                    i = tag_end(bytes, after)?;
+                    break;
                 }
-                return None;
+                i = close;
             }
         }
-        i += 1;
+    }
+    None
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn tag_end(bytes: &[u8], start: usize) -> Option<usize> {
+    let mut quote = None;
+    for (offset, &b) in bytes[start..].iter().enumerate() {
+        match quote {
+            Some(q) if b == q => quote = None,
+            Some(_) => {}
+            None if b == b'"' || b == 39 => quote = Some(b),
+            None if b == b'>' => return Some(start + offset + 1),
+            None => {}
+        }
     }
     None
 }
@@ -159,12 +182,16 @@ pub async fn save_report_pdf(
     path: String,
     html: String,
     letter: bool,
+    policy: files::ExportPolicy,
 ) -> CmdResult<()> {
     crate::check_not_demo_export(&state)?;
     if html.len() > MAX_HTML {
         return Err(CmdError::other("file", "report too large"));
     }
     let path = files::write_grant(&state, &path, &["pdf"])?;
+    policy
+        .validate(&state)
+        .map_err(|e| CmdError::other("file", e))?;
     let (width, height) = if letter { LETTER } else { A4 };
     let pdf = render(&app, html, width, height).await?;
     blocking(move || {
@@ -172,18 +199,19 @@ pub async fn save_report_pdf(
         if pdf.metadata().map_or(true, |m| m.len() < 8) {
             return Err(CmdError::other("file", "empty PDF"));
         }
-        files::copy_atomic(&pdf, &path).map_err(|e| CmdError::other("file", e))?;
+        policy
+            .write(&app.state::<AppState>(), &path, |out| {
+                std::io::copy(&mut std::fs::File::open(&pdf)?, out).map(|_| ())
+            })
+            .map_err(|e| CmdError::other("file", e))?;
         crate::debug::saved("pdf", &path);
         Ok(())
     })
     .await
 }
 
-fn work_dir_for(portable_dir: Option<&std::path::Path>) -> std::path::PathBuf {
-    match portable_dir {
-        Some(dir) => dir.join("tmp-pdf"),
-        None => std::env::temp_dir().join("obd2-scanner-pdf"),
-    }
+fn work_dir_for(data_dir: &std::path::Path) -> std::path::PathBuf {
+    data_dir.join("tmp-pdf")
 }
 
 /// WebView2 user data directory for the secondary hidden PDF window.
@@ -194,24 +222,12 @@ fn webview_data_dir_for(portable_dir: Option<&std::path::Path>) -> Option<std::p
     portable_dir.map(std::path::Path::to_path_buf)
 }
 
-#[cfg(test)]
-fn work_dir() -> std::path::PathBuf {
-    work_dir_for(crate::portable::data_dir().as_deref())
-}
-
-fn clean_leftovers_for(portable_dir: Option<&std::path::Path>) {
-    let dir = work_dir_for(portable_dir);
-    let _ = std::fs::remove_dir_all(&dir);
-    let temp = work_dir_for(None);
-    if temp != dir {
-        let _ = std::fs::remove_dir_all(temp);
+/// Remove crash leftovers in the current installation and the legacy temporary folder.
+pub fn clean_leftovers(data_dir: Option<&std::path::Path>, temp: &std::path::Path) {
+    if let Some(dir) = data_dir {
+        let _ = std::fs::remove_dir_all(work_dir_for(dir));
     }
-}
-
-/// Removes what a crash left in the work folder (the report page holds the
-/// chassis number). Called once when the program starts, before any PDF.
-pub fn clean_leftovers() {
-    clean_leftovers_for(crate::portable::data_dir().as_deref());
+    let _ = std::fs::remove_dir_all(temp.join("obd2-scanner-pdf"));
 }
 
 /// Prints `html` to a temporary PDF and returns its path.
@@ -239,8 +255,16 @@ async fn render(
     use tauri::webview::PageLoadEvent;
     use tauri::{WebviewUrl, WebviewWindowBuilder};
 
-    let portable_dir = crate::portable::data_dir();
-    let dir = work_dir_for(portable_dir.as_deref());
+    let portable = app.state::<crate::PortableData>();
+    let portable_dir = &portable.0;
+    let dir = app
+        .state::<AppState>()
+        .data_dir
+        .lock()
+        .map_err(|_| CmdError::other("file", "data directory unavailable"))?
+        .as_deref()
+        .map(work_dir_for)
+        .ok_or_else(|| CmdError::other("file", "data directory unavailable"))?;
     let id = uuid::Uuid::new_v4().simple().to_string();
     let page = dir.join(format!("{id}.html"));
     let pdf = dir.join(format!("{id}.pdf"));
@@ -432,13 +456,34 @@ mod tests {
 
     #[test]
     fn leftovers_of_a_crash_are_removed_at_start() {
-        let dir = work_dir();
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("left.html"), "<p>9BWZZZ377VT004251</p>").unwrap();
-        clean_leftovers();
-        assert!(!dir.exists());
-        // Nothing to remove is not an error.
-        clean_leftovers();
+        let base = std::env::temp_dir().join(format!("obd2-pdf-{}", uuid::Uuid::new_v4()));
+        let local = base.join("local");
+        let dir = work_dir_for(&local);
+        assert_eq!(dir, local.join("tmp-pdf"));
+        let legacy = base.join("obd2-scanner-pdf");
+        for path in [&dir, &legacy] {
+            std::fs::create_dir_all(path).unwrap();
+            std::fs::write(path.join("left.html"), "sample").unwrap();
+        }
+        clean_leftovers(Some(&local), &base);
+        assert!(!dir.exists() && !legacy.exists());
+        clean_leftovers(Some(&local), &base);
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn ignores_head_in_text_and_attributes() {
+        for tag in [
+            "TITLE", "style", "script", "textarea", "xmp", "noembed", "noscript", "iframe",
+        ] {
+            let fake = format!("<{tag} data-x='>'>é</{tag}x><head>");
+            assert!(inject_csp(&fake).starts_with(PDF_CSP_META));
+            let real = format!(
+                "{fake}</{} ><div x='<head>'><Head>",
+                tag.to_ascii_lowercase()
+            );
+            assert_eq!(inject_csp(&real), format!("{real}{PDF_CSP_META}"));
+        }
     }
 
     #[test]
@@ -497,7 +542,7 @@ mod tests {
     fn portable_mode_routes_webview_data_dir_and_cleans_leftovers() {
         let base = std::env::temp_dir().join(format!("obd2-pdf-port-{}", uuid::Uuid::new_v4()));
         let portable = base.join("OBD2-Scanner-dados");
-        let work = work_dir_for(Some(&portable));
+        let work = work_dir_for(&portable);
         assert_eq!(work, portable.join("tmp-pdf"));
         assert_eq!(
             webview_data_dir_for(Some(&portable)),
@@ -508,7 +553,7 @@ mod tests {
         std::fs::create_dir_all(&work).unwrap();
         std::fs::write(work.join("crash.html"), "<p>9BWZZZ377VT004251</p>").unwrap();
         std::fs::write(work.join("crash.pdf"), "%PDF-1.4").unwrap();
-        clean_leftovers_for(Some(&portable));
+        clean_leftovers(Some(&portable), &base);
         assert!(!work.exists());
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -552,16 +597,6 @@ mod tests {
         assert!(kept.exists());
 
         std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn work_dir_uses_portable_folder_when_portable_mode_active() {
-        let portable = std::path::PathBuf::from(r"C:\USB\OBD2-Scanner-dados");
-        assert_eq!(work_dir_for(Some(&portable)), portable.join("tmp-pdf"));
-        assert_eq!(
-            work_dir_for(None),
-            std::env::temp_dir().join("obd2-scanner-pdf")
-        );
     }
 
     #[test]

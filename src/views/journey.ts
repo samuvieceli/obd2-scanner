@@ -2,6 +2,7 @@
 // cost and why (consumption and efficiency only), with a report (PDF),
 // spreadsheet (CSV) and image card. Saved recordings can be analysed the
 // same way. The automatic trip history (every drive) is at the bottom.
+import { exportPolicy } from "../privacy";
 import { pickExport, pickRecording } from "../file-dialog";
 import { api, type Session } from "../api";
 import { drivesOf, fuelGroup, usualKmPerL } from "../drives";
@@ -452,10 +453,11 @@ export function mount(root: HTMLElement) {
 
     const report = () => openReport(buildJourneyReportHtml(m, a, log, state.appVersion), "obd2-viagem", undefined, false, !canImportVehicleData(), undefined, current);
     const csv = async () => {
+      const policy = exportPolicy();
       if (!allowed()) return toast(t("carSave.importBlocked"), "info");
       const path = await pickExport(`obd2-viagem-${timestampForFile()}.csv`);
       if (!path || !allowed()) return;
-      await api.saveText(path, buildJourneyCsv(m, log));
+      await api.saveText(path, buildJourneyCsv(m, log), policy);
       if (allowed()) toast(t("common.saved", { path }), "ok");
     };
     const image = async () => {

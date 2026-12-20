@@ -13,6 +13,9 @@ export function exportPrivacy(): "private" | "full" {
 }
 
 let revision = 0;
+// Rust owns the publication revision. The UI counter also tracks local invalidations.
+let backendRevision = 0;
+export const exportPolicy = () => ({ expectedPrivacy: current, privacyRevision: backendRevision });
 let pending = false;
 let saving = false;
 const observers = new Set<() => void>();
@@ -37,6 +40,7 @@ export function setExportPrivacy(privacy: "private" | "full") {
 }
 
 function applyStatus(status: PrivacyStatus) {
+  backendRevision = status.privacyRevision;
   pending = status.pending || !status.diaryConfirmed || status.persisted !== status.effective;
   current = !pending && status.effective === "full" ? "full" : "private";
   notify();
