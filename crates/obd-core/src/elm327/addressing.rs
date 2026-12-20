@@ -215,7 +215,9 @@ impl Elm327 {
     /// Note: does not require an explicit `"OK"` line (some clones omit it).
     pub(super) fn at_required(&mut self, cmd: &str) -> Result<()> {
         let lines = self.command(cmd)?;
-        check_errors(&lines)?;
+        if !lines.is_empty() {
+            check_errors(&lines)?;
+        }
         if lines.iter().any(|l| l.trim() == "?") {
             return Err(ObdError::UnknownCommand);
         }

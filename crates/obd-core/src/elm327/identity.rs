@@ -287,8 +287,7 @@ mod tests {
         let sent = Arc::new(Mutex::new(Vec::new()));
         let t = ScriptedTransport::new()
             .expect("ATH1", "OK\r>")
-            .expect("090A", "LV RESET\r>")
-            .expect("ATH0", "OK\r>");
+            .expect("090A", "LV RESET\r>");
         let mut elm = Elm327::new(
             Box::new(RecordingTransport {
                 inner: t,

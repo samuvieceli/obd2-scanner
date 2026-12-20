@@ -256,14 +256,14 @@ impl Elm327 {
         };
         let messages = if headed.is_empty() {
             assemble_messages(&lines)
-        } else if let Some(receive) = u32::from_str_radix(&to.receive, 16).ok() {
+        } else {
+            // Fail closed if `to.receive` is empty/invalid: never mix replies from another ECU.
+            let receive = u32::from_str_radix(&to.receive, 16).ok();
             headed
                 .into_iter()
-                .filter(|(sender, _)| *sender == receive)
+                .filter(|(sender, _)| Some(*sender) == receive)
                 .map(|(_, message)| message)
                 .collect()
-        } else {
-            headed.into_iter().map(|(_, message)| message).collect()
         };
         filter_responses(messages, service, id)
     }

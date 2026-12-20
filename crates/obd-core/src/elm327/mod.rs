@@ -615,6 +615,9 @@ impl Elm327 {
             self.restore_headers = false;
             self.live_route = None;
             self.clear_route_state();
+            if !self.optimization.is_standard() {
+                self.optimization_event = Some(crate::optimize::reason::FALLBACK);
+            }
             self.drop_optimization_to_standard();
         }
         Ok(reply)

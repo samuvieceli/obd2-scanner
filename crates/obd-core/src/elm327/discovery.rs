@@ -370,7 +370,10 @@ impl Elm327 {
                 self.info.remembered_protocol = Some(true);
                 return Ok(Some(first));
             }
-            Err(error) if self.link_lost() || !Self::worth_retrying(&error) => {
+            Err(error)
+                if self.link_lost()
+                    || matches!(error, ObdError::AdapterReset | ObdError::NotConnected) =>
+            {
                 return Err(error);
             }
             _ => {}
@@ -413,7 +416,12 @@ impl Elm327 {
             }
             match self.first_contact(per_try) {
                 Ok(f) => return Ok(f),
-                Err(e) if self.link_lost() || !Self::worth_retrying(&e) => return Err(e),
+                Err(e)
+                    if self.link_lost()
+                        || matches!(e, ObdError::AdapterReset | ObdError::NotConnected) =>
+                {
+                    return Err(e);
+                }
                 Err(e) => last = e,
             }
         }
