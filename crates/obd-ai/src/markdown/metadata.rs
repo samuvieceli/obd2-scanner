@@ -156,8 +156,7 @@ fn compact_diagnostics(snapshot: &Snapshot) -> Value {
 }
 
 fn block_index(session: &Session) -> Vec<Value> {
-    session
-        .frames
+    super::ordered_frames(session)
         .chunk_by(|a, b| a.t_ms / BLOCK_MS == b.t_ms / BLOCK_MS)
         .enumerate()
         .map(|(idx, frames)| {
@@ -199,7 +198,7 @@ pub(super) fn summary(session: &Session, report: &RecordingReport) -> Value {
         "session": {
             "started_at": iso_utc(session.started_at_unix_ms),
             "started_at_unix_ms": session.started_at_unix_ms,
-            "last_frame_ms": session.frames.last().map(|f| f.t_ms),
+            "last_frame_ms": session.frames.iter().map(|f|f.t_ms).max(),
             "frame_count": session.frames.len(),
         },
         "block_index": block_index(session),
@@ -278,7 +277,8 @@ pub(super) fn pid_support_snapshots(session: &Session) -> Vec<Value> {
     session
         .diagnostics
         .iter()
-        .filter_map(|snapshot| {
+        .enumerate()
+        .filter_map(|(index, snapshot)| {
             let adapter = snapshot.vehicle.as_ref()?.get("adapter")?;
             let ids = adapter.get("supported_pids")?.as_array()?;
             let (announced, ranges): (Vec<_>, Vec<_>) = ids
@@ -308,7 +308,7 @@ pub(super) fn pid_support_snapshots(session: &Session) -> Vec<Value> {
                     "same_as_start_pids": true,
                 }));
             }
-            if first_signature.is_none() {
+            if index == 0 {
                 first_signature = Some(sig.clone());
             }
             Some(json!({

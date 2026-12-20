@@ -170,7 +170,7 @@ pub fn valid_session(id: &str) -> bool {
             _ => c.is_ascii_digit(),
         });
     base && (b.len() == 19
-        || (b.len() <= 22
+        || (b.len() <= 24
             && b[19] == b'_'
             && b[20..].iter().all(u8::is_ascii_digit)
             && b.len() > 20))
@@ -188,6 +188,7 @@ mod tests {
         assert_eq!(session_name(ms), "2026-12-01_17-03-12");
         assert!(valid_session("2026-12-01_17-03-12"));
         assert!(valid_session("2026-12-01_17-03-12_2"));
+        assert!(valid_session("2026-12-01_17-03-12_1000"));
         for bad in [
             "",
             "..",
