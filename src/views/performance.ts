@@ -362,6 +362,7 @@ export function mount(root: HTMLElement) {
     rateEl.textContent = "";
     renderCards();
   }, 250);
+  let lastRecordingId: string | null = state.recording.recording ? state.recording.activeId : null;
   const offs = [
     on("frame", onFrame),
     on("units", refresh),
@@ -397,7 +398,13 @@ export function mount(root: HTMLElement) {
         void applyPolling("performance").catch((error) => toast(errorText(error), "error"));
       }
     }),
-    on("recording", () => { if (state.recording.recording) note({ state: precise ? "armed" : "selected" }); }),
+    on("recording", () => {
+      const nextId = state.recording.recording ? state.recording.activeId : null;
+      if (nextId && nextId !== lastRecordingId) {
+        note({ state: precise ? "armed" : "selected" });
+      }
+      lastRecordingId = nextId;
+    }),
     leaveOnDisconnect(t("perf.interrupted")),
   ];
   return () => {

@@ -182,10 +182,12 @@ function profilesSection(offs: (() => void)[]): HTMLElement {
               if (!removeArmed) {
                 removeArmed = true;
                 toast(t("profiles.removeConfirm", { name: p.name }), "info");
-                setTimeout(() => (removeArmed = false), 4000);
+                window.clearTimeout(removeTimer);
+                removeTimer = window.setTimeout(() => (removeArmed = false), 4000);
                 return;
               }
               removeArmed = false;
+              window.clearTimeout(removeTimer);
               await busy(event.currentTarget as HTMLButtonElement, async () => {
                 if (state.connection !== "disconnected" || state.deletingProfile) return;
                 if (activeJourney?.meta.profileId === p.id) {
@@ -315,6 +317,11 @@ function profilesSection(offs: (() => void)[]): HTMLElement {
         h(
           "select",
           { onchange: (e: Event) => {
+            if (state.deletingProfile || (notSaving() && !isDemo())) {
+              toast(t("carSave.importBlocked"), "info");
+              render();
+              return;
+            }
             saveProfile({ fuel: (e.target as HTMLSelectElement).value as FuelType });
             emit("profile");
           } },
@@ -325,6 +332,8 @@ function profilesSection(offs: (() => void)[]): HTMLElement {
     );
   };
   let removeArmed = false;
+  let removeTimer = 0;
+  offs.push(() => window.clearTimeout(removeTimer));
   render();
   // Only connecting or disconnecting changes the lock: no re-render (and lost
   // typing) on the other connection news.
@@ -740,14 +749,24 @@ function developerSection(offs: (() => void)[]): HTMLElement {
     checked: prefs().developerMode,
     onchange: () => {
       const next = toggle.checked;
-      savePrefs({ developerMode: next });
-      emit("prefs");
       if (!next && debugOn()) {
+        toggle.disabled = true;
         void api.debugSet(false).then(() => {
           setDebugOn(false);
+          savePrefs({ developerMode: false });
+          emit("prefs");
           emit("history");
-        }).catch((e) => toast(errorText(e), "error"));
+          render();
+        }).catch((e) => {
+          toggle.checked = prefs().developerMode;
+          toast(errorText(e), "error");
+        }).finally(() => {
+          toggle.disabled = false;
+        });
+        return;
       }
+      savePrefs({ developerMode: next });
+      emit("prefs");
       render();
     },
   });

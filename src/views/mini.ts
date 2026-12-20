@@ -82,7 +82,7 @@ export async function exitMini() {
 export async function enterMini() {
   if (root) return;
   opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-  const keys = initialKeys();
+  let keys = initialKeys();
   const cells = new Map<string, HTMLElement>();
   const rows = new Map<string, HTMLElement>();
   const warm = h("span", { class: "warm-badge", hidden: true });
@@ -136,6 +136,11 @@ export async function enterMini() {
     on("connection", checkLive),
     on("playback", checkLive),
     on("alerts", () => update()),
+    on("units", render),
+    on("live-keys", () => {
+      keys = initialKeys();
+      render();
+    }),
     () => cancelAnimationFrame(raf),
   ];
   windowTransition = windowTransition.then(() => shrink(Math.max(1, keys.length)));
