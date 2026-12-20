@@ -24,6 +24,7 @@ OBD2 Scanner - portable version
 While this file sits next to OBD2-Scanner.exe, settings and data are kept in
 the "OBD2-Scanner-dados" folder right here, so the whole folder can travel on
 a USB stick. Delete this file to use the normal Windows folder instead.
+Recordings (CSV/JSON) and reports are saved wherever you choose.
 Requires Microsoft Edge WebView2 (included in Windows 10 and 11).
 To remove: delete the whole folder.
 If an old version (up to 2026-12-05) was linked to Claude Desktop, that link no
