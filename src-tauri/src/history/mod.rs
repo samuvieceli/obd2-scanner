@@ -108,6 +108,8 @@ pub(crate) struct HistoryVehicle {
     pub vin: Option<String>,
     pub profile_id: Option<String>,
     pub profile_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub previous_profile_names: Vec<String>,
     pub time_zone: Option<String>,
     pub demo: bool,
 }
@@ -161,6 +163,16 @@ impl HistoryVehicle {
             && self.belongs_to(profile)
             && self.profile_name != profile.profile_name
         {
+            const MAX_PREVIOUS_NAMES: usize = 20;
+            if let Some(old) = self.profile_name.take()
+                && !old.trim().is_empty()
+                && !self.previous_profile_names.iter().any(|n| n == &old)
+            {
+                if self.previous_profile_names.len() >= MAX_PREVIOUS_NAMES {
+                    self.previous_profile_names.remove(0);
+                }
+                self.previous_profile_names.push(old);
+            }
             self.profile_name.clone_from(&profile.profile_name);
             return true;
         }
@@ -1119,6 +1131,7 @@ mod tests {
             profile_id: None,
             profile_name: None,
             time_zone: None,
+            ..Default::default()
         };
         let id = record(&state, now - 5_000, unidentified);
         build_derived_artifacts(&state, &id, None, Privacy::Private, true, |_| {}).unwrap();
@@ -1942,5 +1955,38 @@ mod tests {
         assert_eq!(read_history_report(&app, &full_id).unwrap().frames, 9999);
 
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn rename_if_owned_tracks_previous_names_deduped_and_capped() {
+        let mut v = HistoryVehicle {
+            profile_id: Some("p1".into()),
+            profile_name: Some("Nome 0".into()),
+            ..Default::default()
+        };
+        let target = |name: &str| HistoryVehicle {
+            profile_id: Some("p1".into()),
+            profile_name: Some(name.into()),
+            ..Default::default()
+        };
+
+        assert!(v.rename_if_owned(&target("Nome 1")));
+        assert_eq!(v.previous_profile_names, vec!["Nome 0"]);
+
+        // Renaming back to an already-recorded name must not duplicate it.
+        assert!(v.rename_if_owned(&target("Nome 0")));
+        assert!(v.rename_if_owned(&target("Nome 2")));
+        assert_eq!(v.previous_profile_names, vec!["Nome 0", "Nome 1"]);
+
+        // Same name is a no-op.
+        assert!(!v.rename_if_owned(&target("Nome 2")));
+
+        // Cap at 20 previous names, dropping oldest first.
+        for i in 3..=25 {
+            assert!(v.rename_if_owned(&target(&format!("Nome {i}"))));
+        }
+        assert_eq!(v.previous_profile_names.len(), 20);
+        assert_eq!(v.previous_profile_names.first().unwrap(), "Nome 5");
+        assert_eq!(v.previous_profile_names.last().unwrap(), "Nome 24");
     }
 }

@@ -227,6 +227,7 @@ struct Snapshot {
 pub struct Export<'a> {
     pub vin: Option<&'a str>,
     pub profile_name: Option<&'a str>,
+    pub extra_names: &'a [&'a str],
     pub session: Option<&'a Session>,
     pub report: Option<&'a RecordingReport>,
     pub annotations: &'a [Annotation<'a>],
@@ -243,6 +244,7 @@ impl Export<'_> {
 
     fn snapshot(&self, captured: Option<read::DebugCapture>) -> Result<Snapshot> {
         let mut r = Redactor::for_export(self.privacy, self.profile_name, self.vin);
+        r.add_names(self.extra_names.iter().copied());
         if let Some(s) = self.session {
             r.learn(&serde_json::json!({"vehicle": s.vehicle, "diagnostics": s.diagnostics, "events": s.events}));
         }
@@ -880,6 +882,7 @@ mod tests {
         let export = Export {
             vin: Some("9BWAB45UXRT000123"),
             profile_name: Some("Onix de teste"),
+            extra_names: &[],
             session: Some(&session),
             report: Some(&precomputed),
             annotations: &[Annotation::Marker {
@@ -999,6 +1002,7 @@ mod tests {
             let mut export = Export {
                 vin: None,
                 profile_name: Some("OutroNome"),
+                extra_names: &[],
                 session: Some(&session),
                 report: None,
                 annotations: &[],
@@ -1055,6 +1059,7 @@ mod tests {
         let export = Export {
             vin: Some(vin),
             profile_name: Some("Meu Onix"),
+            extra_names: &[],
             session: None,
             report: None,
             annotations: &[],
@@ -1107,6 +1112,7 @@ mod tests {
         let export = Export {
             vin: None,
             profile_name: None,
+            extra_names: &[],
             session: Some(&session),
             report: Some(&report),
             annotations: &[],
@@ -1140,6 +1146,41 @@ mod tests {
             "derived"
         );
         assert_eq!(ctx_json["channel_catalog"]["calc_economy"]["unit"], "km/L");
+    }
+
+    #[test]
+    fn extra_names_are_redacted_only_in_private_mode() {
+        let session = Session::default();
+        let make = |privacy| Export {
+            vin: None,
+            profile_name: Some("NomeAtual"),
+            extra_names: &["ApelidoAntigo"],
+            session: Some(&session),
+            report: None,
+            annotations: &[Annotation::Marker {
+                time_ms: 0,
+                name: "nota sobre ApelidoAntigo e NomeAtual",
+            }],
+            debug: None,
+            debug_jsonl: None,
+            privacy,
+            portuguese: true,
+        };
+        let priv_exp = make(Privacy::Private);
+        let priv_summary = priv_exp.summary().unwrap();
+        let mut priv_md = Vec::new();
+        priv_exp.write(&mut priv_md, &priv_summary).unwrap();
+        let priv_md = String::from_utf8(priv_md).unwrap();
+        assert!(!priv_md.contains("ApelidoAntigo"));
+        assert!(!priv_md.contains("NomeAtual"));
+
+        let full_exp = make(Privacy::Full);
+        let full_summary = full_exp.summary().unwrap();
+        let mut full_md = Vec::new();
+        full_exp.write(&mut full_md, &full_summary).unwrap();
+        let full_md = String::from_utf8(full_md).unwrap();
+        assert!(full_md.contains("ApelidoAntigo"));
+        assert!(full_md.contains("NomeAtual"));
     }
 
     fn uuid_simple() -> String {
