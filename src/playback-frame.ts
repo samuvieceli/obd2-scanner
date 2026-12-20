@@ -5,7 +5,7 @@ type TimedFrame = Pick<LiveFrame, "values" | "t_ms" | "speed_age_ms" | "sample_a
 /** Rust's Values stores ages in ASCII key order, regardless of JSON insertion order. */
 export function sampleAges(frame: TimedFrame): Record<string, number> {
   const ages: Record<string, number> = {};
-  if (frame.speed_age_ms != null) ages.speed = frame.speed_age_ms;
+  if (frame.speed_age_ms != null && Number.isFinite(frame.speed_age_ms) && frame.speed_age_ms >= 0) ages.speed = frame.speed_age_ms;
   const samples = frame.sample_ages_ms;
   if (samples?.length) {
     const keys = Object.keys(frame.values).sort();

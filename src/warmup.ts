@@ -19,7 +19,7 @@ export const HOT_FROM_C = 108;
 
 /** Warm-up state, or undefined without a coolant reading. */
 export function warmState(coolant: number | undefined, oil?: number, hotFromC = HOT_FROM_C): WarmState | undefined {
-  if (coolant === undefined) return undefined;
+  if (coolant === undefined || !Number.isFinite(coolant)) return undefined;
   if (coolant >= hotFromC) return "hot";
   if (coolant < COLD_BELOW_C) return "cold";
   if (coolant < READY_FROM_C) return "warming";

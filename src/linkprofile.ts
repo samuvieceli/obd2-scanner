@@ -185,7 +185,7 @@ export function readyFor(recipes: readonly LinkRecipe[], here: LinkFit): LinkRec
 /** A profile filled from a test (replaces the one of the same adapter and car). */
 export function profileFromTest(report: LinkTestReport, adapter: string, car: { id: string; name: string }, now = Date.now(), fit: LinkFit = EMPTY_FIT): LinkProfile {
   return {
-    id: `l${now.toString(36)}`,
+    id: `l${globalThis.crypto?.randomUUID?.() ?? now.toString(36)}`,
     name: `${adapter} - ${car.name}`,
     adapter,
     carProfile: car.id,
@@ -201,7 +201,7 @@ export function profileFromTest(report: LinkTestReport, adapter: string, car: { 
 
 /** A ready-made profile put to use for this adapter and car (keeps its trust and numbers). */
 export function adoptRecipe(r: LinkRecipe, adapter: string, carProfile: string, now = Date.now()): LinkProfile {
-  return { ...r, fit: { ...r.fit }, rule: { ...r.rule }, id: `l${now.toString(36)}`, adapter, carProfile, from: r.id };
+  return { ...r, fit: { ...r.fit }, rule: { ...r.rule }, id: `l${globalThis.crypto?.randomUUID?.() ?? now.toString(36)}`, adapter, carProfile, from: r.id };
 }
 
 export function withProfile(list: LinkProfile[], p: LinkProfile): LinkProfile[] {
@@ -293,7 +293,7 @@ export type LinkFileError = "size" | "json" | "format" | "version" | "fields";
 const round1 = (n: number) => Math.round(n * 10) / 10;
 
 /** "2026-12-01": only the day of the measurement goes in the file. */
-const dayOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+const dayOf = (ms: number) => !Number.isFinite(new Date(ms).getTime()) ? "" : new Date(ms).toISOString().slice(0, 10);
 
 export function toLinkFile(r: LinkRecipe, fit: LinkFit = r.fit): LinkFile {
   const clean = Object.fromEntries(Object.entries(fit).map(([k, v]) => [k, cleanText(v)])) as unknown as LinkFit;
@@ -359,7 +359,7 @@ export function parseLinkFile(text: string, now = Date.now()): { recipe: LinkRec
   // Only CAN cars were measured; a version is needed to match an adapter.
   if (!/^[6-9]$/.test(f.protocol) || !f.adapterVersion.trim()) return { error: "fields" };
   const testedAt = Date.parse(`${measured.date}T12:00:00Z`);
-  if (!Number.isFinite(testedAt) || testedAt < Date.UTC(2020, 0, 1) || testedAt > now + 86_400_000) return { error: "fields" };
+  if (!Number.isFinite(testedAt) || dayOf(testedAt) !== measured.date || testedAt < Date.UTC(2020, 0, 1) || testedAt > now + 86_400_000) return { error: "fields" };
   const clean: LinkFit = { adapterName: cleanText(f.adapterName), adapterVersion: cleanText(f.adapterVersion), protocol: f.protocol, make: cleanText(f.make), model: cleanText(f.model) };
   return {
     recipe: {

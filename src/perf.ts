@@ -184,6 +184,7 @@ export class PerfDetector {
 
   /** Feeds one speed sample; returns the runs that finished with it. */
   push(t: number, raw: number): PerfResult[] {
+    if (!Number.isFinite(t)) return [];
     const v = this.filter.push(t, raw);
     if (v === undefined) return [];
     const prev = this.last;
