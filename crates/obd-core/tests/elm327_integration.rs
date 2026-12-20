@@ -80,7 +80,9 @@ fn full_session_against_simulator() {
             Err(ObdError::Refused("engine_running"))
         ));
         assert_eq!(elm.read_stored_dtcs().unwrap().len(), 2);
-        elm.checked_command("ATSIMOFF").unwrap();
+        let off = obd_core::safety::CheckedCommand::new_for_demo("ATSIMOFF").unwrap();
+        elm.send_checked(&off, std::time::Duration::from_millis(300))
+            .unwrap();
         elm.clear_dtcs().unwrap();
         assert!(elm.read_stored_dtcs().unwrap().is_empty());
         let r = elm.read_readiness().unwrap();
@@ -793,7 +795,8 @@ fn records_rejected_at_commands_and_clone_version() {
 fn recovers_from_a_frozen_clone() {
     use obd_core::health::{Action, LinkHealth, Outcome};
     let mut elm = demo(true);
-    elm.raw_command("ATSIMHANG", std::time::Duration::from_millis(300))
+    let hang = obd_core::safety::CheckedCommand::new_for_demo("ATSIMHANG").unwrap();
+    elm.send_checked(&hang, std::time::Duration::from_millis(300))
         .unwrap();
     // The worker would see three silent requests in a row and recover.
     let mut health = LinkHealth::new();
@@ -812,7 +815,8 @@ fn recovers_from_a_frozen_clone() {
 #[test]
 fn notices_an_adapter_that_rebooted() {
     let mut elm = demo(false);
-    elm.raw_command("ATSIMRESET", std::time::Duration::from_millis(300))
+    let reset = obd_core::safety::CheckedCommand::new_for_demo("ATSIMRESET").unwrap();
+    elm.send_checked(&reset, std::time::Duration::from_millis(300))
         .unwrap();
     assert!(matches!(elm.read_pid(0x0D), Err(ObdError::AdapterReset)));
     elm.recover().expect("recover");
@@ -822,7 +826,8 @@ fn notices_an_adapter_that_rebooted() {
 #[test]
 fn fully_frozen_adapter_needs_a_reconnection() {
     let mut elm = demo(false);
-    elm.raw_command("ATSIMFREEZE", std::time::Duration::from_millis(300))
+    let freeze = obd_core::safety::CheckedCommand::new_for_demo("ATSIMFREEZE").unwrap();
+    elm.send_checked(&freeze, std::time::Duration::from_millis(300))
         .unwrap();
     assert!(matches!(elm.recover(), Err(ObdError::Connection(_))));
 }
@@ -830,10 +835,22 @@ fn fully_frozen_adapter_needs_a_reconnection() {
 #[test]
 fn dropped_link_is_flagged() {
     let mut elm = demo(false);
-    elm.raw_command("ATSIMDROP", std::time::Duration::from_millis(300))
+    let drop_cmd = obd_core::safety::CheckedCommand::new_for_demo("ATSIMDROP").unwrap();
+    elm.send_checked(&drop_cmd, std::time::Duration::from_millis(300))
         .unwrap();
     assert!(matches!(elm.read_pid(0x0C), Err(ObdError::Io(_))));
     assert!(elm.link_lost());
+}
+
+#[test]
+fn demo_only_atsim_is_refused_on_real_transport() {
+    let mut elm = demo(false);
+    elm.info.transport = "USB (COM4)".into();
+    let hang = obd_core::safety::CheckedCommand::new_for_demo("ATSIMHANG").unwrap();
+    assert!(matches!(
+        elm.send_checked(&hang, std::time::Duration::from_millis(300)),
+        Err(ObdError::Refused("blocked_unknown"))
+    ));
 }
 
 #[test]
@@ -1039,7 +1056,9 @@ fn fault_watch_notices_a_new_code() {
     );
     assert!(w.codes(&s, &p).is_empty());
 
-    elm.checked_command("ATSIMDTC").unwrap();
+    let dtc = obd_core::safety::CheckedCommand::new_for_demo("ATSIMDTC").unwrap();
+    elm.send_checked(&dtc, std::time::Duration::from_millis(300))
+        .unwrap();
     let r = elm.read_readiness().unwrap();
     assert!(w.status(r.mil_on, r.dtc_count), "the code count went up");
     let (s, p) = (

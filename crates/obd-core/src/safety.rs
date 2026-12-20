@@ -71,18 +71,41 @@ pub fn normalize(cmd: &str) -> String {
 /// A command that passed [`check_terminal_command`], normalized. Code
 /// outside the core can only send to the adapter through it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CheckedCommand(String);
+pub struct CheckedCommand(String, bool);
 
 impl CheckedCommand {
-    /// Checks `cmd` against the read-only filter.
+    /// Checks `cmd` against the read-only filter for real adapters.
     pub fn new(cmd: &str) -> Result<Self, Blocked> {
         check_terminal_command(cmd)?;
-        Ok(Self(normalize(cmd)))
+        Ok(Self(normalize(cmd), false))
+    }
+
+    /// Checks `cmd` for the built-in virtual car (Demo mode). Allows `ATSIM...`
+    /// simulated-fault buttons in addition to everything [`Self::new`] allows;
+    /// [`crate::elm327::Elm327::send_checked`] still refuses demo-only commands
+    /// on any non-Demo transport.
+    pub fn new_for_demo(cmd: &str) -> Result<Self, Blocked> {
+        let c = normalize(cmd);
+        if is_demo_command(&c) {
+            return Ok(Self(c, true));
+        }
+        Self::new(cmd)
     }
 
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    pub fn is_demo_only(&self) -> bool {
+        self.1
+    }
+}
+
+fn is_demo_command(normalized: &str) -> bool {
+    let Some(at) = normalized.strip_prefix("AT") else {
+        return false;
+    };
+    at.starts_with("SIM") && !at.contains("AT") && normalized.len() <= MAX_AT_LEN
 }
 
 pub fn check_terminal_command(cmd: &str) -> Result<(), Blocked> {
@@ -101,7 +124,7 @@ pub fn check_terminal_command(cmd: &str) -> Result<(), Blocked> {
             Some(rest) => !matches!(rest, "0" | "1" | "2"),
             None => at.contains("AT"),
         };
-        if glued {
+        if at.is_empty() || glued || at.starts_with("SIM") {
             return Err(Blocked::Unknown);
         }
         // Headers: only diagnostic addresses (requests from the tester to
@@ -127,8 +150,9 @@ pub fn check_terminal_command(cmd: &str) -> Result<(), Blocked> {
         // then the frame length, so a write could pass as a mode 01-0A read.
         // @3 stores the device ID for good; WM sets a message the adapter
         // repeats to the car by itself (a way around the read-only list);
-        // LP puts the adapter to sleep (it stops answering).
+        // SW sets the automatic wakeup interval; LP puts the adapter to sleep.
         let writes = (at.starts_with("PP") && at != "PPS")
+            || at.starts_with("SW")
             || ["SD", "CV", "BRD", "BRT", "CAF0", "@3", "WM", "LP"]
                 .iter()
                 .any(|p| at.contains(p));
@@ -185,9 +209,7 @@ fn diagnostic_header(h: &str) -> bool {
 /// AT commands that only read: identification, voltage, protocol, status.
 /// Anything else may change how the adapter talks to the car (headers,
 /// spaces, protocol, a reset), so the program sets it up again afterwards.
-const AT_READ_ONLY: &[&str] = &[
-    "", "I", "@1", "@2", "RV", "DP", "DPN", "PPS", "CS", "IGN", "RD",
-];
+const AT_READ_ONLY: &[&str] = &["I", "@1", "@2", "RV", "DP", "DPN", "PPS", "CS", "IGN", "RD"];
 
 /// True when an allowed terminal command may leave the adapter set up
 /// differently from what the program expects (see [`AT_READ_ONLY`]).
@@ -229,22 +251,36 @@ mod tests {
     #[test]
     fn reading_commands_pass() {
         for cmd in [
-            "ATI",
-            "at rv",
-            "ATPPS",
-            "ATZ",
-            "ATSP0",
-            "ATSH7E0",
-            "ATSIMHANG",
-            "0100",
-            "01 0C",
-            "03",
-            "0902",
-            "22F190",
-            "19 02 FF",
+            "ATI", "at rv", "ATPPS", "ATZ", "ATSP0", "ATSH7E0", "0100", "01 0C", "03", "0902",
+            "22F190", "19 02 FF",
         ] {
             assert_eq!(check_terminal_command(cmd), Ok(()), "{cmd}");
         }
+    }
+
+    #[test]
+    fn demo_and_blocked_at_commands_are_enforced() {
+        for cmd in ["ATSIMHANG", "ATSIMOFF", "at sim misfire"] {
+            assert_eq!(check_terminal_command(cmd), Err(Blocked::Unknown), "{cmd}");
+            assert_eq!(CheckedCommand::new(cmd), Err(Blocked::Unknown), "{cmd}");
+            let demo = CheckedCommand::new_for_demo(cmd).expect("demo command");
+            assert!(demo.is_demo_only(), "{cmd}");
+        }
+        for cmd in ["AT", "at", "AT "] {
+            assert_eq!(check_terminal_command(cmd), Err(Blocked::Unknown), "{cmd}");
+        }
+        for cmd in ["ATSW", "ATSW00", "AT SW 10"] {
+            assert_eq!(
+                check_terminal_command(cmd),
+                Err(Blocked::AdapterMemory),
+                "{cmd}"
+            );
+        }
+        assert!(!CheckedCommand::new_for_demo("ATRV").unwrap().is_demo_only());
+        assert_eq!(
+            CheckedCommand::new_for_demo("ATSIMHANGATZ"),
+            Err(Blocked::Unknown)
+        );
     }
 
     #[test]

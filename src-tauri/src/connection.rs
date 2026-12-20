@@ -680,9 +680,14 @@ pub(crate) async fn send_raw(
     timeout_ms: Option<u64>,
 ) -> CmdResult<String> {
     // Read-only: commands that would write to the car or the adapter never
-    // leave the program (see obd_core::safety).
-    let checked = obd_core::safety::CheckedCommand::new(&command)
-        .map_err(|b| CmdError::other(b.code(), command.trim()))?;
+    // leave the program (see obd_core::safety). Demo-only ATSIM... commands
+    // are accepted only for the virtual car and re-checked inside send_checked.
+    let checked = if state.is_demo() {
+        obd_core::safety::CheckedCommand::new_for_demo(&command)
+    } else {
+        obd_core::safety::CheckedCommand::new(&command)
+    }
+    .map_err(|b| CmdError::other(b.code(), command.trim()))?;
     let changes_setup = obd_core::safety::changes_adapter_setup(&command);
     let t = Duration::from_millis(timeout_ms.unwrap_or(5_000).clamp(100, 60_000));
     on_worker(&state, move |elm| {

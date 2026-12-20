@@ -545,7 +545,11 @@ impl Elm327 {
     }
 
     /// Sends a command that already passed the read-only filter.
+    /// Demo-only commands (`ATSIM...`) are refused on any non-Demo transport.
     pub fn send_checked(&mut self, cmd: &CheckedCommand, timeout: Duration) -> Result<String> {
+        if cmd.is_demo_only() && !self.info.transport.starts_with("Demo") {
+            return Err(ObdError::Refused(crate::safety::Blocked::Unknown.code()));
+        }
         self.raw_unchecked(cmd.as_str(), timeout)
     }
 
