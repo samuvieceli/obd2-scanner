@@ -94,7 +94,7 @@ jobs:
             done < "$RUNNER_TEMP/ci-paths"
             # A lista de arquivos de regras fica só no verificador da base (T18); o CI não repete.
             rules_touched=$(node .verificador-main/tools/check-rules.mjs --toca-regras "$DIFF_BASE")
-            node tools/verificar.mjs --ferramentas "$RUNNER_TEMP/ci-paths" >> "$GITHUB_OUTPUT"
+            node .verificador-main/tools/verificar.mjs --ferramentas "$RUNNER_TEMP/ci-paths" >> "$GITHUB_OUTPUT"
           else
             echo "test_speed=true" >> "$GITHUB_OUTPUT"
             echo "test_discovery=true" >> "$GITHUB_OUTPUT"
@@ -153,8 +153,10 @@ jobs:
         run: |
           rustup toolchain install 1.100.1 --profile minimal --component rustfmt
           cargo +1.100.1 fmt --all --check
-      # Markdown e privacidade (obd-ai)
+      # Markdown e privacidade (obd-ai) e ferramentas de bancada/descoberta
       - run: cargo test -p obd-ai
+        if: needs.changes.outputs.docs_only != 'true'
+      - run: cargo test -p obd-teste-velocidade -p obd-descoberta-did
         if: needs.changes.outputs.docs_only != 'true'
       - run: npm ci
       - run: npm run typecheck
