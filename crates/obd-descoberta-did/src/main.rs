@@ -363,7 +363,6 @@ fn varredura(
 ) -> Result<(), String> {
     let arquivo = pasta.join(&o.arquivo);
     let (mut f, linhas, novo) = csv::abrir_varredura(&arquivo, procedencia)?;
-    let erro = |e: std::io::Error| format!("não consegui gravar: {e}");
     if !novo {
         println!(
             "Continuando a varredura de {} ({} respostas já anotadas).",
@@ -444,14 +443,38 @@ fn varredura(
         println!("(O adaptador não aceitou o caminho rápido; usei o normal.)");
     }
     let resumo = resumo(&mesclar_varredura(todas));
-    let txt = arquivo.with_extension("resumo.txt");
-    std::fs::write(&txt, &resumo).map_err(erro)?;
+    let txt = gravar_resumo_sem_sobrescrever(&arquivo, &resumo)?;
     println!(
         "\n{resumo}\nArquivos: {} e {}",
         arquivo.display(),
         txt.display()
     );
     Ok(())
+}
+
+fn gravar_resumo_sem_sobrescrever(arquivo: &Path, conteudo: &str) -> Result<PathBuf, String> {
+    let erro = |e: std::io::Error| format!("não consegui gravar: {e}");
+    let base = arquivo.with_extension("resumo.txt");
+    for n in 1..=1000u32 {
+        let candidato = if n == 1 {
+            base.clone()
+        } else {
+            arquivo.with_extension(format!("resumo-{n}.txt"))
+        };
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidato)
+        {
+            Ok(mut f) => {
+                f.write_all(conteudo.as_bytes()).map_err(erro)?;
+                return Ok(candidato);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(erro(e)),
+        }
+    }
+    Err("não encontrei nome livre para salvar o resumo".into())
 }
 
 /// `--listar-centrais`: quem existe no carro. Só leitura (identificador F186
@@ -474,6 +497,9 @@ fn listar_centrais(
             parar.store(true, Ordering::Relaxed);
         }
     });
+    if elm.link_lost() {
+        return Err("conexão perdida durante a busca de centrais".into());
+    }
     let (destino, mut arquivo) = criar_saida(pasta, "centrais-onix")?;
     let mut texto = procedencia.cabecalho(Tipo::Centrais);
     println!("\nCentrais que responderam:");
