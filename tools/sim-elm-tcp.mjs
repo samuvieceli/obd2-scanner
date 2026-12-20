@@ -532,17 +532,19 @@ export async function startElmSimulator(state) {
         if (idx < 0) break;
         const rawCmd = buf.slice(0, idx);
         buf = buf.slice(idx + 1);
-        if (rawCmd.trim() === "" && rawCmd.length === 0) continue;
-        queue = queue.then(async () => {
-          const lines = handleCommand(rawCmd);
-          if (lines === null) return;
-          const eol = linefeeds ? "\r\n" : "\r";
-          let out = "";
-          if (echo) out += rawCmd + eol;
-          for (const line of lines) out += line + eol;
-          out += ">";
-          await writeChunked(out);
-        });
+        if (rawCmd.length === 0) continue;
+        queue = queue
+          .then(async () => {
+            const lines = handleCommand(rawCmd);
+            if (lines === null) return;
+            const eol = linefeeds ? "\r\n" : "\r";
+            let out = "";
+            if (echo) out += rawCmd + eol;
+            for (const line of lines) out += line + eol;
+            out += ">";
+            await writeChunked(out);
+          })
+          .catch(() => {});
       }
     });
   });
