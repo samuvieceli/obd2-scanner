@@ -111,7 +111,7 @@ function cleanSnapshot(s: DiagnosticSnapshot): DiagnosticSnapshot {
   }
   if (out.freeze) out.freeze = { ...out.freeze, values: list(out.freeze.values) };
   if (out.readiness) out.readiness = { ...out.readiness, monitors: list(out.readiness.monitors) };
-  if (s.mode06) out.mode06 = list(s.mode06).filter((x) => x && [x.value, x.min, x.max, x.mid].every((n) => typeof n === "number"));
+  if (s.mode06) out.mode06 = list(s.mode06).filter((x) => x && [x.value, x.min, x.max, x.mid, x.tid].every(Number.isFinite));
   return out;
 }
 
@@ -212,7 +212,7 @@ function timelineSnapshotsHtml(r: RecordingReport, faults: AutoEvent[], alerts: 
     ...faults.map((ev) => ({ tMs: ev.t_ms, label: eventLabel(ev) })),
     ...alerts.map((ev) => ({ tMs: ev.t_ms, label: eventLabel(ev) })),
     ...r.marks.map((tMs) => ({ tMs, label: t("report.marks") })),
-  ].sort((a, b) => a.tMs - b.tMs).slice(0, 20);
+  ].filter((item) => Number.isFinite(item.tMs)).sort((a, b) => a.tMs - b.tMs).slice(0, 20);
   if (!items.length) return "";
 
   const rows = items.map((item) => {
@@ -222,6 +222,7 @@ function timelineSnapshotsHtml(r: RecordingReport, faults: AutoEvent[], alerts: 
       let bestIdx = -1;
       let bestDist = Infinity;
       for (let i = 0; i < c.t.length; i++) {
+        if (!Number.isFinite(c.t[i]) || !Number.isFinite(c.v[i])) continue;
         const d = Math.abs(c.t[i] - targetS);
         if (d <= 5.0 && d < bestDist) {
           bestDist = d;
@@ -651,6 +652,24 @@ export function chartSvg(c: RecordingReport["charts"][number], durationS: number
   return seriesSvg(title, c.t, c.v.map((x) => displayValue(c.key, x)), durationS, marks);
 }
 
+function seriesBounds(times: number[], values: number[], duration: number) {
+  let span = Number.isFinite(duration) ? Math.max(duration, 1e-9) : 1e-9;
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (let i = 0; i < times.length; i++) {
+    if (!Number.isFinite(times[i]) || !Number.isFinite(values[i])) continue;
+    span = Math.max(span, times[i]);
+    lo = Math.min(lo, values[i]);
+    hi = Math.max(hi, values[i]);
+  }
+  if (lo > hi) lo = hi = 0;
+  if (hi - lo < 1e-9) {
+    lo -= 1;
+    hi += 1;
+  }
+  return { lo, hi, span };
+}
+
 /** A series already in display units over time (seconds), as an SVG figure. */
 export function seriesSvg(
   title: string,
@@ -662,27 +681,14 @@ export function seriesSvg(
   /** Shaded spans in seconds: "cut" (left out, grey) or "sel" (selected). */
   shades: { from: number; to: number; kind: "cut" | "sel" }[] = [],
 ): string {
-  // A loop, not Math.min(...vals): a long trip has too many points to spread.
-  let lo = Infinity;
-  let hi = -Infinity;
-  for (const v of vals) {
-    if (!Number.isFinite(v)) continue;
-    if (v < lo) lo = v;
-    if (v > hi) hi = v;
-  }
-  if (lo > hi) lo = hi = 0;
-  if (hi - lo < 1e-9) {
-    lo -= 1;
-    hi += 1;
-  }
-  const span = Math.max(durationS, t_[t_.length - 1] ?? 0, 1e-9);
+  const { lo, hi, span } = seriesBounds(t_, vals, durationS);
   const x = (s: number) => PAD.l + (s / span) * (W - PAD.l - PAD.r);
   const y = (v: number) => PAD.t + (1 - (v - lo) / (hi - lo)) * (H - PAD.t - PAD.b);
   const segments: string[][] = [];
   let currentSeg: string[] = [];
   for (let i = 0; i < t_.length; i++) {
     const v = vals[i];
-    if (Number.isFinite(v)) {
+    if (Number.isFinite(t_[i]) && Number.isFinite(v)) {
       currentSeg.push(`${x(t_[i]).toFixed(1)},${y(v).toFixed(1)}`);
     } else if (currentSeg.length) {
       segments.push(currentSeg);
@@ -694,10 +700,10 @@ export function seriesSvg(
   const grid = [lo, (lo + hi) / 2, hi]
     .map((v) => `<line x1="${PAD.l}" x2="${W - PAD.r}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}" stroke="#e5e7eb"/><text x="${PAD.l - 6}" y="${(y(v) + 4).toFixed(1)}" text-anchor="end">${e(fmt(v))}</text>`)
     .join("");
-  const markLines = marks
+  const markLines = marks.filter(Number.isFinite)
     .map((m) => `<line x1="${x(m / 1000).toFixed(1)}" x2="${x(m / 1000).toFixed(1)}" y1="${PAD.t}" y2="${H - PAD.b}" stroke="#b45309" stroke-dasharray="3 3"/>`)
     .join("");
-  const shade = shades
+  const shade = shades.filter((z) => Number.isFinite(z.from) && Number.isFinite(z.to))
     .map((z) => {
       const x1 = x(Math.max(0, z.from));
       const x2 = x(Math.min(span, z.to));
@@ -709,7 +715,7 @@ export function seriesSvg(
     .map((seg) => `<polyline points="${seg.join(" ")}" fill="none" stroke="#0e7490" stroke-width="1.5" stroke-linejoin="round"/>`)
     .join("");
   const points = dots
-    ? t_.map((s, i) => (Number.isFinite(vals[i]) ? `<circle cx="${x(s).toFixed(1)}" cy="${y(vals[i]).toFixed(1)}" r="2.5" fill="#0e7490"/>` : "")).join("")
+    ? t_.map((s, i) => (Number.isFinite(s) && Number.isFinite(vals[i]) ? `<circle cx="${x(s).toFixed(1)}" cy="${y(vals[i]).toFixed(1)}" r="2.5" fill="#0e7490"/>` : "")).join("")
     : "";
   return `<figure><figcaption>${e(title)}</figcaption><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${e(title)}" font-size="11" fill="#555">${grid}${shade}${markLines}${line}${points}<text x="${PAD.l}" y="${H - 4}">0:00</text><text x="${W - PAD.r}" y="${H - 4}" text-anchor="end">${e(clock(span))}</text></svg></figure>`;
 }
@@ -731,19 +737,7 @@ export function seriesSvgNode(
     if (text !== undefined) node.textContent = text;
     return node;
   };
-  let lo = Infinity;
-  let hi = -Infinity;
-  for (const v of vals) {
-    if (!Number.isFinite(v)) continue;
-    if (v < lo) lo = v;
-    if (v > hi) hi = v;
-  }
-  if (lo > hi) lo = hi = 0;
-  if (hi - lo < 1e-9) {
-    lo -= 1;
-    hi += 1;
-  }
-  const span = Math.max(durationS, t_[t_.length - 1] ?? 0, 1e-9);
+  const { lo, hi, span } = seriesBounds(t_, vals, durationS);
   const x = (s: number) => PAD.l + (s / span) * (W - PAD.l - PAD.r);
   const y = (v: number) => PAD.t + (1 - (v - lo) / (hi - lo)) * (H - PAD.t - PAD.b);
   const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": title, "font-size": "11", fill: "#555" });
@@ -755,6 +749,7 @@ export function seriesSvgNode(
     );
   }
   for (const z of shades) {
+    if (!Number.isFinite(z.from) || !Number.isFinite(z.to)) continue;
     const x1 = x(Math.max(0, z.from));
     const x2 = x(Math.min(span, z.to));
     const attrs: Record<string, string> = {
@@ -767,6 +762,7 @@ export function seriesSvgNode(
     svg.append(el("rect", attrs));
   }
   for (const m of marks) {
+    if (!Number.isFinite(m)) continue;
     const xm = x(m / 1000).toFixed(1);
     svg.append(el("line", { x1: xm, x2: xm, y1: String(PAD.t), y2: String(H - PAD.b), stroke: "#b45309", "stroke-dasharray": "3 3" }));
   }
@@ -778,13 +774,13 @@ export function seriesSvgNode(
   };
   for (let i = 0; i < t_.length; i++) {
     const v = vals[i];
-    if (Number.isFinite(v)) currentSeg.push(`${x(t_[i]).toFixed(1)},${y(v).toFixed(1)}`);
+    if (Number.isFinite(t_[i]) && Number.isFinite(v)) currentSeg.push(`${x(t_[i]).toFixed(1)},${y(v).toFixed(1)}`);
     else flushSeg();
   }
   flushSeg();
   if (dots) {
     for (let i = 0; i < t_.length; i++) {
-      if (Number.isFinite(vals[i])) {
+      if (Number.isFinite(t_[i]) && Number.isFinite(vals[i])) {
         svg.append(el("circle", { cx: x(t_[i]).toFixed(1), cy: y(vals[i]).toFixed(1), r: "2.5", fill: "#0e7490" }));
       }
     }

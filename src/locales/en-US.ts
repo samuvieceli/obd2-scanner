@@ -91,6 +91,7 @@ const enUS: Messages = {
     title: "Fuel prices",
     help: "Enter the price at the pump to see the trip cost in the trip computer and what it would cost with gasoline or with ethanol.",
     priceOf: "{fuel} ({unit})",
+    invalidPrice: "Enter a price above zero and up to {max}, or leave the field blank.",
     pricePlaceholder: "e.g. 3.49",
     trip: "Trip cost",
     asFuel: "With {fuel}",

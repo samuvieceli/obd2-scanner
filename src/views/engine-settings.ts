@@ -31,7 +31,9 @@ export function initEnginePrompt() {
       event.preventDefault();
       if (!current()) return close();
       try {
-        saveEngineSettings(fields.read(), p.id);
+        const change = fields.read();
+        if (!change) return;
+        saveEngineSettings(change, p.id);
         close();
       } catch {
         toast(t("engine.saveFailed"), "error");
@@ -101,12 +103,24 @@ export function engineInputs(current: EngineSettings, { disabled = false, hideTu
       turbo.value = String(current.turbo);
       updateHint();
     },
-    read(): Partial<EngineSettings> {
+    read(): Partial<EngineSettings> | null {
       const nextTurbo = selectedTurbo();
+      const displacementL = validDisplacement(parseDecimal(displacement.value));
+      const volumetricEff = validEfficiency(parseDecimal(efficiency.value) / 100, nextTurbo);
+      if (displacement.value.trim() && displacementL === null) {
+        toast(t("engine.displacementRange"), "error");
+        displacement.focus();
+        return null;
+      }
+      if (efficiency.value.trim() && volumetricEff === null) {
+        toast(t("engine.efficiencyRange", { max: maxEfficiency(nextTurbo) * 100 }), "error");
+        efficiency.focus();
+        return null;
+      }
       return {
-        displacementL: validDisplacement(parseDecimal(displacement.value)),
+        displacementL,
         ...(hideTurbo ? {} : { turbo: nextTurbo }),
-        ...(efficiencyEdited ? { volumetricEff: validEfficiency(parseDecimal(efficiency.value) / 100, nextTurbo) } : {}),
+        ...(efficiencyEdited ? { volumetricEff } : {}),
       };
     },
   };

@@ -133,6 +133,69 @@ describe("coerência de idioma, avisos em modais, formulários e travas assíncr
     expect(document.body.querySelector(":scope > .toasts")?.textContent).toContain("aviso manual");
   });
 
+  it("aceita vírgula e espaços e restaura o último preço válido ao rejeitar zero", () => {
+    savePrefs({ fuelRegion: "br", fuelPrices: {} });
+    const root = h("div");
+    document.body.append(root);
+    const unmount = mountSettings(root);
+    const input = [...root.querySelectorAll("input")].find((i) => i.placeholder === t("cost.pricePlaceholder"))!;
+    const change = (value: string) => {
+      input.value = value;
+      input.dispatchEvent(new Event("change"));
+      return input.value;
+    };
+    expect(change(" 6,25 ")).toBe("6.25");
+    expect(change("0")).toBe("6.25");
+    expect(change("abc")).toBe("6.25");
+    vi.stubGlobal("localStorage", { setItem() { throw new Error("full"); } });
+    try {
+      expect(change("7")).toBe("6.25");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(change("  ")).toBe("");
+    unmount();
+  });
+
+  it("bloqueia a remoção de alertas enquanto o perfil está sendo excluído", () => {
+    const car = newProfile("Carro A");
+    savePrefs({ profiles: [car], activeProfile: car.id });
+    const root = h("div");
+    document.body.append(root);
+    const unmount = mountSettings(root);
+    state.deletingProfile = true;
+    const remove = [...root.querySelectorAll("button")].find((b) => b.textContent === t("settings.alertRemove"))!;
+    remove.click();
+    expect(prefs().profiles.find((p) => p.id === car.id)?.alerts).toEqual(car.alerts);
+    unmount();
+  });
+
+  it("recusa valores inválidos e preserva a calibração ao trocar só o turbo", async () => {
+    const { engineInputs } = await import("./views/engine-settings");
+    const fields = engineInputs({ displacementL: 2, turbo: false, volumetricEff: 0.8 });
+    fields.node.querySelector("select")!.value = "true";
+    expect(fields.read()).toEqual({ displacementL: 2, turbo: true });
+    fields.displacement.value = "abc";
+    expect(fields.read()).toBeNull();
+    fields.displacement.value = "1,6";
+    const efficiency = fields.node.querySelectorAll("input")[1];
+    efficiency.value = "999";
+    efficiency.dispatchEvent(new Event("input"));
+    expect(fields.read()).toBeNull();
+    efficiency.value = "";
+    expect(fields.read()).toEqual({ displacementL: 1.6, turbo: true, volumetricEff: null });
+  });
+
+  it("ignora tempos e valores não finitos nos dois gráficos", async () => {
+    const { seriesSvg, seriesSvgNode } = await import("./views/report");
+    for (const render of [seriesSvg, seriesSvgNode]) {
+      const graph = render("RPM", [0, 1, NaN, 3], [5, 6, 8, Infinity], NaN, [Infinity]);
+      const svg = typeof graph === "string" ? graph : graph.outerHTML;
+      expect(svg).toContain("<svg");
+      expect(svg).not.toMatch(/NaN|Infinity/);
+    }
+  });
+
   it("desabilita e reverte o nome do perfil em Ajustes quando gravação do carro está desligada", () => {
     const car = { ...newProfile("Carro A"), id: "car-a" };
     savePrefs({ profiles: [prefs().profiles[0], car], activeProfile: "car-a" });

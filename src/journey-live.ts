@@ -271,6 +271,9 @@ export async function startJourney(): Promise<void> {
     if (trip.lastWrite === "conflict") {
       active = null;
       recovery.readFailed = true;
+      if (sameLink() && state.connection === "connected") {
+        await api.setLive(readKeys(), state.polling, undefined, connectionId).catch(() => undefined);
+      }
       emit("journey");
       return;
     }

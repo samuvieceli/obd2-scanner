@@ -89,6 +89,7 @@ const ptBR = {
     title: "Preço dos combustíveis",
     help: "Informe o preço na bomba para ver o custo da viagem no computador de bordo e quanto ela custaria com gasolina ou com etanol.",
     priceOf: "{fuel} ({unit})",
+    invalidPrice: "Digite um preço maior que zero e até {max}, ou deixe o campo em branco.",
     pricePlaceholder: "ex.: 6,29",
     trip: "Custo da viagem",
     asFuel: "Se fosse com {fuel}",

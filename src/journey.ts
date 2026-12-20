@@ -541,6 +541,7 @@ export function averageOf(log: JourneyLog, key: string): number | undefined {
   for (const r of log.rows) {
     const x = r[idx];
     if (x !== null && x !== undefined && Number.isFinite(x)) {
+      if (key === "ethanol_percent" && (x < 0 || x > 100)) continue;
       s += x;
       n++;
     }

@@ -132,9 +132,9 @@ function valid(m: unknown): m is TripMeter {
   return !!x && typeof x.running === "boolean" && [x.timeS, x.distanceKm, x.fuelL, x.since].every((n) => typeof n === "number" && Number.isFinite(n) && n >= 0);
 }
 
-export function loadMeters(profileId: string, store: Pick<Storage, "getItem"> = localStorage): TripMeters {
+export function loadMeters(profileId: string, store?: Pick<Storage, "getItem">): TripMeters {
   try {
-    const raw = JSON.parse(store.getItem(key(profileId)) ?? "null") as Partial<TripMeters> | null;
+    const raw = JSON.parse((store ?? localStorage).getItem(key(profileId)) ?? "null") as Partial<TripMeters> | null;
     return { a: restoreMeter(raw?.a), b: restoreMeter(raw?.b) };
   } catch {
     return { a: newMeter(), b: newMeter() };
@@ -149,9 +149,9 @@ function restoreMeter(m: unknown): TripMeter {
   return { ...m, fuelKm: 0, economyFuelL: 0, fuelTimeS: 0 };
 }
 
-export function saveMeters(profileId: string, meters: TripMeters, store: Pick<Storage, "setItem"> = localStorage) {
+export function saveMeters(profileId: string, meters: TripMeters, store?: Pick<Storage, "setItem">) {
   try {
-    store.setItem(key(profileId), JSON.stringify(meters));
+    (store ?? localStorage).setItem(key(profileId), JSON.stringify(meters));
   } catch {
     /* kept for this session only */
   }

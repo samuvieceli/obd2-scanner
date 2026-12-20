@@ -198,19 +198,19 @@ export function validFill(x: unknown): x is FillTracker {
   );
 }
 
-export function loadFill(profileId: string, store: Pick<Storage, "getItem"> = localStorage): FillTracker | null {
+export function loadFill(profileId: string, store?: Pick<Storage, "getItem">): FillTracker | null {
   try {
-    const raw: unknown = JSON.parse(store.getItem(key(profileId)) ?? "null");
+    const raw: unknown = JSON.parse((store ?? localStorage).getItem(key(profileId)) ?? "null");
     return validFill(raw) ? raw : null;
   } catch {
     return null;
   }
 }
 
-export function saveFill(profileId: string, f: FillTracker | null, store: Pick<Storage, "setItem" | "removeItem"> = localStorage) {
+export function saveFill(profileId: string, f: FillTracker | null, store?: Pick<Storage, "setItem" | "removeItem">) {
   try {
-    if (f) store.setItem(key(profileId), JSON.stringify(f));
-    else store.removeItem(key(profileId));
+    if (f) (store ?? localStorage).setItem(key(profileId), JSON.stringify(f));
+    else (store ?? localStorage).removeItem(key(profileId));
   } catch {
     /* kept for this session only */
   }
