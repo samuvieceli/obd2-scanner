@@ -30,6 +30,7 @@ pub(super) fn prune_with_limits(
     max_bytes: u64,
 ) -> CmdResult<()> {
     files::sweep_temp(root, 2);
+    sweep_orphan_partial_dirs(root, 2);
     let active_rec = state
         .recorder
         .lock()
@@ -142,10 +143,26 @@ pub(crate) fn archive_session_raw_locked(
 
     if let Some(col) = debug_col {
         let debug_path = folder.join(DEBUG_JSONL_FILE);
-        if files::verify_target(&debug_path, true).is_ok() {
-            let _ = files::write_atomic_with(&debug_path, |out| {
-                col.write_jsonl(out).map_err(std::io::Error::other)
-            });
+        match files::verify_target(&debug_path, true) {
+            Ok(()) => {
+                if let Err(err) = files::write_atomic_with(&debug_path, |out| {
+                    col.write_jsonl(out).map_err(std::io::Error::other)
+                }) {
+                    eprintln!("history: failed to write {DEBUG_JSONL_FILE}: {err}");
+                    if crate::debug::on() {
+                        crate::debug::link(
+                            "history debug diary write failed",
+                            Some(serde_json::json!({ "id": capture.id, "error": err.to_string() })),
+                        );
+                    }
+                }
+            }
+            Err(err) => {
+                eprintln!(
+                    "history: refused {DEBUG_JSONL_FILE} target: {}",
+                    err.message
+                );
+            }
         }
     }
 

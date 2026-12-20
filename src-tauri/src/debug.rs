@@ -103,6 +103,13 @@ fn debug_vehicle(
                 && capture.as_ref().and_then(|old| old.profile_name.as_deref())
                     != Some(name.as_str())
             {
+                if let Some(session) = DIARY.status().session {
+                    let path = folder(state)?.join(session).join(Recorder::OWNER_FILE);
+                    let content = serde_json::to_vec(&vehicle)
+                        .map_err(|error| CmdError::other("debug_folder", error))?;
+                    crate::files::write_atomic(&path, &content)
+                        .map_err(|error| CmdError::other("debug_folder", error))?;
+                }
                 DIARY.add_names(vec![name.clone()]);
             }
             *capture = Some(vehicle);

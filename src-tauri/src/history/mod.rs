@@ -490,16 +490,104 @@ fn root(state: &AppState) -> CmdResult<PathBuf> {
         .ok_or_else(|| io_error("no data folder"))
 }
 
+// Separate JSON read limits: small metadata vs. larger reports/diagnostics.
+const MAX_METADATA_JSON_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_OPTIONAL_JSON_BYTES: u64 = 32 * 1024 * 1024;
+
+fn path_exists_no_follow(path: &Path) -> CmdResult<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(io_error(e)),
+    }
+}
+
+/// True when a folder is empty or contains only incomplete temporary files
+/// (no real session, diary, or report artifact).
+fn is_orphan_partial_dir(dir: &Path) -> CmdResult<bool> {
+    let entries = fs::read_dir(dir).map_err(io_error)?;
+    for item in entries {
+        let item = item.map_err(io_error)?;
+        let file_type = item.file_type().map_err(io_error)?;
+        if !file_type.is_file() {
+            return Ok(false);
+        }
+        let name = item.file_name();
+        let Some(name) = name.to_str() else {
+            return Ok(false);
+        };
+        if !(name.contains(".tmp") || name.ends_with(".copy") || name.ends_with(".part")) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Removes stale orphan partial session/debug directories older than `max_age_hours`.
+fn sweep_orphan_partial_dirs(root: &Path, max_age_hours: u64) {
+    let max_age = std::time::Duration::from_secs(max_age_hours.saturating_mul(3600));
+    let Ok(folders) = fs::read_dir(root) else {
+        return;
+    };
+    for folder in folders.flatten() {
+        let Ok(file_type) = folder.file_type() else {
+            continue;
+        };
+        if !file_type.is_dir() {
+            continue;
+        }
+        let name = folder.file_name();
+        let Some(id) = name.to_str() else {
+            continue;
+        };
+        let kind = if valid_uuid(id) {
+            Kind::Session
+        } else if debug::valid_session(id) {
+            Kind::Debug
+        } else {
+            continue;
+        };
+        let dir = folder.path();
+        if path_exists_no_follow(&dir.join(kind.metadata())).unwrap_or(true) {
+            continue;
+        }
+        let old = fs::symlink_metadata(&dir)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|mtime| mtime.elapsed().ok())
+            .is_some_and(|age| age >= max_age);
+        if old && is_orphan_partial_dir(&dir).unwrap_or(false) {
+            let _ = fs::remove_dir_all(&dir);
+        }
+    }
+}
+
+fn read_limited_file_json<T: serde::de::DeserializeOwned>(
+    file: File,
+    max_bytes: u64,
+) -> Result<T, serde_json::Error> {
+    use std::io::Read;
+    let len = file.metadata().map_err(serde_json::Error::io)?.len();
+    if len > max_bytes {
+        return Err(serde_json::Error::io(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "json file exceeds size limit",
+        )));
+    }
+    serde_json::from_reader(BufReader::new(file.take(max_bytes)))
+}
+
 fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> CmdResult<T> {
     files::verify_target(path, false)?;
-    serde_json::from_reader(BufReader::new(File::open(path).map_err(io_error)?)).map_err(io_error)
+    let file = File::open(path).map_err(io_error)?;
+    read_limited_file_json(file, MAX_METADATA_JSON_BYTES).map_err(io_error)
 }
 
 fn check_existing_path(path: &Path) -> CmdResult<()> {
-    match fs::symlink_metadata(path) {
-        Ok(_) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(not_found()),
-        Err(e) => Err(io_error(e)),
+    if path_exists_no_follow(path)? {
+        Ok(())
+    } else {
+        Err(not_found())
     }
 }
 
@@ -511,16 +599,16 @@ fn read_entry_json<T: serde::de::DeserializeOwned>(path: &Path) -> CmdResult<T> 
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(not_found()),
         Err(e) => return Err(io_error(e)),
     };
-    serde_json::from_reader(BufReader::new(file)).map_err(io_error)
+    read_limited_file_json(file, MAX_METADATA_JSON_BYTES).map_err(io_error)
 }
 
 fn read_optional_json<T: serde::de::DeserializeOwned>(path: &Path) -> CmdResult<Option<T>> {
-    if !path.try_exists().map_err(io_error)? {
+    if !path_exists_no_follow(path)? {
         return Ok(None);
     }
     files::verify_target(path, false)?;
     let file = File::open(path).map_err(io_error)?;
-    match serde_json::from_reader(BufReader::new(file)) {
+    match read_limited_file_json(file, MAX_OPTIONAL_JSON_BYTES) {
         Ok(value) => Ok(Some(value)),
         Err(err) if err.is_io() => Err(io_error(err)),
         Err(_) => {
@@ -558,9 +646,7 @@ fn entry(root: &Path, id: &str) -> CmdResult<HistoryEntry> {
         return Err(not_found());
     }
     if kind == Kind::Session {
-        if entry.redaction_revision != REDACTION_REVISION
-            || entry.report_calc_version != REPORT_CALC_VERSION
-        {
+        if entry.redaction_revision != REDACTION_REVISION || !report_is_current(&entry) {
             entry.derived_ready = false;
             entry.markdown_sizes = None;
         }
@@ -607,17 +693,9 @@ fn list_with_mode(root: &Path, strict: bool) -> CmdResult<Vec<HistoryEntry>> {
             let id = format!("{}:{source}", kind.tag());
             if strict
                 && parts(&id).is_ok()
-                && folder
-                    .path()
-                    .join(kind.metadata())
-                    .try_exists()
-                    .map_err(io_error)?
+                && path_exists_no_follow(&folder.path().join(kind.metadata()))?
                 && (kind != Kind::Session
-                    || folder
-                        .path()
-                        .join(SESSION_FILE)
-                        .try_exists()
-                        .map_err(io_error)?)
+                    || path_exists_no_follow(&folder.path().join(SESSION_FILE))?)
             {
                 entries.push(entry(root, &id)?);
             } else if let Ok(item) = entry(root, &id) {
@@ -1988,5 +2066,52 @@ mod tests {
         assert_eq!(v.previous_profile_names.len(), 20);
         assert_eq!(v.previous_profile_names.first().unwrap(), "Nome 5");
         assert_eq!(v.previous_profile_names.last().unwrap(), "Nome 24");
+    }
+
+    #[test]
+    fn orphan_partial_dir_and_stale_diagnostics_revision_checks() {
+        let state = state();
+        let root = root(&state).unwrap();
+
+        // Empty or temp-only directory counts as orphan partial; real file does not.
+        let orphan = root.join("orphan-dir");
+        fs::create_dir_all(&orphan).unwrap();
+        assert!(is_orphan_partial_dir(&orphan).unwrap());
+        fs::write(orphan.join("meta.json.tmp"), b"{}").unwrap();
+        fs::write(orphan.join("session.json.copy"), b"{}").unwrap();
+        assert!(is_orphan_partial_dir(&orphan).unwrap());
+        fs::write(orphan.join(SESSION_FILE), b"{}").unwrap();
+        assert!(!is_orphan_partial_dir(&orphan).unwrap());
+
+        // Oversized optional JSON fails as IO error without renaming to .danificado.
+        let huge = root.join("huge.json");
+        let f = File::create(&huge).unwrap();
+        f.set_len(MAX_OPTIONAL_JSON_BYTES + 1).unwrap();
+        drop(f);
+        assert!(read_optional_json::<serde_json::Value>(&huge).is_err());
+        assert!(huge.exists());
+        assert!(!huge.with_extension("danificado").exists());
+
+        // Stale report_diagnostics_revision invalidates derived_ready on read.
+        let now = now_ms();
+        let id = record(
+            &state,
+            now - 5_000,
+            HistoryVehicle {
+                vin: Some(VIN_A.into()),
+                profile_id: Some("p1".into()),
+                ..Default::default()
+            },
+        );
+        build_derived_artifacts(&state, &id, None, Privacy::Private, true, |_| {}).unwrap();
+        let full_id = format!("session:{id}");
+        let meta_path = root.join(&id).join(META_FILE);
+        let mut meta: HistoryEntry = read_entry_json(&meta_path).unwrap();
+        assert!(meta.derived_ready);
+        meta.report_diagnostics_revision = None;
+        write_json(&meta_path, &meta).unwrap();
+        assert!(!entry(&root, &full_id).unwrap().derived_ready);
+
+        fs::remove_dir_all(root).unwrap();
     }
 }

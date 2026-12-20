@@ -284,22 +284,27 @@ pub async fn pick_recording(app: AppHandle, window: WebviewWindow) -> CmdResult<
     .await
 }
 
+fn allowed_export_extension(name: &str) -> CmdResult<String> {
+    let path = Path::new(name);
+    let extension = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .filter(|e| OUTPUT_TYPES.contains(&e.as_str()))
+        .ok_or_else(|| CmdError::other("file_type", "invalid export extension"))?;
+    if path.components().count() != 1 || path.file_name().is_none() || name.contains(':') {
+        return Err(CmdError::other("file_type", "invalid export name"));
+    }
+    Ok(extension)
+}
+
 #[tauri::command]
 pub async fn pick_export(
     app: AppHandle,
     window: WebviewWindow,
     name: String,
 ) -> CmdResult<Option<String>> {
-    let path = Path::new(&name);
-    let extension = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .filter(|e| OUTPUT_TYPES.contains(e))
-        .ok_or_else(|| CmdError::other("file_type", "invalid export extension"))?
-        .to_owned();
-    if path.components().count() != 1 || path.file_name().is_none() || name.contains(':') {
-        return Err(CmdError::other("file_type", "invalid export name"));
-    }
+    let extension = allowed_export_extension(&name)?;
     blocking(move || {
         let selection = app
             .dialog()
@@ -644,5 +649,15 @@ mod tests {
             }
         }
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn allowed_export_extension_is_case_insensitive_and_rejects_invalid_names() {
+        assert_eq!(allowed_export_extension("relatorio.CSV").unwrap(), "csv");
+        assert_eq!(allowed_export_extension("Export.Pdf").unwrap(), "pdf");
+        assert_eq!(allowed_export_extension("sessao.Json").unwrap(), "json");
+        assert!(allowed_export_extension("script.exe").is_err());
+        assert!(allowed_export_extension("sem_extensao").is_err());
+        assert!(allowed_export_extension("../escape.csv").is_err());
     }
 }

@@ -86,10 +86,9 @@ pub(super) fn remove_profile_data_inner(
                 };
                 let dir = folder.path();
                 let meta = dir.join(kind.metadata());
-                // A previous deletion may have removed the last file.
-                if !meta.try_exists().map_err(io_error)?
-                    && fs::read_dir(&dir).map_err(io_error)?.next().is_none()
-                {
+                // A previous deletion or interrupted write may have left an empty
+                // directory or only partial temporary files without metadata.
+                if !path_exists_no_follow(&meta)? && is_orphan_partial_dir(&dir)? {
                     continue;
                 }
                 let item: HistoryEntry = read_json(&meta)?;
