@@ -307,7 +307,7 @@ flowchart LR
         guided["Testes guiados<br/>bateria, sondas,<br/>mapa de correção"]
         prepurchase["Checagem pré-compra<br/>assistente em 5 etapas<br/>views/prepurchase.ts"]
         charts["Gráficos"]
-        diagnostics["Códigos de falha<br/>+ Modo 06"]
+        diagnostics["Códigos de falha<br/>+ Modo 06: só testes concluídos<br/>podem ser aprovados"]
         vehicle["Veículo e prontidão<br/>centrais e posições das sondas (PID 13)"]
         terminal["Terminal AT"]
         sessions["Gravações e relatórios"]

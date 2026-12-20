@@ -224,7 +224,7 @@ fn system_of(code: &str, pt: bool) -> String {
                     "fuel/air metering and auxiliary emission controls",
                     "medição de ar/combustível e controles auxiliares de emissão",
                 ),
-                // P2Axx..P2Fxx are fuel/air metering, not hybrid (only P0A..P0C are).
+                // P2Axx..P2Fxx are fuel/air metering, not hybrid (only P0A..P0F are).
                 Some('1') | Some('2') => pick(
                     "fuel and air metering",
                     "medição de combustível e ar (injeção)",
@@ -246,7 +246,7 @@ fn system_of(code: &str, pt: bool) -> String {
                     "módulo de controle (ECU) e circuitos de saída",
                 ),
                 Some('7') | Some('8') | Some('9') => pick("transmission", "transmissão (câmbio)"),
-                Some('A') | Some('B') | Some('C') if c.get(1) == Some(&'0') => {
+                Some('A'..='F') if c.get(1) == Some(&'0') => {
                     pick("hybrid propulsion", "propulsão híbrida")
                 }
                 Some('A') | Some('B') | Some('C') | Some('D') | Some('E') | Some('F')
@@ -392,7 +392,10 @@ mod tests {
         for c in ["P2A00", "P2B00", "P2C00"] {
             assert!(!describe(c, "pt-BR").system.contains("híbrida"), "{c}");
         }
-        assert!(describe("P0A00", "pt-BR").system.contains("híbrida"));
+        for code in ["P0A00", "P0D27", "P0E01", "P0F00"] {
+            assert!(describe(code, "pt-BR").system.contains("híbrida"));
+        }
+        assert!(!describe("P2F00", "pt-BR").system.contains("híbrida"));
     }
 
     #[test]

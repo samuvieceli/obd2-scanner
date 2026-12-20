@@ -118,9 +118,13 @@ fn compact_diagnostics(snapshot: &Snapshot) -> Value {
             let mut outside_limits = 0;
             let mut attention = Vec::new();
             for test in tests {
-                let status = match (test["scaled"].as_bool(), test["passed"].as_bool()) {
-                    (Some(true), Some(true)) => continue,
-                    (Some(true), Some(false)) => {
+                // Older snapshots lack completed. An explicit false overrides
+                // passed, including old all-zero records marked as passing.
+                let known = test["completed"].as_bool() != Some(false)
+                    && test["scaled"].as_bool() == Some(true);
+                let status = match (known, test["passed"].as_bool()) {
+                    (true, Some(true)) => continue,
+                    (true, Some(false)) => {
                         outside_limits += 1;
                         "reported_outside_limits"
                     }
@@ -347,4 +351,26 @@ pub(super) fn diagnostics_for_context(session: &Session) -> Value {
         }
     }
     value
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn incomplete_mode06_results_are_neither_failures_nor_passes() {
+        let snapshot = Snapshot {
+            mode06: Some(json!([
+                {"completed":false, "scaled":true, "passed":false},
+                {"completed":false, "scaled":true, "passed":true},
+                {"scaled":true, "passed":true},
+                {"scaled":true, "passed":false}
+            ])),
+            ..Default::default()
+        };
+        let mode = &compact_diagnostics(&snapshot)["mode_06"];
+        assert_eq!(mode["indeterminate_count"], 2);
+        assert_eq!(mode["reported_outside_limits_count"], 1);
+        assert_eq!(mode["attention"].as_array().unwrap().len(), 3);
+    }
 }
