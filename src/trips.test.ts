@@ -1,6 +1,25 @@
 import { describe, expect, it } from "vitest";
 import { advance, average, EngineOffGate, averageSpeed, loadMeters, newMeter, resetMeter, saveMeters, type TripMeters } from "./trips";
 
+import { loadFill, saveFill } from "./refuel";
+
+it("tolerates a blocked localStorage getter for trips and refuels", () => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true, get() { throw new Error("blocked"); },
+  });
+  try {
+    const meters = loadMeters("car");
+    expect(meters.a.distanceKm).toBe(0);
+    saveMeters("car", meters);
+    expect(loadFill("car")).toBeNull();
+    saveFill("car", null);
+  } finally {
+    if (descriptor) Object.defineProperty(globalThis, "localStorage", descriptor);
+    else Reflect.deleteProperty(globalThis, "localStorage");
+  }
+});
+
 const fresh = (): TripMeters => ({ a: newMeter(0), b: newMeter(0) });
 
 /** In-memory replacement for localStorage. */

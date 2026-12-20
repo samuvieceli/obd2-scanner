@@ -634,6 +634,7 @@ flowchart LR
     perfres["Performance results<br/>(per profile)"] --> ls
     fillsum["Trip A/B and sum since the<br/>full tank (per profile)"] --> ls
     drv["Trip history<br/>and the chosen performance test"] --> ls
+    conflict["Conflict on the first save"] --> restorePolling["Restore previous readings"]
     jrn["Trips of the Trip screen<br/>(one line per second)"] --> idb[("Program database<br/>(WebView2 IndexedDB)")]
     conn["Last connection used"] --> ls
     aviso["Safety notice accepted<br/>(text version)"] --> ls

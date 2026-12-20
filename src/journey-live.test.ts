@@ -111,6 +111,28 @@ describe("live trips", () => {
     expect(cost?.asEthanol).toBeUndefined();
   });
 
+  it.each([false, true])("restores polling after a conflict only on the original link (changed: %s)", async (changed) => {
+    const { store, journey } = await setup();
+    store.state.polling = false;
+    io.saveJourney.mockImplementationOnce(async () => {
+      if (changed) store.state.linkRevision++;
+      return "conflict";
+    });
+    await journey.startJourney();
+    expect(journey.active).toBeNull();
+    expect(io.setLive).toHaveBeenCalledTimes(changed ? 1 : 2);
+    if (!changed) expect(io.setLive).toHaveBeenLastCalledWith(store.readKeys(), false, undefined, store.state.connectionId);
+  });
+
+  it("ignores out-of-range ethanol readings when rebuilding totals", async () => {
+    const { journey, prefs } = await setup();
+    prefs.saveProfile({ fuel: "auto" });
+    await journey.startJourney();
+    const m = journey.active!.meta;
+    journey.setJourneyTotals(m, { keys: ["ethanol_percent"], rows: [-1, 0, 20, 100, 140].map((v, i) => [i, 1, v]) });
+    expect(m.ethanolPercent).toBe(40);
+  });
+
   it("recomputes the blend on trim and undo", async () => {
     const { journey, prefs } = await setup();
     prefs.saveProfile({ fuel: "auto" });

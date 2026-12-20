@@ -588,8 +588,8 @@ export function mount(root: HTMLElement) {
           draw();
         },
       }));
-    const fromIn = slider(0, (v) => (from = Math.min(v, to - 10)), t("journey.trim.from"));
-    const toIn = slider(end, (v) => (to = Math.max(v, from + 10)), t("journey.trim.to"));
+    const fromIn = slider(0, (v) => (from = Math.max(0, Math.min(v, to - 10))), t("journey.trim.from"));
+    const toIn = slider(end, (v) => (to = Math.min(end, Math.max(v, from + 10))), t("journey.trim.to"));
     const apply = async (cuts: Cut[] | undefined) => {
       if (!canImportVehicleData()) return toast(t("carSave.importBlocked"), "info");
       const seq = renderSeq;

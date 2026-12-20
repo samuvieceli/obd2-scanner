@@ -634,6 +634,7 @@ flowchart LR
     perfres["Resultados de desempenho<br/>(por perfil)"] --> ls
     fillsum["Trip A/B e soma desde o<br/>tanque cheio (por perfil)"] --> ls
     drv["Histórico de viagens<br/>e prova de desempenho escolhida"] --> ls
+    conflict["Conflito ao iniciar a viagem"] --> restorePolling["Retomar leituras anteriores"]
     jrn["Viagens da tela Viagem<br/>(uma linha por segundo)"] --> idb[("Banco do programa<br/>(IndexedDB do WebView2)")]
     conn["Última conexão usada"] --> ls
     aviso["Aviso de segurança aceito<br/>(versão do texto)"] --> ls
