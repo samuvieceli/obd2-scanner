@@ -399,7 +399,7 @@ export function mount(root: HTMLElement) {
           if (!range) overviewSeries.set(key, series);
         }
         update();
-      });
+      }).catch(() => undefined);
     }
     if (!range) for (const key of keys) {
       const series = overviewSeries.get(key);
@@ -1094,7 +1094,13 @@ export function mount(root: HTMLElement) {
       }
     }),
     onPrivacyChange(syncControls),
-    on("car-save", syncControls),
+    on("car-save", () => {
+      syncControls();
+      if (archive) {
+        refreshAnnotations();
+        syncExcerptControls();
+      }
+    }),
     on("frame", scheduleRefresh),
     on("seek", () => {
       pendingSeek = true;
@@ -1113,12 +1119,6 @@ export function mount(root: HTMLElement) {
     on("units", () => {
       fullStatistics.clear();
       renderAll();
-    }),
-    on("car-save", () => {
-      if (archive) {
-        refreshAnnotations();
-        syncExcerptControls();
-      }
     }),
     // Connecting tells which parameters the car answers.
     on("connection", () => {

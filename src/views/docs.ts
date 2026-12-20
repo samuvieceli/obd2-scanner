@@ -196,7 +196,7 @@ async function drawDiagrams(boxes: HTMLElement[]) {
     if (mine !== seq || !box.isConnected) return;
     try {
       const { svg } = await mermaid.render(`diagram-${mine}-${i}`, box.dataset.src ?? "");
-      if (mine !== seq) return;
+      if (mine !== seq || !box.isConnected) return;
       box.innerHTML = svg;
       fitDiagram(box);
     } catch {

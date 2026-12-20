@@ -176,6 +176,7 @@ export function mount(root: HTMLElement) {
       renderToolbar();
       update();
     }),
+    on("units", renderScreen),
     on("alerts", update),
   ];
   void autoStartReading();

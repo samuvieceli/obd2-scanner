@@ -129,32 +129,55 @@ function toastHost(): HTMLElement {
   return toastBox;
 }
 
+const toastTimers = new WeakMap<HTMLElement, number[]>();
+
+function clearToastTimers(el: Element | null) {
+  if (!el) return;
+  const ids = toastTimers.get(el as HTMLElement);
+  if (ids) {
+    ids.forEach((id) => clearTimeout(id));
+    toastTimers.delete(el as HTMLElement);
+  }
+}
+
+function scheduleToastRemoval(el: HTMLElement, hideMs: number, removeMs: number) {
+  const hideId = window.setTimeout(() => el.classList.add("hide"), hideMs);
+  const removeId = window.setTimeout(() => {
+    clearToastTimers(el);
+    el.remove();
+  }, removeMs);
+  toastTimers.set(el, [hideId, removeId]);
+}
+
+function removeToast(el: Element | null) {
+  clearToastTimers(el);
+  el?.remove();
+}
+
 export function toast(message: string, kind: "info" | "ok" | "error" = "info") {
   const toastBox = toastHost();
   // The same text already on screen is not stacked again (a value going in
   // and out of its alert range), and at most a few are kept.
   if ([...toastBox.children].some((c) => c.textContent === message && !c.classList.contains("hide"))) return;
-  while (toastBox.childElementCount >= MAX_TOASTS) toastBox.firstElementChild?.remove();
+  while (toastBox.childElementCount >= MAX_TOASTS) removeToast(toastBox.firstElementChild);
   // Errors interrupt the screen reader instead of waiting their turn.
   const el = h("div", { class: `toast toast-${kind}`, role: kind === "error" ? "alert" : null }, message);
   toastBox.append(el);
   debugNotice(kind);
-  setTimeout(() => el.classList.add("hide"), kind === "error" ? 7000 : 4000);
-  setTimeout(() => el.remove(), kind === "error" ? 7600 : 4600);
+  scheduleToastRemoval(el, kind === "error" ? 7000 : 4000, kind === "error" ? 7600 : 4600);
 }
 
 /** A message with one button (for example "Desfazer"); stays long enough to be reached. */
 export function toastAction(message: string, label: string, onclick: () => void) {
   const toastBox = toastHost();
-  while (toastBox.childElementCount >= MAX_TOASTS) toastBox.firstElementChild?.remove();
+  while (toastBox.childElementCount >= MAX_TOASTS) removeToast(toastBox.firstElementChild);
   const el = h("div", { class: "toast toast-ok row wrap" }, h("span", { class: "grow" }, message));
   el.append(button(label, () => {
-    el.remove();
+    removeToast(el);
     onclick();
   }, "secondary"));
   toastBox.append(el);
-  setTimeout(() => el.classList.add("hide"), 9000);
-  setTimeout(() => el.remove(), 9600);
+  scheduleToastRemoval(el, 9000, 9600);
 }
 
 
