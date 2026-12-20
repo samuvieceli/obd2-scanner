@@ -420,7 +420,7 @@ impl<'a> SessionFuelTracker<'a> {
                 let at = frame.sample_time_s(i, key);
                 self.seen.insert(key, (at, value));
                 if key == "speed" {
-                    self.speed_read_t = Some(at.max(0.));
+                    self.speed_read_t = Some(at);
                 }
             } else {
                 self.seen.remove(key);
@@ -723,5 +723,29 @@ mod tests {
         assert!((out[1].0.unwrap() - exp_lph).abs() < 1e-12);
         assert!((out[1].1.unwrap() - (50.0 / exp_lph)).abs() < 1e-12);
         assert_eq!(out[2], (None, None));
+    }
+
+    #[test]
+    fn negative_sample_timestamps_remain_distinct_in_speed_cache() {
+        let mut tracker = SessionFuelTracker::new(None);
+        // Frame 1: t = 0.05s, speed age 200ms -> sample_time_s = -0.15s (distinct from 0.0).
+        let f1 = Frame {
+            t_ms: 50,
+            values: [("speed", 10.0)].into(),
+            sample_ages_ms: Box::new([200]),
+            ..Default::default()
+        };
+        let _ = tracker.push(&f1);
+        assert_eq!(tracker.speed_read_t, Some(-0.15));
+
+        // Frame 2: t = 0.10s, speed age 150ms -> sample_time_s = -0.05s (must not collide with -0.15s).
+        let f2 = Frame {
+            t_ms: 100,
+            values: [("speed", 10.0)].into(),
+            sample_ages_ms: Box::new([150]),
+            ..Default::default()
+        };
+        let _ = tracker.push(&f2);
+        assert_eq!(tracker.speed_read_t, Some(-0.05));
     }
 }

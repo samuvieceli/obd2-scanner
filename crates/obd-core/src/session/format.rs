@@ -117,7 +117,13 @@ impl Serialize for FramesV3Out<'_> {
         let mut prev_t_ms: u64 = 0;
         let mut seq = s.serialize_seq(Some(self.frames.len()))?;
         for (idx, f) in self.frames.iter().enumerate() {
-            let dt_ms = f.t_ms.saturating_sub(prev_t_ms);
+            if f.t_ms < prev_t_ms {
+                return Err(serde::ser::Error::custom(format!(
+                    "frame timestamp went backwards: {} < {}",
+                    f.t_ms, prev_t_ms
+                )));
+            }
+            let dt_ms = f.t_ms - prev_t_ms;
             prev_t_ms = f.t_ms;
             let mut ecu_changes: Vec<(usize, f64)> = Vec::new();
             for (col_idx, key) in f.values.keys().enumerate() {

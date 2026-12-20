@@ -80,6 +80,22 @@ impl Years {
         };
         range || self.years.contains(&year)
     }
+
+    /// Explicit model years that can be listed in the UI (bounded `from..=to`
+    /// plus `years`, excluding invalid `0`, sorted and deduplicated).
+    fn explicit_years(&self) -> Vec<u16> {
+        let mut out: Vec<u16> = self.years.iter().copied().filter(|&y| y > 0).collect();
+        if let (Some(f), Some(t)) = (self.from, self.to)
+            && f > 0
+            && f <= t
+            && t - f <= 100
+        {
+            out.extend(f..=t);
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
 }
 
 /// One request and the parameters its answer carries.
@@ -313,7 +329,7 @@ pub fn models() -> Vec<ModelInfo> {
             required_years: m
                 .required_years
                 .as_ref()
-                .map_or_else(Vec::new, |f| f.years.clone()),
+                .map_or_else(Vec::new, Years::explicit_years),
         })
         .collect()
 }
@@ -898,6 +914,17 @@ mod tests {
             years: vec![2024],
         };
         assert!(single.matches(2024) && !single.matches(2023));
+        assert_eq!(window.explicit_years(), vec![2015, 2016, 2017, 2018, 2019]);
+        assert!(outside.explicit_years().is_empty());
+        assert_eq!(
+            (Years {
+                from: Some(2020),
+                to: Some(2021),
+                years: vec![2023, 0, 2021],
+            })
+            .explicit_years(),
+            vec![2020, 2021, 2023]
+        );
     }
 
     #[test]

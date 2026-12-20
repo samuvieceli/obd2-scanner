@@ -78,6 +78,7 @@ pub const LITERS_PER_100KM: &str = "L/100 km";
 /// parameter of its own in the report.
 const ECONOMY_L100: &str = "calc_economy\u{0}l100";
 
+#[derive(Debug, PartialEq)]
 pub struct SampleStats {
     pub min: f64,
     pub mean: f64,
@@ -92,6 +93,14 @@ pub struct SampleStats {
 /// deviation as the recording charts. Sorting also makes the mean and the
 /// running sum of squared deviations independent of the input order.
 pub fn summarize_samples(values: &mut [f64]) -> Option<SampleStats> {
+    let mut len = 0;
+    for i in 0..values.len() {
+        if values[i].is_finite() {
+            values.swap(len, i);
+            len += 1;
+        }
+    }
+    let values = &mut values[..len];
     if values.is_empty() {
         return None;
     }
@@ -134,6 +143,11 @@ fn sample_statistics_match_the_chart_fixtures() {
     let fixtures: Vec<Fixture> =
         serde_json::from_str(include_str!("../tests/fixtures/sample_statistics.json")).unwrap();
     assert!(summarize_samples(&mut []).is_none());
+    assert!(summarize_samples(&mut [f64::NAN, f64::INFINITY, f64::NEG_INFINITY]).is_none());
+    let mixed = summarize_samples(&mut [1.0, f64::NAN, 5.0, f64::INFINITY, 3.0, f64::NEG_INFINITY])
+        .unwrap();
+    let clean = summarize_samples(&mut [1.0, 3.0, 5.0]).unwrap();
+    assert_eq!(mixed, clean);
     for mut fixture in fixtures {
         let stats = summarize_samples(&mut fixture.values).unwrap();
         for (actual, expected) in [

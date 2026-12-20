@@ -1298,4 +1298,30 @@ mod tests {
             "unexpected error: {err}"
         );
     }
+
+    #[test]
+    fn serializing_rejects_backwards_frame_timestamps() {
+        let mut s = Session {
+            format_version: FORMAT_VERSION,
+            frames: vec![
+                Frame {
+                    t_ms: 100,
+                    ..Default::default()
+                },
+                Frame {
+                    t_ms: 90,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let err = serde_json::to_string(&s.file()).unwrap_err();
+        assert!(
+            err.to_string().contains("backwards"),
+            "unexpected error: {err}"
+        );
+        // Equal timestamps stay valid (monotonic non-decreasing).
+        s.frames[1].t_ms = 100;
+        assert!(serde_json::to_string(&s.file()).is_ok());
+    }
 }

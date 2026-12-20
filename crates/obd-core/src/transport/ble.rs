@@ -387,6 +387,9 @@ impl Transport for BleTransport {
         if self.overflow.load(Ordering::Acquire) {
             return Err(err("adapter notification queue overflowed"));
         }
+        if buf.is_empty() {
+            return Ok(0);
+        }
         if self.pending.is_empty() {
             match self.rx.recv_timeout(timeout) {
                 Ok(v) => self.pending = v,
