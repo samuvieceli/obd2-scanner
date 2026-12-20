@@ -986,6 +986,16 @@ pub(crate) fn export_debug_with_writer(
     Ok(n)
 }
 
+fn export_session_id(ids: Vec<String>) -> CmdResult<String> {
+    let [id]: [String; 1] = ids
+        .try_into()
+        .map_err(|_| CmdError::other("debug_folder", "select exactly one session"))?;
+    if !obd_ai::debug::valid_session(&id) {
+        return Err(io_error(obd_ai::Error::NotFound));
+    }
+    Ok(id)
+}
+
 /// Writes the chosen session as Markdown for inspection/AI; returns its size.
 #[tauri::command]
 pub(crate) async fn debug_export(
@@ -1001,10 +1011,7 @@ pub(crate) async fn debug_export(
             "cannot export from a demo",
         ));
     }
-    let id = ids
-        .into_iter()
-        .find(|id| obd_ai::debug::valid_session(id))
-        .ok_or_else(|| io_error(obd_ai::Error::NotFound))?;
+    let id = export_session_id(ids)?;
     let root = folder(&state)?;
     let privacy = state.privacy();
     let dest = crate::files::write_grant(&state, &path, &["md"])?;
@@ -1417,6 +1424,15 @@ mod demo_tests {
         assert!(!history::has_debug_archive(&state, bad_id).unwrap());
 
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn debug_export_requires_one_valid_session() {
+        let id = "2026-12-20_10-00-00".to_string();
+        assert_eq!(export_session_id(vec![id.clone()]).unwrap(), id);
+        assert!(export_session_id(vec![]).is_err());
+        assert!(export_session_id(vec!["invalid".into()]).is_err());
+        assert!(export_session_id(vec![id.clone(), id]).is_err());
     }
 
     #[test]

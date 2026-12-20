@@ -481,7 +481,7 @@ Em **Configurações → Modo Desenvolvedor** você pode ativar a coleta de diag
 
 1. Ative **Modo Desenvolvedor** em Configurações para liberar o botão **Depuração** na barra superior.
 2. Antes e durante a conexão, os eventos ficam retidos **apenas em memória RAM** (buffer circular pré-conexão de 256 KiB / 512 eventos + coletor de sessão com métricas agregadas de rede a cada 5 s).
-3. Abra a janela **Modo Desenvolvedor** para filtrar os registros ao vivo ou clicar em **Salvar no histórico** / **Exportar** (`.md` ou `.jsonl`). Na Demonstração, nenhum dado é capturado.
+3. Abra a janela **Modo Desenvolvedor** para filtrar os registros ao vivo ou clicar em **Salvar no histórico** / **Exportar** (`.md` ou `.jsonl`). Na Demonstração, nenhum dado é capturado. Nas Configurações, escolha uma sessão gravada por vez para exportar em Markdown.
 
 O que fica anotado: comandos enviados ao adaptador e respostas anômalas, erros de porta/Bluetooth, reconexões, estatísticas de latência/falhas a cada 5 s e erros de interface.
 
