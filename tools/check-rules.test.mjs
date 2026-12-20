@@ -110,6 +110,7 @@ describe("verificador de regras", () => {
   });
   it("P9: recursos externos ignoram comentários e data-src", () => {
     expect(externalResources("index.html", '<!-- <img src="https://example.com/a.png"> -->')).toEqual([]);
+    expect(externalResources("index.html", '<!<!-- <img src="https://example.com/a.png"> -->')).toEqual([]);
     expect(externalResources("index.html", '<div data-src="https://example.com/a.png"></div>')).toEqual([]);
     expect(externalResources("index.html", '<img src="https://example.com/a.png">')).toHaveLength(1);
   });

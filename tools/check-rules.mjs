@@ -39,10 +39,28 @@ export function ptPtTerms(name, text) {
   return out;
 }
 
+/** Remove comentários HTML sem deixar marcadores parciais (CodeQL). */
+function stripHtmlComments(html) {
+  let out = "";
+  let i = 0;
+  while (i < html.length) {
+    const start = html.indexOf("<!--", i);
+    if (start < 0) {
+      out += html.slice(i);
+      break;
+    }
+    out += html.slice(i, start);
+    const end = html.indexOf("-->", start + 4);
+    if (end < 0) break;
+    i = end + 3;
+  }
+  return out;
+}
+
 /** P9: o HTML principal não pode carregar nada da internet. */
 export function externalResources(name, html) {
   const out = [];
-  const clean = html.replace(/<!--[\s\S]*?-->/g, "");
+  const clean = stripHtmlComments(html);
   const re = /<(?:script|link|img|iframe|source|video|audio|object|embed)\b[^>]*?(?<=\s)(?:src|href|srcset|poster|action|formaction)\s*=\s*["']?(?:https?:)?\/\/[^"'\s>]+/gi;
   for (const m of clean.matchAll(re)) out.push(`${name} carrega recurso externo: ${m[0].slice(0, 80)} (P9)`);
   return out;
