@@ -352,10 +352,15 @@ fn apply(msg: Msg, link: &mut Link, rx: &Receiver<Msg>, ctx: &mut Ctx) -> bool {
             }
         }
         Msg::SetLive(keys, on, mode) => {
+            let prev_revision = ctx.live_revision;
             if !on {
                 link.elm.finish_live_reading();
             }
             ctx.configure(keys, on, mode);
+            if !on || ctx.live_revision != prev_revision {
+                link.paused_until = None;
+                ctx.empty_cycles = 0;
+            }
         }
         Msg::Stop => return false,
     }
@@ -539,6 +544,9 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
                 continue 'cycles;
             }
             let request_started = Instant::now();
+            if group.is_probe {
+                mark_probe_dispatched(&mut ctx, group, request_started);
+            }
             let result = {
                 let _live = crate::debug::live_poll_guard();
                 read_group(&mut link.elm, group)
@@ -726,6 +734,7 @@ fn run_loop(link: &mut Link, rx: &Receiver<Msg>, recorder: &Arc<Mutex<Recorder>>
             let watching = feed_recording(
                 recorder,
                 &link.recording_gate,
+                link.stats.recording_id.as_deref(),
                 &frame,
                 captured_at,
                 link_stats,
@@ -836,6 +845,7 @@ fn recordable_cycle(frame: &Frame) -> bool {
 fn feed_recording(
     recorder: &Mutex<Recorder>,
     gate: &Mutex<RecordingGate>,
+    expected_recording_id: Option<&str>,
     frame: &Frame,
     captured_at: Instant,
     link_stats: Option<LinkStats>,
@@ -847,9 +857,12 @@ fn feed_recording(
     if gate.lock().unwrap().suspended {
         return false;
     }
+    if recorder.active_id() != expected_recording_id {
+        return false;
+    }
     recorder.push(frame.clone(), captured_at);
     if let Some(stats) = link_stats {
-        recorder.set_link_stats(None, stats);
+        recorder.set_link_stats(expected_recording_id, stats);
     }
     !demo && recorder.is_recording()
 }
@@ -949,13 +962,22 @@ mod tests {
             obd_core::session::Session::default(),
             crate::history::HistoryVehicle::default(),
         );
+        let rec_id = recorder.lock().unwrap().active_id().map(str::to_owned);
         let gate = Mutex::new(RecordingGate::default());
         let frame = Frame {
             missing: ["rpm".into()].into(),
             ..Default::default()
         };
         assert!(recordable_cycle(&frame));
-        feed_recording(&recorder, &gate, &frame, Instant::now(), None, false);
+        feed_recording(
+            &recorder,
+            &gate,
+            rec_id.as_deref(),
+            &frame,
+            Instant::now(),
+            None,
+            false,
+        );
         let mut r = recorder.lock().unwrap();
         let saved = r.stop().unwrap();
         assert_eq!(saved.frames[0].missing, frame.missing);
@@ -977,6 +999,7 @@ mod tests {
             obd_core::session::Session::default(),
             crate::history::HistoryVehicle::default(),
         );
+        let rec_id = recorder.lock().unwrap().active_id().map(str::to_owned);
         let sample = |rpm| Frame {
             values: [("rpm", rpm)].into(),
             ..Default::default()
@@ -984,6 +1007,7 @@ mod tests {
         feed_recording(
             &recorder,
             &worker.recording_gate,
+            rec_id.as_deref(),
             &sample(700.0),
             Instant::now(),
             None,
@@ -996,6 +1020,7 @@ mod tests {
         feed_recording(
             &recorder,
             &worker.recording_gate,
+            rec_id.as_deref(),
             &sample(1400.0),
             Instant::now(),
             None,
@@ -1005,11 +1030,31 @@ mod tests {
         feed_recording(
             &recorder,
             &worker.recording_gate,
+            rec_id.as_deref(),
             &sample(900.0),
             Instant::now(),
             None,
             false,
         );
+        // A frame collected for a different (stale or pre-start) recording is dropped.
+        assert!(!feed_recording(
+            &recorder,
+            &worker.recording_gate,
+            Some("stale-recording-id"),
+            &sample(2500.0),
+            Instant::now(),
+            None,
+            false,
+        ));
+        assert!(!feed_recording(
+            &recorder,
+            &worker.recording_gate,
+            None,
+            &sample(2600.0),
+            Instant::now(),
+            None,
+            false,
+        ));
 
         let mut recorder = recorder.lock().unwrap();
         let frames = &recorder.stop().unwrap().frames;
@@ -1067,6 +1112,11 @@ mod tests {
         let first = polling_groups(&mut ctx, &keys, true, retry);
         assert_eq!(first.len(), 2);
         assert_eq!(first[1].pids, [0x0D]);
+        assert!(first[1].is_probe);
+        // Planning alone must not advance next_probe / retry_at before dispatch.
+        assert_eq!(polling_groups(&mut ctx, &keys, true, retry).len(), 2);
+
+        mark_probe_dispatched(&mut ctx, &first[1], retry);
         assert_eq!(polling_groups(&mut ctx, &keys, true, retry).len(), 1);
 
         // A valid response removes the failed-read state.
@@ -1075,6 +1125,7 @@ mod tests {
         assert_eq!(second.len(), 2);
         assert_eq!(second[0].pids, [0x0C, 0x0D, 0x11]);
         assert_eq!(second[1].pids, [0x05]);
+        assert!(second[1].is_probe);
     }
 
     #[test]
@@ -1355,6 +1406,7 @@ mod tests {
             pids: vec![],
             maker: None,
             keys: keys.iter().map(|k| (*k).to_owned()).collect(),
+            is_probe: false,
         };
         ctx.schedule_next(
             &group(&[

@@ -250,11 +250,12 @@ impl AppState {
     /// shutdown-saving and atomically cancels pending opens under
     /// `connection_attempt` without waiting on `connection_io` or worker join.
     pub(crate) fn begin_close_transition(&self) -> postprocess::CloseDecision {
+        // Canonical lock order: connection_attempt -> recorder.
+        let current = lock_for_teardown(&self.connection_attempt);
         let needs_save = {
             let recorder = lock_for_teardown(&self.recorder);
             recorder.is_recording() || recorder.pending_save.is_some() || self.postprocess.is_busy()
         };
-        let current = lock_for_teardown(&self.connection_attempt);
         let decision = self.postprocess.try_begin_close(needs_save);
         if decision != postprocess::CloseDecision::AlreadyClosing {
             current.store(true, Ordering::Release);

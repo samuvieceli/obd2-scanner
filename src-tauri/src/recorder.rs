@@ -192,10 +192,10 @@ impl Recorder {
         let (start, s) = self.active.as_mut()?;
         let t_ms = detected.checked_duration_since(*start)?.as_millis() as u64;
         event.t_ms = t_ms;
-        if event.performance.is_none() && s.marks.len() < MAX_SESSION_MARKS {
-            s.marks.push(t_ms);
-        }
         if s.events.len() < MAX_SESSION_EVENTS {
+            if event.performance.is_none() && s.marks.len() < MAX_SESSION_MARKS {
+                s.marks.push(t_ms);
+            }
             s.events.push(event);
         }
         Some((capture.id.clone(), t_ms))
@@ -601,5 +601,22 @@ mod tests {
         assert_eq!(saved.marks.len(), MAX_SESSION_MARKS);
         assert_eq!(saved.events.len(), MAX_SESSION_EVENTS);
         assert_eq!(saved.diagnostics.len(), MAX_SESSION_DIAGNOSTICS);
+    }
+
+    #[test]
+    fn event_does_not_add_orphan_mark_when_events_cap_is_full() {
+        let mut r = Recorder::default();
+        r.start(Session::default(), HistoryVehicle::default());
+        r.push(frame(850.0), Instant::now());
+        r.active
+            .as_mut()
+            .unwrap()
+            .1
+            .events
+            .resize(MAX_SESSION_EVENTS, Event::default());
+        assert!(r.event("alert", "coolant_temp"));
+        let saved = r.stop().unwrap();
+        assert_eq!(saved.events.len(), MAX_SESSION_EVENTS);
+        assert!(saved.marks.is_empty());
     }
 }

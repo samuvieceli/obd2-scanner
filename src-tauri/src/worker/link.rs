@@ -344,6 +344,10 @@ impl Link {
     pub(super) fn vehicle_back(&mut self, ctx: &mut Ctx, state: &'static str, attempt: u32) {
         if self.verify_vehicle() {
             ctx.reset_fault_checks = true;
+            self.elm.set_live_route(None);
+            ctx.observed.clear();
+            ctx.smaller_groups.clear();
+            ctx.last_attempt.clear();
         }
         let now = Instant::now();
         if let Some(wait) = self.waiting.take()

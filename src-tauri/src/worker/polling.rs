@@ -180,6 +180,7 @@ pub(super) struct Group {
     pub(super) pids: Vec<u8>,
     pub(super) maker: Option<maker::RequestId>,
     pub(super) keys: Vec<String>,
+    pub(super) is_probe: bool,
 }
 
 pub(super) type GroupReadings = optimize::LinkTestReadings;
@@ -231,6 +232,7 @@ pub(super) fn request_groups_sized(
                 pids: vec![],
                 maker: None,
                 keys: vec![key.clone()],
+                is_probe: false,
             });
         } else if let Some(id) = maker::request_of(key) {
             match per_request.iter_mut().find(|g| g.maker == Some(id)) {
@@ -239,6 +241,7 @@ pub(super) fn request_groups_sized(
                     pids: vec![],
                     maker: Some(id),
                     keys: vec![key.clone()],
+                    is_probe: false,
                 }),
             }
         } else if let Some(def) = pid::find_by_key(key) {
@@ -287,6 +290,7 @@ pub(super) fn push_pid_group(
             .iter()
             .flat_map(|(_, keys)| keys.iter().cloned())
             .collect(),
+        is_probe: false,
     });
 }
 
@@ -325,14 +329,9 @@ pub(super) fn polling_groups(
         if let Some(first) = keys.first()
             && let Some(i) = probes.iter().position(|g| g.keys.contains(first))
         {
-            let probe = probes.swap_remove(i);
-            for key in &probe.keys {
-                if let Some(failures) = ctx.failures.get_mut(key) {
-                    failures.retry_at = Some(now + RETRY_INTERVAL);
-                }
-            }
+            let mut probe = probes.swap_remove(i);
+            probe.is_probe = true;
             groups.push(probe);
-            ctx.next_probe = now + RETRY_SPACING;
         }
     }
     // A physical request can already return another selected field whose
@@ -529,6 +528,7 @@ fn critical_groups(ctx: &Ctx, keys: &[String], capacity: usize) -> Vec<Group> {
                     pids: vec![],
                     maker: Some(id),
                     keys: vec![key.clone()],
+                    is_probe: false,
                 }),
             }
             continue;
@@ -555,10 +555,22 @@ fn critical_groups(ctx: &Ctx, keys: &[String], capacity: usize) -> Vec<Group> {
             pids: vec![pid],
             maker: None,
             keys: vec![key.clone()],
+            is_probe: false,
         });
     }
     groups.extend(maker_groups);
     groups
+}
+
+/// Advances probe retry deadlines only when the probe request is actually
+/// about to be dispatched to the adapter.
+pub(super) fn mark_probe_dispatched(ctx: &mut Ctx, group: &Group, now: Instant) {
+    for key in &group.keys {
+        if let Some(failures) = ctx.failures.get_mut(key) {
+            failures.retry_at = Some(now + RETRY_INTERVAL);
+        }
+    }
+    ctx.next_probe = now + RETRY_SPACING;
 }
 
 pub(super) struct SampleRate {
