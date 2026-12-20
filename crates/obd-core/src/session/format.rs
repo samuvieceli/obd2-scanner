@@ -178,7 +178,7 @@ pub(super) struct CompactFrameRaw {
 
 struct BoundedVec<T>(Vec<T>);
 
-fn deserialize_bounded_seq<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+pub(super) fn deserialize_bounded_seq<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     d: D,
     max: usize,
     msg: &'static str,
@@ -195,10 +195,16 @@ fn deserialize_bounded_seq<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
         }
         fn visit_seq<S: SeqAccess<'de>>(self, mut seq: S) -> Result<Self::Value, S::Error> {
             let mut out = Vec::new();
-            while let Some(item) = seq.next_element::<T>()? {
+            loop {
                 if out.len() >= self.max {
-                    return Err(S::Error::custom(self.msg));
+                    if seq.next_element::<serde::de::IgnoredAny>()?.is_some() {
+                        return Err(S::Error::custom(self.msg));
+                    }
+                    break;
                 }
+                let Some(item) = seq.next_element::<T>()? else {
+                    break;
+                };
                 out.push(item);
             }
             Ok(out)
@@ -255,12 +261,21 @@ fn deserialize_schemas<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Vec<String
         }
         fn visit_seq<S: SeqAccess<'de>>(self, mut seq: S) -> Result<Self::Value, S::Error> {
             let mut out = Vec::new();
-            while let Some(BoundedVec(schema)) = seq.next_element_seed(
-                BoundedSeqSeed::<String>::new(MAX_FRAME_VALUES, "too many parameters in one frame"),
-            )? {
+            loop {
                 if out.len() >= MAX_SHARED_KEY_SETS {
-                    return Err(S::Error::custom("too many schemas in recording"));
+                    if seq.next_element::<serde::de::IgnoredAny>()?.is_some() {
+                        return Err(S::Error::custom("too many schemas in recording"));
+                    }
+                    break;
                 }
+                let Some(BoundedVec(schema)) =
+                    seq.next_element_seed(BoundedSeqSeed::<String>::new(
+                        MAX_FRAME_VALUES,
+                        "too many parameters in one frame",
+                    ))?
+                else {
+                    break;
+                };
                 out.push(schema);
             }
             Ok(out)
@@ -444,6 +459,11 @@ pub(super) fn deserialize_raw_frames<'de, D: Deserializer<'de>>(
                     FrameWire::Compact(cf) => {
                         if objects.is_some() {
                             return Err(S::Error::custom("mixed frame formats in recording"));
+                        }
+                        if !cf.ages_ms.is_empty() && cf.ages_ms.len() != cf.vals.len() {
+                            return Err(S::Error::custom(
+                                "reply ages do not match the frame readings",
+                            ));
                         }
                         let list = compact.get_or_insert_with(Vec::new);
                         samples = samples
@@ -783,10 +803,85 @@ mod tests {
             .unwrap_err();
         assert!(err.to_string().contains("too many schemas"), "{err}");
 
+        let wide_schema = vec![r#""a""#; MAX_FRAME_VALUES + 1].join(",");
+        let err = Session::from_json(&base_json(&format!(
+            r#""schemas":[[{wide_schema}]],"frames":[]"#
+        )))
+        .unwrap_err();
+        assert!(err.to_string().contains("too many parameters"), "{err}");
+
+        let pid_json = serde_json::to_string(&PidMeta {
+            pid: 0x0C,
+            key: "rpm".into(),
+            unit: "rpm".into(),
+            min: 0.0,
+            max: 8000.0,
+            category: crate::pid::PidCategory::Engine,
+        })
+        .unwrap();
+        let pids = vec![pid_json.as_str(); MAX_SESSION_KEYS + 1].join(",");
+        let err = Session::from_json(&format!(
+            r#"{{"format_version":3,"app_version":"0.9.1-beta","started_at_unix_ms":0,"adapter":"ELM327","protocol":"CAN","vehicle":{{}},"pids":[{pids}],"frames":[]}}"#
+        ))
+        .unwrap_err();
+        assert!(
+            err.to_string().contains("too many parameter definitions"),
+            "{err}"
+        );
+
+        let missing_keys = vec![r#""a""#; MAX_SESSION_KEYS + 1].join(",");
+        let err = Session::from_json(&base_json(&format!(
+            r#""missing_keys":[{missing_keys}],"frames":[]"#
+        )))
+        .unwrap_err();
+        assert!(err.to_string().contains("too many missing keys"), "{err}");
+
         let marks = vec!["0"; MAX_IMPORTED_MARKS + 1].join(",");
         let err = Session::from_json(&base_json(&format!(r#""marks":[{marks}],"frames":[]"#)))
             .unwrap_err();
         assert!(err.to_string().contains("too many marks"), "{err}");
+
+        let diags = vec![r#"{"moment":"start"}"#; MAX_IMPORTED_DIAGNOSTICS + 1].join(",");
+        let err = Session::from_json(&base_json(&format!(
+            r#""diagnostics":[{diags}],"frames":[]"#
+        )))
+        .unwrap_err();
+        assert!(
+            err.to_string().contains("too many diagnostic snapshots"),
+            "{err}"
+        );
+
+        let events = vec![r#"{"t_ms":0,"kind":"mark"}"#; MAX_IMPORTED_EVENTS + 1].join(",");
+        let err = Session::from_json(&base_json(&format!(r#""events":[{events}],"frames":[]"#)))
+            .unwrap_err();
+        assert!(err.to_string().contains("too many events"), "{err}");
+
+        // Object frame (v1/v2) rejects oversized `missing` while streaming.
+        let obj_missing = vec![r#""a""#; MAX_SESSION_KEYS + 1].join(",");
+        let err = Session::from_json(&base_json(&format!(
+            r#""frames":[{{"t_ms":0,"values":{{}},"missing":[{obj_missing}]}}]"#
+        )))
+        .unwrap_err();
+        assert!(err.to_string().contains("too many missing keys"), "{err}");
+
+        // Compact frame rejects misaligned `ages_ms` while streaming.
+        let err = Session::from_json(&base_json(
+            r#""schemas":[[]],"frames":[[0,0,[],[],null,[0]]]"#,
+        ))
+        .unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("reply ages do not match the frame readings"),
+            "{err}"
+        );
+
+        // Exact limit (`== max`) must still pass.
+        let exact_marks = vec!["0"; MAX_IMPORTED_MARKS].join(",");
+        let s = Session::from_json(&base_json(&format!(
+            r#""marks":[{exact_marks}],"frames":[]"#
+        )))
+        .expect("exact marks limit must pass");
+        assert_eq!(s.marks.len(), MAX_IMPORTED_MARKS);
 
         // Valid v3 with schemas and missing_keys appearing AFTER frames must still load.
         let s = Session::from_json(&base_json(
