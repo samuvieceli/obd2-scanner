@@ -118,7 +118,7 @@ pub fn compress_indices(sorted: &[usize]) -> Vec<IndexItem> {
         let start = sorted[i];
         let mut end = start;
         let mut j = i + 1;
-        while j < sorted.len() && sorted[j] == end + 1 {
+        while j < sorted.len() && end.checked_add(1) == Some(sorted[j]) {
             end = sorted[j];
             j += 1;
         }
@@ -137,9 +137,14 @@ pub fn compress_indices(sorted: &[usize]) -> Vec<IndexItem> {
 
 pub fn expand_indices(items: &[IndexItem]) -> Vec<usize> {
     let mut out = Vec::new();
+    const MAX: usize = 1_000_000;
     for item in items {
+        if out.len() >= MAX {
+            return Vec::new();
+        }
         match *item {
             IndexItem::Single(i) => out.push(i),
+            IndexItem::Range(a, b) if b.saturating_sub(a) >= MAX - out.len() => return Vec::new(),
             IndexItem::Range(a, b) if a <= b => out.extend(a..=b),
             IndexItem::Range(_, _) => {}
         }
