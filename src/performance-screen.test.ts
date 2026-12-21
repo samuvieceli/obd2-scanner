@@ -2,7 +2,7 @@
 // The Performance screen with stored results of several cars and of older versions.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api } from "./api";
-import { setLang } from "./i18n";
+import { setLang, t } from "./i18n";
 import { loadPerfResults, savePerfResults, type PerfResult } from "./perf";
 import { newProfile, savePrefs } from "./prefs";
 import { saveUnits } from "./units";
@@ -26,6 +26,26 @@ afterEach(() => {
   stop = undefined;
   vi.restoreAllMocks();
   document.body.innerHTML = "";
+});
+
+it.each(["link", "car-save"] as const)("rolls back a pending precision request after %s changes", async (event) => {
+  stop = mount(document.body);
+  await Promise.resolve();
+  const precision = [...document.querySelectorAll("button")].find(b => b.textContent === t("perf.preciseOnce"))!;
+  let finish!: () => void;
+  vi.mocked(api.setLive).mockReturnValueOnce(new Promise<void>(resolve => { finish = resolve; }));
+  precision.click();
+  expect(precision.disabled).toBe(true);
+  try {
+    if (event === "link") state.link = { state: "recovering" } as NonNullable<typeof state.link>;
+    emit(event);
+    finish();
+    await vi.waitFor(() => expect(precision.disabled).toBe(false));
+    expect(precision.textContent).toBe(t("perf.preciseOnce"));
+    expect(vi.mocked(api.setLive).mock.calls.at(-1)?.[2]).toBe("performance");
+  } finally {
+    state.link = null;
+  }
 });
 
 it("a new result of one car drops the oldest stored result, not the newest of another car", async () => {

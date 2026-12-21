@@ -34,6 +34,7 @@ it("keeps demo values in memory and resets EV on only the selected profile", asy
     ] });
     const before = stored;
     enterDemoProfile();
+    prefs().profiles[1].fills.length = 0;
     expect(profile()).toMatchObject({ displacementL: 1.6, volumetricEff: 0.85, turbo: false });
     expect(stored).toBe(before);
     leaveDemoProfile();
@@ -47,6 +48,13 @@ it("keeps demo values in memory and resets EV on only the selected profile", asy
 });
 
 describe("damaged preferences", () => {
+  it("accepts only booleans for alerts, sound and automatic reconnection", () => {
+    expect(parsePrefs({ alertsEnabled: 0, alertSound: "false", autoReconnect: {} }))
+      .toMatchObject({ alertsEnabled: true, alertSound: true, autoReconnect: true });
+    expect(parsePrefs({ alertsEnabled: false, alertSound: false, autoReconnect: false }))
+      .toMatchObject({ alertsEnabled: false, alertSound: false, autoReconnect: false });
+  });
+
   it("replaces fields of the wrong type instead of keeping them", () => {
     const p = parsePrefs({
       profiles: [{ id: 5, name: 7, vin: 12, displacementL: "x", volumetricEff: -1, fuelMethod: "bogus", makerModel: 3 }, { id: "a" }, { id: "a" }, null],
