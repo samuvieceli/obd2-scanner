@@ -152,6 +152,7 @@ pub fn check_terminal_command(cmd: &str) -> Result<(), Blocked> {
         // repeats to the car by itself (a way around the read-only list);
         // SW sets the automatic wakeup interval; LP puts the adapter to sleep.
         let writes = (at.starts_with("PP") && at != "PPS")
+            || at == "M1" // Enable persistent protocol memory.
             || at.starts_with("SW")
             || ["SD", "CV", "BRD", "BRT", "CAF0", "@3", "WM", "LP"]
                 .iter()
@@ -252,7 +253,7 @@ mod tests {
     fn reading_commands_pass() {
         for cmd in [
             "ATI", "at rv", "ATPPS", "ATZ", "ATSP0", "ATSH7E0", "0100", "01 0C", "03", "0902",
-            "22F190", "19 02 FF",
+            "22F190", "19 02 FF", "ATMA", "ATCM1F", "ATM0",
         ] {
             assert_eq!(check_terminal_command(cmd), Ok(()), "{cmd}");
         }
@@ -269,7 +270,7 @@ mod tests {
         for cmd in ["AT", "at", "AT "] {
             assert_eq!(check_terminal_command(cmd), Err(Blocked::Unknown), "{cmd}");
         }
-        for cmd in ["ATSW", "ATSW00", "AT SW 10"] {
+        for cmd in ["ATSW", "ATSW00", "AT SW 10", "at m1", "ATM1"] {
             assert_eq!(
                 check_terminal_command(cmd),
                 Err(Blocked::AdapterMemory),
