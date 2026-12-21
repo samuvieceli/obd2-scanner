@@ -110,7 +110,6 @@ pub(crate) fn resolve_last_excerpt_source(
 #[tauri::command]
 pub(crate) async fn export_last_excerpt(
     app: AppHandle,
-    state: State<'_, AppState>,
     format: String,
     path: String,
     start_ms: u64,
@@ -118,6 +117,7 @@ pub(crate) async fn export_last_excerpt(
     preserve_clock: bool,
     recording_id: String,
 ) -> CmdResult<()> {
+    let state = app.state::<AppState>();
     let policy = files::ExportPolicy::capture(&state)?;
     let LastExcerptSource {
         id,
