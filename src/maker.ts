@@ -58,9 +58,9 @@ export async function checkMakerSupport(
   signal: AbortSignal,
   progress: (done: number, total: number) => void,
 ): Promise<void> {
-  const { maker, connectionId, adapter } = state;
+  const { maker, connectionId, linkRevision, adapter } = state;
   const current = () =>
-    !signal.aborted && state.connectionId === connectionId && state.maker === maker
+    !signal.aborted && state.connectionId === connectionId && state.linkRevision === linkRevision && state.maker === maker
     && state.adapter === adapter && vehicleParametersReady() && adapterIsCan();
   const groups = unconfirmedMakerGroups([...maker.values()]);
   progress(0, groups.length);
@@ -68,7 +68,7 @@ export async function checkMakerSupport(
   try {
     for (const [i, keys] of groups.entries()) {
       if (!current()) break;
-      const confirmed = await api.checkMakerParameters(connectionId, keys);
+      const confirmed = await api.checkMakerParameters(connectionId, keys, linkRevision);
       if (!current()) break;
       for (const key of confirmed) {
         if (!state.answeredLiveKeys.has(key)) changed = true;
@@ -129,9 +129,10 @@ export function loadMaker(): Promise<void> {
 
 export async function chooseMakerModel(id: string | null) {
   if (notSaving() || state.deletingProfile) return;
+  const owner = profile().id;
   saveProfile({ makerModel: id });
   await loadMaker();
-  if ((profile().makerModel ?? null) !== id) return;
+  if (notSaving() || state.deletingProfile || profile().id !== owner || (profile().makerModel ?? null) !== id) return;
   // Parameters of the previous model are not read any more.
   const keys = state.liveKeys.filter((k) => !isMakerKey(k) || state.maker.has(k));
   if (keys.length === state.liveKeys.length) return;

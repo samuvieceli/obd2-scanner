@@ -36,6 +36,12 @@ static CAPTURE: Mutex<Option<HistoryVehicle>> = Mutex::new(None);
 // Serialize configuration and the lifetime of the writer. The monitor waits
 // for either the current deadline or a change to the setting.
 static DEADLINE: Mutex<Option<u64>> = Mutex::new(None);
+pub(crate) fn try_diary_lifecycle() -> CmdResult<std::sync::MutexGuard<'static, Option<u64>>> {
+    DEADLINE
+        .try_lock()
+        .map_err(|_| CmdError::other("debug_in_use", "diary busy"))
+}
+
 static DEADLINE_CHANGED: Condvar = Condvar::new();
 
 /// Serialize profile deletion with start, stop, rename and crash recovery.
@@ -44,10 +50,8 @@ pub(crate) fn with_stable_diary<T>(
     vehicle: &HistoryVehicle,
     action: impl FnOnce(Option<&str>) -> CmdResult<T>,
 ) -> CmdResult<T> {
-    let _lifecycle = DEADLINE.lock().unwrap();
-    if CAPTURE
-        .lock()
-        .unwrap()
+    let _lifecycle = crate::lock_or_err(&DEADLINE, "DEADLINE")?;
+    if crate::lock_or_err(&CAPTURE, "capture")?
         .as_ref()
         .is_some_and(|owner| owner.belongs_to(vehicle))
     {
@@ -63,8 +67,8 @@ pub(crate) fn suspend_vehicle_capture(state: &AppState) {
 }
 
 pub(crate) fn suspend_vehicle_capture_scoped(state: &AppState, revision: Option<u64>) {
-    let _deadline = DEADLINE.lock().unwrap();
-    if revision.is_none_or(|revision| state.link_revision.load(Ordering::Relaxed) == revision) {
+    let _deadline = crate::lock_for_teardown(&DEADLINE);
+    if revision.is_none_or(|revision| state.link_revision.load(Ordering::Acquire) == revision) {
         cancel_attempt();
         let _ = stop_session(state, now_ms());
     }
@@ -77,12 +81,9 @@ fn debug_vehicle(
     vehicle: HistoryVehicle,
 ) -> CmdResult<()> {
     let vehicle = vehicle.normalized();
-    let connected = state.worker.lock().unwrap().is_some();
+    let connected = crate::lock_or_err(&state.worker, "state.worker")?.is_some();
     let real_car = connected
-        && state
-            .adapter
-            .lock()
-            .unwrap()
+        && crate::lock_or_err(&state.adapter, "adapter")?
             .as_ref()
             .is_some_and(|adapter| !adapter.transport.starts_with("Demo"));
     let owner = real_car && !vehicle.demo && vehicle.identified_profile_id().is_some();
@@ -93,32 +94,39 @@ fn debug_vehicle(
         return Ok(());
     };
     {
-        let mut capture = CAPTURE.lock().unwrap();
+        let mut capture = crate::lock_or_err(&CAPTURE, "CAPTURE")?;
         if DIARY.is_on()
             && capture
                 .as_ref()
                 .is_some_and(|old| old.profile_id == vehicle.profile_id && old.vin == vehicle.vin)
         {
-            if let Some(name) = &vehicle.profile_name
-                && capture.as_ref().and_then(|old| old.profile_name.as_deref())
-                    != Some(name.as_str())
-            {
-                if let Some(session) = DIARY.status().session {
-                    let path = folder(state)?.join(session).join(Recorder::OWNER_FILE);
-                    let content = serde_json::to_vec(&vehicle)
-                        .map_err(|error| CmdError::other("debug_folder", error))?;
-                    crate::files::write_atomic(&path, &content)
-                        .map_err(|error| CmdError::other("debug_folder", error))?;
+            if let Some(old) = capture.as_mut() {
+                let mut merged = old.clone();
+                if vehicle.profile_name.is_some() && merged.rename_if_owned(&vehicle) {
+                    DIARY.add_names(
+                        merged
+                            .previous_profile_names
+                            .iter()
+                            .chain(&merged.profile_name)
+                            .cloned()
+                            .collect(),
+                    );
+                    if let Some(session) = DIARY.status().session {
+                        let path = folder(state)?.join(session).join(Recorder::OWNER_FILE);
+                        let content = serde_json::to_vec(&merged)
+                            .map_err(|e| CmdError::other("debug_folder", e))?;
+                        crate::files::write_atomic(&path, &content)
+                            .map_err(|e| CmdError::other("debug_folder", e))?;
+                    }
+                    *old = merged;
                 }
-                DIARY.add_names(vec![name.clone()]);
             }
-            *capture = Some(vehicle);
             return Ok(());
         }
     }
     stop_session(state, now_ms())?;
     let root = folder(state)?;
-    let mut capture = CAPTURE.lock().unwrap();
+    let mut capture = crate::lock_or_err(&CAPTURE, "CAPTURE")?;
     let owner =
         serde_json::to_vec(&vehicle).map_err(|error| CmdError::other("debug_folder", error))?;
     let mut secrets: Vec<String> = ["USERNAME", "USER"]
@@ -128,6 +136,7 @@ fn debug_vehicle(
     if let Some(name) = &vehicle.profile_name {
         secrets.push(name.clone());
     }
+    secrets.extend(vehicle.previous_profile_names.iter().cloned());
     let secret_refs: Vec<&str> = secrets.iter().map(String::as_str).collect();
     let privacy = state.privacy();
     DIARY
@@ -155,7 +164,7 @@ pub(crate) async fn debug_history_vehicle(
     link_revision: u64,
 ) -> CmdResult<()> {
     blocking(move || {
-        let deadline = DEADLINE.lock().unwrap();
+        let deadline = crate::lock_or_err(&DEADLINE, "DEADLINE")?;
         let state = app.state::<AppState>();
         if !current_link(&state, connection_id, link_revision) {
             return Ok(());
@@ -167,8 +176,10 @@ pub(crate) async fn debug_history_vehicle(
 }
 
 fn current_link(state: &AppState, connection_id: u64, link_revision: u64) -> bool {
-    let worker = state.worker.lock().unwrap();
-    state.link_revision.load(Ordering::Relaxed) == link_revision
+    let Ok(worker) = state.worker.lock() else {
+        return false;
+    };
+    state.link_revision.load(Ordering::Acquire) == link_revision
         && worker
             .as_ref()
             .is_some_and(|worker| worker.connection_id == connection_id)
@@ -282,11 +293,13 @@ static SESSION_DEBUG: Mutex<SessionDebugHub> = Mutex::new(SessionDebugHub::new()
 static DEMO_CAPTURE: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn open_attempt(connection_id: u64, revision: u64) {
-    SESSION_DEBUG.lock().unwrap().open(connection_id, revision);
+    if let Ok(mut hub) = SESSION_DEBUG.lock() {
+        hub.open(connection_id, revision);
+    }
 }
 
 pub(crate) fn cancel_attempt() {
-    SESSION_DEBUG.lock().unwrap().suspend();
+    crate::lock_for_teardown(&SESSION_DEBUG).suspend();
 }
 
 pub(crate) fn authorize_attempt(connection_id: u64, revision: u64, vehicle: &HistoryVehicle) {
@@ -295,10 +308,10 @@ pub(crate) fn authorize_attempt(connection_id: u64, revision: u64, vehicle: &His
     } else {
         vehicle.identified_profile_id()
     };
-    SESSION_DEBUG
-        .lock()
-        .unwrap()
-        .authorize((connection_id, revision), owner);
+    let Ok(mut hub) = SESSION_DEBUG.lock() else {
+        return;
+    };
+    hub.authorize((connection_id, revision), owner);
 }
 
 pub(crate) fn set_demo_capture(demo: bool) {
@@ -443,7 +456,7 @@ pub fn on() -> bool {
 
 /// Settings, diary start and stop must see one consistent policy.
 pub(crate) fn with_diary_lifecycle<T>(change: impl FnOnce() -> T) -> T {
-    let _deadline = DEADLINE.lock().unwrap();
+    let _deadline = crate::lock_for_teardown(&DEADLINE);
     change()
 }
 
@@ -544,14 +557,14 @@ pub fn install_panic_hook() {
 /// real vehicle profile is identified.
 pub fn start_if_on(app: &AppHandle) {
     let state = app.state::<AppState>();
-    let Some(root) = state.debug_dir.lock().unwrap().clone() else {
+    let Some(root) = crate::lock_for_teardown(&state.debug_dir).clone() else {
         return;
     };
     if let Err(error) = recover_vehicle_captures(&state) {
-        *state.diary_recovery_error.lock().unwrap() = Some(error);
+        *crate::lock_for_teardown(&state.diary_recovery_error) = Some(error);
     }
     {
-        let mut deadline = DEADLINE.lock().unwrap();
+        let mut deadline = crate::lock_for_teardown(&DEADLINE);
         let cfg = DebugConfig::load(&root);
         if cfg.enabled {
             *deadline = Some(cfg.auto_off_at());
@@ -562,10 +575,12 @@ pub fn start_if_on(app: &AppHandle) {
     }
     let app = app.clone();
     std::thread::spawn(move || {
-        let mut deadline = DEADLINE.lock().unwrap();
+        let mut deadline = crate::lock_for_teardown(&DEADLINE);
         loop {
             let Some(end) = *deadline else {
-                deadline = DEADLINE_CHANGED.wait(deadline).unwrap();
+                deadline = DEADLINE_CHANGED
+                    .wait(deadline)
+                    .unwrap_or_else(|e| e.into_inner());
                 continue;
             };
             let now = now_ms();
@@ -574,7 +589,9 @@ pub fn start_if_on(app: &AppHandle) {
             } else {
                 // Recheck the wall clock after suspension or a clock change.
                 let wait = Duration::from_millis((end - now).min(30_000));
-                (deadline, _) = DEADLINE_CHANGED.wait_timeout(deadline, wait).unwrap();
+                (deadline, _) = DEADLINE_CHANGED
+                    .wait_timeout(deadline, wait)
+                    .unwrap_or_else(|e| e.into_inner());
             }
         }
     });
@@ -582,7 +599,7 @@ pub fn start_if_on(app: &AppHandle) {
 
 /// End of the program: everything written, files closed.
 pub(crate) fn stop(state: &AppState) -> CmdResult<()> {
-    let mut deadline = DEADLINE.lock().unwrap();
+    let mut deadline = crate::lock_for_teardown(&DEADLINE);
     *deadline = None;
     DEADLINE_CHANGED.notify_one();
     stop_session(state, now_ms())
@@ -610,7 +627,7 @@ fn expire_if_due(
 
 fn stop_session(state: &AppState, ended_at: u64) -> CmdResult<()> {
     let (id, vehicle) = {
-        let mut capture = CAPTURE.lock().unwrap();
+        let mut capture = crate::lock_for_teardown(&CAPTURE);
         let id = DIARY.status().session;
         DIARY.stop();
         (id, capture.take())
@@ -706,8 +723,8 @@ fn last_event_ms(root: &Path, id: &str) -> u64 {
                 tail.clear();
                 0
             };
-            if let Ok(text) = std::str::from_utf8(&combined[scan_from..]) {
-                for line in text.lines().rev() {
+            for raw in combined[scan_from..].split(|b| *b == b'\n').rev() {
+                if let Ok(line) = std::str::from_utf8(raw) {
                     let line = line.trim();
                     if line.is_empty() {
                         continue;
@@ -723,7 +740,7 @@ fn last_event_ms(root: &Path, id: &str) -> u64 {
 }
 
 pub(crate) fn recover_vehicle_captures(state: &AppState) -> CmdResult<()> {
-    let _deadline = DEADLINE.lock().unwrap();
+    let _deadline = crate::lock_or_err(&DEADLINE, "DEADLINE")?;
     let root = folder(state)?;
     let entries = match std::fs::read_dir(&root) {
         Ok(entries) => entries,
@@ -783,8 +800,8 @@ pub(crate) fn recover_vehicle_captures(state: &AppState) -> CmdResult<()> {
 }
 
 pub(crate) fn rename_active_vehicle(state: &AppState, profile: &HistoryVehicle) -> CmdResult<()> {
-    let _deadline = DEADLINE.lock().unwrap();
-    let mut capture = CAPTURE.lock().unwrap();
+    let _deadline = crate::lock_or_err(&DEADLINE, "DEADLINE")?;
+    let mut capture = crate::lock_or_err(&CAPTURE, "CAPTURE")?;
     if let (Some(owner), Some(session)) = (capture.as_mut(), DIARY.status().session) {
         let mut renamed = owner.clone();
         if renamed.rename_if_owned(profile) {
@@ -803,10 +820,7 @@ pub(crate) fn rename_active_vehicle(state: &AppState, profile: &HistoryVehicle) 
 }
 
 fn folder(state: &AppState) -> CmdResult<PathBuf> {
-    state
-        .debug_dir
-        .lock()
-        .unwrap()
+    crate::lock_or_err(&state.debug_dir, "debug_dir")?
         .clone()
         .ok_or_else(|| CmdError::other("debug_folder", "no data folder"))
 }
@@ -870,10 +884,10 @@ pub(crate) async fn debug_status(
     let privacy = state.privacy();
     blocking(move || {
         let state = app.state::<AppState>();
-        let mut deadline = DEADLINE.lock().unwrap();
+        let mut deadline = crate::lock_or_err(&DEADLINE, "DEADLINE")?;
         let history_error = expire_if_due(&app, &root, &mut deadline, now_ms())
             .err()
-            .or_else(|| state.diary_recovery_error.lock().unwrap().take());
+            .or_else(|| crate::lock_for_teardown(&state.diary_recovery_error).take());
         Ok(DebugStatus {
             history_error,
             ..status(&state, &root, privacy)
@@ -895,7 +909,7 @@ pub(crate) async fn debug_set(
     let privacy = state.privacy();
     blocking(move || {
         let state = app.state::<AppState>();
-        let mut deadline = DEADLINE.lock().unwrap();
+        let mut deadline = crate::lock_or_err(&DEADLINE, "DEADLINE")?;
         if state.is_demo() {
             return Err(CmdError::other(
                 "demo_artifact",
@@ -928,7 +942,9 @@ pub(crate) async fn debug_set(
 /// never saw the connection, so it notes what the program knows about it.
 /// Nothing is asked of the adapter. The demo has no real adapter to note.
 fn note_existing_connection(state: &AppState) {
-    let adapter = state.adapter.lock().unwrap().clone();
+    let Some(adapter) = state.adapter.lock().ok().map(|v| v.clone()) else {
+        return;
+    };
     if let Some(adapter) = adapter.filter(|a| !a.transport.starts_with("Demo")) {
         link(
             "already connected when debug mode was turned on",
@@ -961,7 +977,7 @@ pub(crate) async fn debug_events(
 ) -> CmdResult<()> {
     blocking(move || {
         let state = app.state::<AppState>();
-        let _deadline = DEADLINE.lock().unwrap();
+        let _deadline = crate::lock_or_err(&DEADLINE, "DEADLINE")?;
         if !current_link(&state, connection_id, link_revision) || !on() {
             return Ok(());
         }
@@ -991,7 +1007,7 @@ pub(crate) async fn debug_context(
 ) -> CmdResult<()> {
     blocking(move || {
         let state = app.state::<AppState>();
-        let _deadline = DEADLINE.lock().unwrap();
+        let _deadline = crate::lock_or_err(&DEADLINE, "DEADLINE")?;
         if !current_link(&state, connection_id, link_revision) || !on() {
             return Ok(());
         }
@@ -1025,24 +1041,16 @@ pub(crate) async fn debug_context(
     .await
 }
 
-fn read_export_vehicle(export_root: &Path, id: &str) -> HistoryVehicle {
-    let owner_path = export_root.join(id).join(Recorder::OWNER_FILE);
-    if crate::files::verify_target(&owner_path, false).is_ok()
-        && let Some(vehicle) = std::fs::read(&owner_path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<HistoryVehicle>(&bytes).ok())
-    {
-        return vehicle;
+fn read_export_vehicle(export_root: &Path, id: &str) -> CmdResult<HistoryVehicle> {
+    let owner = export_root.join(id).join(Recorder::OWNER_FILE);
+    if history::path_exists_no_follow(&owner)? {
+        return history::read_json(&owner);
     }
-    let meta_path = export_root.join("debug.json");
-    if crate::files::verify_target(&meta_path, false).is_ok()
-        && let Some(entry) = std::fs::read(&meta_path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<HistoryEntry>(&bytes).ok())
-    {
-        return entry.vehicle;
+    let meta = export_root.join("debug.json");
+    if history::path_exists_no_follow(&meta)? {
+        return Ok(history::read_json::<HistoryEntry>(&meta)?.vehicle);
     }
-    HistoryVehicle::default()
+    Ok(HistoryVehicle::default())
 }
 
 pub(crate) fn export_debug_with_writer(
@@ -1061,7 +1069,7 @@ pub(crate) fn export_debug_with_writer(
     // Stop moves the session out of Recorder before the writer joins.
     // Keep the lifecycle stable until we own a copy, never during external I/O.
     let lifecycle = if wait_for_deadline {
-        DEADLINE.lock().unwrap_or_else(|e| e.into_inner())
+        crate::lock_or_err(&DEADLINE, "deadline")?
     } else {
         DEADLINE
             .try_lock()
@@ -1077,7 +1085,11 @@ pub(crate) fn export_debug_with_writer(
             .ok_or_else(|| io_error(obd_ai::Error::NotFound))?;
         (group, true, Some(pin))
     };
-    let vehicle = read_export_vehicle(&export_root, id);
+    let vehicle = match read_export_vehicle(&export_root, id) {
+        Ok(v) => v,
+        Err(_) if state.privacy() == Privacy::Full => HistoryVehicle::default(),
+        Err(e) => return Err(e),
+    };
     let captured = read::DebugCapture::read(&export_root, id).map_err(io_error)?;
     drop(lifecycle);
     let n = write_dest(&export_root, &vehicle, captured)?;
@@ -1115,7 +1127,7 @@ pub(crate) async fn debug_export(
     let policy = crate::files::ExportPolicy::capture(&state)?;
     let privacy = policy.expected_privacy;
     let dest = crate::files::write_grant(&state, &path, &["md"])?;
-    let portuguese = portuguese.unwrap_or(true);
+    let portuguese = portuguese.unwrap_or_else(|| state.portuguese());
     blocking(move || {
         let state = app.state::<AppState>();
         export_debug_with_writer(
@@ -1161,7 +1173,7 @@ fn delete_debug_sessions(state: &AppState, id: Option<String>) -> CmdResult<Debu
     }
     let root = folder(state)?;
     let privacy = state.privacy();
-    let _lifecycle = DEADLINE.lock().unwrap();
+    let _lifecycle = crate::lock_or_err(&DEADLINE, "DEADLINE")?;
     let current = DIARY.status().session;
     if id.is_some() && id == current {
         return Err(CmdError::other("debug_in_use", "session being written"));
@@ -1359,7 +1371,7 @@ mod demo_tests {
         .unwrap();
 
         // No vehicle-owner.json present (archived layout): must recover vehicle from debug.json.
-        let loaded = read_export_vehicle(&group, session_id);
+        let loaded = read_export_vehicle(&group, session_id).unwrap();
         assert_eq!(loaded.profile_name.as_deref(), Some(profile_name));
         assert_eq!(loaded.vin.as_deref(), Some(vin));
 
@@ -1572,9 +1584,15 @@ mod demo_tests {
         .unwrap();
         std::fs::write(
             sdir.join("eventos-002.jsonl"),
-            "{\"ms\":120}\n{\"ms\":250}\n{broken-tail\n",
+            b"{\"ms\":120}\n{\"ms\":250}\n{broken-tail\xc3",
         )
         .unwrap();
+        assert!(read_export_vehicle(&dir, id).is_ok());
+        for path in [dir.join("debug.json"), sdir.join(Recorder::OWNER_FILE)] {
+            std::fs::write(&path, b"{").unwrap();
+            assert!(read_export_vehicle(&dir, id).is_err());
+            std::fs::remove_file(path).unwrap();
+        }
         assert_eq!(last_event_ms(&dir, id), 250);
         assert_eq!(last_event_ms(&dir, "missing"), 0);
         let _ = std::fs::remove_dir_all(&dir);

@@ -426,14 +426,17 @@ pub(crate) fn set_live(
     keys: Vec<String>,
     polling: bool,
     mode: Option<worker::PollingMode>,
-    connection_id: Option<u64>,
+    connection_id: u64,
+    link_revision: u64,
 ) -> CmdResult<()> {
     let guard = lock_or_err(&state.worker, "worker")?;
     let w = guard
         .as_ref()
-        .filter(|w| connection_id.is_none_or(|id| w.connection_id == id))
+        .filter(|w| w.connection_id == connection_id)
         .ok_or(ObdError::NotConnected)?;
-    w.set_live(keys, polling, mode)?;
+    with_link_revision(&state.link_revision, link_revision, || {
+        w.set_live(keys, polling, mode, link_revision)
+    })?;
     Ok(())
 }
 
@@ -483,8 +486,8 @@ pub(crate) fn performance_event_inner(
 pub(crate) fn performance_event(
     state: State<'_, AppState>,
     connection_id: u64,
-    link_revision: Option<u64>,
-    recording_id: Option<String>,
+    link_revision: u64,
+    recording_id: String,
     test: String,
     precise: bool,
     performance: obd_core::session::PerformanceEvent,
@@ -492,8 +495,8 @@ pub(crate) fn performance_event(
     performance_event_inner(
         &state,
         connection_id,
-        link_revision,
-        recording_id.as_deref(),
+        Some(link_revision),
+        Some(&recording_id),
         &test,
         precise,
         performance,
@@ -513,9 +516,7 @@ pub(crate) async fn set_link_optimization(
 ) -> CmdResult<worker::OptimizationEvent> {
     on_worker_job(&state, Some(connection_id), true, move |elm| {
         let state = app.state::<AppState>();
-        if state.link_revision.load(Ordering::Relaxed) != link_revision {
-            return Err(ObdError::NotConnected);
-        }
+        with_link_revision(&state.link_revision, link_revision, || Ok(()))?;
         let status = obd_core::optimize::apply(elm, wanted)?;
         Ok(worker::optimization_update(
             &app,
@@ -527,11 +528,23 @@ pub(crate) async fn set_link_optimization(
     .await
 }
 
-struct LinkTestGuard<'a>(&'a AtomicBool);
+struct LinkTestGuard<'a>(&'a Mutex<Option<Arc<AtomicBool>>>);
+
+impl<'a> LinkTestGuard<'a> {
+    fn start(slot: &'a Mutex<Option<Arc<AtomicBool>>>) -> CmdResult<(Self, Arc<AtomicBool>)> {
+        let mut current = lock_or_err(slot, "link_test_cancel")?;
+        if current.is_some() {
+            return Err(ObdError::Refused("link_test_running").into());
+        }
+        let token = Arc::new(AtomicBool::new(false));
+        *current = Some(Arc::clone(&token));
+        Ok((Self(slot), token))
+    }
+}
 
 impl Drop for LinkTestGuard<'_> {
     fn drop(&mut self) {
-        self.0.store(false, Ordering::Release);
+        lock_for_teardown(self.0).take();
     }
 }
 
@@ -545,16 +558,10 @@ pub(crate) async fn test_link_speed(
     mode: obd_core::optimize::LinkTestMode,
 ) -> CmdResult<obd_core::optimize::LinkTestReport> {
     use obd_core::optimize::LinkTestMode;
-    if state.link_test_running.swap(true, Ordering::AcqRel) {
-        return Err(ObdError::Refused("link_test_running").into());
-    }
-    let _running_guard = LinkTestGuard(&state.link_test_running);
-    state.link_test_cancel.store(false, Ordering::Relaxed);
+    let (_running_guard, token) = LinkTestGuard::start(&state.link_test_cancel)?;
     on_worker_job(&state, Some(connection_id), true, move |elm| {
         let app_state = app.state::<AppState>();
-        if app_state.link_revision.load(Ordering::Relaxed) != link_revision {
-            return Err(ObdError::NotConnected);
-        }
+        with_link_revision(&app_state.link_revision, link_revision, || Ok(()))?;
         let budget = match mode {
             LinkTestMode::Basic => 24,
             LinkTestMode::Complete => 72,
@@ -563,7 +570,7 @@ pub(crate) async fn test_link_speed(
             elm,
             mode,
             Duration::from_secs(budget),
-            &app_state.link_test_cancel,
+            &token,
             &mut worker::LiveLinkTestSchedule::default(),
         );
         if let Ok(report) = &report
@@ -585,7 +592,9 @@ pub(crate) async fn test_link_speed(
 /// Stops "Test my connection" at its next request.
 #[tauri::command]
 pub(crate) fn cancel_link_test(state: State<'_, AppState>) {
-    state.link_test_cancel.store(true, Ordering::Relaxed);
+    if let Some(token) = lock_for_teardown(&state.link_test_cancel).as_ref() {
+        token.store(true, Ordering::Release);
+    }
 }
 
 /// Tries AT commands of each ELM327 version to find the adapter's real level.
@@ -773,20 +782,19 @@ mod tests {
 
     #[test]
     fn link_test_guard_resets_flag_on_normal_drop_and_unwind() {
-        let running = AtomicBool::new(true);
-        {
-            let _guard = LinkTestGuard(&running);
-            assert!(running.load(Ordering::Acquire));
-        }
-        assert!(!running.load(Ordering::Acquire));
-
-        let running_panic = AtomicBool::new(true);
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _guard = LinkTestGuard(&running_panic);
+        let slot = Mutex::new(None);
+        let (first, old_token) = LinkTestGuard::start(&slot).unwrap();
+        assert!(LinkTestGuard::start(&slot).is_err());
+        drop(first);
+        assert!(slot.lock().unwrap().is_none());
+        let result = std::panic::catch_unwind(|| {
+            let (_second, token) = LinkTestGuard::start(&slot).unwrap();
+            old_token.store(true, Ordering::Release);
+            assert!(!token.load(Ordering::Acquire));
             panic!("simulated cancellation/panic");
-        }));
+        });
         assert!(result.is_err());
-        assert!(!running_panic.load(Ordering::Acquire));
+        assert!(slot.lock().unwrap().is_none());
     }
 
     #[test]

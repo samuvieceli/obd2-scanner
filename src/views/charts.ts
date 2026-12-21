@@ -466,6 +466,8 @@ export function mount(root: HTMLElement) {
           h("tbody", null,
             renderRow(t("charts.window"), window[i]),
             renderRow(t("charts.fullRecording"), complete[i]))));
+      }).catch(() => {
+        if (current()) target.textContent = "—";
       });
     });
   };

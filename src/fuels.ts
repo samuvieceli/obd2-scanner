@@ -223,7 +223,7 @@ const FUEL_ALIASES: Record<string, FuelId> = {
 export function resolveFuelId(fuel: string): FuelType | null {
   if (fuel === "auto") return "auto";
   if ((FUEL_IDS as readonly string[]).includes(fuel)) return fuel as FuelId;
-  return FUEL_ALIASES[fuel] ?? null;
+  return Object.hasOwn(FUEL_ALIASES, fuel) ? FUEL_ALIASES[fuel] : null;
 }
 
 export function isValidFuel(fuel: unknown): boolean {

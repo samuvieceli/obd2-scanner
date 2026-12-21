@@ -42,6 +42,7 @@ const MASKED_BYTE: &str = "**";
 
 pub struct Redactor {
     privacy: Privacy,
+    portuguese: bool,
     names: Vec<String>,
     vins: Vec<String>,
     /// Secrets learned via `learn()` / `event()` / `value()` so `rebuild()`
@@ -56,6 +57,7 @@ impl Redactor {
     pub fn new(privacy: Privacy) -> Self {
         Self {
             privacy,
+            portuguese: true,
             names: Vec::new(),
             vins: Vec::new(),
             learned_secrets: Vec::new(),
@@ -80,6 +82,17 @@ impl Redactor {
         r
     }
 
+    pub(crate) fn language(&mut self, portuguese: bool) {
+        self.portuguese = portuguese;
+        self.rebuild();
+    }
+    pub(super) fn marker(&self) -> &'static str {
+        if self.portuguese {
+            HIDDEN
+        } else {
+            crate::privacy::HIDDEN_EN
+        }
+    }
     pub(crate) fn into_filter(self) -> Filter {
         self.filter
     }
@@ -101,7 +114,7 @@ impl Redactor {
         for (as_name, secret) in &self.learned_secrets {
             f.add_learned(secret, *as_name);
         }
-        self.filter = f;
+        self.filter = f.in_language(self.portuguese);
     }
 
     /// A text to hide as a whole word (profile name, plate).
@@ -144,7 +157,7 @@ impl Redactor {
             .filter(char::is_ascii_alphanumeric)
             .map(|c| c.to_ascii_uppercase())
             .collect();
-        if vin.len() >= 11 && !self.vins.contains(&vin) {
+        if vin.len() >= 6 && !self.vins.contains(&vin) {
             self.vins.push(vin);
             self.rebuild();
         }
@@ -160,6 +173,9 @@ impl Redactor {
     fn learn_from(&mut self, v: &Value) {
         match v {
             Value::Object(map) => {
+                if let Some(name) = crate::privacy::device_name(map) {
+                    self.add_name(name);
+                }
                 for (k, x) in map {
                     if sensitive_key(k) && !x.is_object() {
                         self.learn_all(x, k);
@@ -186,7 +202,7 @@ impl Redactor {
                     .map(|c| c.to_ascii_uppercase())
                     .collect();
                 if is_vin_key(key) && alnum.len() >= 6 {
-                    if alnum.len() >= 11 && !self.vins.contains(&alnum) {
+                    if !self.vins.contains(&alnum) {
                         self.vins.push(alnum);
                     }
                     self.filter.add_vin(s);
@@ -235,6 +251,7 @@ impl Redactor {
         if self.privacy == Privacy::Full {
             return;
         }
+        super::read::hide_label(e, self.marker());
         if e.cat == Cat::System
             && e.data
                 .as_ref()
@@ -337,7 +354,7 @@ impl Redactor {
         if spelled.len() < 8 {
             return false;
         }
-        self.vins.iter().any(|v| {
+        self.vins.iter().filter(|v| v.len() >= 11).any(|v| {
             spelled.contains(v.as_str()) || (v.len() >= 17 && spelled.contains(&v[v.len() - 8..]))
         })
     }
@@ -838,7 +855,9 @@ mod tests {
         let mut r = Redactor::new(Privacy::Private);
         r.learn(&json!({"profile": "Carro da Ana", "vin": VIN, "owner": "Ana"}));
         // Calling add_name triggers rebuild(): previously learned secrets & VIN must survive.
+        r.learn(&json!({"vin":"9AX456","kind":"ble","name":"CasaVerde"}));
         r.add_name("Outro Perfil");
+        assert_eq!(r.text("9AX456 CasaVerde"), "[oculto] [oculto]");
         assert!(!r.text("perfil Carro da Ana").contains("Ana"));
         assert_eq!(
             r.text("relatorio_ana_2026.pdf"),

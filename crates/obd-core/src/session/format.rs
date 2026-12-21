@@ -15,40 +15,45 @@ pub(super) fn kept_sender(values: &Values, key: &str, sender: f64) -> bool {
 
 /// Turns the sources of a version-2 file ("only when it changes") back into
 /// one source per reading, as in memory. Version 1 only loses the markers.
-pub(super) fn expand_sources(frames: &mut [Frame], changes_only: bool) {
+pub(super) fn expand_sources(frames: &mut [Frame], changes_only: bool) -> Result<(), String> {
+    let mut samples = 0usize;
     let mut last: std::collections::HashMap<Arc<str>, f64> = Default::default();
     for frame in frames {
-        if !changes_only && frame.sources.is_empty() {
-            continue;
-        }
-        let n = frame.values.keys.len();
-        let mut keys = Vec::with_capacity(n);
-        let mut vals = Vec::with_capacity(n);
-        for key in frame.values.keys.iter() {
-            let sender = match frame.sources.get(key) {
-                Some(&id) => {
-                    if changes_only {
-                        last.insert(key.clone(), id);
+        if changes_only || !frame.sources.is_empty() {
+            let n = frame.values.keys.len();
+            let mut keys = Vec::with_capacity(n);
+            let mut vals = Vec::with_capacity(n);
+            for key in frame.values.keys.iter() {
+                let sender = match frame.sources.get(key) {
+                    Some(&id) => {
+                        if changes_only {
+                            last.insert(key.clone(), id);
+                        }
+                        id
                     }
-                    id
+                    None if changes_only => last.get(key).copied().unwrap_or(UNKNOWN_SOURCE),
+                    None => continue,
+                };
+                if sender.fract() == 0.0 && (0.0..=f64::from(0x1FFF_FFFF_u32)).contains(&sender) {
+                    keys.push(key.clone());
+                    vals.push(sender);
                 }
-                None if changes_only => last.get(key).copied().unwrap_or(UNKNOWN_SOURCE),
-                None => continue,
+            }
+            frame.sources = if vals.len() == n && n > 0 {
+                Values {
+                    keys: frame.values.keys.clone(),
+                    vals: vals.into_boxed_slice(),
+                }
+            } else {
+                Values::from_sorted_interned(keys, vals)
             };
-            if sender.fract() == 0.0 && (0.0..=f64::from(0x1FFF_FFFF_u32)).contains(&sender) {
-                keys.push(key.clone());
-                vals.push(sender);
-            }
         }
-        frame.sources = if vals.len() == n && n > 0 {
-            Values {
-                keys: frame.values.keys.clone(),
-                vals: vals.into_boxed_slice(),
-            }
-        } else {
-            Values::from_sorted_interned(keys, vals)
-        };
+        samples = samples.saturating_add(frame.sample_count());
+        if samples > MAX_SESSION_VALUES {
+            return Err("too many readings in one recording".into());
+        }
     }
+    Ok(())
 }
 
 /// A single frame serialized in version-3 compact array form:
@@ -554,7 +559,7 @@ pub(super) fn expand_compact_frames(
     let mut t_ms: u64 = 0;
     let mut samples: usize = 0;
 
-    for cf in compact {
+    for mut cf in compact {
         t_ms = t_ms
             .checked_add(cf.dt_ms)
             .ok_or_else(|| "recording frame timestamp overflow".to_string())?;
@@ -574,27 +579,30 @@ pub(super) fn expand_compact_frames(
             },
             _ => {
                 let mut entries = BTreeMap::new();
-                for (name, val) in schema.iter().zip(cf.vals.iter()) {
+                for (i, (name, val)) in schema.iter().zip(cf.vals.iter()).enumerate() {
                     if is_param_name(name)
                         && let Some(v) = val.filter(|v| v.is_finite())
                     {
-                        entries.insert(name.as_str(), v);
+                        entries.insert(name.as_str(), (v, cf.ages_ms.get(i).copied()));
                     }
                 }
-                let built: Values = entries.into_iter().collect();
-                if !cf.ages_ms.is_empty() && cf.ages_ms.len() != built.len() {
-                    return Err("reply ages do not match the frame readings".into());
-                }
-                built
+                cf.ages_ms = entries.values().filter_map(|(_, age)| *age).collect();
+                entries
+                    .into_iter()
+                    .map(|(key, (value, _))| (key, value))
+                    .collect()
             }
         };
 
         let mut missing = Vec::with_capacity(cf.missing_idx.len());
+        let mut seen = std::collections::HashSet::new();
         for idx in cf.missing_idx {
             let name = missing_keys
                 .get(idx)
                 .ok_or_else(|| "invalid missing key index".to_string())?;
-            missing.push(name.clone());
+            if is_param_name(name) && seen.insert(name) {
+                missing.push(name.clone());
+            }
         }
 
         let sources = if cf.ecu_changes.is_empty() {
@@ -635,14 +643,28 @@ impl TryFrom<SessionRaw> for Session {
     type Error = String;
 
     fn try_from(r: SessionRaw) -> Result<Self, Self::Error> {
+        if !matches!(r.format_version, 1..=FORMAT_VERSION) {
+            return Err("unsupported recording version".into());
+        }
         let mut frames = match r.frames {
             RawFrames::Empty => Vec::new(),
-            RawFrames::Objects(list) => list,
+            RawFrames::Objects(mut list) => {
+                for frame in &mut list {
+                    if !frame.missing.iter().all(|k| is_param_name(k)) {
+                        frame.missing = std::mem::take(&mut frame.missing)
+                            .into_vec()
+                            .into_iter()
+                            .filter(|k| is_param_name(k))
+                            .collect();
+                    }
+                }
+                list
+            }
             RawFrames::Compact(compact) => {
                 expand_compact_frames(&r.schemas, &r.missing_keys, compact)?
             }
         };
-        expand_sources(&mut frames, r.format_version >= 2);
+        expand_sources(&mut frames, r.format_version >= 2)?;
         Ok(Session {
             format_version: r.format_version,
             app_version: r.app_version,
@@ -756,6 +778,16 @@ impl Session {
 mod tests {
     use super::*;
 
+    #[test]
+    fn compact_reorders_ages_and_limits_missing_names() {
+        let raw = base_json(
+            r#""schemas":[["speed","rpm","bad?"]],"missing_keys":["bad?","maf"],"frames":[[0,0,[80,1500,null],[0,1,1],null,[10,20,30]]]"#,
+        );
+        let s = Session::from_json(&raw).unwrap();
+        assert_eq!(s.frames[0].sample_ages_ms.as_ref(), &[20, 10]);
+        assert_eq!(s.frames[0].missing.as_ref(), &["maf".to_string()]);
+        assert!(Session::from_json(&raw.replace("version\": 3", "version\": 99")).is_err());
+    }
     fn base_json(extra: &str) -> String {
         format!(
             r#"{{

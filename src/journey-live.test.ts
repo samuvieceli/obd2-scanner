@@ -57,6 +57,31 @@ async function setup() {
 }
 
 describe("live trips", () => {
+  it.each(["close", "profile"])("aborts the first checkpoint on %s without saving it twice", async (change) => {
+    const { store, journey, prefs, other } = await setup();
+    store.state.polling = false;
+    let finish!: () => void;
+    const writing = new Promise<void>(resolve => {
+      io.saveJourney.mockImplementationOnce(() => new Promise(done => {
+        finish = () => done("saved");
+        resolve();
+      }));
+    });
+    const starting = journey.startJourney();
+    await writing;
+    if (change === "profile") prefs.setActiveProfile(other.id);
+    const closing = change === "close" ? journey.saveJourneyBeforeClose() : undefined;
+    finish();
+    await expect(starting).rejects.toMatchObject({ code: "journey_start_changed" });
+    if (closing) await expect(closing).resolves.toBe(true);
+    expect(io.saveJourney).toHaveBeenCalledTimes(1);
+    expect(io.deleteJourney).toHaveBeenCalledTimes(1);
+    expect(journey.active).toBeNull();
+    expect(store.state.journeyActive).toBe(false);
+    expect(store.state.polling).toBe(false);
+    expect(io.setLive).toHaveBeenCalledTimes(2);
+  });
+
   it("refuses to finish another profile's trip even through a stale button", async () => {
     const { store, journey, prefs, original, other } = await setup();
     await journey.startJourney();
@@ -122,6 +147,18 @@ describe("live trips", () => {
     expect(journey.active).toBeNull();
     expect(io.setLive).toHaveBeenCalledTimes(changed ? 1 : 2);
     if (!changed) expect(io.setLive).toHaveBeenLastCalledWith(store.readKeys(), false, undefined, store.state.connectionId);
+  });
+
+  it("aborts when the link changes during the first write", async () => {
+    const { store, journey } = await setup();
+    io.saveJourney.mockImplementationOnce(async () => {
+      store.state.linkRevision++;
+      return "saved";
+    });
+    await expect(journey.startJourney()).rejects.toMatchObject({ code: "journey_start_changed" });
+    expect(journey.active).toBeNull();
+    expect(store.state.journeyActive).toBe(false);
+    expect(io.setLive).toHaveBeenCalledTimes(1);
   });
 
   it("ignores out-of-range ethanol readings when rebuilding totals", async () => {

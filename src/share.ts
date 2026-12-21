@@ -6,7 +6,7 @@ import { exportPolicy, privacyPending, privacyRevision, privacySaving } from "./
 import { pickExport } from "./file-dialog";
 import { api, type Session } from "./api";
 import { getLang, t } from "./i18n";
-import { state } from "./store";
+import { isDemo, state } from "./store";
 import { errorText, timestampForFile, toast } from "./ui";
 
 export interface Line {
@@ -78,6 +78,7 @@ export function drawCard(title: string, lines: Line[], picture?: HTMLCanvasEleme
     } else add(l.text, l.muted ? 24 : 30, l.muted ? GREY : INK, l.bold);
   }
   const picTop = y + 24;
+  if (picture && !(picture.width > 0)) picture = undefined;
   const picH = picture ? Math.round((picture.height * (W - 2 * PAD)) / picture.width) : 0;
   const footTop = picTop + picH + (picture ? 24 : 0);
   const height = footTop + 24 * 1.35 + PAD;
@@ -106,7 +107,7 @@ export function drawCard(title: string, lines: Line[], picture?: HTMLCanvasEleme
 /** Puts the card on the clipboard; saves it as PNG when that is not possible. */
 export async function copyCard(card: HTMLCanvasElement, fileName: string, current = () => true) {
   const revision = privacyRevision();
-  const allowed = () => current() && !privacyPending() && !privacySaving() && privacyRevision() === revision;
+  const allowed = () => !isDemo() && current() && !privacyPending() && !privacySaving() && privacyRevision() === revision;
   if (!allowed()) return;
   const policy = exportPolicy();
   const blob = await new Promise<Blob | null>((r) => card.toBlob(r, "image/png"));

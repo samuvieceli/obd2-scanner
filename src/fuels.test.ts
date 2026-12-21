@@ -1,3 +1,4 @@
+import { resolveFuelId } from "./fuels";
 import { describe, expect, it } from "vitest";
 import { FUEL_IDS, FUELS, blend, equivalentFuel, flexProps, migrateFuel, regionFuels } from "./fuels";
 
@@ -67,4 +68,8 @@ describe("fuels", () => {
     expect(flexProps(75, "eu").afr).toBeCloseTo(FUELS.eu_e85.afr, 5);
     expect(migrateFuel("us_e15")).toBe("us_e15");
   });
+});
+
+it("rejects inherited fuel aliases", () => {
+  expect(resolveFuelId("constructor")).toBeNull();
 });

@@ -91,49 +91,46 @@ impl Drop for WindowGuard {
 fn find_head_insert_pos(html: &str) -> Option<usize> {
     let bytes = html.as_bytes();
     let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] != b'<' {
+    let mut doctype = false;
+    let mut root = false;
+    loop {
+        while bytes.get(i)?.is_ascii_whitespace() {
             i += 1;
+        }
+        let rest = &html[i..];
+        if let Some(comment) = rest.strip_prefix("<!--") {
+            if comment.starts_with('>') || comment.starts_with("->") {
+                return None;
+            }
+            let end = comment.find("-->")?;
+            if comment[..end].contains("--!") {
+                return None;
+            }
+            i += 4 + end + 3;
             continue;
         }
-        if bytes[i..].starts_with(b"<!--") {
-            let end = html[i + 4..].find("-->")?;
-            i = i + 4 + end + 3;
+        if !doctype
+            && !root
+            && bytes
+                .get(i..i + 15)
+                .is_some_and(|s| s.eq_ignore_ascii_case(b"<!doctype html>"))
+        {
+            doctype = true;
+            i += 15;
             continue;
         }
-        let start = i + 1;
-        if !bytes.get(start)?.is_ascii_alphabetic() {
-            i += 1;
-            continue;
+        let expected = if root { b"<head" } else { b"<html" };
+        if !bytes.get(i..i + 5)?.eq_ignore_ascii_case(expected)
+            || !(bytes.get(i + 5)?.is_ascii_whitespace() || bytes[i + 5] == b'>')
+        {
+            return None;
         }
-        let boundary = |b: &u8| b.is_ascii_whitespace() || matches!(b, b'>' | b'/');
-        let end = start + bytes[start..].iter().position(boundary)?;
-        let name = &bytes[start..end];
-        i = tag_end(bytes, end)?;
-        if name.eq_ignore_ascii_case(b"head") {
+        i = tag_end(bytes, i + 5)?;
+        if root {
             return Some(i);
         }
-        // A literal tag in raw text or RCDATA is not a place to insert a policy.
-        if [
-            "title", "style", "script", "textarea", "xmp", "noembed", "noscript", "iframe",
-        ]
-        .iter()
-        .any(|s| name.eq_ignore_ascii_case(s.as_bytes()))
-        {
-            loop {
-                let close = i + html[i..].find("</")? + 2;
-                let after = close + name.len();
-                if bytes.get(close..after)?.eq_ignore_ascii_case(name)
-                    && boundary(bytes.get(after)?)
-                {
-                    i = tag_end(bytes, after)?;
-                    break;
-                }
-                i = close;
-            }
-        }
+        root = true;
     }
-    None
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -193,9 +190,9 @@ pub async fn save_report_pdf(
         .validate(&state)
         .map_err(|e| CmdError::other("file", e))?;
     let (width, height) = if letter { LETTER } else { A4 };
-    let pdf = render(&app, html, width, height).await?;
+    let (pdf, guard) = render(&app, html, width, height).await?;
     blocking(move || {
-        let _pdf_guard = TempFileGuard::new(pdf.clone());
+        let _pdf_guard = guard;
         if pdf.metadata().map_or(true, |m| m.len() < 8) {
             return Err(CmdError::other("file", "empty PDF"));
         }
@@ -237,7 +234,7 @@ async fn render(
     _html: String,
     _width: f64,
     _height: f64,
-) -> CmdResult<std::path::PathBuf> {
+) -> CmdResult<(std::path::PathBuf, TempFileGuard)> {
     Err(CmdError::other(
         "pdf_unsupported",
         "saving a PDF directly needs Windows",
@@ -250,7 +247,7 @@ async fn render(
     html: String,
     width: f64,
     height: f64,
-) -> CmdResult<std::path::PathBuf> {
+) -> CmdResult<(std::path::PathBuf, TempFileGuard)> {
     use std::sync::mpsc;
     use tauri::webview::PageLoadEvent;
     use tauri::{WebviewUrl, WebviewWindowBuilder};
@@ -324,10 +321,10 @@ async fn render(
     if cleaned.is_ok() {
         page_guard.disarm();
     }
-    if result.is_ok() || cleaned.is_ok() {
+    if result.is_err() && cleaned.is_ok() {
         pdf_guard.disarm();
     }
-    result.map(|()| pdf)
+    result.map(|()| (pdf, pdf_guard))
 }
 
 #[cfg(windows)]
@@ -359,7 +356,10 @@ async fn print_window(
             let start = || -> windows_core::Result<()> {
                 unsafe {
                     let core = webview.controller().CoreWebView2()?;
-                    core.Settings()?.SetIsScriptEnabled(false)?;
+                    let settings = core.Settings()?;
+                    settings.SetIsScriptEnabled(false)?;
+                    settings.SetAreHostObjectsAllowed(false)?;
+                    settings.SetIsWebMessageEnabled(false)?;
                     core.Navigate(PCWSTR(nav_url.as_ptr()))
                 }
             };
@@ -482,7 +482,19 @@ mod tests {
                 "{fake}</{} ><div x='<head>'><Head>",
                 tag.to_ascii_lowercase()
             );
-            assert_eq!(inject_csp(&real), format!("{real}{PDF_CSP_META}"));
+            assert!(inject_csp(&real).starts_with(PDF_CSP_META));
+        }
+        for prefix in [
+            "<body>",
+            "<svg>",
+            "<math>",
+            "text",
+            "<script><!--<script></script>",
+            "<!-->",
+            "<!--->",
+            "<noscript>",
+        ] {
+            assert!(inject_csp(&format!("<html>{prefix}<head>")).starts_with(PDF_CSP_META));
         }
     }
 

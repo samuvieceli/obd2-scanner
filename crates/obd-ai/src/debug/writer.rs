@@ -47,7 +47,7 @@ const MAX_DATA_BYTES: usize = 32 * 1024;
 const MAX_QUEUE_BYTES: usize = 32 * 1024 * 1024;
 
 fn cap_event_data(data: Value) -> Value {
-    let bytes = serde_json::to_vec(&data).map_or(0, |b| b.len());
+    let bytes = serde_json::to_vec(&data).map_or(usize::MAX, |b| b.len());
     if bytes > MAX_DATA_BYTES {
         serde_json::json!({ "truncated": true, "bytes": bytes })
     } else {
@@ -392,6 +392,15 @@ impl Recorder {
     ) -> Result<String> {
         let mut guard = self.running.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(r) = guard.as_mut() {
+            if privacy == Privacy::Private {
+                r.channel.push_control(Msg::Privacy(privacy, None));
+            }
+            r.channel
+                .push_control(Msg::Names(names.iter().map(|s| s.to_string()).collect()));
+            if let Some(vin) = vin {
+                r.channel.push_control(Msg::Vin(vin.into()));
+            }
+            r.channel.push_control(Msg::Learn(info));
             if expires_at.is_some() {
                 r.expires_at = expires_at;
             }
@@ -402,7 +411,7 @@ impl Recorder {
         let id = available_id(root, archive, session_name(now))?;
         let dir = root.join(&id);
         std::fs::create_dir(&dir)?;
-        let mut redactor = Redactor::new(privacy);
+        let mut redactor = Redactor::for_export(privacy, None, None);
         redactor.add_names(names);
         if let Some(vin) = vin {
             redactor.add_vin(vin);
@@ -428,10 +437,13 @@ impl Recorder {
 
         let channel = Arc::new(Channel::new(QUEUE));
         let shared = Arc::new(Shared::default());
-        let file = open(&dir, 1)?;
+        let cleanup = |_: &std::io::Error| {
+            let _ = std::fs::remove_dir_all(&dir);
+        };
+        let file = open(&dir, 1).inspect_err(cleanup)?;
         let mut w = Writer {
             root: root.to_owned(),
-            dir,
+            dir: dir.clone(),
             id: id.clone(),
             limits,
             files: vec![(1, 0)],
@@ -443,7 +455,8 @@ impl Recorder {
         let rx = Arc::clone(&channel);
         let handle = std::thread::Builder::new()
             .name("debug-diary".into())
-            .spawn(move || w.run(&rx))?;
+            .spawn(move || w.run(&rx))
+            .inspect_err(cleanup)?;
         *guard = Some(Running {
             channel,
             handle: Some(handle),
@@ -544,9 +557,7 @@ impl Recorder {
             let Some(r) = g.as_ref() else {
                 return false;
             };
-            if !matches!(&msg, Msg::Flush(_) | Msg::Privacy(..)) && !r.accepts_events_at(now_ms()) {
-                return false;
-            }
+            // Control messages must survive a pause or expiration so renewed sessions stay private.
             Arc::clone(&r.channel)
         };
         channel.push_control(msg)
@@ -599,9 +610,11 @@ impl Recorder {
         timeout: Duration,
         commit: impl FnOnce() -> bool,
     ) -> bool {
-        let deadline = Instant::now() + timeout;
+        let Some(deadline) = Instant::now().checked_add(timeout) else {
+            return false;
+        };
         let (channel, shared) = {
-            let Ok(g) = self.running.lock() else {
+            let Some(g) = lock_before(&self.running, deadline) else {
                 return false;
             };
             let Some(r) = g.as_ref() else {
@@ -640,7 +653,9 @@ impl Recorder {
     /// Waits (at most `timeout` total across acquisition, admission and writer
     /// confirmation) until everything noted so far is flushed to disk without error.
     pub fn flush(&self, timeout: Duration) -> bool {
-        let deadline = Instant::now() + timeout;
+        let Some(deadline) = Instant::now().checked_add(timeout) else {
+            return false;
+        };
         let Some(maybe_channel) = self.acquire_channel_before(None, deadline) else {
             return false;
         };
@@ -658,7 +673,9 @@ impl Recorder {
     /// A busy or failed live diary must not produce a partial export.
     /// `timeout` bounds lock acquisition, admission and disk flush confirmation.
     pub fn flush_for_export(&self, id: &str, timeout: Duration) -> bool {
-        let deadline = Instant::now() + timeout;
+        let Some(deadline) = Instant::now().checked_add(timeout) else {
+            return false;
+        };
         let Some(maybe_channel) = self.acquire_channel_before(Some(id), deadline) else {
             return false;
         };
@@ -768,8 +785,9 @@ impl Writer {
         if e.cat == Cat::Elm {
             match e.dir {
                 Some(Dir::Tx) => self.last_tx_ms = Some(e.ms),
-                Some(Dir::Rx) if e.dur_ms.is_none() => {
-                    e.dur_ms = self.last_tx_ms.map(|t| e.ms.saturating_sub(t));
+                Some(Dir::Rx) => {
+                    let tx = self.last_tx_ms.take();
+                    e.dur_ms = e.dur_ms.or_else(|| tx.map(|t| e.ms.saturating_sub(t)));
                 }
                 _ => {}
             }
@@ -801,7 +819,10 @@ impl Writer {
             line = shrunk;
         }
         let current = self.files.last().map_or(0, |f| f.1);
-        if current > 0 && current + len > self.limits.file && self.rotate().is_err() {
+        if current > 0
+            && current.saturating_add(len) > self.limits.file
+            && self.rotate(e.ms).is_err()
+        {
             self.fail();
             return;
         }
@@ -816,14 +837,14 @@ impl Writer {
 
     /// Starts the next file and keeps the session and the folder within
     /// their limits.
-    fn rotate(&mut self) -> std::io::Result<()> {
+    fn rotate(&mut self, ms: u64) -> std::io::Result<()> {
         self.out.flush()?;
         let next = self.files.last().map_or(1, |f| f.0) + 1;
         self.out = BufWriter::new(open(&self.dir, next)?);
         self.files.push((next, 0));
         let mut dropped = Vec::new();
         // The first file and the new one always stay.
-        while self.files.iter().map(|f| f.1).sum::<u64>() > self.limits.session
+        while self.files.iter().map(|f| f.1).fold(0, u64::saturating_add) > self.limits.session
             && self.files.len() > 2
         {
             let (n, _) = self.files.remove(1);
@@ -833,7 +854,7 @@ impl Writer {
         if !dropped.is_empty() {
             let note = Event {
                 t: iso_ms(now_ms()),
-                ms: self.last_tx_ms.unwrap_or(0),
+                ms,
                 cat: Cat::System,
                 dir: None,
                 text: "older part of the session removed to stay within the size limit".into(),
@@ -861,6 +882,9 @@ fn available_id(root: &Path, archive: Option<&Path>, base: String) -> std::io::R
             .transpose()?
             .unwrap_or(false)
     {
+        if n >= 9999 {
+            return Err(std::io::ErrorKind::AlreadyExists.into());
+        }
         n += 1;
         id = format!("{base}_{n}");
     }
@@ -870,7 +894,7 @@ fn available_id(root: &Path, archive: Option<&Path>, base: String) -> std::io::R
 /// Drops the oldest sessions (never `keep`) while the folder is over `max`.
 fn prune_root(root: &Path, keep: &str, max: u64) {
     let mut sessions = read::sessions_on_disk(root);
-    let mut total: u64 = sessions.iter().map(|s| s.1).sum();
+    let mut total: u64 = sessions.iter().map(|s| s.1).fold(0, u64::saturating_add);
     sessions.sort();
     for (id, bytes) in sessions {
         if total <= max {
@@ -1199,6 +1223,21 @@ mod tests {
         assert!(sh_paused.privacy_suspended.load(Ordering::Acquire));
         assert!(!rec.is_on());
 
+        rec.add_name("Novo");
+        rec.add_vin("9AX456");
+        assert!(matches!(
+            ch_paused.recv_timeout(Duration::ZERO),
+            Some(Msg::Privacy(..))
+        ));
+        assert!(matches!(
+            ch_paused.recv_timeout(Duration::ZERO),
+            Some(Msg::Name(_))
+        ));
+        assert!(matches!(
+            ch_paused.recv_timeout(Duration::ZERO),
+            Some(Msg::Vin(_))
+        ));
+        assert!(!rec.flush(Duration::MAX));
         // Contended lock: panic-hook try_record never blocks and flush respects total timeout.
         let guard = rec.running.lock().unwrap();
         let t0 = Instant::now();

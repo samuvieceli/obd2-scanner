@@ -40,7 +40,7 @@ let breakBeforeSample = false;
 /** Same check as the final analysis (`speedSpikes`), applied sample by sample while recording. */
 const speedFilter = new SpeedFilter();
 export const recovery = { loading: false, readFailed: false, pending: [] as JourneyMeta[] };
-let starting = false;
+let starting: Promise<void> | null = null;
 let discarding = false;
 let closing = false;
 type EndedJourney = { meta: JourneyMeta; log: JourneyLog; saved: boolean; expired: boolean };
@@ -192,7 +192,7 @@ export async function saveJourneyBeforeClose(): Promise<boolean> {
   if (state.deletingProfile) return false;
   closing = true;
   // A finish already in progress may delete a short trip or write its final batch.
-  await Promise.all([editing, ending?.catch(() => null)]);
+  await Promise.all([editing, starting?.catch(() => undefined), ending?.catch(() => null)]);
   if (active && !(await persist(active))) return false;
   for (const trip of pendingFinalSaves) {
     if (!(await persistFinished(trip))) return false;
@@ -218,22 +218,26 @@ export function tripProfileMatches(): boolean {
 export async function startJourney(): Promise<void> {
   if (active || starting || ending || closing || !canReadTrip()
     || recovery.loading || recovery.readFailed || recovery.pending.length || pendingFinalSaves.size) return;
+  starting = beginJourney();
+  try {
+    await starting;
+  } finally {
+    starting = null;
+  }
+}
+
+async function beginJourney() {
   const p = profile();
   const fuelSnapshot = captureFuelSnapshot();
   const connectionId = state.connectionId;
   const linkRevision = state.linkRevision;
   const sameLink = () => state.connectionId === connectionId && state.linkRevision === linkRevision;
-  starting = true;
-  try {
-    await api.setLive(readKeys(true), true, undefined, connectionId);
-    if (closing || !canReadTrip() || !sameLink() || profile().id !== p.id) {
-      if (canReadTrip() && sameLink()) {
-        await api.setLive(readKeys(), state.polling, undefined, connectionId).catch(() => undefined);
-      }
-      throw { code: "journey_start_changed", message: "Trip context changed" };
+  await api.setLive(readKeys(true), true, undefined, connectionId);
+  if (closing || !canReadTrip() || !sameLink() || profile().id !== p.id) {
+    if (canReadTrip() && sameLink()) {
+      await api.setLive(readKeys(), state.polling, undefined, connectionId).catch(() => undefined);
     }
-  } finally {
-    starting = false;
+    throw { code: "journey_start_changed", message: "Trip context changed" };
   }
   const now = Date.now();
   elapsedOrigin = performance.now();
@@ -265,20 +269,23 @@ export async function startJourney(): Promise<void> {
     summary: new JourneyTotals(),
   };
   const trip = active;
-  starting = true;
-  try {
-    await checkpoint();
-    if (trip.lastWrite === "conflict") {
-      active = null;
-      recovery.readFailed = true;
-      if (sameLink() && state.connection === "connected") {
-        await api.setLive(readKeys(), state.polling, undefined, connectionId).catch(() => undefined);
-      }
-      emit("journey");
-      return;
+  await checkpoint();
+  if (trip.lastWrite === "conflict") {
+    active = null;
+    recovery.readFailed = true;
+    if (sameLink() && state.connection === "connected") {
+      await api.setLive(readKeys(), state.polling, undefined, connectionId).catch(() => undefined);
     }
-  } finally {
-    starting = false;
+    emit("journey");
+    return;
+  }
+  if (closing || !canReadTrip() || !sameLink() || profile().id !== p.id) {
+    active = null;
+    if (trip.persisted) await deleteJourney(trip.meta.id, p.id, trip.meta);
+    if (sameLink() && state.connection === "connected") {
+      await api.setLive(readKeys(), state.polling, undefined, connectionId).catch(() => undefined);
+    }
+    throw { code: "journey_start_changed", message: "Trip context changed" };
   }
   state.journeyActive = true;
   state.journeyFuel = { profileId: p.id, fuel: fuelSnapshot.fuel };

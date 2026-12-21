@@ -247,6 +247,16 @@ describe("pre-purchase check", () => {
 });
 
 describe("idle collector", () => {
+  it("ignores invalid coolant samples and never reports a negative duration", () => {
+    const collector = new IdleCollector();
+    for (const [i, coolant] of [NaN, 87, Infinity, 85].entries()) {
+      collector.push(10 + i, { rpm: 800, coolant });
+    }
+    expect(collector.result(13)).toMatchObject({ seconds: 3, maxCoolant: 87 });
+    expect(collector.elapsed(9)).toBe(0);
+    expect(collector.elapsed(NaN)).toBe(0);
+  });
+
   it("averages the trims only in closed loop with the engine running", () => {
     const c = new IdleCollector();
     c.push(0, { rpm: 0, stft1: 50, ltft1: 50 });

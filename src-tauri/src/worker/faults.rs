@@ -344,16 +344,19 @@ pub(super) fn attach_fault_snapshot(
     let Ok(gate) = gate.lock() else {
         return FaultAttach::Rejected;
     };
-    let last_demo = r
-        .last_capture
-        .as_ref()
-        .is_some_and(|(capture, _, _)| capture.id == id && capture.vehicle.demo);
-    if !gate.allows_recording(Some(expected_revision)) || r.active_is_demo() || last_demo {
+    let active = r.active_id() == Some(id);
+    let real = if active {
+        !r.active_is_demo()
+    } else {
+        r.last_capture
+            .as_ref()
+            .is_some_and(|(capture, _, _)| capture.id == id && !capture.vehicle.demo)
+    };
+    if !gate.allows_recording(Some(expected_revision)) || !real {
         return FaultAttach::Rejected;
     }
-    let active = r.active_id() == Some(id);
     let attached = r.attach_at(id, Some(t_ms), snap);
-    if active {
+    if active && attached {
         FaultAttach::Active
     } else if attached {
         FaultAttach::Archived
@@ -428,6 +431,24 @@ mod tests {
         );
 
         gate.lock().unwrap().suspended = false;
+        recorder.lock().unwrap().stop();
+        assert_eq!(
+            attach_fault_snapshot(&recorder, &gate, 4, &id_a, t_ms, &mut snap),
+            FaultAttach::Archived
+        );
+        recorder
+            .lock()
+            .unwrap()
+            .last_capture
+            .as_mut()
+            .unwrap()
+            .0
+            .vehicle
+            .demo = true;
+        assert_eq!(
+            attach_fault_snapshot(&recorder, &gate, 4, &id_a, t_ms, &mut snap),
+            FaultAttach::Rejected
+        );
         let id_b = start_real(&recorder, "car-b");
         assert_ne!(id_a, id_b);
         assert!(

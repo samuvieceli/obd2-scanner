@@ -425,7 +425,7 @@ export function pushFrame(f: LiveFrame) {
   }
   const ages = sampleAges(f);
   state.lastFrameT = t;
-  state.lastSpeedT = f.values.speed === undefined ? undefined : Math.max(0, f.t_ms - (ages.speed ?? 0)) / 1000;
+  state.lastSpeedT = f.values.speed === undefined ? undefined : (f.t_ms - (Number.isFinite(ages.speed) ? ages.speed : 0)) / 1000;
   if (state.lastSpeedT !== undefined) state.speedReadT = state.lastSpeedT;
   if (f.precise && !state.preciseFrame) {
     for (const key of Object.keys(state.latest)) if (key !== "speed") addGap(key, t);

@@ -4,6 +4,13 @@
 
 mod encoding;
 pub mod metadata;
+fn ordered_frames(session: &Session) -> Vec<&Frame> {
+    let mut ordered: Vec<_> = session.frames.iter().collect();
+    if !ordered.is_sorted_by_key(|f| f.t_ms) {
+        ordered.sort_by_key(|f| f.t_ms);
+    }
+    ordered
+}
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -244,9 +251,18 @@ impl Export<'_> {
 
     fn snapshot(&self, captured: Option<read::DebugCapture>) -> Result<Snapshot> {
         let mut r = Redactor::for_export(self.privacy, self.profile_name, self.vin);
+        r.language(self.portuguese);
         r.add_names(self.extra_names.iter().copied());
+        if let Some(report) = self.report {
+            r.learn(
+                &serde_json::json!({"vehicle":report.vehicle,"diagnostics":report.diagnostics}),
+            );
+        }
         if let Some(s) = self.session {
             r.learn(&serde_json::json!({"vehicle": s.vehicle, "diagnostics": s.diagnostics, "events": s.events}));
+        }
+        if self.debug.is_some() && self.debug_jsonl.is_some() {
+            return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput).into());
         }
         let diary = if let Some((root, id)) = self.debug {
             let capture = match captured {
@@ -257,7 +273,7 @@ impl Export<'_> {
             let rows = capture
                 .events
                 .into_iter()
-                .map(|e| (e.ms as i64, e))
+                .map(|e| (i64::try_from(e.ms).unwrap_or(i64::MAX), e))
                 .collect();
             Some((capture.info, rows))
         } else if let Some(path) = self.debug_jsonl {
@@ -372,7 +388,11 @@ impl Export<'_> {
         }
         if let Some((info, rows)) = &snapshot.diary {
             let id = self.debug.map_or("debug.jsonl", |(_, id)| id);
-            let report = read::summarize(id, info.clone(), rows.iter().map(|(_, e)| e.clone()));
+            let report = read::summarize_timed(
+                id,
+                info.clone(),
+                rows.iter().map(|(ms, e)| (i128::from(*ms), e.clone())),
+            );
             let _ = writeln!(summary, "\n### {}\n", self.text("Depuração", "Debug diary"));
             for (heading, key) in [
                 (self.text("Eventos", "Events"), "events"),
@@ -380,11 +400,7 @@ impl Export<'_> {
                 (self.text("Adaptador", "Adapter"), "adapter"),
             ] {
                 if let Some(value) = report.get(key) {
-                    let _ = writeln!(
-                        summary,
-                        "- {heading} · {}",
-                        cell(&filter.text(&value.to_string()))
-                    );
+                    let _ = writeln!(summary, "- {heading} · {}", cell(&value.to_string()));
                 }
             }
             if let Some(errors) = report["errors"].as_array() {
@@ -420,11 +436,11 @@ impl Export<'_> {
                 "app_version": session.app_version,
                 "adapter": session.adapter,
                 "protocol": session.protocol,
-                "vehicle": session.vehicle,
+                "vehicle": report.vehicle,
                 "fuel_snapshot": session.fuel_snapshot,
                 "channel_catalog": metadata::channel_catalog(session, Some(report)),
-                "pid_support_snapshots": metadata::pid_support_snapshots(session),
-                "diagnostics": metadata::diagnostics_for_context(session),
+                "pid_support_snapshots": metadata::pid_support_snapshots(report),
+                "diagnostics": metadata::diagnostics_for_context(report),
                 "events": session.events,
                 "marks": session.marks,
             });
@@ -432,11 +448,7 @@ impl Export<'_> {
             filter.apply(&mut context);
             let context_json = fence_safe_json(&context)?;
             let mut ecu_state = BTreeMap::new();
-            let mut ordered: Vec<&Frame> = session.frames.iter().collect();
-            if !ordered.windows(2).all(|w| w[0].t_ms <= w[1].t_ms) {
-                ordered.sort_by_key(|f| f.t_ms);
-            }
-            let blocks = ordered
+            let blocks = ordered_frames(session)
                 .chunk_by(|a, b| a.t_ms / BLOCK_MS == b.t_ms / BLOCK_MS)
                 .enumerate()
                 .map(|(idx, frames)| prepare_block(idx, frames, self.privacy, &mut ecu_state))
@@ -1209,6 +1221,10 @@ mod tests {
             ],
             ..Default::default()
         };
+        let index = metadata::summary(&session, &RecordingReport::from_session(&session));
+        assert_eq!(index["block_index"][0]["frames"], 1);
+        assert_eq!(index["block_index"][1]["frames"], 2);
+        assert_eq!(index["session"]["last_frame_ms"], 300500);
         let dir = std::env::temp_dir().join(format!("obd-ai-b6-{}", uuid_simple()));
         std::fs::create_dir_all(&dir).unwrap();
         let jsonl = dir.join("debug.jsonl");

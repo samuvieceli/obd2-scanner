@@ -485,7 +485,8 @@ function renderPlayer() {
               onclick: () => {
                 const cur = state.playback;
                 if (!cur) return;
-                const marks = [...(cur.session.marks ?? [])].sort((a, b) => a - b);
+                const marks = (cur.session.marks ?? []).filter(ms => Number.isFinite(ms) && ms >= 0).sort((a, b) => a - b);
+                if (!marks.length) return;
                 // A few seconds before the mark, to see what led to it.
                 const next = marks.find((m) => m - 5000 > cur.posMs + 500) ?? marks[0];
                 seek(next - 5000);
@@ -648,6 +649,7 @@ async function boot() {
   let lastConnected = state.connection === "connected";
   on("connection", () => {
     const demoNow = state.connection === "connected" && isDemo();
+    const seq = viewRenderSeq;
     if (demoNow) enterDemoProfile();
     else {
       leaveDemoProfile();
@@ -665,7 +667,6 @@ async function boot() {
     if (nowConnected !== lastConnected) {
       lastConnected = nowConnected;
       if (!state.playback && CONNECTION_DEPENDENT_VIEWS.has(currentRoute())) {
-        const seq = viewRenderSeq;
         queueMicrotask(() => {
           if (seq === viewRenderSeq && !state.playback && CONNECTION_DEPENDENT_VIEWS.has(currentRoute())) renderView();
         });
@@ -719,7 +720,15 @@ async function boot() {
         if (connection.awaitingIdentification()) {
           if (s.adapter) state.adapter = s.adapter;
         } else {
-          await connection.recheckVehicle(s.adapter);
+          const identified = await connection.recheckVehicle(s.adapter);
+          if (!identified) {
+            if (seq === linkSeq && state.link === s) {
+              state.link = null;
+              emit("link");
+              emit("connection");
+            }
+            return;
+          }
         }
         if (seq !== linkSeq || state.connection !== "connected" || state.connectionId !== s.connectionId || state.link !== s) return;
       } else if (s.adapter) {

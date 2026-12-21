@@ -547,15 +547,15 @@ export const api = {
   retryVehicle: () => invoke<AdapterInfo>("retry_vehicle", currentLink()),
   disconnect: () => invoke<void>("disconnect"),
   /** An omitted mode keeps the current test running. Leaving a test requires "normal". */
-  setLive: (keys: string[], polling: boolean, mode: "normal" | "guided" | "performance" | "precise" | undefined, connectionId: number) =>
-    invoke<void>("set_live", { keys, polling, mode, connectionId }),
+  setLive: (keys: string[], polling: boolean, mode: "normal" | "guided" | "performance" | "precise" | undefined, connectionId: number, linkRevision = state.linkRevision) =>
+    invoke<void>("set_live", { keys, polling, mode, connectionId, linkRevision }),
   performanceEvent: (
     connectionId: number,
-    recordingId: string | null,
+    recordingId: string,
     test: import("./perf").PerfTestId,
     precise: boolean,
     performance: PerformanceEvent,
-    linkRevision?: number,
+    linkRevision: number,
   ) =>
     invoke<boolean>("performance_event", { connectionId, linkRevision, recordingId, test, precise, performance }),
   readDtcs: (lang: string) =>
@@ -567,12 +567,12 @@ export const api = {
   readFreezeFrame: (lang: string) =>
     invoke<FreezeFrame>("read_freeze_frame", { ...currentLink(), lang }).then((f) => ({ ...f, dtc: f.dtc && gbDtc(gb(lang))(f.dtc) })),
   readReadiness: () => invoke<Readiness>("read_readiness", currentLink()),
-  readFreezeParameters: (lang: string, connectionId: number) =>
-    invoke<FreezeFrame>("read_freeze_parameters", { lang, connectionId }),
-  readMode06: (connectionId?: number) => invoke<TestResult[]>("read_mode06", { connectionId }),
-  readVehicleParameters: (connectionId: number) => invoke<[number, string][]>("read_vehicle_parameters", { connectionId }),
-  checkMakerParameters: (connectionId: number, keys: string[]) =>
-    invoke<string[]>("check_maker_parameters", { connectionId, keys }),
+  readFreezeParameters: (lang: string, connectionId: number, linkRevision: number) =>
+    invoke<FreezeFrame>("read_freeze_parameters", { lang, connectionId, linkRevision }),
+  readMode06: (connectionId: number, linkRevision: number) => invoke<TestResult[]>("read_mode06", { connectionId, linkRevision }),
+  readVehicleParameters: (connectionId: number, linkRevision: number) => invoke<[number, string][]>("read_vehicle_parameters", { connectionId, linkRevision }),
+  checkMakerParameters: (connectionId: number, keys: string[], linkRevision: number) =>
+    invoke<string[]>("check_maker_parameters", { connectionId, keys, linkRevision }),
   /** Reads these parameters once; those the car lacks are left out. */
   readPids: (keys: string[]) => invoke<Record<string, number>>("read_pids", { ...currentLink(), keys }),
   testAdapter: () => invoke<AdapterReport>("test_adapter", currentLink()),
@@ -595,9 +595,9 @@ export const api = {
   stopRecording: (recordingId: string | null) => invoke<RecordingStatus>("stop_recording", { recordingId }),
   setRecordingSuspended: (connectionId: number, linkRevision: number, suspended: boolean) =>
     invoke<void>("set_recording_suspended", { connectionId, linkRevision, suspended }),
-  addMark: (connectionId?: number, linkRevision?: number, recordingId?: string | null) =>
+  addMark: (connectionId: number, linkRevision: number, recordingId: string) =>
     invoke<RecordingStatus>("add_mark", { connectionId, linkRevision, recordingId }),
-  recordAlertEvent: (key: string, connectionId?: number, linkRevision?: number, recordingId?: string | null) =>
+  recordAlertEvent: (key: string, connectionId: number, linkRevision: number, recordingId: string) =>
     invoke<boolean>("record_alert_event", { key, connectionId, linkRevision, recordingId }),
   addRecordingDiagnostics: (id: string, snapshot: DiagnosticSnapshot, linkRevision: number) =>
     invoke<boolean>("add_recording_diagnostics", { id, snapshot, linkRevision }),

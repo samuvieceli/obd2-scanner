@@ -482,6 +482,22 @@ fn io_error(error: impl ToString) -> CmdError {
     CmdError::other("history_io", error)
 }
 
+/// Only the failed save explicitly discarded by the user may lose its metadata.
+pub(crate) fn discard_incomplete(state: &AppState, id: &str) -> CmdResult<()> {
+    if !valid_uuid(id) {
+        return Ok(());
+    }
+    let _io = lock_or_err(&state.history_io, "history_io")?;
+    let folder = root(state)?.join(id);
+    let meta = folder.join(META_FILE);
+    if path_exists_no_follow(&meta)? && !path_exists_no_follow(&folder.join(SESSION_FILE))? {
+        files::verify_target(&meta, false)?;
+        fs::remove_file(meta).map_err(io_error)?;
+        let _ = fs::remove_dir(folder);
+    }
+    Ok(())
+}
+
 fn root(state: &AppState) -> CmdResult<PathBuf> {
     state
         .history_dir
@@ -494,7 +510,7 @@ fn root(state: &AppState) -> CmdResult<PathBuf> {
 const MAX_METADATA_JSON_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_OPTIONAL_JSON_BYTES: u64 = 32 * 1024 * 1024;
 
-fn path_exists_no_follow(path: &Path) -> CmdResult<bool> {
+pub(super) fn path_exists_no_follow(path: &Path) -> CmdResult<bool> {
     match fs::symlink_metadata(path) {
         Ok(_) => Ok(true),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
@@ -577,7 +593,7 @@ fn read_limited_file_json<T: serde::de::DeserializeOwned>(
     serde_json::from_reader(BufReader::new(file.take(max_bytes)))
 }
 
-fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> CmdResult<T> {
+pub(super) fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> CmdResult<T> {
     files::verify_target(path, false)?;
     let file = File::open(path).map_err(io_error)?;
     read_limited_file_json(file, MAX_METADATA_JSON_BYTES).map_err(io_error)
@@ -1310,6 +1326,7 @@ mod tests {
         };
         crate::recorder::merge_diagnostic_snapshot(&mut mem_session.diagnostics, end_snap.clone());
         end_snap.t_ms = 4_000;
+        end_snap.dtcs = Some(serde_json::json!({"stored":["P0420"]}));
         assert!(append_diagnostics(&state, &id, end_snap, true).unwrap());
 
         build_derived_artifacts(
@@ -1322,6 +1339,7 @@ mod tests {
         )
         .unwrap();
         let direct_md = fs::read_to_string(root.join(&id).join(DIRECT_MD_FILE)).unwrap();
+        assert!(direct_md.contains("P0420"));
         assert_eq!(direct_md.matches(r#""moment":"end""#).count(), 2); // once in summary diagnostic_snapshots, once in context diagnostics
 
         let loaded = load_from(&root, &format!("session:{id}")).unwrap();
@@ -1868,7 +1886,17 @@ mod tests {
         let old = now_ms() - RETENTION_MAX_AGE_MS - 10_000;
         let archived_id = "2026-11-01_09-00-00";
         seed_debug_diary(&debug_dir, archived_id, &vehicle, old);
-        archive_debug(&app, archived_id, vehicle.clone(), old + 1_000).unwrap();
+        crate::debug::with_diary_lifecycle(|| {
+            archive_debug(&app, archived_id, vehicle.clone(), old + 1_000).unwrap();
+            let item = entry(&root, &format!("debug:{archived_id}")).unwrap();
+            fs::create_dir(debug_dir.join(archived_id)).unwrap();
+            assert_eq!(
+                remove_original_debug(&app, &item, false).unwrap_err().code,
+                "debug_in_use"
+            );
+            fs::remove_dir(debug_dir.join(archived_id)).unwrap();
+            remove_original_debug(&app, &item, true).unwrap();
+        });
         let sibling_id = "2026-11-01_08-00-00";
         seed_debug_diary(&debug_dir, sibling_id, &vehicle, old);
         archive_debug(&app, sibling_id, vehicle.clone(), old + 1_000).unwrap();

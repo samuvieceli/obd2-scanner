@@ -670,7 +670,7 @@ mod tests {
             frames: vec![current, older],
             ..Default::default()
         };
-        let json = session.to_json();
+        let json = session.try_to_json().unwrap();
         assert_eq!(Session::from_json(&json).unwrap().frames, session.frames);
         let mut file: serde_json::Value = serde_json::from_str(&json).unwrap();
         assert!(file["frames"][1].as_array().unwrap().get(5).is_none());
@@ -710,7 +710,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        let json = s.to_json();
+        let json = s.try_to_json().unwrap();
         let file: serde_json::Value = serde_json::from_str(&json).unwrap();
         assert_eq!(file["format_version"], FORMAT_VERSION);
         assert_eq!(
@@ -797,7 +797,7 @@ mod tests {
         assert_eq!(from_v2.frames[1].sources.get("speed"), Some(&ecm));
         assert_eq!(from_v2.frames[2].sources.get("rpm"), Some(&tcm));
 
-        let v3_json = from_v2.to_json();
+        let v3_json = from_v2.try_to_json().unwrap();
         let v3_raw: serde_json::Value = serde_json::from_str(&v3_json).unwrap();
         assert_eq!(v3_raw["format_version"], FORMAT_VERSION);
 
@@ -837,7 +837,7 @@ mod tests {
                 .collect(),
             ..Default::default()
         };
-        let json = s.to_json();
+        let json = s.try_to_json().unwrap();
         let file: serde_json::Value = serde_json::from_str(&json).unwrap();
         let frames_with_ecu_changes = file["frames"]
             .as_array()
@@ -942,7 +942,7 @@ mod tests {
         };
 
         // Roundtrip through delta-encoded v3 JSON first so frames 1..=4 had no ecu_changes on disk.
-        let reloaded = Session::from_json(&original.to_json()).unwrap();
+        let reloaded = Session::from_json(&original.try_to_json().unwrap()).unwrap();
 
         let rebased = reloaded.slice(500, 1500, false);
         assert_eq!(rebased.started_at_unix_ms, 10_500);
@@ -960,7 +960,7 @@ mod tests {
         assert_eq!(rebased.frames[0].sources.get("rpm"), Some(&ecm));
         assert_eq!(rebased.frames[0].sources.get("speed"), Some(&tcm));
         // Re-serializing the slice to v3 and reading back still retains sources on frame 0.
-        let rebased_rt = Session::from_json(&rebased.to_json()).unwrap();
+        let rebased_rt = Session::from_json(&rebased.try_to_json().unwrap()).unwrap();
         assert_eq!(rebased_rt.frames, rebased.frames);
 
         assert_eq!(rebased.marks, vec![500, 1000]);
@@ -1008,7 +1008,7 @@ mod tests {
             dtcs: Some(serde_json::json!({"stored": [{"code": "P0171"}]})),
             ..Default::default()
         });
-        let back = Session::from_json(&s.to_json()).unwrap();
+        let back = Session::from_json(&s.try_to_json().unwrap()).unwrap();
         assert_eq!(back.frames, s.frames);
         assert_eq!(back.fuel_snapshot, s.fuel_snapshot);
         assert_eq!(back.marks, vec![900]);
@@ -1038,7 +1038,12 @@ mod tests {
             values: v,
             ..Frame::default()
         });
-        assert_eq!(Session::from_json(&s.to_json()).unwrap().frames, s.frames);
+        assert_eq!(
+            Session::from_json(&s.try_to_json().unwrap())
+                .unwrap()
+                .frames,
+            s.frames
+        );
         // Every parameter the program reads survives a save and reopen.
         assert!(crate::pid::catalog().iter().all(|p| is_param_name(&p.key)));
         assert!(is_param_name("mfr_208_vss_6a8"));
@@ -1263,7 +1268,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        let back = Session::from_json(&s.to_json()).unwrap();
+        let back = Session::from_json(&s.try_to_json().unwrap()).unwrap();
         assert_eq!(back.frames, s.frames);
         assert!(Arc::ptr_eq(
             &back.frames[0].values.keys,

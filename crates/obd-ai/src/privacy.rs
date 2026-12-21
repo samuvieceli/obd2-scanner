@@ -63,6 +63,19 @@ const SENSITIVE_WORDS: &[&str] = &[
     "gps",
     "route",
     "track",
+    "host",
+    "hostname",
+    "ip",
+    "mac",
+    "bssid",
+    "ssid",
+    "imei",
+    "email",
+    "token",
+    "password",
+    "senha",
+    "secret",
+    "apikey",
 ];
 
 /// Shortest name hidden anywhere in text as a whole word; 2-3 character names
@@ -100,10 +113,28 @@ fn key_words(key: &str) -> Vec<String> {
     words
 }
 
+pub(crate) fn device_name(map: &Map<String, Value>) -> Option<&str> {
+    if !map.get("kind")?.as_str()?.eq_ignore_ascii_case("ble") {
+        return None;
+    }
+    map.get("name")?.as_str().filter(|s| {
+        !matches!(
+            s.trim().to_ascii_uppercase().as_str(),
+            "OBDII" | "OBD2" | "ELM327" | "V-LINK" | "VLINK" | "OBDLINK" | "VGATE" | "VEEPEAK"
+        )
+    })
+}
 /// Whether a key (or the `key` of an identity entry) names a private fact.
 pub fn sensitive_key(key: &str) -> bool {
     let words = key_words(key);
-    words.iter().any(|w| SENSITIVE_WORDS.contains(&w.as_str()))
+    matches!(
+        words
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .as_slice(),
+        ["adapter", "name"] | ["api", "key"]
+    ) || words.iter().any(|w| SENSITIVE_WORDS.contains(&w.as_str()))
         || (words.iter().any(|w| w == "identification") && words.iter().any(|w| w == "number"))
 }
 
@@ -121,7 +152,15 @@ pub(crate) fn is_name_key(key: &str) -> bool {
     key_words(key).iter().any(|w| {
         matches!(
             w.as_str(),
-            "profile" | "owner" | "proprietario" | "nome" | "plate" | "placa"
+            "host"
+                | "hostname"
+                | "ssid"
+                | "profile"
+                | "owner"
+                | "proprietario"
+                | "nome"
+                | "plate"
+                | "placa"
         )
     })
 }
@@ -165,10 +204,29 @@ struct Secret {
 /// Letters and digits of `text` in lower case, with the byte range each came
 /// from.
 fn fold(text: &str) -> Vec<(char, usize, usize)> {
-    text.char_indices()
-        .filter(|(_, c)| c.is_alphanumeric())
-        .map(|(i, c)| (c.to_lowercase().next().unwrap_or(c), i, i + c.len_utf8()))
-        .collect()
+    let mut out = Vec::<(char, usize, usize)>::new();
+    for (i, c) in text.char_indices() {
+        if ('\u{300}'..='\u{36f}').contains(&c) {
+            if let Some((_, _, end)) = out.last_mut() {
+                *end = i + c.len_utf8();
+            }
+            continue;
+        }
+        for lower in c.to_lowercase().filter(|c| c.is_alphanumeric()) {
+            let base = match lower {
+                'á' | 'à' | 'ã' | 'â' | 'ä' => 'a',
+                'ç' => 'c',
+                'é' | 'ê' | 'è' | 'ë' => 'e',
+                'í' | 'ì' | 'î' | 'ï' => 'i',
+                'ó' | 'ò' | 'ô' | 'õ' | 'ö' => 'o',
+                'ú' | 'ù' | 'û' | 'ü' => 'u',
+                'ñ' => 'n',
+                other => other,
+            };
+            out.push((base, i, i + c.len_utf8()));
+        }
+    }
+    out
 }
 
 fn folded(text: &str) -> Vec<char> {
@@ -262,6 +320,9 @@ impl Filter {
     pub fn learn(&mut self, v: &Value) {
         match v {
             Value::Object(map) => {
+                if let Some(name) = device_name(map) {
+                    self.add_name(name);
+                }
                 for (k, x) in map {
                     // A group under a sensitive key (`vinInfo`) is read
                     // field by field below: its make and year are not secret.
@@ -402,13 +463,14 @@ impl Filter {
             cut(s, ranges, self.marker)
         };
         let out = hide_vin_shapes(&out, self.marker);
+        let out = hide_credentials(&out, self.marker);
+        let out = hide_user_paths(&out, self.marker);
+        let out = hide_mac_and_ble(&out, self.marker);
+        let out = hide_ipv6(&out, self.marker);
+        let out = hide_ipv4(&out, self.marker);
         if !names {
             return out;
         }
-        let out = hide_user_paths(&out, self.marker);
-        let out = hide_mac_and_ble(&out, self.marker);
-        let out = hide_ipv4(&out, self.marker);
-        let out = hide_ipv6(&out, self.marker);
         hide_plates(&out, self.marker)
     }
 }
@@ -563,21 +625,35 @@ pub(crate) fn hide_user_paths(s: &str, replacement: &str) -> String {
         if is_users && sep == Some(b'\\') && bytes.get(name_start) == Some(&b'\\') {
             name_start += 1;
         }
-        let name_end = if is_users {
-            let hard = s[name_start..].find(['\\', '/', '"', '\'', '\n', '\r', ',', ';']);
-            let has_slash_end = hard.is_some_and(|i| matches!(bytes[name_start + i], b'\\' | b'/'));
-            if has_slash_end {
-                name_start + hard.unwrap()
-            } else {
-                s[name_start..]
-                    .find(['\\', '/', '"', '\'', '\n', '\r', ',', ';', ' ', '\t', ')'])
-                    .map_or(s.len(), |i| name_start + i)
+        let tail = &s[name_start..];
+        let mut end = tail
+            .find(['\\', '/', '"', '\'', '\n', '\r', ',', ';', ')', '\t'])
+            .unwrap_or(tail.len());
+        for (at, _) in tail[..end].match_indices(' ') {
+            let next = &tail[at + 1..];
+            let word = next.split_whitespace().next().unwrap_or("");
+            if next.starts_with(['/', '\\'])
+                || word.starts_with("http")
+                || word.as_bytes().get(1) == Some(&b':')
+                || matches!(
+                    word,
+                    "from"
+                        | "to"
+                        | "at"
+                        | "arquivo"
+                        | "salvo"
+                        | "em"
+                        | "para"
+                        | "not"
+                        | "failed"
+                        | "missing"
+                )
+            {
+                end = at;
+                break;
             }
-        } else {
-            s[name_start..]
-                .find(['\\', '/', '"', '\'', '\n', '\r', ',', ';', ' ', '\t', ')'])
-                .map_or(s.len(), |i| name_start + i)
-        };
+        }
+        let name_end = name_start + end;
         let name = &s[name_start..name_end];
         if name.is_empty()
             || (is_users && name.eq_ignore_ascii_case("public"))
@@ -744,7 +820,10 @@ fn hide_ble_identifiers(s: &str, marker: &str) -> String {
             continue;
         }
         let id_end = s[id_start..]
-            .find(|c: char| c.is_whitespace() || matches!(c, ')' | ']' | ',' | ';' | '"' | '\''))
+            .find(|c: char| {
+                c.is_whitespace()
+                    || matches!(c, '.' | ':' | '}' | ')' | ']' | ',' | ';' | '"' | '\'')
+            })
             .map_or(s.len(), |i| id_start + i);
         let token = &s[id_start..id_end];
         let tb = token.as_bytes();
@@ -764,6 +843,35 @@ fn hide_ble_identifiers(s: &str, marker: &str) -> String {
     hide_standalone_uuids(&out, marker)
 }
 
+fn hide_credentials(s: &str, marker: &str) -> String {
+    if !s.contains('@') {
+        return s.to_owned();
+    }
+    let mut ranges = Vec::new();
+    let mut last = 0;
+    for (at, _) in s.match_indices('@') {
+        let left = &s[last..at];
+        let start = left
+            .rfind(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '(' | '['))
+            .map_or(0, |i| i + left[i..].chars().next().unwrap().len_utf8());
+        let start = start + last;
+        let left = &s[start..at];
+        last = at + 1;
+        if let Some(scheme) = left.rfind("://") {
+            ranges.push((start + scheme + 3, at));
+            continue;
+        }
+        let domain = &s[at + 1..];
+        let len = domain
+            .bytes()
+            .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
+            .count();
+        if !left.is_empty() && domain[..len].contains('.') {
+            ranges.push((start, at + 1 + len));
+        }
+    }
+    cut(s, ranges, marker)
+}
 /// Replaces literal IPv6 addresses validated via `std::net::Ipv6Addr`.
 pub(crate) fn hide_ipv6(s: &str, marker: &str) -> String {
     if !s.contains("::") && s.bytes().filter(|&c| c == b':').count() < 2 {
@@ -784,18 +892,42 @@ pub(crate) fn hide_ipv6(s: &str, marker: &str) -> String {
             i += 1;
         }
         let raw = &s[start..i];
-        let trimmed = raw.trim_end_matches('.');
-        let end = start + trimmed.len();
-        let prev_ok = start == 0 || !b[start - 1].is_ascii_alphanumeric();
-        let next_ok = b.get(end).is_none_or(|c| !c.is_ascii_alphanumeric());
-        if prev_ok
-            && next_ok
-            && trimmed.len() >= 3
-            && trimmed.bytes().filter(|&c| c == b':').count() >= 2
-            && !trimmed.starts_with(":::")
-            && trimmed.parse::<std::net::Ipv6Addr>().is_ok()
-        {
-            out.push_str(&s[last..start]);
+        let candidate = raw.trim_matches('.');
+        if !candidate.contains(':') {
+            continue;
+        }
+        let parsed = |v: &str| v.len() >= 3 && v.parse::<std::net::Ipv6Addr>().is_ok();
+        let suffix = candidate.split_once(':').map(|(_, s)| s);
+        let Some(addr) = [Some(candidate), suffix]
+            .into_iter()
+            .flatten()
+            .find_map(|v| {
+                if parsed(v) {
+                    return Some(v);
+                }
+                let without_separator = v.trim_end_matches(':');
+                if parsed(without_separator) {
+                    return Some(without_separator);
+                }
+                let (host, port) = without_separator.rsplit_once(':')?;
+                (port.parse::<u16>().is_ok() && parsed(host)).then_some(host)
+            })
+        else {
+            continue;
+        };
+        let begin = start + raw.find(addr).unwrap();
+        let mut end = begin + addr.len();
+        if b.get(end) == Some(&b'%') {
+            end += 1;
+            while end < b.len()
+                && (b[end].is_ascii_alphanumeric() || matches!(b[end], b'.' | b'_' | b'-'))
+            {
+                end += 1;
+            }
+            i = end;
+        }
+        if b.get(end).is_none_or(|x| !x.is_ascii_alphanumeric()) {
+            out.push_str(&s[last..begin]);
             out.push_str(marker);
             last = end;
         }
@@ -860,7 +992,7 @@ fn match_ipv4(b: &[u8], start: usize) -> Option<usize> {
 const TECHNICAL_PREFIXES: &[&str] = &[
     "ISO", "SAE", "KWP", "OBD", "CAN", "ECU", "ECM", "TCM", "ABS", "BCM", "PID", "DID", "DTC",
     "ELM", "STN", "USB", "COM", "BLE", "TCP", "UDP", "MAC", "ERR", "RFC", "UTC", "CSV", "PDF",
-    "API", "APP", "LOG", "SIM", "WIN", "OSX",
+    "API", "APP", "LOG", "SIM", "WIN", "MCP", "OSX",
 ];
 
 fn same_ascii_case(letters: &[u8]) -> bool {
@@ -901,10 +1033,14 @@ pub(crate) fn hide_plates(s: &str, marker: &str) -> String {
             // Mercosul format: LLL D L DD (7 bytes).
             if b[i..i + 3].iter().all(u8::is_ascii_alphabetic)
                 && b[i + 3].is_ascii_digit()
-                && b[i + 4].is_ascii_alphabetic()
+                && b[i + 4].is_ascii_alphanumeric()
                 && b[i + 5..i + 7].iter().all(u8::is_ascii_digit)
                 && b.get(i + 7).is_none_or(|c| !c.is_ascii_alphanumeric())
-                && same_ascii_case(&[b[i], b[i + 1], b[i + 2], b[i + 4]])
+                && if b[i + 4].is_ascii_digit() {
+                    same_ascii_case(&b[i..i + 3])
+                } else {
+                    same_ascii_case(&[b[i], b[i + 1], b[i + 2], b[i + 4]])
+                }
             {
                 let prefix = s[i..i + 3].to_ascii_uppercase();
                 if !TECHNICAL_PREFIXES.contains(&prefix.as_str()) {
@@ -1225,6 +1361,39 @@ mod tests {
         assert_eq!(v["pid"], "warm_up");
     }
 
+    #[test]
+    fn private_free_text_and_devices() {
+        let mut f = Filter::new(Privacy::Private, ["José"]);
+        let mut devices = json!([{"kind":"ble","name":"CarroAzul"},{"kind":"ble","name":"OBDII"},{"kind":"tcp","host":"minharede.local"},{"apiKey":"abc123","senha":"abc123"}]);
+        f.learn(&devices);
+        f.apply(&mut devices);
+        assert_eq!(devices[3], json!({}));
+        for secret in [
+            "CarroAzul",
+            "minharede.local",
+            "::ffff:192.168.0.10",
+            "fe80::1%eth0",
+            "ABC1234",
+            "Jose\u{301}",
+            "a@example.com",
+        ] {
+            assert_eq!(f.text(secret), HIDDEN, "{secret}");
+        }
+        assert_eq!(
+            f.text("OBDII MCP2515 ISO 9141 Dec 2026 P0301 U0100"),
+            "OBDII MCP2515 ISO 9141 Dec 2026 P0301 U0100"
+        );
+        assert_eq!(f.text("tcp:2001:db8::1:35000"), "tcp:[oculto]:35000");
+        assert_eq!(f.text("host:fe80::1:"), "host:[oculto]:");
+        assert_eq!(f.text("fe80::1:35000"), "[oculto]:35000");
+        assert_eq!(f.text("https://user:pass@site"), "https://[oculto]@site");
+        assert_eq!(f.text("/home/Maria Silva/docs"), "/home/[oculto]/docs");
+        assert_eq!(
+            f.text(r"Missing C:\Users\John Doe from /etc/app.conf"),
+            r"Missing C:\Users\[oculto] from /etc/app.conf"
+        );
+        assert!(!f.text("BLE 123456ABCDEF.").contains("ABCDEF"));
+    }
     #[test]
     fn hides_spaced_user_paths_without_swallowing_prose_and_masks_tcp_ipv6_and_uuids() {
         let f = Filter::new(Privacy::Private, Vec::<String>::new());

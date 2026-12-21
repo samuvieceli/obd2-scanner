@@ -1159,8 +1159,8 @@ export function mount(root: HTMLElement) {
         { class: "row wrap" },
         DEMO_FAULTS.map((f) => {
           const b: HTMLButtonElement = button(t(`link.demo.${f}`), async () => {
-            await busy(b, () => api.sendRaw(`ATSIM${f.toUpperCase()}`, 1000));
-            toast(t(`link.demo.${f}Done`), "info");
+            const result = await busy(b, () => api.sendRaw(`ATSIM${f.toUpperCase()}`, 1000));
+            if (result !== undefined) toast(t(`link.demo.${f}Done`), "info");
           }, "ghost", { title: t(`link.demo.${f}Help`) });
           return b;
         }),
