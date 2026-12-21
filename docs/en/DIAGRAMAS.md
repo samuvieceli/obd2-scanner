@@ -691,7 +691,7 @@ flowchart LR
     pick --> cmd["save_report_pdf<br/>pdf.rs"]
     page["Report page<br/>(same as on screen)"] --> cmd
     cmd --> tmp[("Temporary file in the app data folder")]
-    tmp --> hidden["Hidden window<br/>no permissions, no scripts"]
+    tmp --> hidden["Hidden window<br/>scripts, web messages and host objects disabled"]
     hidden -- "PrintToPdf<br/>A4 or Letter" --> wv2["WebView2"]
     wv2 -- "Privacy setting unchanged" --> out[("PDF at the chosen destination")]
     cmd -. "at the end, or on error" .-> clean["Deletes the temporary file<br/>and closes the window"]
@@ -728,8 +728,8 @@ Privacy is a global setting (`Private` by default, stored in `config.json`) conf
 
 ```mermaid
 flowchart LR
-    cfg["Settings → Privacy<br/>(Private by default / Full)"] --> redact["Redactor (privacy.rs / redact.rs)<br/>reads the diary before filtering the summary and events<br/>masks VIN, profile and paths in Private"]
-    sess["Session + RecordingReport"] --> gen["obd_ai::markdown (v3.0.1)"]
+    cfg["Settings → Privacy<br/>(Private by default / Full)"] --> redact["Redactor (privacy.rs / redact.rs)<br/>reads the diary before filtering the summary and events<br/>masks VIN, current and previous profile names and paths in Private"]
+    late["Diagnostics received after recording stops"] --> sess["Original frames + updated report"] --> gen["obd_ai::markdown (v3.0.1)"]
     gen --> redact
     redact --> direct["Direct (COMPLETO_DIRETO.md)<br/>Privacy applied + MixedRle and escaped TSV"]
     direct --> regen{"Revision, privacy, filter, language<br/>or format version changed?"}
