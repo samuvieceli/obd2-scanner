@@ -640,12 +640,14 @@ fn write_json(path: &Path, data: &impl Serialize) -> CmdResult<()> {
 }
 
 // Independent of the public Markdown schema. Legacy metadata defaults to zero.
-const REDACTION_REVISION: u32 = 2;
+// 3: invalidate private Markdown generated before the identifier filter fixes.
+const REDACTION_REVISION: u32 = 3;
 /// Calculation revision for `RecordingReport`, baseline, and derived Markdown.
 /// Legacy metadata defaults to zero so pre-fix cached reports recalculate.
 /// 2: economy statistics in L/100 km worked out per reading (`reciprocal`).
 /// 3: order samples by actual reading time, including engine transitions.
-pub(super) const REPORT_CALC_VERSION: u32 = 3;
+/// 4: evaluate the final frame and reject stale or implausible readings.
+pub(super) const REPORT_CALC_VERSION: u32 = 4;
 
 pub(super) fn report_is_current(meta: &HistoryEntry) -> bool {
     meta.report_calc_version == REPORT_CALC_VERSION
@@ -1175,11 +1177,25 @@ mod tests {
             time_ms: 200,
             name: " Retomada ".into(),
         };
-        assert_eq!(add_annotation(&root, &id, marker).unwrap().len(), 1);
+        assert_eq!(add_annotation(&root, &id, marker.clone()).unwrap().len(), 1);
         let item = entry(&root, &id).unwrap();
         assert!(item.saved);
         assert_eq!(item.revision, 2);
         assert!(!item.derived_ready);
+        let mut capped = item;
+        capped.annotations.resize(commands::MAX_ANNOTATIONS, marker);
+        write_json(&root.join(&source).join(META_FILE), &capped).unwrap();
+        assert!(
+            add_annotation(
+                &root,
+                &id,
+                RecordingAnnotation::Marker {
+                    time_ms: 100,
+                    name: "extra".into()
+                }
+            )
+            .is_err()
+        );
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -1782,7 +1798,7 @@ mod tests {
             |session, _| {
                 in_write.wait();
                 deleted.wait();
-                fs::write(&dest, session.to_json()).map_err(io_error)
+                fs::write(&dest, session.try_to_json().unwrap()).map_err(io_error)
             },
             |_, _, _, _| unreachable!(),
         )
@@ -1806,7 +1822,7 @@ mod tests {
                 &app,
                 &locked_sid,
                 |session, _| {
-                    fs::write(&locked_dest, session.to_json()).map_err(io_error)?;
+                    fs::write(&locked_dest, session.try_to_json().unwrap()).map_err(io_error)?;
                     lock_guard = Some(
                         fs::OpenOptions::new()
                             .read(true)
@@ -1998,7 +2014,7 @@ mod tests {
         )
         .unwrap();
 
-        // Simulate a pre-fix cached report (old report_calc_version = 2, same diagnostics_revision)
+        // Simulate a pre-fix cached report (previous calculation version, same diagnostics_revision)
         // with an inflated 176 s duration in report.json.
         let report_path = folder.join(REPORT_FILE);
         let mut stale_report: RecordingReport = read_optional_json(&report_path).unwrap().unwrap();
@@ -2022,7 +2038,7 @@ mod tests {
 
         let meta_path = folder.join(META_FILE);
         let mut stale_meta: HistoryEntry = read_entry_json(&meta_path).unwrap();
-        stale_meta.report_calc_version = 2;
+        stale_meta.report_calc_version = REPORT_CALC_VERSION - 1;
         write_json(&meta_path, &stale_meta).unwrap();
 
         // 1. Restart detection marks the stale entry as pending.

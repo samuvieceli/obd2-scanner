@@ -1124,7 +1124,8 @@ pub(crate) async fn debug_export(
     }
     let id = export_session_id(ids)?;
     let root = folder(&state)?;
-    let privacy = state.privacy();
+    let policy = crate::files::ExportPolicy::capture(&state)?;
+    let privacy = policy.expected_privacy;
     let dest = crate::files::write_grant(&state, &path, &["md"])?;
     let portuguese = portuguese.unwrap_or_else(|| state.portuguese());
     blocking(move || {
@@ -1145,12 +1146,13 @@ pub(crate) async fn debug_export(
                     privacy,
                     portuguese,
                 };
-                crate::files::write_export(&state, privacy, &dest, |out| {
-                    export
-                        .write_captured(out, Some(captured))
-                        .map_err(|e| std::io::Error::other(e.message))
-                })
-                .map_err(|e| CmdError::other("debug_folder", e))?;
+                policy
+                    .write(&state, &dest, |out| {
+                        export
+                            .write_captured(out, Some(captured))
+                            .map_err(|e| std::io::Error::other(e.message))
+                    })
+                    .map_err(|e| CmdError::other("debug_folder", e))?;
                 let n = std::fs::metadata(&dest)
                     .map_err(|e| CmdError::other("debug_folder", e))?
                     .len();

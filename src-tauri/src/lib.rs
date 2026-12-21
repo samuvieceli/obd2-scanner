@@ -977,7 +977,7 @@ mod tests {
             "json",
             &json_path,
             &Default::default(),
-            obd_ai::Privacy::Full,
+            crate::files::ExportPolicy::initial(obd_ai::Privacy::Full),
             true,
         )
         .unwrap();
@@ -993,7 +993,7 @@ mod tests {
             "csv",
             &csv_path,
             &Default::default(),
-            obd_ai::Privacy::Private,
+            crate::files::ExportPolicy::initial(obd_ai::Privacy::Private),
             true,
         )
         .unwrap();
@@ -1009,7 +1009,7 @@ mod tests {
             "csv_br",
             &csv_br_path,
             &Default::default(),
-            obd_ai::Privacy::Private,
+            crate::files::ExportPolicy::initial(obd_ai::Privacy::Private),
             true,
         )
         .unwrap();
@@ -1146,7 +1146,7 @@ mod tests {
             &vehicle,
             "json",
             &json_path,
-            obd_ai::Privacy::Private,
+            crate::files::ExportPolicy::initial(obd_ai::Privacy::Private),
             true,
         )
         .unwrap();
@@ -1166,7 +1166,7 @@ mod tests {
             &vehicle,
             "csv_br",
             &csv_path,
-            obd_ai::Privacy::Private,
+            crate::files::ExportPolicy::initial(obd_ai::Privacy::Private),
             true,
         )
         .unwrap();
@@ -1181,7 +1181,7 @@ mod tests {
             &vehicle,
             "md",
             &md_path,
-            obd_ai::Privacy::Private,
+            crate::files::ExportPolicy::initial(obd_ai::Privacy::Private),
             true,
         )
         .unwrap();
