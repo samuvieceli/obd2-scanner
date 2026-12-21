@@ -102,6 +102,11 @@ describe("verificador de regras", () => {
     expect(elmWriteInUi("a.ts", 'send("ATPPS")')).toEqual([]);
     expect(elmWriteInUi("a.ts", 'send("ATZ")')).toEqual([]);
     expect(elmWriteInUi("a.ts", 'const refused = ["ATPP"]; // recusados')).toEqual([]);
+    for (const rhs of ['api.sendRaw("ATPP")', '[api.sendRaw("ATPP")]', 'new Set([api.sendRaw("ATPP")])',
+      'Object.freeze([api.sendRaw("ATPP")])', '["ATPP"]; api.sendRaw("ATPP")']) {
+      expect(elmWriteInUi("a.ts", "const blocked = " + rhs)).toHaveLength(1);
+    }
+    expect(elmWriteInUi("a.ts", 'const blocked = new Set(["ATPP", "ATCV"]);')).toEqual([]);
     // Comentário inline com "refused" não libera o comando na mesma linha.
     expect(elmWriteInUi("a.ts", 'send("ATPP 01 SV 00"); // refused')).toHaveLength(1);
     // A palavra "recusado" em outra linha não libera o arquivo inteiro.

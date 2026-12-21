@@ -116,7 +116,12 @@ export function elmWriteInUi(name, text) {
   // A exceção vale só para comentários dedicados ou declarações explícitas de lista de recusados.
   const lines = text.split("\n").filter((l) => {
     if (/^\s*\/\//.test(l)) return false;
-    if (/^\s*(?:export\s+)?(?:const|let|var)\s+\w*(?:refus|recus|block|forbid|deny)\w*\s*=/i.test(l)) return false;
+    const declaration = /^\s*(?:export\s+)?(?:const|let|var)\s+\w*(?:refus|recus|block|forbid|deny)\w*\s*=\s*(.*)$/i.exec(l);
+    if (declaration) {
+      const list = declaration[1].replace(/\s*;?\s*(?:\/\/.*)?$/, "");
+      const rhs = /^(?:new\s+Set|Object\.freeze)\s*\(\s*(.*)\s*\)$/.exec(list)?.[1].trim() ?? list;
+      if (/^\[\s*(?:(?:"[^"\\]*"|'[^'\\]*'|`[^`$\\]*`)\s*(?:,\s*|(?=\])))*\]$/.test(rhs)) return false;
+    }
     return true;
   });
   for (const c of ELM_WRITE_COMMANDS) {
