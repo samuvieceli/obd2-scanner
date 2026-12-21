@@ -155,6 +155,21 @@ describe("history actions matrix across the 5 connection/privacy states", () => 
     expect(mocks.historySave).not.toHaveBeenCalled();
   });
 
+  it("discards a real PNG if Demo starts while the canvas encodes", async () => {
+    setMode("saving");
+    const card = document.createElement("canvas");
+    const write = vi.fn();
+    Object.defineProperty(navigator.clipboard, "write", { value: write, configurable: true });
+    card.toBlob = (callback) => {
+      setMode("demo");
+      callback(new Blob(["sample"]));
+    };
+    await copyCard(card, "test");
+    expect(state.adapter).toBe(demoAdapter);
+    expect(write).not.toHaveBeenCalled();
+    expect(mocks.pickExport).not.toHaveBeenCalled();
+  });
+
   it("discards a PNG if privacy changes while the canvas encodes", async () => {
     const card = document.createElement("canvas");
     card.toBlob = (callback) => {

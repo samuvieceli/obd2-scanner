@@ -20,6 +20,52 @@ afterEach(() => {
 });
 
 describe("Settings screen on a real page", () => {
+  it("requires a fresh removal confirmation when the profile changes outside the picker", async () => {
+    const { prefs, newProfile, savePrefs, setActiveProfile } = await import("./prefs");
+    const { t } = await import("./i18n");
+    const { mount } = await import("./views/settings");
+    const previous = prefs();
+    savePrefs({ profiles: [newProfile("First", "a"), newProfile("Second", "b")], activeProfile: "a" });
+    const root = document.getElementById("app")!;
+    const unmount = mount(root);
+    try {
+      const click = () => [...root.querySelectorAll("button")].find(b => b.textContent === t("profiles.remove"))!.click();
+      click();
+      setActiveProfile("b");
+      click();
+      expect(document.body.textContent).toContain(t("profiles.removeConfirm", { name: "Second" }));
+    } finally {
+      unmount();
+      savePrefs(previous);
+    }
+  });
+
+  it("restores an invalid numeric entry but accepts an intentionally cleared alert", async () => {
+    const { profile, saveProfile } = await import("./prefs");
+    const { mount } = await import("./views/settings");
+    const original = profile().alerts;
+    const root = document.getElementById("app")!;
+    const unmount = mount(root);
+    try {
+      const [, limit] = root.querySelectorAll<HTMLInputElement>('input[type="number"][aria-label][step="any"][placeholder="—"]');
+      const initial = limit.value;
+      expect(initial).not.toBe("");
+      const validity = { badInput: true };
+      Object.defineProperty(limit, "validity", { value: validity });
+      limit.value = "";
+      limit.dispatchEvent(new Event("change"));
+      expect(limit.value).toBe(initial);
+      expect(profile().alerts[0].above).toBe(original[0].above);
+      validity.badInput = false;
+      limit.value = "";
+      limit.dispatchEvent(new Event("change"));
+      expect(profile().alerts[0].above).toBeNull();
+    } finally {
+      unmount();
+      saveProfile({ alerts: original });
+    }
+  });
+
   it.each([
     ["8333bc8f44ab", "CI (GitHub Actions)", "8333bc8f44ab"],
     ["a9ac83899eae", "CI (GitHub Actions)", "a9ac83899eae"],

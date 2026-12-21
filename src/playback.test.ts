@@ -72,6 +72,19 @@ function player(): Playback {
 }
 
 describe("fault playback", () => {
+  it("keeps frames before zero in the first checkpoint and restores them on rewind", () => {
+    startPlayback("negative time", {
+      ...recording, events: [], marks: [],
+      frames: [{ t_ms: -100, values: { coolant_temp: 77 } }, ...recording.frames],
+    });
+    expect(player().checkpoints.map(({ idx, tMs }) => [idx, tMs])).toEqual([[0, -100], [1, 0]]);
+    seek(200);
+    vi.advanceTimersByTime(1);
+    seek(0);
+    vi.advanceTimersByTime(1);
+    expect(state.latest.coolant_temp).toBe(77);
+  });
+
   it("stops on the exact instant even at fast speed and resumes past simultaneous events", () => {
     startPlayback("fault", recording);
     setSpeed(8);

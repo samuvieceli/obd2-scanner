@@ -5,6 +5,29 @@ afterEach(() => {
   vi.resetModules();
 });
 
+it("keeps the most recent trip computer setting when the first of three requests fails late", async () => {
+  vi.stubGlobal("localStorage", { getItem: () => null, setItem: vi.fn() });
+  vi.stubGlobal("window", { addEventListener: vi.fn() });
+  const { state } = await import("./store");
+  const { setTripComputer } = await import("./trip");
+  const { prefs } = await import("./prefs");
+  const { api } = await import("./api");
+  state.connection = "connected";
+  let fail!: (e: Error) => void;
+  const live = vi.spyOn(api, "setLive").mockResolvedValue(undefined)
+    .mockReturnValueOnce(new Promise<void>((_, reject) => { fail = reject; }));
+  try {
+    const first = setTripComputer(true);
+    await setTripComputer(false);
+    await setTripComputer(true);
+    fail(new Error("late"));
+    await expect(first).rejects.toThrow("late");
+    expect(prefs().tripComputer).toBe(true);
+  } finally {
+    live.mockRestore();
+  }
+});
+
 it("clears instant consumption during a pause and resumes without counting the gap", async () => {
   const settings = new Map<string, string>();
   vi.stubGlobal("localStorage", {
