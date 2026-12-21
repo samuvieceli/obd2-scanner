@@ -29,7 +29,7 @@ export function mode06Margin(test: TestResult): { position?: number; near: boole
   if (mode06Result(test) === "notRun") return null;
   const { value, min, max } = test;
   const range = max - min;
-  if (!(range > 0) || !Number.isFinite(value)) return null;
+  if (!Number.isFinite(range) || !(range > 0) || !Number.isFinite(value)) return null;
   const known = test.min_open !== undefined && test.max_open !== undefined;
   const minOpen = test.min_open === true;
   const maxOpen = test.max_open === true;

@@ -186,12 +186,12 @@ impl PostprocessState {
     }
 }
 
-pub(crate) fn start(app: &AppHandle) {
+pub(crate) fn start(app: &AppHandle) -> std::io::Result<()> {
     let app = app.clone();
     std::thread::Builder::new()
         .name("postprocess-worker".into())
         .spawn(move || worker_loop(app))
-        .expect("spawn postprocess worker");
+        .map(|_| ())
 }
 
 struct ActiveJobGuard<'a>(&'a PostprocessState);
@@ -306,10 +306,18 @@ pub(crate) fn request_close(app: AppHandle) {
 }
 
 fn start_shutdown(app: AppHandle) {
-    std::thread::Builder::new()
+    let handle = app.clone();
+    if let Err(error) = std::thread::Builder::new()
         .name("shutdown-coordinator".into())
         .spawn(move || shutdown_coordinator(app))
-        .expect("spawn shutdown coordinator");
+    {
+        handle
+            .state::<AppState>()
+            .postprocess
+            .close_state
+            .store(SAVE_FAILED, Ordering::SeqCst);
+        close_progress(&handle, 1, false, Some(CmdError::other("file", error)));
+    }
 }
 
 #[derive(Deserialize)]
@@ -341,8 +349,12 @@ pub(crate) fn resolve_close(app: AppHandle, action: CloseAction) -> CmdResult<()
         CloseAction::Discard => {
             std::thread::spawn(move || {
                 let state = app.state::<AppState>();
-                if let Ok(mut recorder) = state.recorder.lock() {
-                    recorder.pending_save = None;
+                let discarded = state.recorder.lock().ok().and_then(|mut recorder| {
+                    recorder.pending_save.take()?;
+                    Some(recorder.last_capture.as_ref()?.0.id.clone())
+                });
+                if let Some(id) = discarded {
+                    let _ = crate::history::discard_incomplete(&state, &id);
                 }
                 state.close_connection(&app);
                 let _ = crate::debug::stop(&state);
@@ -434,7 +446,7 @@ mod tests {
                         transport: "Serial COM3".into(),
                         ..Default::default()
                     },
-                    || crate::Worker::test_stub(99, 1),
+                    || Ok(crate::Worker::test_stub(99, 1)),
                 )
                 .map_err(|_| "blocked_at_publish")
             });
@@ -465,11 +477,26 @@ mod tests {
                 .publish_connection(
                     &open_cancelled,
                     obd_core::elm327::AdapterInfo::default(),
-                    || crate::Worker::test_stub(100, 1),
+                    || Ok(crate::Worker::test_stub(100, 1)),
                 )
                 .is_err()
         );
         assert!(state.worker.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn failed_worker_spawn_does_not_publish_an_adapter() {
+        let state = AppState::default();
+        let attempt = state.begin_connection_change_if_open().unwrap();
+        assert!(
+            state
+                .publish_connection(&attempt, Default::default(), || Err(std::io::Error::other(
+                    "no thread"
+                )))
+                .is_err()
+        );
+        assert!(state.worker.lock().unwrap().is_none());
+        assert!(state.adapter.lock().unwrap().is_none());
     }
 
     #[test]
@@ -485,7 +512,7 @@ mod tests {
                     transport: "Serial COM3".into(),
                     ..Default::default()
                 },
-                || worker,
+                || Ok(worker),
             )
             .unwrap();
         state.recorder.lock().unwrap().start(

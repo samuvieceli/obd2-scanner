@@ -560,10 +560,24 @@ impl Elm327 {
         reply
     }
 
+    fn after_reset(&mut self) {
+        self.addressing = None;
+        self.addressing_ready = true;
+        self.restore_headers = false;
+        self.live_route = None;
+        self.clear_route_state();
+        self.engine_sender = None;
+        self.freeze_sender = None;
+        self.live_headers_unsupported = false;
+        if !self.optimization.is_standard() {
+            self.optimization_event = Some(crate::optimize::reason::FALLBACK);
+        }
+        self.drop_optimization_to_standard();
+    }
     fn invalidate_setup_cache(&mut self) {
         self.addressing = None;
         self.addressing_ready = false;
-        self.restore_headers = false;
+        self.restore_headers = true;
         self.live_route = None;
         self.clear_route_state();
         self.drop_optimization_to_standard();
@@ -580,7 +594,7 @@ impl Elm327 {
         cmd: &str,
         timeout: Duration,
         write_before: Option<Instant>,
-        current: impl FnMut() -> bool,
+        mut current: impl FnMut() -> bool,
     ) -> Result<String> {
         if cmd.trim().is_empty() || !cmd.bytes().all(|b| (b' '..=b'~').contains(&b)) {
             return Err(ObdError::Refused("blocked_unknown"));
@@ -595,7 +609,7 @@ impl Elm327 {
             } else {
                 "ATI"
             };
-            self.write_command(probe, sync_deadline)?;
+            self.write_if_current(probe, sync_deadline, &mut current)?;
             let confirmation = self.read_reply(sync_deadline, Some(probe))?;
             if confirmation.ends_with('>') {
                 self.needs_sync = false;
@@ -626,15 +640,7 @@ impl Elm327 {
             // An unexpected adapter reboot drops temporary ATSH/ATCRA addressing,
             // headers and active optimization (while preserving `wanted_optimization`
             // so callers can reapply it after recovery).
-            self.addressing = None;
-            self.addressing_ready = true;
-            self.restore_headers = false;
-            self.live_route = None;
-            self.clear_route_state();
-            if !self.optimization.is_standard() {
-                self.optimization_event = Some(crate::optimize::reason::FALLBACK);
-            }
-            self.drop_optimization_to_standard();
+            self.after_reset();
         }
         Ok(reply)
     }
@@ -980,6 +986,19 @@ mod tests {
     }
 
     #[test]
+    fn restore_after_manual_header_from_broadcast() {
+        use crate::transport::scripted::ScriptedTransport;
+        let mut t = ScriptedTransport::new();
+        for cmd in ["ATSH7E0", "ATH0", "ATSH7DF", "ATCRA", "ATFCSM0"] {
+            t = t.expect(cmd, "OK\r>");
+        }
+        let mut elm = Elm327::new(Box::new(t), ElmConfig::default());
+        elm.raw_command("ATSH7E0", Duration::from_millis(100))
+            .unwrap();
+        elm.finish_live_reading();
+        assert!(elm.addressing_ready && !elm.restore_headers);
+    }
+    #[test]
     fn send_checked_invalidates_setup_cache_only_for_setup_commands() {
         use crate::transport::scripted::ScriptedTransport;
 
@@ -1014,7 +1033,7 @@ mod tests {
         let _ = elm.raw_command("ATH1", Duration::from_millis(100)).unwrap();
         assert!(elm.addressing.is_none());
         assert!(!elm.addressing_ready);
-        assert!(!elm.restore_headers);
+        assert!(elm.restore_headers);
         assert!(elm.live_route.is_none());
         assert!(elm.digit_checked.is_empty());
         assert_eq!(elm.optimization(), LinkOptimization::STANDARD);

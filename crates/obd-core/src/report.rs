@@ -783,7 +783,7 @@ fn trip_findings(s: &Session) -> (Vec<TripFinding>, bool) {
         interpreter.push_frame(f);
         prev_frame_ms = Some(f.t_ms);
     }
-    if let Some(f) = s.frames.last().filter(|f| Some(f.t_ms) != last_eval) {
+    if let Some(f) = s.frames.last() {
         collect(
             &mut interpreter,
             f.t_ms,

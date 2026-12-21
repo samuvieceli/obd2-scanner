@@ -5,7 +5,7 @@
 // crates/obd-core/src/optimize.rs (only reads, nothing is written to the car
 // or the adapter). Without a profile nothing is sent: the program reads as
 // it always did.
-import { exportPolicy } from "../privacy";
+import { exportPolicy, privacyPending, privacySaving, privacyRevision } from "../privacy";
 import { api, events, type LinkTestMode, type LinkTestReport, type LinkTestScenario, type OptimizationReason, type OptimizationUpdate } from "../api";
 import { pickExport } from "../file-dialog";
 import { getLang, t } from "../i18n";
@@ -508,7 +508,8 @@ async function useFromList(r: LinkRecipe, confirmFit = false) {
 }
 
 /** Export: the person checks the names that go in the file and sees all of it before saving. */
-function openExport(r: LinkRecipe) {
+function openExport(r: LinkRecipe, blocked: () => boolean) {
+  if (blocked()) return;
   const opener = activeOpener();
   const fit: LinkFit = { ...r.fit };
   const preview = h("pre", { class: "mono small link-file-preview" });
@@ -545,10 +546,13 @@ function openExport(r: LinkRecipe) {
     cleanup();
   };
   const save: HTMLButtonElement = button(t("linkOpt.file.save"), () => busy(save, async () => {
+    const revision = privacyRevision();
+    const allowed = () => !blocked() && !privacyPending() && !privacySaving() && revision === privacyRevision();
+    if (!allowed()) return;
     const policy = exportPolicy();
     const data = toLinkFile(r, fit);
     const path = await pickExport(linkFileName(data.fit));
-    if (!path) return;
+    if (!path || !allowed()) return;
     await api.saveText(path, `${JSON.stringify(data, null, 2)}\n`, policy);
     toast(t("common.saved", { path }), "ok");
     done();
@@ -605,7 +609,7 @@ let showUntested = false;
 /** Settings → Optimized connection. */
 export function linkSettingsSection(offs: (() => void)[]): HTMLElement {
   const box = h("div");
-  const blocked = () => notSaving() || state.deletingProfile;
+  const blocked = () => isDemo() || notSaving() || state.deletingProfile;
   const remove = async (id: string, question: string, imported: boolean) => {
     const owner = profile().id;
     if (blocked() || !(await confirmSheet(question, { kind: "warning" }).catch(() => false))) return;
@@ -651,7 +655,7 @@ export function linkSettingsSection(offs: (() => void)[]): HTMLElement {
               rate: rate(x.optimizedRate !== null && !isStandardRule(x.rule) ? x.optimizedRate : x.standardRate),
             })),
             x.scenarios?.length ? h("details", null, h("summary", null, t("linkOpt.testResultTitle")), h("ul", null, scenarioLines(x.scenarios))) : null,
-            x.trust === "you" ? button(t("linkOpt.file.export"), () => openExport(x), "ghost", { title: t("linkOpt.file.exportHelp") }) : null,
+            x.trust === "you" ? button(t("linkOpt.file.export"), () => openExport(x, blocked), "ghost", { disabled: blocked(), title: t("linkOpt.file.exportHelp") }) : null,
             button(t("linkOpt.remove"), () => remove(x.id, t("linkOpt.removeConfirm", { name: x.name }), false),
               "ghost", { disabled: blocked() }),
           )))

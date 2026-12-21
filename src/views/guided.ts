@@ -99,8 +99,8 @@ const fresh = freshValue;
 /** Polls only `keys` while a test runs; gives the dashboard its keys back after. */
 export function focusPolling() {
   const wasPolling = state.polling;
-  const connectionId = state.connectionId;
-  const sameConnection = () => state.connection === "connected" && state.connectionId === connectionId;
+  const { connectionId, linkRevision } = state;
+  const sameConnection = () => state.connection === "connected" && state.connectionId === connectionId && state.linkRevision === linkRevision;
   let current = "";
   let restored = false;
   return {
@@ -111,7 +111,7 @@ export function focusPolling() {
       if (!current && state.recording.recording) toast(t("guided.recordingNote"));
       current = id;
       try {
-        await api.setLive(keys, true, "guided", connectionId);
+        await api.setLive(keys, true, "guided", connectionId, linkRevision);
         if (!restored && sameConnection()) {
           state.polling = true;
           emit("connection");
@@ -124,7 +124,7 @@ export function focusPolling() {
       if (restored) return;
       restored = true;
       if (!sameConnection()) return;
-      api.setLive(readKeys(), wasPolling, "normal", connectionId).catch(() => undefined);
+      api.setLive(readKeys(), wasPolling, "normal", connectionId, linkRevision).catch(() => undefined);
       state.polling = wasPolling;
       emit("connection");
     },
@@ -269,13 +269,17 @@ function batteryPanel(box: HTMLElement): () => void {
     if (step === "rest" && !state.demoEngineOff) demoEl.append(demoButton("ATSIMOFF", "battery.demo.stop", true));
     if (step === "crank" && state.demoEngineOff) demoEl.append(demoButton("ATSIMON", "battery.demo.start", false));
   };
+  let disposed = false;
   const demoButton = (cmd: string, label: string, off: boolean) =>
     button(t(label), async () => {
+      const connectionId = state.connectionId;
       try {
         await api.sendRaw(cmd, 1000);
+        if (disposed || state.connectionId !== connectionId) return;
         state.demoEngineOff = off;
         renderDemo();
       } catch (e) {
+        if (disposed || state.connectionId !== connectionId) return;
         toast(errorText(e), "error");
       }
     }, "ghost");
@@ -332,8 +336,9 @@ function batteryPanel(box: HTMLElement): () => void {
 
   render();
   void polling.set(keysFor());
-  const offs = [on("frame", onFrame), on("frame", onDropped), on("link", onLink)];
+  const offs = [on("frame", onFrame), on("frame", onDropped), on("link", onLink), on("units", render)];
   return () => {
+    disposed = true;
     offs.forEach((f) => f());
     polling.restore();
   };
@@ -623,7 +628,7 @@ function o2Panel(box: HTMLElement): () => void {
         renderHistory();
       });
   }
-  const offs = [on("frame", onFrame)];
+  const offs = [on("frame", onFrame), on("units", render)];
   return () => {
     disposed = true;
     cancelAnimationFrame(raf);

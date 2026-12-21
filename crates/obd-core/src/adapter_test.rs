@@ -185,7 +185,12 @@ pub fn test_adapter(elm: &mut Elm327) -> Result<AdapterReport> {
     }
     let claimed = claimed_version(&elm.info.version);
     // Some probes changed settings: put everything back.
-    let restored = elm.reconfigure();
+    elm.reset_adapter()?;
+    let restored = if elm.info.protocol_number.is_empty() {
+        Ok(())
+    } else {
+        elm.reconnect_vehicle().map(|_| ())
+    };
     let report = evaluate(claimed, probes);
     match restored {
         Ok(()) => Ok(report),

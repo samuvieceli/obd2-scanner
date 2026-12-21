@@ -330,7 +330,7 @@ impl Interpreter {
                     samples.pop_front();
                 }
             }
-            "coolant_temp" if self.running_since.is_some() => {
+            "coolant_temp" if value < 140.0 && self.running_since.is_some() => {
                 self.warm_peak = self.warm_peak.max(value);
             }
             _ => {}
@@ -425,6 +425,10 @@ impl Interpreter {
     }
 
     /// Latest value, if fresh.
+    fn valid_ambient(&self) -> Option<f64> {
+        self.latest("ambient_temp")
+            .filter(|_| self.sustained("ambient_temp", 3.0, |v| v > -39.0 && v <= 60.0))
+    }
     fn latest(&self, key: &str) -> Option<f64> {
         if self.missing.contains(key) {
             return None;
@@ -819,7 +823,7 @@ impl Interpreter {
         // The engine is never much colder than the outside air once it has
         // run a few minutes (right after a start, an outside sensor heated by
         // the sun can read more than the engine).
-        if let Some(a) = self.latest("ambient_temp")
+        if let Some(a) = self.valid_ambient()
             && running
             && self.running_for() >= 180.0
             && self.sustained("coolant_temp", 10.0, |v| v < a - 10.0)
@@ -889,7 +893,7 @@ impl Interpreter {
                 "temp_sensor_low",
                 "cool_fan_always_on",
             ]);
-            if let Some(a) = self.latest("ambient_temp")
+            if let Some(a) = self.valid_ambient()
                 && a < 5.0
             {
                 f = f.with("ambient", a).clue("cold_weather", &["cold_idle"]);
@@ -897,7 +901,9 @@ impl Interpreter {
             out.push(f);
         } else if running && c < WARM_C {
             out.push(finding("engine_warming_up", Info, &[("value", c)]));
-        } else if (WARM_C..105.0).contains(&c) {
+        } else if (WARM_C..105.0).contains(&c)
+            && !out.iter().any(|f| f.id == "coolant_sensor_implausible")
+        {
             // Never "normal" at 105 °C or more, even while the overheating
             // rule is still confirming it (or the engine just stopped).
             out.push(finding("coolant_ok", Ok, &[("value", c)]));
@@ -1216,11 +1222,11 @@ impl Interpreter {
     fn air_rules(&self, out: &mut Vec<Finding>) {
         use Severity::*;
         let running = self.running();
-        let ambient = self.latest("ambient_temp");
+        let ambient = self.valid_ambient();
         // With the engine stopped for a while and the ignition on, the
         // manifold is at outside pressure: both sensors must agree.
         if let (Some(map), Some(baro)) = (self.latest("intake_map"), self.latest("baro_pressure"))
-            && self.engine_off()
+            && self.engine_off() && self.sustained("baro_pressure", 3.0, |v| (50.0..=120.0).contains(&v))
             // A tight engine keeps vacuum for tens of seconds after it stops.
             && self.sustained("rpm", 60.0, |r| r < 50.0)
             && self.sustained("intake_map", 10.0, |m| (m - baro).abs() > 10.0)
@@ -2187,6 +2193,21 @@ mod tests {
 
     #[test]
     fn intake_air_temperature() {
+        for a in [-40.0, 120.0] {
+            let mut i = Interpreter::new();
+            let readings = with(
+                &WARM_IDLE,
+                &[
+                    ("speed", 80.0),
+                    ("rpm", 2500.0),
+                    ("engine_load", 40.0),
+                    ("intake_temp", 28.0),
+                    ("ambient_temp", a),
+                ],
+            );
+            let f = feed(&mut i, 0, 35, &readings);
+            assert!(!has(&f, "intake_hot") && !has(&f, "intake_sensor_implausible"));
+        }
         let driving = with(
             &WARM_IDLE,
             &[("speed", 80.0), ("rpm", 2500.0), ("engine_load", 40.0)],

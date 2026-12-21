@@ -6,10 +6,11 @@ impl Session {
     /// Columns present in the frames, in catalog order.
     pub(super) fn columns(&self) -> Vec<(String, String)> {
         let present = self.reading_keys();
+        let mut seen = std::collections::HashSet::new();
         let mut cols: Vec<(String, String)> = self
             .pids
             .iter()
-            .filter(|p| present.contains(&p.key.as_str()))
+            .filter(|p| present.contains(&p.key.as_str()) && seen.insert(&p.key))
             .map(|p| (p.key.clone(), p.unit.clone()))
             .collect();
         for k in present {
@@ -113,6 +114,13 @@ impl Session {
         out.write_all(b"time_s")?;
         for (key, unit) in &cols {
             out.write_all(&[sep])?;
+            let safe;
+            let key = if key.trim_start().starts_with(['=', '+', '-', '@']) {
+                safe = format!("'{key}");
+                &safe
+            } else {
+                key
+            };
             if unit.is_empty() {
                 write_csv_field(out, sep, key)?;
             } else {

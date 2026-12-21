@@ -60,9 +60,8 @@ impl CapturedEvent {
         let text = text.into();
         let data_len = data
             .as_ref()
-            .and_then(|v| serde_json::to_string(v).ok())
-            .map_or(0, |s| s.len());
-        let approx_bytes = 64 + text.len() + data_len;
+            .map_or(0, |v| serde_json::to_vec(v).map_or(usize::MAX, |b| b.len()));
+        let approx_bytes = 64usize.saturating_add(text.len()).saturating_add(data_len);
         Self {
             unix_ms,
             cat,
@@ -103,7 +102,7 @@ fn is_negative_iso_tp_payload(data: &[u8]) -> bool {
 }
 
 fn is_negative_obd_line(raw_line: &str) -> bool {
-    let trimmed = raw_line.trim();
+    let trimmed = raw_line.trim().trim_end_matches('>').trim_end();
     if trimmed.is_empty() {
         return false;
     }
@@ -338,15 +337,18 @@ pub struct SessionDebugRow {
 
 /// Reads positional `debug.jsonl` written by [`SessionDebugCollector::write_jsonl`].
 pub fn read_session_debug_jsonl(path: &Path) -> Result<(Value, Vec<SessionDebugRow>)> {
-    let file = std::fs::File::open(path)?;
+    let file = super::read::regular(path)?;
     if file.metadata()?.len() > MAX_DEBUG_JSONL_BYTES {
         return Err(std::io::Error::from(std::io::ErrorKind::InvalidData).into());
     }
     let mut raw = String::new();
     std::io::Read::read_to_string(
-        &mut std::io::Read::take(file, MAX_DEBUG_JSONL_BYTES),
+        &mut std::io::Read::take(file, MAX_DEBUG_JSONL_BYTES + 1),
         &mut raw,
     )?;
+    if raw.len() as u64 > MAX_DEBUG_JSONL_BYTES {
+        return Err(std::io::Error::from(std::io::ErrorKind::InvalidData).into());
+    }
     let mut lines = raw.lines().filter(|l| !l.trim().is_empty());
     let Some(first) = lines.next() else {
         return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into());
@@ -455,9 +457,7 @@ pub(crate) fn filtered_jsonl(
             dur_ms: row.dur_ms,
             data: row.data,
         };
-        if privacy == crate::Privacy::Private {
-            super::read::hide_label(&mut ev);
-        }
+
         redactor.event(&mut ev);
         out.push((row.t_ms, ev));
     }

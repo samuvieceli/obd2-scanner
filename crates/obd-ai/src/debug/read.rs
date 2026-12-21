@@ -14,7 +14,9 @@ use serde_json::{Value, json};
 
 use super::redact::Redactor;
 use super::{Cat, Dir, Event, INFO_FILE, valid_session};
-use crate::privacy::{HIDDEN, Privacy};
+#[cfg(test)]
+use crate::privacy::HIDDEN;
+use crate::privacy::Privacy;
 use crate::{Error, Result};
 
 /// One session, as listed on the settings screen and to the AI.
@@ -39,19 +41,9 @@ pub struct DebugCapture {
 
 impl DebugCapture {
     pub fn read(root: &Path, id: &str) -> Result<Self> {
-        const MAX_INFO_FILE_BYTES: u64 = 1024 * 1024;
         let dir = session_dir(root, id)?;
-        let info_path = dir.join(INFO_FILE);
-        let info_meta = std::fs::symlink_metadata(&info_path)?;
-        if !info_meta.is_file() || info_meta.file_type().is_symlink() {
-            return Err(std::io::Error::from(std::io::ErrorKind::InvalidData).into());
-        }
-        let info_file = File::open(&info_path)?;
-        let info_len = info_file.metadata()?.len();
-        if info_len > MAX_INFO_FILE_BYTES {
-            return Err(std::io::Error::from(std::io::ErrorKind::InvalidData).into());
-        }
-        let info = serde_json::from_reader(std::io::Read::take(info_file, MAX_INFO_FILE_BYTES))?;
+        let info = read_info(&dir.join(INFO_FILE))?;
+        let mut total = 0u64;
         let mut events = Vec::new();
         // Freeze each file at its observed length. Never enumerate again between
         // learning and rendering, even if the live writer rotates the diary.
@@ -62,8 +54,12 @@ impl DebugCapture {
                 gaps.push(events.len());
             }
             previous = number;
-            let file = File::open(path)?;
+            let file = regular(&path)?;
             let len = file.metadata()?.len();
+            total = total.saturating_add(len);
+            if len > 16 * 1024 * 1024 || total > 64 * 1024 * 1024 {
+                return Err(std::io::Error::from(std::io::ErrorKind::InvalidData).into());
+            }
             let mut input = std::io::Read::take(file, len);
             for line in BufReader::new(&mut input).lines() {
                 events.push(serde_json::from_str(&line?)?);
@@ -89,11 +85,8 @@ impl DebugCapture {
         }
         redactor.value(&mut self.info);
         for (index, event) in self.events.iter_mut().enumerate() {
-            if privacy == Privacy::Private {
-                if self.gaps.binary_search(&index).is_ok() {
-                    redactor.forget_request();
-                }
-                hide_label(event);
+            if privacy == Privacy::Private && self.gaps.binary_search(&index).is_ok() {
+                redactor.forget_request();
             }
             redactor.event(event);
         }
@@ -112,16 +105,28 @@ const LABELLED: &[&str] = &[
 
 /// The session's initial privacy does not describe every event. Names may
 /// be present in labels and are unavailable when reading the diary back.
-pub(super) fn hide_label(e: &mut Event) {
+pub(super) fn hide_label(e: &mut Event, marker: &str) {
     if !matches!(e.cat, Cat::Ui | Cat::Error) || !LABELLED.iter().any(|p| e.text.starts_with(p)) {
         return;
     }
-    let head = e.text.split_once(':').map_or(e.text.as_str(), |(h, _)| h);
-    e.text = format!("{head}: {HIDDEN}");
-    if e.cat == Cat::Error {
-        // Exception details can repeat the same message in a stack or reason.
-        e.data = None;
-    }
+    let head = match e.text.split_once(':') {
+        Some((h, _))
+            if !h.starts_with("click ")
+                || matches!(
+                    h,
+                    "click button"
+                        | "click link"
+                        | "click input"
+                        | "click select"
+                        | "click checkbox"
+                ) =>
+        {
+            h
+        }
+        _ => "click",
+    };
+    e.text = format!("{head}: {marker}");
+    e.data = None;
 }
 
 fn dir_size(dir: &Path) -> u64 {
@@ -130,7 +135,7 @@ fn dir_size(dir: &Path) -> u64 {
             it.filter_map(|f| f.ok()?.metadata().ok())
                 .filter(|m| m.is_file())
                 .map(|m| m.len())
-                .sum()
+                .fold(0, u64::saturating_add)
         })
         .unwrap_or(0)
 }
@@ -151,13 +156,48 @@ pub fn sessions_on_disk(root: &Path) -> Vec<(String, u64)> {
     .collect()
 }
 
+pub(super) fn regular(path: &Path) -> std::io::Result<File> {
+    let meta = std::fs::symlink_metadata(path)?;
+    if !meta.is_file() {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(0o400000 | 0o4000); // O_NOFOLLOW | O_NONBLOCK
+    }
+    #[cfg(any(target_os = "macos", target_os = "freebsd"))]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(0x100 | 4); // O_NOFOLLOW | O_NONBLOCK
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        opts.custom_flags(0x00200000); // FILE_FLAG_OPEN_REPARSE_POINT
+    }
+    let f = opts.open(path)?;
+    if !f.metadata()?.is_file() {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    Ok(f)
+}
+fn read_info(path: &Path) -> Result<Value> {
+    use std::io::Read;
+    const MAX: u64 = 1024 * 1024;
+    let mut buf = Vec::new();
+    regular(path)?.take(MAX + 1).read_to_end(&mut buf)?;
+    if buf.len() as u64 > MAX {
+        return Err(std::io::Error::from(std::io::ErrorKind::InvalidData).into());
+    }
+    Ok(serde_json::from_slice(&buf)?)
+}
 /// The details written when the session started (`sessao.json`).
 pub fn info(root: &Path, id: &str) -> Result<Value> {
     let dir = session_dir(root, id)?;
-    Ok(std::fs::read(dir.join(INFO_FILE))
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_else(|| json!({})))
+    read_info(&dir.join(INFO_FILE))
 }
 
 /// The sessions, newest first.
@@ -230,7 +270,7 @@ pub fn events(root: &Path, id: &str) -> impl Iterator<Item = Event> {
         .map(|d| event_files(&d))
         .unwrap_or_default();
     files.into_iter().flat_map(|path| {
-        File::open(path)
+        regular(&path)
             .ok()
             .map(|f| BufReader::new(f).lines())
             .into_iter()
@@ -289,6 +329,9 @@ fn is_numbered_err(line: &str) -> bool {
 
 /// One event in a short line, for the context around an error.
 pub fn short(e: &Event) -> String {
+    short_at(e, e.ms.into())
+}
+fn short_at(e: &Event, ms: i128) -> String {
     let dir = match e.dir {
         Some(Dir::Tx) => " >",
         Some(Dir::Rx) => " <",
@@ -299,7 +342,7 @@ pub fn short(e: &Event) -> String {
         .ok()
         .and_then(|v| v.as_str().map(str::to_owned))
         .unwrap_or_default();
-    let mut line = format!("{} {cat}{dir} {}", e.ms, e.text.replace('\n', " | "));
+    let mut line = format!("{ms} {cat}{dir} {}", e.text.replace('\n', " | "));
     if let Some(d) = e.dur_ms {
         line.push_str(&format!(" ({d} ms)"));
     }
@@ -324,21 +367,28 @@ pub fn summary_with(
 }
 
 pub(crate) fn summarize(id: &str, info: Value, events: impl IntoIterator<Item = Event>) -> Value {
+    summarize_timed(id, info, events.into_iter().map(|e| (i128::from(e.ms), e)))
+}
+pub(crate) fn summarize_timed(
+    id: &str,
+    info: Value,
+    events: impl IntoIterator<Item = (i128, Event)>,
+) -> Value {
     let mut count = 0u64;
     let mut last_ms = 0u64;
     let mut by_cat: BTreeMap<String, u64> = BTreeMap::new();
     let mut durations: Vec<u64> = Vec::new();
     let mut commands = 0u64;
     let mut messages: BTreeMap<&str, u64> = BTreeMap::new();
-    let mut errors: Vec<(String, u64, String, u64)> = Vec::new();
+    let mut errors: Vec<(String, u64, String, i128)> = Vec::new();
     let mut error_index: HashMap<String, usize> = HashMap::new();
     let mut link: Vec<String> = Vec::new();
     let mut screens: Vec<String> = Vec::new();
     let mut recent: std::collections::VecDeque<String> = std::collections::VecDeque::new();
-    let mut first_error: Option<(Event, Vec<String>, Vec<String>)> = None;
+    let mut first_error: Option<(i128, Event, Vec<String>, Vec<String>)> = None;
     let mut notes: Vec<String> = Vec::new();
 
-    for e in events {
+    for (ms, e) in events {
         count += 1;
         last_ms = last_ms.max(e.ms);
         let cat = serde_json::to_value(e.cat)
@@ -378,10 +428,10 @@ pub(crate) fn summarize(id: &str, info: Value, events: impl IntoIterator<Item = 
             (Cat::System, _) if e.text.starts_with("older part") => notes.push(e.text.clone()),
             _ => {}
         }
-        if let Some((_, _, after)) = first_error.as_mut()
+        if let Some((_, _, _, after)) = first_error.as_mut()
             && after.len() < 10
         {
-            after.push(short(&e));
+            after.push(short_at(&e, ms));
         }
         if e.cat == Cat::Error {
             let key: String = e.text.chars().take(200).collect();
@@ -389,15 +439,15 @@ pub(crate) fn summarize(id: &str, info: Value, events: impl IntoIterator<Item = 
                 Some(&i) => errors[i].1 += 1,
                 None if errors.len() < 50 => {
                     error_index.insert(key.clone(), errors.len());
-                    errors.push((key, 1, e.t.clone(), e.ms));
+                    errors.push((key, 1, e.t.clone(), ms));
                 }
                 None => {}
             }
             if first_error.is_none() {
-                first_error = Some((e.clone(), recent.iter().cloned().collect(), Vec::new()));
+                first_error = Some((ms, e.clone(), recent.iter().cloned().collect(), Vec::new()));
             }
         }
-        recent.push_back(short(&e));
+        recent.push_back(short_at(&e, ms));
         if recent.len() > 20 {
             recent.pop_front();
         }
@@ -407,8 +457,9 @@ pub(crate) fn summarize(id: &str, info: Value, events: impl IntoIterator<Item = 
         (!durations.is_empty())
             .then(|| durations[((durations.len() - 1) as f64 * p).round() as usize])
     };
-    let avg =
-        (!durations.is_empty()).then(|| durations.iter().sum::<u64>() / durations.len() as u64);
+    let avg = (!durations.is_empty()).then(|| {
+        (durations.iter().copied().map(u128::from).sum::<u128>() / durations.len() as u128) as u64
+    });
     json!({
         "session": id,
         "details": info,
@@ -427,9 +478,9 @@ pub(crate) fn summarize(id: &str, info: Value, events: impl IntoIterator<Item = 
         },
         "link_changes": link,
         "errors": errors.iter().map(|(text, n, t, ms)| json!({"text": text, "count": n, "first_at": t, "first_ms": ms})).collect::<Vec<_>>(),
-        "first_error": first_error.map(|(e, before, after)| json!({
+        "first_error": first_error.map(|(ms,e, before, after)| json!({
             "at": e.t,
-            "ms": e.ms,
+            "ms": ms,
             "text": e.text,
             "data": e.data,
             "before": before,
@@ -609,6 +660,15 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn click_without_delimiter_never_exposes_user_label() {
+        let mut e:Event=serde_json::from_value(json!({"ms":0,"t":"","cat":"ui","text":"click button Meu Carro","data":{"label":"Meu Carro"}})).unwrap();
+        let mut r = Redactor::new(Privacy::Private);
+        r.language(false);
+        r.event(&mut e);
+        assert_eq!(e.text, "click: [hidden]");
+        assert!(e.data.is_none());
+    }
+    #[test]
     fn labels_of_a_diary_written_in_full_are_hidden_in_private() {
         let (root, id) = labelled("full", Privacy::Full);
         let all = texts(&root, &id, Privacy::Private).join("\n");
@@ -725,11 +785,16 @@ pub(crate) mod tests {
         let files = checked_event_files(&dir).unwrap();
         assert!(files.iter().all(|p| !p.ends_with("eventos-999.jsonl")));
 
+        let file = File::create(dir.join("eventos-001.jsonl")).unwrap();
+        file.set_len(16 * 1024 * 1024 + 1).unwrap();
+        drop(file);
+        assert!(DebugCapture::read(&root, &id).is_err());
         // Oversized sessao.json must fail instead of reading unbounded bytes.
         let info_path = dir.join(INFO_FILE);
         let f = File::create(&info_path).unwrap();
         f.set_len(1024 * 1024 + 1).unwrap();
         drop(f);
+        assert!(info(&root, &id).is_err());
         assert!(DebugCapture::read(&root, &id).is_err());
 
         let _ = std::fs::remove_dir_all(&root);

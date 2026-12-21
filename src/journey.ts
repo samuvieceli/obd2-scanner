@@ -505,7 +505,7 @@ export function seriesOf(log: JourneyLog, key: string, max = 600): { t: number[]
   const idx = key === "lph" ? 1 : log.keys.indexOf(key) + 2;
   const out = { t: [] as number[], v: [] as number[] };
   if (idx < 1) return out;
-  const pts = log.rows.filter((r) => r[idx] !== null && r[idx] !== undefined).map((r) => [r[0] ?? 0, r[idx] as number]);
+  const pts = log.rows.filter((r) => Number.isFinite(r[idx])).map((r) => [r[0] ?? 0, r[idx] as number]);
   if (pts.length <= max) {
     for (const [t, v] of pts) {
       out.t.push(t);
@@ -571,7 +571,7 @@ export function logFromFrames(
     if (t < last) continue;
     const v = valuesAt(f);
     // A cached speed repeated by another sensor's frame is old: use when it was really read.
-    if (f.values.speed !== undefined) speedReadAt = Math.max(0, t - (f.speed_age_ms ?? 0) / 1000);
+    if (f.values.speed !== undefined) speedReadAt = t - (Number.isFinite(f.speed_age_ms) ? f.speed_age_ms! : 0) / 1000;
     // One sample per second, like a live trip.
     if (t - last < SAMPLE_EVERY_S * 0.95) continue;
     last = t;

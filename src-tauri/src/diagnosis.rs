@@ -154,9 +154,10 @@ pub(crate) async fn read_freeze_parameters(
     state: State<'_, AppState>,
     lang: String,
     connection_id: u64,
+    link_revision: u64,
 ) -> CmdResult<FreezeFrame> {
     let known_vin = lock_or_err(&state.identity, "identity")?.vin.clone();
-    on_worker_for(&state, Some(connection_id), move |elm| {
+    on_current_link(&state, connection_id, link_revision, move |elm| {
         let brand = brand_of(known_vin.as_deref());
         let dtc = match elm.read_freeze_frame_dtc() {
             Ok(dtc) => dtc.map(|dtc| describe_for(&dtc.0, &lang, brand)),
@@ -226,17 +227,25 @@ pub(crate) async fn read_pids(
 #[tauri::command]
 pub(crate) async fn read_mode06(
     state: State<'_, AppState>,
-    connection_id: Option<u64>,
+    connection_id: u64,
+    link_revision: u64,
 ) -> CmdResult<Vec<obd_core::mode06::TestResult>> {
-    on_worker_for(&state, connection_id, Elm327::read_mode06).await
+    on_current_link(&state, connection_id, link_revision, Elm327::read_mode06).await
 }
 
 #[tauri::command]
 pub(crate) async fn read_vehicle_parameters(
     state: State<'_, AppState>,
     connection_id: u64,
+    link_revision: u64,
 ) -> CmdResult<Vec<(u8, String)>> {
-    on_worker_for(&state, Some(connection_id), Elm327::read_vehicle_items).await
+    on_current_link(
+        &state,
+        connection_id,
+        link_revision,
+        Elm327::read_vehicle_items,
+    )
+    .await
 }
 
 /// One known request at a time, so the worker can service live readings
@@ -245,6 +254,7 @@ pub(crate) async fn read_vehicle_parameters(
 pub(crate) async fn check_maker_parameters(
     state: State<'_, AppState>,
     connection_id: u64,
+    link_revision: u64,
     keys: Vec<String>,
 ) -> CmdResult<Vec<String>> {
     use obd_core::maker;
@@ -257,7 +267,7 @@ pub(crate) async fn check_maker_parameters(
     {
         return Err(ObdError::Refused("blocked_write").into());
     }
-    on_worker_for(&state, Some(connection_id), move |elm| {
+    on_current_link(&state, connection_id, link_revision, move |elm| {
         let result = maker::read(elm, request, &keys);
         elm.standard_addressing()?;
         match result {

@@ -156,8 +156,7 @@ fn compact_diagnostics(snapshot: &Snapshot) -> Value {
 }
 
 fn block_index(session: &Session) -> Vec<Value> {
-    session
-        .frames
+    super::ordered_frames(session)
         .chunk_by(|a, b| a.t_ms / BLOCK_MS == b.t_ms / BLOCK_MS)
         .enumerate()
         .map(|(idx, frames)| {
@@ -199,7 +198,7 @@ pub(super) fn summary(session: &Session, report: &RecordingReport) -> Value {
         "session": {
             "started_at": iso_utc(session.started_at_unix_ms),
             "started_at_unix_ms": session.started_at_unix_ms,
-            "last_frame_ms": session.frames.last().map(|f| f.t_ms),
+            "last_frame_ms": session.frames.iter().map(|f|f.t_ms).max(),
             "frame_count": session.frames.len(),
         },
         "block_index": block_index(session),
@@ -208,7 +207,7 @@ pub(super) fn summary(session: &Session, report: &RecordingReport) -> Value {
             "integration_max_gap_ms": COVERAGE_MAX_GAP_MS,
             "channels": channel_stats(session, report),
         },
-        "diagnostic_snapshots": session.diagnostics.iter().map(compact_diagnostics).collect::<Vec<_>>(),
+        "diagnostic_snapshots": report.diagnostics.iter().map(compact_diagnostics).collect::<Vec<_>>(),
     })
 }
 
@@ -272,13 +271,14 @@ pub(super) fn channel_catalog<'a>(
         .collect()
 }
 
-pub(super) fn pid_support_snapshots(session: &Session) -> Vec<Value> {
+pub(super) fn pid_support_snapshots(report: &RecordingReport) -> Vec<Value> {
     type SupportSignature = (Vec<String>, Vec<String>, Value, Value, Value);
     let mut first_signature: Option<SupportSignature> = None;
-    session
+    report
         .diagnostics
         .iter()
-        .filter_map(|snapshot| {
+        .enumerate()
+        .filter_map(|(index, snapshot)| {
             let adapter = snapshot.vehicle.as_ref()?.get("adapter")?;
             let ids = adapter.get("supported_pids")?.as_array()?;
             let (announced, ranges): (Vec<_>, Vec<_>) = ids
@@ -308,7 +308,7 @@ pub(super) fn pid_support_snapshots(session: &Session) -> Vec<Value> {
                     "same_as_start_pids": true,
                 }));
             }
-            if first_signature.is_none() {
+            if index == 0 {
                 first_signature = Some(sig.clone());
             }
             Some(json!({
@@ -325,8 +325,8 @@ pub(super) fn pid_support_snapshots(session: &Session) -> Vec<Value> {
         .collect()
 }
 
-pub(super) fn diagnostics_for_context(session: &Session) -> Value {
-    let mut value = serde_json::to_value(&session.diagnostics).unwrap_or(Value::Array(Vec::new()));
+pub(super) fn diagnostics_for_context(report: &RecordingReport) -> Value {
+    let mut value = serde_json::to_value(&report.diagnostics).unwrap_or(Value::Array(Vec::new()));
     let Some(arr) = value.as_array_mut() else {
         return value;
     };

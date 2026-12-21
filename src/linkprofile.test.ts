@@ -216,6 +216,7 @@ describe("connection profile files", () => {
   it("refuses anything that is not exactly a profile file", () => {
     const now = Date.UTC(2026, 11, 2);
     const f = file();
+    expect(parseLinkFile(text({ ...file(), measured: { ...file().measured, date: "2026-02-31" } }), now)).toEqual({ error: "fields" });
     const bad = (o: unknown) => parseLinkFile(typeof o === "string" ? o : text(o), now);
     expect(bad("{")).toEqual({ error: "json" });
     expect(bad({ ...f, format: "other" })).toEqual({ error: "format" });

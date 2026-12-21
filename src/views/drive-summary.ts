@@ -7,7 +7,7 @@ import { fmtNum, getLang, pidText, t } from "../i18n";
 import { prefs, profile } from "../prefs";
 import { addDrive, driveCoverage, driveEconomy, driveHasFuel, storedDrive, type StoredDrive, type DriveOrigin } from "../drives";
 import { copyCard, drawCard, type Line } from "../share";
-import { emit, hasLiveReadings, notSaving, on, recentValues, state } from "../store";
+import { emit, hasLiveReadings, isDemo, notSaving, on, recentValues, state } from "../store";
 import { Drive, type DriveSummary } from "../summary";
 import { captureFuelSnapshot, replayFuelSnapshot, trip } from "../trip";
 import { checkpointState, isSeeking, playbackTimeMs } from "../playback";
@@ -96,7 +96,7 @@ export function showSummary(s: DriveSummary, shareable = !notSaving()) {
     const lines: Line[] = summaryRows(s).map(([k, v]) => ({ text: `${k}: ${v}` }));
     if (fuelNote(s)) lines.push({ text: fuelNote(s), gap: true });
     lines.push({ text: alertText(s), gap: !fuelNote(s), bold: s.alerts.length > 0 });
-    void copyCard(drawCard(title, lines), "obd2-resumo-viagem");
+    void copyCard(drawCard(title, lines), "obd2-resumo-viagem", () => shareable && !notSaving() && !isDemo());
   };
   const modal = openModal([
     h(

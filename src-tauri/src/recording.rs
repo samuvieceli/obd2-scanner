@@ -199,7 +199,7 @@ pub(crate) async fn set_recording_suspended(
                 .as_ref()
                 .filter(|worker| worker.connection_id == connection_id)
                 .ok_or(ObdError::NotConnected)?;
-            if state.link_revision.load(Ordering::Relaxed) != link_revision {
+            if state.link_revision.load(Ordering::Acquire) != link_revision {
                 return Err(ObdError::NotConnected.into());
             }
             if !worker.set_recording_suspended(suspended, link_revision) {
@@ -240,16 +240,16 @@ pub(crate) fn record_alert_event_inner(
 pub(crate) fn record_alert_event(
     state: State<'_, AppState>,
     key: String,
-    connection_id: Option<u64>,
-    link_revision: Option<u64>,
-    recording_id: Option<String>,
+    connection_id: u64,
+    link_revision: u64,
+    recording_id: String,
 ) -> bool {
     record_alert_event_inner(
         &state,
         &key,
-        connection_id,
-        link_revision,
-        recording_id.as_deref(),
+        Some(connection_id),
+        Some(link_revision),
+        Some(&recording_id),
     )
 }
 
@@ -279,15 +279,15 @@ pub(crate) fn add_mark_inner(
 #[tauri::command]
 pub(crate) async fn add_mark(
     state: State<'_, AppState>,
-    connection_id: Option<u64>,
-    link_revision: Option<u64>,
-    recording_id: Option<String>,
+    connection_id: u64,
+    link_revision: u64,
+    recording_id: String,
 ) -> CmdResult<RecordingStatus> {
     add_mark_inner(
         &state,
-        connection_id,
-        link_revision,
-        recording_id.as_deref(),
+        Some(connection_id),
+        Some(link_revision),
+        Some(&recording_id),
     )
 }
 
@@ -318,13 +318,14 @@ pub(crate) async fn add_recording_diagnostics(
 ) -> CmdResult<bool> {
     blocking(move || {
         let state = app.state::<AppState>();
-        let gate = state.active_recording_gate(None);
+        let Some(gate) = state.active_recording_gate(None) else {
+            return Ok(false);
+        };
         if state.link_revision.load(Ordering::Acquire) != link_revision
-            || gate.as_ref().is_some_and(|g| {
-                g.lock()
-                    .ok()
-                    .is_none_or(|guard| !guard.allows_recording(Some(link_revision)))
-            })
+            || gate
+                .lock()
+                .ok()
+                .is_none_or(|guard| !guard.allows_recording(Some(link_revision)))
             || !lock_or_err(&state.recording_scope, "recording_scope")?
                 .iter()
                 .any(|(known, attempt)| *known == id && !attempt.load(Ordering::Relaxed))
@@ -335,11 +336,16 @@ pub(crate) async fn add_recording_diagnostics(
         let (attached, is_active, demo) = {
             let mut r = lock_or_err(&state.recorder, "recorder")?;
             if state.link_revision.load(Ordering::Acquire) != link_revision
-                || gate.as_ref().is_some_and(|g| {
-                    g.lock()
-                        .ok()
-                        .is_none_or(|guard| !guard.allows_recording(Some(link_revision)))
-                })
+                || gate
+                    .lock()
+                    .ok()
+                    .is_none_or(|guard| !guard.allows_recording(Some(link_revision)))
+            {
+                return Ok(false);
+            }
+            if !lock_or_err(&state.recording_scope, "recording_scope")?
+                .iter()
+                .any(|(known, attempt)| *known == id && !attempt.load(Ordering::Acquire))
             {
                 return Ok(false);
             }
@@ -531,7 +537,10 @@ fn change_privacy(
     }
     let (effective, is_pending) = if privacy_locked {
         if let Ok(mut p) = state.privacy.lock() {
-            *p = effective;
+            if *p != effective {
+                *p = effective;
+                state.privacy_revision.fetch_add(1, Ordering::AcqRel);
+            }
             (effective, !confirmed)
         } else {
             (Private, true)

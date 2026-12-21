@@ -60,6 +60,7 @@ export function fuelGroup(d: Pick<StoredDrive, "fuel" | "ethanolPercent">): Fuel
     if (d.ethanolPercent === undefined) return "other";
     return d.ethanolPercent <= 40 ? "gasoline" : d.ethanolPercent >= 70 ? "ethanol" : "mixed";
   }
+  if (!Object.hasOwn(FUELS, d.fuel)) return "other";
   const def = (FUELS as Partial<Record<string, (typeof FUELS)[keyof typeof FUELS]>>)[d.fuel];
   if (!def) return "other";
   if (def.slot === "ethanol") return "ethanol";
@@ -109,7 +110,7 @@ export function compareByFuel(drives: StoredDrive[]): GroupStats[] {
       const fuelKm = covered.reduce((km, d) => km + d.distance, 0);
       const economyFuelL = covered.reduce((l, d) => l + d.liters, 0);
       const running = list.reduce((a, d) => a + d.runningS, 0);
-      const idle = list.reduce((a, d) => a + d.idleS, 0);
+      const idle = list.reduce((a, d) => a + (d.idleS ?? 0), 0);
       const coolants = list.map((d) => d.maxCoolant).filter((v): v is number => v !== undefined);
       return {
         group,
@@ -132,7 +133,9 @@ function isDrive(v: unknown): v is StoredDrive {
   return (
     isRecord(v) &&
     typeof v.profileId === "string" &&
-    [v.endedAt, v.runningS, v.distanceKm, v.fuelL].every(isFiniteNumber) &&
+    isFiniteNumber(v.endedAt) &&
+    [v.runningS, v.distanceKm, v.fuelL].every(n => isFiniteNumber(n) && n >= 0) &&
+    [v.idleS, v.fuelKm, v.economyFuelL, v.fuelTimeS, v.maxCoolant].every(n => n === undefined || isFiniteNumber(n)) &&
     Array.isArray(v.alerts)
   );
 }

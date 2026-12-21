@@ -12,7 +12,7 @@ export const ALERT_COOLDOWN_MS = 10 * 60_000;
 const lastAlert = new Map<string, number>();
 
 function recordAlert(key: string, now = Date.now()) {
-  if (!state.recording.recording || state.connection !== "connected" || state.playback || notSaving()) return;
+  if (!state.recording.recording || !state.recording.activeId || state.connection !== "connected" || state.playback || notSaving()) return;
   const last = lastAlert.get(key);
   if (last !== undefined && now - last < ALERT_COOLDOWN_MS) return;
   lastAlert.set(key, now);
