@@ -37,11 +37,11 @@ import { openSavePanel, panelMenuButton } from "./dashboard-panels";
 const CATEGORY_ORDER: Category[] = ["engine", "fuel", "air", "temperature", "emissions", "electrical", "vehicle"];
 
 export async function startPolling(on_: boolean) {
-  const attempt = state.connectionId;
-  await api.setLive(readKeys(), on_, undefined, attempt);
+  const { connectionId: attempt, linkRevision } = state;
+  await api.setLive(readKeys(), on_, undefined, attempt, linkRevision);
   // The link may have been closed or replaced while the adapter answered: the
   // answer then belongs to a connection that no longer exists.
-  if (attempt !== state.connectionId || state.connection !== "connected") return;
+  if (attempt !== state.connectionId || linkRevision !== state.linkRevision || state.connection !== "connected") return;
   state.polling = on_;
   state.readingPaused = !on_;
   if (!on_) invalidateLiveReadings();
@@ -104,9 +104,12 @@ export async function toggleRecording({ prompt = true, allowUnsaved = false } = 
 
 /** Marks this moment of the recording (button or Space key). */
 export async function markEvent() {
-  if (!state.recording.recording) return;
+  const { connectionId, linkRevision, recording } = state;
+  if (!recording.recording || !recording.activeId) return;
   try {
-    state.recording = await api.addMark(state.connectionId, state.linkRevision, state.recording.activeId);
+    const updated = await api.addMark(connectionId, linkRevision, recording.activeId);
+    if (connectionId !== state.connectionId || linkRevision !== state.linkRevision || recording.activeId !== state.recording.activeId) return;
+    state.recording = updated;
     emit("recording");
     toast(t("marks.added", { n: state.recording.marks }), "ok");
   } catch (e) {
@@ -742,9 +745,10 @@ export function mount(root: HTMLElement) {
     }
     if (m) {
       const confirmReset = (id: TripId) => async () => {
+        const owner = profile().id;
         const name = t(`trip.meter.${id}`);
         const ok = await confirmSheet(t("trip.resetConfirm", { name }), { kind: "warning", okLabel: t("trip.resetMeter"), cancelLabel: t("common.cancel") }).catch(() => false);
-        if (ok) resetTripMeter(id);
+        if (ok && !notSaving() && !state.deletingProfile && owner === profile().id) resetTripMeter(id);
       };
       for (const id of TRIP_IDS) {
         const running = m[id].running;
@@ -776,8 +780,9 @@ export function mount(root: HTMLElement) {
           "div",
           { class: "row" },
           button(t("refuel.full"), async () => {
+            const owner = profile().id;
             const ok = await confirmSheet(t("refuel.fullConfirm"), { title: t("refuel.full"), kind: "info", okLabel: t("refuel.full"), cancelLabel: t("common.cancel") }).catch(() => false);
-            if (ok) {
+            if (ok && !notSaving() && !state.deletingProfile && owner === profile().id) {
               try { startFillTracker(); } catch { toast(t("engine.saveFailed"), "error"); }
             }
           }, "secondary"),
@@ -1033,6 +1038,13 @@ export function mount(root: HTMLElement) {
   const offs = [
     on("frame", redraw),
     on("trip", redraw),
+    on("units", () => {
+      actionsFor = "";
+      renderCards();
+      renderTrip();
+      renderFindings();
+      refreshPicker();
+    }),
     on("findings", renderFindings),
     on("alerts", updateValues),
     on("live-keys", renderTrip),

@@ -30,7 +30,7 @@ export function mount(root: HTMLElement) {
   }
 
   let me = profile();
-  let profileRevision = 0;
+  let attemptRevision = 0;
   // One test at a time: the one the driver picked (kept per car).
   let chosen = chosenTest(me.perfTest);
   let discarded: PerfAbort | undefined;
@@ -57,6 +57,7 @@ export function mount(root: HTMLElement) {
   const note = (event: PerformanceEvent, isPrecise = precise) => {
     if (!live || notSaving()) return;
     const recordingId = state.recording.recording ? state.recording.activeId : null;
+    if (!recordingId) return;
     void api.performanceEvent(connectionId, recordingId, chosen, isPrecise, event, state.linkRevision).catch((e) => {
       const code = e && typeof e === "object" && "code" in e && typeof (e as { code?: unknown }).code === "string"
         ? (e as { code: string }).code : "unknown";
@@ -232,13 +233,13 @@ export function mount(root: HTMLElement) {
       return;
     }
     if (running) endAttempt("changed");
-    const revision = profileRevision;
+    const revision = attemptRevision;
     switching = true;
     updatePrecision();
     try {
       await applyPolling("precise");
       if (disposed) return;
-      if (revision !== profileRevision) {
+      if (state.vehicleError || revision !== attemptRevision) {
         if (connected()) await applyPolling("performance");
         return;
       }
@@ -373,7 +374,7 @@ export function mount(root: HTMLElement) {
         me = next;
         return;
       }
-      ++profileRevision;
+      ++attemptRevision;
       endAttempt("changed");
       me = next;
       chosen = chosenTest(me.perfTest);
@@ -385,6 +386,7 @@ export function mount(root: HTMLElement) {
       refresh();
     }),
     on("car-save", () => {
+      ++attemptRevision;
       endAttempt();
       renderHistory();
       renderCards();
@@ -392,6 +394,7 @@ export function mount(root: HTMLElement) {
     on("link", () => {
       if (!live) return;
       if (state.vehicleError || (state.link && ["recovering", "reconnecting"].includes(state.link.state))) {
+        ++attemptRevision;
         endAttempt("connection");
         renderCards();
       } else if (connected() && !switching && !precise) {

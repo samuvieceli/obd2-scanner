@@ -691,7 +691,7 @@ flowchart LR
     pick --> cmd["save_report_pdf<br/>pdf.rs"]
     page["Página do relatório<br/>(a mesma da tela)"] --> cmd
     cmd --> tmp[("Temporário na pasta de dados do aplicativo")]
-    tmp --> hidden["Janela escondida<br/>sem permissões e sem scripts"]
+    tmp --> hidden["Janela escondida<br/>sem scripts, mensagens da página ou acesso a objetos do Windows"]
     hidden -- "PrintToPdf<br/>A4 ou Carta" --> wv2["WebView2"]
     wv2 -- "Privacidade mantida" --> out[("PDF no destino escolhido")]
     cmd -. "no fim, ou se der erro" .-> clean["Apaga o temporário<br/>e fecha a janela"]
@@ -728,8 +728,8 @@ A política de privacidade é global (`Privado` por padrão, em `config.json`) e
 
 ```mermaid
 flowchart LR
-    cfg["Configurações → Privacidade<br/>(Privado por padrão / Completo)"] --> redact["Redactor (privacy.rs / redact.rs)<br/>lê o diário antes de filtrar o resumo e os eventos<br/>oculta VIN, perfil e caminhos em Privado"]
-    sess["Sessão + RecordingReport"] --> gen["obd_ai::markdown (v3.0.1)"]
+    cfg["Configurações → Privacidade<br/>(Privado por padrão / Completo)"] --> redact["Redactor (privacy.rs / redact.rs)<br/>lê o diário antes de filtrar o resumo e os eventos<br/>oculta VIN, nomes atuais e anteriores do perfil e caminhos em Privado"]
+    late["Diagnósticos recebidos depois da parada"] --> sess["Quadros originais + relatório atualizado"] --> gen["obd_ai::markdown (v3.0.1)"]
     gen --> redact
     redact --> direct["Direct (COMPLETO_DIRETO.md)<br/>Privacidade aplicada + MixedRle e TSV escapado"]
     direct --> regen{"Mudou revisão, privacidade, filtro,<br/>idioma ou versão do formato?"}

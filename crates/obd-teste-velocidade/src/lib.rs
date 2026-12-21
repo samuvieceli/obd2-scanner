@@ -97,6 +97,9 @@ pub fn montar_grupos(pids: &[(u8, usize)], tamanho: usize) -> Vec<Pedido> {
 /// máximo um dígito 1-9 no fim. Qualquer outra coisa é recusada.
 pub fn pedido_permitido(cmd: &str) -> bool {
     let c = obd_core::safety::normalize(cmd);
+    if !c.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return false;
+    }
     let (base, digito_ok) = if c.len() % 2 == 1 {
         (
             &c[..c.len() - 1],
@@ -108,12 +111,21 @@ pub fn pedido_permitido(cmd: &str) -> bool {
     let tamanho_ok = (base == "0900")
         || (base.len() == 4 && base.starts_with("01"))
         || (base.starts_with("01") && (4..=14).contains(&base.len()));
-    digito_ok
-        && tamanho_ok
-        && base.bytes().all(|b| b.is_ascii_hexdigit())
-        && check_terminal_command(base).is_ok()
+    digito_ok && tamanho_ok && check_terminal_command(base).is_ok()
 }
 
+#[test]
+fn pedido_invalido_nao_panica() {
+    assert!(!pedido_permitido("010é"));
+    assert_eq!(
+        classificar("7F 01 12\r>", "010C", &Pedido::novo(1, vec![(12, 2)])).0,
+        Resultado::RecusaCentral
+    );
+    assert_eq!(
+        classificar("7F 01 78\r>", "010C", &Pedido::novo(1, vec![(12, 2)])).0,
+        Resultado::Aguardando
+    );
+}
 /// Comandos AT permitidos para variar a configuração durante a bateria.
 /// São ajustes temporários (o `ATZ` desfaz); nada é gravado no adaptador.
 pub fn at_permitido(cmd: &str) -> bool {
@@ -136,6 +148,8 @@ pub enum Resultado {
     SemDados,
     /// O adaptador respondeu `?` (não entende o comando).
     Recusado,
+    RecusaCentral,
+    Aguardando,
     Timeout,
     /// Resposta com menos bytes que o esperado.
     Cortada,
@@ -200,7 +214,19 @@ pub fn classificar(raw: &str, enviado: &str, p: &Pedido) -> (Resultado, usize, V
             }
         }
     }
-    let resultado = if respostas == 0 && sem_dados {
+    let resultado = if respostas == 0
+        && mensagens
+            .iter()
+            .any(|m| m.starts_with(&[0x7F, p.modo, 0x78]))
+    {
+        Resultado::Aguardando
+    } else if respostas == 0
+        && mensagens
+            .iter()
+            .any(|m| m.starts_with(&[0x7f, p.modo]) && m.len() >= 3)
+    {
+        Resultado::RecusaCentral
+    } else if respostas == 0 && sem_dados {
         Resultado::SemDados
     } else if respostas == 0 && linhas.iter().any(|l| !compacta(l).is_empty()) {
         // Havia texto de resposta, mas nenhuma mensagem completa: quadro perdido.
@@ -497,7 +523,8 @@ pub fn rodar(
         match a.resultado {
             Resultado::Ok => ok += 1,
             Resultado::SemDados => sem_dados += 1,
-            Resultado::Recusado => recusados += 1,
+            Resultado::Recusado | Resultado::RecusaCentral => recusados += 1,
+            Resultado::Aguardando => sem_dados += 1,
             Resultado::Timeout => timeouts += 1,
             Resultado::Cortada => cortadas += 1,
             Resultado::Erro => erros += 1,
@@ -524,7 +551,10 @@ pub fn rodar(
         {
             exemplos.push(b.chars().take(80).collect());
         }
-        apos_falha = !matches!(a.resultado, Resultado::Ok | Resultado::SemDados);
+        apos_falha = !matches!(
+            a.resultado,
+            Resultado::Ok | Resultado::SemDados | Resultado::Aguardando
+        );
         seguidas = if apos_falha { seguidas + 1 } else { 0 };
         if seguidas >= 10 {
             interrompida = true;
@@ -636,7 +666,8 @@ pub struct Comparacao {
 
 fn media_resp(rs: &[&Rodada]) -> f64 {
     let (s, n) = rs.iter().fold((0.0, 0.0), |(s, n), r| {
-        (s + r.respostas_por_pedido * r.ok as f64, n + r.ok as f64)
+        let peso = (r.ok + r.cortadas) as f64;
+        (s + r.respostas_por_pedido * peso, n + peso)
     });
     if n == 0.0 {
         0.0

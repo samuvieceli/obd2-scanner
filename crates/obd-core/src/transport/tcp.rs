@@ -20,7 +20,9 @@ impl TcpTransport {
         let unreachable = |e: &dyn std::fmt::Display| {
             ObdError::Port("wifi_unreachable", format!("{host}:{port}: {e}"))
         };
-        let deadline = Instant::now() + timeout;
+        let deadline = Instant::now()
+            .checked_add(timeout)
+            .ok_or(ObdError::Timeout)?;
         let addresses = if let Ok(ip) = host.parse::<IpAddr>() {
             vec![SocketAddr::new(ip, port)]
         } else {

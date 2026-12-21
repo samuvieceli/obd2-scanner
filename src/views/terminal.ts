@@ -83,11 +83,13 @@ export function mount(root: HTMLElement) {
         sawCommand = true;
         sensitive = /^(?:0902|22F190)/i.test(text.replace(/\s/g, ""));
       } else if (kind === "rx") {
-        const compact = text.replace(/\s/g, "");
+        for (const part of text.split(/[\r\n]+/)) {
+          const compact = part.replace(/\s/g, "");
         // Allow frame indexes and CAN headers. A truncated log can start
         // with a continuation frame whose command is no longer available.
         if (/^(?:[0-9a-f]:)?(?:[0-9a-f]{3}|[0-9a-f]{8})?(?:10..|0.)?(?:4902|62f190)/i.test(compact)
           || (!sawCommand && /^(?:[1-9]:|(?:[0-9a-f]{3}|[0-9a-f]{8})2[12])[0-9a-f]{4}/i.test(compact))) sensitive = true;
+        }
         if (sensitive) return marker;
       }
       return hide(line);
@@ -160,6 +162,13 @@ export function mount(root: HTMLElement) {
     updateSend();
   });
   const quick = ["ATI", "ATRV", "ATDP", "ATDPN", "0100", "010C", "03", "0902"];
+  const copyBtn = button(t("terminal.copy"), () => {
+        if (isDemo()) return;
+        navigator.clipboard.writeText(clipboardText()).then(
+          () => toast(t("terminal.copied"), "ok"),
+          () => toast(t("terminal.copyFailed"), "error"),
+        );
+      }, "ghost", { disabled: isDemo() });
   page.append(
     h(
       "div",
@@ -178,13 +187,7 @@ export function mount(root: HTMLElement) {
       { class: "row" },
       input,
       sendBtn,
-      button(t("terminal.copy"), () => {
-        if (isDemo()) return;
-        navigator.clipboard.writeText(clipboardText()).then(
-          () => toast(t("terminal.copied"), "ok"),
-          () => toast(t("terminal.copyFailed"), "error"),
-        );
-      }, "ghost", { disabled: isDemo() }),
+      copyBtn,
       button(t("terminal.clear"), () => {
         if (pending) pending.cleared = true;
         output.length = history.length = histPos = 0;
@@ -209,6 +212,7 @@ export function mount(root: HTMLElement) {
   if (state.polling) page.append(h("p", { class: "muted small" }, t("terminal.pauseNote")));
   let shownLink = linkKey();
   const refresh = () => {
+    copyBtn.disabled = isDemo();
     if (shownLink !== linkKey() || state.connection === "disconnected") {
       shownLink = linkKey();
       histPos = 0;
@@ -217,6 +221,7 @@ export function mount(root: HTMLElement) {
     updateSend();
     render();
   };
+  const offConnection = on("connection", refresh);
   const offTerminal = on("terminal", refresh);
   const offLink = on("link", refresh);
   refresh();
@@ -233,6 +238,7 @@ export function mount(root: HTMLElement) {
   });
   return () => {
     off();
+    offConnection();
     offTerminal();
     offLink();
     if (queued) cancelAnimationFrame(queued);

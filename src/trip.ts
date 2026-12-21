@@ -275,6 +275,7 @@ export function setTripRunning(id: TripId, running: boolean) {
 }
 
 export function resetTripMeter(id: TripId) {
+  if (notSaving() || state.deletingProfile) return;
   resetMeter(meters(), id);
   persist();
   emit("trip");
@@ -295,16 +296,18 @@ export function resetTrip() {
   emit("trip");
 }
 
+let tripComputerSeq = 0;
 export async function setTripComputer(enabled: boolean) {
   const previous = prefs().tripComputer;
   if (enabled === previous) return;
+  const seq = ++tripComputerSeq;
   if (!state.playback) clearInstantReadings();
   savePrefs({ tripComputer: enabled });
   try {
     if (state.connection === "connected" && !state.playback) await api.setLive(readKeys(), state.polling, undefined, state.connectionId);
-    if (!enabled && fill?.method === "map") fill.longGap = true;
+    if (seq === tripComputerSeq && !enabled && fill?.method === "map") fill.longGap = true;
   } catch (error) {
-    savePrefs({ tripComputer: previous });
+    if (seq === tripComputerSeq) savePrefs({ tripComputer: previous });
     throw error;
   } finally {
     if (!state.playback) clearInstantReadings();

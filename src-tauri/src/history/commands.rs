@@ -34,7 +34,15 @@ pub(super) fn rename_profile_and_enqueue(
             }
         }
     }
-    crate::debug::rename_active_vehicle(state, vehicle)?;
+    crate::debug::rename_active_vehicle(state, vehicle).map_err(|err| {
+        CmdError::other(
+            "debug_folder",
+            format!(
+                "history renamed but diary update failed; retry profile rename: {}",
+                err.message
+            ),
+        )
+    })?;
     Ok(())
 }
 
@@ -153,11 +161,10 @@ fn profile_diaries(
         let path = entry.path();
         let owner_path = path.join(owner_file);
         files::verify_target(&owner_path, true)?;
-        let owner: HistoryVehicle = match fs::read(&owner_path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(io_error)?,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(io_error(error)),
-        };
+        if !path_exists_no_follow(&owner_path)? {
+            continue;
+        }
+        let owner: HistoryVehicle = read_json(&owner_path)?;
         if owner.identified_profile_id().is_none() || owner.demo {
             return Err(io_error("invalid diary owner"));
         }
@@ -340,15 +347,18 @@ pub(crate) async fn history_export_analysis(
     let state = app.state::<AppState>();
     // Check Demo mode BEFORE consuming the one-shot write grant (P18).
     crate::check_not_demo_export(&state)?;
+    let policy = files::ExportPolicy::capture(&state)?;
     let dest = files::write_grant(&state, &path, &["md"])?;
     blocking(move || {
         let state = app.state::<AppState>();
         let portuguese = portuguese.unwrap_or_else(|| state.portuguese());
         export_analysis_with_writer(&state, &id, portuguese, |privacy, content| {
-            files::write_export(&state, privacy, &dest, |out| {
-                std::io::Write::write_all(out, content)
-            })
-            .map_err(io_error)?;
+            if privacy != policy.expected_privacy {
+                return Err(io_error("export settings changed"));
+            }
+            policy
+                .write(&state, &dest, |out| std::io::Write::write_all(out, content))
+                .map_err(io_error)?;
             crate::debug::saved("analysis_export", &dest);
             Ok(())
         })
@@ -363,7 +373,7 @@ pub(super) fn delete_history_item(state: &AppState, id: &str) -> CmdResult<()> {
     let _archive = lock_or_err(&state.history_io, "history_io")?;
     let root = root(state)?;
     let item = entry(&root, id)?;
-    remove_original_debug(state, &item)?;
+    remove_original_debug(state, &item, false)?;
     remove_item(&root, &item)?;
     let mut recorder = lock_or_err(&state.recorder, "recorder")?;
     if recorder.pending_save.is_none()
@@ -411,6 +421,8 @@ pub(crate) async fn history_unsave(app: AppHandle, id: String) -> CmdResult<Hist
     blocking(move || unsave_history_item(&app.state::<AppState>(), &id)).await
 }
 
+pub(super) const MAX_ANNOTATIONS: usize = 500;
+
 pub(super) fn add_annotation(
     root: &Path,
     id: &str,
@@ -434,11 +446,17 @@ pub(super) fn add_annotation(
         return Err(CmdError::other("file", "annotation outside the recording"));
     }
     if !item.annotations.contains(&annotation) {
+        if item.annotations.len() >= MAX_ANNOTATIONS {
+            return Err(io_error("annotation limit reached"));
+        }
         item.annotations.push(annotation);
         item.saved = true;
         item.revision = item.revision.saturating_add(1);
         item.derived_ready = false;
         item.derived_failure = None;
+        if serde_json::to_vec(&item).map_err(io_error)?.len() as u64 > MAX_METADATA_JSON_BYTES {
+            return Err(io_error("metadata too large"));
+        }
         write_json(&root.join(source).join(kind.metadata()), &item)?;
     }
     Ok(item.annotations)
@@ -581,6 +599,7 @@ pub(crate) async fn history_export(
     path: String,
 ) -> CmdResult<()> {
     crate::check_not_demo_export(&state)?;
+    let policy = files::ExportPolicy::capture(&state)?;
     let (kind, _) = parts(&id)?;
     let extensions: &[&str] = match (kind, format.as_str()) {
         (Kind::Session, "csv" | "csv_br") => &["csv"],
@@ -589,7 +608,7 @@ pub(crate) async fn history_export(
         _ => return Err(CmdError::other("format", "unknown export format")),
     };
     let path = files::write_grant(&state, &path, extensions)?;
-    let privacy = state.privacy();
+    let privacy = policy.expected_privacy;
     let portuguese = state.portuguese();
     blocking(move || {
         let state = app.state::<AppState>();
@@ -598,7 +617,7 @@ pub(crate) async fn history_export(
             &id,
             |session, vehicle| {
                 crate::write_recording(
-                    &state, session, &format, &path, vehicle, privacy, portuguese,
+                    &state, session, &format, &path, vehicle, policy, portuguese,
                 )?;
                 crate::debug::saved("recording_export", &path);
                 Ok(())
@@ -614,12 +633,13 @@ pub(crate) async fn history_export(
                     privacy,
                     portuguese,
                 };
-                files::write_export(&state, privacy, &path, |out| {
-                    export
-                        .write_captured(out, Some(captured))
-                        .map_err(|e| std::io::Error::other(e.message))
-                })
-                .map_err(io_error)?;
+                policy
+                    .write(&state, &path, |out| {
+                        export
+                            .write_captured(out, Some(captured))
+                            .map_err(|e| std::io::Error::other(e.message))
+                    })
+                    .map_err(io_error)?;
                 crate::debug::saved("debug_export", &path);
                 Ok(())
             },
@@ -676,6 +696,7 @@ pub(crate) async fn history_export_excerpt(
 ) -> CmdResult<()> {
     let state = app.state::<AppState>();
     crate::check_not_demo_export(&state)?;
+    let policy = files::ExportPolicy::capture(&state)?;
     let (kind, _) = parts(&id)?;
     if kind != Kind::Session {
         return Err(not_found());
@@ -685,7 +706,6 @@ pub(crate) async fn history_export_excerpt(
     }
     let extensions = crate::excerpt_extensions(&format)?;
     let dest = files::write_grant(&state, &path, extensions)?;
-    let privacy = state.privacy();
     let portuguese = state.portuguese();
     blocking(move || {
         let state = app.state::<AppState>();
@@ -696,7 +716,7 @@ pub(crate) async fn history_export_excerpt(
             end_ms,
             preserve_clock,
             |sliced, vehicle| {
-                crate::write_excerpt(&state, sliced, vehicle, &format, &dest, privacy, portuguese)?;
+                crate::write_excerpt(&state, sliced, vehicle, &format, &dest, policy, portuguese)?;
                 crate::debug::saved("recording_excerpt_export", &dest);
                 Ok(())
             },

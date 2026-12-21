@@ -121,6 +121,8 @@ struct AppState {
     worker: Mutex<Option<Worker>>,
     connection_attempt: Mutex<Arc<AtomicBool>>,
     connection_io: Mutex<()>,
+    tearing_down: Mutex<bool>,
+    teardown_done: std::sync::Condvar,
     link_revision: Arc<AtomicU64>,
     optimization_update: AtomicU64,
     file_grants: Mutex<files::FileGrants>,
@@ -140,8 +142,7 @@ struct AppState {
     /// setup (headers, protocol, reset...): set it up again on leaving.
     terminal_changed_setup: AtomicBool,
     /// Set by the person to stop "Test my connection" (see optimize.rs).
-    link_test_cancel: AtomicBool,
-    link_test_running: AtomicBool,
+    link_test_cancel: Mutex<Option<Arc<AtomicBool>>>,
     /// Root app data directory (`config.json` lives here); `None` in headless tests.
     data_dir: Mutex<Option<std::path::PathBuf>>,
     /// Global privacy preference persisted in `<data_dir>/config.json`.
@@ -233,16 +234,18 @@ impl AppState {
         &self,
         open_cancelled: &Arc<AtomicBool>,
         adapter: AdapterInfo,
-        build_worker: impl FnOnce() -> Worker,
+        build_worker: impl FnOnce() -> std::io::Result<Worker>,
     ) -> CmdResult<u64> {
         let _current = lock_or_err(&self.connection_attempt, "connection_attempt")?;
         if self.postprocess.is_closing() {
             return Err(ObdError::NotConnected.into());
         }
         check_connection_attempt(open_cancelled)?;
-        let link_revision = self.link_revision.fetch_add(1, Ordering::Relaxed) + 1;
+        let link_revision = self.link_revision.fetch_add(1, Ordering::AcqRel) + 1;
+        let worker = build_worker().map_err(|e| CmdError::other("connection", e))?;
+        let mut worker_slot = lock_or_err(&self.worker, "worker")?;
         *lock_or_err(&self.adapter, "adapter")? = Some(adapter);
-        *lock_or_err(&self.worker, "worker")? = Some(build_worker());
+        *worker_slot = Some(worker);
         Ok(link_revision)
     }
 
@@ -272,7 +275,27 @@ impl AppState {
     }
 
     fn close_connection(&self, app: &AppHandle) {
-        let old = lock_for_teardown(&self.worker).take();
+        let mut closing = lock_for_teardown(&self.tearing_down);
+        if *closing {
+            // A concurrent exit must not wait indefinitely on the UI thread.
+            drop(self.teardown_done.wait_timeout_while(
+                closing,
+                std::time::Duration::from_secs(3),
+                |busy| *busy,
+            ));
+            return;
+        }
+        *closing = true;
+        drop(closing);
+        let old = {
+            let mut slot = lock_for_teardown(&self.worker);
+            let old = slot.take();
+            if let Some(worker) = &old {
+                lock_for_teardown(&worker.recording_gate()).suspended = true;
+                self.link_revision.fetch_add(1, Ordering::AcqRel);
+            }
+            old
+        };
         debug::suspend_vehicle_capture(self);
         drop(old);
         self.stop_active_recording(app);
@@ -280,6 +303,8 @@ impl AppState {
         *lock_for_teardown(&self.identity) = VehicleIdentity::default();
         self.terminal_changed_setup.store(false, Ordering::Relaxed);
         debug::set_demo_capture(false);
+        *lock_for_teardown(&self.tearing_down) = false;
+        self.teardown_done.notify_all();
     }
 
     fn is_demo(&self) -> bool {
@@ -720,7 +745,7 @@ pub fn run() {
                 let _ = state.history_dir.set(dir.join(history::DIR));
             }
             debug::start_if_on(app.handle());
-            postprocess::start(app.handle());
+            postprocess::start(app.handle())?;
             let mut window = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?;
             if let Some(dir) = portable_data {
                 window = window.data_directory(dir);
@@ -952,7 +977,7 @@ mod tests {
             "json",
             &json_path,
             &Default::default(),
-            obd_ai::Privacy::Full,
+            crate::files::ExportPolicy::initial(obd_ai::Privacy::Full),
             true,
         )
         .unwrap();
@@ -968,7 +993,7 @@ mod tests {
             "csv",
             &csv_path,
             &Default::default(),
-            obd_ai::Privacy::Private,
+            crate::files::ExportPolicy::initial(obd_ai::Privacy::Private),
             true,
         )
         .unwrap();
@@ -984,7 +1009,7 @@ mod tests {
             "csv_br",
             &csv_br_path,
             &Default::default(),
-            obd_ai::Privacy::Private,
+            crate::files::ExportPolicy::initial(obd_ai::Privacy::Private),
             true,
         )
         .unwrap();
@@ -1121,7 +1146,7 @@ mod tests {
             &vehicle,
             "json",
             &json_path,
-            obd_ai::Privacy::Private,
+            crate::files::ExportPolicy::initial(obd_ai::Privacy::Private),
             true,
         )
         .unwrap();
@@ -1141,7 +1166,7 @@ mod tests {
             &vehicle,
             "csv_br",
             &csv_path,
-            obd_ai::Privacy::Private,
+            crate::files::ExportPolicy::initial(obd_ai::Privacy::Private),
             true,
         )
         .unwrap();
@@ -1156,7 +1181,7 @@ mod tests {
             &vehicle,
             "md",
             &md_path,
-            obd_ai::Privacy::Private,
+            crate::files::ExportPolicy::initial(obd_ai::Privacy::Private),
             true,
         )
         .unwrap();

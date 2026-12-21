@@ -83,6 +83,7 @@ export function makeGauge(key: string, minIn: number, maxIn: number): { svg: SVG
   const symmetric = min < 0 && max > 0 && Math.abs(min + max) < 0.2 * (max - min);
   const origin = START + SWEEP * (symmetric ? frac(0) : 0);
   const set = (v: number | undefined) => {
+    if (!Number.isFinite(v)) v = undefined;
     needle.style.visibility = v === undefined ? "hidden" : "";
     if (v === undefined) {
       fill.setAttribute("d", "");

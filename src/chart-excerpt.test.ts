@@ -31,7 +31,7 @@ function session(end: number, adapter = "test"): Session {
 let dispose: (() => void) | undefined;
 function open(item?: HistoryEntry, adapter?: string) {
   state.viewSession = { name: item ? "A" : "B.json", session: session(item ? 2000 : 1000, adapter), archive: item };
-  vi.spyOn(api, "exportLastExcerpt").mockResolvedValue(null);
+  vi.spyOn(api, "exportLastExcerpt").mockResolvedValue(undefined);
   vi.spyOn(api, "historyExportExcerpt").mockResolvedValue(undefined);
   vi.spyOn(api, "pickExport").mockResolvedValue("out");
   dispose = mount(document.body);

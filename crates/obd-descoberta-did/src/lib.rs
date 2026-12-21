@@ -67,6 +67,9 @@ impl Central {
             _ if s.len() == 2 => s,
             _ => return None,
         };
+        if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
         let u = u8::from_str_radix(hex, 16).ok()?;
         Some(match u {
             0xF1 => return None,
@@ -120,7 +123,13 @@ impl Resultado {
             "nao_existe" => Resultado::NaoExiste,
             "silencio" => Resultado::Silencio,
             "erro" => Resultado::Erro(dados.into()),
-            r => Resultado::Condicao(u8::from_str_radix(r.strip_prefix("condicao_")?, 16).ok()?),
+            r => {
+                let hex = r.strip_prefix("condicao_")?;
+                if hex.len() != 2 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return None;
+                }
+                Resultado::Condicao(u8::from_str_radix(hex, 16).ok()?)
+            }
         })
     }
 
@@ -139,7 +148,7 @@ pub fn hex(b: &[u8]) -> String {
 }
 
 fn de_hex(s: &str) -> Option<Vec<u8>> {
-    if !s.len().is_multiple_of(2) {
+    if !s.bytes().all(|b| b.is_ascii_hexdigit()) || !s.len().is_multiple_of(2) {
         return None;
     }
     (0..s.len())
@@ -251,6 +260,21 @@ impl Perguntador {
             match rapido(elm, did) {
                 Rapido::Resultado(Resultado::Condicao(0x78)) => {
                     std::thread::sleep(Duration::from_millis(300));
+                    if let Err(e) = elm.battery_voltage() {
+                        self.pronto = None;
+                        return de_erro(e);
+                    }
+                    return match elm.read_manufacturer(
+                        &central.endereco(),
+                        0x22,
+                        &did.to_be_bytes(),
+                    ) {
+                        Ok(bytes) => Resultado::Responde(bytes),
+                        Err(e) => {
+                            self.pronto = None;
+                            de_erro(e)
+                        }
+                    };
                 }
                 Rapido::Resultado(Resultado::Erro(e)) => {
                     self.pronto = None;
@@ -383,6 +407,9 @@ impl Linha {
         let mut c = l.split(';');
         let central = Central::de_sigla(c.next()?)?;
         let id = c.next()?;
+        if !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
         let did = u16::from_str_radix(id, 16).ok()?;
         let codigo = c.next()?;
         let dados = c.next()?;
@@ -551,7 +578,10 @@ pub fn varrer(
             return Ok(Fim::Parada);
         }
         let resultado = p.perguntar(elm, central, did);
-        silencios = if resultado.definitivo() {
+        if elm.link_lost() {
+            return Err("conexão perdida durante a varredura".into());
+        }
+        silencios = if !matches!(resultado, Resultado::Silencio | Resultado::Erro(_)) {
             0
         } else {
             silencios + 1
@@ -596,6 +626,9 @@ pub fn rodada(
     let mut out = Vec::new();
     p.esquecer();
     for grupo in pids.chunks(6) {
+        if elm.link_lost() {
+            return out;
+        }
         if let Ok(v) = elm.read_live_pids(grupo) {
             for (chave, valor, _) in v {
                 out.push(format!("{};pid;{chave};{valor}", ms()));
@@ -603,6 +636,9 @@ pub fn rodada(
         }
     }
     for &(central, did) in dids {
+        if elm.link_lost() {
+            return out;
+        }
         let (r, d) = p.perguntar(elm, central, did).colunas();
         let valor = if r == "responde" { d } else { format!("-{r}") };
         out.push(format!("{};{};{did:04X};{valor}", ms(), central.sigla()));
@@ -740,6 +776,34 @@ mod tests {
         assert_eq!(nome_obdb(Central::Motor, 0xABCD), None);
     }
 
+    #[test]
+    fn hex_sem_sinal() {
+        assert!(Central::de_sigla("+1").is_none());
+        assert!(de_hex("+1").is_none());
+        assert!(Linha::de_texto("DA11;+001;responde;01").is_none());
+    }
+    #[test]
+    fn resposta_pendente_ressincroniza_antes_de_repetir() {
+        use obd_core::transport::scripted::ScriptedTransport;
+        let t = ScriptedTransport::new()
+            .expect("ATSHDA11F1", "OK\r>")
+            .expect("ATCRA18DAF111", "OK\r>")
+            .expect("22005C", "62 00 5C 7B\r>")
+            .expect("2212341", "7F 22 78\r>")
+            .expect("ATRV", "12.4V\r>")
+            .expect("221234", "62 12 34 AA\r>");
+        let mut elm = Elm327::new(Box::new(t), Default::default());
+        elm.info.protocol_number = "7".into();
+        let mut p = Perguntador::novo(true);
+        assert_eq!(
+            p.perguntar(&mut elm, Central::Motor, 0x005C),
+            Resultado::Responde(vec![0x7B])
+        );
+        assert_eq!(
+            p.perguntar(&mut elm, Central::Motor, 0x1234),
+            Resultado::Responde(vec![0xAA])
+        );
+    }
     #[test]
     fn rapido_refaz_sem_digito_quando_multiframe_e_cortado_mas_mantem_silencio() {
         use obd_core::elm327::ElmConfig;

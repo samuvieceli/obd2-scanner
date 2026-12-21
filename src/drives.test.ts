@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { addDrive, clearDrives, compareByFuel, removeDrive, driveCoverage, fuelGroup, monthlyTotals, storedDrive, usualKmPerL, type StoredDrive } from "./drives";
+import { loadDrives, addDrive, clearDrives, compareByFuel, removeDrive, driveCoverage, fuelGroup, monthlyTotals, storedDrive, usualKmPerL, type StoredDrive } from "./drives";
 
 function drive(fuel: StoredDrive["fuel"], km: number, l: number, extra: Partial<StoredDrive> = {}): StoredDrive {
   return {
@@ -18,6 +18,17 @@ function drive(fuel: StoredDrive["fuel"], km: number, l: number, extra: Partial<
 }
 
 describe("trip history", () => {
+  it("ignores negative totals and invalid optional readings while preserving valid history", () => {
+    const good = drive("gasoline", 10, 1);
+    const invalid = [
+      { ...good, distanceKm: -1 }, { ...good, fuelL: -1 }, { ...good, runningS: -1 },
+      { ...good, idleS: NaN }, { ...good, maxCoolant: Infinity }, { ...good, fuelKm: "unknown" },
+    ];
+    const raw = JSON.stringify([good, ...invalid]);
+    expect(loadDrives({ getItem: () => raw })).toEqual([good]);
+    expect(fuelGroup({ ...good, fuel: "constructor" as StoredDrive["fuel"] })).toBe("other");
+  });
+
   it("keeps currencies separate and does not guess the currency of old automatic drives", () => {
     const [month] = monthlyTotals([
       drive("gasoline", 10, 1, { cost: 6 }),

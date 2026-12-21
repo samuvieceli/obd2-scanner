@@ -107,7 +107,7 @@ export class SessionDerivedTracker {
     for (const [key, value] of Object.entries(frame.values)) {
       if (key === "speed") {
         speedTouched = true;
-        this.speedReadT = Number.isFinite(value) ? Math.max(0, t - (frame.speed_age_ms ?? 0) / 1000) : undefined;
+        this.speedReadT = Number.isFinite(value) ? t - (Number.isFinite(frame.speed_age_ms) ? frame.speed_age_ms! : 0) / 1000 : undefined;
       }
       if (FUEL_INPUT_KEYS.has(key)) fuelTouched = true;
     }
@@ -137,7 +137,7 @@ export function reportStatistics(report: Pick<RecordingReport, "stats"> | null |
   const out = new Map<string, ReadingStatistics>();
   for (const s of report.stats) {
     if (
-      s.count > 0
+      s.count > 0 && [s.min, s.max, s.avg].every(Number.isFinite)
       && typeof s.median === "number" && Number.isFinite(s.median)
       && typeof s.p05 === "number" && Number.isFinite(s.p05)
       && typeof s.p95 === "number" && Number.isFinite(s.p95)
@@ -171,7 +171,7 @@ export async function recordingStatistics(
   const start = range ? recordingFrameIndex(session.frames, range.min) : 0;
   const end = range ? recordingFrameIndex(session.frames, range.max, includeEnd) : session.frames.length;
   const warmupStart = calculated.length && range
-    ? recordingFrameIndex(session.frames, Math.max(0, range.min - DERIVED_WARMUP_S))
+    ? recordingFrameIndex(session.frames, range.min - DERIVED_WARMUP_S)
     : start;
   for (let index = calculated.length ? Math.min(start, warmupStart) : start; index < end && current(); index++) {
     if (index && index % 8192 === 0) await new Promise<void>((resolve) => setTimeout(resolve, 0));
