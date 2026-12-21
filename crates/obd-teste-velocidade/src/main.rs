@@ -309,13 +309,37 @@ fn gravar(
     let carimbo = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    let _ = std::fs::create_dir_all(&o.saida);
-    let base = o.saida.join(format!("{prefixo}-{carimbo}"));
+    use std::io::Write;
     let erro = |e: std::io::Error| format!("não consegui gravar o relatório: {e}");
-    std::fs::write(base.with_extension("txt"), txt).map_err(erro)?;
-    std::fs::write(base.with_extension("json"), json).map_err(erro)?;
+    std::fs::create_dir_all(&o.saida).map_err(erro)?;
+    let mut i = 0;
+    let (base, mut text_file) = loop {
+        let suffix = if i == 0 {
+            String::new()
+        } else {
+            format!("-{i}")
+        };
+        let base = o.saida.join(format!("{prefixo}-{carimbo}{suffix}"));
+        i += 1;
+        if base.with_extension("json").try_exists().map_err(erro)?
+            || base.with_extension("csv").try_exists().map_err(erro)?
+        {
+            continue;
+        }
+        match std::fs::File::create_new(base.with_extension("txt")) {
+            Ok(file) => break (base, file),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(erro(e)),
+        }
+    };
+    text_file.write_all(txt.as_bytes()).map_err(erro)?;
+    std::fs::File::create_new(base.with_extension("json"))
+        .and_then(|mut f| f.write_all(json.as_bytes()))
+        .map_err(erro)?;
     if let Some(c) = csv {
-        std::fs::write(base.with_extension("csv"), c).map_err(erro)?;
+        std::fs::File::create_new(base.with_extension("csv"))
+            .and_then(|mut f| f.write_all(c.as_bytes()))
+            .map_err(erro)?;
         println!(
             "Relatório gravado em {0}.txt, .json e .csv (todos os pedidos)",
             base.display()
@@ -460,8 +484,8 @@ fn rodar_onix(
         (ordem.len() as f64 * dur / 60.0).ceil()
     );
     println!("Perguntando quem responde ao serviço 22 pelo endereço geral...");
-    let e = |x: obd_core::ObdError| x.to_string();
-    let sondagem = hipoteses::sondar(elm, &painel.dids).map_err(e)?;
+    let sondagem = hipoteses::sondar(elm, &painel.dids)
+        .map_err(|err| parcial(o, elm, err, || serde_json::json!({"sondagem":[]})))?;
     let mut rodadas = Vec::new();
     let mut interrompido = None;
     for (n, (i, passada)) in ordem.iter().enumerate() {
@@ -520,6 +544,28 @@ enum Saida {
     Bateria(Box<Bateria>),
 }
 
+fn parcial(
+    o: &Opcoes,
+    elm: &Elm327,
+    erro: obd_core::ObdError,
+    dados: impl FnOnce() -> serde_json::Value,
+) -> String {
+    if !elm.link_lost()
+        && !matches!(
+            erro,
+            obd_core::ObdError::AdapterReset | obd_core::ObdError::NotConnected
+        )
+    {
+        return erro.to_string();
+    }
+    let texto =
+        format!("Teste incompleto. Motivo: {erro}. Somente etapas concluídas foram salvas.");
+    let dados = serde_json::json!({"incompleto":true,"motivo":erro.to_string(),"simulado":o.simulador,"etapas":dados()});
+    match gravar(o, "teste-parcial", &texto, &dados.to_string(), None) {
+        Ok(()) => erro.to_string(),
+        Err(falha) => format!("{erro}. {falha}"),
+    }
+}
 fn rodar_rapido(
     o: &Opcoes,
     medida: &mut Medida<'_>,
@@ -558,7 +604,7 @@ fn rodar_rapido(
                 Duration::from_secs_f64(dur),
                 &mut |l| println!("{l}"),
             )
-            .map_err(|e| e.to_string())?,
+            .map_err(|e| parcial(o, medida.elm, e, || serde_json::json!({"rodadas":rodadas})))?,
         );
     }
     let comparacoes = comparar(&rodadas);
@@ -592,16 +638,28 @@ fn rodar_bateria(
     inicio: Instant,
 ) -> Result<Saida, String> {
     let dur = Duration::from_secs_f64(o.duracao.unwrap_or(15.0));
-    let e = |x: obd_core::ObdError| x.to_string();
     let mut p = |l: &str| println!("{l}");
     println!("Medindo o tempo mínimo do rádio...");
-    let piso = bateria::medir_piso(medida.elm, 60);
+    let piso = bateria::medir_piso(medida.elm, 60)
+        .map_err(|err| parcial(o, medida.elm, err, || serde_json::json!({})))?;
     println!("Verificando quantas centrais respondem a cada pedido...");
-    let respostas = bateria::medir_respostas(medida, 8).map_err(e)?;
+    let respostas = bateria::medir_respostas(medida, 8)
+        .map_err(|err| parcial(o, medida.elm, err, || serde_json::json!({"piso":piso})))?;
     let mut experimentos = Vec::new();
+    let salvar = |elm: &Elm327, err, etapas: &Vec<_>| {
+        parcial(
+            o,
+            elm,
+            err,
+            || serde_json::json!({"piso":piso,"respostas":respostas,"experimentos":etapas}),
+        )
+    };
     for ex in bateria::experimentos() {
         println!("\n== {} ==", ex.titulo);
-        experimentos.push(bateria::rodar_experimento(medida, &ex, dur, &mut p).map_err(e)?);
+        experimentos.push(
+            bateria::rodar_experimento(medida, &ex, dur, &mut p)
+                .map_err(|err| salvar(medida.elm, err, &experimentos))?,
+        );
     }
     let estabilidade = if o.estabilidade > 0.0 {
         println!("\n== Estabilidade ({} min) ==", o.estabilidade);
@@ -609,7 +667,10 @@ fn rodar_bateria(
             digito: Some(1),
             ..Default::default()
         };
-        Some(bateria::rodar_estabilidade(medida, o.estabilidade, &var, &mut p).map_err(e)?)
+        Some(
+            bateria::rodar_estabilidade(medida, o.estabilidade, &var, &mut p)
+                .map_err(|err| salvar(medida.elm, err, &experimentos))?,
+        )
     } else {
         None
     };

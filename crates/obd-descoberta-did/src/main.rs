@@ -148,7 +148,13 @@ fn ler_opcoes() -> Result<Option<Opcoes>, String> {
             "--faixa" => {
                 let t = valor("--faixa")?;
                 let (a, b) = t.split_once('-').ok_or("--faixa no formato 0000-FFFF")?;
-                let n = |x: &str| u16::from_str_radix(x.trim(), 16).ok();
+                let n = |x: &str| {
+                    x.trim()
+                        .bytes()
+                        .all(|b| b.is_ascii_hexdigit())
+                        .then(|| u16::from_str_radix(x.trim(), 16).ok())
+                        .flatten()
+                };
                 o.faixa = match (n(a), n(b)) {
                     (Some(a), Some(b)) if a <= b => (a, b),
                     _ => return Err("--faixa no formato 0000-FFFF (início menor que o fim)".into()),
@@ -497,10 +503,17 @@ fn listar_centrais(
             parar.store(true, Ordering::Relaxed);
         }
     });
-    if elm.link_lost() {
+    if elm.link_lost() && achadas.is_empty() {
         return Err("conexão perdida durante a busca de centrais".into());
     }
-    let (destino, mut arquivo) = criar_saida(pasta, "centrais-onix")?;
+    let (destino, mut arquivo) = criar_saida(
+        pasta,
+        if elm.link_lost() {
+            "centrais-onix-parcial"
+        } else {
+            "centrais-onix"
+        },
+    )?;
     let mut texto = procedencia.cabecalho(Tipo::Centrais);
     println!("\nCentrais que responderam:");
     for (u, tipo) in &achadas {
@@ -519,6 +532,12 @@ fn listar_centrais(
     arquivo
         .write_all(texto.as_bytes())
         .map_err(|e| format!("não consegui gravar: {e}"))?;
+    if elm.link_lost() {
+        return Err(format!(
+            "conexão perdida, busca incompleta em {}",
+            destino.display()
+        ));
+    }
     println!(
         "\nArquivo: {}\nPara varrer uma delas (ex.: DA40) neste ensaio: obd2-descoberta{} --ensaio {} --saida \"{}\" --central DA40",
         destino.display(),
@@ -594,6 +613,13 @@ fn gravacao(
         };
         for l in linhas {
             writeln!(f, "{l}").map_err(erro)?;
+        }
+        if elm.link_lost() {
+            f.flush().map_err(erro)?;
+            return Err(format!(
+                "conexão perdida, gravação parcial em {}",
+                destino.display()
+            ));
         }
         if mudas >= 3 {
             println!(
