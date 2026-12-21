@@ -412,6 +412,20 @@ fn identification_reply(text: &str) -> Option<IdentityReply> {
     response
 }
 
+fn frame_prefix(idx: &str) -> bool {
+    matches!(idx.len(), 1..=3 | 8) && idx.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn hex_parts(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !c.is_ascii_alphanumeric())
+        .map(|part| {
+            part.strip_prefix("0x")
+                .or_else(|| part.strip_prefix("0X"))
+                .unwrap_or(part)
+        })
+        .filter(|part| part.len() >= 2 && part.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
 /// Extracts hex bytes from spaced (`49 02 01 39`), frame-indexed compact
 /// (`0: 490201394257`) and headered compact (`7E81014490201394257`) answers.
 fn hex_bytes_any_format(text: &str) -> Vec<u8> {
@@ -419,14 +433,10 @@ fn hex_bytes_any_format(text: &str) -> Vec<u8> {
     for line in text.lines() {
         let trimmed = line.trim();
         let body = match trimmed.split_once(':') {
-            Some((idx, rest))
-                if idx.trim().len() == 1 && idx.trim().bytes().all(|b| b.is_ascii_hexdigit()) =>
-            {
-                rest
-            }
+            Some((idx, rest)) if frame_prefix(idx.trim()) => rest,
             _ => trimmed,
         };
-        for tok in body.split_whitespace() {
+        for tok in hex_parts(body) {
             if tok.len() == 2 {
                 if let Ok(b) = u8::from_str_radix(tok, 16) {
                     out.push(b);
@@ -484,7 +494,7 @@ fn mask_hex(text: &str) -> String {
         .map(|line| {
             let line = line.trim().trim_end_matches('>').trim_end();
             let (prefix, body) = match line.split_once(':') {
-                Some((idx, rest)) if idx.len() == 1 && idx.as_bytes()[0].is_ascii_hexdigit() => {
+                Some((idx, rest)) if frame_prefix(idx.trim()) => {
                     line.split_at(line.len() - rest.trim_start().len())
                 }
                 _ => ("", line),
@@ -495,7 +505,9 @@ fn mask_hex(text: &str) -> String {
                     masked.push(' ');
                 }
                 if !tok.bytes().all(|b| b.is_ascii_hexdigit()) {
-                    if tok.contains(':') && tok.bytes().all(|b| b.is_ascii_hexdigit() || b == b':')
+                    if hex_parts(tok).next().is_some()
+                        || (tok.contains(':')
+                            && tok.bytes().all(|b| b.is_ascii_hexdigit() || b == b':'))
                     {
                         masked.push_str(HIDDEN);
                     } else {
@@ -741,6 +753,34 @@ mod tests {
             let mut rx = elm(Dir::Rx, raw);
             r.event(&mut rx);
             assert!(!rx.text.contains(fragment), "{}", rx.text);
+        }
+    }
+
+    #[test]
+    fn masks_indexed_and_punctuated_identity_bytes() {
+        for prefix in ["10:", "7E8:", "18DAF110:"] {
+            for payload in [
+                hex(VIN).replace(' ', ","),
+                format!("[{}]", hex(VIN).replace(' ', "],[")),
+                format!("0x{}", hex(VIN).replace(' ', " 0x")),
+            ] {
+                let text = format!("{prefix}49 02 01 {payload}");
+                assert!(leaks(&text));
+                assert!(matches!(
+                    identification_reply(&text),
+                    Some(IdentityReply::Vin)
+                ));
+                let mut r = Redactor::new(Privacy::Private);
+                r.event(&mut elm(Dir::Tx, "0902"));
+                let mut reply = elm(Dir::Rx, &text);
+                r.event(&mut reply);
+                assert!(!leaks(&reply.text));
+                assert!(!reply.text.contains("39"));
+                assert!(reply.text.starts_with(prefix));
+                let mut full = elm(Dir::Rx, &text);
+                Redactor::new(Privacy::Full).event(&mut full);
+                assert_eq!(full.text, text);
+            }
         }
     }
 
