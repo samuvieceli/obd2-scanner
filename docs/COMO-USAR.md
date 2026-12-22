@@ -378,7 +378,7 @@ Em **Configurações → Veículos (perfis)**, clique em **Novo veículo** para 
 
 ## 10a. Privacidade e histórico unificado
 
-Se houver mais de 30 itens para o carro selecionado, abra Ações na gravação desejada para ver os comandos. Com o teclado, use Tab e Enter.
+Cada gravação mostra **Abrir relatório** e **Ver nos gráficos**; os outros comandos (reproduzir, exportar, perguntar a uma IA, abrir a pasta, fixar e apagar) ficam em **Ações**. Com o teclado, use Tab e Enter.
 
 Em **Configurações → Privacidade**, a opção começa em **Privado** (recomendado): ela oculta chassi (VIN), nome do perfil do veículo, placa e caminhos locais nos relatórios gerados no app, nos arquivos Markdown e JSON exportados e nos registros de depuração do Modo Desenvolvedor; o que foi ocultado aparece como `[oculto]` (ou `[hidden]` com o programa em inglês). No Privado, o nome sugerido para salvar um arquivo também fica sem o nome do perfil (`OBD2_<tipo>_<data>_<hora>`). Uma gravação `.json` salva no Privado não leva o chassi: ao abri-la de novo, o programa pergunta a qual carro ela pertence. Ao alternar para **Completo**, essas informações voltam a aparecer nos relatórios e novas exportações (os arquivos Markdown do histórico são atualizados sob demanda na próxima abertura ou exportação).
 

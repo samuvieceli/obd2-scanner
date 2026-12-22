@@ -69,7 +69,8 @@ export function historySection(offs: (() => void)[]) {
       toast(t("common.saved", { path }), "ok");
     };
 
-    const actions: HTMLElement[] = item.kind === "debug"
+    // The usual ones stay in sight; the others wait in the Actions menu.
+    const main: HTMLElement[] = item.kind === "debug"
       ? [run(t("debug.export"), exportFile("md"), exportAttrs)]
       : [
           run(t("archive.openReport"), async () => {
@@ -90,6 +91,9 @@ export function historySection(offs: (() => void)[]) {
             if (blockedAfter) return toast(blockedAfter, "info");
             await viewRecordingCharts(name, loaded, item);
           }, readAttrs),
+        ];
+    const more = (): HTMLElement[] => [
+      ...(item.kind === "debug" ? [] : [
           run(t("sessions.replay"), async () => {
             const blocked = readBlockedReason();
             if (blocked) return toast(blocked, "info");
@@ -105,9 +109,43 @@ export function historySection(offs: (() => void)[]) {
           run(t("analysis.askAi"), () => askAi(item), exportAttrs),
           run(t("analysis.copyDirect"), () => copyAnalysisText(item), exportAttrs),
           run(t("analysis.saveDirect"), () => saveAnalysisFile(item), exportAttrs),
-        ];
+      ]),
+      run(t("archive.openFolder"), async () => {
+        const blocked = readBlockedReason();
+        if (blocked) return toast(blocked, "info");
+        try {
+          const target = await api.historyRevealPath(item.id);
+          if (!current()) return;
+          const blockedAfter = readBlockedReason();
+          if (blockedAfter) return toast(blockedAfter, "info");
+          await revealItemInDir(target);
+        } catch (e) {
+          toast(errorText(e), "error");
+        }
+      }, readAttrs),
+      item.saved
+        ? run(t("archive.unsave"), async () => {
+            const blocked = historyMutateBlockReason(item.vehicle.demo);
+            if (blocked) return toast(blocked, "info");
+            await unpinHistoryItem(item.id);
+          }, mutateAttrs)
+        : run(t("archive.save"), async () => {
+            const blocked = historyMutateBlockReason(item.vehicle.demo);
+            if (blocked) return toast(blocked, "info");
+            await keepHistoryItem(item.id);
+          }, mutateAttrs),
+      run(t("archive.delete"), async () => {
+        const blocked = historyMutateBlockReason(item.vehicle.demo);
+        if (blocked) return toast(blocked, "info");
+        if (!await confirmSheet(t("archive.deleteQuestion"), { kind: "warning" })) return;
+        const blockedAfter = historyMutateBlockReason(item.vehicle.demo);
+        if (blockedAfter) return toast(blockedAfter, "info");
+        await api.historyDelete(item.id);
+        historyRemoved([item.id]);
+      }, mutateAttrs),
+    ];
     if (item.derivedFailure) {
-      actions.unshift(run(t("archive.retryProcessing"), async () => {
+      main.unshift(run(t("archive.retryProcessing"), async () => {
         const blocked = historyMutateBlockReason(item.vehicle.demo);
         if (blocked) {
           toast(blocked, "info");
@@ -118,58 +156,16 @@ export function historySection(offs: (() => void)[]) {
       }, mutateAttrs));
     }
 
-    return h(
-        "div",
-        { class: "row wrap" },
-        ...actions,
-        run(t("archive.openFolder"), async () => {
-          const blocked = readBlockedReason();
-          if (blocked) return toast(blocked, "info");
-          try {
-            const target = await api.historyRevealPath(item.id);
-            if (!current()) return;
-            const blockedAfter = readBlockedReason();
-            if (blockedAfter) return toast(blockedAfter, "info");
-            await revealItemInDir(target);
-          } catch (e) {
-            toast(errorText(e), "error");
-          }
-        }, readAttrs),
-        item.saved
-          ? run(t("archive.unsave"), async () => {
-              const blocked = historyMutateBlockReason(item.vehicle.demo);
-              if (blocked) return toast(blocked, "info");
-              await unpinHistoryItem(item.id);
-            }, mutateAttrs)
-          : run(t("archive.save"), async () => {
-              const blocked = historyMutateBlockReason(item.vehicle.demo);
-              if (blocked) return toast(blocked, "info");
-              await keepHistoryItem(item.id);
-            }, mutateAttrs),
-        run(t("archive.delete"), async () => {
-          const blocked = historyMutateBlockReason(item.vehicle.demo);
-          if (blocked) return toast(blocked, "info");
-          if (!await confirmSheet(t("archive.deleteQuestion"), { kind: "warning" })) return;
-          const blockedAfter = historyMutateBlockReason(item.vehicle.demo);
-          if (blockedAfter) return toast(blockedAfter, "info");
-          await api.historyDelete(item.id);
-          historyRemoved([item.id]);
-        }, mutateAttrs),
-    );
+    const menu = h("details", null, h("summary", null, t("archive.actions")));
+    // Built on opening: a long history would hold thousands of hidden buttons.
+    menu.addEventListener("toggle", () => {
+      if (menu.open && menu.childElementCount === 1) menu.append(h("div", { class: "row wrap" }, ...more()));
+    });
+    return h("div", { class: "auto-actions" }, ...main, menu);
   };
 
-  const row = (item: HistoryEntry, compact: boolean) => {
+  const row = (item: HistoryEntry) => {
     const { timeZone } = item.vehicle;
-    let controls: HTMLElement;
-    if (compact) {
-      const menu = h("details", null, h("summary", null, t("archive.actions")));
-      menu.addEventListener("toggle", () => {
-        if (menu.open && menu.childElementCount === 1) menu.append(rowActions(item));
-      });
-      controls = menu;
-    } else {
-      controls = rowActions(item);
-    }
     const summary = item.eventSummary;
     const eventBadges = summary
       ? [
@@ -203,7 +199,7 @@ export function historySection(offs: (() => void)[]) {
         })),
         metaInfo ? h("div", { class: "muted small" }, metaInfo) : null,
       ),
-      controls,
+      rowActions(item),
     );
   };
 
@@ -213,7 +209,7 @@ export function historySection(offs: (() => void)[]) {
     for (const kind of kinds) {
       const matching = items.filter((item) => item.kind === kind);
       if (!matching.length) continue;
-      details.append(h("h3", null, t(`archive.${kind}List`)), ...matching.map((item) => row(item, items.length > 30)));
+      details.append(h("h3", null, t(`archive.${kind}List`)), ...matching.map((item) => row(item)));
     }
     if (!items.length) details.append(h("p", { class: "muted" }, t("archive.none")));
   };
