@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   setLive: vi.fn(),
   readDtcs: vi.fn(),
   readReadiness: vi.fn(),
+  readFreezeFrame: vi.fn(),
 }));
 vi.mock("./api", () => ({ api: mocks, isTauri: () => false }));
 
@@ -24,6 +25,7 @@ beforeEach(() => {
   mocks.sendRaw.mockResolvedValue("12.6V");
   mocks.setLive.mockResolvedValue(undefined);
   mocks.readDtcs.mockResolvedValue({ stored: [], pending: [], permanent: [] });
+  mocks.readFreezeFrame.mockResolvedValue({ dtc: null, values: [] });
   mocks.readReadiness.mockResolvedValue({ mil_on: false, dtc_count: 0, compression_ignition: false, monitors: [] });
   state.connection = "connected";
   state.connectionId += 1;

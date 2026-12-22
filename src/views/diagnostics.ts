@@ -7,12 +7,14 @@ import { emit, isDemo, on, state } from "../store";
 import { dtcPatterns } from "../dtcpatterns";
 import { compareMode06, mode06Margin, mode06Result, summarizeMode06 } from "../mode06";
 import { mode06Hints } from "../mode06hints";
+import { freezeSentence, readFreezeWithCodes } from "../freeze";
 import { copyCard, drawCard, type Line } from "../share";
 import { findingLine, findingList } from "./findings";
 import { makerInfoAdvice, needsMakerInfo } from "../dtcadvice";
 import { busy, button, clear, confirmSheet, errorText, fmtValue, h, infoTip, notConnected, pidTip, section, toast, unitOf } from "../ui";
 
-function dtcItem(d: DtcInfo): HTMLElement {
+/** `moment`: what the car was doing when this code was recorded. */
+function dtcItem(d: DtcInfo, moment?: string | null): HTMLElement {
   return h(
     "li",
     { class: "dtc" },
@@ -21,6 +23,7 @@ function dtcItem(d: DtcInfo): HTMLElement {
       "div",
       null,
       h("p", { class: "dtc-desc" }, d.description),
+      moment ? h("p", { class: "small dtc-moment" }, moment) : null,
       h(
         "p",
         { class: "muted small" },
@@ -118,6 +121,8 @@ export function mount(root: HTMLElement) {
   const renderLists = () => {
     clear(lists);
     const r = state.dtcs;
+    const frozen = state.freeze?.dtc?.code;
+    const moment = state.freeze && freezeSentence(state.freeze);
     const col = (title: string, desc: string, items: DtcInfo[] | undefined, partial: boolean) =>
       h(
         "section",
@@ -127,7 +132,7 @@ export function mount(root: HTMLElement) {
         !items
           ? h("p", { class: "muted" }, t(r ? "dtc.unavailable" : "dtc.notRead"))
           : items.length
-            ? h("ul", { class: "dtc-list" }, items.map(dtcItem))
+            ? h("ul", { class: "dtc-list" }, items.map((d) => dtcItem(d, d.code === frozen ? moment : null)))
             : partial ? null : h("p", { class: "ok-text" }, t("dtc.noCodes")),
       );
     lists.append(
@@ -203,11 +208,14 @@ export function mount(root: HTMLElement) {
     const latest = diagnosticRequest("dtcs");
     const current = () => !disposed && latest();
     if (!current()) return;
-    const r = await busy(readBtn, () => api.readDtcs(getLang()));
-    if (r && current()) {
+    await busy(readBtn, async () => {
+      const r = await api.readDtcs(getLang());
+      if (!current()) return;
       state.dtcs = r;
       renderLists();
-    }
+      // The moment of the fault comes along, without another click.
+      await readFreezeWithCodes(r);
+    });
   }, "primary");
   const clearBtn = button(t("dtc.clearCodes"), async () => {
     const { current, connectionId, linkRevision } = readingContext();
@@ -237,6 +245,7 @@ export function mount(root: HTMLElement) {
       if (!latest()) return;
       state.dtcs = after;
       emit("dtcs");
+      await readFreezeWithCodes(after);
       const back = after ? after.stored.length + after.pending.length : 0;
       const checked = after && after.storedAvailable !== false && after.pendingAvailable !== false;
       toast(back ? t("dtc.clearedSomeBack", { count: back }) : checked ? t("dtc.clearedConfirmed") : t("dtc.cleared"), back || !checked ? "info" : "ok");
@@ -255,6 +264,7 @@ export function mount(root: HTMLElement) {
     // A late answer must not land on another car's connection.
     if (f && current()) {
       state.freeze = f;
+      renderLists();
       renderFreeze();
     }
   }, "secondary");

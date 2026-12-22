@@ -4,6 +4,7 @@ Decisions already settled (`done` or `declined`) and lower-impact audit findings
 
 | Date | Topic | Decision requested | Recommendation | Status |
 | --- | --- | --- | --- | --- |
+| 2026-12-05 | Feature expansion | Direct link from hints (`findings`) to the matching Focused Dashboard, Guided Test, or Chart? | Yes: reduces navigation friction by taking the user straight to the confirmation tool. | done |
 | 2026-12-03 | Interface | Night theme and control contrast | Checked secondary text on all three backgrounds. Adjusted the primary hover color and extended contrast and focus tests. | done |
 | 2026-12-02 | Alerts | Always read, at a slow pace, the parameters with an alert on (engine temperature, battery) even when they leave the dashboard? | Yes: in the real session of 2026-12-02 temperature and battery went unread, so their alerts could not fire. | declined |
 | 2026-12-02 | Saving | Always record speed and engine temperature, even when they are not on the dashboard, as the black box does? | Yes: the real 17-minute recording of 2026-12-02 has no distance because speed was not on the dashboard. | declined |

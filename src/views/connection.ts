@@ -1076,7 +1076,11 @@ export function mount(root: HTMLElement) {
       box.append(
         h("h3", null, t("connection.quickCheck.title")),
         checkView(result),
-        h("div", { class: "row wrap" }, h("a", { class: "btn btn-secondary btn-sm", href: "#/diagnostics" }, t("connection.quickCheck.details")), again),
+        h("div", { class: "row wrap" },
+          // With codes, the button is beside them in the list.
+          result.items.some((i) => i.id === "codes" && (i.status === "bad" || i.status === "warn"))
+            ? null : h("a", { class: "btn btn-secondary btn-sm", href: "#/diagnostics" }, t("connection.quickCheck.details")),
+          again),
       );
     };
     fill();

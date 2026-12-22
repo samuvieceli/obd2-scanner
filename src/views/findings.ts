@@ -77,7 +77,7 @@ function causesBox(f: Finding): HTMLElement | null {
   const box = h(
     "details",
     { class: "finding-causes" },
-    h("summary", null, summary),
+    h("summary", { "data-focus-id": `causes:${f.id}` }, summary),
     c.clues.map((x) => h("p", { class: "muted small" }, x)),
     h("p", { class: "small" }, c.intro),
     h(
@@ -91,7 +91,8 @@ function causesBox(f: Finding): HTMLElement | null {
   return box;
 }
 
-export function findingList(list: Finding[]): HTMLElement {
+/** `action`: a button of each finding (the dashboard's "Conferir"). */
+export function findingList(list: Finding[], action?: (f: Finding) => HTMLElement | null): HTMLElement {
   if (!list.length) {
     // Reading with nothing unusual is not the same as not reading yet.
     const reading = Object.keys(state.latest).length > 0;
@@ -105,7 +106,7 @@ export function findingList(list: Finding[]): HTMLElement {
         "li",
         { class: `finding sev-${f.severity}` },
         h("span", { class: "sev-dot", "aria-hidden": "true" }),
-        h("div", { class: "finding-body" }, h("span", null, findingText(f)), causesBox(f)),
+        h("div", { class: "finding-body" }, h("span", null, findingText(f)), causesBox(f), action?.(f)),
       ),
     ),
   );

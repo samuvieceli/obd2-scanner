@@ -13,7 +13,7 @@ Na primeira vez que o programa abre, aparece a janela **Antes de usar: seguranç
 
 Com **Demonstração** selecionada, o botão **Conectar** aparece logo abaixo das opções de conexão. O quadro **Primeiros passos** fica mais abaixo e traz atalhos para as telas, começando por três botões grandes para os objetivos mais comuns: **Ver se tem defeito** (Códigos de falha), **Ver consumo** (Viagem) e **Checar carro usado** (Checagem pré-compra). Clique em **Entendi, esconder** para recolhê-lo. O link **Mostrar os primeiros passos** abre o quadro de novo.
 
-**Checagem rápida ao conectar:** assim que o carro conecta e é identificado, o programa confere sozinho, em poucos segundos, os códigos de falha (cada código conta uma vez, com os confirmados separados dos pendentes), a luz de injeção, a bateria (ou o alternador, com o motor ligado) e a temperatura do motor, e mostra o resultado no quadro da conexão em linguagem simples (✓ certo, ! atenção, ✗ problema ou ? não lido), com o botão **Ver os códigos de falha**. É a mesma checagem da **Checagem antes da estrada** (tela Viagem), com os mesmos limites; o resultado aparece nas duas telas. Ela não roda se já houver uma viagem, gravação ou teste em andamento, e só lê, não altera nada. Os dados técnicos (adaptador, protocolo e parâmetros) ficam em **Detalhes da conexão**.
+**Checagem rápida ao conectar:** assim que o carro conecta e é identificado, o programa confere sozinho, em poucos segundos, os códigos de falha (cada código conta uma vez, com os confirmados separados dos pendentes), a luz de injeção, a bateria (ou o alternador, com o motor ligado) e a temperatura do motor, e mostra o resultado no quadro da conexão em linguagem simples (✓ certo, ! atenção, ✗ problema ou ? não lido). Cada problema tem ao lado o botão que leva ao próximo passo: **Ver os códigos**, **Testar bateria e alternador** ou **Acompanhar a temperatura**. É a mesma checagem da **Checagem antes da estrada** (tela Viagem), com os mesmos limites; o resultado aparece nas duas telas. Ela não roda se já houver uma viagem, gravação ou teste em andamento, e só lê, não altera nada. Os dados técnicos (adaptador, protocolo e parâmetros) ficam em **Detalhes da conexão**.
 
 **Busca:** aperte **Ctrl+F** (ou **Ctrl+K**, ou o botão **Buscar** no alto) em qualquer tela e digite parte de um nome: uma tela ("gráficos"), um parâmetro ("temperatura", "sonda"), um termo do glossário ("malha fechada") ou um código de falha ("P0301"). Acentos não importam. Use ↑ ↓ e **Enter** para abrir; **Esc** fecha. Parâmetros e termos abrem no Glossário; códigos abrem a consulta na tela Códigos de falha, mesmo sem carro conectado; seções dos manuais abrem na tela Documentação.
 
@@ -236,7 +236,7 @@ Só contam as leituras em **malha fechada** (PID 03, quando a central corrige a 
 
 ## 6d. Interpretação automática
 
-O quadro **Interpretação dos dados** do painel analisa sozinho os parâmetros que estão sendo lidos e mostra **indícios**, sempre com o que verificar. Não é diagnóstico: é uma pista para levar ao mecânico ou conferir com um teste guiado.
+O quadro **Interpretação dos dados** do painel analisa sozinho os parâmetros que estão sendo lidos e mostra **indícios**, sempre com o que verificar. Não é diagnóstico: é uma pista para levar ao mecânico ou conferir. Quando o programa tem como confirmar o indício, aparece nele o botão **Conferir**, que abre o teste guiado ou o painel certo (por exemplo, **Bateria e alternador** ou **Arrefecimento**).
 
 Para evitar alarme falso, cada regra:
 
@@ -343,7 +343,7 @@ Na tela **Códigos de falha**, clique em **Ler códigos**. Eles aparecem em trê
 - **Pendentes**: detectados uma vez; viram confirmados se o problema se repetir.
 - **Permanentes**: só somem sozinhos depois que a central confirma o reparo; não podem ser apagados.
 
-Cada código vem com a descrição em português. Códigos próprios de uma montadora sem fonte confiável aparecem sem descrição inventada, com uma orientação de onde pesquisar. **Ler quadro congelado** mostra os valores do momento em que a falha aconteceu (giro, temperatura, velocidade...). Em **Consultar um código** você digita qualquer código (ex.: P0301) para ver o significado, mesmo sem carro. **Copiar imagem** monta um cartão com os códigos para mandar por WhatsApp.
+Cada código vem com a descrição em português. Códigos próprios de uma montadora sem fonte confiável aparecem sem descrição inventada, com uma orientação de onde pesquisar. Se houver código confirmado, o programa lê junto o quadro congelado, que é o que a central anotou quando a falha aconteceu, e conta em uma frase no próprio código (por exemplo: "Aconteceu a 80 km/h, com o motor a 3.200 rpm, motor quente (92 °C)"). A tabela com todos os valores fica em **Quadro congelado**; **Ler quadro congelado** consulta de novo. Em **Consultar um código** você digita qualquer código (ex.: P0301) para ver o significado, mesmo sem carro. **Copiar imagem** monta um cartão com os códigos para mandar por WhatsApp.
 
 Quando a central não responde, a lista fica indisponível. O programa só confirma que a lista ficou vazia depois de uma nova leitura válida.
 

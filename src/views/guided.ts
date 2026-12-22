@@ -16,13 +16,21 @@ import { button, clear, errorText, fmtValue, h, infoTip, leaveOnDisconnect, notC
 
 type Panel = (box: HTMLElement) => (() => void) | void;
 
-const TESTS: { id: string; panel: Panel }[] = [
+export type GuidedTestId = "battery" | "o2" | "trims";
+
+const TESTS: { id: GuidedTestId; panel: Panel }[] = [
   { id: "battery", panel: batteryPanel },
   { id: "o2", panel: o2Panel },
   { id: "trims", panel: trimsPanel },
 ];
 
-let lastTab = "battery";
+let lastTab: GuidedTestId = "battery";
+
+/** Opens the screen on one test (from a problem found elsewhere). */
+export function openGuidedTest(id: GuidedTestId) {
+  lastTab = id;
+  location.hash = "#/guided";
+}
 
 export function mount(root: HTMLElement) {
   const page = h("div", { class: "page" });
@@ -39,7 +47,7 @@ export function mount(root: HTMLElement) {
   let cleanup: (() => void) | void;
   const tabButtons = new Map<string, HTMLButtonElement>();
 
-  const open = (id: string) => {
+  const open = (id: GuidedTestId) => {
     cleanup?.();
     lastTab = id;
     for (const [tid, btn] of tabButtons) {

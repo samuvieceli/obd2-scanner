@@ -13,7 +13,7 @@ The first time the program opens, the window **Before you start: safety** appear
 
 With **Demo** selected, the **Connect** button appears just below the connection options. The **First steps** box is farther down and contains shortcuts to the screens, starting with three large buttons for the most common goals: **Check for faults** (Trouble codes), **See fuel use** (Trip) and **Check a used car** (Pre-purchase check). Click **Got it, hide** to collapse it. The **Show the first steps** link opens it again.
 
-**Quick check on connecting:** as soon as the car connects and is identified, the program checks by itself, in a few seconds, the trouble codes (each code counts once, with confirmed ones apart from pending ones), the check engine light, the battery (or the alternator, with the engine running) and the engine temperature, and shows the result in the connection box in plain language (✓ fine, ! attention, ✗ problem or ? not read), with the **See the trouble codes** button. It is the same check as the **Pre-trip check** (Trip screen), with the same limits; the result shows on both screens. It does not run when a trip, recording or test is already in progress, and it only reads, it changes nothing. The technical data (adapter, protocol and parameters) are under **Connection details**.
+**Quick check on connecting:** as soon as the car connects and is identified, the program checks by itself, in a few seconds, the trouble codes (each code counts once, with confirmed ones apart from pending ones), the check engine light, the battery (or the alternator, with the engine running) and the engine temperature, and shows the result in the connection box in plain language (✓ fine, ! attention, ✗ problem or ? not read). Each problem has beside it the button for the next step: **See the codes**, **Test battery and alternator** or **Watch the temperature**. It is the same check as the **Pre-trip check** (Trip screen), with the same limits; the result shows on both screens. It does not run when a trip, recording or test is already in progress, and it only reads, it changes nothing. The technical data (adapter, protocol and parameters) are under **Connection details**.
 
 **Search:** press **Ctrl+F** (or **Ctrl+K**, or the **Search** button at the top) on any screen and type part of a name: a screen ("charts"), a parameter ("temperature", "sensor"), a glossary term ("closed loop") or a trouble code ("P0301"). Accents don't matter. Use ↑ ↓ and **Enter** to open; **Esc** closes. Parameters and terms open in the Glossary; codes open the lookup on the Trouble codes screen, even with no car connected; sections of the manuals open on the Documentation screen.
 
@@ -236,7 +236,7 @@ Only readings in **closed loop** count (PID 03, when the control unit corrects t
 
 ## 6d. Automatic interpretation
 
-The **Data interpretation** box on the dashboard analyzes by itself the parameters being read and shows **hints**, always with what to check. It is not a diagnosis: it is a clue to take to the mechanic or to check with a guided test.
+The **Data interpretation** box on the dashboard analyzes by itself the parameters being read and shows **hints**, always with what to check. It is not a diagnosis: it is a clue to take to the mechanic or to check. When the app has a way to confirm the hint, it shows the **Check** button, which opens the right guided test or layout (for example, **Battery and alternator** or **Cooling system**).
 
 To avoid false alarms, each rule:
 
@@ -343,7 +343,7 @@ On the **Trouble codes** screen, click **Read codes**. They show up in three lis
 - **Pending**: detected once; they become confirmed if the problem happens again.
 - **Permanent**: they only go away by themselves after the control unit confirms the repair; they cannot be cleared.
 
-Each code comes with its description. A manufacturer's own codes without a reliable source show no invented description, but a hint on where to look it up. **Read freeze frame** shows the values from the moment the fault happened (engine speed, temperature, speed...). In **Look up a code** you type any code (e.g. P0301) to see what it means, even without a car. **Copy image** builds a card with the codes to send by WhatsApp.
+Each code comes with its description. A manufacturer's own codes without a reliable source show no invented description, but a hint on where to look it up. When there is a confirmed code, the app also reads the freeze frame, which is what the control unit noted when the fault happened, and tells it in one sentence under the code (for example: "It happened at 80 km/h, with the engine at 3,200 rpm, engine hot (92 °C)"). The table with every value is under **Freeze frame**; **Read freeze frame** queries it again. In **Look up a code** you type any code (e.g. P0301) to see what it means, even without a car. **Copy image** builds a card with the codes to send by WhatsApp.
 
 If the control unit does not answer, the list is unavailable. The app only confirms a list is empty after a valid follow-up read.
 
