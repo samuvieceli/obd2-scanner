@@ -136,7 +136,7 @@ Botões: **Relatório (PDF)** (botão *Salvar PDF*: você escolhe onde guardar e
 
 **Cortar a viagem**: na análise, abra **Cortar a viagem**, escolha um trecho com os controles **Início** e **Fim** (o trecho aparece destacado no gráfico da velocidade) e clique em **Manter só este trecho** (analisa só ele) ou **Tirar este trecho** (deixa de fora, por exemplo, a parada no posto). As partes cortadas ficam cinza no gráfico; **Desfazer cortes** volta à viagem inteira, porque os dados originais continuam guardados. Relatório, planilha e imagem seguem os cortes.
 
-**Comparar duas viagens**: na lista **Viagens analisadas**, marque duas viagens e clique em **Comparar as duas marcadas**. A tabela mostra os números lado a lado (consumo, custo por km, tempo parado, cidade e estrada, acelerações fortes a cada 100 km, rotação alta, freio-motor, motor frio, mistura) e qual foi melhor em cada um. A segunda tabela mostra o rendimento em cada faixa de velocidade. As duas tabelas informam a cobertura dos dados de consumo. Se a cobertura for insuficiente em uma das viagens, o rendimento do trecho medido aparece sem indicação de vencedor.
+**Comparar duas viagens**: na lista **Viagens iniciadas manualmente ou importadas**, marque duas viagens e clique em **Comparar as duas marcadas**. A tabela mostra os números lado a lado (consumo, custo por km, tempo parado, cidade e estrada, acelerações fortes a cada 100 km, rotação alta, freio-motor, motor frio, mistura) e qual foi melhor em cada um. A segunda tabela mostra o rendimento em cada faixa de velocidade. As duas tabelas informam a cobertura dos dados de consumo. Se a cobertura for insuficiente em uma das viagens, o rendimento do trecho medido aparece sem indicação de vencedor.
 
 **Checagem antes da estrada**: com o carro conectado, o botão ao lado de **Iniciar viagem** confere em uns 10 segundos os códigos de falha, a luz de injeção, a bateria (motor desligado e ignição ligada: 12,2 V ou mais é carregada) ou o alternador (motor ligado: 13,2 a 15,0 V; 12,6 a 13,2 V também é normal em carros com carga inteligente; logo depois da partida ele espera uns 20 s, porque o alternador repõe a carga da partida perto de 15 V) e a temperatura do motor (108 °C ou mais: atenção; 115 °C ou mais: problema). Os limites são os mesmos em todas as telas: diagnóstico ao vivo, teste da bateria, pré-compra e esta checagem. É a mesma checagem que roda sozinha ao conectar (veja *Checagem rápida ao conectar*); o último resultado do carro conectado aparece aqui também. Cada item aparece como ✓ certo, ! atenção, ✗ problema ou ? não lido. Só lê, não altera nada. O OBD2 não vê pneus, óleo, água, freios e luzes: confira por fora também.
 
@@ -150,7 +150,7 @@ A tela **Checagem pré-compra** ajuda a olhar um carro usado antes de comprar. E
 
 1. **Dados do carro**: um apelido, o chassi (VIN) do documento e a quilometragem do painel. Tudo opcional, mas o chassi e a quilometragem permitem duas conferências importantes.
 2. **Motor desligado** (ignição ligada): o programa lê o chassi gravado na central, os códigos (confirmados, pendentes e permanentes), os autotestes de prontidão, os contadores desde a última limpeza de códigos, os km rodados com a luz de injeção acesa, o hodômetro (quando o carro informa), a bateria em repouso, a temperatura da água e o chassi gravado em cada central. Água acima de 50 °C antes da partida deixa o item **Partida a frio** amarelo: o motor já estava quente quando você chegou, e isso esconde partida difícil, marcha lenta irregular no frio e fumaça. Se puder, volte outro dia e peça para não ligar o carro antes.
-3. **Partida e marcha lenta**: dê a partida quando o programa pedir e deixe 3 minutos em marcha lenta. Ele mede a queda de tensão na partida, o alternador, a mistura de combustível e os alertas da interpretação automática; no fim, lê os testes da central (Modo 06) e os códigos de novo. Momentos com o carro andando ficam fora da conta da mistura. Um alternador entre 12,8 e 13,2 V em marcha lenta fica **verde** com uma nota: é o que fazem de propósito os carros com carga inteligente quando a bateria está cheia. No modo de demonstração, o carro virtual fica parado em marcha lenta durante esta etapa.
+3. **Partida e marcha lenta**: dê a partida quando o programa pedir e deixe 3 minutos em marcha lenta. Ele mede a queda de tensão na partida, o alternador, a mistura de combustível e os alertas da interpretação automática; no fim, lê os testes da central (Modo 06) e os códigos de novo. Momentos com o carro andando ficam fora da conta da mistura. Um alternador entre 12,6 e 13,2 V em marcha lenta fica **verde** com uma nota: é o que fazem de propósito os carros com carga inteligente quando a bateria está cheia. No modo de demonstração, o carro virtual fica parado em marcha lenta durante esta etapa.
 4. **Volta de teste** (opcional): o programa grava a volta e analisa a gravação como qualquer outra. Quem dirige não mexe no computador.
 5. **Resultado**: no topo, o semáforo, **Pergunte ao vendedor** (até cinco itens com problema ou atenção) e **Negociar, seguir ou desistir**, com o próximo passo. Embaixo, cada item explicado: os com problema ou atenção ficam abertos e os demais (verdes e não verificados) ficam recolhidos em uma linha por grupo, que abre com um clique; **Relatório (PDF)** e a checagem salva no histórico. No início da tela, marque dois ou três carros para comparar lado a lado.
 
@@ -481,18 +481,21 @@ Antes de compartilhar, abra o arquivo `.md` que pretende anexar ou cole o texto 
 
 Os arquivos são totalmente offline e **só leitura**: nada envia dados sozinho para a internet. As conclusões da IA são indícios, como as do próprio programa: confirme no carro.
 
-## 13e. Modo Desenvolvedor (depuração em RAM)
+## 13e. Modo Desenvolvedor e Modo depuração
 
-Em **Configurações → Modo Desenvolvedor** você pode ativar a coleta de diagnóstico para investigar falhas de conexão, clones ELM327 ou sensores ausentes. Vem **desligado** por padrão.
+Para investigar quando algo dá errado: o adaptador não conecta, a conexão cai ou um sensor não aparece. Vem **desligado**.
 
-1. Ative **Modo Desenvolvedor** em Configurações para liberar o botão **Depuração** na barra superior.
-2. Antes e durante a conexão, os eventos ficam retidos **apenas em memória RAM** (buffer circular pré-conexão de 256 KiB / 512 eventos + coletor de sessão com métricas agregadas de rede a cada 5 s).
-3. Abra a janela **Modo Desenvolvedor** para filtrar os registros ao vivo ou clicar em **Salvar no histórico** / **Exportar** (`.md` ou `.jsonl`). Na Demonstração, nenhum dado é capturado. Nas Configurações, escolha uma sessão gravada por vez para exportar em Markdown.
+1. Em **Configurações**, ative **Modo Desenvolvedor**. Ele mostra o **Modo depuração** nas Configurações e o botão **Iniciar depuração** na barra superior.
+2. Clique em **Iniciar depuração** (ou marque **Ligar o modo depuração**) e use o programa até o problema aparecer.
+3. Volte às Configurações, escolha uma sessão em **Sessões gravadas** e clique em **Exportar (.md)**. O arquivo pode ser entregue a uma IA para achar a causa. **Abrir pasta** mostra os arquivos, e **Apagar sessões** apaga todos.
 
-O que fica anotado: comandos enviados ao adaptador e respostas anômalas, erros de porta/Bluetooth, reconexões, estatísticas de latência/falhas a cada 5 s e erros de interface.
+O que fica anotado: comandos enviados ao adaptador e as respostas, com o tempo que levaram, a conexão, os erros, as telas abertas, as configurações e as versões.
 
-- **Privacidade aplicada na leitura e exportação:** usa a opção global de **Privacidade** ([13d](#13d-exportação-markdown-para-ia)). No modo **Privado** (padrão), VIN, placa, usuário do Windows e endereço Bluetooth são mascarados antes de exibir ou salvar.
-- **Zero desgaste de disco:** nada é gravado em disco enquanto o carro roda, e o coletor desliga automaticamente ao desativar a opção em Configurações.
+- **Onde fica:** enquanto está ligado, o programa grava um diário no seu computador (pasta `depuracao/`), para não perder nada se fechar ou travar. Cada sessão guarda até 50 MB e a pasta toda até 200 MB; passando disso, as sessões mais antigas saem primeiro. Continua ligado quando o programa reabre e desliga sozinho depois de 7 dias.
+- **Nada é enviado pela internet.** O diário usa a opção global de **Privacidade** ([10a](#10a-privacidade-e-histórico-unificado)). No **Privado** (padrão), chassi, placa, nome do perfil, usuário do Windows e o final do endereço Bluetooth ficam escondidos.
+- Na Demonstração, nada é anotado.
+
+Mesmo com o Modo depuração desligado, cada gravação guarda junto alguns eventos importantes da conexão (como quedas e reconexões), mantidos na memória até a gravação ser salva.
 
 ## 13f. Veículo e prontidão
 

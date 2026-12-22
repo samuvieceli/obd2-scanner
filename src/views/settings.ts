@@ -365,7 +365,8 @@ function unitsSection(offs: (() => void)[]): HTMLElement {
     for (const [k, btn] of presetBtns) {
       const active = presetOf === k;
       btn.setAttribute("aria-checked", String(active));
-      btn.tabIndex = active ? 0 : -1;
+      // Mixed units match no preset: the first button keeps the group reachable with Tab.
+      btn.tabIndex = active || (!presetOf && k === presets[0]) ? 0 : -1;
       btn.className = `btn ${active ? "btn-primary" : "btn-secondary"}`;
     }
     for (const [q, sel] of selects) sel.value = u[q];
