@@ -4,6 +4,7 @@ import { diagnosticRequest, invalidateDiagnostics, readingContext } from "../rea
 import { api, type DtcInfo, type TestResult } from "../api";
 import { fmtNum, getLang, pidText, t } from "../i18n";
 import { emit, isDemo, on, state } from "../store";
+import { totalCodes } from "../dtc-count";
 import { dtcPatterns } from "../dtcpatterns";
 import { compareMode06, mode06Margin, mode06Result, summarizeMode06 } from "../mode06";
 import { mode06Hints } from "../mode06hints";
@@ -246,7 +247,8 @@ export function mount(root: HTMLElement) {
       state.dtcs = after;
       emit("dtcs");
       await readFreezeWithCodes(after);
-      const back = after ? after.stored.length + after.pending.length : 0;
+      // Permanent codes always stay after clearing: they do not mean it came back.
+      const back = after ? totalCodes({ ...after, permanent: [] }) : 0;
       const checked = after && after.storedAvailable !== false && after.pendingAvailable !== false;
       toast(back ? t("dtc.clearedSomeBack", { count: back }) : checked ? t("dtc.clearedConfirmed") : t("dtc.cleared"), back || !checked ? "info" : "ok");
       if (!disposed) {

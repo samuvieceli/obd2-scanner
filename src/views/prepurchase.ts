@@ -40,6 +40,7 @@ import { fromDisplay, displayUnit } from "../units";
 import { diagnosticsSaved } from "../recording-diagnostics";
 import { busy, button, clear, confirmSheet, errorText, fmtValue, h, infoTip, notConnected, preserveFocus, toast, unitOf } from "../ui";
 import { focusPolling } from "./guided";
+import { totalCodes } from "../dtc-count";
 import { toggleRecording } from "./dashboard";
 import { openReport } from "./sessions";
 import { buildPrepurchaseHtml, itemDetails, itemText } from "./prepurchase-report";
@@ -628,7 +629,7 @@ function offStep(box: HTMLElement, r: Run, go: Go, draw: () => void) {
     if (counters?.coolant_temp !== undefined) d.startCoolant = counters.coolant_temp;
     d.engineWasRunning = (counters?.rpm ?? 0) > 300;
     const latestCodes = diagnosticRequest("dtcs");
-    const dtcs = await attempt("dtcs", () => api.readDtcs(lang), (v) => v.storedAvailable === false || v.pendingAvailable === false ? t("report.codesPartialRead") : t("prepurchase.off.codesFound", { n: v.stored.length + v.pending.length + v.permanent.length }));
+    const dtcs = await attempt("dtcs", () => api.readDtcs(lang), (v) => v.storedAvailable === false || v.pendingAvailable === false ? t("report.codesPartialRead") : t("prepurchase.off.codesFound", { n: totalCodes(v) }));
     if (!current()) return;
     if (dtcs) {
       if (latestCodes()) state.dtcs = dtcs;

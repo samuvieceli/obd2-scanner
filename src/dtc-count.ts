@@ -17,3 +17,9 @@ export function countCodes(...reads: CodeLists[]): CodeCount {
   const pending = new Set(reads.flatMap((r) => codes(r.pending)).filter((c) => !confirmed.has(c)));
   return { confirmed: confirmed.size, pending: pending.size };
 }
+
+/** Different codes in one read, whatever their kind. */
+export function totalCodes(read: CodeLists): number {
+  const { confirmed, pending } = countCodes(read);
+  return confirmed + pending;
+}

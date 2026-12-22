@@ -32,6 +32,12 @@ export function freezeSentence(f: FreezeFrame): string | null {
  * (only those keep a frame). A car without this answer changes nothing.
  */
 export async function readFreezeWithCodes(codes: DtcReport | null): Promise<void> {
+  // The frame on screen belongs to a code the car no longer keeps.
+  const shown = state.freeze?.dtc?.code;
+  if (codes && codes.storedAvailable !== false && shown && !codes.stored.some((d) => d.code === shown)) {
+    state.freeze = null;
+    emit("dtcs");
+  }
   if (!codes?.stored.length) return;
   const latest = diagnosticRequest("freeze");
   if (!latest()) return;
