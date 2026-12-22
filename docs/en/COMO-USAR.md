@@ -224,7 +224,7 @@ The program counts how many times each sensor crosses the middle of the scale (w
 
 **Fuel trim map** (also works with a recording played back):
 
-The map shows the total correction the control unit applies to the mixture (short term + long term) in 9 bands: 3 of RPM (below 1,300, 1,300 to 2,500 and above 2,500 rpm) by 3 of load (below 30%, 30 to 60% and above 60%). It fills in by itself while you drive, even outside this screen, because the live dashboard already reads these values. Each band shows the average after 20 seconds of readings in it (at least 10 readings), so a quick jump of the correction does not become a diagnosis: green up to ±10%, yellow from 10 to 20%, red above 20%.
+The map shows the total correction the control unit applies to the mixture (short term + long term) in 9 bands: 3 of RPM (below 1,300, 1,300 to 2,500 and above 2,500 rpm) by 3 of load (below 30%, 30 to 60% and above 60%). It fills in by itself while you drive, even outside this screen, because the live dashboard already reads these values. With the map open, a **Trip** or the **Trip computer** keeps counting. The other guided tests are done with the car parked and read only their own values: if a trip is in progress, the program says so. Each band shows the average after 20 seconds of readings in it (at least 10 readings), so a quick jump of the correction does not become a diagnosis: green up to ±10%, yellow from 10 to 20%, red above 20%.
 
 Only readings in **closed loop** count (PID 03, when the control unit corrects the mixture using the sensor). With a cold engine, full throttle or deceleration the correction stands still and would spoil the averages. If the car does not report the loop, the program uses only readings with the engine above 70 °C.
 

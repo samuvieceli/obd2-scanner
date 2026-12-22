@@ -480,9 +480,11 @@ export function mount(root: HTMLElement) {
     const head = ["", "time", "distance", "fuel", "economy"].map((c) => (c ? t(`journey.split.col.${c}`) : ""));
     const charts = chartNodes(log);
     const rows = h("div");
+    const askNote = h("p", { class: "muted small" }, t("journey.setPrices"));
     const renderRows = () => {
       clear(rows);
       rows.append(kv(mainRows(m, a)));
+      askNote.hidden = journeyCost(m, a)?.cost !== undefined;
     };
     renderRows();
     const cost = journeyCost(m, a);
@@ -491,7 +493,7 @@ export function mount(root: HTMLElement) {
     // when it is saved, so the second field (flex) keeps the focus.
     const askPrice = cost && cost.cost === undefined
       ? [
-          h("p", { class: "muted small" }, t("journey.setPrices")),
+          askNote,
           h("div", { class: "row wrap" }, missingPrices(m.fuel, region).map((id) => fuelPriceField(id, region, renderRows))),
         ]
       : "";

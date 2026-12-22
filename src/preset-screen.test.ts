@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api } from "./api";
 import { t } from "./i18n";
 import { saveNamedPanel } from "./prefs";
-import { emit, setChartKeys, setDashboardPanel, state } from "./store";
+import { emit, readKeys, setChartKeys, setDashboardPanel, state } from "./store";
 import { openModal } from "./ui";
 import { focusPolling } from "./views/guided";
 import { mount as mountCharts } from "./views/charts";
@@ -57,6 +57,36 @@ it("exits guided mode explicitly and restores the previous polling state", async
   polling.restore();
   expect(api.setLive).toHaveBeenLastCalledWith(expect.any(Array), previous, "normal", state.connectionId, state.linkRevision);
   expect(state.polling).toBe(previous);
+});
+
+it("keeps the test's readings when another part asks for the list again", async () => {
+  const polling = focusPolling();
+  await polling.set(["engine_load"]);
+  expect(readKeys()).toEqual(["engine_load"]);
+  polling.restore();
+  expect(readKeys()).toContain("rpm");
+});
+
+it("a test made while driving keeps the trip's readings; a parked one says the trip stops", async () => {
+  const supported = state.adapter!.supported_pids;
+  state.adapter!.supported_pids = [...supported, 0x0d];
+  state.catalog.push({ ...state.catalog[0], key: "speed", pid: 0x0d, unit: "km/h" });
+  state.journeyActive = true;
+  try {
+    const driving = focusPolling(true);
+    await driving.set(["rpm"]);
+    expect(vi.mocked(api.setLive).mock.lastCall![0]).toEqual(expect.arrayContaining(["rpm", "speed"]));
+    expect(document.body.textContent).not.toContain(t("guided.tripNote"));
+    driving.restore();
+    const parked = focusPolling();
+    await parked.set(["rpm"]);
+    expect(vi.mocked(api.setLive).mock.lastCall![0]).toEqual(["rpm"]);
+    expect(document.body.textContent).toContain(t("guided.tripNote"));
+    parked.restore();
+  } finally {
+    state.journeyActive = false;
+    state.adapter!.supported_pids = supported;
+  }
 });
 
 it("does not restore a guided test on a replacement connection", async () => {

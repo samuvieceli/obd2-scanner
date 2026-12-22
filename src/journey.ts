@@ -32,6 +32,8 @@ export interface JourneyLog {
   rows: (number | null)[][];
   /** Row indices that start a new segment after an explicit pause. */
   breaks?: number[];
+  /** Parts the person cut out (see applyCuts): left out, but not missing data. */
+  cuts?: Cut[];
   fuelSources?: (import("./fuel-calculation").FuelMethod | null)[];
 }
 
@@ -114,7 +116,8 @@ export interface JourneyAnalysis {
   /** Seconds with both speed and fuel flow during the analyzed engine-on time. */
   economyReadS: number;
   kmPerL?: number;
-  /** Seconds without data (link lost, program closed) left out of every total. */
+  /** Seconds without data (reading paused, link lost, program closed) left out
+   * of every total. A part the person cut out is not counted here. */
   gapS: number;
   avgMovingKmh?: number;
   maxSpeed?: number;
@@ -215,6 +218,19 @@ export function analyze(log: JourneyLog, opts: AnalyzeOptions = {}): JourneyAnal
   const fuelRows = fuelPerRow(log);
   const breaks = new Set(log.breaks);
   const lphAt = (i: number) => fuelRows[i];
+  // Cuts made one after the other may overlap: each second counts once.
+  const cuts = [...(log.cuts ?? [])].sort((x, y) => x[0] - y[0]);
+  const cutBetween = (from: number, to: number) => {
+    let sum = 0;
+    for (const [a, b] of cuts) {
+      const start = Math.max(a, from);
+      const end = Math.min(b, to);
+      if (end <= start) continue;
+      sum += end - start;
+      from = end;
+    }
+    return sum;
+  };
 
   // Throttle position with the foot off: the lowest values seen while stopped.
   const idleThrottle = percentile(
@@ -291,7 +307,7 @@ export function analyze(log: JourneyLog, opts: AnalyzeOptions = {}): JourneyAnal
 
     if (i === 0) continue;
     if (!continuous) {
-      if (dt > 0) a.gapS += dt;
+      if (dt > 0) a.gapS += Math.max(0, dt - cutBetween(t - dt, t));
       inAccel = inBrake = false;
       continue;
     }
@@ -592,7 +608,7 @@ export type Cut = [from: number, to: number];
 export function applyCuts(log: JourneyLog, cuts: Cut[] | undefined): JourneyLog {
   if (!cuts?.length) return log;
   const inCut = (t: number) => cuts.some(([a, b]) => t >= a && t <= b);
-  const remaining: JourneyLog = { keys: log.keys, rows: [] };
+  const remaining: JourneyLog = { keys: log.keys, rows: [], cuts };
   const breaks = new Set(log.breaks);
   let pendingBreak = false;
   log.rows.forEach((row, i) => {

@@ -104,22 +104,29 @@ export function mount(root: HTMLElement) {
 /** Value of `key` in the newest live frame, or undefined if it was not in it. */
 const fresh = freshValue;
 
-/** Polls only `keys` while a test runs; gives the dashboard its keys back after. */
-export function focusPolling() {
+/**
+ * Polls only `keys` while a test runs; gives the dashboard its keys back after.
+ * `withTrip`: a test made while driving, which must not take from a trip or
+ * from the trip computer the readings they count with.
+ */
+export function focusPolling(withTrip = false) {
   const wasPolling = state.polling;
   const { connectionId, linkRevision } = state;
   const sameConnection = () => state.connection === "connected" && state.connectionId === connectionId && state.linkRevision === linkRevision;
   let current = "";
   let restored = false;
+  let focus: typeof state.testFocus = null;
   return {
     set: async (keys: string[]) => {
       const id = keys.join(",");
       if (restored || !sameConnection() || id === current) return;
       // Warn once: while the test runs, only its values go into a recording.
       if (!current && state.recording.recording) toast(t("guided.recordingNote"));
+      if (!current && !withTrip && state.journeyActive) toast(t("guided.tripNote"));
       current = id;
+      state.testFocus = focus = { keys, withTrip };
       try {
-        await api.setLive(keys, true, "guided", connectionId, linkRevision);
+        await api.setLive(readKeys(), true, "guided", connectionId, linkRevision);
         if (!restored && sameConnection()) {
           state.polling = true;
           emit("connection");
@@ -131,6 +138,7 @@ export function focusPolling() {
     restore: () => {
       if (restored) return;
       restored = true;
+      if (state.testFocus === focus) state.testFocus = null;
       if (!sameConnection()) return;
       api.setLive(readKeys(), wasPolling, "normal", connectionId, linkRevision).catch(() => undefined);
       state.polling = wasPolling;
@@ -692,7 +700,7 @@ function trimsPanel(box: HTMLElement): () => void {
     return () => undefined;
   }
   const live = !state.playback;
-  const polling = focusPolling();
+  const polling = focusPolling(true);
   const gridEl = h("div", { class: "table-wrap" });
   const verdictEl = h("section", { class: "card" });
   const countEl = h("p", { class: "muted small" });

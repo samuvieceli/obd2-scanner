@@ -146,6 +146,8 @@ export const state = {
   journeyFuel: null as { profileId: string; fuel: FuelType } | null,
   /** Parameters read only for a moment (the pre-trip check). */
   extraKeys: [] as string[],
+  /** What the guided test on screen reads (see focusPolling); null when none. */
+  testFocus: null as { keys: string[]; withTrip: boolean } | null,
   /** Demo only: the virtual engine is stopped (ATSIMOFF). */
   demoEngineOff: false,
 };
@@ -326,16 +328,20 @@ export function setChartKeys(keys: string[] | null, preset: ChartPresetId | null
 
 /**
  * The focus panel replaces the normal polling list. A trip in progress or
- * a pre-trip check needs its own data and takes priority.
+ * a pre-trip check needs its own data and takes priority. A guided test reads
+ * only its own values, whoever asks for the list; a test made while driving
+ * (`withTrip`) also keeps what the trip and the trip computer need.
  */
 export function readKeys(includeJourney = state.journeyActive && (!state.journeyFuel || state.journeyFuel.profileId === profile().id)): string[] {
   const supports = (key: string) => vehicleSupportStatus(key) === "supported";
   const available = (key: string) => vehicleSupportStatus(key) !== "unsupported";
-  if (state.problemPanel && !includeJourney) {
+  const focus = state.testFocus;
+  if (focus && !focus.withTrip) return [...focus.keys];
+  if (!focus && state.problemPanel && !includeJourney) {
     return state.extraKeys.length ? state.extraKeys.filter(supports) : problemPanelKeys(state.problemPanel, supports);
   }
-  const out = new Set(state.liveKeys.filter(dashboardAllowsUnconfirmed() ? available : supports));
-  if (needsMapProbe()) {
+  const out = new Set(focus ? focus.keys : state.liveKeys.filter(dashboardAllowsUnconfirmed() ? available : supports));
+  if (!focus && needsMapProbe()) {
     for (const key of FUEL_INPUTS[2].keys) out.add(key);
     // The question about the engine waits for the car to be stopped.
     if (supports("speed")) out.add("speed");
@@ -344,7 +350,7 @@ export function readKeys(includeJourney = state.journeyActive && (!state.journey
   const journeyFuel = state.journeyFuel?.fuel ?? fuel;
   const estimates = !isDieselFuel(fuel);
   let liveFuelRequested = prefs().tripComputer;
-  for (const k of state.chartKeys ?? []) {
+  for (const k of focus ? [] : state.chartKeys ?? []) {
     const add = isCalc(k) ? (calcInputs(k, supports, estimates) ?? []) : available(k) ? [k] : [];
     if (isCalc(k) && add.length) liveFuelRequested = true;
     for (const a of add) out.add(a);

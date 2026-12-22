@@ -269,7 +269,7 @@ const ptBR = {
     tipsTitle: "O que a viagem mostra",
     noTips: "Nada fora do comum nesta viagem.",
     setPrices: "Falta o preço do combustível para calcular o custo. Ele fica guardado em Configurações.",
-    gapNote: "{min} min sem dados (conexão perdida ou programa fechado) ficaram fora das contas.",
+    gapNote: "{min} min sem dados (leitura pausada, conexão perdida ou programa fechado) ficaram fora das contas.",
     fuelPartial: "Em {pct}% da distância o consumo não foi lido; o km/L usa só o trecho com leitura, e o total de litros e o custo ficam abaixo do real.",
     splitTitle: "Onde o combustível foi gasto",
     splitHelp: "Parado: motor ligado sem andar (trânsito, semáforo, esquentando o motor). Parado, o consumo é contado em litros por hora.",
@@ -767,6 +767,7 @@ const ptBR = {
   },
   guided: {
     recordingNote: "Há uma gravação em andamento: durante este teste, só os valores do teste entram nela.",
+    tripNote: "Há uma viagem em andamento: durante este teste, a distância e o consumo dela não são lidos.",
     interrupted: "A conexão com o adaptador caiu e o teste foi interrompido. Conecte de novo para repetir.",
     title: "Testes guiados",
     intro: "Testes passo a passo que transformam as leituras do carro numa indicação fácil de entender. O programa avança sozinho conforme percebe o que você fez.",

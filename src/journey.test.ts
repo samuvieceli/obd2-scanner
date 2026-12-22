@@ -66,6 +66,15 @@ describe("trip analysis", () => {
     expect(analyze(trimmed)).toMatchObject({ distanceKm: 0.01, runningS: 1, gapS: 2 });
   });
 
+  it("does not call a part the person cut out missing data", () => {
+    const l = log(cruise(600, 60, 3));
+    expect(analyze(applyCuts(l, [[100, 400]])).gapS).toBeLessThan(3);
+    // Overlapping cuts count each second once; a real hole still shows.
+    expect(analyze(applyCuts(l, [[100, 300], [200, 400]])).gapS).toBeLessThan(3);
+    for (let i = 500; i < l.rows.length; i++) l.rows[i][0] = (l.rows[i][0] as number) + 120;
+    expect(analyze(applyCuts(l, [[100, 300], [200, 400]])).gapS).toBeCloseTo(123, 0);
+  });
+
   it("shows no fuel numbers when the car gives nothing to calculate them from", () => {
     const a = analyze(log(cruise(300, 60, NaN).map((s) => ({ ...s, lph: undefined }))));
     expect(a.fuelL).toBeUndefined();
