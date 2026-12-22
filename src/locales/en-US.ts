@@ -271,7 +271,7 @@ const enUS: Messages = {
     tipsTitle: "What the trip shows",
     noTips: "Nothing out of the ordinary on this trip.",
     setPrices: "The fuel price is missing to calculate the cost. It is kept in Settings.",
-    gapNote: "{min} min without data (link lost or program closed) are left out of the totals.",
+    gapNote: "{min} min without data (reading paused, link lost or program closed) are left out of the totals.",
     fuelPartial: "Fuel use was not read for {pct}% of the distance; the economy only uses the part with readings, and total liters and cost are lower than real.",
     splitTitle: "Where the fuel went",
     splitHelp: "Stopped: engine running without moving (traffic, lights, warming up). While stopped, fuel use is shown per hour.",
@@ -769,6 +769,7 @@ const enUS: Messages = {
   },
   guided: {
     recordingNote: "A recording is running: during this test, only the test's values go into it.",
+    tripNote: "A trip is in progress: during this test, its distance and fuel use are not read.",
     interrupted: "The adapter connection dropped and the test stopped. Connect again to repeat it.",
     title: "Guided tests",
     intro: "Step-by-step tests that turn the car's readings into an indication that is easy to understand. The program moves on by itself as it notices what you did.",
