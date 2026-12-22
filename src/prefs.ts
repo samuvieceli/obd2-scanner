@@ -52,6 +52,8 @@ export interface Profile extends EngineSettings {
   fuelMethod: FuelMethod | null;
   /** Whether the first MAP-only question has been offered, including when skipped. */
   enginePromptSeen?: true;
+  /** "Decide later" was the answer: from then on, only a notice (link-optimization.ts). */
+  linkAskLater?: true;
   /** Fuel at the end of the last completed MAP cycle. */
   mapLastFuel?: FuelMix;
   /** Committed atomically with the correction. Checkpoints belong to this cycle only. */
@@ -206,6 +208,7 @@ export function parsePrefs(raw: unknown): Prefs {
       turbo,
       fuelMethod: merged.fuelMethod === "pid" || merged.fuelMethod === "maf" || merged.fuelMethod === "map" ? merged.fuelMethod : null,
       enginePromptSeen: merged.enginePromptSeen === true ? true : undefined,
+      linkAskLater: merged.linkAskLater === true ? true : undefined,
       tankStart: merged.tankStart === null || validFill(merged.tankStart) ? merged.tankStart : undefined,
       mapLastFuel: validFuelMix(merged.mapLastFuel) ? merged.mapLastFuel : undefined,
       makerModel: isText(merged.makerModel) ? merged.makerModel : null,

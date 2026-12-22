@@ -28,7 +28,7 @@ import type {
 } from "./api";
 import { isStringArray, readJson, removeKey, writeJson } from "./storage";
 
-export type Topic = "maker" | "connection" | "frame" | "findings" | "log" | "recording" | "live-keys" | "fuel-inputs" | "fuel-source" | "map-sample" | "session" | "playback" | "trip" | "seek" | "alerts" | "profile" | "link" | "units" | "dtcs" | "journey" | "journey-storage" | "history" | "car-save" | "test-state" | "prefs" | "quick-check" | "alert-rules" | "terminal";
+export type Topic = "maker" | "connection" | "frame" | "findings" | "log" | "recording" | "live-keys" | "fuel-inputs" | "fuel-source" | "map-sample" | "session" | "playback" | "trip" | "seek" | "alerts" | "profile" | "link" | "units" | "dtcs" | "journey" | "journey-storage" | "history" | "car-save" | "test-state" | "prefs" | "quick-check" | "drive-summary" | "alert-rules" | "terminal";
 
 export interface Series {
   t: number[];
@@ -335,7 +335,11 @@ export function readKeys(includeJourney = state.journeyActive && (!state.journey
     return state.extraKeys.length ? state.extraKeys.filter(supports) : problemPanelKeys(state.problemPanel, supports);
   }
   const out = new Set(state.liveKeys.filter(dashboardAllowsUnconfirmed() ? available : supports));
-  if (needsMapProbe()) for (const key of FUEL_INPUTS[2].keys) out.add(key);
+  if (needsMapProbe()) {
+    for (const key of FUEL_INPUTS[2].keys) out.add(key);
+    // The question about the engine waits for the car to be stopped.
+    if (supports("speed")) out.add("speed");
+  }
   const fuel = profile().fuel;
   const journeyFuel = state.journeyFuel?.fuel ?? fuel;
   const estimates = !isDieselFuel(fuel);

@@ -1,6 +1,6 @@
-// Post-trip summary card: opens by itself when the engine stops or the
-// connection ends after a drive of 2 minutes or more. The last summary can be
-// opened again from the dashboard's trip box.
+// Post-trip summary card: when the engine stops or the connection ends after a
+// drive of 2 minutes or more, a notice offers it without taking the screen. The
+// last summary can be opened again from the dashboard's trip box.
 import { activeAlerts } from "../alerts";
 import { CURRENCY, tripCost } from "../cost";
 import { fmtNum, getLang, pidText, t } from "../i18n";
@@ -25,6 +25,32 @@ export function lastDriveForProfile() {
 }
 
 let open: Modal | null = null;
+
+/** Finished drive waiting in the notice at the top of the window. */
+let notice: { summary: DriveSummary; shareable: boolean } | null = null;
+
+function setNotice(next: typeof notice) {
+  if (next === notice) return;
+  notice = next;
+  emit("drive-summary");
+}
+
+/** Draws the notice in the banner of the main window ("drive-summary" topic). */
+export function renderSummaryNotice(el: HTMLElement) {
+  el.hidden = !notice;
+  el.replaceChildren();
+  if (!notice) return;
+  const { summary: s, shareable } = notice;
+  const distance = s.distanceKm > 0.05 ? `, ${fmtNum(toDisplay("km", s.distanceKm), 1)} ${displayUnit("km")}` : "";
+  el.append(
+    h("span", { class: "grow" }, t("summary.notice", { drive: duration(s.runningS) + distance })),
+    button(t("summary.view"), () => {
+      setNotice(null);
+      showSummary(s, shareable && !notSaving());
+    }, "primary"),
+    button(t("common.close"), () => setNotice(null), "ghost"),
+  );
+}
 
 const duration = (s: number) => {
   const m = Math.round(s / 60);
@@ -150,8 +176,8 @@ function finished(s: DriveSummary | undefined) {
     s = lastDrive;
   }
   emit("trip");
-  // A jump in a replay passes over old drives: keep them without a pop-up.
-  if (!isSeeking()) showSummary(s, !unsaved && !state.playback);
+  // A jump in a replay passes over old drives: keep them without a notice.
+  if (!isSeeking()) setNotice({ summary: s, shareable: !unsaved && !state.playback });
 }
 
 export function initDriveSummary(): () => void {
@@ -168,6 +194,7 @@ export function initDriveSummary(): () => void {
       const wasStarted = drive.started;
       const result = drive.push(dt, now, trip.lph, playbackTimeMs(), state.speedReadT, state.sampleTimes.battery_voltage);
       if (!wasStarted && drive.started) {
+        setNotice(null);
         const p = profile();
         // A drive that starts before the car's profile is settled (or of a car
         // the person chose not to save) is shown but not kept.
@@ -204,6 +231,7 @@ export function initDriveSummary(): () => void {
     on("playback", () => {
       if (!!state.playback !== replaying) {
         replaying = !!state.playback;
+        setNotice(null);
         drive.reset();
         origin = null;
         lastT = null;
@@ -213,6 +241,7 @@ export function initDriveSummary(): () => void {
   return () => {
     offs.forEach((f) => f());
     closeSummary();
+    setNotice(null);
     drive.reset();
     origin = null;
     lastT = null;
