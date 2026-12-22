@@ -738,11 +738,11 @@ flowchart LR
     out --> ask(["Ask an AI<br/>copies question + Markdown for review"])
 ```
 
-### Developer Mode (RAM collector)
+### Developer Mode (events in memory and diary)
 
 History checks the copied files before publishing diary metadata. The source retains its owner until cleanup ends. On restart, the program compares remaining files with the archived copies and keeps both if they differ. Profile deletion checks recordings, diaries and pending saves before removing the first item.
 
-Disabled by default under **Settings → Developer Mode**. When enabled, `PreConnectRing` (256 KiB / 512 events before connecting) and `SessionDebugCollector` record connection events, live reads and 5 s `perf` summaries **in RAM only**. From the Developer Mode window you can filter and manually save the diary (and in real sessions, an optional debug archive can be saved in history). In Demo mode (P18) nothing is captured or written.
+Every real connection keeps the important events in memory (`PreConnectRing`, 256 KiB / 512 events before connecting, and `SessionDebugCollector`, with 5 s `perf` summaries); they are kept along with the recording. **Debug mode**, off by default and shown by **Developer Mode** in Settings, also writes a diary to `depuracao/` (saved every second, up to 50 MB per session and 200 MB in total; it turns itself off after 7 days). In Demo mode (P18) nothing is captured or written.
 
 ```mermaid
 flowchart LR
@@ -750,9 +750,9 @@ flowchart LR
     perf["5 s perf summary<br/>(LinkStatsTracker + LivePollGuard)"] --> ring
     ui["Screens, commands and alerts"] --> ring
     ring --> filter["Global privacy filter<br/>(private / full)"]
-    filter --> view["Developer Mode window<br/>(debuglog.ts / filtered reader)"]
+    filter --> view["Diary in depuracao/<br/>(only with Debug mode on)"]
     sessionChoice["Choose one recorded session"] --> mdSession["Export one Markdown file"]
-    view -- "Save manually" --> disk[("historico/&lt;uuid&gt;/ (Kind::Debug)<br/>or .md / .jsonl file")]
+    view -- "Keep in History or export" --> disk[("historico/&lt;uuid&gt;/ (Kind::Debug)<br/>or .md / .jsonl file")]
 ```
 
 ### Data checked on the way in and out

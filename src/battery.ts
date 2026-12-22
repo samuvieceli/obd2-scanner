@@ -29,8 +29,8 @@
 // - crank:  ≥ 10.0 V good, 9.6–10.0 worn, < 9.6 weak (the classic 9.6 V
 //           load-test limit).
 // - charge: 13.2–14.8 V normal. Many recent cars manage the alternator
-//           ("smart charging") and sit at 12.8–13.2 V on purpose when the
-//           battery is full, so that range is only "attention". Below 12.8 V
+//           ("smart charging") and sit at 12.6–13.2 V on purpose when the
+//           battery is full, so that range is only "attention". Below 12.6 V
 //           the battery is being drained; above 15.2 V the regulator lets
 //           through too much voltage.
 //

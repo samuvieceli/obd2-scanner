@@ -95,6 +95,29 @@ describe("Settings screen on a real page", () => {
     }
   });
 
+  it("keeps the unit presets reachable with Tab when the units are mixed", async () => {
+    const { saveUnits, UNIT_PRESETS, units } = await import("./units");
+    const { mount } = await import("./views/settings");
+    const before = { ...units() };
+    const stops = (root: HTMLElement) => {
+      const group = [...root.querySelectorAll<HTMLElement>("[role='radiogroup']")].find((g) => !g.classList.contains("theme-grid") && g.querySelector("button[role='radio']"))!;
+      return [...group.querySelectorAll<HTMLButtonElement>("button")].map((b) => b.tabIndex);
+    };
+    const root = document.getElementById("app")!;
+    for (const [mixed, expected] of [[true, 0], [false, 2]] as const) {
+      const preset = Object.values(UNIT_PRESETS)[expected];
+      const other = Object.values(UNIT_PRESETS).find((p) => p.speed !== preset.speed)!;
+      saveUnits(mixed ? { ...preset, speed: other.speed } : preset);
+      const unmount = mount(root);
+      const tabs = stops(root);
+      expect(tabs.filter((x) => x === 0)).toHaveLength(1);
+      expect(tabs[expected]).toBe(0);
+      unmount();
+      root.replaceChildren();
+    }
+    saveUnits(before);
+  });
+
   it("saves both limits of an alert typed one after the other, refuses a reversed range, and unmounts cleanly", async () => {
     const { setLang } = await import("./i18n");
     setLang("pt-BR");
