@@ -72,7 +72,7 @@ export function mount(root: HTMLElement) {
 
   const historyOffs: (() => void)[] = [];
   page.append(
-    section(t("sessions.recordingTitle"), h("p", { class: "muted" }, t("sessions.recordingIntro")), recBtn, statusBox),
+    section(t("sessions.recordingTitle"), h("p", null, t("sessions.when")), h("p", { class: "muted" }, t("sessions.recordingIntro")), recBtn, statusBox),
     historySection(historyOffs),
     section(
       t("sessions.open"),
