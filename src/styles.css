@@ -295,6 +295,7 @@ details.advanced, details.help { margin: 6px 0 14px; padding: 8px 12px; backgrou
 .findings { list-style: none; padding: 0; margin: 0 0 12px; display: flex; flex-direction: column; gap: 8px; }
 .finding { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 8px; background: var(--surface-2); font-size: 0.9rem; line-height: 1.4; }
 .finding-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.finding-body > .btn { align-self: flex-start; }
 .finding-causes summary { font-weight: 600; font-size: 0.85rem; padding: 2px 0; color: var(--muted); }
 .finding-causes ol { margin: 4px 0 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
 .finding-causes p { margin: 4px 0 0; }
@@ -701,6 +702,7 @@ dialog.modal.report-overlay::backdrop { background: rgb(0 0 0 / 0.55); }
 .journey-check.check-bad { border-color: color-mix(in srgb, var(--danger) 60%, transparent); }
 .check-item { display: flex; gap: 10px; align-items: baseline; line-height: 1.45; }
 .check-icon { flex: none; width: 1.4em; text-align: center; font-weight: 700; }
+.check-item .btn { flex: none; }
 .check-item.check-ok .check-icon { color: var(--ok); }
 .check-item.check-warn .check-icon { color: var(--warn); }
 .check-item.check-bad .check-icon { color: var(--danger); }

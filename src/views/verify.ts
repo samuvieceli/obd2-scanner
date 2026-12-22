@@ -1,0 +1,68 @@
+// "Conferir": from a problem on screen to the place that confirms it, a guided
+// test or a dashboard panel with the readings that matter.
+import { api, type Finding } from "../api";
+import { presetKeys, type PresetId } from "../presets";
+import { t } from "../i18n";
+import { isSupported, readKeys, setDashboardPanel, state } from "../store";
+import { button, errorText, toast } from "../ui";
+import { openGuidedTest, type GuidedTestId } from "./guided";
+
+export type VerifyTarget = { test: GuidedTestId } | { panel: PresetId };
+
+const BATTERY: VerifyTarget = { test: "battery" };
+const COOLING: VerifyTarget = { panel: "cooling" };
+const TRIMS: VerifyTarget = { test: "trims" };
+const O2: VerifyTarget = { test: "o2" };
+const IDLE: VerifyTarget = { panel: "idle" };
+const AIR: VerifyTarget = { panel: "airflow" };
+
+/** Findings that something on the screen can confirm. The others have no button. */
+const TARGETS: Record<string, VerifyTarget> = {
+  coolant_overheat: COOLING, coolant_high: COOLING, coolant_low_thermostat: COOLING, coolant_drops_driving: COOLING,
+  coolant_sensor_open: COOLING, coolant_sensor_short: COOLING, coolant_sensor_implausible: COOLING,
+  mixture_unverified: TRIMS, mixture_lean: TRIMS, mixture_very_lean: TRIMS, mixture_rich: TRIMS, mixture_very_rich: TRIMS,
+  charging_low: BATTERY, charging_smart: BATTERY, charging_high: BATTERY,
+  battery_low: BATTERY, battery_partial: BATTERY, cranking_voltage_low: BATTERY,
+  idle_high: IDLE, idle_low: IDLE, idle_unstable: IDLE, idle_vacuum_low: IDLE,
+  map_baro_mismatch: AIR, maf_no_signal: AIR, intake_hot: AIR, intake_sensor_open: AIR, intake_sensor_implausible: AIR,
+  o2_not_switching: O2, catalyst_efficiency_suspect: O2, o2_rear_stuck_lean: O2,
+  catalyst_overheat: { panel: "emissions" },
+};
+
+/** Where a finding is confirmed, or `null` when the program has no place for it. */
+export function verifyTarget(id: string): VerifyTarget | null {
+  const m = /^(.*)_b([1-4])$/.exec(id);
+  const target = TARGETS[m ? m[1] : id] ?? null;
+  // The fuel trim map only measures bank 1.
+  return target === TRIMS && m && m[2] !== "1" ? { panel: "injection" } : target;
+}
+
+const panelKeys = (id: PresetId) => presetKeys(id, (key) => !state.adapter || isSupported(key), state.catalog.map((m) => m.key));
+
+/** Opens the Live dashboard on a ready-made panel. */
+export function openPanel(id: PresetId) {
+  const keys = panelKeys(id);
+  if (keys.length) {
+    setDashboardPanel(keys, false, null, id);
+    if (state.connection === "connected") {
+      void api.setLive(readKeys(), state.polling, undefined, state.connectionId).catch((e) => toast(errorText(e), "error"));
+    }
+  }
+  location.hash = "#/dashboard";
+}
+
+export function openVerify(target: VerifyTarget) {
+  if ("test" in target) openGuidedTest(target.test);
+  else openPanel(target.panel);
+}
+
+/** The "Conferir" button of a finding; none when its panel is empty or already on screen. */
+export function verifyButton(f: Finding): HTMLButtonElement | null {
+  const target = verifyTarget(f.id);
+  if (!target) return null;
+  if ("panel" in target && (!panelKeys(target.panel).length || state.dashboardPreset === target.panel && !state.problemPanel)) return null;
+  const where = t("test" in target ? `guided.tabs.${target.test}` : `dashboard.preset.${target.panel}.name`);
+  return button(t("findings.verify"), () => openVerify(target), "ghost", {
+    class: "btn btn-ghost btn-sm", "data-focus-id": `verify:${f.id}`, title: t("findings.verifyWhere", { where }), "aria-label": `${t("findings.verify")}: ${where}`,
+  });
+}

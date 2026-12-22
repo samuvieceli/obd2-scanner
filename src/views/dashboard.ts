@@ -7,6 +7,7 @@ import { confirmedParameterKeys, dashboardAllowsUnconfirmed, DEFAULT_KEYS, displ
 import { warmBadge, busy, button, clear, confirmSheet, displayValue, errorText, fmtValue, h, infoTip, notConnected, pidMatches, pidPickerText, pidTip, preserveFocus, toast, unitOf } from "../ui";
 import type { Category } from "../api";
 import { findingList } from "./findings";
+import { verifyButton } from "./verify";
 import { makerPicker } from "./maker-picker";
 import { checkMakerSupport } from "../maker";
 import { diagnosticParameterMode, PARAMETER_MODES, type ParameterMode } from "./parameter-modes";
@@ -1005,13 +1006,25 @@ export function mount(root: HTMLElement) {
     }
   };
 
+  // New findings arrive every second: a redraw between press and release would
+  // lose the click, so it waits for the release.
+  let pressing = false;
+  findingsBox.addEventListener("pointerdown", () => { pressing = true; });
+  const release = () => {
+    if (!pressing) return;
+    pressing = false;
+    setTimeout(renderFindings);
+  };
   const renderFindings = () => {
+    if (!pressing) preserveFocus(findingsBox, drawFindings);
+  };
+  const drawFindings = () => {
     clear(findingsBox);
     const status = state.playback?.findingsStatus;
     if (status === "pending" || status === "unavailable") {
       const message = status === "pending" ? t("playback.findingsPending") : t("playback.findingsUnavailable");
       findingsBox.append(h("p", { role: "status", class: "muted" }, message));
-    } else findingsBox.append(findingList(state.findings));
+    } else findingsBox.append(findingList(state.findings, state.playback ? undefined : verifyButton));
   };
 
   const side = h(
@@ -1087,6 +1100,7 @@ export function mount(root: HTMLElement) {
     on("live-keys", renderPresets),
     on("live-keys", renderProblem),
     on("live-keys", renderPanelLayout),
+    on("live-keys", renderFindings),
     on("journey", renderProblem),
     on("live-keys", () => refreshPicker()),
     on("maker", () => {
@@ -1114,9 +1128,13 @@ export function mount(root: HTMLElement) {
     }),
   ];
   window.addEventListener("keydown", closePickerOnEscape);
+  window.addEventListener("pointerup", release);
+  window.addEventListener("pointercancel", release);
   void autoStartReading();
   return () => {
     window.removeEventListener("keydown", closePickerOnEscape);
+    window.removeEventListener("pointerup", release);
+    window.removeEventListener("pointercancel", release);
     makerProbe?.abort();
     makerProbe = null;
     offs.forEach((f) => f());

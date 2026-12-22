@@ -7,10 +7,12 @@
 import { diagnosticRequest, readingContext, type ReadingContext } from "../reading-context";
 import { api } from "../api";
 import { countCodes } from "../dtc-count";
+import { readFreezeWithCodes } from "../freeze";
 import { getLang, t } from "../i18n";
 import { ENGINE_RUNNING_RPM, evaluate, overall, type CheckItem } from "../precheck";
 import { emit, hasActiveTest, isSupported, readKeys, recentValues, setTestActive, state } from "../store";
-import { errorText, h, toast } from "../ui";
+import { button, errorText, h, toast } from "../ui";
+import { openVerify, type VerifyTarget } from "./verify";
 
 export interface QuickCheck {
   at: number;
@@ -136,6 +138,8 @@ async function finish(values: Record<string, number>, sameLink: () => boolean): 
     state.dtcs = dtcs;
     emit("dtcs");
   }
+  await readFreezeWithCodes(dtcs);
+  if (!sameLink() || !latest()) return null;
   const readiness = await api.readReadiness().catch(() => null);
   if (!sameLink() || !latest()) return null;
   return evaluate({
@@ -166,6 +170,24 @@ function secondsSinceStart(): number | undefined {
 
 const CHECK_ICON = { ok: "✓", warn: "!", bad: "✗", unknown: "?" } as const;
 
+const VERIFY: Partial<Record<CheckItem["id"], VerifyTarget>> = {
+  battery: { test: "battery" },
+  alternator: { test: "battery" },
+  coolant: { panel: "cooling" },
+};
+
+/** Each problem leads to where it is explained or confirmed. */
+function checkAction(item: CheckItem, items: CheckItem[]): HTMLElement | null {
+  if (item.status !== "bad" && item.status !== "warn") return null;
+  const target = VERIFY[item.id];
+  if (target) {
+    return button(t(`journey.check.actions.${"test" in target ? "battery" : "coolant"}`), () => openVerify(target), "ghost", { class: "btn btn-ghost btn-sm" });
+  }
+  // The light is on because of the codes: one button for both.
+  if (item.id === "mil" && items.some((i) => i.id === "codes" && (i.status === "bad" || i.status === "warn"))) return null;
+  return h("a", { class: "btn btn-ghost btn-sm", href: "#/diagnostics" }, t("journey.check.actions.codes"));
+}
+
 export function checkView(c: { at: number; items: CheckItem[] }): HTMLElement {
   const all = overall(c.items);
   return h(
@@ -176,7 +198,7 @@ export function checkView(c: { at: number; items: CheckItem[] }): HTMLElement {
       "ul",
       { class: "plain-list" },
       c.items.map((i) =>
-        h("li", { class: `check-item check-${i.status}` }, h("span", { class: "check-icon", "aria-hidden": "true" }, CHECK_ICON[i.status]), t(`journey.check.items.${i.id}.${i.variant ?? i.status}`, i.params)),
+        h("li", { class: `check-item check-${i.status}` }, h("span", { class: "check-icon", "aria-hidden": "true" }, CHECK_ICON[i.status]), h("span", null, t(`journey.check.items.${i.id}.${i.variant ?? i.status}`, i.params)), checkAction(i, c.items)),
       ),
     ),
     h("p", { class: "muted small" }, t("journey.check.note")),
