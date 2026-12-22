@@ -1355,7 +1355,10 @@ const ptBR = {
     max: "No máximo {n} valores ao mesmo tempo.",
   },
   dashboard: {
-    presets: "Painéis prontos:",
+    presets: "Painéis prontos",
+    panelNow: "Painel:",
+    switchPanel: "Trocar painel",
+    panelOther: "Personalizado",
     savedPanels: {
       group: "Meus painéis",
       save: "Salvar painel",
@@ -1391,7 +1394,7 @@ const ptBR = {
     },
     preset: {
       selected: { name: "Selecionados", help: "Volta aos parâmetros da sua última seleção manual." },
-      full: { name: "Completo", help: "Todos os parâmetros que o carro informa. Clicar de novo num painel pronto já escolhido também volta para este." },
+      full: { name: "Completo", help: "Todos os parâmetros que o carro informa." },
       daily: { name: "Visão geral", help: "Velocidade, rotação, temperatura, tensão da bateria, nível de combustível e sinais para calcular o consumo." },
       engine: { name: "Motor e ignição", help: "Rotação, carga, avanço de ignição, borboleta, pedal, temperatura do motor e velocidade." },
       idle: { name: "Marcha lenta", help: "Rotação, carga, correções de combustível, ar admitido, avanço, borboleta e temperatura, para ver se a marcha lenta está estável." },

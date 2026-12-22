@@ -100,20 +100,38 @@ function mount(mountView: typeof mountDashboard) {
   return (id: string) => root.querySelector<HTMLButtonElement>(`button[data-preset="${id}"]`)!;
 }
 
-it("keeps the selected dashboard preset and keyboard focus when presets share all their signals", () => {
+it("opens the panel list, applies the chosen panel and gives the focus back to the button", () => {
   const button = mount(mountDashboard);
-  expect(button("purge").textContent).toBe(t("dashboard.preset.purge.name"));
-  button("purge").focus();
+  const open = document.querySelector<HTMLButtonElement>('[data-debug-action="switch-dashboard-panel"]')!;
+  const list = document.getElementById(open.getAttribute("aria-controls")!)!;
+  expect(list.hidden).toBe(true);
+  open.click();
+  expect(list.hidden).toBe(false);
+  expect(open.getAttribute("aria-expanded")).toBe("true");
+  // Each panel says what it is for, in the list and beside the name of the one in use.
+  expect(button("purge").textContent).toBe(t("dashboard.preset.purge.name") + t("dashboard.preset.purge.help"));
+
   button("purge").click();
+  expect(list.hidden).toBe(true);
+  expect(document.activeElement).toBe(open);
+  expect(document.querySelector(".panel-now")!.textContent).toContain(t("dashboard.preset.purge.help"));
   expect(button("purge").getAttribute("aria-pressed")).toBe("true");
   expect(button("misfire").getAttribute("aria-pressed")).toBe("false");
-  expect(document.activeElement).toBe(button("purge"));
   expect(state.liveKeys).toEqual(["rpm", "engine_load"]);
 
-  (document.activeElement as HTMLButtonElement).click();
-  expect(button("full").getAttribute("aria-pressed")).toBe("true");
-  expect(button("purge").getAttribute("aria-pressed")).toBe("false");
+  // The panel in use: only closes the list, nothing is asked of the car.
+  open.click();
   expect(document.activeElement).toBe(button("purge"));
+  const calls = vi.mocked(api.setLive).mock.calls.length;
+  button("purge").click();
+  expect(list.hidden).toBe(true);
+  expect(button("purge").getAttribute("aria-pressed")).toBe("true");
+  expect(vi.mocked(api.setLive).mock.calls).toHaveLength(calls);
+
+  open.click();
+  document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  expect(list.hidden).toBe(true);
+  expect(document.activeElement).toBe(open);
 });
 
 it("collapses the dashboard parameter picker on Escape after any open dialog", () => {

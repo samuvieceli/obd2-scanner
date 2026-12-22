@@ -30,7 +30,7 @@ import { saveDiagnostics } from "../recording-diagnostics";
 import { currentHistoryVehicle, promptAfterRecording } from "../history";
 import { goToDisplacement } from "./engine-settings";
 import { recordingStoppedNotice } from "../recording-events";
-import { PRESETS, PROBLEM_IDS, matchPreset, presetAfterClick, presetKeys, problemPanelKeys, type PresetId, type ProblemId } from "../presets";
+import { PRESETS, PROBLEM_IDS, matchPreset, presetKeys, problemPanelKeys, type PresetId, type ProblemId } from "../presets";
 import { readText, writeText } from "../storage";
 import { openSavePanel, panelMenuButton } from "./dashboard-panels";
 
@@ -196,7 +196,31 @@ export function mount(root: HTMLElement) {
     "data-debug-action": "choose-dashboard-parameters", "aria-controls": picker.id, "aria-expanded": "false",
   });
 
+  // The panels wait in a list, so that the readings get the height of the window.
+  const panelList = h("div", { id: "dashboard-panel-list", class: "card panel-list", hidden: true });
+  const panelName = h("strong");
+  const panelHelp = h("span", { class: "muted small grow" });
+  const switchBtn = button(t("dashboard.switchPanel"), () => setPanelListOpen(Boolean(panelList.hidden)), "secondary", {
+    "data-debug-action": "switch-dashboard-panel", "aria-controls": panelList.id, "aria-expanded": "false",
+  });
+  const panelNow = h("div", { class: "panel-now" }, h("span", { class: "muted small" }, t("dashboard.panelNow")), panelName, panelHelp, switchBtn);
+
+  function setPanelListOpen(open: boolean) {
+    panelList.hidden = !open;
+    switchBtn.setAttribute("aria-expanded", String(open));
+    if (open) {
+      setPickerOpen(false);
+      (panelList.querySelector<HTMLElement>("[aria-pressed='true']") ?? panelList.querySelector<HTMLElement>("button:not([disabled])"))?.focus({ preventScroll: true });
+    }
+  }
+  /** After a choice: the list closes and the keyboard stays on the button that opened it. */
+  const closePanelList = () => {
+    setPanelListOpen(false);
+    switchBtn.focus({ preventScroll: true });
+  };
+
   function setPickerOpen(open: boolean) {
+    if (open) setPanelListOpen(false);
     picker.hidden = !open;
     chooseBtn.setAttribute("aria-expanded", String(open));
     if (open) renderPicker(true);
@@ -204,10 +228,15 @@ export function mount(root: HTMLElement) {
   }
 
   const closePickerOnEscape = (event: KeyboardEvent) => {
-    if (event.key !== "Escape" || event.defaultPrevented || picker.hidden || chooseBtn.hidden) return;
+    const listOpen = !panelList.hidden;
+    if (event.key !== "Escape" || event.defaultPrevented || !listOpen && (picker.hidden || chooseBtn.hidden)) return;
     if (event.target instanceof Element && event.target.closest("dialog, [role='dialog'][aria-modal='true']")) return;
     if (document.querySelector("dialog[open], [role='dialog'][aria-modal='true']:not([hidden])")) return;
     event.preventDefault();
+    if (listOpen) {
+      closePanelList();
+      return;
+    }
     setPickerOpen(false);
     chooseBtn.focus();
   };
@@ -410,8 +439,9 @@ export function mount(root: HTMLElement) {
   };
 
   // Ready-made layouts: one click replaces the chosen parameters.
-  const presetRow = h("div", { class: "chips preset-row", role: "group", "aria-label": t("dashboard.presets") });
-  const savedRow = h("div", { class: "chips preset-row", role: "group", "aria-label": t("dashboard.savedPanels.group"), hidden: true });
+  const presetRow = h("div", { class: "panel-options", role: "group", "aria-label": t("dashboard.presets") });
+  const savedRow = h("div", { class: "chips preset-row", role: "group", "aria-label": t("dashboard.savedPanels.group") });
+  panelList.append(h("h2", null, t("dashboard.presets")), presetRow, savedRow);
   const noticeRow = h("div", { class: "card row wrap", role: "status", hidden: true });
   const renderPresets = () => {
     const activeElement = document.activeElement;
@@ -424,33 +454,32 @@ export function mount(root: HTMLElement) {
     const panels = prefs().savedPanels;
     const activeTitle = state.problemPanel ? null : panels.find((panel) => panel.title === state.savedPanelTitle)?.title;
     const active = state.problemPanel || activeTitle ? undefined : state.selectedPanelActive ? "selected" : matchPreset(state.liveKeys, confirmed, all, state.dashboardPreset);
-    presetRow.append(h("span", { class: "muted small" }, t("dashboard.presets")));
+    panelName.textContent = state.problemPanel ? t(`dashboard.problem.panels.${state.problemPanel}.name`)
+      : activeTitle ?? t(active ? `dashboard.preset.${active}.name` : "dashboard.panelOther");
+    panelHelp.textContent = active ? t(`dashboard.preset.${active}.help`) : "";
     const ids = ["selected", ...Object.keys(PRESETS) as PresetId[]] as const;
     for (const id of ids) {
       const chip = h(
         "button",
         {
           type: "button",
-          class: `chip ${id === active ? "on" : ""}`,
+          class: `panel-option ${id === active ? "on" : ""}`,
           "aria-pressed": String(id === active),
           "data-preset": id,
-          title: t(`dashboard.preset.${id}.help`),
           disabled: id !== "selected" && !presetKeys(id, confirmed, all).length,
           onclick: async () => {
-            if (id === "selected") {
-              await applyPanel(state.selectedKeys, true);
-              return;
-            }
-            const preset = presetAfterClick(id, active === "selected" ? undefined : active);
-            await applyPanel(presetKeys(preset, confirmed, all), false, { preset });
+            closePanelList();
+            if (id === active) return;
+            if (id === "selected") await applyPanel(state.selectedKeys, true);
+            else await applyPanel(presetKeys(id, confirmed, all), false, { preset: id });
           },
         },
-        t(`dashboard.preset.${id}.name`),
+        h("strong", null, t(`dashboard.preset.${id}.name`)),
+        h("span", null, t(`dashboard.preset.${id}.help`)),
       );
       presetRow.append(chip);
       if (id === focusedPreset && !chip.disabled) chip.focus({ preventScroll: true });
     }
-    savedRow.hidden = false;
     savedRow.append(h("span", { class: "muted small" }, t("dashboard.savedPanels.group")));
     const currentKeys = state.liveKeys.filter(isLiveAvailable);
     savedRow.append(button(t("dashboard.savedPanels.save"), () => {
@@ -472,7 +501,10 @@ export function mount(root: HTMLElement) {
         "data-debug-action": "open-saved-dashboard",
         disabled: !available,
         title: available ? panel.title : t("dashboard.savedPanels.unavailable"),
-        onclick: () => void applyPanel(panel.keys, false, { savedTitle: panel.title }),
+        onclick: () => {
+          closePanelList();
+          void applyPanel(panel.keys, false, { savedTitle: panel.title });
+        },
       }, panel.title);
       const changed = (updated: SavedPanel | null) => {
         if (state.savedPanelTitle === panel.title) {
@@ -567,7 +599,10 @@ export function mount(root: HTMLElement) {
       return;
     }
     problemOpen = !problemOpen;
-    if (problemOpen) setPickerOpen(false);
+    if (problemOpen) {
+      setPickerOpen(false);
+      setPanelListOpen(false);
+    }
     renderProblem();
     if (problemOpen && !problemSelect.disabled) problemSelect.focus();
   }, "secondary", { "aria-controls": "dashboard-problem-panel" });
@@ -1009,8 +1044,8 @@ export function mount(root: HTMLElement) {
   renderToolbar();
   page.append(
     h("div", { class: "page-head" }, h("h1", null, t("dashboard.title"), " ", warmEl), h("div", { class: "toolbar" }, styleSeg, state.playback ? [] : [markButton(), problemButton, chooseBtn, recBtn, pollBtn])),
-    state.playback ? "" : presetRow,
-    state.playback ? "" : savedRow,
+    state.playback ? "" : panelNow,
+    state.playback ? "" : panelList,
     state.playback ? "" : noticeRow,
     state.playback ? "" : problemBox,
     picker,
