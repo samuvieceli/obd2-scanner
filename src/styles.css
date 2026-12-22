@@ -535,6 +535,14 @@ details.advanced, details.help { margin: 6px 0 14px; padding: 8px 12px; backgrou
 .legend-list { list-style: none; padding: 0; margin: 0; display: flex; gap: 16px; flex-wrap: wrap; }
 .trim-map thead th { text-align: center; }
 .trim-map thead th:first-child { text-align: left; }
+.panel-now { display: flex; align-items: center; gap: 4px 10px; flex-wrap: wrap; }
+.panel-now .grow { flex-basis: 16rem; }
+.panel-options { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 8px; margin-bottom: 14px; }
+.panel-option { display: flex; flex-direction: column; gap: 3px; padding: 9px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.panel-option span { font-size: 0.8rem; color: var(--muted); }
+.panel-option.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--surface)); }
+.panel-option:disabled { opacity: 0.5; cursor: default; }
+.panel-list .preset-row { margin-bottom: 0; }
 .preset-row { align-items: center; margin-bottom: 12px; }
 .daynight button { display: inline-flex; gap: 6px; align-items: center; }
 @media (max-width: 760px) { .daynight-text { display: none; } }

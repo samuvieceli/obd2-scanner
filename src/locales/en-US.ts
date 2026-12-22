@@ -1357,7 +1357,10 @@ const enUS: Messages = {
     max: "At most {n} values at the same time.",
   },
   dashboard: {
-    presets: "Ready layouts:",
+    presets: "Ready layouts",
+    panelNow: "Layout:",
+    switchPanel: "Change layout",
+    panelOther: "Custom",
     savedPanels: {
       group: "My layouts",
       save: "Save layout",
@@ -1393,7 +1396,7 @@ const enUS: Messages = {
     },
     preset: {
       selected: { name: "Selected", help: "Restore the parameters you last selected by hand." },
-      full: { name: "Full", help: "Every parameter the car reports. Clicking an already chosen preset again also comes back here." },
+      full: { name: "Full", help: "Every parameter the car reports." },
       daily: { name: "Overview", help: "Speed, RPM, temperature, battery voltage, fuel level, and signals for estimating fuel use." },
       engine: { name: "Engine and ignition", help: "RPM, engine load, ignition timing, throttle, pedal, engine temperature, and speed." },
       idle: { name: "Idle", help: "RPM, load, fuel trims, intake air, timing, throttle, and coolant temperature, to check that idle is steady." },

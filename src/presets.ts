@@ -2,8 +2,7 @@
 // preference; a group in brackets means "the first one this car supports".
 // Fuel consumption itself is shown by the trip computer, which needs fuel
 // rate, or air flow (MAF), or manifold pressure + intake temperature.
-// "Full" shows everything the car supports; clicking the active preset again
-// goes back to it.
+// "Full" shows everything the car supports.
 
 export type PresetId = "full" | "daily" | "engine" | "idle" | "misfire" | "purge" | "airflow" | "warmup" | "injection" | "turbo" | "cooling" | "electrical" | "emissions" | "trip";
 
@@ -66,11 +65,6 @@ export function matchPreset(keys: string[], supported: (key: string) => boolean,
     return p.length > 0 && p.length === keys.length && p.every((k) => keys.includes(k));
   };
   return preferred && matches(preferred) ? preferred : (Object.keys(PRESETS) as PresetId[]).find(matches);
-}
-
-/** What a click on preset `id` selects: the active one again goes back to "full". */
-export function presetAfterClick(id: PresetId, active: PresetId | undefined): PresetId {
-  return id === active ? "full" : id;
 }
 
 interface ProblemPanel {
