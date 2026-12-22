@@ -10,6 +10,7 @@ import { trackPlayback } from "../history-lifetime";
 import { startPlayback, stopPlayback } from "../playback";
 import { savingDiagnostics } from "../recording-diagnostics";
 import { openExternalRecordingReport, type HistoryEntry } from "../history";
+import { exampleButton } from "./example";
 import { toggleRecording } from "./dashboard";
 import { historySection } from "./history";
 import { canExportHistoryItem, canImportVehicleData, historyExportBlockReason, historyMutateBlockReason } from "../recording-owner";
@@ -82,6 +83,7 @@ export function mount(root: HTMLElement) {
         h("div", { class: "option" }, replayBtn, h("p", { class: "muted small" }, t("sessions.replayDesc"))),
         h("div", { class: "option" }, openBtn, h("p", { class: "muted small" }, t("sessions.openDesc"))),
         h("div", { class: "option" }, fileReportBtn, h("p", { class: "muted small" }, t("sessions.reportFileDesc"))),
+        h("div", { class: "option" }, exampleButton(), h("p", { class: "muted small" }, t("example.desc"))),
       ),
     ),
     h("p", { class: "muted" }, t("sessions.historyMoved"), " ", h("a", { href: "#/journey" }, t("nav.journey"))),

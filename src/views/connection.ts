@@ -15,6 +15,7 @@ import { loadMaker } from "../maker";
 import { currentHistoryVehicle } from "../history";
 import { applyLinkProfile, carIdentified, linkChoiceField, linkModeBadge, openLinkTestChoice } from "./link-optimization";
 import { DEMO_FAULTS, loadForm, PROTOCOLS, saveForm, type Kind } from "./connection-form";
+import { exampleButton } from "./example";
 import { checkView, quickCheckResult, quickCheckRunning, startQuickCheck } from "./quick-check";
 
 export { parseConnectionForm } from "./connection-form";
@@ -595,6 +596,7 @@ export function mount(root: HTMLElement) {
       h(
         "ol",
         null,
+        step("example", exampleButton("btn btn-ghost btn-sm")),
         step(
           "demo",
           connected || form.kind === "demo"
