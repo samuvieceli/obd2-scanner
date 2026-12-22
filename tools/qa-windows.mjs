@@ -42,6 +42,8 @@ async function testPlayback(page, data) {
   await page.keyboard.press("Escape");
   await report.waitFor({ state: "hidden" });
   console.log("Escape fecha o relatório com o foco dentro dele.");
+  // Replay and the file exports are built when the "Ações" menu opens.
+  await history.locator("summary").getByText("Ações", { exact: true }).click();
   await history.getByRole("button", { name: "Reproduzir gravação", exact: true }).click();
   const player = page.getByRole("slider", { name: "Posição na gravação" });
   await player.waitFor();
@@ -220,10 +222,18 @@ async function smoke(page, run, data, options) {
   await open("Painel ao vivo");
   console.log("Mini janela fechada com Escape e dimensões restauradas.");
 
+  // The ready-made panels live in a list behind "Trocar painel"; each option also
+  // carries its help text, so it is found by its title.
+  const panelOption = (name) => page.locator("#dashboard-panel-list button.panel-option")
+    .filter({ has: page.locator("strong").getByText(name, { exact: true }) });
+  const selectPanel = async (name) => {
+    await button("Trocar painel").click();
+    await panelOption(name).click();
+  };
   const boost = "Pressão de sobrealimentação medida – A";
   const manifold = "Pressão absoluta do coletor de admissão (MAP)";
   const ethanol = page.getByRole("article", { name: "Teor de álcool no combustível" });
-  await button("Admissão e turbo").click();
+  await selectPanel("Admissão e turbo");
   for (const name of [boost, manifold]) {
     await page.getByRole("article", { name, exact: true }).locator(".value").filter({ hasText: /\d/ }).waitFor();
   }
@@ -238,7 +248,7 @@ async function smoke(page, run, data, options) {
   await checkChartSizing(page);
   console.log("Gráficos ao vivo e das sondas conferidos em dois tamanhos de janela.");
   await open("Painel ao vivo");
-  await button("Injeção e combustível").click();
+  await selectPanel("Injeção e combustível");
   await ethanol.locator(".value").filter({ hasText: /\d/ }).waitFor();
   console.log("Pressões de turbo e coletor em painéis e gráficos e teor de etanol na injeção conferidos.");
 
@@ -257,7 +267,7 @@ async function smoke(page, run, data, options) {
   await button("Escolher parâmetros").click();
   console.log("Seletor antes da conexão e modos 01, 02, 06 e 09 conferidos.");
 
-  await button("Visão geral").click();
+  await selectPanel("Visão geral");
   await open("Gráficos");
   await button("Elétrica").click();
   await open("Painel ao vivo");
@@ -280,7 +290,7 @@ async function smoke(page, run, data, options) {
   await rpm.waitFor();
   await disableTrip.click();
   await enableTrip.waitFor();
-  assert.equal(await button("Visão geral").getAttribute("aria-pressed"), "true");
+  assert.equal(await panelOption("Visão geral").getAttribute("aria-pressed"), "true");
   await open("Gráficos");
   assert.equal(await button("Elétrica").getAttribute("aria-pressed"), "true");
   console.log("Busca de problemas, gráficos focados e restauração dos painéis conferidos.");
