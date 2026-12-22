@@ -4,6 +4,7 @@ Decisions already settled (`done` or `declined`) and lower-impact audit findings
 
 | Date | Topic | Decision requested | Recommendation | Status |
 | --- | --- | --- | --- | --- |
+| 2026-12-20 | Terminal | Should the terminal also block AT CFC0, AT IIA, AT IB and AT BI? | Keep current behavior (allowed). | done (2026-12-22: the owner decided to leave them allowed) |
 | 2026-12-03 | Interface | Should the trip summary open by itself and take the focus when the engine is turned off? | Show a notice with a "See summary" button instead of opening on top. | done |
 | 2026-12-05 | Feature expansion | Direct link from hints (`findings`) to the matching Focused Dashboard, Guided Test, or Chart? | Yes: reduces navigation friction by taking the user straight to the confirmation tool. | done |
 | 2026-12-03 | Interface | Night theme and control contrast | Checked secondary text on all three backgrounds. Adjusted the primary hover color and extended contrast and focus tests. | done |

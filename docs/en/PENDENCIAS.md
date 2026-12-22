@@ -33,6 +33,5 @@ The project's current status (beta version, next car test, owner actions) lives 
 | 2026-12-05 | Feature expansion | Support for manufacturer (`mfr_*`) and calculated (`calc_*`) parameters in alert rules plus a session alert history? (the black box mentioned before was removed in PR #221) | Yes: leverages channels already being read and avoids losing alerts after the notice leaves the screen. | open |
 | 2026-12-07 | Platforms | Implement and package a Windows ARM (ARM64) version of the app? | Yes: leverage the current Windows codebase via CI builds and test on ARM hardware (or release initially as experimental without physical hardware testing). | open |
 | 2026-12-07 | Platforms | Implement and package a Linux version (adapting PDF export, keep-screen-on, USB/Bluetooth permissions, and packaging)? | Yes, as a separate step after Windows x64, starting with virtual-machine testing and volunteer car validation before declaring stable support. | open |
-| 2026-12-20 | Terminal | Should the terminal also block AT CFC0, AT IIA, AT IB and AT BI? | Keep current behavior until we confirm which commands manual diagnostics require and test compatibility in the simulator. | open |
 
 Rows with status `done` or `declined` and the lower-impact audit findings live in `docs/en/PENDENCIAS-HISTORICO.md`. When a row is settled, move it there.

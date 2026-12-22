@@ -964,16 +964,6 @@ pub(super) fn remove_original_debug(
     Ok(())
 }
 
-pub(crate) fn keep_exported_recording(state: &AppState, id: &str) -> CmdResult<()> {
-    if !valid_uuid(id) {
-        return Ok(());
-    }
-    let _archive = lock_or_err(&state.history_io, "history_io")?;
-    let root = root(state).map_err(keep_failed)?;
-    let sid = format!("session:{id}");
-    keep_after_export(&root, &sid)
-}
-
 pub(crate) fn remove_debug_archives(
     state: &AppState,
     only: Option<&str>,

@@ -31,7 +31,6 @@ function session(end: number, adapter = "test"): Session {
 let dispose: (() => void) | undefined;
 function open(item?: HistoryEntry, adapter?: string) {
   state.viewSession = { name: item ? "A" : "B.json", session: session(item ? 2000 : 1000, adapter), archive: item };
-  vi.spyOn(api, "exportLastExcerpt").mockResolvedValue(undefined);
   vi.spyOn(api, "historyExportExcerpt").mockResolvedValue(undefined);
   vi.spyOn(api, "pickExport").mockResolvedValue("out");
   dispose = mount(document.body);
@@ -91,7 +90,6 @@ it.each(["csv", "csv_br", "json", "md"])("exports only the displayed archive ran
   button.click();
   await vi.waitFor(() => expect(button.disabled).toBe(false));
   expect(api.historyExportExcerpt).toHaveBeenCalledExactlyOnceWith(archive.id, format, "out", 0, 2000, true);
-  expect(api.exportLastExcerpt).not.toHaveBeenCalled();
 });
 
 it.each(["replace", "leave", "cancel"])("abandons the pending export on %s", async action => {
@@ -105,7 +103,6 @@ it.each(["replace", "leave", "cancel"])("abandons the pending export on %s", asy
   expect(api.pickExport).toHaveBeenCalledOnce();
   await vi.waitFor(() => expect(button.classList.contains("busy")).toBe(false));
   expect(api.historyExportExcerpt).not.toHaveBeenCalled();
-  expect(api.exportLastExcerpt).not.toHaveBeenCalled();
 });
 
 it("blocks an archived demo recording even after disconnect", () => {

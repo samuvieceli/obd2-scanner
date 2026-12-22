@@ -4,6 +4,7 @@ Decisões já resolvidas (`feita` ou `recusada`) e achados de menor potencial da
 
 | Data | Tema | Decisão pedida | Recomendação | Status |
 | --- | --- | --- | --- | --- |
+| 20/12/2026 | Terminal | Bloquear também AT CFC0, AT IIA, AT IB e AT BI? | Manter o comportamento atual (liberados). | feita (22/12/2026: o dono decidiu deixar liberados) |
 | 03/12/2026 | Interface | O resumo da viagem deve abrir sozinho e tomar o foco ao desligar o motor? | Mostrar um aviso com botão "Ver resumo" em vez de abrir por cima. | feita |
 | 05/12/2026 | Ampliação de funcionalidades | Ponte direta dos indícios (`findings`) para Painel Focado, Teste Guiado ou Gráfico correspondente? | Sim: reduz fricção de navegação levando o usuário direto ao instrumento de confirmação. | feita |
 | 03/12/2026 | Interface | Tema Noite e contraste nos controles | Texto secundário conferido nos três fundos. Cor do botão sob o ponteiro ajustada e testes de contraste e foco ampliados. | feita |
