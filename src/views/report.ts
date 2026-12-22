@@ -5,10 +5,11 @@
 import { fmtNum, getLang, msgs, pidText, t } from "../i18n";
 import { compareMode06, mode06Result } from "../mode06";
 import { escapeHtml as e, decimalsFor, displayValue, fmtValue, unitOf } from "../ui";
+import { countCodes } from "../dtc-count";
 import { dtcPatterns } from "../dtcpatterns";
 import { findingCausesHtml, findingText } from "./findings";
 import { fmtTest, monitorName, testName } from "./diagnostics";
-import type { AutoEvent, DiagnosticSnapshot, DtcInfo, RecordedEvent, RecordingReport, Severity } from "../api";
+import type { AutoEvent, DiagnosticSnapshot, DtcInfo, RecordedEvent, RecordingReport } from "../api";
 import type { HistoryBaseline } from "../history";
 import { makerInfoAdvice, needsMakerInfo } from "../dtcadvice";
 import { eventLabel } from "../recording-events";
@@ -144,48 +145,26 @@ function sameFuelContext(currentFuel: string | null | undefined, ethanolPct: num
   return cur !== null && base !== null && cur === base;
 }
 
-const SEVERITY_RANK: Record<Severity, number> = { ok: 0, info: 1, warning: 2, critical: 3 };
-
-function peakSeverity(findings: RecordingReport["findings"]): Severity {
-  let best: Severity = "ok";
-  for (const f of findings) {
-    if (SEVERITY_RANK[f.severity] > SEVERITY_RANK[best]) best = f.severity;
-  }
-  return best;
-}
-
-function executiveSummaryHtml(r: RecordingReport, startDtcs: DiagnosticSnapshot["dtcs"], endDtcs: DiagnosticSnapshot["dtcs"], linkStats: DiagnosticSnapshot["link_stats"]): string {
-  const codeSet = new Set<string>();
+/** Opens the report with the conclusion: what is serious, what needs attention and whether the car has codes. */
+function executiveSummaryHtml(r: RecordingReport, startDtcs: DiagnosticSnapshot["dtcs"], endDtcs: DiagnosticSnapshot["dtcs"]): string {
   const reads = [startDtcs, endDtcs].filter((x) => x !== undefined);
-  for (const snap of reads) {
-    for (const c of [...snap.stored, ...snap.pending]) codeSet.add(c.code);
-  }
+  const codes = countCodes(...reads);
   // "No codes" only when there was a read and it came in full.
   const fullRead = reads.length > 0 && reads.every((x) => complete(x, "stored") && complete(x, "pending"));
-  const sentences: string[] = [
-    t("report.execTripLine", {
-      duration: clock(r.duration_s),
-      frames: fmtNum(r.frames, 0),
-      adapter: r.adapter.trim() || "ELM327",
-    }),
-    codeSet.size > 0
-      ? t("report.execCodesSome", { count: codeSet.size })
-      : fullRead ? t("report.execCodesNone") : t("report.execCodesUnknown"),
-    r.findings.length > 0
-      ? t("report.execFindingsSome", {
-          count: r.findings.length,
-          severity: t(`report.severity.${peakSeverity(r.findings)}`),
-        })
-      : t("report.execFindingsNone"),
-  ];
-  if (linkStats) {
-    sentences.push(t("report.execLinkNote", {
-      rate: fmtNum(linkStats.rate_hz, 1),
-      timeouts: fmtNum(linkStats.timeouts, 0),
-      retries: fmtNum(linkStats.retries, 0),
-    }));
-  }
-  return `<section class="exec-summary"><h2>${e(t("report.execSummary"))}</h2><p>${e(sentences.join(" "))}</p></section>`;
+  const codesText = codes.confirmed && codes.pending ? t("report.execCodesBoth", { n: codes.confirmed, p: codes.pending })
+    : codes.confirmed ? t("report.execCodesConfirmed", { n: codes.confirmed })
+    : codes.pending ? t("report.execCodesPending", { p: codes.pending })
+    : t(fullRead ? "report.execCodesNone" : "report.execCodesUnknown");
+  const group = (severity: "critical" | "warning") => {
+    const list = r.findings.filter((f) => f.severity === severity);
+    return list.length
+      ? `<h3 class="sev-${severity}">${e(t(`report.severity.${severity}`))}</h3><ul>${list.map((f) => `<li>${e(findingText(f))}</li>`).join("")}</ul>`
+      : "";
+  };
+  const serious = group("critical") + group("warning");
+  // Too few readings is not the same as a car without problems.
+  const findings = serious || `<p>${e(t(r.frames ? "report.execFindingsNone" : "report.noReadings"))}</p>`;
+  return `<section class="exec-summary"><h2>${e(t("report.execSummary"))}</h2>${findings}<p>${e(codesText)}</p></section>`;
 }
 
 function correlationsHtml(r: RecordingReport, startDtcs: DiagnosticSnapshot["dtcs"], endDtcs: DiagnosticSnapshot["dtcs"], linkStats: DiagnosticSnapshot["link_stats"]): string {
@@ -298,7 +277,7 @@ export function buildReportHtml(r: RecordingReport, name?: string, opts?: Report
   const notSaved = `<p class="muted">${e(t(diag.length ? "report.notRead" : "report.notSaved"))}</p>`;
 
   // Executive summary
-  parts.push(executiveSummaryHtml(r, startDtcs, endDtcs, linkStats));
+  parts.push(executiveSummaryHtml(r, startDtcs, endDtcs));
 
   // Recording
   const started = r.started_at_unix_ms ? new Date(r.started_at_unix_ms).toLocaleString(lang) : "—";
