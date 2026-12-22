@@ -816,7 +816,6 @@ pub fn run() {
             history::history_export_excerpt,
             history::history_rename_profile,
             history::history_remove_profile_data,
-            export_last_excerpt,
             files::pick_recording,
             files::pick_export,
             files::load_session,
