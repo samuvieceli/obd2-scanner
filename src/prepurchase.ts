@@ -370,8 +370,10 @@ function trims(d: CheckData): CheckItem {
 
 /** Mode 06 hints for one subject: misfire, catalyst or O2 sensors. */
 function mode06Item(d: CheckData, id: "misfire" | "catalyst" | "o2", groups: string[], prefix: string): CheckItem {
+  // The step was skipped or the read failed: nobody asked the car yet.
+  if (!d.mode06) return item(id, "engine", "unknown", {}, "notRead");
   // Results the program cannot scale (unknown unit) cannot pass either.
-  const list = d.mode06 ?? [];
+  const list = d.mode06;
   const relevant = list.filter(r => groups.includes(r.group));
   const mine = relevant.filter(r => r.scaled);
   if (!mine.length) return item(id, "engine", "unknown", {}, "notSupported");
@@ -487,21 +489,29 @@ export function mergeFindings(into: Finding[], more: Finding[]): Finding[] {
 // ---------------------------------------------------------------------------
 // Idle: fuel trims averaged over the closed-loop samples
 
+/** Fuel trims read without interruption (short + long term, in %). */
+interface Stretch { first: number; last: number; sum: number; n: number }
+const emptyStretch = (): Stretch => ({ first: 0, last: -Infinity, sum: 0, n: 0 });
+const stretchSeconds = (s: Stretch) => Math.max(0, s.last - s.first);
+/** The longer of two stretches; the newer one when they last the same. */
+const longest = (old: Stretch, now: Stretch) => (now.n && stretchSeconds(now) >= stretchSeconds(old) ? now : old);
+
 export class IdleCollector {
   private start: number | undefined;
-  private banks = [0, 1].map(() => ({ first: 0, last: -Infinity, sum: 0, n: 0 }));
+  private banks = [0, 1].map(() => ({ stretch: emptyStretch(), best: emptyStretch(), broken: false }));
 
   private add(i: number, t: number, short?: number, long?: number) {
     if (short === undefined || long === undefined || !Number.isFinite(short + long)) return;
     const b = this.banks[i];
-    if (t <= b.last) return;
-    if (t - b.last > 3) {
-      b.sum = b.n = 0;
-      b.first = t;
+    if (t <= b.stretch.last) return;
+    if (b.broken || t - b.stretch.last > 3) {
+      b.best = longest(b.best, b.stretch);
+      b.stretch = { ...emptyStretch(), first: t };
+      b.broken = false;
     }
-    b.last = t;
-    b.sum += short + long;
-    b.n++;
+    b.stretch.last = t;
+    b.stretch.sum += short + long;
+    b.stretch.n++;
   }
   maxCoolant: number | undefined;
   findings: Finding[] = [];
@@ -512,7 +522,7 @@ export class IdleCollector {
     const running = v.rpm !== undefined && v.rpm >= 400;
     const warm = v.closedLoop === undefined ? v.coolant !== undefined && v.coolant >= 70 : v.closedLoop >= 0.5;
     if (!running || !warm || (v.speed !== undefined && v.speed > 3)) {
-      for (const b of this.banks) b.last = -Infinity;
+      for (const b of this.banks) b.broken = true;
     }
     if (!running) return;
     this.start ??= t;
@@ -536,13 +546,15 @@ export class IdleCollector {
   }
 
   result(t: number | undefined): IdleData {
-    const [a, b] = this.banks;
+    // The longest steady stretch: one touch on the throttle at the end must
+    // not throw away the minutes measured before it.
+    const [a, b] = this.banks.map((x) => longest(x.best, x.stretch));
     return {
       seconds: Math.round(this.elapsed(t)),
       trimB1: a.n ? a.sum / a.n : undefined,
       trimB2: b.n ? b.sum / b.n : undefined,
       bankSamples: [a.n, b.n],
-      bankSeconds: [Math.max(0, a.last - a.first), Math.max(0, b.last - b.first)],
+      bankSeconds: [stretchSeconds(a), stretchSeconds(b)],
       trimSamples: Math.max(a.n, b.n),
       maxCoolant: this.maxCoolant,
       findings: this.findings,

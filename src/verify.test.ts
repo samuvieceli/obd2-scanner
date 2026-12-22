@@ -93,4 +93,16 @@ describe("moment of the fault", () => {
     await readFreezeWithCodes(codes([dtc]));
     expect(state.freeze).toBe(f);
   });
+
+  it("drops the frame of a code that is gone, but not after an incomplete read", async () => {
+    const f = { ...frame({ speed: 80 }), dtc };
+    state.freeze = f;
+    await readFreezeWithCodes({ ...codes([]), storedAvailable: false });
+    expect(state.freeze).toBe(f);
+    mocks.readFreezeFrame.mockRejectedValueOnce(new Error("NO DATA"));
+    await readFreezeWithCodes(codes([dtc]));
+    expect(state.freeze).toBe(f);
+    await readFreezeWithCodes(codes([]));
+    expect(state.freeze).toBeNull();
+  });
 });

@@ -246,6 +246,13 @@ describe("pre-purchase check", () => {
   });
 });
 
+it("Mode 06 not read is not the same as a car that does not report it", () => {
+  const texts = (mode06: CheckData["mode06"]) =>
+    evaluate({ ...healthy(), mode06 }).filter((i) => ["misfire", "catalyst", "o2"].includes(i.id)).map((i) => i.text);
+  expect(texts(undefined)).toEqual(["notRead", "notRead", "notRead"]);
+  expect(texts([])).toEqual(["notSupported", "notSupported", "notSupported"]);
+});
+
 describe("idle collector", () => {
   it("ignores invalid coolant samples and never reports a negative duration", () => {
     const collector = new IdleCollector();
@@ -276,6 +283,19 @@ describe("idle collector", () => {
     c.push(0, { rpm: 800, coolant: 50, stft1: 10, ltft1: 10 });
     c.push(1, { rpm: 800, coolant: 85, stft1: 1, ltft1: 1 });
     expect(c.result(1).trimB1).toBe(2);
+  });
+
+  it("one reading out of condition at the end keeps the minutes measured before it", () => {
+    const c = new IdleCollector();
+    for (let t = 0; t <= 60; t++) c.push(t, { rpm: 800, speed: 0, coolant: 90, stft1: 1, ltft1: 2, closedLoop: 1 });
+    c.push(61, { rpm: 1500, speed: 0, coolant: 90, stft1: 20, ltft1: 2, closedLoop: 0 });
+    expect(c.result(61)).toMatchObject({ trimB1: 3, bankSeconds: [60, 0], bankSamples: [61, 0] });
+    // A short stretch after it does not replace the long one.
+    c.push(62, { rpm: 800, speed: 0, coolant: 90, stft1: 9, ltft1: 9, closedLoop: 1 });
+    expect(c.result(62)).toMatchObject({ trimB1: 3, bankSeconds: [60, 0] });
+    // A longer one does.
+    for (let t = 63; t <= 140; t++) c.push(t, { rpm: 800, speed: 0, coolant: 90, stft1: 9, ltft1: 9, closedLoop: 1 });
+    expect(c.result(140)).toMatchObject({ trimB1: 18, bankSeconds: [78, 0] });
   });
 
   it("leaves out the mixture while the car moves", () => {
