@@ -210,7 +210,11 @@ export function debugSection(offs: (() => void)[]): HTMLElement {
     const sep = s.folder.includes("\\") ? "\\" : "/";
     const folderTarget = s.sessions.length ? `${s.folder.replace(/[\\/]+$/, "")}${sep}${s.sessions[0].id}` : s.folder;
     const folderBtn = button(t("debug.openFolder"), () =>
-      void revealItemInDir(folderTarget).catch((e) => toast(errorText(e), "error")),
+      // An older session is compacted into the history folder; its own folder is gone.
+      void (s.sessions.length ? api.historyRevealPath(`debug:${s.sessions[0].id}`) : Promise.reject())
+        .catch(() => folderTarget)
+        .then((path) => revealItemInDir(path))
+        .catch((e) => toast(errorText(e), "error")),
     );
     const deleteAll = button(t("debug.deleteAll"), async () => {
       const ok = await confirmSheet(t("debug.deleteAllConfirm"), {

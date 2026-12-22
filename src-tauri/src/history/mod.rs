@@ -15,6 +15,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use obd_ai::Privacy;
 use obd_ai::debug::collector::SessionDebugCollector;
 use obd_ai::debug::{self, read};
+use obd_core::interpret::Severity;
 use obd_core::report::RecordingReport;
 use obd_core::session::{Session, Snapshot};
 use obd_core::vin::normalize_vehicle_vin as vin;
@@ -293,7 +294,6 @@ pub(crate) struct EventSummary {
 
 impl EventSummary {
     fn from_session(session: &Session, report: Option<&RecordingReport>) -> Self {
-        let mut dtc_count = 0usize;
         let mut alert_count = 0usize;
         let mut codes = std::collections::BTreeSet::new();
         for ev in &session.events {
@@ -302,18 +302,21 @@ impl EventSummary {
             }
             if ev.kind == "alert" {
                 alert_count += 1;
-            } else if ev.kind.starts_with("dtc") {
-                dtc_count += 1;
-                if !ev.code.is_empty() {
-                    codes.insert(ev.code.clone());
-                }
+            } else if ev.kind.starts_with("dtc") && !ev.code.is_empty() {
+                codes.insert(ev.code.clone());
             }
         }
         Self {
-            dtc_count,
+            // Each code once, even when it went from pending to confirmed.
+            dtc_count: codes.len(),
             alert_count,
-            mark_count: session.marks.len(),
-            finding_count: report.map_or(0, |r| r.findings.len()),
+            mark_count: crate::recorder::person_marks(session),
+            finding_count: report.map_or(0, |r| {
+                r.findings
+                    .iter()
+                    .filter(|f| f.severity >= Severity::Warning)
+                    .count()
+            }),
             codes: codes.into_iter().take(12).collect(),
         }
     }
@@ -783,6 +786,31 @@ mod tests {
             profile_id: Some("default".into()),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn event_summary_counts_codes_marks_and_findings_once() {
+        let event = |t_ms, kind: &str, code: &str| obd_core::session::Event {
+            t_ms,
+            kind: kind.into(),
+            code: code.into(),
+            performance: None,
+        };
+        let session = Session {
+            events: vec![
+                event(10, "dtc_pending", "P0301"),
+                event(20, "dtc_stored", "P0301"),
+                event(30, "alert", "coolant_temp"),
+            ],
+            // The recorder marks each event; only the last one is of the person.
+            marks: vec![10, 20, 30, 40],
+            ..Session::default()
+        };
+        let summary = EventSummary::from_session(&session, None);
+        assert_eq!(summary.dtc_count, 1);
+        assert_eq!(summary.alert_count, 1);
+        assert_eq!(summary.mark_count, 1);
+        assert_eq!(summary.finding_count, 0);
     }
 
     #[test]

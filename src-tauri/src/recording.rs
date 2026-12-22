@@ -763,7 +763,8 @@ mod tests {
             perf.clone()
         ));
         assert_eq!(state.recorder.lock().unwrap().events().len(), 2);
-        assert_eq!(state.recorder.lock().unwrap().mark_count(), 2);
+        // The alert keeps its own mark, not counted as one of the person.
+        assert_eq!(state.recorder.lock().unwrap().mark_count(), 1);
 
         // 3. Reopened with another car (conn 11, rev 3, recording B): stale car-A events rejected.
         let _ = state.recorder.lock().unwrap().stop();

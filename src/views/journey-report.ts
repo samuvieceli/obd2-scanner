@@ -222,7 +222,7 @@ export function buildJourneyCsv(m: JourneyMeta, log: JourneyLog): string {
   const num = (x: number | null | undefined, d = 3) => (x === null || x === undefined || !Number.isFinite(x) ? "" : br ? String(+x.toFixed(d)).replace(".", ",") : String(+x.toFixed(d)));
   const quote = (s: string) => (/[;,"\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s);
   const unit = (k: string) => (baseUnitOf(k) ? ` (${baseUnitOf(k)})` : "");
-  const head = [t("journey.csv.time"), t("journey.csv.clock"), pidText("calc_fuel_flow").name, ...log.keys.map((k) => `${pidText(k).name}${unit(k)}`)];
+  const head = [t("journey.csv.time"), t("journey.csv.clock"), `${pidText("calc_fuel_flow").name} (L/h)`, ...log.keys.map((k) => `${pidText(k).name}${unit(k)}`)];
   const lines = [head.map(quote).join(sep)];
   const changes = m.clockChanges ?? [];
   let index = 0, offset = 0;

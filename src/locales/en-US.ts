@@ -495,6 +495,7 @@ const enUS: Messages = {
     debugHelp: "Debug mode is writing down everything the program does. Click to see it in Settings.",
   },
   connection: {
+    recordingSaved: "The recording was stopped and is in Recordings & reports → History.",
     title: "Adapter connection",
     intro: "Choose how your ELM327 adapter connects to this computer. No car nearby? Use demo mode.",
     types: {
@@ -1923,6 +1924,7 @@ const enUS: Messages = {
     newCodes: "Trouble codes compared at the start and end",
     newCodesFound: "These codes were read at the end and were absent from the start check.",
     noNewCodes: "No new codes in the end check.",
+    codesPromoted: "These codes were pending at the start and the computer confirmed them by the end.",
     codesStartUnavailable: "The trouble code check at the start is unavailable.",
     codesEndUnavailable: "The trouble code check at the end is unavailable.",
     codesStartPartial: "The trouble code check at the start is incomplete.",
@@ -1941,6 +1943,7 @@ const enUS: Messages = {
     execCodesNone: "No trouble codes at the start or at the end of the recording.",
     execCodesUnknown: "Trouble codes cannot be ruled out: the start/end check is missing or incomplete.",
     execFindingsNone: "No problem showed up in the readings of this recording.",
+    execFindingsInfo: "Nothing serious showed up in the readings of this recording. There are notes under \"Findings along the trip\", below.",
     severity: {
       critical: "Serious",
       warning: "Needs attention",

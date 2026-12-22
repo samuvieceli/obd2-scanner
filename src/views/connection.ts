@@ -412,6 +412,7 @@ export function markDisconnected() {
 
 export async function disconnectCurrent() {
   const previous = state.connectionId;
+  const saving = state.recording.recording && state.recording.frames > 0 && !notSaving();
   const attempt = ++state.connectionId;
   try {
     await api.disconnect();
@@ -429,6 +430,7 @@ export async function disconnectCurrent() {
     throw error;
   }
   if (state.connectionId === attempt) markDisconnected();
+  if (saving) toast(t("connection.recordingSaved"), "ok");
 }
 
 export function mount(root: HTMLElement) {

@@ -165,7 +165,8 @@ function executiveSummaryHtml(r: RecordingReport, startDtcs: DiagnosticSnapshot[
   };
   const serious = group("critical") + group("warning");
   // Too few readings is not the same as a car without problems.
-  const findings = serious || `<p>${e(t(r.frames ? "report.execFindingsNone" : "report.noReadings"))}</p>`;
+  const notes = r.findings.some((f) => f.severity === "info");
+  const findings = serious || `<p>${e(t(!r.frames ? "report.noReadings" : notes ? "report.execFindingsInfo" : "report.execFindingsNone"))}</p>`;
   return `<section class="exec-summary"><h2>${e(t("report.execSummary"))}</h2>${findings}<p>${e(codesText)}</p></section>`;
 }
 
@@ -187,12 +188,22 @@ function correlationsHtml(r: RecordingReport, startDtcs: DiagnosticSnapshot["dtc
   return `<h2>${e(t("report.correlationTitle"))}</h2><ul>${notes.map((n) => `<li>${e(n)}</li>`).join("")}</ul>`;
 }
 
+/** Marks the person made: the recorder also marks the time of every automatic event. */
+function personMarks(r: RecordingReport): number[] {
+  const automatic = (r.events ?? []).filter((ev) => ev.kind !== "manual" && !("performance" in ev)).map((ev) => ev.t_ms);
+  return r.marks.filter((ms) => {
+    const i = automatic.indexOf(ms);
+    if (i >= 0) automatic.splice(i, 1);
+    return i < 0;
+  });
+}
+
 function timelineSnapshotsHtml(r: RecordingReport, faults: AutoEvent[], alerts: AutoEvent[]): string {
   if (!r.charts.length) return "";
   const items: { tMs: number; label: string }[] = [
     ...faults.map((ev) => ({ tMs: ev.t_ms, label: eventLabel(ev) })),
     ...alerts.map((ev) => ({ tMs: ev.t_ms, label: eventLabel(ev) })),
-    ...r.marks.map((tMs) => ({ tMs, label: t("report.marks") })),
+    ...personMarks(r).map((tMs) => ({ tMs, label: t("report.marks") })),
   ].filter((item) => Number.isFinite(item.tMs)).sort((a, b) => a.tMs - b.tMs).slice(0, 20);
   if (!items.length) return "";
 
@@ -297,7 +308,8 @@ export function buildReportHtml(r: RecordingReport, name?: string, opts?: Report
   const eventText = (list: typeof faults) => list.map((ev) => `${clock(ev.t_ms / 1000)} ${eventLabel(ev)}`).join(" · ");
   if (faults.length) recRows.push([t("report.faultsNoticed"), eventText(faults)]);
   if (alerts.length) recRows.push([t("report.scannerAlerts"), eventText(alerts)]);
-  if (r.marks.length) recRows.push([t("report.marks"), r.marks.map((m) => clock(m / 1000)).join(", ")]);
+  const marks = personMarks(r);
+  if (marks.length) recRows.push([t("report.marks"), marks.map((m) => clock(m / 1000)).join(", ")]);
   parts.push(`<h2>${e(t("report.recording"))}</h2>`, table(recRows));
 
   // Vehicle and adapter (respecting Private mode VIN hiding)
@@ -381,6 +393,9 @@ export function buildReportHtml(r: RecordingReport, name?: string, opts?: Report
       parts.push(
         fresh.length ? `<p class="sev-warning">${e(t("report.newCodesFound"))}</p>${dtcList(fresh)}` : `<p>${e(t("report.noNewCodes"))}</p>`,
       );
+      const wasConfirmed = new Set([...startDtcs.stored, ...startDtcs.permanent].map((d) => d.code));
+      const promoted = endDtcs.stored.filter((d) => before.has(d.code) && !wasConfirmed.has(d.code));
+      if (promoted.length) parts.push(`<p class="sev-warning">${e(t("report.codesPromoted"))}</p>${dtcList(promoted)}`);
     }
   }
 
