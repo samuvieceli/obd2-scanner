@@ -123,6 +123,8 @@ export interface ReportOptions {
   privateNames?: (string | null | undefined)[];
   baselines?: HistoryBaseline[];
   currentFuel?: string | null;
+  /** Line shown before everything else (the example: this is not a real car). */
+  notice?: string;
 }
 
 function fuelCategory(fuel: string | null | undefined, ethanolPct: number | undefined): "ethanol" | "gasoline" | "diesel" | "lpg" | null {
@@ -275,6 +277,8 @@ export function buildReportHtml(r: RecordingReport, name?: string, opts?: Report
   const parts: string[] = [];
   // Recordings from earlier versions (or reads the car did not answer).
   const notSaved = `<p class="muted">${e(t(diag.length ? "report.notRead" : "report.notSaved"))}</p>`;
+
+  if (opts?.notice) parts.push(`<p><b>${e(opts.notice)}</b></p>`);
 
   // Executive summary
   parts.push(executiveSummaryHtml(r, startDtcs, endDtcs));

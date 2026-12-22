@@ -46,6 +46,7 @@ import * as sessions from "./views/sessions";
 import * as glossary from "./views/glossary";
 import * as docs from "./views/docs-route";
 import * as settings from "./views/settings";
+import { exampleReportButton, isExample } from "./views/example";
 import { faultPanel } from "./views/playback-fault";
 import { toggleDebugMode } from "./views/debug-mode";
 import { readText, writeText } from "./storage";
@@ -502,6 +503,7 @@ function renderPlayer() {
             t("marks.next", { n: p.session.marks.length }),
           )
         : "",
+      isExample(p.session) ? exampleReportButton("btn btn-ghost btn-sm") : "",
       h("button", { type: "button", class: "btn btn-ghost btn-sm", onclick: () => stopPlayback() }, t("playback.close")),
     );
   }

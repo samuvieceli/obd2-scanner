@@ -8,6 +8,7 @@ mod analysis_export;
 mod connection;
 mod debug;
 mod diagnosis;
+mod example;
 mod export;
 mod files;
 mod history;
@@ -822,6 +823,8 @@ pub fn run() {
             files::session_page,
             files::cancel_session_load,
             interpret_frames,
+            example::example_recording,
+            example::example_report,
             save_file,
             save_text,
             pdf::save_report_pdf,
