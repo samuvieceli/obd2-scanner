@@ -68,6 +68,10 @@ async function mountHistory() {
     select.value = `profile:${FIRST_PROFILE}`;
     select.dispatchEvent(new Event("change"));
   }
+  for (const menu of el.querySelectorAll<HTMLDetailsElement>(".auto-item details")) {
+    menu.open = true;
+    menu.dispatchEvent(new Event("toggle"));
+  }
   return { el, cleanup: () => offs.forEach((f) => f()) };
 }
 

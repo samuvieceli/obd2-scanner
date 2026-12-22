@@ -114,13 +114,16 @@ function currentRoute(): string {
   return ROUTES.some((r) => r.id === id) ? id : "connection";
 }
 
+/** Always visible at the foot of the menu, however low the window is. */
+const NAV_PINNED = "settings";
+
 /** Menu groups, in order: the screens of each group are kept together. */
 const NAV_GROUPS: { id: string; routes: string[] }[] = [
   { id: "live", routes: ["connection", "dashboard", "hud"] },
   { id: "trips", routes: ["journey", "performance", "guided", "prepurchase", "charts"] },
   { id: "car", routes: ["diagnostics", "vehicle", "terminal"] },
   { id: "files", routes: ["sessions"] },
-  { id: "help", routes: ["glossary", "docs", "settings"] },
+  { id: "help", routes: ["glossary", "docs"] },
 ];
 
 function renderNav() {
@@ -128,25 +131,28 @@ function renderNav() {
   nav.setAttribute("aria-label", t("nav.label"));
   const active = currentRoute();
   const routeMap = new Map(ROUTES.map((r) => [r.id, r]));
+  const link = (id: string) => {
+    const r = routeMap.get(id)!;
+    return h(
+      "a",
+      { href: `#/${r.id}`, class: r.id === active ? "active" : "", "aria-current": r.id === active ? "page" : false, "data-debug-action": `nav-${r.id}` },
+      icon(r.icon),
+      h("span", null, t(`nav.${r.id}`)),
+    );
+  };
+  const list = h("div", { class: "nav-list" });
   for (const g of NAV_GROUPS) {
     const headingId = `nav-group-${g.id}`;
-    nav.append(
+    list.append(
       h(
         "div",
         { role: "group", "aria-labelledby": headingId },
         h("div", { id: headingId, class: "nav-group" }, t(`navGroups.${g.id}`)),
-        g.routes.map((id) => {
-          const r = routeMap.get(id)!;
-          return h(
-            "a",
-            { href: `#/${r.id}`, class: r.id === active ? "active" : "", "aria-current": r.id === active ? "page" : false, "data-debug-action": `nav-${r.id}` },
-            icon(r.icon),
-            h("span", null, t(`nav.${r.id}`)),
-          );
-        }),
+        g.routes.map(link),
       ),
     );
   }
+  nav.append(list, h("div", { class: "nav-pinned" }, link(NAV_PINNED)));
 }
 
 const rateEl = h("span", { class: "muted small" });

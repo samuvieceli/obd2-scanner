@@ -158,7 +158,9 @@ p { margin: 0 0 10px; line-height: 1.45; }
 .brand img { width: 36px; height: 36px; border-radius: 8px; }
 .brand strong { display: block; font-size: 1rem; }
 .brand span { display: block; font-size: 0.75rem; color: var(--muted); }
-.nav { display: flex; flex-direction: column; gap: 2px; flex: 1; min-height: 0; overflow-y: auto; }
+.nav { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.nav-list { display: flex; flex-direction: column; gap: 2px; flex: 1; min-height: 0; overflow-y: auto; }
+.nav-pinned { padding: 6px 0; }
 .nav [role="group"] { display: flex; flex-direction: column; gap: 2px; }
 .nav a { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 8px; color: var(--text); text-decoration: none; font-size: 0.93rem; }
 .nav-group { padding: 10px 10px 2px; font-size: 0.72rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
@@ -167,6 +169,15 @@ p { margin: 0 0 10px; line-height: 1.45; }
 /* Text on a tint of its own color is mixed with --text so it keeps 4.5:1. */
 .nav a.active { background: color-mix(in srgb, var(--accent) 16%, transparent); color: color-mix(in srgb, var(--accent) 75%, var(--text)); font-weight: 600; }
 .nav svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+/* Low windows (most laptops): closer rows, so that the whole menu fits. */
+@media (max-height: 860px) {
+  .sidebar { padding-block: 10px; }
+  .brand { padding: 2px 8px 8px; }
+  .nav a { padding-block: 5px; }
+  .nav-group { padding-top: 6px; }
+  .nav-pinned { padding: 4px 0; }
+}
+@media (max-height: 760px) { .nav a { padding-block: 3px; } }
 .sidebar-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 6px 0; border-top: 1px solid var(--border); }
 
 /* Main area */
@@ -206,6 +217,8 @@ input:focus:not(:focus-visible), select:focus:not(:focus-visible) { outline: non
 details summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
 details.advanced, details.help { margin: 6px 0 14px; padding: 8px 12px; background: var(--surface-2); border-radius: 8px; }
 .actions { display: flex; gap: 10px; margin-top: 8px; flex-wrap: wrap; }
+.actions + .field, .type-grid + .card { margin-top: 14px; }
+.quick-check > .row { margin-bottom: 10px; }
 .actions.stack { flex-direction: column; align-items: stretch; }
 .toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 
@@ -674,7 +687,7 @@ dialog.modal.report-overlay::backdrop { background: rgb(0 0 0 / 0.55); }
 .journey-trim input[type="range"] { width: 100%; }
 .journey-charts rect.shade-sel { fill: var(--accent); stroke: var(--accent); }
 .journey-list input[type="checkbox"] { width: 18px; height: 18px; flex: none; }
-.journey-check { margin-top: 12px; padding: 12px 16px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-2); }
+.journey-check { margin: 12px 0; padding: 12px 16px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-2); }
 .journey-check.check-ok { border-color: color-mix(in srgb, var(--ok) 50%, transparent); }
 .journey-check.check-warn { border-color: color-mix(in srgb, var(--warn) 50%, transparent); }
 .journey-check.check-bad { border-color: color-mix(in srgb, var(--danger) 60%, transparent); }
@@ -731,6 +744,9 @@ dialog.modal.report-overlay::backdrop { background: rgb(0 0 0 / 0.55); }
 .auto-list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
 .auto-item { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); }
 .auto-item .badge { margin-left: 8px; }
+.auto-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.auto-actions details { padding: 0 6px; }
+.auto-actions details[open] { flex-basis: 100%; }
 
 a.pill { text-decoration: none; color: inherit; }
 .link-file-preview { max-height: 220px; overflow: auto; white-space: pre-wrap; background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; padding: 8px; }

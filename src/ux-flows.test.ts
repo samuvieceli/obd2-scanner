@@ -322,12 +322,13 @@ describe("History view translated badges, notSaving lock, and post-recording dia
     try {
       await vi.waitFor(() => expect(sec.querySelectorAll(".auto-item").length, sec.textContent?.slice(-160)).toBe(300));
       expect(sec.querySelector(".alert")?.hasAttribute("hidden")).toBe(false);
-      expect(sec.querySelectorAll(".auto-item button")).toHaveLength(0);
+      // Only "Open report" and "View on charts" of each item, until its menu opens.
+      expect(sec.querySelectorAll(".auto-item button")).toHaveLength(600);
       const menus = sec.querySelectorAll("details");
       for (const menu of [menus[0], menus[299]]) {
         menu.open = true;
         menu.dispatchEvent(new Event("toggle"));
-        expect(menu.querySelector("button")).toBeTruthy();
+        expect(menu.querySelectorAll("button")).toHaveLength(10);
       }
     } finally {
       offs.forEach((f) => f());
@@ -369,6 +370,9 @@ describe("History view translated badges, notSaving lock, and post-recording dia
       expect(sec.textContent).toContain("3 indícios");
       expect(sec.textContent).not.toMatch(/(?<!\p{L})(2 alt|1 mk|3 ind)(?!\p{L})/u);
 
+      const menu = sec.querySelector<HTMLDetailsElement>(".auto-item details")!;
+      menu.open = true;
+      menu.dispatchEvent(new Event("toggle"));
       const pinBtn = [...sec.querySelectorAll("button")].find((b) => b.textContent === t("archive.save"))!;
       const delBtn = [...sec.querySelectorAll("button")].find((b) => b.textContent === t("archive.delete"))!;
       expect(pinBtn.disabled).toBe(true);

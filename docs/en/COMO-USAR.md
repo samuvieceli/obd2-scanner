@@ -378,7 +378,7 @@ Under **Settings → Vehicles (profiles)**, click **New vehicle** for each car a
 
 ## 10a. Privacy and unified history
 
-When the selected vehicle has more than 30 items, open Actions on a recording to see the commands. Use Tab and Enter with the keyboard.
+Each recording shows **Open report** and **View on charts**; the other commands (replay, export, ask an AI, open the folder, pin and delete) are under **Actions**. Use Tab and Enter with the keyboard.
 
 Under **Settings → Privacy**, the setting defaults to **Private** (recommended): it masks the chassis number (VIN), vehicle profile name, license plate, and local paths inside in-app reports, exported Markdown and JSON files, and Developer Mode logs; what was masked shows as `[hidden]` (or `[oculto]` with the program in Portuguese). In Private, the suggested name for a saved file also leaves out the profile name (`OBD2_<type>_<date>_<time>`). A `.json` recording saved in Private does not carry the VIN: when you open it again, the program asks which car it belongs to. Switching to **Full** includes those details in reports and new exports (cached Markdown files in history regenerate automatically when opened or exported under a new privacy setting).
 
