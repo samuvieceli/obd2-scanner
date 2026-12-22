@@ -37,6 +37,7 @@ import {
   trustNotes,
   type Row,
 } from "./journey-report";
+import { fuelPriceField, missingPrices } from "./fuel-price";
 import { openReport } from "./sessions";
 import { clock, seriesSvgNode } from "./report";
 import { consumption } from "../units";
@@ -94,6 +95,7 @@ export function mount(root: HTMLElement) {
   const mainBox = h("div", { class: "journey-main" });
   page.append(
     h("h1", null, t("journey.title")),
+    h("p", null, t("journey.when")),
     h("p", { class: "muted lead" }, t("journey.intro")),
     section(t("journey.nowTitle"), nowBox),
     mainBox,
@@ -477,7 +479,22 @@ export function mount(root: HTMLElement) {
     const bands = bandRows(a);
     const head = ["", "time", "distance", "fuel", "economy"].map((c) => (c ? t(`journey.split.col.${c}`) : ""));
     const charts = chartNodes(log);
+    const rows = h("div");
+    const renderRows = () => {
+      clear(rows);
+      rows.append(kv(mainRows(m, a)));
+    };
+    renderRows();
     const cost = journeyCost(m, a);
+    const region = m.fuelRegion ?? prefs().fuelRegion;
+    // The missing price is asked right here. Only the numbers are drawn again
+    // when it is saved, so the second field (flex) keeps the focus.
+    const askPrice = cost && cost.cost === undefined
+      ? [
+          h("p", { class: "muted small" }, t("journey.setPrices")),
+          h("div", { class: "row wrap" }, missingPrices(m.fuel, region).map((id) => fuelPriceField(id, region, renderRows))),
+        ]
+      : "";
     mainBox.append(
       h(
         "section",
@@ -493,9 +510,7 @@ export function mount(root: HTMLElement) {
           }, "ghost"),
         ),
         temporary ? h("p", { class: "alert alert-warning", role: "status" }, temporary) : "",
-        h("p", { class: "muted" }, when),
-        h("div", { class: "row" }, h("label", { class: "field grow" }, h("span", null, t("journey.name")), nameIn)),
-        h("label", { class: "field" }, h("span", null, t("journey.note")), noteIn),
+        h("p", { class: "muted" }, [m.name.trim(), when].filter(Boolean).join(" · ")),
         trustNotes(m, a).map((n) => h("div", { class: "alert alert-warning" }, n)),
         m.cuts?.length ? h("div", { class: "alert" }, t("journey.trim.active", { n: m.cuts.length })) : "",
         h("div", { class: "row wrap journey-actions" },
@@ -504,14 +519,13 @@ export function mount(root: HTMLElement) {
           imageBtn,
         ),
       ),
-      temporary ? "" : trimSection(m, fullLog, enqueue, () => goingBack),
       h(
         "div",
         { class: "two-col" },
         section(
           t("journey.mainTitle"),
-          kv(mainRows(m, a)),
-          cost && cost.cost === undefined ? h("p", { class: "muted small" }, t("journey.setPrices")) : "",
+          rows,
+          askPrice,
           // How much of the trip the numbers really cover.
           a.gapS >= 60 ? h("p", { class: "muted small" }, t("journey.gapNote", { min: Math.round(a.gapS / 60) })) : "",
         ),
@@ -558,6 +572,12 @@ export function mount(root: HTMLElement) {
         : "",
       h("div", { class: "two-col" }, section(t("journey.drivingTitle"), kv(drivingRows(a))), section(t("journey.engineTitle"), kv(engineRows(a)))),
       charts.length ? section(t("journey.chartsTitle"), h("div", { class: "journey-charts" }, charts)) : "",
+      temporary ? "" : trimSection(m, fullLog, enqueue, () => goingBack),
+      section(
+        t("journey.identifyTitle"),
+        h("div", { class: "row" }, h("label", { class: "field grow" }, h("span", null, t("journey.name")), nameIn)),
+        h("label", { class: "field" }, h("span", null, t("journey.note")), noteIn),
+      ),
       h("p", { class: "muted small" }, t("journey.reportNote")),
     );
   };

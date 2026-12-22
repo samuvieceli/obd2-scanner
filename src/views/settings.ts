@@ -1,5 +1,4 @@
 // Settings: language, theme, vehicle profiles, units, connection, alerts, about.
-import { parseDecimal } from "../engine-settings";
 import { validAlertRange } from "../alerts";
 import { changeExportPrivacy, exportPrivacy, loadExportPrivacy, onPrivacyChange, privacyPending, privacySaving } from "../privacy";
 import { linkSettingsSection } from "./link-optimization";
@@ -13,9 +12,9 @@ import { debugOn, setDebugOn } from "../debuglog";
 import { DEFAULT_ALERTS, STANDARD_PROFILE, newProfile, prefs, profile, replacePrefs, saveEngineSettings, savePrefs, saveProfile as updateProfile, setActiveProfile, setFuelRegion, type AlertRule, type FuelType, type Profile } from "../prefs";
 import { engineInputs, focusEngineField } from "./engine-settings";
 import { calibratedFills, resetCalibration } from "../trip";
-import { changeLanguage, displayUnit, fromDisplay, languageLocked, saveUnits, toDisplay, UNIT_CHOICES, UNIT_PRESETS, units, type UnitPrefs } from "../units";
+import { changeLanguage, fromDisplay, languageLocked, saveUnits, toDisplay, UNIT_CHOICES, UNIT_PRESETS, units, type UnitPrefs } from "../units";
 import { pidText } from "../i18n";
-import { CURRENCY } from "../cost";
+import { fuelPriceField } from "./fuel-price";
 import { FUEL_REGIONS, FUELS, isFuelRegion, regionFuels } from "../fuels";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { active as activeJourney } from "../journey-live";
@@ -533,56 +532,14 @@ function fuelChoices(current: FuelType): FuelType[] {
   return list.includes(current) ? list : [...list, current];
 }
 
-const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-
 /** Pump prices of the region's fuels, for the trip cost and the gasoline × ethanol comparison. */
 function pricesSection(offs: (() => void)[]): HTMLElement {
   const box = h("div", { class: "row wrap" });
   const render = () => {
     clear(box);
-    // Prices are kept per litre and shown per the chosen volume (litre or gallon).
-    const perVolume = toDisplay("L", 1);
-    const unit = `${CURRENCY[prefs().fuelRegion]}/${displayUnit("L")}`;
+    const region = prefs().fuelRegion;
     // A fuel not sold in its region (Brazilian E0) uses another one's price.
-    for (const k of regionFuels(prefs().fuelRegion).filter((id) => !FUELS[id].priceAs)) {
-      const displayPrice = () => {
-        const current = prefs().fuelPrices[k];
-        return current ? String(Math.round((current / perVolume) * 1000) / 1000) : "";
-      };
-      box.append(
-        h(
-          "label",
-          { class: "field" },
-          h("span", null, capitalize(t("cost.priceOf", { fuel: t(`settings.fuelShort.${k}`), unit }))),
-          h("input", {
-            type: "text",
-            inputmode: "decimal",
-            placeholder: t("cost.pricePlaceholder"),
-            value: displayPrice(),
-            onchange: (e: Event) => {
-              const input = e.target as HTMLInputElement;
-              const raw = input.value.trim();
-              const v = raw === "" ? null : parseDecimal(raw) * perVolume;
-              if (v !== null && !(v > 0 && v <= 100)) {
-                input.value = displayPrice();
-                toast(t("cost.invalidPrice", { max: fmtNum(Math.floor(100000 / perVolume) / 1000, 3) }), "error");
-                return;
-              }
-              const current = prefs();
-              try {
-                replacePrefs({ ...current, fuelPrices: { ...current.fuelPrices, [k]: v } });
-              } catch {
-                input.value = displayPrice();
-                toast(t("engine.saveFailed"), "error");
-                return;
-              }
-              input.value = displayPrice();
-              emit("trip");
-            },
-          }),
-        ),
-      );
-    }
+    for (const id of regionFuels(region)) if (!FUELS[id].priceAs) box.append(fuelPriceField(id, region));
   };
   render();
   offs.push(on("units", render), on("profile", render));

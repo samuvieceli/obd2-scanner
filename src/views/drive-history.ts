@@ -70,7 +70,7 @@ function table(head: string[], rows: (string | Node)[][]): HTMLElement {
 export function driveHistorySection(offs?: (() => void)[]): HTMLElement {
   const body = h("div");
   const notice = h("p", { class: "muted small" }, t("history.computerOff"));
-  const card = section("", h("p", { class: "muted" }, t("history.intro")), notice, body);
+  const card = section("", h("p", null, t("history.when")), h("p", { class: "muted" }, t("history.intro")), notice, body);
   const title = card.querySelector("h2")!;
   let showAll = false;
   /** Drive waiting for the second click on its delete button. */

@@ -1034,6 +1034,7 @@ export function mount(root: HTMLElement) {
     findingsBox,
     h("p", { class: "muted small" }, t("dashboard.findingsDisclaimer")),
     h("h2", { class: "mt" }, t("trip.title"), " ", infoTip(t("trip.help"))),
+    h("p", { class: "small" }, t("trip.when")),
     tripBox,
   );
   const layout = h("div", { class: "dash-layout" }, grid, side);
