@@ -2,7 +2,7 @@ import { maxEfficiency, parseDecimal, validDisplacement, validEfficiency, type E
 import { fmtNum, t } from "../i18n";
 import { h, infoTip, openModal, button, toast } from "../ui";
 import { profile, saveEngineSettings, saveProfile } from "../prefs";
-import { emit, needsMapProbe, on, state } from "../store";
+import { emit, isSupported, needsMapProbe, on, recentValue, state } from "../store";
 import { dieselVehicle } from "../trip";
 
 let focusDisplacement = false;
@@ -19,7 +19,7 @@ export function focusEngineField(page: HTMLElement) {
 
 export function initEnginePrompt() {
   on("map-sample", () => {
-    if (!needsMapProbe() || document.querySelector('dialog[open], [aria-modal="true"]')) return;
+    if (!needsMapProbe() || isSupported("speed") && recentValue("speed") !== 0 || document.querySelector('dialog[open], [aria-modal="true"]')) return;
     const p = profile();
     const connection = state.connectionId;
     const revision = state.linkRevision;

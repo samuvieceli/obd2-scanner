@@ -35,9 +35,10 @@ import {
   type LinkTrust,
 } from "../linkprofile";
 import { makerModels } from "../maker";
-import { prefs, profile, replacePrefs, savePrefs, STANDARD_PROFILE } from "../prefs";
+import { prefs, profile, replacePrefs, savePrefs, saveProfile, STANDARD_PROFILE } from "../prefs";
 import { emit, isDemo, notSaving, on, state } from "../store";
-import { activeOpener, busy, button, clear, confirmSheet, errorText, h, infoTip, reanchorToasts, restoreFocus, section, toast } from "../ui";
+import { activeOpener, busy, button, clear, confirmSheet, errorText, h, infoTip, reanchorToasts, restoreFocus, section, toast, toastAction } from "../ui";
+import { whenStopped } from "../stopped";
 
 /** Connection profile in use on the current connection (null = not connected). */
 let current: OptimizationUpdate | null = null;
@@ -163,8 +164,16 @@ async function maybeAsk() {
   const can = isCanProtocol(a.protocol_number);
   if (!shouldAskToOptimize({ demo: isDemo(), can, standardCar: car.id === STANDARD_PROFILE, decision, hasProfile })) return;
   asked = pair;
-  const here = hereFit();
-  openQuestion(car.id, here ? readyFor(allRecipes(), here)[0] ?? null : null);
+  const sameContext = currentLinkContext();
+  const undecided = () => sameContext() && !notSaving() && linkChoiceFor(prefs().linkChoices, car.id, key) !== "standard"
+    && !prefs().linkProfiles.some((x) => x.carProfile === car.id && x.adapter === key);
+  const open = () => {
+    const here = hereFit();
+    openQuestion(car.id, here ? readyFor(allRecipes(), here)[0] ?? null : null);
+  };
+  // Already put off once: a notice, instead of a window on every connection.
+  if (car.linkAskLater) toastAction(t("linkOpt.ask.notice"), t("linkOpt.ask.options"), () => { if (undecided()) open(); });
+  else await whenStopped(undecided, open);
 }
 
 const rateText = (r: LinkRecipe) => {
@@ -234,7 +243,9 @@ function openQuestion(carId: string, ready: LinkRecipe | null) {
         savePrefs({ linkChoices: withLinkChoice(prefs().linkChoices, carId, adapterKey(state.adapter), "standard") });
         void applyLinkProfile();
       }), "secondary"),
-      button(t("linkOpt.ask.later"), done, "ghost"),
+      button(t("linkOpt.ask.later"), confirm(() => {
+        if (!notSaving()) saveProfile({ linkAskLater: true }, carId);
+      }), "ghost"),
     ),
     h("p", { class: "muted small" }, t("linkOpt.ask.laterNote")),
   );

@@ -14,7 +14,7 @@ import { changeLanguage, languageLocked } from "./units";
 import { activeAlerts, getActiveAlerts, getAlertHistory, initAlerts } from "./alerts";
 import { initTrip } from "./trip";
 import { initEnginePrompt } from "./views/engine-settings";
-import { initDriveSummary } from "./views/drive-summary";
+import { initDriveSummary, renderSummaryNotice } from "./views/drive-summary";
 import { initSearch, openSearch } from "./views/search";
 import { initMini } from "./views/mini";
 import { initKeepAwake } from "./awake";
@@ -102,6 +102,7 @@ const faultEl = h("div", { hidden: true });
 const playerEl = h("div", { class: "player", hidden: true });
 const linkEl = h("div", { class: "link-banner", hidden: true, role: "status" });
 const journeyStorageEl = h("div", { class: "link-banner", hidden: true, role: "status" });
+const summaryEl = h("div", { class: "link-banner summary-banner", hidden: true, role: "status" });
 let cleanup: (() => void) | void;
 
 function renderJourneyStorage() {
@@ -613,6 +614,7 @@ function layout() {
       ),
       linkEl,
       journeyStorageEl,
+      summaryEl,
       playerEl,
       faultEl,
       content,
@@ -622,6 +624,7 @@ function layout() {
   slider = null;
   playerSession = null;
   renderPlayer();
+  renderSummaryNotice(summaryEl);
   renderStatus();
   renderDebugShortcut();
   renderDayNight();
@@ -843,6 +846,7 @@ async function boot() {
   initKeepAwake();
   on("connection", renderStatus);
   on("journey-storage", renderJourneyStorage);
+  on("drive-summary", () => renderSummaryNotice(summaryEl));
   on("link", renderLink);
   // Another car: screens show its settings, alerts and results.
   on("profile", () => {

@@ -490,6 +490,7 @@ details.advanced, details.help { margin: 6px 0 14px; padding: 8px 12px; backgrou
 
 /* Link recovery / reconnection banner */
 .link-banner { display: flex; align-items: center; gap: 12px; padding: 10px 24px; border-bottom: 1px solid color-mix(in srgb, var(--warn) 50%, transparent); background: color-mix(in srgb, var(--warn) 12%, var(--surface)); }
+.summary-banner { background: var(--surface-2); border-bottom-color: var(--border); }
 .link-banner p { margin: 2px 0 0; }
 .spinner { width: 18px; height: 18px; flex: none; border-radius: 50%; border: 3px solid color-mix(in srgb, var(--warn) 30%, transparent); border-top-color: var(--warn); animation: spin 0.9s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }

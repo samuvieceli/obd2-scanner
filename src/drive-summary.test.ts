@@ -4,7 +4,7 @@ import { t } from "./i18n";
 import { FIRST_PROFILE, newProfile, savePrefs } from "./prefs";
 import { pushFrame, state } from "./store";
 import { markDisconnected } from "./views/connection";
-import { closeSummary, initDriveSummary, lastDrive, lastDriveForProfile, showSummary } from "./views/drive-summary";
+import { closeSummary, initDriveSummary, lastDrive, lastDriveForProfile, renderSummaryNotice, showSummary } from "./views/drive-summary";
 
 vi.mock("./playback", async (original) => ({
   ...await original<typeof import("./playback")>(),
@@ -41,6 +41,10 @@ class FakeEl {
       this.parent = undefined;
     }
     this.isConnected = false;
+  }
+
+  replaceChildren() {
+    this.children = [];
   }
 
   setAttribute(k: string, v: string) {
@@ -128,10 +132,40 @@ function driveTwoMinutes(transport: string, carSave: typeof state.carSave, befor
   markDisconnected();
 }
 
+/** The notice at the top of the window, as drawn now. */
+function noticeBar() {
+  const bar = new FakeEl();
+  renderSummaryNotice(bar as unknown as HTMLElement);
+  return bar as FakeEl & { hidden?: boolean };
+}
+const openFromNotice = () => noticeBar().querySelector(".btn-primary")!.listeners.click[0]({});
+
+describe("summary notice", () => {
+  it("offers the summary without taking the screen, and goes away once seen", () => {
+    expect(noticeBar().hidden).toBe(true);
+    driveTwoMinutes("Serial COM3", "saving");
+    expect(body.children).toHaveLength(0);
+    expect(noticeBar().hidden).toBe(false);
+    openFromNotice();
+    expect(body.children.length).toBeGreaterThan(0);
+    expect(noticeBar().hidden).toBe(true);
+  });
+
+  it("does not appear for a short engine start", () => {
+    state.connection = "connected";
+    state.adapter = adapter;
+    state.polling = true;
+    for (let s = 0; s < 40; s++) pushFrame({ t_ms: s * 1000, values: { rpm: 800, speed: 0 }, missing: [], deferred: [], rate_hz: 1 });
+    markDisconnected();
+    expect(noticeBar().hidden).toBe(true);
+  });
+});
+
 describe("drive-summary privacy and sharing", () => {
   it("never keeps lastDrive or renders share.copy in demo mode when isSeeking() is false", () => {
     driveTwoMinutes("Demo (clone)", "saving");
     expect(lastDrive).toBeNull();
+    openFromNotice();
     expect(body.children.length).toBeGreaterThan(0);
     expect(findText(body, t("share.copy"))).toBe(false);
     expect(findText(body, t("common.close"))).toBe(true);
@@ -140,6 +174,7 @@ describe("drive-summary privacy and sharing", () => {
   it("never keeps lastDrive or renders share.copy for an unsaved car", () => {
     driveTwoMinutes("Serial COM3", "off");
     expect(lastDrive).toBeNull();
+    openFromNotice();
     expect(findText(body, t("share.copy"))).toBe(false);
   });
 
@@ -149,12 +184,14 @@ describe("drive-summary privacy and sharing", () => {
       savePrefs({ profiles: [newProfile("Other", "other")], activeProfile: "other" });
     });
     expect(lastDrive).toBe(previous);
+    openFromNotice();
     expect(findText(body, t("share.copy"))).toBe(false);
   });
 
   it("keeps lastDrive and renders share.copy for a real settled car", () => {
     driveTwoMinutes("Serial COM3", "saving");
     expect(lastDrive).not.toBeNull();
+    openFromNotice();
     expect(findText(body, t("share.copy"))).toBe(true);
   });
 
