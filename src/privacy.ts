@@ -181,7 +181,12 @@ function textsUnder(v: unknown, matches: (key: string) => boolean, out = new Set
     const map = v as Record<string, unknown>;
     // {"key": "vin", "value": "9BW..."} (identity lists).
     if (typeof map.key === "string" && matches(map.key)) textsUnder(map.value, matches, out, true);
-    for (const [k, x] of Object.entries(map)) textsUnder(x, matches, out, underVin || matches(k));
+    for (const [k, x] of Object.entries(map)) {
+      // VIN info is read field by field, like in crates/obd-ai/src/privacy.rs:
+      // its make, country and year are not secret.
+      const vinInfo = (k === "vinInfo" || k === "vin_info") && !!x && typeof x === "object";
+      textsUnder(x, matches, out, underVin || (matches(k) && !vinInfo));
+    }
   }
   return out;
 }

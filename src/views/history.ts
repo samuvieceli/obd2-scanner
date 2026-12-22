@@ -251,6 +251,11 @@ export function historySection(offs: (() => void)[]) {
       if (state.connection !== "connected" && activeProfile.id !== STANDARD_PROFILE) {
         current.vin = normalizeVin(activeProfile.vin);
       }
+      // While the link comes back the car is not confirmed yet, but the list
+      // must not look empty: it stays on the profile in use.
+      if (state.link && !isDemo() && activeProfile.id !== STANDARD_PROFILE) {
+        Object.assign(current, { vin: normalizeVin(activeProfile.vin), profileId: activeProfile.id, profileName: activeProfile.name, demo: false });
+      }
       const active = historyVehicleKey(current);
       if (!vehicles.has(active)) vehicles.set(active, current);
       if (previousActive !== active) selected = null;

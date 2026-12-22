@@ -177,3 +177,9 @@ it("preserves the sampling clock in the CSV after a wall-clock adjustment", () =
   expect(csv).toContain(new Date(1000).toLocaleTimeString("pt-BR"));
   expect(csv).toContain(new Date(3602000).toLocaleTimeString("pt-BR"));
 });
+
+it("the spreadsheet says the unit of the fuel column", () => {
+  setLang("pt-BR");
+  const header = buildJourneyCsv(meta, trip(2, 10)).split("\n")[0];
+  expect(header.split(";")[2]).toMatch(/ \(L\/h\)$/);
+});

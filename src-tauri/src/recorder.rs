@@ -105,6 +105,28 @@ pub(crate) struct PendingSave {
     pub error: Option<crate::CmdError>,
 }
 
+/// Marks made by the person. The time of every fault and alert noticed by the
+/// program is also kept in `marks` (see [`Recorder::push_event`]), not counted here.
+pub fn person_marks(s: &Session) -> usize {
+    // One mark per event: a person may mark the very millisecond of an alert.
+    let mut automatic = std::collections::HashMap::<u64, usize>::new();
+    for ev in &s.events {
+        if ev.performance.is_none() && ev.kind != "manual" {
+            *automatic.entry(ev.t_ms).or_default() += 1;
+        }
+    }
+    s.marks
+        .iter()
+        .filter(|t| match automatic.get_mut(t) {
+            Some(left) if *left > 0 => {
+                *left -= 1;
+                false
+            }
+            _ => true,
+        })
+        .count()
+}
+
 impl Recorder {
     /// Starts a new recording and returns `true`, or returns `false` without
     /// altering the active recording when one is already in progress (double
@@ -163,7 +185,7 @@ impl Recorder {
             let t_ms = start.elapsed().as_millis() as u64;
             s.marks.push(t_ms);
         }
-        Some(s.marks.len())
+        Some(person_marks(s))
     }
 
     /// Marks a fault or alert noticed during the recording in progress. False when none.
@@ -277,7 +299,7 @@ impl Recorder {
     pub fn mark_count(&self) -> usize {
         self.active
             .as_ref()
-            .map(|(_, s)| s.marks.len())
+            .map(|(_, s)| person_marks(s))
             .unwrap_or(0)
     }
 
@@ -452,6 +474,19 @@ mod tests {
         let last = r.last.as_ref().unwrap();
         assert_eq!(last.events[0].t_ms, 17);
         assert_eq!(last.diagnostics[0].t_ms, 17);
+    }
+
+    #[test]
+    fn automatic_alerts_do_not_count_as_marks_of_the_person() {
+        let mut r = Recorder::default();
+        r.start(Session::default(), HistoryVehicle::default());
+        let start = r.active.as_ref().unwrap().0;
+        r.event_at(start + Duration::from_secs(5), "alert", "coolant_temp");
+        assert_eq!(r.mark_count(), 0);
+        assert_eq!(r.mark(), Some(1));
+        assert_eq!(r.mark_count(), 1);
+        // The moment of the alert stays marked in the file.
+        assert_eq!(r.active.as_ref().unwrap().1.marks.len(), 2);
     }
 
     #[test]

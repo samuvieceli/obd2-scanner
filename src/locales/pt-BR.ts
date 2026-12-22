@@ -493,6 +493,7 @@ const ptBR = {
     debugHelp: "O modo depuração está anotando tudo o que o programa faz. Clique para ver em Configurações.",
   },
   connection: {
+    recordingSaved: "A gravação foi encerrada e está em Gravações e relatórios → Histórico.",
     title: "Conexão com o adaptador",
     intro: "Escolha como o seu adaptador ELM327 se conecta ao computador. Sem carro por perto? Use o modo demonstração.",
     types: {
@@ -1921,6 +1922,7 @@ const ptBR = {
     newCodes: "Comparação dos códigos no início e no fim",
     newCodesFound: "Estes códigos foram lidos no fim e não constavam na consulta do início.",
     noNewCodes: "Nenhum código novo na consulta do fim.",
+    codesPromoted: "Estes códigos estavam pendentes no início e foram confirmados pela central até o fim.",
     codesStartUnavailable: "A consulta de códigos do início está indisponível.",
     codesEndUnavailable: "A consulta de códigos do fim está indisponível.",
     codesStartPartial: "A consulta de códigos do início está incompleta.",
@@ -1939,6 +1941,7 @@ const ptBR = {
     execCodesNone: "Nenhum código de falha no início nem no fim da gravação.",
     execCodesUnknown: "Não dá para afirmar se há códigos de falha: a consulta do início/fim faltou ou ficou incompleta.",
     execFindingsNone: "Nenhum problema apareceu nas leituras desta gravação.",
+    execFindingsInfo: "Nada sério apareceu nas leituras desta gravação. Há observações em \"Indícios encontrados no trajeto\", mais abaixo.",
     severity: {
       critical: "Grave",
       warning: "Merece atenção",

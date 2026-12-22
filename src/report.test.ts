@@ -402,7 +402,30 @@ describe("trouble codes read only in part", () => {
     const out = html(snap("start", [], [P0301]), snap("end", [P0301, code("P0171")], []));
     expect(out).toContain(t("report.newCodesFound"));
     expect(out).toContain("P0171");
+    expect(out).toContain(t("report.codesPromoted"));
+    // Pending at both reads, or already confirmed at the start: nothing was promoted.
+    expect(html(snap("start", [], [P0301]), snap("end", [], [P0301]))).not.toContain(t("report.codesPromoted"));
+    expect(html(snap("start", [P0301], [P0301]), snap("end", [P0301], []))).not.toContain(t("report.codesPromoted"));
   });
+});
+
+it("the summary does not hide that there are notes below", () => {
+  setLang("pt-BR");
+  const note = { id: "coolant_cold", severity: "info", values: {}, first_s: 0, last_s: 9, seconds: 9 } as const;
+  const summary = (over: Partial<RecordingReport>) => buildReportHtml(report(over)).match(/<section class="exec-summary">(.+?)<\/section>/)![1];
+  const escaped = (key: string) => t(key).replaceAll('"', "&quot;");
+  expect(summary({ findings: [note] as never })).toContain(escaped("report.execFindingsInfo"));
+  expect(summary({ findings: [] })).toContain(escaped("report.execFindingsNone"));
+});
+
+it("does not list automatic alerts again as marks of the person", () => {
+  setLang("pt-BR");
+  const events = [{ t_ms: 120_000, kind: "alert", code: "coolant_temp" }] as never;
+  const row = `<th>${t("report.marks")}</th>`;
+  const all = (html: string) => html.replace(/<th[^>]*>/g, "<th>");
+  expect(all(buildReportHtml(report({ events })))).not.toContain(row);
+  const both = all(buildReportHtml(report({ events, marks: [120_000, 300_000] })));
+  expect(both).toContain(`${row}<td>5:00</td>`);
 });
 
 describe("private report", () => {
@@ -425,6 +448,20 @@ describe("private report", () => {
     expect(html).toContain("ISO 15765-4");
     expect(html).toContain("ELM327 v1.5");
     expect(html).toContain("12345678");
+  });
+
+  it.each(["pt-BR", "en-US"] as const)("keeps make, country and year of the VIN in %s; serial and plant stay hidden", (lang) => {
+    setLang(lang);
+    const vin = "9BR53ZEC4T8123456";
+    const vinInfo = { vin, manufacturer: "Toyota", country: "Brazil", region: "South America", model_year: 2026, serial: "123456", plant_code: "8" };
+    const html = buildReportHtml(report({
+      vehicle: { vin, calibration_id: "serie 123456", ecu_name: "ECM" },
+      diagnostics: [{ moment: "start", vehicle: { identity: { vin }, vinInfo } }] as never,
+    }));
+    expect(html).toContain("Toyota");
+    expect(html).toContain(lang === "pt-BR" ? "Brasil" : "Brazil");
+    expect(html).toContain("2026");
+    expect(html).not.toContain("123456");
   });
 
   it("hides the profile name with or without accents and any VIN-shaped text", () => {
