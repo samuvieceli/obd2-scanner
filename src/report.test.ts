@@ -294,29 +294,26 @@ describe("diagnostic report from a recording", () => {
     expect(svg.match(/<circle\b/g)?.length).toBe(4);
   });
 
-  it("reports true peak severity localized instead of findings[0] raw string", () => {
+  it("opens the summary with the serious findings, then the ones that need attention, without adapter figures", () => {
+    const summary = (findings: RecordingReport["findings"], extra: Partial<RecordingReport> = {}) =>
+      buildReportHtml(report({ findings, ...extra })).match(/<section class="exec-summary">(.+?)<\/section>/)?.[1] ?? "";
+    const finding = (id: string, severity: "ok" | "info" | "warning" | "critical", values = {}) => ({ id, severity, values, first_s: 1, last_s: 5, seconds: 4 });
     setLang("pt-BR");
-    const htmlPt = buildReportHtml(report({
-      findings: [
-        { id: "battery_low", severity: "info", values: { battery_voltage: 12.1 }, first_s: 1, last_s: 5, seconds: 4 },
-        { id: "coolant_hot", severity: "critical", values: { coolant_temp: 118 }, first_s: 10, last_s: 30, seconds: 20 },
-        { id: "mixture_lean", severity: "warning", values: { ltft_b1: 15 }, first_s: 40, last_s: 60, seconds: 20 },
-      ],
-    }));
-    const execPt = htmlPt.match(/<section class="exec-summary">(.+?)<\/section>/)?.[1] ?? "";
-    expect(execPt).toContain(t("report.severity.critical"));
-    expect(execPt).not.toContain("(severidade máxima: info)");
-    expect(execPt).not.toContain("(severidade máxima: critical)");
+    const pt = summary([
+      finding("battery_low", "info", { battery_voltage: 12.1 }),
+      finding("mixture_lean_b1", "warning", { value: 15 }),
+      finding("coolant_overheat", "critical", { value: 118 }),
+    ]);
+    expect(pt).toContain("118");
+    expect(pt.indexOf(t("report.severity.critical"))).toBeLessThan(pt.indexOf(t("report.severity.warning")));
+    expect(pt.match(/<li>/g)).toHaveLength(2);
+    expect(pt).not.toMatch(/timeout|ciclos\/s/);
 
     setLang("en-US");
-    const htmlEn = buildReportHtml(report({
-      findings: [
-        { id: "battery_low", severity: "ok", values: {}, first_s: 1, last_s: 5, seconds: 4 },
-        { id: "mixture_lean", severity: "warning", values: { ltft_b1: 15 }, first_s: 10, last_s: 20, seconds: 10 },
-      ],
-    }));
-    const execEn = htmlEn.match(/<section class="exec-summary">(.+?)<\/section>/)?.[1] ?? "";
-    expect(execEn).toContain("peak severity: warning");
+    const calm = summary([finding("battery_low", "ok")]);
+    expect(calm).toContain(t("report.execFindingsNone"));
+    expect(calm).not.toContain(t("report.severity.warning"));
+    expect(summary([], { frames: 0 })).toContain(t("report.noReadings"));
     setLang("pt-BR");
   });
 });
@@ -393,7 +390,7 @@ describe("trouble codes read only in part", () => {
     expect(out).toContain("P0301");
     expect(out).toContain(t("report.codesPartialRead"));
     expect(out).toContain(t("report.codesStartPartial"));
-    expect(out).toContain(t("report.execCodesSome", { count: 1 }));
+    expect(out).toContain(t("report.execCodesConfirmed", { n: 1 }));
   });
 
   it("does not infer zero from a missing list or from no read at all", () => {

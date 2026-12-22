@@ -89,7 +89,7 @@ it("invalidates the previous check on both reconnection and manual identificatio
   state.recheckingVehicle = false;
   state.linkRevision++;
   expect(quickCheckResult()).toBeNull();
-  mocks.readDtcs.mockResolvedValue({ stored: [{}], pending: [], permanent: [] });
+  mocks.readDtcs.mockResolvedValue({ stored: [{ code: "P0301" }], pending: [], permanent: [] });
   autoQuickCheck();
   await settle();
   expect(quickCheckResult()?.items[0].status).toBe("bad");

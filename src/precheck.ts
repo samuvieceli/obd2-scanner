@@ -10,6 +10,7 @@
 // charge the battery only when needed) but is worth a look; below that the
 // battery is not charging; above 15 V it overcharges.
 
+import type { CodeCount } from "./dtc-count";
 import { gradeCharge, gradeRest } from "./battery";
 import { CHARGE_SETTLE_S, COOLANT, ENGINE_RUNNING_RPM } from "./limits";
 
@@ -25,7 +26,7 @@ export interface CheckItem {
 
 export interface CheckInput {
   /** Trouble codes, when they could be read. */
-  codes?: { stored: number; pending: number; permanent: number; complete?: boolean };
+  codes?: CodeCount & { complete?: boolean };
   /** Check engine light on (from readiness), when read. */
   mil?: boolean;
   rpm?: number;
@@ -41,7 +42,7 @@ export function evaluate(x: CheckInput): CheckItem[] {
   const items: CheckItem[] = [];
   const c = x.codes;
   if (!c) items.push({ id: "codes", status: "unknown", params: {} });
-  else if (c.stored + c.permanent > 0) items.push({ id: "codes", status: "bad", params: { n: c.stored + c.permanent }, variant: "stored" });
+  else if (c.confirmed > 0) items.push({ id: "codes", status: "bad", params: { n: c.confirmed, p: c.pending }, variant: c.pending > 0 ? "storedPending" : "stored" });
   else if (c.pending > 0) items.push({ id: "codes", status: "warn", params: { n: c.pending }, variant: "pending" });
   else items.push({ id: "codes", status: c.complete === false ? "unknown" : "ok", params: {} });
 

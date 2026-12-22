@@ -6,6 +6,7 @@
 // Trip screen, and both show the same result. Reads only.
 import { diagnosticRequest, readingContext, type ReadingContext } from "../reading-context";
 import { api } from "../api";
+import { countCodes } from "../dtc-count";
 import { getLang, t } from "../i18n";
 import { ENGINE_RUNNING_RPM, evaluate, overall, type CheckItem } from "../precheck";
 import { emit, hasActiveTest, isSupported, readKeys, recentValues, setTestActive, state } from "../store";
@@ -138,7 +139,7 @@ async function finish(values: Record<string, number>, sameLink: () => boolean): 
   const readiness = await api.readReadiness().catch(() => null);
   if (!sameLink() || !latest()) return null;
   return evaluate({
-    codes: dtcs ? { stored: dtcs.stored.length, pending: dtcs.pending.length, permanent: dtcs.permanent.length, complete: dtcs.storedAvailable !== false && dtcs.pendingAvailable !== false } : undefined,
+    codes: dtcs ? { ...countCodes(dtcs), complete: dtcs.storedAvailable !== false && dtcs.pendingAvailable !== false } : undefined,
     mil: readiness?.mil_on,
     rpm: isSupported("rpm") ? values.rpm : undefined,
     voltage: values.battery_voltage,
