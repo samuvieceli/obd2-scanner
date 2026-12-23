@@ -395,8 +395,7 @@ const enUS: Messages = {
       items: {
         codes: {
           ok: "No stored trouble codes.",
-          stored: "{n} confirmed trouble {n|code|codes}. See the Trouble codes screen before the trip.",
-          storedPending: "{n} confirmed trouble {n|code|codes} and {p} pending. See the Trouble codes screen before the trip.",
+          found: "Trouble codes: {list}. See the Trouble codes screen before the trip.",
           pending: "{n} pending {n|code|codes}: the computer noticed something but has not confirmed it yet. Keep an eye on it.",
           unknown: "The trouble codes could not be read.",
         },
@@ -1481,6 +1480,8 @@ const enUS: Messages = {
     findings: "Data interpretation",
     findingsEmpty: "Start reading to see the automatic interpretation.",
     findingsNormal: "Nothing unusual in the values read.",
+    findingsWaiting: "Still checking: some checks need about 30 seconds of readings.",
+    findingsAlert: "Outside the alert limit: {names}. The program has not confirmed the reason yet.",
     findingsDisclaimer: "Automatic hints, not a replacement for a mechanic's diagnosis.",
     notSupported: "not supported by this vehicle",
     selectAll: "All",
@@ -1613,6 +1614,7 @@ const enUS: Messages = {
     chooseHelpRecording: "Parameters in this recording, plus those calculated from them.",
   },
   dtc: {
+    count: { confirmed: "{n} confirmed", permanent: "{n} permanent", pending: "{n} pending" },
     clearedConfirmed: "Codes cleared and checked: the car reports no active or pending code anymore.",
     clearedSomeBack: "Codes cleared, but {count} {count|came back or remains|came back or remain}: the fault is still present. See the list below.",
     engineRunningDemo: "In demo mode, use \"Stop engine\" on the Connection screen.",
@@ -1927,9 +1929,8 @@ const enUS: Messages = {
     findings: "Findings along the trip",
     l100Unavailable: "L/100 km statistics are not available in this report, made by an earlier version. Choose km/L in Settings to see the figures.",
     execSummary: "Summary",
-    execCodesConfirmed: "{n} confirmed trouble {n|code|codes}.",
+    execCodesFound: "Trouble codes: {list}.",
     execCodesPending: "{p} pending trouble {p|code|codes}: the computer noticed something but has not confirmed it yet.",
-    execCodesBoth: "{n} confirmed trouble {n|code|codes} and {p} pending.",
     execCodesNone: "No trouble codes at the start or at the end of the recording.",
     execCodesUnknown: "Trouble codes cannot be ruled out: the start/end check is missing or incomplete.",
     execFindingsNone: "No problem showed up in the readings of this recording.",

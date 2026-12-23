@@ -6,7 +6,7 @@
 // Trip screen, and both show the same result. Reads only.
 import { diagnosticRequest, readingContext, type ReadingContext } from "../reading-context";
 import { api } from "../api";
-import { countCodes } from "../dtc-count";
+import { codeCountText, countCodes, type CodeCount } from "../dtc-count";
 import { readFreezeWithCodes } from "../freeze";
 import { getLang, t } from "../i18n";
 import { ENGINE_RUNNING_RPM, evaluate, overall, type CheckItem } from "../precheck";
@@ -188,6 +188,11 @@ function checkAction(item: CheckItem, items: CheckItem[]): HTMLElement | null {
   return h("a", { class: "btn btn-ghost btn-sm", href: "#/diagnostics" }, t("journey.check.actions.codes"));
 }
 
+function itemText(i: CheckItem): string {
+  const list = i.variant === "found" ? codeCountText(i.params as unknown as CodeCount) : "";
+  return t(`journey.check.items.${i.id}.${i.variant ?? i.status}`, { ...i.params, list });
+}
+
 export function checkView(c: { at: number; items: CheckItem[] }): HTMLElement {
   const all = overall(c.items);
   return h(
@@ -198,7 +203,7 @@ export function checkView(c: { at: number; items: CheckItem[] }): HTMLElement {
       "ul",
       { class: "plain-list" },
       c.items.map((i) =>
-        h("li", { class: `check-item check-${i.status}` }, h("span", { class: "check-icon", "aria-hidden": "true" }, CHECK_ICON[i.status]), h("span", null, t(`journey.check.items.${i.id}.${i.variant ?? i.status}`, i.params)), checkAction(i, c.items)),
+        h("li", { class: `check-item check-${i.status}` }, h("span", { class: "check-icon", "aria-hidden": "true" }, CHECK_ICON[i.status]), h("span", null, itemText(i)), checkAction(i, c.items)),
       ),
     ),
     h("p", { class: "muted small" }, t("journey.check.note")),

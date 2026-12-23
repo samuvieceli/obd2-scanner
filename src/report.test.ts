@@ -390,7 +390,7 @@ describe("trouble codes read only in part", () => {
     expect(out).toContain("P0301");
     expect(out).toContain(t("report.codesPartialRead"));
     expect(out).toContain(t("report.codesStartPartial"));
-    expect(out).toContain(t("report.execCodesConfirmed", { n: 1 }));
+    expect(out).toContain(t("report.execCodesFound", { list: t("dtc.count.confirmed", { n: 1 }) }));
   });
 
   it("does not infer zero from a missing list or from no read at all", () => {
