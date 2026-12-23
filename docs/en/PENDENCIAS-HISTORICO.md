@@ -4,6 +4,10 @@ Decisions already settled (`done` or `declined`) and lower-impact audit findings
 
 | Date | Topic | Decision requested | Recommendation | Status |
 | --- | --- | --- | --- | --- |
+| 2026-12-02 | Connection | Add a “Turn on the ignition” notice after about 10 seconds? | Yes, if the timing is verified on Windows and in the car. | done (the notice appears after 10 s of silence from the car; only the timing in the car is left, in TESTAR-NO-WINDOWS) |
+| 2026-12-02 | Connection | Explain why a USB adapter without a serial number cannot reconnect on its own? | Show why and explain how to reconnect from the Connection screen. | done (the Connection screen and the disconnect notice show the reason) |
+| 2026-12-02 | Connection | Ask for confirmation when the adapter reconnects and the car does not report its VIN? | Ask before tying the connection to a profile. | done (the app asks whether it is the same car) |
+| 2026-12-02 | Data | Filter invalid values such as 16383 RPM and 0 V? | Ignore readings confirmed invalid and indicate when data is missing. | done (the interpretation ignores RPM of 16,000 or more and voltage below 3 V) |
 | 2026-12-20 | Terminal | Should the terminal also block AT CFC0, AT IIA, AT IB and AT BI? | Keep current behavior (allowed). | done (2026-12-22: the owner decided to leave them allowed) |
 | 2026-12-03 | Interface | Should the trip summary open by itself and take the focus when the engine is turned off? | Show a notice with a "See summary" button instead of opening on top. | done |
 | 2026-12-05 | Feature expansion | Direct link from hints (`findings`) to the matching Focused Dashboard, Guided Test, or Chart? | Yes: reduces navigation friction by taking the user straight to the confirmation tool. | done |
