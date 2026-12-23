@@ -189,10 +189,11 @@ export function mount(root: HTMLElement) {
     await busy(pollBtn, () => startPolling(!state.polling));
     renderToolbar();
   }, "primary", { "data-debug-action": "toggle-live-readings" });
+  const recNote = h("p", { id: "dashboard-record-note", class: "muted small", hidden: true });
   const recBtn = button("", async () => {
     await busy(recBtn, toggleRecording);
     renderToolbar();
-  }, "secondary", { "data-rec": "", "data-debug-action": "toggle-recording" });
+  }, "secondary", { "data-rec": "", "data-debug-action": "toggle-recording", "aria-describedby": "dashboard-record-note" });
   const chooseBtn = button(t("dashboard.choose"), () => setPickerOpen(Boolean(picker.hidden)), "ghost", {
     "data-debug-action": "choose-dashboard-parameters", "aria-controls": picker.id, "aria-expanded": "false",
   });
@@ -247,6 +248,9 @@ export function mount(root: HTMLElement) {
     pollBtn.className = `btn ${state.polling ? "btn-secondary" : "btn-primary"}`;
     recBtn.textContent = state.recording.recording ? t("dashboard.stopRecord") : t("dashboard.record");
     recBtn.disabled = !state.recording.recording && (state.connection !== "connected" || notSaving());
+    // Says why the button is off, unless being disconnected already explains it.
+    recNote.hidden = state.connection !== "connected" || !recBtn.disabled;
+    recNote.textContent = recNote.hidden ? "" : t(isDemo() ? "dashboard.demoNoRecord" : state.carSave === "off" ? "carSave.unsaved" : "carSave.pending");
     recBtn.className = `btn ${state.recording.recording ? "btn-danger" : "btn-secondary"}`;
   };
 
@@ -707,7 +711,7 @@ export function mount(root: HTMLElement) {
   // Numbers are redrawn on every reading; the buttons only when they change,
   // so a click is never lost to a redraw between press and release.
   const tripData = h("div");
-  const tripActions = h("div");
+  const tripActions = h("div", { class: "trip-actions" });
   tripBox.append(tripData, tripActions);
   let actionsFor = "";
   const renderTripActions = () => {
@@ -1067,6 +1071,7 @@ export function mount(root: HTMLElement) {
   renderToolbar();
   page.append(
     h("div", { class: "page-head" }, h("h1", null, t("dashboard.title"), " ", warmEl), h("div", { class: "toolbar" }, styleSeg, state.playback ? [] : [markButton(), problemButton, chooseBtn, recBtn, pollBtn])),
+    state.playback ? "" : recNote,
     state.playback ? "" : panelNow,
     state.playback ? "" : panelList,
     state.playback ? "" : noticeRow,

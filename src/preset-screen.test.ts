@@ -164,6 +164,25 @@ it("opens the panel list, applies the chosen panel and gives the focus back to t
   expect(document.activeElement).toBe(open);
 });
 
+it("says next to the panel why a recording cannot start", () => {
+  const note = () => document.querySelector<HTMLElement>("#dashboard-record-note")!;
+  const record = () => document.querySelector<HTMLButtonElement>("[data-rec]")!;
+  state.carSave = "saving";
+  mount(mountDashboard);
+  expect([record().disabled, note().hidden]).toEqual([false, true]);
+  for (const [save, text] of [["pending", "carSave.pending"], ["off", "carSave.unsaved"]] as const) {
+    state.carSave = save;
+    emit("car-save");
+    expect(record().disabled).toBe(true);
+    expect([note().hidden, note().textContent]).toEqual([false, t(text)]);
+  }
+  state.adapter = { ...state.adapter!, transport: "Demo" };
+  emit("car-save");
+  expect(note().textContent).toBe(t("dashboard.demoNoRecord"));
+  expect(record().getAttribute("aria-describedby")).toBe(note().id);
+  state.carSave = "saving";
+});
+
 it("collapses the dashboard parameter picker on Escape after any open dialog", () => {
   mount(mountDashboard);
   const button = document.querySelector<HTMLButtonElement>('[data-debug-action="choose-dashboard-parameters"]')!;

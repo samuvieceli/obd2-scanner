@@ -329,6 +329,11 @@ details.advanced, details.help { margin: 6px 0 14px; padding: 8px 12px; backgrou
 .recording-chart-header p { margin: 4px 0 0; }
 .recording-chart-header > .btn { margin-bottom: 0; }
 .chart-range { align-items: center; margin-bottom: 12px; }
+.chart-tools .row { margin: 6px 0; }
+/* The page already spaces its blocks: no extra margin before the first chart. */
+.page > :is(.recording-chart-header, .chart-range, .chart-tools) { margin: 0; }
+.recording-chart-header { padding-block: 10px; }
+.chart-tools ~ .preset-row, .chart-tools ~ .field { margin-bottom: 0; }
 .recording-statistics { overflow-x: auto; margin-top: 8px; }
 .recording-statistics table { font-size: 0.82rem; font-variant-numeric: tabular-nums; }
 .recording-statistics th, .recording-statistics td { padding: 4px 8px; white-space: nowrap; }
@@ -482,6 +487,8 @@ details.advanced, details.help { margin: 6px 0 14px; padding: 8px 12px; backgrou
 .value-card.alarm .value { color: var(--danger); }
 
 /* Performance tests */
+.trip-actions > .btn + .row { margin-top: 10px; }
+.perf-live p { margin-top: 8px; }
 .perf-live { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 12px; }
 .perf-speed { font-size: 3rem; font-weight: 700; font-variant-numeric: tabular-nums; }
 .perf-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; margin-bottom: 12px; }

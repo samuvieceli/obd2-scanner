@@ -302,7 +302,7 @@ With a recording open, the list shows the parameters that exist in it, plus thos
 
 In **L/100 km**, the fuel economy table converts each valid reading before calculating the mean, percentiles and standard deviation. The average of the readings can differ from trip consumption based on total fuel used and distance traveled.
 
-To **Export excerpt**, open the recording from **History** in **Charts** and select the time range. External JSON files can be viewed, but excerpt export is disabled.
+To **Export excerpt**, open the recording from **History** in **Charts**, select the time range and open **Mark and export an excerpt**, below the window buttons. External JSON files can be viewed, but excerpt export is disabled.
 
 ## 7. Control unit tests (Mode 06)
 
@@ -365,7 +365,7 @@ Disconnecting, confirming a different car, or running out of reconnection attemp
 
 In **View on charts**, zoom with **+**, **−**, or **Ctrl + scroll** over a chart. Each zoom level divides the recording into equal windows. The heading shows the window number and time range. Use **◀** and **▶**, or **←** and **→** with the chart focused, to switch windows. Press **1** or **2** to shift by 10% of the window width. Each parameter's table compares the visible window with the full recording and shows the valid reading count, minimum, maximum, mean, median, population standard deviation, and p5 and p95 percentiles.
 
-When you open a recording from **History**, point to the time and press **M** with the chart focused, or click **Add marker** to create timeline pins. The name is optional. Use **Save this window as an excerpt** or drag across the chart to save a specific range as an excerpt. Click a marker or excerpt to return to it. History keeps the names and times alongside the recording in the car's profile. Adding a note keeps the recording in history, and deleting the recording or vehicle also deletes its notes.
+When you open a recording from **History**, point to the time and press **M** with the chart focused, or click **Mark and export an excerpt → Add marker** to create timeline pins. The name is optional. Use **Save this window as an excerpt** or drag across the chart to save a specific range as an excerpt. Click a marker or excerpt to return to it. History keeps the names and times alongside the recording in the car's profile. Adding a note keeps the recording in history, and deleting the recording or vehicle also deletes its notes.
 
 When you finish a real-car recording, the program saves raw session files right away (`session.json` + `meta.json`) inside the unified **History** folder and starts background processing to build the report (`report.json`) and the v3.0.1 Markdown file (`COMPLETO_DIRETO.md`: human- and AI-readable layout with escaped TSV tables, in 5-minute blocks). When Developer Mode captured session events, they can accompany the analysis. From **Charts**, you can also export the selected window straight to **`.csv`** or **`.md`**. The Markdown file obeys the global **Privacy** setting (`Private` by default) and regenerate automatically whenever the language, privacy level, or format revision changes. History shows quota usage (30 days or 1 GiB limit) and lets you copy, save, or delete sessions.
 

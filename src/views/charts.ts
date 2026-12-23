@@ -1018,16 +1018,18 @@ export function mount(root: HTMLElement) {
         }, "ghost"),
       ),
       h("div", { class: "row wrap chart-range", role: "group", "aria-label": t("charts.window") },
-        visibleRange, zoomOut, zoomIn, previousWindow, nextWindow, resetWindow,
-        excerptFormatSel, exportExcerptBtn,
-        h("span", { class: "muted small" }, t("charts.windowKeys"))),
+        visibleRange, zoomOut, zoomIn, previousWindow, nextWindow, resetWindow),
+      // Closed by default, so that the first chart starts high on a small window.
+      h("details", { class: "help chart-tools" }, h("summary", null, t("charts.tools")),
+        archive ? h("div", { class: "row wrap" }, markerName, markerButton, excerptButton) : null,
+        archive ? h("p", { class: "muted small" }, t("charts.annotationHelp")) : null,
+        h("div", { class: "row wrap" }, excerptFormatSel, exportExcerptBtn),
+        h("p", { class: "muted small" }, t("charts.windowKeys"))),
     );
     updateRangeControls();
     if (archive) {
       refreshAnnotations();
-      page.append(h("div", { class: "field" },
-        h("div", { class: "row wrap" }, markerName, markerButton, excerptButton),
-        h("p", { class: "muted small" }, t("charts.annotationHelp")), annotationList));
+      page.append(annotationList);
     }
   } else if (live()) page.append(readingBanner, trimNote);
   page.append(presetRow, h("div", { class: "field" }, h("span", { class: "label" }, t("charts.params")), chips), picker);

@@ -86,7 +86,7 @@ it.each([0, 10])("never substitutes the last %i frames for the external recordin
 
 it.each(["csv", "csv_br", "json", "md"])("exports only the displayed archive range as %s", async format => {
   const button = open(archive);
-  document.querySelector<HTMLSelectElement>(".chart-range select")!.value = format;
+  document.querySelector<HTMLSelectElement>(".chart-tools select")!.value = format;
   button.click();
   await vi.waitFor(() => expect(button.disabled).toBe(false));
   expect(api.historyExportExcerpt).toHaveBeenCalledExactlyOnceWith(archive.id, format, "out", 0, 2000, true);
@@ -107,4 +107,19 @@ it.each(["replace", "leave", "cancel"])("abandons the pending export on %s", asy
 
 it("blocks an archived demo recording even after disconnect", () => {
   expect(open(archive, "Demo").disabled).toBe(true);
+});
+
+it("keeps the marking and export tools folded, with the zoom always in view", () => {
+  const button = open(archive);
+  const tools = document.querySelector<HTMLDetailsElement>("details.chart-tools")!;
+  expect(tools.open).toBe(false);
+  expect(tools.contains(button)).toBe(true);
+  expect(tools.textContent).toContain(t("charts.addMarker"));
+  expect(tools.querySelector(".chart-range")).toBeNull();
+  expect(document.querySelector(".chart-range")!.textContent).toContain(t("charts.fullRecording"));
+});
+
+it("offers no marker for a file from outside the history", () => {
+  open();
+  expect(document.querySelector("details.chart-tools")!.textContent).not.toContain(t("charts.addMarker"));
 });

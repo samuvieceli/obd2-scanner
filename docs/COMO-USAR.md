@@ -302,7 +302,7 @@ Com uma gravação aberta, a lista mostra os parâmetros que existem nela, mais 
 
 Em **L/100 km**, a tabela de consumo converte cada leitura válida antes de calcular a média, os percentis e o desvio. A média das leituras pode diferir do consumo da viagem, calculado pelo combustível total e pela distância percorrida.
 
-Para **Exportar trecho**, abra a gravação do **Histórico** em **Gráficos** e selecione o intervalo. Você pode visualizar arquivos JSON externos, mas a exportação de trechos fica desativada.
+Para **Exportar trecho**, abra a gravação do **Histórico** em **Gráficos**, selecione o intervalo e abra **Marcar e exportar trecho**, abaixo dos botões de janela. Você pode visualizar arquivos JSON externos, mas a exportação de trechos fica desativada.
 
 ## 7. Testes da central (Modo 06)
 
@@ -365,7 +365,7 @@ Desconectar, confirmar outro veículo ou encerrar uma reconexão sem sucesso fec
 
 Em **Ver nos gráficos**, ajuste o zoom com **+**, **−** ou **Ctrl + rolagem** sobre o gráfico. Cada nível divide a gravação em janelas iguais. O cabeçalho mostra a janela e seu intervalo. Use **◀** e **▶** ou, com o gráfico em foco, **←** e **→** para trocar de janela. As teclas **1** e **2** movem a janela em 10% da largura. A tabela de cada parâmetro compara a janela visível com a gravação inteira e mostra a quantidade de leituras válidas, mínimo, máximo, média, mediana, desvio padrão populacional e percentis p5 e p95.
 
-Ao abrir uma gravação do **Histórico**, aponte para o instante desejado e aperte **M** com o gráfico em foco ou clique em **Adicionar marcador** para criar marcadores na timeline. O nome é opcional. Use **Salvar esta janela como excerto** ou arraste sobre o gráfico para guardar um intervalo específico como excerto. Clique no marcador ou no excerto para voltar a ele. O histórico guarda os nomes e horários junto da gravação no perfil do carro. Anotar mantém a gravação no histórico, e excluir a gravação ou o veículo também apaga essas anotações.
+Ao abrir uma gravação do **Histórico**, aponte para o instante desejado e aperte **M** com o gráfico em foco ou clique em **Marcar e exportar trecho → Adicionar marcador** para criar marcadores na timeline. O nome é opcional. Use **Salvar esta janela como excerto** ou arraste sobre o gráfico para guardar um intervalo específico como excerto. Clique no marcador ou no excerto para voltar a ele. O histórico guarda os nomes e horários junto da gravação no perfil do carro. Anotar mantém a gravação no histórico, e excluir a gravação ou o veículo também apaga essas anotações.
 
 Ao finalizar uma gravação real, o programa salva os dados brutos imediatamente (`session.json` + `meta.json`) na pasta unificada de **Histórico** e inicia o processamento em segundo plano para gerar o relatório (`report.json`) e o arquivo Markdown v3.0.1 (`COMPLETO_DIRETO.md`: leitura direta com tabela TSV escapada, em blocos de 5 minutos). Se a gravação tiver sido combinada com uma captura do **Modo Desenvolvedor**, os eventos de depuração acompanham a análise. Nos **Gráficos**, também é possível exportar o recorte selecionado diretamente em **`.csv`** ou **`.md`**. O arquivo Markdown respeita a configuração global de **Privacidade** (`Privado` por padrão) e são regenerados automaticamente quando o idioma, o nível de privacidade ou a versão do formato mudam. O histórico mostra a cota usada (limite de 30 dias ou 1 GiB) e oferece ações para copiar ou salvar o arquivo e excluir sessões.
 
