@@ -30,7 +30,8 @@ afterEach(() => { Object.assign(state, previous); });
 
 describe("from a finding to where it is confirmed", () => {
   it("sends each finding to its test or panel, bank 2 away from the bank 1 map", () => {
-    expect(verifyTarget("charging_low")).toEqual({ test: "battery" });
+    expect(verifyTarget("charging_low")).toEqual({ test: "battery", from: "alternator" });
+    expect(verifyTarget("battery_low")).toEqual({ test: "battery" });
     expect(verifyTarget("mixture_lean_b1")).toEqual({ test: "trims" });
     expect(verifyTarget("mixture_lean_b2")).toEqual({ panel: "injection" });
     expect(verifyTarget("coolant_overheat")).toEqual({ panel: "cooling" });

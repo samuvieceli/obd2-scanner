@@ -20,6 +20,9 @@
 // 3. charge – engine running: 5 s at idle, then 5 s at about 2000 rpm with
 //             the headlights on (the driver adds the load; we cannot check it).
 //
+// Coming from an alternator problem with the engine already running, the test
+// starts at `charge` and leaves rest and crank for later (`ALTERNATOR_FIRST`).
+//
 // Limits (plain 12 V lead-acid batteries; they are indications, not a load
 // tester's verdict):
 // - rest:   ≥ 12.4 V good, 12.0–12.4 low charge, < 12.0 discharged
@@ -41,6 +44,9 @@
 import { ENGINE_RUNNING_RPM, VOLTS } from "./limits";
 
 export type BatteryStep = "rest" | "crank" | "charge" | "done";
+type MeasuredStep = Exclude<BatteryStep, "done">;
+export const NORMAL_ORDER: readonly MeasuredStep[] = ["rest", "crank", "charge"];
+export const ALTERNATOR_FIRST: readonly MeasuredStep[] = ["charge", "rest", "crank"];
 export type Grade = "ok" | "warn" | "bad";
 
 export interface Reading {
@@ -126,7 +132,7 @@ export function median(xs: number[]): number {
 }
 
 export class BatteryTest {
-  step: BatteryStep = "rest";
+  step: BatteryStep;
   charge: "idle" | "loaded" = "idle";
   /** Rest measured with the ignition on: the adapter goes dark without it,
    * or the voltage comes from the engine computer. */
@@ -144,6 +150,15 @@ export class BatteryTest {
   private hold: string | undefined;
   private interruption: BatteryStatus["interruption"];
   private restConfirmed = false;
+
+  constructor(readonly order: readonly MeasuredStep[] = NORMAL_ORDER) {
+    this.step = order[0];
+  }
+
+  private advance() {
+    this.step = this.order[this.order.indexOf(this.step as MeasuredStep) + 1] ?? "done";
+    this.window = [];
+  }
 
   /** Feeds one frame, including frames with no fresh voltage reading. */
   push(t: number, volts?: number, rpm?: number) {
@@ -187,18 +202,18 @@ export class BatteryTest {
 
   /** Measures the rest with the ignition on (lower limits) from now on. */
   restWithIgnitionOn() {
-    if (this.step !== "rest") return;
+    // Starting at the alternator, the choice waits for the rest step.
+    if (this.result.rest || this.step === "crank" || this.step === "done") return;
     this.ignitionOn = true;
+    if (this.step !== "rest") return;
     this.window = [];
     this.interruption = undefined;
   }
 
   /** Goes to the next step without a measurement for this one. */
   skip() {
-    if (this.step === "rest") this.step = "crank";
-    else if (this.step === "crank") this.endCrank(true);
-    else if (this.step === "charge") this.step = "done";
-    this.window = [];
+    if (this.step === "crank") this.endCrank(true);
+    else this.advance();
     this.interruption = undefined;
   }
 
@@ -246,9 +261,8 @@ export class BatteryTest {
     if (t - this.window[0][0] >= REST_S) {
       this.result.rest = gradeRest(median(vs), this.ignitionOn);
       this.result.restIgnitionOn = this.ignitionOn;
-      this.window = [];
       this.interruption = undefined;
-      this.step = "crank";
+      this.advance();
     }
   }
 
@@ -281,9 +295,7 @@ export class BatteryTest {
       this.result.crank = null;
       this.result.crankMissed = skipped ? "skipped" : this.resetDuringCrank ? "adapter_reset" : "missed";
     }
-    this.step = "charge";
-    this.charge = "idle";
-    this.window = [];
+    this.advance();
   }
 
   private pushCharge(t: number, v?: number, rpm?: number) {
@@ -304,7 +316,7 @@ export class BatteryTest {
       this.charge = "loaded";
     } else {
       this.result.loaded = reading;
-      this.step = "done";
+      this.advance();
     }
   }
 }

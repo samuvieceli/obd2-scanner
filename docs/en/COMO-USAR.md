@@ -189,7 +189,9 @@ In normal mode, speed, rpm, throttle, manifold pressure (boost), load and, on th
 
 ## 6c. Guided tests
 
-The **Guided tests** screen does step-by-step checks and shows the result as an indication (Good, Attention, Probable problem). The program moves on by itself as it notices what you did; the **Skip step** and **Start over** buttons are at the bottom.
+The **Guided tests** screen does step-by-step checks and shows the result as an indication (Good, Attention, Probable problem). The program moves on by itself as it notices what you did; the **Skip step** and **Start over** buttons are at the bottom. The last result of the battery and sensor tests stays on the screen until you close the program, even if you leave it, only for the car it was measured on; **Copy image** takes the result to the mechanic.
+
+Opened from the button of an alternator problem (**Test battery and alternator** or **Check**), the battery test begins at the alternator step, because the engine is already running, and leaves rest and start for later.
 
 **Battery and alternator** (needs the car connected, does not work with a recording):
 
@@ -199,7 +201,7 @@ The **Guided tests** screen does step-by-step checks and shows the result as an 
 | 2. Start | Turn the ignition on and start the engine. | Lowest voltage while the starter motor turns. 10.0 V or more: good; 9.6 to 10.0 V: wear; under 9.6 V: losing strength. If the drop was not seen, the step ends by itself when the RPM shows the engine running (no need to press **Skip**). |
 | 3. Alternator | Idle; then headlights on and around 2,000 rpm. | 13.2 to 15.0 V: normal; 12.6 to 13.2 V: normal with a note (many new cars stay there on purpose, because of smart charging); below 12.6 V: not charging; above 15.0 V: attention; above 15.5 V: faulty regulator. |
 
-The voltage comes from the adapter itself (the `ATRV` command, measured on pin 16, connected straight to the battery). The program reads engine speed at rest and in both alternator measurements. During cranking, it reads voltage first to catch the dip and adds engine speed after 5 seconds if no dip appears. With the ignition off, confirm on screen that the engine and ignition are off if the car gives no RPM reading. When measuring with the ignition on, wait for a 0 rpm reading. Many simple adapters restart at starting because the voltage drops for them too: in that case step 2 has no value and the program explains why. Adapters differ by 0.1 to 0.3 V, so use the result as an indication; for a formal report, get a load test at an auto electrician. In demo mode, buttons on the screen itself turn the virtual engine off and start it.
+The voltage comes from the adapter itself (the `ATRV` command, measured on pin 16, connected straight to the battery). The program reads engine speed at rest and in both alternator measurements. During cranking, it reads voltage first to catch the dip and adds engine speed after 5 seconds if no dip appears. With the ignition off, confirm on screen that the engine and ignition are off if the car gives no RPM reading. When measuring with the ignition on, wait for a 0 rpm reading. Many simple adapters restart at starting because the voltage drops for them too: in that case the start step has no value and the program explains why. Adapters differ by 0.1 to 0.3 V, so use the result as an indication; for a formal report, get a load test at an auto electrician. In demo mode, buttons on the screen itself turn the virtual engine off and start it.
 
 The rest measurement and both alternator measurements restart if the connection is interrupted or voltage readings are more than 1.5 seconds apart. The screen shows why.
 

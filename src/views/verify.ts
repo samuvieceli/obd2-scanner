@@ -7,9 +7,11 @@ import { isSupported, readKeys, setDashboardPanel, state } from "../store";
 import { button, errorText, toast } from "../ui";
 import { openGuidedTest, type GuidedTestId } from "./guided";
 
-export type VerifyTarget = { test: GuidedTestId } | { panel: PresetId };
+export type VerifyTarget = { test: GuidedTestId; from?: "alternator" } | { panel: PresetId };
 
 const BATTERY: VerifyTarget = { test: "battery" };
+/** Seen with the engine running: the test starts there, instead of asking to stop it. */
+export const ALTERNATOR: VerifyTarget = { test: "battery", from: "alternator" };
 const COOLING: VerifyTarget = { panel: "cooling" };
 const TRIMS: VerifyTarget = { test: "trims" };
 const O2: VerifyTarget = { test: "o2" };
@@ -21,7 +23,7 @@ const TARGETS: Record<string, VerifyTarget> = {
   coolant_overheat: COOLING, coolant_high: COOLING, coolant_low_thermostat: COOLING, coolant_drops_driving: COOLING,
   coolant_sensor_open: COOLING, coolant_sensor_short: COOLING, coolant_sensor_implausible: COOLING,
   mixture_unverified: TRIMS, mixture_lean: TRIMS, mixture_very_lean: TRIMS, mixture_rich: TRIMS, mixture_very_rich: TRIMS,
-  charging_low: BATTERY, charging_smart: BATTERY, charging_high: BATTERY,
+  charging_low: ALTERNATOR, charging_smart: ALTERNATOR, charging_high: ALTERNATOR,
   battery_low: BATTERY, battery_partial: BATTERY, cranking_voltage_low: BATTERY,
   idle_high: IDLE, idle_low: IDLE, idle_unstable: IDLE, idle_vacuum_low: IDLE,
   map_baro_mismatch: AIR, maf_no_signal: AIR, intake_hot: AIR, intake_sensor_open: AIR, intake_sensor_implausible: AIR,
@@ -53,7 +55,7 @@ export function openPanel(id: PresetId) {
 }
 
 export function openVerify(target: VerifyTarget) {
-  if ("test" in target) openGuidedTest(target.test);
+  if ("test" in target) openGuidedTest(target.test, target.from);
   else openPanel(target.panel);
 }
 

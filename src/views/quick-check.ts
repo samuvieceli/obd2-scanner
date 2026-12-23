@@ -12,7 +12,7 @@ import { getLang, t } from "../i18n";
 import { ENGINE_RUNNING_RPM, evaluate, overall, type CheckItem } from "../precheck";
 import { emit, hasActiveTest, isSupported, readKeys, recentValues, setTestActive, state } from "../store";
 import { button, errorText, h, toast } from "../ui";
-import { openVerify, type VerifyTarget } from "./verify";
+import { ALTERNATOR, openVerify, type VerifyTarget } from "./verify";
 
 export interface QuickCheck {
   at: number;
@@ -172,7 +172,7 @@ const CHECK_ICON = { ok: "✓", warn: "!", bad: "✗", unknown: "?" } as const;
 
 const VERIFY: Partial<Record<CheckItem["id"], VerifyTarget>> = {
   battery: { test: "battery" },
-  alternator: { test: "battery" },
+  alternator: ALTERNATOR,
   coolant: { panel: "cooling" },
 };
 
