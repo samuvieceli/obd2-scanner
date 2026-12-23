@@ -519,6 +519,7 @@ const enUS: Messages = {
     copied: "Image copied. Paste with Ctrl+V in WhatsApp, Telegram or an e-mail.",
     saved: "Could not copy; the image was saved to {path}",
     readFirst: "Read the codes first.",
+    demo: "The demo makes no picture: its data is from a virtual car.",
     footer: "OBD2 reading, for guidance only",
     dtcNote: "Codes read from the OBD2 socket. The cause must be confirmed by a mechanic.",
   },
@@ -821,6 +822,9 @@ const enUS: Messages = {
     intro: "Step-by-step tests that turn the car's readings into an indication that is easy to understand. The program moves on by itself as it notices what you did.",
     needsLive: "This test needs the car connected right now; it does not work with a recording.",
     rate: "{rate} readings per second",
+    last: "Last result, at {time}",
+    lastPartial: "Last test, at {time} (incomplete)",
+    lastNote: "It stays here until you close the program. Doing the test again replaces this result.",
     tabs: {
       battery: "Battery and alternator",
       o2: "O2 sensors and catalyst",
@@ -1234,13 +1238,14 @@ const enUS: Messages = {
     },
   },
   battery: {
-    safety: "Do the test with the car parked, parking brake set and in neutral (or P). In step 3 the engine runs: only in an open space.",
+    safety: "Do the test with the car parked, parking brake set and in neutral (or P). In the alternator step the engine runs: only in an open space.",
     sourceTip: "Voltage measured by the adapter itself at pin 16 of the OBD2 socket, which is wired straight to the battery (ATRV command). If the adapter cannot measure it, the program uses the voltage reported by the engine computer (PID 42).",
     steps: {
       rest: {
         title: "Battery at rest",
         do: "Turn the ignition off (key all the way back; with a start button, dashboard dark) and wait a few seconds with a steady voltage. The adapter measures the battery alone, through the OBD socket, with nothing drawing current.",
         doIgnitionOn: "Turn the key on without starting (dashboard lit, engine off) and wait a few seconds with a steady voltage. With the ignition on the control units draw current, so the limit is 0.2 V lower.",
+        afterCharge: "Now the battery. Right after the engine stops it looks more charged than it is: for a fair value, wait a few minutes.",
         adapterOff: "Did the adapter go dark or stop measuring with the ignition off?",
         useIgnitionOn: "Measure with the ignition on",
       },

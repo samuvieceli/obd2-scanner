@@ -517,6 +517,7 @@ const ptBR = {
     copied: "Imagem copiada. Cole com Ctrl+V no WhatsApp, Telegram ou e-mail.",
     saved: "Não foi possível copiar; a imagem foi salva em {path}",
     readFirst: "Leia os códigos primeiro.",
+    demo: "A demonstração não gera imagem: os dados são de um carro virtual.",
     footer: "leitura OBD2, só para orientação",
     dtcNote: "Códigos lidos pela tomada OBD2. A causa precisa ser confirmada por um mecânico.",
   },
@@ -819,6 +820,9 @@ const ptBR = {
     intro: "Testes passo a passo que transformam as leituras do carro numa indicação fácil de entender. O programa avança sozinho conforme percebe o que você fez.",
     needsLive: "Este teste precisa do carro conectado agora; não funciona com uma gravação.",
     rate: "{rate} leituras por segundo",
+    last: "Último resultado, às {time}",
+    lastPartial: "Último teste, às {time} (incompleto)",
+    lastNote: "Fica aqui até você fechar o programa. Fazer o teste de novo troca este resultado.",
     tabs: {
       battery: "Bateria e alternador",
       o2: "Sondas e catalisador",
@@ -1232,13 +1236,14 @@ const ptBR = {
     },
   },
   battery: {
-    safety: "Faça o teste com o carro parado, freio de mão puxado e em ponto morto (ou P). Na etapa 3 o motor fica ligado: só em lugar aberto.",
+    safety: "Faça o teste com o carro parado, freio de mão puxado e em ponto morto (ou P). Na etapa do alternador o motor fica ligado: só em lugar aberto.",
     sourceTip: "Tensão medida pelo próprio adaptador no pino 16 da tomada OBD2, que vai direto à bateria (comando ATRV). Se o adaptador não souber medir, o programa usa a tensão informada pela central do motor (PID 42).",
     steps: {
       rest: {
         title: "Bateria em repouso",
         do: "Desligue a ignição (chave toda para trás; em carro com botão, painel apagado) e espere uns segundos com a tensão estável. O adaptador mede a bateria sozinho, pela tomada OBD, sem nada puxando corrente.",
         doIgnitionOn: "Ligue a chave sem dar partida (painel aceso, motor desligado) e espere uns segundos com a tensão estável. Com a ignição ligada as centrais puxam corrente, então o limite fica 0,2 V menor.",
+        afterCharge: "Agora a bateria. Logo depois de desligar o motor ela parece mais carregada do que está: para um valor justo, espere alguns minutos.",
         adapterOff: "O adaptador apagou ou parou de medir com a ignição desligada?",
         useIgnitionOn: "Medir com a ignição ligada",
       },

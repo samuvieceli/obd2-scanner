@@ -7,12 +7,14 @@ import { api, type MonitorState } from "../api";
 import { fmtNum, pidText, t } from "../i18n";
 import { checkpointState, isSeeking } from "../playback";
 import { emit, freshValue, recentValue, hasLiveSource, isSupported, on, readKeys, setTestActive, state } from "../store";
-import { BatteryTest, overall, type BatteryResult, type Grade, type Reading } from "../battery";
+import { ALTERNATOR_FIRST, BatteryTest, NORMAL_ORDER, overall, type BatteryResult, type Grade, type Reading } from "../battery";
 import { LOAD_BINS, MIN_SECONDS, RPM_BINS, TrimMap, gradeTrim, type Pattern } from "../trims";
 import { O2Test, RPM_RANGE, WARM_C, WINDOW_S, type O2Result, type Verdict } from "../o2test";
 import { RECENT_KM } from "../prepurchase";
 import { cssVar } from "../theme";
 import { button, clear, errorText, fmtValue, h, infoTip, leaveOnDisconnect, notConnected, toast, unitOf } from "../ui";
+import { copyResultButton, keepResult, lastResultCard } from "./guided-last";
+import type { Line } from "../share";
 
 type Panel = (box: HTMLElement) => (() => void) | void;
 
@@ -27,13 +29,16 @@ const TESTS: { id: GuidedTestId; panel: Panel }[] = [
 export const GUIDED_TESTS = TESTS.map((x) => x.id);
 
 let lastTab: GuidedTestId = "battery";
+/** The next battery test starts at the alternator: the problem was seen with the engine running. */
+let alternatorFirst = false;
 
 /** Opens the screen on one test (from a problem found elsewhere or from the search). */
-export function openGuidedTest(id: GuidedTestId) {
+export function openGuidedTest(id: GuidedTestId, from?: "alternator") {
   const here = location.hash === "#/guided";
   // The test on screen goes on, instead of starting over.
-  if (here && lastTab === id) return;
+  if (here && lastTab === id && !from) return;
   lastTab = id;
+  alternatorFirst = from === "alternator";
   // Already on that screen: no hashchange would fire, so send one.
   if (here) window.dispatchEvent(new HashChangeEvent("hashchange"));
   else location.hash = "#/guided";
@@ -169,7 +174,9 @@ function batteryPanel(box: HTMLElement): () => void {
     box.append(h("div", { class: "alert" }, h("p", null, t("guided.needsLive"))));
     return () => undefined;
   }
-  let test = new BatteryTest();
+  const order = alternatorFirst ? ALTERNATOR_FIRST : NORMAL_ORDER;
+  alternatorFirst = false;
+  let test = new BatteryTest(order);
   const polling = focusPolling();
   // Adapter reading first; the engine computer's reading if the adapter has none.
   let vKey = "battery_voltage";
@@ -209,8 +216,7 @@ function batteryPanel(box: HTMLElement): () => void {
     }
     renderedPhase = phaseKey;
     progressEl = null;
-    const order = ["rest", "crank", "charge"] as const;
-    const idx = st.step === "done" ? 3 : order.indexOf(st.step);
+    const idx = st.step === "done" ? order.length : order.indexOf(st.step);
     clear(stepsEl);
     order.forEach((step, i) => {
       const state_ = i < idx ? "done" : i === idx ? "current" : "todo";
@@ -221,6 +227,7 @@ function batteryPanel(box: HTMLElement): () => void {
           : step === "charge" ? `battery.steps.charge.${st.charge}`
           : step === "rest" && test.ignitionOn ? "battery.steps.rest.doIgnitionOn"
           : `battery.steps.${step}.do`;
+        if (step === "rest" && order !== NORMAL_ORDER) body.push(h("p", null, t("battery.steps.rest.afterCharge")));
         body.push(h("p", null, t(sub)));
         // The adapter may go dark without the ignition: measure with it on.
         if (step === "rest" && !test.ignitionOn && !isDemo()) {
@@ -275,8 +282,29 @@ function batteryPanel(box: HTMLElement): () => void {
         h("h2", null, t("battery.summary"), " ", g ? gradeBadge(g) : null),
         h("p", null, t(`battery.overall.${g ?? "none"}`)),
         h("p", { class: "muted small" }, t("battery.precision")),
+        h("div", { class: "actions" }, copyResultButton("battery", () => resultLines(r))),
       ),
     );
+  };
+
+  /** The readings as text, for the kept result and its picture. */
+  const resultLines = (r: BatteryResult): Line[] => {
+    const line = (label: string, reading: Reading | null | undefined, what: string): Line[] => reading ? [
+      { text: `${label} ${fmtV(reading.volts)} (${t(`guided.grade.${reading.grade}`)})`, bold: true, gap: true },
+      { text: [t(`battery.verdict.${what}.${reading.grade}`), reading.note ? t(`battery.notes.${reading.note}`) : ""].filter(Boolean).join(" ") },
+    ] : [];
+    const g = overall(r);
+    return [
+      ...line(`${t("battery.steps.rest.title")}:`, r.rest, "rest"),
+      ...line(`${t("battery.steps.crank.title")}:`, r.crank, "crank"),
+      ...line(`${t("battery.steps.charge.title")}. ${t("battery.atIdle")}`, r.idle, "charge"),
+      ...line(`${t("battery.steps.charge.title")}. ${t("battery.atLoad")}`, r.loaded, "charge"),
+      { text: t(`battery.overall.${g ?? "none"}`), gap: true },
+    ];
+  };
+  const keep = () => {
+    const r = test.result;
+    if (overall(r)) keepResult("battery", () => resultLines(r), Boolean(r.rest && r.crank !== undefined && r.idle && r.loaded));
   };
 
   // Demo: the virtual engine can be stopped and started from here too.
@@ -308,7 +336,8 @@ function batteryPanel(box: HTMLElement): () => void {
     }, "ghost");
 
   const restart = () => {
-    test = new BatteryTest();
+    keep();
+    test = new BatteryTest(order);
     if (vKey !== "battery_voltage") test.restWithIgnitionOn();
     void polling.set(keysFor());
     render();
@@ -316,6 +345,7 @@ function batteryPanel(box: HTMLElement): () => void {
 
   box.append(
     h("div", { class: "alert alert-warning" }, h("p", null, t("battery.safety"))),
+    lastResultCard("battery") ?? "",
     h(
       "div",
       { class: "perf-live card" },
@@ -364,6 +394,7 @@ function batteryPanel(box: HTMLElement): () => void {
     disposed = true;
     offs.forEach((f) => f());
     polling.restore();
+    keep();
   };
 }
 
@@ -506,10 +537,19 @@ function o2Panel(box: HTMLElement): () => void {
         h("div", { class: "actions" }, button(t("battery.restart"), () => {
           test = new O2Test(wide, !!postKey);
           render();
-        }, "ghost")),
+        }, "ghost"), copyResultButton("o2", () => resultLines(r))),
       ),
     );
+    if (live) keepResult("o2", () => resultLines(r), true);
   };
+  const resultLines = (r: O2Result): Line[] => [
+    ...(r.temperatureConfirmed ? [] : [{ text: t("o2test.temperatureUnconfirmed", { warm: WARM_C }) }]),
+    ...([[r.sensor, "sensorLabel"], [r.catalyst, "catalystLabel"]] as const).flatMap(([v, label]) => v ? [
+      { text: `${t(`o2test.${label}`)} ${t(`guided.grade.${v.grade}`)}`, bold: true, gap: true },
+      { text: t(`o2test.verdicts.${v.id}`) },
+    ] : []),
+    { text: t("o2test.precision"), muted: true, gap: true },
+  ];
 
   // Readiness and "since codes were cleared": what reveals codes erased before a sale.
   let disposed = false;
@@ -592,6 +632,7 @@ function o2Panel(box: HTMLElement): () => void {
   box.append(
     h("p", { class: "muted" }, t("o2test.intro")),
     h("div", { class: "alert alert-warning" }, h("p", null, t("o2test.safety"))),
+    (live && lastResultCard("o2")) || "",
     statusEl,
     demoEl,
     plotBox,

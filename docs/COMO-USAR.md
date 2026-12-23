@@ -189,7 +189,9 @@ No modo normal, a velocidade, a rotação, o acelerador, a pressão do coletor (
 
 ## 6c. Testes guiados
 
-A tela **Testes guiados** faz verificações passo a passo e mostra o resultado como uma indicação (Bom, Atenção, Problema provável). O programa avança sozinho conforme percebe o que você fez; os botões **Pular etapa** e **Recomeçar** ficam embaixo.
+A tela **Testes guiados** faz verificações passo a passo e mostra o resultado como uma indicação (Bom, Atenção, Problema provável). O programa avança sozinho conforme percebe o que você fez; os botões **Pular etapa** e **Recomeçar** ficam embaixo. O último resultado dos testes de bateria e de sondas fica na tela até você fechar o programa, mesmo que você saia dela, só para o carro em que foi medido; **Copiar imagem** leva o resultado para o mecânico.
+
+Aberto pelo botão de um problema do alternador (**Testar bateria e alternador** ou **Conferir**), o teste de bateria começa pela etapa do alternador, porque o motor já está ligado, e deixa o repouso e a partida para depois.
 
 **Bateria e alternador** (precisa do carro conectado, não funciona com gravação):
 
@@ -199,7 +201,7 @@ A tela **Testes guiados** faz verificações passo a passo e mostra o resultado 
 | 2. Partida | Ligue a ignição e dê a partida. | Menor tensão enquanto o motor de partida gira. 10,0 V ou mais: boa; 9,6 a 10,0 V: desgaste; menos de 9,6 V: perdendo força. Se a queda não foi vista, a etapa termina sozinha quando a rotação mostra o motor funcionando (não é preciso tocar em **Pular**). |
 | 3. Alternador | Marcha lenta; depois faróis ligados e perto de 2.000 rpm. | 13,2 a 15,0 V: normal; 12,6 a 13,2 V: normal com observação (muitos carros novos ficam aí de propósito, por terem carga inteligente); abaixo de 12,6 V: não carrega; acima de 15,0 V: atenção; acima de 15,5 V: regulador com defeito. |
 
-A tensão vem do próprio adaptador (comando `ATRV`, medida no pino 16, ligado direto na bateria). O programa lê a rotação em repouso e nas duas medições do alternador. Na partida, lê primeiro só a tensão para captar a queda e acrescenta a rotação após 5 segundos se a queda não aparecer. Com a ignição desligada, quando o carro não informa a rotação, confirme na tela que o motor e a ignição estão desligados. Se medir com a ignição ligada, aguarde a leitura de 0 rpm. Muitos adaptadores simples reiniciam na partida porque a tensão cai também para eles: nesse caso a etapa 2 fica sem valor e o programa explica o motivo. Adaptadores diferem em 0,1 a 0,3 V, então use o resultado como indicação; para um laudo, faça um teste de carga num eletricista. No modo de demonstração, botões na própria tela desligam e dão partida no motor virtual.
+A tensão vem do próprio adaptador (comando `ATRV`, medida no pino 16, ligado direto na bateria). O programa lê a rotação em repouso e nas duas medições do alternador. Na partida, lê primeiro só a tensão para captar a queda e acrescenta a rotação após 5 segundos se a queda não aparecer. Com a ignição desligada, quando o carro não informa a rotação, confirme na tela que o motor e a ignição estão desligados. Se medir com a ignição ligada, aguarde a leitura de 0 rpm. Muitos adaptadores simples reiniciam na partida porque a tensão cai também para eles: nesse caso a etapa da partida fica sem valor e o programa explica o motivo. Adaptadores diferem em 0,1 a 0,3 V, então use o resultado como indicação; para um laudo, faça um teste de carga num eletricista. No modo de demonstração, botões na própria tela desligam e dão partida no motor virtual.
 
 A medição em repouso e as duas do alternador reiniciam após uma interrupção da conexão ou um intervalo acima de 1,5 segundo entre leituras de tensão. A tela mostra o motivo.
 

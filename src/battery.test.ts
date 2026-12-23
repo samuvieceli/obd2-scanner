@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BatteryTest, gradeCharge, gradeRest, overall } from "./battery";
+import { ALTERNATOR_FIRST, BatteryTest, gradeCharge, gradeRest, overall } from "./battery";
 
 /** Feeds `volts` every `dt` seconds from `t0`; returns the next time. */
 function feed(b: BatteryTest, t0: number, n: number, dt: number, volts: (i: number) => number, rpm = b.step === "rest" ? 0 : undefined): number {
@@ -187,6 +187,33 @@ describe("battery test", () => {
     feed(b, t, 110, 0.1, () => 12.9);
     expect(b.step).toBe("charge");
     expect(b.result.crank).toMatchObject({ volts: 10.2 });
+  });
+
+  it("starts at the alternator when the problem was seen with the engine running", () => {
+    const b = new BatteryTest(ALTERNATOR_FIRST);
+    expect(b.step).toBe("charge");
+    let t = feed(b, 0, 60, 0.1, () => 11.5, 850);
+    expect(b.result.idle).toMatchObject({ grade: "bad", note: "not_charging" });
+    t = feed(b, t, 60, 0.1, () => 11.6, 2000);
+    expect(b.result.loaded).toMatchObject({ grade: "bad" });
+    expect(b.step).toBe("rest");
+    // The engine is still running: no rest value yet.
+    t = feed(b, t, 40, 0.1, () => 11.6, 850);
+    expect(b.result.rest).toBeUndefined();
+    t = feed(b, t, 40, 0.1, () => 12.1, 0);
+    expect(b.result.rest).toMatchObject({ grade: "warn" });
+    expect(b.step).toBe("crank");
+    b.skip();
+    expect(b.step).toBe("done");
+    expect(b.result.crankMissed).toBe("skipped");
+  });
+
+  it("keeps the ignition-on choice made during the alternator step for the rest step", () => {
+    const b = new BatteryTest(ALTERNATOR_FIRST);
+    b.restWithIgnitionOn();
+    b.skip();
+    feed(b, 0, 40, 0.1, () => 12.25, 0);
+    expect(b.result).toMatchObject({ restIgnitionOn: true, rest: { grade: "ok" } });
   });
 
   it("grades charging with smart alternators in mind", () => {
