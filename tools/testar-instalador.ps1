@@ -32,7 +32,11 @@ function Stop-AppLeftovers {
     Start-Sleep -Seconds 2
 }
 
-function Test-AppOpens([string]$exe, [string]$label) {
+function Test-HasFiles([string]$dir) {
+    [bool]@(Get-ChildItem -LiteralPath $dir -Recurse -File -Force -ErrorAction SilentlyContinue).Count
+}
+
+function Test-AppOpens([string]$exe, [string]$label, [string]$dataDir) {
     $proc = Start-Process -FilePath $exe -PassThru
     try {
         $ok = $false
@@ -44,6 +48,13 @@ function Test-AppOpens([string]$exe, [string]$label) {
         }
         if (-not $ok) { throw "${label}: a janela do programa não apareceu em 40 s." }
         Write-Host "OK: $label abriu a janela '$($proc.MainWindowTitle)'."
+        # A janela aparece antes de o WebView2 gravar o primeiro arquivo. Fechar logo
+        # deixava a pasta vazia às vezes; quem confere o resultado é o chamador.
+        for ($i = 0; $dataDir -and $i -lt 30; $i++) {   # até ~30 s
+            if (Test-HasFiles $dataDir) { break }
+            if ($proc.HasExited) { throw "${label}: o programa fechou sozinho (código $($proc.ExitCode))." }
+            Start-Sleep -Seconds 1
+        }
     } finally {
         if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force }
         $proc.WaitForExit()
@@ -115,14 +126,14 @@ try {
     $portDir = Join-Path $work 'Portátil açaí\OBD2 Scanner'
     New-Item -ItemType Directory -Force -Path $portDir | Out-Null
     Expand-Archive -LiteralPath $zip[0].FullName -DestinationPath $portDir
-    Test-AppOpens (Join-Path $portDir 'OBD2-Scanner.exe') 'Programa portátil'
+    $portData = Join-Path $portDir 'OBD2-Scanner-dados'
+    Test-AppOpens (Join-Path $portDir 'OBD2-Scanner.exe') 'Programa portátil' $portData
     $other = @(Get-ChildItem -LiteralPath $work -Directory -Recurse -Force | Where-Object { -not $_.FullName.StartsWith($portDir, [StringComparison]::OrdinalIgnoreCase) -and $_.Name -eq 'OBD2-Scanner-dados' })
     if ($other.Count -gt 0) { throw 'O portátil gravou dados fora da própria pasta.' }
-    $portData = Join-Path $portDir 'OBD2-Scanner-dados'
     if (-not (Test-Path -LiteralPath $portData)) {
         throw 'O portátil não criou a pasta OBD2-Scanner-dados ao lado do programa.'
     }
-    if (-not @(Get-ChildItem -LiteralPath $portData -Recurse -File -Force -ErrorAction SilentlyContinue).Count) {
+    if (-not (Test-HasFiles $portData)) {
         throw 'A pasta OBD2-Scanner-dados foi criada vazia.'
     }
     Write-Host 'OK: portátil abriu e guardou os dados ao lado do programa.'
