@@ -11,6 +11,7 @@ import { debugSection } from "./debug-mode";
 import { debugOn, setDebugOn } from "../debuglog";
 import { DEFAULT_ALERTS, STANDARD_PROFILE, newProfile, prefs, profile, replacePrefs, saveEngineSettings, savePrefs, saveProfile as updateProfile, setActiveProfile, setFuelRegion, type AlertRule, type FuelType, type Profile } from "../prefs";
 import { engineInputs, focusEngineField } from "./engine-settings";
+import { showPendingBlock } from "./settings-blocks";
 import { calibratedFills, resetCalibration } from "../trip";
 import { changeLanguage, fromDisplay, languageLocked, saveUnits, toDisplay, UNIT_CHOICES, UNIT_PRESETS, units, type UnitPrefs } from "../units";
 import { pidText } from "../i18n";
@@ -893,5 +894,6 @@ export function mount(root: HTMLElement) {
       ),
     ),
   );
+  showPendingBlock(page);
   return () => offs.forEach((f) => f());
 }
