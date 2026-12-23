@@ -42,7 +42,7 @@ export function evaluate(x: CheckInput): CheckItem[] {
   const items: CheckItem[] = [];
   const c = x.codes;
   if (!c) items.push({ id: "codes", status: "unknown", params: {} });
-  else if (c.confirmed > 0) items.push({ id: "codes", status: "bad", params: { n: c.confirmed, p: c.pending }, variant: c.pending > 0 ? "storedPending" : "stored" });
+  else if (c.confirmed + c.permanent > 0) items.push({ id: "codes", status: "bad", params: { confirmed: c.confirmed, permanent: c.permanent, pending: c.pending }, variant: "found" });
   else if (c.pending > 0) items.push({ id: "codes", status: "warn", params: { n: c.pending }, variant: "pending" });
   else items.push({ id: "codes", status: c.complete === false ? "unknown" : "ok", params: {} });
 

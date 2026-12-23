@@ -5,7 +5,7 @@
 import { fmtNum, getLang, msgs, pidText, t } from "../i18n";
 import { compareMode06, mode06Result } from "../mode06";
 import { escapeHtml as e, decimalsFor, displayValue, fmtValue, unitOf } from "../ui";
-import { countCodes } from "../dtc-count";
+import { codeCountText, countCodes } from "../dtc-count";
 import { dtcPatterns } from "../dtcpatterns";
 import { findingCausesHtml, findingText } from "./findings";
 import { fmtTest, monitorName, testName } from "./diagnostics";
@@ -153,8 +153,7 @@ function executiveSummaryHtml(r: RecordingReport, startDtcs: DiagnosticSnapshot[
   const codes = countCodes(...reads);
   // "No codes" only when there was a read and it came in full.
   const fullRead = reads.length > 0 && reads.every((x) => complete(x, "stored") && complete(x, "pending"));
-  const codesText = codes.confirmed && codes.pending ? t("report.execCodesBoth", { n: codes.confirmed, p: codes.pending })
-    : codes.confirmed ? t("report.execCodesConfirmed", { n: codes.confirmed })
+  const codesText = codes.confirmed || codes.permanent ? t("report.execCodesFound", { list: codeCountText(codes) })
     : codes.pending ? t("report.execCodesPending", { p: codes.pending })
     : t(fullRead ? "report.execCodesNone" : "report.execCodesUnknown");
   const group = (severity: "critical" | "warning") => {

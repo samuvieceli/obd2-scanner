@@ -5,7 +5,8 @@
 // says plainly that the cause cannot be pinned down; clues explain why the
 // order is what it is ("only at idle", "both banks").
 import type { Finding } from "../api";
-import { t } from "../i18n";
+import { activeAlerts } from "../alerts";
+import { pidText, t } from "../i18n";
 import { state } from "../store";
 import { escapeHtml, h } from "../ui";
 
@@ -91,13 +92,28 @@ function causesBox(f: Finding): HTMLElement | null {
   return box;
 }
 
+/** Seconds of readings most checks need before they can tell (see interpret.rs). */
+export const SETTLE_S = 30;
+
+/**
+ * What to say beside the findings, so that the box never reads "all fine"
+ * while an alert is on or while the checks still gather readings.
+ */
+export function findingsNote(list: Finding[]): string {
+  const explained = list.some((f) => f.severity === "warning" || f.severity === "critical");
+  if (activeAlerts.size && !explained) {
+    return t("dashboard.findingsAlert", { names: [...activeAlerts].map((k) => pidText(k).name).join(", ") });
+  }
+  if (list.length) return "";
+  if (!Object.keys(state.latest).length) return t("dashboard.findingsEmpty");
+  let first = Infinity;
+  for (const s of state.history.values()) first = Math.min(first, s.t[0] ?? Infinity);
+  const settled = state.lastFrameT !== undefined && state.lastFrameT - first >= SETTLE_S;
+  return t(settled ? "dashboard.findingsNormal" : "dashboard.findingsWaiting");
+}
+
 /** `action`: a button of each finding (the dashboard's "Conferir"). */
 export function findingList(list: Finding[], action?: (f: Finding) => HTMLElement | null): HTMLElement {
-  if (!list.length) {
-    // Reading with nothing unusual is not the same as not reading yet.
-    const reading = Object.keys(state.latest).length > 0;
-    return h("p", { class: "muted" }, t(reading ? "dashboard.findingsNormal" : "dashboard.findingsEmpty"));
-  }
   return h(
     "ul",
     { class: "findings" },

@@ -6,7 +6,7 @@ import { pidText, t } from "../i18n";
 import { confirmedParameterKeys, dashboardAllowsUnconfirmed, DEFAULT_KEYS, displayKeys, emit, hasLiveReadings, hasLiveSource, invalidateLiveReadings, isDemo, isLiveAvailable, notSaving, isSupported, meta, on, panelChosen, readKeys, setDashboardPanel, setLiveKeys, setProblemPanel, shownValue, state, supportStatus, vehicleParametersReady } from "../store";
 import { warmBadge, busy, button, clear, confirmSheet, displayValue, errorText, fmtValue, h, infoTip, notConnected, pidMatches, pidPickerText, pidTip, preserveFocus, toast, unitOf } from "../ui";
 import type { Category } from "../api";
-import { findingList } from "./findings";
+import { findingList, findingsNote } from "./findings";
 import { verifyButton } from "./verify";
 import { makerPicker } from "./maker-picker";
 import { checkMakerSupport } from "../maker";
@@ -1018,13 +1018,22 @@ export function mount(root: HTMLElement) {
   const renderFindings = () => {
     if (!pressing) preserveFocus(findingsBox, drawFindings);
   };
+  let note = "";
   const drawFindings = () => {
     clear(findingsBox);
+    note = findingsNote(state.findings);
     const status = state.playback?.findingsStatus;
     if (status === "pending" || status === "unavailable") {
       const message = status === "pending" ? t("playback.findingsPending") : t("playback.findingsUnavailable");
       findingsBox.append(h("p", { role: "status", class: "muted" }, message));
-    } else findingsBox.append(findingList(state.findings, state.playback ? undefined : verifyButton));
+    } else {
+      if (note) findingsBox.append(h("p", { class: activeAlerts.size ? "warn-text" : "muted" }, note));
+      if (state.findings.length) findingsBox.append(findingList(state.findings, state.playback ? undefined : verifyButton));
+    }
+  };
+  // The note depends on time and alerts, not only on the findings.
+  const refreshNote = () => {
+    if (findingsNote(state.findings) !== note) renderFindings();
   };
 
   const side = h(
@@ -1078,6 +1087,7 @@ export function mount(root: HTMLElement) {
     if (!raf) raf = requestAnimationFrame(() => {
       raf = 0;
       updateValues();
+      refreshNote();
       if (!state.problemPanel || state.playback) {
         renderTrip();
         warmBadge(warmEl, state);
@@ -1095,7 +1105,10 @@ export function mount(root: HTMLElement) {
       refreshPicker();
     }),
     on("findings", renderFindings),
-    on("alerts", updateValues),
+    on("alerts", () => {
+      updateValues();
+      refreshNote();
+    }),
     on("live-keys", renderTrip),
     on("live-keys", renderCards),
     on("live-keys", renderPresets),

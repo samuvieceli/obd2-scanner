@@ -393,8 +393,7 @@ const ptBR = {
       items: {
         codes: {
           ok: "Nenhum código de falha guardado.",
-          stored: "{n} {n|código de falha confirmado|códigos de falha confirmados}. Veja a tela Códigos de falha antes de viajar.",
-          storedPending: "{n} {n|código de falha confirmado|códigos de falha confirmados} e {p} {p|pendente|pendentes}. Veja a tela Códigos de falha antes de viajar.",
+          found: "Códigos de falha: {list}. Veja a tela Códigos de falha antes de viajar.",
           pending: "{n} {n|código pendente|códigos pendentes}: a central notou algo, mas ainda não confirmou. Fique de olho.",
           unknown: "Não foi possível ler os códigos de falha.",
         },
@@ -1479,6 +1478,8 @@ const ptBR = {
     findings: "Interpretação dos dados",
     findingsEmpty: "Inicie a leitura para ver a interpretação automática.",
     findingsNormal: "Nenhuma anomalia nos parâmetros lidos.",
+    findingsWaiting: "Ainda avaliando: algumas conferências precisam de uns 30 segundos de leitura.",
+    findingsAlert: "Fora do limite de alerta: {names}. O programa ainda não confirmou o motivo.",
     findingsDisclaimer: "Indicações automáticas, não substituem o diagnóstico de um mecânico.",
     notSupported: "não suportado por este veículo",
     selectAll: "Todos",
@@ -1611,6 +1612,7 @@ const ptBR = {
     chooseHelpRecording: "Parâmetros que existem nesta gravação, mais os calculados a partir deles.",
   },
   dtc: {
+    count: { confirmed: "{n} {n|confirmado|confirmados}", permanent: "{n} {n|permanente|permanentes}", pending: "{n} {n|pendente|pendentes}" },
     clearedConfirmed: "Códigos apagados e conferidos: o carro não informa mais nenhum código ativo ou pendente.",
     clearedSomeBack: "Códigos apagados, mas {count} {count|voltou ou continua|voltaram ou continuam}: o defeito ainda está presente. Veja a lista abaixo.",
     engineRunningDemo: "No modo demonstração, use \"Desligar motor\" na tela Conexão.",
@@ -1925,9 +1927,8 @@ const ptBR = {
     findings: "Indícios encontrados no trajeto",
     l100Unavailable: "Estatísticas em L/100 km indisponíveis neste relatório, feito por uma versão anterior. Escolha km/L nas Configurações para ver os valores.",
     execSummary: "Resumo",
-    execCodesConfirmed: "{n} {n|código de falha confirmado|códigos de falha confirmados}.",
+    execCodesFound: "Códigos de falha: {list}.",
     execCodesPending: "{p} {p|código de falha pendente|códigos de falha pendentes}: a central notou algo, mas ainda não confirmou.",
-    execCodesBoth: "{n} {n|código de falha confirmado|códigos de falha confirmados} e {p} {p|pendente|pendentes}.",
     execCodesNone: "Nenhum código de falha no início nem no fim da gravação.",
     execCodesUnknown: "Não dá para afirmar se há códigos de falha: a consulta do início/fim faltou ou ficou incompleta.",
     execFindingsNone: "Nenhum problema apareceu nas leituras desta gravação.",
