@@ -209,6 +209,8 @@ const ptBR = {
     note: "Modo demonstração: as leituras do carro virtual aparecem apenas na tela. Gravações, relatórios e exportações ficam indisponíveis.",
   },
   journey: {
+    resumed: "A viagem iniciada em {when} continua contando.",
+    resumedOpen: "Ver viagem",
     readFailed: "Não foi possível ler as viagens. Tente novamente antes de iniciar outra viagem.",
     recover: "Recuperar viagem de {name}",
     editFailed: "A alteração não foi salva. Os valores anteriores foram mantidos.",
@@ -482,6 +484,8 @@ const ptBR = {
     polling: "Lendo dados",
     paused: "Pausado",
     recording: "Gravando",
+    trip: "Viagem",
+    tripHelp: "Há uma viagem em andamento. Clique para ver.",
     demo: "DEMO",
     rate: "{rate} amostras válidas/s",
     debug: "Depuração ligada",

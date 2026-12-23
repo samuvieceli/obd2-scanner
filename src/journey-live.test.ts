@@ -122,6 +122,26 @@ describe("live trips", () => {
     expect(journey.active?.log.rows).toHaveLength(0);
   });
 
+  it("tells once that a trip left open goes on, only when the car is read", async () => {
+    io.listJourneys.mockResolvedValue([{ id: "open", profileId: "default", startedAt: 1000, active: true }]);
+    io.loadLog.mockResolvedValue({ keys: [], rows: [] });
+    const { store, journey } = await setup();
+    expect(journey.active?.meta.id).toBe("open");
+    store.state.polling = false;
+    expect(journey.takeResumedTrip()).toBeNull();
+    store.state.polling = true;
+    expect(journey.takeResumedTrip()).toBe(1000);
+    expect(journey.takeResumedTrip()).toBeNull();
+  });
+
+  it("has nothing to tell about a trip started now", async () => {
+    const { store, journey } = await setup();
+    await journey.startJourney();
+    store.state.polling = true;
+    expect(journey.active).not.toBeNull();
+    expect(journey.takeResumedTrip()).toBeNull();
+  });
+
   it("uses detected diesel for costs while preserving the driver's setting", async () => {
     const { store, journey, prefs } = await setup();
     prefs.saveProfile({ fuel: "auto" });

@@ -425,6 +425,18 @@ function resumeIfNeeded(refreshKeys = false) {
   }).catch(() => undefined);
 }
 
+/** Start of the trip found open at startup, until the person is told that it goes on. */
+let resumedAt: number | null = null;
+
+/** Its start time, once, when the car is read again; null if there is nothing to tell. */
+export function takeResumedTrip(): number | null {
+  if (!active) resumedAt = null;
+  if (resumedAt === null || !state.polling || !canReadTrip() || !tripProfileMatches()) return null;
+  const startedAt = resumedAt;
+  resumedAt = null;
+  return startedAt;
+}
+
 /** Do not let an unreadable inventory masquerade as an empty one. */
 export async function recoverJourneys(selectedId?: string) {
   if (recovery.loading || active || starting || closing || ending || state.deletingProfile) return;
@@ -456,6 +468,8 @@ export async function recoverJourneys(selectedId?: string) {
       active = { meta: open, log, persisted: true, savedRows: log.rows.length, saveFailed: false, summary: summarize(log) };
       state.journeyActive = true;
       state.journeyFuel = { profileId: open.profileId, fuel: open.fuel };
+      // The person picked it from the list: nothing to tell.
+      resumedAt = selectedId ? null : open.startedAt;
       pauseSampling();
       resumeIfNeeded(true);
     }

@@ -13,6 +13,7 @@ import { enterDemoProfile, leaveDemoProfile, prefs, setActiveProfile } from "./p
 import { changeLanguage, languageLocked } from "./units";
 import { activeAlerts, getActiveAlerts, getAlertHistory, initAlerts } from "./alerts";
 import { initTrip } from "./trip";
+import { tripPill, noticeResumedTrip } from "./trip-pill";
 import { initEnginePrompt } from "./views/engine-settings";
 import { initDriveSummary, renderSummaryNotice } from "./views/drive-summary";
 import { initSearch, openSearch } from "./views/search";
@@ -171,7 +172,10 @@ function focusStatus() {
 }
 
 function renderStatus() {
-  const restore = document.activeElement === alertButton;
+  const trip = tripPill();
+  const focused = document.activeElement;
+  const restore = focused === alertButton;
+  const restoreTrip = focused instanceof HTMLAnchorElement && statusEl.contains(focused);
   clear(statusEl);
   let label = t("status.disconnected");
   let cls = "off";
@@ -205,6 +209,7 @@ function renderStatus() {
   if (state.recording.recording) {
     statusEl.append(h("span", { class: "pill pill-rec" }, h("span", { class: "dot" }), t("status.recording")));
   }
+  if (trip) statusEl.append(trip);
   if (activeAlerts.size > 0) {
     const names = [...activeAlerts].map((k) => pidText(k).name).join(", ");
     alertButton.title = t("alerts.activeHelp", { names });
@@ -213,7 +218,8 @@ function renderStatus() {
   }
   const message = activeAlerts.size ? alertButton.title : "";
   if (announcement.textContent !== message) announcement.textContent = message;
-  if (restore) focusStatus();
+  if (restoreTrip && trip) trip.focus({ preventScroll: true });
+  else if (restore || restoreTrip) focusStatus();
 }
 
 function openAlertsSummary() {
@@ -847,6 +853,14 @@ async function boot() {
   initAlerts();
   initKeepAwake();
   on("connection", renderStatus);
+  on("connection", noticeResumedTrip);
+  // Every sample of the trip emits "journey"; the bar changes only when it starts or ends.
+  let tripShown = state.journeyActive;
+  on("journey", () => {
+    if (tripShown === state.journeyActive) return;
+    tripShown = state.journeyActive;
+    renderStatus();
+  });
   on("journey-storage", renderJourneyStorage);
   on("drive-summary", () => renderSummaryNotice(summaryEl));
   on("link", renderLink);
