@@ -1,12 +1,19 @@
 // Global search (Ctrl+F / Ctrl+K): ranking of screens, parameters, glossary
-// terms and trouble codes for a typed query.
+// terms, trouble codes and functions (guided tests, ready-made panels, blocks
+// of the Settings screen) for a typed query.
 //
 // Pure logic, no DOM. Accents and case are ignored ("rotacao" finds
 // "Rotação"). Each word of the query must appear somewhere in the item;
 // matches in the title count more than in the description, and a title that
 // starts with the query comes first.
 
-export type Kind = "screen" | "pid" | "term" | "monitor" | "dtc" | "doc";
+export type Kind = "screen" | "pid" | "term" | "monitor" | "dtc" | "doc" | "test" | "panel" | "setting";
+
+/** Places where something is done; the others are readings and texts. */
+const FUNCTIONS: Kind[] = ["screen", "test", "panel", "setting"];
+
+/** Linking words of a query ("luz da injeção"), ignored next to real ones. */
+const LINKING = new Set("a o as os e de do da dos das no na em the of to and in".split(" "));
 
 export interface Entry {
   kind: Kind;
@@ -15,7 +22,7 @@ export interface Entry {
   title: string;
   /** Short words also searched as part of the title (e.g. "RPM", "STFT"). */
   alias?: string;
-  /** Additional lookup terms, such as the request code or a former label. */
+  /** Additional lookup terms: the request code, a former label, everyday words. */
   keywords?: string;
   /** Longer text, searched with less weight. */
   detail?: string;
@@ -36,8 +43,10 @@ export function isDtcCode(q: string): boolean {
 
 /** Score of an entry for the query; 0 means no match. */
 export function score(query: string, e: Entry): number {
-  const words = normalize(query).split(/\s+/).filter(Boolean);
-  if (!words.length) return 0;
+  const all = normalize(query).split(/\s+/).filter(Boolean);
+  if (!all.length) return 0;
+  const real = all.filter((w) => !LINKING.has(w));
+  const words = real.length ? real : all;
   const head = normalize(`${e.title} ${e.alias ?? ""} ${e.id} ${e.keywords ?? ""}`);
   const body = normalize(e.detail ?? "");
   let s = 0;
@@ -52,8 +61,9 @@ export function score(query: string, e: Entry): number {
   const q = normalize(query);
   if (title === q || normalize(e.alias ?? "") === q) s += 20;
   else if (title.startsWith(q)) s += 8;
-  // Screens first on equal score: they are what people look for most.
-  if (e.kind === "screen") s += 3;
+  // What the program does comes before readings and texts that only share a
+  // word with the query; a reading with exactly the typed name still wins.
+  if (FUNCTIONS.includes(e.kind)) s += e.kind === "screen" ? 12 : 11;
   return s;
 }
 

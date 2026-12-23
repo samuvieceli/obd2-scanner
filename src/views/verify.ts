@@ -37,7 +37,8 @@ export function verifyTarget(id: string): VerifyTarget | null {
   return target === TRIMS && m && m[2] !== "1" ? { panel: "injection" } : target;
 }
 
-const panelKeys = (id: PresetId) => presetKeys(id, (key) => !state.adapter || isSupported(key), state.catalog.map((m) => m.key));
+/** The readings of a ready-made panel in the connected car (every known one without a car). */
+export const panelKeys = (id: PresetId) => presetKeys(id, (key) => !state.adapter || isSupported(key), state.catalog.map((m) => m.key));
 
 /** Opens the Live dashboard on a ready-made panel. */
 export function openPanel(id: PresetId) {

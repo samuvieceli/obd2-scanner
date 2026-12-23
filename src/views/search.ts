@@ -1,21 +1,38 @@
 // Global search window, opened by Ctrl+F, Ctrl+K or the search button in the
-// top bar. Finds screens, parameters (PIDs), glossary terms, readiness
+// top bar. Finds screens, guided tests, ready-made panels, blocks of Settings, parameters (PIDs), glossary terms, readiness
 // monitors and trouble codes; Enter or a click opens the right screen.
 import { api } from "../api";
 import { getLang, msgs, t } from "../i18n";
 import { makerOffered } from "../maker";
+import type { PresetId } from "../presets";
 import { isDtcCode, search, type Entry, type Kind } from "../search";
-import { state } from "../store";
+import { isDemo, state } from "../store";
 import { clear, h, openModal, pidEntry, type Modal } from "../ui";
 import { openDtcLookup } from "./diagnostics";
 import { openGlossary } from "./glossary";
 import { openDocs } from "./docs-route";
+import { GUIDED_TESTS, openGuidedTest, type GuidedTestId } from "./guided";
+import { openSettings, SETTINGS_BLOCKS, type SettingsBlock } from "./settings-blocks";
+import { openPanel, panelKeys } from "./verify";
 
 let open: Modal | null = null;
 let screens: string[] = [];
 
 function entries(): Entry[] {
-  const out: Entry[] = screens.map((id) => ({ kind: "screen" as Kind, id, title: t(`nav.${id}`) }));
+  // Everyday words people type for each function ("preço", "superaquecimento").
+  const words: Record<string, Record<string, string>> = msgs().search.words;
+  const fn = (kind: Kind, id: string, title: string, detail?: string): Entry => ({ kind, id, title, detail, keywords: words[kind]?.[id] });
+  const out: Entry[] = screens.map((id) => fn("screen", id, t(`nav.${id}`)));
+  for (const id of GUIDED_TESTS) out.push(fn("test", id, t(`guided.tabs.${id}`)));
+  // A recording shows its own readings: no panel to choose, and no panel without a single reading.
+  if (!state.playback) {
+    for (const id of Object.keys(msgs().search.words.panel) as PresetId[]) {
+      if (panelKeys(id).length) out.push(fn("panel", id, t(`dashboard.preset.${id}.name`), t(`dashboard.preset.${id}.help`)));
+    }
+  }
+  for (const [id, title] of Object.entries(SETTINGS_BLOCKS)) {
+    if (id !== "privacy" || !isDemo()) out.push(fn("setting", id, t(title)));
+  }
   for (const { key } of state.catalog) out.push(pidEntry(key));
   for (const p of state.maker.values()) {
     if (makerOffered(p) || state.liveKeys.includes(p.key)) out.push(pidEntry(p.key));
@@ -37,6 +54,15 @@ function go(e: Entry) {
   switch (e.kind) {
     case "screen":
       location.hash = `#/${e.id}`;
+      break;
+    case "test":
+      openGuidedTest(e.id as GuidedTestId);
+      break;
+    case "panel":
+      openPanel(e.id as PresetId);
+      break;
+    case "setting":
+      openSettings(e.id as SettingsBlock);
       break;
     case "pid":
       openGlossary(undefined, `pid-${e.id}`);

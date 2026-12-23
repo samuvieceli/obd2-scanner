@@ -24,12 +24,19 @@ const TESTS: { id: GuidedTestId; panel: Panel }[] = [
   { id: "trims", panel: trimsPanel },
 ];
 
+export const GUIDED_TESTS = TESTS.map((x) => x.id);
+
 let lastTab: GuidedTestId = "battery";
 
-/** Opens the screen on one test (from a problem found elsewhere). */
+/** Opens the screen on one test (from a problem found elsewhere or from the search). */
 export function openGuidedTest(id: GuidedTestId) {
+  const here = location.hash === "#/guided";
+  // The test on screen goes on, instead of starting over.
+  if (here && lastTab === id) return;
   lastTab = id;
-  location.hash = "#/guided";
+  // Already on that screen: no hashchange would fire, so send one.
+  if (here) window.dispatchEvent(new HashChangeEvent("hashchange"));
+  else location.hash = "#/guided";
 }
 
 export function mount(root: HTMLElement) {
