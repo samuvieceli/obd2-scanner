@@ -324,8 +324,7 @@ export function openLinkTestChoice() {
   h("p", null, t("linkOpt.basicHelp")),
   button(t("linkOpt.basic"), start("basic"), "primary"),
   h("p", null, t("linkOpt.completeHelp")),
-  button(t("linkOpt.complete"), start("complete"), "secondary"),
-  button(t("common.close"), done, "ghost"));
+  h("div", { class: "row" }, button(t("linkOpt.complete"), start("complete"), "secondary"), button(t("common.close"), done, "ghost")));
   document.body.append(box);
   box.showModal();
 }
