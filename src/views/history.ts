@@ -157,9 +157,13 @@ export function historySection(offs: (() => void)[]) {
     }
 
     const menu = h("details", null, h("summary", null, t("archive.actions")));
+    const sizes = [
+      item.sessionBytes ? displayedSize(item.sessionBytes) : "",
+      item.derivedReady ? analysisSizes(item) : "",
+    ].filter(Boolean).join(" · ");
     // Built on opening: a long history would hold thousands of hidden buttons.
     menu.addEventListener("toggle", () => {
-      if (menu.open && menu.childElementCount === 1) menu.append(h("div", { class: "row wrap" }, ...more()));
+      if (menu.open && menu.childElementCount === 1) menu.append(h("div", { class: "row wrap" }, ...more()), sizes ? h("p", { class: "muted small" }, t("archive.sizes", { sizes })) : "");
     });
     return h("div", { class: "auto-actions" }, ...main, menu);
   };
@@ -175,12 +179,6 @@ export function historySection(offs: (() => void)[]) {
           summary.findingCount ? t("archive.eventCounts.finding", { n: summary.findingCount }) : "",
         ].filter(Boolean).join(" · ")
       : "";
-    const metaInfo = [
-      item.sessionBytes ? displayedSize(item.sessionBytes) : "",
-      item.derivedReady ? analysisSizes(item) : "",
-      eventBadges,
-    ].filter(Boolean).join(" · ");
-
     return h(
       "div",
       { class: "auto-item" },
@@ -197,7 +195,7 @@ export function historySection(offs: (() => void)[]) {
           end: historyDate(item.endedAtUnixMs, timeZone),
           duration: historyDuration(item.durationMs),
         })),
-        metaInfo ? h("div", { class: "muted small" }, metaInfo) : null,
+        eventBadges ? h("div", { class: "muted small" }, eventBadges) : null,
       ),
       rowActions(item),
     );

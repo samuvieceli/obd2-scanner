@@ -159,12 +159,12 @@ function renderNav() {
   nav.append(list, h("div", { class: "nav-pinned" }, link(NAV_PINNED)));
 }
 
-const rateEl = h("span", { class: "muted small" });
 const announcement = h("span", { class: "sr-only", role: "status" });
 const alertButton = h("button", { type: "button", class: "pill pill-rec", onclick: openAlertsSummary });
+const statusPill = h("span");
 function renderRate() {
-  rateEl.hidden = !state.polling || state.samplesPerSecond <= 0;
-  rateEl.textContent = rateEl.hidden ? "" : t("status.rate", { rate: state.samplesPerSecond });
+  // A number for who measures the adapter: on hover, not on the bar.
+  statusPill.title = state.polling && state.samplesPerSecond > 0 ? t("status.rate", { rate: state.samplesPerSecond }) : "";
 }
 function focusStatus() {
   if (document.querySelector("dialog[open]")) return;
@@ -198,14 +198,15 @@ function renderStatus() {
       cls = "on";
     }
   }
-  statusEl.append(h("span", { class: `pill pill-${cls}` }, h("span", { class: "dot" }), label));
+  statusPill.className = `pill pill-${cls}`;
+  statusPill.replaceChildren(h("span", { class: "dot" }), label);
+  statusEl.append(statusPill);
   if (isDemo()) {
     statusEl.append(h("span", { class: "pill pill-warn" }, h("span", { class: "dot" }), t("status.demo")));
   }
   if (state.connection === "connected" && state.adapter) {
     statusEl.append(h("span", { class: "muted small" }, state.adapter.transport));
   }
-  statusEl.append(rateEl);
   renderRate();
   if (state.recording.recording) {
     statusEl.append(h("span", { class: "pill pill-rec" }, h("span", { class: "dot" }), t("status.recording")));

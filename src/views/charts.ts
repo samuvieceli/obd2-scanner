@@ -1009,7 +1009,6 @@ export function mount(root: HTMLElement) {
           h("strong", null, t("charts.viewing", { name: viewing.name })),
           h("p", { class: "muted small" }, t("charts.recordingSummary", {
             duration: recordingTime(duration, duration > 0 && duration < 10 ? 1 : 0),
-            frames: fmtNum(viewing.session.frames.length, 0),
           })),
         ),
         button(t("charts.backToLive"), () => {

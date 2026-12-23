@@ -160,7 +160,7 @@ async function simulate(page, run, data, _options, processInfo) {
     // 3. Dashboard: MAP-only prompt, overheating badge, trip computer and persistent alerts.
     step = "Painel ao vivo e aviso de motor MAP";
     await openNav(page, "Painel ao vivo");
-    await page.getByText(/\d+ amostras válidas\/s/).waitFor({ timeout: 15_000 });
+    await page.getByTitle(/\d+ amostras válidas\/s/).waitFor({ timeout: 15_000 });
     const mapDialog = page.getByRole("dialog", { name: "Dados do motor", exact: true });
     await mapDialog.waitFor({ state: "visible", timeout: 10_000 });
     const mapText = await mapDialog.textContent();

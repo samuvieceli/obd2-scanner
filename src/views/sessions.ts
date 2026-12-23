@@ -9,7 +9,7 @@ import { busy, button, clear, errorText, h, openModal, section, timestampForFile
 import { trackPlayback } from "../history-lifetime";
 import { startPlayback, stopPlayback } from "../playback";
 import { savingDiagnostics } from "../recording-diagnostics";
-import { openExternalRecordingReport, type HistoryEntry } from "../history";
+import { historyDuration, openExternalRecordingReport, type HistoryEntry } from "../history";
 import { exampleButton } from "./example";
 import { toggleRecording } from "./dashboard";
 import { historySection } from "./history";
@@ -58,7 +58,7 @@ export function mount(root: HTMLElement) {
     recBtn.className = `btn ${r.recording ? "btn-danger" : "btn-primary"}`;
     recBtn.disabled = !r.recording && (state.connection !== "connected" || notSaving());
     fileReportBtn.disabled = isDemo();
-    if (r.recording) statusBox.append(h("p", { class: "rec-text" }, t("sessions.recording", { frames: r.frames })));
+    if (r.recording) statusBox.append(h("p", { class: "rec-text" }, t("sessions.recording", { duration: historyDuration(r.startedAtUnixMs ? Math.max(0, Date.now() - r.startedAtUnixMs) : 0) })));
     if (r.recording && r.full) statusBox.append(h("div", { class: "alert alert-warning" }, t("sessions.full")));
     if (r.recording && !state.polling) statusBox.append(h("p", { class: "muted small" }, t("sessions.needLive")));
     if (savingDiagnostics()) statusBox.append(h("p", { class: "muted small" }, t("sessions.savingDiagnostics")));
