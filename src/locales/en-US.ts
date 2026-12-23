@@ -2202,6 +2202,8 @@ const enUS: Messages = {
     source: "Source code",
   },
   link: {
+    autoConnect: "Connect by itself when the program opens",
+    autoConnectHelp: "On opening, the program tries once to connect to the last adapter that worked. If the car is off or out of range, it says so and you connect when you want. Off by default.",
     autoReconnect: "Reconnect automatically if the connection drops",
     autoReconnectHelp: "If Bluetooth goes out of range, the cable comes loose or the adapter freezes, the program tries to come back by itself for up to 3 minutes, keeping the parameter list and the recording.",
     recoveringBanner: "The adapter stopped answering. Restarting the adapter...",

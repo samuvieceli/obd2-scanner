@@ -961,6 +961,7 @@ async function boot() {
   layout();
   // Safety notice on top of everything until the user confirms it.
   initSafety();
+  connection.connectOnStart();
 }
 
 // A failure while starting must not leave a blank window.

@@ -50,7 +50,7 @@ it("keeps demo values in memory and resets EV on only the selected profile", asy
 describe("damaged preferences", () => {
   it("accepts only booleans for alerts, sound and automatic reconnection", () => {
     expect(parsePrefs({ alertsEnabled: 0, alertSound: "false", autoReconnect: {} }))
-      .toMatchObject({ alertsEnabled: true, alertSound: true, autoReconnect: true });
+      .toMatchObject({ alertsEnabled: true, alertSound: true, autoReconnect: true, autoConnect: false });
     expect(parsePrefs({ alertsEnabled: false, alertSound: false, autoReconnect: false }))
       .toMatchObject({ alertsEnabled: false, alertSound: false, autoReconnect: false });
   });
