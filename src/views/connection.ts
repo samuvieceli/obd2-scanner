@@ -14,7 +14,9 @@ import { active as activeJourney, endJourney } from "../journey-live";
 import { loadMaker } from "../maker";
 import { currentHistoryVehicle } from "../history";
 import { applyLinkProfile, carIdentified, linkChoiceField, linkModeBadge, openLinkTestChoice } from "./link-optimization";
-import { DEMO_FAULTS, loadForm, PROTOCOLS, saveForm, type Kind } from "./connection-form";
+import { connectionChoice } from "./connection-choices";
+import { DEMO_FAULTS, loadForm, PROTOCOLS, saveForm, type Form, type Kind } from "./connection-form";
+import { safetyPending } from "../safety";
 import { exampleButton } from "./example";
 import { checkView, quickCheckResult, quickCheckRunning, startQuickCheck } from "./quick-check";
 
@@ -431,6 +433,100 @@ export async function disconnectCurrent() {
   }
   if (state.connectionId === attempt) markDisconnected();
   if (saving) toast(t("connection.recordingSaved"), "ok");
+}
+
+/** Adapter of the last connection that worked: the only one the program connects to by itself. */
+const LAST_CONNECTED = "lastConnected";
+
+/** What the form points to; null while something is missing. */
+function targetOf(form: Form): ConnectionTarget | null {
+  switch (form.kind) {
+    case "serial":
+      return { kind: "serial", port: form.port, baud_rate: form.baud };
+    case "tcp": {
+      const host = form.host.trim();
+      return host ? { kind: "tcp", host, port: form.tcpPort } : null;
+    }
+    case "ble":
+      return { kind: "ble", id: form.bleId, name: form.bleName };
+    default:
+      return { kind: "demo" };
+  }
+}
+
+async function connectWith(form: Form) {
+  if (state.deletingProfile) {
+    toast(t("carSave.profileDeleting"), "info");
+    return;
+  }
+  const target = targetOf(form);
+  if (!target) return;
+  const attempt = ++state.connectionId;
+  stopPlayback();
+  vehicleSearchSince = null;
+  connectStage = "adapter";
+  lastConnectError = null;
+  reconnectOff = null;
+  state.connection = "connecting";
+  state.link = null;
+  emit("link");
+  emit("connection");
+  protocolPlace = adapterPlace(target);
+  const config = withRememberedProtocol(form.config, prefs().protocolMemory, profile().id, protocolPlace);
+  const res = await api.connect(target, config, form.quirky, prefs().autoReconnect, attempt).catch((error) => {
+    if (attempt === state.connectionId) {
+      const msg = errorText(error);
+      lastConnectError = msg;
+      toast(msg, "error");
+    }
+    return undefined;
+  });
+  if (attempt !== state.connectionId) return;
+  vehicleSearchSince = null;
+  if (res) {
+    connectStage = null;
+    lastConnectError = null;
+    reconnectOff = res.reconnectOff;
+    setProblemPanel(null);
+    resetLiveData();
+    state.demoEngineOff = false;
+    state.readingPaused = false;
+    state.connection = "connected";
+    state.carSave = "pending";
+    state.adapter = res.adapter;
+    state.linkRevision = res.linkRevision;
+    state.vehicleError = res.vehicleError;
+    // The status pill already says "connected"; a real car also gets the profile notice, so one toast is enough there.
+    if (isDemo()) toast(t("connection.connected", { transport: res.adapter.transport }), "ok");
+    const place = adapterPlace(target);
+    if (place) writeText(LAST_CONNECTED, place); // if it fails, only the automatic start is lost
+    void applyLinkProfile();
+    initialConnection = isDemo() ? null : attempt;
+    if (!isDemo()) void identifyVehicleAfterConnect();
+    else if (!res.vehicleError) void api.readVehicleInfo().then((info) => {
+      if (!currentLink(attempt, res.linkRevision) || state.adapter !== res.adapter) return;
+      state.vehicle = info;
+      void loadMaker();
+    }).catch(() => undefined);
+  } else {
+    connectStage = null;
+    markDisconnected();
+    return;
+  }
+  emit("connection");
+}
+
+/**
+ * "Connect when the program opens" (off until the person turns it on): one try,
+ * only with the saved adapter and only if it already worked. Never the demo.
+ */
+export function connectOnStart() {
+  if (!prefs().autoConnect || safetyPending() || state.connection !== "disconnected" || state.playback) return;
+  const form = loadForm();
+  const target = targetOf(form);
+  const place = target && adapterPlace(target);
+  if (!place || readText(LAST_CONNECTED) !== place) return;
+  void connectWith(form);
 }
 
 export function mount(root: HTMLElement) {
@@ -872,17 +968,8 @@ export function mount(root: HTMLElement) {
     );
 
     card.append(
-      h(
-        "label",
-        { class: "check" },
-        h("input", {
-          type: "checkbox",
-          checked: prefs().autoReconnect,
-          onchange: (e: Event) => savePrefs({ autoReconnect: (e.target as HTMLInputElement).checked }),
-        }),
-        h("span", null, t("link.autoReconnect")),
-        infoTip(t("link.autoReconnectHelp")),
-      ),
+      form.kind === "demo" ? "" : connectionChoice("autoConnect").label,
+      connectionChoice("autoReconnect").label,
     );
 
     connectBtn = button(t("common.connect"), doConnect, "primary", { class: "btn btn-primary btn-lg" });
@@ -934,72 +1021,7 @@ export function mount(root: HTMLElement) {
     return card;
   };
 
-  const doConnect = async () => {
-    if (state.deletingProfile) {
-      toast(t("carSave.profileDeleting"), "info");
-      return;
-    }
-    let target: ConnectionTarget;
-    if (form.kind === "serial") target = { kind: "serial", port: form.port, baud_rate: form.baud };
-    else if (form.kind === "tcp") {
-      const host = form.host.trim();
-      if (!host) return;
-      target = { kind: "tcp", host, port: form.tcpPort };
-    }
-    else if (form.kind === "ble") target = { kind: "ble", id: form.bleId, name: form.bleName };
-    else target = { kind: "demo" };
-    const attempt = ++state.connectionId;
-    stopPlayback();
-    vehicleSearchSince = null;
-    connectStage = "adapter";
-    lastConnectError = null;
-    reconnectOff = null;
-    state.connection = "connecting";
-    state.link = null;
-    emit("link");
-    emit("connection");
-    protocolPlace = adapterPlace(target);
-    const config = withRememberedProtocol(form.config, prefs().protocolMemory, profile().id, protocolPlace);
-    const res = await api.connect(target, config, form.quirky, prefs().autoReconnect, attempt).catch((error) => {
-      if (attempt === state.connectionId) {
-        const msg = errorText(error);
-        lastConnectError = msg;
-        toast(msg, "error");
-      }
-      return undefined;
-    });
-    if (attempt !== state.connectionId) return;
-    vehicleSearchSince = null;
-    if (res) {
-      connectStage = null;
-      lastConnectError = null;
-      reconnectOff = res.reconnectOff;
-      setProblemPanel(null);
-      resetLiveData();
-      state.demoEngineOff = false;
-      state.readingPaused = false;
-      state.connection = "connected";
-      state.carSave = "pending";
-      state.adapter = res.adapter;
-      state.linkRevision = res.linkRevision;
-      state.vehicleError = res.vehicleError;
-      // The status pill already says "connected"; a real car also gets the profile notice, so one toast is enough there.
-      if (isDemo()) toast(t("connection.connected", { transport: res.adapter.transport }), "ok");
-      void applyLinkProfile();
-      initialConnection = isDemo() ? null : attempt;
-      if (!isDemo()) void identifyVehicleAfterConnect();
-      else if (!res.vehicleError) void api.readVehicleInfo().then((info) => {
-        if (!currentLink(attempt, res.linkRevision) || state.adapter !== res.adapter) return;
-        state.vehicle = info;
-        void loadMaker();
-      }).catch(() => undefined);
-    } else {
-      connectStage = null;
-      markDisconnected();
-      return;
-    }
-    emit("connection");
-  };
+  const doConnect = () => connectWith(form);
 
   const connectedCard = () => {
     const a = state.adapter!;

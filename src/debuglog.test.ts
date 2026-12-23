@@ -23,6 +23,7 @@ function prefsWith(): Prefs {
   return {
     alertsEnabled: true,
     alertSound: false,
+    autoConnect: false,
     autoReconnect: true,
     units: {} as Prefs["units"],
     profiles: [a, b],

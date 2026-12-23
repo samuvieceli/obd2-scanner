@@ -102,6 +102,8 @@ export function validSavedPanels(raw: unknown): SavedPanel[] {
 export interface Prefs {
   alertsEnabled: boolean;
   alertSound: boolean;
+  /** Connect to the last adapter that worked when the program opens (off until asked for). */
+  autoConnect: boolean;
   /** Reopen the connection by itself when it drops. */
   autoReconnect: boolean;
   units: UnitPrefs;
@@ -232,6 +234,7 @@ export function parsePrefs(raw: unknown): Prefs {
   return {
     alertsEnabled: typeof stored.alertsEnabled === "boolean" ? stored.alertsEnabled : true,
     alertSound: typeof stored.alertSound === "boolean" ? stored.alertSound : true,
+    autoConnect: stored.autoConnect === true,
     autoReconnect: typeof stored.autoReconnect === "boolean" ? stored.autoReconnect : true,
     tripComputer: stored.tripComputer === true,
     // First run: the units usual for the language the program opened in.

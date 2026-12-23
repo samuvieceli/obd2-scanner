@@ -2200,6 +2200,8 @@ const ptBR = {
     source: "Código-fonte",
   },
   link: {
+    autoConnect: "Conectar sozinho ao abrir o programa",
+    autoConnectHelp: "Ao abrir, o programa tenta uma vez conectar no último adaptador que funcionou. Se o carro estiver desligado ou longe, ele avisa e você conecta quando quiser. Vem desligado.",
     autoReconnect: "Reconectar automaticamente se a conexão cair",
     autoReconnectHelp: "Se o Bluetooth sair de alcance, o cabo soltar ou o adaptador travar, o programa tenta voltar sozinho por até 3 minutos, sem perder a lista de parâmetros nem a gravação.",
     recoveringBanner: "O adaptador parou de responder. Reiniciando o adaptador...",

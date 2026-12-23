@@ -47,6 +47,7 @@ Connection, adapters, profiles and battery. Take the notebook and the adapter to
 
 | Item | How to test | Requested by | Status |
 | --- | --- | --- | --- |
+| Connect by itself on opening | Connect once, turn on **Connect by itself when the program opens** on the Connection screen, close and open the program: it should connect with no clicks. Repeat with the adapter out of the car: the reason should show, only once, with no new tries. | Improvement plan 2026-12-23 | to test |
 | MAP and oxygen sensor locations on the Onix | With ignition on and the engine stopped, check which MAP A/B channels respond on the dashboard and compare pressure with BARO. Under **Vehicle and readiness → Read information**, compare the reported locations with the PID 13 reply in the diary. Make and reopen a short recording to check the saved MAP channels. | Onix audit, 2026-12-04 | to test |
 | Timing of the ignition-off warning | Connect with the ignition off and time how long the notice takes to appear. | 2026-12-02 audits | to test |
 | Older clones (v1.5 and v2.1) | Test both clones with the optimized profile and check that readings arrive and the connection recovers. | 2026-12-02 audits | to test |

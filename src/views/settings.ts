@@ -11,6 +11,7 @@ import { debugSection } from "./debug-mode";
 import { debugOn, setDebugOn } from "../debuglog";
 import { DEFAULT_ALERTS, STANDARD_PROFILE, newProfile, prefs, profile, replacePrefs, saveEngineSettings, savePrefs, saveProfile as updateProfile, setActiveProfile, setFuelRegion, type AlertRule, type FuelType, type Profile } from "../prefs";
 import { engineInputs, focusEngineField } from "./engine-settings";
+import { connectionChoice } from "./connection-choices";
 import { showPendingBlock } from "./settings-blocks";
 import { calibratedFills, resetCalibration } from "../trip";
 import { changeLanguage, fromDisplay, languageLocked, saveUnits, toDisplay, UNIT_CHOICES, UNIT_PRESETS, units, type UnitPrefs } from "../units";
@@ -494,35 +495,10 @@ function privacySection(offs: (() => void)[]): HTMLElement {
 }
 
 function connectionSection(offs: (() => void)[]): HTMLElement {
-  const locked = () => notSaving() || state.deletingProfile;
-  const input = h("input", {
-    type: "checkbox",
-    checked: prefs().autoReconnect,
-    disabled: locked(),
-    onchange: () => {
-      if (locked()) {
-        input.checked = prefs().autoReconnect;
-        toast(t("carSave.importBlocked"), "info");
-        return;
-      }
-      savePrefs({ autoReconnect: input.checked });
-    },
-  });
-  const sync = () => {
-    input.checked = prefs().autoReconnect;
-    input.disabled = locked();
-  };
+  const choices = [connectionChoice("autoConnect"), connectionChoice("autoReconnect")];
+  const sync = () => choices.forEach((c) => c.sync());
   offs.push(on("connection", sync), on("car-save", sync));
-  return section(
-    t("settings.connection"),
-    h(
-      "label",
-      { class: "check" },
-      input,
-      h("span", null, t("link.autoReconnect")),
-      infoTip(t("link.autoReconnectHelp")),
-    ),
-  );
+  return section(t("settings.connection"), choices.map((c) => c.label));
 }
 
 /**

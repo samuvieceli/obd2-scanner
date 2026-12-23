@@ -47,6 +47,7 @@ Conexão, adaptadores, perfis e bateria. Leve o notebook e o adaptador até o ca
 
 | Item | Como testar | Quem pediu | Status |
 | --- | --- | --- | --- |
+| Conectar sozinho ao abrir | Conecte uma vez, ligue **Conectar sozinho ao abrir o programa** na tela Conexão, feche e abra o programa: ele deve conectar sem cliques. Repita com o adaptador fora do carro: deve aparecer o motivo, uma vez só, sem novas tentativas. | Plano de melhorias 23/12/2026 | a testar |
 | MAP e posições das sondas no Onix | Com a ignição ligada e o motor parado, confira no Painel quais canais MAP A/B respondem e compare a pressão a BARO. Em **Veículo e prontidão → Ler informações**, confira as posições declaradas com a resposta do PID 13 no diário. Grave um trecho curto e reabra para conferir os canais MAP gravados. | Auditoria do Onix de 04/12/2026 | a testar |
 | Tempo do aviso de ignição desligada | Conecte com a ignição desligada e cronometre até o aviso aparecer. | Auditorias de 02/12/2026 | a testar |
 | Clones antigos (v1.5 e v2.1) | Teste cada clone no perfil otimizado e confira se as leituras chegam e a conexão se recupera. | Auditorias de 02/12/2026 | a testar |
