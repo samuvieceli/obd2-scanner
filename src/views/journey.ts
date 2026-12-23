@@ -31,6 +31,7 @@ import {
   engineRows,
   journeyCost,
   journeyTitle,
+  endedRows,
   mainRows,
   splitRows,
   tipText,
@@ -127,6 +128,16 @@ export function mount(root: HTMLElement) {
     liveEl.append(kv(rows), note ? h("p", { class: "muted small", role: "status" }, note) : "");
   };
 
+  // The numbers of the trip just ended, at the top: the full analysis is below the fold.
+  let ended: { id: string; rows: Row[] } | null = null;
+  const endedBox = () => ended && h(
+    "div",
+    { class: "journey-ended", role: "status" },
+    h("h3", null, t("journey.endedTitle")),
+    h("dl", { class: "kv" }, ended.rows.map(([k, v]) => h("div", null, h("dt", null, k), h("dd", null, v)))),
+    h("p", { class: "muted small" }, t("journey.endedMore")),
+  );
+
   const renderNow = () => {
     clear(nowBox);
     liveEl = null;
@@ -143,29 +154,30 @@ export function mount(root: HTMLElement) {
         if (!canImportVehicleData()) return toast(t("carSave.importBlocked"), "info");
         if (active !== currentTrip || !tripProfileMatches()) return;
         const owner = currentTrip.meta.profileId;
-        const ended = await busy(endBtn, () => endJourney());
-        if (!mainBox.isConnected || owner !== profile().id || (ended && ended.meta.profileId !== owner)) return;
+        const result = await busy(endBtn, () => endJourney());
+        if (!mainBox.isConnected || owner !== profile().id || (result && result.meta.profileId !== owner)) return;
+        if (result !== undefined) ended = result && { id: result.meta.id, rows: endedRows(result.meta, analysisOf(result.meta, result.log)) };
         renderNow();
-        if (ended) {
+        if (result) {
           compareIds = null;
-          openId = ended.saved || ended.expired ? ended.meta.id : null;
+          openId = result.saved || result.expired ? result.meta.id : null;
         }
-        if (ended?.saved) {
+        if (result?.saved) {
           toast(t("journey.saved"), "ok");
-        } else if (ended?.expired) {
+        } else if (result?.expired) {
           toast(t("journey.recovered"), "info");
-        } else if (ended) {
+        } else if (result) {
           // Not on disk (storage full or blocked): show it from memory.
           toast(t("journey.storageFailed"), "error");
           ++renderSeq;
-          renderAnalysis(ended.meta, ended.log, t("journey.storageFailed"));
+          renderAnalysis(result.meta, result.log, t("journey.storageFailed"));
           return focusAnalysisTitle(renderSeq, owner);
-        } else if (ended === null) toast(t("journey.tooShort"), "info");
+        } else if (result === null) toast(t("journey.tooShort"), "info");
         const shown = renderMain();
         const seq = renderSeq;
         await shown;
         // Only after the user's own "end": take them to the result, not on automatic updates.
-        if (ended?.saved) focusAnalysisTitle(seq, owner);
+        if (result?.saved) focusAnalysisTitle(seq, owner);
       }, "danger", { class: "btn btn-danger btn-lg" });
       nowBox.append(
         h("p", { class: "rec-text" }, t("journey.running", { since })),
@@ -216,6 +228,7 @@ export function mount(root: HTMLElement) {
     }
     const startBtn = button(t("journey.start"), async () => {
       await busy(startBtn, () => startJourney());
+      if (active) ended = null;
       renderNow();
     }, "primary", { class: "btn btn-primary btn-lg", disabled: !canReadTrip() || quickCheckRunning() });
     const checkBox = h("div");
@@ -224,6 +237,7 @@ export function mount(root: HTMLElement) {
     const checkBtn = button(quickCheckRunning() ? t("journey.check.running") : t("journey.check.button"), () => startQuickCheck(),
       "secondary", { title: t("journey.check.help"), disabled: quickCheckRunning() || !connected || !!state.playback });
     nowBox.append(
+      endedBox() ?? "",
       h("p", null, t("journey.startHelp")),
       isDemo() ? h("p", { class: "muted small" }, t("demoMode.journey")) : "",
       !isDemo() && state.connection === "connected" && notSaving()
@@ -368,6 +382,10 @@ export function mount(root: HTMLElement) {
                   if (removed === false) return toast(t("errors.journey_delete_failed"), "error");
                   if (!removed) return;
                   if (deleting === m.id) deleting = null;
+                  if (ended?.id === m.id) {
+                    ended = null;
+                    renderNow();
+                  }
                   await renderList();
                 },
                 deleting === m.id ? "danger" : "ghost",
@@ -774,7 +792,9 @@ export function mount(root: HTMLElement) {
     if (document.querySelector("dialog[open]")) return;
     const current = document.activeElement;
     if (current && current !== document.body && !mainBox.contains(current) && !nowBox.contains(current)) return;
-    mainBox.querySelector<HTMLElement>("[data-focus-id='journey-analysis-title']")?.focus();
+    mainBox.querySelector<HTMLElement>("[data-focus-id='journey-analysis-title']")?.focus({ preventScroll: true });
+    // The numbers are at the top; the analysis with the focus starts right below.
+    page.querySelector("section")?.scrollIntoView({ block: "start" });
   }
   async function renderMain(meta?: JourneyMeta, log?: JourneyLog) {
     const seq = ++renderSeq;
@@ -836,6 +856,7 @@ export function mount(root: HTMLElement) {
     on("profile", () => {
       resetSelection();
       deleting = null;
+      ended = null;
       clear(mainBox);
       renderNow();
       void renderMain();

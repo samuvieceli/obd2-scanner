@@ -50,6 +50,7 @@ import * as settings from "./views/settings";
 import { exampleReportButton, isExample } from "./views/example";
 import { faultPanel } from "./views/playback-fault";
 import { toggleDebugMode } from "./views/debug-mode";
+import { alertVerifyButton } from "./views/verify";
 import { readText, writeText } from "./storage";
 
 type View = { mount: (root: HTMLElement) => (() => void) | void };
@@ -253,6 +254,7 @@ function openAlertsSummary() {
         { class: isActive ? "warn-text" : "muted small" },
         t("alerts.summaryValueLimit", { value: fmtReading(entry.key, entry.value), limit: fmtReading(entry.key, entry.limit) }),
       ),
+      isActive ? alertVerifyButton(entry.key, close) : null,
     );
   const body = h("div", null);
   const refresh = () => {

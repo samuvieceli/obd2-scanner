@@ -7,8 +7,8 @@ vi.mock("./api", () => ({ api: mocks, isTauri: () => false }));
 import type { DtcInfo, DtcReport, Finding, FreezeFrame } from "./api";
 import { freezeSentence, readFreezeWithCodes } from "./freeze";
 import { setLang, t } from "./i18n";
-import { state } from "./store";
-import { verifyButton, verifyTarget } from "./views/verify";
+import { pushFrame, state } from "./store";
+import { alertTarget, alertVerifyButton, verifyButton, verifyTarget } from "./views/verify";
 import { checkView } from "./views/quick-check";
 
 const finding = (id: string): Finding => ({ id, severity: "warning", values: {} }) as Finding;
@@ -27,6 +27,36 @@ beforeEach(() => {
   location.hash = "";
 });
 afterEach(() => { Object.assign(state, previous); });
+
+describe("from an active alert to where it is confirmed", () => {
+  it("leads to the panel or test of that reading, closing the window first", () => {
+    expect(alertTarget("coolant_temp")).toEqual({ panel: "cooling" });
+    expect(alertTarget("ltft_b1")).toEqual({ test: "trims" });
+    const order: string[] = [];
+    alertVerifyButton("coolant_temp", () => order.push(location.hash))!.click();
+    expect(order).toEqual([""]);
+    expect(location.hash).toBe("#/dashboard");
+  });
+
+  it("sends a voltage alert to the alternator only with the engine running", () => {
+    state.polling = true;
+    pushFrame({ t_ms: 1000, values: { rpm: 0 }, missing: [], deferred: [], rate_hz: 1 });
+    expect(alertTarget("battery_voltage")).toEqual({ test: "battery" });
+    pushFrame({ t_ms: 2000, values: { rpm: 850 }, missing: [], deferred: [], rate_hz: 1 });
+    expect(alertTarget("battery_voltage")).toEqual({ test: "battery", from: "alternator" });
+  });
+
+  it("has no button without a place, without a car or over a recording", () => {
+    const button = (key: string) => alertVerifyButton(key, () => undefined);
+    expect(button("rpm")).toBeNull();
+    expect(button("coolant_temp")).not.toBeNull();
+    state.connection = "disconnected";
+    expect(button("coolant_temp")).toBeNull();
+    state.connection = "connected";
+    state.playback = {} as typeof state.playback;
+    expect(button("coolant_temp")).toBeNull();
+  });
+});
 
 describe("from a finding to where it is confirmed", () => {
   it("sends each finding to its test or panel, bank 2 away from the bank 1 map", () => {

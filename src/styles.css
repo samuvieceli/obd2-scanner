@@ -369,6 +369,12 @@ details.advanced, details.help { margin: 6px 0 14px; padding: 8px 12px; backgrou
 /* Sessions */
 .options { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
 .option { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.journey-ended { margin-bottom: 16px; padding: 12px 16px; border: 1px solid var(--ok); border-radius: 10px; }
+.journey-ended h3 { margin: 0; }
+.journey-ended .kv { display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 8px 0; }
+.journey-ended .kv > div { display: grid; }
+.journey-ended dd { font-size: 1.25rem; }
+.clear-details ul { max-height: 30vh; overflow: auto; margin: 4px 0 8px; padding-left: 20px; }
 .rec-text { color: var(--danger); font-weight: 700; }
 
 /* Glossary */
@@ -556,6 +562,7 @@ details.advanced, details.help { margin: 6px 0 14px; padding: 8px 12px; backgrou
 button.pill { cursor: pointer; font: inherit; }
 .alerts-sheet-list { display: grid; gap: 8px; margin: 8px 0 14px; }
 .alerts-sheet-item { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-2); }
+.alerts-sheet-item > div { flex: 1; }
 .alerts-sheet-item.active { border-color: var(--danger); }
 .hud-warm { margin-left: 8px; }
 .first-steps { margin-bottom: 14px; }
