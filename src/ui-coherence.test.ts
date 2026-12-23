@@ -256,6 +256,39 @@ describe("coerência de idioma, avisos em modais, formulários e travas assíncr
     unmount?.();
   });
 
+  it("lista os códigos que vai apagar e separa os permanentes; sem leitura, avisa", async () => {
+    const code = (c: string) => ({ code: c, description: `Falha ${c}`, system: "Motor", generic: true, known: true, brand: null, translated: true });
+    state.connection = "connected";
+    state.adapter = realAdapter;
+    state.dtcs = { stored: [code("P0300")], pending: [code("P0300"), code("P0171")], permanent: [code("P0420")] };
+    mocks.clearDtcs.mockClear();
+    const root = h("div");
+    document.body.append(root);
+    const unmount = mountDiagnostics(root);
+    const open = async () => {
+      [...root.querySelectorAll("button")].find((b) => b.textContent === t("dtc.clearCodes"))!.click();
+      await flush();
+      return document.querySelector("dialog")!;
+    };
+    const cancel = async (dialog: Element) => {
+      [...dialog.querySelectorAll("button")].find((b) => b.textContent === t("common.cancel"))!.click();
+      await flush();
+    };
+    let dialog = await open();
+    expect([...dialog.querySelectorAll("li strong")].map((e) => e.textContent)).toEqual(["P0300", "P0171"]);
+    expect(dialog.textContent).toContain(t("dtc.clearPermanent", { codes: "P0420" }));
+    expect(dialog.textContent).toContain(t("dtc.clearCopyFirst"));
+    await cancel(dialog);
+    state.dtcs = null;
+    dialog = await open();
+    expect(dialog.textContent).toContain(t("dtc.clearUnread"));
+    expect(dialog.querySelector("li")).toBeNull();
+    expect(dialog.textContent).not.toContain(t("dtc.clearCopyFirst"));
+    await cancel(dialog);
+    expect(mocks.clearDtcs).not.toHaveBeenCalled();
+    unmount?.();
+  });
+
   it("remove o input oculto de arquivo ao cancelar importação de perfis de enlace", async () => {
     const offs: (() => void)[] = [];
     const sec = linkSettingsSection(offs);

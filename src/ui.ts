@@ -473,6 +473,8 @@ export interface ConfirmOptions {
   kind?: "info" | "warning";
   okLabel?: string;
   cancelLabel?: string;
+  /** What the answer is about (e.g. the list of what will be erased), after the message. */
+  details?: HTMLElement;
 }
 
 /**
@@ -521,6 +523,7 @@ export function confirmSheet(message: string, opts: ConfirmOptions = {}): Promis
       },
       opts.title ? h("h2", { id: titleId }, opts.title) : null,
       ...paragraphs,
+      opts.details ?? null,
       h("div", { class: "actions" }, okBtn, cancelBtn),
     ) as HTMLDialogElement;
     document.body.append(dialog);

@@ -171,9 +171,9 @@ export function mount(root: HTMLElement) {
   };
 
   // Picture of the codes (and the freeze frame, if read) for a mechanic.
-  const shareBtn: HTMLButtonElement = button(t("share.copy"), () => {
+  const copyCodes = (btn: HTMLButtonElement) => {
     if (isDemo()) return;
-    void busy(shareBtn, async () => {
+    void busy(btn, async () => {
       const r = state.dtcs;
       if (!r) {
         toast(t("share.readFirst"), "info");
@@ -202,7 +202,26 @@ export function mount(root: HTMLElement) {
       const allowed = () => !disposed && current() && canExportHistoryItem() && state.dtcs === r && state.freeze === f;
       if (allowed()) await copyCard(drawCard(t("dtc.title"), lines), "obd2-codigos", allowed);
     });
-  }, "ghost", { title: t("share.help"), disabled: isDemo() });
+  };
+  const shareBtn: HTMLButtonElement = button(t("share.copy"), () => copyCodes(shareBtn), "ghost", { title: t(isDemo() ? "share.demo" : "share.help"), disabled: isDemo() });
+
+  /** What clearing erases, with a way to keep it: afterwards the codes are gone. */
+  const clearDetails = (): HTMLElement => {
+    const r = state.dtcs;
+    if (!r) return h("p", { class: "warn-text" }, t("dtc.clearUnread"));
+    const erased = [...new Map([...r.stored, ...r.pending].map((d) => [d.code, d])).values()];
+    const permanent = [...new Set(r.permanent.map((d) => d.code))];
+    const copyBtn: HTMLButtonElement = button(t("dtc.clearCopyFirst"), () => copyCodes(copyBtn), "ghost", { title: t(isDemo() ? "share.demo" : "share.help"), disabled: isDemo() });
+    return h(
+      "div",
+      { class: "clear-details" },
+      erased.length
+        ? [h("p", null, h("strong", null, t("dtc.clearList"))), h("ul", null, erased.map((d) => h("li", null, h("strong", null, d.code), " ", d.description)))]
+        : h("p", { class: "muted" }, t("dtc.clearNone")),
+      permanent.length ? h("p", { class: "muted small" }, t("dtc.clearPermanent", { codes: permanent.join(", ") })) : null,
+      erased.length ? copyBtn : null,
+    );
+  };
 
   let disposed = false;
   const readBtn = button(t("dtc.readCodes"), async () => {
@@ -221,7 +240,7 @@ export function mount(root: HTMLElement) {
   const clearBtn = button(t("dtc.clearCodes"), async () => {
     const { current, connectionId, linkRevision } = readingContext();
     if (!current()) return;
-    const ok = await confirmSheet(t("dtc.clearConfirm"), { title: t("dtc.clearConfirmTitle"), kind: "warning", okLabel: t("dtc.clearCodes"), cancelLabel: t("common.cancel") }).catch(() => false);
+    const ok = await confirmSheet(t("dtc.clearConfirm"), { title: t("dtc.clearConfirmTitle"), kind: "warning", okLabel: t("dtc.clearCodes"), cancelLabel: t("common.cancel"), details: clearDetails() }).catch(() => false);
     if (!ok || disposed || !current()) return;
     await busy(clearBtn, async () => {
       try {

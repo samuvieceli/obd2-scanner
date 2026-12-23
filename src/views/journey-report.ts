@@ -64,6 +64,12 @@ export function mainRows(m: JourneyMeta, a: JourneyAnalysis): Row[] {
   return rows;
 }
 
+/** The few numbers people look for on arriving: distance, time, fuel, economy and cost. */
+export function endedRows(m: JourneyMeta, a: JourneyAnalysis): Row[] {
+  const wanted = ["distance", "running", "fuel", "economy", "cost"].map((id) => t(`journey.facts.${id}`));
+  return mainRows(m, a).filter(([label]) => wanted.includes(label));
+}
+
 /** Where the fuel went: stopped, city, road. Columns: label, time, distance, fuel (share), economy. */
 export function splitRows(a: JourneyAnalysis): string[][] {
   const fuel = a.fuelL ?? 0;

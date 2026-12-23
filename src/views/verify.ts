@@ -3,7 +3,8 @@
 import { api, type Finding } from "../api";
 import { presetKeys, type PresetId } from "../presets";
 import { t } from "../i18n";
-import { isSupported, readKeys, setDashboardPanel, state } from "../store";
+import { ENGINE_RUNNING_RPM } from "../limits";
+import { isSupported, readKeys, recentValue, setDashboardPanel, state } from "../store";
 import { button, errorText, toast } from "../ui";
 import { openGuidedTest, type GuidedTestId } from "./guided";
 
@@ -31,6 +32,31 @@ const TARGETS: Record<string, VerifyTarget> = {
   catalyst_overheat: { panel: "emissions" },
 };
 
+/** Where the reading of an active alert is confirmed, or `null`. */
+export function alertTarget(key: string): VerifyTarget | null {
+  switch (key) {
+    case "coolant_temp":
+    case "oil_temp": return COOLING;
+    // The same voltage means one thing with the engine running and another with it off.
+    case "battery_voltage": return (recentValue("rpm") ?? 0) >= ENGINE_RUNNING_RPM ? ALTERNATOR : BATTERY;
+    case "intake_temp": return AIR;
+    case "ltft_b1": return TRIMS;
+    default: return null;
+  }
+}
+
+/** The "Conferir" button of an active alert; none when there is nowhere to confirm it. */
+export function alertVerifyButton(key: string, before: () => void): HTMLButtonElement | null {
+  const target = alertTarget(key);
+  if (!target || state.playback || state.connection !== "connected") return null;
+  if ("panel" in target && !panelKeys(target.panel).length) return null;
+  const where = targetName(target);
+  return button(t("findings.verify"), () => {
+    before();
+    openVerify(target);
+  }, "ghost", { class: "btn btn-ghost btn-sm", "data-focus-id": `verify-alert:${key}`, title: t("findings.verifyWhere", { where }), "aria-label": `${t("findings.verify")}: ${where}` });
+}
+
 /** Where a finding is confirmed, or `null` when the program has no place for it. */
 export function verifyTarget(id: string): VerifyTarget | null {
   const m = /^(.*)_b([1-4])$/.exec(id);
@@ -54,6 +80,8 @@ export function openPanel(id: PresetId) {
   location.hash = "#/dashboard";
 }
 
+const targetName = (target: VerifyTarget) => t("test" in target ? `guided.tabs.${target.test}` : `dashboard.preset.${target.panel}.name`);
+
 export function openVerify(target: VerifyTarget) {
   if ("test" in target) openGuidedTest(target.test, target.from);
   else openPanel(target.panel);
@@ -64,7 +92,7 @@ export function verifyButton(f: Finding): HTMLButtonElement | null {
   const target = verifyTarget(f.id);
   if (!target) return null;
   if ("panel" in target && (!panelKeys(target.panel).length || state.dashboardPreset === target.panel && !state.problemPanel)) return null;
-  const where = t("test" in target ? `guided.tabs.${target.test}` : `dashboard.preset.${target.panel}.name`);
+  const where = targetName(target);
   return button(t("findings.verify"), () => openVerify(target), "ghost", {
     class: "btn btn-ghost btn-sm", "data-focus-id": `verify:${f.id}`, title: t("findings.verifyWhere", { where }), "aria-label": `${t("findings.verify")}: ${where}`,
   });

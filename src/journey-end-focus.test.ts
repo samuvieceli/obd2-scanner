@@ -56,6 +56,34 @@ it("moves focus to the analysis title after the user ends a trip", async () => {
   expect(document.activeElement).toBe(title);
 });
 
+it("shows the numbers of the ended trip at the top, before the start button, and not before ending", async () => {
+  expect(document.querySelector(".journey-ended")).toBeNull();
+  endButton()!.click();
+  await settle();
+  await settle();
+  const box = document.querySelector(".journey-ended")!;
+  expect(box.textContent).toContain(t("journey.endedTitle"));
+  for (const id of ["distance", "running", "fuel", "economy"]) expect(box.textContent).toContain(t(`journey.facts.${id}`));
+  expect(box.textContent).not.toContain(t("journey.facts.maxSpeed"));
+  const start = Array.from(document.querySelectorAll("button")).find((b) => b.textContent === t("journey.start"))!;
+  expect(box.compareDocumentPosition(start) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  // Another car: the numbers are not its own.
+  profile().id = "B";
+  emit("profile");
+  expect(document.querySelector(".journey-ended")).toBeNull();
+});
+
+it("shows no numbers for a trip too short to keep", async () => {
+  endJourney.mockImplementation(async () => {
+    running = null;
+    return null;
+  });
+  endButton()!.click();
+  await settle();
+  await settle();
+  expect(document.querySelector(".journey-ended")).toBeNull();
+});
+
 it("does not take focus if the profile changed while the trip was ending", async () => {
   endJourney.mockImplementation(async () => {
     running = null;
