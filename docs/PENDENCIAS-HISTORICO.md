@@ -4,6 +4,10 @@ Decisões já resolvidas (`feita` ou `recusada`) e achados de menor potencial da
 
 | Data | Tema | Decisão pedida | Recomendação | Status |
 | --- | --- | --- | --- | --- |
+| 02/12/2026 | Conexão | Acrescentar aviso "Ligue a ignição" após cerca de 10 s? | Sim, se o tempo for confirmado no Windows e no carro. | feita (o aviso aparece após 10 s de silêncio do carro; falta só cronometrar no carro, em TESTAR-NO-WINDOWS) |
+| 02/12/2026 | Conexão | Explicar por que um adaptador USB sem número de série não reconecta sozinho? | Mostrar o motivo e indicar como reconectar pela tela de Conexão. | feita (a tela Conexão e o aviso de queda mostram o motivo) |
+| 02/12/2026 | Conexão | Pedir confirmação quando o adaptador reconecta e o carro não informa o chassi? | Perguntar antes de associar a conexão a um perfil. | feita (o programa pergunta se é o mesmo carro) |
+| 02/12/2026 | Dados | Filtrar valores inválidos como RPM 16383 e 0 V? | Ignorar leituras comprovadamente inválidas e sinalizar quando faltarem dados. | feita (a interpretação ignora RPM de 16.000 ou mais e tensão abaixo de 3 V) |
 | 20/12/2026 | Terminal | Bloquear também AT CFC0, AT IIA, AT IB e AT BI? | Manter o comportamento atual (liberados). | feita (22/12/2026: o dono decidiu deixar liberados) |
 | 03/12/2026 | Interface | O resumo da viagem deve abrir sozinho e tomar o foco ao desligar o motor? | Mostrar um aviso com botão "Ver resumo" em vez de abrir por cima. | feita |
 | 05/12/2026 | Ampliação de funcionalidades | Ponte direta dos indícios (`findings`) para Painel Focado, Teste Guiado ou Gráfico correspondente? | Sim: reduz fricção de navegação levando o usuário direto ao instrumento de confirmação. | feita |
