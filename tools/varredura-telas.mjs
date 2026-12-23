@@ -139,7 +139,7 @@ async function scan(page, _run, _data, _options, _processInfo, setStep) {
     await page.getByRole("button", { name: locale.common.connect, exact: true }).click();
     await page.getByRole("button", { name: locale.common.disconnect, exact: true }).waitFor();
     await open("dashboard", "aguardar amostras");
-    await page.getByText(/\d+ (?:amostras válidas\/s|valid samples\/s)/).waitFor();
+    await page.getByTitle(/\d+ (?:amostras válidas\/s|valid samples\/s)/).waitFor();
 
     for (const [width, height] of SIZES) {
       ctx.size = width + "×" + height;

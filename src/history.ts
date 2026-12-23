@@ -329,7 +329,7 @@ export function promptAfterRecording(status: RecordingStatus): Promise<void> {
 
     dlg.append(
       h("h2", { id: titleId }, t("archive.postTitle")),
-      h("p", null, t("archive.postSummary", { frames: status.lastFrames, duration: historyDuration(durationMs) })),
+      h("p", null, historyDuration(durationMs)),
       ...(!demo && !status.historyError ? [h("p", { class: "muted small" }, t("archive.postRetention"))] : []),
       ...(!demo && !status.historyError && canImportVehicleData()
         ? [h("label", { class: "check" }, pinInput, h("span", null, t("archive.postPin")))]

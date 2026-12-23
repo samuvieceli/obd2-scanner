@@ -81,6 +81,20 @@ export function errorText(e: unknown): string {
   return String(e);
 }
 
+/**
+ * The same message split in two: the plain text and, apart, the technical
+ * detail (often in English) for who wants to look closer.
+ */
+export function errorParts(e: unknown): { text: string; detail: string } {
+  const err = e as Partial<CmdError> | null;
+  if (!err || typeof err !== "object" || !err.code) return { text: errorText(e), detail: "" };
+  const mark = "\u0001";
+  const full = t(`errors.${err.code}`, { message: mark });
+  if (full.startsWith("errors.") || !full.includes(mark)) return { text: errorText(e), detail: "" };
+  const text = full.replace(new RegExp(`\\s*\\(${mark}\\)`), "").replace(new RegExp(`:\\s*${mark}\\.?`), ".").replace(mark, "").trim();
+  return { text, detail: err.message ?? "" };
+}
+
 let toastBox: HTMLElement | null = null;
 
 /** Messages shown at the same time; older ones make room. */

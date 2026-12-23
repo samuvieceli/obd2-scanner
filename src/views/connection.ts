@@ -3,7 +3,7 @@ import { stopPlayback } from "../playback";
 import { api, type AdapterInfo, type AdapterReport, type BleDevice, type ConnectionTarget, type ConnectResult, type PortInfo, type VehicleInfo } from "../api";
 import { t } from "../i18n";
 import { emit, invalidateLiveReadings, isDemo, notSaving, on, resetLiveData, setProblemPanel, state } from "../store";
-import { busy, button, clear, confirmSheet, errorText, h, infoTip, section, toast } from "../ui";
+import { busy, button, clear, confirmSheet, errorParts, errorText, h, infoTip, section, toast } from "../ui";
 import { addProfileForVin, addProfileWithoutVin, adoptVin, matchVin, prefs, profile, profilesWithoutVin, savePrefs, saveProfile, setActiveProfile, STANDARD_PROFILE } from "../prefs";
 import { chooseCar } from "./car-choice";
 import { adapterPlace, rememberProtocol, withRememberedProtocol } from "../protocolmemory";
@@ -148,7 +148,9 @@ let connectStage: "adapter" | "vehicle" | null = null;
 let initialConnection: number | null = null;
 let initialRead = 0;
 export const awaitingIdentification = () => initialConnection === state.connectionId || state.identifyingVehicle;
-let lastConnectError: string | null = null;
+let lastConnectError: { text: string; detail: string } | null = null;
+/** The Connection screen is open: it shows the error itself, so no message on top. */
+let screenOpen = false;
 
 /** The backend says the adapter answered and the program now looks for the car. */
 export function noteConnectStage(connectionId: number, now = Date.now()) {
@@ -475,9 +477,8 @@ async function connectWith(form: Form) {
   const config = withRememberedProtocol(form.config, prefs().protocolMemory, profile().id, protocolPlace);
   const res = await api.connect(target, config, form.quirky, prefs().autoReconnect, attempt).catch((error) => {
     if (attempt === state.connectionId) {
-      const msg = errorText(error);
-      lastConnectError = msg;
-      toast(msg, "error");
+      lastConnectError = errorParts(error);
+      if (!screenOpen) toast(lastConnectError.text, "error");
     }
     return undefined;
   });
@@ -556,7 +557,15 @@ export function mount(root: HTMLElement) {
   const showIgnitionHint = () => {
     ignitionHint.hidden = !ignitionHintDue();
   };
-  const hintTicker = window.setInterval(showIgnitionHint, 1000);
+  const rateEl = h("dd");
+  const showRate = () => {
+    rateEl.textContent = state.polling && state.samplesPerSecond > 0 ? t("status.rate", { rate: state.samplesPerSecond }) : "—";
+  };
+  showRate();
+  const hintTicker = window.setInterval(() => {
+    showIgnitionHint();
+    showRate();
+  }, 1000);
 
   const protocolStage = h("strong");
   const identification = h("div", { role: "status" });
@@ -655,9 +664,23 @@ export function mount(root: HTMLElement) {
     stepsBox.append(firstSteps());
   };
 
+  const titleEl = h("h1");
+  const leadEl = h("p", { class: "lead" });
+  /** Connected, the screen is about the car, not about choosing an adapter. */
+  const renderHead = () => {
+    const connected = state.connection === "connected";
+    const make = state.vehicle?.vinInfo?.manufacturer;
+    titleEl.textContent = !connected ? t("connection.title")
+      : isDemo() ? t("connection.demoCar")
+      : state.carSave === "saving" ? profile().name
+      : make ? [make, state.vehicle?.vinInfo?.model_year].filter(Boolean).join(" ") : t("connection.connectedCar");
+    leadEl.textContent = t(!connected ? "connection.intro" : state.vehicleError ? "connection.adapterIntro" : "connection.connectedIntro");
+  };
+
   const render = () => {
     clear(page);
-    page.append(h("h1", null, t("connection.title")), h("p", { class: "lead" }, t("connection.intro")));
+    page.append(titleEl, leadEl);
+    renderHead();
     renderFormArea();
     renderSteps();
     page.append(mainBox, stepsBox, logCardEl());
@@ -694,10 +717,11 @@ export function mount(root: HTMLElement) {
       h(
         "ol",
         null,
-        step("example", exampleButton("btn btn-ghost btn-sm")),
-        step(
+        // With a car connected, trying without one is no longer a step.
+        connected ? null : step("example", exampleButton("btn btn-ghost btn-sm")),
+        connected ? null : step(
           "demo",
-          connected || form.kind === "demo"
+          form.kind === "demo"
             ? null
             : button(t("firstSteps.useDemo"), () => {
                 form.kind = "demo";
@@ -709,7 +733,7 @@ export function mount(root: HTMLElement) {
               }, "ghost", { class: "btn btn-ghost btn-sm", disabled: state.connection === "connecting" }),
         ),
         step("dashboard", connected ? link("#/dashboard", t("nav.dashboard")) : null),
-        step("codes", connected ? link("#/diagnostics", t("nav.diagnostics")) : null),
+        step(isDemo() || !connected ? "codes" : "codesCar", connected ? link("#/diagnostics", t("nav.diagnostics")) : null),
         step("guided", connected ? link("#/guided", t("nav.guided")) : null),
         step("help", link("#/glossary", t("nav.glossary"))),
       ),
@@ -1000,7 +1024,12 @@ export function mount(root: HTMLElement) {
       ? h(
           "div",
           { class: "alert alert-warning", role: "alert" },
-          h("div", { class: "grow" }, h("p", null, lastConnectError)),
+          h(
+            "div",
+            { class: "grow" },
+            h("p", null, lastConnectError.text),
+            lastConnectError.detail ? h("details", { class: "small muted" }, h("summary", null, t("connection.errorDetail")), lastConnectError.detail) : null,
+          ),
           h(
             "div",
             { class: "actions" },
@@ -1043,6 +1072,8 @@ export function mount(root: HTMLElement) {
           a.version || t("common.unknown"),
           a.likely_clone ? [" ", h("span", { class: "badge" }, t("connection.clone")), " ", infoTip(t("connection.cloneHelp"))] : null,
         ),
+        h("dt", null, t("connection.rate"), " ", infoTip(t("connection.rateHelp"))),
+        rateEl,
         h("dt", null, t("connection.protocolDetected")),
         h("dd", null, a.protocol || "—"),
         h("dt", null, t("connection.supportedPids"), " ", infoTip(t("dashboard.chooseHelp"))),
@@ -1236,6 +1267,7 @@ export function mount(root: HTMLElement) {
   const onConnection = () => {
     if (shownFor() === shown) {
       updateStage();
+      renderHead();
       if (vehicleErrorMsg) vehicleErrorMsg.textContent = t(state.polling ? "connection.vehicleWaiting" : "connection.vehicleNoResponse");
       return;
     }
@@ -1244,8 +1276,10 @@ export function mount(root: HTMLElement) {
   };
   render();
   if (form.kind === "serial") refreshPorts();
-  const offs = [on("connection", onConnection), on("log", scheduleLog)];
+  const offs = [on("connection", onConnection), on("car-save", renderHead), on("profile", renderHead), on("log", scheduleLog)];
+  screenOpen = true;
   return () => {
+    screenOpen = false;
     disposed = true;
     window.clearInterval(hintTicker);
     cancelAnimationFrame(logRaf);

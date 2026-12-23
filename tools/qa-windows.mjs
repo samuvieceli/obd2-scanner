@@ -182,7 +182,7 @@ async function smoke(page, run, data, options) {
   await button("Conectar").click();
   await button("Desconectar").waitFor();
   await open("Painel ao vivo");
-  const rate = page.getByText(/\d+ amostras válidas\/s/);
+  const rate = page.getByTitle(/\d+ amostras válidas\/s/);
   const rpm = page.getByRole("article", { name: "Rotação do motor" }).locator(".value").filter({ hasText: /\d/ });
   await rate.waitFor();
   await rpm.waitFor();
