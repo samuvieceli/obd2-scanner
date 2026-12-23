@@ -211,6 +211,8 @@ const enUS: Messages = {
     note: "Demo mode: virtual car readings are shown on screen only. Recordings, reports and exports are unavailable.",
   },
   journey: {
+    resumed: "The trip started on {when} is still counting.",
+    resumedOpen: "See trip",
     readFailed: "Could not read trips. Try again before starting another trip.",
     recover: "Recover trip for {name}",
     editFailed: "Change not saved. The previous values were kept.",
@@ -484,6 +486,8 @@ const enUS: Messages = {
     polling: "Reading data",
     paused: "Paused",
     recording: "Recording",
+    trip: "Trip",
+    tripHelp: "A trip is in progress. Click to see it.",
     demo: "DEMO",
     rate: "{rate} valid samples/s",
     debug: "Debug mode on",

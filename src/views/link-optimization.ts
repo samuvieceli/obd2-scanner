@@ -38,7 +38,7 @@ import { makerModels } from "../maker";
 import { prefs, profile, replacePrefs, savePrefs, saveProfile, STANDARD_PROFILE } from "../prefs";
 import { emit, isDemo, notSaving, on, state } from "../store";
 import { activeOpener, busy, button, clear, confirmSheet, errorText, h, infoTip, reanchorToasts, restoreFocus, section, toast, toastAction } from "../ui";
-import { whenStopped } from "../stopped";
+import { isMoving } from "../stopped";
 
 /** Connection profile in use on the current connection (null = not connected). */
 let current: OptimizationUpdate | null = null;
@@ -172,8 +172,11 @@ async function maybeAsk() {
     openQuestion(car.id, here ? readyFor(allRecipes(), here)[0] ?? null : null);
   };
   // Already put off once: a notice, instead of a window on every connection.
-  if (car.linkAskLater) toastAction(t("linkOpt.ask.notice"), t("linkOpt.ask.options"), () => { if (undecided()) open(); });
-  else await whenStopped(undecided, open);
+  // Moving, or with a trip counting: never a window over the screen, not even at the next traffic light.
+  const quiet = car.linkAskLater || state.journeyActive || await isMoving();
+  if (!undecided()) return;
+  if (quiet) toastAction(t("linkOpt.ask.notice"), t("linkOpt.ask.options"), () => { if (undecided()) open(); });
+  else open();
 }
 
 const rateText = (r: LinkRecipe) => {
