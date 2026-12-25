@@ -5,6 +5,7 @@ import { deleteCheck, loadChecks } from "./prepurchase";
 import { setExportPrivacy } from "./privacy";
 import { emit, state } from "./store";
 import { mount } from "./views/prepurchase";
+import { toggleRecording } from "./views/dashboard";
 import { openReport } from "./views/sessions";
 
 vi.mock("./views/sessions", () => ({ openReport: vi.fn() }));
@@ -16,7 +17,7 @@ class Element {
   textContent = "";
   hidden = false;
   disabled = false;
-  action?: () => void | Promise<void>;
+  action?: (event?: unknown) => void | Promise<void>;
 
   constructor(readonly label = "", readonly root = false) {}
 
@@ -62,6 +63,8 @@ vi.mock("./ui", async (original) => ({
   confirmSheet: vi.fn(async () => true),
 }));
 
+vi.mock("./views/dashboard", () => ({ toggleRecording: vi.fn() }));
+
 const vin = "9BWAB45UXRT000123";
 const adapter: AdapterInfo = {
   version: "ELM327", protocol: "CAN", protocol_number: "6", transport: "Serial",
@@ -83,7 +86,7 @@ function find(root: Element, label: string): Element | undefined {
 async function click(root: Element, key: Parameters<typeof t>[0]) {
   const node = find(root, t(key));
   expect(node?.action, key).toBeTypeOf("function");
-  await node?.action?.();
+  await node?.action?.({ currentTarget: node });
 }
 
 beforeEach(() => {
@@ -260,4 +263,108 @@ it("applies the current privacy setting to reports opened from the result and hi
     state.carSave = "pending";
     unmount();
   }
+});
+/** The adapter restarts by itself (or loses the link) and comes back with `info`. */
+function dropLink() {
+  state.linkRevision += 1;
+  state.link = { state: "reconnecting", connectionId: state.connectionId, linkRevision: state.linkRevision, attempt: 1, nextInS: 2, adapter: null, error: null };
+  emit("link");
+  emit("connection");
+}
+
+function linkBack(info: VehicleInfo | null = state.vehicle) {
+  state.link = null;
+  state.vehicle = info;
+  emit("link");
+  emit("connection");
+}
+
+async function untilDrive(root: Element) {
+  for (const key of ["prepurchase.start", "prepurchase.next", "prepurchase.off.read", "prepurchase.next", "prepurchase.skipStep"] as const) await click(root, key);
+}
+
+const report = (id: string) => ({ session: { id }, duration_s: 600, findings: [], diagnostics: [], stats: [{ key: "coolant_temp", max: 97 }] }) as never;
+
+function recordDrive() {
+  vi.mocked(toggleRecording).mockImplementation(async () => {
+    state.recording = { ...state.recording, recording: !state.recording.recording, activeId: state.recording.recording ? null : "drive-1", startedAtUnixMs: 1 };
+    return state.recording;
+  });
+  return vi.spyOn(api, "recordingReport").mockImplementation(async (_file, id) => report(id!));
+}
+
+it.each(["back", "silent", "disconnected"])("analyzes the test drive after the link fell (%s)", async (end) => {
+  const asked = recordDrive();
+  const connectionId = state.connectionId;
+  const root = new Element("", true);
+  const close = mount(root as unknown as HTMLElement);
+  try {
+    await untilDrive(root);
+    await click(root, "prepurchase.drive.start");
+    await vi.waitFor(() => expect(find(root, t("prepurchase.drive.stop"))).toBeDefined());
+    dropLink();
+    expect(find(root, t("prepurchase.drive.stop"))).toBeDefined();
+    if (end === "back") linkBack();
+    if (end === "silent") {
+      state.vehicleError = { code: "no_data" } as never;
+      linkBack();
+    }
+    if (end === "disconnected") {
+      state.connection = "disconnected";
+      state.connectionId++;
+      linkBack();
+    }
+    await click(root, "prepurchase.drive.stop");
+    await vi.waitFor(() => expect(find(root, t("prepurchase.result.backStart"))).toBeDefined());
+    expect(asked).toHaveBeenCalledWith(undefined, "drive-1");
+    await click(root, "prepurchase.result.backStart");
+  } finally {
+    state.connectionId = connectionId;
+    state.recording = { ...state.recording, recording: false, activeId: null };
+    close();
+  }
+});
+
+it("waits for the car before the drive starts and goes on when the same one returns", async () => {
+  const root = new Element("", true);
+  const close = mount(root as unknown as HTMLElement);
+  await untilDrive(root);
+  dropLink();
+  expect(find(root, t("prepurchase.drive.start"))).toBeUndefined();
+  expect(find(root, t("prepurchase.toResult"))).toBeDefined();
+  linkBack();
+  expect(find(root, t("prepurchase.drive.start"))).toBeDefined();
+  await click(root, "prepurchase.drive.skip");
+  await click(root, "prepurchase.result.backStart");
+  close();
+});
+
+it.each([
+  ["another car", { ...vehicle, identity: { ...vehicle.identity, vin: "9BWAB45UXRT000456" } }],
+  ["a car that does not tell its VIN", { ...vehicle, identity: { ...vehicle.identity, vin: null } }],
+])("does not go on with %s after a drop", async (_name, info) => {
+  const root = new Element("", true);
+  const close = mount(root as unknown as HTMLElement);
+  await untilDrive(root);
+  dropLink();
+  linkBack(info);
+  expect(find(root, t("prepurchase.drive.start"))).toBeUndefined();
+  expect(find(root, t("prepurchase.result.newCheck"))).toBeDefined();
+  await click(root, "prepurchase.toResult");
+  await click(root, "prepurchase.result.backStart");
+  close();
+});
+
+it("starts the first reading after a drop that came before it", async () => {
+  const root = new Element("", true);
+  const close = mount(root as unknown as HTMLElement);
+  await click(root, "prepurchase.start");
+  await click(root, "prepurchase.next");
+  dropLink();
+  expect(find(root, t("prepurchase.off.read"))).toBeUndefined();
+  linkBack();
+  await click(root, "prepurchase.off.read");
+  expect(api.readDtcs).toHaveBeenCalled();
+  await click(root, "prepurchase.cancel");
+  close();
 });
