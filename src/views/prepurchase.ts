@@ -97,7 +97,7 @@ const sameVehicle = (r: Run): boolean => {
   if (r.origin.demo !== isDemo()) return false;
   if (!r.origin.unsaved && (notSaving() || (r.origin.profileId && profile().id !== r.origin.profileId))) return false;
   const nowVin = normalizeVin(state.vehicle?.identity.vin);
-  if (r.origin.vin && nowVin && r.origin.vin !== nowVin) return false;
+  if (r.origin.vin && nowVin !== r.origin.vin) return false;
   return true;
 };
 
@@ -137,7 +137,7 @@ export function mount(root: HTMLElement) {
   draw();
   const offConn = on("connection", () => {
     if (!run || run.step === "info" || run.step === "result") return;
-    if (run.step === "idle" && run.origin && state.connection === "connected" && state.connectionId === run.origin.connectionId && !state.playback) {
+    if (renderedLink !== null && run.step === "idle" && run.origin && state.connection === "connected" && state.connectionId === run.origin.connectionId && !state.playback) {
       if (state.link || state.recheckingVehicle || state.identifyingVehicle) return;
       if (!state.vehicleError && sameVehicle(run)) {
         run.origin.linkRevision = state.linkRevision;
@@ -1028,7 +1028,7 @@ function driveStep(box: HTMLElement, r: Run, go: Go, draw: () => void): () => vo
   const start = async () => {
     if (state.recording.recording) return;
     const status = await toggleRecording({ prompt: false, allowUnsaved: true });
-    if (run !== r || !status?.recording || !status.activeId) return;
+    if (run !== r || r.step !== "drive" || !status?.recording || !status.activeId) return;
     r.driveId = status.activeId;
     // From here on the step follows its recording, not the connection.
     draw();

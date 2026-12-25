@@ -368,3 +368,61 @@ it("starts the first reading after a drop that came before it", async () => {
   await click(root, "prepurchase.cancel");
   close();
 });
+
+it("leaves the wait screen and returns to idle when a silent car answers again", async () => {
+  const root = new Element("", true);
+  const close = mount(root as unknown as HTMLElement);
+  for (const key of ["prepurchase.start", "prepurchase.next", "prepurchase.off.read", "prepurchase.next"] as const) await click(root, key);
+  expect(find(root, t("prepurchase.skipStep"))).toBeDefined();
+
+  // Car stops answering: idleStep is replaced by waitView.
+  state.vehicleError = { code: "no_data" } as never;
+  emit("connection");
+  expect(find(root, t("prepurchase.skipStep"))).toBeUndefined();
+  expect(find(root, t("prepurchase.toResult"))).toBeDefined();
+
+  // Same car answers again: must redraw back into idleStep, not stay stuck on waitView.
+  state.vehicleError = null;
+  state.linkRevision += 1;
+  emit("connection");
+  expect(find(root, t("prepurchase.skipStep"))).toBeDefined();
+
+  await click(root, "prepurchase.skipStep");
+  await click(root, "prepurchase.drive.skip");
+  await click(root, "prepurchase.result.backStart");
+  close();
+});
+
+it("does not keep idle running if the car stops reporting its VIN after a drop", async () => {
+  const root = new Element("", true);
+  const close = mount(root as unknown as HTMLElement);
+  for (const key of ["prepurchase.start", "prepurchase.next", "prepurchase.off.read", "prepurchase.next"] as const) await click(root, key);
+  dropLink();
+  linkBack({ ...vehicle, identity: { ...vehicle.identity, vin: null } });
+  expect(find(root, t("prepurchase.skipStep"))).toBeUndefined();
+  expect(find(root, t("prepurchase.result.newCheck"))).toBeDefined();
+  await click(root, "prepurchase.toResult");
+  await click(root, "prepurchase.result.backStart");
+  close();
+});
+
+it("ignores a delayed drive recording start after the user already skipped to result", async () => {
+  let resolveStart!: (value: typeof state.recording) => void;
+  vi.mocked(toggleRecording).mockImplementationOnce(() => new Promise((resolve) => { resolveStart = resolve; }));
+  const root = new Element("", true);
+  const close = mount(root as unknown as HTMLElement);
+  try {
+    await untilDrive(root);
+    const starting = click(root, "prepurchase.drive.start");
+    await click(root, "prepurchase.drive.skip");
+    expect(find(root, t("prepurchase.result.backStart"))).toBeDefined();
+    resolveStart({ ...state.recording, recording: true, activeId: "late-drive", startedAtUnixMs: 1 });
+    await starting;
+    expect(find(root, t("prepurchase.result.backStart"))).toBeDefined();
+    expect(find(root, t("prepurchase.drive.stop"))).toBeUndefined();
+    await click(root, "prepurchase.result.backStart");
+  } finally {
+    state.recording = { ...state.recording, recording: false, activeId: null };
+    close();
+  }
+});
