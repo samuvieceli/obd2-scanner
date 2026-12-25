@@ -2600,6 +2600,8 @@ const ptBR = {
     "Chile": "Chile",
     "Ecuador": "Equador",
     "Peru": "Peru",
+    "Australia": "Austrália",
+    "New Zealand": "Nova Zelândia",
     "Bolivia": "Bolívia",
     "Indonesia": "Indonésia",
     "Thailand": "Tailândia",

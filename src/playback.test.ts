@@ -354,6 +354,9 @@ it("cancels long jumps without using unvisited checkpoint state", async () => {
   const session = timeline(3000, () => ({ rpm: 7000, fuel_rate: 12, speed: 60 }));
   const off = initTrip();
   const offAlerts = initAlerts();
+  // Every batch of frames takes longer than one screen refresh.
+  let now = performance.now();
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => now += 20);
   try {
     startPlayback("A", session);
     seek(3_000_000);
@@ -373,7 +376,16 @@ it("cancels long jumps without using unvisited checkpoint state", async () => {
     expect(trip).toEqual(expected);
     expect(getAlertHistory()).toHaveLength(1);
     expect(isSeeking()).toBe(false);
-  } finally { off(); offAlerts(); }
+  } finally { clock.mockRestore(); off(); offAlerts(); }
+});
+
+it("jumps through hours of recording in one refresh when the computer keeps up", () => {
+  startPlayback("A", timeline(7200, () => ({ rpm: 800 })));
+  seek(7_000_000);
+  expect(isSeeking()).toBe(true);
+  vi.advanceTimersByTime(17);
+  expect(isSeeking()).toBe(false);
+  expect(state.lastFrameT).toBe(7000);
 });
 
 it("restores a derived peak and rebuilds prior alerts after a rule edit", async () => {

@@ -74,6 +74,8 @@ interface Run {
   origin?: { connectionId: number; linkRevision: number; demo: boolean; unsaved: boolean; vin?: string | null; profileId?: string };
   driveId?: string;
   vehicleChanged?: boolean;
+  /** Something of this car was already read: only the same VIN goes on after a drop. */
+  read?: boolean;
   result?: { check: SavedCheck; stored: boolean };
 }
 
@@ -95,15 +97,31 @@ const sameVehicle = (r: Run): boolean => {
   if (r.origin.demo !== isDemo()) return false;
   if (!r.origin.unsaved && (notSaving() || (r.origin.profileId && profile().id !== r.origin.profileId))) return false;
   const nowVin = normalizeVin(state.vehicle?.identity.vin);
-  if (r.origin.vin && nowVin && r.origin.vin !== nowVin) return false;
+  if (r.origin.vin && nowVin !== r.origin.vin) return false;
   return true;
 };
+
+/** The test drive is in a recording of its own: finishing it needs no connection. */
+const driveRecorded = (r: Run) => r.step === "drive" && !!r.driveId && !r.vehicleChanged;
+
+/** The link of this check fell and may come back by itself (or the car is silent). */
+const waitingLink = (r: Run) =>
+  !r.vehicleChanged && !vehicleReady() && !state.playback && state.connection === "connected" && state.connectionId === r.origin?.connectionId;
+
+/** After a drop, the check goes on with the new link when the car is known to be the same. */
+function followLink(r: Run) {
+  if (!r.origin || r.vehicleChanged || matchesOrigin(r) || !vehicleReady() || !sameVehicle(r)) return;
+  const vin = normalizeVin(state.vehicle?.identity.vin);
+  if (r.read && (!vin || vin !== r.origin.vin)) return;
+  r.origin.vin ??= vin;
+  r.origin.linkRevision = state.linkRevision;
+}
 
 export function mount(root: HTMLElement) {
   const page = h("div", { class: "page" });
   root.append(page);
   let cleanup: (() => void) | void;
-  const currentLink = () => vehicleReady() ? `${state.connectionId}:${state.linkRevision}` : null;
+  const currentLink = () => run && driveRecorded(run) ? (state.playback ? null : "recorded") : vehicleReady() ? `${state.connectionId}:${state.linkRevision}` : null;
   let renderedLink = currentLink();
   const draw = () => preserveFocus(page, () => {
     cleanup?.();
@@ -119,7 +137,7 @@ export function mount(root: HTMLElement) {
   draw();
   const offConn = on("connection", () => {
     if (!run || run.step === "info" || run.step === "result") return;
-    if (run.step === "idle" && run.origin && state.connection === "connected" && state.connectionId === run.origin.connectionId && !state.playback) {
+    if (renderedLink !== null && run.step === "idle" && run.origin && state.connection === "connected" && state.connectionId === run.origin.connectionId && !state.playback) {
       if (state.link || state.recheckingVehicle || state.identifyingVehicle) return;
       if (!state.vehicleError && sameVehicle(run)) {
         run.origin.linkRevision = state.linkRevision;
@@ -463,7 +481,10 @@ function stepView(page: HTMLElement, r: Run, draw: () => void): (() => void) | v
     box.append(h("div", { class: "alert" }, h("p", null, t("guided.needsLive"))));
     return;
   }
-  if (needsCar && r.origin && !matchesOrigin(r)) {
+  const recorded = driveRecorded(r);
+  if (needsCar && !recorded) followLink(r);
+  if (needsCar && !recorded && waitingLink(r)) return waitView(box, go);
+  if (needsCar && !recorded && r.origin && !matchesOrigin(r)) {
     box.append(
       h("p", { class: "alert alert-warning", role: "status" }, t("prepurchase.vehicleChanged")),
       h("div", { class: "actions" }, button(t("prepurchase.toResult"), () => go("result"), "ghost"),
@@ -471,7 +492,7 @@ function stepView(page: HTMLElement, r: Run, draw: () => void): (() => void) | v
     );
     return;
   }
-  if (needsCar && !vehicleReady()) {
+  if (needsCar && !recorded && !vehicleReady()) {
     box.append(
       notConnected(),
       h("div", { class: "actions" }, button(t("prepurchase.toResult"), () => go("result"), "ghost")),
@@ -496,13 +517,26 @@ function stepView(page: HTMLElement, r: Run, draw: () => void): (() => void) | v
     case "idle":
       return idleStep(box, r, go);
     case "drive":
-      return driveStep(box, r, go);
+      return driveStep(box, r, go, draw);
     case "result":
       return resultStep(box, r, draw);
   }
 }
 
 type Go = (next: Step, finished?: Step) => void;
+
+/** The adapter or the car stopped answering: the step comes back with it. */
+function waitView(box: HTMLElement, go: Go): () => void {
+  const text = h("p", { class: "alert alert-warning", role: "status" });
+  const render = () => {
+    text.textContent = !state.link ? t(state.vehicleError ? "link.vehicle_silent" : "link.recheckingBanner")
+      : state.link.state === "reconnecting" ? t("link.reconnectingBanner", { attempt: state.link.attempt, s: state.link.nextInS })
+      : t(state.link.state === "reconnected" ? "link.recheckingBanner" : "link.recoveringBanner");
+  };
+  render();
+  box.append(text, h("div", { class: "actions" }, button(t("prepurchase.toResult"), () => go("result"), "ghost")));
+  return on("connection", render);
+}
 
 function stepHeader(step: Step): HTMLElement[] {
   return [h("h2", null, t(`prepurchase.steps.${step}.title`)), h("p", { class: "muted" }, t(`prepurchase.steps.${step}.intro`))];
@@ -606,6 +640,7 @@ function offStep(box: HTMLElement, r: Run, go: Go, draw: () => void) {
   const readAll = async () => {
     clear(progress);
     clear(resultEl);
+    r.read = true;
     const d = r.data;
     const extra = ["rpm", "coolant_temp"];
     const counters = await attempt("counters", () => api.readPids([...COUNTERS, ...extra]), (v) => t("prepurchase.off.countersFound", { n: Object.keys(v).filter((k) => !extra.includes(k)).length }));
@@ -798,6 +833,7 @@ function idleStep(box: HTMLElement, r: Run, go: Go): () => void {
   const finish = async () => {
     if (finished || !current()) return;
     finished = true;
+    r.read = true;
     phase = "reading";
     render();
     const d = r.data;
@@ -940,9 +976,9 @@ function idleStep(box: HTMLElement, r: Run, go: Go): () => void {
 
 // 4. Test drive ------------------------------------------------------------
 
-function driveStep(box: HTMLElement, r: Run, go: Go): () => void {
+function driveStep(box: HTMLElement, r: Run, go: Go, draw: () => void): () => void {
   const statusEl = h("div");
-  const current = () => box.isConnected && matchesOrigin(r);
+  const current = () => box.isConnected && run === r && (driveRecorded(r) || matchesOrigin(r));
   const ownRecording = () => state.recording.recording && !!r.driveId && state.recording.activeId === r.driveId;
   let working = false;
 
@@ -992,7 +1028,10 @@ function driveStep(box: HTMLElement, r: Run, go: Go): () => void {
   const start = async () => {
     if (state.recording.recording) return;
     const status = await toggleRecording({ prompt: false, allowUnsaved: true });
-    if (matchesOrigin(r) && status?.recording && status.activeId) r.driveId = status.activeId;
+    if (run !== r || r.step !== "drive" || !status?.recording || !status.activeId) return;
+    r.driveId = status.activeId;
+    // From here on the step follows its recording, not the connection.
+    draw();
   };
 
   const stop = async () => {

@@ -49,7 +49,9 @@ impl DebugCapture {
         // learning and rendering, even if the live writer rotates the diary.
         let mut gaps = Vec::new();
         let mut previous: u32 = 0;
-        for (number, path) in numbered_event_files(&dir)? {
+        let files = numbered_event_files(&dir)?;
+        let last = files.last().map(|(number, _)| *number);
+        for (number, path) in files {
             if previous.checked_add(1) != Some(number) {
                 gaps.push(events.len());
             }
@@ -61,8 +63,18 @@ impl DebugCapture {
                 return Err(std::io::Error::from(std::io::ErrorKind::InvalidData).into());
             }
             let mut input = std::io::Read::take(file, len);
-            for line in BufReader::new(&mut input).lines() {
-                events.push(serde_json::from_str(&line?)?);
+            let mut reader = BufReader::new(&mut input);
+            let mut line = Vec::new();
+            while reader.read_until(b'\n', &mut line)? > 0 {
+                match serde_json::from_slice(&line) {
+                    Ok(event) => events.push(event),
+                    // The program or the computer stopped in the middle of a
+                    // write: only the last line of the diary is lost, not
+                    // the diary that tells what happened.
+                    Err(_) if last == Some(number) && !line.ends_with(b"\n") => break,
+                    Err(error) => return Err(error.into()),
+                }
+                line.clear();
             }
             if input.limit() != 0 {
                 return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into());
@@ -774,6 +786,26 @@ pub(crate) mod tests {
         assert_eq!(list(&root).len(), 1);
         delete(&root, &id).unwrap();
         assert!(list(&root).is_empty());
+    }
+
+    #[test]
+    fn a_diary_cut_by_a_crash_still_exports_everything_before_the_cut() {
+        let (root, id) = sample("cut_tail");
+        let dir = session_dir(&root, &id).unwrap();
+        let file = checked_event_files(&dir).unwrap().pop().unwrap();
+        let whole = DebugCapture::read(&root, &id).unwrap().events.len();
+        let original = std::fs::read(&file).unwrap();
+        // Cut inside a word, inside an accented letter, and zeros left by a
+        // power cut.
+        let tails: [&[u8]; 3] = [b"{\"ms\":9,\"te", b"{\"text\":\"liga\xc3", &[0; 64]];
+        for tail in tails {
+            std::fs::write(&file, [&original[..], tail].concat()).unwrap();
+            assert_eq!(DebugCapture::read(&root, &id).unwrap().events.len(), whole);
+        }
+        // A broken line that was written to the end is damage, not a cut.
+        std::fs::write(&file, [&original[..], b"{\"ms\":9\n"].concat()).unwrap();
+        assert!(DebugCapture::read(&root, &id).is_err());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

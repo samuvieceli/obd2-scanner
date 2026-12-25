@@ -104,6 +104,16 @@ pub fn model_year_with_position7(code: char, position7: char) -> Option<u16> {
     })
 }
 
+/// First two characters of a North American VIN: `1` to `5` and, since the
+/// United States ran out of codes, `7F` to `70` (`7A` to `7E` is New Zealand).
+fn north_american(wmi: &str) -> bool {
+    match wmi.as_bytes() {
+        [b'1'..=b'5', ..] => true,
+        [b'7', second, ..] => !(b'A'..=b'E').contains(second),
+        _ => false,
+    }
+}
+
 fn region_country(wmi: &str) -> (&'static str, &'static str) {
     let c: Vec<char> = wmi.chars().collect();
     let (a, b) = (
@@ -111,10 +121,10 @@ fn region_country(wmi: &str) -> (&'static str, &'static str) {
         c.get(1).copied().unwrap_or(' '),
     );
     let region = match a {
-        'A'..='H' => "Africa",
-        'J'..='R' => "Asia",
+        _ if north_american(wmi) => "North America",
+        'A'..='G' => "Africa",
+        'H'..='R' => "Asia",
         'S'..='Z' => "Europe",
-        '1'..='5' => "North America",
         '6' | '7' => "Oceania",
         '8' | '9' => "South America",
         _ => "",
@@ -131,11 +141,14 @@ fn region_country(wmi: &str) -> (&'static str, &'static str) {
         ('8', 'X'..='Z') => "Venezuela",
         ('8', '2') => "Bolivia",
         ('1' | '4' | '5', _) => "United States",
+        ('6', 'A'..='W') => "Australia",
+        ('7', 'A'..='E') => "New Zealand",
+        ('7', _) if north_american(wmi) => "United States",
         ('2', _) => "Canada",
         ('3', 'A'..='W') => "Mexico",
         ('J', _) => "Japan",
         ('K', 'L'..='R') => "South Korea",
-        ('L', _) => "China",
+        ('H' | 'L', _) => "China",
         ('M', 'A'..='E') => "India",
         ('M', 'F'..='K') => "Indonesia",
         ('M', 'L'..='R') => "Thailand",
@@ -281,6 +294,12 @@ const WMI: &[(&str, &str)] = &[
     ("LFV", "FAW-Volkswagen"),
     ("LB3", "Geely"),
     ("LC0", "BYD"),
+    ("LGX", "BYD"),
+    ("LFZ", "Leapmotor"),
+    ("LMG", "GAC"),
+    ("LNA", "GAC Aion"),
+    ("LVU", "Jetour"),
+    ("LYV", "Volvo (China)"),
     ("MMA", "Mitsubishi (Tailândia)"),
     ("MMC", "Mitsubishi (Tailândia)"),
     ("MZB", "Kia (Índia)"),
@@ -351,6 +370,9 @@ const WMI: &[(&str, &str)] = &[
     ("1HG", "Honda (USA)"),
     ("2T", "Toyota (Canada)"),
     ("5YJ", "Tesla"),
+    ("7SA", "Tesla (SUV)"),
+    ("7FA", "Honda (SUV, USA)"),
+    ("7MU", "Toyota (SUV, USA)"),
 ];
 
 /// Number of manufacturer codes (WMI) the decoder knows.
@@ -383,7 +405,7 @@ pub fn decode_vin(vin: &str, current_year: u16) -> VinInfo {
     // Position 9 is a check digit only where the law requires it (North
     // America and China). Elsewhere, Brazil included, it is a normal model
     // character, so "wrong" would only confuse the user.
-    let uses_check_digit = matches!(wmi.chars().next(), Some('1'..='5' | 'L'));
+    let uses_check_digit = north_american(&wmi) || wmi.starts_with(['H', 'L']);
     let check_digit_ok = if valid_format && uses_check_digit {
         check_digit(&vin).map(|c| vin.chars().nth(8) == Some(c))
     } else {
@@ -394,9 +416,7 @@ pub fn decode_vin(vin: &str, current_year: u16) -> VinInfo {
             let code = vin.chars().nth(9);
             let position7 = vin.chars().nth(6);
             match (code, position7) {
-                (Some(c), Some(p)) if matches!(wmi.chars().next(), Some('1'..='5')) => {
-                    model_year_with_position7(c, p)
-                }
+                (Some(c), Some(p)) if north_american(&wmi) => model_year_with_position7(c, p),
                 (Some(c), _) => model_year(c, current_year),
                 _ => None,
             }
@@ -558,6 +578,40 @@ mod tests {
         assert_eq!(v.model_year, Some(2026));
         // Brazilian VIN: the cycle rule stays (1997 and 2027 look the same).
         assert_eq!(decode_vin("9BWAB45UXVT012345", 2026).model_year, Some(2027));
+    }
+
+    /// The United States also use 7F to 70 (Tesla, Honda and Toyota SUVs),
+    /// while 7A to 7E is New Zealand and 6 is Australia.
+    #[test]
+    fn american_vins_starting_with_7_follow_the_american_rules() {
+        let mut vin: Vec<char> = "7SAYGDEE0NF000001".chars().collect();
+        vin[8] = check_digit(&vin.iter().collect::<String>()).unwrap();
+        let v = decode_vin(&vin.iter().collect::<String>(), 2026);
+        assert_eq!(v.manufacturer.as_deref(), Some("Tesla (SUV)"));
+        assert_eq!(
+            (v.region.as_str(), v.country.as_str()),
+            ("North America", "United States")
+        );
+        assert_eq!(v.check_digit_ok, Some(true));
+        assert_eq!(v.model_year, Some(2022));
+
+        assert_eq!(region_country("7A1"), ("Oceania", "New Zealand"));
+        assert_eq!(region_country("6T1"), ("Oceania", "Australia"));
+        assert_eq!(region_country("HES"), ("Asia", "China"));
+        assert_eq!(region_country("AAV"), ("Africa", ""));
+        let v = decode_vin("6T1BF3EK5BU000001", 2026);
+        assert_eq!(v.check_digit_ok, None);
+    }
+
+    #[test]
+    fn recent_chinese_makers_are_recognized() {
+        for (vin, maker) in [
+            ("LGXCE4CB5P0000001", "BYD"),
+            ("LC0CE4CB5P0000001", "BYD"),
+            ("LFZ63AL50P0000001", "Leapmotor"),
+        ] {
+            assert_eq!(decode_vin(vin, 2026).manufacturer.as_deref(), Some(maker));
+        }
     }
 
     #[test]
