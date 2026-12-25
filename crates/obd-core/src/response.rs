@@ -23,10 +23,12 @@ pub fn clean_lines(raw: &str, sent_command: &str) -> Vec<String> {
     let mut lines = Vec::new();
     for line in text.split(['\r', '\n']) {
         let mut line = line.trim().to_string();
-        // "BUS INIT: ...OK" and "SEARCHING..." may prefix the data on the same line.
+        // "BUS INIT: ...OK" (without the dots on some adapters) and
+        // "SEARCHING..." may prefix the data on the same line.
         for prefix in [
             "SEARCHING...",
             "BUS INIT: ...OK",
+            "BUS INIT: OK",
             "BUS INIT: ...",
             "BUS INIT:",
         ] {
@@ -408,6 +410,15 @@ mod tests {
     fn cleans_echo_searching_and_nulls() {
         let raw = "010C\r\0SEARCHING...\r41 0C 1A F8 \r\r>";
         assert_eq!(clean_lines(raw, "010C"), lines(&["41 0C 1A F8"]));
+        // K-line cars: the bus start-up, with and without the dots, is not an
+        // answer and leaves no loose "OK" that would look like a cut reading.
+        for raw in [
+            "BUS INIT: OK\r41 0C 1A F8\r>",
+            "BUS INIT: ...OK\r41 0C 1A F8\r>",
+            "BUS INIT: OK 41 0C 1A F8\r>",
+        ] {
+            assert_eq!(clean_lines(raw, "010C"), vec!["41 0C 1A F8"], "{raw:?}");
+        }
         let raw = "SEARCHING...41 0C 1A F8\r>";
         assert_eq!(clean_lines(raw, "01 0C"), lines(&["41 0C 1A F8"]));
     }

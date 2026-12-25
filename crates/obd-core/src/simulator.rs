@@ -33,8 +33,8 @@
 //! `ATSIMREV` holds the parked engine at about 2500 rpm (guided tests),
 //! `ATSIMIDLE` leaves it parked at idle (pre-purchase check) and
 //! `ATSIMDRIVE` goes back to the driving cycle. `ATSIMDTC` adds a new
-//! confirmed code (P0302) and turns the check-engine light on, to try the
-//! black box ([`crate::blackbox`]).
+//! confirmed code (P0302) and turns the check-engine light on, to try
+//! the watch for new faults ([`crate::fault_watch`]).
 
 use std::collections::VecDeque;
 use std::f64::consts::PI;
@@ -570,7 +570,7 @@ impl Simulator {
                 };
                 ok()
             }
-            // A new fault, for trying the black box: misfire on cylinder 2,
+            // A new fault, for trying the fault watch: misfire on cylinder 2,
             // confirmed, with the check-engine light.
             "SIMDTC" => {
                 if !self.stored.contains(&"P0302") {

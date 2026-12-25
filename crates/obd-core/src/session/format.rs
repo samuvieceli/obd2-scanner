@@ -271,22 +271,19 @@ fn deserialize_schemas<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Vec<String
             f.write_str("a bounded list of parameter schemas")
         }
         fn visit_seq<S: SeqAccess<'de>>(self, mut seq: S) -> Result<Self::Value, S::Error> {
+            // The same limits as the recorder: a long recording of many
+            // slow parameters really has thousands of lists (each frame
+            // holds only the parameters whose turn came in that cycle), but
+            // never more lists than frames, nor more names than readings.
             let mut out = Vec::new();
-            loop {
-                if out.len() >= MAX_SHARED_KEY_SETS {
-                    if seq.next_element::<serde::de::IgnoredAny>()?.is_some() {
-                        return Err(S::Error::custom("too many schemas in recording"));
-                    }
-                    break;
+            let mut names = 0usize;
+            while let Some(BoundedVec(schema)) = seq.next_element_seed(
+                BoundedSeqSeed::<String>::new(MAX_FRAME_VALUES, "too many parameters in one frame"),
+            )? {
+                names += schema.len();
+                if out.len() >= MAX_SESSION_FRAMES || names > MAX_SESSION_VALUES {
+                    return Err(S::Error::custom("too many schemas in recording"));
                 }
-                let Some(BoundedVec(schema)) =
-                    seq.next_element_seed(BoundedSeqSeed::<String>::new(
-                        MAX_FRAME_VALUES,
-                        "too many parameters in one frame",
-                    ))?
-                else {
-                    break;
-                };
                 out.push(schema);
             }
             Ok(out)
@@ -834,9 +831,34 @@ mod tests {
         assert!(err.to_string().contains("too many source entries"), "{err}");
     }
 
+    /// Many slow parameters, each read on its own clock: hours of driving
+    /// give thousands of different lists, and all of it must open again.
+    #[test]
+    fn a_recording_with_thousands_of_parameter_lists_opens_again() {
+        let names: Vec<String> = (0..13).map(|i| format!("p{i}")).collect();
+        let session = Session {
+            frames: (1..1u64 << names.len())
+                .map(|set| Frame {
+                    t_ms: set * 100,
+                    values: names
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, _)| set & (1 << i) != 0)
+                        .map(|(i, name)| (name.as_str(), i as f64))
+                        .collect(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Session::from_json(&base_json(r#""frames":[]"#)).unwrap()
+        };
+        assert!(session.frames.len() > MAX_SHARED_KEY_SETS);
+        let back = Session::from_json(&session.to_json()).expect("the recording opens again");
+        assert_eq!(back.frames, session.frames);
+    }
+
     #[test]
     fn session_raw_rejects_oversized_top_level_arrays_and_keeps_reordered_v3_working() {
-        let schemas = vec![r#"["rpm"]"#; MAX_SHARED_KEY_SETS + 1].join(",");
+        let schemas = vec!["[]"; MAX_SESSION_FRAMES + 1].join(",");
         let err = Session::from_json(&base_json(&format!(r#""schemas":[{schemas}],"frames":[]"#)))
             .unwrap_err();
         assert!(err.to_string().contains("too many schemas"), "{err}");

@@ -2602,6 +2602,8 @@ const enUS: Messages = {
     "Chile": "Chile",
     "Ecuador": "Ecuador",
     "Peru": "Peru",
+    "Australia": "Australia",
+    "New Zealand": "New Zealand",
     "Bolivia": "Bolivia",
     "Indonesia": "Indonesia",
     "Thailand": "Thailand",
