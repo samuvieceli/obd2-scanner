@@ -11,6 +11,8 @@ const DERIVED = ["calc_fuel_flow", "calc_economy"] as const;
 const FINDINGS_WINDOW_MS = 120_000;
 const CHECKPOINT_INTERVAL_MS = 10_000;
 const FRAMES_PER_TICK = 256;
+/** Work of a jump per screen refresh: the window stays free and hours pass in seconds. */
+const SEEK_BUDGET_MS = 12;
 const MAX_CONSUMER_CHECKPOINTS = 600;
 export const SPEEDS = [0.5, 1, 2, 4, 8];
 
@@ -437,7 +439,9 @@ export function seek(ms: number, replaying = false, faultIndex?: number) {
   }
   const apply = () => {
     if (state.playback !== p) return;
-    if (!emitUpTo(p, target, rate)) {
+    const began = performance.now();
+    while (!emitUpTo(p, target, rate)) {
+      if (performance.now() - began < SEEK_BUDGET_MS) continue;
       seekFrame = requestAnimationFrame(apply);
       return;
     }
